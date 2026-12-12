@@ -19,6 +19,7 @@ import type { DataTypeError } from "./data-type.ts";
 import { indexSyntax } from "./indexes.ts";
 import { serialColumnKey } from "./serial.ts";
 import type { SerialColumns } from "./serial.ts";
+import { isTableOption, storageParameterOf, tableClauses } from "./table-options.ts";
 
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
 
@@ -96,7 +97,7 @@ export const tableSyntax = (
         `Table ${identity.schema}.${identity.name} is in an undeclared namespace ${identity.schema}`,
       );
     }
-    if (!isRecord(table.options) || Object.keys(table.options).length) {
+    if (!isRecord(table.options) || !Object.keys(table.options).every(isTableOption)) {
       return yield* refuse(
         `Table ${identity.schema}.${identity.name} has options unsupported by PostgreSQL`,
       );
@@ -108,12 +109,17 @@ export const tableSyntax = (
       table.constraints ?? [],
       tableConstraintSyntax,
     );
+    const { parameters, tablespace, unlogged, using } = tableClauses(table.options);
     return {
       _tag: "CreateTable" as const,
       elements: [...columns, ...constraints],
       ifNotExists: false,
       name: table.name,
+      ...(parameters === undefined ? {} : { parameters: parameters.map(storageParameterOf) }),
       schema: identity.schema,
+      ...(tablespace === undefined ? {} : { tablespace }),
+      ...(unlogged === undefined ? {} : { unlogged }),
+      ...(using === undefined ? {} : { using }),
     };
   });
 

@@ -226,6 +226,7 @@ import {
   sequenceSyntax,
 } from "./model/sequences.ts";
 import { serialColumns } from "./model/serial.ts";
+import { tableOptionsOf, unloggedOption } from "./model/table-options.ts";
 import { tableStatements } from "./model/tables.ts";
 import {
   endTransaction,
@@ -1454,7 +1455,7 @@ const replay = (
     };
     const createTable = (statement: CreateTable) => {
       const identity = relationIdentity(statement.schema, statement.name);
-      const { serials, table } = tableModel(
+      const modelled = tableModel(
         statement,
         identity,
         (code, message, column) => report(identity, code, message, column),
@@ -1464,6 +1465,8 @@ const replay = (
           scan: (place, node, column) => scan(identity, place, node, column),
         },
       );
+      const { serials } = modelled;
+      let { table } = modelled;
       uses.foreignKeys(table);
       if (!namespaces.has(identity.schema!)) {
         report(
@@ -1472,6 +1475,16 @@ const replay = (
           `Table ${identity.schema}.${identity.name} is in schema ${identity.schema}, which no earlier CREATE SCHEMA declares; ${externalHint}`,
         );
       }
+      const properties = tableOptionsOf(statement);
+      if ("refusal" in properties) {
+        report(
+          identity,
+          "IncompatibleChange",
+          `CREATE TABLE ${identity.schema}.${identity.name}: ${properties.refusal}`,
+        );
+        return;
+      }
+      table = { ...table, options: properties.options };
       const key = tableKey(identity);
       const existing = relations.get(key);
       if (!taken(key)) {
@@ -2718,6 +2731,20 @@ const replay = (
         );
         return;
       }
+      const properties = tableOptionsOf({
+        parameters: statement.parameters,
+        tablespace: statement.tablespace,
+        unlogged: statement.persistence === "UNLOGGED",
+        using: statement.using,
+      });
+      if ("refusal" in properties) {
+        report(
+          identity,
+          "IncompatibleChange",
+          `CREATE TABLE ${identity.schema}.${identity.name}: ${properties.refusal}`,
+        );
+        return;
+      }
       const table: DatabaseTable = {
         columns: columns.map(({ type, written }) => ({
           constraints: [],
@@ -2728,7 +2755,7 @@ const replay = (
         constraints: [],
         identity,
         name: identity.name,
-        options: {},
+        options: properties.options,
       };
       if (temporary) {
         const existing = temporaries.get(identity.name);
@@ -3146,6 +3173,19 @@ const replay = (
         for (const { column, referenced, target } of foreignKeyReferences(table)) {
           const name = `${target.schema}.${target.name}`;
           const found = targets.get(tableKey(target));
+          if (
+            found !== undefined &&
+            table.options?.[unloggedOption] !== true &&
+            relations.get(tableKey(target))?.options?.[unloggedOption] === true
+          ) {
+            report(
+              table.identity,
+              "IncompatibleChange",
+              `${label} references unlogged table ${name}: constraints on permanent tables may reference only permanent tables`,
+              column,
+              { table: target },
+            );
+          }
           if (found === undefined) {
             report(
               table.identity,

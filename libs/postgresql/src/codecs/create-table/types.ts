@@ -154,13 +154,23 @@ export interface CreateTemporaryTable {
   readonly table: CreateTable;
 }
 
-/** `CREATE TABLE [IF NOT EXISTS] [schema.]name ( element [, …] )`. */
+/**
+ * `CREATE [UNLOGGED] TABLE [IF NOT EXISTS] [schema.]name ( element [, …] ) [USING method]
+ * [WITH (parameter, …) | WITHOUT OIDS] [TABLESPACE name]`. Each optional field is present exactly
+ * when written.
+ */
 export interface CreateTable {
   readonly _tag: "CreateTable";
   readonly elements: readonly TableElement[];
   readonly ifNotExists: boolean;
   readonly name: string;
+  /** At least one parameter when present; never with `withoutOids`. */
+  readonly parameters?: readonly StorageParameter[];
   readonly schema?: string;
+  readonly tablespace?: string;
+  readonly unlogged?: true;
+  readonly using?: string;
+  readonly withoutOids?: true;
 }
 
 /** The value of a storage parameter: a number, a string or a word, as written. */

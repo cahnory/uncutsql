@@ -854,7 +854,6 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE PROCEDURE p () LANGUAGE sql AS 'SELECT 1'",
       "CREATE",
       "DROP ROLE s",
-      "CREATE UNLOGGED TABLE t ()",
       "CREATE UNIQUE TABLE t ()",
     ],
   },
@@ -940,7 +939,7 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.STATEMENT_UPDATE.codec": update,
   "statements.TABLE.codec": {
     accepted: [table],
-    rejected: ["CREATE SCHEMA s", "CREATE TABLE t (a integer) TABLESPACE x"],
+    rejected: ["CREATE SCHEMA s", "CREATE TABLE t (a integer) INHERITS (p)"],
   },
   "statements.TRIGGER.codec": {
     accepted: ["CREATE CONSTRAINT TRIGGER t AFTER INSERT ON a FOR EACH ROW EXECUTE FUNCTION f()"],

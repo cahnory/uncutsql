@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **30.3%**. Of 1856 forms, 540 are covered, 48 partial and 1268 missing; 1081 of 3989 probes parse.
+Coverage: **30.6%**. Of 1856 forms, 545 are covered, 48 partial and 1263 missing; 1089 of 3989 probes parse.
 
-Modelled: **24.7%**. Of 3989 probes, 921 are modelled, 0 refused by design, 0 not modelled yet, 160 blocked by setup and 0 defects; 2908 do not parse.
+Modelled: **25.0%**. Of 3989 probes, 929 are modelled, 0 refused by design, 0 not modelled yet, 160 blocked by setup and 0 defects; 2900 do not parse.
 
 Rejection probes: the dialect refuses 49 of 49.
 
@@ -16,7 +16,7 @@ Model defects: none.
 
 | Section | Coverage | Forms | Covered | Partial | Missing | Probes parsed | Modelled | Probes modelled | Refused by design | Not modelled yet | Blocked by setup | Defects |
 | ------- | -------- | ----- | ------- | ------- | ------- | ------------- | -------- | --------------- | ----------------- | ---------------- | ---------------- | ------- |
-| [CREATE TABLE](#create-table) | 10.1% | 43 | 4 | 1 | 38 | 8 / 91 | 10.1% | 8 / 91 | 0 | 0 | 0 | 0 |
+| [CREATE TABLE](#create-table) | 21.7% | 43 | 9 | 1 | 33 | 16 / 91 | 21.7% | 16 / 91 | 0 | 0 | 0 | 0 |
 | [CREATE TABLE: column constraints](#create-table-column-constraints) | 77.4% | 24 | 18 | 1 | 5 | 45 / 59 | 77.4% | 45 / 59 | 0 | 0 | 0 | 0 |
 | [CREATE TABLE: table constraints](#create-table-table-constraints) | 32.6% | 33 | 10 | 1 | 22 | 32 / 73 | 32.6% | 32 / 73 | 0 | 0 | 0 | 0 |
 | [CREATE TABLE AS](#create-table-as) | 100.0% | 13 | 13 | 0 | 0 | 27 / 27 | 92.3% | 25 / 27 | 0 | 0 | 2 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 7.9% | 19 | 1 | 1 | 17 | 2 / 42 | 5.3% | 1 / 42 | 0 | 0 | 1 | 0 |
 | [SQL/JSON](#sqljson) | 0.0% | 37 | 0 | 0 | 37 | 0 / 139 | 0.0% | 0 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 41.4% | 122 | 50 | 1 | 71 | 71 / 160 | 41.4% | 71 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 30.3% | 1856 | 540 | 48 | 1268 | 1081 / 3989 | 24.7% | 921 / 3989 | 0 | 0 | 160 | 0 |
+| **All** | 30.6% | 1856 | 545 | 48 | 1263 | 1089 / 3989 | 25.0% | 929 / 3989 | 0 | 0 | 160 | 0 |
 
 ## CREATE TABLE
 
@@ -122,7 +122,7 @@ Model defects: none.
 | ---- | ------ | ------ | ----- | -------- |
 | [CREATE TABLE](https://www.postgresql.org/docs/18/sql-createtable.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [CREATE TEMPORARY TABLE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-TEMPORARY) | partial | 2 / 6 | partial | 2 / 6 |
-| [CREATE UNLOGGED TABLE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-UNLOGGED) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [CREATE UNLOGGED TABLE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-UNLOGGED) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE TABLE IF NOT EXISTS](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-IF-NOT-EXISTS) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE TABLE … column … COLLATE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-COLLATE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE TABLE … column … STORAGE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-STORAGE) | missing | 0 / 5 | not modelled | 0 / 5 |
@@ -146,13 +146,13 @@ Model defects: none.
 | [CREATE TABLE … PARTITION BY … ( expression )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-PARTITION-BY) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [CREATE TABLE … PARTITION BY … COLLATE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-PARTITION-BY) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [CREATE TABLE … PARTITION BY … opclass](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-PARTITION-BY) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE TABLE … USING method](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-METHOD) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE TABLE … WITH ( storage_parameter )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-WITH) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [CREATE TABLE … WITHOUT OIDS](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-WITHOUT-OIDS) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [CREATE TABLE … USING method](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-METHOD) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE TABLE … WITH ( storage_parameter )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-WITH) | covered | 4 / 4 | modelled | 4 / 4 |
+| [CREATE TABLE … WITHOUT OIDS](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-WITHOUT-OIDS) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE TABLE … ON COMMIT PRESERVE ROWS](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-ON-COMMIT-PRESERVE-ROWS) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [CREATE TABLE … ON COMMIT DELETE ROWS](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-ON-COMMIT-DELETE-ROWS) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [CREATE TABLE … ON COMMIT DROP](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-ON-COMMIT-DROP) | covered | 1 / 1 | modelled | 1 / 1 |
-| [CREATE TABLE … TABLESPACE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-TABLESPACE) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [CREATE TABLE … TABLESPACE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-TABLESPACE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE TABLE … with every trailing clause](https://www.postgresql.org/docs/18/sql-createtable.html) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [CREATE TABLE … OF type_name](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-TYPE-NAME) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [CREATE TABLE … OF type_name ( column WITH OPTIONS … )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-TYPE-NAME) | missing | 0 / 5 | not modelled | 0 / 5 |
@@ -170,7 +170,6 @@ Model defects: none.
 - CREATE TEMPORARY TABLE: `CREATE GLOBAL TEMP TABLE rel_t (a integer)`
 - CREATE TEMPORARY TABLE: `CREATE LOCAL TEMPORARY TABLE rel_t (a integer)`
 - CREATE TEMPORARY TABLE: `CREATE LOCAL TEMP TABLE rel_t (a integer)`
-- CREATE UNLOGGED TABLE: `CREATE UNLOGGED TABLE rel_t (a integer)`
 - CREATE TABLE … column … STORAGE: `CREATE TABLE rel_t (b text STORAGE PLAIN)`
 - CREATE TABLE … column … STORAGE: `CREATE TABLE rel_t (b text STORAGE EXTERNAL)`
 - CREATE TABLE … column … STORAGE: `CREATE TABLE rel_t (b text STORAGE EXTENDED)`
@@ -214,15 +213,8 @@ Model defects: none.
 - CREATE TABLE … PARTITION BY … COLLATE: `CREATE TABLE rel_t (b text) PARTITION BY RANGE (b COLLATE "C")`
 - CREATE TABLE … PARTITION BY … opclass: `CREATE TABLE rel_t (b text) PARTITION BY LIST (b text_pattern_ops)`
 - CREATE TABLE … PARTITION BY … opclass: `CREATE TABLE rel_t (b text) PARTITION BY RANGE (b COLLATE "C" text_pattern_ops)`
-- CREATE TABLE … USING method: `CREATE TABLE rel_t (a integer) USING heap`
-- CREATE TABLE … WITH ( storage_parameter ): `CREATE TABLE rel_t (a integer) WITH (fillfactor = 70)`
-- CREATE TABLE … WITH ( storage_parameter ): `CREATE TABLE rel_t (a integer) WITH (fillfactor = 70, autovacuum_enabled = false)`
-- CREATE TABLE … WITH ( storage_parameter ): `CREATE TABLE rel_t (a integer) WITH (autovacuum_enabled)`
-- CREATE TABLE … WITH ( storage_parameter ): `CREATE TABLE rel_t (a integer) WITH (toast.autovacuum_enabled = false)`
-- CREATE TABLE … WITHOUT OIDS: `CREATE TABLE rel_t (a integer) WITHOUT OIDS`
 - CREATE TABLE … ON COMMIT PRESERVE ROWS: `CREATE TEMP TABLE rel_t (a integer) ON COMMIT PRESERVE ROWS`
 - CREATE TABLE … ON COMMIT DELETE ROWS: `CREATE TEMP TABLE rel_t (a integer) ON COMMIT DELETE ROWS`
-- CREATE TABLE … TABLESPACE: `CREATE TABLE rel_t (a integer) TABLESPACE pg_default`
 - CREATE TABLE … with every trailing clause: `CREATE TEMP TABLE rel_t (a integer) USING heap WITH (fillfactor = 70) ON COMMIT DELETE ROWS TABLESPACE pg_default`
 - CREATE TABLE … with every trailing clause: `CREATE TABLE rel_t (a integer) INHERITS (rel_parent) USING heap WITHOUT OIDS TABLESPACE pg_default`
 - CREATE TABLE … OF type_name: `CREATE TABLE rel_t OF rel_ty`

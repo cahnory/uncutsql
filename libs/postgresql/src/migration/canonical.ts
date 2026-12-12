@@ -35,6 +35,7 @@ import {
   integerLimits,
   sequenceSyntax,
 } from "../model/sequences.ts";
+import { canonicalTableOptions } from "../model/table-options.ts";
 import { tableStatements } from "../model/tables.ts";
 import { triggerStatements } from "../model/triggers.ts";
 import { isMaterialized, materializedOption, viewSyntax } from "../model/views.ts";
@@ -648,7 +649,7 @@ const canonicalTable = (
     identity,
     ...(indexes.length ? { indexes } : {}),
     name: table.name,
-    options: {},
+    options: canonicalTableOptions(table.options),
   };
 };
 

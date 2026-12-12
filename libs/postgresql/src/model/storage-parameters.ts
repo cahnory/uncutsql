@@ -1,0 +1,249 @@
+import { compareCodePoints } from "@uncutsql/core/utils";
+
+import type { StorageParameter, StorageValue } from "../codecs/create-table/types.ts";
+
+/*
+ * Storage parameters of the built-in table access method, checked as PostgreSQL 18 checks them
+ * (`src/backend/access/common/reloptions.c`: the heap and TOAST lists, `parse_one_reloption`,
+ * `transformRelOptions`). The index lists join them at PGT-06.
+ */
+
+type Kind =
+  | { readonly type: "bool" }
+  | { readonly max: number; readonly min: number; readonly type: "int" | "real" }
+  | { readonly type: "enum"; readonly values: readonly string[] };
+
+interface Spec {
+  readonly kind: Kind;
+  /** Also a parameter of the TOAST table (`toast.name`). */
+  readonly toast: boolean;
+}
+
+const int32Max = 2147483647;
+const bool: Kind = { type: "bool" };
+const integer = (min: number, max: number): Kind => ({ max, min, type: "int" });
+const real = (min: number, max: number): Kind => ({ max, min, type: "real" });
+const both = (kind: Kind): Spec => ({ kind, toast: true });
+const heapOnly = (kind: Kind): Spec => ({ kind, toast: false });
+
+/** `vacuum_index_cleanup` takes a Boolean spelling too. */
+const indexCleanup: Kind = {
+  type: "enum",
+  values: ["auto", "on", "off", "true", "false", "yes", "no", "1", "0"],
+};
+
+/** The parameters of a heap table by name, as `reloptions.c` of PostgreSQL 18 lists them. */
+const heap: Readonly<Record<string, Spec>> = {
+  autovacuum_analyze_scale_factor: heapOnly(real(0, 100)),
+  autovacuum_analyze_threshold: heapOnly(integer(0, int32Max)),
+  autovacuum_enabled: both(bool),
+  autovacuum_freeze_max_age: both(integer(100000, 2000000000)),
+  autovacuum_freeze_min_age: both(integer(0, 1000000000)),
+  autovacuum_freeze_table_age: both(integer(0, 2000000000)),
+  autovacuum_multixact_freeze_max_age: both(integer(10000, 2000000000)),
+  autovacuum_multixact_freeze_min_age: both(integer(0, 1000000000)),
+  autovacuum_multixact_freeze_table_age: both(integer(0, 2000000000)),
+  autovacuum_vacuum_cost_delay: both(real(0, 100)),
+  autovacuum_vacuum_cost_limit: both(integer(1, 10000)),
+  autovacuum_vacuum_insert_scale_factor: both(real(0, 100)),
+  autovacuum_vacuum_insert_threshold: both(integer(-1, int32Max)),
+  autovacuum_vacuum_max_threshold: both(integer(-1, int32Max)),
+  autovacuum_vacuum_scale_factor: both(real(0, 100)),
+  autovacuum_vacuum_threshold: both(integer(0, int32Max)),
+  fillfactor: heapOnly(integer(10, 100)),
+  log_autovacuum_min_duration: both(integer(-1, int32Max)),
+  parallel_workers: heapOnly(integer(0, 1024)),
+  toast_tuple_target: heapOnly(integer(128, 8160)),
+  user_catalog_table: heapOnly(bool),
+  vacuum_index_cleanup: both(indexCleanup),
+  vacuum_max_eager_freeze_failure_rate: both(real(0, 1)),
+  vacuum_truncate: both(bool),
+};
+
+const lookup = (specs: Readonly<Record<string, Spec>>, name: string): Spec | undefined =>
+  Object.hasOwn(specs, name) ? specs[name] : undefined;
+
+const space = "[ \\t\\n\\v\\f\\r]*";
+
+/** `parse_bool`: a unique prefix of true, false, yes, no, on or off, or 1 or 0. */
+const parseBool = (text: string): boolean | undefined => {
+  const lower = text.toLowerCase();
+  const prefix = (word: string, least: number) => lower.length >= least && word.startsWith(lower);
+  if (prefix("true", 1) || prefix("yes", 1) || lower === "on" || lower === "1") {
+    return true;
+  }
+  if (prefix("false", 1) || prefix("no", 1) || lower === "of" || lower === "off" || lower === "0") {
+    return false;
+  }
+  return undefined;
+};
+
+const realPattern = new RegExp(
+  `^${space}([+-]?)(?:(\\d+\\.?\\d*|\\.\\d+)(?:[eE]([+-]?\\d+))?|(inf(?:inity)?)|(nan))${space}$`,
+  "i",
+);
+
+/** `strtod` on a whole text; the value, or `undefined` when it is no number or overflows. */
+const parseReal = (text: string): number | undefined => {
+  const match = realPattern.exec(text);
+  if (match === null) {
+    return undefined;
+  }
+  if (match[5] !== undefined) {
+    return Number.NaN;
+  }
+  if (match[4] !== undefined) {
+    return match[1] === "-" ? -Infinity : Infinity;
+  }
+  const value = Number(`${match[1]}${match[2]}${match[3] === undefined ? "" : `e${match[3]}`}`);
+  return Number.isFinite(value) ? value : undefined;
+};
+
+/** Round half to even, as `rint`. */
+const rint = (value: number): number => {
+  const floor = Math.floor(value);
+  const diff = value - floor;
+  return diff < 0.5 ? floor : diff > 0.5 ? floor + 1 : floor % 2 === 0 ? floor : floor + 1;
+};
+
+/** `strtol` base 0 of a digit run: hex after `0x`, octal after a leading `0`, else decimal. */
+const integerOf = (digits: string): number =>
+  /^0[xX]/.test(digits)
+    ? Number(digits)
+    : digits.startsWith("0")
+      ? Number.parseInt(digits, 8)
+      : Number(digits);
+
+const integerPattern = new RegExp(
+  `^${space}([+-]?)(0[xX][0-9a-fA-F]+|0[0-7]*|[1-9][0-9]*)${space}$`,
+);
+
+/**
+ * `parse_int` without units: `strtol` with base 0 (hex and octal spellings), or a number with a
+ * fraction or an exponent rounded to an integer; within the range of a 32-bit integer.
+ */
+const parseInteger = (text: string): number | undefined => {
+  const match = integerPattern.exec(text);
+  const value =
+    match === null
+      ? (() => {
+          const real = parseReal(text);
+          return real === undefined || !/[.eE]/.test(text) ? undefined : rint(real);
+        })()
+      : (match[1] === "-" ? -1 : 1) * integerOf(match[2]!);
+  return value === undefined || Number.isNaN(value) || value > int32Max || value < -int32Max - 1
+    ? undefined
+    : value;
+};
+
+/** The text PostgreSQL stores for a value: an integer constant in decimal, anything else as written. */
+const valueText = (value: StorageValue | undefined): string => {
+  if (value === undefined) {
+    return "true";
+  }
+  if (value._tag !== "Number") {
+    return value.value;
+  }
+  const negative = value.value.startsWith("-");
+  const digits = negative ? value.value.slice(1) : value.value;
+  if (/^\d+$/.test(digits)) {
+    const integerValue = BigInt(digits);
+    if (integerValue <= BigInt(int32Max) + (negative ? 1n : 0n)) {
+      return `${negative ? "-" : ""}${integerValue}`;
+    }
+  }
+  return value.value;
+};
+
+/** The refusal of one value, worded as PostgreSQL words it, or `undefined` when it holds. */
+const valueRefusal = (name: string, kind: Kind, text: string): string | undefined => {
+  switch (kind.type) {
+    case "bool":
+      return parseBool(text) === undefined
+        ? `invalid value for boolean option "${name}": ${text}`
+        : undefined;
+    case "enum":
+      return kind.values.includes(text.toLowerCase())
+        ? undefined
+        : `invalid value for enum option "${name}": ${text}`;
+    case "int": {
+      const parsed = parseInteger(text);
+      if (parsed === undefined) {
+        return `invalid value for integer option "${name}": ${text}`;
+      }
+      return parsed < kind.min || parsed > kind.max
+        ? `value ${text} out of bounds for option "${name}"`
+        : undefined;
+    }
+    case "real": {
+      const parsed = parseReal(text);
+      if (parsed === undefined) {
+        return `invalid value for floating point option "${name}": ${text}`;
+      }
+      return parsed < kind.min || parsed > kind.max
+        ? `value ${text} out of bounds for option "${name}"`
+        : undefined;
+    }
+  }
+};
+
+/** The checked storage parameters of a table, or the refusal of PostgreSQL (SQLSTATE 22023 or 0A000). */
+export type TableParameters =
+  | {
+      /** `name=value` texts as `pg_class.reloptions` stores them, TOAST ones as `toast.name=value`; sorted by code point. */
+      readonly parameters: readonly string[];
+    }
+  | { readonly refusal: string };
+
+/**
+ * Checks the `WITH (…)` list of a table in the order PostgreSQL does: namespaces and `oids` as
+ * `transformRelOptions` reads them, then the heap parameters, then the TOAST ones. `oids = false`
+ * is dropped; `oids = true` is refused.
+ */
+export const tableStorageParameters = (
+  parameters: readonly StorageParameter[],
+): TableParameters => {
+  const heapItems: StorageParameter[] = [];
+  const toastItems: StorageParameter[] = [];
+  for (const item of parameters) {
+    if (item.namespace !== undefined && item.namespace !== "toast") {
+      return { refusal: `unrecognized parameter namespace "${item.namespace}"` };
+    }
+    if (item.namespace === undefined && item.name === "oids") {
+      const text = valueText(item.value);
+      const given = parseBool(text);
+      if (given === undefined) {
+        return { refusal: "oids requires a Boolean value" };
+      }
+      if (given) {
+        return { refusal: "tables declared WITH OIDS are not supported" };
+      }
+      continue;
+    }
+    (item.namespace === undefined ? heapItems : toastItems).push(item);
+  }
+  const stored: string[] = [];
+  for (const [items, prefix] of [
+    [heapItems, ""],
+    [toastItems, "toast."],
+  ] as const) {
+    const seen = new Set<string>();
+    for (const { name, value } of items) {
+      const spec = lookup(heap, name);
+      if (spec === undefined || (prefix !== "" && !spec.toast)) {
+        return { refusal: `unrecognized parameter "${name}"` };
+      }
+      if (seen.has(name)) {
+        return { refusal: `parameter "${name}" specified more than once` };
+      }
+      seen.add(name);
+      const text = valueText(value);
+      const refusal = valueRefusal(name, spec.kind, text);
+      if (refusal !== undefined) {
+        return { refusal };
+      }
+      stored.push(`${prefix}${name}=${text}`);
+    }
+  }
+  return { parameters: stored.toSorted(compareCodePoints) };
+};

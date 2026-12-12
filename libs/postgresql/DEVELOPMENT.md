@@ -55,8 +55,8 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       table constraints `CHECK`, `UNIQUE`, `PRIMARY KEY` and `FOREIGN KEY`. A missing generated
       keyword decodes as `VIRTUAL`, and the formatter always writes it. `schema` reads statements
       separated by `;`, with empty statements, and dispatches by key word with no fallback.
-      Every out-of-scope form (`TEMPORARY`, `LIKE`, `INHERITS`, partitions, `OF`, `USING`,
-      `WITH`, `ON COMMIT`, `TABLESPACE`, three-part names, `NO INHERIT`, `NOT VALID`,
+      Every out-of-scope form (`TEMPORARY`, `LIKE`, `INHERITS`, partitions, `OF`,
+      `ON COMMIT`, three-part names, `NO INHERIT`, `NOT VALID`,
       `[NOT] ENFORCED`, `SEQUENCE NAME`/`AS`/`OWNED BY`, index parameters, `SET NULL (…)`,
       `MATCH PARTIAL`, `STORAGE`, `COMPRESSION`, `EXCLUDE`, table-level `NOT NULL`,
       `WITHOUT OVERLAPS`, `PERIOD`, `AUTHORIZATION` and schema elements) is a parse error that
@@ -1932,13 +1932,15 @@ literals) as a parameter; `enumRules` keep the enum walk as it was, and views go
   specified`), `NotModelledYet` (`AS EXECUTE`; a column of an untyped type, with the cast hint; columns
   the helper cannot know), `InvalidTemporaryTable` (`ON COMMIT` on a table that is not temporary; a
   temporary table in another schema). `ON COMMIT DROP` is as for `CREATE TEMPORARY TABLE`;
-  `DELETE ROWS` and `PRESERVE ROWS`, `USING`, `WITH (…)`, `WITHOUT OIDS` and `TABLESPACE` have no
-  structural effect. `IF NOT EXISTS` over an equal table skips the statement.
+  `DELETE ROWS` and `PRESERVE ROWS` have no structural effect. `UNLOGGED`, `USING`, `WITH (…)` and
+  `TABLESPACE` are table properties as for `CREATE TABLE` (ADR 0056 Decision 2.6; section "Table
+  properties"), `WITHOUT OIDS` changes nothing. `IF NOT EXISTS` over an equal table, options
+  included, skips the statement.
 - Flows (`flowLowering`): a `StructureFlow` with `TableCreated` (every column `Null`), then, unless
   `WITH NO DATA` or the table existed, the flows of `createTableInsert` (`INSERT INTO t SELECT …`,
   the query's `WITH` lifted as in `WITH … INSERT`), lowered once the table exists; all carry the
   statement's location. The data facts are those of that insert (`query` with `WITH NO DATA`).
-- A model from `CREATE TABLE AS` equals the model of the equivalent `CREATE TABLE`, so code generation
+- A model from `CREATE TABLE AS` equals the model of the equivalent `CREATE TABLE` with the same properties, so code generation
   and diffs see the same table. Tests: `tests/create-table-as-parse.test.ts`,
   `tests/create-table-as.test.ts`.
 
@@ -2707,6 +2709,37 @@ applies (`columnForeignKeys`, `constraintForeignKeys`, `foreignKeysNeeding`). Di
 | `postgresql:owner`           | role name, folded unless quoted                                                                                           | the creating role; `CURRENT_USER`, `CURRENT_ROLE`, `SESSION_USER` | `OWNER TO`                                           |
 | `postgresql:replicaIdentity` | `"full"`, `"nothing"` or `{ "index": name }`                                                                              | `DEFAULT`                                                         | `REPLICA IDENTITY`                                   |
 | `postgresql:clusterOn`       | index name                                                                                                                | no clustering index                                               | `CLUSTER ON` (`SET WITHOUT CLUSTER` removes it)      |
+
+**`CREATE [UNLOGGED] TABLE … [USING] [WITH | WITHOUT OIDS] [TABLESPACE]` (PGT-03-2).** `CreateTable` has
+`unlogged`, `using`, `parameters` (`StorageParameter[]`), `withoutOids` and `tablespace`, each present
+exactly when written; the codec reads them after the element list in PostgreSQL's order
+(`codecs/create-table/storage-clauses.ts`, shared with `CREATE TABLE … AS`; a parameter value may carry
+a sign). `INHERITS`, `PARTITION BY` and `ON COMMIT` stay refused, and the temporary form takes none of
+the new clauses until PGT-03-3. Replay builds `options` with `tableOptionsOf` (`model/table-options.ts`;
+`CREATE TABLE`, `CREATE TABLE … AS`, `SELECT … INTO`); `IF NOT EXISTS` compares options. The access
+method and tablespace names are recorded, not checked against a server. `fromDatabaseSchema` writes the
+clauses, and `canonicalDatabaseSchema` keeps the known keys; any other table option key is refused when
+writing SQL. `migration/lower.ts` still refuses table options until PGT-03-7.
+
+Storage parameters are checked in `model/storage-parameters.ts` against the heap and TOAST lists of
+PostgreSQL 18 (`reloptions.c`, confirmed on 18.7: names, bounds, `toast.` only for the TOAST-capable
+ones, `vacuum_index_cleanup` as an enum that also takes Boolean spellings). Refusals are
+`IncompatibleChange` `CREATE TABLE s.t: <PostgreSQL's 22023 message>`; `oids = true` is
+`tables declared WITH OIDS are not supported` and `oids = false` is dropped. Integer values read as
+`parse_int` does (hex and octal text, fractions rounded, 32-bit), Booleans as `parse_bool` (unique
+prefixes, `on`, `off`, `1`, `0`). The stored text is what `reloptions` holds: an integer constant in
+decimal, a float, string or word as written, a bare name as `true`; the list is sorted by code point.
+A TOAST parameter of a table with no TOAST table is recorded and invisible in the catalog.
+A foreign key from a logged table to an unlogged one is `IncompatibleChange` (`constraints on permanent
+tables may reference only permanent tables`), checked with the foreign key targets at the end of the
+document, so `SET LOGGED` and `SET UNLOGGED` (PGT-03-4) will need the check at their statement.
+Tests: `tests/create-table-properties.test.ts`, `tests/native/table-properties.ts` (catalog snapshot
+`tables`: persistence, access method, parameters with the TOAST ones prefixed, tablespace).
+
+**Breaking changes (PGT-03-2):** `CreateTable` gains `unlogged`, `using`, `parameters`, `withoutOids` and
+`tablespace`; `UNLOGGED`, `USING`, `WITH` and `TABLESPACE` of `CREATE TABLE … AS` are structural, no
+longer kept for formatting only; `CREATE UNLOGGED TABLE`, `USING`, `WITH`, `WITHOUT OIDS` and `TABLESPACE`
+of `CREATE TABLE` are accepted instead of refused.
 
 Row-level security keys come at PGT-04. Temporary tables keep their properties on the temporary entry: `TemporaryTable.onCommitDrop` is replaced by `onCommit?: "DELETE ROWS" | "DROP"` (`PRESERVE ROWS`, the default, is absent), and the entry's table carries the access method, parameter and tablespace keys. Several-subcommand and `RESET` value refusals raised by PostgreSQL after parsing (SQLSTATE 42601) parse and are refused in replay with `IncompatibleChange`.
 

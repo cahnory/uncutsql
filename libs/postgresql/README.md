@@ -29,7 +29,11 @@ To apply those migrations, also install
   `UNIQUE [NULLS [NOT] DISTINCT]`, `PRIMARY KEY`, `REFERENCES` / `FOREIGN KEY` (with
   `MATCH FULL | SIMPLE`, actions and deferrability), `COLLATE`, identity columns
   (`GENERATED ALWAYS | BY DEFAULT AS IDENTITY`, with sequence options) and generated columns
-  (`GENERATED ALWAYS AS (…) STORED | VIRTUAL`).
+  (`GENERATED ALWAYS AS (…) STORED | VIRTUAL`), then `[USING method] [WITH (parameter [= value], …) |
+  WITHOUT OIDS] [TABLESPACE name]` and `CREATE UNLOGGED TABLE`. These properties are part of the
+  table in the model, with PostgreSQL's storage parameter names, bounds and messages; `WITH (oids =
+  true)` and a foreign key from a logged table to an unlogged one are refused as PostgreSQL refuses
+  them. `generate` does not write them yet: a migration that adds or changes one is refused.
 - **`CREATE TABLE … AS query`** and **`SELECT … INTO [TEMPORARY | TEMP | UNLOGGED] [TABLE] name`**
   (also `IF NOT EXISTS`, a column list, `USING`, `WITH (…)`, `WITHOUT OIDS`, `ON COMMIT`,
   `TABLESPACE`, `WITH [NO] DATA`). The table has the query's columns, nullable, with no default or

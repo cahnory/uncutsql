@@ -21,6 +21,7 @@ import {
   take,
 } from "./clauses.ts";
 import type { Reader } from "./clauses.ts";
+import { storageClauseCodecs } from "./storage-clauses.ts";
 import type {
   ColumnConstraint,
   ColumnDefinition,
@@ -52,6 +53,7 @@ const words = {
   table: keyword("TABLE"),
   temp: keyword("TEMP"),
   temporary: keyword("TEMPORARY"),
+  unlogged: keyword("UNLOGGED"),
 };
 
 /** Forms of a temporary table that no statement of a generated script needs. */
@@ -132,7 +134,6 @@ const rejectedPersistence: readonly (readonly [Codec<void>, string])[] = [
   [keyword("TEMP"), "TEMPORARY"],
   [keyword("LOCAL"), "TEMPORARY"],
   [keyword("GLOBAL"), "TEMPORARY"],
-  [keyword("UNLOGGED"), "UNLOGGED"],
 ];
 
 /** Forms between the name and the element list, outside the subset. */
@@ -144,14 +145,24 @@ const rejectedHeads: readonly (readonly [Codec<void>, string])[] = [
 /** Elements outside the subset. */
 const rejectedElements: readonly (readonly [Codec<void>, string])[] = [[keyword("LIKE"), "LIKE"]];
 
-/** Table options after the element list, outside the subset. */
-const rejectedOptions: readonly (readonly [Codec<void>, string])[] = [
+/** Table options before the storage clauses, outside the subset. */
+const rejectedInheritance: readonly (readonly [Codec<void>, string])[] = [
   [keyword("INHERITS"), "INHERITS"],
   [phrase("PARTITION BY"), "PARTITION BY"],
+];
+
+/** `ON COMMIT`, outside the subset until temporary tables take their properties. */
+const rejectedOnCommit: readonly (readonly [Codec<void>, string])[] = [
+  [phrase("ON COMMIT"), "ON COMMIT"],
+];
+
+/** Table options of a temporary table after the element list, outside the subset. */
+const rejectedTemporaryOptions: readonly (readonly [Codec<void>, string])[] = [
+  ...rejectedInheritance,
   [keyword("USING"), "USING method"],
   [keyword("WITH"), "WITH (…) storage parameters"],
   [phrase("WITHOUT OIDS"), "WITHOUT OIDS"],
-  [phrase("ON COMMIT"), "ON COMMIT"],
+  ...rejectedOnCommit,
   [keyword("TABLESPACE"), "TABLESPACE"],
 ];
 
@@ -191,13 +202,15 @@ const readDefinition = (names: PostgresNames, element: Codec<TableElement>, stat
   });
 
 /**
- * `CREATE TABLE [IF NOT EXISTS] [schema.]name ( element [, …] )`, where an element is a table
+ * `CREATE [UNLOGGED] TABLE [IF NOT EXISTS] [schema.]name ( element [, …] ) [USING method]
+ * [WITH (parameter [= value], …) | WITHOUT OIDS] [TABLESPACE name]`, where an element is a table
  * constraint or a column definition and the list may be empty. The forms of ADR 0003
  * Decision 3's Out list are rejected with committed errors.
  */
 export const createTableRule = (rules: CreateTableRules): Codec<CreateTable> => {
   const { names } = rules;
   const element = tableElementRule(rules);
+  const storage = storageClauseCodecs(names);
   return located(
     "CreateTable",
     make<CreateTable>({
@@ -208,18 +221,27 @@ export const createTableRule = (rules: CreateTableRules): Codec<CreateTable> => 
             return yield* Effect.fail(parseError(cursor, "CREATE TABLE"));
           }
           yield* rejectForms(state, rejectedPersistence);
+          const unlogged = (yield* take(state, words.unlogged)) !== undefined;
           if ((yield* take(state, words.table)) === undefined) {
             return yield* Effect.fail(parseError(cursor, "CREATE TABLE"));
           }
           const ifNotExists = (yield* take(state, words.ifNotExists)) !== undefined;
           const { elements, name, schema } = yield* readDefinition(names, element, state);
-          yield* rejectForms(state, rejectedOptions);
+          yield* rejectForms(state, rejectedInheritance);
+          const { parameters, using, withoutOids } = yield* storage.read(state);
+          yield* rejectForms(state, rejectedOnCommit);
+          const tablespace = yield* storage.readTablespace(state);
           return finish(state, {
             _tag: "CreateTable" as const,
             elements,
             ifNotExists,
             name,
+            ...(parameters === undefined ? {} : { parameters }),
             ...(schema === undefined ? {} : { schema }),
+            ...(tablespace === undefined ? {} : { tablespace }),
+            ...(unlogged ? { unlogged: true as const } : {}),
+            ...(using === undefined ? {} : { using }),
+            ...(withoutOids === true ? { withoutOids: true as const } : {}),
           });
         }),
       encode: (value) =>
@@ -238,7 +260,13 @@ export const createTableRule = (rules: CreateTableRules): Codec<CreateTable> => 
             elements.push(`  ${yield* element.encode(item)}`);
           }
           const body = elements.length === 0 ? "()" : `(\n${elements.join(",\n")}\n)`;
-          return `CREATE TABLE ${value.ifNotExists === true ? "IF NOT EXISTS " : ""}${target} ${body}`;
+          const clauses = [
+            ...(yield* storage.encode(value)),
+            ...(value.tablespace === undefined
+              ? []
+              : [yield* storage.encodeTablespace(value.tablespace)]),
+          ];
+          return `CREATE ${value.unlogged === true ? "UNLOGGED " : ""}TABLE ${value.ifNotExists === true ? "IF NOT EXISTS " : ""}${target} ${body}${clauses.map((clause) => ` ${clause}`).join("")}`;
         }),
     }),
   );
@@ -273,7 +301,7 @@ export const temporaryTableRule = (
           yield* rejectForms(state, rejectedTemporaryHeads);
           const { elements, name, schema } = yield* readDefinition(names, element, state);
           const onCommitDrop = (yield* take(state, words.onCommitDrop)) !== undefined;
-          yield* rejectForms(state, rejectedOptions);
+          yield* rejectForms(state, rejectedTemporaryOptions);
           return finish(state, {
             _tag: "CreateTemporaryTable" as const,
             ...(temp ? { keyword: "TEMP" as const } : {}),

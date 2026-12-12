@@ -1,17 +1,16 @@
 import { Effect } from "effect";
 
-import { encodeError, located, make, parseError } from "@uncutsql/codec";
-import type { Codec, Cursor, ParseError } from "@uncutsql/codec";
+import { located, make, parseError } from "@uncutsql/codec";
+import type { Codec, Cursor } from "@uncutsql/codec";
 
 import type { Expression } from "../expression/types.ts";
-import { keyword, numberValue, operator, stringValue } from "../lexical.ts";
+import { keyword } from "../lexical.ts";
 import type { PostgresNames } from "../lexical.ts";
 import type { Query } from "../query/types.ts";
 import {
   closeParen,
   comma,
   decodeQualifiedName,
-  dot,
   encodeQualifiedName,
   finish,
   need,
@@ -22,8 +21,8 @@ import {
   reader,
   take,
 } from "./clauses.ts";
-import type { Reader } from "./clauses.ts";
-import type { CreateTableAs, StorageParameter, StorageValue } from "./types.ts";
+import { storageClauseCodecs } from "./storage-clauses.ts";
+import type { CreateTableAs } from "./types.ts";
 
 /** The codecs `CREATE TABLE … AS` is built from. */
 export interface CreateTableAsRules {
@@ -35,7 +34,6 @@ export interface CreateTableAsRules {
 const words = {
   as: keyword("AS"),
   create: keyword("CREATE"),
-  equals: operator("="),
   execute: keyword("EXECUTE"),
   global: keyword("GLOBAL"),
   ifNotExists: phrase("IF NOT EXISTS"),
@@ -57,62 +55,6 @@ const words = {
   withoutOids: phrase("WITHOUT OIDS"),
 };
 
-/** A word PostgreSQL reads as a name or a value without quoting it. */
-const bareWord = /^[a-z_][a-z0-9_$]*$/;
-
-const storageValue = (names: PostgresNames): Codec<StorageValue> =>
-  make<StorageValue>({
-    decode: (cursor) =>
-      Effect.gen(function* () {
-        const state = reader(cursor);
-        const text = yield* take(state, stringValue);
-        if (text !== undefined) {
-          return finish(state, { _tag: "String" as const, value: text.value });
-        }
-        const number = yield* take(state, numberValue);
-        if (number !== undefined) {
-          return finish(state, { _tag: "Number" as const, value: number.value });
-        }
-        return finish(state, {
-          _tag: "Word" as const,
-          value: yield* need(state, names.columnLabel),
-        });
-      }),
-    encode: (value) =>
-      value._tag === "String"
-        ? stringValue.encode(value.value)
-        : value._tag === "Number"
-          ? Effect.succeed(value.value)
-          : bareWord.test(value.value)
-            ? Effect.succeed(value.value)
-            : names.columnLabel.encode(value.value),
-  });
-
-/** `WITH ( parameter [, …] )`'s list, from the parenthesis. */
-const readParameters = (
-  names: PostgresNames,
-  value: Codec<StorageValue>,
-  state: Reader,
-): Effect.Effect<readonly StorageParameter[], ParseError> =>
-  Effect.gen(function* () {
-    yield* need(state, openParen);
-    const parameters: StorageParameter[] = [];
-    do {
-      const first = yield* need(state, names.columnLabel);
-      const second =
-        (yield* take(state, dot)) === undefined ? undefined : yield* need(state, names.columnLabel);
-      const assigned =
-        (yield* take(state, words.equals)) === undefined ? undefined : yield* need(state, value);
-      parameters.push({
-        name: second ?? first,
-        ...(second === undefined ? {} : { namespace: first }),
-        ...(assigned === undefined ? {} : { value: assigned }),
-      });
-    } while ((yield* take(state, comma)) !== undefined);
-    yield* need(state, closeParen);
-    return parameters;
-  });
-
 /**
  * `CREATE [[GLOBAL | LOCAL] {TEMPORARY | TEMP} | UNLOGGED] TABLE [IF NOT EXISTS] name [(column, …)]
  * [USING method] [WITH (parameter [= value], …) | WITHOUT OIDS] [ON COMMIT …] [TABLESPACE name]
@@ -125,7 +67,7 @@ export const createTableAsRule = ({
   names,
   query,
 }: CreateTableAsRules): Codec<CreateTableAs> => {
-  const value = storageValue(names);
+  const storage = storageClauseCodecs(names);
   const notThis = (cursor: Cursor) => Effect.fail(parseError(cursor, "CREATE TABLE AS"));
   return located(
     "CreateTableAs",
@@ -172,17 +114,7 @@ export const createTableAsRule = ({
           ) {
             return yield* notThis(cursor);
           }
-          const using =
-            (yield* take(state, words.using)) === undefined
-              ? undefined
-              : yield* need(state, names.columnId);
-          let parameters: readonly StorageParameter[] | undefined;
-          let withoutOids = false;
-          if ((yield* take(state, words.withOptions)) !== undefined) {
-            parameters = yield* readParameters(names, value, state);
-          } else {
-            withoutOids = (yield* take(state, words.withoutOids)) !== undefined;
-          }
+          const { parameters, using, withoutOids } = yield* storage.read(state);
           let onCommit: CreateTableAs["onCommit"];
           if ((yield* take(state, words.onCommit)) !== undefined) {
             onCommit =
@@ -192,10 +124,7 @@ export const createTableAsRule = ({
                   ? "DELETE ROWS"
                   : (yield* need(state, words.onCommitPreserve), "PRESERVE ROWS");
           }
-          const tablespace =
-            (yield* take(state, words.tablespace)) === undefined
-              ? undefined
-              : yield* need(state, names.columnId);
+          const tablespace = yield* storage.readTablespace(state);
           yield* need(state, words.as);
           let source: CreateTableAs["query"];
           if ((yield* take(state, words.execute)) === undefined) {
@@ -238,7 +167,7 @@ export const createTableAsRule = ({
             ...(target.schema === undefined ? {} : { schema: target.schema }),
             ...(tablespace === undefined ? {} : { tablespace }),
             ...(using === undefined ? {} : { using }),
-            ...(withoutOids ? { withoutOids: true as const } : {}),
+            ...(withoutOids === true ? { withoutOids: true as const } : {}),
           });
         }),
       encode: (statement) =>
@@ -262,35 +191,12 @@ export const createTableAsRule = ({
             }
             parts.push(`(${written.join(", ")})`);
           }
-          if (statement.using !== undefined) {
-            parts.push(`USING ${yield* names.columnId.encode(statement.using)}`);
-          }
-          if (statement.parameters !== undefined) {
-            if (statement.withoutOids === true) {
-              return yield* encodeError("WITH (…) and WITHOUT OIDS are alternatives");
-            }
-            const written: string[] = [];
-            for (const parameter of yield* nonEmpty(statement.parameters, "storage parameter")) {
-              const name = yield* names.columnLabel.encode(parameter.name);
-              const qualified =
-                parameter.namespace === undefined
-                  ? name
-                  : `${yield* names.columnLabel.encode(parameter.namespace)}.${name}`;
-              written.push(
-                parameter.value === undefined
-                  ? qualified
-                  : `${qualified} = ${yield* value.encode(parameter.value)}`,
-              );
-            }
-            parts.push(`WITH (${written.join(", ")})`);
-          } else if (statement.withoutOids === true) {
-            parts.push("WITHOUT OIDS");
-          }
+          parts.push(...(yield* storage.encode(statement)));
           if (statement.onCommit !== undefined) {
             parts.push(`ON COMMIT ${statement.onCommit}`);
           }
           if (statement.tablespace !== undefined) {
-            parts.push(`TABLESPACE ${yield* names.columnId.encode(statement.tablespace)}`);
+            parts.push(yield* storage.encodeTablespace(statement.tablespace));
           }
           const { query: source } = statement;
           if (source._tag === "ExecutePrepared") {

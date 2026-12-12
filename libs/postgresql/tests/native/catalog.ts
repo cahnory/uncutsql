@@ -109,6 +109,23 @@ const queries = {
       AND ${userSchema("n.nspname")}
     ORDER BY 1, 2`,
   // Every trigger but those of constraints, as PostgreSQL deparses it.
+  // The structural properties of a table: persistence, access method, storage parameters (those of
+  // its TOAST table prefixed `toast.`, all sorted) and tablespace (null for the database's default).
+  tables: `
+    SELECT n.nspname AS schema, c.relname AS name, c.relpersistence AS persistence,
+      am.amname AS "accessMethod",
+      ARRAY(SELECT o FROM unnest(
+        coalesce(c.reloptions, '{}') ||
+        ARRAY(SELECT 'toast.' || t FROM unnest(coalesce(r.reloptions, '{}')) t)) AS o
+        ORDER BY o COLLATE "C") AS parameters,
+      ts.spcname AS tablespace
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    LEFT JOIN pg_am am ON am.oid = c.relam
+    LEFT JOIN pg_class r ON r.oid = c.reltoastrelid AND c.reltoastrelid <> 0
+    LEFT JOIN pg_tablespace ts ON ts.oid = c.reltablespace
+    WHERE c.relkind IN ('r', 'p') AND ${userSchema("n.nspname")}
+    ORDER BY 1, 2`,
   triggers: `
     SELECT n.nspname AS schema, c.relname AS relation, t.tgname AS name,
       pg_get_triggerdef(t.oid) AS definition
