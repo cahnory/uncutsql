@@ -1852,14 +1852,20 @@ export const skipsColumnDrop = (
 
 /**
  * Whether an `IF [NOT] EXISTS` action of a statement that applied found nothing to do on the table
- * as it was before: it gives no step and no cost.
+ * as it was before: it gives no step and no cost. `ADD COLUMN IF NOT EXISTS` over a column that the
+ * same statement drops earlier in PostgreSQL's pass order (`actions`) adds one: it is not skipped.
  */
-export const skippedAction = (table: DatabaseTable, action: AlterTableStatementAction): boolean => {
+export const skippedAction = (
+  table: DatabaseTable,
+  action: AlterTableStatementAction,
+  actions: readonly AlterTableStatementAction[],
+): boolean => {
   switch (action._tag) {
     case "AddColumn":
       return (
         action.ifNotExists === true &&
-        table.columns.some((item) => item.name === action.column.name)
+        table.columns.some((item) => item.name === action.column.name) &&
+        !actions.some((item) => item._tag === "DropColumn" && item.column === action.column.name)
       );
     case "DropColumn":
       return action.ifExists === true && !table.columns.some((item) => item.name === action.column);

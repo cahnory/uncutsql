@@ -229,6 +229,7 @@ import { serialColumns } from "./model/serial.ts";
 import { tableStatements } from "./model/tables.ts";
 import {
   endTransaction,
+  externalTable,
   temporaryOf,
   temporarySchema,
   temporaryTarget,
@@ -1681,13 +1682,15 @@ const replay = (
     const dropTable = (statement: DropTable) => {
       const named = statement.tables.map((item) => relationIdentity(item.schema, item.name));
       const verb = `DROP TABLE ${named.map((item) => `${item.schema}.${item.name}`).join(", ")}`;
-      // IF EXISTS skips the names that nothing has; another kind of relation still refuses.
+      // IF EXISTS skips the names that nothing has; another kind of relation, or an external
+      // table, still refuses.
       const targets =
         statement.ifExists === true
           ? named.filter(
               (item) =>
                 relations.has(tableKey(item)) ||
-                relationKindOf(structure, tableKey(item)) !== undefined,
+                relationKindOf(structure, tableKey(item)) !== undefined ||
+                externalTable(structure, tableKey(item)) !== undefined,
             )
           : named;
       if (targets.length === 0) {
@@ -2160,7 +2163,11 @@ const replay = (
      */
     const alterTable = (statement: AlterTable, before: number) => {
       const key = tableKey(relationIdentity(statement.schema, statement.table));
-      if (statement.ifExists === true && relationKindOf(structure, key) === undefined) {
+      if (
+        statement.ifExists === true &&
+        relationKindOf(structure, key) === undefined &&
+        externalTable(structure, key) === undefined
+      ) {
         return;
       }
       const start = diagnostics.length;

@@ -194,7 +194,7 @@ const unionCosts = (items: readonly CostItem[]): readonly CostItem[] => {
 };
 
 const alterCosts = (
-  { schema, table: name }: AlterTable,
+  { actions, schema, table: name }: AlterTable,
   action: AlterTableStatementAction,
   structure: TypeStructure,
 ): ((steps: readonly StructureStep[]) => readonly CostItem[]) => {
@@ -218,7 +218,7 @@ const alterCosts = (
       return [];
     }
     const table = before.identity;
-    if (skippedAction(before, action)) {
+    if (skippedAction(before, action, actions)) {
       return [];
     }
     // A renamed table is no longer under its key; no rename has other costs.
@@ -236,8 +236,13 @@ const alterCosts = (
       }
       case "AddColumn": {
         const column = after!.columns.find((item) => item.name === action.column.name);
-        // IF NOT EXISTS over an existing column adds nothing.
-        const fresh = column && !before.columns.some((item) => item.name === column.name);
+        // IF NOT EXISTS over an existing column adds nothing, unless the statement drops that column
+        // first (PostgreSQL's pass order): the add then makes a new column.
+        const dropsFirst = actions.some(
+          (item) => item._tag === "DropColumn" && item.column === action.column.name,
+        );
+        const fresh =
+          column && (dropsFirst || !before.columns.some((item) => item.name === column.name));
         return [
           ...locks([
             own("ACCESS EXCLUSIVE"),

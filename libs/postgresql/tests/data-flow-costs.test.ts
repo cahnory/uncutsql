@@ -81,6 +81,16 @@ test("a retype rewrites unless the stored values are kept", () => {
   );
 });
 
+test("ADD COLUMN IF NOT EXISTS after a DROP COLUMN of the same name costs the add", () => {
+  assert.deepEqual(
+    costs(
+      "CREATE TABLE t (a integer, b integer)",
+      "ALTER TABLE t DROP COLUMN b, ADD COLUMN IF NOT EXISTS b integer NOT NULL",
+    ),
+    [["lock ACCESS EXCLUSIVE t", "scan not null t"]],
+  );
+});
+
 test("an added column rewrites only when each row needs its own value", () => {
   const added = (definition: string) =>
     costs("CREATE TABLE t (a integer)", `ALTER TABLE t ADD COLUMN ${definition}`)[0]!.slice(1);

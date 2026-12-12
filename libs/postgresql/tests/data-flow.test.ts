@@ -510,6 +510,15 @@ ALTER TABLE t DROP COLUMN __uncutsql_old_c;`),
   assert.deepEqual(dropped, { _tag: "ColumnDropped", ...old });
 });
 
+test("ADD COLUMN IF NOT EXISTS of a column the statement drops first adds it after the drop", () => {
+  const [, dropped, added] = steps(
+    flows(`CREATE TABLE t (a integer, b integer);
+ALTER TABLE t DROP COLUMN b, ADD COLUMN IF NOT EXISTS b text;`),
+  );
+  assert.deepEqual(dropped, { _tag: "ColumnDropped", ...column("b") });
+  assert.ok(added?._tag === "ColumnAdded" && added.column === "b", JSON.stringify(added));
+});
+
 test("any other generation stays unknown, a copy across types too", () => {
   const [, ...added] = steps(
     flows(`CREATE TABLE t (n numeric);

@@ -358,6 +358,22 @@ test("IF EXISTS on a missing table has no effect; another kind of relation is st
   );
 });
 
+test("ALTER TABLE IF EXISTS refuses an external table as it does without IF EXISTS", () => {
+  const external = "DECLARE EXTERNAL TABLE ext.t (a integer); ";
+  const withoutIfExists = codes(`${external}ALTER TABLE ext.t DROP COLUMN a`);
+  assert.deepEqual(codes(`${external}ALTER TABLE IF EXISTS ext.t DROP COLUMN a`), withoutIfExists);
+  assert.equal(withoutIfExists.length, 1);
+});
+
+test("ADD COLUMN IF NOT EXISTS after a DROP COLUMN of the same name adds the column", () => {
+  assert.deepEqual(
+    columnsOf(
+      "CREATE TABLE t (a integer, b integer); ALTER TABLE t DROP COLUMN b, ADD COLUMN IF NOT EXISTS b text",
+    ),
+    ["a", "b"],
+  );
+});
+
 test("ONLY, ONLY (name) and name * name the table", () => {
   for (const head of ["ONLY t", "ONLY (t)", "t *", "IF EXISTS t *"]) {
     assert.deepEqual(

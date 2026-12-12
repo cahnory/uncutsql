@@ -2607,7 +2607,7 @@ in a list is refused under the name it has alone.
 `origin` and `failed`, applies the actions, and at the first one that reports anything but
 `NameTooLong` (which does not stop an action) restores the snapshot and keeps only that action's
 diagnostics. `IF EXISTS` on a name that denotes nothing has no effect and no diagnostic; another
-kind of relation is still `AlterTableTargetNotTable`. Temporary tables keep `UnsupportedTemporaryTable`.
+kind of relation is still `AlterTableTargetNotTable`, and an external table is not skipped (it refuses as without `IF EXISTS`). Temporary tables keep `UnsupportedTemporaryTable`.
 
 **Pass order.** Actions apply in the pass of PostgreSQL 18's `AlterTablePass` (`tablecmds.c`, from
 `ATPrepCmd` and `ATParseTransformCmd`), written order within a pass; `model/alter-order.ts` holds the
@@ -2646,8 +2646,7 @@ EXISTS` of a missing constraint, `DROP EXPRESSION IF EXISTS` on a column that is
 diagnostic (PostgreSQL gives a notice); a missing column under `ALTER COLUMN` is still
 `UndeclaredColumn`, a constraint trigger name is still `WrongObjectKind`, and a virtual generated
 column still refuses `DROP EXPRESSION`. A skipped action gives no step and no cost (`skippedAction`,
-read on the table before the statement) and does not end a column's name lifetime in the language
-service; the other actions apply. Native checks: `tests/native/alter-table-actions.ts`.
+read on the table before the statement, except that `ADD COLUMN IF NOT EXISTS` after a same-name `DROP COLUMN` in the pass order is not skipped) and does not end a column's name lifetime in the language service; the other actions apply. Native checks: `tests/native/alter-table-actions.ts`.
 
 **Breaking changes:** `AlterTable.action` is replaced by `actions`, a non-empty list in written order; each action is an `AlterTableAction` source node. `AlterTable` gains `ifExists`; several actions replay in PostgreSQL's pass order. `AddColumn` gains `ifNotExists`; `DropColumn`, `DropConstraint`, `DropExpression` and `DropIdentity` gain `ifExists`.
 

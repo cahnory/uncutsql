@@ -271,6 +271,16 @@ test("DROP TABLE IF EXISTS skips what is missing and drops the rest", () => {
   );
 });
 
+test("DROP TABLE IF EXISTS refuses an external table as it does without IF EXISTS", () => {
+  const external = "DECLARE EXTERNAL TABLE ext.t (a integer);\n";
+  const withoutIfExists = diagnosticsOf(`${external}DROP TABLE ext.t`).map((item) => item.code);
+  assert.deepEqual(
+    diagnosticsOf(`${external}DROP TABLE IF EXISTS ext.t`).map((item) => item.code),
+    withoutIfExists,
+  );
+  assert.equal(withoutIfExists.length, 1);
+});
+
 test("TableDropped is told for each table that is dropped and for no skipped name", () => {
   const dropped = (sql: string) =>
     Effect.runSync(Effect.flatMap(dialect.parse(sql), (ast) => dialect.toDataFlow!(ast)))

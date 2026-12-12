@@ -402,7 +402,7 @@ const alterSteps = (
       return [];
     }
     const table = before.identity;
-    if (skippedAction(before, action)) {
+    if (skippedAction(before, action, statement.actions)) {
       return [];
     }
     switch (action._tag) {
