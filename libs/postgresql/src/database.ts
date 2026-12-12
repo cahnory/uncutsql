@@ -94,6 +94,7 @@ import { statementLocation } from "./documents.ts";
 import { grammar, schema } from "./grammar.ts";
 import { trivia } from "./lexer/trivia.ts";
 import { identitySequenceOf, serialSequenceName, tableConstraintNames } from "./migration/names.ts";
+import { applicationOrder } from "./model/alter-order.ts";
 import {
   addedConstraintProblem,
   alterColumn,
@@ -458,6 +459,12 @@ const actionText = (action: AlterTableStatementAction): string => {
     case "SetIdentity":
       return `ALTER COLUMN ${action.column} SET ${action.changes[0]?._tag === "Generation" ? "GENERATED" : "identity options"}`;
   }
+};
+
+/** Replaces the entries of `map` with those of `saved`. */
+const restoreMap = <K, V>(map: Map<K, V>, saved: ReadonlyMap<K, V>): void => {
+  map.clear();
+  saved.forEach((value, key) => map.set(key, value));
 };
 
 /** The `ALTER COLUMN` actions that change a column in place; `SET DEFAULT` is read apart. */
@@ -2070,6 +2077,53 @@ const replay = (
       }
       relations.set(key, next);
     };
+    /**
+     * One `ALTER TABLE`, all or none (ADR 0056 Decision 7): the actions apply in PostgreSQL's pass
+     * order, and at the first refusal the structure returns to what the statement found, so that
+     * only that refusal is reported.
+     */
+    const alterTable = (statement: AlterTable, before: number) => {
+      const key = tableKey(relationIdentity(statement.schema, statement.table));
+      if (statement.ifExists === true && relationKindOf(structure, key) === undefined) {
+        return;
+      }
+      const start = diagnostics.length;
+      const saved = {
+        comments: new Map(comments),
+        failed: new Set(failed),
+        indexes: new Map(indexes),
+        origin: new Map(origin),
+        relations: new Map(relations),
+        sequences: new Map(sequences),
+        tableIndexes: new Map([...tableIndexes].map(([name, list]) => [name, [...list]])),
+        triggers: new Map(triggers),
+        views: new Map(views),
+      };
+      for (const { action } of applicationOrder(statement)) {
+        const mark = diagnostics.length;
+        const known = new Set(failed);
+        alterAction(statement, action, before);
+        // A too-long name is reported and the action still applies; any other report refuses it.
+        if (diagnostics.slice(mark).every((item) => item.code === "NameTooLong")) {
+          continue;
+        }
+        const refusal = diagnostics.slice(mark);
+        const added = [...failed].filter((item) => !known.has(item));
+        diagnostics.length = start;
+        diagnostics.push(...refusal);
+        restoreMap(comments, saved.comments);
+        restoreMap(indexes, saved.indexes);
+        restoreMap(origin, saved.origin);
+        restoreMap(relations, saved.relations);
+        restoreMap(sequences, saved.sequences);
+        restoreMap(tableIndexes, saved.tableIndexes);
+        restoreMap(triggers, saved.triggers);
+        restoreMap(views, saved.views);
+        failed.clear();
+        [...saved.failed, ...added].forEach((item) => failed.add(item));
+        return;
+      }
+    };
     // Triggers by target and name, which together identify one (ADR 0027 Decision 2).
     const triggers = new Map<string, DatabaseTrigger>();
     const createTrigger = (statement: CreateTrigger) => {
@@ -2925,9 +2979,7 @@ const replay = (
           alterSequence(statement, position);
           break;
         case "AlterTable":
-          for (const action of statement.actions) {
-            alterAction(statement, action, before);
-          }
+          alterTable(statement, before);
           break;
         case "DropTable":
           dropAnyTable(statement);

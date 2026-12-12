@@ -63,6 +63,7 @@ import {
   typeConversion,
 } from "../migration/type-change.ts";
 import { trivia } from "../tokens.ts";
+import { applicationOrder } from "./alter-order.ts";
 import { builtinAggregateNames } from "./builtin-functions.ts";
 import { foreignKeyReferences } from "./constraints.ts";
 import { carriedWrite } from "./cte-sources.ts";
@@ -466,7 +467,7 @@ const alterSteps = (
     }
   };
   return () =>
-    statement.actions.flatMap((action, order) => stepsOf(action, written.actions[order]));
+    applicationOrder(statement).flatMap(({ action, at }) => stepsOf(action, written.actions[at]));
 };
 
 /** The content steps of a structural statement, to call once it applied. */

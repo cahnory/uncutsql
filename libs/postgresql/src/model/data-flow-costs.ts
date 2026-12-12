@@ -14,6 +14,7 @@ import type { AlterTable, AlterTableStatementAction } from "../codecs/alter-tabl
 import type { Statement } from "../codecs/schema.ts";
 import { binaryCoercible } from "../migration/casts.ts";
 import { namedConstraints } from "../migration/names.ts";
+import { applicationOrder } from "./alter-order.ts";
 import { foreignKeyReferences } from "./constraints.ts";
 import { constant } from "./data-flow-values.ts";
 import type { DataType } from "./data-type.ts";
@@ -150,6 +151,42 @@ const constraintCosts = (before: DatabaseTable, after: DatabaseTable): readonly 
     });
 };
 
+/**
+ * The costs of one statement's actions together: PostgreSQL runs their rewrites and scans in one
+ * pass (`ATRewriteTables`), so a table is rewritten at most once, a rewritten table is not scanned,
+ * and locks merge as `locks` does.
+ */
+const unionCosts = (items: readonly CostItem[]): readonly CostItem[] => {
+  const rewritten = new Set(
+    items.flatMap((item) => (item._tag === "Rewrite" ? [tableKey(item.table)] : [])),
+  );
+  const seen = new Set<string>();
+  const others = items.filter((item) => {
+    if (
+      (item._tag === "Lock" && item.table !== undefined) ||
+      (item._tag === "Scan" && rewritten.has(tableKey(item.table)))
+    ) {
+      return false;
+    }
+    const id = JSON.stringify(item);
+    if (seen.has(id)) {
+      return false;
+    }
+    seen.add(id);
+    return true;
+  });
+  return [
+    ...locks(
+      items.flatMap((item) =>
+        item._tag === "Lock" && item.table !== undefined
+          ? [[item.table, item.mode as LockMode] as const]
+          : [],
+      ),
+    ),
+    ...others,
+  ];
+};
+
 const alterCosts = (
   { schema, table: name }: AlterTable,
   action: AlterTableStatementAction,
@@ -234,10 +271,10 @@ export const structureCosts = (
   switch (statement._tag) {
     case "AlterTable": {
       // Each action reads the structure before the statement applies, as one `alterCosts` does.
-      const actionCosts = statement.actions.map((action) =>
+      const actionCosts = applicationOrder(statement).map(({ action }) =>
         alterCosts(statement, action, structure),
       );
-      return (steps) => actionCosts.flatMap((costs) => costs(steps));
+      return (steps) => unionCosts(actionCosts.flatMap((costs) => costs(steps)));
     }
     case "CreateTable": {
       const key = keyOf(statement.schema, statement.name);

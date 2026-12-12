@@ -165,3 +165,21 @@ test("triggers of referencing tables fire through actions, but not for TRUNCATE"
     [],
   ]);
 });
+
+test("the actions of one statement share their costs: one rewrite, no scan of a rewritten table", () => {
+  const before = "CREATE TABLE t (a integer, b integer, c text)";
+  assert.deepEqual(
+    costs(
+      before,
+      `ALTER TABLE t ALTER a TYPE bigint USING a::bigint, ALTER b TYPE text USING b::text, ALTER c SET NOT NULL, ADD CHECK (a > 0)`,
+    ),
+    [[exclusive, "rewrite t"]],
+  );
+  assert.deepEqual(
+    costs(before, "ALTER TABLE t ALTER c SET NOT NULL, ADD CHECK (a > 0), ADD UNIQUE (b)"),
+    [[exclusive, "scan not null t", "index t_b_key t", "scan unique t", "scan check t"]],
+  );
+  assert.deepEqual(costs(before, "ALTER TABLE IF EXISTS missing ALTER c SET NOT NULL, DROP b"), [
+    [],
+  ]);
+});

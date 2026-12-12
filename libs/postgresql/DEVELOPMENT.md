@@ -2597,9 +2597,45 @@ Tests: `tests/tail-recreation.test.ts`, `tests/native/expand-fill-contract.ts` (
 
 ## ALTER TABLE statements (ADR 0056 Decision 7, PGT-02)
 
-Decoding still accepts exactly one action (`multiple ALTER TABLE actions` otherwise); the consumers iterate the list in order.
+`ALTER TABLE [IF EXISTS] { [ONLY] name [*] | ONLY (name) } action [, action …]`. The head is read with
+`decodeRelationExpr`; `*` and the parentheses are not kept, `ifExists` and `only` are. A rename
+(`RENAME [COLUMN]`, `RENAME CONSTRAINT`, `RENAME TO`) is a statement of its own, as in PostgreSQL's
+grammar: a comma before or after it, or a trailing comma, is a parse error. An unsupported action
+in a list is refused under the name it has alone.
 
-**Breaking changes:** `AlterTable.action` is replaced by `actions`, a non-empty list in written order; each action is an `AlterTableAction` source node.
+**Atomicity.** `alterTable` in `database.ts` snapshots the `Structure` maps and the replay-local
+`origin` and `failed`, applies the actions, and at the first one that reports anything but
+`NameTooLong` (which does not stop an action) restores the snapshot and keeps only that action's
+diagnostics. `IF EXISTS` on a name that denotes nothing has no effect and no diagnostic; another
+kind of relation is still `AlterTableTargetNotTable`. Temporary tables keep `UnsupportedTemporaryTable`.
+
+**Pass order.** Actions apply in the pass of PostgreSQL 18's `AlterTablePass` (`tablecmds.c`, from
+`ATPrepCmd` and `ATParseTransformCmd`), written order within a pass; `model/alter-order.ts` holds the
+table, shared by replay, steps and costs.
+
+| Pass            | Actions                                                                                                                    |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| DROP            | `DROP COLUMN`, `DROP CONSTRAINT`, `DROP DEFAULT`, `DROP NOT NULL`, `DROP IDENTITY`, `DROP EXPRESSION`                      |
+| ALTER_TYPE      | `ALTER COLUMN … TYPE`                                                                                                      |
+| ADD_COL         | `ADD COLUMN` (its column constraints apply with it; PostgreSQL moves a column `PRIMARY KEY` or `UNIQUE` to the index pass) |
+| SET_EXPRESSION  | `SET EXPRESSION AS`                                                                                                        |
+| COL_ATTRS       | `SET NOT NULL`                                                                                                             |
+| ADD_INDEX       | `ADD PRIMARY KEY`, `ADD UNIQUE`                                                                                            |
+| ADD_OTHERCONSTR | `ADD CHECK`, `ADD FOREIGN KEY`, `SET DEFAULT`, `ADD GENERATED … AS IDENTITY`                                               |
+| MISC            | `SET GENERATED`, `SET <sequence option>`                                                                                   |
+
+Native checks (`tests/native/alter-table-actions.ts`): `ADD COLUMN c, DROP COLUMN c` and
+`ALTER b SET DEFAULT 1, DROP COLUMN b` are refused (drop first); `DROP COLUMN b, ADD COLUMN b text`
+and a `CHECK` on the new type beside `ALTER … TYPE` are accepted; a refused statement changes
+nothing.
+
+**Data flow.** `alterSteps` gives each action's steps in application order, on the structure before
+the statement; a skipped `IF EXISTS` statement gives none. `alterCosts` takes the union of the
+actions' costs: locks merge as `locks` does, a table has at most one `Rewrite`, the `Scan` items of
+a rewritten table are dropped (PostgreSQL combines the rewrites and scans of one statement in
+`ATRewriteTables`), other equal items appear once.
+
+**Breaking changes:** `AlterTable.action` is replaced by `actions`, a non-empty list in written order; each action is an `AlterTableAction` source node. `AlterTable` gains `ifExists`; several actions replay in PostgreSQL's pass order.
 
 ## Parser speed budget (PostgreSQL queries roadmap, ADR 0054)
 

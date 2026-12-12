@@ -9,6 +9,7 @@ import {
   closeParen,
   comma,
   decodeQualifiedName,
+  decodeRelationExpr,
   decodeSequenceOption,
   encodeQualifiedName,
   encodeSequenceOption,
@@ -34,7 +35,7 @@ import type {
 } from "./create-table/types.ts";
 import { rejectAt, tokenStart } from "./expression/members.ts";
 import type { Expression } from "./expression/types.ts";
-import { keyword, operator } from "./lexical.ts";
+import { keyword } from "./lexical.ts";
 import type { PostgresNames } from "./lexical.ts";
 import type { TypeName } from "./type-name.ts";
 
@@ -155,14 +156,16 @@ export type AlterTableStatementAction =
   | AlterTableRenameTable;
 
 /**
- * `ALTER TABLE [ONLY] [schema.]table action [, action …]` (ADR 0019 Decision 3, ADR 0036). `only` is
- * present exactly when `ONLY` was written, so formatting keeps it. `actions` holds at least one
- * action, in written order; each is wrapped in an `AlterTableAction` source node. Decoding accepts
- * exactly one action for now.
+ * `ALTER TABLE [IF EXISTS] [ONLY] [schema.]table action [, action …]` (ADR 0019 Decision 3, ADR
+ * 0036, ADR 0056 Decision 7). `ifExists` and `only` are present exactly when written, so
+ * formatting keeps them; `*` and the parentheses of `ONLY (name)` are not kept. `actions` holds at
+ * least one action, in written order; each is wrapped in an `AlterTableAction` source node. A
+ * rename is the only action of its statement.
  */
 export interface AlterTable {
   readonly _tag: "AlterTable";
   readonly actions: readonly AlterTableStatementAction[];
+  readonly ifExists?: true;
   readonly only?: true;
   readonly schema?: string;
   readonly table: string;
@@ -205,13 +208,11 @@ const words = {
   ifNotExists: phrase("IF NOT EXISTS"),
   not: keyword("NOT"),
   null: keyword("NULL"),
-  only: keyword("ONLY"),
   primaryKey: phrase("PRIMARY KEY"),
   rename: keyword("RENAME"),
   restart: keyword("RESTART"),
   restrict: keyword("RESTRICT"),
   set: keyword("SET"),
-  star: operator("*"),
   table: keyword("TABLE"),
   to: keyword("TO"),
   type: keyword("TYPE"),
@@ -377,8 +378,8 @@ const changeGroup = (change: AlterIdentityChange): string =>
   change._tag === "Generation" ? "generation" : sequenceOptionGroup(change);
 
 /**
- * Builds `ALTER TABLE [ONLY] [schema.]table action`, with one action: `ADD [CONSTRAINT name]
- * table_constraint`, `ADD [COLUMN]`, `DROP [COLUMN]`, `RENAME [COLUMN] … TO`, `DROP CONSTRAINT`,
+ * Builds `ALTER TABLE [IF EXISTS] [ONLY] [schema.]table action [, action …]`; the actions are `ADD
+ * [CONSTRAINT name] table_constraint`, `ADD [COLUMN]`, `DROP [COLUMN]`, `RENAME [COLUMN] … TO`, `DROP CONSTRAINT`,
  * `RENAME CONSTRAINT … TO`, `RENAME TO` and the `ALTER [COLUMN]` actions of
  * `AlterTableColumnAction`. Every other form is a committed error that names it.
  */
@@ -611,147 +612,160 @@ export const alterTableRule = ({
           ) {
             return yield* Effect.fail(parseError(cursor, "ALTER TABLE"));
           }
-          // IF EXISTS and `*` are named only for an action that is otherwise accepted: any other
-          // action is named by itself, as the corpus classifier does.
-          const ifExists = state.cursor;
           const hasIfExists = (yield* take(state, words.ifExists)) !== undefined;
-          const only = (yield* take(state, words.only)) !== undefined;
-          const target = yield* decodeQualifiedName(names, state);
-          const star = state.cursor;
-          const hasStar = (yield* take(state, words.star)) !== undefined;
-          // The action's source nodes are those read from here, wrapped once it is complete.
-          const actionFrom = state.nodes.length;
-          const actionStart = (yield* tokenStart(state.cursor)).offset;
-          const [action, next] = yield* tokensAt(state.cursor, 2);
-          let columnAction: AlterTableColumnAction["_tag"] | undefined;
-          if (action === "ALTER") {
-            const probe = reader(state.cursor);
-            yield* take(probe, words.alter);
-            yield* take(probe, words.column);
-            if ((yield* take(probe, names.columnId)) !== undefined) {
-              columnAction = columnActionTag(yield* tokensAt(probe.cursor, 2));
-            }
-          }
-          if (
-            columnAction === undefined &&
-            action !== "DROP" &&
-            action !== "RENAME" &&
-            (action !== "ADD" || next === undefined || next === "EXCLUDE")
-          ) {
-            return yield* rejectAction(names, state);
-          }
-          if (hasIfExists) {
-            return yield* rejectAt(ifExists, unsupported("ALTER TABLE IF EXISTS"));
-          }
-          if (hasStar) {
-            return yield* rejectAt(star, unsupported("ALTER TABLE … *"));
-          }
-          /** The statement with `parsed`, which must be its only action. */
-          const complete = (parsed: AlterTableStatementAction) =>
+          const { only, value: target } = yield* decodeRelationExpr(
+            state,
+            decodeQualifiedName(names, state),
+          );
+          /** One action; a rename is a statement of its own, so it is neither listed nor followed by one. */
+          const readAction = (listed: boolean) =>
             Effect.gen(function* () {
-              wrapNodes(state, actionFrom, "AlterTableAction", actionStart);
-              if (yield* peek(state, comma)) {
-                return yield* rejectAt(state.cursor, unsupported("multiple ALTER TABLE actions"));
+              // The action's source nodes are those read from here, wrapped once it is complete.
+              const actionFrom = state.nodes.length;
+              const actionStart = (yield* tokenStart(state.cursor)).offset;
+              const [action, next] = yield* tokensAt(state.cursor, 2);
+              if (listed && (action === undefined || !isKeyword(action) || action === "RENAME")) {
+                return yield* rejectAt(state.cursor, "an ALTER TABLE action");
               }
-              return finish(state, {
-                _tag: "AlterTable" as const,
-                actions: [parsed],
-                ...(only ? { only: true as const } : {}),
-                ...(target.schema === undefined ? {} : { schema: target.schema }),
-                table: target.name,
-              });
-            });
-          /** Rejects `RESTRICT` and `CASCADE` after a `DROP` action. */
-          const behavior = (form: string) =>
-            Effect.gen(function* () {
-              for (const [word, name] of [
-                [words.cascade, "CASCADE"],
-                [words.restrict, "RESTRICT"],
-              ] as const) {
-                if (yield* peek(state, word)) {
-                  return yield* rejectAt(state.cursor, notYet(`ALTER TABLE … ${form} … ${name}`));
+              let columnAction: AlterTableColumnAction["_tag"] | undefined;
+              if (action === "ALTER") {
+                const probe = reader(state.cursor);
+                yield* take(probe, words.alter);
+                yield* take(probe, words.column);
+                if ((yield* take(probe, names.columnId)) !== undefined) {
+                  columnAction = columnActionTag(yield* tokensAt(probe.cursor, 2));
                 }
               }
-            });
-          const ifExistsOf = (form: string) =>
-            Effect.gen(function* () {
-              if (yield* peek(state, words.ifExists)) {
-                return yield* rejectAt(state.cursor, notYet(`ALTER TABLE … ${form} IF EXISTS`));
+              if (
+                columnAction === undefined &&
+                action !== "DROP" &&
+                action !== "RENAME" &&
+                (action !== "ADD" || next === undefined || next === "EXCLUDE")
+              ) {
+                return yield* rejectAction(names, state);
               }
+              /** `parsed`, wrapped in its source node. */
+              const complete = (parsed: AlterTableStatementAction) =>
+                Effect.sync(() => {
+                  wrapNodes(state, actionFrom, "AlterTableAction", actionStart);
+                  return parsed;
+                });
+              /** Rejects `RESTRICT` and `CASCADE` after a `DROP` action. */
+              const behavior = (form: string) =>
+                Effect.gen(function* () {
+                  for (const [word, name] of [
+                    [words.cascade, "CASCADE"],
+                    [words.restrict, "RESTRICT"],
+                  ] as const) {
+                    if (yield* peek(state, word)) {
+                      return yield* rejectAt(
+                        state.cursor,
+                        notYet(`ALTER TABLE … ${form} … ${name}`),
+                      );
+                    }
+                  }
+                });
+              const ifExistsOf = (form: string) =>
+                Effect.gen(function* () {
+                  if (yield* peek(state, words.ifExists)) {
+                    return yield* rejectAt(state.cursor, notYet(`ALTER TABLE … ${form} IF EXISTS`));
+                  }
+                });
+              const columnKeyword = Effect.gen(function* () {
+                return (yield* take(state, words.column)) === undefined
+                  ? {}
+                  : { columnKeyword: true as const };
+              });
+              if (columnAction !== undefined) {
+                return yield* complete(yield* decodeColumnAction(state, columnAction));
+              }
+              if (action === "DROP") {
+                yield* take(state, words.drop);
+                if (next === "CONSTRAINT") {
+                  yield* take(state, words.constraint);
+                  yield* ifExistsOf("DROP CONSTRAINT");
+                  const name = yield* need(state, names.columnId);
+                  yield* behavior("DROP CONSTRAINT");
+                  return yield* complete({ _tag: "DropConstraint", name });
+                }
+                const keywordWritten = yield* columnKeyword;
+                yield* ifExistsOf("DROP COLUMN");
+                const column = yield* need(state, names.columnId);
+                yield* behavior("DROP COLUMN");
+                return yield* complete({ _tag: "DropColumn", column, ...keywordWritten });
+              }
+              if (action === "RENAME") {
+                yield* take(state, words.rename);
+                if ((yield* take(state, words.to)) !== undefined) {
+                  const renamed = yield* need(state, names.columnId);
+                  return yield* complete({ _tag: "RenameTable", target: renamed });
+                }
+                if ((yield* take(state, words.constraint)) !== undefined) {
+                  const name = yield* need(state, names.columnId);
+                  yield* need(state, words.to);
+                  const renamed = yield* need(state, names.columnId);
+                  return yield* complete({ _tag: "RenameConstraint", name, target: renamed });
+                }
+                const keywordWritten = yield* columnKeyword;
+                const column = yield* need(state, names.columnId);
+                yield* need(state, words.to);
+                const renamed = yield* need(state, names.columnId);
+                return yield* complete({
+                  _tag: "RenameColumn",
+                  column,
+                  ...keywordWritten,
+                  target: renamed,
+                });
+              }
+              yield* take(state, words.add);
+              if (!constraintStarts.includes(next!)) {
+                const keywordWritten = yield* columnKeyword;
+                if (yield* peek(state, words.ifNotExists)) {
+                  return yield* rejectAt(
+                    state.cursor,
+                    notYet("ALTER TABLE … ADD COLUMN IF NOT EXISTS"),
+                  );
+                }
+                const column = yield* need(state, columnDefinition);
+                return yield* complete({ _tag: "AddColumn", column, ...keywordWritten });
+              }
+              // `UNIQUE USING INDEX idx` and `PRIMARY KEY USING INDEX idx` adopt an existing index.
+              const probe = reader(state.cursor);
+              if ((yield* take(probe, words.constraint)) !== undefined) {
+                yield* take(probe, names.columnId);
+              }
+              if (
+                (yield* take(probe, words.unique)) !== undefined ||
+                (yield* take(probe, words.primaryKey)) !== undefined
+              ) {
+                if (yield* peek(probe, words.usingIndex)) {
+                  return yield* rejectAt(probe.cursor, unsupported("USING INDEX"));
+                }
+              }
+              const constraint = yield* need(state, tableConstraint);
+              return yield* complete({ _tag: "AddConstraint", constraint });
             });
-          const columnKeyword = Effect.gen(function* () {
-            return (yield* take(state, words.column)) === undefined
-              ? {}
-              : { columnKeyword: true as const };
+          const actions: AlterTableStatementAction[] = [yield* readAction(false)];
+          for (;;) {
+            const last = actions[actions.length - 1]!;
+            const rename = last._tag.startsWith("Rename");
+            if (!(yield* peek(state, comma))) {
+              break;
+            }
+            if (rename) {
+              return yield* rejectAt(state.cursor, "the end of the statement");
+            }
+            yield* take(state, comma);
+            actions.push(yield* readAction(true));
+          }
+          return finish(state, {
+            _tag: "AlterTable" as const,
+            actions,
+            ...(hasIfExists ? { ifExists: true as const } : {}),
+            ...(only ? { only: true as const } : {}),
+            ...(target.schema === undefined ? {} : { schema: target.schema }),
+            table: target.name,
           });
-          if (columnAction !== undefined) {
-            return yield* complete(yield* decodeColumnAction(state, columnAction));
-          }
-          if (action === "DROP") {
-            yield* take(state, words.drop);
-            if (next === "CONSTRAINT") {
-              yield* take(state, words.constraint);
-              yield* ifExistsOf("DROP CONSTRAINT");
-              const name = yield* need(state, names.columnId);
-              yield* behavior("DROP CONSTRAINT");
-              return yield* complete({ _tag: "DropConstraint", name });
-            }
-            const keywordWritten = yield* columnKeyword;
-            yield* ifExistsOf("DROP COLUMN");
-            const column = yield* need(state, names.columnId);
-            yield* behavior("DROP COLUMN");
-            return yield* complete({ _tag: "DropColumn", column, ...keywordWritten });
-          }
-          if (action === "RENAME") {
-            yield* take(state, words.rename);
-            if ((yield* take(state, words.to)) !== undefined) {
-              const renamed = yield* need(state, names.columnId);
-              return yield* complete({ _tag: "RenameTable", target: renamed });
-            }
-            if ((yield* take(state, words.constraint)) !== undefined) {
-              const name = yield* need(state, names.columnId);
-              yield* need(state, words.to);
-              const renamed = yield* need(state, names.columnId);
-              return yield* complete({ _tag: "RenameConstraint", name, target: renamed });
-            }
-            const keywordWritten = yield* columnKeyword;
-            const column = yield* need(state, names.columnId);
-            yield* need(state, words.to);
-            const renamed = yield* need(state, names.columnId);
-            return yield* complete({
-              _tag: "RenameColumn",
-              column,
-              ...keywordWritten,
-              target: renamed,
-            });
-          }
-          yield* take(state, words.add);
-          if (!constraintStarts.includes(next!)) {
-            const keywordWritten = yield* columnKeyword;
-            if (yield* peek(state, words.ifNotExists)) {
-              return yield* rejectAt(
-                state.cursor,
-                notYet("ALTER TABLE … ADD COLUMN IF NOT EXISTS"),
-              );
-            }
-            const column = yield* need(state, columnDefinition);
-            return yield* complete({ _tag: "AddColumn", column, ...keywordWritten });
-          }
-          // `UNIQUE USING INDEX idx` and `PRIMARY KEY USING INDEX idx` adopt an existing index.
-          const probe = reader(state.cursor);
-          if ((yield* take(probe, words.constraint)) !== undefined) {
-            yield* take(probe, names.columnId);
-          }
-          if (
-            (yield* take(probe, words.unique)) !== undefined ||
-            (yield* take(probe, words.primaryKey)) !== undefined
-          ) {
-            if (yield* peek(probe, words.usingIndex)) {
-              return yield* rejectAt(probe.cursor, unsupported("USING INDEX"));
-            }
-          }
-          const constraint = yield* need(state, tableConstraint);
-          return yield* complete({ _tag: "AddConstraint", constraint });
         }),
       encode: (value) =>
         Effect.gen(function* () {
@@ -767,7 +781,7 @@ export const alterTableRule = ({
               ? { name: value.table }
               : { name: value.table, schema: value.schema },
           );
-          const head = `ALTER TABLE ${value.only === true ? "ONLY " : ""}${target}`;
+          const head = `ALTER TABLE ${value.ifExists === true ? "IF EXISTS " : ""}${value.only === true ? "ONLY " : ""}${target}`;
           const parts: string[] = [];
           for (const action of actions) {
             parts.push(yield* encodeAction(action));

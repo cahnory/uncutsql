@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **29.5%**. Of 1856 forms, 520 are covered, 58 partial and 1278 missing; 1041 of 3989 probes parse.
+Coverage: **29.7%**. Of 1856 forms, 526 are covered, 55 partial and 1275 missing; 1053 of 3989 probes parse.
 
-Modelled: **23.9%**. Of 3989 probes, 881 are modelled, 0 refused by design, 0 not modelled yet, 160 blocked by setup and 0 defects; 2948 do not parse.
+Modelled: **24.2%**. Of 3989 probes, 893 are modelled, 0 refused by design, 0 not modelled yet, 160 blocked by setup and 0 defects; 2936 do not parse.
 
 Rejection probes: the dialect refuses 49 of 49.
 
@@ -20,11 +20,11 @@ Model defects: none.
 | [CREATE TABLE: column constraints](#create-table-column-constraints) | 77.4% | 24 | 18 | 1 | 5 | 45 / 59 | 77.4% | 45 / 59 | 0 | 0 | 0 | 0 |
 | [CREATE TABLE: table constraints](#create-table-table-constraints) | 32.6% | 33 | 10 | 1 | 22 | 32 / 73 | 32.6% | 32 / 73 | 0 | 0 | 0 | 0 |
 | [CREATE TABLE AS](#create-table-as) | 100.0% | 13 | 13 | 0 | 0 | 27 / 27 | 92.3% | 25 / 27 | 0 | 0 | 2 | 0 |
-| [ALTER TABLE: forms](#alter-table-forms) | 6.7% | 5 | 0 | 1 | 4 | 1 / 11 | 6.7% | 1 / 11 | 0 | 0 | 0 | 0 |
-| [ALTER TABLE: columns](#alter-table-columns) | 54.2% | 28 | 12 | 6 | 10 | 40 / 76 | 54.2% | 40 / 76 | 0 | 0 | 0 | 0 |
-| [ALTER TABLE: constraints](#alter-table-constraints) | 8.7% | 11 | 0 | 3 | 8 | 5 / 34 | 8.7% | 5 / 34 | 0 | 0 | 0 | 0 |
+| [ALTER TABLE: forms](#alter-table-forms) | 70.0% | 5 | 3 | 1 | 1 | 8 / 11 | 70.0% | 8 / 11 | 0 | 0 | 0 | 0 |
+| [ALTER TABLE: columns](#alter-table-columns) | 56.0% | 28 | 13 | 5 | 10 | 42 / 76 | 56.0% | 42 / 76 | 0 | 0 | 0 | 0 |
+| [ALTER TABLE: constraints](#alter-table-constraints) | 14.8% | 11 | 1 | 2 | 8 | 7 / 34 | 14.8% | 7 / 34 | 0 | 0 | 0 | 0 |
 | [ALTER TABLE: triggers, rules and row security](#alter-table-triggers-rules-and-row-security) | 0.0% | 10 | 0 | 0 | 10 | 0 / 16 | 0.0% | 0 / 16 | 0 | 0 | 0 | 0 |
-| [ALTER TABLE: storage and ownership](#alter-table-storage-and-ownership) | 2.9% | 17 | 0 | 1 | 16 | 1 / 34 | 2.9% | 1 / 34 | 0 | 0 | 0 | 0 |
+| [ALTER TABLE: storage and ownership](#alter-table-storage-and-ownership) | 5.9% | 17 | 1 | 0 | 16 | 2 / 34 | 5.9% | 2 / 34 | 0 | 0 | 0 | 0 |
 | [ALTER TABLE: partitions](#alter-table-partitions) | 0.0% | 5 | 0 | 0 | 5 | 0 / 9 | 0.0% | 0 / 9 | 0 | 0 | 0 | 0 |
 | [DROP TABLE](#drop-table) | 33.3% | 3 | 1 | 0 | 2 | 3 / 7 | 33.3% | 3 / 7 | 0 | 0 | 0 | 0 |
 | [CREATE INDEX](#create-index) | 60.6% | 18 | 9 | 3 | 6 | 27 / 41 | 55.1% | 21 / 41 | 0 | 0 | 6 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 7.9% | 19 | 1 | 1 | 17 | 2 / 42 | 5.3% | 1 / 42 | 0 | 0 | 1 | 0 |
 | [SQL/JSON](#sqljson) | 0.0% | 37 | 0 | 0 | 37 | 0 / 139 | 0.0% | 0 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 41.4% | 122 | 50 | 1 | 71 | 71 / 160 | 41.4% | 71 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 29.5% | 1856 | 520 | 58 | 1278 | 1041 / 3989 | 23.9% | 881 / 3989 | 0 | 0 | 160 | 0 |
+| **All** | 29.7% | 1856 | 526 | 55 | 1275 | 1053 / 3989 | 24.2% | 893 / 3989 | 0 | 0 | 160 | 0 |
 
 ## CREATE TABLE
 
@@ -414,23 +414,16 @@ Model defects: none.
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
 | [ALTER TABLE … action](https://www.postgresql.org/docs/18/sql-altertable.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER TABLE … action [, ...]](https://www.postgresql.org/docs/18/sql-altertable.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER TABLE IF EXISTS](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-PARMS-IF-EXISTS) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER TABLE ONLY](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-PARMS-NAME) | partial | 1 / 3 | partial | 1 / 3 |
-| [ALTER TABLE name *](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-PARMS-NAME) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [ALTER TABLE … action [, ...]](https://www.postgresql.org/docs/18/sql-altertable.html) | partial | 1 / 2 | partial | 1 / 2 |
+| [ALTER TABLE IF EXISTS](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-PARMS-IF-EXISTS) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER TABLE ONLY](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-PARMS-NAME) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ALTER TABLE name *](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-PARMS-NAME) | covered | 2 / 2 | modelled | 2 / 2 |
 
 <details><summary>Probes not parsed yet</summary>
 
 - ALTER TABLE … action: `ALTER TABLE rel_t ALTER COLUMN b SET STATISTICS 10`
 - ALTER TABLE … action: `ALTER TABLE public.rel_t ALTER COLUMN b SET STATISTICS 20`
-- ALTER TABLE … action [, ...]: `ALTER TABLE rel_t ADD COLUMN c integer, DROP COLUMN b`
 - ALTER TABLE … action [, ...]: `ALTER TABLE rel_t ALTER COLUMN a SET NOT NULL, ALTER COLUMN b SET DEFAULT 'x', SET (fillfactor = 70)`
-- ALTER TABLE IF EXISTS: `ALTER TABLE IF EXISTS rel_t ADD COLUMN c integer`
-- ALTER TABLE IF EXISTS: `ALTER TABLE IF EXISTS rel_missing ADD COLUMN c integer`
-- ALTER TABLE ONLY: `ALTER TABLE ONLY (rel_t) ALTER COLUMN b SET DEFAULT 'y'`
-- ALTER TABLE ONLY: `ALTER TABLE IF EXISTS ONLY rel_t ALTER COLUMN b DROP DEFAULT`
-- ALTER TABLE name *: `ALTER TABLE rel_t * ALTER COLUMN b SET DEFAULT 'x'`
-- ALTER TABLE name *: `ALTER TABLE IF EXISTS rel_t * ALTER COLUMN b DROP DEFAULT`
 
 </details>
 
@@ -465,7 +458,7 @@ Model defects: none.
 | [ALTER TABLE … ALTER [ COLUMN ] … RESET ( attribute_option )](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-ATTRIBUTE-OPTION) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [ALTER TABLE … ALTER [ COLUMN ] … SET STORAGE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-STORAGE) | missing | 0 / 5 | not modelled | 0 / 5 |
 | [ALTER TABLE … ALTER [ COLUMN ] … SET COMPRESSION](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-COMPRESSION) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER TABLE … RENAME [ COLUMN ]](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-RENAME) | partial | 2 / 4 | partial | 2 / 4 |
+| [ALTER TABLE … RENAME [ COLUMN ]](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-RENAME) | covered | 4 / 4 | modelled | 4 / 4 |
 
 <details><summary>Probes not parsed yet</summary>
 
@@ -503,8 +496,6 @@ Model defects: none.
 - ALTER TABLE … ALTER [ COLUMN ] … SET STORAGE: `ALTER TABLE rel_t ALTER b SET STORAGE DEFAULT`
 - ALTER TABLE … ALTER [ COLUMN ] … SET COMPRESSION: `ALTER TABLE rel_t ALTER COLUMN b SET COMPRESSION pglz`
 - ALTER TABLE … ALTER [ COLUMN ] … SET COMPRESSION: `ALTER TABLE rel_t ALTER b SET COMPRESSION default`
-- ALTER TABLE … RENAME [ COLUMN ]: `ALTER TABLE IF EXISTS ONLY rel_t RENAME COLUMN b TO c`
-- ALTER TABLE … RENAME [ COLUMN ]: `ALTER TABLE rel_t * RENAME b TO c`
 
 </details>
 
@@ -522,7 +513,7 @@ Model defects: none.
 | [ALTER TABLE … ALTER CONSTRAINT … INHERIT \| NO INHERIT](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ALTER-CONSTRAINT-INHERIT) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [ALTER TABLE … VALIDATE CONSTRAINT](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-VALIDATE-CONSTRAINT) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [ALTER TABLE … DROP CONSTRAINT](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DROP-CONSTRAINT) | partial | 1 / 5 | partial | 1 / 5 |
-| [ALTER TABLE … RENAME CONSTRAINT](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-RENAME) | partial | 1 / 3 | partial | 1 / 3 |
+| [ALTER TABLE … RENAME CONSTRAINT](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-RENAME) | covered | 3 / 3 | modelled | 3 / 3 |
 
 <details><summary>Probes not parsed yet</summary>
 
@@ -553,8 +544,6 @@ Model defects: none.
 - ALTER TABLE … DROP CONSTRAINT: `ALTER TABLE rel_t DROP CONSTRAINT IF EXISTS rel_t_missing`
 - ALTER TABLE … DROP CONSTRAINT: `ALTER TABLE rel_t DROP CONSTRAINT rel_t_ck RESTRICT`
 - ALTER TABLE … DROP CONSTRAINT: `ALTER TABLE rel_t DROP CONSTRAINT rel_t_ck CASCADE`
-- ALTER TABLE … RENAME CONSTRAINT: `ALTER TABLE IF EXISTS ONLY rel_t RENAME CONSTRAINT rel_t_ck TO rel_t_ck3`
-- ALTER TABLE … RENAME CONSTRAINT: `ALTER TABLE rel_t * RENAME CONSTRAINT rel_t_ck TO rel_t_ck4`
 
 </details>
 
@@ -612,7 +601,7 @@ Model defects: none.
 | [ALTER TABLE … NOT OF](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-NOT-OF) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [ALTER TABLE … OWNER TO](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-OWNER-TO) | missing | 0 / 4 | not modelled | 0 / 4 |
 | [ALTER TABLE … REPLICA IDENTITY](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-REPLICA-IDENTITY) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [ALTER TABLE … RENAME TO](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-RENAME) | partial | 1 / 2 | partial | 1 / 2 |
+| [ALTER TABLE … RENAME TO](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-RENAME) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER TABLE … SET SCHEMA](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-SCHEMA) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [ALTER TABLE ALL IN TABLESPACE … SET TABLESPACE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-TABLESPACE) | missing | 0 / 4 | not modelled | 0 / 4 |
 
@@ -644,7 +633,6 @@ Model defects: none.
 - ALTER TABLE … REPLICA IDENTITY: `ALTER TABLE rel_t REPLICA IDENTITY USING INDEX rel_t_ui`
 - ALTER TABLE … REPLICA IDENTITY: `ALTER TABLE rel_t REPLICA IDENTITY FULL`
 - ALTER TABLE … REPLICA IDENTITY: `ALTER TABLE rel_t REPLICA IDENTITY NOTHING`
-- ALTER TABLE … RENAME TO: `ALTER TABLE IF EXISTS public.rel_t RENAME TO rel_t3`
 - ALTER TABLE … SET SCHEMA: `ALTER TABLE rel_t SET SCHEMA rel_s`
 - ALTER TABLE … SET SCHEMA: `ALTER TABLE IF EXISTS rel_t SET SCHEMA rel_s`
 - ALTER TABLE ALL IN TABLESPACE … SET TABLESPACE: `ALTER TABLE ALL IN TABLESPACE pg_default SET TABLESPACE pg_default`
