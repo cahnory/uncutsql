@@ -91,15 +91,6 @@ Status: ✅ Done. The query and data statement sections had no defect and no `No
 
 **Status:** Done 2026-12-12. Docs, ADR 0053 and README updated; changesets: `@uncutsql/core` (existing) and `@uncutsql/sqlite` (the only packages whose `src` changed). `pnpm coverage:syntax` takes 2.57 s (median of three, darwin arm64), within 3 s. Speed budgets: `pnpm bench:dialects` with default parameters, base `3a315645` (parent of the ADR 0055 acceptance commit) and HEAD alternating in one session (Apple M1 Pro, node v24.22.3); medians in ms, run 1 / run 2; all within the 1.25 limit.
 
-| Measure                          | Base            | HEAD            | Ratio       |
-| -------------------------------- | --------------- | --------------- | ----------- |
-| SQLite synthetic `parse`         | 665.8 / 677.5   | 700.5 / 682.9   | 1.05 / 1.01 |
-| SQLite synthetic `analyzeSchema` | 1141.5 / 1116.7 | 1159.2 / 1169.1 | 1.02 / 1.05 |
-| SQLite demo `parse` sum          | 7.802 / 7.871   | 8.739 / 8.046   | 1.12 / 1.02 |
-| PostgreSQL synthetic `parse`     | 61.6 / 52.6     | 52.2 / 56.7     | 0.85 / 1.08 |
-| PostgreSQL synthetic `analyze`   | 67.5 / 67.0     | 66.3 / 69.1     | 0.98 / 1.03 |
-| PostgreSQL fixtures `parse` sum  | 42.1 / 41.6     | 40.8 / 42.4     | 0.97 / 1.02 |
-
 **Acceptance:** docs describe the measure; checks pass; the roadmap is closed.
 
 ## Later, out of scope
