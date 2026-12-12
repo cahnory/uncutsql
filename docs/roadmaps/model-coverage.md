@@ -23,7 +23,7 @@ This roadmap builds the measure for both dialects, makes SQLite 100% modelled (i
 | MCV-01 | Docs       | —          | ADR accepted, replay entry point chosen, time budget | Low             | ✅ Done    |
 | MCV-02 | Harness    | MCV-01     | Per-probe model outcome, both dialects               | Medium          | ✅ Done    |
 | MCV-03 | Harness    | MCV-02     | Modelled column in the reports, `--check`            | Low–medium      | ✅ Done    |
-| MCV-04 | SQLite     | MCV-03     | SQLite 100% modelled                                 | Medium          | ⏳ Pending |
+| MCV-04 | SQLite     | MCV-03     | SQLite 100% modelled                                 | Medium          | ✅ Done    |
 | MCV-05 | PostgreSQL | MCV-03     | PostgreSQL defects fixed, figure published           | Medium          | ⏳ Pending |
 | MCV-06 | Docs / all | MCV-04, 05 | Documentation, ADR 0053 consequence closed, release  | Low             | ⏳ Pending |
 
@@ -61,10 +61,10 @@ Status: ✅ Done. Both reports render the Modelled figures and lists; the run is
 
 ### MCV-04 — SQLite 100% modelled
 
-- [ ] Fix every SQLite defect and `NotModelledYet` the report lists, each with tests, in the dialect (never in the catalog, invariant 7). A form whose modelling needs a decision no ADR covers returns rescope with the options.
-- [ ] Fix setups that do not replay only when the dialect is at fault.
+- [x] Fix every SQLite defect and `NotModelledYet` the report lists, each with tests, in the dialect (never in the catalog, invariant 7). A form whose modelling needs a decision no ADR covers returns rescope with the options.
+- [x] Fix setups that do not replay only when the dialect is at fault.
 
-Status: `CREATE TABLE … AS` modelled (MCV-04-1), see [`libs/sqlite/DEVELOPMENT.md`](../../libs/sqlite/DEVELOPMENT.md#create-table--as-mcv-04-1). `IgnoredIfNotExists` counts as refused by design (MCV-04-2, ADR 0055 Decision 1.2 with ADR 0036).
+Status: `CREATE TABLE … AS` modelled (MCV-04-1), see [`libs/sqlite/DEVELOPMENT.md`](../../libs/sqlite/DEVELOPMENT.md#create-table--as-mcv-04-1). `IgnoredIfNotExists` counts as refused by design (MCV-04-2, ADR 0055 Decision 1.2 with ADR 0036). Transaction probes replay as one migration document (MCV-04-4). SQLite Modelled: 92.3%, 794 of 855 probes (789 modelled, 5 refused by design), 0 defects; the rest are ATTACH/DETACH, virtual table forms and probes blocked by their setups.
 
 Decisions 2026-12-12: transaction probes whose setup leaves a transaction or savepoint open replay setup and probe as one migration document (ADR 0055 Decision 2.2). `ATTACH`/`DETACH` and virtual tables wait for a decision on what UncutSQL manages (see Later); their probes and the probes their setups block are out of this milestone. How: a catalog field `openTransaction` checked on node:sqlite and a `oneDocument` option of `replayProbe` ([DEVELOPMENT.md](../../apps/syntax-coverage/DEVELOPMENT.md#one-document-replay-adr-0055-decision-22)).
 

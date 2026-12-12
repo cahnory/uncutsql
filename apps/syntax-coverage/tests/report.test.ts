@@ -4,7 +4,7 @@ import { test } from "node:test";
 
 import { analyzeCatalog, statusOf } from "../src/analyze.ts";
 import type { ItemResult, ProbeModel } from "../src/analyze.ts";
-import type { Catalog } from "../src/catalog.ts";
+import type { Catalog, Item } from "../src/catalog.ts";
 import { catalogProblems } from "../src/catalog.ts";
 import { renderReport } from "../src/render.ts";
 import { sqliteFailures } from "../src/sqlite-native.ts";
@@ -264,5 +264,26 @@ test("the report counts the Modelled share and lists the probes that are not mod
   assert.match(
     text,
     /<summary>Refused by design<\/summary>\n\n- B: `p5` — OpaqueStatement: by design\n/,
+  );
+});
+
+test("openTransaction needs a setup and must match the engine", () => {
+  const catalogOf = (item: Omit<Item, "form" | "reference">): Catalog => ({
+    ...sample,
+    sections: [{ items: [{ form: "T", reference: "r", ...item }], title: "S" }],
+  });
+  assert.deepEqual(catalogProblems(catalogOf({ openTransaction: true, probes: ["COMMIT;"] })), [
+    "openTransaction without setup in S / T",
+  ]);
+  assert.deepEqual(
+    sqliteFailures(catalogOf({ openTransaction: true, probes: ["COMMIT;"], setup: "BEGIN;" })),
+    [],
+  );
+  assert.deepEqual(sqliteFailures(catalogOf({ probes: ["COMMIT;"], setup: "BEGIN;" })), [
+    "S / T: the setup leaves a transaction open but openTransaction is not set in COMMIT;",
+  ]);
+  assert.deepEqual(
+    sqliteFailures(catalogOf({ openTransaction: true, probes: ["SELECT 1;"], setup: "SELECT 1;" })),
+    ["S / T: openTransaction is set but the setup leaves no transaction open in SELECT 1;"],
   );
 });

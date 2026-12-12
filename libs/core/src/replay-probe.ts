@@ -36,15 +36,40 @@ const split = (error: SchemaDiffError): ProbeReplay => {
     : { _tag: "Replayed", diagnostics: diagnostics.filter((item) => !inSetup(item)), flows: [] };
 };
 
+/** Replays one combined AST: its flows, or the failure of `toDatabaseSchema` or `toDataFlow`. */
+const replayAst = <Ast, Plan, E extends Error, R>(dialect: Dialect<Ast, Plan, E, R>, ast: Ast) =>
+  Effect.gen(function* () {
+    const structure = yield* Effect.result(
+      dialect.toDatabaseSchema(ast, "after", { onDataStatement: () => {} }),
+    );
+    if (Result.isFailure(structure)) {
+      return Result.fail(structure.failure);
+    }
+    if (!dialect.toDataFlow) {
+      return Result.succeed<readonly StatementFlow[]>([]);
+    }
+    return yield* Effect.result(dialect.toDataFlow(ast));
+  });
+
+/** The failure as an outcome through `outcome` when it is a replay error, else propagated. */
+const orPropagate = <E extends Error>(
+  failure: E,
+  outcome: (error: SchemaDiffError) => ProbeReplay,
+): Effect.Effect<ProbeReplay, E> =>
+  failure instanceof SchemaDiffError ? Effect.succeed(outcome(failure)) : Effect.fail(failure);
+
 /**
  * Replays `probe` after `setup` as the CLI replays a chain: the setup is schema document 0, the
  * probe migration document 1, data statements lowered to flows (ADR 0055 Decision 2). An empty
- * `setup` stands for none. Adds no dialect behaviour.
+ * `setup` stands for none. With `oneDocument`, for a setup that leaves a transaction open, the
+ * setup alone is replayed, then setup and probe as one document (Decision 2.2). Adds no dialect
+ * behaviour.
  */
 export const replayProbe = <Ast, Plan, E extends Error, R>(
   dialect: Dialect<Ast, Plan, E, R>,
   setup: string,
   probe: string,
+  options?: { readonly oneDocument?: boolean },
 ): Effect.Effect<ProbeReplay, E | Error, R> =>
   Effect.gen(function* () {
     const setupAst = yield* Effect.result(dialect.parse(setup));
@@ -62,27 +87,41 @@ export const replayProbe = <Ast, Plan, E extends Error, R>(
         }),
       );
     }
+    if (options?.oneDocument) {
+      const alone = yield* replayAst(dialect, dialect.combineSchemas([setupAst.success]));
+      if (Result.isFailure(alone)) {
+        return yield* orPropagate(alone.failure, (error) => ({
+          _tag: "SetupFailed",
+          diagnostics: [...error.diagnostics].sort(compareLocations),
+        }));
+      }
+      const together = yield* Effect.result(dialect.parse(`${setup}\n${probe}`));
+      if (Result.isFailure(together)) {
+        return { _tag: "ProbeUnparsed", message: together.failure.message } as const;
+      }
+      const whole = yield* replayAst(dialect, dialect.combineSchemas([together.success]));
+      if (Result.isFailure(whole)) {
+        return yield* orPropagate(whole.failure, (error) => ({
+          _tag: "Replayed",
+          diagnostics: [...error.diagnostics].sort(compareLocations),
+          flows: [],
+        }));
+      }
+      const before = new Set(alone.success.map((flow) => flow.statement));
+      return {
+        _tag: "Replayed",
+        diagnostics: [],
+        flows: whole.success.filter((flow) => !before.has(flow.statement)),
+      } as const;
+    }
     const combined = dialect.combineSchemas([setupAst.success, probeAst.success]);
-    const structure = yield* Effect.result(
-      dialect.toDatabaseSchema(combined, "after", { onDataStatement: () => {} }),
-    );
-    if (Result.isFailure(structure)) {
-      return structure.failure instanceof SchemaDiffError
-        ? split(structure.failure)
-        : yield* Effect.fail(structure.failure);
-    }
-    if (!dialect.toDataFlow) {
-      return { _tag: "Replayed", diagnostics: [], flows: [] } as const;
-    }
-    const flows = yield* Effect.result(dialect.toDataFlow(combined));
-    if (Result.isFailure(flows)) {
-      return flows.failure instanceof SchemaDiffError
-        ? split(flows.failure)
-        : yield* Effect.fail(flows.failure);
+    const replayed = yield* replayAst(dialect, combined);
+    if (Result.isFailure(replayed)) {
+      return yield* orPropagate(replayed.failure, split);
     }
     return {
       _tag: "Replayed",
       diagnostics: [],
-      flows: flows.success.filter((flow) => (flow.document ?? 0) === 1),
+      flows: replayed.success.filter((flow) => (flow.document ?? 0) === 1),
     } as const;
   });

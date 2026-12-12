@@ -37,7 +37,7 @@ Decided 2026-12-12 (model coverage roadmap, MCV-04).
 
 ## Catalog fields
 
-See `src/catalog.ts`. `setup` runs before each probe and is never parsed. `cleanup` (PostgreSQL) runs on the admin database after each probe, for cluster-wide objects such as roles; their names start with `cov_`. `rejects` lists the form's rejection probes, one statement each, run after the same `setup`: on SQLite each must fail to prepare, on PostgreSQL each must fail when run. `skipNative` gives the reason a probe cannot run on the engine here (a file path, an unavailable extension); the reports count those probes. No two probes or rejection probes of a catalog may have the same text.
+See `src/catalog.ts`. `setup` runs before each probe and is never parsed. `cleanup` (PostgreSQL) runs on the admin database after each probe, for cluster-wide objects such as roles; their names start with `cov_`. `rejects` lists the form's rejection probes, one statement each, run after the same `setup`: on SQLite each must fail to prepare, on PostgreSQL each must fail when run. `skipNative` gives the reason a probe cannot run on the engine here (a file path, an unavailable extension); the reports count those probes. No two probes or rejection probes of a catalog may have the same text. `openTransaction: true` states that the `setup` leaves a transaction or savepoint open: setup and probe then replay as one document, and the SQLite native check fails when `isTransaction` disagrees ([One-document replay](#one-document-replay-adr-0055-decision-22)).
 
 ## Layout
 

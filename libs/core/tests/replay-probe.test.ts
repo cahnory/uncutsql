@@ -164,3 +164,82 @@ test("a dialect without combineSchemas fails", () => {
     "Dialect stub does not support multipart schemas",
   );
 });
+
+/** An AST is its text; `toDatabaseSchema` and `toDataFlow` answer by what the text contains. */
+const documentDialect = (failures: {
+  readonly alone?: DiffDiagnostic[];
+  readonly whole?: DiffDiagnostic[];
+}): Dialect<string, never, Error, never> =>
+  ({
+    combineSchemas: (parts: readonly string[]) => parts.join("\n"),
+    name: "stub",
+    parse: (source: string) =>
+      source.includes("BAD")
+        ? Effect.fail(new StubParseError({ message: `cannot parse ${source}` }))
+        : Effect.succeed(source),
+    toDatabaseSchema: () => Effect.succeed({ tables: [] } as unknown as DatabaseSchema),
+    toDataFlow: (ast: string) => {
+      const diagnostics = ast.includes("\n") ? failures.whole : failures.alone;
+      return diagnostics
+        ? Effect.fail(new SchemaDiffError({ diagnostics }))
+        : Effect.succeed(ast.split("\n").map((_, index) => flow(0, index)));
+    },
+  }) as unknown as Dialect<string, never, Error, never>;
+
+const oneDocument = (dialect: Dialect<string, never, Error, never>, setup = "S", probe = "P") => {
+  const result = Effect.runSync(
+    Effect.result(replayProbe(dialect, setup, probe, { oneDocument: true })),
+  );
+  assert.equal(result._tag, "Success");
+  return result._tag === "Success" ? result.success : (undefined as never);
+};
+
+test("oneDocument: the flows are those of the probe's statements", () => {
+  assert.deepEqual(oneDocument(documentDialect({}), "S", "P"), {
+    _tag: "Replayed",
+    diagnostics: [],
+    flows: [flow(0, 1)],
+  });
+});
+
+test("oneDocument: a setup that fails alone is SetupFailed", () => {
+  const items = [diagnostic(1, 0, "b"), diagnostic(0, 0, "a")];
+  assert.deepEqual(oneDocument(documentDialect({ alone: items })), {
+    _tag: "SetupFailed",
+    diagnostics: [items[1], items[0]],
+  });
+});
+
+test("oneDocument: a diagnostic of the combined document is Replayed", () => {
+  const items = [diagnostic(1, 0, "b"), diagnostic(0, 0, "a")];
+  assert.deepEqual(oneDocument(documentDialect({ whole: items })), {
+    _tag: "Replayed",
+    diagnostics: [items[1], items[0]],
+    flows: [],
+  });
+});
+
+test("oneDocument: unparsed texts keep their outcomes", () => {
+  const dialect = documentDialect({});
+  assert.equal(oneDocument(dialect, "BAD", "P")._tag, "SetupUnparsed");
+  assert.equal(oneDocument(dialect, "S", "BAD")._tag, "ProbeUnparsed");
+  const together: Dialect<string, never, Error, never> = {
+    ...dialect,
+    parse: (source: string) =>
+      source.includes("\n")
+        ? Effect.fail(new StubParseError({ message: "combined" }))
+        : Effect.succeed(source),
+  } as never;
+  assert.deepEqual(oneDocument(together), { _tag: "ProbeUnparsed", message: "combined" });
+});
+
+test("without oneDocument the setup and the probe are two documents", () => {
+  const items = [diagnostic(0, 1, "probe")];
+  const dialect = documentDialect({ whole: items });
+  const result = Effect.runSync(Effect.result(replayProbe(dialect, "S", "P")));
+  assert.deepEqual(result._tag === "Success" ? result.success : undefined, {
+    _tag: "Replayed",
+    diagnostics: items,
+    flows: [],
+  });
+});

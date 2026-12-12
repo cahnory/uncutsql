@@ -56,16 +56,17 @@ const parsers = {
   sqlite: (sql: string) => sqlite.parse(sql),
 } satisfies Record<Catalog["dialect"], (sql: string) => Effect.Effect<unknown, unknown>>;
 
-const replayers = {
-  postgresql: (setup: string, probe: string) => replayProbe(postgresql, setup, probe),
-  sqlite: (setup: string, probe: string) => replayProbe(sqlite, setup, probe),
-} satisfies Record<
-  Catalog["dialect"],
-  (setup: string, probe: string) => Effect.Effect<ProbeReplay, Error>
->;
-
 /** The effect of replaying `probe` after `setup`, by the entry point of the dialect. */
-type Replay = (setup: string, probe: string) => Effect.Effect<ProbeReplay, Error>;
+type Replay = (
+  setup: string,
+  probe: string,
+  options?: { readonly oneDocument?: boolean },
+) => Effect.Effect<ProbeReplay, Error>;
+
+const replayers = {
+  postgresql: (setup, probe, options) => replayProbe(postgresql, setup, probe, options),
+  sqlite: (setup, probe, options) => replayProbe(sqlite, setup, probe, options),
+} satisfies Record<Catalog["dialect"], Replay>;
 
 const failureOf = (error: unknown): ProbeModel => {
   const tag = (error as { _tag?: unknown } | null)?._tag;
@@ -112,9 +113,13 @@ const classify = (replay: ProbeReplay): ProbeModel => {
 };
 
 /** Replays one probe; a failure or a defect is its outcome, so one probe never stops a run. */
-const replayOutcome = (replay: Replay, setup: string, probe: string): ProbeModel => {
+const replayOutcome = (replay: Replay, item: Item, probe: string): ProbeModel => {
   try {
-    const result = Effect.runSync(Effect.result(replay(setup, probe)));
+    const result = Effect.runSync(
+      Effect.result(
+        replay(item.setup ?? "", probe, item.openTransaction ? { oneDocument: true } : undefined),
+      ),
+    );
     return Result.isSuccess(result) ? classify(result.success) : failureOf(result.failure);
   } catch (error) {
     return failureOf(error);
@@ -131,7 +136,7 @@ const modelOf = (item: Item, parsed: readonly boolean[], replay: Replay): readon
     if (blocked) {
       return blocked;
     }
-    const model = replayOutcome(replay, item.setup ?? "", probe);
+    const model = replayOutcome(replay, item, probe);
     if (model.outcome === "blocked by setup") {
       blocked = model;
     }

@@ -16,6 +16,12 @@ const onDatabase = (
     if (item.setup !== undefined) {
       database.exec(item.setup);
     }
+    const open = database.isTransaction;
+    if (open !== (item.openTransaction === true)) {
+      return open
+        ? "the setup leaves a transaction open but openTransaction is not set"
+        : "openTransaction is set but the setup leaves no transaction open";
+    }
     return check(database);
   } catch (error) {
     return message(error);
