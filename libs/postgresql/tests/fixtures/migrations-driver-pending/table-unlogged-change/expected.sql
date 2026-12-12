@@ -1,0 +1,4 @@
+BEGIN;
+ALTER TABLE public.store SET UNLOGGED;
+ALTER TABLE public.cache SET LOGGED;
+COMMIT;

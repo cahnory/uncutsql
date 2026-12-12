@@ -34,12 +34,22 @@ type Native = (name: string, body: (t: TestContext) => Promise<void>) => void;
 
 const cases = new URL("../fixtures/migrations/", import.meta.url);
 
-/** Pair cases: every directory of `fixtures/migrations/` but `unsupported/`. */
-const pairCases = (): readonly string[] =>
-  globSync("*/after.sql", { cwd: cases })
+/**
+ * Pair cases: every directory of `fixtures/migrations/` but `unsupported/`, then those of
+ * `fixtures/migrations-driver-pending/`. The latter change what the driver does not read or run yet
+ * (unlogged tables, table properties alone), which its fixture tests would read from `migrations/`.
+ */
+const pairCases = (): readonly string[] => [
+  ...globSync("*/after.sql", { cwd: cases })
     .map((file) => file.slice(0, -"/after.sql".length))
     .filter((name) => name !== "unsupported")
-    .toSorted();
+    .toSorted(),
+  ...globSync("*/after.sql", {
+    cwd: new URL("../fixtures/migrations-driver-pending/", import.meta.url),
+  })
+    .map((file) => `../migrations-driver-pending/${file.slice(0, -"/after.sql".length)}`)
+    .toSorted(),
+];
 
 const optional = (url: URL): string | undefined =>
   existsSync(url) ? readFileSync(url, "utf8") : undefined;

@@ -54,6 +54,7 @@ import { defaultNamespace, predefinedNamespaces, predefinedOption } from "../mod
 import { includeOption, indexSyntax, termColumn } from "../model/indexes.ts";
 import { functionText } from "../model/labels.ts";
 import { defaultSyntax, integerLimits, sequenceSyntax } from "../model/sequences.ts";
+import { knownKeys, propertyActionsOf, unsupportedOptionKeys } from "../model/table-options.ts";
 import { columnSyntax, tableSyntax } from "../model/tables.ts";
 import { orderTriggers, triggerStatements } from "../model/triggers.ts";
 import { isMaterialized, rewriteReferences, viewSyntax } from "../model/views.ts";
@@ -117,6 +118,7 @@ import type {
   MigrationStep,
   MigrationWarning,
 } from "./plan.ts";
+import { namedIndex, propertyChanges } from "./table-properties.ts";
 import { columnNumberWarnings, copyColumn, tailNames } from "./tail.ts";
 import { generatedReaders, typeChangeAction, typeConversion } from "./type-change.ts";
 
@@ -815,6 +817,22 @@ const movesOnlyMigrated = (
   );
 };
 
+const propertyKeys = knownKeys.join(", ");
+
+/**
+ * The diagnostics of the options of a table that PostgreSQL tables do not have: a key that is not
+ * a table property, or a value of another shape (ADR 0056 Decision 6.4).
+ */
+const optionDiagnostics = (
+  identity: TableIdentity,
+  options: DatabaseTable["options"] | undefined,
+): readonly MigrationDiagnostic[] =>
+  unsupportedOptionKeys(options).map((key) => ({
+    code: "UnsupportedTableOption",
+    message: `Table ${label(identity)} has option ${key}, which a PostgreSQL table does not have; remove the option or use a table property (${propertyKeys})`,
+    table: qualified(identity),
+  }));
+
 /** The diagnostics of procedures this slice cannot lower. */
 const procedureDiagnostics = (
   procedure: MigrationProcedure,
@@ -876,28 +894,14 @@ const procedureDiagnostics = (
     case "ReplaceTrigger":
       return [...triggerDiagnostics(procedure.before), ...triggerDiagnostics(procedure.after)];
     case "CreateTable":
-      return Object.keys(procedure.table.options ?? {}).length
-        ? [
-            {
-              code: "UnsupportedTableOption",
-              message: `Table ${label(procedure.table.identity)} has options, which a PostgreSQL model does not have; remove the option`,
-              table: qualified(procedure.table.identity),
-            },
-          ]
-        : [];
+      return optionDiagnostics(procedure.table.identity, procedure.table.options);
     case "RenameTable":
     case "AlterTable": {
       const table = qualified(procedure.after.identity);
-      return procedure.changes.flatMap((change): MigrationDiagnostic[] => {
+      return procedure.changes.flatMap((change): readonly MigrationDiagnostic[] => {
         switch (change._tag) {
           case "TableOptionsChanged":
-            return [
-              {
-                code: "UnsupportedTableOption",
-                message: `Table ${label(table)} changes options, which a PostgreSQL model does not have; remove the option`,
-                table,
-              },
-            ];
+            return optionDiagnostics(table, { ...change.before, ...change.after });
           case "ColumnOrderChanged":
             if (restoresOrder || movesOnlyMigrated(procedure, typeChanges, rebuilt)) {
               return [];
@@ -1420,6 +1424,14 @@ export const lowerMigration = (
     /** `[before table key, before column name]` of the defaults phase 6a drops. */
     const released = new Set<string>();
     const foreignKeyAdds: MigrationOperation[] = [];
+    /** Table properties (ADR 0056 Decision 2.4): before an index drop, in any order, after indexes. */
+    const releasedProperties: MigrationOperation[] = [];
+    const storageProperties: MigrationOperation[] = [];
+    const indexedProperties: MigrationOperation[] = [];
+    const persistenceChanges: {
+      readonly persistence: "LOGGED" | "UNLOGGED";
+      readonly table: TableIdentity;
+    }[] = [];
     const indexCreates: MigrationOperation[] = [];
     /** The drops and creations of the indexes of surviving tables, for `indexSteps`. */
     const droppedIndexInfo = new Map<MigrationOperation, IndexDrop>();
@@ -2525,6 +2537,24 @@ export const lowerMigration = (
         }
       }
 
+      // Table properties: a change of an index property runs before the index it names is dropped
+      // and after the one it names is created.
+      if (changes.some((change) => change._tag === "TableOptionsChanged")) {
+        const isKey = (item: Constraint) => item.kind === "PrimaryKey" || item.kind === "Unique";
+        const goneKeys = new Set(droppedConstraints.filter(isKey).map(originalName));
+        const addedKeys = new Set([...inline, ...addedConstraints].filter(isKey).map(nameOf));
+        const found = propertyChanges(beforeTable.options, afterTable.options, {
+          gone: (name) => droppedIndexes.has(name) || goneKeys.has(name),
+          recreated: (name) => createdIndexes.has(indexSlot(newId, name)) || addedKeys.has(name),
+        });
+        releasedProperties.push(...found.released.map((action) => on(oldId, action)));
+        storageProperties.push(...found.storage.map((action) => on(newId, action)));
+        indexedProperties.push(...found.indexed.map((action) => on(newId, action)));
+        if (found.persistence !== undefined) {
+          persistenceChanges.push({ persistence: found.persistence, table: newId });
+        }
+      }
+
       // Phase 9: drop columns (generated ones first), add columns, then alter columns. Columns
       // dropped in phase 6a are left out.
       const droppedColumns = [
@@ -2794,6 +2824,68 @@ export const lowerMigration = (
         redropped.add(JSON.stringify([resolvedTableKey(table), current]));
         createdConstraints.add(constraintSlot(table, String(item.properties["name"])));
         addedForeignKeys.push({ constraint: item, table });
+      }
+    }
+    // Phase 9d: a persistence change needs the tables a foreign key links in an order: PostgreSQL
+    // refuses a logged table that references an unlogged one. Referencing tables become unlogged
+    // first, referenced tables become logged first; foreign keys in a cycle are dropped and added
+    // again.
+    const persistenceOps: MigrationOperation[] = [];
+    for (const persistence of ["UNLOGGED", "LOGGED"] as const) {
+      const tables = persistenceChanges.filter((item) => item.persistence === persistence);
+      const keys = new Set(tables.map((item) => resolvedTableKey(item.table)));
+      const unlogging = persistence === "UNLOGGED";
+      const links = keptForeignKeys.flatMap((entry) => {
+        const from = resolvedTableKey(entry.table);
+        const to = resolvedTableKey({
+          name: String(entry.item.properties["table"]),
+          schema: String(entry.item.properties["schema"]),
+        });
+        const linked =
+          from !== to &&
+          keys.has(from) &&
+          keys.has(to) &&
+          !redropped.has(JSON.stringify([from, entry.current]));
+        // An edge goes from the table that changes first to the one that follows.
+        return linked ? [{ entry, first: unlogging ? from : to, next: unlogging ? to : from }] : [];
+      });
+      const pending = new Set(keys);
+      const ordered: string[] = [];
+      for (;;) {
+        const next = [...pending].find(
+          (key) => !links.some((link) => link.next === key && pending.has(link.first)),
+        );
+        if (next === undefined) {
+          break;
+        }
+        pending.delete(next);
+        ordered.push(next);
+      }
+      // What is left links tables in a cycle: its foreign keys are dropped and added again.
+      for (const { entry } of links.filter(
+        ({ first, next }) => pending.has(first) && pending.has(next),
+      )) {
+        foreignKeyDrops.push({
+          _tag: "AlterTable",
+          action: { _tag: "DropConstraint", name: entry.name },
+          table: entry.old,
+        });
+        foreignKeyAdds.push({
+          _tag: "AlterTable",
+          action: { _tag: "AddConstraint", constraint: yield* tableConstraintSyntax(entry.item) },
+          table: entry.table,
+        });
+        redropped.add(JSON.stringify([resolvedTableKey(entry.table), entry.current]));
+        createdConstraints.add(constraintSlot(entry.table, String(entry.item.properties["name"])));
+        addedForeignKeys.push({ constraint: entry.item, table: entry.table });
+      }
+      for (const key of [...ordered, ...pending]) {
+        const { table } = tables.find((item) => resolvedTableKey(item.table) === key)!;
+        persistenceOps.push({
+          _tag: "AlterTable",
+          action: { _tag: "SetPersistence", persistence },
+          table,
+        });
       }
     }
     // A dropped table's foreign key to a replaced column would block the drop of the old key.
@@ -3367,7 +3459,7 @@ export const lowerMigration = (
       });
     }
     // Phases 4 to 6: drop indexes, then foreign keys, then other constraints of surviving tables.
-    drop([...steps.drops, ...foreignKeyDrops, ...constraintDrops]);
+    drop([...releasedProperties, ...steps.drops, ...foreignKeyDrops, ...constraintDrops]);
     // Phase 6a: release what phases 7 to 9 would otherwise drop with an owner or hold: defaults
     // reading a removed sequence, owners of surviving sequences that are dropped or change, and
     // identities removed from surviving columns (ADR 0022 Decision 5); then the generations that
@@ -3529,6 +3621,8 @@ export const lowerMigration = (
     // Phase 9: column work on surviving tables, per table in model order.
     early.push(...expandColumns);
     operations.push(...earlyGenerations, ...columnWork);
+    // Phase 9d: table properties, persistence first (ordered by the foreign keys above).
+    operations.push(...persistenceOps, ...storageProperties);
     // Phase 9b: drop the removed functions, dependents first: phases 3 to 9 removed every
     // dependent the after model no longer has.
     yield* dropFunctions(new Set(lateFunctionDrops));
@@ -3606,8 +3700,45 @@ export const lowerMigration = (
           }),
         );
       }
+      // The owner, clustering and replica identity of a new table, once its indexes exist.
+      const properties = propertyActionsOf(table.options);
+      if ("actions" in properties) {
+        operations.push(
+          ...properties.actions.map((action): MigrationOperation => ({
+            _tag: "AlterTable",
+            action,
+            table: identity,
+          })),
+        );
+      }
     }
     operations.push(...steps.creates);
+    // A property that names an index builds on it: one built after COMMIT does not exist yet.
+    const afterCommit = new Set(
+      steps.laterCreates.map(({ definition }) =>
+        indexSlot(
+          { name: definition.table, schema: definition.schema ?? defaultNamespace },
+          definition.name,
+        ),
+      ),
+    );
+    for (const operation of indexedProperties) {
+      if (operation._tag !== "AlterTable") {
+        continue;
+      }
+      const index = namedIndex(operation.action);
+      if (index !== undefined && afterCommit.has(indexSlot(operation.table, index))) {
+        diagnostics.push({
+          code: "UnsatisfiableOrder",
+          message: `A property of ${label(operation.table)} names index ${index}, which is built after COMMIT with CONCURRENTLY; make the two changes in separate migrations`,
+          table: operation.table,
+        });
+      }
+    }
+    if (diagnostics.length) {
+      return yield* fail(diagnostics);
+    }
+    operations.push(...indexedProperties);
     for (const key of afterOrder) {
       if (viewCreates.has(key)) {
         const view = afterViews.get(key)!;

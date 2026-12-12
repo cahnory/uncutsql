@@ -3,6 +3,7 @@ import { Effect } from "effect";
 import { EncodeError } from "@uncutsql/codec";
 import type { TableIdentity } from "@uncutsql/core";
 
+import type { AlterTablePropertyAction } from "../codecs/alter-table.ts";
 import { encodeExtensionVersion } from "../codecs/create-extension.ts";
 import type { SequenceOption } from "../codecs/create-table/types.ts";
 import type { TypeName } from "../codecs/type-name.ts";
@@ -27,6 +28,19 @@ import type { TypeChangeAction } from "./type-change.ts";
  */
 
 const { columnId } = grammar.names;
+
+const propertyTags: ReadonlySet<string> = new Set<AlterTablePropertyAction["_tag"]>([
+  "ClusterOn",
+  "OwnerTo",
+  "ReplicaIdentity",
+  "ResetParameters",
+  "SetAccessMethod",
+  "SetParameters",
+  "SetPersistence",
+  "SetTablespace",
+  "SetWithoutCluster",
+  "SetWithoutOids",
+]);
 
 const name = (value: string) => columnId.encode(value);
 
@@ -113,8 +127,14 @@ const encodeSequenceAction = (
     }
   });
 
+/** Whether an action is a table property, which the codec of `ALTER TABLE` writes. */
+const isPropertyAction = (action: AlterTableAction): action is AlterTablePropertyAction =>
+  propertyTags.has(action._tag);
+
 /** The text after `ALTER TABLE s.t` of one action. */
-const encodeAction = (action: AlterTableAction): Effect.Effect<string, EncodeError> =>
+const encodeAction = (
+  action: Exclude<AlterTableAction, AlterTablePropertyAction>,
+): Effect.Effect<string, EncodeError> =>
   Effect.gen(function* () {
     if (action._tag === "AddColumn") {
       return `ADD COLUMN ${yield* grammar.columnDefinition.encode(action.column)}`;
@@ -229,6 +249,14 @@ const encodeOperation = (operation: MigrationOperation): Effect.Effect<string, E
       case "SetTableSchema":
         return `ALTER TABLE ${yield* qualified(operation.table)} SET SCHEMA ${yield* name(operation.schema)}`;
       case "AlterTable":
+        if (isPropertyAction(operation.action)) {
+          return yield* grammar.alterTable.encode({
+            _tag: "AlterTable",
+            actions: [operation.action],
+            schema: operation.table.schema ?? defaultNamespace,
+            table: operation.table.name,
+          });
+        }
         return `ALTER TABLE ${yield* qualified(operation.table)} ${yield* encodeAction(operation.action)}`;
       case "CreateIndex":
         return yield* grammar.createIndex.encode({ ...operation.definition, ifNotExists: false });

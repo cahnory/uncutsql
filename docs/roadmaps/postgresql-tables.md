@@ -34,18 +34,18 @@ Decided 2026-12-12 (Claude, under the user's delegation for the PostgreSQL roadm
 
 ## Milestones
 
-| ID     | Owner               | Depends on     | Deliverable                                                    | Relative effort | Status         |
-| ------ | ------------------- | -------------- | -------------------------------------------------------------- | --------------- | -------------- |
-| PGT-01 | Docs                | —              | ADR 0056 accepted, speed budget                                | Low             | ✅ Done        |
-| PGT-02 | PostgreSQL          | PGT-01         | `ALTER TABLE` statements, `IF EXISTS`, drops and `CASCADE`     | Medium–high     | ✅ Done        |
-| PGT-03 | Core / PostgreSQL   | PGT-02         | Table properties in the model, `diff` and `generate`           | High            | 🟡 In progress |
-| PGT-04 | PostgreSQL          | PGT-03         | Column properties, identity options, triggers and row security | Medium          | ⏳ Pending     |
-| PGT-05 | PostgreSQL          | PGT-02, PGT-03 | Constraints: validity, enforcement, `EXCLUDE`, temporal keys   | High            | ⏳ Pending     |
-| PGT-06 | PostgreSQL          | PGT-03         | Indexes and `ALTER INDEX`                                      | Medium          | ⏳ Pending     |
-| PGT-07 | PostgreSQL          | PGT-04, PGT-05 | Inheritance                                                    | High            | ⏳ Pending     |
-| PGT-08 | PostgreSQL / driver | PGT-06, PGT-07 | Partitions and partitioned indexes                             | High            | ⏳ Pending     |
-| PGT-09 | PostgreSQL          | PGT-04..06     | `LIKE` and typed tables                                        | Medium          | ⏳ Pending     |
-| PGT-10 | Harness / all       | PGT-02..09     | Rejection probes, 100%, documentation, release                 | Medium          | ⏳ Pending     |
+| ID     | Owner               | Depends on     | Deliverable                                                    | Relative effort | Status     |
+| ------ | ------------------- | -------------- | -------------------------------------------------------------- | --------------- | ---------- |
+| PGT-01 | Docs                | —              | ADR 0056 accepted, speed budget                                | Low             | ✅ Done    |
+| PGT-02 | PostgreSQL          | PGT-01         | `ALTER TABLE` statements, `IF EXISTS`, drops and `CASCADE`     | Medium–high     | ✅ Done    |
+| PGT-03 | Core / PostgreSQL   | PGT-02         | Table properties in the model, `diff` and `generate`           | High            | ✅ Done    |
+| PGT-04 | PostgreSQL          | PGT-03         | Column properties, identity options, triggers and row security | Medium          | ⏳ Pending |
+| PGT-05 | PostgreSQL          | PGT-02, PGT-03 | Constraints: validity, enforcement, `EXCLUDE`, temporal keys   | High            | ⏳ Pending |
+| PGT-06 | PostgreSQL          | PGT-03         | Indexes and `ALTER INDEX`                                      | Medium          | ⏳ Pending |
+| PGT-07 | PostgreSQL          | PGT-04, PGT-05 | Inheritance                                                    | High            | ⏳ Pending |
+| PGT-08 | PostgreSQL / driver | PGT-06, PGT-07 | Partitions and partitioned indexes                             | High            | ⏳ Pending |
+| PGT-09 | PostgreSQL          | PGT-04..06     | `LIKE` and typed tables                                        | Medium          | ⏳ Pending |
+| PGT-10 | Harness / all       | PGT-02..09     | Rejection probes, 100%, documentation, release                 | Medium          | ⏳ Pending |
 
 ```mermaid
 flowchart TD
@@ -60,8 +60,7 @@ flowchart TD
     T8 & T9 --> T10[PGT-10 Rejection probes, 100%, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class T1,T2 done
-    class T3 active
+    class T1,T2,T3 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -104,9 +103,9 @@ PGT-02-4 and PGT-02-5 done: drops with `IF EXISTS`, `DROP INDEX` lists, `RESTRIC
 - [x] `CREATE [UNLOGGED] TABLE … USING method`, `WITH (…)`, `WITHOUT OIDS`, `TABLESPACE`, every trailing clause together; `CREATE TABLE … AS` and `SELECT … INTO` take the same effect (Decision 2.6).
 - [x] `ALTER TABLE … SET LOGGED | UNLOGGED`, `SET ACCESS METHOD`, `SET TABLESPACE`, `SET (…)`, `RESET (…)`, `SET WITHOUT OIDS`, `CLUSTER ON`, `SET WITHOUT CLUSTER`, `REPLICA IDENTITY`, `OWNER TO`, `SET SCHEMA`, `ALTER TABLE ALL IN TABLESPACE … [OWNED BY …] SET TABLESPACE [NOWAIT]` (Decision 3).
 - [x] Temporary tables: `GLOBAL` and `LOCAL`, `ON COMMIT PRESERVE ROWS | DELETE ROWS` on the temporary entry; `ON COMMIT DELETE ROWS` empties the table at `COMMIT` in the data-flow model (Decision 2.7).
-- [ ] `generate`: `TableOptionsChanged` lowers to the `ALTER TABLE` actions; a new table writes its properties in `CREATE TABLE`. `UnsupportedTableOption` is kept for Decision 6.4 only, its message reworded. Migration fixtures for each property, up and down, applied natively.
+- [x] `generate`: `TableOptionsChanged` lowers to the `ALTER TABLE` actions; a new table writes its properties in `CREATE TABLE`. `UnsupportedTableOption` is kept for Decision 6.4 only, its message reworded. Migration fixtures for each property, up and down, applied natively.
 
-Status: PGT-03-1 recorded the PGT-03 decisions in ADR 0056 (owner words as the default owner, default access method, properties that name an index, unknown option keys, added refusals) and the table property keys in `libs/postgresql/DEVELOPMENT.md`. PGT-03-2 reads `UNLOGGED`, `USING`, `WITH (…)`, `WITHOUT OIDS` and `TABLESPACE` of `CREATE TABLE` and `CREATE TABLE … AS` into those keys, with PostgreSQL's storage parameter checks; see "Table properties" in `libs/postgresql/DEVELOPMENT.md`. PGT-03-3 reads `GLOBAL`, `LOCAL`, the trailing clauses and `ON COMMIT` of temporary tables onto the temporary entry; `COMMIT` empties `DELETE ROWS` tables as a `truncate` flow. PGT-03-4 adds the table-level `ALTER TABLE` actions `SET LOGGED | UNLOGGED`, `SET ACCESS METHOD`, `SET TABLESPACE`, `SET (…)`, `RESET (…)` and `SET WITHOUT OIDS`, with PostgreSQL's refusals and costs. PGT-03-5 adds `OWNER TO`, `CLUSTER ON`, `SET WITHOUT CLUSTER`, `REPLICA IDENTITY` and `ALTER TABLE ALL IN TABLESPACE`, with the clustering and replica identity index followed through renames and drops (see "Owner, clustering, replica identity" in `libs/postgresql/DEVELOPMENT.md`). PGT-03-6 models `SET SCHEMA` in replay and data flow, and offers cross-schema rename candidates; the owned sequences of a table that moves schema pair as `SequenceRenamed` (PGT-03-6-b, core `diffSequences`); the PostgreSQL lowering rename maps carry the target identity, schema included (PGT-03-6-c); `generate` lowers a cross-schema rename to `SET SCHEMA`, then `RENAME TO` when the name changes, and owned sequences move with the table (PGT-03-6-d, fixture `rename-table-schema`); PGT-03-6 is done and the open risk is closed.
+Status: PGT-03-1 recorded the PGT-03 decisions in ADR 0056 (owner words as the default owner, default access method, properties that name an index, unknown option keys, added refusals) and the table property keys in `libs/postgresql/DEVELOPMENT.md`. PGT-03-2 reads `UNLOGGED`, `USING`, `WITH (…)`, `WITHOUT OIDS` and `TABLESPACE` of `CREATE TABLE` and `CREATE TABLE … AS` into those keys, with PostgreSQL's storage parameter checks; see "Table properties" in `libs/postgresql/DEVELOPMENT.md`. PGT-03-3 reads `GLOBAL`, `LOCAL`, the trailing clauses and `ON COMMIT` of temporary tables onto the temporary entry; `COMMIT` empties `DELETE ROWS` tables as a `truncate` flow. PGT-03-4 adds the table-level `ALTER TABLE` actions `SET LOGGED | UNLOGGED`, `SET ACCESS METHOD`, `SET TABLESPACE`, `SET (…)`, `RESET (…)` and `SET WITHOUT OIDS`, with PostgreSQL's refusals and costs. PGT-03-5 adds `OWNER TO`, `CLUSTER ON`, `SET WITHOUT CLUSTER`, `REPLICA IDENTITY` and `ALTER TABLE ALL IN TABLESPACE`, with the clustering and replica identity index followed through renames and drops (see "Owner, clustering, replica identity" in `libs/postgresql/DEVELOPMENT.md`). PGT-03-6 models `SET SCHEMA` in replay and data flow, and offers cross-schema rename candidates; the owned sequences of a table that moves schema pair as `SequenceRenamed` (PGT-03-6-b, core `diffSequences`); the PostgreSQL lowering rename maps carry the target identity, schema included (PGT-03-6-c); `generate` lowers a cross-schema rename to `SET SCHEMA`, then `RENAME TO` when the name changes, and owned sequences move with the table (PGT-03-6-d, fixture `rename-table-schema`); PGT-03-6 is done and the open risk is closed. PGT-03-7 lowers `TableOptionsChanged` and the properties of new tables to `ALTER TABLE` actions, ordered around indexes and foreign keys, with native up and down fixtures (see "Generate (PGT-03-7)" in `libs/postgresql/DEVELOPMENT.md`); `UnsupportedTableOption` now names an unknown key. PGT-03-1 to PGT-03-7 are done and the acceptance holds against the regenerated report.
 
 **Acceptance:** the coverage report shows `ALTER TABLE: storage and ownership` covered and modelled except `INHERIT`, `NO INHERIT` (PGT-07), `OF`, `NOT OF` (PGT-09) and the role-setup probes (later roadmaps); the `CREATE TABLE` forms `CREATE UNLOGGED TABLE`, `CREATE TEMPORARY TABLE`, `USING`, `WITH`, `WITHOUT OIDS`, `ON COMMIT`, `TABLESPACE` covered and modelled, and `with every trailing clause` except its `INHERITS` probe (PGT-07). The demo's checks show generated migrations unchanged.
 **Depends on:** PGT-02

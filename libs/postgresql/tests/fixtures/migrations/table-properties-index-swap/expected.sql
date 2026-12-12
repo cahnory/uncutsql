@@ -1,0 +1,13 @@
+BEGIN;
+ALTER TABLE public.ledger REPLICA IDENTITY DEFAULT;
+ALTER TABLE public.ledger SET WITHOUT CLUSTER;
+ALTER TABLE public.sheet REPLICA IDENTITY DEFAULT;
+DROP INDEX public.ledger_by_code;
+DROP INDEX public.ledger_by_note;
+DROP INDEX public.sheet_by_label;
+ALTER TABLE public.sheet SET WITHOUT CLUSTER;
+CREATE UNIQUE INDEX ledger_by_id ON public.ledger (id);
+CREATE INDEX ledger_by_text ON public.ledger (note, code);
+ALTER TABLE public.ledger REPLICA IDENTITY USING INDEX ledger_by_id;
+ALTER TABLE public.ledger CLUSTER ON ledger_by_text;
+COMMIT;

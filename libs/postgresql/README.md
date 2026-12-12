@@ -33,7 +33,11 @@ To apply those migrations, also install
   WITHOUT OIDS] [TABLESPACE name]` and `CREATE UNLOGGED TABLE`. These properties are part of the
   table in the model, with PostgreSQL's storage parameter names, bounds and messages; `WITH (oids =
   true)` and a foreign key from a logged table to an unlogged one are refused as PostgreSQL refuses
-  them. `generate` does not write them yet: a migration that adds or changes one is refused.
+  them. `generate` writes them: a new table carries them in its `CREATE TABLE`, and a changed
+  table gets the `ALTER TABLE` actions below. Tablespaces, roles and access methods are recorded, not
+  checked against a server; `pg_default` and `heap` are the defaults, so a table that names them
+  has no such property. An owner of `CURRENT_USER`, `CURRENT_ROLE` or `SESSION_USER` is the
+  default owner too.
 - **`CREATE TABLE … AS query`** and **`SELECT … INTO [TEMPORARY | TEMP | UNLOGGED] [TABLE] name`**
   (also `IF NOT EXISTS`, a column list, `USING`, `WITH (…)`, `WITHOUT OIDS`, `ON COMMIT`,
   `TABLESPACE`, `WITH [NO] DATA`). The table has the query's columns, nullable, with no default or
@@ -67,7 +71,7 @@ To apply those migrations, also install
   properties above and are refused as PostgreSQL refuses them; `RESTRICT` is the default. A role of
   `OWNER TO` is recorded, not checked; `CURRENT_USER`, `CURRENT_ROLE` and `SESSION_USER` mean the
   role that creates the tables. The clustering and replica identity index follow its rename and go
-  with it when it is dropped. **`ALTER TABLE ALL IN TABLESPACE a [OWNED BY role, …] SET TABLESPACE b
+  with it when it is dropped. `SET SCHEMA name` (the table keeps its columns, indexes, constraints, triggers and owned sequences; a name already taken in the target is refused, as PostgreSQL does; `generate` writes a table that changes schema as `SET SCHEMA` when you answer `rename`) and **`ALTER TABLE ALL IN TABLESPACE a [OWNED BY role, …] SET TABLESPACE b
   [NOWAIT]`** moves the tables declared in `a`. They apply where they are written, to what
   the statements before them declare, and fail at that statement when PostgreSQL would refuse them.
   Several actions apply all or none, in PostgreSQL's order: at the first refusal the statement
@@ -134,8 +138,10 @@ To apply those migrations, also install
   argument types or `RESTRICT` are not supported yet.
 - **Session and data statements**, as generated migrations write them, are accepted with no effect
   on the schema: `BEGIN`, `COMMIT`, `LOCK TABLE table IN ACCESS EXCLUSIVE MODE`,
-  `CREATE TEMPORARY | TEMP TABLE … [ON COMMIT DROP]` (the table lasts until its `DROP TABLE`, the
-  `COMMIT` for `ON COMMIT DROP`, or the end of the schema, and is never part of the schema), and
+  `CREATE [GLOBAL | LOCAL] TEMPORARY | TEMP TABLE … [ON COMMIT PRESERVE ROWS | DELETE ROWS | DROP]`,
+  with the same `USING`, `WITH` and `TABLESPACE` clauses as `CREATE TABLE` (the table lasts until its
+  `DROP TABLE`, the `COMMIT` for `ON COMMIT DROP`, or the end of the schema, and is never part of the
+  schema; `ON COMMIT DELETE ROWS` empties it at each `COMMIT`), and
   these data statements:
   - `UPDATE [ONLY] t [*] [[AS] a] SET … [FROM item, …] [WHERE …]`;
   - `DELETE FROM [ONLY] t [*] [[AS] a] [USING item, …] [WHERE …]`;
@@ -592,6 +598,17 @@ inside view queries; checking at apply time that the objects exist; and ignoring
 in drift detection. Migrations also refuse a view that reads a sequence.
 
 ## How migrations are generated
+
+Table properties are lowered one by one: `SET LOGGED | UNLOGGED`, `SET ACCESS METHOD m` (`DEFAULT`
+when removed), one `SET (…)` for added and changed storage parameters and one `RESET (…)` for
+removed ones, `SET TABLESPACE` (`pg_default` when removed), `OWNER TO` (`CURRENT_USER` when
+removed), `REPLICA IDENTITY` (`DEFAULT` when removed) and `CLUSTER ON` (`SET WITHOUT CLUSTER`
+when removed). A property that names an index is changed before the migration drops the index and
+after it creates the index; an index that is dropped and created again gets the property back.
+Tables that a foreign key links change persistence in the order PostgreSQL accepts (referencing
+tables become unlogged first, referenced tables become logged first); foreign keys in a cycle are
+dropped and added again around the change. A table option that PostgreSQL tables do not have is
+refused with `UnsupportedTableOption`, naming the key.
 
 Changes are applied in place with `ALTER TABLE` wherever PostgreSQL allows it: adding,
 dropping and renaming columns, changing a type when PostgreSQL has an implicit or assignment

@@ -1,0 +1,10 @@
+CREATE TABLE ledger (id integer NOT NULL, code text NOT NULL, note text);
+CREATE UNIQUE INDEX ledger_by_code ON ledger (code);
+CREATE INDEX ledger_by_note ON ledger (note);
+ALTER TABLE ledger REPLICA IDENTITY USING INDEX ledger_by_code;
+ALTER TABLE ledger CLUSTER ON ledger_by_note;
+CREATE TABLE sheet (id integer NOT NULL, label text NOT NULL);
+CREATE UNIQUE INDEX sheet_by_label ON sheet (label);
+CREATE INDEX sheet_by_id ON sheet (id);
+ALTER TABLE sheet REPLICA IDENTITY USING INDEX sheet_by_label;
+ALTER TABLE sheet CLUSTER ON sheet_by_id;

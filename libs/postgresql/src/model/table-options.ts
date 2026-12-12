@@ -12,10 +12,10 @@ import { tableStorageParameters } from "./storage-parameters.ts";
  */
 
 export const unloggedOption = "postgresql:unlogged";
-const accessMethodOption = "postgresql:accessMethod";
-const parametersOption = "postgresql:parameters";
-const tablespaceOption = "postgresql:tablespace";
-const ownerOption = "postgresql:owner";
+export const accessMethodOption = "postgresql:accessMethod";
+export const parametersOption = "postgresql:parameters";
+export const tablespaceOption = "postgresql:tablespace";
+export const ownerOption = "postgresql:owner";
 export const replicaIdentityOption = "postgresql:replicaIdentity";
 export const clusterOnOption = "postgresql:clusterOn";
 
@@ -60,7 +60,7 @@ export const tableOptionsOf = (
 };
 
 /** The option keys of a table that this module owns, in the order `CREATE TABLE` writes them. */
-const knownKeys = [
+export const knownKeys = [
   unloggedOption,
   accessMethodOption,
   parametersOption,
@@ -286,6 +286,43 @@ export const tableClauses = (
 /** Whether an option key is one of the table properties of this module. */
 export const isTableOption = (key: string): boolean =>
   (knownKeys as readonly string[]).includes(key);
+
+const nonEmpty = (value: SchemaValue | undefined): boolean =>
+  typeof value === "string" && value !== "";
+
+/** Whether `value` has the shape the table property `key` is written with. */
+const hasPropertyShape = (key: string, value: SchemaValue | undefined): boolean => {
+  switch (key) {
+    case unloggedOption:
+      return value === true;
+    case parametersOption:
+      return (
+        Array.isArray(value) &&
+        value.every((item) => typeof item === "string" && item.indexOf("=") > 0)
+      );
+    case ownerOption:
+      return nonEmpty(value) && !isOwnerWord(value as string);
+    case replicaIdentityOption:
+      return (
+        value === "full" ||
+        value === "nothing" ||
+        (isRecord(value) && Object.keys(value).length === 1 && nonEmpty(value["index"]))
+      );
+    default:
+      return nonEmpty(value);
+  }
+};
+
+/**
+ * The option keys of a table that PostgreSQL tables do not have: a key that is not one of the table
+ * properties, or one whose value has another shape than the property's (ADR 0056 Decision 6.4).
+ */
+export const unsupportedOptionKeys = (
+  options: DatabaseTable["options"] | undefined,
+): readonly string[] =>
+  Object.entries(options ?? {})
+    .filter(([key, value]) => !isTableOption(key) || !hasPropertyShape(key, value))
+    .map(([key]) => key);
 
 /**
  * The `ALTER TABLE` actions that write the owner, the clustering index and the replica identity of

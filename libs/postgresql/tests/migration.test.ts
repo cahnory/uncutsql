@@ -2070,3 +2070,91 @@ test("the published codecs are the grammar's own", () => {
   assert.equal(tableConstraint, grammar.tableConstraint);
   assert.equal(typeName, grammar.typeName);
 });
+
+// ---------------------------------------------------------------------------
+// Table properties (ADR 0056 Decision 2.4).
+
+const propertyStatements = (beforeSql: string, afterSql: string): readonly string[] =>
+  statements(sqlOf(beforeSql, afterSql));
+
+test("a new table writes its storage clauses in CREATE TABLE and its owner after its indexes", () => {
+  const text = sqlOf(
+    "",
+    `CREATE UNLOGGED TABLE t (a integer NOT NULL) USING columnar WITH (fillfactor = 70) TABLESPACE fast;
+     CREATE UNIQUE INDEX t_a ON t (a);
+     ALTER TABLE t OWNER TO alice;
+     ALTER TABLE t REPLICA IDENTITY USING INDEX t_a;
+     ALTER TABLE t CLUSTER ON t_a`,
+  );
+  const lines = statements(text);
+  assert.match(lines[0]!, /^CREATE UNLOGGED TABLE public\.t \(/);
+  assert.match(lines[0]!, /\) USING columnar WITH \(fillfactor = 70\) TABLESPACE fast;$/);
+  assertOrder(text, [
+    "CREATE UNIQUE INDEX t_a",
+    "ALTER TABLE public.t OWNER TO alice",
+    "ALTER TABLE public.t CLUSTER ON t_a",
+    "ALTER TABLE public.t REPLICA IDENTITY USING INDEX t_a",
+  ]);
+});
+
+test("a changed table lowers each property to its action, and a removed one to the default", () => {
+  const before = `CREATE UNLOGGED TABLE t (a integer) USING columnar WITH (fillfactor = 70, toast.autovacuum_enabled = false) TABLESPACE fast;
+     ALTER TABLE t OWNER TO alice`;
+  assert.deepEqual(propertyStatements("CREATE TABLE t (a integer)", before), [
+    "ALTER TABLE public.t SET UNLOGGED;",
+    "ALTER TABLE public.t SET ACCESS METHOD columnar;",
+    "ALTER TABLE public.t SET (fillfactor = 70, toast.autovacuum_enabled = false);",
+    "ALTER TABLE public.t SET TABLESPACE fast;",
+    "ALTER TABLE public.t OWNER TO alice;",
+  ]);
+  assert.deepEqual(propertyStatements(before, "CREATE TABLE t (a integer)"), [
+    "ALTER TABLE public.t SET LOGGED;",
+    "ALTER TABLE public.t SET ACCESS METHOD DEFAULT;",
+    "ALTER TABLE public.t RESET (fillfactor, toast.autovacuum_enabled);",
+    "ALTER TABLE public.t SET TABLESPACE pg_default;",
+    "ALTER TABLE public.t OWNER TO CURRENT_USER;",
+  ]);
+});
+
+test("parameters added and removed together are one SET and one RESET", () => {
+  assert.deepEqual(
+    propertyStatements(
+      "CREATE TABLE t (a integer) WITH (fillfactor = 70, autovacuum_enabled = false)",
+      "CREATE TABLE t (a integer) WITH (fillfactor = 80, toast_tuple_target = 4096)",
+    ),
+    [
+      "ALTER TABLE public.t SET (fillfactor = 80, toast_tuple_target = 4096);",
+      "ALTER TABLE public.t RESET (autovacuum_enabled);",
+    ],
+  );
+});
+
+test("a foreign key from a table that becomes logged waits for the table it references", () => {
+  const unlogged = `CREATE UNLOGGED TABLE p (id integer PRIMARY KEY);
+     CREATE UNLOGGED TABLE c (id integer PRIMARY KEY, p integer REFERENCES p)`;
+  const logged = `CREATE TABLE p (id integer PRIMARY KEY);
+     CREATE TABLE c (id integer PRIMARY KEY, p integer REFERENCES p)`;
+  assert.deepEqual(propertyStatements(unlogged, logged), [
+    "ALTER TABLE public.p SET LOGGED;",
+    "ALTER TABLE public.c SET LOGGED;",
+  ]);
+  assert.deepEqual(propertyStatements(logged, unlogged), [
+    "ALTER TABLE public.c SET UNLOGGED;",
+    "ALTER TABLE public.p SET UNLOGGED;",
+  ]);
+});
+
+test("an unknown table option is refused with its key", () => {
+  const before = modelOf("CREATE TABLE t (a integer)");
+  const after = {
+    ...before,
+    tables: before.tables.map((table) => ({ ...table, options: { "postgresql:engine": "x" } })),
+  };
+  const result = lower(upMigration(before, after), before, after);
+  assert.ok(Result.isFailure(result) && result.failure instanceof MigrationPlanError);
+  assert.deepEqual(
+    result.failure.diagnostics.map((item) => item.code),
+    ["UnsupportedTableOption"],
+  );
+  assert.match(result.failure.diagnostics[0]!.message, /option postgresql:engine, which a /);
+});

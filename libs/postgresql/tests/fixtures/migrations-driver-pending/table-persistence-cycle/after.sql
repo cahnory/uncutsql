@@ -1,0 +1,3 @@
+CREATE UNLOGGED TABLE a (id integer PRIMARY KEY, other integer);
+CREATE UNLOGGED TABLE b (id integer PRIMARY KEY, other integer REFERENCES a);
+ALTER TABLE a ADD FOREIGN KEY (other) REFERENCES b;
