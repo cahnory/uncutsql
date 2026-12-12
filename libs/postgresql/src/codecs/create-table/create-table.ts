@@ -10,7 +10,9 @@ import type { SerialTypeName, TypeName } from "../type-name.ts";
 import {
   closeParen,
   comma,
+  decodeColumnSetting,
   decodeQualifiedName,
+  encodeColumnSetting,
   encodeQualifiedName,
   finish,
   need,
@@ -48,10 +50,12 @@ export interface CreateTableRules {
 
 const words = {
   collate: keyword("COLLATE"),
+  compression: keyword("COMPRESSION"),
   create: keyword("CREATE"),
   global: keyword("GLOBAL"),
   ifNotExists: phrase("IF NOT EXISTS"),
   local: keyword("LOCAL"),
+  storage: keyword("STORAGE"),
   table: keyword("TABLE"),
   temp: keyword("TEMP"),
   temporary: keyword("TEMPORARY"),
@@ -63,13 +67,7 @@ const rejectedTemporaryHeads: readonly (readonly [Codec<void>, string])[] = [
   [phrase("IF NOT EXISTS"), "CREATE TEMPORARY TABLE IF NOT EXISTS"],
 ];
 
-/** Column options between the type and the constraints, outside the subset. */
-const rejectedColumnOptions: readonly (readonly [Codec<void>, string])[] = [
-  [keyword("STORAGE"), "STORAGE"],
-  [keyword("COMPRESSION"), "COMPRESSION"],
-];
-
-/** `name type [COLLATE collation] [constraint …]`. */
+/** `name type [STORAGE mode] [COMPRESSION method] [COLLATE collation] [constraint …]`. */
 export const columnDefinitionRule = ({
   columnConstraint,
   names,
@@ -87,7 +85,14 @@ export const columnDefinitionRule = ({
           }
           const serial = yield* take(state, serialTypeName);
           const type = serial?.value ?? (yield* need(state, typeName));
-          yield* rejectForms(state, rejectedColumnOptions);
+          const storage =
+            (yield* take(state, words.storage)) === undefined
+              ? undefined
+              : yield* decodeColumnSetting(names, state);
+          const compression =
+            (yield* take(state, words.compression)) === undefined
+              ? undefined
+              : yield* decodeColumnSetting(names, state);
           const collation =
             (yield* take(state, words.collate)) === undefined
               ? undefined
@@ -103,8 +108,10 @@ export const columnDefinitionRule = ({
           return finish(state, {
             _tag: "ColumnDefinition" as const,
             ...(collation === undefined ? {} : { collation }),
+            ...(compression === undefined ? {} : { compression }),
             constraints,
             name,
+            ...(storage === undefined ? {} : { storage }),
             type,
           });
         }),
@@ -119,6 +126,12 @@ export const columnDefinitionRule = ({
               ? typeName.encode(value.type as TypeName)
               : serialTypeName.encode(value.type as SerialTypeName),
           ];
+          if (value.storage !== undefined) {
+            parts.push(`STORAGE ${yield* encodeColumnSetting(names, value.storage, false)}`);
+          }
+          if (value.compression !== undefined) {
+            parts.push(`COMPRESSION ${yield* encodeColumnSetting(names, value.compression, true)}`);
+          }
           if (value.collation !== undefined) {
             parts.push(`COLLATE ${yield* names.columnId.encode(value.collation)}`);
           }

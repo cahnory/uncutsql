@@ -17,9 +17,17 @@ const queries = {
       a.attnotnull AS "notNull", a.attidentity AS identity, a.attgenerated AS generated,
       CASE WHEN a.attcollation = 0 THEN NULL
         ELSE quote_ident(cn.nspname) || '.' || quote_ident(co.collname) END AS collation,
-      pg_get_expr(d.adbin, d.adrelid) AS "default"
+      pg_get_expr(d.adbin, d.adrelid) AS "default",
+      -- The column properties (ADR 0056 Decision 2), null at their defaults: the storage of the
+      -- type, no compression, the default statistics target and no attribute options. The
+      -- server's own pg_attver option is not one.
+      NULLIF(a.attstorage, ty.typstorage) AS storage, NULLIF(a.attcompression, '') AS compression,
+      a.attstattarget AS statistics,
+      NULLIF(ARRAY(SELECT o FROM unnest(a.attoptions) o WHERE o NOT LIKE 'pg\\_attver=%'
+        ORDER BY o COLLATE "C"), '{}') AS options
     FROM pg_attribute a
     JOIN pg_class c ON c.oid = a.attrelid
+    JOIN pg_type ty ON ty.oid = a.atttypid
     JOIN pg_namespace n ON n.oid = c.relnamespace
     LEFT JOIN pg_collation co ON co.oid = a.attcollation
     LEFT JOIN pg_namespace cn ON cn.oid = co.collnamespace

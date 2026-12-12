@@ -484,6 +484,58 @@ const signedInteger: Codec<string> = make<string>({
       : encodeError(`${String(value)} is not an integer`),
 });
 
+const int32Max = 2147483647n;
+
+/** The target of `SET STATISTICS`: a signed integer of 32 bits, kept as its canonical decimal text. */
+export const statisticsTarget: Codec<string> = make<string>({
+  decode: (cursor) =>
+    Effect.gen(function* () {
+      const state = reader(cursor);
+      const start = state.cursor;
+      const value = BigInt(yield* need(state, signedInteger));
+      if (value > int32Max || value < -int32Max) {
+        return yield* rejectAt(start, "an integer of 32 bits");
+      }
+      return finish(state, String(value));
+    }),
+  encode: (value) =>
+    typeof value === "string" && /^-?[0-9]+$/.test(value)
+      ? Effect.succeed(value)
+      : encodeError(`${String(value)} is not an integer`),
+});
+
+const defaultWord = keyword("DEFAULT");
+
+/** The storage modes `STORAGE` names, as PostgreSQL's `GetAttributeStorage` reads them. */
+const storageModes = ["plain", "external", "extended", "main"] as const;
+
+/**
+ * The name after `STORAGE` or `COMPRESSION`: the `DEFAULT` keyword, kept as `default`, or an
+ * identifier. PostgreSQL checks the name when it runs the statement.
+ */
+export const decodeColumnSetting = (
+  names: PostgresNames,
+  state: Reader,
+): Effect.Effect<string, ParseError> =>
+  Effect.gen(function* () {
+    if ((yield* take(state, defaultWord)) !== undefined) {
+      return "default";
+    }
+    return yield* need(state, names.columnId);
+  });
+
+/** `value` as written after `STORAGE` (`compression` false) or `COMPRESSION`. */
+export const encodeColumnSetting = (
+  names: PostgresNames,
+  value: string,
+  compression: boolean,
+): Effect.Effect<string, EncodeError> =>
+  value === "default"
+    ? Effect.succeed("DEFAULT")
+    : !compression && (storageModes as readonly string[]).includes(value)
+      ? Effect.succeed(value.toUpperCase())
+      : names.columnId.encode(value);
+
 export type OptionGroup = "cache" | "cycle" | "increment" | "max" | "min" | "start";
 
 /** The group of an option: each group may appear once in a list. */

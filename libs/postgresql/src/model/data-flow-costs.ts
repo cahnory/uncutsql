@@ -304,6 +304,13 @@ const alterCosts = (
       case "SetWithoutCluster": {
         return [];
       }
+      // `SET STATISTICS` and the attribute options take SHARE UPDATE EXCLUSIVE too; `SET STORAGE`
+      // and `SET COMPRESSION` take ACCESS EXCLUSIVE and rewrite nothing (the default below).
+      case "SetStatistics":
+      case "SetColumnOptions":
+      case "ResetColumnOptions": {
+        return [];
+      }
       case "SetNotNull": {
         return [...tableLock(table), { _tag: "Scan", reason: "not null", table }];
       }

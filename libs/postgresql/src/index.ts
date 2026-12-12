@@ -153,6 +153,7 @@ export type {
   AlterTableAddConstraint,
   AlterTableAddIdentity,
   AlterTableColumnAction,
+  AlterTableColumnOptions,
   AlterTableColumnSwitch,
   AlterTableColumnType,
   AlterTableDropColumn,
@@ -162,9 +163,12 @@ export type {
   AlterTableRenameColumn,
   AlterTableRenameConstraint,
   AlterTableRenameTable,
+  AlterTableSetCompression,
   AlterTableSetDefault,
   AlterTableSetExpression,
   AlterTableSetIdentity,
+  AlterTableSetStatistics,
+  AlterTableSetStorage,
   AlterTableStatementAction,
 } from "./codecs/alter-table.ts";
 export type {

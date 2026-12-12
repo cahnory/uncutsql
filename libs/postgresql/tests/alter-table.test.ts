@@ -153,8 +153,8 @@ test("an unsupported action inside a list is named as when alone", () => {
     "ALTER TABLE … ADD EXCLUDE",
   );
   unsupported(
-    "ALTER TABLE t DROP c, ALTER COLUMN a SET STATISTICS 100",
-    "ALTER TABLE … ALTER COLUMN … SET STATISTICS",
+    "ALTER TABLE t DROP c, ALTER COLUMN a RESTART",
+    "ALTER TABLE … ALTER COLUMN … RESTART",
   );
 });
 
@@ -203,10 +203,6 @@ test("every other action, form and statement is a committed error that names it"
   const cases: readonly (readonly [string, string])[] = [
     ["ALTER TABLE t ADD EXCLUDE USING gist (a WITH =)", "ALTER TABLE … ADD EXCLUDE"],
     ["ALTER TABLE ONLY s.t ALTER COLUMN a RESTART", "ALTER TABLE … ALTER COLUMN … RESTART"],
-    [
-      "ALTER TABLE t ALTER COLUMN a SET STATISTICS 100",
-      "ALTER TABLE … ALTER COLUMN … SET STATISTICS",
-    ],
     ["ALTER TABLE t ATTACH PARTITION p FOR VALUES IN (1)", "ALTER TABLE … ATTACH PARTITION"],
     ["ALTER TABLE t ENABLE ROW LEVEL SECURITY", "ALTER TABLE … ENABLE ROW"],
     ["ALTER TABLE t ADD CONSTRAINT c UNIQUE USING INDEX i", "USING INDEX"],

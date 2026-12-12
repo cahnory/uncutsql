@@ -121,6 +121,7 @@ import {
   takeRenamedSequences,
 } from "./model/alterations.ts";
 import type { ColumnAlteration, Refusal } from "./model/alterations.ts";
+import { definedEntries } from "./model/column-properties.ts";
 import { unresolvedNames } from "./model/column-uses.ts";
 import {
   applyComments,
@@ -139,6 +140,7 @@ import {
   columnConstraintModel,
   constraintNames,
   foreignKeyReferences,
+  isLeadingKind,
   tableConstraintModel,
 } from "./model/constraints.ts";
 import { flowLowering } from "./model/data-flow.ts";
@@ -346,10 +348,15 @@ const tableModel = (
         element.name,
       );
     }
+    const defined = definedEntries(Result.isSuccess(dataType) ? dataType.success : null, element);
+    if ("refusal" in defined) {
+      report("IncompatibleChange", `Column ${element.name}: ${defined.refusal}`, element.name);
+    }
     const columnConstraints: Constraint[] = [
       ...(element.collation === undefined
         ? []
         : [{ kind: collateKind, properties: { collation: element.collation } }]),
+      ...("entries" in defined ? defined.entries : []),
       ...element.constraints.map((original) => {
         const constraint =
           original._tag === "Check" || original._tag === "Default" || original._tag === "Generated"
@@ -401,8 +408,9 @@ const tableModel = (
       if (valid) {
         const sequence = serialSequenceName(identity.name, element.name);
         const notNull = columnConstraints.some((item) => item.kind === "NotNull");
+        const leading = columnConstraints.findIndex((item) => !isLeadingKind(item.kind));
         columnConstraints.splice(
-          columnConstraints.length === 0 || columnConstraints[0]!.kind !== collateKind ? 0 : 1,
+          leading < 0 ? columnConstraints.length : leading,
           0,
           ...(notNull ? [] : [{ kind: "NotNull", properties: {} }]),
         );
@@ -475,6 +483,16 @@ const actionText = (action: AlterTableStatementAction): string => {
       return `ALTER COLUMN ${action.column} ADD GENERATED`;
     case "SetIdentity":
       return `ALTER COLUMN ${action.column} SET ${action.changes[0]?._tag === "Generation" ? "GENERATED" : "identity options"}`;
+    case "SetStorage":
+      return `ALTER COLUMN ${action.column} SET STORAGE`;
+    case "SetCompression":
+      return `ALTER COLUMN ${action.column} SET COMPRESSION`;
+    case "SetStatistics":
+      return `ALTER COLUMN ${action.column} SET STATISTICS`;
+    case "SetColumnOptions":
+      return `ALTER COLUMN ${action.column} SET (…)`;
+    case "ResetColumnOptions":
+      return `ALTER COLUMN ${action.column} RESET (…)`;
     case "SetPersistence":
       return `SET ${action.persistence}`;
     case "SetAccessMethod":
@@ -532,9 +550,14 @@ const columnChangeTags: ReadonlySet<string> = new Set<ColumnChangeAction["_tag"]
   "DropExpression",
   "DropIdentity",
   "DropNotNull",
+  "ResetColumnOptions",
+  "SetColumnOptions",
+  "SetCompression",
   "SetExpression",
   "SetIdentity",
   "SetNotNull",
+  "SetStatistics",
+  "SetStorage",
 ]);
 
 const isColumnChange = (action: AlterTableStatementAction): action is ColumnChangeAction =>
@@ -1996,6 +2019,22 @@ const replay = (
           break;
         case "SetIdentity":
           change = { _tag: action._tag, changes: action.changes };
+          break;
+        case "SetStorage":
+          change = { _tag: action._tag, storage: action.storage };
+          break;
+        case "SetCompression":
+          change = { _tag: action._tag, compression: action.compression };
+          break;
+        case "SetStatistics":
+          change = {
+            _tag: action._tag,
+            ...(action.target === undefined ? {} : { target: action.target }),
+          };
+          break;
+        case "SetColumnOptions":
+        case "ResetColumnOptions":
+          change = { _tag: action._tag, parameters: action.parameters };
           break;
         default:
           change = {

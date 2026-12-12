@@ -25,6 +25,48 @@ import { defaultSyntax, sequenceProperties } from "./sequences.ts";
 /** The model kind of a column's `COLLATE` clause, the first constraint of its column. */
 export const collateKind = "Collate";
 
+/**
+ * The column properties of ADR 0056 Decision 2, each an entry right after `Collate` in this order
+ * and absent when it holds PostgreSQL's default: `Storage` {storage}, `Compression` {method},
+ * `Statistics` {target} and `Options` {options}, the `name=value` texts of `attoptions` sorted by
+ * code point.
+ */
+export const storageKind = "Storage";
+export const compressionKind = "Compression";
+export const statisticsKind = "Statistics";
+export const optionsKind = "Options";
+
+const leadingKinds: readonly string[] = [
+  collateKind,
+  storageKind,
+  compressionKind,
+  statisticsKind,
+  optionsKind,
+];
+
+/** Whether a column entry of this kind comes before the constraints: collation or a property. */
+export const isLeadingKind = (kind: string): boolean => leadingKinds.includes(kind);
+
+/** The column properties of a column, `Collate` apart, in their order. */
+export const columnPropertyEntries = (constraints: readonly Constraint[]): readonly Constraint[] =>
+  constraints.filter((item) => isLeadingKind(item.kind) && item.kind !== collateKind);
+
+/**
+ * The constraints of a column with its entry of `kind` replaced by `entry`, or removed when
+ * `entry` is absent, kept in the order of the leading entries.
+ */
+export const withLeadingEntry = (
+  constraints: readonly Constraint[],
+  kind: string,
+  entry: Constraint | undefined,
+): readonly Constraint[] => {
+  const leading = [
+    ...constraints.filter((item) => isLeadingKind(item.kind) && item.kind !== kind),
+    ...(entry === undefined ? [] : [entry]),
+  ].toSorted((a, b) => leadingKinds.indexOf(a.kind) - leadingKinds.indexOf(b.kind));
+  return [...leading, ...constraints.filter((item) => !isLeadingKind(item.kind))];
+};
+
 type Properties = { [key: string]: SchemaValue };
 
 const value = (item: unknown): SchemaValue => item as SchemaValue;

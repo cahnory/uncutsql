@@ -30,6 +30,7 @@ import type {
   DataType,
   DataTypeName,
   ExtensionEntry,
+  ExtensionType,
   ExtensionVolatility,
   IndexMethod,
 } from "../src/index.ts";
@@ -58,6 +59,7 @@ import { alterTableIndexPropertiesTests } from "./native/alter-table-index-prope
 import { arbiterTests } from "./native/arbiters.ts";
 import { catalogSnapshot } from "./native/catalog.ts";
 import { collationTests } from "./native/collations.ts";
+import { columnPropertiesTests } from "./native/column-properties.ts";
 import { dropCascadeTests } from "./native/drop-cascade.ts";
 import { dropsTests } from "./native/drops.ts";
 import { expandContractTests } from "./native/expand-contract.ts";
@@ -1218,8 +1220,11 @@ const liveExtension = async (
     arrays: boolean;
     modified: boolean;
     name: string;
+    storage: string;
   }>(
-    `SELECT typname AS name, typarray <> 0 AS arrays, typmodin::oid <> 0 AS modified
+    `SELECT typname AS name, typarray <> 0 AS arrays, typmodin::oid <> 0 AS modified,
+      CASE typstorage WHEN 'p' THEN 'PLAIN' WHEN 'e' THEN 'EXTERNAL' WHEN 'm' THEN 'MAIN'
+        ELSE 'EXTENDED' END AS storage
     FROM pg_type x WHERE ${member("pg_type")}
       AND NOT EXISTS (SELECT FROM pg_type b WHERE b.typarray = x.oid)`,
   );
@@ -1282,6 +1287,7 @@ const liveExtension = async (
         ? (known.types.find((found) => found.name === type.name)?.modifier ?? "none")
         : "none",
       name: type.name,
+      storage: type.storage as ExtensionType["storage"],
     })),
   };
 };
@@ -1899,6 +1905,7 @@ truncateTests(native, server);
 dropsTests(native, server);
 dropCascadeTests(native, server);
 tablePropertiesTests(native, server);
+columnPropertiesTests(native, server);
 alterTableActionsTests(native, server);
 alterTableIndexPropertiesTests(native, server);
 setSchemaTests(native, server);

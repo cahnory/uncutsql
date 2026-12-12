@@ -33,12 +33,17 @@ const alterPass = (action: AlterTableStatementAction): number => {
     case "ClusterOn":
     case "OwnerTo":
     case "ReplicaIdentity":
+    case "ResetColumnOptions":
     case "ResetParameters":
     case "SetAccessMethod":
+    case "SetColumnOptions":
+    case "SetCompression":
     case "SetIdentity":
     case "SetWithoutCluster":
     case "SetParameters":
     case "SetPersistence":
+    case "SetStatistics":
+    case "SetStorage":
     case "SetTablespace":
       return 11;
     case "RenameColumn":

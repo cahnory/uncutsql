@@ -386,8 +386,6 @@ test("each out-of-scope form of CREATE SCHEMA and CREATE TABLE is a parse error 
       "a column list after SET DEFAULT",
     ],
     ["CREATE TABLE t (a int REFERENCES p MATCH PARTIAL)", "MATCH PARTIAL"],
-    ["CREATE TABLE t (a text STORAGE EXTERNAL)", "STORAGE"],
-    ["CREATE TABLE t (a text COMPRESSION pglz)", "COMPRESSION"],
     ["CREATE TABLE t (a int, EXCLUDE USING gist (a WITH =))", "EXCLUDE"],
     ["CREATE TABLE t (a int, EXCLUDE (a WITH =))", "EXCLUDE"],
     ["CREATE TABLE t (a int, CONSTRAINT x EXCLUDE (a WITH =))", "EXCLUDE"],

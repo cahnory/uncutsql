@@ -8,9 +8,11 @@ import { trivia } from "../lexer/trivia.ts";
 import {
   closeParen,
   comma,
+  decodeColumnSetting,
   decodeQualifiedName,
   decodeRelationExpr,
   decodeSequenceOption,
+  encodeColumnSetting,
   encodeQualifiedName,
   encodeSequenceOption,
   finish,
@@ -22,6 +24,7 @@ import {
   reader,
   rejectedSequenceOptions,
   sequenceOptionGroup,
+  statisticsTarget,
   take,
   takeDropBehavior,
   unsupported,
@@ -102,14 +105,51 @@ export interface AlterTableSetIdentity extends AlterColumn {
   readonly changes: readonly AlterIdentityChange[];
 }
 
+/**
+ * `ALTER [COLUMN] column SET STORAGE mode`: the folded name, or `default` for the `DEFAULT`
+ * keyword; PostgreSQL checks it when it runs the statement.
+ */
+export interface AlterTableSetStorage extends AlterColumn {
+  readonly _tag: "SetStorage";
+  readonly storage: string;
+}
+
+/** `ALTER [COLUMN] column SET COMPRESSION method`: the folded name, or `default`. */
+export interface AlterTableSetCompression extends AlterColumn {
+  readonly _tag: "SetCompression";
+  readonly compression: string;
+}
+
+/**
+ * `ALTER [COLUMN] column SET STATISTICS target | DEFAULT`. `target` is the canonical text of a
+ * signed integer of 32 bits; it is absent for `DEFAULT`.
+ */
+export interface AlterTableSetStatistics extends AlterColumn {
+  readonly _tag: "SetStatistics";
+  readonly target?: string;
+}
+
+/**
+ * `ALTER [COLUMN] column SET (name [= value], …)` and `RESET (name, …)`, the attribute options.
+ * A value of `RESET` is parsed; replay refuses it, as PostgreSQL does.
+ */
+export interface AlterTableColumnOptions extends AlterColumn {
+  readonly _tag: "ResetColumnOptions" | "SetColumnOptions";
+  readonly parameters: readonly StorageParameter[];
+}
+
 /** The `ALTER [COLUMN]` actions. */
 export type AlterTableColumnAction =
   | AlterTableAddIdentity
+  | AlterTableColumnOptions
   | AlterTableColumnSwitch
   | AlterTableColumnType
+  | AlterTableSetCompression
   | AlterTableSetDefault
   | AlterTableSetExpression
-  | AlterTableSetIdentity;
+  | AlterTableSetIdentity
+  | AlterTableSetStatistics
+  | AlterTableSetStorage;
 
 /** `ADD [COLUMN] [IF NOT EXISTS] column_definition`. */
 export interface AlterTableAddColumn {
@@ -265,6 +305,7 @@ const words = {
   clusterOn: phrase("CLUSTER ON"),
   collate: keyword("COLLATE"),
   column: keyword("COLUMN"),
+  compression: keyword("COMPRESSION"),
   constraint: keyword("CONSTRAINT"),
   data: keyword("DATA"),
   default: keyword("DEFAULT"),
@@ -290,6 +331,8 @@ const words = {
   set: keyword("SET"),
   setSchema: phrase("SET SCHEMA"),
   setTablespace: phrase("SET TABLESPACE"),
+  statistics: keyword("STATISTICS"),
+  storage: keyword("STORAGE"),
   table: keyword("TABLE"),
   tablespace: keyword("TABLESPACE"),
   to: keyword("TO"),
@@ -398,18 +441,30 @@ const columnActionTag = ([first, second]: readonly string[]):
             ? "DropExpression"
             : undefined;
   }
+  if (first === "RESET") {
+    return second === "(" ? "ResetColumnOptions" : undefined;
+  }
   if (first !== "SET" || second === undefined) {
     return undefined;
   }
-  return second === "DEFAULT"
-    ? "SetDefault"
-    : second === "NOT"
-      ? "SetNotNull"
-      : second === "EXPRESSION"
-        ? "SetExpression"
-        : identityStarts.includes(second)
-          ? "SetIdentity"
-          : undefined;
+  switch (second) {
+    case "DEFAULT":
+      return "SetDefault";
+    case "NOT":
+      return "SetNotNull";
+    case "EXPRESSION":
+      return "SetExpression";
+    case "STORAGE":
+      return "SetStorage";
+    case "COMPRESSION":
+      return "SetCompression";
+    case "STATISTICS":
+      return "SetStatistics";
+    case "(":
+      return "SetColumnOptions";
+    default:
+      return identityStarts.includes(second) ? "SetIdentity" : undefined;
+  }
 };
 
 /** The table-level `SET …` or `RESET (…)` action that the words at the action start, if any. */
@@ -512,15 +567,20 @@ const actionTags: ReadonlySet<string> = new Set<AlterTableStatementAction["_tag"
   "RenameConstraint",
   "RenameTable",
   "ReplicaIdentity",
+  "ResetColumnOptions",
   "ResetParameters",
   "SetSchema",
   "SetAccessMethod",
+  "SetColumnOptions",
+  "SetCompression",
   "SetDefault",
   "SetExpression",
   "SetIdentity",
   "SetNotNull",
   "SetParameters",
   "SetPersistence",
+  "SetStatistics",
+  "SetStorage",
   "SetTablespace",
   "SetWithoutCluster",
   "SetWithoutOids",
@@ -658,6 +718,27 @@ export const alterTableRule = ({
         }
         case "SetIdentity":
           return { _tag: tag, ...base, changes: yield* identityChanges(state) };
+        case "SetStorage":
+          yield* need(state, words.set);
+          yield* need(state, words.storage);
+          return { _tag: tag, ...base, storage: yield* decodeColumnSetting(names, state) };
+        case "SetCompression":
+          yield* need(state, words.set);
+          yield* need(state, words.compression);
+          return { _tag: tag, ...base, compression: yield* decodeColumnSetting(names, state) };
+        case "SetStatistics": {
+          yield* need(state, words.set);
+          yield* need(state, words.statistics);
+          const target =
+            (yield* take(state, words.default)) === undefined
+              ? yield* need(state, statisticsTarget)
+              : undefined;
+          return { _tag: tag, ...base, ...(target === undefined ? {} : { target }) };
+        }
+        case "SetColumnOptions":
+        case "ResetColumnOptions":
+          yield* need(state, tag === "SetColumnOptions" ? words.set : words.reset);
+          return { _tag: tag, ...base, parameters: yield* storage.readParameters(state) };
       }
     });
   const storage = storageClauseCodecs(names);
@@ -798,6 +879,16 @@ export const alterTableRule = ({
           });
           return `${head} ADD ${text}`;
         }
+        case "SetStorage":
+          return `${head} SET STORAGE ${yield* encodeColumnSetting(names, action.storage, false)}`;
+        case "SetCompression":
+          return `${head} SET COMPRESSION ${yield* encodeColumnSetting(names, action.compression, true)}`;
+        case "SetStatistics":
+          return `${head} SET STATISTICS ${action.target === undefined ? "DEFAULT" : yield* statisticsTarget.encode(action.target)}`;
+        case "SetColumnOptions":
+          return `${head} SET ${yield* storage.encodeParameters(action.parameters)}`;
+        case "ResetColumnOptions":
+          return `${head} RESET ${yield* storage.encodeParameters(action.parameters)}`;
         case "SetIdentity": {
           if (
             !Array.isArray(action.changes) ||

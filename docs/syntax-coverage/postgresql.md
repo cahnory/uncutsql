@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **31.4%**. Of 1856 forms, 561 are covered, 47 partial and 1248 missing; 1125 of 3989 probes parse.
+Coverage: **31.9%**. Of 1856 forms, 570 are covered, 47 partial and 1239 missing; 1149 of 3989 probes parse.
 
-Modelled: **25.7%**. Of 3989 probes, 957 are modelled, 0 refused by design, 0 not modelled yet, 168 blocked by setup and 0 defects; 2864 do not parse.
+Modelled: **26.2%**. Of 3989 probes, 981 are modelled, 0 refused by design, 0 not modelled yet, 168 blocked by setup and 0 defects; 2840 do not parse.
 
 Rejection probes: the dialect refuses 49 of 49.
 
@@ -16,12 +16,12 @@ Model defects: none.
 
 | Section | Coverage | Forms | Covered | Partial | Missing | Probes parsed | Modelled | Probes modelled | Refused by design | Not modelled yet | Blocked by setup | Defects |
 | ------- | -------- | ----- | ------- | ------- | ------- | ------------- | -------- | --------------- | ----------------- | ---------------- | ---------------- | ------- |
-| [CREATE TABLE](#create-table) | 29.1% | 43 | 12 | 1 | 30 | 23 / 91 | 29.1% | 23 / 91 | 0 | 0 | 0 | 0 |
+| [CREATE TABLE](#create-table) | 36.0% | 43 | 15 | 1 | 27 | 31 / 91 | 36.0% | 31 / 91 | 0 | 0 | 0 | 0 |
 | [CREATE TABLE: column constraints](#create-table-column-constraints) | 77.4% | 24 | 18 | 1 | 5 | 45 / 59 | 77.4% | 45 / 59 | 0 | 0 | 0 | 0 |
 | [CREATE TABLE: table constraints](#create-table-table-constraints) | 32.6% | 33 | 10 | 1 | 22 | 32 / 73 | 32.6% | 32 / 73 | 0 | 0 | 0 | 0 |
 | [CREATE TABLE AS](#create-table-as) | 100.0% | 13 | 13 | 0 | 0 | 27 / 27 | 92.3% | 25 / 27 | 0 | 0 | 2 | 0 |
-| [ALTER TABLE: forms](#alter-table-forms) | 80.0% | 5 | 4 | 0 | 1 | 9 / 11 | 80.0% | 9 / 11 | 0 | 0 | 0 | 0 |
-| [ALTER TABLE: columns](#alter-table-columns) | 73.8% | 28 | 20 | 1 | 7 | 56 / 76 | 73.8% | 56 / 76 | 0 | 0 | 0 | 0 |
+| [ALTER TABLE: forms](#alter-table-forms) | 100.0% | 5 | 5 | 0 | 0 | 11 / 11 | 100.0% | 11 / 11 | 0 | 0 | 0 | 0 |
+| [ALTER TABLE: columns](#alter-table-columns) | 91.7% | 28 | 25 | 1 | 2 | 70 / 76 | 91.7% | 70 / 76 | 0 | 0 | 0 | 0 |
 | [ALTER TABLE: constraints](#alter-table-constraints) | 22.1% | 11 | 2 | 1 | 8 | 11 / 34 | 22.1% | 11 / 34 | 0 | 0 | 0 | 0 |
 | [ALTER TABLE: triggers, rules and row security](#alter-table-triggers-rules-and-row-security) | 0.0% | 10 | 0 | 0 | 10 | 0 / 16 | 0.0% | 0 / 16 | 0 | 0 | 0 | 0 |
 | [ALTER TABLE: storage and ownership](#alter-table-storage-and-ownership) | 76.5% | 17 | 13 | 0 | 4 | 30 / 34 | 64.7% | 22 / 34 | 0 | 0 | 8 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 7.9% | 19 | 1 | 1 | 17 | 2 / 42 | 5.3% | 1 / 42 | 0 | 0 | 1 | 0 |
 | [SQL/JSON](#sqljson) | 0.0% | 37 | 0 | 0 | 37 | 0 / 139 | 0.0% | 0 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 41.4% | 122 | 50 | 1 | 71 | 71 / 160 | 41.4% | 71 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 31.4% | 1856 | 561 | 47 | 1248 | 1125 / 3989 | 25.7% | 957 / 3989 | 0 | 0 | 168 | 0 |
+| **All** | 31.9% | 1856 | 570 | 47 | 1239 | 1149 / 3989 | 26.2% | 981 / 3989 | 0 | 0 | 168 | 0 |
 
 ## CREATE TABLE
 
@@ -125,9 +125,9 @@ Model defects: none.
 | [CREATE UNLOGGED TABLE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-UNLOGGED) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE TABLE IF NOT EXISTS](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-IF-NOT-EXISTS) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE TABLE … column … COLLATE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-COLLATE) | covered | 1 / 1 | modelled | 1 / 1 |
-| [CREATE TABLE … column … STORAGE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-STORAGE) | missing | 0 / 5 | not modelled | 0 / 5 |
-| [CREATE TABLE … column … COMPRESSION](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-COMPRESSION) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE TABLE … column … STORAGE … COMPRESSION … COLLATE … constraint](https://www.postgresql.org/docs/18/sql-createtable.html) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [CREATE TABLE … column … STORAGE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-STORAGE) | covered | 5 / 5 | modelled | 5 / 5 |
+| [CREATE TABLE … column … COMPRESSION](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-COMPRESSION) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE TABLE … column … STORAGE … COMPRESSION … COLLATE … constraint](https://www.postgresql.org/docs/18/sql-createtable.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE TABLE … LIKE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-LIKE) | missing | 0 / 3 | not modelled | 0 / 3 |
 | [CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } COMMENTS](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-LIKE-OPT-COMMENTS) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } COMPRESSION](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-LIKE-OPT-COMPRESSION) | missing | 0 / 2 | not modelled | 0 / 2 |
@@ -166,14 +166,6 @@ Model defects: none.
 
 <details><summary>Probes not parsed yet</summary>
 
-- CREATE TABLE … column … STORAGE: `CREATE TABLE rel_t (b text STORAGE PLAIN)`
-- CREATE TABLE … column … STORAGE: `CREATE TABLE rel_t (b text STORAGE EXTERNAL)`
-- CREATE TABLE … column … STORAGE: `CREATE TABLE rel_t (b text STORAGE EXTENDED)`
-- CREATE TABLE … column … STORAGE: `CREATE TABLE rel_t (b text STORAGE MAIN)`
-- CREATE TABLE … column … STORAGE: `CREATE TABLE rel_t (b text STORAGE DEFAULT)`
-- CREATE TABLE … column … COMPRESSION: `CREATE TABLE rel_t (b text COMPRESSION pglz)`
-- CREATE TABLE … column … COMPRESSION: `CREATE TABLE rel_t (b text COMPRESSION default)`
-- CREATE TABLE … column … STORAGE … COMPRESSION … COLLATE … constraint: `CREATE TABLE rel_t (b text STORAGE MAIN COMPRESSION pglz COLLATE "C" NOT NULL)`
 - CREATE TABLE … LIKE: `CREATE TABLE rel_t (LIKE rel_src)`
 - CREATE TABLE … LIKE: `CREATE TABLE rel_t (a integer, LIKE rel_src, c text)`
 - CREATE TABLE … LIKE: `CREATE TABLE rel_t (LIKE rel_src INCLUDING ALL EXCLUDING COMMENTS)`
@@ -398,18 +390,11 @@ Model defects: none.
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [ALTER TABLE … action](https://www.postgresql.org/docs/18/sql-altertable.html) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [ALTER TABLE … action](https://www.postgresql.org/docs/18/sql-altertable.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER TABLE … action [, ...]](https://www.postgresql.org/docs/18/sql-altertable.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER TABLE IF EXISTS](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-PARMS-IF-EXISTS) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER TABLE ONLY](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-PARMS-NAME) | covered | 3 / 3 | modelled | 3 / 3 |
 | [ALTER TABLE name *](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-PARMS-NAME) | covered | 2 / 2 | modelled | 2 / 2 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- ALTER TABLE … action: `ALTER TABLE rel_t ALTER COLUMN b SET STATISTICS 10`
-- ALTER TABLE … action: `ALTER TABLE public.rel_t ALTER COLUMN b SET STATISTICS 20`
-
-</details>
 
 ## ALTER TABLE: columns
 
@@ -437,11 +422,11 @@ Model defects: none.
 | [ALTER TABLE … ALTER [ COLUMN ] … RESTART [ [ WITH ] restart ]](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-SEQUENCE-OPTION) | missing | 0 / 3 | not modelled | 0 / 3 |
 | [ALTER TABLE … ALTER [ COLUMN ] … identity options [...]](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-SEQUENCE-OPTION) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [ALTER TABLE … ALTER [ COLUMN ] … DROP IDENTITY](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-GENERATED-IDENTITY) | covered | 4 / 4 | modelled | 4 / 4 |
-| [ALTER TABLE … ALTER [ COLUMN ] … SET STATISTICS](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-STATISTICS) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [ALTER TABLE … ALTER [ COLUMN ] … SET ( attribute_option )](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-ATTRIBUTE-OPTION) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER TABLE … ALTER [ COLUMN ] … RESET ( attribute_option )](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-ATTRIBUTE-OPTION) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER TABLE … ALTER [ COLUMN ] … SET STORAGE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-STORAGE) | missing | 0 / 5 | not modelled | 0 / 5 |
-| [ALTER TABLE … ALTER [ COLUMN ] … SET COMPRESSION](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-COMPRESSION) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [ALTER TABLE … ALTER [ COLUMN ] … SET STATISTICS](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-STATISTICS) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ALTER TABLE … ALTER [ COLUMN ] … SET ( attribute_option )](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-ATTRIBUTE-OPTION) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER TABLE … ALTER [ COLUMN ] … RESET ( attribute_option )](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-ATTRIBUTE-OPTION) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER TABLE … ALTER [ COLUMN ] … SET STORAGE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-STORAGE) | covered | 5 / 5 | modelled | 5 / 5 |
+| [ALTER TABLE … ALTER [ COLUMN ] … SET COMPRESSION](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-COMPRESSION) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER TABLE … RENAME [ COLUMN ]](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-RENAME) | covered | 4 / 4 | modelled | 4 / 4 |
 
 <details><summary>Probes not parsed yet</summary>
@@ -452,20 +437,6 @@ Model defects: none.
 - ALTER TABLE … ALTER [ COLUMN ] … RESTART [ [ WITH ] restart ]: `ALTER TABLE rel_t ALTER a RESTART WITH 5`
 - ALTER TABLE … ALTER [ COLUMN ] … identity options [...]: `ALTER TABLE rel_t ALTER COLUMN a SET GENERATED ALWAYS SET INCREMENT BY 2 RESTART`
 - ALTER TABLE … ALTER [ COLUMN ] … identity options [...]: `ALTER TABLE rel_t ALTER COLUMN a SET MAXVALUE 1000 SET NO CYCLE RESTART WITH 3`
-- ALTER TABLE … ALTER [ COLUMN ] … SET STATISTICS: `ALTER TABLE rel_t ALTER COLUMN a SET STATISTICS 100`
-- ALTER TABLE … ALTER [ COLUMN ] … SET STATISTICS: `ALTER TABLE rel_t ALTER a SET STATISTICS -1`
-- ALTER TABLE … ALTER [ COLUMN ] … SET STATISTICS: `ALTER TABLE rel_t ALTER COLUMN a SET STATISTICS DEFAULT`
-- ALTER TABLE … ALTER [ COLUMN ] … SET ( attribute_option ): `ALTER TABLE rel_t ALTER COLUMN a SET (n_distinct = 100)`
-- ALTER TABLE … ALTER [ COLUMN ] … SET ( attribute_option ): `ALTER TABLE rel_t ALTER a SET (n_distinct = -0.5, n_distinct_inherited = 10)`
-- ALTER TABLE … ALTER [ COLUMN ] … RESET ( attribute_option ): `ALTER TABLE rel_t ALTER COLUMN a RESET (n_distinct)`
-- ALTER TABLE … ALTER [ COLUMN ] … RESET ( attribute_option ): `ALTER TABLE rel_t ALTER a RESET (n_distinct, n_distinct_inherited)`
-- ALTER TABLE … ALTER [ COLUMN ] … SET STORAGE: `ALTER TABLE rel_t ALTER COLUMN b SET STORAGE PLAIN`
-- ALTER TABLE … ALTER [ COLUMN ] … SET STORAGE: `ALTER TABLE rel_t ALTER COLUMN b SET STORAGE EXTERNAL`
-- ALTER TABLE … ALTER [ COLUMN ] … SET STORAGE: `ALTER TABLE rel_t ALTER COLUMN b SET STORAGE EXTENDED`
-- ALTER TABLE … ALTER [ COLUMN ] … SET STORAGE: `ALTER TABLE rel_t ALTER COLUMN b SET STORAGE MAIN`
-- ALTER TABLE … ALTER [ COLUMN ] … SET STORAGE: `ALTER TABLE rel_t ALTER b SET STORAGE DEFAULT`
-- ALTER TABLE … ALTER [ COLUMN ] … SET COMPRESSION: `ALTER TABLE rel_t ALTER COLUMN b SET COMPRESSION pglz`
-- ALTER TABLE … ALTER [ COLUMN ] … SET COMPRESSION: `ALTER TABLE rel_t ALTER b SET COMPRESSION default`
 
 </details>
 

@@ -5,6 +5,7 @@ import { tableKey } from "@uncutsql/core";
 import type { DatabaseColumn, DatabaseTable } from "@uncutsql/core";
 import { isRecord } from "@uncutsql/core/utils";
 
+import type { AlterTableStatementAction } from "../codecs/alter-table.ts";
 import type {
   ColumnConstraint,
   ColumnDefinition,
@@ -13,7 +14,16 @@ import type {
 } from "../codecs/create-table/types.ts";
 import type { Statement } from "../codecs/schema.ts";
 import type { SerialSpelling, SerialTypeName, TypeName } from "../codecs/type-name.ts";
-import { collateKind, columnConstraintSyntax, tableConstraintSyntax } from "./constraints.ts";
+import {
+  collateKind,
+  columnConstraintSyntax,
+  compressionKind,
+  isLeadingKind,
+  optionsKind,
+  statisticsKind,
+  storageKind,
+  tableConstraintSyntax,
+} from "./constraints.ts";
 import { fromDataType } from "./data-type.ts";
 import type { DataTypeError } from "./data-type.ts";
 import { indexSyntax } from "./indexes.ts";
@@ -44,7 +54,12 @@ export const columnSyntax = (
     if (Result.isFailure(type)) {
       return yield* refuse(`Column ${column.name}: ${type.failure.message}`);
     }
-    let constraints = Array.isArray(column.constraints) ? column.constraints : [];
+    const written = Array.isArray(column.constraints) ? column.constraints : [];
+    // The collation and the column properties lead the column; the rest are constraints.
+    const leading = written.filter(
+      (item) => typeof item?.kind === "string" && isLeadingKind(item.kind),
+    );
+    let constraints = written.filter((item) => !leading.includes(item));
     if (serial !== undefined) {
       // The serial spelling expands to a leading NOT NULL and the trailing nextval default.
       constraints = constraints.slice(0, -1);
@@ -53,7 +68,7 @@ export const columnSyntax = (
         constraints = constraints.slice(1);
       }
     }
-    const collations = constraints.filter((item) => item?.kind === collateKind);
+    const collations = leading.filter((item) => item.kind === collateKind);
     const collation = collations[0]?.properties["collation"];
     if (
       collations.length > 1 ||
@@ -62,15 +77,26 @@ export const columnSyntax = (
     ) {
       return yield* refuse(`Column ${column.name} has an unsupported Collate constraint`);
     }
-    const others: ColumnConstraint[] = yield* Effect.forEach(
-      constraints.filter((item) => item?.kind !== collateKind),
-      columnConstraintSyntax,
-    );
+    /** The text of the one entry of `kind` the column holds, which has the one property `key`. */
+    const entryText = (kind: string, key: string) => {
+      const found = leading.filter((item) => item.kind === kind);
+      const text = found[0]?.properties[key];
+      return found.length > 1 ||
+        (found.length === 1 &&
+          (typeof text !== "string" || Object.keys(found[0]!.properties).length !== 1))
+        ? refuse(`Column ${column.name} has an unsupported ${kind} constraint`)
+        : Effect.succeed(text as string | undefined);
+    };
+    const storage = yield* entryText(storageKind, "storage");
+    const compression = yield* entryText(compressionKind, "method");
+    const others: ColumnConstraint[] = yield* Effect.forEach(constraints, columnConstraintSyntax);
     return {
       _tag: "ColumnDefinition" as const,
       ...(typeof collation === "string" ? { collation } : {}),
+      ...(compression === undefined ? {} : { compression }),
       constraints: others,
       name: column.name,
+      ...(storage === undefined ? {} : { storage: storage.toLowerCase() }),
       type: type.success,
     };
   });
@@ -128,9 +154,50 @@ export const tableSyntax = (
     };
   });
 
+/** The `SET STATISTICS` and `SET (…)` actions of the columns of a table, which no definition holds. */
+const columnPropertyActions = (
+  table: DatabaseTable,
+): Effect.Effect<readonly AlterTableStatementAction[], EncodeError> =>
+  Effect.gen(function* () {
+    const actions: AlterTableStatementAction[] = [];
+    for (const column of table.columns ?? []) {
+      for (const item of column.constraints ?? []) {
+        const target = item.properties["target"];
+        const options = item.properties["options"];
+        if (item.kind === statisticsKind) {
+          if (typeof target !== "number" || !Number.isInteger(target)) {
+            return yield* refuse(`Column ${column.name} has a malformed Statistics constraint`);
+          }
+          actions.push({
+            _tag: "SetStatistics",
+            column: column.name,
+            columnKeyword: true,
+            target: String(target),
+          });
+        } else if (item.kind === optionsKind) {
+          if (
+            !Array.isArray(options) ||
+            options.length === 0 ||
+            !options.every((text) => typeof text === "string" && text.includes("="))
+          ) {
+            return yield* refuse(`Column ${column.name} has a malformed Options constraint`);
+          }
+          actions.push({
+            _tag: "SetColumnOptions",
+            column: column.name,
+            columnKeyword: true,
+            parameters: (options as readonly string[]).map(storageParameterOf),
+          });
+        }
+      }
+    }
+    return actions;
+  });
+
 /**
- * The `ALTER TABLE` of a table's owner, clustering index and replica identity: none when it has no
- * such property. It follows the table's indexes and constraints, which it may name.
+ * The `ALTER TABLE` of a table's owner, clustering index and replica identity, and of the
+ * statistics targets and attribute options of its columns: none when it has no such property. It
+ * follows the table's indexes and constraints, which it may name.
  */
 export const tablePropertyStatements = (
   table: DatabaseTable,
@@ -142,12 +209,13 @@ export const tablePropertyStatements = (
         `Table ${table.identity.schema}.${table.name} has a malformed ${found.malformed} option`,
       );
     }
-    return found.actions.length === 0
+    const actions = [...found.actions, ...(yield* columnPropertyActions(table))];
+    return actions.length === 0
       ? []
       : [
           {
             _tag: "AlterTable" as const,
-            actions: found.actions,
+            actions,
             schema: table.identity.schema!,
             table: table.name,
           },

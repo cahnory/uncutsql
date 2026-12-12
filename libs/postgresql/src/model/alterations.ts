@@ -19,7 +19,7 @@ import { isRecord } from "@uncutsql/core/utils";
 
 import type { AlterIdentityChange, AlterTableStatementAction } from "../codecs/alter-table.ts";
 import type { IndexTerm } from "../codecs/create-index.ts";
-import type { SequenceOption } from "../codecs/create-table/types.ts";
+import type { SequenceOption, StorageParameter } from "../codecs/create-table/types.ts";
 import type { ConflictTarget } from "../codecs/data-statements.ts";
 import type { Expression } from "../codecs/expression/types.ts";
 import { identitySequence } from "../migration/canonical.ts";
@@ -34,9 +34,24 @@ import {
   tableConstraintNames,
 } from "../migration/names.ts";
 import type { NamedConstraint } from "../migration/names.ts";
+import {
+  compressionEntry,
+  optionsEntry,
+  statisticsEntry,
+  storageEntry,
+} from "./column-properties.ts";
 import { queryColumns, rewriteRelation } from "./column-uses.ts";
 import type { RelationChange } from "./column-uses.ts";
-import { collateKind, foreignKeyReferences } from "./constraints.ts";
+import {
+  collateKind,
+  compressionKind,
+  foreignKeyReferences,
+  isLeadingKind,
+  optionsKind,
+  statisticsKind,
+  storageKind,
+  withLeadingEntry,
+} from "./constraints.ts";
 import { dataTypeLabel } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
 import { functionDependents, functionResultColumns } from "./function-calls.ts";
@@ -1701,7 +1716,14 @@ export type ColumnAlteration =
       readonly using?: Expression;
     }
   | { readonly _tag: "AddIdentity"; readonly constraint: Constraint }
-  | { readonly _tag: "SetIdentity"; readonly changes: readonly AlterIdentityChange[] };
+  | { readonly _tag: "SetIdentity"; readonly changes: readonly AlterIdentityChange[] }
+  | { readonly _tag: "SetStorage"; readonly storage: string }
+  | { readonly _tag: "SetCompression"; readonly compression: string }
+  | { readonly _tag: "SetStatistics"; readonly target?: string }
+  | {
+      readonly _tag: "ResetColumnOptions" | "SetColumnOptions";
+      readonly parameters: readonly StorageParameter[];
+    };
 
 const integerTypes: readonly string[] = ["smallint", "integer", "bigint"];
 
@@ -1715,9 +1737,9 @@ const withNotNull = (column: DatabaseColumn): DatabaseColumn =>
     : {
         ...column,
         constraints: [
-          ...column.constraints.filter((item) => item.kind === collateKind),
+          ...column.constraints.filter((item) => isLeadingKind(item.kind)),
           { kind: "NotNull", properties: {} },
-          ...column.constraints.filter((item) => item.kind !== collateKind),
+          ...column.constraints.filter((item) => !isLeadingKind(item.kind)),
         ],
       };
 
@@ -1892,6 +1914,31 @@ const alteredColumn = (
               item === identity ? changedIdentity(item, column.dataType, change.changes) : item,
             ),
           };
+    case "SetStorage":
+    case "SetCompression":
+    case "SetStatistics":
+    case "SetColumnOptions":
+    case "ResetColumnOptions": {
+      const type = column.dataType as unknown as DataType | null;
+      const [kind, checked] =
+        change._tag === "SetStorage"
+          ? [storageKind, storageEntry(type, change.storage)]
+          : change._tag === "SetCompression"
+            ? [compressionKind, compressionEntry(type, change.compression)]
+            : change._tag === "SetStatistics"
+              ? [statisticsKind, statisticsEntry(change.target)]
+              : [
+                  optionsKind,
+                  optionsEntry(
+                    find(optionsKind),
+                    change.parameters,
+                    change._tag === "ResetColumnOptions",
+                  ),
+                ];
+      return "refusal" in checked
+        ? refusal("IncompatibleChange", checked.refusal, { column: name })
+        : { ...column, constraints: withLeadingEntry(column.constraints, kind, checked.entry) };
+    }
     case "AlterColumnType": {
       const before = column.dataType as unknown as DataType | null;
       const after = change.dataType;
@@ -1917,14 +1964,20 @@ const alteredColumn = (
           column: name,
         });
       }
-      // Without COLLATE the column takes the collation of its new type.
+      // Without COLLATE the column takes the collation of its new type, and PostgreSQL gives it the
+      // storage and compression of its new type; the statistics target and the options stay.
       return {
         ...column,
         constraints: [
           ...(change.collation === undefined || change.collation === "default"
             ? []
             : [{ kind: collateKind, properties: { collation: change.collation } }]),
-          ...column.constraints.filter((item) => item.kind !== collateKind),
+          ...column.constraints.filter(
+            (item) =>
+              item.kind !== collateKind &&
+              item.kind !== storageKind &&
+              item.kind !== compressionKind,
+          ),
         ],
         dataType: after as unknown as DatabaseColumn["dataType"],
       };
@@ -2154,9 +2207,9 @@ export const dropConstraint = (
           ? {
               ...column,
               constraints: [
-                ...constraints.filter((item) => item.kind === collateKind),
+                ...constraints.filter((item) => isLeadingKind(item.kind)),
                 { kind: "NotNull", properties: {} },
-                ...constraints.filter((item) => item.kind !== collateKind),
+                ...constraints.filter((item) => !isLeadingKind(item.kind)),
               ],
             }
           : { ...column, constraints };

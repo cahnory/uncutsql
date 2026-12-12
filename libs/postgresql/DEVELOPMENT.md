@@ -2769,6 +2769,92 @@ Row-level security keys come at PGT-04.
 
 **Breaking changes (PGT-03-5):** `AlterTablePropertyAction` gains `OwnerTo`, `ClusterOn`, `SetWithoutCluster` and `ReplicaIdentity`; `Statement` gains `AlterTableMoveAll`; `ALTER TABLE … OWNER TO | CLUSTER ON | SET WITHOUT CLUSTER | REPLICA IDENTITY` and `ALTER TABLE ALL IN TABLESPACE` are accepted instead of rejected; the native catalog snapshot rows of `tables` gain `owner`, `replicaIdentity` and `clusterOn`.
 
+## Column properties (ADR 0056 Decision 2, PGT-04)
+
+PGT-04-2 covers column `STORAGE`, `COMPRESSION`, `SET STATISTICS` and the attribute options: parse,
+replay, model and write-back. Their lowering in `diff` and `generate` (changes, `Statistics` and
+`Options` of a new table) is PGT-04-3.
+
+| Entry (`kind`) | Properties                                                      | Absent when                                         | Set by                           |
+| -------------- | --------------------------------------------------------------- | --------------------------------------------------- | -------------------------------- |
+| `Storage`      | `storage`: `PLAIN`, `EXTERNAL`, `EXTENDED` or `MAIN`            | equal to the type's `typstorage`; `STORAGE DEFAULT` | `STORAGE`, `SET STORAGE`         |
+| `Compression`  | `method`: `pglz` or `lz4` (the folded name)                     | `COMPRESSION default`                               | `COMPRESSION`, `SET COMPRESSION` |
+| `Statistics`   | `target`: integer from 0 to 10000                               | -1 or `DEFAULT`                                     | `SET STATISTICS`                 |
+| `Options`      | `options`: `name=value` texts of `attoptions`, code point order | no option                                           | `SET (…)`, `RESET (…)`           |
+
+The entries (`storageKind`, `compressionKind`, `statisticsKind`, `optionsKind`, `model/constraints.ts`)
+come right after `Collate`, in this order, before every constraint; `withLeadingEntry` keeps the
+order, and `isLeadingKind` is what code that puts a constraint after the collation tests (a serial
+column's `NOT NULL`, `SET NOT NULL`, a dropped primary key). `canonicalDatabaseSchema` keeps them.
+
+**Parse.** `ColumnDefinition` has `storage` and `compression`, present exactly when written, between
+the type and `COLLATE` as in PostgreSQL 18 (`STORAGE` after `COLLATE` or a constraint is a syntax
+error). Each holds the folded name, or `default` for the `DEFAULT` keyword, because PostgreSQL treats
+`DEFAULT` and the quoted `"default"` alike; a reserved word is a syntax error and any other name
+parses, PostgreSQL checks it when it runs. `ALTER COLUMN` gains `SetStorage`, `SetCompression`,
+`SetStatistics` (`target` is the canonical decimal text of a 32-bit integer, absent for `DEFAULT`),
+`SetColumnOptions` and `ResetColumnOptions` (`parameters` as table `SET (…)`; a value parses in `RESET`
+and replay refuses it). Every action prints canonically (`STORAGE` words in capitals).
+
+**Checks** (`model/column-properties.ts`, `model/storage-parameters.ts`; all `IncompatibleChange`
+with PostgreSQL 18.7's text, confirmed natively by `tests/native/column-properties.ts`). A column
+definition reports `Column a: <message>`; an `ALTER COLUMN` action reports its own verb.
+
+| Case                                                                | SQLSTATE | Message                                                                                                                                 |
+| ------------------------------------------------------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| a storage other than `PLAIN` on a type whose `typstorage` is plain  | 0A000    | `column data type %s can only have storage PLAIN`                                                                                       |
+| an unknown storage (compared without case)                          | 22023    | `invalid storage type "%s"`                                                                                                             |
+| a method other than default on a type with plain storage            | 0A000    | `column data type %s does not support compression`                                                                                      |
+| an unknown method (case matters; `"DEFAULT"` quoted is unknown)     | 22023    | `invalid compression method "%s"`                                                                                                       |
+| a statistics target below -1                                        | 22023    | `statistics target %d is too low`                                                                                                       |
+| an attribute option other than `n_distinct`, `n_distinct_inherited` | 22023    | `unrecognized parameter "%s"`, `unrecognized parameter namespace "%s"`                                                                  |
+| an option below -1, not a number, given twice                       | 22023    | `value %s out of bounds for option "%s"`, `invalid value for floating point option "%s": %s`, `parameter "%s" specified more than once` |
+| `RESET` with a value                                                | 42601    | `RESET must not include values for parameters`                                                                                          |
+
+A target above 10000 is recorded as 10000 (PostgreSQL clamps with a warning). A bare option name is
+`true`, so `SET (n_distinct)` is refused as a non-number. `RESET` checks no name and a namespaced name
+removes nothing. The storage is checked before the compression, column by column. `lz4` is accepted: a
+server built without it refuses it when the migration runs.
+
+**The type's default storage** is `typeStorage` (`model/column-properties.ts`): arrays and the
+built-in types `text`, `bytea`, `json`, `jsonb`, `varchar` and `char` are `EXTENDED`, `numeric` is
+`MAIN`, the other built-in types and enums are `PLAIN`, an extension type has `storage` in its catalog
+entry (`ExtensionType.storage`; pgvector's three types are `EXTERNAL` from its SQL scripts, a
+hypothesis like the rest of that entry until a server has pgvector). `tests/native/column-properties.ts`
+asserts the built-in, array, enum and contrib types against `pg_type`, and the extension catalog test
+asserts every contrib entry. Known limit: a type the model cannot name (an invalid type, which is
+reported on its own) records a written storage as is, unchecked. Index columns copy the storage of
+their table column in PostgreSQL; the model holds no index column storage.
+
+**Replay.** `ALTER COLUMN … TYPE` does what PostgreSQL 18.7 does to `pg_attribute` (confirmed natively):
+`attstorage` and `attcompression` go back to the new type's defaults, even for the same type, while the
+statistics target and the options stay. `SET STORAGE`, `SET COMPRESSION`, `SET STATISTICS`, `SET (…)` and
+`RESET (…)` each replace or remove their entry (`alteredColumn`, `model/alterations.ts`). All four
+actions take the miscellaneous pass (`alter-order.ts`, after a type change and an added column).
+
+**Costs and data flow.** `SET STORAGE` and `SET COMPRESSION` take ACCESS EXCLUSIVE; `SET STATISTICS` and
+the options take SHARE UPDATE EXCLUSIVE, which no cost reports (`pg_locks`, confirmed natively). None
+rewrites, none has a step or a row flow.
+
+**Write-back.** `columnSyntax` writes `STORAGE` and `COMPRESSION` in the column definition, so a new
+table or column from `generate` carries them. `tablePropertyStatements` writes `SET STATISTICS` and
+`SET (…)` as `ALTER COLUMN` actions of one `ALTER TABLE` after the table and its indexes, with the table
+properties. The native catalog snapshot (`tests/native/catalog.ts`, `columns`) reports `storage`
+(when not the type's), `compression`, `statistics` and `options`; the server's own `pg_attver=` entry
+of `attoptions` is not an option and is left out.
+
+**Open for PGT-04-3:** `normal-form.ts` and `lower.ts` do not read the entries yet, so `diff` and
+`generate` ignore a change of them, and a new table's `Statistics` and `Options` are not written by
+`generate`; `tests/fixtures/schema/valid/column-properties.sql` holds only what generate writes today.
+
+**Breaking changes (PGT-04-2):** `ColumnDefinition` gains `storage` and `compression`;
+`AlterTableColumnAction` gains `SetStorage`, `SetCompression`, `SetStatistics`, `SetColumnOptions` and
+`ResetColumnOptions`; `ExtensionType` gains the required `storage`; a column's constraint list may hold
+`Storage`, `Compression`, `Statistics` and `Options` entries after `Collate`; the native catalog
+snapshot rows of `columns` gain `storage`, `compression`, `statistics` and `options`. `STORAGE`,
+`COMPRESSION` and the five `ALTER COLUMN` forms are accepted instead of refused, so the out-of-scope
+fixtures `storage.sql` and `compression.sql` are gone.
+
 ## Parser speed budget (PostgreSQL queries roadmap, ADR 0054)
 
 Baseline of the [PostgreSQL queries roadmap](../../docs/roadmaps/postgresql-queries.md), from

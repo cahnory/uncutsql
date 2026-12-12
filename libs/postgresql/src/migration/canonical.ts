@@ -18,7 +18,7 @@ import type {
 } from "@uncutsql/core";
 import { compareCodePoints, isRecord, stringList } from "@uncutsql/core/utils";
 
-import { collateKind } from "../model/constraints.ts";
+import { collateKind, columnPropertyEntries } from "../model/constraints.ts";
 import { renameEnums } from "../model/enum-renames.ts";
 import type { EnumRenameMaps } from "../model/enum-renames.ts";
 import { createEnumStatements, orderEnums } from "../model/enums.ts";
@@ -612,6 +612,7 @@ const canonicalColumn = (column: DatabaseColumn, keyColumns: ReadonlySet<string>
     ...(collation === undefined || collation === "default"
       ? []
       : [{ kind: collateKind, properties: { collation } }]),
+    ...columnPropertyEntries(constraints),
     ...(notNull ? [{ kind: "NotNull", properties: {} }] : []),
     ...(find("Default") === undefined ? [] : [{ kind: "Default", properties: {} }]),
     ...(identity === undefined

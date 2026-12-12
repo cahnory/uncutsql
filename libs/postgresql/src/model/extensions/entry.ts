@@ -8,6 +8,8 @@ export interface ExtensionType {
   readonly arrays: boolean;
   readonly modifier: ExtensionTypeModifier;
   readonly name: string;
+  /** `pg_type.typstorage` of the type, the default storage of a column of it (ADR 0056 Decision 2.3). */
+  readonly storage: "EXTENDED" | "EXTERNAL" | "MAIN" | "PLAIN";
 }
 
 export type ExtensionVolatility = "immutable" | "stable" | "volatile";

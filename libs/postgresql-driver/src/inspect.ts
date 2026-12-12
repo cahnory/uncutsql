@@ -204,9 +204,16 @@ const queries = (scope: readonly string[]) => ({
             = format('nextval(%L::regclass)', sc.oid::regclass::text)) AS "nextval",
       s.seqstart::text AS start, s.seqincrement::text AS increment, s.seqmin::text AS "minValue",
       s.seqmax::text AS "maxValue", s.seqcache::text AS cache, s.seqcycle AS cycle,
+      CASE NULLIF(a.attstorage, ty.typstorage) WHEN 'p' THEN 'PLAIN' WHEN 'e' THEN 'EXTERNAL'
+        WHEN 'm' THEN 'MAIN' WHEN 'x' THEN 'EXTENDED' END AS "columnStorage",
+      CASE a.attcompression WHEN 'p' THEN 'pglz' WHEN 'l' THEN 'lz4' END AS compression,
+      a.attstattarget AS statistics,
+      NULLIF(ARRAY(SELECT o FROM unnest(a.attoptions) o WHERE o NOT LIKE 'pg\\_attver=%'
+        ORDER BY o COLLATE "C"), '{}') AS "columnOptions",
       ${description("pg_class", "c.oid", "a.attnum")} AS comment
     FROM pg_attribute a
     JOIN pg_class c ON c.oid = a.attrelid
+    JOIN pg_type ty ON ty.oid = a.atttypid
     JOIN pg_namespace n ON n.oid = c.relnamespace
     LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
     LEFT JOIN pg_collation co ON co.oid = a.attcollation
@@ -948,6 +955,18 @@ const columnModel = (row: Row): Effect.Effect<DatabaseColumn, RefusalError> =>
     const constraints: Constraint[] = [];
     if (row["collation"] !== null && row["collation"] !== "default") {
       constraints.push({ kind: "Collate", properties: { collation: text(row["collation"]) } });
+    }
+    if (typeof row["columnStorage"] === "string") {
+      constraints.push({ kind: "Storage", properties: { storage: row["columnStorage"] } });
+    }
+    if (typeof row["compression"] === "string") {
+      constraints.push({ kind: "Compression", properties: { method: row["compression"] } });
+    }
+    if (typeof row["statistics"] === "number") {
+      constraints.push({ kind: "Statistics", properties: { target: row["statistics"] } });
+    }
+    if (Array.isArray(row["columnOptions"])) {
+      constraints.push({ kind: "Options", properties: { options: row["columnOptions"] } });
     }
     if (row["notNull"] === true) {
       constraints.push({ kind: "NotNull", properties: {} });

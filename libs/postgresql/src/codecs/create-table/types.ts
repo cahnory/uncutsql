@@ -103,12 +103,18 @@ export type ColumnConstraint =
   | ReferencesColumnConstraint
   | UniqueColumnConstraint;
 
-/** `name type [COLLATE collation] [constraint …]`. */
+/**
+ * `name type [STORAGE mode] [COMPRESSION method] [COLLATE collation] [constraint …]`. `storage`
+ * and `compression` are present exactly when written: the folded name, or `default` for the
+ * `DEFAULT` keyword. PostgreSQL checks the names when it runs the statement.
+ */
 export interface ColumnDefinition {
   readonly _tag: "ColumnDefinition";
   readonly collation?: string;
+  readonly compression?: string;
   readonly constraints: readonly ColumnConstraint[];
   readonly name: string;
+  readonly storage?: string;
   readonly type: SerialTypeName | TypeName;
 }
 

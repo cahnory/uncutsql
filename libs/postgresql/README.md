@@ -38,6 +38,13 @@ To apply those migrations, also install
   checked against a server; `pg_default` and `heap` are the defaults, so a table that names them
   has no such property. An owner of `CURRENT_USER`, `CURRENT_ROLE` or `SESSION_USER` is the
   default owner too.
+- **Column `STORAGE` and `COMPRESSION`** in `CREATE TABLE` and `ADD COLUMN`, and
+  `ALTER COLUMN … SET STORAGE | SET COMPRESSION | SET STATISTICS | SET (n_distinct …) | RESET (…)`.
+  They are part of the column in the model and are checked as PostgreSQL checks them (a storage the
+  type does not allow, an unknown method, a statistics target below -1, an unknown option). A value
+  equal to the default is no property. A new table or column written by `generate` carries its
+  `STORAGE` and `COMPRESSION`; `generate` does not yet write a change of these properties, or a
+  new table's statistics target and options.
 - **`CREATE TABLE … AS query`** and **`SELECT … INTO [TEMPORARY | TEMP | UNLOGGED] [TABLE] name`**
   (also `IF NOT EXISTS`, a column list, `USING`, `WITH (…)`, `WITHOUT OIDS`, `ON COMMIT`,
   `TABLESPACE`, `WITH [NO] DATA`). The table has the query's columns, nullable, with no default or

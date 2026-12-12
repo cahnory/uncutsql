@@ -206,6 +206,37 @@ export const parametersLockExclusively = (parameters: readonly StorageParameter[
   parameters.some((item) => accessExclusiveParameters.has(item.name));
 
 /**
+ * The items of one namespace as `name=value` texts with `prefix`, or the refusal of the first
+ * that `specs` does not list (a TOAST item needs a `toast` spec), repeats a name or holds a bad
+ * value, in written order.
+ */
+const checkedItems = (
+  items: readonly StorageParameter[],
+  specs: Readonly<Record<string, Spec>>,
+  prefix: string,
+): TableParameters => {
+  const stored: string[] = [];
+  const seen = new Set<string>();
+  for (const { name, value } of items) {
+    const spec = lookup(specs, name);
+    if (spec === undefined || (prefix !== "" && !spec.toast)) {
+      return { refusal: `unrecognized parameter "${name}"` };
+    }
+    if (seen.has(name)) {
+      return { refusal: `parameter "${name}" specified more than once` };
+    }
+    seen.add(name);
+    const text = valueText(value);
+    const refusal = valueRefusal(name, spec.kind, text);
+    if (refusal !== undefined) {
+      return { refusal };
+    }
+    stored.push(`${prefix}${name}=${text}`);
+  }
+  return { parameters: stored };
+};
+
+/**
  * Checks the `WITH (…)` list of a table in the order PostgreSQL does: namespaces and `oids` as
  * `transformRelOptions` reads them, then the heap parameters, then the TOAST ones. `oids = false`
  * is dropped; `oids = true` is refused. In `ALTER TABLE … SET (…)` (`alter`), `oids` is an unknown
@@ -239,23 +270,60 @@ export const tableStorageParameters = (
     [heapItems, ""],
     [toastItems, "toast."],
   ] as const) {
-    const seen = new Set<string>();
-    for (const { name, value } of items) {
-      const spec = lookup(heap, name);
-      if (spec === undefined || (prefix !== "" && !spec.toast)) {
-        return { refusal: `unrecognized parameter "${name}"` };
-      }
-      if (seen.has(name)) {
-        return { refusal: `parameter "${name}" specified more than once` };
-      }
-      seen.add(name);
-      const text = valueText(value);
-      const refusal = valueRefusal(name, spec.kind, text);
-      if (refusal !== undefined) {
-        return { refusal };
-      }
-      stored.push(`${prefix}${name}=${text}`);
+    const checked = checkedItems(items, heap, prefix);
+    if ("refusal" in checked) {
+      return checked;
     }
+    stored.push(...checked.parameters);
   }
   return { parameters: stored.toSorted(compareCodePoints) };
+};
+
+/**
+ * The attribute options of a column (`attribute_reloptions`, `ALTER COLUMN … SET (…)`): both are
+ * floating point values from -1 up to `DBL_MAX`, and both take SHARE UPDATE EXCLUSIVE.
+ */
+const attribute: Readonly<Record<string, Spec>> = {
+  n_distinct: heapOnly(real(-1, Number.MAX_VALUE)),
+  n_distinct_inherited: heapOnly(real(-1, Number.MAX_VALUE)),
+};
+
+/**
+ * The attribute options of a column after `SET (…)` or, with `reset`, `RESET (…)` over `current`
+ * (`name=value` texts as `pg_attribute.attoptions` stores them), checked in the order of
+ * `transformRelOptions` and `parseRelOptions`: a namespace first, then each name, repeat and value.
+ * `SET` replaces by name; `RESET` takes no value, removes by name and checks no name. A namespaced
+ * name is no attribute option, so `RESET` leaves it.
+ */
+export const columnAttributeOptions = (
+  current: readonly string[],
+  parameters: readonly StorageParameter[],
+  reset: boolean,
+): TableParameters => {
+  const key = (text: string) => text.slice(0, text.indexOf("="));
+  if (reset) {
+    if (parameters.some((item) => item.value !== undefined)) {
+      return { refusal: "RESET must not include values for parameters" };
+    }
+    const removed = new Set(
+      parameters.flatMap((item) => (item.namespace === undefined ? [item.name] : [])),
+    );
+    return { parameters: current.filter((text) => !removed.has(key(text))) };
+  }
+  for (const item of parameters) {
+    if (item.namespace !== undefined) {
+      return { refusal: `unrecognized parameter namespace "${item.namespace}"` };
+    }
+  }
+  const checked = checkedItems(parameters, attribute, "");
+  if ("refusal" in checked) {
+    return checked;
+  }
+  const replaced = new Set(parameters.map((item) => item.name));
+  return {
+    parameters: [
+      ...current.filter((text) => !replaced.has(key(text))),
+      ...checked.parameters,
+    ].toSorted(compareCodePoints),
+  };
 };
