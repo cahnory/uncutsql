@@ -772,9 +772,20 @@ export const renameSequence = (
   if (holder !== undefined) {
     return refusal("RelationNameCollision", `the name is taken by ${holder}`);
   }
+  return relocateSequence(state, key, identity, { relation: key, table: name });
+};
+
+/** The sequence `key` under `identity`, which `nextval` defaults, views and comments follow. */
+const relocateSequence = (
+  state: Structure,
+  key: string,
+  identity: DatabaseSequence["identity"],
+  change: RelationChange,
+): Refusal | undefined => {
+  const sequence = state.sequences.get(key)!;
   const read = columnsOf(state);
   const views = [...state.views].map(([viewKey, view]) => ({
-    result: rewriteRelation(view.query, { relation: key, table: name }, read),
+    result: rewriteRelation(view.query, change, read),
     view,
     viewKey,
   }));
@@ -794,7 +805,7 @@ export const renameSequence = (
       ? ({
           ...item,
           properties: { ...item.properties, expression: { ...expression, sequence: identity } },
-        } as Constraint)
+        } as unknown as Constraint)
       : item;
   };
   for (const [tableName, table] of state.relations) {
@@ -806,7 +817,7 @@ export const renameSequence = (
     }
   }
   state.sequences.delete(key);
-  state.sequences.set(next, { ...sequence, identity, name });
+  state.sequences.set(next, { ...sequence, identity, name: identity.name });
   moveComments(state, (kind, owner, item) =>
     slot(kind, kind === "sequence" && owner === key ? next : owner, item),
   );
@@ -1178,6 +1189,7 @@ const rewriteTable = (
       next = {
         ...next,
         ...(change.table === undefined ? {} : { table: change.table }),
+        ...(change.schema === undefined ? {} : { schema: change.schema }),
         ...(change.column === undefined || next[key] === undefined
           ? {}
           : {
@@ -1213,9 +1225,16 @@ const rewriteTable = (
         ? { ...column, key: change.column.to, name: change.column.to }
         : column,
     ),
-    ...(change.table === undefined
+    ...(change.table === undefined && change.schema === undefined
       ? {}
-      : { identity: { ...table.identity, name: change.table }, name: change.table }),
+      : {
+          identity: {
+            ...table.identity,
+            ...(change.table === undefined ? {} : { name: change.table }),
+            ...(change.schema === undefined ? {} : { schema: change.schema }),
+          },
+          ...(change.table === undefined ? {} : { name: change.table }),
+        }),
   };
 };
 
@@ -1265,8 +1284,11 @@ const carry = (state: Structure, change: RelationChange): Refusal | undefined =>
       `view ${label(blocked.view.identity)} has ${blocked.result.unsupported}, which a rename cannot rewrite yet`,
     );
   }
-  const next =
-    change.table === undefined ? key : tableKey({ ...table.identity, name: change.table });
+  const next = tableKey({
+    ...table.identity,
+    ...(change.table === undefined ? {} : { name: change.table }),
+    ...(change.schema === undefined ? {} : { schema: change.schema }),
+  });
   const indexes = (state.tableIndexes.get(key) ?? []).map(
     (index) => rewriteIndex(state, table, index, change).index,
   );
@@ -1282,8 +1304,11 @@ const carry = (state: Structure, change: RelationChange): Refusal | undefined =>
     const columns = definition.columns?.map((name) =>
       name === change.column?.from ? change.column.to : name,
     );
-    const target =
-      change.table === undefined ? trigger.target : { ...trigger.target, name: change.table };
+    const target = {
+      ...trigger.target,
+      ...(change.table === undefined ? {} : { name: change.table }),
+      ...(change.schema === undefined ? {} : { schema: change.schema }),
+    };
     return [
       JSON.stringify([next, trigger.name]),
       {
@@ -1353,6 +1378,72 @@ export const renameTable = (state: Structure, key: string, name: string): Refusa
     return refusal("DuplicateType", "the name is taken by a type");
   }
   return carry(state, { relation: key, table: name });
+};
+
+/**
+ * `ALTER TABLE … SET SCHEMA`: PostgreSQL's `AlterTableNamespace` moves the table with its indexes,
+ * its constraints' indexes, its triggers, its comments and the sequences it owns, and every name
+ * must be free in the target schema. A move to the schema the table is in has no effect.
+ */
+export const moveTable = (state: Structure, key: string, schema: string): Refusal | undefined => {
+  const table = state.relations.get(key)!;
+  if (table.identity.schema === schema) {
+    return undefined;
+  }
+  const inTarget = (name: string) => ({ ...table.identity, name, schema });
+  const owned = [...state.sequences].filter(
+    ([, sequence]) => sequence.owner !== undefined && tableKey(sequence.owner.table) === key,
+  );
+  const implicit = [...state.relations.values()].flatMap((item) =>
+    identitySequences([item]).map((sequence) => ({
+      name: sequence.name,
+      schema: sequence.table.schema,
+    })),
+  );
+  const names = [
+    table.name,
+    ...(state.tableIndexes.get(key) ?? []).map((index) => index.name),
+    ...tableConstraintNames(table)
+      .filter((item) => item.kind === "PrimaryKey" || item.kind === "Unique")
+      .map((item) => item.name),
+    ...identitySequences([table]).map((sequence) => sequence.name),
+    ...owned.map(([, sequence]) => sequence.name),
+  ];
+  for (const name of names) {
+    const taken =
+      holderOfName(state, inTarget(name)) ??
+      (implicit.some((item) => item.name === name && item.schema === schema)
+        ? "an identity sequence"
+        : undefined);
+    if (taken !== undefined) {
+      return refusal(
+        "RelationNameCollision",
+        `relation "${name}" already exists in schema "${schema}"`,
+      );
+    }
+    if (name === table.name && state.enums.has(tableKey(inTarget(name)))) {
+      return refusal("DuplicateType", `type "${name}" already exists in schema "${schema}"`);
+    }
+  }
+  const refused = carry(state, { relation: key, schema });
+  if (refused !== undefined) {
+    return refused;
+  }
+  for (const [sequenceKey, sequence] of owned) {
+    const moved = relocateSequence(
+      state,
+      sequenceKey,
+      { ...sequence.identity, schema },
+      {
+        relation: sequenceKey,
+        schema,
+      },
+    );
+    if (moved !== undefined) {
+      return moved;
+    }
+  }
+  return undefined;
 };
 
 const undeclaredColumn = (table: DatabaseTable, column: string): Refusal =>

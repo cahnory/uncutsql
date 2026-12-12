@@ -67,6 +67,8 @@ export const declaredNames = (statements: readonly Statement[]) => {
         for (const action of statement.actions) {
           if (action._tag === "RenameTable") {
             relation(statement.schema, action.target);
+          } else if (action._tag === "SetSchema") {
+            relation(action.schema, statement.table);
           }
         }
         break;

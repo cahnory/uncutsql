@@ -44,6 +44,7 @@ const alterPass = (action: AlterTableStatementAction): number => {
     case "RenameColumn":
     case "RenameConstraint":
     case "RenameTable":
+    case "SetSchema":
       return 12;
   }
 };

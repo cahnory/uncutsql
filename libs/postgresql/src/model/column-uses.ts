@@ -40,6 +40,8 @@ export interface RelationChange {
   readonly column?: { readonly from: string; readonly to: string };
   /** `tableKey` of the changed table. */
   readonly relation: string;
+  /** The schema the table moves to. */
+  readonly schema?: string;
   /** The new name of the table. */
   readonly table?: string;
 }
@@ -602,11 +604,15 @@ export const rewriteRelation = <T>(
       case "ColumnReference":
         return columnReference(value, scope);
       case "TableReference":
-        return table !== undefined &&
+        return (table !== undefined || change.schema !== undefined) &&
           value["schema"] !== undefined &&
           tableKey({ name: value["table"] as string, schema: value["schema"] as string }) ===
             relation
-          ? { ...value, table }
+          ? {
+              ...value,
+              ...(table === undefined ? {} : { table }),
+              ...(change.schema === undefined ? {} : { schema: change.schema }),
+            }
           : value;
       case "SelectCore": {
         const { level, node: from } = fromLevel(value["from"], scope, { columnsOf, visit });

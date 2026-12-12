@@ -409,6 +409,11 @@ const alterSteps = (
       case "RenameTable": {
         return [{ _tag: "TableRenamed", from: table, to: { ...table, name: action.target } }];
       }
+      case "SetSchema": {
+        return table.schema === action.schema
+          ? []
+          : [{ _tag: "TableRenamed", from: table, to: { ...table, schema: action.schema } }];
+      }
       case "RenameColumn": {
         return [{ _tag: "ColumnRenamed", from: action.column, table, to: action.target }];
       }

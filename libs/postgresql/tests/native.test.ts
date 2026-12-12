@@ -82,6 +82,7 @@ import {
   serverUnavailable,
   startEmbedded,
 } from "./native/server.ts";
+import { setSchemaTests } from "./native/set-schema.ts";
 import { tablePropertiesTests } from "./native/table-properties.ts";
 import { tailRecreationTests } from "./native/tail-recreation.ts";
 import { truncateTests } from "./native/truncate.ts";
@@ -1900,6 +1901,7 @@ dropCascadeTests(native, server);
 tablePropertiesTests(native, server);
 alterTableActionsTests(native, server);
 alterTableIndexPropertiesTests(native, server);
+setSchemaTests(native, server);
 viewWriteTests(native, server);
 arbiterTests(native, server);
 windowTests(native, server);

@@ -103,6 +103,16 @@ const valueId = (source: TableIdentity, target: TableIdentity, value: string) =>
   JSON.stringify(["enum", tableKey(source), tableKey(target), value]);
 const qualifiedName = (identity: TableIdentity) =>
   [identity.catalog, identity.schema, identity.name].filter((part) => part !== undefined).join(".");
+/** A rename candidate of a removed table: the bare name in its schema, `schema.name` in another. */
+const candidateName = (source: TableIdentity, added: TableIdentity) =>
+  added.schema === source.schema ? added.name : `${added.schema}.${added.name}`;
+/** The added table a candidate of `source` names. */
+const candidateTable = (source: TableIdentity, candidate: string): TableIdentity => {
+  const dot = source.schema === undefined ? -1 : candidate.indexOf(".");
+  return dot < 0
+    ? { ...source, name: candidate }
+    : { ...source, name: candidate.slice(dot + 1), schema: candidate.slice(0, dot) };
+};
 const quoted = (value: string) => `'${JSON.stringify(value).slice(1, -1)}'`;
 const isTypeChangeKind = (kind: unknown): kind is TypeChangeDecision["kind"] =>
   kind === "type_change_loss" || kind === "type_change_failure";
@@ -319,10 +329,8 @@ const questions = (diff: DatabaseDiff, parent?: GeneratedParent): readonly Remov
     }
     if (change._tag === "TableRemoved") {
       const candidates = diff.changes.flatMap((item) =>
-        item._tag === "TableAdded" &&
-        item.table.catalog === change.table.catalog &&
-        item.table.schema === change.table.schema
-          ? [item.table.name]
+        item._tag === "TableAdded" && item.table.catalog === change.table.catalog
+          ? [candidateName(change.table, item.table)]
           : [],
       );
       return [
@@ -545,7 +553,7 @@ const readAnswers = (
               ? ["enums", enumId({ ...question.enum, name: resolution.target })]
               : ["values", valueId(question.enum, question.enum, resolution.target)]
             : question.column === undefined
-              ? ["tables", idFor({ ...question.table, name: resolution.target })]
+              ? ["tables", idFor(candidateTable(question.table, resolution.target))]
               : ["columns", idFor(question.table, resolution.target)];
         if (targets.has(target)) {
           return yield* refuse(input.id, `Multiple source ${kind} map to ${resolution.target}.`);
@@ -601,7 +609,7 @@ const expandRenames = (
       if (choice?.action !== "rename") {
         continue;
       }
-      const target = tables.get(tableKey({ ...source.table, name: choice.target }))!;
+      const target = tables.get(tableKey(candidateTable(source.table, choice.target)))!;
       consumed.add(source).add(target);
       renames.push({
         _tag: "TableRenamed",
@@ -704,7 +712,9 @@ const issuedForTypeChangePairing = (
         !("kind" in parent) &&
         parent.column === undefined &&
         equal(parent.table, before.table.identity) &&
-        parent.candidates.some((name) => equal({ ...parent.table, name }, after.table.identity)),
+        parent.candidates.some((name) =>
+          equal(candidateTable(parent.table, name), after.table.identity),
+        ),
     )
   ) {
     return false;
@@ -738,7 +748,8 @@ const issuedForPairing = (pending: MigrationDecisions, input: Record<string, unk
       typeof column === "string" &&
       equal(parent.table, input.table) &&
       parent.candidates.some(
-        (name) => input.id === renamedColumnId(parent.table, { ...parent.table, name }, column),
+        (name) =>
+          input.id === renamedColumnId(parent.table, candidateTable(parent.table, name), column),
       )
     );
   });

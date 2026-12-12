@@ -159,6 +159,12 @@ export interface AlterTableRenameTable {
   readonly target: string;
 }
 
+/** `SET SCHEMA schema`: the only action of its statement, like the renames. */
+export interface AlterTableSetSchema {
+  readonly _tag: "SetSchema";
+  readonly schema: string;
+}
+
 /** The role words of `OWNER TO` and `OWNED BY` that denote the running role. */
 const ownerWords = ["CURRENT_ROLE", "CURRENT_USER", "SESSION_USER"] as const;
 
@@ -211,7 +217,8 @@ export type AlterTableStatementAction =
   | AlterTablePropertyAction
   | AlterTableRenameColumn
   | AlterTableRenameConstraint
-  | AlterTableRenameTable;
+  | AlterTableRenameTable
+  | AlterTableSetSchema;
 
 /**
  * `ALTER TABLE [IF EXISTS] [ONLY] [schema.]table action [, action …]` (ADR 0019 Decision 3, ADR
@@ -281,6 +288,7 @@ const words = {
   reset: keyword("RESET"),
   restart: keyword("RESTART"),
   set: keyword("SET"),
+  setSchema: phrase("SET SCHEMA"),
   setTablespace: phrase("SET TABLESPACE"),
   table: keyword("TABLE"),
   tablespace: keyword("TABLESPACE"),
@@ -407,6 +415,7 @@ const columnActionTag = ([first, second]: readonly string[]):
 /** The table-level `SET …` or `RESET (…)` action that the words at the action start, if any. */
 const propertyActionTag = ([first, second, third]: readonly (string | undefined)[]):
   | AlterTablePropertyAction["_tag"]
+  | "SetSchema"
   | undefined => {
   if (first === "RESET") {
     return second === "(" ? "ResetParameters" : undefined;
@@ -431,6 +440,8 @@ const propertyActionTag = ([first, second, third]: readonly (string | undefined)
       return "SetAccessMethod";
     case "TABLESPACE":
       return "SetTablespace";
+    case "SCHEMA":
+      return "SetSchema";
     case "(":
       return "SetParameters";
     case "WITHOUT":
@@ -502,6 +513,7 @@ const actionTags: ReadonlySet<string> = new Set<AlterTableStatementAction["_tag"
   "RenameTable",
   "ReplicaIdentity",
   "ResetParameters",
+  "SetSchema",
   "SetAccessMethod",
   "SetDefault",
   "SetExpression",
@@ -650,7 +662,10 @@ export const alterTableRule = ({
     });
   const storage = storageClauseCodecs(names);
   /** The table-level action at the reader, whose tag `propertyActionTag` gave. */
-  const decodePropertyAction = (state: Reader, tag: AlterTablePropertyAction["_tag"]) =>
+  const decodePropertyAction = (
+    state: Reader,
+    tag: AlterTablePropertyAction["_tag"] | "SetSchema",
+  ) =>
     Effect.gen(function* () {
       if (tag === "ResetParameters") {
         yield* need(state, words.reset);
@@ -677,6 +692,10 @@ export const alterTableRule = ({
         }
         yield* need(state, words.usingIndex);
         return { _tag: tag, identity: { index: yield* need(state, names.columnId) } };
+      }
+      if (tag === "SetSchema") {
+        yield* need(state, words.setSchema);
+        return { _tag: tag, schema: yield* need(state, names.columnId) };
       }
       yield* need(state, words.set);
       switch (tag) {
@@ -827,6 +846,8 @@ export const alterTableRule = ({
           return `RENAME CONSTRAINT ${yield* name(action.name)} TO ${yield* name(action.target)}`;
         case "RenameTable":
           return `RENAME TO ${yield* name(action.target)}`;
+        case "SetSchema":
+          return `SET SCHEMA ${yield* name(action.schema)}`;
         case "OwnerTo":
         case "ClusterOn":
         case "ReplicaIdentity":
@@ -867,7 +888,13 @@ export const alterTableRule = ({
               const actionStart = (yield* tokenStart(state.cursor)).offset;
               const [action, next, third] = yield* tokensAt(state.cursor, 3);
               const propertyAction = propertyActionTag([action, next, third]);
-              if (listed && (action === undefined || !isKeyword(action) || action === "RENAME")) {
+              if (
+                listed &&
+                (action === undefined ||
+                  !isKeyword(action) ||
+                  action === "RENAME" ||
+                  propertyAction === "SetSchema")
+              ) {
                 return yield* rejectAt(state.cursor, "an ALTER TABLE action");
               }
               let columnAction: AlterTableColumnAction["_tag"] | undefined;
@@ -990,7 +1017,7 @@ export const alterTableRule = ({
           const actions: AlterTableStatementAction[] = [yield* readAction(false)];
           for (;;) {
             const last = actions[actions.length - 1]!;
-            const rename = last._tag.startsWith("Rename");
+            const rename = last._tag.startsWith("Rename") || last._tag === "SetSchema";
             if (!(yield* peek(state, comma))) {
               break;
             }

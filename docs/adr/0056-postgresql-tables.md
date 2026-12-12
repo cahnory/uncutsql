@@ -222,6 +222,7 @@ Codes are those of [ADR 0036 Decision 3](0036-script-semantics.md#decision-3--pr
 - Codegen and the Zod generator see children and partitions as tables with their merged columns.
 - Fit checks distinguish foreign-key check triggers from action triggers, and do not assume a deferrable key holds while its recheck trigger may be disabled. Replay refuses OID-dependent internal trigger names and diff refuses trigger states that static SQL cannot reproduce. Both use `UnreproducibleTriggerState`.
 - `UnsupportedTableOption` changes meaning: from "a PostgreSQL model has no table options" to "PostgreSQL cannot make this change in place".
+- Amendment (PGT-03-6, operator decision): a removed table's rename candidates also list the added tables of the other schemas of its catalog, written `schema.name` (a bare name stays in the source's schema); `DecisionQuestion.resolution.target` stays a string and may be schema-qualified, and `expandRenames` resolves it. Single-schema output is unchanged. PostgreSQL lowers a cross-schema `TableRenamed` to `ALTER TABLE … SET SCHEMA`, then `RENAME TO` when the name changes too; down reverses both. SQLite has one schema per catalog and does not change. Multi-schema diffs show a new question text for tables with candidates in other schemas. The identity sequence name divergence on `RENAME TO` goes to PGT-04.
 
 ## Rejected alternatives
 

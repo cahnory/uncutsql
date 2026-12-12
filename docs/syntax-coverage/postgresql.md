@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **31.4%**. Of 1856 forms, 560 are covered, 47 partial and 1249 missing; 1123 of 3989 probes parse.
+Coverage: **31.4%**. Of 1856 forms, 561 are covered, 47 partial and 1248 missing; 1125 of 3989 probes parse.
 
-Modelled: **25.7%**. Of 3989 probes, 955 are modelled, 0 refused by design, 0 not modelled yet, 168 blocked by setup and 0 defects; 2866 do not parse.
+Modelled: **25.7%**. Of 3989 probes, 957 are modelled, 0 refused by design, 0 not modelled yet, 168 blocked by setup and 0 defects; 2864 do not parse.
 
 Rejection probes: the dialect refuses 49 of 49.
 
@@ -24,7 +24,7 @@ Model defects: none.
 | [ALTER TABLE: columns](#alter-table-columns) | 73.8% | 28 | 20 | 1 | 7 | 56 / 76 | 73.8% | 56 / 76 | 0 | 0 | 0 | 0 |
 | [ALTER TABLE: constraints](#alter-table-constraints) | 22.1% | 11 | 2 | 1 | 8 | 11 / 34 | 22.1% | 11 / 34 | 0 | 0 | 0 | 0 |
 | [ALTER TABLE: triggers, rules and row security](#alter-table-triggers-rules-and-row-security) | 0.0% | 10 | 0 | 0 | 10 | 0 / 16 | 0.0% | 0 / 16 | 0 | 0 | 0 | 0 |
-| [ALTER TABLE: storage and ownership](#alter-table-storage-and-ownership) | 70.6% | 17 | 12 | 0 | 5 | 28 / 34 | 58.8% | 20 / 34 | 0 | 0 | 8 | 0 |
+| [ALTER TABLE: storage and ownership](#alter-table-storage-and-ownership) | 76.5% | 17 | 13 | 0 | 4 | 30 / 34 | 64.7% | 22 / 34 | 0 | 0 | 8 | 0 |
 | [ALTER TABLE: partitions](#alter-table-partitions) | 0.0% | 5 | 0 | 0 | 5 | 0 / 9 | 0.0% | 0 / 9 | 0 | 0 | 0 | 0 |
 | [DROP TABLE](#drop-table) | 100.0% | 3 | 3 | 0 | 0 | 7 / 7 | 100.0% | 7 / 7 | 0 | 0 | 0 | 0 |
 | [CREATE INDEX](#create-index) | 60.6% | 18 | 9 | 3 | 6 | 27 / 41 | 55.1% | 21 / 41 | 0 | 0 | 6 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 7.9% | 19 | 1 | 1 | 17 | 2 / 42 | 5.3% | 1 / 42 | 0 | 0 | 1 | 0 |
 | [SQL/JSON](#sqljson) | 0.0% | 37 | 0 | 0 | 37 | 0 / 139 | 0.0% | 0 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 41.4% | 122 | 50 | 1 | 71 | 71 / 160 | 41.4% | 71 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 31.4% | 1856 | 560 | 47 | 1249 | 1123 / 3989 | 25.7% | 955 / 3989 | 0 | 0 | 168 | 0 |
+| **All** | 31.4% | 1856 | 561 | 47 | 1248 | 1125 / 3989 | 25.7% | 957 / 3989 | 0 | 0 | 168 | 0 |
 
 ## CREATE TABLE
 
@@ -568,7 +568,7 @@ Model defects: none.
 | [ALTER TABLE … OWNER TO](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-OWNER-TO) | covered | 4 / 4 | not modelled | 0 / 4 |
 | [ALTER TABLE … REPLICA IDENTITY](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-REPLICA-IDENTITY) | covered | 4 / 4 | modelled | 4 / 4 |
 | [ALTER TABLE … RENAME TO](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-RENAME) | covered | 2 / 2 | modelled | 2 / 2 |
-| [ALTER TABLE … SET SCHEMA](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-SCHEMA) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [ALTER TABLE … SET SCHEMA](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-SCHEMA) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER TABLE ALL IN TABLESPACE … SET TABLESPACE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-TABLESPACE) | covered | 4 / 4 | not modelled | 0 / 4 |
 
 <details><summary>Probes not parsed yet</summary>
@@ -577,8 +577,6 @@ Model defects: none.
 - ALTER TABLE … NO INHERIT: `ALTER TABLE rel_t NO INHERIT rel_parent`
 - ALTER TABLE … OF type_name: `ALTER TABLE rel_t OF rel_ty`
 - ALTER TABLE … NOT OF: `ALTER TABLE rel_t NOT OF`
-- ALTER TABLE … SET SCHEMA: `ALTER TABLE rel_t SET SCHEMA rel_s`
-- ALTER TABLE … SET SCHEMA: `ALTER TABLE IF EXISTS rel_t SET SCHEMA rel_s`
 
 </details>
 

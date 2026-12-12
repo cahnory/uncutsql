@@ -69,6 +69,7 @@ and an optional typed `owner { table, column }`.
   after renames) and `SequenceRenamed`. Core emits a rename without a decision when exactly one
   removed and one added sequence share a namespace and an owner after renames; the definition may
   change too. Unowned sequences and ambiguous groups stay a drop and a create.
+- Table rename candidates: a removed table's `candidates` are the added tables of its catalog, a bare name in its own schema and `schema.name` in another (`candidateName`/`candidateTable` in `decisions.ts`; a bare name is read in the source's schema, so a table name containing a dot in a schema-less catalog is never split). `TableRenamed` may then have different schemas in `before` and `after`; dialects must lower that (ADR 0056 amendment). Owned sequences of a moved table are not paired across namespaces yet (`diffSequences` groups by namespace).
 - Table and column renames exist only after `resolveMigrationDecisions`. `diffDatabases` therefore
   compares owners without renames, and `resolveMigrationDecisions` recomputes the sequence changes
   with `diffSequences(before, after, sequenceRenames(changes))`.

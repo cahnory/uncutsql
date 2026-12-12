@@ -111,6 +111,7 @@ import {
   dropView,
   missingColumn,
   missingConstraint,
+  moveTable,
   relationKindOf,
   renameColumn,
   renameConstraint,
@@ -452,6 +453,8 @@ const actionText = (action: AlterTableStatementAction): string => {
       return `RENAME CONSTRAINT ${action.name} TO ${action.target}`;
     case "RenameTable":
       return `RENAME TO ${action.target}`;
+    case "SetSchema":
+      return `SET SCHEMA ${action.schema}`;
     case "SetDefault":
       return `ALTER COLUMN ${action.column} SET DEFAULT`;
     case "DropDefault":
@@ -2078,6 +2081,22 @@ const replay = (
             if (refusal === undefined && at !== undefined) {
               origin.delete(key);
               origin.set(renamedTo!, at);
+            }
+            break;
+          }
+          case "SetSchema": {
+            if (!namespaces.has(action.schema)) {
+              refusal = {
+                code: "UndeclaredNamespace",
+                reason: `schema ${action.schema} is not declared by an earlier CREATE SCHEMA; ${externalHint}`,
+              };
+              break;
+            }
+            refusal = moveTable(structure, key, action.schema);
+            const at = origin.get(key);
+            if (refusal === undefined && at !== undefined) {
+              origin.delete(key);
+              origin.set(tableKey({ ...target, schema: action.schema }), at);
             }
             break;
           }
