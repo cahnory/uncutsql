@@ -11,6 +11,11 @@ export type ProbeReplay =
   | {
       readonly _tag: "Replayed";
       readonly diagnostics: readonly DiffDiagnostic[];
+      /**
+       * The probe's flows. They carry document index 1 in normal mode (setup is document 0), and
+       * the single document 0 in one-document mode, where the probe is told apart by statement
+       * index, at or after the setup's statement count.
+       */
       readonly flows: readonly StatementFlow[];
     }
   | { readonly _tag: "SetupFailed"; readonly diagnostics: readonly DiffDiagnostic[] }
@@ -107,11 +112,15 @@ export const replayProbe = <Ast, Plan, E extends Error, R>(
           flows: [],
         }));
       }
-      const before = new Set(alone.success.map((flow) => flow.statement));
+      // A statement has at least one flow, so the setup's flows end at its last statement.
+      const setupStatements = alone.success.reduce(
+        (count, flow) => Math.max(count, flow.statement + 1),
+        0,
+      );
       return {
         _tag: "Replayed",
         diagnostics: [],
-        flows: whole.success.filter((flow) => !before.has(flow.statement)),
+        flows: whole.success.filter((flow) => flow.statement >= setupStatements),
       } as const;
     }
     const combined = dialect.combineSchemas([setupAst.success, probeAst.success]);
