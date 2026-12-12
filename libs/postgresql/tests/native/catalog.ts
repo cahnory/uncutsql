@@ -79,7 +79,7 @@ const queries = {
     ORDER BY 1, 2, 3`,
   indexes: `
     SELECT n.nspname AS schema, t.relname AS "table", i.relname AS name,
-      pg_get_indexdef(i.oid) AS definition
+      pg_get_indexdef(i.oid) AS definition, x.indnullsnotdistinct AS "nullsNotDistinct"
     FROM pg_index x
     JOIN pg_class i ON i.oid = x.indexrelid
     JOIN pg_class t ON t.oid = x.indrelid

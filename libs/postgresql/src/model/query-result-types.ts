@@ -242,7 +242,9 @@ const valueFunctionTypes: Readonly<Record<string, string | undefined>> = {
  * The name PostgreSQL gives the column of an expression (`FigureColname`) and how sure it is: 2 for
  * a column, a function or a label, 1 for a key word or a type, 0 for none.
  */
-const figure = (expression: Expression): readonly [name: string | undefined, strength: number] => {
+export const figure = (
+  expression: Expression,
+): readonly [name: string | undefined, strength: number] => {
   switch (expression._tag) {
     case "ColumnReference": {
       return [expression.column, 2];

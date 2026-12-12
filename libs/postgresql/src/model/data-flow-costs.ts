@@ -13,7 +13,7 @@ import { taggedNodes } from "@uncutsql/core/utils";
 import type { AlterTable, AlterTableStatementAction } from "../codecs/alter-table.ts";
 import type { Statement } from "../codecs/schema.ts";
 import { binaryCoercible } from "../migration/casts.ts";
-import { namedConstraints } from "../migration/names.ts";
+import { derivedIndexName, namedConstraints } from "../migration/names.ts";
 import { applicationOrder } from "./alter-order.ts";
 import {
   columnForeignKeys,
@@ -372,13 +372,22 @@ export const structureCosts = (
         return () => [];
       }
       const table = relationIdentity(statement.schema, statement.table);
-      const existed = structure.indexes.has(keyOf(statement.schema, statement.name));
+      // An unnamed index is always new; its derived name is not known before replay.
+      const existed =
+        statement.name !== undefined &&
+        structure.indexes.has(keyOf(statement.schema, statement.name));
       // CONCURRENTLY takes a weaker lock than SHARE.
       const lock = statement.concurrently ? [] : locks([[table, "SHARE"]]);
       const build: readonly CostItem[] = existed
         ? []
         : [
-            { _tag: "IndexBuild", index: statement.name, table },
+            {
+              _tag: "IndexBuild",
+              index:
+                statement.name ??
+                derivedIndexName(statement.table, statement.terms, statement.include, () => false),
+              table,
+            },
             ...(statement.unique ? [{ _tag: "Scan", reason: "unique", table } as const] : []),
           ];
       return () => [...lock, ...build];

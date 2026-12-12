@@ -571,8 +571,8 @@ const walk = (
     const method = value.method ?? "btree";
     const provider = isIndexMethod(method) ? undefined : accessMethodExtension(method)?.name;
     if (provider !== undefined) {
-      // The index name and the method are the first two direct identifiers.
-      const written = identifiers(node)[1]!;
+      // The index name, when written, and the method are the first direct identifiers.
+      const written = identifiers(node)[value.name === undefined ? 0 : 1]!;
       addExtensionUse(references, provider, statement, written);
       used.push(written);
     }
@@ -1215,9 +1215,14 @@ const walk = (
     // The document wraps each statement (with its `;`) around the statement's own node.
     const node = outer.children.find((child) => child.kind === outer.kind) ?? outer;
     const target = node.children.find((child) => child.kind === "QualifiedName");
-    const nameNode = qualifiedDeclarations.has(outer.kind)
-      ? qualified(target!).name
-      : identifiers(node)[0]!;
+    // An index written without a name declares nothing: replay derives its name.
+    const unnamed =
+      outer.kind === "CreateIndex" && (statementValue as CreateIndex).name === undefined;
+    const nameNode = unnamed
+      ? undefined
+      : qualifiedDeclarations.has(outer.kind)
+        ? qualified(target!).name
+        : identifiers(node)[0]!;
     const external = externalDetails[outer.kind];
     // An extension's schema is a clause, and `DECLARE EXTERNAL EXTENSION` always writes it.
     const written =
@@ -1237,12 +1242,14 @@ const walk = (
     const symbol: MutableSymbol = {
       children: [],
       kind,
-      name: nameOf(nameNode),
+      name: nameNode === undefined ? "" : nameOf(nameNode),
       range: span(outer),
-      selection: span(nameNode),
+      selection: span(nameNode ?? target!),
       ...(detail === undefined ? {} : { detail }),
     };
-    symbols.push(symbol);
+    if (nameNode !== undefined) {
+      symbols.push(symbol);
+    }
     if (kind === "extension") {
       // No `nameKey` (the server fixes the name) and no completion `kind`.
       declareNamed(names.extensions, extensionKeyOf(symbol.name), position, {
@@ -1303,7 +1310,13 @@ const walk = (
       // Everything but the index name, the target and the bare column terms: expressions and WHERE.
       const bare = [...descendants(node, "IndexColumn")];
       const used = addIndexUses(node, statementValue as CreateIndex, position);
-      report("index", identifiersIn(node, new Set([target!, nameNode, ...bare, ...used])));
+      report(
+        "index",
+        identifiersIn(
+          node,
+          new Set([target!, ...(nameNode === undefined ? [] : [nameNode]), ...bare, ...used]),
+        ),
+      );
       for (const term of bare) {
         addColumnUse(occurrences, identifiers(term)[0]!, position, [namespace, name]);
       }

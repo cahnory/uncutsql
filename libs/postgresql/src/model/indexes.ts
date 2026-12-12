@@ -6,7 +6,12 @@ import type { DatabaseIndex, DatabaseTable, SchemaValue, TableIdentity } from "@
 import { compareCodePoints, isRecord } from "@uncutsql/core/utils";
 
 import { indexMethods, isIndexMethod } from "../codecs/create-index.ts";
-import type { CreateIndex, IndexMethod, IndexTerm } from "../codecs/create-index.ts";
+import type {
+  CreateIndex,
+  IndexMethod,
+  IndexTerm,
+  NamedCreateIndex,
+} from "../codecs/create-index.ts";
 import type { Expression } from "../codecs/expression/types.ts";
 import { unresolvedNames } from "./column-uses.ts";
 import { dataTypeLabel, isEnumDataType } from "./data-type.ts";
@@ -93,6 +98,12 @@ export const methodOption = "postgresql:method";
 
 /** The index option that holds the `INCLUDE` columns in written order (ADR 0020 Decision 4). */
 export const includeOption = "postgresql:include";
+
+/**
+ * The index option of `NULLS NOT DISTINCT` (ADR 0056 Decision 2): `true`, absent for the default
+ * `NULLS DISTINCT`.
+ */
+const nullsNotDistinctOption = "postgresql:nullsNotDistinct";
 
 /**
  * The index option of the `CONCURRENTLY` opt-in, whose only value is `true` (ADR 0030 Decision 1).
@@ -207,7 +218,10 @@ export const undeclaredIndexColumns = (
  * class that PostgreSQL would pick anyway is omitted; `columnTypes` gives the types of the
  * table's columns for that rule. `INCLUDE` columns are kept in written order as `includeOption`.
  */
-export const indexModel = (statement: CreateIndex, columnTypes: ColumnTypes): DatabaseIndex => {
+export const indexModel = (
+  statement: NamedCreateIndex,
+  columnTypes: ColumnTypes,
+): DatabaseIndex => {
   const options: Properties = {
     ...(statement.concurrently === true ? { [concurrentlyOption]: true } : {}),
     ...(statement.include === undefined || statement.include.length === 0
@@ -216,6 +230,8 @@ export const indexModel = (statement: CreateIndex, columnTypes: ColumnTypes): Da
     ...(statement.method === undefined || statement.method === "btree"
       ? {}
       : { [methodOption]: statement.method }),
+    // `NULLS DISTINCT` is the default and is never stored.
+    ...(statement.nulls === "NOT DISTINCT" ? { [nullsNotDistinctOption]: true } : {}),
   };
   return {
     key: statement.name,
@@ -289,7 +305,7 @@ export const indexSyntax = (
   index: DatabaseIndex,
   schema: string,
   table: string,
-): Effect.Effect<CreateIndex, EncodeError> =>
+): Effect.Effect<NamedCreateIndex, EncodeError> =>
   Effect.gen(function* () {
     const label = `Index ${schema}.${String(index?.name)}`;
     if (
@@ -308,13 +324,18 @@ export const indexSyntax = (
     let method: string | undefined;
     let include: readonly string[] | undefined;
     let concurrently = false;
+    let nulls: "NOT DISTINCT" | undefined;
     if (options !== undefined) {
       if (!isRecord(options)) {
         return yield* refuse(`Index ${index.name} of ${schema}.${table} has malformed options`);
       }
       const [option] = Object.keys(options)
         .filter(
-          (key) => key !== methodOption && key !== includeOption && key !== concurrentlyOption,
+          (key) =>
+            key !== methodOption &&
+            key !== includeOption &&
+            key !== concurrentlyOption &&
+            key !== nullsNotDistinctOption,
         )
         .sort(compareCodePoints);
       if (option !== undefined) {
@@ -331,6 +352,16 @@ export const indexSyntax = (
           );
         }
         concurrently = true;
+      }
+      const notDistinct = options[nullsNotDistinctOption];
+      if (notDistinct !== undefined) {
+        // An absent key means NULLS DISTINCT, so `false` is never stored.
+        if (notDistinct !== true) {
+          return yield* refuse(
+            `Index ${index.name} of ${schema}.${table} has ${nullsNotDistinctOption} ${JSON.stringify(notDistinct)}, whose only value is true`,
+          );
+        }
+        nulls = "NOT DISTINCT";
       }
       const written = options[methodOption];
       if (written !== undefined) {
@@ -371,6 +402,7 @@ export const indexSyntax = (
       ...(include === undefined ? {} : { include }),
       ...(method === undefined ? {} : { method }),
       name: index.name,
+      ...(nulls === undefined ? {} : { nulls }),
       schema,
       table,
       terms,

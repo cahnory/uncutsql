@@ -61,6 +61,8 @@ export interface OperatorClassName {
  * extension catalog, present exactly when `USING` was
  * written (ADR 0020 Decision 1), so `USING btree` formats back as written. `include` holds the
  * included columns in written order, present exactly when `INCLUDE` was written (Decision 4).
+ * `name` is absent when the index is written without one (ADR 0056 Decision 10.2), and `nulls`
+ * is present exactly when `NULLS [NOT] DISTINCT` was written.
  */
 export interface CreateIndex {
   readonly _tag: "CreateIndex";
@@ -68,13 +70,17 @@ export interface CreateIndex {
   readonly ifNotExists: boolean;
   readonly include?: readonly string[];
   readonly method?: string;
-  readonly name: string;
+  readonly name?: string;
+  readonly nulls?: "DISTINCT" | "NOT DISTINCT";
   readonly schema?: string;
   readonly table: string;
   readonly terms: readonly IndexTerm[];
   readonly unique: boolean;
   readonly where?: Expression;
 }
+
+/** A `CreateIndex` with its name: written, derived by replay or generated. */
+export type NamedCreateIndex = CreateIndex & { readonly name: string };
 
 /** The codecs CREATE INDEX is built from. */
 export interface CreateIndexRules {
@@ -94,8 +100,10 @@ const words = {
   ifNotExists: phrase("IF NOT EXISTS"),
   include: keyword("INCLUDE"),
   index: keyword("INDEX"),
+  nullsDistinct: phrase("NULLS DISTINCT"),
   nullsFirst: phrase("NULLS FIRST"),
   nullsLast: phrase("NULLS LAST"),
+  nullsNotDistinct: phrase("NULLS NOT DISTINCT"),
   on: keyword("ON"),
   unique: keyword("UNIQUE"),
   using: keyword("USING"),
@@ -128,8 +136,6 @@ const isAcceptedClass = (name: string, schema: string | undefined): boolean =>
 
 /** Index options after the term list, outside the subset. */
 const rejectedOptions: readonly (readonly [Codec<void>, string])[] = [
-  [phrase("NULLS NOT DISTINCT"), "NULLS NOT DISTINCT"],
-  [phrase("NULLS DISTINCT"), "NULLS DISTINCT"],
   [keyword("WITH"), "WITH (…) storage parameters"],
   [keyword("TABLESPACE"), "TABLESPACE"],
 ];
@@ -335,8 +341,9 @@ const peekOrdering = (state: Reader): Effect.Effect<boolean, ParseError> =>
 
 /**
  * Builds `CREATE [UNIQUE] INDEX [CONCURRENTLY] [IF NOT EXISTS] name ON [schema.]table
- * [USING method] ( term [, …] ) [INCLUDE ( column [, …] )] [WHERE predicate]`. The predicate and parenthesized terms read the full
- * `expression`. The forms of ADR 0003 Decision 3's Out list, an unnamed index and a method that is
+ * [USING method] ( term [, …] ) [INCLUDE ( column [, …] )] [NULLS [NOT] DISTINCT] [WHERE predicate]`.
+ * The name is optional except after `IF NOT EXISTS`. The predicate and parenthesized terms read the full
+ * `expression`. The forms of ADR 0003 Decision 3's Out list and a method that is
  * neither in `indexMethods` nor in the extension catalog are rejected with committed errors; a qualified index name is a committed error
  * too, as in PostgreSQL.
  */
@@ -358,11 +365,12 @@ export const createIndexRule = (rules: CreateIndexRules): Codec<CreateIndex> => 
           }
           const concurrently = (yield* take(state, words.concurrently)) !== undefined;
           const ifNotExists = (yield* take(state, words.ifNotExists)) !== undefined;
-          if (yield* peek(state, words.on)) {
-            return yield* rejectAt(state.cursor, unsupported("an unnamed index"));
-          }
-          const name = yield* need(state, names.columnId);
-          if (yield* peek(state, dot)) {
+          // PostgreSQL's grammar: the name is optional, except after IF NOT EXISTS.
+          const name =
+            ifNotExists || !(yield* peek(state, words.on))
+              ? yield* need(state, names.columnId)
+              : undefined;
+          if (name !== undefined && (yield* peek(state, dot))) {
             return yield* rejectAt(
               state.cursor,
               "ON (an index name cannot be qualified; the index lives in its table's schema)",
@@ -397,6 +405,12 @@ export const createIndexRule = (rules: CreateIndexRules): Codec<CreateIndex> => 
             } while ((yield* take(state, comma)) !== undefined);
             yield* need(state, closeParen);
           }
+          const nulls =
+            (yield* take(state, words.nullsNotDistinct)) !== undefined
+              ? ("NOT DISTINCT" as const)
+              : (yield* take(state, words.nullsDistinct)) !== undefined
+                ? ("DISTINCT" as const)
+                : undefined;
           yield* rejectForms(state, rejectedOptions);
           const where =
             (yield* take(state, words.where)) === undefined
@@ -408,7 +422,8 @@ export const createIndexRule = (rules: CreateIndexRules): Codec<CreateIndex> => 
             ifNotExists,
             ...(include === undefined ? {} : { include }),
             ...(method === undefined ? {} : { method }),
-            name,
+            ...(name === undefined ? {} : { name }),
+            ...(nulls === undefined ? {} : { nulls }),
             ...(target.schema === undefined ? {} : { schema: target.schema }),
             table: target.name,
             terms,
@@ -441,10 +456,12 @@ export const createIndexRule = (rules: CreateIndexRules): Codec<CreateIndex> => 
             `CREATE ${value.unique === true ? "UNIQUE " : ""}INDEX `,
             value.concurrently === true ? "CONCURRENTLY " : "",
             value.ifNotExists === true ? "IF NOT EXISTS " : "",
-            `${yield* names.columnId.encode(value.name)} ON ${target} `,
+            value.name === undefined ? "" : `${yield* names.columnId.encode(value.name)} `,
+            `ON ${target} `,
             value.method === undefined ? "" : `USING ${value.method} `,
             `(${parts.join(", ")})`,
             value.include === undefined ? "" : ` INCLUDE (${included.join(", ")})`,
+            value.nulls === undefined ? "" : ` NULLS ${value.nulls}`,
             value.where === undefined ? "" : ` WHERE ${yield* predicate.encode(value.where)}`,
           ].join("");
         }),

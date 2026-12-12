@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **33.3%**. Of 1856 forms, 596 are covered, 46 partial and 1214 missing; 1185 of 3989 probes parse.
+Coverage: **33.4%**. Of 1856 forms, 600 are covered, 43 partial and 1213 missing; 1190 of 3989 probes parse.
 
-Modelled: **27.4%**. Of 3989 probes, 1019 are modelled, 0 refused by design, 0 not modelled yet, 166 blocked by setup and 0 defects; 2804 do not parse.
+Modelled: **27.6%**. Of 3989 probes, 1024 are modelled, 0 refused by design, 0 not modelled yet, 166 blocked by setup and 0 defects; 2799 do not parse.
 
 Rejection probes: the dialect refuses 49 of 49.
 
@@ -27,7 +27,7 @@ Model defects: none.
 | [ALTER TABLE: storage and ownership](#alter-table-storage-and-ownership) | 76.5% | 17 | 13 | 0 | 4 | 30 / 34 | 64.7% | 22 / 34 | 0 | 0 | 8 | 0 |
 | [ALTER TABLE: partitions](#alter-table-partitions) | 0.0% | 5 | 0 | 0 | 5 | 0 / 9 | 0.0% | 0 / 9 | 0 | 0 | 0 | 0 |
 | [DROP TABLE](#drop-table) | 100.0% | 3 | 3 | 0 | 0 | 7 / 7 | 100.0% | 7 / 7 | 0 | 0 | 0 | 0 |
-| [CREATE INDEX](#create-index) | 60.6% | 18 | 9 | 3 | 6 | 27 / 41 | 60.6% | 27 / 41 | 0 | 0 | 0 | 0 |
+| [CREATE INDEX](#create-index) | 72.2% | 18 | 13 | 0 | 5 | 32 / 41 | 72.2% | 32 / 41 | 0 | 0 | 0 | 0 |
 | [ALTER INDEX and DROP INDEX](#alter-index-and-drop-index) | 33.3% | 12 | 4 | 0 | 8 | 9 / 25 | 33.3% | 9 / 25 | 0 | 0 | 0 | 0 |
 | [Views](#views) | 12.0% | 18 | 2 | 1 | 15 | 5 / 47 | 12.0% | 5 / 47 | 0 | 0 | 0 | 0 |
 | [Materialized views](#materialized-views) | 15.4% | 27 | 4 | 1 | 22 | 8 / 57 | 15.4% | 8 / 57 | 0 | 0 | 0 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 7.9% | 19 | 1 | 1 | 17 | 2 / 42 | 5.3% | 1 / 42 | 0 | 0 | 1 | 0 |
 | [SQL/JSON](#sqljson) | 0.0% | 37 | 0 | 0 | 37 | 0 / 139 | 0.0% | 0 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 52.0% | 122 | 63 | 1 | 58 | 84 / 160 | 52.0% | 84 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 33.3% | 1856 | 596 | 46 | 1214 | 1185 / 3989 | 27.4% | 1019 / 3989 | 0 | 0 | 166 | 0 |
+| **All** | 33.4% | 1856 | 600 | 43 | 1213 | 1190 / 3989 | 27.6% | 1024 / 3989 | 0 | 0 | 166 | 0 |
 
 ## CREATE TABLE
 
@@ -576,9 +576,9 @@ Model defects: none.
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [CREATE INDEX](https://www.postgresql.org/docs/18/sql-createindex.html) | partial | 3 / 4 | partial | 3 / 4 |
-| [CREATE UNIQUE INDEX](https://www.postgresql.org/docs/18/sql-createindex.html) | partial | 1 / 2 | partial | 1 / 2 |
-| [CREATE INDEX CONCURRENTLY](https://www.postgresql.org/docs/18/sql-createindex.html#SQL-CREATEINDEX-CONCURRENTLY) | partial | 2 / 3 | partial | 2 / 3 |
+| [CREATE INDEX](https://www.postgresql.org/docs/18/sql-createindex.html) | covered | 4 / 4 | modelled | 4 / 4 |
+| [CREATE UNIQUE INDEX](https://www.postgresql.org/docs/18/sql-createindex.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE INDEX CONCURRENTLY](https://www.postgresql.org/docs/18/sql-createindex.html#SQL-CREATEINDEX-CONCURRENTLY) | covered | 3 / 3 | modelled | 3 / 3 |
 | [CREATE INDEX IF NOT EXISTS](https://www.postgresql.org/docs/18/sql-createindex.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE INDEX … ON ONLY](https://www.postgresql.org/docs/18/sql-createindex.html) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [CREATE INDEX … USING method](https://www.postgresql.org/docs/18/sql-createindex.html) | covered | 6 / 6 | modelled | 6 / 6 |
@@ -589,7 +589,7 @@ Model defects: none.
 | [CREATE INDEX … ASC \| DESC](https://www.postgresql.org/docs/18/sql-createindex.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [CREATE INDEX … NULLS { FIRST \| LAST }](https://www.postgresql.org/docs/18/sql-createindex.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [CREATE INDEX … INCLUDE](https://www.postgresql.org/docs/18/sql-createindex.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [CREATE INDEX … NULLS [ NOT ] DISTINCT](https://www.postgresql.org/docs/18/sql-createindex.html) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [CREATE INDEX … NULLS [ NOT ] DISTINCT](https://www.postgresql.org/docs/18/sql-createindex.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [CREATE INDEX … WITH ( storage_parameter )](https://www.postgresql.org/docs/18/sql-createindex.html#SQL-CREATEINDEX-STORAGE-PARAMETERS) | missing | 0 / 3 | not modelled | 0 / 3 |
 | [CREATE INDEX … TABLESPACE](https://www.postgresql.org/docs/18/sql-createindex.html) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [CREATE INDEX … WHERE predicate](https://www.postgresql.org/docs/18/sql-createindex.html) | covered | 1 / 1 | modelled | 1 / 1 |
@@ -597,15 +597,10 @@ Model defects: none.
 
 <details><summary>Probes not parsed yet</summary>
 
-- CREATE INDEX: `CREATE INDEX ON rel_t (a)`
-- CREATE UNIQUE INDEX: `CREATE UNIQUE INDEX ON rel_t (b)`
-- CREATE INDEX CONCURRENTLY: `CREATE INDEX CONCURRENTLY ON rel_t (a)`
 - CREATE INDEX … ON ONLY: `CREATE INDEX rel_lp_i ON ONLY rel_lp (a)`
 - CREATE INDEX … ON ONLY: `CREATE INDEX ON ONLY rel_lp (b)`
 - CREATE INDEX … opclass ( opclass_parameter = value ): `CREATE INDEX rel_t_i ON rel_t USING brin (a int4_minmax_multi_ops (values_per_range = 16))`
 - CREATE INDEX … opclass ( opclass_parameter = value ): `CREATE INDEX rel_t_i ON rel_t USING gist (v tsvector_ops (siglen = 100))`
-- CREATE INDEX … NULLS [ NOT ] DISTINCT: `CREATE UNIQUE INDEX rel_t_i ON rel_t (a) NULLS DISTINCT`
-- CREATE INDEX … NULLS [ NOT ] DISTINCT: `CREATE UNIQUE INDEX rel_t_i ON rel_t (a) NULLS NOT DISTINCT`
 - CREATE INDEX … WITH ( storage_parameter ): `CREATE INDEX rel_t_i ON rel_t (a) WITH (fillfactor = 70)`
 - CREATE INDEX … WITH ( storage_parameter ): `CREATE INDEX rel_t_i ON rel_t (a) WITH (fillfactor = 70, deduplicate_items = off)`
 - CREATE INDEX … WITH ( storage_parameter ): `CREATE INDEX rel_t_i ON rel_t (a) WITH (deduplicate_items)`

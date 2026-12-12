@@ -2,8 +2,10 @@ import { tableKey } from "@uncutsql/core";
 import type { Constraint, DatabaseSchema, DatabaseTable, TableIdentity } from "@uncutsql/core";
 import { isRecord, stringList } from "@uncutsql/core/utils";
 
+import type { Expression } from "../codecs/expression/types.ts";
 import { collateKind } from "../model/constraints.ts";
 import { defaultNamespace, maxNameBytes } from "../model/identity.ts";
+import { figure } from "../model/query-result-types.ts";
 
 /*
  * PostgreSQL 18's default constraint names (ADR 0004 Decision 1, "Constraint names are always
@@ -85,6 +87,49 @@ export const uniqueName = (table: string, columns: readonly string[]): string =>
 /** `<table>_<columns>_fkey`, from the referencing columns. */
 export const foreignKeyName = (table: string, columns: readonly string[]): string =>
   makeObjectName(table, columnsAddition(columns), "fkey");
+
+/**
+ * `ChooseIndexColumnNames`: the name of each term (a column's own, an expression's
+ * `FigureColname` or `expr`), then each INCLUDE column; a name equal to an earlier one gets the
+ * smallest counter that makes it new (`a`, `a1`, `a2`).
+ */
+const indexColumnNames = (
+  terms: readonly { readonly expression: Expression }[],
+  include: readonly string[] = [],
+): readonly string[] => {
+  const result: string[] = [];
+  const written = [...terms.map(({ expression }) => figure(expression)[0] ?? "expr"), ...include];
+  for (const original of written) {
+    let current = original;
+    for (let pass = 1; result.includes(current); pass++) {
+      // The counter is appended to the name clipped to leave it room (no `_` between).
+      const counter = String(pass);
+      const bytes = utf8.encode(original);
+      current = prefix(bytes, maxNameBytes - counter.length) + counter;
+    }
+    result.push(current);
+  }
+  return result;
+};
+
+/**
+ * PostgreSQL's name of an index written without one (`ChooseIndexName`, then `ChooseRelationName`
+ * for a collision): `<table>_<columns>_idx`, or with the label `idx1`, `idx2`, … until `taken`
+ * does not hold for the name.
+ */
+export const derivedIndexName = (
+  table: string,
+  terms: readonly { readonly expression: Expression }[],
+  include: readonly string[] | undefined,
+  taken: (name: string) => boolean,
+): string => {
+  const addition = columnsAddition(indexColumnNames(terms, include));
+  let name = makeObjectName(table, addition, "idx");
+  for (let pass = 1; taken(name); pass++) {
+    name = makeObjectName(table, addition, `idx${pass}`);
+  }
+  return name;
+};
 
 /** `<table>_<column>_not_null`. */
 export const notNullName = (table: string, column: string): string =>

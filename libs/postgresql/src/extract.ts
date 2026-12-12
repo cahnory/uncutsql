@@ -300,7 +300,7 @@ export const restoreDefinitions = (
           return undefined;
         }
         const parsed = indexModel(
-          statement,
+          { ...statement, name: index.name },
           (name) =>
             table.columns.find((column) => column.name === name)?.dataType as unknown as
               | DataType
@@ -499,7 +499,7 @@ const assignment = (
     views.has(key(name, schemaName)) ? ["7-views"] : table(name, schemaName);
   const indexes = new Map(
     statements.flatMap((item) =>
-      item._tag === "CreateIndex"
+      item._tag === "CreateIndex" && item.name !== undefined
         ? [[key(item.name, item.schema), table(item.table, item.schema)] as const]
         : [],
     ),

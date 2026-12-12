@@ -155,7 +155,7 @@ test("restoreDefinitions refuses each rejected text and drops its object", () =>
       {
         name: "i",
         schema: "public",
-        text: "CREATE UNIQUE INDEX i ON public.t USING btree (a) NULLS NOT DISTINCT",
+        text: "CREATE UNIQUE INDEX i ON public.t USING btree (a) WITH (fillfactor = 70)",
       },
     ],
     triggers: [{ name: "g", schema: "public", table: "t", text: "CREATE TRIGGER g" }],
@@ -184,7 +184,7 @@ test("restoreDefinitions refuses each rejected text and drops its object", () =>
   for (const line of [
     "unsupported view definition public.v (FILTER is not supported)",
     "unsupported check constraint public.bad_check.k (NOT VALID is not supported)",
-    "unsupported index definition public.i (NULLS NOT DISTINCT is not supported)",
+    "unsupported index definition public.i (WITH (…) storage parameters is not supported)",
     "unsupported generated column expression public.bad_generated.b (no definition was read)",
     "unsupported function argument default public.f (2 defaults were read for 1 arguments)",
   ]) {

@@ -14,7 +14,7 @@ import type {
 import type { CommentTarget } from "../codecs/comment.ts";
 import type { CreateExtension } from "../codecs/create-extension.ts";
 import type { CreateFunction } from "../codecs/create-function.ts";
-import type { CreateIndex } from "../codecs/create-index.ts";
+import type { NamedCreateIndex } from "../codecs/create-index.ts";
 import type { CreateSequence } from "../codecs/create-sequence.ts";
 import type {
   ColumnDefinition,
@@ -106,7 +106,7 @@ export type MigrationOperation =
       readonly action: AlterTableAction;
       readonly table: TableIdentity;
     }
-  | { readonly _tag: "CreateIndex"; readonly definition: CreateIndex }
+  | { readonly _tag: "CreateIndex"; readonly definition: NamedCreateIndex }
   | { readonly _tag: "DropIndex"; readonly concurrently?: true; readonly index: TableIdentity }
   /** `CREATE [CONSTRAINT] TRIGGER`, never `OR REPLACE` (ADR 0027 Decision 4). */
   | { readonly _tag: "CreateTrigger"; readonly definition: CreateTrigger }

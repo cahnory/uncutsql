@@ -48,7 +48,7 @@ import type { CommentOn } from "./codecs/comment.ts";
 import type { CreateExtension } from "./codecs/create-extension.ts";
 import type { AlterExtensionUpdate } from "./codecs/create-extension.ts";
 import type { CreateFunction } from "./codecs/create-function.ts";
-import type { CreateIndex } from "./codecs/create-index.ts";
+import type { CreateIndex, NamedCreateIndex } from "./codecs/create-index.ts";
 import type { CreateSchema } from "./codecs/create-schema.ts";
 import type { CreateSequence, SequenceOwnerName } from "./codecs/create-sequence.ts";
 import type {
@@ -95,7 +95,13 @@ import type { TypeName } from "./codecs/type-name.ts";
 import { statementLocation } from "./documents.ts";
 import { grammar, schema } from "./grammar.ts";
 import { trivia } from "./lexer/trivia.ts";
-import { identitySequenceOf, serialSequenceName, tableConstraintNames } from "./migration/names.ts";
+import {
+  derivedIndexName,
+  identitySequenceOf,
+  identitySequences,
+  serialSequenceName,
+  tableConstraintNames,
+} from "./migration/names.ts";
 import { applicationOrder } from "./model/alter-order.ts";
 import {
   addedConstraintProblem,
@@ -874,9 +880,10 @@ const statementIdentity = (statement: Statement): TableIdentity => {
     case "DropFunction":
       return relationIdentity(statement.functions[0]!.schema, statement.functions[0]!.name);
     case "CreateIndex":
+      // An unnamed index is reported on its table: its name is derived when it is replayed.
       return relationIdentity(
         relationIdentity(statement.schema, statement.table).schema,
-        statement.name,
+        statement.name ?? statement.table,
       );
     case "AlterExtensionUpdate":
     case "CreateExtension":
@@ -989,7 +996,10 @@ const replay = (
         case "CreateSequence":
         case "CreateTable":
         case "CreateView":
-          declaredRelations.add(tableKey(relationIdentity(statement.schema, statement.name)));
+          // An unnamed index has the name its replay derives.
+          if (statement.name !== undefined) {
+            declaredRelations.add(tableKey(relationIdentity(statement.schema, statement.name)));
+          }
           break;
         case "CreateTableAs":
           if (statement.persistence === undefined || statement.persistence === "UNLOGGED") {
@@ -1623,8 +1633,30 @@ const replay = (
         );
       }
     };
-    const createIndex = (statement: CreateIndex) => {
-      const target = relationIdentity(statement.schema, statement.table);
+    const createIndex = (written: CreateIndex) => {
+      const target = relationIdentity(written.schema, written.table);
+      // An unnamed index gets the name PostgreSQL derives from the relations that exist now
+      // (ADR 0056 Decision 10.2): any relation of the schema, constraint indexes and sequences too.
+      const inSchema = (name: string) => {
+        const key = tableKey(relationIdentity(target.schema, name));
+        return (
+          taken(key) ||
+          [...relations.values()].some(
+            (table) =>
+              (table.identity.schema ?? defaultNamespace) === target.schema &&
+              (tableConstraintNames(table).some(
+                (item) =>
+                  (item.kind === "PrimaryKey" || item.kind === "Unique") && item.name === name,
+              ) ||
+                identitySequences([table]).some((item) => item.name === name)),
+          )
+        );
+      };
+      const statement = {
+        ...written,
+        name:
+          written.name ?? derivedIndexName(written.table, written.terms, written.include, inSchema),
+      };
       // The index lives in its table's schema; PostgreSQL forbids qualifying its name.
       const identity = relationIdentity(target.schema, statement.name);
       for (const name of [statement.schema, statement.table, statement.name]) {
@@ -1671,7 +1703,7 @@ const replay = (
       if (undeclared.length) {
         return;
       }
-      const resolved: CreateIndex = {
+      const resolved: NamedCreateIndex = {
         ...statement,
         terms: statement.terms.map((term) => ({
           ...term,

@@ -48,7 +48,10 @@ export const declaredNames = (statements: readonly Statement[]) => {
       case "CreateTable":
       case "CreateView":
       case "DeclareExternalTable": {
-        relation(statement.schema, statement.name);
+        // An unnamed index has the name its replay derives.
+        if (statement.name !== undefined) {
+          relation(statement.schema, statement.name);
+        }
         break;
       }
       case "CreateTemporaryTable": {

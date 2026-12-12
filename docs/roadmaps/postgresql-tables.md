@@ -41,7 +41,7 @@ Decided 2026-12-12 (Claude, under the user's delegation for the PostgreSQL roadm
 | PGT-03 | Core / PostgreSQL   | PGT-02         | Table properties in the model, `diff` and `generate`           | High            | ✅ Done        |
 | PGT-04 | PostgreSQL          | PGT-03         | Column properties, identity options, triggers and row security | Medium          | 🚧 In progress |
 | PGT-05 | PostgreSQL          | PGT-02, PGT-03 | Constraints: validity, enforcement, `EXCLUDE`, temporal keys   | High            | ⏳ Pending     |
-| PGT-06 | PostgreSQL          | PGT-03         | Indexes and `ALTER INDEX`                                      | Medium          | ⏳ Pending     |
+| PGT-06 | PostgreSQL          | PGT-03         | Indexes and `ALTER INDEX`                                      | Medium          | 🚧 In progress |
 | PGT-07 | PostgreSQL          | PGT-04, PGT-05 | Inheritance                                                    | High            | ⏳ Pending     |
 | PGT-08 | PostgreSQL / driver | PGT-06, PGT-07 | Partitions and partitioned indexes                             | High            | ⏳ Pending     |
 | PGT-09 | PostgreSQL          | PGT-04..06     | `LIKE` and typed tables                                        | Medium          | ⏳ Pending     |
@@ -61,7 +61,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class T1,T2,T3 done
-    class T4,T5 active
+    class T4,T5,T6 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -145,10 +145,12 @@ PGT-04-6 parses, replays, models and writes back trigger states and gives them t
 
 ### PGT-06 — Indexes and `ALTER INDEX`
 
-- [ ] Unnamed indexes, named as PostgreSQL derives them, collisions included (Decision 10.2).
+- [x] Unnamed indexes, named as PostgreSQL derives them, collisions included (Decision 10.2).
 - [ ] `NULLS [NOT] DISTINCT`, operator class parameters, `WITH (…)`, `TABLESPACE`, every clause together, as `postgresql:` index options.
 - [ ] `ALTER INDEX [IF EXISTS] … RENAME TO`, `SET TABLESPACE`, `SET (…)`, `RESET (…)`, `ALTER [COLUMN] n SET STATISTICS` (expression columns only, as PostgreSQL requires), `[NO] DEPENDS ON EXTENSION` (Decision 3.4), `ALTER INDEX ALL IN TABLESPACE … [OWNED BY …] SET TABLESPACE [NOWAIT]`.
 - [ ] `generate` writes the changed index properties with `ALTER INDEX`; migration fixtures applied natively.
+
+Status: PGT-06-1 done: an index without a name takes PostgreSQL's derived name in replay, with collision suffixes, and `NULLS [NOT] DISTINCT` is the `postgresql:nullsNotDistinct` option ([record](../../libs/postgresql/DEVELOPMENT.md#indexes-adr-0056-decisions-2-3-and-102-pgt-06)); the other index options and `ALTER INDEX` remain.
 
 **Acceptance:** the coverage report shows `CREATE INDEX` covered and modelled except `ON ONLY` (PGT-08) and the setups ADR 0056 settled question 1 settles; `ALTER INDEX and DROP INDEX` covered and modelled except `ATTACH PARTITION` (PGT-08) and the role-setup probes.
 **Depends on:** PGT-03

@@ -263,8 +263,6 @@ test("the model holds the CONCURRENTLY opt-in, which canonical models leave out"
 });
 
 test("out-of-scope forms are committed errors naming the form", () => {
-  unsupported("CREATE INDEX ON t (a)", "an unnamed index");
-  unsupported("CREATE UNIQUE INDEX IF NOT EXISTS ON t (a)", "an unnamed index");
   unsupported("CREATE INDEX i ON ONLY t (a)", "ONLY");
   unsupported("CREATE INDEX i ON t USING rum (a)", "index access method rum");
   unsupported(`CREATE INDEX i ON t USING "GIN" (a)`, "index access method GIN");
@@ -276,18 +274,102 @@ test("out-of-scope forms are committed errors naming the form", () => {
     "operator class public.text_pattern_ops",
   );
   unsupported("CREATE INDEX i ON t (a text_ops(siglen = 8))", "an operator class with parameters");
-  unsupported("CREATE UNIQUE INDEX i ON t (a) NULLS NOT DISTINCT", "NULLS NOT DISTINCT");
-  unsupported(
-    "CREATE UNIQUE INDEX i ON t (a) INCLUDE (b) NULLS NOT DISTINCT",
-    "NULLS NOT DISTINCT",
-  );
   unsupported(
     "CREATE INDEX i ON t (a) INCLUDE (b) WITH (fillfactor = 70)",
     "WITH (…) storage parameters",
   );
-  unsupported("CREATE UNIQUE INDEX i ON t (a) NULLS DISTINCT", "NULLS DISTINCT");
   unsupported("CREATE INDEX i ON t (a) WITH (fillfactor = 70)", "WITH (…) storage parameters");
   unsupported("CREATE INDEX i ON t (a) TABLESPACE x", "TABLESPACE");
+});
+
+test("an index without a name, and NULLS [NOT] DISTINCT, round-trip", () => {
+  const unnamed = roundTrip("create index on t (a)", "CREATE INDEX ON t (a)");
+  assert.equal("name" in unnamed, false);
+  roundTrip(
+    "CREATE UNIQUE INDEX CONCURRENTLY ON s.t USING btree (a)",
+    "CREATE UNIQUE INDEX CONCURRENTLY ON s.t USING btree (a)",
+  );
+  assert.equal(
+    roundTrip(
+      "CREATE UNIQUE INDEX i ON t (a) INCLUDE (b) NULLS NOT DISTINCT WHERE a > 0",
+      "CREATE UNIQUE INDEX i ON t (a) INCLUDE (b) NULLS NOT DISTINCT WHERE a > 0",
+    ).nulls,
+    "NOT DISTINCT",
+  );
+  assert.equal(
+    roundTrip("CREATE INDEX i ON t (a) NULLS DISTINCT", "CREATE INDEX i ON t (a) NULLS DISTINCT")
+      .nulls,
+    "DISTINCT",
+  );
+  // PostgreSQL requires a name after IF NOT EXISTS.
+  assert.match(failure("CREATE INDEX IF NOT EXISTS ON t (a)"), /identifier|name/i);
+  assert.match(failure("CREATE INDEX i ON t (a) NULLS"), /./);
+});
+
+test("an unnamed index takes the name PostgreSQL derives, with a suffix on a collision", () => {
+  const names = (source: string) =>
+    modelOfDocument(source).tables.flatMap((table) =>
+      (table.indexes ?? []).map((index) => index.name),
+    );
+  assert.deepEqual(
+    names("CREATE TABLE t (a integer, b text); CREATE INDEX ON t (a); CREATE INDEX ON t (a, b);"),
+    ["t_a_idx", "t_a_b_idx"],
+  );
+  assert.deepEqual(
+    names(
+      "CREATE TABLE t (a integer); CREATE INDEX ON t (a); CREATE INDEX ON t (a); CREATE INDEX ON t (a);",
+    ),
+    ["t_a_idx", "t_a_idx1", "t_a_idx2"],
+  );
+  assert.deepEqual(
+    names("CREATE TABLE t (a text); CREATE INDEX ON t (lower(a), (a || a), a, a) INCLUDE (a);"),
+    ["t_lower_expr_a_a1_a2_idx"],
+  );
+  assert.deepEqual(
+    names(
+      "CREATE TABLE t (a integer, b integer, CONSTRAINT t_a_idx UNIQUE (b)); CREATE INDEX ON t (a);",
+    ),
+    ["t_a_idx1"],
+  );
+  assert.deepEqual(
+    names(
+      "CREATE TABLE t (a integer); CREATE VIEW t_a_idx AS SELECT a FROM t; CREATE INDEX ON t (a);",
+    ),
+    ["t_a_idx1"],
+  );
+});
+
+test("NULLS NOT DISTINCT is the postgresql:nullsNotDistinct option, absent by default", () => {
+  const options = (clause: string) =>
+    modelOfDocument(`CREATE TABLE t (a integer); CREATE UNIQUE INDEX i ON t (a) ${clause};`)
+      .tables[0]!.indexes![0]!.options;
+  assert.deepEqual(options("NULLS NOT DISTINCT"), { "postgresql:nullsNotDistinct": true });
+  assert.equal(options("NULLS DISTINCT"), undefined);
+  assert.equal(options(""), undefined);
+  const model = modelOfDocument(
+    "CREATE TABLE t (a integer); CREATE INDEX i ON t (a) NULLS NOT DISTINCT;",
+  );
+  const written = run(
+    Effect.flatMap(
+      fromDatabaseSchema(JSON.parse(JSON.stringify(model))),
+      document(schema, trivia).encode,
+    ),
+  );
+  assert.match(written, /CREATE INDEX i ON public.t \(a\) NULLS NOT DISTINCT/);
+  const invalid = {
+    ...model,
+    tables: [
+      {
+        ...model.tables[0]!,
+        indexes: [
+          { ...model.tables[0]!.indexes![0]!, options: { "postgresql:nullsNotDistinct": false } },
+        ],
+      },
+    ],
+  };
+  const result = run(Effect.result(fromDatabaseSchema(invalid)));
+  assert.ok(Result.isFailure(result));
+  assert.match(result.failure.message, /whose only value is true/);
 });
 
 test("invalid indexes are rejected", () => {

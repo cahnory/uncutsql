@@ -2940,6 +2940,20 @@ PGT-04-6. `ENABLE | DISABLE [REPLICA | ALWAYS] TRIGGER name | ALL | USER`: parse
 
 **Breaking changes:** `AlterTableStatementAction` gains `AlterTableSetTriggerState`; `ENABLE | DISABLE [REPLICA | ALWAYS] TRIGGER` is accepted instead of rejected (the `rejected/out-of-scope` fixtures `trigger-enable` and `trigger-disable` are removed; a `valid/` fixture waits for the driver, because the native migration and extract checks run `generate` and `extract` over every valid fixture, which do not read states yet); the trigger `definition` key `enabled`, the constraint properties `checkTriggers`, `actionTriggers` and `recheckTrigger`, `UnreproducibleTriggerState` in `MigrationDiagnosticCode`; `ForeignKeyReference` gains `actionTriggers` and `checkTriggers`; the native catalog gains `internalTriggers` and `triggers.enabled`. `diff` reports a changed state as a changed trigger or constraint; `generate` writes it as `ENABLE | DISABLE TRIGGER`. `AlterTableAction` of the migration plan gains `AlterTableSetTriggerState`.
 
+## Indexes (ADR 0056 Decisions 2, 3 and 10.2, PGT-06)
+
+PGT-06-1: `CREATE INDEX` without a name and `NULLS [NOT] DISTINCT`.
+
+**Parse.** `CreateIndex.name` is absent when not written; PostgreSQL's grammar requires a name only after `IF NOT EXISTS`, and so does the codec. `CreateIndex.nulls` is `"DISTINCT" | "NOT DISTINCT"`, present exactly when written, after `INCLUDE` and before `WHERE`, on unique and non-unique indexes alike (PostgreSQL 18.7 accepts both and stores `indnullsnotdistinct` for both). `NamedCreateIndex` is a `CreateIndex` with its name: what `indexModel` takes and `indexSyntax` and the migration plan give.
+
+**Derived name** (`derivedIndexName`, `migration/names.ts`, beside the constraint names). `ChooseIndexColumnNames`: each term is named by its column, else by `FigureColname` of its expression (the function name, `case`, the type of a cast of a non-column, …), else `expr`; the `INCLUDE` columns follow (PostgreSQL 18.7 names them too: `(a) INCLUDE (b)` is `t_a_b_idx`). A name equal to an earlier one gets the counter appended without a separator (`a`, `a1`, `a2`; `expr`, `expr1`), clipped to 63 bytes. The index is `<table>_<columns>_idx` (`ChooseIndexNameAddition`, `makeObjectName`). When any relation of the schema has that name, the label becomes `idx1`, `idx2`, … (`ChooseRelationName`), the smallest free: tables, views, sequences, indexes, the indexes of primary key and unique constraints, and the sequences of identity columns, as they exist at that statement. Replay (`createIndex`, `database.ts`) derives the name, so everything after it, the model, `diff`, `generate` and `fromDatabaseSchema`, sees an explicit name: output for schemas without unnamed indexes is unchanged. Other readers of statements skip an unnamed index or use its derived name without collisions: the declared-relation sets (`declaredRelations`, `script-diagnostics.ts`), `extract.ts`, the cost items (`IndexBuild`) and the language service, which declares no symbol for it (it reports the table, the method and the columns as uses).
+
+**Model.** `NULLS NOT DISTINCT` is the index option `postgresql:nullsNotDistinct: true`; `NULLS DISTINCT`, the default, is absent. `indexSyntax` refuses any other value. `catalogSnapshot` gains `indnullsnotdistinct` per index.
+
+**Native checks** (`tests/native/index-names.ts`, PostgreSQL 18.7): 31 setups replayed against `pg_class` (duplicate and expression names, `INCLUDE`, long names, collisions with tables, views, sequences, indexes and constraint indexes, other schemas) and written back; `indnullsnotdistinct` for unique and non-unique indexes.
+
+**Breaking changes:** `CreateIndex.name` is optional and `CreateIndex` gains `nulls`; the "an unnamed index" and `NULLS [NOT] DISTINCT` rejections are removed; the index option `postgresql:nullsNotDistinct`; `makeObjectName` callers are unchanged; `figure` of `model/query-result-types.ts` is exported.
+
 ## Parser speed budget (PostgreSQL queries roadmap, ADR 0054)
 
 Baseline of the [PostgreSQL queries roadmap](../../docs/roadmaps/postgresql-queries.md), from
