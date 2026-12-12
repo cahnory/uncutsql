@@ -35,6 +35,7 @@ import {
   identitySequenceOf,
   identitySequences,
   namedConstraints,
+  notNullName,
   primaryKeyColumns,
   sequenceNameProperty,
   tableConstraintNames,
@@ -51,6 +52,7 @@ import type { RelationChange } from "./column-uses.ts";
 import {
   collateKind,
   compressionKind,
+  deferrabilityProperties,
   foreignKeyReferences,
   isLeadingKind,
   optionsKind,
@@ -1238,6 +1240,10 @@ export const setTriggerState = (
         name,
         mapTableConstraints(table, (item) => {
           if (isForeignKey(item)) {
+            // A NOT ENFORCED foreign key has no internal triggers (PostgreSQL 18, checked natively).
+            if (properties(item)["notEnforced"] === true) {
+              return item;
+            }
             const checked = own ? withConstraintState(item, checkTriggersKey, next) : item;
             return targetOf(item) === key
               ? withConstraintState(checked, actionTriggersKey, next)
@@ -1294,6 +1300,8 @@ const mapConstraints = (
   })),
   constraints: table.constraints.map((item) => map(item)),
 });
+
+const deferrabilityKeys = ["deferrable", "initially"];
 
 const withName = (item: Constraint, name: string): Constraint => ({
   ...item,
@@ -1919,18 +1927,43 @@ const integerTypes: readonly string[] = ["smallint", "integer", "bigint"];
 const isIntegerType = (type: DataType): boolean =>
   type.schema === undefined && type.dimensions === undefined && integerTypes.includes(type.name);
 
-/** The column with its NOT NULL constraint added, after its collation. */
-const withNotNull = (column: DatabaseColumn): DatabaseColumn =>
+/** The column with its NOT NULL entry `entry`, put after its collation if it had none. */
+const withNotNullEntry = (column: DatabaseColumn, entry: Constraint): DatabaseColumn =>
   column.constraints.some((item) => item.kind === "NotNull")
-    ? column
+    ? {
+        ...column,
+        constraints: column.constraints.map((item) => (item.kind === "NotNull" ? entry : item)),
+      }
     : {
         ...column,
         constraints: [
           ...column.constraints.filter((item) => isLeadingKind(item.kind)),
-          { kind: "NotNull", properties: {} },
+          entry,
           ...column.constraints.filter((item) => !isLeadingKind(item.kind)),
         ],
       };
+
+/** The column with its NOT NULL constraint added, after its collation. */
+const withNotNull = (column: DatabaseColumn): DatabaseColumn =>
+  column.constraints.some((item) => item.kind === "NotNull")
+    ? column
+    : withNotNullEntry(column, { kind: "NotNull", properties: {} });
+
+/** `item` without the property `keys`; the same constraint when it has none of them. */
+const withoutProperties = (item: Constraint, keys: readonly string[]): Constraint =>
+  keys.some((key) => key in item.properties)
+    ? {
+        ...item,
+        properties: Object.fromEntries(
+          Object.entries(item.properties).filter(([key]) => !keys.includes(key)),
+        ),
+      }
+    : item;
+
+/** The name PostgreSQL gives the NOT NULL constraint of a column: the entry's own or the derived one. */
+const notNullNameOf = (table: DatabaseTable, column: string, entry: Constraint | undefined) =>
+  (entry === undefined ? undefined : (properties(entry)["name"] as string | undefined)) ??
+  notNullName(table.name, column);
 
 const without = (column: DatabaseColumn, kind: string): DatabaseColumn => ({
   ...column,
@@ -2037,8 +2070,23 @@ const alteredColumn = (
         : generated !== undefined
           ? incompatible("is a generated column; DROP EXPRESSION removes its expression")
           : without(column, "Default");
-    case "SetNotNull":
-      return (primaryKeyColumns(table) ?? []).includes(name) ? column : withNotNull(column);
+    case "SetNotNull": {
+      if ((primaryKeyColumns(table) ?? []).includes(name)) {
+        return column;
+      }
+      const entry = find("NotNull");
+      if (entry !== undefined && properties(entry)["noInherit"] === true) {
+        return refusal(
+          "IncompatibleChange",
+          `cannot change NO INHERIT status of NOT NULL constraint "${notNullNameOf(table, name, entry)}" on relation "${table.name}"`,
+          { column: name },
+        );
+      }
+      // PostgreSQL validates a NOT VALID constraint that `SET NOT NULL` finds.
+      return entry !== undefined && properties(entry)["notValid"] === true
+        ? withNotNullEntry(column, withoutProperties(entry, ["notValid"]))
+        : withNotNull(column);
+    }
     case "DropIdentity":
       if (identity === undefined) {
         return incompatible("is not an identity column");
@@ -2515,6 +2563,249 @@ export const renameConstraint = (
   moveComments(state, (kind, owner, item) =>
     slot(kind, owner, kind === "constraint" && owner === key && item === name ? to : item),
   );
+  return undefined;
+};
+
+/**
+ * `CREATE TABLE`: the column with the table-level `NOT NULL` `added` merged into its own, as
+ * PostgreSQL merges them (always valid in a new table), or why they conflict.
+ */
+export const createdNotNull = (
+  column: DatabaseColumn,
+  added: Constraint,
+): DatabaseColumn | string => {
+  const entry = column.constraints.find((item) => item.kind === "NotNull");
+  const { notValid: _valid, ...written } = properties(added);
+  if (entry === undefined) {
+    return withNotNullEntry(column, {
+      kind: "NotNull",
+      properties: written as Constraint["properties"],
+    });
+  }
+  const was = properties(entry)["name"];
+  const now = written["name"];
+  if (was !== undefined && now !== undefined && was !== now) {
+    return `conflicting not-null constraint names "${String(was)}" and "${String(now)}"`;
+  }
+  if ((properties(entry)["noInherit"] === true) !== (written["noInherit"] === true)) {
+    return `conflicting NO INHERIT declaration for not-null constraint on column "${column.name}"`;
+  }
+  return withNotNullEntry(column, {
+    kind: "NotNull",
+    properties: { ...entry.properties, ...(now === undefined ? {} : { name: now as string }) },
+  });
+};
+
+/**
+ * `ALTER TABLE … ADD [CONSTRAINT name] NOT NULL column [NO INHERIT] [NOT VALID]`. A column that
+ * has a NOT NULL constraint keeps it when the new one is compatible and is refused otherwise, as
+ * PostgreSQL 18 does (checked natively).
+ */
+export const addNotNull = (
+  state: Structure,
+  key: string,
+  columnName: string,
+  added: Constraint,
+): Refusal | undefined => {
+  const table = state.relations.get(key)!;
+  const column = table.columns.find((item) => item.name === columnName);
+  if (column === undefined) {
+    return undeclaredColumn(table, columnName);
+  }
+  const entry = column.constraints.find((item) => item.kind === "NotNull");
+  const implied =
+    entry === undefined &&
+    ((primaryKeyColumns(table) ?? []).includes(columnName) ||
+      column.constraints.some((item) => item.kind === "Identity"));
+  const name = properties(added)["name"] as string | undefined;
+  if (entry === undefined && !implied) {
+    const taken = name === undefined ? undefined : takenConstraintName(state, table, name, false);
+    if (taken !== undefined) {
+      return taken;
+    }
+    state.relations.set(key, {
+      ...table,
+      columns: table.columns.map((item) =>
+        item === column ? withNotNullEntry(column, added) : item,
+      ),
+    });
+    return undefined;
+  }
+  const existing = notNullNameOf(table, columnName, entry);
+  const incompatible = (reason: string) =>
+    refusal("IncompatibleChange", reason, { column: columnName });
+  if (name !== undefined && name !== existing) {
+    return incompatible(
+      `cannot create not-null constraint "${name}" on column "${columnName}" of table "${table.name}"`,
+    );
+  }
+  if (
+    (entry !== undefined && properties(entry)["noInherit"] === true) !==
+    (properties(added)["noInherit"] === true)
+  ) {
+    return incompatible(
+      `cannot change NO INHERIT status of NOT NULL constraint "${existing}" on relation "${table.name}"`,
+    );
+  }
+  return entry !== undefined &&
+    properties(entry)["notValid"] === true &&
+    properties(added)["notValid"] !== true
+    ? incompatible(`incompatible NOT VALID constraint "${existing}" on relation "${table.name}"`)
+    : undefined;
+};
+
+/** `constraintNamed`, with PostgreSQL's message for a missing constraint of these actions. */
+const constraintOf = (
+  state: Structure,
+  table: DatabaseTable,
+  name: string,
+): NamedConstraint | Refusal => {
+  const target = constraintNamed(state, table, name);
+  return "reason" in target && target.code === "UndeclaredConstraint"
+    ? {
+        ...target,
+        reason: `constraint "${name}" of relation "${table.name}" does not exist`,
+      }
+    : target;
+};
+
+/** The constraint `name` of a table as its model entry: a NOT NULL one is its column's entry. */
+const entryOf = (table: DatabaseTable, target: NamedConstraint): Constraint | undefined =>
+  target.kind === "NotNull"
+    ? table.columns
+        .find((item) => item.name === target.column)
+        ?.constraints.find((item) => item.kind === "NotNull")
+    : target.constraint;
+
+/**
+ * `ALTER TABLE … VALIDATE CONSTRAINT`: the `CHECK`, foreign key or NOT NULL constraint becomes
+ * valid; a `NOT ENFORCED` one cannot be (PostgreSQL 18, checked natively).
+ */
+export const validateConstraint = (
+  state: Structure,
+  key: string,
+  name: string,
+): Refusal | undefined => {
+  const table = state.relations.get(key)!;
+  const target = constraintOf(state, table, name);
+  if ("reason" in target) {
+    return target;
+  }
+  if (target.kind !== "Check" && target.kind !== "ForeignKey" && target.kind !== "NotNull") {
+    return refusal(
+      "IncompatibleChange",
+      `cannot validate constraint "${name}" of relation "${table.name}"`,
+    );
+  }
+  const entry = entryOf(table, target);
+  if (entry !== undefined && properties(entry)["notEnforced"] === true) {
+    return refusal("IncompatibleChange", "cannot validate NOT ENFORCED constraint");
+  }
+  if (entry !== undefined) {
+    state.relations.set(
+      key,
+      mapConstraints(table, (item) =>
+        item === entry ? withoutProperties(item, ["notValid"]) : item,
+      ),
+    );
+  }
+  return undefined;
+};
+
+/**
+ * `ALTER TABLE … ALTER CONSTRAINT name [[NOT] DEFERRABLE] [INITIALLY …] [[NOT] ENFORCED]`, which
+ * PostgreSQL 18 accepts on foreign keys only. Going from `NOT ENFORCED` to `ENFORCED` validates
+ * the constraint and creates its triggers, in `origin` mode; the other way drops the triggers.
+ */
+export const alterConstraint = (
+  state: Structure,
+  key: string,
+  change: {
+    readonly deferrable?: boolean;
+    readonly enforced?: boolean;
+    readonly initially?: "DEFERRED" | "IMMEDIATE";
+    readonly name: string;
+  },
+): Refusal | undefined => {
+  const table = state.relations.get(key)!;
+  const target = constraintOf(state, table, change.name);
+  if ("reason" in target) {
+    return target;
+  }
+  const deferral = change.deferrable !== undefined || change.initially !== undefined;
+  const where = `constraint "${change.name}" of relation "${table.name}"`;
+  if (deferral && target.kind !== "ForeignKey") {
+    return refusal("IncompatibleChange", `${where} is not a foreign key constraint`);
+  }
+  if (change.enforced !== undefined && target.kind !== "ForeignKey") {
+    return refusal("IncompatibleChange", `cannot alter enforceability of ${where}`);
+  }
+  const entry = target.constraint!;
+  let next = entry;
+  if (deferral) {
+    next = {
+      ...withoutProperties(next, deferrabilityKeys),
+      properties: {
+        ...withoutProperties(next, deferrabilityKeys).properties,
+        ...deferrabilityProperties(change),
+      },
+    };
+  }
+  const enforced = properties(next)["notEnforced"] !== true;
+  if (change.enforced === false && enforced) {
+    next = {
+      ...withoutProperties(next, [checkTriggersKey, actionTriggersKey]),
+      properties: {
+        ...withoutProperties(next, [checkTriggersKey, actionTriggersKey]).properties,
+        notEnforced: true,
+        notValid: true,
+      },
+    };
+  } else if (change.enforced === true && !enforced) {
+    next = withoutProperties(next, ["notEnforced", "notValid"]);
+  }
+  if (next !== entry) {
+    state.relations.set(
+      key,
+      mapConstraints(table, (item) => (item === entry ? next : item)),
+    );
+  }
+  return undefined;
+};
+
+/** `ALTER TABLE … ALTER CONSTRAINT name [NO] INHERIT`, which PostgreSQL 18 allows on NOT NULL constraints. */
+export const setConstraintInheritance = (
+  state: Structure,
+  key: string,
+  name: string,
+  inherit: boolean,
+): Refusal | undefined => {
+  const table = state.relations.get(key)!;
+  const target = constraintOf(state, table, name);
+  if ("reason" in target) {
+    return target;
+  }
+  if (target.kind !== "NotNull") {
+    return refusal(
+      "IncompatibleChange",
+      `constraint "${name}" of relation "${table.name}" is not a not-null constraint`,
+    );
+  }
+  const column = table.columns.find((item) => item.name === target.column)!;
+  const entry = entryOf(table, target);
+  if (entry === undefined && inherit) {
+    return undefined;
+  }
+  const next: Constraint = inherit
+    ? withoutProperties(entry!, ["noInherit"])
+    : {
+        kind: "NotNull",
+        properties: { ...entry?.properties, noInherit: true },
+      };
+  state.relations.set(key, {
+    ...table,
+    columns: table.columns.map((item) => (item === column ? withNotNullEntry(column, next) : item)),
+  });
   return undefined;
 };
 

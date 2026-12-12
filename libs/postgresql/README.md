@@ -27,7 +27,8 @@ To apply those migrations, also install
   and drop the managed ones.
 - **`CREATE TABLE`** with columns and the constraints `NOT NULL`, `CHECK`, `DEFAULT`,
   `UNIQUE [NULLS [NOT] DISTINCT]`, `PRIMARY KEY`, `REFERENCES` / `FOREIGN KEY` (with
-  `MATCH FULL | SIMPLE`, actions and deferrability), `COLLATE`, identity columns
+  `MATCH FULL | SIMPLE`, actions and deferrability), `NO INHERIT` on `CHECK` and `NOT NULL`,
+  `[NOT] ENFORCED` on `CHECK` and foreign keys, table-level `NOT NULL column`, `COLLATE`, identity columns
   (`GENERATED ALWAYS | BY DEFAULT AS IDENTITY`, with sequence options and an unqualified
   `SEQUENCE NAME name`) and generated columns
   (`GENERATED ALWAYS AS (…) STORED | VIRTUAL`), then `[USING method] [WITH (parameter [= value], …) |
@@ -65,7 +66,14 @@ To apply those migrations, also install
   constraint. A column whose type UncutSQL cannot infer is reported as not supported yet: add a cast,
   such as `x::text`. `CREATE TABLE … AS EXECUTE` parses and is not supported yet.
 - **`ALTER TABLE [ONLY] table ADD [CONSTRAINT name] constraint`** for `PRIMARY KEY`, `UNIQUE`,
-  `FOREIGN KEY` and `CHECK`, as `pg_dump` writes them. It must follow the `CREATE TABLE` it targets
+  `FOREIGN KEY`, `CHECK` and `NOT NULL column`, as `pg_dump` writes them. `NOT VALID` on `CHECK`,
+  `FOREIGN KEY` and `NOT NULL` records a constraint that existing rows may break (`CREATE TABLE`
+  makes it valid, as PostgreSQL does); `VALIDATE CONSTRAINT name` makes it valid, `NOT ENFORCED`
+  constraints are stored as not valid and cannot be validated, and `ALTER CONSTRAINT name` changes
+  the deferrability and enforcement of a foreign key or the `INHERIT` of a `NOT NULL`, refused where
+  PostgreSQL refuses it. A `NOT ENFORCED` foreign key has no internal triggers, so
+  `DISABLE TRIGGER ALL` skips it; `generate` writes a constraint that is not valid as an `ALTER TABLE`
+  after its table. It must follow the `CREATE TABLE` it targets
   and gives the same schema as writing the constraint inside the table; a constraint name already
   on the table is an error. `ALTER TABLE [ONLY] table ALTER [COLUMN] column SET DEFAULT expression`
   is accepted the same way: it sets or replaces the column default, and is an error on an identity
@@ -116,7 +124,7 @@ To apply those migrations, also install
   column, a trigger or another default uses it, or when it is the last column. A rename carries
   into foreign keys, views, indexes, triggers, sequences, checks and comments, and constraints keep
   their names. A column or constraint added by `ALTER TABLE` can only reference what is declared
-  before it. Every other `ALTER TABLE` action, `USING INDEX` and `NOT VALID` are not supported yet,
+  before it. Every other `ALTER TABLE` action and `USING INDEX` are not supported yet,
   and rejected with a message naming them.
 - **`DROP SCHEMA schema`**, **`ALTER EXTENSION name UPDATE TO version`** and
   **`DROP EXTENSION name`**, on what an earlier statement creates; external extensions cannot be

@@ -55,6 +55,7 @@ import type {
   CreateTable,
   CreateTableAs,
   CreateTemporaryTable,
+  NotNullTableConstraint,
 } from "./codecs/create-table/types.ts";
 import type { CreateTrigger } from "./codecs/create-trigger.ts";
 import type {
@@ -99,14 +100,18 @@ import {
   derivedIndexName,
   identitySequenceOf,
   identitySequences,
+  primaryKeyColumns,
   serialSequenceName,
   tableConstraintNames,
 } from "./migration/names.ts";
 import { applicationOrder } from "./model/alter-order.ts";
 import {
   addedConstraintProblem,
+  addNotNull,
   alterColumn,
+  alterConstraint,
   columnsOf,
+  createdNotNull,
   dropColumn,
   dropConstraint,
   dropFunctions,
@@ -125,7 +130,9 @@ import {
   renameIdentitySequence,
   renameSequence,
   renameTable,
+  setConstraintInheritance,
   setTriggerState,
+  validateConstraint,
   withoutDerivedSequenceName,
 } from "./model/alterations.ts";
 import type { ColumnAlteration, Refusal } from "./model/alterations.ts";
@@ -147,6 +154,7 @@ import {
   collateKind,
   columnConstraintModel,
   constraintNames,
+  createdValid,
   foreignKeyReferences,
   isLeadingKind,
   tableConstraintModel,
@@ -254,7 +262,7 @@ import {
   tableOptionsOf,
   unloggedOption,
 } from "./model/table-options.ts";
-import { tablePropertyStatements, tableStatements } from "./model/tables.ts";
+import { tableAdditions, tablePropertyStatements, tableStatements } from "./model/tables.ts";
 import {
   endTransaction,
   externalTable,
@@ -336,7 +344,14 @@ const tableModel = (
   names(label, [...(statement.schema === undefined ? [] : [statement.schema]), statement.name]);
   const columns: DatabaseColumn[] = [];
   const constraints: Constraint[] = [];
+  /** The table-level NOT NULL constraints: they join their column's own once all are known. */
+  const notNulls: NotNullTableConstraint[] = [];
   for (const element of statement.elements) {
+    if (element._tag === "NotNull") {
+      notNulls.push(element);
+      names(label, [element.column, ...(element.name === undefined ? [] : [element.name])]);
+      continue;
+    }
     if (element._tag !== "ColumnDefinition") {
       const written =
         element._tag === "Check"
@@ -349,7 +364,8 @@ const tableModel = (
               ),
             }
           : element;
-      const model = tableConstraintModel(written);
+      // PostgreSQL marks the constraints of a new table valid, even when NOT VALID is written.
+      const model = createdValid(tableConstraintModel(written));
       hooks.scan(label, element);
       names(label, constraintNames(model));
       constraints.push(model);
@@ -454,6 +470,38 @@ const tableModel = (
       name: element.name,
     });
   }
+  for (const element of notNulls) {
+    const at = columns.findIndex((column) => column.name === element.column);
+    if (at < 0) {
+      report(
+        "UndeclaredColumn",
+        `column ${JSON.stringify(element.column)} of relation ${JSON.stringify(identity.name)} does not exist`,
+        element.column,
+      );
+      continue;
+    }
+    const merged = createdNotNull(columns[at]!, tableConstraintModel(element));
+    if (typeof merged === "string") {
+      report("IncompatibleChange", `Column ${element.column}: ${merged}`, element.column);
+    } else {
+      columns[at] = merged;
+    }
+  }
+  // PostgreSQL refuses a NO INHERIT NOT NULL constraint on a column of the primary key.
+  const keyed = primaryKeyColumns({ columns, constraints } as unknown as DatabaseTable) ?? [];
+  for (const column of columns.filter((item) => keyed.includes(item.name))) {
+    if (
+      column.constraints.some(
+        (item) => item.kind === "NotNull" && item.properties["noInherit"] === true,
+      )
+    ) {
+      report(
+        "IncompatibleChange",
+        `Column ${column.name}: conflicting NO INHERIT declaration${column.constraints.some((item) => item.kind === "PrimaryKey") ? "s" : ""} for not-null constraint${column.constraints.some((item) => item.kind === "PrimaryKey") ? "s" : ""} on column "${column.name}"`,
+        column.name,
+      );
+    }
+  }
   return {
     serials,
     table: { columns, constraints, identity, name: identity.name, options: {} },
@@ -467,7 +515,12 @@ const actionText = (action: AlterTableStatementAction): string => {
       return `ADD COLUMN ${action.column.name}`;
     case "AddConstraint": {
       const { _tag: kind, name } = action.constraint;
-      const words = { Check: "CHECK", ForeignKey: "FOREIGN KEY", PrimaryKey: "PRIMARY KEY" };
+      const words = {
+        Check: "CHECK",
+        ForeignKey: "FOREIGN KEY",
+        NotNull: "NOT NULL",
+        PrimaryKey: "PRIMARY KEY",
+      };
       return name === undefined
         ? `ADD ${kind === "Unique" ? "UNIQUE" : words[kind]}`
         : `ADD CONSTRAINT ${name}`;
@@ -476,6 +529,12 @@ const actionText = (action: AlterTableStatementAction): string => {
       return `DROP COLUMN ${action.column}`;
     case "DropConstraint":
       return `DROP CONSTRAINT ${action.name}`;
+    case "ValidateConstraint":
+      return `VALIDATE CONSTRAINT ${action.name}`;
+    case "AlterConstraint":
+      return `ALTER CONSTRAINT ${action.name}`;
+    case "SetConstraintInheritance":
+      return `ALTER CONSTRAINT ${action.name} ${action.inherit ? "" : "NO "}INHERIT`;
     case "RenameColumn":
       return `RENAME COLUMN ${action.column} TO ${action.target}`;
     case "RenameConstraint":
@@ -2192,6 +2251,15 @@ const replay = (
               action.cascade === true,
             );
             break;
+          case "ValidateConstraint":
+            refusal = validateConstraint(structure, key, action.name);
+            break;
+          case "AlterConstraint":
+            refusal = alterConstraint(structure, key, action);
+            break;
+          case "SetConstraintInheritance":
+            refusal = setConstraintInheritance(structure, key, action.name, action.inherit);
+            break;
           case "RenameColumn":
             refusal = renameColumn(structure, key, action.column, action.target);
             break;
@@ -2391,6 +2459,34 @@ const replay = (
       }
       if (action._tag !== "AddConstraint" && action._tag !== "SetDefault") {
         rewriteTableAction(statement, action, verb);
+        return;
+      }
+      if (action._tag === "AddConstraint" && action.constraint._tag === "NotNull") {
+        const { column, name } = action.constraint;
+        const model = tableConstraintModel(action.constraint);
+        for (const written of [
+          ...(statement.schema === undefined ? [] : [statement.schema]),
+          statement.table,
+          column,
+          ...constraintNames(model),
+        ]) {
+          if (nameTooLong(written)) {
+            report(
+              target,
+              "NameTooLong",
+              `Name ${JSON.stringify(written)} in table ${label} is longer than ${maxNameBytes} bytes; PostgreSQL would truncate it`,
+            );
+          }
+        }
+        if (alteredTable(target, verb) !== undefined) {
+          const problem = addNotNull(structure, key, column, model);
+          if (problem !== undefined) {
+            refused(target, verb, problem);
+            if (name !== undefined) {
+              failed.add(missingConstraint(key, name));
+            }
+          }
+        }
         return;
       }
       const written =
@@ -3858,9 +3954,15 @@ export const fromDatabaseSchema = (
     );
     const tableGroups = yield* Effect.forEach(tables, (table) =>
       Effect.map(
-        Effect.zip(tableStatements(table, declared, serials), tablePropertyStatements(table)),
-        ([[created, ...indexes], properties]) => [
+        Effect.all([
+          tableStatements(table, declared, serials),
+          tablePropertyStatements(table),
+          tableAdditions(table),
+        ]),
+        ([[created, ...indexes], properties, additions]) => [
           created!,
+          // A constraint that is not valid follows the table, before the comments that may name it.
+          ...additions!,
           ...tableComments(table),
           // The sequence of a serial column is declared by its table.
           ...(model.sequences ?? [])

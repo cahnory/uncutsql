@@ -36,7 +36,10 @@ const queries = {
       AND ${userSchema("n.nspname")}
     ORDER BY 1, 2, 3`,
   constraints: `
+    -- Validity, enforcement and inheritability (ADR 0056 Decisions 2.4 and 8): NOT NULL constraints
+    -- (type n) are rows too, with their names.
     SELECT n.nspname AS schema, c.relname AS "table", con.conname AS name, con.contype AS type,
+      con.convalidated AS valid, con.conenforced AS enforced, con.connoinherit AS "noInherit",
       pg_get_constraintdef(con.oid) AS definition
     FROM pg_constraint con
     JOIN pg_class c ON c.oid = con.conrelid

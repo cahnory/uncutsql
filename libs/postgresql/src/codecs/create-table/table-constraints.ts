@@ -6,9 +6,10 @@ import type { Codec, EncodeError, ParseError } from "@uncutsql/codec";
 import { keyword } from "../lexical.ts";
 import {
   columnList,
+  decodeAttributes,
   decodeDeferrability,
   decodeReferences,
-  deferrabilityOf,
+  encodeAttributes,
   encodeDeferrability,
   encodeReferences,
   finish,
@@ -17,7 +18,6 @@ import {
   openParen,
   phrase,
   reader,
-  rejectedAttributes,
   rejectForms,
   sequence,
   take,
@@ -33,6 +33,7 @@ import type { ConstraintLexical } from "./column-constraints.ts";
 import type {
   CheckTableConstraint,
   ForeignKeyTableConstraint,
+  NotNullTableConstraint,
   PrimaryKeyTableConstraint,
   TableConstraint,
   UniqueTableConstraint,
@@ -42,6 +43,7 @@ import type {
 export interface PostgresqlTableConstraintMembers {
   readonly Check: Codec<CheckTableConstraint>;
   readonly ForeignKey: Codec<ForeignKeyTableConstraint>;
+  readonly NotNull: Codec<NotNullTableConstraint>;
   readonly PrimaryKey: Codec<PrimaryKeyTableConstraint>;
   readonly Unique: Codec<UniqueTableConstraint>;
 }
@@ -67,6 +69,7 @@ const member = <A>(
 const words = {
   check: keyword("CHECK"),
   foreignKey: phrase("FOREIGN KEY"),
+  notNull: phrase("NOT NULL"),
   primaryKey: phrase("PRIMARY KEY"),
   references: keyword("REFERENCES"),
   unique: keyword("UNIQUE"),
@@ -79,7 +82,6 @@ const words = {
 const rejectedTableConstraints: readonly (readonly [Codec<void>, string])[] = [
   [sequence("EXCLUDE (", [keyword("EXCLUDE"), openParen]), "EXCLUDE"],
   [phrase("EXCLUDE USING"), "EXCLUDE"],
-  [phrase("NOT NULL"), "a table-level NOT NULL constraint"],
 ];
 
 /**
@@ -98,11 +100,19 @@ export const postgresqlTableConstraintMembers = ({
       (state) =>
         Effect.gen(function* () {
           const value = yield* decodeParenthesized(checkExpression, state);
-          yield* rejectForms(state, rejectedAttributes);
-          return { _tag: "Check" as const, expression: value };
+          const attributes = yield* decodeAttributes(state, "CHECK", {
+            enforced: true,
+            noInherit: true,
+            notValid: true,
+          });
+          return { _tag: "Check" as const, expression: value, ...attributes };
         }),
       (value: CheckTableConstraint) =>
-        Effect.map(checkExpression.encode(value.expression), (text) => `CHECK (${text})`),
+        Effect.map(
+          checkExpression.encode(value.expression),
+          (text) =>
+            `CHECK (${text})${value.noInherit === true ? " NO INHERIT" : ""}${encodeAttributes(value)}`,
+        ),
     ),
     Unique: member(
       "UNIQUE",
@@ -116,7 +126,7 @@ export const postgresqlTableConstraintMembers = ({
             _tag: "Unique" as const,
             columns: keys,
             ...(nulls === undefined ? {} : { nulls }),
-            ...(yield* decodeDeferrability(state)),
+            ...(yield* decodeDeferrability(state, "UNIQUE")),
           };
         }),
       (value: UniqueTableConstraint) =>
@@ -136,7 +146,7 @@ export const postgresqlTableConstraintMembers = ({
           return {
             _tag: "PrimaryKey" as const,
             columns: keys,
-            ...(yield* decodeDeferrability(state)),
+            ...(yield* decodeDeferrability(state, "PRIMARY KEY")),
           };
         }),
       (value: PrimaryKeyTableConstraint) =>
@@ -159,7 +169,11 @@ export const postgresqlTableConstraintMembers = ({
             columns: keys,
             ...clause,
             ...(referenced === undefined ? {} : { referencedColumns: referenced }),
-            ...(yield* decodeDeferrability(state)),
+            ...(yield* decodeAttributes(state, "FOREIGN KEY", {
+              deferrable: true,
+              enforced: true,
+              notValid: true,
+            })),
           };
         }),
       (value: ForeignKeyTableConstraint) =>
@@ -170,8 +184,32 @@ export const postgresqlTableConstraintMembers = ({
               ? ""
               : yield* columns.encode(value.referencedColumns);
           const clause = yield* encodeReferences(names, value, referenced);
-          return `FOREIGN KEY ${keys} ${clause}${encodeDeferrability(deferrabilityOf(value))}`;
+          return `FOREIGN KEY ${keys} ${clause}${encodeAttributes(value)}`;
         }),
+    ),
+    NotNull: member(
+      "NOT NULL",
+      words.notNull,
+      (state) =>
+        Effect.gen(function* () {
+          const column = yield* needWrapped(state, names.columnId, "ConstraintColumns");
+          const { noInherit, notValid } = yield* decodeAttributes(state, "NOT NULL", {
+            noInherit: true,
+            notValid: true,
+          });
+          return {
+            _tag: "NotNull" as const,
+            column,
+            ...(noInherit === undefined ? {} : { noInherit }),
+            ...(notValid === undefined ? {} : { notValid }),
+          };
+        }),
+      (value: NotNullTableConstraint) =>
+        Effect.map(
+          names.columnId.encode(value.column),
+          (column) =>
+            `NOT NULL ${column}${value.noInherit === true ? " NO INHERIT" : ""}${value.notValid === true ? " NOT VALID" : ""}`,
+        ),
     ),
   };
 };

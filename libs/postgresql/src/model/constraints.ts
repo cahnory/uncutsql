@@ -24,7 +24,9 @@ import {
  * Spellings that mean the same thing give equal properties: defaults (`MATCH SIMPLE`,
  * `NO ACTION`, `NULLS DISTINCT`, `NOT DEFERRABLE`, `INITIALLY IMMEDIATE`, `NO MINVALUE`,
  * `NO MAXVALUE`, `NO CYCLE`) are omitted, `INITIALLY DEFERRED` implies `deferrable`, sequence
- * values are canonical integers, and a referenced table always has its schema. Expressions are
+ * values are canonical integers, and a referenced table always has its schema. `notValid`,
+ * `notEnforced` and `noInherit` are `true` or absent (ADR 0056 Decisions 2.4 and 8): PostgreSQL
+ * stores a `NOT ENFORCED` constraint as not valid, so `notEnforced` comes with `notValid`. Expressions are
  * their AST values, which hold no source positions.
  */
 
@@ -77,7 +79,8 @@ type Properties = { [key: string]: SchemaValue };
 
 const value = (item: unknown): SchemaValue => item as SchemaValue;
 
-const deferrability = (constraint: Deferrability): Properties => ({
+/** The `deferrable` and `initially` properties of a constraint's attributes. */
+export const deferrabilityProperties = (constraint: Deferrability): Properties => ({
   ...(constraint.deferrable === true || constraint.initially === "DEFERRED"
     ? { deferrable: true }
     : {}),
@@ -96,6 +99,15 @@ const reference = (clause: ReferenceClause): Properties => ({
     : { onUpdate: clause.onUpdate }),
 });
 
+/** `NOT VALID` and `NOT ENFORCED`, which PostgreSQL stores as not valid too. */
+const validity = (item: { readonly enforced?: boolean; readonly notValid?: true }): Properties => ({
+  ...(item.notValid === true || item.enforced === false ? { notValid: true } : {}),
+  ...(item.enforced === false ? { notEnforced: true } : {}),
+});
+
+const inheritance = (item: { readonly noInherit?: true }): Properties =>
+  item.noInherit === true ? { noInherit: true } : {};
+
 const named = (constraint: { readonly name?: string }): Properties =>
   constraint.name === undefined ? {} : { name: constraint.name };
 
@@ -109,9 +121,16 @@ export const columnConstraintModel = (item: ColumnConstraint): Constraint => {
     case "PrimaryKey":
       return constraint(item._tag, {
         ...named(item),
-        ...(item._tag === "PrimaryKey" ? deferrability(item) : {}),
+        ...(item._tag === "PrimaryKey" ? deferrabilityProperties(item) : {}),
+        ...(item._tag === "NotNull" ? inheritance(item) : {}),
       });
     case "Check":
+      return constraint(item._tag, {
+        ...named(item),
+        expression: value(item.expression),
+        ...inheritance(item),
+        ...validity(item),
+      });
     case "Default":
       return constraint(item._tag, { ...named(item), expression: value(item.expression) });
     case "Generated":
@@ -130,14 +149,15 @@ export const columnConstraintModel = (item: ColumnConstraint): Constraint => {
       return constraint(item._tag, {
         ...named(item),
         ...(item.nulls === "NOT DISTINCT" ? { nulls: "NOT DISTINCT" } : {}),
-        ...deferrability(item),
+        ...deferrabilityProperties(item),
       });
     case "References":
       return constraint(item._tag, {
         ...named(item),
         ...reference(item),
         ...(item.column === undefined ? {} : { column: item.column }),
-        ...deferrability(item),
+        ...deferrabilityProperties(item),
+        ...validity(item),
       });
   }
 };
@@ -146,19 +166,31 @@ export const columnConstraintModel = (item: ColumnConstraint): Constraint => {
 export const tableConstraintModel = (item: TableConstraint): Constraint => {
   switch (item._tag) {
     case "Check":
-      return constraint(item._tag, { ...named(item), expression: value(item.expression) });
+      return constraint(item._tag, {
+        ...named(item),
+        expression: value(item.expression),
+        ...inheritance(item),
+        ...validity(item),
+      });
+    case "NotNull":
+      // The column's own `NotNull` entry: the caller merges it (`column` names the column).
+      return constraint(item._tag, {
+        ...named(item),
+        ...inheritance(item),
+        ...(item.notValid === true ? { notValid: true } : {}),
+      });
     case "PrimaryKey":
       return constraint(item._tag, {
         ...named(item),
         columns: [...item.columns],
-        ...deferrability(item),
+        ...deferrabilityProperties(item),
       });
     case "Unique":
       return constraint(item._tag, {
         ...named(item),
         columns: [...item.columns],
         ...(item.nulls === "NOT DISTINCT" ? { nulls: "NOT DISTINCT" } : {}),
-        ...deferrability(item),
+        ...deferrabilityProperties(item),
       });
     case "ForeignKey":
       return constraint(item._tag, {
@@ -168,9 +200,19 @@ export const tableConstraintModel = (item: TableConstraint): Constraint => {
         ...(item.referencedColumns === undefined
           ? {}
           : { referencedColumns: [...item.referencedColumns] }),
-        ...deferrability(item),
+        ...deferrabilityProperties(item),
+        ...validity(item),
       });
   }
+};
+
+/** The constraint of a new table: valid even when `NOT VALID` is written, unless it is not enforced. */
+export const createdValid = (item: Constraint): Constraint => {
+  if (item.properties["notValid"] !== true || item.properties["notEnforced"] === true) {
+    return item;
+  }
+  const { notValid: _valid, ...rest } = item.properties;
+  return { ...item, properties: rest };
 };
 
 /** The names referred to by a constraint model: its own name and the names it references. */
@@ -244,6 +286,7 @@ export const foreignKeyReferences = (table: DatabaseTable): readonly ForeignKeyR
 // From the model back to the AST.
 
 const deferrabilityKeys = ["deferrable", "initially"];
+const validityKeys = ["notEnforced", "notValid"];
 const referenceKeys = ["schema", "table", "match", "onDelete", "onUpdate"];
 const foreignKeyStateKeys = [checkTriggersKey, actionTriggersKey];
 const sequenceKeys = [
@@ -258,24 +301,31 @@ const sequenceKeys = [
 
 /** The properties each kind may hold. Anything else is refused rather than dropped. */
 const columnKinds: Readonly<Record<string, readonly string[]>> = {
-  Check: ["expression"],
+  Check: ["expression", "noInherit", ...validityKeys],
   Default: ["expression"],
   Generated: ["expression", "storage"],
   Identity: ["generation", ...sequenceKeys],
-  NotNull: [],
+  NotNull: ["noInherit", "notValid"],
   Null: [],
   PrimaryKey: [...deferrabilityKeys, recheckTriggerKey],
-  References: [...referenceKeys, "column", ...deferrabilityKeys, ...foreignKeyStateKeys],
+  References: [
+    ...referenceKeys,
+    "column",
+    ...deferrabilityKeys,
+    ...validityKeys,
+    ...foreignKeyStateKeys,
+  ],
   Unique: ["nulls", ...deferrabilityKeys, recheckTriggerKey],
 };
 
 const tableKinds: Readonly<Record<string, readonly string[]>> = {
-  Check: ["expression"],
+  Check: ["expression", "noInherit", ...validityKeys],
   ForeignKey: [
     "columns",
     ...referenceKeys,
     "referencedColumns",
     ...deferrabilityKeys,
+    ...validityKeys,
     ...foreignKeyStateKeys,
   ],
   PrimaryKey: ["columns", ...deferrabilityKeys, recheckTriggerKey],
@@ -309,6 +359,25 @@ const checked = (
           Object.entries(item.properties ?? {}).filter(([key]) => !internalStateKeys.includes(key)),
         ),
       );
+};
+
+/**
+ * The validity keys as the AST has them: `notEnforced` is `enforced: false`, which also stores the
+ * constraint as not valid, and a lone `notValid` is `NOT VALID`, which a column constraint cannot
+ * say.
+ */
+const validitySyntax = (
+  properties: Properties,
+  inline: boolean,
+): Effect.Effect<Properties, EncodeError> => {
+  const { notEnforced, notValid, ...rest } = properties;
+  if (inline && notValid === true && notEnforced !== true) {
+    return refuse("A constraint written inside a column definition cannot be NOT VALID");
+  }
+  return Effect.succeed({
+    ...rest,
+    ...(notEnforced === true ? { enforced: false } : notValid === true ? { notValid: true } : {}),
+  });
 };
 
 const sequenceOptions = (properties: Properties): readonly IdentityOption[] => [
@@ -345,31 +414,35 @@ const sequenceOptions = (properties: Properties): readonly IdentityOption[] => [
 export const columnConstraintSyntax = (
   item: Constraint,
 ): Effect.Effect<ColumnConstraint, EncodeError> =>
-  Effect.map(checked(item, columnKinds, "column"), (properties) => {
-    if (item.kind === "Default") {
+  Effect.flatMap(checked(item, columnKinds, "column"), (checkedProperties) =>
+    Effect.map(validitySyntax(checkedProperties, true), (properties) => {
+      if (item.kind === "Default") {
+        return {
+          _tag: item.kind,
+          ...properties,
+          expression: defaultSyntax(properties["expression"]),
+        } as unknown as ColumnConstraint;
+      }
+      if (item.kind !== "Identity") {
+        return { _tag: item.kind, ...properties } as unknown as ColumnConstraint;
+      }
+      const options = sequenceOptions(properties);
       return {
-        _tag: item.kind,
-        ...properties,
-        expression: defaultSyntax(properties["expression"]),
+        _tag: "Identity",
+        generation: properties["generation"],
+        ...(properties["name"] === undefined ? {} : { name: properties["name"] }),
+        ...(options.length ? { options } : {}),
       } as unknown as ColumnConstraint;
-    }
-    if (item.kind !== "Identity") {
-      return { _tag: item.kind, ...properties } as unknown as ColumnConstraint;
-    }
-    const options = sequenceOptions(properties);
-    return {
-      _tag: "Identity",
-      generation: properties["generation"],
-      ...(properties["name"] === undefined ? {} : { name: properties["name"] }),
-      ...(options.length ? { options } : {}),
-    } as unknown as ColumnConstraint;
-  });
+    }),
+  );
 
 /** The AST of a table constraint model. */
 export const tableConstraintSyntax = (
   item: Constraint,
 ): Effect.Effect<TableConstraint, EncodeError> =>
-  Effect.map(
-    checked(item, tableKinds, "table"),
-    (properties) => ({ _tag: item.kind, ...properties }) as unknown as TableConstraint,
+  Effect.flatMap(checked(item, tableKinds, "table"), (properties) =>
+    Effect.map(
+      validitySyntax(properties, false),
+      (written) => ({ _tag: item.kind, ...written }) as unknown as TableConstraint,
+    ),
   );

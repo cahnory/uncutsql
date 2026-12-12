@@ -8,10 +8,12 @@ import { keyword } from "../lexical.ts";
 import type { PostgresNames } from "../lexical.ts";
 import {
   closeParen,
+  decodeAttributes,
   decodeDeferrability,
   decodeReferences,
   deferrabilityOf,
   encodeDeferrability,
+  encodeEnforcement,
   encodeReferences,
   finish,
   identityOptions,
@@ -20,7 +22,6 @@ import {
   peek,
   phrase,
   reader,
-  rejectedAttributes,
   rejectForms,
   take,
 } from "./clauses.ts";
@@ -129,6 +130,7 @@ const words = {
   generated: keyword("GENERATED"),
   generatedAlwaysAs: phrase("GENERATED ALWAYS AS"),
   identity: keyword("IDENTITY"),
+  noInherit: phrase("NO INHERIT"),
   notNull: phrase("NOT NULL"),
   null: keyword("NULL"),
   primaryKey: phrase("PRIMARY KEY"),
@@ -186,8 +188,16 @@ export const postgresqlColumnConstraintMembers = ({
     NotNull: member(
       "NOT NULL",
       words.notNull,
-      () => Effect.succeed({ _tag: "NotNull" as const }),
-      () => Effect.succeed("NOT NULL"),
+      (state) =>
+        Effect.gen(function* () {
+          const inherit = yield* take(state, words.noInherit);
+          return {
+            _tag: "NotNull" as const,
+            ...(inherit === undefined ? {} : { noInherit: true }),
+          };
+        }),
+      (value: NotNullColumnConstraint) =>
+        Effect.succeed(`NOT NULL${value.noInherit === true ? " NO INHERIT" : ""}`),
     ),
     Null: member(
       "NULL",
@@ -200,12 +210,24 @@ export const postgresqlColumnConstraintMembers = ({
       "CHECK",
       words.check,
       (state) =>
-        Effect.map(decodeParenthesized(checkExpression, state), (value) => ({
-          _tag: "Check" as const,
-          expression: value,
-        })),
+        Effect.gen(function* () {
+          const expression = yield* decodeParenthesized(checkExpression, state);
+          const inherit = yield* take(state, words.noInherit);
+          // After `NO INHERIT`, as PostgreSQL's grammar has it, only the enforcement follows.
+          const { enforced } = yield* decodeAttributes(state, "CHECK", { enforced: true });
+          return {
+            _tag: "Check" as const,
+            expression,
+            ...(inherit === undefined ? {} : { noInherit: true as const }),
+            ...(enforced === undefined ? {} : { enforced }),
+          };
+        }),
       (value: CheckColumnConstraint) =>
-        Effect.map(checkExpression.encode(value.expression), (text) => `CHECK (${text})`),
+        Effect.map(
+          checkExpression.encode(value.expression),
+          (text) =>
+            `CHECK (${text})${value.noInherit === true ? " NO INHERIT" : ""}${encodeEnforcement(value)}`,
+        ),
     ),
     Default: member(
       "DEFAULT",
@@ -275,7 +297,7 @@ export const postgresqlColumnConstraintMembers = ({
         Effect.gen(function* () {
           const nulls = yield* decodeNulls(state);
           yield* rejectForms(state, rejectedIndexParameters);
-          const deferrability = yield* decodeDeferrability(state);
+          const deferrability = yield* decodeDeferrability(state, "UNIQUE");
           return {
             _tag: "Unique" as const,
             ...(nulls === undefined ? {} : { nulls }),
@@ -294,7 +316,10 @@ export const postgresqlColumnConstraintMembers = ({
       (state) =>
         Effect.gen(function* () {
           yield* rejectForms(state, rejectedIndexParameters);
-          return { _tag: "PrimaryKey" as const, ...(yield* decodeDeferrability(state)) };
+          return {
+            _tag: "PrimaryKey" as const,
+            ...(yield* decodeDeferrability(state, "PRIMARY KEY")),
+          };
         }),
       (value: PrimaryKeyColumnConstraint) =>
         Effect.succeed(`PRIMARY KEY${encodeDeferrability(value)}`),
@@ -305,19 +330,23 @@ export const postgresqlColumnConstraintMembers = ({
       (state) =>
         Effect.gen(function* () {
           const { columns, ...clause } = yield* decodeReferences(names, state, column);
-          const deferrability = yield* decodeDeferrability(state);
+          const { enforced, ...deferrability } = yield* decodeAttributes(state, "REFERENCES", {
+            deferrable: true,
+            enforced: true,
+          });
           return {
             _tag: "References" as const,
             ...clause,
             ...(columns === undefined ? {} : { column: columns }),
             ...deferrability,
+            ...(enforced === undefined ? {} : { enforced }),
           };
         }),
       (value: ReferencesColumnConstraint) =>
         Effect.gen(function* () {
           const columnText = value.column === undefined ? "" : yield* column.encode(value.column);
           const clause = yield* encodeReferences(names, value, columnText);
-          return `${clause}${encodeDeferrability(deferrabilityOf(value))}`;
+          return `${clause}${encodeDeferrability(deferrabilityOf(value))}${encodeEnforcement(value)}`;
         }),
     ),
   };
@@ -330,8 +359,8 @@ type AnyMembers = Readonly<
 
 /**
  * Builds a constraint codec from a member record: an optional `CONSTRAINT name`, then one of
- * the members, tried in record order and written by `_tag`. Attributes outside the subset
- * (`NOT VALID`, `NO INHERIT`, `[NOT] ENFORCED`) are rejected where a constraint could start.
+ * the members, tried in record order and written by `_tag`. A form in `rejected` is refused where
+ * a constraint could start.
  */
 export const namedConstraintRule = <A extends { readonly _tag: string; readonly name?: string }>(
   kind: string,
@@ -346,7 +375,7 @@ export const namedConstraintRule = <A extends { readonly _tag: string; readonly 
       decode: (cursor) =>
         Effect.gen(function* () {
           const state = reader(cursor);
-          yield* rejectForms(state, [...rejectedAttributes, ...rejected]);
+          yield* rejectForms(state, rejected);
           if ((yield* take(state, words.constraint)) === undefined) {
             const value = yield* union.decode(cursor);
             state.cursor = value.next;

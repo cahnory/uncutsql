@@ -259,39 +259,77 @@ export const columnList = (names: PostgresNames): Codec<readonly string[]> =>
       }),
   });
 
-// Deferrability.
+// Constraint attributes.
 
 const deferrable = keyword("DEFERRABLE");
 const notDeferrable = phrase("NOT DEFERRABLE");
 const initially = keyword("INITIALLY");
 const deferred = keyword("DEFERRED");
 const immediate = keyword("IMMEDIATE");
+const notValidWords = phrase("NOT VALID");
+const noInheritWords = phrase("NO INHERIT");
+const enforcedWord = keyword("ENFORCED");
+const notEnforcedWords = phrase("NOT ENFORCED");
 
-/** Constraint attributes outside the subset, rejected wherever an attribute can stand. */
-export const rejectedAttributes: readonly (readonly [Codec<void>, string])[] = [
-  [phrase("NOT VALID"), "NOT VALID"],
-  [phrase("NO INHERIT"), "NO INHERIT"],
-  [keyword("ENFORCED"), "ENFORCED"],
-  [phrase("NOT ENFORCED"), "NOT ENFORCED"],
-];
+/** The attributes of PostgreSQL's `ConstraintAttributeSpec` that one kind of constraint accepts. */
+export interface AttributeWords {
+  /** `[NOT] DEFERRABLE` and `INITIALLY …`. */
+  readonly deferrable?: true;
+  /** `ENFORCED` and `NOT ENFORCED`. */
+  readonly enforced?: true;
+  readonly noInherit?: true;
+  readonly notValid?: true;
+}
+
+/** The attributes read after a constraint, each present exactly when written. */
+export interface ConstraintAttributes extends Deferrability {
+  /** `true` for `ENFORCED`, `false` for `NOT ENFORCED`. */
+  readonly enforced?: boolean;
+  readonly noInherit?: true;
+  readonly notValid?: true;
+}
 
 /**
- * `[NOT] DEFERRABLE` and `INITIALLY DEFERRED | IMMEDIATE`, in either order, each at most once.
- * `INITIALLY DEFERRED NOT DEFERRABLE` is rejected, as PostgreSQL does.
+ * The attributes after a constraint of `kind`, in any order: `[NOT] DEFERRABLE`, `INITIALLY
+ * DEFERRED | IMMEDIATE`, `NOT VALID`, `NO INHERIT`, `ENFORCED | NOT ENFORCED`. An attribute the
+ * kind does not accept is refused, as PostgreSQL refuses it; `INITIALLY DEFERRED NOT DEFERRABLE`
+ * and `ENFORCED NOT ENFORCED` are refused as it refuses them.
  */
-export const decodeDeferrability = (state: Reader): Effect.Effect<Deferrability, ParseError> =>
+export const decodeAttributes = (
+  state: Reader,
+  kind: string,
+  allowed: AttributeWords,
+): Effect.Effect<ConstraintAttributes, ParseError> =>
   Effect.gen(function* () {
     let isDeferrable: boolean | undefined;
     let mode: "DEFERRED" | "IMMEDIATE" | undefined;
+    let enforced: boolean | undefined;
+    let noInherit = false;
+    let notValid = false;
     while (true) {
-      yield* rejectForms(state, rejectedAttributes);
       const start = state.cursor;
+      const word = (codec: Codec<void>, text: string, accepted: true | undefined) =>
+        Effect.gen(function* () {
+          if (!(yield* peek(state, codec))) {
+            return false;
+          }
+          if (accepted !== true) {
+            return yield* rejectAt(start, `a ${kind} constraint without ${text}`);
+          }
+          yield* take(state, codec);
+          return true;
+        });
       const found =
         (yield* take(state, deferrable)) !== undefined
           ? true
           : (yield* take(state, notDeferrable)) !== undefined
             ? false
             : undefined;
+      if (found !== undefined || (yield* peek(state, initially))) {
+        if (allowed.deferrable !== true) {
+          return yield* rejectAt(start, `a ${kind} constraint without DEFERRABLE`);
+        }
+      }
       if (found !== undefined) {
         if (isDeferrable !== undefined) {
           return yield* rejectAt(start, "a single DEFERRABLE or NOT DEFERRABLE clause");
@@ -310,6 +348,31 @@ export const decodeDeferrability = (state: Reader): Effect.Effect<Deferrability,
         }
         continue;
       }
+      if (yield* word(notValidWords, "NOT VALID", allowed.notValid)) {
+        notValid = true;
+        continue;
+      }
+      if (yield* word(noInheritWords, "NO INHERIT", allowed.noInherit)) {
+        noInherit = true;
+        continue;
+      }
+      const written = (yield* peek(state, notEnforcedWords))
+        ? false
+        : (yield* peek(state, enforcedWord))
+          ? true
+          : undefined;
+      if (written !== undefined) {
+        yield* word(
+          written ? enforcedWord : notEnforcedWords,
+          written ? "ENFORCED" : "NOT ENFORCED",
+          allowed.enforced,
+        );
+        if (enforced !== undefined && enforced !== written) {
+          return yield* rejectAt(start, "a single ENFORCED or NOT ENFORCED clause");
+        }
+        enforced = written;
+        continue;
+      }
       break;
     }
     if (mode === "DEFERRED" && isDeferrable === false) {
@@ -318,14 +381,31 @@ export const decodeDeferrability = (state: Reader): Effect.Effect<Deferrability,
     return {
       ...(isDeferrable === undefined ? {} : { deferrable: isDeferrable }),
       ...(mode === undefined ? {} : { initially: mode }),
+      ...(enforced === undefined ? {} : { enforced }),
+      ...(noInherit ? { noInherit: true as const } : {}),
+      ...(notValid ? { notValid: true as const } : {}),
     };
   });
+
+/** `[NOT] DEFERRABLE` and `INITIALLY DEFERRED | IMMEDIATE`, in either order, each at most once. */
+export const decodeDeferrability = (
+  state: Reader,
+  kind = "constraint",
+): Effect.Effect<Deferrability, ParseError> => decodeAttributes(state, kind, { deferrable: true });
 
 export const encodeDeferrability = (value: Deferrability): string =>
   [
     value.deferrable === undefined ? "" : value.deferrable ? " DEFERRABLE" : " NOT DEFERRABLE",
     value.initially === undefined ? "" : ` INITIALLY ${value.initially}`,
   ].join("");
+
+/** ` ENFORCED` or ` NOT ENFORCED` when written. */
+export const encodeEnforcement = (value: { readonly enforced?: boolean }): string =>
+  value.enforced === undefined ? "" : value.enforced ? " ENFORCED" : " NOT ENFORCED";
+
+/** The deferrability, `NOT VALID` and enforcement of a constraint, as written after it. */
+export const encodeAttributes = (value: ConstraintAttributes): string =>
+  `${encodeDeferrability(value)}${value.notValid === true ? " NOT VALID" : ""}${encodeEnforcement(value)}`;
 
 /** The deferrability fields of a constraint, for spreading into its AST node. */
 export const deferrabilityOf = (value: Deferrability): Deferrability => ({

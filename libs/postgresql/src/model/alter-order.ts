@@ -24,9 +24,12 @@ const alterPass = (action: AlterTableStatementAction): number => {
     case "SetNotNull":
       return 7;
     case "AddConstraint":
-      return action.constraint._tag === "PrimaryKey" || action.constraint._tag === "Unique"
-        ? 9
-        : 10;
+      // A NOT NULL constraint comes after `SET NOT NULL` and before a key's own, as checked natively.
+      return action.constraint._tag === "NotNull"
+        ? 8
+        : action.constraint._tag === "PrimaryKey" || action.constraint._tag === "Unique"
+          ? 9
+          : 10;
     case "AddIdentity":
     case "SetDefault":
       return 10;
@@ -49,6 +52,9 @@ const alterPass = (action: AlterTableStatementAction): number => {
     case "SetStorage":
     case "SetTablespace":
     case "SetTriggerState":
+    case "AlterConstraint":
+    case "SetConstraintInheritance":
+    case "ValidateConstraint":
       return 11;
     case "RenameColumn":
     case "RenameConstraint":

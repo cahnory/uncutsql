@@ -68,6 +68,8 @@ const pick = (properties: Readonly<Properties>, keys: readonly string[]): Proper
   );
 
 const deferrabilityKeys = ["deferrable", "initially"];
+/** Validity, enforcement and inheritability (ADR 0056 Decision 2.4). */
+const validityKeys = ["noInherit", "notEnforced", "notValid"];
 const actionKeys = ["match", "onDelete", "onUpdate"];
 
 const byIdentity = (left: TableIdentity, right: TableIdentity): number =>
@@ -149,6 +151,7 @@ const physicalSet = (
         ...pick(properties, [
           ...actionKeys,
           ...deferrabilityKeys,
+          ...validityKeys,
           checkTriggersKey,
           actionTriggersKey,
         ]),
@@ -165,6 +168,7 @@ const physicalSet = (
           properties: {
             ...own(item, () => checkName(name, properties["expression"])),
             expression: properties["expression"]!,
+            ...pick(properties, validityKeys),
           },
         };
       case "PrimaryKey":
@@ -660,7 +664,14 @@ const canonicalColumn = (column: DatabaseColumn, keyColumns: ReadonlySet<string>
       ? []
       : [{ kind: collateKind, properties: { collation } }]),
     ...columnPropertyEntries(constraints),
-    ...(notNull ? [{ kind: "NotNull", properties: {} }] : []),
+    ...(notNull
+      ? [
+          {
+            kind: "NotNull",
+            properties: pick(find("NotNull")?.properties ?? {}, ["noInherit", "notValid"]),
+          },
+        ]
+      : []),
     ...(find("Default") === undefined ? [] : [{ kind: "Default", properties: {} }]),
     ...(identity === undefined
       ? []

@@ -895,8 +895,11 @@ const walk = (
           }
           return;
         }
+        case "AlterConstraint":
         case "DropConstraint":
         case "RenameConstraint":
+        case "SetConstraintInheritance":
+        case "ValidateConstraint":
         // The table properties name no column, constraint or table of the document.
         case "ClusterOn":
         case "OwnerTo":

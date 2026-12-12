@@ -55,7 +55,7 @@ import { includeOption, indexSyntax, termColumn } from "../model/indexes.ts";
 import { functionText } from "../model/labels.ts";
 import { defaultSyntax, integerLimits, sequenceSyntax } from "../model/sequences.ts";
 import { knownKeys, propertyActionsOf, unsupportedOptionKeys } from "../model/table-options.ts";
-import { columnSyntax, tableSyntax } from "../model/tables.ts";
+import { columnSyntax, tableAdditionConstraints, tableSyntax } from "../model/tables.ts";
 import { triggerStateOf, withTriggerState } from "../model/trigger-states.ts";
 import {
   orderTriggers,
@@ -3256,6 +3256,14 @@ export const lowerMigration = (
           declared,
         ),
       });
+      // A constraint that is not valid follows its table: `CREATE TABLE` would make it valid.
+      for (const constraint of phased ? [] : yield* tableAdditionConstraints(named)) {
+        createTableOps.push({
+          _tag: "AlterTable",
+          action: { _tag: "AddConstraint", constraint },
+          table: qualified(table.identity),
+        });
+      }
     }
 
     // ADR 0047 Decisions 2 and 3: temporary names, what a relaxed new table gets after the fill,

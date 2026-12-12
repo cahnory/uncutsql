@@ -18,6 +18,11 @@ export interface Deferrability {
   readonly initially?: "DEFERRED" | "IMMEDIATE";
 }
 
+/** `ENFORCED` (`true`) or `NOT ENFORCED` (`false`), present when written. */
+export interface Enforcement {
+  readonly enforced?: boolean;
+}
+
 export type ReferentialAction = "NO ACTION" | "RESTRICT" | "CASCADE" | "SET NULL" | "SET DEFAULT";
 
 /** `REFERENCES [schema.]table [(columns)] [MATCH …] [ON DELETE …] [ON UPDATE …]`. */
@@ -34,17 +39,21 @@ export type NullsTreatment = "DISTINCT" | "NOT DISTINCT";
 
 // Column constraints.
 
+/** `NOT NULL [NO INHERIT]`. */
 export interface NotNullColumnConstraint extends ConstraintName {
   readonly _tag: "NotNull";
+  readonly noInherit?: true;
 }
 
 export interface NullColumnConstraint extends ConstraintName {
   readonly _tag: "Null";
 }
 
-export interface CheckColumnConstraint extends ConstraintName {
+/** `CHECK (expr) [NO INHERIT] [ENFORCED | NOT ENFORCED]`. */
+export interface CheckColumnConstraint extends ConstraintName, Enforcement {
   readonly _tag: "Check";
   readonly expression: Expression;
+  readonly noInherit?: true;
 }
 
 /** `DEFAULT b_expr`. */
@@ -92,7 +101,8 @@ export interface PrimaryKeyColumnConstraint extends ConstraintName, Deferrabilit
   readonly _tag: "PrimaryKey";
 }
 
-export interface ReferencesColumnConstraint extends ConstraintName, Deferrability, ReferenceClause {
+export interface ReferencesColumnConstraint
+  extends ConstraintName, Deferrability, Enforcement, ReferenceClause {
   readonly _tag: "References";
   readonly column?: string;
 }
@@ -125,9 +135,20 @@ export interface ColumnDefinition {
 
 // Table constraints.
 
-export interface CheckTableConstraint extends ConstraintName {
+/** `CHECK (expr)` with its `NO INHERIT`, `NOT VALID` and `[NOT] ENFORCED`, in any order. */
+export interface CheckTableConstraint extends ConstraintName, Enforcement {
   readonly _tag: "Check";
   readonly expression: Expression;
+  readonly noInherit?: true;
+  readonly notValid?: true;
+}
+
+/** `NOT NULL column [NO INHERIT] [NOT VALID]`: the table form of a column's `NOT NULL`. */
+export interface NotNullTableConstraint extends ConstraintName {
+  readonly _tag: "NotNull";
+  readonly column: string;
+  readonly noInherit?: true;
+  readonly notValid?: true;
 }
 
 export interface UniqueTableConstraint extends ConstraintName, Deferrability {
@@ -141,15 +162,18 @@ export interface PrimaryKeyTableConstraint extends ConstraintName, Deferrability
   readonly columns: readonly string[];
 }
 
-export interface ForeignKeyTableConstraint extends ConstraintName, Deferrability, ReferenceClause {
+export interface ForeignKeyTableConstraint
+  extends ConstraintName, Deferrability, Enforcement, ReferenceClause {
   readonly _tag: "ForeignKey";
   readonly columns: readonly string[];
+  readonly notValid?: true;
   readonly referencedColumns?: readonly string[];
 }
 
 export type TableConstraint =
   | CheckTableConstraint
   | ForeignKeyTableConstraint
+  | NotNullTableConstraint
   | PrimaryKeyTableConstraint
   | UniqueTableConstraint;
 

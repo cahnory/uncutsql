@@ -8,11 +8,14 @@ import { trivia } from "../lexer/trivia.ts";
 import {
   closeParen,
   comma,
+  decodeAttributes,
   decodeColumnSetting,
   decodeIdentityOption,
   decodeQualifiedName,
   decodeRelationExpr,
   encodeColumnSetting,
+  encodeDeferrability,
+  encodeEnforcement,
   encodeIdentityOption,
   encodeQualifiedName,
   finish,
@@ -34,6 +37,8 @@ import type { Reader } from "./create-table/clauses.ts";
 import { storageClauseCodecs } from "./create-table/storage-clauses.ts";
 import type {
   ColumnDefinition,
+  Deferrability,
+  Enforcement,
   IdentityColumnConstraint,
   IdentityOption,
   StorageParameter,
@@ -190,6 +195,28 @@ export interface AlterTableDropConstraint {
   readonly name: string;
 }
 
+/** `VALIDATE CONSTRAINT name`. */
+export interface AlterTableValidateConstraint {
+  readonly _tag: "ValidateConstraint";
+  readonly name: string;
+}
+
+/**
+ * `ALTER CONSTRAINT name [[NOT] DEFERRABLE] [INITIALLY DEFERRED | IMMEDIATE] [ENFORCED | NOT
+ * ENFORCED]`, at least one attribute. `NOT VALID` is refused, as PostgreSQL refuses it.
+ */
+export interface AlterTableAlterConstraint extends Deferrability, Enforcement {
+  readonly _tag: "AlterConstraint";
+  readonly name: string;
+}
+
+/** `ALTER CONSTRAINT name INHERIT` (`inherit`) or `NO INHERIT`. */
+export interface AlterTableConstraintInheritance {
+  readonly _tag: "SetConstraintInheritance";
+  readonly inherit: boolean;
+  readonly name: string;
+}
+
 /** `RENAME CONSTRAINT name TO target`. */
 export interface AlterTableRenameConstraint {
   readonly _tag: "RenameConstraint";
@@ -281,7 +308,9 @@ export interface AlterTableSetTriggerState {
 export type AlterTableStatementAction =
   | AlterTableAddColumn
   | AlterTableAddConstraint
+  | AlterTableAlterConstraint
   | AlterTableColumnAction
+  | AlterTableConstraintInheritance
   | AlterTableDropColumn
   | AlterTableDropConstraint
   | AlterTablePropertyAction
@@ -290,7 +319,8 @@ export type AlterTableStatementAction =
   | AlterTableRenameTable
   | AlterTableSetRule
   | AlterTableSetSchema
-  | AlterTableSetTriggerState;
+  | AlterTableSetTriggerState
+  | AlterTableValidateConstraint;
 
 /**
  * `ALTER TABLE [IF EXISTS] [ONLY] [schema.]table action [, action …]` (ADR 0019 Decision 3, ADR
@@ -352,8 +382,10 @@ const words = {
   identity: keyword("IDENTITY"),
   ifExists: phrase("IF EXISTS"),
   ifNotExists: phrase("IF NOT EXISTS"),
+  inherit: keyword("INHERIT"),
   logged: keyword("LOGGED"),
   no: keyword("NO"),
+  noInherit: phrase("NO INHERIT"),
   not: keyword("NOT"),
   nothing: keyword("NOTHING"),
   nowait: keyword("NOWAIT"),
@@ -383,6 +415,7 @@ const words = {
   user: keyword("USER"),
   using: keyword("USING"),
   usingIndex: phrase("USING INDEX"),
+  validate: keyword("VALIDATE"),
   with: keyword("WITH"),
   withoutCluster: phrase("WITHOUT CLUSTER"),
   withoutOids: phrase("WITHOUT OIDS"),
@@ -405,7 +438,7 @@ const encodeRole = (names: PostgresNames, role: string) =>
   isOwnerWord(role) ? Effect.succeed(role) : names.columnId.encode(role);
 
 /** Words that start a table constraint after `ADD`; the corpus classifier reads the same list. */
-const constraintStarts = ["CHECK", "CONSTRAINT", "EXCLUDE", "FOREIGN", "PRIMARY", "UNIQUE"];
+const constraintStarts = ["CHECK", "CONSTRAINT", "EXCLUDE", "FOREIGN", "NOT", "PRIMARY", "UNIQUE"];
 
 /** Up to `count` tokens from `cursor`: a bare word upper-cased, anything else one character. */
 export const tokensAt = (
@@ -606,6 +639,9 @@ const actionTags: ReadonlySet<string> = new Set<AlterTableStatementAction["_tag"
   "AddConstraint",
   "AddIdentity",
   "AlterColumnType",
+  "AlterConstraint",
+  "SetConstraintInheritance",
+  "ValidateConstraint",
   "DropColumn",
   "DropConstraint",
   "DropDefault",
@@ -1077,6 +1113,12 @@ export const alterTableRule = ({
           return `DROP ${written(action.columnKeyword)}${action.ifExists === true ? "IF EXISTS " : ""}${yield* name(action.column)}${action.cascade === true ? " CASCADE" : ""}`;
         case "DropConstraint":
           return `DROP CONSTRAINT ${action.ifExists === true ? "IF EXISTS " : ""}${yield* name(action.name)}${action.cascade === true ? " CASCADE" : ""}`;
+        case "ValidateConstraint":
+          return `VALIDATE CONSTRAINT ${yield* name(action.name)}`;
+        case "AlterConstraint":
+          return `ALTER CONSTRAINT ${yield* name(action.name)}${encodeDeferrability(action)}${encodeEnforcement(action)}`;
+        case "SetConstraintInheritance":
+          return `ALTER CONSTRAINT ${yield* name(action.name)} ${action.inherit ? "" : "NO "}INHERIT`;
         case "RenameColumn":
           return `RENAME ${written(action.columnKeyword)}${yield* name(action.column)} TO ${yield* name(action.target)}`;
         case "RenameConstraint":
@@ -1181,6 +1223,8 @@ export const alterTableRule = ({
                 propertyAction === undefined &&
                 action !== "DROP" &&
                 action !== "RENAME" &&
+                action !== "VALIDATE" &&
+                !(action === "ALTER" && next === "CONSTRAINT") &&
                 (action !== "ADD" || next === undefined || next === "EXCLUDE")
               ) {
                 return yield* rejectAction(names, state);
@@ -1208,6 +1252,34 @@ export const alterTableRule = ({
               }
               if (propertyAction !== undefined) {
                 return yield* complete(yield* decodePropertyAction(state, propertyAction));
+              }
+              if (action === "VALIDATE") {
+                yield* take(state, words.validate);
+                yield* need(state, words.constraint);
+                const name = yield* need(state, names.columnId);
+                return yield* complete({ _tag: "ValidateConstraint", name });
+              }
+              if (action === "ALTER") {
+                yield* take(state, words.alter);
+                yield* take(state, words.constraint);
+                const name = yield* need(state, names.columnId);
+                const inherit =
+                  (yield* take(state, words.inherit)) !== undefined
+                    ? true
+                    : (yield* take(state, words.noInherit)) !== undefined
+                      ? false
+                      : undefined;
+                if (inherit !== undefined) {
+                  return yield* complete({ _tag: "SetConstraintInheritance", inherit, name });
+                }
+                const attributes = yield* decodeAttributes(state, "ALTER CONSTRAINT", {
+                  deferrable: true,
+                  enforced: true,
+                });
+                if (Object.keys(attributes).length === 0) {
+                  return yield* rejectAt(state.cursor, "a constraint attribute");
+                }
+                return yield* complete({ _tag: "AlterConstraint", name, ...attributes });
               }
               if (action === "DROP") {
                 yield* take(state, words.drop);

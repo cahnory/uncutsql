@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **33.6%**. Of 1856 forms, 604 are covered, 43 partial and 1209 missing; 1197 of 3989 probes parse.
+Coverage: **34.3%**. Of 1856 forms, 617 are covered, 43 partial and 1196 missing; 1225 of 3989 probes parse.
 
-Modelled: **27.8%**. Of 3989 probes, 1031 are modelled, 0 refused by design, 0 not modelled yet, 166 blocked by setup and 0 defects; 2792 do not parse.
+Modelled: **28.5%**. Of 3989 probes, 1059 are modelled, 0 refused by design, 0 not modelled yet, 166 blocked by setup and 0 defects; 2764 do not parse.
 
 Rejection probes: the dialect refuses 49 of 49.
 
@@ -17,12 +17,12 @@ Model defects: none.
 | Section | Coverage | Forms | Covered | Partial | Missing | Probes parsed | Modelled | Probes modelled | Refused by design | Not modelled yet | Blocked by setup | Defects |
 | ------- | -------- | ----- | ------- | ------- | ------- | ------------- | -------- | --------------- | ----------------- | ---------------- | ---------------- | ------- |
 | [CREATE TABLE](#create-table) | 36.0% | 43 | 15 | 1 | 27 | 31 / 91 | 36.0% | 31 / 91 | 0 | 0 | 0 | 0 |
-| [CREATE TABLE: column constraints](#create-table-column-constraints) | 78.0% | 24 | 18 | 1 | 5 | 46 / 59 | 78.0% | 46 / 59 | 0 | 0 | 0 | 0 |
-| [CREATE TABLE: table constraints](#create-table-table-constraints) | 32.6% | 33 | 10 | 1 | 22 | 32 / 73 | 32.6% | 32 / 73 | 0 | 0 | 0 | 0 |
+| [CREATE TABLE: column constraints](#create-table-column-constraints) | 90.5% | 24 | 21 | 1 | 2 | 53 / 59 | 90.5% | 53 / 59 | 0 | 0 | 0 | 0 |
+| [CREATE TABLE: table constraints](#create-table-table-constraints) | 44.7% | 33 | 14 | 1 | 18 | 40 / 73 | 44.7% | 40 / 73 | 0 | 0 | 0 | 0 |
 | [CREATE TABLE AS](#create-table-as) | 100.0% | 13 | 13 | 0 | 0 | 27 / 27 | 92.3% | 25 / 27 | 0 | 0 | 2 | 0 |
 | [ALTER TABLE: forms](#alter-table-forms) | 100.0% | 5 | 5 | 0 | 0 | 11 / 11 | 100.0% | 11 / 11 | 0 | 0 | 0 | 0 |
 | [ALTER TABLE: columns](#alter-table-columns) | 100.0% | 28 | 28 | 0 | 0 | 76 / 76 | 100.0% | 76 / 76 | 0 | 0 | 0 | 0 |
-| [ALTER TABLE: constraints](#alter-table-constraints) | 22.1% | 11 | 2 | 1 | 8 | 11 / 34 | 22.1% | 11 / 34 | 0 | 0 | 0 | 0 |
+| [ALTER TABLE: constraints](#alter-table-constraints) | 77.9% | 11 | 8 | 1 | 2 | 24 / 34 | 77.9% | 24 / 34 | 0 | 0 | 0 | 0 |
 | [ALTER TABLE: triggers, rules and row security](#alter-table-triggers-rules-and-row-security) | 100.0% | 10 | 10 | 0 | 0 | 16 / 16 | 60.0% | 12 / 16 | 0 | 0 | 4 | 0 |
 | [ALTER TABLE: storage and ownership](#alter-table-storage-and-ownership) | 76.5% | 17 | 13 | 0 | 4 | 30 / 34 | 64.7% | 22 / 34 | 0 | 0 | 8 | 0 |
 | [ALTER TABLE: partitions](#alter-table-partitions) | 0.0% | 5 | 0 | 0 | 5 | 0 / 9 | 0.0% | 0 / 9 | 0 | 0 | 0 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 7.9% | 19 | 1 | 1 | 17 | 2 / 42 | 5.3% | 1 / 42 | 0 | 0 | 1 | 0 |
 | [SQL/JSON](#sqljson) | 0.0% | 37 | 0 | 0 | 37 | 0 / 139 | 0.0% | 0 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 52.0% | 122 | 63 | 1 | 58 | 84 / 160 | 52.0% | 84 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 33.6% | 1856 | 604 | 43 | 1209 | 1197 / 3989 | 27.8% | 1031 / 3989 | 0 | 0 | 166 | 0 |
+| **All** | 34.3% | 1856 | 617 | 43 | 1196 | 1225 / 3989 | 28.5% | 1059 / 3989 | 0 | 0 | 166 | 0 |
 
 ## CREATE TABLE
 
@@ -235,10 +235,10 @@ Model defects: none.
 | ---- | ------ | ------ | ----- | -------- |
 | [column_constraint CONSTRAINT constraint_name](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-CONSTRAINT) | covered | 2 / 2 | modelled | 2 / 2 |
 | [column_constraint NOT NULL](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-NOT-NULL) | covered | 1 / 1 | modelled | 1 / 1 |
-| [column_constraint NOT NULL NO INHERIT](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-NOT-NULL) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [column_constraint NOT NULL NO INHERIT](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-NOT-NULL) | covered | 2 / 2 | modelled | 2 / 2 |
 | [column_constraint NULL](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-NULL) | covered | 1 / 1 | modelled | 1 / 1 |
 | [column_constraint CHECK](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-CHECK) | covered | 1 / 1 | modelled | 1 / 1 |
-| [column_constraint CHECK … NO INHERIT](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-CHECK) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [column_constraint CHECK … NO INHERIT](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-CHECK) | covered | 1 / 1 | modelled | 1 / 1 |
 | [column_constraint DEFAULT](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-DEFAULT) | covered | 2 / 2 | modelled | 2 / 2 |
 | [column_constraint GENERATED ALWAYS AS ( generation_expr )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-GENERATED-STORED) | covered | 3 / 3 | modelled | 3 / 3 |
 | [column_constraint GENERATED { ALWAYS \| BY DEFAULT } AS IDENTITY](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-GENERATED-IDENTITY) | covered | 2 / 2 | modelled | 2 / 2 |
@@ -255,24 +255,17 @@ Model defects: none.
 | [column_constraint REFERENCES … MATCH … ON DELETE … ON UPDATE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-REFERENCES) | covered | 2 / 2 | modelled | 2 / 2 |
 | [column_constraint DEFERRABLE \| NOT DEFERRABLE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-DEFERRABLE) | covered | 3 / 3 | modelled | 3 / 3 |
 | [column_constraint INITIALLY DEFERRED \| INITIALLY IMMEDIATE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-INITIALLY) | covered | 4 / 4 | modelled | 4 / 4 |
-| [column_constraint ENFORCED \| NOT ENFORCED](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-ENFORCED) | missing | 0 / 4 | not modelled | 0 / 4 |
+| [column_constraint ENFORCED \| NOT ENFORCED](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-ENFORCED) | covered | 4 / 4 | modelled | 4 / 4 |
 | [column_constraint [ ... ] (several constraints on one column)](https://www.postgresql.org/docs/18/sql-createtable.html) | covered | 1 / 1 | modelled | 1 / 1 |
 
 <details><summary>Probes not parsed yet</summary>
 
-- column_constraint NOT NULL NO INHERIT: `CREATE TABLE rel_t (a integer NOT NULL NO INHERIT)`
-- column_constraint NOT NULL NO INHERIT: `CREATE TABLE rel_t (a integer CONSTRAINT rel_a_nn NOT NULL NO INHERIT)`
-- column_constraint CHECK … NO INHERIT: `CREATE TABLE rel_t (a integer CHECK (a > 0) NO INHERIT)`
 - column_constraint GENERATED … AS IDENTITY ( sequence_options ): `CREATE TABLE rel_t (a integer GENERATED ALWAYS AS IDENTITY (LOGGED))`
 - column_constraint GENERATED … AS IDENTITY ( sequence_options ): `CREATE TABLE rel_t (a integer GENERATED ALWAYS AS IDENTITY (UNLOGGED))`
 - column_constraint index_parameters WITH ( storage_parameter ): `CREATE TABLE rel_t (a integer UNIQUE WITH (fillfactor = 70))`
 - column_constraint index_parameters WITH ( storage_parameter ): `CREATE TABLE rel_t (a integer PRIMARY KEY WITH (fillfactor = 70))`
 - column_constraint index_parameters USING INDEX TABLESPACE: `CREATE TABLE rel_t (a integer UNIQUE USING INDEX TABLESPACE pg_default)`
 - column_constraint index_parameters USING INDEX TABLESPACE: `CREATE TABLE rel_t (a integer PRIMARY KEY WITH (fillfactor = 70) USING INDEX TABLESPACE pg_default)`
-- column_constraint ENFORCED \| NOT ENFORCED: `CREATE TABLE rel_t (a integer CHECK (a > 0) ENFORCED)`
-- column_constraint ENFORCED \| NOT ENFORCED: `CREATE TABLE rel_t (a integer CHECK (a > 0) NOT ENFORCED)`
-- column_constraint ENFORCED \| NOT ENFORCED: `CREATE TABLE rel_t (a integer REFERENCES rel_ref NOT ENFORCED)`
-- column_constraint ENFORCED \| NOT ENFORCED: `CREATE TABLE rel_t (a integer REFERENCES rel_ref DEFERRABLE INITIALLY DEFERRED ENFORCED)`
 
 </details>
 
@@ -282,9 +275,9 @@ Model defects: none.
 | ---- | ------ | ------ | ----- | -------- |
 | [table_constraint CONSTRAINT constraint_name](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-CONSTRAINT) | covered | 2 / 2 | modelled | 2 / 2 |
 | [table_constraint CHECK](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-CHECK) | covered | 1 / 1 | modelled | 1 / 1 |
-| [table_constraint CHECK … NO INHERIT](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-CHECK) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [table_constraint NOT NULL column_name](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-NOT-NULL) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [table_constraint NOT NULL column_name NO INHERIT](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-NOT-NULL) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [table_constraint CHECK … NO INHERIT](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-CHECK) | covered | 1 / 1 | modelled | 1 / 1 |
+| [table_constraint NOT NULL column_name](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-NOT-NULL) | covered | 2 / 2 | modelled | 2 / 2 |
+| [table_constraint NOT NULL column_name NO INHERIT](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-NOT-NULL) | covered | 1 / 1 | modelled | 1 / 1 |
 | [table_constraint UNIQUE ( column_name [, ...] )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-UNIQUE) | covered | 2 / 2 | modelled | 2 / 2 |
 | [table_constraint UNIQUE NULLS [ NOT ] DISTINCT](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-UNIQUE) | covered | 2 / 2 | modelled | 2 / 2 |
 | [table_constraint UNIQUE ( … column_name WITHOUT OVERLAPS )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-UNIQUE) | missing | 0 / 1 | not modelled | 0 / 1 |
@@ -312,14 +305,10 @@ Model defects: none.
 | [table_constraint FOREIGN KEY … ON UPDATE referential_action](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-REFERENCES) | covered | 6 / 6 | modelled | 6 / 6 |
 | [table_constraint DEFERRABLE \| NOT DEFERRABLE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-DEFERRABLE) | partial | 3 / 4 | partial | 3 / 4 |
 | [table_constraint INITIALLY DEFERRED \| INITIALLY IMMEDIATE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-INITIALLY) | covered | 3 / 3 | modelled | 3 / 3 |
-| [table_constraint ENFORCED \| NOT ENFORCED](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-ENFORCED) | missing | 0 / 4 | not modelled | 0 / 4 |
+| [table_constraint ENFORCED \| NOT ENFORCED](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-ENFORCED) | covered | 4 / 4 | modelled | 4 / 4 |
 
 <details><summary>Probes not parsed yet</summary>
 
-- table_constraint CHECK … NO INHERIT: `CREATE TABLE rel_t (a integer, b integer, CHECK (a < b) NO INHERIT)`
-- table_constraint NOT NULL column_name: `CREATE TABLE rel_t (a integer, NOT NULL a)`
-- table_constraint NOT NULL column_name: `CREATE TABLE rel_t (a integer, CONSTRAINT rel_t_a_nn NOT NULL a)`
-- table_constraint NOT NULL column_name NO INHERIT: `CREATE TABLE rel_t (a integer, NOT NULL a NO INHERIT)`
 - table_constraint UNIQUE ( … column_name WITHOUT OVERLAPS ): `CREATE TABLE rel_t (id int4range, valid daterange, UNIQUE (id, valid WITHOUT OVERLAPS))`
 - table_constraint PRIMARY KEY ( … column_name WITHOUT OVERLAPS ): `CREATE TABLE rel_t (id int4range, valid daterange, PRIMARY KEY (id, valid WITHOUT OVERLAPS))`
 - index_parameters INCLUDE: `CREATE TABLE rel_t (a integer, b text, UNIQUE (a) INCLUDE (b))`
@@ -353,10 +342,6 @@ Model defects: none.
 - referential_action SET DEFAULT ( column_name [, ...] ): `CREATE TABLE rel_t (a integer, b integer DEFAULT 0, FOREIGN KEY (a, b) REFERENCES rel_ref2 ON DELETE SET DEFAULT (b))`
 - referential_action SET DEFAULT ( column_name [, ...] ): `CREATE TABLE rel_t (a integer DEFAULT 0, b integer DEFAULT 0, FOREIGN KEY (a, b) REFERENCES rel_ref2 ON DELETE SET DEFAULT (a, b))`
 - table_constraint DEFERRABLE \| NOT DEFERRABLE: `CREATE TABLE rel_t (a integer, EXCLUDE (a WITH =) DEFERRABLE)`
-- table_constraint ENFORCED \| NOT ENFORCED: `CREATE TABLE rel_t (a integer, CHECK (a > 0) NOT ENFORCED)`
-- table_constraint ENFORCED \| NOT ENFORCED: `CREATE TABLE rel_t (a integer, CHECK (a > 0) ENFORCED)`
-- table_constraint ENFORCED \| NOT ENFORCED: `CREATE TABLE rel_t (a integer, FOREIGN KEY (a) REFERENCES rel_ref NOT ENFORCED)`
-- table_constraint ENFORCED \| NOT ENFORCED: `CREATE TABLE rel_t (a integer, FOREIGN KEY (a) REFERENCES rel_ref NOT DEFERRABLE INITIALLY IMMEDIATE ENFORCED)`
 
 </details>
 
@@ -432,27 +417,23 @@ Model defects: none.
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [ALTER TABLE … ADD table_constraint](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ADD-TABLE-CONSTRAINT) | partial | 3 / 7 | partial | 3 / 7 |
-| [ALTER TABLE … ADD table_constraint NOT VALID](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ADD-TABLE-CONSTRAINT) | missing | 0 / 3 | not modelled | 0 / 3 |
+| [ALTER TABLE … ADD table_constraint](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ADD-TABLE-CONSTRAINT) | partial | 4 / 7 | partial | 4 / 7 |
+| [ALTER TABLE … ADD table_constraint NOT VALID](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ADD-TABLE-CONSTRAINT) | covered | 3 / 3 | modelled | 3 / 3 |
 | [ALTER TABLE … ADD { UNIQUE \| PRIMARY KEY } USING INDEX](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ADD-TABLE-CONSTRAINT-USING-INDEX) | missing | 0 / 3 | not modelled | 0 / 3 |
 | [ALTER TABLE … ADD … USING INDEX … DEFERRABLE \| INITIALLY](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ADD-TABLE-CONSTRAINT-USING-INDEX) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [ALTER TABLE … ALTER CONSTRAINT … DEFERRABLE \| NOT DEFERRABLE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ALTER-CONSTRAINT) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER TABLE … ALTER CONSTRAINT … INITIALLY DEFERRED \| INITIALLY IMMEDIATE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ALTER-CONSTRAINT) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER TABLE … ALTER CONSTRAINT … ENFORCED \| NOT ENFORCED](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ALTER-CONSTRAINT) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER TABLE … ALTER CONSTRAINT … INHERIT \| NO INHERIT](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ALTER-CONSTRAINT-INHERIT) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER TABLE … VALIDATE CONSTRAINT](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-VALIDATE-CONSTRAINT) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [ALTER TABLE … ALTER CONSTRAINT … DEFERRABLE \| NOT DEFERRABLE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ALTER-CONSTRAINT) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER TABLE … ALTER CONSTRAINT … INITIALLY DEFERRED \| INITIALLY IMMEDIATE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ALTER-CONSTRAINT) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER TABLE … ALTER CONSTRAINT … ENFORCED \| NOT ENFORCED](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ALTER-CONSTRAINT) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER TABLE … ALTER CONSTRAINT … INHERIT \| NO INHERIT](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ALTER-CONSTRAINT-INHERIT) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER TABLE … VALIDATE CONSTRAINT](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-VALIDATE-CONSTRAINT) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER TABLE … DROP CONSTRAINT](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DROP-CONSTRAINT) | covered | 5 / 5 | modelled | 5 / 5 |
 | [ALTER TABLE … RENAME CONSTRAINT](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-RENAME) | covered | 3 / 3 | modelled | 3 / 3 |
 
 <details><summary>Probes not parsed yet</summary>
 
 - ALTER TABLE … ADD table_constraint: `ALTER TABLE rel_t ADD UNIQUE NULLS NOT DISTINCT (a, b) INCLUDE (c)`
-- ALTER TABLE … ADD table_constraint: `ALTER TABLE rel_t ADD CONSTRAINT rel_t_nn NOT NULL a`
 - ALTER TABLE … ADD table_constraint: `ALTER TABLE rel_t ADD EXCLUDE (a WITH =) WHERE (a > 0)`
 - ALTER TABLE … ADD table_constraint: `ALTER TABLE rel_t ADD FOREIGN KEY (a) REFERENCES rel_ref ON DELETE SET NULL (a)`
-- ALTER TABLE … ADD table_constraint NOT VALID: `ALTER TABLE rel_t ADD CHECK (a > 0) NOT VALID`
-- ALTER TABLE … ADD table_constraint NOT VALID: `ALTER TABLE rel_t ADD CONSTRAINT rel_t_fk FOREIGN KEY (a) REFERENCES rel_ref NOT VALID`
-- ALTER TABLE … ADD table_constraint NOT VALID: `ALTER TABLE rel_t ADD CONSTRAINT rel_t_nn NOT NULL a NOT VALID`
 - ALTER TABLE … ADD { UNIQUE \| PRIMARY KEY } USING INDEX: `ALTER TABLE rel_t ADD UNIQUE USING INDEX rel_t_ui`
 - ALTER TABLE … ADD { UNIQUE \| PRIMARY KEY } USING INDEX: `ALTER TABLE rel_t ADD PRIMARY KEY USING INDEX rel_t_ui`
 - ALTER TABLE … ADD { UNIQUE \| PRIMARY KEY } USING INDEX: `ALTER TABLE rel_t ADD CONSTRAINT rel_t_uq UNIQUE USING INDEX rel_t_ui`
@@ -460,15 +441,6 @@ Model defects: none.
 - ALTER TABLE … ADD … USING INDEX … DEFERRABLE \| INITIALLY: `ALTER TABLE rel_t ADD UNIQUE USING INDEX rel_t_ui NOT DEFERRABLE`
 - ALTER TABLE … ADD … USING INDEX … DEFERRABLE \| INITIALLY: `ALTER TABLE rel_t ADD PRIMARY KEY USING INDEX rel_t_ui DEFERRABLE INITIALLY DEFERRED`
 - ALTER TABLE … ADD … USING INDEX … DEFERRABLE \| INITIALLY: `ALTER TABLE rel_t ADD CONSTRAINT rel_t_pk PRIMARY KEY USING INDEX rel_t_ui INITIALLY IMMEDIATE`
-- ALTER TABLE … ALTER CONSTRAINT … DEFERRABLE \| NOT DEFERRABLE: `ALTER TABLE rel_t ALTER CONSTRAINT rel_t_fk DEFERRABLE`
-- ALTER TABLE … ALTER CONSTRAINT … DEFERRABLE \| NOT DEFERRABLE: `ALTER TABLE rel_t ALTER CONSTRAINT rel_t_fk NOT DEFERRABLE`
-- ALTER TABLE … ALTER CONSTRAINT … INITIALLY DEFERRED \| INITIALLY IMMEDIATE: `ALTER TABLE rel_t ALTER CONSTRAINT rel_t_fk DEFERRABLE INITIALLY DEFERRED`
-- ALTER TABLE … ALTER CONSTRAINT … INITIALLY DEFERRED \| INITIALLY IMMEDIATE: `ALTER TABLE rel_t ALTER CONSTRAINT rel_t_fk INITIALLY IMMEDIATE`
-- ALTER TABLE … ALTER CONSTRAINT … ENFORCED \| NOT ENFORCED: `ALTER TABLE rel_t ALTER CONSTRAINT rel_t_fk NOT ENFORCED`
-- ALTER TABLE … ALTER CONSTRAINT … ENFORCED \| NOT ENFORCED: `ALTER TABLE rel_t ALTER CONSTRAINT rel_t_fk ENFORCED`
-- ALTER TABLE … ALTER CONSTRAINT … INHERIT \| NO INHERIT: `ALTER TABLE rel_t ALTER CONSTRAINT rel_t_nn NO INHERIT`
-- ALTER TABLE … ALTER CONSTRAINT … INHERIT \| NO INHERIT: `ALTER TABLE rel_t ALTER CONSTRAINT rel_t_nn2 INHERIT`
-- ALTER TABLE … VALIDATE CONSTRAINT: `ALTER TABLE rel_t VALIDATE CONSTRAINT rel_t_ck`
 
 </details>
 

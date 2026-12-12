@@ -55,9 +55,13 @@ export const modeOfState = (state: TriggerState | undefined): TriggerMode =>
         ? "REPLICA"
         : "ALWAYS";
 
-/** Whether a constraint is a foreign key, in a column or in a table. */
+/**
+ * Whether a constraint is an enforced foreign key, in a column or in a table: the one that has
+ * internal triggers. A `NOT ENFORCED` one has none (PostgreSQL 18, checked natively).
+ */
 export const isForeignKeyConstraint = (item: Constraint): boolean =>
-  item.kind === "References" || item.kind === "ForeignKey";
+  (item.kind === "References" || item.kind === "ForeignKey") &&
+  item.properties["notEnforced"] !== true;
 
 /** Whether a constraint has an internal recheck trigger: a deferrable key. */
 export const hasRecheckTrigger = (item: Constraint): boolean =>

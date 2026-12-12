@@ -204,14 +204,15 @@ test("every other action, form and statement is a committed error that names it"
     ["ALTER TABLE t ATTACH PARTITION p FOR VALUES IN (1)", "ALTER TABLE … ATTACH PARTITION"],
     ["ALTER TABLE t ADD CONSTRAINT c UNIQUE USING INDEX i", "USING INDEX"],
     ["ALTER TABLE t ADD PRIMARY KEY USING INDEX i", "USING INDEX"],
-    ["ALTER TABLE t ADD CONSTRAINT c CHECK (a > 0) NOT VALID", "NOT VALID"],
-    ["ALTER TABLE t ADD FOREIGN KEY (a) REFERENCES u NOT VALID", "NOT VALID"],
-    ["ALTER TABLE t ADD CONSTRAINT c FOREIGN KEY (a) REFERENCES u (b) NOT VALID", "NOT VALID"],
-    ["ALTER TABLE t ADD UNIQUE (a) NOT VALID", "NOT VALID"],
   ];
   for (const [source, what] of cases) {
     unsupported(source, what);
   }
+  // PostgreSQL refuses `NOT VALID` on a unique key.
+  assert.match(
+    failure(statements as unknown as typeof statements, "ALTER TABLE t ADD UNIQUE (a) NOT VALID"),
+    /a UNIQUE constraint without NOT VALID/,
+  );
 });
 
 test("other ALTER and leading verbs keep their generic messages", () => {

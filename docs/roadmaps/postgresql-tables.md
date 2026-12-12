@@ -40,7 +40,7 @@ Decided 2026-12-12 (Claude, under the user's delegation for the PostgreSQL roadm
 | PGT-02 | PostgreSQL          | PGT-01         | `ALTER TABLE` statements, `IF EXISTS`, drops and `CASCADE`     | Medium–high     | ✅ Done        |
 | PGT-03 | Core / PostgreSQL   | PGT-02         | Table properties in the model, `diff` and `generate`           | High            | ✅ Done        |
 | PGT-04 | PostgreSQL          | PGT-03         | Column properties, identity options, triggers and row security | Medium          | 🚧 In progress |
-| PGT-05 | PostgreSQL          | PGT-02, PGT-03 | Constraints: validity, enforcement, `EXCLUDE`, temporal keys   | High            | ⏳ Pending     |
+| PGT-05 | PostgreSQL          | PGT-02, PGT-03 | Constraints: validity, enforcement, `EXCLUDE`, temporal keys   | High            | 🚧 In progress |
 | PGT-06 | PostgreSQL          | PGT-03         | Indexes and `ALTER INDEX`                                      | Medium          | 🚧 In progress |
 | PGT-07 | PostgreSQL          | PGT-04, PGT-05 | Inheritance                                                    | High            | ⏳ Pending     |
 | PGT-08 | PostgreSQL / driver | PGT-06, PGT-07 | Partitions and partitioned indexes                             | High            | ⏳ Pending     |
@@ -138,6 +138,8 @@ PGT-04-6 parses, replays, models and writes back trigger states and gives them t
 - [ ] `EXCLUDE [USING method] (element WITH operator, …)` with expressions, `COLLATE`, operator classes and their parameters, `ASC | DESC`, `NULLS FIRST | LAST`, index parameters, `WHERE`, deferrability.
 - [ ] `WITHOUT OVERLAPS` in `UNIQUE` and `PRIMARY KEY`; `PERIOD` foreign keys; `ON DELETE SET NULL (…)` and `SET DEFAULT (…)` with a column list, also in the data-flow side writes. Scope follows ADR 0056 settled question 1.
 - [ ] `ADD UNIQUE | PRIMARY KEY USING INDEX` with deferrability (Decision 10.3).
+
+Status: PGT-05-2 parses, replays, models and writes back `NOT VALID`, `[NOT] ENFORCED`, `NO INHERIT`, table-level `NOT NULL`, `VALIDATE CONSTRAINT` and `ALTER CONSTRAINT`, checked against `pg_constraint` on PostgreSQL 18.7 ([record](../../libs/postgresql/DEVELOPMENT.md#constraint-validity-enforcement-and-inheritability-adr-0056-decisions-24-and-8-pgt-05)). The first and third items stay open for fit, costs (PGT-05-3) and the in-place lowering of changes (PGT-05-8).
 
 **Acceptance:** the coverage report shows `CREATE TABLE: column constraints`, `CREATE TABLE: table constraints` and `ALTER TABLE: constraints` covered and modelled (the range-type probes as ADR 0056 settled question 1 settles). Fit and data-flow tests cover a `NOT VALID` `NOT NULL`, a `NOT ENFORCED` foreign key with `ON DELETE CASCADE`, and `VALIDATE`.
 **Depends on:** PGT-02, PGT-03

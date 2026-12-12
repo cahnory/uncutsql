@@ -139,7 +139,7 @@ test("restoreDefinitions refuses each rejected text and drops its object", () =>
   const fn = canonicalOf(sql).functions!.find((item) => item.name === "f")!;
   const { model, refusals } = restore(sql, {
     checks: [
-      { name: "k", schema: "public", table: "bad_check", text: "CHECK ((a > 0)) NOT VALID" },
+      { name: "k", schema: "public", table: "bad_check", text: "CHECK ((a > 0)) DEFERRABLE" },
     ],
     columns: [
       {
@@ -183,7 +183,7 @@ test("restoreDefinitions refuses each rejected text and drops its object", () =>
   const lines = formatExtractOmissions(refusals);
   for (const line of [
     "unsupported view definition public.v (FILTER is not supported)",
-    "unsupported check constraint public.bad_check.k (NOT VALID is not supported)",
+    'unsupported check constraint public.bad_check.k (Expected a CHECK constraint without DEFERRABLE at 1:17, found "DEFERRABLE")',
     "unsupported index definition public.i (ONLY is not supported)",
     "unsupported generated column expression public.bad_generated.b (no definition was read)",
     "unsupported function argument default public.f (2 defaults were read for 1 arguments)",

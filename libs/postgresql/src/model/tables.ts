@@ -2,10 +2,10 @@ import { Effect, Result } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
 import { tableKey } from "@uncutsql/core";
-import type { DatabaseColumn, DatabaseTable } from "@uncutsql/core";
+import type { Constraint, DatabaseColumn, DatabaseTable } from "@uncutsql/core";
 import { isRecord } from "@uncutsql/core/utils";
 
-import type { AlterTableStatementAction } from "../codecs/alter-table.ts";
+import type { AlterTable, AlterTableStatementAction } from "../codecs/alter-table.ts";
 import type {
   ColumnConstraint,
   ColumnDefinition,
@@ -14,6 +14,7 @@ import type {
 } from "../codecs/create-table/types.ts";
 import type { Statement } from "../codecs/schema.ts";
 import type { SerialSpelling, SerialTypeName, TypeName } from "../codecs/type-name.ts";
+import { primaryKeyColumns } from "../migration/names.ts";
 import {
   collateKind,
   columnConstraintSyntax,
@@ -37,6 +38,47 @@ import {
 } from "./table-options.ts";
 
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
+
+/**
+ * Whether `CREATE TABLE` cannot say a constraint: PostgreSQL marks the constraints of a new table
+ * valid, so `NOT VALID` is written by an `ALTER TABLE` after the table. A `NOT ENFORCED` one is
+ * stored as not valid and is written inline.
+ */
+const needsAlter = (item: Constraint): boolean =>
+  item?.properties?.["notValid"] === true && item.properties["notEnforced"] !== true;
+
+/**
+ * A table split into what `CREATE TABLE` writes and what follows it: from the first table
+ * constraint that is not valid, every table constraint (so that they read back in order), and the
+ * NOT NULL constraints that are not valid.
+ */
+const splitTable = (table: DatabaseTable) => {
+  const constraints = Array.isArray(table.constraints) ? table.constraints : [];
+  const first = constraints.findIndex(needsAlter);
+  const columns = Array.isArray(table.columns) ? table.columns : [];
+  return {
+    later: first < 0 ? [] : constraints.slice(first),
+    notNulls: columns.flatMap((column) =>
+      (Array.isArray(column?.constraints) ? column.constraints : [])
+        .filter((item: Constraint) => item?.kind === "NotNull" && needsAlter(item))
+        .map((entry: Constraint) => ({ column: column.name, entry })),
+    ),
+    now: {
+      ...table,
+      columns: columns.map((column) =>
+        Array.isArray(column?.constraints)
+          ? {
+              ...column,
+              constraints: column.constraints.filter(
+                (item: Constraint) => !(item?.kind === "NotNull" && needsAlter(item)),
+              ),
+            }
+          : column,
+      ),
+      constraints: first < 0 ? constraints : constraints.slice(0, first),
+    },
+  };
+};
 
 /** The column definition of a column model, with its `COLLATE` clause and constraints. */
 export const columnSyntax = (
@@ -133,11 +175,26 @@ export const tableSyntax = (
         `Table ${identity.schema}.${identity.name} has options unsupported by PostgreSQL`,
       );
     }
-    const columns = yield* Effect.forEach(table.columns ?? [], (column) =>
+    const { now } = splitTable(table);
+    const keyed = primaryKeyColumns(table) ?? [];
+    for (const column of now.columns ?? []) {
+      // `CREATE TABLE` refuses it, and `ALTER CONSTRAINT … NO INHERIT` is not written yet.
+      if (
+        keyed.includes(column.name) &&
+        (column.constraints ?? []).some(
+          (item: Constraint) => item.kind === "NotNull" && item.properties["noInherit"] === true,
+        )
+      ) {
+        return yield* refuse(
+          `Column ${column.name} is in the primary key and has a NO INHERIT NOT NULL constraint, which PostgreSQL refuses in CREATE TABLE`,
+        );
+      }
+    }
+    const columns = yield* Effect.forEach(now.columns ?? [], (column) =>
       columnSyntax(column, serials?.columns.get(serialColumnKey(tableKey(identity), column.name))),
     );
     const constraints: TableConstraint[] = yield* Effect.forEach(
-      table.constraints ?? [],
+      now.constraints ?? [],
       tableConstraintSyntax,
     );
     const { parameters, tablespace, unlogged, using } = tableClauses(table.options);
@@ -220,6 +277,52 @@ export const tablePropertyStatements = (
             table: table.name,
           },
         ];
+  });
+
+/**
+ * The `ALTER TABLE … ADD` statements that follow the `CREATE TABLE` of a table: its constraints
+ * that are not valid, which `CREATE TABLE` would make valid, one statement each so that they apply
+ * in order. None when every constraint is valid.
+ */
+export const tableAdditions = (
+  table: DatabaseTable,
+): Effect.Effect<readonly AlterTable[], EncodeError> =>
+  Effect.map(tableAdditionConstraints(table), (constraints): readonly AlterTable[] =>
+    constraints.map((constraint) => ({
+      _tag: "AlterTable",
+      actions: [{ _tag: "AddConstraint", constraint }],
+      schema: table.identity.schema!,
+      table: table.name,
+    })),
+  );
+
+/** The constraints of `tableAdditions`, in order. */
+export const tableAdditionConstraints = (
+  table: DatabaseTable,
+): Effect.Effect<readonly TableConstraint[], EncodeError> =>
+  Effect.gen(function* () {
+    const { later, notNulls } = splitTable(table);
+    const tail = yield* Effect.forEach(later, tableConstraintSyntax);
+    const entries = yield* Effect.forEach(notNulls, ({ column, entry }) =>
+      Effect.map(
+        columnConstraintSyntax({
+          kind: "NotNull",
+          properties: Object.fromEntries(
+            Object.entries(entry.properties).filter(([key]) => key !== "notValid"),
+          ) as Constraint["properties"],
+        }),
+        (written): TableConstraint => ({
+          _tag: "NotNull",
+          column,
+          ...(written.name === undefined ? {} : { name: written.name }),
+          ...(written._tag === "NotNull" && written.noInherit === true
+            ? { noInherit: true as const }
+            : {}),
+          notValid: true,
+        }),
+      ),
+    );
+    return [...tail, ...entries];
   });
 
 /** The statements of a table: `CREATE TABLE`, then each of its indexes in order. */
