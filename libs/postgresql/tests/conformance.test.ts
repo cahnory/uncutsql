@@ -258,11 +258,16 @@ const createTemporaryTable = {
   accepted: [
     "CREATE TEMPORARY TABLE t (a integer)",
     `create temp table pg_temp."__g" (a integer check (a = 0)) on commit drop`,
+    "CREATE GLOBAL TEMPORARY TABLE t (a integer) ON COMMIT PRESERVE ROWS",
+    "CREATE LOCAL TEMP TABLE t (a integer) ON COMMIT DELETE ROWS",
+    "CREATE TEMP TABLE t (a integer) USING heap WITH (fillfactor = 70) ON COMMIT DELETE ROWS TABLESPACE pg_default",
   ],
   rejected: [
     "CREATE TABLE t (a integer)",
     "CREATE TEMPORARY TABLE IF NOT EXISTS t (a integer)",
-    "CREATE TEMPORARY TABLE t (a integer) ON COMMIT DELETE ROWS",
+    "CREATE TEMPORARY TABLE t (a integer) ON COMMIT",
+    "CREATE TEMPORARY TABLE t (a integer) ON COMMIT DELETE ROWS USING heap",
+    "CREATE GLOBAL TABLE t (a integer)",
     "CREATE TEMPORARY TABLE t AS SELECT 1",
   ],
 };

@@ -18,7 +18,7 @@ import {
   take,
 } from "./clauses.ts";
 import type { Reader } from "./clauses.ts";
-import type { StorageParameter, StorageValue } from "./types.ts";
+import type { OnCommit, StorageParameter, StorageValue } from "./types.ts";
 
 /*
  * `USING method`, `WITH (parameter [= value], …) | WITHOUT OIDS` and `TABLESPACE name`: the
@@ -28,6 +28,10 @@ import type { StorageParameter, StorageValue } from "./types.ts";
 const words = {
   equals: operator("="),
   minus: operator("-"),
+  onCommit: phrase("ON COMMIT"),
+  onCommitDelete: phrase("DELETE ROWS"),
+  onCommitDrop: keyword("DROP"),
+  onCommitPreserve: phrase("PRESERVE ROWS"),
   plus: operator("+"),
   tablespace: keyword("TABLESPACE"),
   using: keyword("USING"),
@@ -96,6 +100,8 @@ export interface StorageClauseCodecs {
   readonly encodeTablespace: (name: string) => Effect.Effect<string, EncodeError>;
   /** `USING method`, then `WITH (…)` or `WITHOUT OIDS`. */
   readonly read: (state: Reader) => Effect.Effect<Omit<StorageClauses, "tablespace">, ParseError>;
+  /** `ON COMMIT PRESERVE ROWS | DELETE ROWS | DROP`, when written. */
+  readonly readOnCommit: (state: Reader) => Effect.Effect<OnCommit | undefined, ParseError>;
   readonly readTablespace: (state: Reader) => Effect.Effect<string | undefined, ParseError>;
 }
 
@@ -173,6 +179,17 @@ export const storageClauseCodecs = (names: PostgresNames): StorageClauseCodecs =
           ...(using === undefined ? {} : { using }),
           ...(withoutOids ? { withoutOids: true as const } : {}),
         };
+      }),
+    readOnCommit: (state) =>
+      Effect.gen(function* () {
+        if ((yield* take(state, words.onCommit)) === undefined) {
+          return undefined;
+        }
+        return (yield* take(state, words.onCommitDrop)) !== undefined
+          ? "DROP"
+          : (yield* take(state, words.onCommitDelete)) !== undefined
+            ? "DELETE ROWS"
+            : (yield* need(state, words.onCommitPreserve), "PRESERVE ROWS");
       }),
     readTablespace: (state) =>
       Effect.gen(function* () {

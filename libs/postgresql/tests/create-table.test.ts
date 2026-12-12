@@ -355,15 +355,11 @@ test("DEFAULT reads a b_expr: it stops before NOT NULL and other predicates", ()
 
 test("each out-of-scope form of CREATE SCHEMA and CREATE TABLE is a parse error naming it", () => {
   const cases: readonly (readonly [string, string])[] = [
-    ["CREATE TEMPORARY TABLE t (a int)", "TEMPORARY"],
-    ["CREATE TEMP TABLE t (a int)", "TEMPORARY"],
-    ["CREATE GLOBAL TEMPORARY TABLE t (a int)", "TEMPORARY"],
     ["CREATE TABLE b (LIKE a)", "LIKE"],
     ["CREATE TABLE c (b int) INHERITS (p)", "INHERITS"],
     ["CREATE TABLE p (a int) PARTITION BY RANGE (a)", "PARTITION BY"],
     ["CREATE TABLE c PARTITION OF p FOR VALUES IN (1)", "PARTITION OF"],
     ["CREATE TABLE t OF pair", "OF type"],
-    ["CREATE TABLE t (a int) ON COMMIT DROP", "ON COMMIT"],
     ["CREATE TABLE db.s.t (a int)", "a three-part name"],
     ["CREATE TABLE t (a int REFERENCES db.s.p)", "a three-part name"],
     ["CREATE TABLE t (a int CHECK (a > 0) NO INHERIT)", "NO INHERIT"],
@@ -415,8 +411,6 @@ test("each out-of-scope form of CREATE SCHEMA and CREATE TABLE is a parse error 
       /INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW \(other statements are not supported\)/,
     );
   }
-  // The modifiers reach CREATE TABLE, which names them.
-  unsupported(schema, "CREATE LOCAL TEMPORARY TABLE t ()", "TEMPORARY");
 });
 
 test("the schema document splits statements on semicolons and dispatches by keyword", () => {

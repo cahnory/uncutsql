@@ -2741,7 +2741,11 @@ Tests: `tests/create-table-properties.test.ts`, `tests/native/table-properties.t
 longer kept for formatting only; `CREATE UNLOGGED TABLE`, `USING`, `WITH`, `WITHOUT OIDS` and `TABLESPACE`
 of `CREATE TABLE` are accepted instead of refused.
 
-Row-level security keys come at PGT-04. Temporary tables keep their properties on the temporary entry: `TemporaryTable.onCommitDrop` is replaced by `onCommit?: "DELETE ROWS" | "DROP"` (`PRESERVE ROWS`, the default, is absent), and the entry's table carries the access method, parameter and tablespace keys. Several-subcommand and `RESET` value refusals raised by PostgreSQL after parsing (SQLSTATE 42601) parse and are refused in replay with `IncompatibleChange`.
+Row-level security keys come at PGT-04.
+
+**Temporary tables (PGT-03-3).** `CREATE [GLOBAL | LOCAL] {TEMPORARY | TEMP} TABLE` reads `GLOBAL` and `LOCAL` and does not keep them. It takes the trailing clauses in grammar order (`USING`, `WITH` / `WITHOUT OIDS`, `ON COMMIT`, `TABLESPACE`); the clauses are on `CreateTemporaryTable.table`, and `CreateTemporaryTable.onCommit` (`PRESERVE ROWS | DELETE ROWS | DROP`) is present when written. `CreateTable.onCommit` parses too, and replay refuses it with `InvalidTemporaryTable`. `CREATE TEMPORARY TABLE IF NOT EXISTS` stays rejected. The temporary entry (`TemporaryTable`) holds `onCommit?: "DELETE ROWS" | "DROP"` (`PRESERVE ROWS`, the default, is absent) and a table that carries the access method, parameter and tablespace keys, with storage parameters checked as for `CREATE TABLE`. `COMMIT` drops the `DROP` tables (`TableDropped`) and, for the `DELETE ROWS` ones, adds one `truncate` flow per table after the structure flow, read on the state before the `COMMIT`; this applies to `CREATE TEMP TABLE … AS` too. Temporary tables stay out of `diff` and `generate`. Tests: `tests/create-table-properties.test.ts`, `tests/data-flow.test.ts`; the native forms run through the syntax coverage probes (`pnpm coverage:syntax --native`).
+
+**Breaking changes (PGT-03-3):** `CreateTemporaryTable.onCommitDrop` and `TemporaryTable.onCommitDrop` are replaced by `onCommit`; `CreateTable` gains `onCommit`; `CREATE GLOBAL | LOCAL TEMPORARY TABLE` and the trailing clauses of a temporary table are accepted instead of refused; `CREATE TABLE … ON COMMIT` is no longer a parse error but a replay refusal. Several-subcommand and `RESET` value refusals raised by PostgreSQL after parsing (SQLSTATE 42601) parse and are refused in replay with `IncompatibleChange`.
 
 ## Parser speed budget (PostgreSQL queries roadmap, ADR 0054)
 

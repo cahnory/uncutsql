@@ -1040,7 +1040,7 @@ const walk = (
       }
       case "CreateTemporaryTable": {
         if (applies) {
-          temporaries.set(value.table.name, value.onCommitDrop === true);
+          temporaries.set(value.table.name, value.onCommit === "DROP");
         }
         return true;
       }

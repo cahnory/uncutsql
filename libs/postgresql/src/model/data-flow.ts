@@ -523,7 +523,7 @@ const structureSteps = (
         : persistent(schema, name);
     }
     case "Commit": {
-      const dropped = [...temporaries].filter(([, item]) => item.onCommitDrop);
+      const dropped = [...temporaries].filter(([, item]) => item.onCommit === "DROP");
       return () =>
         dropped.map(([name]) => ({
           _tag: "TableDropped",
@@ -1753,16 +1753,30 @@ export const flowLowering = (statements: readonly Statement[]) => {
         const steps = structureSteps(statement, statements[position]!, state);
         const costs = structureCosts(statement, state.structure, state.temporaries);
         const touches = touched(statement, state);
+        // `COMMIT` empties the `ON COMMIT DELETE ROWS` tables (ADR 0056 Decision 2.7).
+        const emptied: readonly DataStatement[] =
+          statement._tag === "Commit"
+            ? [...state.temporaries]
+                .filter(([, item]) => item.onCommit === "DELETE ROWS")
+                .map(([name]): DataStatement => ({
+                  _tag: "Truncate",
+                  tables: [{ name, schema: temporarySchema }],
+                }))
+            : [];
+        const truncating = emptied.flatMap((item) => writeFlows(item, state));
         return () => {
           const own = steps();
           const found = costs(own);
-          return {
+          const structural: StatementFlow = {
             _tag: "StructureFlow",
             ...(found.length ? { costs: found } : {}),
             steps: own,
             ...(!own.length && touches.length ? { touches } : {}),
             ...location,
           };
+          return truncating.length
+            ? [structural, ...truncating.map((flow) => ({ ...flow, ...location }))]
+            : structural;
         };
       }
     }

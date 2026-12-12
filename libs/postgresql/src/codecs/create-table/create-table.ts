@@ -22,6 +22,7 @@ import {
 } from "./clauses.ts";
 import type { Reader } from "./clauses.ts";
 import { storageClauseCodecs } from "./storage-clauses.ts";
+import type { StorageClauseCodecs } from "./storage-clauses.ts";
 import type {
   ColumnConstraint,
   ColumnDefinition,
@@ -48,8 +49,9 @@ export interface CreateTableRules {
 const words = {
   collate: keyword("COLLATE"),
   create: keyword("CREATE"),
+  global: keyword("GLOBAL"),
   ifNotExists: phrase("IF NOT EXISTS"),
-  onCommitDrop: phrase("ON COMMIT DROP"),
+  local: keyword("LOCAL"),
   table: keyword("TABLE"),
   temp: keyword("TEMP"),
   temporary: keyword("TEMPORARY"),
@@ -128,14 +130,6 @@ export const columnDefinitionRule = ({
     }),
   );
 
-/** Forms between CREATE and TABLE, outside the subset. */
-const rejectedPersistence: readonly (readonly [Codec<void>, string])[] = [
-  [keyword("TEMPORARY"), "TEMPORARY"],
-  [keyword("TEMP"), "TEMPORARY"],
-  [keyword("LOCAL"), "TEMPORARY"],
-  [keyword("GLOBAL"), "TEMPORARY"],
-];
-
 /** Forms between the name and the element list, outside the subset. */
 const rejectedHeads: readonly (readonly [Codec<void>, string])[] = [
   [keyword("OF"), "OF type"],
@@ -149,21 +143,6 @@ const rejectedElements: readonly (readonly [Codec<void>, string])[] = [[keyword(
 const rejectedInheritance: readonly (readonly [Codec<void>, string])[] = [
   [keyword("INHERITS"), "INHERITS"],
   [phrase("PARTITION BY"), "PARTITION BY"],
-];
-
-/** `ON COMMIT`, outside the subset until temporary tables take their properties. */
-const rejectedOnCommit: readonly (readonly [Codec<void>, string])[] = [
-  [phrase("ON COMMIT"), "ON COMMIT"],
-];
-
-/** Table options of a temporary table after the element list, outside the subset. */
-const rejectedTemporaryOptions: readonly (readonly [Codec<void>, string])[] = [
-  ...rejectedInheritance,
-  [keyword("USING"), "USING method"],
-  [keyword("WITH"), "WITH (…) storage parameters"],
-  [phrase("WITHOUT OIDS"), "WITHOUT OIDS"],
-  ...rejectedOnCommit,
-  [keyword("TABLESPACE"), "TABLESPACE"],
 ];
 
 const tableElementRule = ({
@@ -201,9 +180,19 @@ const readDefinition = (names: PostgresNames, element: Codec<TableElement>, stat
     return { ...target, elements };
   });
 
+/** The clauses after the element list: `USING`, `WITH`, `ON COMMIT`, `TABLESPACE`. */
+const readTrailing = (storage: StorageClauseCodecs, state: Reader) =>
+  Effect.gen(function* () {
+    yield* rejectForms(state, rejectedInheritance);
+    const clauses = yield* storage.read(state);
+    const onCommit = yield* storage.readOnCommit(state);
+    const tablespace = yield* storage.readTablespace(state);
+    return { ...clauses, onCommit, tablespace };
+  });
+
 /**
  * `CREATE [UNLOGGED] TABLE [IF NOT EXISTS] [schema.]name ( element [, …] ) [USING method]
- * [WITH (parameter [= value], …) | WITHOUT OIDS] [TABLESPACE name]`, where an element is a table
+ * [WITH (parameter [= value], …) | WITHOUT OIDS] [ON COMMIT …] [TABLESPACE name]`, where an element is a table
  * constraint or a column definition and the list may be empty. The forms of ADR 0003
  * Decision 3's Out list are rejected with committed errors.
  */
@@ -220,22 +209,22 @@ export const createTableRule = (rules: CreateTableRules): Codec<CreateTable> => 
           if ((yield* take(state, words.create)) === undefined) {
             return yield* Effect.fail(parseError(cursor, "CREATE TABLE"));
           }
-          yield* rejectForms(state, rejectedPersistence);
           const unlogged = (yield* take(state, words.unlogged)) !== undefined;
           if ((yield* take(state, words.table)) === undefined) {
             return yield* Effect.fail(parseError(cursor, "CREATE TABLE"));
           }
           const ifNotExists = (yield* take(state, words.ifNotExists)) !== undefined;
           const { elements, name, schema } = yield* readDefinition(names, element, state);
-          yield* rejectForms(state, rejectedInheritance);
-          const { parameters, using, withoutOids } = yield* storage.read(state);
-          yield* rejectForms(state, rejectedOnCommit);
-          const tablespace = yield* storage.readTablespace(state);
+          const { onCommit, parameters, tablespace, using, withoutOids } = yield* readTrailing(
+            storage,
+            state,
+          );
           return finish(state, {
             _tag: "CreateTable" as const,
             elements,
             ifNotExists,
             name,
+            ...(onCommit === undefined ? {} : { onCommit }),
             ...(parameters === undefined ? {} : { parameters }),
             ...(schema === undefined ? {} : { schema }),
             ...(tablespace === undefined ? {} : { tablespace }),
@@ -262,6 +251,7 @@ export const createTableRule = (rules: CreateTableRules): Codec<CreateTable> => 
           const body = elements.length === 0 ? "()" : `(\n${elements.join(",\n")}\n)`;
           const clauses = [
             ...(yield* storage.encode(value)),
+            ...(value.onCommit === undefined ? [] : [`ON COMMIT ${value.onCommit}`]),
             ...(value.tablespace === undefined
               ? []
               : [yield* storage.encodeTablespace(value.tablespace)]),
@@ -273,8 +263,9 @@ export const createTableRule = (rules: CreateTableRules): Codec<CreateTable> => 
 };
 
 /**
- * `CREATE TEMPORARY | TEMP TABLE [schema.]name ( element [, …] ) [ON COMMIT DROP]` (ADR 0036
- * Decision 4). `createTable` writes the definition.
+ * `CREATE [GLOBAL | LOCAL] TEMPORARY | TEMP TABLE [schema.]name ( element [, …] ) [USING method]
+ * [WITH (…) | WITHOUT OIDS] [ON COMMIT …] [TABLESPACE name]` (ADR 0036 Decision 4, ADR 0056
+ * Decision 2.7). `createTable` writes the definition.
  */
 export const temporaryTableRule = (
   rules: CreateTableRules,
@@ -282,6 +273,7 @@ export const temporaryTableRule = (
 ): Codec<CreateTemporaryTable> => {
   const { names } = rules;
   const element = tableElementRule(rules);
+  const storage = storageClauseCodecs(names);
   return located(
     "CreateTemporaryTable",
     make<CreateTemporaryTable>({
@@ -290,6 +282,9 @@ export const temporaryTableRule = (
           const state = reader(cursor);
           if ((yield* take(state, words.create)) === undefined) {
             return yield* Effect.fail(parseError(cursor, "CREATE TEMPORARY TABLE"));
+          }
+          if ((yield* take(state, words.global)) === undefined) {
+            yield* take(state, words.local);
           }
           const temp = (yield* take(state, words.temp)) !== undefined;
           if (
@@ -300,18 +295,24 @@ export const temporaryTableRule = (
           }
           yield* rejectForms(state, rejectedTemporaryHeads);
           const { elements, name, schema } = yield* readDefinition(names, element, state);
-          const onCommitDrop = (yield* take(state, words.onCommitDrop)) !== undefined;
-          yield* rejectForms(state, rejectedTemporaryOptions);
+          const { onCommit, parameters, tablespace, using, withoutOids } = yield* readTrailing(
+            storage,
+            state,
+          );
           return finish(state, {
             _tag: "CreateTemporaryTable" as const,
             ...(temp ? { keyword: "TEMP" as const } : {}),
-            ...(onCommitDrop ? { onCommitDrop: true as const } : {}),
+            ...(onCommit === undefined ? {} : { onCommit }),
             table: {
               _tag: "CreateTable" as const,
               elements,
               ifNotExists: false,
               name,
+              ...(parameters === undefined ? {} : { parameters }),
               ...(schema === undefined ? {} : { schema }),
+              ...(tablespace === undefined ? {} : { tablespace }),
+              ...(using === undefined ? {} : { using }),
+              ...(withoutOids === true ? { withoutOids: true as const } : {}),
             },
           });
         }),
@@ -320,8 +321,12 @@ export const temporaryTableRule = (
           if (value.table.ifNotExists !== false) {
             return yield* encodeError("CREATE TEMPORARY TABLE IF NOT EXISTS is not supported yet");
           }
-          const definition = yield* createTable.encode(value.table);
-          return `CREATE ${value.keyword ?? "TEMPORARY"}${definition.slice("CREATE".length)}${value.onCommitDrop === true ? " ON COMMIT DROP" : ""}`;
+          const definition = yield* createTable.encode(
+            value.onCommit === undefined
+              ? value.table
+              : { ...value.table, onCommit: value.onCommit },
+          );
+          return `CREATE ${value.keyword ?? "TEMPORARY"}${definition.slice("CREATE".length)}`;
         }),
     }),
   );

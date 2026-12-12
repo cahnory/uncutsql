@@ -14,12 +14,19 @@ import { isMaterialized } from "./views.ts";
 export const temporarySchema = "pg_temp";
 
 export interface TemporaryTable {
-  readonly onCommitDrop: boolean;
+  /** `ON COMMIT`; `PRESERVE ROWS`, the default, is absent. */
+  readonly onCommit?: "DELETE ROWS" | "DROP";
   readonly table: DatabaseTable;
 }
 
 /** The temporary tables that exist at a statement, by name. */
 export type Temporaries = Map<string, TemporaryTable>;
+
+/** The `onCommit` field of an entry for what is written: `PRESERVE ROWS` is the default. */
+export const onCommitOf = (
+  written: "DELETE ROWS" | "DROP" | "PRESERVE ROWS" | undefined,
+): Pick<TemporaryTable, "onCommit"> =>
+  written === "DELETE ROWS" || written === "DROP" ? { onCommit: written } : {};
 
 /** The temporary table `[schema.]name` names: `pg_temp` is searched before `public`. */
 export const temporaryOf = (
@@ -29,10 +36,10 @@ export const temporaryOf = (
 ): TemporaryTable | undefined =>
   schema === undefined || schema === temporarySchema ? temporaries.get(name) : undefined;
 
-/** `COMMIT` drops the `ON COMMIT DROP` tables. */
+/** `COMMIT` drops the `ON COMMIT DROP` tables; `DELETE ROWS` ones are emptied, which no structure shows. */
 export const endTransaction = (temporaries: Temporaries): void => {
-  for (const [name, { onCommitDrop }] of temporaries) {
-    if (onCommitDrop) {
+  for (const [name, { onCommit }] of temporaries) {
+    if (onCommit === "DROP") {
       temporaries.delete(name);
     }
   }

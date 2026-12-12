@@ -546,3 +546,21 @@ CREATE TABLE t (a integer, g integer GENERATED ALWAYS AS (k(a)) STORED)`;
   );
   assert.deepEqual(result.classes, []);
 });
+
+test("COMMIT empties the ON COMMIT DELETE ROWS temporary tables and keeps the others", () => {
+  const temporary = (clause: string) =>
+    `CREATE TEMP TABLE x (a integer) ${clause}; INSERT INTO x (a) VALUES (1); COMMIT;`;
+  const at = (sql: string) => {
+    const found = flows(sql).filter(
+      (flow) => flow._tag === "DataFlow" && flow.write === "truncate",
+    );
+    return found.map((flow) => (flow as DataFlow).target);
+  };
+  assert.deepEqual(at(temporary("ON COMMIT DELETE ROWS")), [{ name: "x", schema: "pg_temp" }]);
+  assert.deepEqual(at(temporary("ON COMMIT PRESERVE ROWS")), []);
+  assert.deepEqual(at(temporary("")), []);
+  assert.deepEqual(at(temporary("ON COMMIT DROP")), []);
+  assert.deepEqual(at("CREATE TEMP TABLE y ON COMMIT DELETE ROWS AS SELECT 1 AS a; COMMIT;"), [
+    { name: "y", schema: "pg_temp" },
+  ]);
+});

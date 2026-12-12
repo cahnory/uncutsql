@@ -231,6 +231,7 @@ import { tableStatements } from "./model/tables.ts";
 import {
   endTransaction,
   externalTable,
+  onCommitOf,
   temporaryOf,
   temporarySchema,
   temporaryTarget,
@@ -1475,6 +1476,14 @@ const replay = (
           `Table ${identity.schema}.${identity.name} is in schema ${identity.schema}, which no earlier CREATE SCHEMA declares; ${externalHint}`,
         );
       }
+      if (statement.onCommit !== undefined) {
+        report(
+          identity,
+          "InvalidTemporaryTable",
+          `CREATE TABLE ${identity.schema}.${identity.name}: ON COMMIT can only be used on temporary tables`,
+        );
+        return;
+      }
       const properties = tableOptionsOf(statement);
       if ("refusal" in properties) {
         report(
@@ -2458,7 +2467,7 @@ const replay = (
           `Temporary table ${identity.schema}.${identity.name} cannot be in schema ${identity.schema}; PostgreSQL creates it in ${temporarySchema}`,
         );
       }
-      const { table } = tableModel(
+      const modelled = tableModel(
         definition,
         { name: definition.name, schema: temporarySchema },
         (code, message, column) => report(identity, code, message, column),
@@ -2468,6 +2477,12 @@ const replay = (
           scan: (place, node, column) => scan(identity, place, node, column),
         },
       );
+      const properties = tableOptionsOf(definition);
+      if ("refusal" in properties) {
+        report(identity, "IncompatibleChange", `CREATE TABLE ${label}: ${properties.refusal}`);
+        return;
+      }
+      const table = { ...modelled.table, options: properties.options };
       if (foreignKeyReferences(table).length) {
         report(
           identity,
@@ -2486,7 +2501,7 @@ const replay = (
         report(identity, "RelationNameCollision", `Temporary table ${label} is declared twice`);
         return;
       }
-      temporaries.set(definition.name, { onCommitDrop: statement.onCommitDrop === true, table });
+      temporaries.set(definition.name, { ...onCommitOf(statement.onCommit), table });
     };
     /** `DROP TABLE`, whose names read `pg_temp` first. */
     const dropAnyTable = (statement: DropTable) => {
@@ -2772,7 +2787,7 @@ const replay = (
           );
           return;
         }
-        temporaries.set(identity.name, { onCommitDrop: statement.onCommit === "DROP", table });
+        temporaries.set(identity.name, { ...onCommitOf(statement.onCommit), table });
       } else {
         const key = tableKey(identity);
         if (taken(key)) {

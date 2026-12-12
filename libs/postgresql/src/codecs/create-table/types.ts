@@ -144,19 +144,27 @@ export type TableConstraint =
 
 export type TableElement = ColumnDefinition | TableConstraint;
 
-/** `CREATE TEMPORARY TABLE [schema.]name ( element [, …] ) [ON COMMIT DROP]`. */
+/** `ON COMMIT` of a table: what happens to its rows at the end of a transaction. */
+export type OnCommit = "DELETE ROWS" | "DROP" | "PRESERVE ROWS";
+
+/**
+ * `CREATE [GLOBAL | LOCAL] {TEMPORARY | TEMP} TABLE [schema.]name ( element [, …] ) [USING method]
+ * [WITH (…) | WITHOUT OIDS] [ON COMMIT …] [TABLESPACE name]`. `GLOBAL` and `LOCAL`, which
+ * PostgreSQL ignores, are not kept; the storage clauses are those of `table`.
+ */
 export interface CreateTemporaryTable {
   readonly _tag: "CreateTemporaryTable";
   /** `TEMP`, written instead of `TEMPORARY`. */
   readonly keyword?: "TEMP";
-  readonly onCommitDrop?: true;
+  /** Present when written. */
+  readonly onCommit?: OnCommit;
   /** The definition; `ifNotExists` is false. */
   readonly table: CreateTable;
 }
 
 /**
  * `CREATE [UNLOGGED] TABLE [IF NOT EXISTS] [schema.]name ( element [, …] ) [USING method]
- * [WITH (parameter, …) | WITHOUT OIDS] [TABLESPACE name]`. Each optional field is present exactly
+ * [WITH (parameter, …) | WITHOUT OIDS] [ON COMMIT …] [TABLESPACE name]`. Each optional field is present exactly
  * when written.
  */
 export interface CreateTable {
@@ -164,6 +172,8 @@ export interface CreateTable {
   readonly elements: readonly TableElement[];
   readonly ifNotExists: boolean;
   readonly name: string;
+  /** Refused in replay unless the table is temporary. */
+  readonly onCommit?: OnCommit;
   /** At least one parameter when present; never with `withoutOids`. */
   readonly parameters?: readonly StorageParameter[];
   readonly schema?: string;
@@ -207,7 +217,7 @@ export interface CreateTableAs {
   readonly ifNotExists: boolean;
   readonly name: string;
   readonly noData?: true;
-  readonly onCommit?: "DELETE ROWS" | "DROP" | "PRESERVE ROWS";
+  readonly onCommit?: OnCommit;
   /** At least one parameter when present; never with `withoutOids`. */
   readonly parameters?: readonly StorageParameter[];
   readonly persistence?: "TEMP" | "TEMPORARY" | "UNLOGGED";

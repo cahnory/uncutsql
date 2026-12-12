@@ -64,7 +64,6 @@ test("CREATE TABLE reads its trailing clauses in PostgreSQL's order and prints t
     "CREATE TABLE t () WITH (fillfactor = 70) WITHOUT OIDS",
     "CREATE TABLE t () WITH ()",
     "CREATE UNLOGGED TEMP TABLE t ()",
-    "CREATE TABLE t () ON COMMIT DROP",
     "CREATE TABLE t () INHERITS (p)",
   ]) {
     assert.ok(
@@ -241,4 +240,42 @@ test("the model writes its properties back and the canonical model keeps them", 
     "postgresql:tablespace": "fast",
     "postgresql:unlogged": true,
   });
+});
+
+test("a temporary table reads GLOBAL, LOCAL, its trailing clauses and ON COMMIT in order", () => {
+  roundTrip("CREATE TEMPORARY TABLE t ()");
+  roundTrip("CREATE TEMP TABLE t () ON COMMIT PRESERVE ROWS");
+  roundTrip("CREATE TEMP TABLE t () ON COMMIT DELETE ROWS");
+  roundTrip("CREATE TEMP TABLE t () ON COMMIT DROP");
+  roundTrip(
+    "CREATE TEMP TABLE t () USING heap WITH (fillfactor = 70) ON COMMIT DELETE ROWS TABLESPACE pg_default",
+  );
+  roundTrip("CREATE GLOBAL TEMPORARY TABLE t ()", "CREATE TEMPORARY TABLE t ()");
+  roundTrip("CREATE LOCAL TEMP TABLE t ()", "CREATE TEMP TABLE t ()");
+  roundTrip("CREATE TABLE t () ON COMMIT DELETE ROWS");
+  for (const refused of [
+    "CREATE TEMP TABLE t () ON COMMIT DELETE ROWS USING heap",
+    "CREATE TEMP TABLE t () TABLESPACE x ON COMMIT DROP",
+    "CREATE TEMP TABLE t () ON COMMIT",
+    "CREATE TEMP TABLE IF NOT EXISTS t ()",
+    "CREATE GLOBAL TABLE t ()",
+  ]) {
+    assert.ok(
+      Result.isFailure(Effect.runSync(Effect.result(documentCodec.decode(refused)))),
+      refused,
+    );
+  }
+});
+
+test("a non-temporary ON COMMIT is refused in replay", () => {
+  assert.deepEqual(diagnostics("CREATE TABLE t () ON COMMIT DROP"), [
+    "InvalidTemporaryTable: CREATE TABLE public.t: ON COMMIT can only be used on temporary tables",
+  ]);
+});
+
+test("a temporary table is not part of the structure, and its storage parameters are checked", () => {
+  const sql =
+    "CREATE TABLE p (a int); CREATE TEMP TABLE t (a int) WITH (fillfactor = 70) ON COMMIT DELETE ROWS";
+  assert.deepEqual(optionsOf(sql, "t"), undefined);
+  assert.deepEqual(diagnostics("CREATE TEMP TABLE t (a int) WITH (fillfactor = 5)").length, 1);
 });

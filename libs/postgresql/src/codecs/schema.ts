@@ -204,9 +204,11 @@ const anyTableRule = (
         const create = word(cursor);
         const { next } = yield* trivia.decode(create?.next ?? cursor);
         const found = word(next)?.word;
-        return (yield* (found === "temp" || found === "temporary" ? temporary : createTable).decode(
-          cursor,
-        )) as Read<Created>;
+        return (yield* (
+          found === "temp" || found === "temporary" || found === "global" || found === "local"
+            ? temporary
+            : createTable
+        ).decode(cursor)) as Read<Created>;
       }),
     encode: (value) =>
       value._tag === "CreateTemporaryTable"
@@ -375,7 +377,6 @@ export const postgresqlStatementMembers = (codecs: {
   STATEMENT_UPDATE: { codec: codecs.update, modifiers: [], tags: { Update: true } },
   TABLE: {
     codec: anyTableRule(codecs.createTable, codecs.createTableAs, codecs.createTemporaryTable),
-    // Those but TEMP and TEMPORARY are rejected by the CREATE TABLE codec, which names them.
     modifiers: ["global", "local", "temp", "temporary", "unlogged"],
     tags: { CreateTable: true, CreateTableAs: true, CreateTemporaryTable: true },
   },

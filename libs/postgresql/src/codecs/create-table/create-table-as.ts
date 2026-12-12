@@ -40,9 +40,6 @@ const words = {
   local: keyword("LOCAL"),
   noData: phrase("WITH NO DATA"),
   onCommit: phrase("ON COMMIT"),
-  onCommitDelete: phrase("DELETE ROWS"),
-  onCommitDrop: keyword("DROP"),
-  onCommitPreserve: phrase("PRESERVE ROWS"),
   table: keyword("TABLE"),
   tablespace: keyword("TABLESPACE"),
   temp: keyword("TEMP"),
@@ -115,15 +112,7 @@ export const createTableAsRule = ({
             return yield* notThis(cursor);
           }
           const { parameters, using, withoutOids } = yield* storage.read(state);
-          let onCommit: CreateTableAs["onCommit"];
-          if ((yield* take(state, words.onCommit)) !== undefined) {
-            onCommit =
-              (yield* take(state, words.onCommitDrop)) !== undefined
-                ? "DROP"
-                : (yield* take(state, words.onCommitDelete)) !== undefined
-                  ? "DELETE ROWS"
-                  : (yield* need(state, words.onCommitPreserve), "PRESERVE ROWS");
-          }
+          const onCommit = yield* storage.readOnCommit(state);
           const tablespace = yield* storage.readTablespace(state);
           yield* need(state, words.as);
           let source: CreateTableAs["query"];
