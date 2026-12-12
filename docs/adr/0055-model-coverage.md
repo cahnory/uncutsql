@@ -20,7 +20,7 @@
 ## Decision 2 — How it is computed
 
 1. One measure per probe, run in the same pass as parsing, by the dialect's public entry points the CLI uses for `check` (no harness-only path into dialect internals).
-2. The setup is replayed as a schema file, the probe as a one-statement migration on top of it, so data statements get their data flows. Cluster-wide `cleanup` SQL is never read by the dialect.
+2. The setup is replayed as a schema file, the probe as a one-statement migration on top of it, so data statements get their data flows. Cluster-wide `cleanup` SQL is never read by the dialect. When the setup leaves a transaction or a savepoint open (`BEGIN;`, `SAVEPOINT sp;`), the engine runs setup and probe in one session, so the setup and the probe are replayed as one migration document instead: in UncutSQL a transaction never spans files (decided 2026-12-12, MCV-04).
 3. Rejection probes are unchanged: parse only.
 4. The report run stays within a time budget recorded at the first milestone; the measure may cache the replayed setup per form. The budget is in [apps/syntax-coverage/DEVELOPMENT.md](../../apps/syntax-coverage/DEVELOPMENT.md#time-budget).
 

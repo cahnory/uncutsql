@@ -66,7 +66,9 @@ Status: ✅ Done. Both reports render the Modelled figures and lists; the run is
 
 Status: `CREATE TABLE … AS` modelled (MCV-04-1), see [`libs/sqlite/DEVELOPMENT.md`](../../libs/sqlite/DEVELOPMENT.md#create-table--as-mcv-04-1). `IgnoredIfNotExists` counts as refused by design (MCV-04-2, ADR 0055 Decision 1.2 with ADR 0036).
 
-**Acceptance:** the SQLite report shows 100% modelled (refused by design included).
+Decisions 2026-12-12: transaction probes whose setup leaves a transaction or savepoint open replay setup and probe as one migration document (ADR 0055 Decision 2.2). `ATTACH`/`DETACH` and virtual tables wait for a decision on what UncutSQL manages (see Later); their probes and the probes their setups block are out of this milestone.
+
+**Acceptance:** the SQLite report shows 100% modelled (refused by design included), except the `ATTACH`/`DETACH` forms, the virtual table forms and the probes blocked by an `ATTACH` or `CREATE VIRTUAL TABLE` setup.
 
 ### MCV-05 — PostgreSQL defects fixed, figure published
 
@@ -74,7 +76,9 @@ Status: `CREATE TABLE … AS` modelled (MCV-04-1), see [`libs/sqlite/DEVELOPMENT
 - [x] PostgreSQL driver: one native case that runs a migration with `MERGE INTO … WHEN MATCHED THEN DELETE`, `INSERT … RETURNING id`, `WITH d AS (DELETE … RETURNING id) INSERT … SELECT id FROM d` and `SELECT … INTO public.copy` through `apply` and asserts the resulting rows (review note left by the PostgreSQL queries roadmap).
 - [ ] Other sections: no fix here; the report is the backlog of the PostgreSQL roadmaps that follow.
 
-**Acceptance:** the query and data statement sections of the PostgreSQL report are 100% modelled except the ADR 0054 Decision 7 forms; no defect remains in them.
+Decision 2026-12-12: the probes of these sections blocked by setup (`INHERITS`, composite `CREATE TYPE … AS (…)`, `PREPARE`, `DECLARE … CURSOR`) belong to the roadmaps of the setup statements' sections (ADR 0055 Decision 1.4): PostgreSQL tables, types and expressions, operational statements.
+
+**Acceptance:** the query and data statement sections of the PostgreSQL report have no defect and no `NotModelledYet` probe; their remaining non-modelled probes are blocked by setup and listed with the roadmap that owns them.
 
 ### MCV-06 — Documentation, release
 
@@ -85,6 +89,8 @@ Status: `CREATE TABLE … AS` modelled (MCV-04-1), see [`libs/sqlite/DEVELOPMENT
 **Acceptance:** docs describe the measure; checks pass; the roadmap is closed.
 
 ## Later, out of scope
+
+- SQLite `ATTACH`/`DETACH` (ADR 0053 Decision 2: an ADR must decide whether UncutSQL manages attached databases) and virtual tables (object kind in core, columns per module, diff and generation). Awaiting the user's decision; a SQLite roadmap follows it.
 
 - Model coverage for experimental dialects.
 - Weighting forms by usage (corpus frequency) instead of equally.
