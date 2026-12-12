@@ -228,6 +228,19 @@ const builtinTypes = [
   "timestamp",
   "timestamptz",
   "interval",
+  "int4range",
+  "int8range",
+  "numrange",
+  "tsrange",
+  "tstzrange",
+  "daterange",
+  "int4multirange",
+  "int8multirange",
+  "nummultirange",
+  "tsmultirange",
+  "tstzmultirange",
+  "datemultirange",
+  "tsvector",
 ];
 
 const labelOf = (item: CostItem) =>

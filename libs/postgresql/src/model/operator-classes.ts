@@ -253,8 +253,9 @@ const textCoercible: ReadonlySet<string> = new Set(["character varying", "citext
 
 /**
  * The built-in class PostgreSQL picks for a column of `type` without a written class, or
- * `undefined` when the method has no built-in one for it. An array uses the `anyarray` class, and `character varying` the
- * `text` one, to which it is binary coercible.
+ * `undefined` when the method has no built-in one for it. An array uses the `anyarray` class, a range type the `anyrange` one,
+ * a multirange type the `anymultirange` one, and `character varying` the `text` one, to which it
+ * is binary coercible.
  */
 export const defaultOperatorClass = (method: string, type: DataType): string | undefined => {
   const input =
@@ -264,7 +265,11 @@ export const defaultOperatorClass = (method: string, type: DataType): string | u
         ? "anyenum"
         : type.name === "character varying"
           ? "text"
-          : type.name;
+          : type.schema === undefined && type.name.endsWith("multirange")
+            ? "anymultirange"
+            : type.schema === undefined && type.name.endsWith("range")
+              ? "anyrange"
+              : type.name;
   return Object.entries(classesOf(method)).find(
     ([, [found, isDefault]]) => isDefault && found === input,
   )?.[0];

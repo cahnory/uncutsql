@@ -767,12 +767,20 @@ const typeNames: Readonly<Record<DataTypeName, true>> = {
   character: true,
   "character varying": true,
   date: true,
+  datemultirange: true,
+  daterange: true,
   "double precision": true,
+  int4multirange: true,
+  int4range: true,
+  int8multirange: true,
+  int8range: true,
   integer: true,
   interval: true,
   json: true,
   jsonb: true,
   numeric: true,
+  nummultirange: true,
+  numrange: true,
   real: true,
   smallint: true,
   text: true,
@@ -780,11 +788,16 @@ const typeNames: Readonly<Record<DataTypeName, true>> = {
   "timestamp with time zone": true,
   "time without time zone": true,
   "time with time zone": true,
+  tsmultirange: true,
+  tsrange: true,
+  tstzmultirange: true,
+  tstzrange: true,
+  tsvector: true,
   uuid: true,
 };
 
 const formattedType =
-  /^([a-z]+(?: [a-z]+)*?)(?:\((\d+)(?:,(\d+))?\))?((?: with| without) time zone)?$/;
+  /^([a-z][a-z0-9]*(?: [a-z]+)*?)(?:\((\d+)(?:,(\d+))?\))?((?: with| without) time zone)?$/;
 
 /**
  * The canonical data type of a `format_type` result and `attndims`, or `undefined` outside the

@@ -19,23 +19,23 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | Rank | Form                              | Schemas | Occurrences |
 | ---- | --------------------------------- | ------- | ----------- |
 | 1    | `DO`                              | 4       | 115         |
-| 2    | `model: UndeclaredTable`          | 3       | 116         |
-| 3    | `window function`                 | 3       | 9           |
+| 2    | `window function`                 | 3       | 9           |
+| 3    | `model: UndeclaredTable`          | 2       | 40          |
 | 4    | `model: UndeclaredType`           | 2       | 17          |
 | 5    | `DROP TRIGGER`                    | 2       | 3           |
 | 6    | `model: DuplicateFunction`        | 2       | 3           |
 | 7    | `PARTITION BY`                    | 1       | 43          |
 | 8    | `AT TIME ZONE`                    | 1       | 14          |
-| 9    | `CREATE FUNCTION`                 | 1       | 2           |
-| 10   | `EXCLUDE`                         | 1       | 2           |
-| 11   | `model: UndeclaredIndex`          | 1       | 2           |
-| 12   | `CREATE TYPE … AS RANGE`          | 1       | 1           |
-| 13   | `DROP FUNCTION`                   | 1       | 1           |
-| 14   | `UPDATE`                          | 1       | 1           |
-| 15   | `model: DuplicateTrigger`         | 1       | 1           |
-| 16   | `model: NameTooLong`              | 1       | 1           |
-| 17   | `model: UnboundSequenceReference` | 1       | 1           |
-| 18   | `tsvector`                        | 1       | 1           |
+| 9    | `model: UndeclaredOperatorClass`  | 1       | 14          |
+| 10   | `CREATE FUNCTION`                 | 1       | 2           |
+| 11   | `EXCLUDE`                         | 1       | 2           |
+| 12   | `model: UndeclaredIndex`          | 1       | 2           |
+| 13   | `CREATE TYPE … AS RANGE`          | 1       | 1           |
+| 14   | `DROP FUNCTION`                   | 1       | 1           |
+| 15   | `UPDATE`                          | 1       | 1           |
+| 16   | `model: DuplicateTrigger`         | 1       | 1           |
+| 17   | `model: NameTooLong`              | 1       | 1           |
+| 18   | `model: UnboundSequenceReference` | 1       | 1           |
 
 ## Blocking forms: pg_dump
 
@@ -44,8 +44,8 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | Rank | Form                                      | Schemas | Occurrences |
 | ---- | ----------------------------------------- | ------- | ----------- |
 | 1    | `model: NotModelledYet`                   | 5       | 5           |
-| 2    | `model: UndeclaredTable`                  | 3       | 115         |
-| 3    | `model: UndeclaredType`                   | 2       | 14          |
+| 2    | `model: UndeclaredTable`                  | 3       | 104         |
+| 3    | `model: UndeclaredType`                   | 2       | 15          |
 | 4    | `model: UndeclaredFunction`               | 2       | 6           |
 | 5    | `CREATE TABLE`                            | 2       | 3           |
 | 6    | `ALTER TABLE … ATTACH PARTITION`          | 1       | 55          |
@@ -68,7 +68,6 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | 23   | `bit`                                     | 1       | 1           |
 | 24   | `model: UnknownExtension`                 | 1       | 1           |
 | 25   | `model: UnsupportedMaterializedViewIndex` | 1       | 1           |
-| 26   | `tsvector`                                | 1       | 1           |
 
 ## Blocking forms: Overall
 
@@ -76,10 +75,10 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 
 | Rank | Form                                      | Schemas | Occurrences |
 | ---- | ----------------------------------------- | ------- | ----------- |
-| 1    | `model: UndeclaredTable`                  | 6       | 231         |
+| 1    | `model: UndeclaredTable`                  | 5       | 144         |
 | 2    | `model: NotModelledYet`                   | 5       | 5           |
 | 3    | `DO`                                      | 4       | 115         |
-| 4    | `model: UndeclaredType`                   | 4       | 31          |
+| 4    | `model: UndeclaredType`                   | 4       | 32          |
 | 5    | `window function`                         | 3       | 9           |
 | 6    | `PARTITION BY`                            | 2       | 44          |
 | 7    | `CREATE FUNCTION`                         | 2       | 8           |
@@ -87,11 +86,11 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | 9    | `CREATE TABLE`                            | 2       | 3           |
 | 10   | `DROP TRIGGER`                            | 2       | 3           |
 | 11   | `model: DuplicateFunction`                | 2       | 3           |
-| 12   | `tsvector`                                | 2       | 2           |
-| 13   | `ALTER TABLE … ATTACH PARTITION`          | 1       | 55          |
-| 14   | `regconfig`                               | 1       | 21          |
-| 15   | `model: AlterTableTargetNotTable`         | 1       | 20          |
-| 16   | `AT TIME ZONE`                            | 1       | 14          |
+| 12   | `ALTER TABLE … ATTACH PARTITION`          | 1       | 55          |
+| 13   | `regconfig`                               | 1       | 21          |
+| 14   | `model: AlterTableTargetNotTable`         | 1       | 20          |
+| 15   | `AT TIME ZONE`                            | 1       | 14          |
+| 16   | `model: UndeclaredOperatorClass`          | 1       | 14          |
 | 17   | `CREATE POLICY`                           | 1       | 12          |
 | 18   | `model: UndeclaredSequenceOwner`          | 1       | 7           |
 | 19   | `CREATE EVENT TRIGGER`                    | 1       | 6           |
@@ -146,9 +145,9 @@ Session and ownership forms (`SET`, `set_config`, `OWNER TO`, `GRANT`, `REVOKE`,
 | hatchet             | ddl     | application | MIT          | 15          | 637        | 48       | no       | valid on 18.7                                                                                      | omissions on 18.7: 181 unsupported, 5 dependent               |
 | hoppscotch          | ddl     | prisma      | MIT          | 15          | 125        | 21       | no       | valid on 18.7                                                                                      | round-trips on 18.7                                           |
 | nextjs-saas-starter | ddl     | drizzle     | MIT          | 16          | 11         | 6        | no       | valid on 18.7                                                                                      | round-trips on 18.7                                           |
-| pagila              | pg_dump | other       | PostgreSQL   | 12.11       | 388        | 88       | no       | unverified on 18.7: extension "vector" not available on the server                                 | not checked                                                   |
+| pagila              | pg_dump | other       | PostgreSQL   | 12.11       | 388        | 87       | no       | unverified on 18.7: extension "vector" not available on the server                                 | not checked                                                   |
 | supabase-postgres   | pg_dump | other       | PostgreSQL   | 17.12       | 80         | 27       | no       | unverified on 18.7: extension "supabase_vault" not available on the server                         | not checked                                                   |
 | temporal            | ddl     | application | MIT          | 12          | 43         | 0        | yes      | valid on 18.7                                                                                      | round-trips on 18.7                                           |
-| temporal-visibility | ddl     | application | MIT          | 12          | 79         | 2        | no       | valid on 18.7                                                                                      | omissions on 18.7: 1 unsupported, 76 dependent                |
+| temporal-visibility | ddl     | application | MIT          | 12          | 79         | 1        | no       | valid on 18.7                                                                                      | omissions on 18.7: 1 unsupported, 76 dependent                |
 | umami               | ddl     | prisma      | MIT          | 15          | 216        | 2        | no       | valid on 18.7                                                                                      | omissions on 18.7: 5 unsupported                              |
 | vercel-ai-chatbot   | ddl     | drizzle     | Apache-2.0   | unspecified | 7          | 0        | yes      | valid on 18.7                                                                                      | round-trips on 18.7                                           |

@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **32.6%**. Of 1856 forms, 583 are covered, 46 partial and 1227 missing; 1172 of 3989 probes parse.
+Coverage: **33.3%**. Of 1856 forms, 596 are covered, 46 partial and 1214 missing; 1185 of 3989 probes parse.
 
-Modelled: **26.7%**. Of 3989 probes, 1000 are modelled, 0 refused by design, 0 not modelled yet, 172 blocked by setup and 0 defects; 2817 do not parse.
+Modelled: **27.4%**. Of 3989 probes, 1019 are modelled, 0 refused by design, 0 not modelled yet, 166 blocked by setup and 0 defects; 2804 do not parse.
 
 Rejection probes: the dialect refuses 49 of 49.
 
@@ -27,7 +27,7 @@ Model defects: none.
 | [ALTER TABLE: storage and ownership](#alter-table-storage-and-ownership) | 76.5% | 17 | 13 | 0 | 4 | 30 / 34 | 64.7% | 22 / 34 | 0 | 0 | 8 | 0 |
 | [ALTER TABLE: partitions](#alter-table-partitions) | 0.0% | 5 | 0 | 0 | 5 | 0 / 9 | 0.0% | 0 / 9 | 0 | 0 | 0 | 0 |
 | [DROP TABLE](#drop-table) | 100.0% | 3 | 3 | 0 | 0 | 7 / 7 | 100.0% | 7 / 7 | 0 | 0 | 0 | 0 |
-| [CREATE INDEX](#create-index) | 60.6% | 18 | 9 | 3 | 6 | 27 / 41 | 55.1% | 21 / 41 | 0 | 0 | 6 | 0 |
+| [CREATE INDEX](#create-index) | 60.6% | 18 | 9 | 3 | 6 | 27 / 41 | 60.6% | 27 / 41 | 0 | 0 | 0 | 0 |
 | [ALTER INDEX and DROP INDEX](#alter-index-and-drop-index) | 33.3% | 12 | 4 | 0 | 8 | 9 / 25 | 33.3% | 9 / 25 | 0 | 0 | 0 | 0 |
 | [Views](#views) | 12.0% | 18 | 2 | 1 | 15 | 5 / 47 | 12.0% | 5 / 47 | 0 | 0 | 0 | 0 |
 | [Materialized views](#materialized-views) | 15.4% | 27 | 4 | 1 | 22 | 8 / 57 | 15.4% | 8 / 57 | 0 | 0 | 0 | 0 |
@@ -113,8 +113,8 @@ Model defects: none.
 | [Array and range operators](#array-and-range-operators) | 47.1% | 17 | 8 | 0 | 9 | 12 / 24 | 0.0% | 0 / 24 | 0 | 0 | 12 | 0 |
 | [XML functions and predicates](#xml-functions-and-predicates) | 7.9% | 19 | 1 | 1 | 17 | 2 / 42 | 5.3% | 1 / 42 | 0 | 0 | 1 | 0 |
 | [SQL/JSON](#sqljson) | 0.0% | 37 | 0 | 0 | 37 | 0 / 139 | 0.0% | 0 / 139 | 0 | 0 | 0 | 0 |
-| [Data types](#data-types) | 41.4% | 122 | 50 | 1 | 71 | 71 / 160 | 41.4% | 71 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 32.6% | 1856 | 583 | 46 | 1227 | 1172 / 3989 | 26.7% | 1000 / 3989 | 0 | 0 | 172 | 0 |
+| [Data types](#data-types) | 52.0% | 122 | 63 | 1 | 58 | 84 / 160 | 52.0% | 84 / 160 | 0 | 0 | 0 | 0 |
+| **All** | 33.3% | 1856 | 596 | 46 | 1214 | 1185 / 3989 | 27.4% | 1019 / 3989 | 0 | 0 | 166 | 0 |
 
 ## CREATE TABLE
 
@@ -581,7 +581,7 @@ Model defects: none.
 | [CREATE INDEX CONCURRENTLY](https://www.postgresql.org/docs/18/sql-createindex.html#SQL-CREATEINDEX-CONCURRENTLY) | partial | 2 / 3 | partial | 2 / 3 |
 | [CREATE INDEX IF NOT EXISTS](https://www.postgresql.org/docs/18/sql-createindex.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE INDEX … ON ONLY](https://www.postgresql.org/docs/18/sql-createindex.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE INDEX … USING method](https://www.postgresql.org/docs/18/sql-createindex.html) | covered | 6 / 6 | not modelled | 0 / 6 |
+| [CREATE INDEX … USING method](https://www.postgresql.org/docs/18/sql-createindex.html) | covered | 6 / 6 | modelled | 6 / 6 |
 | [CREATE INDEX … ( expression )](https://www.postgresql.org/docs/18/sql-createindex.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [CREATE INDEX … COLLATE](https://www.postgresql.org/docs/18/sql-createindex.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE INDEX … opclass](https://www.postgresql.org/docs/18/sql-createindex.html) | covered | 2 / 2 | modelled | 2 / 2 |
@@ -611,17 +611,6 @@ Model defects: none.
 - CREATE INDEX … WITH ( storage_parameter ): `CREATE INDEX rel_t_i ON rel_t (a) WITH (deduplicate_items)`
 - CREATE INDEX … TABLESPACE: `CREATE INDEX rel_t_i ON rel_t (a) TABLESPACE pg_default`
 - CREATE INDEX with every clause: `CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS rel_t_i ON rel_t USING btree (a DESC NULLS LAST) INCLUDE (b) NULLS NOT DISTINCT WITH (fillfactor = 70) TABLESPACE pg_default WHERE a > 0`
-
-</details>
-
-<details><summary>Probes blocked by setup</summary>
-
-- CREATE INDEX … USING method: `CREATE INDEX rel_t_i ON rel_t USING btree (a)` — Expected built-in type name (type int4range is not supported yet) at 1:34, found "int4range, v int"
-- CREATE INDEX … USING method: `CREATE INDEX rel_t_i ON rel_t USING hash (a)` — Expected built-in type name (type int4range is not supported yet) at 1:34, found "int4range, v int"
-- CREATE INDEX … USING method: `CREATE INDEX rel_t_i ON rel_t USING brin (a)` — Expected built-in type name (type int4range is not supported yet) at 1:34, found "int4range, v int"
-- CREATE INDEX … USING method: `CREATE INDEX rel_t_i ON rel_t USING gist (r)` — Expected built-in type name (type int4range is not supported yet) at 1:34, found "int4range, v int"
-- CREATE INDEX … USING method: `CREATE INDEX rel_t_i ON rel_t USING spgist (r)` — Expected built-in type name (type int4range is not supported yet) at 1:34, found "int4range, v int"
-- CREATE INDEX … USING method: `CREATE INDEX rel_t_i ON rel_t USING gin (v)` — Expected built-in type name (type int4range is not supported yet) at 1:34, found "int4range, v int"
 
 </details>
 
@@ -5821,7 +5810,7 @@ Model defects: none.
 | [bit](https://www.postgresql.org/docs/18/datatype-bit.html) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [bit varying](https://www.postgresql.org/docs/18/datatype-bit.html) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [varbit](https://www.postgresql.org/docs/18/datatype-bit.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [tsvector](https://www.postgresql.org/docs/18/datatype-textsearch.html#DATATYPE-TSVECTOR) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [tsvector](https://www.postgresql.org/docs/18/datatype-textsearch.html#DATATYPE-TSVECTOR) | covered | 1 / 1 | modelled | 1 / 1 |
 | [tsquery](https://www.postgresql.org/docs/18/datatype-textsearch.html#DATATYPE-TSQUERY) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [uuid](https://www.postgresql.org/docs/18/datatype-uuid.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [xml](https://www.postgresql.org/docs/18/datatype-xml.html) | missing | 0 / 1 | not modelled | 0 / 1 |
@@ -5833,18 +5822,18 @@ Model defects: none.
 | [type[][] (multidimensional)](https://www.postgresql.org/docs/18/arrays.html#ARRAYS-DECLARATION) | covered | 2 / 2 | modelled | 2 / 2 |
 | [type ARRAY](https://www.postgresql.org/docs/18/arrays.html#ARRAYS-DECLARATION) | covered | 2 / 2 | modelled | 2 / 2 |
 | [type ARRAY[n]](https://www.postgresql.org/docs/18/arrays.html#ARRAYS-DECLARATION) | covered | 1 / 1 | modelled | 1 / 1 |
-| [int4range](https://www.postgresql.org/docs/18/rangetypes.html#RANGETYPES-BUILTIN) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [int8range](https://www.postgresql.org/docs/18/rangetypes.html#RANGETYPES-BUILTIN) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [numrange](https://www.postgresql.org/docs/18/rangetypes.html#RANGETYPES-BUILTIN) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [tsrange](https://www.postgresql.org/docs/18/rangetypes.html#RANGETYPES-BUILTIN) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [tstzrange](https://www.postgresql.org/docs/18/rangetypes.html#RANGETYPES-BUILTIN) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [daterange](https://www.postgresql.org/docs/18/rangetypes.html#RANGETYPES-BUILTIN) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [int4multirange](https://www.postgresql.org/docs/18/rangetypes.html#RANGETYPES-BUILTIN) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [int8multirange](https://www.postgresql.org/docs/18/rangetypes.html#RANGETYPES-BUILTIN) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [nummultirange](https://www.postgresql.org/docs/18/rangetypes.html#RANGETYPES-BUILTIN) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [tsmultirange](https://www.postgresql.org/docs/18/rangetypes.html#RANGETYPES-BUILTIN) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [tstzmultirange](https://www.postgresql.org/docs/18/rangetypes.html#RANGETYPES-BUILTIN) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [datemultirange](https://www.postgresql.org/docs/18/rangetypes.html#RANGETYPES-BUILTIN) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [int4range](https://www.postgresql.org/docs/18/rangetypes.html#RANGETYPES-BUILTIN) | covered | 1 / 1 | modelled | 1 / 1 |
+| [int8range](https://www.postgresql.org/docs/18/rangetypes.html#RANGETYPES-BUILTIN) | covered | 1 / 1 | modelled | 1 / 1 |
+| [numrange](https://www.postgresql.org/docs/18/rangetypes.html#RANGETYPES-BUILTIN) | covered | 1 / 1 | modelled | 1 / 1 |
+| [tsrange](https://www.postgresql.org/docs/18/rangetypes.html#RANGETYPES-BUILTIN) | covered | 1 / 1 | modelled | 1 / 1 |
+| [tstzrange](https://www.postgresql.org/docs/18/rangetypes.html#RANGETYPES-BUILTIN) | covered | 1 / 1 | modelled | 1 / 1 |
+| [daterange](https://www.postgresql.org/docs/18/rangetypes.html#RANGETYPES-BUILTIN) | covered | 1 / 1 | modelled | 1 / 1 |
+| [int4multirange](https://www.postgresql.org/docs/18/rangetypes.html#RANGETYPES-BUILTIN) | covered | 1 / 1 | modelled | 1 / 1 |
+| [int8multirange](https://www.postgresql.org/docs/18/rangetypes.html#RANGETYPES-BUILTIN) | covered | 1 / 1 | modelled | 1 / 1 |
+| [nummultirange](https://www.postgresql.org/docs/18/rangetypes.html#RANGETYPES-BUILTIN) | covered | 1 / 1 | modelled | 1 / 1 |
+| [tsmultirange](https://www.postgresql.org/docs/18/rangetypes.html#RANGETYPES-BUILTIN) | covered | 1 / 1 | modelled | 1 / 1 |
+| [tstzmultirange](https://www.postgresql.org/docs/18/rangetypes.html#RANGETYPES-BUILTIN) | covered | 1 / 1 | modelled | 1 / 1 |
+| [datemultirange](https://www.postgresql.org/docs/18/rangetypes.html#RANGETYPES-BUILTIN) | covered | 1 / 1 | modelled | 1 / 1 |
 | [oid](https://www.postgresql.org/docs/18/datatype-oid.html) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [regclass](https://www.postgresql.org/docs/18/datatype-oid.html) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [regcollation](https://www.postgresql.org/docs/18/datatype-oid.html) | missing | 0 / 1 | not modelled | 0 / 1 |
@@ -5916,22 +5905,9 @@ Model defects: none.
 - bit varying: `CREATE TABLE ex_t (c bit varying(8));`
 - varbit: `CREATE TABLE ex_t (c varbit);`
 - varbit: `CREATE TABLE ex_t (c varbit(8));`
-- tsvector: `CREATE TABLE ex_t (c tsvector);`
 - tsquery: `CREATE TABLE ex_t (c tsquery);`
 - xml: `CREATE TABLE ex_t (c xml);`
 - jsonpath: `CREATE TABLE ex_t (c jsonpath);`
-- int4range: `CREATE TABLE ex_t (c int4range);`
-- int8range: `CREATE TABLE ex_t (c int8range);`
-- numrange: `CREATE TABLE ex_t (c numrange);`
-- tsrange: `CREATE TABLE ex_t (c tsrange);`
-- tstzrange: `CREATE TABLE ex_t (c tstzrange);`
-- daterange: `CREATE TABLE ex_t (c daterange);`
-- int4multirange: `CREATE TABLE ex_t (c int4multirange);`
-- int8multirange: `CREATE TABLE ex_t (c int8multirange);`
-- nummultirange: `CREATE TABLE ex_t (c nummultirange);`
-- tsmultirange: `CREATE TABLE ex_t (c tsmultirange);`
-- tstzmultirange: `CREATE TABLE ex_t (c tstzmultirange);`
-- datemultirange: `CREATE TABLE ex_t (c datemultirange);`
 - oid: `CREATE TABLE ex_t (c oid);`
 - regclass: `CREATE TABLE ex_t (c regclass);`
 - regcollation: `CREATE TABLE ex_t (c regcollation);`

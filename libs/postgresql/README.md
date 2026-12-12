@@ -339,8 +339,11 @@ A trigger name is unique per table or view. Limits:
 
 **Types.** The built-in types `smallint`, `integer`, `bigint`, `real`, `double precision`,
 `numeric`, `boolean`, `text`, `character varying`, `character`, `bytea`, `uuid`, `json`,
-`jsonb`, `date`, `time`, `timestamp` (with or without time zone) and `interval`, under their
-usual aliases (`int`, `int8`, `varchar`, `timestamptz`, …), and arrays of them. The types of a
+`jsonb`, `date`, `time`, `timestamp` (with or without time zone), `interval`, `tsvector`, the six
+range types (`int4range`, `int8range`, `numrange`, `tsrange`, `tstzrange`, `daterange`) and the six
+multirange types (`int4multirange`, …), under their usual aliases (`int`, `int8`, `varchar`,
+`timestamptz`, …), and arrays of them. Range, multirange and `tsvector` columns generate as
+`string`; their literals, operators and functions are not supported yet. The types of a
 declared extension, such as `citext`, `hstore` or `vector(1536)`, are described under
 [Extensions](#extensions).
 

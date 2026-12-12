@@ -136,7 +136,12 @@ const typeOf = (domain: SemanticValueDomain): DataType | undefined => {
       return { name: domain.precision?.digits === 24 ? "real" : "double precision" };
     }
     case "text": {
-      return { name: label === "uuid" ? "uuid" : "text" };
+      return {
+        name:
+          label === "uuid" || (label !== undefined && Object.hasOwn(columnTypeDomains, label))
+            ? (label as DataTypeName)
+            : "text",
+      };
     }
     case "time": {
       return {

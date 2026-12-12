@@ -163,6 +163,30 @@ const failure = async (text: string): Promise<string> =>
     return result.message;
   });
 
+native("range, multirange and tsvector columns introspect to the declared model", async () => {
+  const types = [
+    "int4range",
+    "int8range",
+    "numrange",
+    "tsrange",
+    "tstzrange",
+    "daterange",
+    "int4multirange",
+    "int8multirange",
+    "nummultirange",
+    "tsmultirange",
+    "tstzmultirange",
+    "datemultirange",
+    "tsvector",
+  ];
+  const text = `CREATE TABLE rel_t (a integer, ${types
+    .flatMap((type, index) => [`c${index} ${type}`, `d${index} ${type}[]`])
+    .join(", ")});`;
+  const { model } = await live(text);
+  assert.deepEqual(model, declared(text));
+  assert.equal(JSON.stringify(model).includes('"tsvector"'), true);
+});
+
 test("the valid fixture corpus is not empty", () => {
   assert.ok(valid.length >= 5, String(valid.length));
 });

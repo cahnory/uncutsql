@@ -61,7 +61,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class T1,T2,T3 done
-    class T4 active
+    class T4,T5 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -130,6 +130,7 @@ PGT-04-6 parses, replays, models and writes back trigger states and gives them t
 
 ### PGT-05 — Constraints: validity, enforcement, `EXCLUDE`, temporal keys
 
+- [x] PGT-05-1: the six range types, the six multirange types and `tsvector` are built-in column types (ADR 0056 settled question 1): labelled text domain of any content (`anything`), `string` in codegen, storage `EXTENDED`; no casts between them, so a retype needs `USING`. The coverage report lists them as covered and modelled.
 - [ ] `NOT VALID` on `ADD CHECK`, `FOREIGN KEY` and `NOT NULL`; `VALIDATE CONSTRAINT`; `[NOT] ENFORCED` on column and table constraints; `ALTER CONSTRAINT … [NOT] DEFERRABLE`, `INITIALLY`, `[NOT] ENFORCED`, `[NO] INHERIT`. Recorded as constraint properties; `generate` writes them (Decision 2.4).
 - [ ] Data and fit checks never assume a `NOT VALID` or `NOT ENFORCED` constraint holds for existing rows; a `NOT ENFORCED` foreign key adds no side write; cost preview gives no scan for `NOT VALID` and a scan for `VALIDATE` (Decision 8).
 - [ ] Table-level `NOT NULL column`, named, with `NO INHERIT`; `CHECK … NO INHERIT` (recorded; inheritance effect at PGT-07).

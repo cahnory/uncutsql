@@ -75,6 +75,14 @@ const uuid = {
   kind: "text",
   maxLength: 36,
 } as const satisfies SemanticValueDomain;
+/**
+ * The range, multirange and `tsvector` types: a text of any content, as drivers return it,
+ * labelled so that no other type passes for one of them and none of them for another.
+ */
+const textual = (name: string): SemanticValueDomain => ({
+  class: `postgresql:${name}`,
+  kind: "text",
+});
 const opaque = { kind: "opaque" } as const satisfies SemanticValueDomain;
 
 /** A type with fractional seconds, labelled so that none passes for another (ADR 0048). */
@@ -93,7 +101,13 @@ export const columnTypeDomains = {
   character: bounded,
   "character varying": bounded,
   date: fixed(date),
+  datemultirange: fixed(textual("datemultirange")),
+  daterange: fixed(textual("daterange")),
   "double precision": fixed(doublePrecision),
+  int4multirange: fixed(textual("int4multirange")),
+  int4range: fixed(textual("int4range")),
+  int8multirange: fixed(textual("int8multirange")),
+  int8range: fixed(textual("int8range")),
   integer: fixed(integer),
   interval: temporal("opaque", "interval"),
   json: fixed(json),
@@ -111,6 +125,8 @@ export const columnTypeDomains = {
             scale: modifiers[1] ?? 0,
           },
         },
+  nummultirange: fixed(textual("nummultirange")),
+  numrange: fixed(textual("numrange")),
   real: fixed(real),
   smallint: fixed(smallint),
   text: fixed(text),
@@ -118,6 +134,11 @@ export const columnTypeDomains = {
   "timestamp with time zone": temporal("timestamp", "timestamptz"),
   "time without time zone": temporal("time", "time"),
   "time with time zone": temporal("time", "timetz"),
+  tsmultirange: fixed(textual("tsmultirange")),
+  tsrange: fixed(textual("tsrange")),
+  tstzmultirange: fixed(textual("tstzmultirange")),
+  tstzrange: fixed(textual("tstzrange")),
+  tsvector: fixed(textual("tsvector")),
   uuid: fixed(uuid),
 } satisfies Record<DataTypeName, DomainOf>;
 

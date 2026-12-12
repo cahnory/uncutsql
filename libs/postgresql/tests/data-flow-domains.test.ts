@@ -300,6 +300,18 @@ test("fractional seconds, time zones, jsonb and uuid are distinguished", () => {
   assert.equal(pair("uuid", "text"), "Fits");
 });
 
+test("range, multirange and tsvector values are text of any content under their own label", () => {
+  for (const type of ["int4range", "tstzrange", "int8multirange", "tsvector"]) {
+    assert.equal(pair(type, type), "Fits", type);
+    assert.equal(pair("text", type), "MayNotFit", type);
+    assert.equal(pair(type, "text"), "Fits", type);
+  }
+  assert.equal(pair("int4range", "int8range"), "MayNotFit");
+  assert.equal(pair("int4range", "int4multirange"), "MayNotFit");
+  assert.equal(pair("tsvector", "int4range"), "MayNotFit");
+  assert.equal(pair("uuid", "tsvector"), "MayNotFit");
+});
+
 test("time, timestamp and uuid literals state their class and digits", () => {
   const literal = (type: string, written: string) => {
     const statement = lastFlow(`CREATE TABLE u (v ${type}); UPDATE u SET v = '${written}';`);

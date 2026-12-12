@@ -124,6 +124,21 @@ const spellings: readonly (readonly [string, DataType])[] = [
   ["timestamptz(6)", { modifiers: [6], name: "timestamp with time zone" }],
   ["interval", { name: "interval" }],
   ["interval(4)", { modifiers: [4], name: "interval" }],
+  ...[
+    "int4range",
+    "int8range",
+    "numrange",
+    "tsrange",
+    "tstzrange",
+    "daterange",
+    "int4multirange",
+    "int8multirange",
+    "nummultirange",
+    "tsmultirange",
+    "tstzmultirange",
+    "datemultirange",
+    "tsvector",
+  ].map((name): readonly [string, DataType] => [name, { name } as DataType]),
 ];
 
 const arrays: readonly (readonly [string, DataType])[] = [
@@ -137,6 +152,8 @@ const arrays: readonly (readonly [string, DataType])[] = [
   ["int ARRAY", { dimensions: 1, name: "integer" }],
   ["varchar(5) array[7]", { dimensions: 1, modifiers: [5], name: "character varying" }],
   ["double precision ARRAY", { dimensions: 1, name: "double precision" }],
+  ["int4range[]", { dimensions: 1, name: "int4range" }],
+  ["tsvector[2]", { dimensions: 1, name: "tsvector" }],
 ];
 
 const accepted = [...spellings, ...arrays];
@@ -251,7 +268,7 @@ test("out-of-scope built-in names are committed errors", () => {
     "polygon",
     "bit",
     "varbit",
-    "tsvector",
+    "tsquery",
     "xml",
     "oid",
     "regclass",
@@ -328,8 +345,8 @@ test("built-in names do not read as user types", () => {
     ["inet", 0, "built-in type name (type inet is not supported yet)"],
     ["money[]", 0, "built-in type name (type money is not supported yet)"],
     ["_int4", 0, "built-in type name (type _int4 is not supported yet)"],
-    ["int4range", 0, "built-in type name (type int4range is not supported yet)"],
-    ['"tsvector"', 0, "built-in type name (type tsvector is not supported yet)"],
+    ["tsquery", 0, "built-in type name (type tsquery is not supported yet)"],
+    ['"tsquery"', 0, "built-in type name (type tsquery is not supported yet)"],
     ['"char"', 0, "built-in type name (type char is not supported yet)"],
     ["pg_catalog.int4", 0, "built-in type name (type pg_catalog.int4 is not supported yet)"],
   ] as const) {

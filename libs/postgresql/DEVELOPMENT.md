@@ -186,7 +186,7 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
     supported)`, replacing `(an operator class is not supported)`. The model term stores
       `opclass` unqualified, except a class PostgreSQL would pick anyway: for a column term, the
       default for its type and the method (`defaultOperatorClass`: `anyarray` for arrays, `text`
-      for `character varying`); for an expression term, any default class outside
+      for `character varying`, `anyrange` and `anymultirange` for the range types); for an expression term, any default class outside
       `ambiguousDefaults` (`bpchar_ops`, `oid_ops` and their BRIN minmax forms, which PostgreSQL
       also accepts on `text` or `integer` and then writes). The native suite checks both rules
       against `pg_get_indexdef` for every supported type. A class of another method is an
