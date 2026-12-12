@@ -2653,24 +2653,49 @@ service; the other actions apply. Native checks: `tests/native/alter-table-actio
 
 ## Drops: IF EXISTS, lists, RESTRICT and CASCADE (ADR 0056 Decision 9, PGT-02)
 
-`DROP TABLE [IF EXISTS] name [, …] [RESTRICT]` and `DROP INDEX [CONCURRENTLY] [IF EXISTS] name [, …]
-[RESTRICT]`. `RESTRICT` is the default behavior: it is read and not kept. `CASCADE` stays "not supported
-yet" until PGT-02-5; the other DROP statements keep `rejectIfExists` and `rejectTail`.
+`DROP TABLE [IF EXISTS] name [, …] [CASCADE | RESTRICT]`, `DROP INDEX [CONCURRENTLY] [IF EXISTS] name
+[, …] [CASCADE | RESTRICT]`, and `ALTER TABLE … DROP COLUMN` / `DROP CONSTRAINT` with `CASCADE` or
+`RESTRICT`. `RESTRICT` is the default behavior: it is read and not kept; `cascade?: true` is kept (the
+`Truncate` precedent). `CASCADE` of the other DROP statements stays "not supported yet"
+(`rejectIfExists`, `rejectTail`).
 
 **Replay.** A list is checked together, all or none; dependents inside the list do not hold the drop
 back (`dropTables`, `dropIndexes` in `model/alterations.ts`; a foreign key still needs a key that no
 index of the list removes). With `IF EXISTS` a name that nothing has is skipped and the rest are
 dropped; another kind of relation is still `WrongObjectKind`, and the index of a constraint is still
-`DependentObject`. Temporary tables go through `dropAnyTable`. `DROP INDEX CONCURRENTLY` of several
-indexes is `IncompatibleChange` with PostgreSQL's message (`RemoveRelations`, SQLSTATE 0A000), also with
-`IF EXISTS`; `CONCURRENTLY IF EXISTS` of one index replays as `DROP INDEX CONCURRENTLY`. The driver
-allowlist is unchanged until PGT-10. Native checks: `tests/native/drops.ts`.
+`DependentObject`, also with `CASCADE` (PostgreSQL's internal dependency). Temporary tables go through
+`dropAnyTable`. `DROP INDEX CONCURRENTLY` of several indexes is `IncompatibleChange` with PostgreSQL's
+message (`RemoveRelations`, SQLSTATE 0A000), also with `IF EXISTS`; with `CASCADE` it is
+`IncompatibleChange` with `DROP INDEX CONCURRENTLY does not support CASCADE`; `CONCURRENTLY IF EXISTS`
+of one index replays as `DROP INDEX CONCURRENTLY`. The driver allowlist is unchanged until PGT-10.
+Native checks: `tests/native/drops.ts`, `tests/native/drop-cascade.ts`.
 
-**Data flow.** `TableDropped` for each table dropped, nothing for a skipped name. Costs: an
-`ACCESS EXCLUSIVE` lock per table of the dropped indexes, none with `CONCURRENTLY`. Diagnostics of a
+**CASCADE rules.** Without `CASCADE` (or with `RESTRICT`) the first dependent refuses with
+`DependentObject`, as before. With it every dependent the check names goes instead, recursively, the
+statement all or none:
+
+| Dropped                                                          | Dependent                                                                           | Goes with it                                                                                                         |
+| ---------------------------------------------------------------- | ----------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| table, column                                                    | view or materialized view that reads it                                             | the view, its triggers and comments, and recursively the views that read it (`removeViews`, shared with `DROP VIEW`) |
+| table, column, unique index, `UNIQUE` / `PRIMARY KEY` constraint | foreign key that references or needs it, of another table or of the same            | the constraint and its comment only, never its table (`removeForeignKeys`)                                           |
+| column                                                           | generated column that uses it                                                       | the column, with its own dependents (recursion)                                                                      |
+| column                                                           | trigger whose column list or `WHEN` uses it                                         | the trigger and its comment                                                                                          |
+| table, column                                                    | default that uses a sequence the table or column owns; view that reads the sequence | the default only; the view with its readers (`releaseSequence`)                                                      |
+
+Inheritance children, partitions and partition indexes come at PGT-07 and PGT-08. The language service
+ends the trigger holders of the views that `DROP TABLE … CASCADE` takes, read from the earlier
+`CREATE VIEW` statements that read the tables; `DROP COLUMN … CASCADE` ends none, because the service
+does not resolve the columns a view reads.
+
+**Data flow.** `TableDropped` for each table dropped, nothing for a skipped name; a dependent view or
+foreign key adds nothing, and `CASCADE` drops no other table until PGT-07. Costs: an `ACCESS EXCLUSIVE`
+lock per table of the dropped indexes, none with `CONCURRENTLY`; with `CASCADE` also one on each other
+table whose foreign key goes (`RemoveConstraintById` opens it with that lock), read before the statement
+applies (`columnForeignKeys`, `constraintForeignKeys`, `foreignKeysNeeding`). Diagnostics of a
 `DROP INDEX` list are reported on its first index.
 
 **Breaking changes:** `DropIndex.name`/`schema` are replaced by `indexes`; `DropIndex` and `DropTable` gain `ifExists`.
+`DropTable`, `DropIndex`, `DropColumn` and `DropConstraint` gain `cascade`.
 
 ## Parser speed budget (PostgreSQL queries roadmap, ADR 0054)
 

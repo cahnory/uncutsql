@@ -1,7 +1,8 @@
 // The `DROP` statements of every object but tables, as migrations write them (ADR 0036). Views,
 // triggers, types, schemas and extensions are dropped one at a time, without a drop behavior;
 // sequences and functions in lists that end with `RESTRICT`; indexes in lists, with `IF EXISTS` and
-// an optional `RESTRICT` (ADR 0056 Decision 9). `CASCADE` is a committed error.
+// an optional `CASCADE` or `RESTRICT` (ADR 0056 Decision 9). Elsewhere `CASCADE` is a committed
+// error.
 import { Effect } from "effect";
 
 import { encodeError, located, make, parseError } from "@uncutsql/codec";
@@ -22,6 +23,7 @@ import {
   phrase,
   reader,
   take,
+  takeDropBehavior,
 } from "./create-table/clauses.ts";
 import type { Reader } from "./create-table/clauses.ts";
 import { rejectAt } from "./expression/members.ts";
@@ -35,9 +37,11 @@ export interface DroppedIndex {
   readonly schema?: string;
 }
 
-/** `DROP INDEX [CONCURRENTLY] [IF EXISTS] [schema.]name [, …] [RESTRICT]`. */
+/** `DROP INDEX [CONCURRENTLY] [IF EXISTS] [schema.]name [, …] [CASCADE | RESTRICT]`. */
 export interface DropIndex {
   readonly _tag: "DropIndex";
+  /** `CASCADE`, written. `RESTRICT` is the default, not kept. */
+  readonly cascade?: true;
   /** `CONCURRENTLY`, written. */
   readonly concurrently?: true;
   /** `IF EXISTS`, written: a missing index is skipped. */
@@ -200,13 +204,11 @@ export const dropIndexRule = (names: PostgresNames): Codec<DropIndex> =>
           while ((yield* take(state, comma)) !== undefined) {
             indexes.push(yield* decodeQualifiedName(names, state));
           }
-          if (yield* peek(state, words.cascade)) {
-            return yield* rejectAt(state.cursor, notYet("DROP INDEX … CASCADE"));
-          }
           // RESTRICT is the default behavior: it is read and not kept.
-          yield* take(state, words.restrict);
+          const behavior = yield* takeDropBehavior(state);
           return finish(state, {
             _tag: "DropIndex" as const,
+            ...behavior,
             ...(concurrently ? { concurrently: true as const } : {}),
             ...(ifExists ? { ifExists: true as const } : {}),
             indexes,
@@ -220,13 +222,16 @@ export const dropIndexRule = (names: PostgresNames): Codec<DropIndex> =>
           if (value.ifExists !== undefined && value.ifExists !== true) {
             return yield* encodeError("An index drop's ifExists flag is true when present");
           }
+          if (value.cascade !== undefined && value.cascade !== true) {
+            return yield* encodeError("An index drop's cascade flag is true when present");
+          }
           if (!Array.isArray(value.indexes) || value.indexes.length === 0) {
             return yield* encodeError("A DROP INDEX names at least one index");
           }
           const written = yield* Effect.forEach(value.indexes as readonly DroppedIndex[], (item) =>
             encodeQualifiedName(names, target(item.name, item.schema)),
           );
-          return `DROP INDEX ${value.concurrently === true ? "CONCURRENTLY " : ""}${value.ifExists === true ? "IF EXISTS " : ""}${written.join(", ")}`;
+          return `DROP INDEX ${value.concurrently === true ? "CONCURRENTLY " : ""}${value.ifExists === true ? "IF EXISTS " : ""}${written.join(", ")}${value.cascade === true ? " CASCADE" : ""}`;
         }),
     }),
   );

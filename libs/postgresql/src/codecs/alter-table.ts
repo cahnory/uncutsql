@@ -23,6 +23,7 @@ import {
   rejectedSequenceOptions,
   sequenceOptionGroup,
   take,
+  takeDropBehavior,
   unsupported,
   wrapNodes,
 } from "./create-table/clauses.ts";
@@ -116,9 +117,11 @@ export interface AlterTableAddColumn {
   readonly ifNotExists?: true;
 }
 
-/** `DROP [COLUMN] [IF EXISTS] column [RESTRICT]`; `RESTRICT` is the default and is not kept. */
+/** `DROP [COLUMN] [IF EXISTS] column [CASCADE | RESTRICT]`; `RESTRICT` is the default, not kept. */
 export interface AlterTableDropColumn {
   readonly _tag: "DropColumn";
+  /** `CASCADE`, written: the dependents go with the column. */
+  readonly cascade?: true;
   readonly column: string;
   readonly columnKeyword?: true;
   readonly ifExists?: true;
@@ -132,9 +135,11 @@ export interface AlterTableRenameColumn {
   readonly target: string;
 }
 
-/** `DROP CONSTRAINT [IF EXISTS] name [RESTRICT]`; `RESTRICT` is not kept. */
+/** `DROP CONSTRAINT [IF EXISTS] name [CASCADE | RESTRICT]`; `RESTRICT` is not kept. */
 export interface AlterTableDropConstraint {
   readonly _tag: "DropConstraint";
+  /** `CASCADE`, written: the foreign keys that need the constraint go with it. */
+  readonly cascade?: true;
   readonly ifExists?: true;
   readonly name: string;
 }
@@ -203,7 +208,6 @@ const words = {
   always: keyword("ALWAYS"),
   as: keyword("AS"),
   byDefault: phrase("BY DEFAULT"),
-  cascade: keyword("CASCADE"),
   collate: keyword("COLLATE"),
   column: keyword("COLUMN"),
   constraint: keyword("CONSTRAINT"),
@@ -220,7 +224,6 @@ const words = {
   primaryKey: phrase("PRIMARY KEY"),
   rename: keyword("RENAME"),
   restart: keyword("RESTART"),
-  restrict: keyword("RESTRICT"),
   set: keyword("SET"),
   table: keyword("TABLE"),
   to: keyword("TO"),
@@ -597,9 +600,9 @@ export const alterTableRule = ({
           return `ADD ${written(action.columnKeyword)}${action.ifNotExists === true ? "IF NOT EXISTS " : ""}${column}`;
         }
         case "DropColumn":
-          return `DROP ${written(action.columnKeyword)}${action.ifExists === true ? "IF EXISTS " : ""}${yield* name(action.column)}`;
+          return `DROP ${written(action.columnKeyword)}${action.ifExists === true ? "IF EXISTS " : ""}${yield* name(action.column)}${action.cascade === true ? " CASCADE" : ""}`;
         case "DropConstraint":
-          return `DROP CONSTRAINT ${action.ifExists === true ? "IF EXISTS " : ""}${yield* name(action.name)}`;
+          return `DROP CONSTRAINT ${action.ifExists === true ? "IF EXISTS " : ""}${yield* name(action.name)}${action.cascade === true ? " CASCADE" : ""}`;
         case "RenameColumn":
           return `RENAME ${written(action.columnKeyword)}${yield* name(action.column)} TO ${yield* name(action.target)}`;
         case "RenameConstraint":
@@ -660,14 +663,8 @@ export const alterTableRule = ({
                   wrapNodes(state, actionFrom, "AlterTableAction", actionStart);
                   return parsed;
                 });
-              /** Takes `RESTRICT` (the default, not kept) after a `DROP` action; rejects `CASCADE`. */
-              const behavior = (form: string) =>
-                Effect.gen(function* () {
-                  if (yield* peek(state, words.cascade)) {
-                    return yield* rejectAt(state.cursor, notYet(`ALTER TABLE … ${form} … CASCADE`));
-                  }
-                  yield* take(state, words.restrict);
-                });
+              /** Takes `CASCADE`, or `RESTRICT` (the default, not kept), after a `DROP` action. */
+              const behavior = takeDropBehavior(state);
               const ifExistsOf = Effect.gen(function* () {
                 return (yield* take(state, words.ifExists)) === undefined
                   ? {}
@@ -687,14 +684,25 @@ export const alterTableRule = ({
                   yield* take(state, words.constraint);
                   const guard = yield* ifExistsOf;
                   const name = yield* need(state, names.columnId);
-                  yield* behavior("DROP CONSTRAINT");
-                  return yield* complete({ _tag: "DropConstraint", ...guard, name });
+                  const dropBehavior = yield* behavior;
+                  return yield* complete({
+                    _tag: "DropConstraint",
+                    ...dropBehavior,
+                    ...guard,
+                    name,
+                  });
                 }
                 const keywordWritten = yield* columnKeyword;
                 const guard = yield* ifExistsOf;
                 const column = yield* need(state, names.columnId);
-                yield* behavior("DROP COLUMN");
-                return yield* complete({ _tag: "DropColumn", column, ...keywordWritten, ...guard });
+                const dropBehavior = yield* behavior;
+                return yield* complete({
+                  _tag: "DropColumn",
+                  ...dropBehavior,
+                  column,
+                  ...keywordWritten,
+                  ...guard,
+                });
               }
               if (action === "RENAME") {
                 yield* take(state, words.rename);

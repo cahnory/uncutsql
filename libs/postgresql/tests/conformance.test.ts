@@ -224,8 +224,9 @@ const dropIndex = {
     "DROP INDEX i, j",
     "DROP INDEX CONCURRENTLY IF EXISTS i",
     "DROP INDEX i RESTRICT",
+    "DROP INDEX IF EXISTS i, j CASCADE",
   ],
-  rejected: ["DROP INDEX", "DROP INDEX i CASCADE", "DROP INDEX IF i", "DROP VIEW v"],
+  rejected: ["DROP INDEX", "DROP INDEX i CASCADE RESTRICT", "DROP INDEX IF i", "DROP VIEW v"],
 };
 const dropTrigger = {
   accepted: ["DROP TRIGGER x ON t", `drop trigger "X" on s.t`],
@@ -241,8 +242,9 @@ const dropTable = {
     `drop table s.a, "B"`,
     "DROP TABLE IF EXISTS t",
     "DROP TABLE t RESTRICT",
+    "DROP TABLE IF EXISTS s.a, b CASCADE",
   ],
-  rejected: ["DROP TABLE", "DROP TABLE IF t", "DROP TABLE t CASCADE", "CREATE TABLE t ()"],
+  rejected: ["DROP TABLE", "DROP TABLE IF t", "DROP TABLE t CASCADE RESTRICT", "CREATE TABLE t ()"],
 };
 const begin = {
   accepted: ["BEGIN", "begin"],
@@ -442,6 +444,8 @@ const postgresqlCorpus: RuleCorpus = {
       "ALTER TABLE t ADD COLUMN IF NOT EXISTS c int",
       "ALTER TABLE t DROP COLUMN IF EXISTS c RESTRICT",
       "ALTER TABLE t DROP CONSTRAINT IF EXISTS k RESTRICT",
+      "ALTER TABLE t DROP COLUMN c CASCADE",
+      "ALTER TABLE t DROP CONSTRAINT k CASCADE",
       "ALTER TABLE t ALTER c SET DATA TYPE text",
       "ALTER TABLE t ALTER c DROP IDENTITY IF EXISTS, ALTER d DROP EXPRESSION IF EXISTS",
       `ALTER TABLE t RENAME CONSTRAINT k TO "K"`,
@@ -463,8 +467,6 @@ const postgresqlCorpus: RuleCorpus = {
       "ALTER TABLE t DROP COLUMN a, RENAME b TO c",
       "ALTER TABLE t ADD UNIQUE USING INDEX i",
       "ALTER TABLE t ADD CHECK (a > 0) NOT VALID",
-      "ALTER TABLE t DROP COLUMN c CASCADE",
-      "ALTER TABLE t DROP CONSTRAINT k CASCADE",
       "ALTER TABLE t DROP COLUMN c RESTRICT CASCADE",
       "ALTER TABLE t RENAME COLUMN a",
       "ALTER TABLE t ALTER c SET DEFAULT",

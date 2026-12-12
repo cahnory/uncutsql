@@ -57,7 +57,11 @@ To apply those migrations, also install
   `RENAME CONSTRAINT a TO b`. They apply where they are written, to what the statements before them
   declare, and fail at that statement when PostgreSQL would refuse them. `DROP TABLE` also removes
   the table's indexes, constraints, triggers, owned sequences and comments; a view reading it or
-  another table's foreign key refuses it (a list may drop both). `DROP COLUMN` removes every index
+  another table's foreign key refuses it (a list may drop both), unless the statement ends with
+  `CASCADE`: then the views that read it (and their readers) and the foreign keys of other tables go
+  with it, the tables of those keys stay. `DROP COLUMN` and `DROP CONSTRAINT` take `CASCADE` the
+  same way, also for generated columns, triggers and defaults that use what they drop.
+  `DROP COLUMN` removes every index
   and constraint that involves the column, and is refused while a view, a foreign key, a generated
   column, a trigger or another default uses it, or when it is the last column. A rename carries
   into foreign keys, views, indexes, triggers, sequences, checks and comments, and constraints keep
@@ -78,8 +82,9 @@ To apply those migrations, also install
   fail at that statement when the object is not declared or is of another kind. A dropped view
   takes its triggers and comments with it, and is refused while another view reads it. An index of
   a `PRIMARY KEY` or `UNIQUE` constraint is dropped with its constraint only, and a unique index is
-  kept while a foreign key needs it. `IF EXISTS`, `CASCADE`, `RESTRICT` and lists of objects are
-  not supported yet.
+  kept while a foreign key needs it, unless `DROP INDEX` ends with `CASCADE`, which drops that
+  foreign key (`CONCURRENTLY` refuses `CASCADE`, as PostgreSQL does). `IF EXISTS`, `RESTRICT` and
+  lists of objects are not supported yet, except for `DROP INDEX`.
 - **`DROP TYPE type`**, **`ALTER TYPE type RENAME TO name`** and
   **`ALTER TYPE type RENAME VALUE 'a' TO 'b'`**, on a type that an earlier `CREATE TYPE` declares.
   `DROP TYPE` is refused (`DependentObject`) while a column, constraint, index, view, trigger or

@@ -925,8 +925,45 @@ const walk = (
     }
   };
 
+  /**
+   * The views that `CASCADE` takes with the relations `dropped`: the earlier views that read them,
+   * and recursively those that read these. Views are read as written, schema by default namespace.
+   */
+  const cascadedViews = (dropped: ReadonlySet<string>, statement: number) => {
+    const reading = new Set(dropped);
+    const taken: (readonly [string, string])[] = [];
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const [at, item] of statements.entries()) {
+        if (at >= statement || item._tag !== "CreateView" || failed.has(at)) {
+          continue;
+        }
+        const view = keyOf(item.schema ?? defaultNamespace, item.name);
+        let reads = false;
+        rewriteReferences(item.query, (reference, cte) => {
+          if (
+            !cte &&
+            reading.has(
+              keyOf(String(reference["schema"] ?? defaultNamespace), String(reference["table"])),
+            )
+          ) {
+            reads = true;
+          }
+          return reference;
+        });
+        if (reads && !reading.has(view)) {
+          reading.add(view);
+          taken.push([item.schema ?? defaultNamespace, item.name]);
+          grew = true;
+        }
+      }
+    }
+    return taken;
+  };
+
   const dropTables = (node: SourceNode, value: DropTable, statement: number) => {
     const targets = node.children.filter((child) => child.kind === "QualifiedName");
+    const dropped = new Set<string>();
     for (const [order, item] of value.tables.entries()) {
       if (temporary(item.schema, item.name)) {
         if (!failed.has(statement)) {
@@ -938,6 +975,12 @@ const walk = (
       const found = failed.has(statement) ? undefined : changed(namespace, name);
       if (found !== undefined) {
         names.drop(found, statement);
+      }
+      dropped.add(keyOf(namespace, name));
+    }
+    if (value.cascade === true && !failed.has(statement)) {
+      for (const [namespace, name] of cascadedViews(dropped, statement)) {
+        names.dropHolder(namespace, name, statement);
       }
     }
   };

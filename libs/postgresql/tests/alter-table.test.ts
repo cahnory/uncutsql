@@ -401,8 +401,8 @@ test("IF [NOT] EXISTS on actions, SET DATA TYPE and RESTRICT round-trip", () => 
     'ALTER TABLE t ALTER COLUMN a SET DATA TYPE text COLLATE "C" USING a::text',
     'ALTER TABLE t ALTER COLUMN a TYPE TEXT COLLATE "C" USING a::TEXT',
   );
-  assert.match(failure(statements, "ALTER TABLE t DROP COLUMN b CASCADE"), /not supported yet/);
-  assert.match(failure(statements, "ALTER TABLE t DROP CONSTRAINT c CASCADE"), /not supported yet/);
+  roundTrip("ALTER TABLE t DROP COLUMN b CASCADE", "ALTER TABLE t DROP COLUMN b CASCADE");
+  roundTrip("ALTER TABLE t DROP CONSTRAINT c CASCADE", "ALTER TABLE t DROP CONSTRAINT c CASCADE");
 });
 
 test("IF EXISTS skips of columns and constraints have no effect and no diagnostic", () => {

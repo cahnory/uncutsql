@@ -28,10 +28,13 @@ const equal = (script: string, declared: string) => {
 test("the new statements round-trip, keeping optional words", () => {
   const source = [
     "DROP TABLE a, s.b",
+    "DROP TABLE IF EXISTS a CASCADE",
     'ALTER TABLE ONLY s.t RENAME TO "U"',
     "ALTER TABLE t ADD COLUMN c TEXT NOT NULL DEFAULT 'x'",
     "ALTER TABLE t ADD c INTEGER",
     "ALTER TABLE t DROP COLUMN c",
+    "ALTER TABLE t DROP COLUMN IF EXISTS c CASCADE",
+    "ALTER TABLE t DROP CONSTRAINT IF EXISTS k CASCADE",
     "ALTER TABLE t DROP c",
     "ALTER TABLE t RENAME COLUMN a TO b",
     "ALTER TABLE t RENAME a TO b",
@@ -47,12 +50,7 @@ test("the new statements round-trip, keeping optional words", () => {
 });
 
 test("forms that are not read end with 'is not supported yet'", () => {
-  for (const source of [
-    "DROP TABLE t CASCADE",
-    "ALTER TABLE t DROP COLUMN c CASCADE",
-    "ALTER TABLE t DROP CONSTRAINT c CASCADE",
-    "DROP ROLE s",
-  ]) {
+  for (const source of ["DROP ROLE s"]) {
     const result = Effect.runSync(Effect.result(dialect.parse(source)));
     assert.ok(Result.isFailure(result), source);
     assert.match(String(result.failure), /is not supported yet/, source);

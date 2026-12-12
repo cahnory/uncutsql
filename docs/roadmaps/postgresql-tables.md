@@ -34,18 +34,18 @@ Decided 2026-12-12 (Claude, under the user's delegation for the PostgreSQL roadm
 
 ## Milestones
 
-| ID     | Owner               | Depends on     | Deliverable                                                    | Relative effort | Status         |
-| ------ | ------------------- | -------------- | -------------------------------------------------------------- | --------------- | -------------- |
-| PGT-01 | Docs                | —              | ADR 0056 accepted, speed budget                                | Low             | ✅ Done        |
-| PGT-02 | PostgreSQL          | PGT-01         | `ALTER TABLE` statements, `IF EXISTS`, drops and `CASCADE`     | Medium–high     | 🚧 In progress |
-| PGT-03 | Core / PostgreSQL   | PGT-02         | Table properties in the model, `diff` and `generate`           | High            | ⏳ Pending     |
-| PGT-04 | PostgreSQL          | PGT-03         | Column properties, identity options, triggers and row security | Medium          | ⏳ Pending     |
-| PGT-05 | PostgreSQL          | PGT-02, PGT-03 | Constraints: validity, enforcement, `EXCLUDE`, temporal keys   | High            | ⏳ Pending     |
-| PGT-06 | PostgreSQL          | PGT-03         | Indexes and `ALTER INDEX`                                      | Medium          | ⏳ Pending     |
-| PGT-07 | PostgreSQL          | PGT-04, PGT-05 | Inheritance                                                    | High            | ⏳ Pending     |
-| PGT-08 | PostgreSQL / driver | PGT-06, PGT-07 | Partitions and partitioned indexes                             | High            | ⏳ Pending     |
-| PGT-09 | PostgreSQL          | PGT-04..06     | `LIKE` and typed tables                                        | Medium          | ⏳ Pending     |
-| PGT-10 | Harness / all       | PGT-02..09     | Rejection probes, 100%, documentation, release                 | Medium          | ⏳ Pending     |
+| ID     | Owner               | Depends on     | Deliverable                                                    | Relative effort | Status     |
+| ------ | ------------------- | -------------- | -------------------------------------------------------------- | --------------- | ---------- |
+| PGT-01 | Docs                | —              | ADR 0056 accepted, speed budget                                | Low             | ✅ Done    |
+| PGT-02 | PostgreSQL          | PGT-01         | `ALTER TABLE` statements, `IF EXISTS`, drops and `CASCADE`     | Medium–high     | ✅ Done    |
+| PGT-03 | Core / PostgreSQL   | PGT-02         | Table properties in the model, `diff` and `generate`           | High            | ⏳ Pending |
+| PGT-04 | PostgreSQL          | PGT-03         | Column properties, identity options, triggers and row security | Medium          | ⏳ Pending |
+| PGT-05 | PostgreSQL          | PGT-02, PGT-03 | Constraints: validity, enforcement, `EXCLUDE`, temporal keys   | High            | ⏳ Pending |
+| PGT-06 | PostgreSQL          | PGT-03         | Indexes and `ALTER INDEX`                                      | Medium          | ⏳ Pending |
+| PGT-07 | PostgreSQL          | PGT-04, PGT-05 | Inheritance                                                    | High            | ⏳ Pending |
+| PGT-08 | PostgreSQL / driver | PGT-06, PGT-07 | Partitions and partitioned indexes                             | High            | ⏳ Pending |
+| PGT-09 | PostgreSQL          | PGT-04..06     | `LIKE` and typed tables                                        | Medium          | ⏳ Pending |
+| PGT-10 | Harness / all       | PGT-02..09     | Rejection probes, 100%, documentation, release                 | Medium          | ⏳ Pending |
 
 ```mermaid
 flowchart TD
@@ -60,8 +60,7 @@ flowchart TD
     T8 & T9 --> T10[PGT-10 Rejection probes, 100%, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class T1 done
-    class T2 active
+    class T1,T2 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -89,14 +88,14 @@ Status: ADR 0056 accepted 2026-12-12; baseline at 235e9cdf and speed budget (at 
 - [x] Several actions in one `ALTER TABLE`, applied in order to one structure, all or none (ADR 0056 Decision 7.1). The language service highlights, outlines and completes inside each action.
 - [x] `ALTER TABLE IF EXISTS`, `ALTER TABLE ONLY`, `ONLY (name)`, `name *`, also with `RENAME COLUMN`, `RENAME CONSTRAINT` and `RENAME TO`. `ONLY` and `*` name the table; descendants come at PGT-07.
 - [x] `ADD COLUMN IF NOT EXISTS` (`IgnoredIfNotExists` over a different column), `DROP COLUMN IF EXISTS`, `DROP CONSTRAINT IF EXISTS`, `DROP EXPRESSION IF EXISTS`, `DROP IDENTITY IF EXISTS`, `SET DATA TYPE` spelling, `TYPE … COLLATE … USING` together (Decision 7.2).
-- [ ] `DROP TABLE IF EXISTS`, `CASCADE`, `RESTRICT`; `DROP INDEX` of several indexes, `IF EXISTS`, `CONCURRENTLY IF EXISTS`, `CASCADE`, `RESTRICT`; `ALTER TABLE … DROP COLUMN` and `DROP CONSTRAINT` with `CASCADE` or `RESTRICT`. `CASCADE` drops the dependents the model knows, recursively; without it a dependent refuses with `DependentObject`, as today (Decision 9).
-- [ ] Data flow: a dropped dependent view or foreign key changes nothing in flows; `TableDropped` for each table a `CASCADE` drops.
+- [x] `DROP TABLE IF EXISTS`, `CASCADE`, `RESTRICT`; `DROP INDEX` of several indexes, `IF EXISTS`, `CONCURRENTLY IF EXISTS`, `CASCADE`, `RESTRICT`; `ALTER TABLE … DROP COLUMN` and `DROP CONSTRAINT` with `CASCADE` or `RESTRICT`. `CASCADE` drops the dependents the model knows, recursively; without it a dependent refuses with `DependentObject`, as today (Decision 9).
+- [x] Data flow: a dropped dependent view or foreign key changes nothing in flows; `TableDropped` for each table a `CASCADE` drops.
 
 **Acceptance:** the coverage report shows `DROP TABLE` covered and modelled; `ALTER TABLE: forms` covered and modelled except the three probes that set a statistics target or a storage parameter (PGT-03, PGT-04); the `DROP INDEX` forms of `ALTER INDEX and DROP INDEX`, and the `IF EXISTS`, `RESTRICT` and `CASCADE` probes of `ALTER TABLE: columns` and `ALTER TABLE: constraints` covered and modelled. A native test per `CASCADE` dependent kind compares the remaining catalog with PostgreSQL's.
 **Depends on:** PGT-01
 **Design:** ADR 0056 Decisions 7 and 9; ADR 0036 Decision 3.
 **Status:** PGT-02-1 to PGT-02-3 done: several actions replay all or none in PostgreSQL's pass order, with `IF EXISTS`, `ONLY (name)`, `name *` and action-level `IF [NOT] EXISTS` ([DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md#alter-table-statements-adr-0056-decision-7-pgt-02)).
-PGT-02-4: `DROP TABLE IF EXISTS`, `DROP INDEX` lists and `IF EXISTS`, and `RESTRICT` are done ([DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md#drops-if-exists-lists-restrict-and-cascade-adr-0056-decision-9-pgt-02)); `CASCADE` follows (PGT-02-5).
+PGT-02-4: `DROP TABLE IF EXISTS`, `DROP INDEX` lists and `IF EXISTS`, and `RESTRICT` are done ([DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md#drops-if-exists-lists-restrict-and-cascade-adr-0056-decision-9-pgt-02)); PGT-02-5: `CASCADE` drops the dependents the model knows, recursively, checked natively per dependent kind ([DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md#drops-if-exists-lists-restrict-and-cascade-adr-0056-decision-9-pgt-02)); PGT-02 is done.
 
 ### PGT-03 — Table properties in the model, `diff` and `generate`
 

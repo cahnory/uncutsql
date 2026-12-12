@@ -15,7 +15,12 @@ import type { Statement } from "../codecs/schema.ts";
 import { binaryCoercible } from "../migration/casts.ts";
 import { namedConstraints } from "../migration/names.ts";
 import { applicationOrder } from "./alter-order.ts";
-import { skippedAction } from "./alterations.ts";
+import {
+  columnForeignKeys,
+  constraintForeignKeys,
+  foreignKeysNeeding,
+  skippedAction,
+} from "./alterations.ts";
 import { foreignKeyReferences } from "./constraints.ts";
 import { constant } from "./data-flow-values.ts";
 import type { DataType } from "./data-type.ts";
@@ -195,6 +200,19 @@ const alterCosts = (
 ): ((steps: readonly StructureStep[]) => readonly CostItem[]) => {
   const key = tableKey(relationIdentity(schema, name));
   const before = structure.relations.get(key);
+  // The foreign keys of other tables that CASCADE drops, read before the statement applies.
+  const constraint =
+    before && action._tag === "DropConstraint"
+      ? namedConstraints(before).find((item) => item.name === action.name)
+      : undefined;
+  const cascaded =
+    !before || !("cascade" in action) || !action.cascade
+      ? []
+      : action._tag === "DropColumn"
+        ? columnForeignKeys(structure, before, action.column)
+        : constraint
+          ? constraintForeignKeys(structure, before, constraint)
+          : [];
   return (steps) => {
     if (!before) {
       return [];
@@ -230,11 +248,13 @@ const alterCosts = (
         ];
       }
       // Dropping a foreign key also locks the table it references.
+      // With CASCADE, the foreign keys of other tables that go with it lock those tables too.
       case "DropColumn":
       case "DropConstraint": {
         return locks([
           own("ACCESS EXCLUSIVE"),
           ...referencedOnlyBy(before, after).map((target) => [target, "ACCESS EXCLUSIVE"] as const),
+          ...cascaded.map(({ table: owner }) => [owner.identity, "ACCESS EXCLUSIVE"] as const),
         ]);
       }
       case "AlterColumnType": {
@@ -317,7 +337,23 @@ export const structureCosts = (
           (structure.relations.get(found.table) ?? structure.views.get(found.table))?.identity;
         return table ? [table] : [];
       });
-      const wanted = tables.map((table) => [table, "ACCESS EXCLUSIVE"] as const);
+      // CASCADE also drops the foreign keys that need an index, which locks their tables.
+      const found = statement.indexes.flatMap(({ name, schema }) => {
+        const index = structure.indexes.get(keyOf(schema, name));
+        return index ? [index] : [];
+      });
+      const dropped = new Set(found.map((item) => item.index));
+      const cascaded = statement.cascade
+        ? found.flatMap(({ index, table }) => {
+            const owner = structure.relations.get(table);
+            return owner
+              ? foreignKeysNeeding(structure, owner, index, dropped).map(
+                  (item) => item.table.identity,
+                )
+              : [];
+          })
+        : [];
+      const wanted = [...tables, ...cascaded].map((table) => [table, "ACCESS EXCLUSIVE"] as const);
       return () => (statement.concurrently ? [] : locks(wanted));
     }
     case "DropTable": {
@@ -327,9 +363,19 @@ export const structureCosts = (
           : structure.relations.get(keyOf(schema, name));
         return table ? [table] : [];
       });
-      const wanted = dropped
-        .flatMap((table) => [table.identity, ...referencedOnlyBy(table, undefined)])
-        .map((table) => [table, "ACCESS EXCLUSIVE"] as const);
+      // CASCADE also drops the foreign keys of other tables that reference them, which locks those.
+      const keys = new Set(dropped.map((table) => tableKey(table.identity)));
+      const cascaded = statement.cascade
+        ? [...structure.relations.values()].filter(
+            (table) =>
+              !keys.has(tableKey(table.identity)) &&
+              foreignKeyReferences(table).some((key) => keys.has(tableKey(key.target))),
+          )
+        : [];
+      const wanted = [
+        ...dropped.flatMap((table) => [table.identity, ...referencedOnlyBy(table, undefined)]),
+        ...cascaded.map((table) => table.identity),
+      ].map((table) => [table, "ACCESS EXCLUSIVE"] as const);
       return () => locks(wanted);
     }
     case "CreateTrigger":

@@ -38,6 +38,23 @@ export const take = <A>(
     found === undefined ? undefined : advance(state, found),
   );
 
+const dropBehaviors = { cascade: keyword("CASCADE"), restrict: keyword("RESTRICT") };
+
+/**
+ * Takes the `CASCADE` or `RESTRICT` that ends a drop: `{ cascade: true }` for `CASCADE`, and none
+ * for `RESTRICT` (the default) and for neither.
+ */
+export const takeDropBehavior = (
+  state: Reader,
+): Effect.Effect<{ readonly cascade?: true }, ParseError> =>
+  Effect.gen(function* () {
+    if ((yield* take(state, dropBehaviors.cascade)) !== undefined) {
+      return { cascade: true as const };
+    }
+    yield* take(state, dropBehaviors.restrict);
+    return {};
+  });
+
 /** Reads `codec`, which must match: a failure is committed. */
 export const need = <A>(state: Reader, codec: Codec<A>): Effect.Effect<A, ParseError> =>
   Effect.map(expect(codec, state.cursor), (found) => advance(state, found).value);

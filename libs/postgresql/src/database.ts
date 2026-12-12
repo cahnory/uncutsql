@@ -1713,12 +1713,18 @@ const replay = (
         }
       }
       const keys = [...new Set(targets.map(tableKey))];
-      const refusal = dropTables(structure, keys);
+      const readers = [...views.keys()];
+      const refusal = dropTables(structure, keys, statement.cascade === true);
       if (refusal !== undefined) {
         refused(targets[0]!, verb, refusal);
         return;
       }
       keys.forEach((key) => origin.delete(key));
+      forgetViews(readers);
+    };
+    /** The origin of the views of `before` that a `CASCADE` dropped is gone. */
+    const forgetViews = (before: readonly string[]) => {
+      before.filter((key) => !views.has(key)).forEach((key) => origin.delete(key));
     };
     const dropObject = (statement: DropIndex | DropTrigger | DropView) => {
       const identity = statementIdentity(statement);
@@ -1736,7 +1742,17 @@ const replay = (
                   code: "IncompatibleChange",
                   reason: "DROP INDEX CONCURRENTLY does not support dropping multiple objects",
                 }
-              : dropIndexes(structure, named, statement.ifExists === true);
+              : statement.concurrently === true && statement.cascade === true
+                ? {
+                    code: "IncompatibleChange",
+                    reason: "DROP INDEX CONCURRENTLY does not support CASCADE",
+                  }
+                : dropIndexes(
+                    structure,
+                    named,
+                    statement.ifExists === true,
+                    statement.cascade === true,
+                  );
           break;
         }
         case "DropTrigger":
@@ -1952,11 +1968,26 @@ const replay = (
       const table = alteredTable(target, verb);
       if (table !== undefined) {
         switch (action._tag) {
-          case "DropColumn":
-            refusal = dropColumn(structure, key, action.column, action.ifExists === true);
+          case "DropColumn": {
+            const readers = [...views.keys()];
+            refusal = dropColumn(
+              structure,
+              key,
+              action.column,
+              action.ifExists === true,
+              action.cascade === true,
+            );
+            forgetViews(readers);
             break;
+          }
           case "DropConstraint":
-            refusal = dropConstraint(structure, key, action.name, action.ifExists === true);
+            refusal = dropConstraint(
+              structure,
+              key,
+              action.name,
+              action.ifExists === true,
+              action.cascade === true,
+            );
             break;
           case "RenameColumn":
             refusal = renameColumn(structure, key, action.column, action.target);

@@ -191,3 +191,26 @@ test("DROP INDEX locks the table of each index, and CONCURRENTLY none", () => {
   assert.deepEqual(costs(before, "DROP INDEX IF EXISTS nope, i"), [[exclusive]]);
   assert.deepEqual(costs(before, "DROP INDEX CONCURRENTLY IF EXISTS i"), [[]]);
 });
+
+test("CASCADE also locks the tables whose foreign keys it drops", () => {
+  const before =
+    "CREATE TABLE p (id integer PRIMARY KEY, code integer); CREATE UNIQUE INDEX p_code ON p (code); CREATE TABLE c (p integer REFERENCES p (id), q integer REFERENCES p (code)); CREATE TABLE t (a integer)";
+  const locksOf = (sql: string) => costs(before, sql)[0]!.toSorted();
+  assert.deepEqual(locksOf("DROP TABLE p CASCADE"), [
+    "lock ACCESS EXCLUSIVE c",
+    "lock ACCESS EXCLUSIVE p",
+  ]);
+  assert.deepEqual(locksOf("DROP TABLE t CASCADE"), ["lock ACCESS EXCLUSIVE t"]);
+  assert.deepEqual(locksOf("DROP INDEX p_code CASCADE"), [
+    "lock ACCESS EXCLUSIVE c",
+    "lock ACCESS EXCLUSIVE p",
+  ]);
+  assert.deepEqual(locksOf("ALTER TABLE p DROP COLUMN code CASCADE"), [
+    "lock ACCESS EXCLUSIVE c",
+    "lock ACCESS EXCLUSIVE p",
+  ]);
+  assert.deepEqual(locksOf("ALTER TABLE p DROP CONSTRAINT p_pkey CASCADE"), [
+    "lock ACCESS EXCLUSIVE c",
+    "lock ACCESS EXCLUSIVE p",
+  ]);
+});
