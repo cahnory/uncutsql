@@ -35,6 +35,7 @@ import type { AlterTableRenameColumn, AlterTableStatement } from "./codecs/alter
 import type { AlterTableAddColumn, AlterTableRename } from "./codecs/alter-table.ts";
 import type { AlterTableDropColumn } from "./codecs/alter-table.ts";
 import type { CreateIndex } from "./codecs/create-index/create-index-rule.ts";
+import type { CreateTableAs } from "./codecs/create-table-as/create-table-as-rule.ts";
 import type {
   CreateTable,
   CreateTableStatement,
@@ -50,7 +51,7 @@ import type { TableDefinition } from "./codecs/table-definition/table-definition
 import type { TableOption } from "./codecs/table-options.ts";
 import type { TableReference } from "./codecs/table-reference.ts";
 import { flowLowering, rolledBack } from "./data-flow.ts";
-import type { StatementStructure } from "./data-flow.ts";
+import type { DeclaredTable, StatementStructure } from "./data-flow.ts";
 import { resolveDataStatement, rowidNames, unresolvedIndexColumns } from "./data-resolution.ts";
 import { resolveExpression, traceColumn } from "./data-resolution.ts";
 import type { Access, Resolution, SchemaBody } from "./data-resolution.ts";
@@ -77,6 +78,7 @@ import {
   renameInView,
 } from "./rename-references.ts";
 import type { ColumnRename, TableRename } from "./rename-references.ts";
+import { createdTable, isRefusal } from "./result-columns.ts";
 import { foldIdentifier, tableIdentity } from "./schema-identity.ts";
 import type { Statement } from "./schema-rule.ts";
 import { semanticValue, syntaxValue } from "./schema-value.ts";
@@ -471,6 +473,49 @@ const structureBuilder = (
       sequenced.add(id.schema);
     }
     return applied(statement, id.schema, statement);
+  };
+
+  const typing = () => ({
+    catalog,
+    table: (schema: string, name: string) => tables.get(key(schema, name)),
+  });
+
+  /** The table that CREATE TABLE … AS creates, or `undefined` when its columns are not known. */
+  const created = (statement: CreateTableAs): DeclaredTable | undefined => {
+    const table = createdTable(statement, typing());
+    return isRefusal(table)
+      ? undefined
+      : { indexes: [], model: tableModel(table, tableOptions), statement: table };
+  };
+
+  /** CREATE TABLE … AS creates the table that the columns of its query make (ADR 0036 Decision 3). */
+  const createTableAs = (statement: CreateTableAs, at: number): readonly DiffDiagnostic[] => {
+    const id = tableIdentity(statement);
+    const own: FailedName = { kind: "relation", name: id.name, schema: id.schema };
+    // IF NOT EXISTS over an existing name skips the query, which SQLite never resolves then.
+    if (!(statement.ifNotExists && relationNames.has(key(id.schema, id.name)))) {
+      const resolution = resolveDataStatement({ _tag: "Select", query: statement.query }, catalog);
+      if (resolution.failures.length) {
+        const reported = unresolvedNames(resolution, resolution.relations[0] ?? { name: "" });
+        failed.push(own);
+        return reported;
+      }
+    }
+    const table = createdTable(statement, typing());
+    if (isRefusal(table)) {
+      return refuse(
+        [own],
+        [
+          {
+            code: NotModelledYet,
+            message: `CREATE TABLE ${id.schema}.${statement.name} AS: ${table.refusal} is not supported yet`,
+            side,
+            table: { catalog: id.schema, name: statement.name },
+          },
+        ],
+      );
+    }
+    return createTable(table, at);
   };
 
   const createView = (statement: CreateView, at: number): readonly DiffDiagnostic[] => {
@@ -1731,20 +1776,7 @@ const structureBuilder = (
         return Effect.sync(() => createTable(statement, at));
       }
       case "CreateTableAs": {
-        const catalog = statement.schema ?? (statement.temporary ? "temp" : "main");
-        return Effect.sync(() =>
-          refuse(
-            [{ kind: "relation", ...tableIdentity(statement) }],
-            [
-              {
-                code: NotModelledYet,
-                message: `CREATE TABLE ${catalog}.${statement.name} AS: tables created from a query are not supported yet`,
-                side,
-                table: { catalog, name: statement.name },
-              },
-            ],
-          ),
-        );
+        return Effect.sync(() => createTableAs(statement, at));
       }
       case "CreateIndex": {
         return Effect.sync(() => createIndex(statement));
@@ -1862,6 +1894,7 @@ const structureBuilder = (
   return {
     apply,
     catalog,
+    created,
     database,
     snapshot,
     table,
@@ -2397,7 +2430,7 @@ export function sqliteModel(
             onStatement: (statement, index, structure) =>
               Effect.map(
                 lower(statement, statementLocation(source, index), structure),
-                (flow) => void flows.push(flow),
+                (lowered) => void flows.push(...lowered),
               ),
           }),
           flows,

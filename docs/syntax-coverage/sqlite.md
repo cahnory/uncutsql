@@ -8,7 +8,7 @@ Each form of the SQLite grammar has example statements (probes) that the engine 
 
 Coverage: **100.0%**. Of 431 forms, 431 are covered, 0 partial and 0 missing; 855 of 855 probes parse.
 
-Modelled: **90.6%**. Of 855 probes, 774 are modelled, 3 refused by design, 31 not modelled yet, 33 blocked by setup and 14 defects; 0 do not parse.
+Modelled: **90.8%**. Of 855 probes, 777 are modelled, 3 refused by design, 28 not modelled yet, 33 blocked by setup and 14 defects; 0 do not parse.
 
 Rejection probes: the dialect refuses 85 of 85.
 
@@ -31,7 +31,7 @@ Model defects: **14**, in [CREATE TABLE](#create-table), [Indexes, views and tri
 | [Query statements](#query-statements) | 100.0% | 6 | 6 | 0 | 0 | 11 / 11 | 100.0% | 11 / 11 | 0 | 0 | 0 | 0 |
 | [INSERT and REPLACE](#insert-and-replace) | 100.0% | 19 | 19 | 0 | 0 | 33 / 33 | 94.7% | 31 / 33 | 0 | 0 | 2 | 0 |
 | [UPDATE and DELETE](#update-and-delete) | 100.0% | 15 | 15 | 0 | 0 | 29 / 29 | 86.7% | 25 / 29 | 0 | 0 | 4 | 0 |
-| [CREATE TABLE](#create-table) | 100.0% | 7 | 7 | 0 | 0 | 13 / 13 | 64.3% | 6 / 13 | 0 | 3 | 3 | 1 |
+| [CREATE TABLE](#create-table) | 100.0% | 7 | 7 | 0 | 0 | 13 / 13 | 78.6% | 9 / 13 | 0 | 0 | 3 | 1 |
 | [Type names](#type-names) | 100.0% | 6 | 6 | 0 | 0 | 7 / 7 | 100.0% | 7 / 7 | 0 | 0 | 0 | 0 |
 | [Column constraints](#column-constraints) | 100.0% | 16 | 16 | 0 | 0 | 26 / 26 | 100.0% | 26 / 26 | 0 | 0 | 0 | 0 |
 | [Conflict clauses](#conflict-clauses) | 100.0% | 5 | 5 | 0 | 0 | 5 / 5 | 100.0% | 5 / 5 | 0 | 0 | 0 | 0 |
@@ -45,7 +45,7 @@ Model defects: **14**, in [CREATE TABLE](#create-table), [Indexes, views and tri
 | [Databases and maintenance](#databases-and-maintenance) | 100.0% | 12 | 12 | 0 | 0 | 24 / 24 | 66.7% | 15 / 24 | 0 | 3 | 6 | 0 |
 | [PRAGMA statement](#pragma-statement) | 100.0% | 7 | 7 | 0 | 0 | 15 / 15 | 85.7% | 14 / 15 | 0 | 0 | 1 | 0 |
 | [Pragmas](#pragmas) | 100.0% | 61 | 61 | 0 | 0 | 163 / 163 | 100.0% | 163 / 163 | 3 | 0 | 0 | 0 |
-| **All** | 100.0% | 431 | 431 | 0 | 0 | 855 / 855 | 90.6% | 777 / 855 | 3 | 31 | 33 | 14 |
+| **All** | 100.0% | 431 | 431 | 0 | 0 | 855 / 855 | 90.8% | 780 / 855 | 3 | 28 | 33 | 14 |
 
 ## Lexical structure
 
@@ -382,21 +382,13 @@ Model defects: **14**, in [CREATE TABLE](#create-table), [Indexes, views and tri
 | [CREATE TEMP / TEMPORARY TABLE](https://sqlite.org/lang_createtable.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [CREATE TABLE IF NOT EXISTS](https://sqlite.org/lang_createtable.html) | covered | 2 / 2 | partial | 1 / 2 |
 | [CREATE TABLE schema.table](https://sqlite.org/lang_createtable.html) | covered | 3 / 3 | not modelled | 0 / 3 |
-| [CREATE TABLE … AS SELECT](https://sqlite.org/lang_createtable.html#createtabas) | covered | 3 / 3 | not modelled | 0 / 3 |
+| [CREATE TABLE … AS SELECT](https://sqlite.org/lang_createtable.html#createtabas) | covered | 3 / 3 | modelled | 3 / 3 |
 | [Column definition without a type](https://sqlite.org/lang_createtable.html#tablecoldef) | covered | 1 / 1 | modelled | 1 / 1 |
 | [Column definition with a type](https://sqlite.org/lang_createtable.html#tablecoldef) | covered | 1 / 1 | modelled | 1 / 1 |
 
 <details><summary>Model defects</summary>
 
 - CREATE TABLE IF NOT EXISTS: `CREATE TABLE IF NOT EXISTS t(a);` — IgnoredIfNotExists: CREATE TABLE IF NOT EXISTS t: differs from the existing table and would be skipped
-
-</details>
-
-<details><summary>Probes not modelled yet</summary>
-
-- CREATE TABLE … AS SELECT: `CREATE TABLE copy AS SELECT a, b FROM t;` — NotModelledYet: CREATE TABLE main.copy AS: tables created from a query are not supported yet
-- CREATE TABLE … AS SELECT: `CREATE TEMP TABLE IF NOT EXISTS copy2 AS SELECT * FROM t WHERE a > 0;` — NotModelledYet: CREATE TABLE temp.copy2 AS: tables created from a query are not supported yet
-- CREATE TABLE … AS SELECT: `CREATE TABLE copy3 AS WITH c AS (SELECT 1 AS x) SELECT x FROM c;` — NotModelledYet: CREATE TABLE main.copy3 AS: tables created from a query are not supported yet
 
 </details>
 

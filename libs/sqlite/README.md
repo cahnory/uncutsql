@@ -26,15 +26,15 @@ Or select it in an existing configuration:
 Schema files contain these statements, applied in the order they are written (several files in
 their combined order). Every statement has one class, and the class sets its effect:
 
-| Class                   | Statements                                                                  | Effect on the schema                                                                               |
-| ----------------------- | --------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| Structural              | `CREATE`, `ALTER TABLE`, `DROP`                                             | Changes the schema, as described below                                                             |
-| Data                    | `INSERT`, `REPLACE`, `UPDATE`, `DELETE`, queries                            | None in a schema file; checked against the schema at that point. Migrations run them as data steps |
-| Session and transaction | `BEGIN`, `COMMIT`, `END`, `ROLLBACK`, `SAVEPOINT`, `RELEASE`, `PRAGMA`      | Savepoints and rollbacks restore the schema; a pragma has no effect, except as noted               |
-| Operational             | `ANALYZE`, `REINDEX`, `VACUUM`, `EXPLAIN`                                   | None; the names they use must exist. `VACUUM` cannot run in a migration transaction and is refused |
-| Environment             | `ATTACH`, `DETACH`                                                          | Refused: attached databases are not supported yet                                                  |
-| Opaque                  | `PRAGMA writable_schema`                                                    | Refused: write the statements directly                                                             |
-| Not modelled yet        | `CREATE TABLE … AS`, `CREATE VIRTUAL TABLE`, `PRAGMA legacy_alter_table` on | Refused: not supported yet                                                                         |
+| Class                   | Statements                                                             | Effect on the schema                                                                               |
+| ----------------------- | ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| Structural              | `CREATE`, `ALTER TABLE`, `DROP`                                        | Changes the schema, as described below                                                             |
+| Data                    | `INSERT`, `REPLACE`, `UPDATE`, `DELETE`, queries                       | None in a schema file; checked against the schema at that point. Migrations run them as data steps |
+| Session and transaction | `BEGIN`, `COMMIT`, `END`, `ROLLBACK`, `SAVEPOINT`, `RELEASE`, `PRAGMA` | Savepoints and rollbacks restore the schema; a pragma has no effect, except as noted               |
+| Operational             | `ANALYZE`, `REINDEX`, `VACUUM`, `EXPLAIN`                              | None; the names they use must exist. `VACUUM` cannot run in a migration transaction and is refused |
+| Environment             | `ATTACH`, `DETACH`                                                     | Refused: attached databases are not supported yet                                                  |
+| Opaque                  | `PRAGMA writable_schema`                                               | Refused: write the statements directly                                                             |
+| Not modelled yet        | `CREATE VIRTUAL TABLE`, `PRAGMA legacy_alter_table` on                 | Refused: not supported yet                                                                         |
 
 A refused statement fails at its file and statement number (the editor marks the statement). A statement the parser does not read yet is
 a parse error at its position.
@@ -152,8 +152,10 @@ These statements include everything `uncutsql generate` writes for SQLite, table
 drop guards included: a migration's up script, read after the schema it starts from, gives the
 schema it targets.
 
-**Not modelled yet.** `CREATE TABLE … AS SELECT` is parsed and formatted, but refused at the
-statement with a "not supported yet" error: declare the table with explicit columns. `CREATE
+**Not modelled yet.** `CREATE TABLE … AS SELECT` declares the table with the columns and declared
+types SQLite gives it; a column whose name or type only the engine can tell (a compound query whose
+queries differ in type, a `rowid`, a table-valued function) is refused as not supported yet, and
+writing the table with explicit columns avoids it. `CREATE
 VIRTUAL TABLE` (FTS5, R-Tree and other modules) is likewise parsed, formatted and listed in the
 editor outline, but refused as not supported yet. Turning `legacy_alter_table` on is refused the
 same way.

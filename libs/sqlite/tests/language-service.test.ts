@@ -140,7 +140,7 @@ test("outlines contextual column names and resolves contextual foreign keys", ()
 test("maps every statement kind to a neutral kind without detail", () => {
   const sql = [
     "CREATE TABLE t (a INTEGER);",
-    "CREATE TABLE s AS SELECT 1 AS x;",
+    "CREATE VIRTUAL TABLE s USING fts5(x);",
     "CREATE INDEX i ON t (a);",
     "CREATE TRIGGER g AFTER INSERT ON t BEGIN SELECT 1; END;",
     "CREATE VIEW v (c) AS SELECT a FROM t;",
@@ -148,7 +148,7 @@ test("maps every statement kind to a neutral kind without detail", () => {
   const analysis = analyze(sql);
   assert.deepEqual(
     analysis.diagnostics.map((item) => item.message),
-    ["CREATE TABLE main.s AS: tables created from a query are not supported yet"],
+    ["CREATE VIRTUAL TABLE main.s USING fts5: virtual tables are not supported yet"],
   );
   assert.deepEqual(
     analysis.symbols.map((symbol) => [symbol.kind, symbol.name, symbol.detail]),
