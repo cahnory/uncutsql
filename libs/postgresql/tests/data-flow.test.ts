@@ -466,6 +466,63 @@ CREATE TRIGGER log AFTER DELETE ON c EXECUTE FUNCTION f();`;
   assert.equal(sideWrites(`${chain} DELETE FROM p;`), "every table");
 });
 
+test("a disabled or replica trigger does not fire, an always or origin one does (D8.4)", () => {
+  const written = (action: string) =>
+    `${log("UPDATE")} ALTER TABLE p ${action}; UPDATE p SET a = b;`;
+  const costs = (sql: string) =>
+    data(flows(sql))
+      .at(-1)!
+      .costs?.flatMap((item) => (item._tag === "TriggersFire" ? [item] : []));
+  for (const [action, fires] of [
+    ["DISABLE TRIGGER log", false],
+    ["ENABLE REPLICA TRIGGER log", false],
+    ["DISABLE TRIGGER USER", false],
+    ["DISABLE TRIGGER ALL", false],
+    ["ENABLE ALWAYS TRIGGER log", true],
+    ["ENABLE TRIGGER log", true],
+    ["DISABLE TRIGGER ALL, ENABLE TRIGGER USER", true],
+    ["DISABLE TRIGGER log, ENABLE TRIGGER log", true],
+  ] as const) {
+    assert.deepEqual(sideWrites(written(action)), fires ? "every table" : [], action);
+    // `TriggersFire` lists the triggers that fire, none when none does.
+    assert.deepEqual(
+      costs(written(action))?.map(({ triggers }) => triggers) ?? [],
+      fires ? [["log"]] : [],
+      action,
+    );
+  }
+  // Only the table's own triggers: `ALL` on another table leaves `log` firing.
+  assert.equal(
+    sideWrites(`${log("UPDATE")} ALTER TABLE audit DISABLE TRIGGER ALL; UPDATE p SET a = b;`),
+    "every table",
+  );
+});
+
+test("DISABLE TRIGGER ALL on the referenced table removes the cascade side write (D8.4)", () => {
+  const remove = "DELETE FROM p;";
+  const cascade = child("ON DELETE CASCADE");
+  assert.deepEqual(sideWrites(`${cascade} ${remove}`), [onP("c")]);
+  assert.deepEqual(sideWrites(`${cascade} ALTER TABLE p DISABLE TRIGGER ALL; ${remove}`), []);
+  assert.deepEqual(sideWrites(`${cascade} ALTER TABLE p ENABLE TRIGGER ALL; ${remove}`), [
+    onP("c"),
+  ]);
+  // The check side lives on the referencing table: `ALL` there leaves the action running.
+  assert.deepEqual(sideWrites(`${cascade} ALTER TABLE c DISABLE TRIGGER ALL; ${remove}`), [
+    onP("c"),
+  ]);
+  // `USER` does not reach the internal triggers.
+  assert.deepEqual(sideWrites(`${cascade} ALTER TABLE p DISABLE TRIGGER USER; ${remove}`), [
+    onP("c"),
+  ]);
+  // A foreign key created again is enabled.
+  assert.deepEqual(
+    sideWrites(
+      `${cascade} ALTER TABLE p DISABLE TRIGGER ALL; ALTER TABLE c ADD FOREIGN KEY (p) REFERENCES p (id) ON DELETE CASCADE; ${remove}`,
+    ),
+    [onP("c")],
+  );
+});
+
 test("no trigger and no action gives no side write", () => {
   assert.deepEqual(sideWrites(`${parent} DELETE FROM p;`), []);
 });

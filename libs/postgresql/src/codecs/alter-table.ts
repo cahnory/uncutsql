@@ -265,6 +265,18 @@ export interface AlterTableSetRule {
   readonly name: string;
 }
 
+/**
+ * `ENABLE [REPLICA | ALWAYS] TRIGGER name`, `DISABLE TRIGGER name` and the bulk forms `ENABLE |
+ * DISABLE TRIGGER ALL | USER` (ADR 0056 Decision 8.4). `ORIGIN` is a plain `ENABLE`. PostgreSQL's
+ * grammar takes `ALL` and `USER` only with `ENABLE` and `DISABLE`, and a quoted `"ALL"` or a name
+ * such as `system` is a trigger name.
+ */
+export interface AlterTableSetTriggerState {
+  readonly _tag: "SetTriggerState";
+  readonly mode: "ALWAYS" | "DISABLED" | "ORIGIN" | "REPLICA";
+  readonly trigger: "ALL" | "USER" | { readonly name: string };
+}
+
 /** The `ALTER TABLE` actions the dialect accepts. */
 export type AlterTableStatementAction =
   | AlterTableAddColumn
@@ -277,7 +289,8 @@ export type AlterTableStatementAction =
   | AlterTableRenameConstraint
   | AlterTableRenameTable
   | AlterTableSetRule
-  | AlterTableSetSchema;
+  | AlterTableSetSchema
+  | AlterTableSetTriggerState;
 
 /**
  * `ALTER TABLE [IF EXISTS] [ONLY] [schema.]table action [, action …]` (ADR 0019 Decision 3, ADR
@@ -316,6 +329,7 @@ export interface AlterTableRules {
 const words = {
   accessMethod: phrase("ACCESS METHOD"),
   add: keyword("ADD"),
+  all: keyword("ALL"),
   allInTablespace: phrase("ALL IN TABLESPACE"),
   alter: keyword("ALTER"),
   always: keyword("ALWAYS"),
@@ -362,9 +376,11 @@ const words = {
   table: keyword("TABLE"),
   tablespace: keyword("TABLESPACE"),
   to: keyword("TO"),
+  trigger: keyword("TRIGGER"),
   type: keyword("TYPE"),
   unique: keyword("UNIQUE"),
   unlogged: keyword("UNLOGGED"),
+  user: keyword("USER"),
   using: keyword("USING"),
   usingIndex: phrase("USING INDEX"),
   with: keyword("WITH"),
@@ -501,15 +517,15 @@ const propertyActionTag = ([first, second, third]: readonly (string | undefined)
   | AlterTablePropertyAction["_tag"]
   | "SetRule"
   | "SetSchema"
+  | "SetTriggerState"
   | undefined => {
   if (first === "ENABLE" || first === "DISABLE") {
     if (second === "ROW") {
       return "SetRowSecurity";
     }
-    return second === "RULE" ||
-      (first === "ENABLE" && (second === "REPLICA" || second === "ALWAYS") && third === "RULE")
-      ? "SetRule"
-      : undefined;
+    const firing = first === "ENABLE" && (second === "REPLICA" || second === "ALWAYS");
+    const word = firing ? third : second;
+    return word === "RULE" ? "SetRule" : word === "TRIGGER" ? "SetTriggerState" : undefined;
   }
   if (first === "FORCE") {
     return second === "ROW" ? "SetForceRowSecurity" : undefined;
@@ -562,16 +578,6 @@ const propertyActionTag = ([first, second, third]: readonly (string | undefined)
 const rejectAction = (names: PostgresNames, state: Reader): Effect.Effect<never, ParseError> =>
   Effect.gen(function* () {
     const [action, second] = yield* tokensAt(state.cursor, 2);
-    if (action === "ENABLE" || action === "DISABLE") {
-      const [, next, third] = yield* tokensAt(state.cursor, 3);
-      const firing = next === "REPLICA" || next === "ALWAYS" ? `${next} ` : "";
-      if ((firing === "" ? next : third) === "TRIGGER") {
-        return yield* rejectAt(
-          state.cursor,
-          `supported syntax (ALTER TABLE … ${action} ${firing}TRIGGER is not supported yet)`,
-        );
-      }
-    }
     if (action === "ADD") {
       const probe = reader(state.cursor);
       yield* take(probe, words.add);
@@ -630,6 +636,7 @@ const actionTags: ReadonlySet<string> = new Set<AlterTableStatementAction["_tag"
   "SetStatistics",
   "SetStorage",
   "SetTablespace",
+  "SetTriggerState",
   "SetWithoutCluster",
   "SetWithoutOids",
 ]);
@@ -807,12 +814,43 @@ export const alterTableRule = ({
       }
     });
   const storage = storageClauseCodecs(names);
+  /** The bulk selector of `ENABLE | DISABLE TRIGGER`, if the reader is at one. */
+  const takeBulk = (state: Reader) =>
+    Effect.gen(function* () {
+      return (yield* take(state, words.all)) !== undefined
+        ? ("ALL" as const)
+        : (yield* take(state, words.user)) !== undefined
+          ? ("USER" as const)
+          : undefined;
+    });
   /** The table-level action at the reader, whose tag `propertyActionTag` gave. */
   const decodePropertyAction = (
     state: Reader,
-    tag: AlterTablePropertyAction["_tag"] | "SetRule" | "SetSchema",
+    tag: AlterTablePropertyAction["_tag"] | "SetRule" | "SetSchema" | "SetTriggerState",
   ) =>
     Effect.gen(function* () {
+      if (tag === "SetTriggerState") {
+        const enabled = (yield* take(state, words.enable)) !== undefined;
+        if (!enabled) {
+          yield* need(state, words.disable);
+        }
+        const firing = !enabled
+          ? ("DISABLED" as const)
+          : (yield* take(state, words.replica)) !== undefined
+            ? ("REPLICA" as const)
+            : (yield* take(state, words.always)) !== undefined
+              ? ("ALWAYS" as const)
+              : ("ORIGIN" as const);
+        yield* need(state, words.trigger);
+        // PostgreSQL reads `ALL` and `USER` only after a plain `ENABLE` or `DISABLE`.
+        const bulk =
+          firing === "REPLICA" || firing === "ALWAYS" ? undefined : yield* takeBulk(state);
+        return {
+          _tag: tag,
+          mode: firing,
+          trigger: bulk ?? { name: yield* need(state, names.columnId) },
+        };
+      }
       if (tag === "SetRowSecurity") {
         const enabled = (yield* take(state, words.enable)) !== undefined;
         if (!enabled) {
@@ -1060,6 +1098,26 @@ export const alterTableRule = ({
         case "SetRowSecurity":
         case "SetForceRowSecurity":
           return yield* encodePropertyAction(action);
+        case "SetTriggerState": {
+          const { mode, trigger } = action;
+          const head = {
+            ALWAYS: "ENABLE ALWAYS",
+            DISABLED: "DISABLE",
+            ORIGIN: "ENABLE",
+            REPLICA: "ENABLE REPLICA",
+          }[mode];
+          if (head === undefined) {
+            return yield* encodeError(`Unknown trigger mode ${String(mode)}`);
+          }
+          if (typeof trigger === "string") {
+            return trigger === "ALL" || trigger === "USER"
+              ? mode === "ALWAYS" || mode === "REPLICA"
+                ? yield* encodeError(`${head} TRIGGER takes a trigger name, not ${trigger}`)
+                : `${head} TRIGGER ${trigger}`
+              : yield* encodeError(`Unknown trigger selector ${String(trigger)}`);
+          }
+          return `${head} TRIGGER ${yield* name(trigger.name)}`;
+        }
         case "SetRule": {
           const word = {
             ALWAYS: "ENABLE ALWAYS",

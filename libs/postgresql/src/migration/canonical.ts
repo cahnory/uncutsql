@@ -37,6 +37,7 @@ import {
 } from "../model/sequences.ts";
 import { canonicalTableOptions } from "../model/table-options.ts";
 import { tableStatements } from "../model/tables.ts";
+import { actionTriggersKey, checkTriggersKey, recheckTriggerKey } from "../model/trigger-states.ts";
 import { triggerStatements } from "../model/triggers.ts";
 import { isMaterialized, materializedOption, viewSyntax } from "../model/views.ts";
 import {
@@ -140,7 +141,12 @@ const physicalSet = (
         referencedColumns: [...referencedColumns],
         schema: target.schema,
         table: target.name,
-        ...pick(properties, [...actionKeys, ...deferrabilityKeys]),
+        ...pick(properties, [
+          ...actionKeys,
+          ...deferrabilityKeys,
+          checkTriggersKey,
+          actionTriggersKey,
+        ]),
       },
     };
   };
@@ -162,7 +168,7 @@ const physicalSet = (
           properties: {
             ...own(item, () => primaryKeyName(name)),
             columns: [...columns],
-            ...pick(properties, deferrabilityKeys),
+            ...pick(properties, [...deferrabilityKeys, recheckTriggerKey]),
           },
         };
       case "Unique":
@@ -171,7 +177,7 @@ const physicalSet = (
           properties: {
             ...own(item, () => uniqueName(name, columns)),
             columns: [...columns],
-            ...pick(properties, ["nulls", ...deferrabilityKeys]),
+            ...pick(properties, ["nulls", ...deferrabilityKeys, recheckTriggerKey]),
           },
         };
       default:

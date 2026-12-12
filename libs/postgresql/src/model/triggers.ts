@@ -3,6 +3,7 @@ import { Effect } from "effect";
 import { EncodeError } from "@uncutsql/codec";
 import { tableKey } from "@uncutsql/core";
 import type {
+  Constraint,
   DatabaseSchema,
   DatabaseTable,
   DatabaseTrigger,
@@ -12,6 +13,7 @@ import type {
 } from "@uncutsql/core";
 import { isRecord } from "@uncutsql/core/utils";
 
+import type { AlterTable } from "../codecs/alter-table.ts";
 import type {
   CreateTrigger,
   TriggerArgument,
@@ -25,6 +27,18 @@ import { resolveCalls, resolveTriggerFunction } from "./function-calls.ts";
 import type { CallProblem, CallScope } from "./function-calls.ts";
 import { defaultNamespace, maxNameBytes, nameTooLong, relationIdentity } from "./identity.ts";
 import { valuesColumns } from "./query-nodes.ts";
+import {
+  actionTriggersKey,
+  checkTriggersKey,
+  enabledKey,
+  hasRecheckTrigger,
+  isForeignKeyConstraint,
+  isTriggerState,
+  modeOfState,
+  recheckTriggerKey,
+  triggerStateOf,
+} from "./trigger-states.ts";
+import type { TriggerMode, TriggerState } from "./trigger-states.ts";
 
 /*
  * Triggers of ADR 0027 Decisions 2 and 3. A trigger's name is unique on its target, so the model
@@ -343,6 +357,7 @@ const definitionKeys = new Set([
   "arguments",
   "columns",
   "constraint",
+  "enabled",
   "events",
   "function",
   "level",
@@ -356,7 +371,8 @@ const isTextList = (value: unknown): value is readonly string[] =>
   Array.isArray(value) && value.every((item) => typeof item === "string");
 
 /**
- * The `CREATE TRIGGER` statement of a trigger in pg_dump's shape. `declaredInPublic` holds the
+ * The `CREATE TRIGGER` statement of a trigger in pg_dump's shape; its `enabled` state is written
+ * by an `ALTER TABLE` statement of its own (`stateStatements`). `declaredInPublic` holds the
  * function names `public` declares: a built-in function of such a name is written
  * `pg_catalog.f`. The caller checks that the written statements map back to the model.
  */
@@ -408,6 +424,7 @@ const triggerSyntax = (
       !events.every((event) => (eventOrder as readonly string[]).includes(event)) ||
       (columns !== undefined && (!isTextList(columns) || !events.includes("update"))) ||
       (level !== undefined && level !== "row") ||
+      (definition["enabled"] !== undefined && !isTriggerState(definition["enabled"])) ||
       !isTextList(args) ||
       transitions.some(([, name]) => typeof name !== "string") ||
       (definition["when"] !== undefined && !isRecord(definition["when"])) ||
@@ -513,4 +530,141 @@ export const triggerStatements = (
     return yield* Effect.forEach(orderTriggers(model), (trigger) =>
       triggerSyntax(trigger, declaredInPublic),
     );
+  });
+
+// Trigger states (ADR 0056 Decision 8.4).
+
+/** What names an internal constraint trigger in a message. */
+interface InternalSlot {
+  readonly label: string;
+  readonly state: TriggerState | undefined;
+}
+
+/**
+ * The message of `UnreproducibleTriggerState` for the internal triggers of `table`: static SQL
+ * reproduces one mode for all of them (`DISABLE TRIGGER ALL`), and no mode but `disabled`.
+ */
+const unreproducibleStatesMessage = (
+  table: TableIdentity,
+  slots: readonly { readonly label: string; readonly state: string | undefined }[],
+): string =>
+  `Table ${table.schema}.${table.name} has internal constraint triggers that static SQL cannot reproduce (${slots
+    .map(({ label, state }) => `${label}: ${state ?? "enabled"}`)
+    .join(
+      ", ",
+    )}); PostgreSQL's ENABLE TRIGGER ALL and DISABLE TRIGGER ALL give them one mode, and ENABLE REPLICA and ENABLE ALWAYS take a trigger name. Write the ENABLE and DISABLE TRIGGER statements in a hand-written migration`;
+
+const constraintLabel = (item: Constraint, kind: string): string => {
+  const { columns, name } = item.properties as { columns?: unknown; name?: unknown };
+  return typeof name === "string"
+    ? `${kind} ${name}`
+    : `${kind} on ${isTextList(columns) ? columns.join(", ") : "a column"}`;
+};
+
+/** The internal trigger states of each table, by table key: check, action and recheck sides. */
+const internalSlots = (model: DatabaseSchema): ReadonlyMap<string, readonly InternalSlot[]> => {
+  const slots = new Map<string, InternalSlot[]>();
+  const add = (key: string, label: string, value: unknown) => {
+    const list = slots.get(key) ?? [];
+    slots.set(key, list);
+    list.push({ label, state: isTriggerState(value) ? value : undefined });
+  };
+  for (const table of model.tables) {
+    const key = tableKey(table.identity);
+    const each = (item: Constraint, column?: string) => {
+      const { properties } = item;
+      if (isForeignKeyConstraint(item)) {
+        const label = constraintLabel(
+          {
+            ...item,
+            properties: { ...properties, ...(column === undefined ? {} : { columns: [column] }) },
+          },
+          "foreign key",
+        );
+        add(key, `${label} (check)`, properties[checkTriggersKey]);
+        add(
+          tableKey({ name: properties["table"] as string, schema: properties["schema"] as string }),
+          `${label} of ${table.identity.schema}.${table.name} (action)`,
+          properties[actionTriggersKey],
+        );
+      } else if (hasRecheckTrigger(item)) {
+        add(
+          key,
+          constraintLabel(
+            {
+              ...item,
+              properties: { ...properties, ...(column === undefined ? {} : { columns: [column] }) },
+            },
+            item.kind === "PrimaryKey" ? "primary key" : "unique constraint",
+          ),
+          properties[recheckTriggerKey],
+        );
+      }
+    };
+    table.columns.forEach((column) =>
+      column.constraints.forEach((item) => each(item, column.name)),
+    );
+    table.constraints.forEach((item) => each(item));
+  }
+  return slots;
+};
+
+/**
+ * The `ALTER TABLE … ENABLE | DISABLE TRIGGER` statements that give a model its trigger states,
+ * for the end of a document. Per table, `… TRIGGER ALL` sets its internal triggers, and the user
+ * triggers with them; the user triggers whose desired state differs are then written, as one
+ * `… TRIGGER USER` when they all share one state, else by name in name order. Internal triggers in
+ * more than one mode, or in a mode `ALL` cannot give, are refused.
+ */
+export const stateStatements = (
+  model: DatabaseSchema,
+): Effect.Effect<readonly AlterTable[], EncodeError> =>
+  Effect.gen(function* () {
+    const internal = internalSlots(model);
+    const statements: AlterTable[] = [];
+    const triggers = orderTriggers(model);
+    for (const table of model.tables) {
+      const identity = table.identity;
+      const slots = internal.get(tableKey(identity)) ?? [];
+      const states = new Set(slots.map(({ state }) => state));
+      const [uniform] = [...states];
+      if (states.size > 1 || (uniform !== undefined && uniform !== "disabled")) {
+        return yield* refuse(unreproducibleStatesMessage(identity, slots));
+      }
+      const own = triggers.filter((trigger) => tableKey(trigger.target) === tableKey(identity));
+      for (const trigger of own) {
+        const value = (trigger.definition as { readonly enabled?: unknown })[enabledKey];
+        if (value !== undefined && !isTriggerState(value)) {
+          return yield* refuse(`Trigger ${trigger.name} has a malformed definition`);
+        }
+      }
+      const head = { schema: identity.schema!, table: identity.name };
+      const statement = (mode: TriggerMode, trigger: "ALL" | "USER" | { readonly name: string }) =>
+        statements.push({
+          _tag: "AlterTable",
+          actions: [{ _tag: "SetTriggerState", mode, trigger }],
+          ...head,
+        });
+      if (uniform !== undefined) {
+        statement("DISABLED", "ALL");
+      }
+      // `ALL` set every user trigger to the mode of the internal ones.
+      const baseline = uniform;
+      const wanted = own.map((trigger) => ({ name: trigger.name, state: triggerStateOf(trigger) }));
+      const differing = wanted.filter(({ state }) => state !== baseline);
+      const first = differing[0];
+      if (
+        first !== undefined &&
+        differing.length === wanted.length &&
+        differing.every(({ state }) => state === first.state) &&
+        (first.state === undefined || first.state === "disabled")
+      ) {
+        statement(modeOfState(first.state), "USER");
+      } else {
+        for (const { name, state } of differing) {
+          statement(modeOfState(state), { name });
+        }
+      }
+    }
+    return statements;
   });

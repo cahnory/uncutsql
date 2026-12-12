@@ -216,6 +216,7 @@ export type MigrationDiagnosticCode =
   | "SequenceOwnerSchema"
   | "TemporaryNameCollision"
   | "TemporaryNameTooLong"
+  | "UnreproducibleTriggerState"
   | "UnresolvedReference"
   | "UnresolvedTypeChange"
   | "UnsatisfiableOrder"

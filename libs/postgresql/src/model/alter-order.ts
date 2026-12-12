@@ -48,6 +48,7 @@ const alterPass = (action: AlterTableStatementAction): number => {
     case "SetStatistics":
     case "SetStorage":
     case "SetTablespace":
+    case "SetTriggerState":
       return 11;
     case "RenameColumn":
     case "RenameConstraint":

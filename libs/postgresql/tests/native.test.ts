@@ -88,6 +88,7 @@ import {
 import { setSchemaTests } from "./native/set-schema.ts";
 import { tablePropertiesTests } from "./native/table-properties.ts";
 import { tailRecreationTests } from "./native/tail-recreation.ts";
+import { triggerStateTests } from "./native/trigger-state.ts";
 import { truncateTests } from "./native/truncate.ts";
 import { viewWriteTests } from "./native/view-writes.ts";
 import { windowTests } from "./native/windows.ts";
@@ -1907,6 +1908,7 @@ dropsTests(native, server);
 dropCascadeTests(native, server);
 tablePropertiesTests(native, server);
 columnPropertiesTests(native, server);
+triggerStateTests(native, server);
 identityOptionsTests(native, server);
 alterTableActionsTests(native, server);
 alterTableIndexPropertiesTests(native, server);

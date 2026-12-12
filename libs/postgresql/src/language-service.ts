@@ -888,6 +888,13 @@ const walk = (
           }
           return;
         }
+        case "SetTriggerState": {
+          // A named trigger is a use of that trigger; `ALL` and `USER` name nothing.
+          if (typeof action.trigger === "object") {
+            addTriggerUse(occurrences, direct[0]!, statement, table);
+          }
+          return;
+        }
         case "DropConstraint":
         case "RenameConstraint":
         // The table properties name no column, constraint or table of the document.

@@ -119,6 +119,7 @@ import {
   renameIdentitySequence,
   renameSequence,
   renameTable,
+  setTriggerState,
   withoutDerivedSequenceName,
 } from "./model/alterations.ts";
 import type { ColumnAlteration, Refusal } from "./model/alterations.ts";
@@ -252,7 +253,13 @@ import {
   temporaryTarget,
 } from "./model/temporary-tables.ts";
 import type { Temporaries } from "./model/temporary-tables.ts";
-import { orderTriggers, triggerModel, triggerStatements } from "./model/triggers.ts";
+import { withTriggerState } from "./model/trigger-states.ts";
+import {
+  orderTriggers,
+  stateStatements,
+  triggerModel,
+  triggerStatements,
+} from "./model/triggers.ts";
 import { dropType, renameType, renameValue } from "./model/type-changes.ts";
 import type { TypeStructure } from "./model/type-changes.ts";
 import {
@@ -518,6 +525,15 @@ const actionText = (action: AlterTableStatementAction): string => {
       return `${action.enabled ? "ENABLE" : "DISABLE"} ROW LEVEL SECURITY`;
     case "SetForceRowSecurity":
       return `${action.forced ? "" : "NO "}FORCE ROW LEVEL SECURITY`;
+    case "SetTriggerState": {
+      const word = {
+        ALWAYS: "ENABLE ALWAYS",
+        DISABLED: "DISABLE",
+        ORIGIN: "ENABLE",
+        REPLICA: "ENABLE REPLICA",
+      };
+      return `${word[action.mode]} TRIGGER ${typeof action.trigger === "string" ? action.trigger : action.trigger.name}`;
+    }
     case "SetRule":
       return `${action.mode === "DISABLE" ? "DISABLE" : "ENABLE"}${action.mode === "REPLICA" || action.mode === "ALWAYS" ? ` ${action.mode}` : ""} RULE ${action.name}`;
     case "ReplicaIdentity":
@@ -2082,7 +2098,7 @@ const replay = (
         AlterTableStatementAction,
         | AlterTableColumnAction
         | AlterTablePropertyAction
-        | { readonly _tag: "AddColumn" | "AddConstraint" }
+        | { readonly _tag: "AddColumn" | "AddConstraint" | "SetTriggerState" }
       >,
       verb: string,
     ) => {
@@ -2312,6 +2328,15 @@ const replay = (
       }
       if (isPropertyAction(action)) {
         propertyAction(statement, action, verb);
+        return;
+      }
+      if (action._tag === "SetTriggerState") {
+        if (alteredTable(target, verb) !== undefined) {
+          const refusal = setTriggerState(structure, target, action.trigger, action.mode);
+          if (refusal !== undefined) {
+            refused(target, verb, refusal);
+          }
+        }
         return;
       }
       if (isColumnChange(action)) {
@@ -2567,7 +2592,13 @@ const replay = (
       const existing = triggers.get(identity);
       if (existing === undefined) {
         triggers.set(identity, trigger);
-      } else if (!statement.orReplace || !sameDeclaration(existing, trigger)) {
+      } else if (
+        statement.orReplace &&
+        sameDeclaration(withTriggerState(existing, undefined), trigger)
+      ) {
+        // PostgreSQL replaces the row of the trigger, which is enabled in `origin` mode again.
+        triggers.set(identity, trigger);
+      } else {
         // As for functions, only an identical OR REPLACE leaves the trigger unchanged.
         report(
           target,
@@ -3816,6 +3847,8 @@ export const fromDatabaseSchema = (
       Effect.map(viewSyntax(view, declared), (created) => [created, ...viewComments(view)]),
     );
     const orderedTriggers = orderTriggers(model);
+    // The trigger states come last: they name the triggers and constraints written before.
+    const triggerStates = yield* stateStatements(model);
     // ADR 0029 Decision 1, "Canonical output": each comment follows the declaration of its object.
     const statements: Statement[] = [
       // `public` has no CREATE SCHEMA.
@@ -3861,6 +3894,7 @@ export const fromDatabaseSchema = (
           })),
         ];
       }),
+      ...triggerStates,
     ];
     const diagnostics = validateDatabase(model, "after");
     if (diagnostics.length) {

@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **32.3%**. Of 1856 forms, 579 are covered, 46 partial and 1231 missing; 1164 of 3989 probes parse.
+Coverage: **32.6%**. Of 1856 forms, 583 are covered, 46 partial and 1227 missing; 1172 of 3989 probes parse.
 
-Modelled: **26.5%**. Of 3989 probes, 992 are modelled, 0 refused by design, 0 not modelled yet, 172 blocked by setup and 0 defects; 2825 do not parse.
+Modelled: **26.7%**. Of 3989 probes, 1000 are modelled, 0 refused by design, 0 not modelled yet, 172 blocked by setup and 0 defects; 2817 do not parse.
 
 Rejection probes: the dialect refuses 49 of 49.
 
@@ -23,7 +23,7 @@ Model defects: none.
 | [ALTER TABLE: forms](#alter-table-forms) | 100.0% | 5 | 5 | 0 | 0 | 11 / 11 | 100.0% | 11 / 11 | 0 | 0 | 0 | 0 |
 | [ALTER TABLE: columns](#alter-table-columns) | 100.0% | 28 | 28 | 0 | 0 | 76 / 76 | 100.0% | 76 / 76 | 0 | 0 | 0 | 0 |
 | [ALTER TABLE: constraints](#alter-table-constraints) | 22.1% | 11 | 2 | 1 | 8 | 11 / 34 | 22.1% | 11 / 34 | 0 | 0 | 0 | 0 |
-| [ALTER TABLE: triggers, rules and row security](#alter-table-triggers-rules-and-row-security) | 60.0% | 10 | 6 | 0 | 4 | 8 / 16 | 20.0% | 4 / 16 | 0 | 0 | 4 | 0 |
+| [ALTER TABLE: triggers, rules and row security](#alter-table-triggers-rules-and-row-security) | 100.0% | 10 | 10 | 0 | 0 | 16 / 16 | 60.0% | 12 / 16 | 0 | 0 | 4 | 0 |
 | [ALTER TABLE: storage and ownership](#alter-table-storage-and-ownership) | 76.5% | 17 | 13 | 0 | 4 | 30 / 34 | 64.7% | 22 / 34 | 0 | 0 | 8 | 0 |
 | [ALTER TABLE: partitions](#alter-table-partitions) | 0.0% | 5 | 0 | 0 | 5 | 0 / 9 | 0.0% | 0 / 9 | 0 | 0 | 0 | 0 |
 | [DROP TABLE](#drop-table) | 100.0% | 3 | 3 | 0 | 0 | 7 / 7 | 100.0% | 7 / 7 | 0 | 0 | 0 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 7.9% | 19 | 1 | 1 | 17 | 2 / 42 | 5.3% | 1 / 42 | 0 | 0 | 1 | 0 |
 | [SQL/JSON](#sqljson) | 0.0% | 37 | 0 | 0 | 37 | 0 / 139 | 0.0% | 0 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 41.4% | 122 | 50 | 1 | 71 | 71 / 160 | 41.4% | 71 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 32.3% | 1856 | 579 | 46 | 1231 | 1164 / 3989 | 26.5% | 992 / 3989 | 0 | 0 | 172 | 0 |
+| **All** | 32.6% | 1856 | 583 | 46 | 1227 | 1172 / 3989 | 26.7% | 1000 / 3989 | 0 | 0 | 172 | 0 |
 
 ## CREATE TABLE
 
@@ -476,29 +476,16 @@ Model defects: none.
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [ALTER TABLE … DISABLE TRIGGER](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DISABLE-ENABLE-TRIGGER) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [ALTER TABLE … ENABLE TRIGGER](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DISABLE-ENABLE-TRIGGER) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [ALTER TABLE … ENABLE REPLICA TRIGGER](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DISABLE-ENABLE-TRIGGER) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER TABLE … ENABLE ALWAYS TRIGGER](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DISABLE-ENABLE-TRIGGER) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [ALTER TABLE … DISABLE TRIGGER](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DISABLE-ENABLE-TRIGGER) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ALTER TABLE … ENABLE TRIGGER](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DISABLE-ENABLE-TRIGGER) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ALTER TABLE … ENABLE REPLICA TRIGGER](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DISABLE-ENABLE-TRIGGER) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER TABLE … ENABLE ALWAYS TRIGGER](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DISABLE-ENABLE-TRIGGER) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER TABLE … DISABLE RULE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DISABLE-ENABLE-RULE) | covered | 1 / 1 | not modelled | 0 / 1 |
 | [ALTER TABLE … ENABLE RULE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DISABLE-ENABLE-RULE) | covered | 1 / 1 | not modelled | 0 / 1 |
 | [ALTER TABLE … ENABLE REPLICA RULE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DISABLE-ENABLE-RULE) | covered | 1 / 1 | not modelled | 0 / 1 |
 | [ALTER TABLE … ENABLE ALWAYS RULE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DISABLE-ENABLE-RULE) | covered | 1 / 1 | not modelled | 0 / 1 |
 | [ALTER TABLE … { DISABLE \| ENABLE } ROW LEVEL SECURITY](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DISABLE-ENABLE-ROW-LEVEL-SECURITY) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER TABLE … [ NO ] FORCE ROW LEVEL SECURITY](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-FORCE-ROW-LEVEL-SECURITY) | covered | 2 / 2 | modelled | 2 / 2 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- ALTER TABLE … DISABLE TRIGGER: `ALTER TABLE rel_t DISABLE TRIGGER rel_trg`
-- ALTER TABLE … DISABLE TRIGGER: `ALTER TABLE rel_t DISABLE TRIGGER ALL`
-- ALTER TABLE … DISABLE TRIGGER: `ALTER TABLE rel_t DISABLE TRIGGER USER`
-- ALTER TABLE … ENABLE TRIGGER: `ALTER TABLE rel_t ENABLE TRIGGER rel_trg`
-- ALTER TABLE … ENABLE TRIGGER: `ALTER TABLE rel_t ENABLE TRIGGER ALL`
-- ALTER TABLE … ENABLE TRIGGER: `ALTER TABLE rel_t ENABLE TRIGGER USER`
-- ALTER TABLE … ENABLE REPLICA TRIGGER: `ALTER TABLE rel_t ENABLE REPLICA TRIGGER rel_trg`
-- ALTER TABLE … ENABLE ALWAYS TRIGGER: `ALTER TABLE rel_t ENABLE ALWAYS TRIGGER rel_trg`
-
-</details>
 
 <details><summary>Probes blocked by setup</summary>
 

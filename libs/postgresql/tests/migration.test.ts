@@ -130,6 +130,7 @@ const diagnosticCodes: { readonly [Code in MigrationDiagnosticCode]: true } = {
   SequenceOwnerSchema: true,
   TemporaryNameCollision: true,
   TemporaryNameTooLong: true,
+  UnreproducibleTriggerState: true,
   UnresolvedReference: true,
   UnresolvedTypeChange: true,
   UnsatisfiableOrder: true,
@@ -158,6 +159,9 @@ const directCodes: readonly MigrationDiagnosticCode[] = [
   "SequenceOwnerNotTable",
   "TemporaryNameCollision",
   "TemporaryNameTooLong",
+  // Diff refuses states that static SQL cannot reproduce (PGT-04-7); `fromDatabaseSchema`
+  // refuses them with its message (`trigger-state.test.ts`).
+  "UnreproducibleTriggerState",
   "UnresolvedTypeChange",
   "UnsatisfiableOrder",
 ];

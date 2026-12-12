@@ -86,6 +86,21 @@ const queries = {
     JOIN pg_namespace n ON n.oid = t.relnamespace
     WHERE ${userSchema("n.nspname")}
     ORDER BY 1, 2, 3`,
+  // The internal triggers of constraints by the constraint (their names derive from an OID): a
+  // foreign key's check side on the referencing table and its action side on the referenced
+  // table, and the recheck trigger of a deferrable key.
+  internalTriggers: `
+    SELECT n.nspname AS schema, c.relname AS relation, k.conname AS "constraint",
+      CASE WHEN k.contype <> 'f' THEN 'recheck'
+        WHEN (SELECT proname FROM pg_proc WHERE oid = t.tgfoid) LIKE 'RI\\_FKey\\_check%' THEN 'check' ELSE 'action' END AS side,
+      string_agg(DISTINCT t.tgenabled::text, '') AS enabled
+    FROM pg_trigger t
+    JOIN pg_constraint k ON k.oid = t.tgconstraint
+    JOIN pg_class c ON c.oid = t.tgrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE t.tgisinternal AND ${userSchema("n.nspname")}
+    GROUP BY 1, 2, 3, 4
+    ORDER BY 1, 2, 3, 4`,
   relations: `
     SELECT n.nspname AS schema, c.relname AS name, c.relkind AS kind,
       c.relpersistence AS persistence
@@ -116,7 +131,6 @@ const queries = {
         AND i.objid = s.seqrelid AND i.deptype = 'i')
       AND ${userSchema("n.nspname")}
     ORDER BY 1, 2`,
-  // Every trigger but those of constraints, as PostgreSQL deparses it.
   // The structural properties of a table: persistence, access method, storage parameters (those of
   // its TOAST table prefixed `toast.`, all sorted), tablespace (null for the database's default),
   // owner (null for the role that runs the statements), the effective replica identity (null for
@@ -146,8 +160,9 @@ const queries = {
     LEFT JOIN pg_tablespace ts ON ts.oid = c.reltablespace
     WHERE c.relkind IN ('r', 'p') AND ${userSchema("n.nspname")}
     ORDER BY 1, 2`,
+  // Every trigger but those of constraints, as PostgreSQL deparses it, with its `tgenabled` state.
   triggers: `
-    SELECT n.nspname AS schema, c.relname AS relation, t.tgname AS name,
+    SELECT n.nspname AS schema, c.relname AS relation, t.tgname AS name, t.tgenabled AS enabled,
       pg_get_triggerdef(t.oid) AS definition
     FROM pg_trigger t
     JOIN pg_class c ON c.oid = t.tgrelid

@@ -576,7 +576,10 @@ Other kinds (sequences, types, functions, schemas, extensions), targets in anoth
   - `oldTable`, `newTable`: the transition table names;
   - `function`: `{ schema, name }`; `pg_catalog` for a built-in;
   - `arguments`: the stored texts (an integer up to 2147483647 is reprinted, so `0042` is `'42'`);
-  - `constraint`: present for a constraint trigger, `{ deferrable?: true, initiallyDeferred?: true }`.
+  - `constraint`: present for a constraint trigger, `{ deferrable?: true, initiallyDeferred?: true }`;
+  - `enabled`: `disabled`, `replica` or `always`; omitted when enabled in `origin` mode. It is written by
+    `ALTER TABLE … ENABLE | DISABLE TRIGGER` after the triggers, not by `CREATE TRIGGER` (see
+    [Trigger states](#trigger-states-adr-0056-decision-84-pgt-04)).
 - Diagnostics are reported on the target (`column` for column problems): `UndeclaredTable`,
   `ExternalTriggerTarget`, `UndeclaredColumn`, `InvalidTrigger` (PostgreSQL's creation rules, also
   a `NEW` generated column in a `BEFORE` trigger's `WHEN`, and `WHEN` references other than
@@ -595,7 +598,7 @@ Other kinds (sequences, types, functions, schemas, extensions), targets in anoth
   `SetReturningFunctionCall`, and `InvalidTrigger` for aggregates.
 - `functionDependents` adds `{ kind: "trigger", identity: target, trigger: name }` for the executed
   function and the `WHEN` calls.
-- `fromDatabaseSchema` writes triggers last, ordered by target (tables, then views, in model order)
+- `fromDatabaseSchema` writes triggers, then their states, last, ordered by target (tables, then views, in model order)
   and name bytes, in `pg_get_triggerdef`'s shape. A built-in function is unqualified, or
   `pg_catalog.f` when `public` declares or declares externally an `f`.
 - `applyRenames` renames targets, `UPDATE OF` columns and `OLD.`/`NEW.` columns.
@@ -2916,6 +2919,24 @@ driver gains the identity sequence `name`; `identitySequenceName` is exported.
 
 **Changed messages:** `LOGGED`, `UNLOGGED` and a qualified `SEQUENCE NAME` in identity options read
 `… is not supported yet`; `ALTER COLUMN … RESTART` is no longer refused.
+
+## Trigger states (ADR 0056 Decision 8.4, PGT-04)
+
+PGT-04-6. `ENABLE | DISABLE [REPLICA | ALWAYS] TRIGGER name | ALL | USER`: parse, replay, model, write-back and data flow. The lowering in `generate` and the `diff` refusal are PGT-04-7.
+
+**Parse.** `AlterTableSetTriggerState { mode: "ORIGIN" | "REPLICA" | "ALWAYS" | "DISABLED", trigger: { name } | "ALL" | "USER" }`, an `AlterTableStatementAction` of its own, in action lists, pass 11 (`AT_PASS_MISC`). PostgreSQL's grammar takes `ALL` and `USER` only after a plain `ENABLE` or `DISABLE`; `ENABLE REPLICA | ALWAYS TRIGGER ALL` is a syntax error there and here (checked natively), so internal triggers can only be set to `origin` or `disabled` by a statement. There is no `SYSTEM` selector: `TRIGGER system` and a quoted `"ALL"` or `"USER"` are names.
+
+**Model.** The state is `disabled`, `replica` or `always`, absent for `origin` (`model/trigger-states.ts`). A user trigger holds it as the `enabled` key of its `definition`. A foreign key holds `checkTriggers` (its triggers on the referencing table) and `actionTriggers` (those on the referenced table), a deferrable `PRIMARY KEY` or `UNIQUE` constraint `recheckTrigger`, in the `properties` of the column or table constraint. `EXCLUDE` arrives at PGT-05-5. `UnsupportedTrigger` accepts `enabled` and refuses any other value than the three states. `canonicalDatabaseSchema` keeps the keys.
+
+**Replay** (`setTriggerState`, `model/alterations.ts`). A name resolves to a user trigger of the table. A name that no user trigger has and that has the form of an internal name (`RI_ConstraintTrigger_a_<digits>`, `RI_ConstraintTrigger_c_<digits>`, `PK_ConstraintTrigger_<digits>`, `Unique_ConstraintTrigger_<digits>`, case-sensitive: PostgreSQL's names are mixed case, so it takes a quoted name) is `UnreproducibleTriggerState`, naming the table and the trigger; any other is `UndeclaredTrigger` with PostgreSQL's text, `trigger "x" for table "t" does not exist`. `ALL` sets the user triggers, the check side of the table's foreign keys, the action side of every foreign key that references it (its own included) and the recheck trigger of its deferrable keys; `USER` the user triggers only. A statement is all or none, like any `ALTER TABLE`. States follow what PostgreSQL does (`tests/native/trigger-state.ts`, PostgreSQL 18.7): a foreign key or deferrable key that is added, dropped and added again starts in `origin`; renaming a trigger's table, a constraint, a column or the table keeps the states; `CREATE OR REPLACE TRIGGER` enables the trigger in `origin` again; `ALTER COLUMN … TYPE` re-creates, hence resets to `origin`, every foreign key that has the column on its referencing or its referenced side and every deferrable key that has it, and nothing else, even for a type that changes nothing (`resetRebuiltStates`). The lock is SHARE ROW EXCLUSIVE on the named table only (`AlterTableGetLockLevel`, confirmed with `pg_locks`), with no rewrite, no scan and no row flow. `UnreproducibleTriggerState` is a precondition code of `script-diagnostics.ts` (shown by the language service) and a `MigrationDiagnosticCode` for PGT-04-7. The language service highlights a named trigger as a use of that trigger, so a rename of the trigger edits it; `UndeclaredTrigger` is shown only for a trigger the document declares, as `DROP TRIGGER`'s is.
+
+**Write back** (`stateStatements`, `model/triggers.ts`). After the triggers, per table in model order: `ALTER TABLE t DISABLE TRIGGER ALL` when its internal states (check sides of its foreign keys, action sides of those that reference it, recheck triggers) are all `disabled`; then, for the user triggers whose state differs from what `ALL` left, one `… TRIGGER USER` when they all share one state that `USER` can set, else `… TRIGGER name` in name order. Internal states in more than one mode, or one that `ALL` cannot give (`replica`, `always`), are an `EncodeError` with the message of `unreproducibleStatesMessage`, which names the table and its constraints; PGT-04-7 reuses it for the diff refusal. The written text is replayed and compared with the model, so a state on a constraint that has no such trigger is refused too.
+
+**Data flow** (`model/data-flow.ts`). `firedTriggers` skips `disabled` and `replica` triggers (replay runs in the origin role), so `TriggersFire` lists only the triggers that fire and `sideWrites` does not count them. A foreign key's action is dropped from the side writes when its `actionTriggers` is `disabled` or `replica` (`ForeignKeyReference.actionTriggers`). No other check reads a foreign key: the fit checks assume none holds (`uniqueKeys` already ignores deferrable keys, whose recheck trigger decides), so `checkTriggers` and `recheckTrigger` change no flow today.
+
+**Native checks** (`tests/native/trigger-state.ts`, PostgreSQL 18.7): 23 forms replayed against `pg_trigger` (`tgenabled` per user trigger, per foreign key side and per recheck trigger, the `internalTriggers` and `triggers.enabled` of the catalog snapshot) and written back; the sets of `ALL` and `USER`; the refusals and their messages; the internal names against the pattern; the locks and costs.
+
+**Breaking changes:** `AlterTableStatementAction` gains `AlterTableSetTriggerState`; `ENABLE | DISABLE [REPLICA | ALWAYS] TRIGGER` is accepted instead of rejected (the `rejected/out-of-scope` fixtures `trigger-enable` and `trigger-disable` are removed; a `valid/` fixture waits for PGT-04-7, because the native migration and extract checks run `generate` and `extract` over every valid fixture, which do not carry states yet); the trigger `definition` key `enabled`, the constraint properties `checkTriggers`, `actionTriggers` and `recheckTrigger`, `UnreproducibleTriggerState` in `MigrationDiagnosticCode`; `ForeignKeyReference` gains `actionTriggers` and `checkTriggers`; the native catalog gains `internalTriggers` and `triggers.enabled`. `diff` still treats a changed state as a changed definition until PGT-04-7.
 
 ## Parser speed budget (PostgreSQL queries roadmap, ADR 0054)
 

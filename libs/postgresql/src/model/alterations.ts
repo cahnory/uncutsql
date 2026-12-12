@@ -17,7 +17,11 @@ import type {
 } from "@uncutsql/core";
 import { isRecord } from "@uncutsql/core/utils";
 
-import type { AlterIdentityChange, AlterTableStatementAction } from "../codecs/alter-table.ts";
+import type {
+  AlterIdentityChange,
+  AlterTableSetTriggerState,
+  AlterTableStatementAction,
+} from "../codecs/alter-table.ts";
 import type { IndexTerm } from "../codecs/create-index.ts";
 import type { SequenceOption, StorageParameter } from "../codecs/create-table/types.ts";
 import type { ConflictTarget } from "../codecs/data-statements.ts";
@@ -68,6 +72,19 @@ import { includeOption, termColumn } from "./indexes.ts";
 import { isDefaultOperatorClass } from "./operator-classes.ts";
 import type { ColumnsOf, Entry } from "./scopes.ts";
 import { canonicalSequenceValues, sequenceProperties } from "./sequences.ts";
+import {
+  actionTriggersKey,
+  checkTriggersKey,
+  hasRecheckTrigger,
+  internalStateKeys,
+  isInternalTriggerName,
+  mapTableConstraints,
+  recheckTriggerKey,
+  stateOfMode,
+  withConstraintState,
+  withTriggerState,
+} from "./trigger-states.ts";
+import type { TriggerMode } from "./trigger-states.ts";
 import { isMaterialized, queryRelations } from "./views.ts";
 
 /** The structure the statements read so far give, which a change rewrites in place. */
@@ -1177,6 +1194,94 @@ export const dropTrigger = (
   return undefined;
 };
 
+/**
+ * `ENABLE | DISABLE [REPLICA | ALWAYS] TRIGGER name | ALL | USER` on the table `target` (ADR 0056
+ * Decision 8.4). A name resolves to a user trigger of the table. `ALL` also sets the check side of
+ * the table's foreign keys, the action side of every foreign key that references it and the
+ * recheck trigger of its deferrable keys; `USER` sets the user triggers only.
+ */
+export const setTriggerState = (
+  state: Structure,
+  target: TableIdentity,
+  selector: AlterTableSetTriggerState["trigger"],
+  mode: TriggerMode,
+): Refusal | undefined => {
+  const key = tableKey(target);
+  const next = stateOfMode(mode);
+  if (typeof selector === "object") {
+    const id = JSON.stringify([key, selector.name]);
+    const found = state.triggers.get(id);
+    if (found !== undefined) {
+      state.triggers.set(id, withTriggerState(found, next));
+      return undefined;
+    }
+    return isInternalTriggerName(selector.name)
+      ? refusal(
+          "UnreproducibleTriggerState",
+          `trigger "${selector.name}" of table ${label(target)} is an internal constraint trigger; PostgreSQL derives its name from an OID, so no schema file can name it. Use ALL or USER, or write the statement in a hand-written migration`,
+        )
+      : refusal(
+          "UndeclaredTrigger",
+          `trigger "${selector.name}" for table "${target.name}" does not exist`,
+          { missing: JSON.stringify(["trigger", key, selector.name]) },
+        );
+  }
+  for (const [id, trigger] of state.triggers) {
+    if (tableKey(trigger.target) === key) {
+      state.triggers.set(id, withTriggerState(trigger, next));
+    }
+  }
+  if (selector === "ALL") {
+    for (const [name, table] of state.relations) {
+      const own = name === key;
+      state.relations.set(
+        name,
+        mapTableConstraints(table, (item) => {
+          if (isForeignKey(item)) {
+            const checked = own ? withConstraintState(item, checkTriggersKey, next) : item;
+            return targetOf(item) === key
+              ? withConstraintState(checked, actionTriggersKey, next)
+              : checked;
+          }
+          return own && hasRecheckTrigger(item)
+            ? withConstraintState(item, recheckTriggerKey, next)
+            : item;
+        }),
+      );
+    }
+  }
+  return undefined;
+};
+
+/**
+ * `ALTER COLUMN … TYPE` re-creates the foreign keys that use the column on either side and the
+ * deferrable keys on it, so their triggers are new and enabled in `origin` mode (PostgreSQL 18.7,
+ * checked natively). Other states stay.
+ */
+const resetRebuiltStates = (state: Structure, key: string, column: string) => {
+  const keyColumns = primaryKeyColumns(state.relations.get(key)!) ?? [];
+  for (const [name, table] of state.relations) {
+    const own = name === key;
+    state.relations.set(
+      name,
+      mapTableConstraints(table, (item, inColumn) => {
+        const columns = inColumn === undefined ? strings(properties(item)["columns"]) : [inColumn];
+        const listed = referencedColumns(item);
+        const rebuilt = isForeignKey(item)
+          ? (own && columns.includes(column)) ||
+            (targetOf(item) === key && (listed.length ? listed : keyColumns).includes(column))
+          : own && hasRecheckTrigger(item) && columns.includes(column);
+        return rebuilt
+          ? internalStateKeys.reduce(
+              (kept, stateKey) => withConstraintState(kept, stateKey, undefined),
+              item,
+            )
+          : item;
+      }),
+    );
+  }
+};
+
 /** `table` with `map` applied to each constraint; the same constraint when `map` returns it. */
 const mapConstraints = (
   table: DatabaseTable,
@@ -2202,6 +2307,9 @@ export const alterColumn = (
     ...table,
     columns: table.columns.map((item) => (item === column ? next : item)),
   });
+  if (change._tag === "AlterColumnType") {
+    resetRebuiltStates(state, key, name);
+  }
   return undefined;
 };
 

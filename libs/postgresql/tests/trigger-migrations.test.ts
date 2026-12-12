@@ -247,9 +247,11 @@ test("UnsupportedTrigger names a JSON-restored trigger outside the subset", () =
   const { scope: _scope, ...unscoped } = trigger;
   for (const [broken, message] of [
     [
-      { ...trigger, definition: { ...definition, enabled: false } },
-      /unsupported by PostgreSQL: enabled/,
+      { ...trigger, definition: { ...definition, disabled: true } },
+      /unsupported by PostgreSQL: disabled/,
     ],
+    // A state is `disabled`, `replica` or `always`.
+    [{ ...trigger, definition: { ...definition, enabled: false } }, /malformed definition/],
     [{ ...trigger, definition: { ...definition, level: "table" } }, /malformed definition/],
     [unscoped, /scope "target"/],
   ] as const) {

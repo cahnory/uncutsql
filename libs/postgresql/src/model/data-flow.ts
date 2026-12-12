@@ -109,6 +109,7 @@ import { createTableInsert } from "./query-result-types.ts";
 import { nextvalDefault } from "./sequences.ts";
 import { externalTable, temporaryOf, temporarySchema } from "./temporary-tables.ts";
 import type { Temporaries } from "./temporary-tables.ts";
+import { firesOnlyOutsideOrigin } from "./trigger-states.ts";
 import type { TypeStructure } from "./type-changes.ts";
 import { rewriteReferences } from "./views.ts";
 
@@ -952,14 +953,23 @@ const generatedLock = (statement: Statement): boolean => {
   return lock !== undefined && same(parsed(grammar.statement, lock), statement);
 };
 
-/** The declared triggers that a write fires. */
+/**
+ * The declared triggers that a write fires. A statement runs in the `origin` replication role
+ * (ADR 0056 Decision 8.4): a disabled trigger and a `replica` one do not fire.
+ */
 const firedTriggers = ({ structure }: ReplayState, { columns, kind, table }: FiringWrite) =>
   [...structure.triggers.values()].filter(({ definition, target }) => {
-    const { columns: listed, events } = definition as {
+    const {
+      columns: listed,
+      enabled,
+      events,
+    } = definition as {
       readonly columns?: readonly string[];
+      readonly enabled?: string;
       readonly events: readonly string[];
     };
     return (
+      !firesOnlyOutsideOrigin(enabled) &&
       tableKey(target) === tableKey(table) &&
       events.includes(kind) &&
       (kind !== "update" || !listed || listed.some((item) => columns?.includes(item)))
@@ -989,7 +999,9 @@ const sideWrites = (
             if (
               tableKey(key.target) !== tableKey(table) ||
               action === undefined ||
-              action === "RESTRICT"
+              action === "RESTRICT" ||
+              // A foreign key whose action triggers do not fire in this role runs no action.
+              firesOnlyOutsideOrigin(key.actionTriggers)
             ) {
               return [];
             }

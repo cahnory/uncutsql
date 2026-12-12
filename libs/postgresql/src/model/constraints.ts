@@ -12,6 +12,12 @@ import type {
 } from "../codecs/create-table/types.ts";
 import { defaultNamespace } from "./identity.ts";
 import { defaultSyntax, sequenceProperties } from "./sequences.ts";
+import {
+  actionTriggersKey,
+  checkTriggersKey,
+  internalStateKeys,
+  recheckTriggerKey,
+} from "./trigger-states.ts";
 
 /*
  * Constraints of ADR 0003 Decision 5: `kind` is the AST tag and `properties` its semantic fields.
@@ -182,6 +188,10 @@ export const constraintNames = (item: Constraint): readonly string[] =>
 
 /** The target of a foreign key of a table. */
 export interface ForeignKeyReference {
+  /** The state of its triggers on the referenced table; absent in `origin` mode. */
+  readonly actionTriggers?: string;
+  /** The state of its triggers on the referencing table; absent in `origin` mode. */
+  readonly checkTriggers?: string;
   /** The referencing column, for a column constraint. */
   readonly column?: string;
   /** The referencing columns. */
@@ -200,8 +210,15 @@ export const foreignKeyReferences = (table: DatabaseTable): readonly ForeignKeyR
     const properties = item.properties;
     const referenced =
       item.kind === "References" ? properties["column"] : properties["referencedColumns"];
-    const { onDelete, onUpdate } = properties as { onDelete?: string; onUpdate?: string };
+    const { actionTriggers, checkTriggers, onDelete, onUpdate } = properties as {
+      actionTriggers?: string;
+      checkTriggers?: string;
+      onDelete?: string;
+      onUpdate?: string;
+    };
     return {
+      ...(actionTriggers === undefined ? {} : { actionTriggers }),
+      ...(checkTriggers === undefined ? {} : { checkTriggers }),
       ...(column === undefined ? {} : { column }),
       columns:
         column === undefined ? (properties["columns"] as unknown as readonly string[]) : [column],
@@ -228,6 +245,7 @@ export const foreignKeyReferences = (table: DatabaseTable): readonly ForeignKeyR
 
 const deferrabilityKeys = ["deferrable", "initially"];
 const referenceKeys = ["schema", "table", "match", "onDelete", "onUpdate"];
+const foreignKeyStateKeys = [checkTriggersKey, actionTriggersKey];
 const sequenceKeys = [
   "start",
   "increment",
@@ -246,16 +264,22 @@ const columnKinds: Readonly<Record<string, readonly string[]>> = {
   Identity: ["generation", ...sequenceKeys],
   NotNull: [],
   Null: [],
-  PrimaryKey: deferrabilityKeys,
-  References: [...referenceKeys, "column", ...deferrabilityKeys],
-  Unique: ["nulls", ...deferrabilityKeys],
+  PrimaryKey: [...deferrabilityKeys, recheckTriggerKey],
+  References: [...referenceKeys, "column", ...deferrabilityKeys, ...foreignKeyStateKeys],
+  Unique: ["nulls", ...deferrabilityKeys, recheckTriggerKey],
 };
 
 const tableKinds: Readonly<Record<string, readonly string[]>> = {
   Check: ["expression"],
-  ForeignKey: ["columns", ...referenceKeys, "referencedColumns", ...deferrabilityKeys],
-  PrimaryKey: ["columns", ...deferrabilityKeys],
-  Unique: ["columns", "nulls", ...deferrabilityKeys],
+  ForeignKey: [
+    "columns",
+    ...referenceKeys,
+    "referencedColumns",
+    ...deferrabilityKeys,
+    ...foreignKeyStateKeys,
+  ],
+  PrimaryKey: ["columns", ...deferrabilityKeys, recheckTriggerKey],
+  Unique: ["columns", "nulls", ...deferrabilityKeys, recheckTriggerKey],
 };
 
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
@@ -279,7 +303,12 @@ const checked = (
     ? refuse(
         `${item.kind} constraint has properties unsupported by PostgreSQL: ${unknown.join(", ")}`,
       )
-    : Effect.succeed({ ...item.properties });
+    : // The trigger states are written by statements of their own (`stateStatements`).
+      Effect.succeed(
+        Object.fromEntries(
+          Object.entries(item.properties ?? {}).filter(([key]) => !internalStateKeys.includes(key)),
+        ),
+      );
 };
 
 const sequenceOptions = (properties: Properties): readonly IdentityOption[] => [

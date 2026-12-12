@@ -14,7 +14,7 @@ import { defaultNamespace } from "./model/identity.ts";
  * model, which the CLI reports.
  */
 const preconditions =
-  /^(?:Undeclared\w+|Duplicate\w+|RelationNameCollision|IgnoredIfNotExists|AlterTableTargetNotTable|WrongObjectKind|DependentObject|IncompatibleChange|UnknownEnumValue|MissingReferencedKey|PredefinedNamespace|NotASequence|SequenceOwner\w+|InvalidColumnDefault)$/;
+  /^(?:Undeclared\w+|Duplicate\w+|RelationNameCollision|IgnoredIfNotExists|AlterTableTargetNotTable|WrongObjectKind|DependentObject|IncompatibleChange|UnknownEnumValue|MissingReferencedKey|PredefinedNamespace|NotASequence|SequenceOwner\w+|InvalidColumnDefault|UnreproducibleTriggerState)$/;
 
 /**
  * The statement outcomes of ADR 0053 (Decision 3.3). The language service shows them at their
@@ -130,8 +130,19 @@ const external = (statements: readonly Statement[]) => {
       // A requirement of a declared extension names the one that is missing.
       return statement._tag === "CreateExtension" || !names.extensions.has(table.name);
     }
-    if (statement._tag === "DropTrigger" && code === "UndeclaredTrigger") {
-      if (!names.triggers.has(statement.name)) {
+    if (code === "UndeclaredTrigger") {
+      // The trigger may be declared by another document.
+      const named =
+        statement._tag === "DropTrigger"
+          ? [statement.name]
+          : statement._tag === "AlterTable"
+            ? statement.actions.flatMap((action) =>
+                action._tag === "SetTriggerState" && typeof action.trigger === "object"
+                  ? [action.trigger.name]
+                  : [],
+              )
+            : [];
+      if (named.some((name) => !names.triggers.has(name))) {
         return true;
       }
     }

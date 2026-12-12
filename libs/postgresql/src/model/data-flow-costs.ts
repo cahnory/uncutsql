@@ -311,6 +311,11 @@ const alterCosts = (
       case "ResetColumnOptions": {
         return [];
       }
+      // Trigger states take SHARE ROW EXCLUSIVE (`AlterTableGetLockLevel`), as `CREATE TRIGGER`
+      // does, and rewrite and scan nothing.
+      case "SetTriggerState": {
+        return locks([own("SHARE ROW EXCLUSIVE")]);
+      }
       case "SetNotNull": {
         return [...tableLock(table), { _tag: "Scan", reason: "not null", table }];
       }
