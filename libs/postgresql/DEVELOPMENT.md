@@ -2644,6 +2644,33 @@ One `pnpm bench:dialects` run per commit, default parameters, in one session on 
 
 All three are within the budget (at most 1.25).
 
+## Parser speed budget (PostgreSQL tables roadmap, ADR 0056)
+
+Baseline of the [PostgreSQL tables roadmap](../../docs/roadmaps/postgresql-tables.md), from
+`pnpm bench:dialects` (default parameters), at PGT-01:
+
+- command: `pnpm bench:dialects --runs 30 --warmup 5 --tables 200 --synthetic-runs 3 --synthetic-warmup 0 --postgresql-tables 25`
+- commit: 235e9cdf (PGT-01 baseline; only documentation changes after it)
+- node: v24.22.3
+- os: darwin 25.6.0 arm64
+- cpu: Apple M1 Pro (10 logical cores)
+
+| Measure (ms, median)                                      | Baseline |
+| --------------------------------------------------------- | -------- |
+| PostgreSQL synthetic (25 tables), parse                   | 53.537   |
+| PostgreSQL synthetic (25 tables), languageService.analyze | 64.898   |
+| Sum of `parse` over the 28 fixtures                       | 43.066   |
+
+The fixtures are the 28 files of `tests/fixtures/schema/valid`, which stand for the demo files.
+Another run on the same commit gave 60.304 and 70.010 ms for the two synthetic rows, so only a
+comparison of two commits in one session is meaningful.
+
+Budget: at PGT-10, run `pnpm bench:dialects` with default parameters on the PGT-01 commit and on the
+final commit, on the same machine, in the same session. The PostgreSQL synthetic (25 tables) `parse`
+median, its `languageService.analyze` median and the sum of the fixtures' `parse` medians (the
+fixtures that both commits have) may each be at most 25% higher on the final commit (ratio at most
+1.25). Above budget, PGT-10 does not close until the parser is brought back within it.
+
 ## Roadmap
 
 See [docs/roadmaps/dialects.md](../../docs/roadmaps/dialects.md), section DIA-04, for the status of the

@@ -34,18 +34,18 @@ Decided 2026-12-12 (Claude, under the user's delegation for the PostgreSQL roadm
 
 ## Milestones
 
-| ID     | Owner               | Depends on     | Deliverable                                                    | Relative effort | Status         |
-| ------ | ------------------- | -------------- | -------------------------------------------------------------- | --------------- | -------------- |
-| PGT-01 | Docs                | —              | ADR 0056 accepted, speed budget                                | Low             | 🟡 In progress |
-| PGT-02 | PostgreSQL          | PGT-01         | `ALTER TABLE` statements, `IF EXISTS`, drops and `CASCADE`     | Medium–high     | ⏳ Pending     |
-| PGT-03 | Core / PostgreSQL   | PGT-02         | Table properties in the model, `diff` and `generate`           | High            | ⏳ Pending     |
-| PGT-04 | PostgreSQL          | PGT-03         | Column properties, identity options, triggers and row security | Medium          | ⏳ Pending     |
-| PGT-05 | PostgreSQL          | PGT-02, PGT-03 | Constraints: validity, enforcement, `EXCLUDE`, temporal keys   | High            | ⏳ Pending     |
-| PGT-06 | PostgreSQL          | PGT-03         | Indexes and `ALTER INDEX`                                      | Medium          | ⏳ Pending     |
-| PGT-07 | PostgreSQL          | PGT-04, PGT-05 | Inheritance                                                    | High            | ⏳ Pending     |
-| PGT-08 | PostgreSQL / driver | PGT-06, PGT-07 | Partitions and partitioned indexes                             | High            | ⏳ Pending     |
-| PGT-09 | PostgreSQL          | PGT-04..06     | `LIKE` and typed tables                                        | Medium          | ⏳ Pending     |
-| PGT-10 | Harness / all       | PGT-02..09     | Rejection probes, 100%, documentation, release                 | Medium          | ⏳ Pending     |
+| ID     | Owner               | Depends on     | Deliverable                                                    | Relative effort | Status     |
+| ------ | ------------------- | -------------- | -------------------------------------------------------------- | --------------- | ---------- |
+| PGT-01 | Docs                | —              | ADR 0056 accepted, speed budget                                | Low             | ✅ Done    |
+| PGT-02 | PostgreSQL          | PGT-01         | `ALTER TABLE` statements, `IF EXISTS`, drops and `CASCADE`     | Medium–high     | ⏳ Pending |
+| PGT-03 | Core / PostgreSQL   | PGT-02         | Table properties in the model, `diff` and `generate`           | High            | ⏳ Pending |
+| PGT-04 | PostgreSQL          | PGT-03         | Column properties, identity options, triggers and row security | Medium          | ⏳ Pending |
+| PGT-05 | PostgreSQL          | PGT-02, PGT-03 | Constraints: validity, enforcement, `EXCLUDE`, temporal keys   | High            | ⏳ Pending |
+| PGT-06 | PostgreSQL          | PGT-03         | Indexes and `ALTER INDEX`                                      | Medium          | ⏳ Pending |
+| PGT-07 | PostgreSQL          | PGT-04, PGT-05 | Inheritance                                                    | High            | ⏳ Pending |
+| PGT-08 | PostgreSQL / driver | PGT-06, PGT-07 | Partitions and partitioned indexes                             | High            | ⏳ Pending |
+| PGT-09 | PostgreSQL          | PGT-04..06     | `LIKE` and typed tables                                        | Medium          | ⏳ Pending |
+| PGT-10 | Harness / all       | PGT-02..09     | Rejection probes, 100%, documentation, release                 | Medium          | ⏳ Pending |
 
 ```mermaid
 flowchart TD
@@ -60,24 +60,26 @@ flowchart TD
     T8 & T9 --> T10[PGT-10 Rejection probes, 100%, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class T1 active
+    class T1 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
 
 ### PGT-01 — ADR 0056 accepted, speed budget
 
+Status: ADR 0056 accepted 2026-12-12. Baseline at 235e9cdf: synthetic `parse` 53.537 ms, `languageService.analyze` 64.898 ms, fixtures' `parse` sum 43.066 ms; budget (at most 1.25×, checked at PGT-10) in `libs/postgresql/DEVELOPMENT.md`.
+
 Decided 2026-12-12: FINALIZE justification (D5.6), partition parent move (D6.2/6.4), internal-trigger policy and `UnreproducibleTriggerState` (D8.4), no `SYSTEM` selector.
 
-- [ ] Check ADR 0056 against the code: the `CREATE TABLE`, `ALTER TABLE`, `DROP` and `CREATE INDEX` codecs and their named rejections, `DatabaseTable.options` and `TableOptionsChanged` in core, `UnsupportedTableOption` in `migration/lower.ts`, the drop dependents of `model/alterations.ts`, temporary tables (`model/temporary-tables.ts`), the data-flow uses of constraints and triggers (`model/data-flow.ts`, `model/data-flow-costs.ts`), the driver allowlist. Correct the "Code this relies on" section where it is wrong.
+- [x] Check ADR 0056 against the code: the `CREATE TABLE`, `ALTER TABLE`, `DROP` and `CREATE INDEX` codecs and their named rejections, `DatabaseTable.options` and `TableOptionsChanged` in core, `UnsupportedTableOption` in `migration/lower.ts`, the drop dependents of `model/alterations.ts`, temporary tables (`model/temporary-tables.ts`), the data-flow uses of constraints and triggers (`model/data-flow.ts`, `model/data-flow-costs.ts`), the driver allowlist. Correct the "Code this relies on" section where it is wrong.
 - [x] Confirm that `UnsupportedTableOption` fits the changes PostgreSQL cannot make in place (Decision 6.4).
-- [ ] Complete the list of refusals ADR 0056 mirrors from PostgreSQL, each with the existing code it uses and PostgreSQL's SQLSTATE. A refusal no existing code fits returns rescope.
+- [x] Complete the list of refusals ADR 0056 mirrors from PostgreSQL, each with the existing code it uses and PostgreSQL's SQLSTATE. A refusal no existing code fits returns rescope.
 - [x] Confirm the blocked-probe counts for composite types, rules and roles in Goal and scope against the report.
 - [x] Confirm ADR number 0056 is free on fetched `origin/main` and `origin/roadmap/*` refs.
-- [ ] If a finding contradicts a decision, return rescope.
-- [ ] Mark ADR 0056 **Accepted** with the date, linking this roadmap.
-- [ ] Record `pnpm bench:dialects` for PostgreSQL and set the speed budget in `libs/postgresql/DEVELOPMENT.md`, as the PostgreSQL queries roadmap did (synthetic `parse` and `languageService.analyze` medians, sum of the fixtures' `parse` medians; both commits measured in one session at PGT-10, at most 25% higher).
-- [ ] Notes left by the model coverage roadmap review (ADR 0055): cache the setup-alone replay per form in `apps/syntax-coverage/src/analyze.ts` (`modelOf` caches only a failed setup today; the report run is at 2.6 s of its 3 s budget and this roadmap makes many more probes parse); in `libs/core/src/replay-probe.ts`, keep in one-document mode only the flows of statements at or after the setup's statement count and document the document index of `ProbeReplay.flows`; in `libs/sqlite/src/result-columns.ts` `uniqueNames`, match SQLite's `ColumnsFromExprList` suffix stripping (trailing `:` and `:digits` at any index ≥ 0) with a native comparison case in `libs/sqlite/tests/create-table-as.test.ts`; in `apps/syntax-coverage/DEVELOPMENT.md`, move the rejection-probes bullet back into the Method list. Status (PGT-01-1-c): the `uniqueNames` item is done, with the native case and a patch changeset; the other three remain.
+- [x] If a finding contradicts a decision, return rescope.
+- [x] Mark ADR 0056 **Accepted** with the date, linking this roadmap.
+- [x] Record `pnpm bench:dialects` for PostgreSQL and set the speed budget in `libs/postgresql/DEVELOPMENT.md`, as the PostgreSQL queries roadmap did (synthetic `parse` and `languageService.analyze` medians, sum of the fixtures' `parse` medians; both commits measured in one session at PGT-10, at most 25% higher).
+- [x] Notes left by the model coverage roadmap review (ADR 0055): cache the setup-alone replay per form in `apps/syntax-coverage/src/analyze.ts` (`modelOf` caches only a failed setup today; the report run is at 2.6 s of its 3 s budget and this roadmap makes many more probes parse); in `libs/core/src/replay-probe.ts`, keep in one-document mode only the flows of statements at or after the setup's statement count and document the document index of `ProbeReplay.flows`; in `libs/sqlite/src/result-columns.ts` `uniqueNames`, match SQLite's `ColumnsFromExprList` suffix stripping (trailing `:` and `:digits` at any index ≥ 0) with a native comparison case in `libs/sqlite/tests/create-table-as.test.ts`; in `apps/syntax-coverage/DEVELOPMENT.md`, move the rejection-probes bullet back into the Method list. Status (PGT-01-1-c): the `uniqueNames` item is done, with the native case and a patch changeset; the other three are done (commit `f0cb6180`).
 
 **Acceptance:** ADR 0056 is Accepted, cites existing paths and records the settled questions; the baseline and budget are recorded.
 **Depends on:** —
