@@ -166,11 +166,7 @@ type CRoot<S extends CScope> = S["root"] extends infer R extends CScope ? R : S;
 type Chain<P extends string, R> =
   R extends Fail<infer Message, unknown> ? Fail<`'${P}' → ${Message}`> : R;
 
-export type CyclePath<
-  P extends string,
-  S extends CScope,
-  T extends string[],
-> = P extends `/${infer Rest}`
+type CyclePath<P extends string, S extends CScope, T extends string[]> = P extends `/${infer Rest}`
   ? CycleWalk<P, Split<Rest>, CRoot<S>, T, false>
   : CycleWalk<P, Split<P>, S, T, false>;
 
@@ -298,7 +294,7 @@ type Walk<
           : Fail<`'${P}': '~new' is the row proposed to an upsert, it only starts a path in onConflict.set`>
         : Head extends `$${infer Alias}`
           ? S["write"] extends "read"
-            ? WalkAlias<P, Alias, Rest, S, Many, Nullable, Prefix>
+            ? WalkAlias<P, Alias, Rest, S, Many, Nullable, Prefix, Descended>
             : Fail<`'${P}': ${NoRead<S>}`>
           : WalkSchema<P, Head, Rest, S, Many, Nullable, Prefix, Self>
   : Rows<S, Many, Nullable>;
@@ -386,38 +382,41 @@ type WalkAlias<
   Many extends boolean,
   Nullable extends boolean,
   Prefix extends string,
+  Descended extends boolean,
 > =
   Alias extends StringKey<S["select"]>
-    ? CycleAt<S, Alias> extends Fail<infer Message, unknown>
-      ? Fail<`'${P}' → ${Message}`, Hint<Prefix, S>>
-      : S["select"][Alias] extends infer Field
-        ? Field extends { from: string }
-          ? NodeOf<Field, S, AliasId<S, Alias>> extends infer R
-            ? R extends Rows<infer Inner extends Scope, infer M, infer N>
-              ? Walk<
-                  P,
-                  Rest,
-                  Inner,
-                  Or<Many, M>,
-                  Or<Nullable, N>,
-                  `${Prefix}$${Alias}/`,
-                  true,
-                  false
-                >
-              : R extends Fail<infer Message, unknown>
-                ? Fail<`'${P}' → ${Message}`, Hint<Prefix, S>>
-                : never
-            : never
-          : Rest extends []
-            ? TypeOf<Field, S> extends infer R
-              ? R extends Value<infer V, infer N, false, unknown>
-                ? Value<V, Or<N, Nullable>, Many>
+    ? [Descended, S["select"][Alias]] extends [true, { from: string; limit: number }]
+      ? Fail<`'${P}': '$${Alias}' has a limit, it can only start a path in v1`>
+      : CycleAt<S, Alias> extends Fail<infer Message, unknown>
+        ? Fail<`'${P}' → ${Message}`, Hint<Prefix, S>>
+        : S["select"][Alias] extends infer Field
+          ? Field extends { from: string }
+            ? NodeOf<Field, S, AliasId<S, Alias>> extends infer R
+              ? R extends Rows<infer Inner extends Scope, infer M, infer N>
+                ? Walk<
+                    P,
+                    Rest,
+                    Inner,
+                    Or<Many, M>,
+                    Or<Nullable, N>,
+                    `${Prefix}$${Alias}/`,
+                    true,
+                    false
+                  >
                 : R extends Fail<infer Message, unknown>
                   ? Fail<`'${P}' → ${Message}`, Hint<Prefix, S>>
-                  : Fail<`'${P}': '$${Alias}' is not a single value`>
+                  : never
               : never
-            : Fail<`'${P}': '$${Alias}' is a value, the path cannot go further`>
-        : never
+            : Rest extends []
+              ? TypeOf<Field, S> extends infer R
+                ? R extends Value<infer V, infer N, false, unknown>
+                  ? Value<V, Or<N, Nullable>, Many>
+                  : R extends Fail<infer Message, unknown>
+                    ? Fail<`'${P}' → ${Message}`, Hint<Prefix, S>>
+                    : Fail<`'${P}': '$${Alias}' is not a single value`>
+                : never
+              : Fail<`'${P}': '$${Alias}' is a value, the path cannot go further`>
+          : never
     : Fail<`'${P}': unknown segment '$${Alias}'`, Hint<Prefix, S>>;
 
 // A node's `from` is resolved in the scope around it. A filtered `one` node becomes nullable.
@@ -460,7 +459,7 @@ type NodeOf<X extends { from: string }, S extends Scope, Id extends string> =
 type Comparison = "eq" | "gt" | "gte" | "lt" | "lte" | "neq";
 type NullSafe = "isDistinct" | "isNotDistinct";
 type Arithmetic = "add" | "div" | "mul" | "sub";
-export type Operator =
+type Operator =
   | Arithmetic
   | Comparison
   | NullSafe
@@ -932,6 +931,6 @@ type UnionToIntersection<U> = (U extends unknown ? (arg: U) => void : never) ext
   : never;
 type LastOf<U> =
   UnionToIntersection<U extends unknown ? () => U : never> extends () => infer R ? R : never;
-export type UnionToTuple<U, Last = LastOf<U>> = [U] extends [never]
+type UnionToTuple<U, Last = LastOf<U>> = [U] extends [never]
   ? []
   : [...UnionToTuple<Exclude<U, Last>>, Last];

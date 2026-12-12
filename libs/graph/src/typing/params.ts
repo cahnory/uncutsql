@@ -52,7 +52,7 @@ type Each<A, S extends Scope, P> = A extends readonly unknown[]
 type Boolean = { nullable: false; scalar: "boolean" };
 
 /** The params of an expression, as entries `{ name, scalar, nullable }`. */
-export type Collect<X, S extends Scope, P> = X extends { param: infer N }
+type Collect<X, S extends Scope, P> = X extends { param: infer N }
   ? Entry<N, P>
   : X extends string | number | boolean | null | { value: unknown }
     ? never

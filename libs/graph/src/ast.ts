@@ -4,9 +4,9 @@
 export const comparisons = ["eq", "neq", "lt", "lte", "gt", "gte"] as const;
 /** NULL is compared as a value: the result is never unknown (`IS [NOT] DISTINCT FROM`, SQLite `IS [NOT]`). */
 export const nullSafeComparisons = ["isDistinct", "isNotDistinct"] as const;
-export const logicals = ["and", "or", "not", "isNull"] as const;
+const logicals = ["and", "or", "not", "isNull"] as const;
 export const arithmetics = ["add", "sub", "mul", "div"] as const;
-export const valueFns = ["concat", "coalesce", "required"] as const;
+const valueFns = ["concat", "coalesce", "required"] as const;
 export const scalarFns = [
   ...comparisons,
   ...nullSafeComparisons,
@@ -16,9 +16,6 @@ export const scalarFns = [
 ] as const;
 export const aggregateFns = ["count", "sum", "min", "max"] as const;
 
-export type Comparison = (typeof comparisons)[number];
-export type NullSafeComparison = (typeof nullSafeComparisons)[number];
-export type Arithmetic = (typeof arithmetics)[number];
 export type ScalarFn = (typeof scalarFns)[number];
 export type AggregateFn = (typeof aggregateFns)[number];
 

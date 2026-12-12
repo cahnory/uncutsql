@@ -136,6 +136,18 @@ export const queryCases: readonly (readonly [unknown, readonly (readonly [string
     ],
   ],
   [
+    {
+      p: {
+        from: "posts",
+        select: {
+          list: { from: "comments", select: { top: { from: "comments", limit: 1 } } },
+          n: { count: "$list/$top" },
+        },
+      },
+    },
+    [["p.select.n.count", "✗ '$list/$top': '$top' has a limit, it can only start a path in v1"]],
+  ],
+  [
     { p: { from: "posts", select: { x: { eq: [{ param: "a" }, { param: "b" }] } } } },
     [["p.select.x.eq.0", "✗ cannot infer the type of 'a': both operands are params"]],
   ],

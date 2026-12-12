@@ -5,7 +5,6 @@ import type {
   ConflictScope,
   CreatingScope,
   Join,
-  Position,
   RowScope,
   ScalarOfColumn,
   Scope,
@@ -281,5 +280,3 @@ export type MutationResult<DB extends GraphSchema, M> = M extends { select: unkn
         ? RowResult<DB, M, TName, "returning">[]
         : never
   : number;
-
-export type { Position };

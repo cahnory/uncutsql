@@ -121,7 +121,7 @@ const expected: Record<Expectation, string> = {
   values: "a set of values",
 };
 
-export const scalarOf = (type: GraphColumnType): Scalar => {
+const scalarOf = (type: GraphColumnType): Scalar => {
   switch (type) {
     case "integer":
     case "real":
@@ -322,6 +322,13 @@ export class Checker {
           });
         }
         if (field.kind === "node") {
+          if (field.limit !== undefined && hops.length > 0) {
+            // Its rows would depend on the row before it: that needs LATERAL, left out of v1.
+            return this.stop(
+              anchor,
+              `'${path}': '${head}' has a limit, it can only start a path in v1`,
+            );
+          }
           const rows = this.nodeOf(field, current, id, [...trail, id]);
           if (rows.kind === "fail") {
             return this.stop(anchor, `'${path}' → ${rows.message}`, {
