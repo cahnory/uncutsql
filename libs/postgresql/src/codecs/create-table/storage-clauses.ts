@@ -97,11 +97,19 @@ export interface StorageClauseCodecs {
     readonly using?: string | undefined;
     readonly withoutOids?: true | undefined;
   }) => Effect.Effect<readonly string[], EncodeError>;
+  /** `(name [= value], …)`, the list of `WITH`, `SET` and `RESET`. */
+  readonly encodeParameters: (
+    parameters: readonly StorageParameter[],
+  ) => Effect.Effect<string, EncodeError>;
   readonly encodeTablespace: (name: string) => Effect.Effect<string, EncodeError>;
   /** `USING method`, then `WITH (…)` or `WITHOUT OIDS`. */
   readonly read: (state: Reader) => Effect.Effect<Omit<StorageClauses, "tablespace">, ParseError>;
   /** `ON COMMIT PRESERVE ROWS | DELETE ROWS | DROP`, when written. */
   readonly readOnCommit: (state: Reader) => Effect.Effect<OnCommit | undefined, ParseError>;
+  /** `(name [= value], …)` as a `reloption_list`. */
+  readonly readParameters: (
+    state: Reader,
+  ) => Effect.Effect<readonly StorageParameter[], ParseError>;
   readonly readTablespace: (state: Reader) => Effect.Effect<string | undefined, ParseError>;
 }
 
@@ -129,6 +137,23 @@ export const storageClauseCodecs = (names: PostgresNames): StorageClauseCodecs =
       yield* need(state, closeParen);
       return parameters;
     });
+  const encodeParameters = (parameters: readonly StorageParameter[]) =>
+    Effect.gen(function* () {
+      const written: string[] = [];
+      for (const parameter of yield* nonEmpty(parameters, "storage parameter")) {
+        const name = yield* names.columnLabel.encode(parameter.name);
+        const qualified =
+          parameter.namespace === undefined
+            ? name
+            : `${yield* names.columnLabel.encode(parameter.namespace)}.${name}`;
+        written.push(
+          parameter.value === undefined
+            ? qualified
+            : `${qualified} = ${yield* value.encode(parameter.value)}`,
+        );
+      }
+      return `(${written.join(", ")})`;
+    });
   return {
     encode: (clauses) =>
       Effect.gen(function* () {
@@ -140,25 +165,13 @@ export const storageClauseCodecs = (names: PostgresNames): StorageClauseCodecs =
           if (clauses.withoutOids === true) {
             return yield* encodeError("WITH (…) and WITHOUT OIDS are alternatives");
           }
-          const written: string[] = [];
-          for (const parameter of yield* nonEmpty(clauses.parameters, "storage parameter")) {
-            const name = yield* names.columnLabel.encode(parameter.name);
-            const qualified =
-              parameter.namespace === undefined
-                ? name
-                : `${yield* names.columnLabel.encode(parameter.namespace)}.${name}`;
-            written.push(
-              parameter.value === undefined
-                ? qualified
-                : `${qualified} = ${yield* value.encode(parameter.value)}`,
-            );
-          }
-          parts.push(`WITH (${written.join(", ")})`);
+          parts.push(`WITH ${yield* encodeParameters(clauses.parameters)}`);
         } else if (clauses.withoutOids === true) {
           parts.push("WITHOUT OIDS");
         }
         return parts;
       }),
+    encodeParameters,
     encodeTablespace: (name) =>
       Effect.map(names.columnId.encode(name), (written) => `TABLESPACE ${written}`),
     read: (state) =>
@@ -191,6 +204,7 @@ export const storageClauseCodecs = (names: PostgresNames): StorageClauseCodecs =
             ? "DELETE ROWS"
             : (yield* need(state, words.onCommitPreserve), "PRESERVE ROWS");
       }),
+    readParameters,
     readTablespace: (state) =>
       Effect.gen(function* () {
         return (yield* take(state, words.tablespace)) === undefined

@@ -196,12 +196,24 @@ export type TableParameters =
   | { readonly refusal: string };
 
 /**
+ * The parameters whose change takes ACCESS EXCLUSIVE (`lockmode` in `reloptions.c`); every other
+ * table parameter takes SHARE UPDATE EXCLUSIVE, which no cost item reports.
+ */
+const accessExclusiveParameters: ReadonlySet<string> = new Set(["user_catalog_table"]);
+
+/** Whether `SET` or `RESET` of the named parameters takes an ACCESS EXCLUSIVE lock. */
+export const parametersLockExclusively = (parameters: readonly StorageParameter[]): boolean =>
+  parameters.some((item) => accessExclusiveParameters.has(item.name));
+
+/**
  * Checks the `WITH (…)` list of a table in the order PostgreSQL does: namespaces and `oids` as
  * `transformRelOptions` reads them, then the heap parameters, then the TOAST ones. `oids = false`
- * is dropped; `oids = true` is refused.
+ * is dropped; `oids = true` is refused. In `ALTER TABLE … SET (…)` (`alter`), `oids` is an unknown
+ * parameter.
  */
 export const tableStorageParameters = (
   parameters: readonly StorageParameter[],
+  alter = false,
 ): TableParameters => {
   const heapItems: StorageParameter[] = [];
   const toastItems: StorageParameter[] = [];
@@ -209,7 +221,7 @@ export const tableStorageParameters = (
     if (item.namespace !== undefined && item.namespace !== "toast") {
       return { refusal: `unrecognized parameter namespace "${item.namespace}"` };
     }
-    if (item.namespace === undefined && item.name === "oids") {
+    if (!alter && item.namespace === undefined && item.name === "oids") {
       const text = valueText(item.value);
       const given = parseBool(text);
       if (given === undefined) {

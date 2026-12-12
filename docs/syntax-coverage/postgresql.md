@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **30.7%**. Of 1856 forms, 548 are covered, 48 partial and 1260 missing; 1096 of 3989 probes parse.
+Coverage: **31.1%**. Of 1856 forms, 555 are covered, 47 partial and 1254 missing; 1109 of 3989 probes parse.
 
-Modelled: **25.2%**. Of 3989 probes, 936 are modelled, 0 refused by design, 0 not modelled yet, 160 blocked by setup and 0 defects; 2893 do not parse.
+Modelled: **25.5%**. Of 3989 probes, 949 are modelled, 0 refused by design, 0 not modelled yet, 160 blocked by setup and 0 defects; 2880 do not parse.
 
 Rejection probes: the dialect refuses 49 of 49.
 
@@ -20,11 +20,11 @@ Model defects: none.
 | [CREATE TABLE: column constraints](#create-table-column-constraints) | 77.4% | 24 | 18 | 1 | 5 | 45 / 59 | 77.4% | 45 / 59 | 0 | 0 | 0 | 0 |
 | [CREATE TABLE: table constraints](#create-table-table-constraints) | 32.6% | 33 | 10 | 1 | 22 | 32 / 73 | 32.6% | 32 / 73 | 0 | 0 | 0 | 0 |
 | [CREATE TABLE AS](#create-table-as) | 100.0% | 13 | 13 | 0 | 0 | 27 / 27 | 92.3% | 25 / 27 | 0 | 0 | 2 | 0 |
-| [ALTER TABLE: forms](#alter-table-forms) | 70.0% | 5 | 3 | 1 | 1 | 8 / 11 | 70.0% | 8 / 11 | 0 | 0 | 0 | 0 |
+| [ALTER TABLE: forms](#alter-table-forms) | 80.0% | 5 | 4 | 0 | 1 | 9 / 11 | 80.0% | 9 / 11 | 0 | 0 | 0 | 0 |
 | [ALTER TABLE: columns](#alter-table-columns) | 73.8% | 28 | 20 | 1 | 7 | 56 / 76 | 73.8% | 56 / 76 | 0 | 0 | 0 | 0 |
 | [ALTER TABLE: constraints](#alter-table-constraints) | 22.1% | 11 | 2 | 1 | 8 | 11 / 34 | 22.1% | 11 / 34 | 0 | 0 | 0 | 0 |
 | [ALTER TABLE: triggers, rules and row security](#alter-table-triggers-rules-and-row-security) | 0.0% | 10 | 0 | 0 | 10 | 0 / 16 | 0.0% | 0 / 16 | 0 | 0 | 0 | 0 |
-| [ALTER TABLE: storage and ownership](#alter-table-storage-and-ownership) | 5.9% | 17 | 1 | 0 | 16 | 2 / 34 | 5.9% | 2 / 34 | 0 | 0 | 0 | 0 |
+| [ALTER TABLE: storage and ownership](#alter-table-storage-and-ownership) | 41.2% | 17 | 7 | 0 | 10 | 14 / 34 | 41.2% | 14 / 34 | 0 | 0 | 0 | 0 |
 | [ALTER TABLE: partitions](#alter-table-partitions) | 0.0% | 5 | 0 | 0 | 5 | 0 / 9 | 0.0% | 0 / 9 | 0 | 0 | 0 | 0 |
 | [DROP TABLE](#drop-table) | 100.0% | 3 | 3 | 0 | 0 | 7 / 7 | 100.0% | 7 / 7 | 0 | 0 | 0 | 0 |
 | [CREATE INDEX](#create-index) | 60.6% | 18 | 9 | 3 | 6 | 27 / 41 | 55.1% | 21 / 41 | 0 | 0 | 6 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 7.9% | 19 | 1 | 1 | 17 | 2 / 42 | 5.3% | 1 / 42 | 0 | 0 | 1 | 0 |
 | [SQL/JSON](#sqljson) | 0.0% | 37 | 0 | 0 | 37 | 0 / 139 | 0.0% | 0 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 41.4% | 122 | 50 | 1 | 71 | 71 / 160 | 41.4% | 71 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 30.7% | 1856 | 548 | 48 | 1260 | 1096 / 3989 | 25.2% | 936 / 3989 | 0 | 0 | 160 | 0 |
+| **All** | 31.1% | 1856 | 555 | 47 | 1254 | 1109 / 3989 | 25.5% | 949 / 3989 | 0 | 0 | 160 | 0 |
 
 ## CREATE TABLE
 
@@ -399,7 +399,7 @@ Model defects: none.
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
 | [ALTER TABLE … action](https://www.postgresql.org/docs/18/sql-altertable.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER TABLE … action [, ...]](https://www.postgresql.org/docs/18/sql-altertable.html) | partial | 1 / 2 | partial | 1 / 2 |
+| [ALTER TABLE … action [, ...]](https://www.postgresql.org/docs/18/sql-altertable.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER TABLE IF EXISTS](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-PARMS-IF-EXISTS) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER TABLE ONLY](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-PARMS-NAME) | covered | 3 / 3 | modelled | 3 / 3 |
 | [ALTER TABLE name *](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-PARMS-NAME) | covered | 2 / 2 | modelled | 2 / 2 |
@@ -408,7 +408,6 @@ Model defects: none.
 
 - ALTER TABLE … action: `ALTER TABLE rel_t ALTER COLUMN b SET STATISTICS 10`
 - ALTER TABLE … action: `ALTER TABLE public.rel_t ALTER COLUMN b SET STATISTICS 20`
-- ALTER TABLE … action [, ...]: `ALTER TABLE rel_t ALTER COLUMN a SET NOT NULL, ALTER COLUMN b SET DEFAULT 'x', SET (fillfactor = 70)`
 
 </details>
 
@@ -556,12 +555,12 @@ Model defects: none.
 | ---- | ------ | ------ | ----- | -------- |
 | [ALTER TABLE … CLUSTER ON](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-CLUSTER-ON) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [ALTER TABLE … SET WITHOUT CLUSTER](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-WITHOUT-CLUSTER) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER TABLE … SET WITHOUT OIDS](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-WITHOUT-OIDS) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER TABLE … SET ACCESS METHOD](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-ACCESS-METHOD) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER TABLE … SET TABLESPACE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-TABLESPACE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER TABLE … SET { LOGGED \| UNLOGGED }](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-LOGGED-UNLOGGED) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER TABLE … SET ( storage_parameter )](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-STORAGE-PARAMETER) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [ALTER TABLE … RESET ( storage_parameter )](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-RESET-STORAGE-PARAMETER) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [ALTER TABLE … SET WITHOUT OIDS](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-WITHOUT-OIDS) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER TABLE … SET ACCESS METHOD](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-ACCESS-METHOD) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER TABLE … SET TABLESPACE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-TABLESPACE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER TABLE … SET { LOGGED \| UNLOGGED }](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-LOGGED-UNLOGGED) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER TABLE … SET ( storage_parameter )](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-STORAGE-PARAMETER) | covered | 4 / 4 | modelled | 4 / 4 |
+| [ALTER TABLE … RESET ( storage_parameter )](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-RESET-STORAGE-PARAMETER) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER TABLE … INHERIT](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-INHERIT) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [ALTER TABLE … NO INHERIT](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-NO-INHERIT) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [ALTER TABLE … OF type_name](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-OF) | missing | 0 / 1 | not modelled | 0 / 1 |
@@ -576,18 +575,6 @@ Model defects: none.
 
 - ALTER TABLE … CLUSTER ON: `ALTER TABLE rel_t CLUSTER ON rel_t_i`
 - ALTER TABLE … SET WITHOUT CLUSTER: `ALTER TABLE rel_t SET WITHOUT CLUSTER`
-- ALTER TABLE … SET WITHOUT OIDS: `ALTER TABLE rel_t SET WITHOUT OIDS`
-- ALTER TABLE … SET ACCESS METHOD: `ALTER TABLE rel_t SET ACCESS METHOD heap`
-- ALTER TABLE … SET ACCESS METHOD: `ALTER TABLE rel_t SET ACCESS METHOD DEFAULT`
-- ALTER TABLE … SET TABLESPACE: `ALTER TABLE rel_t SET TABLESPACE pg_default`
-- ALTER TABLE … SET { LOGGED \| UNLOGGED }: `ALTER TABLE rel_t SET UNLOGGED`
-- ALTER TABLE … SET { LOGGED \| UNLOGGED }: `ALTER TABLE rel_t SET LOGGED`
-- ALTER TABLE … SET ( storage_parameter ): `ALTER TABLE rel_t SET (fillfactor = 70)`
-- ALTER TABLE … SET ( storage_parameter ): `ALTER TABLE rel_t SET (fillfactor = 70, autovacuum_enabled = false)`
-- ALTER TABLE … SET ( storage_parameter ): `ALTER TABLE rel_t SET (autovacuum_enabled)`
-- ALTER TABLE … SET ( storage_parameter ): `ALTER TABLE rel_t SET (toast.autovacuum_enabled = false)`
-- ALTER TABLE … RESET ( storage_parameter ): `ALTER TABLE rel_t RESET (fillfactor)`
-- ALTER TABLE … RESET ( storage_parameter ): `ALTER TABLE rel_t RESET (fillfactor, toast.autovacuum_enabled)`
 - ALTER TABLE … INHERIT: `ALTER TABLE rel_t INHERIT rel_parent`
 - ALTER TABLE … NO INHERIT: `ALTER TABLE rel_t NO INHERIT rel_parent`
 - ALTER TABLE … OF type_name: `ALTER TABLE rel_t OF rel_ty`

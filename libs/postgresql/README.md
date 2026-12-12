@@ -61,7 +61,9 @@ To apply those migrations, also install
   **`ALTER TABLE [IF EXISTS] { [ONLY] name [*] | ONLY (name) } action [, …]`**, with `RENAME TO`,
   `ADD [COLUMN] [IF NOT EXISTS]`, `DROP [COLUMN] [IF EXISTS] … [CASCADE | RESTRICT]`,
   `RENAME [COLUMN] a TO b`, `DROP CONSTRAINT [IF EXISTS] … [CASCADE | RESTRICT]` or
-  `RENAME CONSTRAINT a TO b`; `RESTRICT` is the default. They apply where they are written, to what
+  `RENAME CONSTRAINT a TO b`, `SET LOGGED | UNLOGGED`, `SET ACCESS METHOD`, `SET TABLESPACE`,
+  `SET (parameter [= value], …)`, `RESET (parameter, …)` and `SET WITHOUT OIDS`, which change the
+  properties above and are refused as PostgreSQL refuses them; `RESTRICT` is the default. They apply where they are written, to what
   the statements before them declare, and fail at that statement when PostgreSQL would refuse them.
   Several actions apply all or none, in PostgreSQL's order: at the first refusal the statement
   changes nothing. `IF EXISTS` skips a name that nothing declares; another kind of relation, or an

@@ -40,6 +40,7 @@ import type {
   AlterTable,
   AlterTableAddColumn,
   AlterTableColumnAction,
+  AlterTablePropertyAction,
   AlterTableStatementAction,
 } from "./codecs/alter-table.ts";
 import type { CommentOn } from "./codecs/comment.ts";
@@ -226,7 +227,12 @@ import {
   sequenceSyntax,
 } from "./model/sequences.ts";
 import { serialColumns } from "./model/serial.ts";
-import { tableOptionsOf, unloggedOption } from "./model/table-options.ts";
+import {
+  accessMethodOf,
+  alteredTableOptions,
+  tableOptionsOf,
+  unloggedOption,
+} from "./model/table-options.ts";
 import { tableStatements } from "./model/tables.ts";
 import {
   endTransaction,
@@ -461,8 +467,32 @@ const actionText = (action: AlterTableStatementAction): string => {
       return `ALTER COLUMN ${action.column} ADD GENERATED`;
     case "SetIdentity":
       return `ALTER COLUMN ${action.column} SET ${action.changes[0]?._tag === "Generation" ? "GENERATED" : "identity options"}`;
+    case "SetPersistence":
+      return `SET ${action.persistence}`;
+    case "SetAccessMethod":
+      return `SET ACCESS METHOD ${action.method ?? "DEFAULT"}`;
+    case "SetTablespace":
+      return `SET TABLESPACE ${action.tablespace}`;
+    case "SetParameters":
+      return "SET (…)";
+    case "ResetParameters":
+      return "RESET (…)";
+    case "SetWithoutOids":
+      return "SET WITHOUT OIDS";
   }
 };
+
+const propertyActionTags: ReadonlySet<string> = new Set<AlterTablePropertyAction["_tag"]>([
+  "ResetParameters",
+  "SetAccessMethod",
+  "SetParameters",
+  "SetPersistence",
+  "SetTablespace",
+  "SetWithoutOids",
+]);
+
+const isPropertyAction = (action: AlterTableStatementAction): action is AlterTablePropertyAction =>
+  propertyActionTags.has(action._tag);
 
 /** Replaces the entries of `map` with those of `saved`. */
 const restoreMap = <K, V>(map: Map<K, V>, saved: ReadonlyMap<K, V>): void => {
@@ -1966,7 +1996,9 @@ const replay = (
       statement: AlterTable,
       action: Exclude<
         AlterTableStatementAction,
-        AlterTableColumnAction | { readonly _tag: "AddColumn" | "AddConstraint" }
+        | AlterTableColumnAction
+        | AlterTablePropertyAction
+        | { readonly _tag: "AddColumn" | "AddConstraint" }
       >,
       verb: string,
     ) => {
@@ -2038,6 +2070,91 @@ const replay = (
         failed.add(renamedTo);
       }
     };
+    /**
+     * What PostgreSQL's `ATPrepCmd` refuses before it runs any action of the statement, read in
+     * written order on the table as it is before the statement: a second `SET TABLESPACE`, a
+     * second `SET ACCESS METHOD` or persistence change after one that changes the table, and a
+     * persistence change that breaks the rule that permanent tables reference only permanent
+     * ones. Returns whether it refused.
+     */
+    const refusedBeforeApplying = (statement: AlterTable): boolean => {
+      const target = relationIdentity(statement.schema, statement.table);
+      const key = tableKey(target);
+      const table = relations.get(key);
+      if (table === undefined) {
+        return false;
+      }
+      const label = `${target.schema}.${target.name}`;
+      let changesMethod = false;
+      let changesPersistence = false;
+      let changesTablespace = false;
+      for (const action of statement.actions) {
+        const refuse = (reason: string) => {
+          refused(target, `ALTER TABLE ${label} ${actionText(action)}`, {
+            code: "IncompatibleChange",
+            reason,
+          });
+          return true;
+        };
+        if (action._tag === "SetTablespace") {
+          if (changesTablespace) {
+            return refuse("cannot have multiple SET TABLESPACE subcommands");
+          }
+          changesTablespace = true;
+        } else if (action._tag === "SetAccessMethod") {
+          if (changesMethod) {
+            return refuse("cannot have multiple SET ACCESS METHOD subcommands");
+          }
+          changesMethod = (action.method ?? "heap") !== accessMethodOf(table.options);
+        } else if (action._tag === "SetPersistence") {
+          if (changesPersistence) {
+            return refuse("cannot change persistence setting twice");
+          }
+          const unlogged = action.persistence === "UNLOGGED";
+          if (unlogged === (table.options?.[unloggedOption] === true)) {
+            continue;
+          }
+          // Self-references are ignored, as PostgreSQL does.
+          const others = [...relations.values()].filter((item) => tableKey(item.identity) !== key);
+          const conflict = unlogged
+            ? others.find(
+                (item) =>
+                  item.options?.[unloggedOption] !== true &&
+                  foreignKeyReferences(item).some(({ target: to }) => tableKey(to) === key),
+              )
+            : foreignKeyReferences(table)
+                .map(({ target: to }) => relations.get(tableKey(to)))
+                .find((item) => item?.options?.[unloggedOption] === true && item !== table);
+          if (conflict !== undefined) {
+            return refuse(
+              unlogged
+                ? `could not change table "${target.name}" to unlogged because it references logged table "${conflict.identity.name}"`
+                : `could not change table "${target.name}" to logged because it references unlogged table "${conflict.identity.name}"`,
+            );
+          }
+          changesPersistence = true;
+        }
+      }
+      return false;
+    };
+    /** `SET LOGGED | UNLOGGED`, `SET ACCESS METHOD`, `SET TABLESPACE`, `SET (…)`, `RESET (…)`, `SET WITHOUT OIDS`. */
+    const propertyAction = (
+      statement: AlterTable,
+      action: AlterTablePropertyAction,
+      verb: string,
+    ) => {
+      const target = relationIdentity(statement.schema, statement.table);
+      const table = alteredTable(target, verb);
+      if (table === undefined) {
+        return;
+      }
+      const next = alteredTableOptions(table.options, action);
+      if ("refusal" in next) {
+        refused(target, verb, { code: "IncompatibleChange", reason: next.refusal });
+        return;
+      }
+      relations.set(tableKey(target), { ...table, options: next.options });
+    };
     const alterAction = (
       statement: AlterTable,
       action: AlterTableStatementAction,
@@ -2049,6 +2166,10 @@ const replay = (
       const verb = `ALTER TABLE ${label} ${actionText(action)}`;
       if (action._tag === "AddColumn") {
         addColumn(statement, action, verb, before);
+        return;
+      }
+      if (isPropertyAction(action)) {
+        propertyAction(statement, action, verb);
         return;
       }
       if (isColumnChange(action)) {
@@ -2190,6 +2311,9 @@ const replay = (
         relationKindOf(structure, key) === undefined &&
         externalTable(structure, key) === undefined
       ) {
+        return;
+      }
+      if (refusedBeforeApplying(statement)) {
         return;
       }
       const start = diagnostics.length;

@@ -25,6 +25,8 @@ import { foreignKeyReferences } from "./constraints.ts";
 import { constant } from "./data-flow-values.ts";
 import type { DataType } from "./data-type.ts";
 import { defaultNamespace, relationIdentity } from "./identity.ts";
+import { parametersLockExclusively } from "./storage-parameters.ts";
+import { accessMethodOf, tablespaceOf, unloggedOption } from "./table-options.ts";
 import { temporaryOf } from "./temporary-tables.ts";
 import type { Temporaries } from "./temporary-tables.ts";
 import type { TypeStructure } from "./type-changes.ts";
@@ -275,6 +277,27 @@ const alterCosts = (
       }
       case "SetExpression": {
         return [...tableLock(table), { _tag: "Rewrite", table }];
+      }
+      // A persistence, access method or tablespace change copies every block; the same value, none.
+      case "SetPersistence": {
+        const changed =
+          (before.options?.[unloggedOption] === true) !==
+          (after?.options?.[unloggedOption] === true);
+        return [...tableLock(table), ...(changed ? [{ _tag: "Rewrite", table } as const] : [])];
+      }
+      case "SetAccessMethod": {
+        const changed = accessMethodOf(before.options) !== accessMethodOf(after?.options);
+        return [...tableLock(table), ...(changed ? [{ _tag: "Rewrite", table } as const] : [])];
+      }
+      case "SetTablespace": {
+        const changed = tablespaceOf(before.options) !== tablespaceOf(after?.options);
+        return [...tableLock(table), ...(changed ? [{ _tag: "Rewrite", table } as const] : [])];
+      }
+      // Storage parameters take SHARE UPDATE EXCLUSIVE, below what a cost reports, but for
+      // `user_catalog_table`.
+      case "SetParameters":
+      case "ResetParameters": {
+        return parametersLockExclusively(action.parameters) ? tableLock(table) : [];
       }
       case "SetNotNull": {
         return [...tableLock(table), { _tag: "Scan", reason: "not null", table }];

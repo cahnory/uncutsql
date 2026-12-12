@@ -4,14 +4,29 @@ import assert from "node:assert/strict";
 
 import { Effect } from "effect";
 
+import { document } from "@uncutsql/codec";
 import type { SchemaDiffError } from "@uncutsql/core";
 
-import { dialect } from "../../src/index.ts";
+import { dialect, fromDatabaseSchema, schema } from "../../src/index.ts";
+import { trivia } from "../../src/tokens.ts";
+import { catalogSnapshot } from "./catalog.ts";
 import { values } from "./expand-contract.ts";
 import type { Native } from "./expand-contract.ts";
 import type { NativeServer } from "./server.ts";
 
 const base = "CREATE TABLE t (a integer, b integer);";
+
+const documentCodec = document(schema, trivia);
+
+/** The SQL that the model of `sql` writes back. */
+const throughModel = (sql: string): Promise<string> =>
+  Effect.runPromise(
+    Effect.flatMap(
+      Effect.flatMap(dialect.parse(sql), (ast) => dialect.toDatabaseSchema(ast, "after")),
+      (model) =>
+        Effect.flatMap(fromDatabaseSchema(JSON.parse(JSON.stringify(model))), documentCodec.encode),
+    ),
+  );
 
 const replay = (sql: string) =>
   Effect.flatMap(dialect.parse(`${base}\n${sql}`), (ast) => dialect.toDatabaseSchema(ast, "after"));
@@ -149,5 +164,227 @@ export const alterTableActionsTests = (native: Native, server: NativeServer): vo
       ]);
       assert.deepEqual(await columnsOf(client), ["c integer", "b integer"]);
     }),
+  );
+
+  // Table properties (ADR 0056 Decisions 2 and 3, PGT-03-4).
+  const heapAm = "CREATE ACCESS METHOD x TYPE TABLE HANDLER heap_tableam_handler;";
+  const tableRow = async (client: Parameters<typeof values>[0]) =>
+    (await catalogSnapshot(client)).tables.find((item) => (item as { name: string }).name === "t");
+  const rowOf = (expected: object) => ({
+    accessMethod: "heap",
+    name: "t",
+    parameters: [],
+    persistence: "p",
+    schema: "public",
+    tablespace: null,
+    ...expected,
+  });
+
+  const changes: readonly (readonly [
+    sql: string,
+    setup: string,
+    row: { accessMethod?: string; parameters?: string[]; persistence?: string },
+  ])[] = [
+    ["ALTER TABLE t SET UNLOGGED", "", { persistence: "u" }],
+    ["ALTER TABLE t SET LOGGED", "", {}],
+    ["ALTER TABLE t SET LOGGED", "ALTER TABLE t SET UNLOGGED;", {}],
+    ["ALTER TABLE t SET UNLOGGED", "ALTER TABLE t SET UNLOGGED;", { persistence: "u" }],
+    ["ALTER TABLE t SET LOGGED, SET UNLOGGED", "", { persistence: "u" }],
+    ["ALTER TABLE t SET UNLOGGED, SET LOGGED", "ALTER TABLE t SET UNLOGGED;", {}],
+    ["ALTER TABLE t SET ACCESS METHOD heap", "", {}],
+    ["ALTER TABLE t SET ACCESS METHOD DEFAULT", "", {}],
+    ["ALTER TABLE t SET ACCESS METHOD heap, SET ACCESS METHOD heap", "", {}],
+    ["ALTER TABLE t SET TABLESPACE pg_default", "", {}],
+    ["ALTER TABLE t SET WITHOUT OIDS", "", {}],
+    ["ALTER TABLE t SET (fillfactor = 70)", "", { parameters: ["fillfactor=70"] }],
+    [
+      "ALTER TABLE t SET (autovacuum_enabled, FILLFACTOR = '60', parallel_workers = 1.5)",
+      "ALTER TABLE t SET (fillfactor = 70, vacuum_truncate);",
+      {
+        parameters: [
+          "autovacuum_enabled=true",
+          "fillfactor=60",
+          "parallel_workers=1.5",
+          "vacuum_truncate=true",
+        ],
+      },
+    ],
+    [
+      "ALTER TABLE t RESET (fillfactor, nope, other.name)",
+      "ALTER TABLE t SET (fillfactor = 70, vacuum_truncate = off);",
+      { parameters: ["vacuum_truncate=off"] },
+    ],
+    [
+      "ALTER TABLE t SET (fillfactor = 60), RESET (fillfactor)",
+      "ALTER TABLE t SET (fillfactor = 70);",
+      {},
+    ],
+    [
+      "ALTER TABLE t RESET (fillfactor), SET (fillfactor = 60)",
+      "ALTER TABLE t SET (fillfactor = 70);",
+      { parameters: ["fillfactor=60"] },
+    ],
+    [
+      "ALTER TABLE t SET UNLOGGED, ADD COLUMN c integer, SET (fillfactor = 80), DROP COLUMN b",
+      "",
+      { parameters: ["fillfactor=80"], persistence: "u" },
+    ],
+  ];
+  for (const [sql, setup, expected] of changes) {
+    native(`${sql}${setup === "" ? "" : ` after ${setup}`}: the catalog is the model's`, () =>
+      server.withDatabase(async (client) => {
+        await client.query(`${base}${setup}${sql}`);
+        const direct = await catalogSnapshot(client);
+        assert.deepEqual(
+          direct.tables.find((item) => (item as { name: string }).name === "t"),
+          rowOf(expected),
+        );
+        // The model written back as SQL builds the same catalog.
+        const written = await throughModel(`${base}${setup}${sql};`);
+        await server.withDatabase(async (other) => {
+          await other.query(written);
+          const mine = await catalogSnapshot(other);
+          assert.deepEqual(
+            mine.tables.find((item) => (item as { name: string }).name === "t"),
+            rowOf(expected),
+            written,
+          );
+        });
+      }),
+    );
+  }
+
+  native("SET ACCESS METHOD and SET TABLESPACE record the name, as the catalog does", () =>
+    server.withDatabase(async (client) => {
+      await client.query(`${heapAm}${base}ALTER TABLE t SET ACCESS METHOD x`);
+      assert.equal(((await tableRow(client)) as { accessMethod: string }).accessMethod, "x");
+      const model = await Effect.runPromise(
+        Effect.flatMap(dialect.parse(`${base}ALTER TABLE t SET ACCESS METHOD x`), (ast) =>
+          dialect.toDatabaseSchema(ast, "after"),
+        ),
+      );
+      assert.deepEqual(model.tables[0]!.options, { "postgresql:accessMethod": "x" });
+      await client.query("ALTER TABLE t SET ACCESS METHOD DEFAULT");
+      assert.equal(((await tableRow(client)) as { accessMethod: string }).accessMethod, "heap");
+    }),
+  );
+
+  const refusals: readonly (readonly [setup: string, sql: string])[] = [
+    ["", "ALTER TABLE t SET (nope = 1)"],
+    ["", "ALTER TABLE t SET (oids = false)"],
+    ["", "ALTER TABLE t SET (foo.x = 1)"],
+    ["", "ALTER TABLE t SET (fillfactor = 5)"],
+    ["", "ALTER TABLE t SET (fillfactor)"],
+    ["", "ALTER TABLE t SET (fillfactor = 50, fillfactor = 60)"],
+    ["", "ALTER TABLE t SET (autovacuum_enabled = 'abc')"],
+    ["", "ALTER TABLE t RESET (fillfactor = 1)"],
+    ["", "ALTER TABLE t RESET (nope = 1)"],
+    ["", "ALTER TABLE t SET TABLESPACE pg_default, SET TABLESPACE pg_default"],
+    ["", "ALTER TABLE t SET ACCESS METHOD x, SET ACCESS METHOD heap"],
+    ["", "ALTER TABLE t SET ACCESS METHOD x, SET ACCESS METHOD DEFAULT"],
+    ["", "ALTER TABLE t SET UNLOGGED, SET UNLOGGED"],
+    ["", "ALTER TABLE t SET UNLOGGED, SET LOGGED"],
+    ["ALTER TABLE t SET UNLOGGED;", "ALTER TABLE t SET LOGGED, SET LOGGED"],
+    ["ALTER TABLE t SET UNLOGGED;", "ALTER TABLE t SET LOGGED, SET UNLOGGED"],
+    [
+      "CREATE UNLOGGED TABLE u (a integer PRIMARY KEY); CREATE UNLOGGED TABLE r (a integer REFERENCES u);",
+      "ALTER TABLE r SET LOGGED",
+    ],
+    [
+      "CREATE TABLE u (a integer PRIMARY KEY); CREATE TABLE r (a integer REFERENCES u);",
+      "ALTER TABLE u SET UNLOGGED",
+    ],
+  ];
+  for (const [setup, sql] of refusals) {
+    native(
+      `${sql}${setup === "" ? "" : ` after ${setup}`}: refused with PostgreSQL's message`,
+      () =>
+        server.withDatabase(async (client) => {
+          await client.query(`${heapAm}${base}${setup}`);
+          const refusal = (await client.query(sql).then(
+            () => assert.fail(`${sql} was accepted`),
+            (error: unknown) => error,
+          )) as { code: string; message: string };
+          const error = (await Effect.runPromise(
+            Effect.flip(replay(`${setup}\n${sql}`)),
+          )) as SchemaDiffError;
+          assert.deepEqual(
+            error.diagnostics.map((item) => [
+              item.code,
+              item.message.slice(item.message.indexOf(": ") + 2),
+            ]),
+            [["IncompatibleChange", refusal.message]],
+            sql,
+          );
+          // The table is unchanged.
+          assert.deepEqual(await tableRow(client), rowOf(await persistenceOf(setup)));
+        }),
+    );
+  }
+
+  const persistenceOf = async (setup: string) =>
+    setup.includes("t SET UNLOGGED") ? { persistence: "u" } : {};
+
+  native("a self-reference does not stop SET UNLOGGED or SET LOGGED", () =>
+    server.withDatabase(async (client) => {
+      await client.query("CREATE TABLE t (a integer PRIMARY KEY, b integer REFERENCES t)");
+      await client.query("ALTER TABLE t SET UNLOGGED");
+      await client.query("ALTER TABLE t SET LOGGED");
+      const sql = "CREATE TABLE t (a integer PRIMARY KEY, b integer REFERENCES t);";
+      for (const action of ["SET UNLOGGED", "SET LOGGED"]) {
+        await Effect.runPromise(
+          Effect.flatMap(dialect.parse(`${sql}\nALTER TABLE t ${action}`), (ast) =>
+            dialect.toDatabaseSchema(ast, "after"),
+          ),
+        );
+      }
+    }),
+  );
+
+  native(
+    "the lock of SET (…) and RESET (…) is ACCESS EXCLUSIVE exactly when the cost says so",
+    () =>
+      server.withDatabase(async (client) => {
+        const parameters = [
+          "autovacuum_enabled = false",
+          "autovacuum_analyze_scale_factor = 0.5",
+          "autovacuum_vacuum_cost_limit = 100",
+          "fillfactor = 70",
+          "log_autovacuum_min_duration = 10",
+          "parallel_workers = 2",
+          "toast_tuple_target = 200",
+          "user_catalog_table = true",
+          "vacuum_index_cleanup = off",
+          "vacuum_truncate = false",
+          "toast.autovacuum_enabled = false",
+        ];
+        await client.query("CREATE TABLE t (a integer, b text)");
+        for (const sql of [
+          ...parameters.map((item) => `ALTER TABLE t SET (${item})`),
+          ...parameters.map((item) => `ALTER TABLE t RESET (${item.split(" = ")[0]})`),
+          "ALTER TABLE t SET LOGGED",
+          "ALTER TABLE t SET UNLOGGED",
+          "ALTER TABLE t SET WITHOUT OIDS",
+          "ALTER TABLE t SET TABLESPACE pg_default",
+          "ALTER TABLE t SET ACCESS METHOD heap",
+        ]) {
+          await client.query("BEGIN");
+          await client.query(sql);
+          const held = (
+            await values(
+              client,
+              "SELECT mode FROM pg_locks WHERE relation = 't'::regclass AND mode <> 'AccessShareLock'",
+            )
+          ).map((row) => String(row[0]));
+          await client.query("ROLLBACK");
+          const flows = await Effect.runPromise(
+            Effect.flatMap(dialect.parse(`${base}\n${sql}`), (ast) => dialect.toDataFlow!(ast)),
+          );
+          const exclusive = (flows[1]?.costs ?? []).some(
+            (item) => item._tag === "Lock" && item.mode === "ACCESS EXCLUSIVE",
+          );
+          assert.equal(held.includes("AccessExclusiveLock"), exclusive, sql);
+        }
+      }),
   );
 };

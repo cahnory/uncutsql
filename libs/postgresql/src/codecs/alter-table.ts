@@ -28,10 +28,12 @@ import {
   wrapNodes,
 } from "./create-table/clauses.ts";
 import type { Reader } from "./create-table/clauses.ts";
+import { storageClauseCodecs } from "./create-table/storage-clauses.ts";
 import type {
   ColumnDefinition,
   IdentityColumnConstraint,
   SequenceOption,
+  StorageParameter,
   TableConstraint,
 } from "./create-table/types.ts";
 import { rejectAt, tokenStart } from "./expression/members.ts";
@@ -157,6 +159,17 @@ export interface AlterTableRenameTable {
   readonly target: string;
 }
 
+/** The table-level `SET LOGGED | UNLOGGED`, `SET ACCESS METHOD`, `SET TABLESPACE`, `SET (…)`, `RESET (…)` and `SET WITHOUT OIDS`. */
+export type AlterTablePropertyAction =
+  | { readonly _tag: "SetPersistence"; readonly persistence: "LOGGED" | "UNLOGGED" }
+  /** `method` is absent for `DEFAULT`. */
+  | { readonly _tag: "SetAccessMethod"; readonly method?: string }
+  | { readonly _tag: "SetTablespace"; readonly tablespace: string }
+  | { readonly _tag: "SetParameters"; readonly parameters: readonly StorageParameter[] }
+  /** A value is parsed; replay refuses it, as PostgreSQL does. */
+  | { readonly _tag: "ResetParameters"; readonly parameters: readonly StorageParameter[] }
+  | { readonly _tag: "SetWithoutOids" };
+
 /** The `ALTER TABLE` actions the dialect accepts. */
 export type AlterTableStatementAction =
   | AlterTableAddColumn
@@ -164,6 +177,7 @@ export type AlterTableStatementAction =
   | AlterTableColumnAction
   | AlterTableDropColumn
   | AlterTableDropConstraint
+  | AlterTablePropertyAction
   | AlterTableRenameColumn
   | AlterTableRenameConstraint
   | AlterTableRenameTable;
@@ -203,6 +217,7 @@ export interface AlterTableRules {
 }
 
 const words = {
+  accessMethod: phrase("ACCESS METHOD"),
   add: keyword("ADD"),
   alter: keyword("ALTER"),
   always: keyword("ALWAYS"),
@@ -219,18 +234,23 @@ const words = {
   identity: keyword("IDENTITY"),
   ifExists: phrase("IF EXISTS"),
   ifNotExists: phrase("IF NOT EXISTS"),
+  logged: keyword("LOGGED"),
   not: keyword("NOT"),
   null: keyword("NULL"),
   primaryKey: phrase("PRIMARY KEY"),
   rename: keyword("RENAME"),
+  reset: keyword("RESET"),
   restart: keyword("RESTART"),
   set: keyword("SET"),
   table: keyword("TABLE"),
+  tablespace: keyword("TABLESPACE"),
   to: keyword("TO"),
   type: keyword("TYPE"),
   unique: keyword("UNIQUE"),
+  unlogged: keyword("UNLOGGED"),
   using: keyword("USING"),
   usingIndex: phrase("USING INDEX"),
+  withoutOids: phrase("WITHOUT OIDS"),
 };
 
 const notYet = (what: string): string => `supported syntax (${what} is not supported yet)`;
@@ -327,6 +347,33 @@ const columnActionTag = ([first, second]: readonly string[]):
           : undefined;
 };
 
+/** The table-level `SET …` or `RESET (…)` action that the words at the action start, if any. */
+const propertyActionTag = ([first, second, third]: readonly (string | undefined)[]):
+  | AlterTablePropertyAction["_tag"]
+  | undefined => {
+  if (first === "RESET") {
+    return second === "(" ? "ResetParameters" : undefined;
+  }
+  if (first !== "SET") {
+    return undefined;
+  }
+  switch (second) {
+    case "LOGGED":
+    case "UNLOGGED":
+      return "SetPersistence";
+    case "ACCESS":
+      return "SetAccessMethod";
+    case "TABLESPACE":
+      return "SetTablespace";
+    case "(":
+      return "SetParameters";
+    case "WITHOUT":
+      return third === "OIDS" ? "SetWithoutOids" : undefined;
+    default:
+      return undefined;
+  }
+};
+
 /**
  * Rejects the action at the reader, which is not `ADD CONSTRAINT`-like, naming it as the corpus
  * classifier does (`ALTER TABLE … ADD COLUMN`), so report keys stay stable.
@@ -384,10 +431,16 @@ const actionTags: ReadonlySet<string> = new Set<AlterTableStatementAction["_tag"
   "RenameColumn",
   "RenameConstraint",
   "RenameTable",
+  "ResetParameters",
+  "SetAccessMethod",
   "SetDefault",
   "SetExpression",
   "SetIdentity",
   "SetNotNull",
+  "SetParameters",
+  "SetPersistence",
+  "SetTablespace",
+  "SetWithoutOids",
 ]);
 
 const changeGroup = (change: AlterIdentityChange): string =>
@@ -524,6 +577,60 @@ export const alterTableRule = ({
           return { _tag: tag, ...base, changes: yield* identityChanges(state) };
       }
     });
+  const storage = storageClauseCodecs(names);
+  /** The table-level action at the reader, whose tag `propertyActionTag` gave. */
+  const decodePropertyAction = (state: Reader, tag: AlterTablePropertyAction["_tag"]) =>
+    Effect.gen(function* () {
+      if (tag === "ResetParameters") {
+        yield* need(state, words.reset);
+        return { _tag: tag, parameters: yield* storage.readParameters(state) };
+      }
+      yield* need(state, words.set);
+      switch (tag) {
+        case "SetPersistence":
+          return {
+            _tag: tag,
+            persistence:
+              (yield* take(state, words.logged)) !== undefined
+                ? ("LOGGED" as const)
+                : (yield* need(state, words.unlogged), "UNLOGGED" as const),
+          };
+        case "SetAccessMethod": {
+          yield* need(state, words.accessMethod);
+          if ((yield* take(state, words.default)) !== undefined) {
+            return { _tag: tag };
+          }
+          return { _tag: tag, method: yield* need(state, names.columnId) };
+        }
+        case "SetTablespace":
+          yield* need(state, words.tablespace);
+          return { _tag: tag, tablespace: yield* need(state, names.columnId) };
+        case "SetParameters":
+          return { _tag: tag, parameters: yield* storage.readParameters(state) };
+        default:
+          yield* need(state, words.withoutOids);
+          return { _tag: "SetWithoutOids" as const };
+      }
+    });
+  const encodePropertyAction = (action: AlterTablePropertyAction) =>
+    Effect.gen(function* () {
+      switch (action._tag) {
+        case "SetPersistence":
+          return action.persistence === "LOGGED" || action.persistence === "UNLOGGED"
+            ? `SET ${action.persistence}`
+            : yield* encodeError(`Unknown persistence ${String(action.persistence)}`);
+        case "SetAccessMethod":
+          return `SET ACCESS METHOD ${action.method === undefined ? "DEFAULT" : yield* names.columnId.encode(action.method)}`;
+        case "SetTablespace":
+          return `SET TABLESPACE ${yield* names.columnId.encode(action.tablespace)}`;
+        case "SetParameters":
+          return `SET ${yield* storage.encodeParameters(action.parameters)}`;
+        case "ResetParameters":
+          return `RESET ${yield* storage.encodeParameters(action.parameters)}`;
+        case "SetWithoutOids":
+          return "SET WITHOUT OIDS";
+      }
+    });
   const encodeColumnAction = (action: AlterTableColumnAction) =>
     Effect.gen(function* () {
       const column = yield* names.columnId.encode(action.column);
@@ -609,6 +716,13 @@ export const alterTableRule = ({
           return `RENAME CONSTRAINT ${yield* name(action.name)} TO ${yield* name(action.target)}`;
         case "RenameTable":
           return `RENAME TO ${yield* name(action.target)}`;
+        case "SetPersistence":
+        case "SetAccessMethod":
+        case "SetTablespace":
+        case "SetParameters":
+        case "ResetParameters":
+        case "SetWithoutOids":
+          return yield* encodePropertyAction(action);
         default:
           return yield* encodeColumnAction(action);
       }
@@ -636,7 +750,8 @@ export const alterTableRule = ({
               // The action's source nodes are those read from here, wrapped once it is complete.
               const actionFrom = state.nodes.length;
               const actionStart = (yield* tokenStart(state.cursor)).offset;
-              const [action, next] = yield* tokensAt(state.cursor, 2);
+              const [action, next, third] = yield* tokensAt(state.cursor, 3);
+              const propertyAction = propertyActionTag([action, next, third]);
               if (listed && (action === undefined || !isKeyword(action) || action === "RENAME")) {
                 return yield* rejectAt(state.cursor, "an ALTER TABLE action");
               }
@@ -651,6 +766,7 @@ export const alterTableRule = ({
               }
               if (
                 columnAction === undefined &&
+                propertyAction === undefined &&
                 action !== "DROP" &&
                 action !== "RENAME" &&
                 (action !== "ADD" || next === undefined || next === "EXCLUDE")
@@ -677,6 +793,9 @@ export const alterTableRule = ({
               });
               if (columnAction !== undefined) {
                 return yield* complete(yield* decodeColumnAction(state, columnAction));
+              }
+              if (propertyAction !== undefined) {
+                return yield* complete(yield* decodePropertyAction(state, propertyAction));
               }
               if (action === "DROP") {
                 yield* take(state, words.drop);

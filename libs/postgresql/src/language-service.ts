@@ -889,7 +889,14 @@ const walk = (
           return;
         }
         case "DropConstraint":
-        case "RenameConstraint": {
+        case "RenameConstraint":
+        // The table properties name no column, constraint or table of the document.
+        case "ResetParameters":
+        case "SetAccessMethod":
+        case "SetParameters":
+        case "SetPersistence":
+        case "SetTablespace":
+        case "SetWithoutOids": {
           return;
         }
         case "AddConstraint": {

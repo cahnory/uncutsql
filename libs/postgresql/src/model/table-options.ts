@@ -1,5 +1,7 @@
 import type { DatabaseTable, SchemaValue } from "@uncutsql/core";
+import { compareCodePoints } from "@uncutsql/core/utils";
 
+import type { AlterTablePropertyAction } from "../codecs/alter-table.ts";
 import type { StorageParameter, StorageValue } from "../codecs/create-table/types.ts";
 import { tableStorageParameters } from "./storage-parameters.ts";
 
@@ -55,6 +57,117 @@ export const tableOptionsOf = (
 
 /** The option keys of a table that this module owns, in the order `CREATE TABLE` writes them. */
 const knownKeys = [unloggedOption, accessMethodOption, parametersOption, tablespaceOption] as const;
+
+/** The access method of a table: `heap` when none is recorded. */
+export const accessMethodOf = (options: DatabaseTable["options"] | undefined): string => {
+  const method = options?.[accessMethodOption];
+  return typeof method === "string" ? method : defaultAccessMethod;
+};
+
+/** The tablespace of a table: `pg_default` when none is recorded. */
+export const tablespaceOf = (options: DatabaseTable["options"] | undefined): string => {
+  const tablespace = options?.[tablespaceOption];
+  return typeof tablespace === "string" ? tablespace : defaultTablespace;
+};
+
+/** `options` with `key` set to `value`, or without it when `value` is undefined. */
+const withOption = (
+  options: DatabaseTable["options"],
+  key: string,
+  value: SchemaValue | undefined,
+): NonNullable<DatabaseTable["options"]> => {
+  const next: Record<string, SchemaValue> = {};
+  for (const [name, item] of Object.entries(options ?? {})) {
+    if (name !== key) {
+      next[name] = item;
+    }
+  }
+  if (value !== undefined) {
+    next[key] = value;
+  }
+  return next;
+};
+
+/** The key of a stored `name=value` parameter text, `toast.` prefix included. */
+const parameterKey = (text: string): string => text.slice(0, text.indexOf("="));
+
+/**
+ * The options of a table after one `SET LOGGED | UNLOGGED`, `SET ACCESS METHOD`, `SET TABLESPACE`,
+ * `SET (…)`, `RESET (…)` or `SET WITHOUT OIDS`, or the refusal of PostgreSQL for its parameters. A
+ * default (`heap`, `pg_default`) is absent; `SET (…)` merges by name; `RESET (…)` removes by name
+ * and, as PostgreSQL, checks no name.
+ */
+export const alteredTableOptions = (
+  options: DatabaseTable["options"],
+  action: AlterTablePropertyAction,
+): { readonly options: NonNullable<DatabaseTable["options"]> } | { readonly refusal: string } => {
+  switch (action._tag) {
+    case "SetPersistence":
+      return {
+        options: withOption(
+          options,
+          unloggedOption,
+          action.persistence === "UNLOGGED" || undefined,
+        ),
+      };
+    case "SetAccessMethod":
+      return {
+        options: withOption(
+          options,
+          accessMethodOption,
+          action.method === undefined || action.method === defaultAccessMethod
+            ? undefined
+            : action.method,
+        ),
+      };
+    case "SetTablespace":
+      return {
+        options: withOption(
+          options,
+          tablespaceOption,
+          action.tablespace === defaultTablespace ? undefined : action.tablespace,
+        ),
+      };
+    case "SetWithoutOids":
+      return { options: { ...options } };
+    case "SetParameters": {
+      const checked = tableStorageParameters(action.parameters, true);
+      if ("refusal" in checked) {
+        return checked;
+      }
+      const replaced = new Set(checked.parameters.map(parameterKey));
+      const current = options?.[parametersOption];
+      const kept = (Array.isArray(current) ? (current as readonly string[]) : []).filter(
+        (text) => !replaced.has(parameterKey(text)),
+      );
+      const merged = [...kept, ...checked.parameters].toSorted(compareCodePoints);
+      return {
+        options: withOption(options, parametersOption, merged.length === 0 ? undefined : merged),
+      };
+    }
+    case "ResetParameters": {
+      if (action.parameters.some((item) => item.value !== undefined)) {
+        return { refusal: "RESET must not include values for parameters" };
+      }
+      const removed = new Set(
+        action.parameters.map((item) =>
+          item.namespace === undefined
+            ? item.name
+            : item.namespace === "toast"
+              ? `toast.${item.name}`
+              : `${item.namespace}.${item.name}`,
+        ),
+      );
+      const current = options?.[parametersOption];
+      const kept = (Array.isArray(current) ? (current as readonly string[]) : []).filter(
+        (text) => !removed.has(parameterKey(text)),
+      );
+      return {
+        options: withOption(options, parametersOption, kept.length === 0 ? undefined : kept),
+      };
+    }
+  }
+};
 
 /** The table options of the known keys, canonicalized: absent defaults, a sorted parameter list. */
 export const canonicalTableOptions = (

@@ -157,6 +157,7 @@ export type {
   AlterTableColumnType,
   AlterTableDropColumn,
   AlterTableDropConstraint,
+  AlterTablePropertyAction,
   AlterTableRenameColumn,
   AlterTableRenameConstraint,
   AlterTableRenameTable,

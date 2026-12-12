@@ -13,6 +13,7 @@ const alterPass = (action: AlterTableStatementAction): number => {
     case "DropExpression":
     case "DropIdentity":
     case "DropNotNull":
+    case "SetWithoutOids":
       return 0;
     case "AlterColumnType":
       return 1;
@@ -29,7 +30,12 @@ const alterPass = (action: AlterTableStatementAction): number => {
     case "AddIdentity":
     case "SetDefault":
       return 10;
+    case "ResetParameters":
+    case "SetAccessMethod":
     case "SetIdentity":
+    case "SetParameters":
+    case "SetPersistence":
+    case "SetTablespace":
       return 11;
     case "RenameColumn":
     case "RenameConstraint":

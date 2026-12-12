@@ -2615,16 +2615,16 @@ kind of relation is still `AlterTableTargetNotTable`, and an external table is n
 `ATPrepCmd` and `ATParseTransformCmd`), written order within a pass; `model/alter-order.ts` holds the
 table, shared by replay, steps and costs.
 
-| Pass            | Actions                                                                                                                    |
-| --------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| DROP            | `DROP COLUMN`, `DROP CONSTRAINT`, `DROP DEFAULT`, `DROP NOT NULL`, `DROP IDENTITY`, `DROP EXPRESSION`                      |
-| ALTER_TYPE      | `ALTER COLUMN … TYPE`                                                                                                      |
-| ADD_COL         | `ADD COLUMN` (its column constraints apply with it; PostgreSQL moves a column `PRIMARY KEY` or `UNIQUE` to the index pass) |
-| SET_EXPRESSION  | `SET EXPRESSION AS`                                                                                                        |
-| COL_ATTRS       | `SET NOT NULL`                                                                                                             |
-| ADD_INDEX       | `ADD PRIMARY KEY`, `ADD UNIQUE`                                                                                            |
-| ADD_OTHERCONSTR | `ADD CHECK`, `ADD FOREIGN KEY`, `SET DEFAULT`, `ADD GENERATED … AS IDENTITY`                                               |
-| MISC            | `SET GENERATED`, `SET <sequence option>`                                                                                   |
+| Pass            | Actions                                                                                                                           |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| DROP            | `DROP COLUMN`, `DROP CONSTRAINT`, `DROP DEFAULT`, `DROP NOT NULL`, `DROP IDENTITY`, `DROP EXPRESSION`, `SET WITHOUT OIDS`         |
+| ALTER_TYPE      | `ALTER COLUMN … TYPE`                                                                                                             |
+| ADD_COL         | `ADD COLUMN` (its column constraints apply with it; PostgreSQL moves a column `PRIMARY KEY` or `UNIQUE` to the index pass)        |
+| SET_EXPRESSION  | `SET EXPRESSION AS`                                                                                                               |
+| COL_ATTRS       | `SET NOT NULL`                                                                                                                    |
+| ADD_INDEX       | `ADD PRIMARY KEY`, `ADD UNIQUE`                                                                                                   |
+| ADD_OTHERCONSTR | `ADD CHECK`, `ADD FOREIGN KEY`, `SET DEFAULT`, `ADD GENERATED … AS IDENTITY`                                                      |
+| MISC            | `SET GENERATED`, `SET <sequence option>`, `SET LOGGED \| UNLOGGED`, `SET ACCESS METHOD`, `SET TABLESPACE`, `SET (…)`, `RESET (…)` |
 
 Native checks (`tests/native/alter-table-actions.ts`): `ADD COLUMN c, DROP COLUMN c` and
 `ALTER b SET DEFAULT 1, DROP COLUMN b` are refused (drop first); `DROP COLUMN b, ADD COLUMN b text`
@@ -2732,7 +2732,7 @@ decimal, a float, string or word as written, a bare name as `true`; the list is 
 A TOAST parameter of a table with no TOAST table is recorded and invisible in the catalog.
 A foreign key from a logged table to an unlogged one is `IncompatibleChange` (`constraints on permanent
 tables may reference only permanent tables`), checked with the foreign key targets at the end of the
-document, so `SET LOGGED` and `SET UNLOGGED` (PGT-03-4) will need the check at their statement.
+document; `SET LOGGED` and `SET UNLOGGED` check it at their statement (PGT-03-4).
 Tests: `tests/create-table-properties.test.ts`, `tests/native/table-properties.ts` (catalog snapshot
 `tables`: persistence, access method, parameters with the TOAST ones prefixed, tablespace).
 
@@ -2746,6 +2746,12 @@ Row-level security keys come at PGT-04.
 **Temporary tables (PGT-03-3).** `CREATE [GLOBAL | LOCAL] {TEMPORARY | TEMP} TABLE` reads `GLOBAL` and `LOCAL` and does not keep them. It takes the trailing clauses in grammar order (`USING`, `WITH` / `WITHOUT OIDS`, `ON COMMIT`, `TABLESPACE`); the clauses are on `CreateTemporaryTable.table`, and `CreateTemporaryTable.onCommit` (`PRESERVE ROWS | DELETE ROWS | DROP`) is present when written. `CreateTable.onCommit` parses too, and replay refuses it with `InvalidTemporaryTable`. `CREATE TEMPORARY TABLE IF NOT EXISTS` stays rejected. The temporary entry (`TemporaryTable`) holds `onCommit?: "DELETE ROWS" | "DROP"` (`PRESERVE ROWS`, the default, is absent) and a table that carries the access method, parameter and tablespace keys, with storage parameters checked as for `CREATE TABLE`. `COMMIT` drops the `DROP` tables (`TableDropped`) and, for the `DELETE ROWS` ones, adds one `truncate` flow per table after the structure flow, read on the state before the `COMMIT`; this applies to `CREATE TEMP TABLE … AS` too. Temporary tables stay out of `diff` and `generate`. Tests: `tests/create-table-properties.test.ts`, `tests/data-flow.test.ts`; the native forms run through the syntax coverage probes (`pnpm coverage:syntax --native`).
 
 **Breaking changes (PGT-03-3):** `CreateTemporaryTable.onCommitDrop` and `TemporaryTable.onCommitDrop` are replaced by `onCommit`; `CreateTable` gains `onCommit`; `CREATE GLOBAL | LOCAL TEMPORARY TABLE` and the trailing clauses of a temporary table are accepted instead of refused; `CREATE TABLE … ON COMMIT` is no longer a parse error but a replay refusal. Several-subcommand and `RESET` value refusals raised by PostgreSQL after parsing (SQLSTATE 42601) parse and are refused in replay with `IncompatibleChange`.
+
+**Table actions of `ALTER TABLE` (PGT-03-4).** `AlterTablePropertyAction` (`codecs/alter-table.ts`) adds `SetPersistence`, `SetAccessMethod` (`method` absent for `DEFAULT`), `SetTablespace`, `SetParameters`, `ResetParameters` (a value parses, replay refuses it) and `SetWithoutOids`, in action lists; the parameter list is the one of `WITH (…)` (`storage-clauses.ts`). `SET WITHOUT CLUSTER`, `SET SCHEMA`, `CLUSTER ON`, `REPLICA IDENTITY` and `OWNER TO` stay rejected. Replay (`alterAction`, `alteredTableOptions` in `model/table-options.ts`): `SET (…)` merges by name with the `CREATE TABLE` checks, except that `oids` is an unknown parameter (as in PostgreSQL); `RESET (…)` removes by name and validates none, as PostgreSQL does; a default (`heap`, `DEFAULT`, `pg_default`, the current persistence) leaves the key absent. The written-order refusals of `ATPrepCmd` run before any action applies, on the table as the statement finds it (`refusedBeforeApplying`): a second `SET TABLESPACE` (42601); a second `SET ACCESS METHOD` or persistence change after one that changes the table (0A000; a first action with no effect does not count); the foreign key rule (42P16): `SET LOGGED` of a table that references an unlogged one, `SET UNLOGGED` of a table that a logged one references (that message names the referencing table), self-references ignored. Passes are in the table above (`tablecmds.c`, `ATPrepCmd`). Costs: `SET LOGGED | UNLOGGED`, `SET ACCESS METHOD`, `SET TABLESPACE` and `SET WITHOUT OIDS` take ACCESS EXCLUSIVE, and the first three add a `Rewrite` only when the property changes. `SET` and `RESET (…)` take SHARE UPDATE EXCLUSIVE, which no cost reports, except `user_catalog_table`, ACCESS EXCLUSIVE (`reloptions.c`, confirmed with `pg_locks`); no rewrite. None has a row flow. A `toast.` parameter is validated and recorded even when the table has no TOAST table, where PostgreSQL ignores it. Tests: `tests/alter-table-properties.test.ts`, `tests/native/alter-table-actions.ts`.
+
+**Note for PGT-04:** PostgreSQL 15+ also changes the persistence of a table's owned (identity) sequences on `SET LOGGED | UNLOGGED`. The model does not; sequence persistence comes with identity options at PGT-04.
+
+**Breaking changes (PGT-03-4):** `AlterTableStatementAction` gains `SetPersistence`, `SetAccessMethod`, `SetTablespace`, `SetParameters`, `ResetParameters` and `SetWithoutOids`; `ALTER TABLE … SET LOGGED | UNLOGGED | ACCESS METHOD | TABLESPACE | (…) | WITHOUT OIDS` and `RESET (…)` are accepted instead of rejected.
 
 ## Parser speed budget (PostgreSQL queries roadmap, ADR 0054)
 
