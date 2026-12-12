@@ -1,6 +1,9 @@
+import { Data, Effect } from "effect";
+
 import type {
   DatabaseSchema,
   DatabaseTable,
+  Dialect,
   SemanticColumn,
   SemanticDatabaseSchema,
   SemanticFact,
@@ -293,3 +296,35 @@ export const graphSchemaOf = (
 
   return { diagnostics, schema: { tables } };
 };
+
+/** The dialect cannot give the semantic facts the graph schema is made of. */
+export class GraphSchemaError extends Data.TaggedError("GraphSchemaError")<{
+  readonly message: string;
+}> {}
+
+/**
+ * The graph schema of a SQL script, replayed by a dialect: a schema file, or migrations
+ * concatenated in order. SQL stays the source of truth: nothing is declared beside it.
+ */
+export const graphSchemaFromSql = <Ast, E extends Error, R, SE extends Error, SR>(
+  dialect: Pick<
+    Dialect<Ast, unknown, E, R, SE, SR>,
+    "parse" | "resolveSemanticSchema" | "toDatabaseSchema"
+  >,
+  sql: string,
+): Effect.Effect<
+  { readonly diagnostics: readonly GraphSchemaDiagnostic[]; readonly schema: GraphSchema },
+  E | GraphSchemaError | SE,
+  R | SR
+> =>
+  Effect.gen(function* () {
+    const resolve = dialect.resolveSemanticSchema;
+    if (resolve === undefined) {
+      return yield* new GraphSchemaError({
+        message: "the dialect does not resolve semantic facts: the graph needs them",
+      });
+    }
+    const structural = yield* dialect.toDatabaseSchema(yield* dialect.parse(sql));
+    const semantic = yield* resolve(structural);
+    return graphSchemaOf(structural, semantic.schema);
+  });

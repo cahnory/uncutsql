@@ -94,7 +94,12 @@ export const graph = <const DB extends GraphSchema>(schema: DB): Graph<DB> => ({
   schema,
 });
 
-type ParamsArgument<P> = keyof P extends never ? [params?: P] : [params: P];
+// No params: the argument may be left out. A dynamic definition's params are only known at runtime.
+type ParamsArgument<P> = keyof P extends never
+  ? [params?: P]
+  : string extends keyof P
+    ? [params?: P]
+    : [params: P];
 
 /** Runs a query, or a mutation in one transaction. */
 export const run = <D extends GraphMutation<unknown, unknown> | GraphQuery<unknown, unknown>>(

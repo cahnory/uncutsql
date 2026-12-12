@@ -1,10 +1,9 @@
 import { Effect } from "effect";
 
-import type { DatabaseSchema, SemanticSchemaResolution } from "@uncutsql/core";
 import { dialect as postgresql } from "@uncutsql/postgresql";
 import { dialect as sqlite } from "@uncutsql/sqlite";
 
-import { graphSchemaOf } from "../src/index.ts";
+import { graphSchemaFromSql } from "../src/index.ts";
 import type { GraphSchema } from "../src/index.ts";
 
 /** The example schema, as each dialect writes it. Relations are named by their constraints. */
@@ -56,23 +55,9 @@ CREATE TABLE comments (
 );
 `;
 
-interface ReplayDialect {
-  readonly parse: (sql: string) => Effect.Effect<unknown, unknown>;
-  readonly resolveSemanticSchema?: (
-    schema: DatabaseSchema,
-  ) => Effect.Effect<SemanticSchemaResolution, unknown, never>;
-  readonly toDatabaseSchema: (ast: never) => Effect.Effect<DatabaseSchema, unknown>;
-}
-
 /** The graph schema of `sql`, replayed by the dialect: SQL stays the source of truth. */
-export const graphOf = (dialect: "postgresql" | "sqlite", sql: string): GraphSchema => {
-  const replay = (dialect === "sqlite" ? sqlite : postgresql) as unknown as ReplayDialect;
-  return Effect.runSync(
-    Effect.gen(function* () {
-      const ast = yield* replay.parse(sql);
-      const structural = yield* replay.toDatabaseSchema(ast as never);
-      const semantic = yield* replay.resolveSemanticSchema!(structural);
-      return graphSchemaOf(structural, semantic.schema).schema;
-    }),
-  );
-};
+export const graphOf = (dialect: "postgresql" | "sqlite", sql: string): GraphSchema =>
+  (dialect === "sqlite"
+    ? Effect.runSync(graphSchemaFromSql(sqlite, sql))
+    : Effect.runSync(graphSchemaFromSql(postgresql, sql))
+  ).schema;

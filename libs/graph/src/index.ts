@@ -18,7 +18,7 @@ export {
 } from "./execute.ts";
 export type { CheckedMutation, CheckedQuery } from "./define.ts";
 export type { GraphExecutor, PostgresqlConnection, Row, SqliteConnection } from "./execute.ts";
-export { graphSchemaOf } from "./schema.ts";
+export { GraphSchemaError, graphSchemaFromSql, graphSchemaOf } from "./schema.ts";
 export type {
   GraphColumn,
   GraphColumnType,
