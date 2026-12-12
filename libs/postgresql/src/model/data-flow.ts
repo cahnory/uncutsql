@@ -32,7 +32,11 @@ import type {
 } from "@uncutsql/core";
 import { taggedNodes, uniqueSorted } from "@uncutsql/core/utils";
 
-import type { AlterTable, AlterTableColumnType } from "../codecs/alter-table.ts";
+import type {
+  AlterTable,
+  AlterTableColumnType,
+  AlterTableStatementAction,
+} from "../codecs/alter-table.ts";
 import { assignedColumns } from "../codecs/data-statements.ts";
 import type { AssignedColumn, SetClause, SetTarget } from "../codecs/data-statements.ts";
 import type { Expression } from "../codecs/expression/types.ts";
@@ -387,8 +391,11 @@ const alterSteps = (
 ): (() => readonly StructureStep[]) => {
   const key = tableKey(relationIdentity(statement.schema, statement.table));
   const before = state.structure.relations.get(key);
-  const { action } = statement;
-  return () => {
+  /** The steps of one action; `writtenAction` is the same action before its types resolve. */
+  const stepsOf = (
+    action: AlterTableStatementAction,
+    writtenAction: AlterTableStatementAction | undefined,
+  ): readonly StructureStep[] => {
     if (!before) {
       return [];
     }
@@ -431,7 +438,7 @@ const alterSteps = (
             _tag: "ColumnConverted",
             column: column.name,
             table,
-            value: conversionValue(change, action, written.action as AlterTableColumnType),
+            value: conversionValue(change, action, writtenAction as AlterTableColumnType),
             ...(classification === undefined ? {} : { classification }),
           },
         ];
@@ -458,6 +465,8 @@ const alterSteps = (
       }
     }
   };
+  return () =>
+    statement.actions.flatMap((action, order) => stepsOf(action, written.actions[order]));
 };
 
 /** The content steps of a structural statement, to call once it applied. */
@@ -1556,11 +1565,14 @@ export const flowLowering = (statements: readonly Statement[]) => {
       const statement = statements[at]!;
       if (
         statement._tag === "AlterTable" &&
-        statement.action._tag === "AlterColumnType" &&
-        statement.action.column === column &&
         tableKey(relationIdentity(statement.schema, statement.table)) === key
       ) {
-        return (state.resolve(statement) as AlterTable).action as AlterTableColumnType;
+        const order = statement.actions.findIndex(
+          (action) => action._tag === "AlterColumnType" && action.column === column,
+        );
+        if (order !== -1) {
+          return (state.resolve(statement) as AlterTable).actions[order] as AlterTableColumnType;
+        }
       }
     }
     return undefined;

@@ -112,7 +112,7 @@ export interface QualifiedName {
  * Replaces the nodes read since index `from` by one `kind` node around them, from `start` to the
  * reader. Leading trivia is never part of a read, so the reader ends at the last token.
  */
-const wrapNodes = (state: Reader, from: number, kind: string, start: number): void => {
+export const wrapNodes = (state: Reader, from: number, kind: string, start: number): void => {
   const children = state.nodes.splice(from);
   state.nodes.push({ children, end: state.cursor.offset, kind, start });
 };

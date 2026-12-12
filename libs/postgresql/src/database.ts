@@ -40,6 +40,7 @@ import type {
   AlterTable,
   AlterTableAddColumn,
   AlterTableColumnAction,
+  AlterTableStatementAction,
 } from "./codecs/alter-table.ts";
 import type { CommentOn } from "./codecs/comment.ts";
 import type { CreateExtension } from "./codecs/create-extension.ts";
@@ -415,7 +416,7 @@ const tableModel = (
 };
 
 /** An `ALTER TABLE` action as messages write it, without definitions. */
-const actionText = (action: AlterTable["action"]): string => {
+const actionText = (action: AlterTableStatementAction): string => {
   switch (action._tag) {
     case "AddColumn":
       return `ADD COLUMN ${action.column.name}`;
@@ -474,7 +475,7 @@ const columnChangeTags: ReadonlySet<string> = new Set<ColumnChangeAction["_tag"]
   "SetNotNull",
 ]);
 
-const isColumnChange = (action: AlterTable["action"]): action is ColumnChangeAction =>
+const isColumnChange = (action: AlterTableStatementAction): action is ColumnChangeAction =>
   columnChangeTags.has(action._tag);
 
 /** The object a `COMMENT ON` is reported on. */
@@ -1871,7 +1872,7 @@ const replay = (
     const rewriteTableAction = (
       statement: AlterTable,
       action: Exclude<
-        AlterTable["action"],
+        AlterTableStatementAction,
         AlterTableColumnAction | { readonly _tag: "AddColumn" | "AddConstraint" }
       >,
       verb: string,
@@ -1929,11 +1930,14 @@ const replay = (
         failed.add(renamedTo);
       }
     };
-    const alterTable = (statement: AlterTable, before: number) => {
+    const alterAction = (
+      statement: AlterTable,
+      action: AlterTableStatementAction,
+      before: number,
+    ) => {
       const target = relationIdentity(statement.schema, statement.table);
       const key = tableKey(target);
       const label = `${target.schema}.${target.name}`;
-      const action = statement.action;
       const verb = `ALTER TABLE ${label} ${actionText(action)}`;
       if (action._tag === "AddColumn") {
         addColumn(statement, action, verb, before);
@@ -2921,7 +2925,9 @@ const replay = (
           alterSequence(statement, position);
           break;
         case "AlterTable":
-          alterTable(statement, before);
+          for (const action of statement.actions) {
+            alterAction(statement, action, before);
+          }
           break;
         case "DropTable":
           dropAnyTable(statement);

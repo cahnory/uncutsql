@@ -14,6 +14,7 @@ import {
   encodeSequenceOption,
   finish,
   need,
+  nonEmpty,
   openParen,
   peek,
   phrase,
@@ -22,6 +23,7 @@ import {
   sequenceOptionGroup,
   take,
   unsupported,
+  wrapNodes,
 } from "./create-table/clauses.ts";
 import type { Reader } from "./create-table/clauses.ts";
 import type {
@@ -30,7 +32,7 @@ import type {
   SequenceOption,
   TableConstraint,
 } from "./create-table/types.ts";
-import { rejectAt } from "./expression/members.ts";
+import { rejectAt, tokenStart } from "./expression/members.ts";
 import type { Expression } from "./expression/types.ts";
 import { keyword, operator } from "./lexical.ts";
 import type { PostgresNames } from "./lexical.ts";
@@ -153,12 +155,14 @@ export type AlterTableStatementAction =
   | AlterTableRenameTable;
 
 /**
- * `ALTER TABLE [ONLY] [schema.]table action` (ADR 0019 Decision 3, ADR 0036). `only` is present
- * exactly when `ONLY` was written, so formatting keeps it. Exactly one action.
+ * `ALTER TABLE [ONLY] [schema.]table action [, action …]` (ADR 0019 Decision 3, ADR 0036). `only` is
+ * present exactly when `ONLY` was written, so formatting keeps it. `actions` holds at least one
+ * action, in written order; each is wrapped in an `AlterTableAction` source node. Decoding accepts
+ * exactly one action for now.
  */
 export interface AlterTable {
   readonly _tag: "AlterTable";
-  readonly action: AlterTableStatementAction;
+  readonly actions: readonly AlterTableStatementAction[];
   readonly only?: true;
   readonly schema?: string;
   readonly table: string;
@@ -568,6 +572,33 @@ export const alterTableRule = ({
         }
       }
     });
+  /** One action as written after the table: the statement's `ALTER TABLE` head is not included. */
+  const encodeAction = (action: AlterTableStatementAction) =>
+    Effect.gen(function* () {
+      const written = (keywordWritten: true | undefined) =>
+        keywordWritten === true ? "COLUMN " : "";
+      const name = (item: string) => names.columnId.encode(item);
+      switch (action._tag) {
+        case "AddConstraint":
+          return `ADD ${yield* tableConstraint.encode(action.constraint)}`;
+        case "AddColumn": {
+          const column = yield* columnDefinition.encode(action.column);
+          return `ADD ${written(action.columnKeyword)}${column}`;
+        }
+        case "DropColumn":
+          return `DROP ${written(action.columnKeyword)}${yield* name(action.column)}`;
+        case "DropConstraint":
+          return `DROP CONSTRAINT ${yield* name(action.name)}`;
+        case "RenameColumn":
+          return `RENAME ${written(action.columnKeyword)}${yield* name(action.column)} TO ${yield* name(action.target)}`;
+        case "RenameConstraint":
+          return `RENAME CONSTRAINT ${yield* name(action.name)} TO ${yield* name(action.target)}`;
+        case "RenameTable":
+          return `RENAME TO ${yield* name(action.target)}`;
+        default:
+          return yield* encodeColumnAction(action);
+      }
+    });
   return located(
     "AlterTable",
     make<AlterTable>({
@@ -588,6 +619,9 @@ export const alterTableRule = ({
           const target = yield* decodeQualifiedName(names, state);
           const star = state.cursor;
           const hasStar = (yield* take(state, words.star)) !== undefined;
+          // The action's source nodes are those read from here, wrapped once it is complete.
+          const actionFrom = state.nodes.length;
+          const actionStart = (yield* tokenStart(state.cursor)).offset;
           const [action, next] = yield* tokensAt(state.cursor, 2);
           let columnAction: AlterTableColumnAction["_tag"] | undefined;
           if (action === "ALTER") {
@@ -615,12 +649,13 @@ export const alterTableRule = ({
           /** The statement with `parsed`, which must be its only action. */
           const complete = (parsed: AlterTableStatementAction) =>
             Effect.gen(function* () {
+              wrapNodes(state, actionFrom, "AlterTableAction", actionStart);
               if (yield* peek(state, comma)) {
                 return yield* rejectAt(state.cursor, unsupported("multiple ALTER TABLE actions"));
               }
               return finish(state, {
                 _tag: "AlterTable" as const,
-                action: parsed,
+                actions: [parsed],
                 ...(only ? { only: true as const } : {}),
                 ...(target.schema === undefined ? {} : { schema: target.schema }),
                 table: target.name,
@@ -720,9 +755,11 @@ export const alterTableRule = ({
         }),
       encode: (value) =>
         Effect.gen(function* () {
-          const action = value.action;
-          if (typeof action !== "object" || action === null || !actionTags.has(action._tag)) {
-            return yield* encodeError("An ALTER TABLE needs a supported action");
+          const actions = yield* nonEmpty(value.actions, "ALTER TABLE action");
+          for (const action of actions) {
+            if (typeof action !== "object" || action === null || !actionTags.has(action._tag)) {
+              return yield* encodeError("An ALTER TABLE needs a supported action");
+            }
           }
           const target = yield* encodeQualifiedName(
             names,
@@ -731,29 +768,11 @@ export const alterTableRule = ({
               : { name: value.table, schema: value.schema },
           );
           const head = `ALTER TABLE ${value.only === true ? "ONLY " : ""}${target}`;
-          const written = (keywordWritten: true | undefined) =>
-            keywordWritten === true ? "COLUMN " : "";
-          const name = (item: string) => names.columnId.encode(item);
-          switch (action._tag) {
-            case "AddConstraint":
-              return `${head} ADD ${yield* tableConstraint.encode(action.constraint)}`;
-            case "AddColumn": {
-              const column = yield* columnDefinition.encode(action.column);
-              return `${head} ADD ${written(action.columnKeyword)}${column}`;
-            }
-            case "DropColumn":
-              return `${head} DROP ${written(action.columnKeyword)}${yield* name(action.column)}`;
-            case "DropConstraint":
-              return `${head} DROP CONSTRAINT ${yield* name(action.name)}`;
-            case "RenameColumn":
-              return `${head} RENAME ${written(action.columnKeyword)}${yield* name(action.column)} TO ${yield* name(action.target)}`;
-            case "RenameConstraint":
-              return `${head} RENAME CONSTRAINT ${yield* name(action.name)} TO ${yield* name(action.target)}`;
-            case "RenameTable":
-              return `${head} RENAME TO ${yield* name(action.target)}`;
-            default:
-              return `${head} ${yield* encodeColumnAction(action)}`;
+          const parts: string[] = [];
+          for (const action of actions) {
+            parts.push(yield* encodeAction(action));
           }
+          return `${head} ${parts.join(", ")}`;
         }),
     }),
   );

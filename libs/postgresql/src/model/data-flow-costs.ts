@@ -10,7 +10,7 @@ import type {
 } from "@uncutsql/core";
 import { taggedNodes } from "@uncutsql/core/utils";
 
-import type { AlterTable } from "../codecs/alter-table.ts";
+import type { AlterTable, AlterTableStatementAction } from "../codecs/alter-table.ts";
 import type { Statement } from "../codecs/schema.ts";
 import { binaryCoercible } from "../migration/casts.ts";
 import { namedConstraints } from "../migration/names.ts";
@@ -151,7 +151,8 @@ const constraintCosts = (before: DatabaseTable, after: DatabaseTable): readonly 
 };
 
 const alterCosts = (
-  { action, schema, table: name }: AlterTable,
+  { schema, table: name }: AlterTable,
+  action: AlterTableStatementAction,
   structure: TypeStructure,
 ): ((steps: readonly StructureStep[]) => readonly CostItem[]) => {
   const key = tableKey(relationIdentity(schema, name));
@@ -232,7 +233,11 @@ export const structureCosts = (
     tableKey(relationIdentity(schema, name));
   switch (statement._tag) {
     case "AlterTable": {
-      return alterCosts(statement, structure);
+      // Each action reads the structure before the statement applies, as one `alterCosts` does.
+      const actionCosts = statement.actions.map((action) =>
+        alterCosts(statement, action, structure),
+      );
+      return (steps) => actionCosts.flatMap((costs) => costs(steps));
     }
     case "CreateTable": {
       const key = keyOf(statement.schema, statement.name);

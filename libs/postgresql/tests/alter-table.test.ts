@@ -47,10 +47,12 @@ test("ALTER TABLE … ADD CONSTRAINT keeps ONLY, qualification and the constrain
     ),
     {
       _tag: "AlterTable",
-      action: {
-        _tag: "AddConstraint",
-        constraint: { _tag: "PrimaryKey", columns: ["id"], name: "t_pkey" },
-      },
+      actions: [
+        {
+          _tag: "AddConstraint",
+          constraint: { _tag: "PrimaryKey", columns: ["id"], name: "t_pkey" },
+        },
+      ],
       only: true,
       schema: "public",
       table: "t",
@@ -58,7 +60,7 @@ test("ALTER TABLE … ADD CONSTRAINT keeps ONLY, qualification and the constrain
   );
   assert.deepEqual(roundTrip("ALTER TABLE T ADD UNIQUE (a)", "ALTER TABLE t ADD UNIQUE (a)"), {
     _tag: "AlterTable",
-    action: { _tag: "AddConstraint", constraint: { _tag: "Unique", columns: ["a"] } },
+    actions: [{ _tag: "AddConstraint", constraint: { _tag: "Unique", columns: ["a"] } }],
     table: "t",
   });
   roundTrip(
@@ -89,14 +91,16 @@ test("ALTER COLUMN … SET DEFAULT keeps ONLY and the COLUMN word, and reads a f
     "alter table only public.t alter column c set default 0",
     "ALTER TABLE ONLY public.t ALTER COLUMN c SET DEFAULT 0",
   );
-  assert.equal(withKeyword.action._tag, "SetDefault");
+  const [withAction] = withKeyword.actions;
+  assert.equal(withAction?._tag, "SetDefault");
   assert.equal(withKeyword.only, true);
-  assert.equal(withKeyword.action._tag === "SetDefault" && withKeyword.action.columnKeyword, true);
+  assert.equal(withAction?._tag === "SetDefault" && withAction.columnKeyword, true);
   const without = roundTrip(
     "ALTER TABLE t ALTER c SET DEFAULT now()",
     "ALTER TABLE t ALTER c SET DEFAULT now()",
   );
-  assert.equal(without.action._tag === "SetDefault" && without.action.columnKeyword, undefined);
+  const [withoutAction] = without.actions;
+  assert.equal(withoutAction?._tag === "SetDefault" && withoutAction.columnKeyword, undefined);
   roundTrip("ALTER TABLE t ALTER c SET DEFAULT a = b", "ALTER TABLE t ALTER c SET DEFAULT a = b");
   roundTrip(
     "ALTER TABLE t ALTER c SET DEFAULT a AND b IS NULL",
@@ -201,6 +205,37 @@ test("other ALTER and leading verbs keep their generic messages", () => {
 });
 
 test("an AlterTable without a supported action fails to encode", () => {
-  const bad = { _tag: "AlterTable", action: { _tag: "SetStatistics" }, table: "t" };
+  const bad = { _tag: "AlterTable", actions: [{ _tag: "SetStatistics" }], table: "t" };
   assert.ok(Result.isFailure(run(Effect.result(statements.encode(bad as unknown as AlterTable)))));
+  for (const actions of [[], undefined, { _tag: "DropColumn", column: "a" }]) {
+    const empty = { _tag: "AlterTable", actions, table: "t" };
+    assert.ok(
+      Result.isFailure(run(Effect.result(statements.encode(empty as unknown as AlterTable)))),
+    );
+  }
+});
+
+test("the actions of an AlterTable are one wrapped source node each, in written order", () => {
+  const { sourceMap, value } = run(
+    statements.decodeWithSourceMap("ALTER TABLE ONLY t ADD CONSTRAINT c UNIQUE (a)"),
+  );
+  assert.equal(value.actions.length, 1);
+  const [statement] = sourceMap;
+  assert.equal(statement?.kind, "AlterTable");
+  const wrapped = statement!.children.filter((child) => child.kind === "AlterTableAction");
+  assert.equal(wrapped.length, 1);
+  assert.ok(wrapped[0]!.children.some((child) => child.kind === "TableConstraint"));
+  assert.ok(wrapped[0]!.start > statement!.children[0]!.start);
+  // Several actions are written joined by commas, in the order of the list.
+  const joined = run(
+    statements.encode({
+      _tag: "AlterTable",
+      actions: [
+        { _tag: "AddConstraint", constraint: { _tag: "Unique", columns: ["a"] } },
+        { _tag: "DropColumn", column: "b" },
+      ],
+      table: "t",
+    } as AlterTable),
+  );
+  assert.equal(joined, "ALTER TABLE t ADD UNIQUE (a), DROP b");
 });

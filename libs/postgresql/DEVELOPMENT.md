@@ -2595,6 +2595,12 @@ triggers and comments are dropped and created again), with these differences:
 Tests: `tests/tail-recreation.test.ts`, `tests/native/expand-fill-contract.ts` (cases in
 `tests/fixtures/tail-cases.ts`).
 
+## ALTER TABLE statements (ADR 0056 Decision 7, PGT-02)
+
+Decoding still accepts exactly one action (`multiple ALTER TABLE actions` otherwise); the consumers iterate the list in order.
+
+**Breaking changes:** `AlterTable.action` is replaced by `actions`, a non-empty list in written order; each action is an `AlterTableAction` source node.
+
 ## Parser speed budget (PostgreSQL queries roadmap, ADR 0054)
 
 Baseline of the [PostgreSQL queries roadmap](../../docs/roadmaps/postgresql-queries.md), from

@@ -64,8 +64,10 @@ export const declaredNames = (statements: readonly Statement[]) => {
         break;
       }
       case "AlterTable": {
-        if (statement.action._tag === "RenameTable") {
-          relation(statement.schema, statement.action.target);
+        for (const action of statement.actions) {
+          if (action._tag === "RenameTable") {
+            relation(statement.schema, action.target);
+          }
         }
         break;
       }

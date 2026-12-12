@@ -207,18 +207,21 @@ const retargetRelation = (statement: Statement, rename: Rename): Statement => {
     case "AlterTable": {
       const { schema, table } = statement;
       const own = denotes(rename, schema, table);
-      const action = statement.action as unknown as Record_;
-      const next: Record<string, unknown> = { ...rewrite(action, of(schema, table)) };
-      if (typeof action["column"] === "string") {
-        next["column"] = columnName(own, action["column"]);
-      }
-      if (action["_tag"] === "AddColumn") {
-        next["column"] = columnDefinition(action["column"], schema, table);
-      }
-      if (action["_tag"] === "AddConstraint") {
-        next["constraint"] = constraint(action["constraint"] as Record_, schema, table);
-      }
-      return result({ action: next, table: relationName(schema, table) });
+      const actions = statement.actions.map((item) => {
+        const action = item as unknown as Record_;
+        const next: Record<string, unknown> = { ...rewrite(action, of(schema, table)) };
+        if (typeof action["column"] === "string") {
+          next["column"] = columnName(own, action["column"]);
+        }
+        if (action["_tag"] === "AddColumn") {
+          next["column"] = columnDefinition(action["column"], schema, table);
+        }
+        if (action["_tag"] === "AddConstraint") {
+          next["constraint"] = constraint(action["constraint"] as Record_, schema, table);
+        }
+        return next;
+      });
+      return result({ actions, table: relationName(schema, table) });
     }
     case "CommentOn": {
       const target = statement.target as unknown as Record_;

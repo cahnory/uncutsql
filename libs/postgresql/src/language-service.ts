@@ -21,7 +21,7 @@ import type {
 } from "@uncutsql/core";
 import { followingDiagnostics, followingScript } from "@uncutsql/core";
 
-import type { AlterTable } from "./codecs/alter-table.ts";
+import type { AlterTable, AlterTableStatementAction } from "./codecs/alter-table.ts";
 import type { CommentOn } from "./codecs/comment.ts";
 import { isIndexMethod } from "./codecs/create-index.ts";
 import type { CreateIndex } from "./codecs/create-index.ts";
@@ -210,7 +210,8 @@ const declaration = (item: Declared, key: string): SchemaDeclaration => ({
 const changes = (statement: Statement) =>
   statement._tag.startsWith("Drop") ||
   statement._tag.endsWith("Rename") ||
-  (statement._tag === "AlterTable" && /^(?:Drop|Rename)/.test(statement.action._tag));
+  (statement._tag === "AlterTable" &&
+    statement.actions.some((action) => /^(?:Drop|Rename)/.test(action._tag)));
 
 /**
  * The names of the relations that have no declaration here (views, indexes, sequences and the
@@ -240,11 +241,12 @@ const otherRelations = (statements: readonly Statement[]) =>
         );
       }
       case "AlterTable": {
-        const { action } = statement;
-        return action._tag === "AddConstraint" &&
+        return statement.actions.flatMap((action) =>
+          action._tag === "AddConstraint" &&
           (action.constraint._tag === "PrimaryKey" || action.constraint._tag === "Unique")
-          ? found(statement.schema, [action.constraint.name])
-          : [];
+            ? found(statement.schema, [action.constraint.name])
+            : [],
+        );
       }
       default: {
         return [];
@@ -841,77 +843,85 @@ const walk = (
     const target = node.children.find((child) => child.kind === "QualifiedName")!;
     const { name, namespace } = addTarget(occurrences, target, statement);
     const table = [namespace, name] as const;
-    const { action } = value;
     const applies = !failed.has(statement) && !temporary(value.schema, value.table);
-    const direct = identifiers(node);
-    switch (action._tag) {
-      case "RenameTable": {
-        const found = applies ? changed(namespace, name) : undefined;
-        if (found !== undefined && !names.tables.live(keyOf(namespace, action.target))) {
-          declareTable(names.rename(found, action.target, statement), span(direct.at(-1)!));
-        }
-        return;
-      }
-      case "AddColumn": {
-        const found = applies ? changed(namespace, name) : undefined;
-        const definition = node.children.find((child) => child.kind === "ColumnDefinition")!;
-        if (found !== undefined && !found.table.columns.live(action.column.name)) {
-          declareColumn(found.table, statement, definition);
-        }
-        reportConstraints(columnConstraints(definition, action.column));
-        addReferences(node, statement);
-        return;
-      }
-      case "DropColumn":
-      case "RenameColumn": {
-        const column = direct[0]!;
-        addColumnUse(occurrences, column, statement, table, false);
-        const found = applies ? changed(namespace, name) : undefined;
-        if (found === undefined) {
+    const actionNodes = node.children.filter((child) => child.kind === "AlterTableAction");
+    /** One action, read from its own `AlterTableAction` node: its identifiers are its own. */
+    const alterAction = (actionNode: SourceNode, action: AlterTableStatementAction) => {
+      const direct = identifiers(actionNode);
+      switch (action._tag) {
+        case "RenameTable": {
+          const found = applies ? changed(namespace, name) : undefined;
+          if (found !== undefined && !names.tables.live(keyOf(namespace, action.target))) {
+            declareTable(names.rename(found, action.target, statement), span(direct.at(-1)!));
+          }
           return;
         }
-        const lifetime = found.table.columns.live(nameOf(column));
-        if (action._tag === "RenameColumn" && found.table.columns.live(action.target)) {
+        case "AddColumn": {
+          const found = applies ? changed(namespace, name) : undefined;
+          const definition = actionNode.children.find(
+            (child) => child.kind === "ColumnDefinition",
+          )!;
+          if (found !== undefined && !found.table.columns.live(action.column.name)) {
+            declareColumn(found.table, statement, definition);
+          }
+          reportConstraints(columnConstraints(definition, action.column));
+          addReferences(actionNode, statement);
           return;
         }
-        if (lifetime !== undefined) {
-          names.end(lifetime, statement);
+        case "DropColumn":
+        case "RenameColumn": {
+          const column = direct[0]!;
+          addColumnUse(occurrences, column, statement, table, false);
+          const found = applies ? changed(namespace, name) : undefined;
+          if (found === undefined) {
+            return;
+          }
+          const lifetime = found.table.columns.live(nameOf(column));
+          if (action._tag === "RenameColumn" && found.table.columns.live(action.target)) {
+            return;
+          }
+          if (lifetime !== undefined) {
+            names.end(lifetime, statement);
+          }
+          if (action._tag === "RenameColumn") {
+            declareColumnName(found.table, statement, action.target, span(direct[1]!));
+          }
+          return;
         }
-        if (action._tag === "RenameColumn") {
-          declareColumnName(found.table, statement, action.target, span(direct[1]!));
+        case "DropConstraint":
+        case "RenameConstraint": {
+          return;
         }
-        return;
-      }
-      case "DropConstraint":
-      case "RenameConstraint": {
-        return;
-      }
-      case "AddConstraint": {
-        const constraint = node.children.find((child) => child.kind === "TableConstraint")!;
-        reportConstraints([{ node: constraint, value: action.constraint }]);
-        for (const list of descendants(constraint, "ConstraintColumns")) {
-          for (const column of identifiers(list)) {
-            addColumnUse(occurrences, column, statement, table);
+        case "AddConstraint": {
+          const constraint = actionNode.children.find((child) => child.kind === "TableConstraint")!;
+          reportConstraints([{ node: constraint, value: action.constraint }]);
+          for (const list of descendants(constraint, "ConstraintColumns")) {
+            for (const column of identifiers(list)) {
+              addColumnUse(occurrences, column, statement, table);
+            }
+          }
+          addReferences(actionNode, statement);
+          return;
+        }
+        default: {
+          // `ALTER COLUMN column …`: the column is the first direct identifier.
+          const column = direct[0]!;
+          const completes = action._tag === "SetDefault";
+          addColumnUse(occurrences, column, statement, table, completes);
+          const context =
+            action._tag === "SetExpression"
+              ? "generated"
+              : action._tag === "SetDefault" || action._tag === "AlterColumnType"
+                ? "default"
+                : undefined;
+          if (context !== undefined) {
+            report(context, identifiersIn(actionNode, new Set([target, column])));
           }
         }
-        addReferences(node, statement);
-        return;
       }
-      default: {
-        // `ALTER COLUMN column …`: the column is the first direct identifier.
-        const column = direct[0]!;
-        const completes = action._tag === "SetDefault";
-        addColumnUse(occurrences, column, statement, table, completes);
-        const context =
-          action._tag === "SetExpression"
-            ? "generated"
-            : action._tag === "SetDefault" || action._tag === "AlterColumnType"
-              ? "default"
-              : undefined;
-        if (context !== undefined) {
-          report(context, identifiersIn(node, new Set([target, column])));
-        }
-      }
+    };
+    for (const [order, action] of value.actions.entries()) {
+      alterAction(actionNodes[order]!, action);
     }
   };
 
