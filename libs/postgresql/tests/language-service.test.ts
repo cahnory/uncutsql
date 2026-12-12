@@ -424,7 +424,7 @@ test("analyze is total on malformed input", () => {
     references: [],
     symbols: [],
   });
-  assert.equal(analyze("SELECT 1;").diagnostics.length, 1);
+  assert.equal(analyze("SELECT 1;").diagnostics.length, 0);
   for (let seed = 1; seed < 50; seed++) {
     let state = seed;
     const chars: string[] = [];

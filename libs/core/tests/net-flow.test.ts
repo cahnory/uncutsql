@@ -529,3 +529,100 @@ test("valueReads leaves case conditions out", () => {
     ["full_name", "nick"],
   );
 });
+
+// Several flows of one statement (ADR 0054 Decision 2).
+
+/** The net flow of one statement whose flows are `flows`. */
+const together = (...flows: StatementFlow[]) => composeFlows({ flows, schema });
+const logged = (values: Record<string, ValueExpression>, extra: Partial<DataFlow> = {}) =>
+  data({
+    assignments: assigned(values),
+    rows: { shape: total, sources: [log] },
+    target: log,
+    ...extra,
+  });
+
+test("every flow of a statement reads the state before it", () => {
+  const net = together(
+    update({ nick: literal("new") }),
+    insert({ line: column("nick") }, log, [users]),
+  );
+  assert.deepEqual(content(find(net, "users"), "nick"), literal("new"));
+  assert.deepEqual(values(find(net, "log")), { line: column("nick") });
+  // The same flows as two statements see the update.
+  assert.deepEqual(
+    values(
+      find(
+        compose(update({ nick: literal("new") }), insert({ line: column("nick") }, log, [users])),
+        "log",
+      ),
+    ),
+    { line: literal("new") },
+  );
+});
+
+test("an update does not reach the rows another flow of its statement inserts", () => {
+  const net = together(
+    { ...insert({ line: literal("added") }, log), disjointGroup: 0 },
+    logged({ line: literal("set") }, { disjointGroup: 0 }),
+  );
+  assert.deepEqual(content(find(net, "log"), "line"), literal("set"));
+  assert.deepEqual(values(find(net, "log")), { line: literal("added") });
+});
+
+test("two writes of one table are unpredictable, unless the dialect keeps their rows apart", () => {
+  const flows = [
+    update({ nick: column("full_name") }, filtered(isNull(column("nick")))),
+    update({ full_name: literal("x") }),
+  ];
+  const clashing = find(together(...flows), "users");
+  assert.deepEqual(content(clashing, "nick"), opaque(ref("full_name"), ref("nick")));
+  assert.deepEqual(content(clashing, "full_name"), opaque(ref("full_name")));
+
+  const apart = find(together(...flows.map((flow) => ({ ...flow, disjointGroup: 1 }))), "users");
+  assert.deepEqual(
+    content(apart, "nick"),
+    when(isNull(column("nick")), column("full_name"), column("nick")),
+  );
+  assert.deepEqual(content(apart, "full_name"), literal("x"));
+
+  const other = together(flows[0]!, logged({ line: literal("x") }));
+  assert.deepEqual(content(find(other, "users"), "nick"), content(apart, "nick"));
+  assert.deepEqual(content(find(other, "log"), "line"), literal("x"));
+
+  const { target: _target, ...nowhere } = logged({});
+  const unknownTarget = together(flows[1]!, nowhere);
+  assert.equal(content(find(unknownTarget, "users"), "full_name")._tag, "Opaque");
+});
+
+test("disjoint updates of one column keep each other's values", () => {
+  const first = filtered(isNull(column("nick")));
+  const second = filtered(not(isNull(column("nick"))));
+  const net = together(
+    { ...update({ nick: literal("a") }, first), disjointGroup: 0 },
+    { ...update({ nick: column("nick") }, second), disjointGroup: 0 },
+  );
+  assert.deepEqual(
+    content(find(net, "users"), "nick"),
+    when(
+      not(isNull(column("nick"))),
+      column("nick"),
+      when(isNull(column("nick")), literal("a"), column("nick")),
+    ),
+  );
+});
+
+test("a statement creates a table and inserts into it", () => {
+  const copies = { name: "copies" };
+  const net = together(
+    structure({
+      _tag: "TableCreated",
+      columns: [{ column: "nick", content: empty }],
+      table: copies,
+    }),
+    insert({ nick: column("nick") }, copies, [users]),
+  );
+  const made = find(net, "copies");
+  assert.deepEqual(made.origin, users);
+  assert.deepEqual(content(made, "nick"), column("nick"));
+});

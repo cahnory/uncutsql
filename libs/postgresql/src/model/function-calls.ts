@@ -2,11 +2,14 @@ import { functionKey } from "@uncutsql/core";
 import type { DatabaseFunction, DatabaseSchema, TableIdentity } from "@uncutsql/core";
 import { isRecord } from "@uncutsql/core/utils";
 
+import type { FunctionCall } from "../codecs/expression/types.ts";
 import {
   builtinFunctionNames,
+  builtinResultColumns,
   builtinTriggerFunctions,
   internalTriggerFunctions,
 } from "./builtin-functions.ts";
+import type { ResultColumns } from "./builtin-functions.ts";
 import type { ExtensionFunction } from "./extensions/entry.ts";
 import {
   acceptsExtensionCall,
@@ -15,6 +18,7 @@ import {
   useExtensions,
 } from "./extensions/functions.ts";
 import type { ExtensionScope } from "./extensions/types.ts";
+import { declaredResultColumns } from "./functions.ts";
 import { defaultNamespace } from "./identity.ts";
 import { isMaterialized } from "./views.ts";
 
@@ -116,7 +120,8 @@ const isTrigger = (fn: DatabaseFunction): boolean => {
   return isRecord(type) && type["kind"] === undefined && type["name"] === "trigger";
 };
 
-const isSetReturning = (fn: DatabaseFunction): boolean => {
+/** Whether a declared function returns a set. */
+export const returnsSet = (fn: DatabaseFunction): boolean => {
   const returns = returnsOf(fn);
   return returns["setOf"] === true || Array.isArray(returns["table"]);
 };
@@ -134,6 +139,26 @@ const candidates = (
     (fn) => fn.identity.schema === schema && fn.name === name && accepts(fn, count),
   );
 
+/**
+ * The result columns of the function a call of FROM reaches (ADR 0054 Decision 3.2): those of the
+ * declared overloads when they agree, or of the built-in table. A call qualified by the model or
+ * not yet resolved reads the same.
+ */
+export const functionResultColumns =
+  (functions: () => Iterable<DatabaseFunction>) =>
+  (call: FunctionCall): ResultColumns => {
+    const { name, schema } = call;
+    const count = call.arguments === "*" ? undefined : call.arguments.length;
+    if (schema === "pg_catalog" || (schema === undefined && builtinFunctionNames.has(name))) {
+      return name === "unnest" && count !== 1 ? undefined : builtinResultColumns.get(name);
+    }
+    const [first, ...others] = candidates(functions(), schema ?? defaultNamespace, name, count).map(
+      declaredResultColumns,
+    );
+    const same = JSON.stringify(first);
+    return others.every((other) => JSON.stringify(other) === same) ? first : undefined;
+  };
+
 /** A function a call may resolve to, declared or provided by an extension. */
 interface Candidate {
   /** Only extensions provide aggregates: `CREATE AGGREGATE` is outside the subset. */
@@ -147,7 +172,7 @@ interface Candidate {
 const declaredCandidate = (fn: DatabaseFunction): Candidate => ({
   immutable: isImmutable(fn),
   label: label(fn),
-  setReturning: isSetReturning(fn),
+  setReturning: returnsSet(fn),
   trigger: isTrigger(fn),
 });
 

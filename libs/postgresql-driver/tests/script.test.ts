@@ -242,10 +242,7 @@ test("the allowlist refuses every other statement", () => {
     "ALTER SCHEMA app RENAME TO b",
     "INSERT app.account VALUES (1)",
     "DELETE app.account",
-    "SELECT 1",
-    "MERGE INTO app.account USING app.other ON TRUE WHEN MATCHED THEN DELETE",
     "DO $ BEGIN DELETE FROM app.account; END $",
-    "WITH x AS (SELECT 1) DELETE FROM app.account",
     "VACUUM app.account",
     "LOCK app.account",
     '"CREATE" TABLE app.t (a int)',
@@ -270,12 +267,6 @@ test("the allowlist accepts exactly the data statements the parser reads (ADR 00
     // A table named like an option is still a name.
     "TRUNCATE cascade",
     "TRUNCATE TABLE restrict, app.restart",
-  ];
-  assert.deepEqual(
-    body(wrap(...accepted.map((statement) => `${statement};`))).map(({ sql }) => sql),
-    accepted,
-  );
-  for (const statement of [
     "INSERT INTO app.account VALUES (1) RETURNING id",
     "UPDATE app.account SET name = 'x' RETURNING id",
     "DELETE FROM app.account RETURNING id",
@@ -284,15 +275,19 @@ test("the allowlist accepts exactly the data statements the parser reads (ADR 00
     "TRUNCATE app.account RESTRICT",
     "TRUNCATE app.account RESTART IDENTITY",
     "TRUNCATE app.account CONTINUE IDENTITY",
-    "TRUNCATE app.account, ",
-    "TRUNCATE",
-  ]) {
-    assert.match(
-      failure(wrap(`${statement};`)),
-      /statement 2 is not allowed in a migration/,
-      statement,
-    );
-  }
+    // Accepted here; finalize's parse rejects the dangling comma.
+    "TRUNCATE app.account,",
+    "MERGE INTO app.account a USING app.other o ON a.id = o.id WHEN MATCHED THEN DELETE",
+    "WITH d AS (DELETE FROM app.account RETURNING id) INSERT INTO app.other SELECT id FROM d",
+    "WITH x AS (SELECT 1) DELETE FROM app.account",
+    "SELECT id INTO app.copy FROM app.account",
+    "(SELECT 1)",
+  ];
+  assert.deepEqual(
+    body(wrap(...accepted.map((statement) => `${statement};`))).map(({ sql }) => sql),
+    accepted,
+  );
+  assert.match(failure(wrap("TRUNCATE;")), /statement 2 is not allowed in a migration/);
 });
 
 test("a data statement after COMMIT is refused", () => {
@@ -301,6 +296,7 @@ test("a data statement after COMMIT is refused", () => {
     "UPDATE app.account SET name = 'x'",
     "DELETE FROM app.account",
     "TRUNCATE app.account",
+    "MERGE INTO app.account a USING app.other o ON a.id = o.id WHEN MATCHED THEN DELETE",
   ]) {
     assert.match(
       failure(`${wrap("CREATE SCHEMA app;")}\n${statement};`),
@@ -491,21 +487,22 @@ test("every expected migration fixture of the dialect passes the protocol", () =
   }
 });
 
-test("the identity position copy is the one SELECT, inside the transaction only", () => {
+test("queries and the identity position copy run inside the transaction only", () => {
   const copy = "SELECT setval('t_c_seq', last_value, is_called) FROM public.__uncutsql_old_t_c_seq";
-  assert.deepEqual(
-    body(wrap(`${copy};`)).map(({ sql }) => sql),
-    [copy],
-  );
-  for (const other of [
+  for (const query of [
+    copy,
     "SELECT 1",
-    "SELECT setval('a', 1, true) FROM b",
-    "SELECT setval('a', last_value, is_called) FROM b WHERE true",
-    "SELECT setval('a', last_value, is_called), 1 FROM b",
+    "VALUES (1)",
+    "TABLE public.t",
+    "(SELECT 1) UNION SELECT 2",
+    "WITH x AS (SELECT 1) SELECT * FROM x",
   ]) {
-    assert.match(failure(wrap(`${other};`)), /statement 2 is not allowed in a migration/, other);
+    assert.deepEqual(
+      body(wrap(`${query};`)).map(({ sql }) => sql),
+      [query],
+    );
+    assert.match(failure(`BEGIN; COMMIT; ${query};`), /is not allowed after COMMIT/);
   }
-  assert.match(failure(`BEGIN; COMMIT; ${copy};`), /is not allowed after COMMIT/);
 });
 
 test("INSERT … OVERRIDING … VALUE runs inside the migration transaction", () => {

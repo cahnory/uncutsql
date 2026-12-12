@@ -340,10 +340,29 @@ test("OVERRIDING SYSTEM VALUE assigns what is supplied, USER VALUE the identity 
 test("TRUNCATE removes rows; LOCK writes nothing", () => {
   const one = authored("TRUNCATE t");
   assert.deepEqual([one.write, one.target, one.assignments], ["truncate", t, []]);
-  const two = authored("TRUNCATE t, s");
-  assert.deepEqual([two.target, two.rows.sources], [undefined, [s, t]]);
   const lock = authored("LOCK TABLE t IN ACCESS EXCLUSIVE MODE");
   assert.deepEqual([lock.write, lock.target], ["none", undefined]);
+});
+
+test("TRUNCATE gives one flow per truncated table, in list then cascade order", () => {
+  const references = `CREATE TABLE a (id integer PRIMARY KEY);
+CREATE TABLE c (id integer PRIMARY KEY, b integer);
+CREATE TABLE b (id integer PRIMARY KEY, a integer REFERENCES a, self integer REFERENCES b);
+ALTER TABLE c ADD FOREIGN KEY (b) REFERENCES b;
+CREATE TABLE d (id integer);`;
+  const of = (statement: string) =>
+    data(flows(`${references}\n${statement}`)).map((flow) => ({
+      sources: flow.rows.sources.map((table) => table.name),
+      statement: flow.statement,
+      target: flow.target?.name,
+      write: flow.write,
+    }));
+  const each = (...names: string[]) =>
+    names.map((name) => ({ sources: [name], statement: 5, target: name, write: "truncate" }));
+  assert.deepEqual(of("TRUNCATE d, a, d CASCADE"), each("d", "a", "b", "c"));
+  assert.deepEqual(of("TRUNCATE c, b, a"), each("c", "b", "a"));
+  assert.deepEqual(of("TRUNCATE d RESTART IDENTITY"), each("d"));
+  assert.deepEqual(of("TRUNCATE d CONTINUE IDENTITY"), each("d"));
 });
 
 test("the generated drop-guard lock is a StructureFlow with no step and no authored entry", () => {
@@ -433,7 +452,9 @@ test("foreign-key actions report the child tables", () => {
   const remove = "DELETE FROM p;";
   assert.deepEqual(sideWrites(`${child("ON UPDATE CASCADE")} ${update}`), [onP("c")]);
   assert.deepEqual(sideWrites(`${child("ON DELETE SET NULL")} ${remove}`), [onP("c")]);
-  assert.deepEqual(sideWrites(`${child("ON DELETE CASCADE")} TRUNCATE p;`), [onP("c")]);
+  // The flow of `p`; `CASCADE` adds one of `c`.
+  const [truncated] = data(flows(`${child("ON DELETE CASCADE")} TRUNCATE p CASCADE;`));
+  assert.deepEqual(truncated!.sideWrites, [onP("c")]);
   assert.deepEqual(sideWrites(`${child("ON DELETE SET NULL")} ${update}`), []);
   assert.deepEqual(sideWrites(`${child("ON DELETE RESTRICT ON UPDATE NO ACTION")} ${remove}`), []);
 });

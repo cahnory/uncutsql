@@ -2,14 +2,14 @@
 // the written forms are read; their variants are committed "not supported yet" errors.
 import { Effect } from "effect";
 
-import { encodeError, located, make, parseError } from "@uncutsql/codec";
+import { encodeError, located, make, parseError, read } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
 import { trivia } from "../lexer/trivia.ts";
 import { parseRegclass, regclassLiteral } from "../model/sequences.ts";
+import type { IndexTerm } from "./create-index.ts";
 import {
   closeParen,
-  columnList,
   comma,
   decodeQualifiedName,
   encodeQualifiedName,
@@ -19,23 +19,31 @@ import {
   peek,
   phrase,
   reader,
+  sequence,
   take,
 } from "./create-table/clauses.ts";
 import type { QualifiedName, Reader } from "./create-table/clauses.ts";
 import {
   assignmentsRule,
+  decodeOverriding,
+  defaultRefusal,
+  encodeOverriding,
+  encodeReturning,
   notYet,
   onConflictRule,
+  optionalReturning,
   rejectWords,
+  targetListRule,
   valueRule,
   valuesRule,
 } from "./data-statements.ts";
-import type { OnConflict, Value } from "./data-statements.ts";
+import type { OnConflict, Returning, SetTarget, Value } from "./data-statements.ts";
 import { rejectAt } from "./expression/members.ts";
 import type { Expression } from "./expression/types.ts";
 import { keyword } from "./lexical.ts";
 import type { PostgresNames } from "./lexical.ts";
-import type { Query } from "./query/types.ts";
+import type { Query, WithClause } from "./query/types.ts";
+import { encodeWith, optionalWith } from "./query/with.ts";
 
 /** `BEGIN`. */
 export interface Begin {
@@ -45,6 +53,12 @@ export interface Begin {
 /** `COMMIT`. */
 export interface Commit {
   readonly _tag: "Commit";
+}
+
+/** A query as a statement: `SELECT`, `VALUES`, `TABLE`, `WITH …` or a parenthesized query. */
+export interface QueryStatement {
+  readonly _tag: "QueryStatement";
+  readonly query: Query;
 }
 
 /** `LOCK TABLE [schema.]name IN ACCESS EXCLUSIVE MODE`. */
@@ -66,20 +80,22 @@ export interface SequencePositionCopy {
 }
 
 /**
- * `INSERT INTO [schema.]name [(column, …)] [OVERRIDING { SYSTEM | USER } VALUE] source
- * [ON CONFLICT …]`, where the source is a query, `VALUES (…), …` or `DEFAULT VALUES`. Exactly one of
+ * `[WITH …] INSERT INTO [schema.]name [AS alias] [(target, …)] [OVERRIDING { SYSTEM | USER }
+ * VALUE] source [ON CONFLICT …]`, where the source is a query, `VALUES (…), …` or `DEFAULT VALUES`. Exactly one of
  * `query`, `values` and `defaultValues` is present. As in PostgreSQL, `OVERRIDING` does not go with
  * `DEFAULT VALUES`.
  */
-export interface Insert {
+export interface Insert extends WithClause {
   readonly _tag: "Insert";
-  /** At least one column when present. */
-  readonly columns?: readonly string[];
+  readonly alias?: string;
+  /** At least one target when present. */
+  readonly columns?: readonly SetTarget[];
   readonly defaultValues?: true;
   readonly name: string;
   readonly onConflict?: OnConflict;
   readonly overriding?: "system" | "user";
   readonly query?: Query;
+  readonly returning?: Returning;
   readonly schema?: string;
   /** At least one row, each with at least one value. */
   readonly values?: readonly (readonly Value[])[];
@@ -125,6 +141,7 @@ export const commitRule = (): Codec<Commit> =>
   bare("Commit", "COMMIT", ["AND", "PREPARED", "TRANSACTION", "WORK"]);
 
 const words = {
+  as: keyword("AS"),
   copied: [comma, keyword("last_value"), comma, keyword("is_called"), closeParen, keyword("FROM")],
   defaultValues: phrase("DEFAULT VALUES"),
   insert: keyword("INSERT"),
@@ -134,12 +151,25 @@ const words = {
   nowait: keyword("NOWAIT"),
   on: keyword("ON"),
   only: keyword("ONLY"),
-  overriding: keyword("OVERRIDING"),
+  /** What starts a parenthesized query, not a column list: `values` alone is a column name. */
+  parenthesizedQuery: [
+    ...["SELECT", "WITH", "TABLE"].map((word) => sequence(`(${word}`, [openParen, keyword(word)])),
+    sequence("(VALUES (", [openParen, keyword("VALUES"), openParen]),
+    sequence("((", [openParen, openParen]),
+  ],
+  queryContinuations: [
+    "UNION",
+    "INTERSECT",
+    "EXCEPT",
+    "ORDER",
+    "LIMIT",
+    "OFFSET",
+    "FETCH",
+    "FOR",
+  ].map((word) => keyword(word)),
   select: keyword("SELECT"),
   setval: keyword("setval"),
-  systemValue: phrase("SYSTEM VALUE"),
   table: keyword("TABLE"),
-  userValue: phrase("USER VALUE"),
   values: keyword("VALUES"),
 };
 
@@ -181,7 +211,7 @@ export const lockTableRule = (names: PostgresNames): Codec<LockTable> =>
 
 /**
  * Reads exactly the shape of {@link SequencePositionCopy}. Any other `SELECT` fails, and
- * `statementRule` reports it as the unsupported statement it is.
+ * `statementRule` reads it as a query.
  */
 export const sequencePositionCopyRule = ({
   expression,
@@ -233,44 +263,107 @@ export const sequencePositionCopyRule = ({
     }),
   );
 
-/** The optional `OVERRIDING { SYSTEM | USER } VALUE` of an `INSERT`. */
-const decodeOverriding = (state: Reader) =>
-  Effect.gen(function* () {
-    if ((yield* take(state, words.overriding)) === undefined) {
-      return undefined;
-    }
-    if ((yield* take(state, words.systemValue)) !== undefined) {
-      return "system" as const;
-    }
-    if ((yield* take(state, words.userValue)) !== undefined) {
-      return "user" as const;
-    }
-    return yield* rejectAt(state.cursor, "SYSTEM VALUE or USER VALUE");
-  });
+/** The identity position copy as the ordinary query it is outside a migration. */
+export const positionCopyQuery = ({ source, target }: SequencePositionCopy): QueryStatement => ({
+  _tag: "QueryStatement",
+  query: {
+    _tag: "Query",
+    body: {
+      _tag: "SelectCore",
+      columns: [
+        {
+          _tag: "ExpressionColumn",
+          expression: {
+            _tag: "FunctionCall",
+            arguments: [
+              { _tag: "StringLiteral", value: regclassLiteral(target) },
+              { _tag: "ColumnReference", column: "last_value" },
+              { _tag: "ColumnReference", column: "is_called" },
+            ],
+            name: "setval",
+          },
+        },
+      ],
+      distinct: false,
+      from: {
+        _tag: "TableReference",
+        ...(source.schema === undefined ? {} : { schema: source.schema }),
+        table: source.name,
+      },
+    },
+  },
+});
+
+/** A query as a top-level statement. */
+export const queryStatementRule = (query: Codec<Query>): Codec<QueryStatement> =>
+  located(
+    "QueryStatement",
+    make<QueryStatement>({
+      decode: (cursor) =>
+        Effect.map(query.decode(cursor), (found) =>
+          read({ _tag: "QueryStatement" as const, query: found.value }, found.next, found.nodes),
+        ),
+      encode: (value) => query.encode(value.query),
+    }),
+  );
 
 export const insertRule = ({
   expression,
   names,
   query,
+  returning,
+  term,
+  withClause,
 }: {
   readonly expression: Codec<Expression>;
   readonly names: PostgresNames;
   readonly query: Codec<Query>;
+  readonly returning: Codec<Returning>;
+  /** An index term, as `ON CONFLICT` names it. */
+  readonly term: Codec<IndexTerm>;
+  readonly withClause: Codec<WithClause>;
 }): Codec<Insert> => {
-  const columns = columnList(names);
-  const value = valueRule(expression);
-  const rows = valuesRule(value);
+  const columns = targetListRule(names, expression);
+  const rows = valuesRule(valueRule(expression));
   const conflict = onConflictRule({
-    assignments: assignmentsRule(names, value),
+    assignments: assignmentsRule(names, expression),
     expression,
     names,
+    term,
   });
+  /**
+   * A bare `VALUES` list, which may hold `DEFAULT`, is `values`; every other source is `query`,
+   * `VALUES` with clauses or set operators included.
+   */
+  const decodeSource = (state: Reader) =>
+    Effect.gen(function* () {
+      const { cursor } = state;
+      const read = state.nodes.length;
+      if (yield* peek(state, words.values)) {
+        const found = yield* need(state, rows);
+        let continued = false;
+        for (const word of words.queryContinuations) {
+          continued ||= yield* peek(state, word);
+        }
+        if (!continued) {
+          return { values: found };
+        }
+        state.cursor = cursor;
+        state.nodes.length = read;
+      }
+      const found = yield* need(state, query);
+      // Parentheses around a bare VALUES list change nothing.
+      return found.body._tag === "ValuesBody" && Object.keys(found).length === 2
+        ? { values: found.body.rows }
+        : { query: found };
+    });
   return located(
     "Insert",
     make<Insert>({
       decode: (cursor) =>
         Effect.gen(function* () {
           const state = reader(cursor);
+          const prefix = yield* optionalWith(state, withClause);
           if (
             (yield* take(state, words.insert)) === undefined ||
             (yield* take(state, words.into)) === undefined
@@ -278,8 +371,18 @@ export const insertRule = ({
             return yield* Effect.fail(parseError(cursor, "INSERT INTO"));
           }
           const target = yield* decodeQualifiedName(names, state);
-          yield* rejectWords(state, "INSERT …", ["AS"]);
-          const list = (yield* peek(state, openParen)) ? yield* need(state, columns) : undefined;
+          const alias =
+            (yield* take(state, words.as)) === undefined
+              ? undefined
+              : yield* need(state, names.columnId);
+          // A parenthesis starts the column list unless it starts the query.
+          let queryNext = false;
+          for (const start of words.parenthesizedQuery) {
+            queryNext ||= yield* peek(state, start);
+          }
+          const listStart = state.cursor;
+          const list =
+            !queryNext && (yield* peek(state, openParen)) ? yield* need(state, columns) : undefined;
           const overriding = yield* decodeOverriding(state);
           if (overriding !== undefined && (yield* peek(state, words.defaultValues))) {
             return yield* rejectAt(state.cursor, "VALUES or a query after OVERRIDING … VALUE");
@@ -287,25 +390,36 @@ export const insertRule = ({
           const source =
             (yield* take(state, words.defaultValues)) !== undefined
               ? { defaultValues: true as const }
-              : (yield* peek(state, words.values))
-                ? { values: yield* need(state, rows) }
-                : { query: yield* need(state, query) };
+              : yield* decodeSource(state);
           const onConflict = (yield* peek(state, words.on))
             ? { onConflict: yield* need(state, conflict) }
             : {};
-          yield* rejectWords(state, "INSERT …", ["RETURNING"]);
+          const output = yield* optionalReturning(state, returning);
+          for (const row of "values" in source ? source.values : []) {
+            for (const [at, item] of (list ?? []).entries()) {
+              const refused = defaultRefusal(item, row[at]);
+              if (refused !== undefined) {
+                return yield* rejectAt(listStart, refused);
+              }
+            }
+          }
           return finish(state, {
             _tag: "Insert" as const,
+            ...prefix,
             ...target,
+            ...(alias === undefined ? {} : { alias }),
             ...(list === undefined ? {} : { columns: list }),
             ...(overriding === undefined ? {} : { overriding }),
             ...source,
             ...onConflict,
+            ...output,
           });
         }),
       encode: (value) =>
         Effect.gen(function* () {
-          const target = yield* encodeQualifiedName(names, value);
+          const alias =
+            value.alias === undefined ? "" : ` AS ${yield* names.columnId.encode(value.alias)}`;
+          const target = `${yield* encodeQualifiedName(names, value)}${alias}`;
           const list =
             value.columns === undefined ? "" : ` ${yield* columns.encode(value.columns)}`;
           const sources = [value.defaultValues, value.query, value.values].filter(
@@ -317,10 +431,7 @@ export const insertRule = ({
           if (value.overriding !== undefined && value.defaultValues === true) {
             return yield* encodeError("OVERRIDING does not go with DEFAULT VALUES");
           }
-          const overriding =
-            value.overriding === undefined
-              ? ""
-              : ` OVERRIDING ${value.overriding.toUpperCase()} VALUE`;
+          const overriding = encodeOverriding(value.overriding);
           const source =
             value.defaultValues === true
               ? "DEFAULT VALUES"
@@ -329,7 +440,8 @@ export const insertRule = ({
                 : yield* query.encode(value.query!);
           const onConflict =
             value.onConflict === undefined ? "" : ` ${yield* conflict.encode(value.onConflict)}`;
-          return `INSERT INTO ${target}${list}${overriding} ${source}${onConflict}`;
+          const output = yield* encodeReturning(returning, value.returning);
+          return `${yield* encodeWith(withClause, value)}INSERT INTO ${target}${list}${overriding} ${source}${onConflict}${output}`;
         }),
     }),
   );

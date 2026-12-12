@@ -49,9 +49,16 @@ const roundTrips: readonly (readonly [string, string, string?])[] = [
     "Insert",
     "INSERT INTO t VALUES (1) ON CONFLICT (a, b) DO UPDATE SET a = 2, b = DEFAULT WHERE t.a < 3",
   ],
+  ["Update", "UPDATE t * SET a = 1 WHERE CURRENT OF c", "UPDATE t SET a = 1 WHERE CURRENT OF c"],
+  ["Delete", "delete from t * where current of c", "DELETE FROM t WHERE CURRENT OF c"],
   ["Truncate", "TRUNCATE TABLE a"],
   ["Truncate", "TRUNCATE TABLE a, s.b"],
   ["Truncate", "TRUNCATE a, s.b", "TRUNCATE TABLE a, s.b"],
+  ["Truncate", "TRUNCATE TABLE ONLY a, ONLY s.b, c RESTART IDENTITY CASCADE"],
+  ["Truncate", "TRUNCATE ONLY (a), b *", "TRUNCATE TABLE ONLY a, b"],
+  ["Truncate", "TRUNCATE a CONTINUE IDENTITY RESTRICT", "TRUNCATE TABLE a"],
+  ["Truncate", "TRUNCATE a RESTART IDENTITY RESTRICT", "TRUNCATE TABLE a RESTART IDENTITY"],
+  ["Truncate", "TRUNCATE a CONTINUE IDENTITY CASCADE", "TRUNCATE TABLE a CASCADE"],
 ];
 
 test("each data statement form parses, round-trips and keeps its tag", () => {
@@ -65,24 +72,32 @@ test("each data statement form parses, round-trips and keeps its tag", () => {
   }
 });
 
-test("the written variants stay not supported yet", () => {
-  const variants: readonly (readonly [string, string])[] = [
-    ["UPDATE t SET a = 1 RETURNING a", "RETURNING"],
-    ["UPDATE t SET (a, b) = (1, 2)", "SET (columns)"],
-    ["DELETE FROM t RETURNING a", "RETURNING"],
-    ["INSERT INTO t VALUES (1) RETURNING a", "RETURNING"],
-    ["INSERT INTO t VALUES (1) ON CONFLICT ON CONSTRAINT c DO NOTHING", "ON CONFLICT ON"],
-    ["TRUNCATE ONLY t", "TRUNCATE ONLY"],
-    ["TRUNCATE t RESTART IDENTITY", "TRUNCATE RESTART"],
-    ["TRUNCATE t CASCADE", "TRUNCATE CASCADE"],
-    ["WITH x AS (SELECT 1) DELETE FROM t", "WITH"],
-    ["MERGE INTO t USING u ON t.a = u.a WHEN MATCHED THEN DELETE", "MERGE"],
+test("a MERGE form PostgreSQL does not read is a parse error at its position", () => {
+  const on = "MERGE INTO t USING u ON t.a = u.a";
+  // The word PostgreSQL 18 reports its syntax error at.
+  const refused: readonly (readonly [string, string])[] = [
+    [`${on} WHEN MATCHED THEN INSERT VALUES (1)`, "INSERT"],
+    [`${on} WHEN NOT MATCHED BY SOURCE THEN INSERT VALUES (1)`, "INSERT"],
+    [`${on} WHEN NOT MATCHED THEN UPDATE SET a = 1`, "UPDATE"],
+    [`${on} WHEN NOT MATCHED BY TARGET THEN DELETE`, "DELETE"],
+    [`${on} WHEN NOT MATCHED THEN INSERT OVERRIDING SYSTEM VALUE DEFAULT VALUES`, "DEFAULT"],
+    [`${on} WHEN NOT MATCHED THEN INSERT (a) DEFAULT VALUES`, "DEFAULT"],
+    [`${on} WHEN NOT MATCHED THEN INSERT VALUES (1), (2)`, ", (2)"],
+    ["MERGE INTO t USING u, v ON TRUE WHEN MATCHED THEN DELETE", ", v"],
   ];
-  for (const [source, form] of variants) {
-    const message = refusal(source);
-    assert.ok(message.includes("not supported yet"), `${source}: ${message}`);
-    assert.ok(message.includes(form), `${source}: ${message}`);
+  for (const [source, at] of refused) {
+    const column = source.lastIndexOf(at) + 1;
+    assert.match(refusal(source), new RegExp(`at 1:${column}\\b`), source);
   }
+  assert.match(refusal(on), /WHEN/);
+  assert.match(
+    refusal("SELECT merge_action()"),
+    /can only be used in the RETURNING list of a MERGE/,
+  );
+  assert.match(
+    refusal(`${on} WHEN MATCHED AND merge_action() = 'x' THEN DELETE`),
+    /can only be used in the RETURNING list of a MERGE/,
+  );
 });
 
 test("an incomplete OVERRIDING clause is a parse error at the statement", () => {
@@ -114,7 +129,7 @@ test("a DO block is refused, saying to write the statements directly", () => {
 });
 
 test("data statements have no structural effect on replay", () => {
-  const table = "CREATE TABLE public.t (a integer, b integer);";
+  const table = "CREATE TABLE public.t (a integer UNIQUE, b integer);";
   const base = Effect.runSync(Effect.flatMap(dialect.parse(table), dialect.toDatabaseSchema));
   const script = `${table}
 UPDATE t SET a = 1 WHERE b = 2;

@@ -410,8 +410,7 @@ test("each out-of-scope form of CREATE SCHEMA and CREATE TABLE is a parse error 
   for (const [source, what] of cases) {
     unsupported(createTable, source, what);
   }
-  // CREATE TABLE AS and other statements are rejected too.
-  unsupported(createTable, "CREATE TABLE t AS SELECT 1", "CREATE TABLE AS");
+  // Other statements are rejected too.
   const statements = document(schema, trivia);
   for (const source of ["CREATE DOMAIN x AS text", "CREATE OR REPLACE RULE f"]) {
     const result = run(Effect.result(statements.decode(source)));

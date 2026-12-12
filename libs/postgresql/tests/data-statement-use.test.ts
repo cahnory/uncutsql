@@ -210,6 +210,45 @@ test("TRUNCATE of several tables lists them all", () => {
   assert.deepEqual(use.target, id("t"));
 });
 
+const references = `CREATE TABLE p (id integer PRIMARY KEY, self integer REFERENCES p);
+  CREATE TABLE c (id integer PRIMARY KEY, p integer REFERENCES p);
+  CREATE TABLE g (c integer REFERENCES c);`;
+
+test("TRUNCATE of a referenced table without CASCADE is refused as PostgreSQL does", () => {
+  for (const [sql, table, other] of [
+    ["TRUNCATE p", "p", "c"],
+    ["TRUNCATE p, c RESTRICT", "c", "g"],
+    ["TRUNCATE ONLY c", "c", "g"],
+  ] as const) {
+    const [found, ...rest] = diagnostics(`${references}\n${sql};`);
+    assert.deepEqual(rest, [], sql);
+    assert.equal(found?.code, "DependentObject", sql);
+    assert.deepEqual(found?.table, id(table), sql);
+    assert.equal(
+      found?.message,
+      `TRUNCATE public.${table}: cannot truncate a table referenced in a foreign key constraint. Table "${other}" references "${table}". Truncate table "${other}" at the same time, or use TRUNCATE ... CASCADE.`,
+    );
+  }
+  // A self-reference holds nothing back.
+  assert.deepEqual(one(`${references}\nTRUNCATE g, c, p;`).writes, {
+    columns: [],
+    tables: [id("g"), id("c"), id("p")],
+  });
+});
+
+test("TRUNCATE CASCADE writes the referencing tables, recursively", () => {
+  const use = one(`${references}\nTRUNCATE p CASCADE;`);
+  assert.deepEqual(use.writes, { columns: [], tables: [id("p"), id("c"), id("g")] });
+  assert.deepEqual(use.target, id("p"));
+});
+
+test("TRUNCATE of a view is the wrong kind of object", () => {
+  assert.deepEqual(
+    diagnostics("TRUNCATE v CASCADE;").map((item) => item.code),
+    ["WrongObjectKind"],
+  );
+});
+
 test("a view read expands to the tables its query reads, recursively", () => {
   const use = one("DELETE FROM t WHERE a IN (SELECT x FROM vv);");
   assert.notEqual(use.reads, "every table");
@@ -268,15 +307,8 @@ test("temporary tables resolve, and a guard INSERT into one reports pg_temp", ()
   );
 });
 
-test("a write to a view is refused as not supported yet", () => {
-  for (const sql of ["UPDATE v SET x = 1", "DELETE FROM v", "INSERT INTO v VALUES (1)"]) {
-    const [first] = diagnostics(`${sql};`);
-    assert.equal(first?.code, "UnsupportedStatement", sql);
-  }
-});
-
 // The label a transaction adds to an enum cannot be used in the same transaction.
-const enumHead = `CREATE TYPE public.s AS ENUM ('a');\nCREATE TABLE public.e (a public.s, n integer);\nBEGIN;\nALTER TYPE public.s ADD VALUE 'b';\n`;
+const enumHead = `CREATE TYPE public.s AS ENUM ('a');\nCREATE TABLE public.e (a public.s, n integer UNIQUE);\nBEGIN;\nALTER TYPE public.s ADD VALUE 'b';\n`;
 const labelCodes = (statement: string) =>
   diagnostics(`${enumHead}${statement};\nCOMMIT;`).map((item) => `${item.code}@${item.statement}`);
 

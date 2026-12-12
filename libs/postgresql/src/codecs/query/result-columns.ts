@@ -6,8 +6,7 @@ import type { Codec, Cursor, ParseError, Read } from "@uncutsql/codec";
 import { nameToken } from "../../lexer/identifier.ts";
 import { quotedOnEncode } from "../../lexer/lexicon.ts";
 import type { PostgresLexicon } from "../../lexer/lexicon.ts";
-import { dot, finish, need, reader, take, unsupported } from "../create-table/clauses.ts";
-import { rejectAt } from "../expression/members.ts";
+import { dot, encodeQualifiedName, finish, need, reader, take } from "../create-table/clauses.ts";
 import type { Expression } from "../expression/types.ts";
 import { keyword, lexeme, operator } from "../lexical.ts";
 import type { PostgresNames } from "../lexical.ts";
@@ -68,7 +67,7 @@ const decodeTableStar = (
     return undefined;
   });
 
-/** Builds one result column: `*`, `table.*` or `expr [[AS] label]`. */
+/** Builds one result column: `*`, `[schema.]table.*` or `expr [[AS] label]`. */
 export const resultColumnRule = ({
   bareLabel,
   expression,
@@ -85,11 +84,9 @@ export const resultColumnRule = ({
           }
           const tableStar = yield* decodeTableStar(names, cursor);
           if (tableStar !== undefined) {
-            const [table, other] = tableStar.value;
-            if (other !== undefined || table === undefined) {
-              return yield* rejectAt(cursor, unsupported("schema.table.*"));
-            }
-            return read({ _tag: "AllColumns" as const, table }, tableStar.next);
+            const [first, second] = tableStar.value as readonly [string, string?];
+            const star = second === undefined ? { table: first } : { schema: first, table: second };
+            return read({ _tag: "AllColumns" as const, ...star }, tableStar.next);
           }
           const value = yield* take(state, expression);
           if (value === undefined) {
@@ -111,10 +108,17 @@ export const resultColumnRule = ({
             return yield* encodeError("A result column must be an object");
           }
           switch (column._tag) {
-            case "AllColumns":
-              return column.table === undefined
-                ? "*"
-                : `${yield* names.columnId.encode(column.table)}.*`;
+            case "AllColumns": {
+              const { schema, table } = column;
+              if (table === undefined) {
+                return schema === undefined ? "*" : yield* encodeError("schema.* needs a table");
+              }
+              const name = yield* encodeQualifiedName(
+                names,
+                schema === undefined ? { name: table } : { name: table, schema },
+              );
+              return `${name}.*`;
+            }
             case "ExpressionColumn": {
               const value = yield* expression.encode(column.expression);
               return column.label === undefined

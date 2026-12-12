@@ -171,6 +171,37 @@ test("mapEnumLiterals rewrites the resolved literals and keeps unchanged objects
   assert.deepEqual(defaults, ['new "a"', '{"new \\"a\\"", "b"}', "a"]);
 });
 
+test("enum literals follow FROM column aliases, aliased joins and derived tables", () => {
+  const types = `CREATE TYPE e1 AS ENUM ('p', 'q'); CREATE TYPE e2 AS ENUM ('r', 's');
+    CREATE TABLE t (id integer, a e1); CREATE TABLE w (a e1, b e2); CREATE TABLE u (id integer);`;
+  const view = (query: string) => `${types} CREATE VIEW v AS ${query}`;
+  const refused = (sql: string) =>
+    assert.deepEqual(
+      diagnostics(sql).map((item) => item.code),
+      ["UnknownEnumValue"],
+      sql,
+    );
+  assert.deepEqual(diagnostics(view("SELECT 1 FROM w AS x (b, a) WHERE x.a = 'r'")), []);
+  refused(view("SELECT 1 FROM w AS x (b, a) WHERE x.b = 'r'"));
+
+  const rename = (sql: string) => {
+    const changed = mapEnumLiterals(model(sql), (label) => (label === "p" ? "pp" : label));
+    return JSON.stringify(changed.views);
+  };
+  assert.match(
+    rename(view("SELECT 1 FROM (t JOIN u ON t.id = u.id) AS j WHERE j.a = 'p'")),
+    /"value":"pp"/,
+  );
+  assert.match(
+    rename(view("SELECT 1 FROM (SELECT a FROM t) AS d (c) WHERE d.c = 'p'")),
+    /"value":"pp"/,
+  );
+  assert.doesNotMatch(
+    rename(view("SELECT 1 FROM (t JOIN u USING (id)) AS j WHERE j.a = 'p'")),
+    /"value":"pp"/,
+  );
+});
+
 test("enum_ops is accepted on enum columns of btree and hash indexes, and dropped", () => {
   const value = model(`${base}
     CREATE INDEX i ON t USING btree (e enum_ops);

@@ -17,7 +17,12 @@ import { nameToken } from "../lexer/identifier.ts";
 import { copyLexicon, postgresLexicon, quotedOnEncode } from "../lexer/lexicon.ts";
 import type { PostgresLexicon } from "../lexer/lexicon.ts";
 import { numericConstant } from "../lexer/numbers.ts";
-import { exactOperator, isOperatorCharacter, operatorToken } from "../lexer/operators.ts";
+import {
+  anyOperatorToken,
+  exactOperator,
+  isOperatorCharacter,
+  operatorToken,
+} from "../lexer/operators.ts";
 import { functionBodyConstant, stringConstant, unsupportedTokenStart } from "../lexer/strings.ts";
 import type { FunctionBody } from "../lexer/strings.ts";
 import { trivia, triviaStep } from "../lexer/trivia.ts";
@@ -55,6 +60,9 @@ export const operator = (text: string): Codec<void> => lexeme(exactOperator(text
 /** One operator token from `table`; a token outside it is a committed error. */
 export const operatorOf = (table: readonly string[]): Codec<string> =>
   lexeme(located("Operator", operatorToken(table)));
+
+/** Any one operator token. */
+export const anyOperator: Codec<string> = lexeme(located("Operator", anyOperatorToken));
 
 /** A string constant, `'…'` or `E'…'`, written as a standard string. */
 export const stringValue: Codec<string> = lexeme(located("String", stringConstant));

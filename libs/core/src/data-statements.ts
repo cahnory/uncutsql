@@ -152,6 +152,23 @@ export function statementQuestions(input: StatementQuestionInput): StatementDeci
         }
       }
     }
+    // A part of a `WITH` asks for itself, whatever the statement's harmless writes (sound before exact).
+    const partQuestions = (use.parts ?? []).flatMap((part) => {
+      const name = part.target ? qualified(part.target) : "?";
+      if (part.kind === "delete" || part.kind === "truncate") {
+        return [`deletes rows of \`${name}\``];
+      }
+      if (part.overwrites === "every column") {
+        return [`replaces existing rows of \`${name}\``];
+      }
+      return part.overwrites.length
+        ? [`overwrites ${list(part.overwrites.map((column) => `${name}.${column}`))}`]
+        : [];
+    });
+    if (partQuestions.length) {
+      const texts = partQuestions.join("; ");
+      question = question === undefined ? `${head} ${texts}` : `${question}; it also ${texts}`;
+    }
     const key = keys[index]!;
     const found = risks.filter((risk) => risk.statement === use.statement);
     if (found.length) {

@@ -254,6 +254,9 @@ Data statements ([ADR 0046](../../docs/adr/0046-data-statements-in-migrations.md
 - `reads` and `writes` are a `DataStatementSet`: `"every table"` when a name does not resolve,
   else `{ tables, columns }`. `writes.tables` includes deleted and truncated tables; a view read
   is listed with the tables its query reads, recursively.
+- `parts` (`DataStatementPart`): the writes of a data-modifying `WITH`, one per CTE, each with its
+  `kind`, `target` and `overwrites` (ADR 0054 Decision 4.2). The statement's own `kind` and `target`
+  stay the top-level ones; `reads` and `writes` include the parts. Absent without such a part.
 - `print` is the dialect codec's encoding of the parsed statement; core hashes it and never parses
   it. `condition` is the encoding of its `WHERE`, absent without one, for question wording only.
 
@@ -589,6 +592,29 @@ decisions line, answered entries sorted by key. Generate's `MigrationDecisions` 
 `StatementFlow = DataFlow | StructureFlow`, produced by the optional `Dialect.toDataFlow`. Core
 reads only these values.
 
+### Several flows per statement
+
+[ADR 0054 Decision 2](../../docs/adr/0054-postgresql-queries-and-data-statements.md#decision-2--several-flows-per-statement-one-snapshot).
+A statement gives one or more consecutive flows with the same `document` and `statement`.
+`statementGroups` (`src/data-flow.ts`) groups them and applies the same-table rule; composition,
+classification, the checks and the cost preview all read flows through it.
+
+- **One snapshot.** Every `Column` read by a flow of the statement is the state before the
+  statement. Flows apply after all have read, structure steps included, so `TableCreated` and an
+  insert into that table can share a statement. Inserted rows are not reached by the statement's
+  other writes; side writes apply after all of its writes.
+- **Same-table rule.** Two writing data flows of a statement with the same `target` (an absent
+  target counts as every table) each get `Opaque` rows, and each assignment becomes `Opaque` over
+  the columns it read.
+- **`disjointGroup`.** Flows of one statement with the same `disjointGroup` write rows the engine
+  keeps apart (the actions of one MERGE); the same-table rule does not apply between them. The
+  dialect sets it; absent means no such guarantee.
+- The checks give one `fitGuards` and one `harmlessWrites` entry per statement; a column is harmless
+  when it is for every write of the statement. The cost preview says a line once per statement and
+  lists only later statements on a lock line.
+
+### Flow functions
+
 - `classifyFlows({ before, after, decisions, flows, typeChange })` takes the flows of one file and
   returns `plumbing` or `authored` per data flow and per `ColumnConverted` step. Names are traced
   back to `before` and forward to `after` through the file's structure steps.
@@ -718,9 +744,9 @@ and 7) checks one file and returns `refusals` (`DiffDiagnostic`, in statement or
 - Row loss: a risk on an authored insert from a source whose rows are not `Total`.
 - Update multiplicity: a risk on an authored update with `MayMultiply` rows.
 - Harmless writes are the columns a data flow writes that need no answer, read on the `composeFlows`
-  state before the flow (`foldFlows`):
-  - `"every column"` when the target has no origin, no added rows and no unmodeled effect (`Opaque`
-    rows), and for a flow without steps (SQLite's sequence carry);
+  state before the statement (`foldFlows`):
+  - `"every column"` when the target is created by the statement, or has no origin, no added rows and
+    no unmodeled effect (`Opaque` rows), and for a flow without steps (SQLite's sequence carry);
   - a column the file created that nothing wrote since, in a table no data flow inserted into;
   - on an update of its own table with `Filtered` rows, a column whose condition may be TRUE only
     when it is NULL or holds its default (`truthSets`, ADR 0048 Decision 7 item 7). Only
@@ -755,7 +781,7 @@ A dialect states in `toDataFlow` the `costs` of each `DataFlow` and `StructureFl
 `costPreview(flows, notes?)` takes the flows of one file and returns `{ document?, statement, text }[]` in
 statement order. `statement` is 0-based as in the flow; numbers inside `text` are 1-based.
 
-- Per statement: the rows line first, then one line per item in `costs` order, then its `notes`
+- Per statement: the rows lines first, then one line per item in `costs` order, then its `notes`
   (finalize passes the up file's `emptyOnly`).
 - Rows line: data flows that write, are no guard and have no `Rewrite`.
 - Locks: one per table (followed across renames) or database, at the first statement taking its

@@ -6,16 +6,16 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **21.3%**. Of 1856 forms, 361 are covered, 71 partial and 1424 missing; 754 of 3989 probes parse.
+Coverage: **29.5%**. Of 1856 forms, 520 are covered, 58 partial and 1278 missing; 1041 of 3989 probes parse.
 
-Rejection probes: the dialect refuses 0 of 0.
+Rejection probes: the dialect refuses 49 of 49.
 
 | Section | Coverage | Forms | Covered | Partial | Missing | Probes parsed |
 | ------- | -------- | ----- | ------- | ------- | ------- | ------------- |
 | [CREATE TABLE](#create-table) | 10.1% | 43 | 4 | 1 | 38 | 8 / 91 |
 | [CREATE TABLE: column constraints](#create-table-column-constraints) | 77.4% | 24 | 18 | 1 | 5 | 45 / 59 |
 | [CREATE TABLE: table constraints](#create-table-table-constraints) | 32.6% | 33 | 10 | 1 | 22 | 32 / 73 |
-| [CREATE TABLE AS](#create-table-as) | 0.0% | 13 | 0 | 0 | 13 | 0 / 27 |
+| [CREATE TABLE AS](#create-table-as) | 100.0% | 13 | 13 | 0 | 0 | 27 / 27 |
 | [ALTER TABLE: forms](#alter-table-forms) | 6.7% | 5 | 0 | 1 | 4 | 1 / 11 |
 | [ALTER TABLE: columns](#alter-table-columns) | 54.2% | 28 | 12 | 6 | 10 | 40 / 76 |
 | [ALTER TABLE: constraints](#alter-table-constraints) | 8.7% | 11 | 0 | 3 | 8 | 5 / 34 |
@@ -68,21 +68,21 @@ Rejection probes: the dialect refuses 0 of 0.
 | [COMMENT ON](#comment-on) | 27.7% | 47 | 13 | 0 | 34 | 15 / 53 |
 | [SECURITY LABEL](#security-label) | 0.0% | 25 | 0 | 0 | 25 | 0 / 27 |
 | [OWNED, ALTER SYSTEM, LARGE OBJECT](#owned-alter-system-large-object) | 0.0% | 6 | 0 | 0 | 6 | 0 / 27 |
-| [Query statements](#query-statements) | 0.0% | 6 | 0 | 0 | 6 | 0 / 12 |
-| [Query: select list and DISTINCT](#query-select-list-and-distinct) | 81.3% | 8 | 6 | 1 | 1 | 11 / 14 |
-| [Query: FROM items](#query-from-items) | 10.3% | 26 | 2 | 1 | 23 | 6 / 41 |
-| [Query: joins](#query-joins) | 69.7% | 11 | 7 | 1 | 3 | 15 / 27 |
-| [Query: WHERE, GROUP BY, HAVING, WINDOW](#query-where-group-by-having-window) | 30.8% | 13 | 4 | 0 | 9 | 8 / 22 |
-| [Query: set operations](#query-set-operations) | 71.4% | 7 | 3 | 3 | 1 | 11 / 16 |
-| [Query: ORDER BY, LIMIT, OFFSET, FETCH](#query-order-by-limit-offset-fetch) | 50.8% | 11 | 4 | 3 | 4 | 14 / 31 |
-| [Query: locking clause](#query-locking-clause) | 0.0% | 9 | 0 | 0 | 9 | 0 / 13 |
-| [Query: WITH](#query-with) | 11.8% | 17 | 2 | 0 | 15 | 3 / 21 |
-| [Query: VALUES, TABLE and SELECT INTO](#query-values-table-and-select-into) | 0.0% | 9 | 0 | 0 | 9 | 0 / 24 |
-| [INSERT](#insert) | 51.1% | 27 | 13 | 1 | 13 | 22 / 47 |
-| [UPDATE](#update) | 37.8% | 15 | 5 | 1 | 9 | 10 / 29 |
-| [DELETE](#delete) | 42.4% | 11 | 4 | 1 | 6 | 8 / 19 |
-| [MERGE](#merge) | 0.0% | 22 | 0 | 0 | 22 | 0 / 43 |
-| [TRUNCATE](#truncate) | 30.0% | 5 | 1 | 1 | 3 | 3 / 12 |
+| [Query statements](#query-statements) | 100.0% | 6 | 6 | 0 | 0 | 12 / 12 |
+| [Query: select list and DISTINCT](#query-select-list-and-distinct) | 100.0% | 8 | 8 | 0 | 0 | 14 / 14 |
+| [Query: FROM items](#query-from-items) | 100.0% | 26 | 26 | 0 | 0 | 41 / 41 |
+| [Query: joins](#query-joins) | 100.0% | 11 | 11 | 0 | 0 | 27 / 27 |
+| [Query: WHERE, GROUP BY, HAVING, WINDOW](#query-where-group-by-having-window) | 100.0% | 13 | 13 | 0 | 0 | 22 / 22 |
+| [Query: set operations](#query-set-operations) | 100.0% | 7 | 7 | 0 | 0 | 16 / 16 |
+| [Query: ORDER BY, LIMIT, OFFSET, FETCH](#query-order-by-limit-offset-fetch) | 100.0% | 11 | 11 | 0 | 0 | 31 / 31 |
+| [Query: locking clause](#query-locking-clause) | 100.0% | 9 | 9 | 0 | 0 | 13 / 13 |
+| [Query: WITH](#query-with) | 100.0% | 17 | 17 | 0 | 0 | 21 / 21 |
+| [Query: VALUES, TABLE and SELECT INTO](#query-values-table-and-select-into) | 100.0% | 9 | 9 | 0 | 0 | 24 / 24 |
+| [INSERT](#insert) | 100.0% | 27 | 27 | 0 | 0 | 47 / 47 |
+| [UPDATE](#update) | 100.0% | 15 | 15 | 0 | 0 | 29 / 29 |
+| [DELETE](#delete) | 100.0% | 11 | 11 | 0 | 0 | 19 / 19 |
+| [MERGE](#merge) | 100.0% | 22 | 22 | 0 | 0 | 43 / 43 |
+| [TRUNCATE](#truncate) | 100.0% | 5 | 5 | 0 | 0 | 12 / 12 |
 | [COPY](#copy) | 0.0% | 33 | 0 | 0 | 33 | 0 / 73 |
 | [Transactions](#transactions) | 2.8% | 24 | 0 | 2 | 22 | 2 / 71 |
 | [Session: SET, RESET, SHOW](#session-set-reset-show) | 0.0% | 23 | 0 | 0 | 23 | 0 / 61 |
@@ -110,7 +110,7 @@ Rejection probes: the dialect refuses 0 of 0.
 | [XML functions and predicates](#xml-functions-and-predicates) | 7.9% | 19 | 1 | 1 | 17 | 2 / 42 |
 | [SQL/JSON](#sqljson) | 0.0% | 37 | 0 | 0 | 37 | 0 / 139 |
 | [Data types](#data-types) | 41.4% | 122 | 50 | 1 | 71 | 71 / 160 |
-| **All** | 21.3% | 1856 | 361 | 71 | 1424 | 754 / 3989 |
+| **All** | 29.5% | 1856 | 520 | 58 | 1278 | 1041 / 3989 |
 
 ## CREATE TABLE
 
@@ -384,51 +384,19 @@ Rejection probes: the dialect refuses 0 of 0.
 
 | Form | Status | Parsed |
 | ---- | ------ | ------ |
-| [CREATE TABLE … AS query](https://www.postgresql.org/docs/18/sql-createtableas.html) | missing | 0 / 4 |
-| [CREATE TABLE … AS EXECUTE](https://www.postgresql.org/docs/18/sql-createtableas.html) | missing | 0 / 2 |
-| [CREATE TABLE … ( column_name [, ...] ) AS](https://www.postgresql.org/docs/18/sql-createtableas.html) | missing | 0 / 2 |
-| [CREATE [ GLOBAL \| LOCAL ] { TEMPORARY \| TEMP } TABLE … AS](https://www.postgresql.org/docs/18/sql-createtableas.html) | missing | 0 / 6 |
-| [CREATE UNLOGGED TABLE … AS](https://www.postgresql.org/docs/18/sql-createtableas.html) | missing | 0 / 1 |
-| [CREATE TABLE IF NOT EXISTS … AS](https://www.postgresql.org/docs/18/sql-createtableas.html) | missing | 0 / 1 |
-| [CREATE TABLE … USING method AS](https://www.postgresql.org/docs/18/sql-createtableas.html) | missing | 0 / 1 |
-| [CREATE TABLE … WITH ( storage_parameter ) AS](https://www.postgresql.org/docs/18/sql-createtableas.html) | missing | 0 / 2 |
-| [CREATE TABLE … WITHOUT OIDS AS](https://www.postgresql.org/docs/18/sql-createtableas.html) | missing | 0 / 1 |
-| [CREATE TABLE … ON COMMIT … AS](https://www.postgresql.org/docs/18/sql-createtableas.html) | missing | 0 / 3 |
-| [CREATE TABLE … TABLESPACE … AS](https://www.postgresql.org/docs/18/sql-createtableas.html) | missing | 0 / 1 |
-| [CREATE TABLE … AS … WITH [ NO ] DATA](https://www.postgresql.org/docs/18/sql-createtableas.html) | missing | 0 / 2 |
-| [CREATE TABLE … AS with every option](https://www.postgresql.org/docs/18/sql-createtableas.html) | missing | 0 / 1 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- CREATE TABLE … AS query: `CREATE TABLE rel_t AS SELECT 1 AS a`
-- CREATE TABLE … AS query: `CREATE TABLE public.rel_t AS SELECT 1 AS a`
-- CREATE TABLE … AS query: `CREATE TABLE rel_t AS TABLE rel_src`
-- CREATE TABLE … AS query: `CREATE TABLE rel_t AS VALUES (1)`
-- CREATE TABLE … AS EXECUTE: `CREATE TABLE rel_t AS EXECUTE rel_q`
-- CREATE TABLE … AS EXECUTE: `CREATE TABLE rel_t AS EXECUTE rel_qp (1)`
-- CREATE TABLE … ( column_name [, ...] ) AS: `CREATE TABLE rel_t (x) AS SELECT 1 AS a`
-- CREATE TABLE … ( column_name [, ...] ) AS: `CREATE TABLE rel_t (x, y) AS SELECT 1 AS a, 2 AS b`
-- CREATE [ GLOBAL \| LOCAL ] { TEMPORARY \| TEMP } TABLE … AS: `CREATE TEMPORARY TABLE rel_t AS SELECT 1 AS a`
-- CREATE [ GLOBAL \| LOCAL ] { TEMPORARY \| TEMP } TABLE … AS: `CREATE TEMP TABLE rel_t AS SELECT 1 AS a`
-- CREATE [ GLOBAL \| LOCAL ] { TEMPORARY \| TEMP } TABLE … AS: `CREATE GLOBAL TEMPORARY TABLE rel_t AS SELECT 1 AS a`
-- CREATE [ GLOBAL \| LOCAL ] { TEMPORARY \| TEMP } TABLE … AS: `CREATE GLOBAL TEMP TABLE rel_t AS SELECT 1 AS a`
-- CREATE [ GLOBAL \| LOCAL ] { TEMPORARY \| TEMP } TABLE … AS: `CREATE LOCAL TEMPORARY TABLE rel_t AS SELECT 1 AS a`
-- CREATE [ GLOBAL \| LOCAL ] { TEMPORARY \| TEMP } TABLE … AS: `CREATE LOCAL TEMP TABLE rel_t AS SELECT 1 AS a`
-- CREATE UNLOGGED TABLE … AS: `CREATE UNLOGGED TABLE rel_t AS SELECT 1 AS a`
-- CREATE TABLE IF NOT EXISTS … AS: `CREATE TABLE IF NOT EXISTS rel_t AS SELECT 1 AS a`
-- CREATE TABLE … USING method AS: `CREATE TABLE rel_t USING heap AS SELECT 1 AS a`
-- CREATE TABLE … WITH ( storage_parameter ) AS: `CREATE TABLE rel_t WITH (fillfactor = 70) AS SELECT 1 AS a`
-- CREATE TABLE … WITH ( storage_parameter ) AS: `CREATE TABLE rel_t WITH (fillfactor = 70, autovacuum_enabled) AS SELECT 1 AS a`
-- CREATE TABLE … WITHOUT OIDS AS: `CREATE TABLE rel_t WITHOUT OIDS AS SELECT 1 AS a`
-- CREATE TABLE … ON COMMIT … AS: `CREATE TEMP TABLE rel_t ON COMMIT PRESERVE ROWS AS SELECT 1 AS a`
-- CREATE TABLE … ON COMMIT … AS: `CREATE TEMP TABLE rel_t ON COMMIT DELETE ROWS AS SELECT 1 AS a`
-- CREATE TABLE … ON COMMIT … AS: `CREATE TEMP TABLE rel_t ON COMMIT DROP AS SELECT 1 AS a`
-- CREATE TABLE … TABLESPACE … AS: `CREATE TABLE rel_t TABLESPACE pg_default AS SELECT 1 AS a`
-- CREATE TABLE … AS … WITH [ NO ] DATA: `CREATE TABLE rel_t AS SELECT 1 AS a WITH DATA`
-- CREATE TABLE … AS … WITH [ NO ] DATA: `CREATE TABLE rel_t AS SELECT 1 AS a WITH NO DATA`
-- CREATE TABLE … AS with every option: `CREATE TEMP TABLE IF NOT EXISTS rel_t (x) USING heap WITH (fillfactor = 70) ON COMMIT PRESERVE ROWS TABLESPACE pg_default AS SELECT 1 AS a WITH NO DATA`
-
-</details>
+| [CREATE TABLE … AS query](https://www.postgresql.org/docs/18/sql-createtableas.html) | covered | 4 / 4 |
+| [CREATE TABLE … AS EXECUTE](https://www.postgresql.org/docs/18/sql-createtableas.html) | covered | 2 / 2 |
+| [CREATE TABLE … ( column_name [, ...] ) AS](https://www.postgresql.org/docs/18/sql-createtableas.html) | covered | 2 / 2 |
+| [CREATE [ GLOBAL \| LOCAL ] { TEMPORARY \| TEMP } TABLE … AS](https://www.postgresql.org/docs/18/sql-createtableas.html) | covered | 6 / 6 |
+| [CREATE UNLOGGED TABLE … AS](https://www.postgresql.org/docs/18/sql-createtableas.html) | covered | 1 / 1 |
+| [CREATE TABLE IF NOT EXISTS … AS](https://www.postgresql.org/docs/18/sql-createtableas.html) | covered | 1 / 1 |
+| [CREATE TABLE … USING method AS](https://www.postgresql.org/docs/18/sql-createtableas.html) | covered | 1 / 1 |
+| [CREATE TABLE … WITH ( storage_parameter ) AS](https://www.postgresql.org/docs/18/sql-createtableas.html) | covered | 2 / 2 |
+| [CREATE TABLE … WITHOUT OIDS AS](https://www.postgresql.org/docs/18/sql-createtableas.html) | covered | 1 / 1 |
+| [CREATE TABLE … ON COMMIT … AS](https://www.postgresql.org/docs/18/sql-createtableas.html) | covered | 3 / 3 |
+| [CREATE TABLE … TABLESPACE … AS](https://www.postgresql.org/docs/18/sql-createtableas.html) | covered | 1 / 1 |
+| [CREATE TABLE … AS … WITH [ NO ] DATA](https://www.postgresql.org/docs/18/sql-createtableas.html) | covered | 2 / 2 |
+| [CREATE TABLE … AS with every option](https://www.postgresql.org/docs/18/sql-createtableas.html) | covered | 1 / 1 |
 
 ## ALTER TABLE: forms
 
@@ -3562,121 +3530,56 @@ Rejection probes: the dialect refuses 0 of 0.
 
 | Form | Status | Parsed |
 | ---- | ------ | ------ |
-| [SELECT](https://www.postgresql.org/docs/18/sql-select.html) | missing | 0 / 2 |
-| [SELECT without FROM](https://www.postgresql.org/docs/18/sql-select.html#SQL-FROM) | missing | 0 / 1 |
-| [SELECT with an empty select list](https://www.postgresql.org/docs/18/sql-select.html#SQL-SELECT-LIST) | missing | 0 / 2 |
-| [( select ) at top level](https://www.postgresql.org/docs/18/sql-select.html#SQL-UNION) | missing | 0 / 2 |
-| [VALUES](https://www.postgresql.org/docs/18/sql-values.html) | missing | 0 / 2 |
-| [TABLE name](https://www.postgresql.org/docs/18/sql-select.html#SQL-TABLE) | missing | 0 / 3 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- SELECT: `SELECT a FROM st_t;`
-- SELECT: `SELECT a, b FROM st_t WHERE a = 1;`
-- SELECT without FROM: `SELECT 1 AS st_one;`
-- SELECT with an empty select list: `SELECT FROM st_t;`
-- SELECT with an empty select list: `CREATE VIEW st_v AS SELECT FROM st_t;`
-- ( select ) at top level: `(SELECT a FROM st_t);`
-- ( select ) at top level: `((SELECT a FROM st_t));`
-- VALUES: `VALUES (1, 'st');`
-- VALUES: `VALUES (1, 'st'), (2, 'su');`
-- TABLE name: `TABLE st_t;`
-- TABLE name: `TABLE ONLY st_t;`
-- TABLE name: `TABLE st_t *;`
-
-</details>
+| [SELECT](https://www.postgresql.org/docs/18/sql-select.html) | covered | 2 / 2 |
+| [SELECT without FROM](https://www.postgresql.org/docs/18/sql-select.html#SQL-FROM) | covered | 1 / 1 |
+| [SELECT with an empty select list](https://www.postgresql.org/docs/18/sql-select.html#SQL-SELECT-LIST) | covered | 2 / 2 |
+| [( select ) at top level](https://www.postgresql.org/docs/18/sql-select.html#SQL-UNION) | covered | 2 / 2 |
+| [VALUES](https://www.postgresql.org/docs/18/sql-values.html) | covered | 2 / 2 |
+| [TABLE name](https://www.postgresql.org/docs/18/sql-select.html#SQL-TABLE) | covered | 3 / 3 |
 
 ## Query: select list and DISTINCT
 
 | Form | Status | Parsed |
 | ---- | ------ | ------ |
 | [SELECT *](https://www.postgresql.org/docs/18/sql-select.html#SQL-SELECT-LIST) | covered | 1 / 1 |
-| [SELECT table_name.*](https://www.postgresql.org/docs/18/sql-select.html#SQL-SELECT-LIST) | partial | 1 / 2 |
+| [SELECT table_name.*](https://www.postgresql.org/docs/18/sql-select.html#SQL-SELECT-LIST) | covered | 2 / 2 |
 | [SELECT expression](https://www.postgresql.org/docs/18/sql-select.html#SQL-SELECT-LIST) | covered | 2 / 2 |
 | [SELECT expression AS output_name](https://www.postgresql.org/docs/18/sql-select.html#SQL-SELECT-LIST) | covered | 2 / 2 |
 | [SELECT expression output_name (without AS)](https://www.postgresql.org/docs/18/sql-select.html#SQL-SELECT-LIST) | covered | 2 / 2 |
 | [SELECT ALL](https://www.postgresql.org/docs/18/sql-select.html#SQL-DISTINCT) | covered | 1 / 1 |
 | [SELECT DISTINCT](https://www.postgresql.org/docs/18/sql-select.html#SQL-DISTINCT) | covered | 2 / 2 |
-| [SELECT DISTINCT ON ( expression [, ...] )](https://www.postgresql.org/docs/18/sql-select.html#SQL-DISTINCT) | missing | 0 / 2 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- SELECT table_name.*: `CREATE VIEW st_v AS SELECT public.st_t.* FROM st_t;`
-- SELECT DISTINCT ON ( expression [, ...] ): `CREATE VIEW st_v AS SELECT DISTINCT ON (a) a, b FROM st_t;`
-- SELECT DISTINCT ON ( expression [, ...] ): `CREATE VIEW st_v AS SELECT DISTINCT ON (a, b) a, b FROM st_t ORDER BY a, b;`
-
-</details>
+| [SELECT DISTINCT ON ( expression [, ...] )](https://www.postgresql.org/docs/18/sql-select.html#SQL-DISTINCT) | covered | 2 / 2 |
 
 ## Query: FROM items
 
 | Form | Status | Parsed |
 | ---- | ------ | ------ |
 | [FROM table_name](https://www.postgresql.org/docs/18/sql-select.html#SQL-FROM) | covered | 2 / 2 |
-| [FROM ONLY table_name](https://www.postgresql.org/docs/18/sql-select.html#SQL-FROM) | missing | 0 / 1 |
-| [FROM table_name *](https://www.postgresql.org/docs/18/sql-select.html#SQL-FROM) | missing | 0 / 1 |
-| [FROM ONLY ( table_name )](https://www.postgresql.org/docs/18/sql-select.html#SQL-FROM) | missing | 0 / 1 |
+| [FROM ONLY table_name](https://www.postgresql.org/docs/18/sql-select.html#SQL-FROM) | covered | 1 / 1 |
+| [FROM table_name *](https://www.postgresql.org/docs/18/sql-select.html#SQL-FROM) | covered | 1 / 1 |
+| [FROM ONLY ( table_name )](https://www.postgresql.org/docs/18/sql-select.html#SQL-FROM) | covered | 1 / 1 |
 | [FROM table_name [ AS ] alias](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-TABLE-ALIASES) | covered | 2 / 2 |
-| [FROM table_name [ AS ] alias ( column_alias [, ...] )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-TABLE-ALIASES) | missing | 0 / 2 |
-| [FROM … TABLESAMPLE SYSTEM ( argument )](https://www.postgresql.org/docs/18/sql-select.html#SQL-FROM) | missing | 0 / 2 |
-| [FROM … TABLESAMPLE BERNOULLI ( argument )](https://www.postgresql.org/docs/18/sql-select.html#SQL-FROM) | missing | 0 / 1 |
-| [FROM … TABLESAMPLE … REPEATABLE ( seed )](https://www.postgresql.org/docs/18/sql-select.html#SQL-FROM) | missing | 0 / 1 |
-| [FROM ( select ) [ AS ] alias](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-SUBQUERIES) | missing | 0 / 2 |
-| [FROM ( select ) without alias](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-SUBQUERIES) | missing | 0 / 1 |
-| [FROM ( select ) alias ( column_alias [, ...] )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-SUBQUERIES) | missing | 0 / 1 |
-| [FROM ( VALUES … ) alias ( column_alias [, ...] )](https://www.postgresql.org/docs/18/queries-values.html) | missing | 0 / 1 |
-| [FROM LATERAL ( select )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-LATERAL) | missing | 0 / 1 |
-| [FROM with_query_name [ [ AS ] alias ]](https://www.postgresql.org/docs/18/sql-select.html#SQL-FROM) | partial | 2 / 3 |
-| [FROM function_name ( argument [, ...] )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-TABLEFUNCTIONS) | missing | 0 / 2 |
-| [FROM function_name ( … ) [ AS ] alias [ ( column_alias [, ...] ) ]](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-TABLEFUNCTIONS) | missing | 0 / 3 |
-| [FROM function_name ( … ) WITH ORDINALITY](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-TABLEFUNCTIONS) | missing | 0 / 2 |
-| [FROM function_name ( … ) [ AS ] alias ( column_definition [, ...] )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-TABLEFUNCTIONS) | missing | 0 / 2 |
-| [FROM function_name ( … ) AS ( column_definition [, ...] )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-TABLEFUNCTIONS) | missing | 0 / 1 |
-| [FROM LATERAL function_name ( … )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-LATERAL) | missing | 0 / 1 |
-| [FROM ROWS FROM ( function_name ( … ) [, ...] )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-TABLEFUNCTIONS) | missing | 0 / 2 |
-| [FROM ROWS FROM ( function_name ( … ) AS ( column_definition [, ...] ) )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-TABLEFUNCTIONS) | missing | 0 / 1 |
-| [FROM ROWS FROM ( … ) WITH ORDINALITY](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-TABLEFUNCTIONS) | missing | 0 / 2 |
-| [FROM LATERAL ROWS FROM ( … )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-LATERAL) | missing | 0 / 1 |
-| [FROM from_item, from_item (comma list)](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-FROM) | missing | 0 / 2 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- FROM ONLY table_name: `CREATE VIEW st_v AS SELECT a FROM ONLY st_t;`
-- FROM table_name *: `CREATE VIEW st_v AS SELECT a FROM st_t *;`
-- FROM ONLY ( table_name ): `CREATE VIEW st_v AS SELECT a FROM ONLY (st_t);`
-- FROM table_name [ AS ] alias ( column_alias [, ...] ): `CREATE VIEW st_v AS SELECT x.p FROM st_t AS x (p);`
-- FROM table_name [ AS ] alias ( column_alias [, ...] ): `CREATE VIEW st_v AS SELECT x.q FROM st_t x (p, q);`
-- FROM … TABLESAMPLE SYSTEM ( argument ): `CREATE VIEW st_v AS SELECT a FROM st_t TABLESAMPLE SYSTEM (50);`
-- FROM … TABLESAMPLE SYSTEM ( argument ): `CREATE VIEW st_v AS SELECT x.a FROM st_t AS x TABLESAMPLE SYSTEM (50);`
-- FROM … TABLESAMPLE BERNOULLI ( argument ): `CREATE VIEW st_v AS SELECT a FROM st_t TABLESAMPLE BERNOULLI (50);`
-- FROM … TABLESAMPLE … REPEATABLE ( seed ): `CREATE VIEW st_v AS SELECT a FROM st_t TABLESAMPLE BERNOULLI (50) REPEATABLE (7);`
-- FROM ( select ) [ AS ] alias: `CREATE VIEW st_v AS SELECT s.a FROM (SELECT a FROM st_t) AS s;`
-- FROM ( select ) [ AS ] alias: `CREATE VIEW st_v AS SELECT s.a FROM (SELECT a FROM st_t) s;`
-- FROM ( select ) without alias: `CREATE VIEW st_v AS SELECT a FROM (SELECT a FROM st_t);`
-- FROM ( select ) alias ( column_alias [, ...] ): `CREATE VIEW st_v AS SELECT s.p FROM (SELECT a, b FROM st_t) AS s (p, q);`
-- FROM ( VALUES … ) alias ( column_alias [, ...] ): `CREATE VIEW st_v AS SELECT s.p FROM (VALUES (1, 'x'), (2, 'y')) AS s (p, q);`
-- FROM LATERAL ( select ): `CREATE VIEW st_v AS SELECT s.c FROM st_t, LATERAL (SELECT c FROM st_u WHERE st_u.a = st_t.a) AS s;`
-- FROM with_query_name [ [ AS ] alias ]: `CREATE VIEW st_v AS WITH w AS (SELECT a FROM st_t) SELECT x.p FROM w x (p);`
-- FROM function_name ( argument [, ...] ): `CREATE VIEW st_v AS SELECT * FROM generate_series(1, 3);`
-- FROM function_name ( argument [, ...] ): `CREATE VIEW st_v AS SELECT * FROM pg_catalog.generate_series(1, 3);`
-- FROM function_name ( … ) [ AS ] alias [ ( column_alias [, ...] ) ]: `CREATE VIEW st_v AS SELECT g FROM generate_series(1, 3) AS g;`
-- FROM function_name ( … ) [ AS ] alias [ ( column_alias [, ...] ) ]: `CREATE VIEW st_v AS SELECT g FROM generate_series(1, 3) g;`
-- FROM function_name ( … ) [ AS ] alias [ ( column_alias [, ...] ) ]: `CREATE VIEW st_v AS SELECT g.n FROM generate_series(1, 3) AS g (n);`
-- FROM function_name ( … ) WITH ORDINALITY: `CREATE VIEW st_v AS SELECT * FROM generate_series(1, 3) WITH ORDINALITY;`
-- FROM function_name ( … ) WITH ORDINALITY: `CREATE VIEW st_v AS SELECT g.n, g.o FROM generate_series(1, 3) WITH ORDINALITY AS g (n, o);`
-- FROM function_name ( … ) [ AS ] alias ( column_definition [, ...] ): `CREATE VIEW st_v AS SELECT r.x FROM json_to_record('{"x": 1}') AS r (x integer, y text);`
-- FROM function_name ( … ) [ AS ] alias ( column_definition [, ...] ): `CREATE VIEW st_v AS SELECT r.x FROM json_to_record('{"x": 1}') r (x integer);`
-- FROM function_name ( … ) AS ( column_definition [, ...] ): `CREATE VIEW st_v AS SELECT x FROM json_to_record('{"x": 1}') AS (x integer);`
-- FROM LATERAL function_name ( … ): `CREATE VIEW st_v AS SELECT g FROM st_t, LATERAL generate_series(1, st_t.a) AS g;`
-- FROM ROWS FROM ( function_name ( … ) [, ...] ): `CREATE VIEW st_v AS SELECT * FROM ROWS FROM (generate_series(1, 3));`
-- FROM ROWS FROM ( function_name ( … ) [, ...] ): `CREATE VIEW st_v AS SELECT * FROM ROWS FROM (generate_series(1, 3), generate_series(1, 2)) AS r (p, q);`
-- FROM ROWS FROM ( function_name ( … ) AS ( column_definition [, ...] ) ): `CREATE VIEW st_v AS SELECT * FROM ROWS FROM (json_to_record('{"x": 1}') AS (x integer), generate_series(1, 2));`
-- FROM ROWS FROM ( … ) WITH ORDINALITY: `CREATE VIEW st_v AS SELECT * FROM ROWS FROM (generate_series(1, 3)) WITH ORDINALITY;`
-- FROM ROWS FROM ( … ) WITH ORDINALITY: `CREATE VIEW st_v AS SELECT r.o FROM ROWS FROM (generate_series(1, 3)) WITH ORDINALITY AS r (n, o);`
-- FROM LATERAL ROWS FROM ( … ): `CREATE VIEW st_v AS SELECT r FROM st_t, LATERAL ROWS FROM (generate_series(1, st_t.a)) AS r;`
-- FROM from_item, from_item (comma list): `CREATE VIEW st_v AS SELECT st_t.a FROM st_t, st_u;`
-- FROM from_item, from_item (comma list): `CREATE VIEW st_v AS SELECT st_t.a FROM st_t, st_u, generate_series(1, 2) AS g;`
-
-</details>
+| [FROM table_name [ AS ] alias ( column_alias [, ...] )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-TABLE-ALIASES) | covered | 2 / 2 |
+| [FROM … TABLESAMPLE SYSTEM ( argument )](https://www.postgresql.org/docs/18/sql-select.html#SQL-FROM) | covered | 2 / 2 |
+| [FROM … TABLESAMPLE BERNOULLI ( argument )](https://www.postgresql.org/docs/18/sql-select.html#SQL-FROM) | covered | 1 / 1 |
+| [FROM … TABLESAMPLE … REPEATABLE ( seed )](https://www.postgresql.org/docs/18/sql-select.html#SQL-FROM) | covered | 1 / 1 |
+| [FROM ( select ) [ AS ] alias](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-SUBQUERIES) | covered | 2 / 2 |
+| [FROM ( select ) without alias](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-SUBQUERIES) | covered | 1 / 1 |
+| [FROM ( select ) alias ( column_alias [, ...] )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-SUBQUERIES) | covered | 1 / 1 |
+| [FROM ( VALUES … ) alias ( column_alias [, ...] )](https://www.postgresql.org/docs/18/queries-values.html) | covered | 1 / 1 |
+| [FROM LATERAL ( select )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-LATERAL) | covered | 1 / 1 |
+| [FROM with_query_name [ [ AS ] alias ]](https://www.postgresql.org/docs/18/sql-select.html#SQL-FROM) | covered | 3 / 3 |
+| [FROM function_name ( argument [, ...] )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-TABLEFUNCTIONS) | covered | 2 / 2 |
+| [FROM function_name ( … ) [ AS ] alias [ ( column_alias [, ...] ) ]](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-TABLEFUNCTIONS) | covered | 3 / 3 |
+| [FROM function_name ( … ) WITH ORDINALITY](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-TABLEFUNCTIONS) | covered | 2 / 2 |
+| [FROM function_name ( … ) [ AS ] alias ( column_definition [, ...] )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-TABLEFUNCTIONS) | covered | 2 / 2 |
+| [FROM function_name ( … ) AS ( column_definition [, ...] )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-TABLEFUNCTIONS) | covered | 1 / 1 |
+| [FROM LATERAL function_name ( … )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-LATERAL) | covered | 1 / 1 |
+| [FROM ROWS FROM ( function_name ( … ) [, ...] )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-TABLEFUNCTIONS) | covered | 2 / 2 |
+| [FROM ROWS FROM ( function_name ( … ) AS ( column_definition [, ...] ) )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-TABLEFUNCTIONS) | covered | 1 / 1 |
+| [FROM ROWS FROM ( … ) WITH ORDINALITY](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-TABLEFUNCTIONS) | covered | 2 / 2 |
+| [FROM LATERAL ROWS FROM ( … )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-LATERAL) | covered | 1 / 1 |
+| [FROM from_item, from_item (comma list)](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-FROM) | covered | 2 / 2 |
 
 ## Query: joins
 
@@ -3687,29 +3590,12 @@ Rejection probes: the dialect refuses 0 of 0.
 | [from_item RIGHT [ OUTER ] JOIN from_item](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-JOIN) | covered | 2 / 2 |
 | [from_item FULL [ OUTER ] JOIN from_item](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-JOIN) | covered | 2 / 2 |
 | [from_item CROSS JOIN from_item](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-JOIN) | covered | 1 / 1 |
-| [from_item join_type from_item USING ( join_column [, ...] )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-JOIN) | partial | 2 / 3 |
-| [from_item join_type from_item USING ( … ) AS join_using_alias](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-JOIN) | missing | 0 / 1 |
-| [from_item NATURAL join_type from_item](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-JOIN) | missing | 0 / 8 |
+| [from_item join_type from_item USING ( join_column [, ...] )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-JOIN) | covered | 3 / 3 |
+| [from_item join_type from_item USING ( … ) AS join_using_alias](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-JOIN) | covered | 1 / 1 |
+| [from_item NATURAL join_type from_item](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-JOIN) | covered | 8 / 8 |
 | [Chained joins](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-JOIN) | covered | 2 / 2 |
 | [( joined_table )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-JOIN) | covered | 2 / 2 |
-| [( joined_table ) [ AS ] alias [ ( column_alias [, ...] ) ]](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-TABLE-ALIASES) | missing | 0 / 2 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- from_item join_type from_item USING ( join_column [, ...] ): `CREATE VIEW st_v AS SELECT a FROM st_t JOIN (SELECT a, c AS b FROM st_u) AS s USING (a, b);`
-- from_item join_type from_item USING ( … ) AS join_using_alias: `CREATE VIEW st_v AS SELECT j.a FROM st_t JOIN st_u USING (a) AS j;`
-- from_item NATURAL join_type from_item: `CREATE VIEW st_v AS SELECT a FROM st_t NATURAL JOIN st_u;`
-- from_item NATURAL join_type from_item: `CREATE VIEW st_v AS SELECT a FROM st_t NATURAL INNER JOIN st_u;`
-- from_item NATURAL join_type from_item: `CREATE VIEW st_v AS SELECT a FROM st_t NATURAL LEFT JOIN st_u;`
-- from_item NATURAL join_type from_item: `CREATE VIEW st_v AS SELECT a FROM st_t NATURAL LEFT OUTER JOIN st_u;`
-- from_item NATURAL join_type from_item: `CREATE VIEW st_v AS SELECT a FROM st_t NATURAL RIGHT JOIN st_u;`
-- from_item NATURAL join_type from_item: `CREATE VIEW st_v AS SELECT a FROM st_t NATURAL RIGHT OUTER JOIN st_u;`
-- from_item NATURAL join_type from_item: `CREATE VIEW st_v AS SELECT a FROM st_t NATURAL FULL JOIN st_u;`
-- from_item NATURAL join_type from_item: `CREATE VIEW st_v AS SELECT a FROM st_t NATURAL FULL OUTER JOIN st_u;`
-- ( joined_table ) [ AS ] alias [ ( column_alias [, ...] ) ]: `CREATE VIEW st_v AS SELECT j.a FROM (st_t JOIN st_u USING (a)) AS j;`
-- ( joined_table ) [ AS ] alias [ ( column_alias [, ...] ) ]: `CREATE VIEW st_v AS SELECT j.p FROM (st_t JOIN st_u USING (a)) j (p, q, r);`
-
-</details>
+| [( joined_table ) [ AS ] alias [ ( column_alias [, ...] ) ]](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-TABLE-ALIASES) | covered | 2 / 2 |
 
 ## Query: WHERE, GROUP BY, HAVING, WINDOW
 
@@ -3718,57 +3604,28 @@ Rejection probes: the dialect refuses 0 of 0.
 | [WHERE condition](https://www.postgresql.org/docs/18/sql-select.html#SQL-WHERE) | covered | 1 / 1 |
 | [GROUP BY expression [, ...]](https://www.postgresql.org/docs/18/sql-select.html#SQL-GROUPBY) | covered | 3 / 3 |
 | [GROUP BY output column position or name](https://www.postgresql.org/docs/18/sql-select.html#SQL-GROUPBY) | covered | 2 / 2 |
-| [GROUP BY ALL](https://www.postgresql.org/docs/18/sql-select.html#SQL-GROUPBY) | missing | 0 / 1 |
-| [GROUP BY DISTINCT](https://www.postgresql.org/docs/18/sql-select.html#SQL-GROUPBY) | missing | 0 / 1 |
-| [GROUP BY ( )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-GROUPING-SETS) | missing | 0 / 1 |
-| [GROUP BY ( expression [, ...] )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-GROUPING-SETS) | missing | 0 / 1 |
-| [GROUP BY GROUPING SETS ( grouping_element [, ...] )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-GROUPING-SETS) | missing | 0 / 2 |
-| [GROUP BY ROLLUP ( … )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-GROUPING-SETS) | missing | 0 / 2 |
-| [GROUP BY CUBE ( … )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-GROUPING-SETS) | missing | 0 / 2 |
-| [GROUP BY nested grouping elements](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-GROUPING-SETS) | missing | 0 / 2 |
+| [GROUP BY ALL](https://www.postgresql.org/docs/18/sql-select.html#SQL-GROUPBY) | covered | 1 / 1 |
+| [GROUP BY DISTINCT](https://www.postgresql.org/docs/18/sql-select.html#SQL-GROUPBY) | covered | 1 / 1 |
+| [GROUP BY ( )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-GROUPING-SETS) | covered | 1 / 1 |
+| [GROUP BY ( expression [, ...] )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-GROUPING-SETS) | covered | 1 / 1 |
+| [GROUP BY GROUPING SETS ( grouping_element [, ...] )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-GROUPING-SETS) | covered | 2 / 2 |
+| [GROUP BY ROLLUP ( … )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-GROUPING-SETS) | covered | 2 / 2 |
+| [GROUP BY CUBE ( … )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-GROUPING-SETS) | covered | 2 / 2 |
+| [GROUP BY nested grouping elements](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-GROUPING-SETS) | covered | 2 / 2 |
 | [HAVING condition](https://www.postgresql.org/docs/18/sql-select.html#SQL-HAVING) | covered | 2 / 2 |
-| [WINDOW window_name AS ( window_definition ) [, ...]](https://www.postgresql.org/docs/18/sql-select.html#SQL-WINDOW) | missing | 0 / 2 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- GROUP BY ALL: `CREATE VIEW st_v AS SELECT a FROM st_t GROUP BY ALL a;`
-- GROUP BY DISTINCT: `CREATE VIEW st_v AS SELECT a, b FROM st_t GROUP BY DISTINCT ROLLUP (a, b), ROLLUP (a);`
-- GROUP BY ( ): `CREATE VIEW st_v AS SELECT count(*) FROM st_t GROUP BY ();`
-- GROUP BY ( expression [, ...] ): `CREATE VIEW st_v AS SELECT a, b FROM st_t GROUP BY (a, b);`
-- GROUP BY GROUPING SETS ( grouping_element [, ...] ): `CREATE VIEW st_v AS SELECT a, b FROM st_t GROUP BY GROUPING SETS (a, b);`
-- GROUP BY GROUPING SETS ( grouping_element [, ...] ): `CREATE VIEW st_v AS SELECT a, b FROM st_t GROUP BY GROUPING SETS ((a), (a, b), ());`
-- GROUP BY ROLLUP ( … ): `CREATE VIEW st_v AS SELECT a, b FROM st_t GROUP BY ROLLUP (a, b);`
-- GROUP BY ROLLUP ( … ): `CREATE VIEW st_v AS SELECT a, b FROM st_t GROUP BY ROLLUP (a, (a, b));`
-- GROUP BY CUBE ( … ): `CREATE VIEW st_v AS SELECT a, b FROM st_t GROUP BY CUBE (a, b);`
-- GROUP BY CUBE ( … ): `CREATE VIEW st_v AS SELECT a, b FROM st_t GROUP BY CUBE ((a, b));`
-- GROUP BY nested grouping elements: `CREATE VIEW st_v AS SELECT a, b FROM st_t GROUP BY a, CUBE (b), GROUPING SETS ((a), ());`
-- GROUP BY nested grouping elements: `CREATE VIEW st_v AS SELECT a, b FROM st_t GROUP BY GROUPING SETS (a, ROLLUP (b), CUBE (a, b), GROUPING SETS (b));`
-- WINDOW window_name AS ( window_definition ) [, ...]: `CREATE VIEW st_v AS SELECT sum(a) OVER w FROM st_t WINDOW w AS (PARTITION BY b ORDER BY a);`
-- WINDOW window_name AS ( window_definition ) [, ...]: `CREATE VIEW st_v AS SELECT sum(a) OVER w2 FROM st_t WINDOW w1 AS (PARTITION BY b), w2 AS (w1 ORDER BY a);`
-
-</details>
+| [WINDOW window_name AS ( window_definition ) [, ...]](https://www.postgresql.org/docs/18/sql-select.html#SQL-WINDOW) | covered | 2 / 2 |
 
 ## Query: set operations
 
 | Form | Status | Parsed |
 | ---- | ------ | ------ |
-| [select UNION [ ALL \| DISTINCT ] select](https://www.postgresql.org/docs/18/sql-select.html#SQL-UNION) | partial | 2 / 3 |
-| [select INTERSECT [ ALL \| DISTINCT ] select](https://www.postgresql.org/docs/18/sql-select.html#SQL-INTERSECT) | partial | 2 / 3 |
-| [select EXCEPT [ ALL \| DISTINCT ] select](https://www.postgresql.org/docs/18/sql-select.html#SQL-EXCEPT) | partial | 2 / 3 |
+| [select UNION [ ALL \| DISTINCT ] select](https://www.postgresql.org/docs/18/sql-select.html#SQL-UNION) | covered | 3 / 3 |
+| [select INTERSECT [ ALL \| DISTINCT ] select](https://www.postgresql.org/docs/18/sql-select.html#SQL-INTERSECT) | covered | 3 / 3 |
+| [select EXCEPT [ ALL \| DISTINCT ] select](https://www.postgresql.org/docs/18/sql-select.html#SQL-EXCEPT) | covered | 3 / 3 |
 | [Chained set operations](https://www.postgresql.org/docs/18/queries-union.html) | covered | 1 / 1 |
 | [Set operation with parenthesized operands](https://www.postgresql.org/docs/18/queries-union.html) | covered | 3 / 3 |
-| [Set operation with VALUES and TABLE operands](https://www.postgresql.org/docs/18/queries-union.html) | missing | 0 / 2 |
+| [Set operation with VALUES and TABLE operands](https://www.postgresql.org/docs/18/queries-union.html) | covered | 2 / 2 |
 | [Set operation followed by ORDER BY / LIMIT](https://www.postgresql.org/docs/18/sql-select.html#SQL-UNION) | covered | 1 / 1 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- select UNION [ ALL \| DISTINCT ] select: `CREATE VIEW st_v AS SELECT a FROM st_t UNION DISTINCT SELECT a FROM st_u;`
-- select INTERSECT [ ALL \| DISTINCT ] select: `CREATE VIEW st_v AS SELECT a FROM st_t INTERSECT DISTINCT SELECT a FROM st_u;`
-- select EXCEPT [ ALL \| DISTINCT ] select: `CREATE VIEW st_v AS SELECT a FROM st_t EXCEPT DISTINCT SELECT a FROM st_u;`
-- Set operation with VALUES and TABLE operands: `CREATE VIEW st_v AS SELECT a FROM st_t UNION VALUES (1);`
-- Set operation with VALUES and TABLE operands: `CREATE VIEW st_v AS TABLE st_t UNION TABLE st_t;`
-
-</details>
 
 ## Query: ORDER BY, LIMIT, OFFSET, FETCH
 
@@ -3777,68 +3634,28 @@ Rejection probes: the dialect refuses 0 of 0.
 | [ORDER BY expression](https://www.postgresql.org/docs/18/sql-select.html#SQL-ORDERBY) | covered | 3 / 3 |
 | [ORDER BY output column position or name](https://www.postgresql.org/docs/18/sql-select.html#SQL-ORDERBY) | covered | 2 / 2 |
 | [ORDER BY … ASC \| DESC](https://www.postgresql.org/docs/18/sql-select.html#SQL-ORDERBY) | covered | 2 / 2 |
-| [ORDER BY … USING operator](https://www.postgresql.org/docs/18/sql-select.html#SQL-ORDERBY) | missing | 0 / 3 |
-| [ORDER BY … NULLS { FIRST \| LAST }](https://www.postgresql.org/docs/18/sql-select.html#SQL-ORDERBY) | partial | 3 / 4 |
-| [LIMIT count](https://www.postgresql.org/docs/18/sql-select.html#SQL-LIMIT) | partial | 1 / 2 |
-| [LIMIT ALL](https://www.postgresql.org/docs/18/sql-select.html#SQL-LIMIT) | missing | 0 / 1 |
-| [OFFSET start [ ROW \| ROWS ]](https://www.postgresql.org/docs/18/sql-select.html#SQL-LIMIT) | partial | 1 / 3 |
+| [ORDER BY … USING operator](https://www.postgresql.org/docs/18/sql-select.html#SQL-ORDERBY) | covered | 3 / 3 |
+| [ORDER BY … NULLS { FIRST \| LAST }](https://www.postgresql.org/docs/18/sql-select.html#SQL-ORDERBY) | covered | 4 / 4 |
+| [LIMIT count](https://www.postgresql.org/docs/18/sql-select.html#SQL-LIMIT) | covered | 2 / 2 |
+| [LIMIT ALL](https://www.postgresql.org/docs/18/sql-select.html#SQL-LIMIT) | covered | 1 / 1 |
+| [OFFSET start [ ROW \| ROWS ]](https://www.postgresql.org/docs/18/sql-select.html#SQL-LIMIT) | covered | 3 / 3 |
 | [LIMIT … OFFSET … (either order)](https://www.postgresql.org/docs/18/sql-select.html#SQL-LIMIT) | covered | 2 / 2 |
-| [FETCH { FIRST \| NEXT } [ count ] { ROW \| ROWS } ONLY](https://www.postgresql.org/docs/18/sql-select.html#SQL-LIMIT) | missing | 0 / 7 |
-| [FETCH … WITH TIES](https://www.postgresql.org/docs/18/sql-select.html#SQL-LIMIT) | missing | 0 / 2 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- ORDER BY … USING operator: `CREATE VIEW st_v AS SELECT a FROM st_t ORDER BY a USING <;`
-- ORDER BY … USING operator: `CREATE VIEW st_v AS SELECT a FROM st_t ORDER BY a USING >;`
-- ORDER BY … USING operator: `CREATE VIEW st_v AS SELECT a FROM st_t ORDER BY a USING OPERATOR(pg_catalog.<);`
-- ORDER BY … NULLS { FIRST \| LAST }: `CREATE VIEW st_v AS SELECT a FROM st_t ORDER BY a USING < NULLS FIRST;`
-- LIMIT count: `CREATE VIEW st_v AS SELECT a FROM st_t LIMIT (1 + 1);`
-- LIMIT ALL: `CREATE VIEW st_v AS SELECT a FROM st_t LIMIT ALL;`
-- OFFSET start [ ROW \| ROWS ]: `CREATE VIEW st_v AS SELECT a FROM st_t OFFSET 1 ROW;`
-- OFFSET start [ ROW \| ROWS ]: `CREATE VIEW st_v AS SELECT a FROM st_t OFFSET 1 ROWS;`
-- FETCH { FIRST \| NEXT } [ count ] { ROW \| ROWS } ONLY: `CREATE VIEW st_v AS SELECT a FROM st_t FETCH FIRST 2 ROWS ONLY;`
-- FETCH { FIRST \| NEXT } [ count ] { ROW \| ROWS } ONLY: `CREATE VIEW st_v AS SELECT a FROM st_t FETCH NEXT 2 ROWS ONLY;`
-- FETCH { FIRST \| NEXT } [ count ] { ROW \| ROWS } ONLY: `CREATE VIEW st_v AS SELECT a FROM st_t FETCH FIRST 1 ROW ONLY;`
-- FETCH { FIRST \| NEXT } [ count ] { ROW \| ROWS } ONLY: `CREATE VIEW st_v AS SELECT a FROM st_t FETCH FIRST ROW ONLY;`
-- FETCH { FIRST \| NEXT } [ count ] { ROW \| ROWS } ONLY: `CREATE VIEW st_v AS SELECT a FROM st_t FETCH NEXT ROWS ONLY;`
-- FETCH { FIRST \| NEXT } [ count ] { ROW \| ROWS } ONLY: `CREATE VIEW st_v AS SELECT a FROM st_t OFFSET 1 ROWS FETCH FIRST 1 ROW ONLY;`
-- FETCH { FIRST \| NEXT } [ count ] { ROW \| ROWS } ONLY: `CREATE VIEW st_v AS SELECT a FROM st_t FETCH FIRST (1 + 1) ROWS ONLY;`
-- FETCH … WITH TIES: `CREATE VIEW st_v AS SELECT a FROM st_t ORDER BY a FETCH FIRST 1 ROWS WITH TIES;`
-- FETCH … WITH TIES: `CREATE VIEW st_v AS SELECT a FROM st_t ORDER BY a FETCH NEXT ROW WITH TIES;`
-
-</details>
+| [FETCH { FIRST \| NEXT } [ count ] { ROW \| ROWS } ONLY](https://www.postgresql.org/docs/18/sql-select.html#SQL-LIMIT) | covered | 7 / 7 |
+| [FETCH … WITH TIES](https://www.postgresql.org/docs/18/sql-select.html#SQL-LIMIT) | covered | 2 / 2 |
 
 ## Query: locking clause
 
 | Form | Status | Parsed |
 | ---- | ------ | ------ |
-| [FOR UPDATE](https://www.postgresql.org/docs/18/sql-select.html#SQL-FOR-UPDATE-SHARE) | missing | 0 / 1 |
-| [FOR NO KEY UPDATE](https://www.postgresql.org/docs/18/sql-select.html#SQL-FOR-UPDATE-SHARE) | missing | 0 / 1 |
-| [FOR SHARE](https://www.postgresql.org/docs/18/sql-select.html#SQL-FOR-UPDATE-SHARE) | missing | 0 / 1 |
-| [FOR KEY SHARE](https://www.postgresql.org/docs/18/sql-select.html#SQL-FOR-UPDATE-SHARE) | missing | 0 / 1 |
-| [FOR lock_strength OF from_reference [, ...]](https://www.postgresql.org/docs/18/sql-select.html#SQL-FOR-UPDATE-SHARE) | missing | 0 / 2 |
-| [FOR lock_strength … NOWAIT](https://www.postgresql.org/docs/18/sql-select.html#SQL-FOR-UPDATE-SHARE) | missing | 0 / 2 |
-| [FOR lock_strength … SKIP LOCKED](https://www.postgresql.org/docs/18/sql-select.html#SQL-FOR-UPDATE-SHARE) | missing | 0 / 2 |
-| [Several locking clauses](https://www.postgresql.org/docs/18/sql-select.html#SQL-FOR-UPDATE-SHARE) | missing | 0 / 1 |
-| [Locking clause after LIMIT / OFFSET](https://www.postgresql.org/docs/18/sql-select.html#SQL-FOR-UPDATE-SHARE) | missing | 0 / 2 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- FOR UPDATE: `SELECT a FROM st_t FOR UPDATE;`
-- FOR NO KEY UPDATE: `SELECT a FROM st_t FOR NO KEY UPDATE;`
-- FOR SHARE: `SELECT a FROM st_t FOR SHARE;`
-- FOR KEY SHARE: `SELECT a FROM st_t FOR KEY SHARE;`
-- FOR lock_strength OF from_reference [, ...]: `SELECT st_t.a FROM st_t, st_u FOR UPDATE OF st_t;`
-- FOR lock_strength OF from_reference [, ...]: `SELECT x.a FROM st_t AS x, st_u FOR SHARE OF x, st_u;`
-- FOR lock_strength … NOWAIT: `SELECT a FROM st_t FOR UPDATE NOWAIT;`
-- FOR lock_strength … NOWAIT: `SELECT st_t.a FROM st_t, st_u FOR SHARE OF st_t NOWAIT;`
-- FOR lock_strength … SKIP LOCKED: `SELECT a FROM st_t FOR UPDATE SKIP LOCKED;`
-- FOR lock_strength … SKIP LOCKED: `SELECT a FROM st_t FOR KEY SHARE SKIP LOCKED;`
-- Several locking clauses: `SELECT st_t.a FROM st_t, st_u FOR UPDATE OF st_t FOR SHARE OF st_u NOWAIT;`
-- Locking clause after LIMIT / OFFSET: `SELECT a FROM st_t ORDER BY a LIMIT 1 FOR UPDATE;`
-- Locking clause after LIMIT / OFFSET: `SELECT a FROM st_t FOR UPDATE LIMIT 1;`
-
-</details>
+| [FOR UPDATE](https://www.postgresql.org/docs/18/sql-select.html#SQL-FOR-UPDATE-SHARE) | covered | 1 / 1 |
+| [FOR NO KEY UPDATE](https://www.postgresql.org/docs/18/sql-select.html#SQL-FOR-UPDATE-SHARE) | covered | 1 / 1 |
+| [FOR SHARE](https://www.postgresql.org/docs/18/sql-select.html#SQL-FOR-UPDATE-SHARE) | covered | 1 / 1 |
+| [FOR KEY SHARE](https://www.postgresql.org/docs/18/sql-select.html#SQL-FOR-UPDATE-SHARE) | covered | 1 / 1 |
+| [FOR lock_strength OF from_reference [, ...]](https://www.postgresql.org/docs/18/sql-select.html#SQL-FOR-UPDATE-SHARE) | covered | 2 / 2 |
+| [FOR lock_strength … NOWAIT](https://www.postgresql.org/docs/18/sql-select.html#SQL-FOR-UPDATE-SHARE) | covered | 2 / 2 |
+| [FOR lock_strength … SKIP LOCKED](https://www.postgresql.org/docs/18/sql-select.html#SQL-FOR-UPDATE-SHARE) | covered | 2 / 2 |
+| [Several locking clauses](https://www.postgresql.org/docs/18/sql-select.html#SQL-FOR-UPDATE-SHARE) | covered | 1 / 1 |
+| [Locking clause after LIMIT / OFFSET](https://www.postgresql.org/docs/18/sql-select.html#SQL-FOR-UPDATE-SHARE) | covered | 2 / 2 |
 
 ## Query: WITH
 
@@ -3846,87 +3663,35 @@ Rejection probes: the dialect refuses 0 of 0.
 | ---- | ------ | ------ |
 | [WITH with_query [, ...]](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-SELECT) | covered | 2 / 2 |
 | [with_query_name ( column_name [, ...] )](https://www.postgresql.org/docs/18/sql-select.html#SQL-WITH) | covered | 1 / 1 |
-| [with_query AS ( values )](https://www.postgresql.org/docs/18/sql-select.html#SQL-WITH) | missing | 0 / 1 |
-| [with_query AS MATERIALIZED](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-CTE-MATERIALIZATION) | missing | 0 / 1 |
-| [with_query AS NOT MATERIALIZED](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-CTE-MATERIALIZATION) | missing | 0 / 1 |
-| [WITH RECURSIVE](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-RECURSIVE) | missing | 0 / 2 |
-| [WITH RECURSIVE … SEARCH DEPTH FIRST BY … SET …](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-SEARCH) | missing | 0 / 1 |
-| [WITH RECURSIVE … SEARCH BREADTH FIRST BY … SET …](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-SEARCH) | missing | 0 / 1 |
-| [WITH RECURSIVE … CYCLE … SET … USING …](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-CYCLE) | missing | 0 / 2 |
-| [WITH RECURSIVE … CYCLE … SET … TO … DEFAULT … USING …](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-CYCLE) | missing | 0 / 1 |
-| [WITH RECURSIVE … SEARCH … CYCLE …](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-CYCLE) | missing | 0 / 1 |
-| [WITH in a subquery](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-SELECT) | missing | 0 / 1 |
-| [WITH … AS ( INSERT … )](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-MODIFYING) | missing | 0 / 2 |
-| [WITH … AS ( UPDATE … )](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-MODIFYING) | missing | 0 / 1 |
-| [WITH … AS ( DELETE … )](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-MODIFYING) | missing | 0 / 1 |
-| [WITH … AS ( MERGE … )](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-MODIFYING) | missing | 0 / 1 |
-| [WITH RECURSIVE with a data-modifying statement](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-MODIFYING) | missing | 0 / 1 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- with_query AS ( values ): `CREATE VIEW st_v AS WITH w (p) AS (VALUES (1), (2)) SELECT p FROM w;`
-- with_query AS MATERIALIZED: `CREATE VIEW st_v AS WITH w AS MATERIALIZED (SELECT a FROM st_t) SELECT a FROM w;`
-- with_query AS NOT MATERIALIZED: `CREATE VIEW st_v AS WITH w AS NOT MATERIALIZED (SELECT a FROM st_t) SELECT a FROM w;`
-- WITH RECURSIVE: `CREATE VIEW st_v AS WITH RECURSIVE r (n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM r WHERE n < 3) SELECT n FROM r;`
-- WITH RECURSIVE: `CREATE VIEW st_v AS WITH RECURSIVE r (n) AS (VALUES (1) UNION SELECT n + 1 FROM r WHERE n < 3) SELECT n FROM r;`
-- WITH RECURSIVE … SEARCH DEPTH FIRST BY … SET …: `CREATE VIEW st_v AS WITH RECURSIVE r (id) AS (SELECT id FROM st_tree WHERE parent IS NULL UNION ALL SELECT t.id FROM st_tree AS t JOIN r ON t.parent = r.id) SEARCH DEPTH FIRST BY id SET ord SELECT id FROM r ORDER BY ord;`
-- WITH RECURSIVE … SEARCH BREADTH FIRST BY … SET …: `CREATE VIEW st_v AS WITH RECURSIVE r (id, parent) AS (SELECT id, parent FROM st_tree WHERE parent IS NULL UNION ALL SELECT t.id, t.parent FROM st_tree AS t JOIN r ON t.parent = r.id) SEARCH BREADTH FIRST BY id, parent SET ord SELECT id FROM r ORDER BY ord;`
-- WITH RECURSIVE … CYCLE … SET … USING …: `CREATE VIEW st_v AS WITH RECURSIVE r (id) AS (SELECT id FROM st_tree UNION ALL SELECT t.id FROM st_tree AS t JOIN r ON t.parent = r.id) CYCLE id SET seen USING path SELECT id FROM r;`
-- WITH RECURSIVE … CYCLE … SET … USING …: `CREATE VIEW st_v AS WITH RECURSIVE r (id, parent) AS (SELECT id, parent FROM st_tree UNION ALL SELECT t.id, t.parent FROM st_tree AS t JOIN r ON t.parent = r.id) CYCLE id, parent SET seen USING path SELECT id FROM r;`
-- WITH RECURSIVE … CYCLE … SET … TO … DEFAULT … USING …: `CREATE VIEW st_v AS WITH RECURSIVE r (id) AS (SELECT id FROM st_tree UNION ALL SELECT t.id FROM st_tree AS t JOIN r ON t.parent = r.id) CYCLE id SET seen TO 'Y' DEFAULT 'N' USING path SELECT id FROM r;`
-- WITH RECURSIVE … SEARCH … CYCLE …: `CREATE VIEW st_v AS WITH RECURSIVE r (id) AS (SELECT id FROM st_tree UNION ALL SELECT t.id FROM st_tree AS t JOIN r ON t.parent = r.id) SEARCH DEPTH FIRST BY id SET ord CYCLE id SET seen USING path SELECT id FROM r;`
-- WITH in a subquery: `CREATE VIEW st_v AS SELECT s.a FROM (WITH w AS (SELECT a FROM st_t) SELECT a FROM w) AS s;`
-- WITH … AS ( INSERT … ): `WITH w AS (INSERT INTO st_t VALUES (1, 'x') RETURNING a) SELECT a FROM w;`
-- WITH … AS ( INSERT … ): `WITH w AS (INSERT INTO st_t VALUES (1, 'x')) SELECT 1 AS st_done;`
-- WITH … AS ( UPDATE … ): `WITH w AS (UPDATE st_t SET b = 'z' RETURNING a) SELECT a FROM w;`
-- WITH … AS ( DELETE … ): `WITH w AS (DELETE FROM st_t RETURNING a) SELECT a FROM w;`
-- WITH … AS ( MERGE … ): `WITH w AS (MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN MATCHED THEN DELETE RETURNING st_t.a) SELECT a FROM w;`
-- WITH RECURSIVE with a data-modifying statement: `WITH RECURSIVE r (n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM r WHERE n < 3) INSERT INTO st_t (a) SELECT n FROM r;`
-
-</details>
+| [with_query AS ( values )](https://www.postgresql.org/docs/18/sql-select.html#SQL-WITH) | covered | 1 / 1 |
+| [with_query AS MATERIALIZED](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-CTE-MATERIALIZATION) | covered | 1 / 1 |
+| [with_query AS NOT MATERIALIZED](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-CTE-MATERIALIZATION) | covered | 1 / 1 |
+| [WITH RECURSIVE](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-RECURSIVE) | covered | 2 / 2 |
+| [WITH RECURSIVE … SEARCH DEPTH FIRST BY … SET …](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-SEARCH) | covered | 1 / 1 |
+| [WITH RECURSIVE … SEARCH BREADTH FIRST BY … SET …](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-SEARCH) | covered | 1 / 1 |
+| [WITH RECURSIVE … CYCLE … SET … USING …](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-CYCLE) | covered | 2 / 2 |
+| [WITH RECURSIVE … CYCLE … SET … TO … DEFAULT … USING …](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-CYCLE) | covered | 1 / 1 |
+| [WITH RECURSIVE … SEARCH … CYCLE …](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-CYCLE) | covered | 1 / 1 |
+| [WITH in a subquery](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-SELECT) | covered | 1 / 1 |
+| [WITH … AS ( INSERT … )](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-MODIFYING) | covered | 2 / 2 |
+| [WITH … AS ( UPDATE … )](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-MODIFYING) | covered | 1 / 1 |
+| [WITH … AS ( DELETE … )](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-MODIFYING) | covered | 1 / 1 |
+| [WITH … AS ( MERGE … )](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-MODIFYING) | covered | 1 / 1 |
+| [WITH RECURSIVE with a data-modifying statement](https://www.postgresql.org/docs/18/queries-with.html#QUERIES-WITH-MODIFYING) | covered | 1 / 1 |
 
 ## Query: VALUES, TABLE and SELECT INTO
 
 | Form | Status | Parsed |
 | ---- | ------ | ------ |
-| [VALUES ( expression [, ...] ) [, ...] as a query](https://www.postgresql.org/docs/18/sql-values.html) | missing | 0 / 2 |
-| [VALUES … ORDER BY](https://www.postgresql.org/docs/18/sql-values.html) | missing | 0 / 3 |
-| [VALUES … LIMIT / OFFSET](https://www.postgresql.org/docs/18/sql-values.html) | missing | 0 / 4 |
-| [VALUES … FETCH { FIRST \| NEXT } … ONLY](https://www.postgresql.org/docs/18/sql-values.html) | missing | 0 / 2 |
-| [TABLE [ ONLY ] table_name [ * ] as a query](https://www.postgresql.org/docs/18/sql-select.html#SQL-TABLE) | missing | 0 / 3 |
-| [SELECT … INTO [ TABLE ] new_table](https://www.postgresql.org/docs/18/sql-selectinto.html) | missing | 0 / 2 |
-| [SELECT … INTO { TEMPORARY \| TEMP } [ TABLE ] new_table](https://www.postgresql.org/docs/18/sql-selectinto.html) | missing | 0 / 3 |
-| [SELECT … INTO UNLOGGED [ TABLE ] new_table](https://www.postgresql.org/docs/18/sql-selectinto.html) | missing | 0 / 2 |
-| [SELECT … INTO with other clauses](https://www.postgresql.org/docs/18/sql-selectinto.html) | missing | 0 / 3 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- VALUES ( expression [, ...] ) [, ...] as a query: `CREATE VIEW st_v AS VALUES (1, 'x');`
-- VALUES ( expression [, ...] ) [, ...] as a query: `CREATE VIEW st_v AS VALUES (1, 'x'), (2, 'y');`
-- VALUES … ORDER BY: `CREATE VIEW st_v AS VALUES (1), (2) ORDER BY 1;`
-- VALUES … ORDER BY: `CREATE VIEW st_v AS VALUES (1), (2) ORDER BY column1 DESC;`
-- VALUES … ORDER BY: `CREATE VIEW st_v AS VALUES (1), (2) ORDER BY 1 USING >;`
-- VALUES … LIMIT / OFFSET: `CREATE VIEW st_v AS VALUES (1), (2) LIMIT 1;`
-- VALUES … LIMIT / OFFSET: `CREATE VIEW st_v AS VALUES (1), (2) LIMIT ALL;`
-- VALUES … LIMIT / OFFSET: `CREATE VIEW st_v AS VALUES (1), (2) OFFSET 1;`
-- VALUES … LIMIT / OFFSET: `CREATE VIEW st_v AS VALUES (1), (2) OFFSET 1 ROWS;`
-- VALUES … FETCH { FIRST \| NEXT } … ONLY: `CREATE VIEW st_v AS VALUES (1), (2) FETCH FIRST 1 ROW ONLY;`
-- VALUES … FETCH { FIRST \| NEXT } … ONLY: `CREATE VIEW st_v AS VALUES (1), (2) FETCH NEXT 1 ROWS ONLY;`
-- TABLE [ ONLY ] table_name [ * ] as a query: `CREATE VIEW st_v AS TABLE st_t;`
-- TABLE [ ONLY ] table_name [ * ] as a query: `CREATE VIEW st_v AS TABLE ONLY st_t;`
-- TABLE [ ONLY ] table_name [ * ] as a query: `CREATE VIEW st_v AS TABLE st_t *;`
-- SELECT … INTO [ TABLE ] new_table: `SELECT a INTO st_new FROM st_t;`
-- SELECT … INTO [ TABLE ] new_table: `SELECT a INTO TABLE st_new FROM st_t;`
-- SELECT … INTO { TEMPORARY \| TEMP } [ TABLE ] new_table: `SELECT a INTO TEMPORARY st_new FROM st_t;`
-- SELECT … INTO { TEMPORARY \| TEMP } [ TABLE ] new_table: `SELECT a INTO TEMP st_new FROM st_t;`
-- SELECT … INTO { TEMPORARY \| TEMP } [ TABLE ] new_table: `SELECT a INTO TEMPORARY TABLE st_new FROM st_t;`
-- SELECT … INTO UNLOGGED [ TABLE ] new_table: `SELECT a INTO UNLOGGED st_new FROM st_t;`
-- SELECT … INTO UNLOGGED [ TABLE ] new_table: `SELECT a INTO UNLOGGED TABLE st_new FROM st_t;`
-- SELECT … INTO with other clauses: `SELECT DISTINCT a INTO st_new FROM st_t WHERE a > 0 ORDER BY a LIMIT 1;`
-- SELECT … INTO with other clauses: `WITH w AS (SELECT a FROM st_t) SELECT a INTO st_new FROM w;`
-- SELECT … INTO with other clauses: `SELECT * INTO st_new FROM st_t;`
-
-</details>
+| [VALUES ( expression [, ...] ) [, ...] as a query](https://www.postgresql.org/docs/18/sql-values.html) | covered | 2 / 2 |
+| [VALUES … ORDER BY](https://www.postgresql.org/docs/18/sql-values.html) | covered | 3 / 3 |
+| [VALUES … LIMIT / OFFSET](https://www.postgresql.org/docs/18/sql-values.html) | covered | 4 / 4 |
+| [VALUES … FETCH { FIRST \| NEXT } … ONLY](https://www.postgresql.org/docs/18/sql-values.html) | covered | 2 / 2 |
+| [TABLE [ ONLY ] table_name [ * ] as a query](https://www.postgresql.org/docs/18/sql-select.html#SQL-TABLE) | covered | 3 / 3 |
+| [SELECT … INTO [ TABLE ] new_table](https://www.postgresql.org/docs/18/sql-selectinto.html) | covered | 2 / 2 |
+| [SELECT … INTO { TEMPORARY \| TEMP } [ TABLE ] new_table](https://www.postgresql.org/docs/18/sql-selectinto.html) | covered | 3 / 3 |
+| [SELECT … INTO UNLOGGED [ TABLE ] new_table](https://www.postgresql.org/docs/18/sql-selectinto.html) | covered | 2 / 2 |
+| [SELECT … INTO with other clauses](https://www.postgresql.org/docs/18/sql-selectinto.html) | covered | 3 / 3 |
 
 ## INSERT
 
@@ -3935,60 +3700,30 @@ Rejection probes: the dialect refuses 0 of 0.
 | [INSERT INTO table_name VALUES ( … )](https://www.postgresql.org/docs/18/sql-insert.html) | covered | 2 / 2 |
 | [INSERT … VALUES ( … ), ( … )](https://www.postgresql.org/docs/18/sql-insert.html) | covered | 1 / 1 |
 | [INSERT INTO table_name ( column_name [, ...] )](https://www.postgresql.org/docs/18/sql-insert.html) | covered | 2 / 2 |
-| [INSERT INTO table_name AS alias](https://www.postgresql.org/docs/18/sql-insert.html) | missing | 0 / 2 |
-| [INSERT column with subfield or subscript](https://www.postgresql.org/docs/18/sql-insert.html) | missing | 0 / 2 |
+| [INSERT INTO table_name AS alias](https://www.postgresql.org/docs/18/sql-insert.html) | covered | 2 / 2 |
+| [INSERT column with subfield or subscript](https://www.postgresql.org/docs/18/sql-insert.html) | covered | 2 / 2 |
 | [INSERT … VALUES ( DEFAULT )](https://www.postgresql.org/docs/18/sql-insert.html) | covered | 2 / 2 |
 | [INSERT … DEFAULT VALUES](https://www.postgresql.org/docs/18/sql-insert.html) | covered | 1 / 1 |
-| [INSERT … query](https://www.postgresql.org/docs/18/sql-insert.html) | partial | 4 / 5 |
+| [INSERT … query](https://www.postgresql.org/docs/18/sql-insert.html) | covered | 5 / 5 |
 | [INSERT … OVERRIDING SYSTEM VALUE](https://www.postgresql.org/docs/18/sql-insert.html) | covered | 1 / 1 |
 | [INSERT … OVERRIDING USER VALUE](https://www.postgresql.org/docs/18/sql-insert.html) | covered | 2 / 2 |
-| [WITH … INSERT](https://www.postgresql.org/docs/18/sql-insert.html) | missing | 0 / 2 |
+| [WITH … INSERT](https://www.postgresql.org/docs/18/sql-insert.html) | covered | 2 / 2 |
 | [ON CONFLICT DO NOTHING (no conflict target)](https://www.postgresql.org/docs/18/sql-insert.html#SQL-ON-CONFLICT) | covered | 1 / 1 |
 | [ON CONFLICT ( index_column_name [, ...] )](https://www.postgresql.org/docs/18/sql-insert.html#SQL-ON-CONFLICT) | covered | 1 / 1 |
-| [ON CONFLICT ( ( index_expression ) )](https://www.postgresql.org/docs/18/sql-insert.html#SQL-ON-CONFLICT) | missing | 0 / 1 |
-| [ON CONFLICT ( … COLLATE collation )](https://www.postgresql.org/docs/18/sql-insert.html#SQL-ON-CONFLICT) | missing | 0 / 1 |
-| [ON CONFLICT ( … opclass )](https://www.postgresql.org/docs/18/sql-insert.html#SQL-ON-CONFLICT) | missing | 0 / 2 |
+| [ON CONFLICT ( ( index_expression ) )](https://www.postgresql.org/docs/18/sql-insert.html#SQL-ON-CONFLICT) | covered | 1 / 1 |
+| [ON CONFLICT ( … COLLATE collation )](https://www.postgresql.org/docs/18/sql-insert.html#SQL-ON-CONFLICT) | covered | 1 / 1 |
+| [ON CONFLICT ( … opclass )](https://www.postgresql.org/docs/18/sql-insert.html#SQL-ON-CONFLICT) | covered | 2 / 2 |
 | [ON CONFLICT ( … ) WHERE index_predicate](https://www.postgresql.org/docs/18/sql-insert.html#SQL-ON-CONFLICT) | covered | 1 / 1 |
-| [ON CONFLICT ON CONSTRAINT constraint_name](https://www.postgresql.org/docs/18/sql-insert.html#SQL-ON-CONFLICT) | missing | 0 / 1 |
+| [ON CONFLICT ON CONSTRAINT constraint_name](https://www.postgresql.org/docs/18/sql-insert.html#SQL-ON-CONFLICT) | covered | 1 / 1 |
 | [ON CONFLICT … DO UPDATE SET column_name = expression](https://www.postgresql.org/docs/18/sql-insert.html#SQL-ON-CONFLICT) | covered | 2 / 2 |
 | [ON CONFLICT … DO UPDATE SET column_name = DEFAULT](https://www.postgresql.org/docs/18/sql-insert.html#SQL-ON-CONFLICT) | covered | 1 / 1 |
-| [ON CONFLICT … DO UPDATE SET ( column_name [, ...] ) = [ ROW ] ( … )](https://www.postgresql.org/docs/18/sql-insert.html#SQL-ON-CONFLICT) | missing | 0 / 3 |
-| [ON CONFLICT … DO UPDATE SET ( column_name [, ...] ) = ( sub-SELECT )](https://www.postgresql.org/docs/18/sql-insert.html#SQL-ON-CONFLICT) | missing | 0 / 1 |
+| [ON CONFLICT … DO UPDATE SET ( column_name [, ...] ) = [ ROW ] ( … )](https://www.postgresql.org/docs/18/sql-insert.html#SQL-ON-CONFLICT) | covered | 3 / 3 |
+| [ON CONFLICT … DO UPDATE SET ( column_name [, ...] ) = ( sub-SELECT )](https://www.postgresql.org/docs/18/sql-insert.html#SQL-ON-CONFLICT) | covered | 1 / 1 |
 | [ON CONFLICT … DO UPDATE … WHERE condition](https://www.postgresql.org/docs/18/sql-insert.html#SQL-ON-CONFLICT) | covered | 1 / 1 |
-| [INSERT … RETURNING *](https://www.postgresql.org/docs/18/sql-insert.html) | missing | 0 / 1 |
-| [INSERT … RETURNING output_expression [ [ AS ] output_name ]](https://www.postgresql.org/docs/18/sql-insert.html) | missing | 0 / 3 |
-| [INSERT … RETURNING old / new references](https://www.postgresql.org/docs/18/sql-insert.html) | missing | 0 / 2 |
-| [INSERT … RETURNING WITH ( { OLD \| NEW } AS output_alias [, ...] )](https://www.postgresql.org/docs/18/sql-insert.html) | missing | 0 / 3 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- INSERT INTO table_name AS alias: `INSERT INTO st_i AS x (a) VALUES (1);`
-- INSERT INTO table_name AS alias: `INSERT INTO st_i AS x VALUES (1);`
-- INSERT column with subfield or subscript: `INSERT INTO st_c (arr[1]) VALUES (5);`
-- INSERT column with subfield or subscript: `INSERT INTO st_c (p.x, p.y) VALUES (1, 2);`
-- INSERT … query: `INSERT INTO st_i (a, b) TABLE st_u;`
-- WITH … INSERT: `WITH w AS (SELECT a FROM st_t) INSERT INTO st_i (a) SELECT a FROM w;`
-- WITH … INSERT: `WITH RECURSIVE w (n) AS (SELECT 1) INSERT INTO st_i (a) SELECT n FROM w;`
-- ON CONFLICT ( ( index_expression ) ): `INSERT INTO st_i (a, b) VALUES (1, 'x') ON CONFLICT ((lower(b))) DO NOTHING;`
-- ON CONFLICT ( … COLLATE collation ): `INSERT INTO st_i (a, b) VALUES (1, 'x') ON CONFLICT (b COLLATE "C") DO NOTHING;`
-- ON CONFLICT ( … opclass ): `INSERT INTO st_i (a, b) VALUES (1, 'x') ON CONFLICT (b text_pattern_ops) DO NOTHING;`
-- ON CONFLICT ( … opclass ): `INSERT INTO st_i (a, b) VALUES (1, 'x') ON CONFLICT (b COLLATE "C" text_pattern_ops) DO NOTHING;`
-- ON CONFLICT ON CONSTRAINT constraint_name: `INSERT INTO st_i (a) VALUES (1) ON CONFLICT ON CONSTRAINT st_i_a DO NOTHING;`
-- ON CONFLICT … DO UPDATE SET ( column_name [, ...] ) = [ ROW ] ( … ): `INSERT INTO st_i (a) VALUES (1) ON CONFLICT (a) DO UPDATE SET (a, b) = (2, 'y');`
-- ON CONFLICT … DO UPDATE SET ( column_name [, ...] ) = [ ROW ] ( … ): `INSERT INTO st_i (a) VALUES (1) ON CONFLICT (a) DO UPDATE SET (a, b) = ROW (2, DEFAULT);`
-- ON CONFLICT … DO UPDATE SET ( column_name [, ...] ) = [ ROW ] ( … ): `INSERT INTO st_i (a) VALUES (1) ON CONFLICT (a) DO UPDATE SET (b) = ROW ('y');`
-- ON CONFLICT … DO UPDATE SET ( column_name [, ...] ) = ( sub-SELECT ): `INSERT INTO st_i (a) VALUES (1) ON CONFLICT (a) DO UPDATE SET (a, b) = (SELECT a, b FROM st_t LIMIT 1);`
-- INSERT … RETURNING *: `INSERT INTO st_i (a) VALUES (1) RETURNING *;`
-- INSERT … RETURNING output_expression [ [ AS ] output_name ]: `INSERT INTO st_i (a) VALUES (1) RETURNING a;`
-- INSERT … RETURNING output_expression [ [ AS ] output_name ]: `INSERT INTO st_i (a) VALUES (1) RETURNING a AS x, i + 1 y;`
-- INSERT … RETURNING output_expression [ [ AS ] output_name ]: `INSERT INTO st_i (a) VALUES (1) RETURNING st_i.a, st_i.*;`
-- INSERT … RETURNING old / new references: `INSERT INTO st_i (a) VALUES (1) RETURNING old.b, new.b;`
-- INSERT … RETURNING old / new references: `INSERT INTO st_i (a) VALUES (1) RETURNING new.*;`
-- INSERT … RETURNING WITH ( { OLD \| NEW } AS output_alias [, ...] ): `INSERT INTO st_i (a) VALUES (1) RETURNING WITH (OLD AS o, NEW AS n) o.b, n.b;`
-- INSERT … RETURNING WITH ( { OLD \| NEW } AS output_alias [, ...] ): `INSERT INTO st_i (a) VALUES (1) RETURNING WITH (NEW AS n) n.a;`
-- INSERT … RETURNING WITH ( { OLD \| NEW } AS output_alias [, ...] ): `INSERT INTO st_i (a) VALUES (1) RETURNING WITH (OLD AS o) o.a, a;`
-
-</details>
+| [INSERT … RETURNING *](https://www.postgresql.org/docs/18/sql-insert.html) | covered | 1 / 1 |
+| [INSERT … RETURNING output_expression [ [ AS ] output_name ]](https://www.postgresql.org/docs/18/sql-insert.html) | covered | 3 / 3 |
+| [INSERT … RETURNING old / new references](https://www.postgresql.org/docs/18/sql-insert.html) | covered | 2 / 2 |
+| [INSERT … RETURNING WITH ( { OLD \| NEW } AS output_alias [, ...] )](https://www.postgresql.org/docs/18/sql-insert.html) | covered | 3 / 3 |
 
 ## UPDATE
 
@@ -3996,43 +3731,19 @@ Rejection probes: the dialect refuses 0 of 0.
 | ---- | ------ | ------ |
 | [UPDATE table_name SET column_name = expression](https://www.postgresql.org/docs/18/sql-update.html) | covered | 3 / 3 |
 | [UPDATE … SET column_name = DEFAULT](https://www.postgresql.org/docs/18/sql-update.html) | covered | 1 / 1 |
-| [UPDATE … SET ( column_name [, ...] ) = [ ROW ] ( … )](https://www.postgresql.org/docs/18/sql-update.html) | missing | 0 / 3 |
-| [UPDATE … SET ( column_name [, ...] ) = ( sub-SELECT )](https://www.postgresql.org/docs/18/sql-update.html) | missing | 0 / 1 |
-| [UPDATE … SET column with subfield or subscript](https://www.postgresql.org/docs/18/sql-update.html) | missing | 0 / 2 |
+| [UPDATE … SET ( column_name [, ...] ) = [ ROW ] ( … )](https://www.postgresql.org/docs/18/sql-update.html) | covered | 3 / 3 |
+| [UPDATE … SET ( column_name [, ...] ) = ( sub-SELECT )](https://www.postgresql.org/docs/18/sql-update.html) | covered | 1 / 1 |
+| [UPDATE … SET column with subfield or subscript](https://www.postgresql.org/docs/18/sql-update.html) | covered | 2 / 2 |
 | [UPDATE ONLY table_name](https://www.postgresql.org/docs/18/sql-update.html) | covered | 1 / 1 |
-| [UPDATE table_name *](https://www.postgresql.org/docs/18/sql-update.html) | missing | 0 / 1 |
+| [UPDATE table_name *](https://www.postgresql.org/docs/18/sql-update.html) | covered | 1 / 1 |
 | [UPDATE table_name [ AS ] alias](https://www.postgresql.org/docs/18/sql-update.html) | covered | 2 / 2 |
-| [UPDATE … FROM from_item [, ...]](https://www.postgresql.org/docs/18/sql-update.html) | partial | 2 / 3 |
+| [UPDATE … FROM from_item [, ...]](https://www.postgresql.org/docs/18/sql-update.html) | covered | 3 / 3 |
 | [UPDATE … WHERE condition](https://www.postgresql.org/docs/18/sql-update.html) | covered | 1 / 1 |
-| [UPDATE … WHERE CURRENT OF cursor_name](https://www.postgresql.org/docs/18/sql-update.html) | missing | 0 / 1 |
-| [UPDATE … RETURNING](https://www.postgresql.org/docs/18/sql-update.html) | missing | 0 / 3 |
-| [UPDATE … RETURNING old / new references](https://www.postgresql.org/docs/18/sql-update.html) | missing | 0 / 2 |
-| [UPDATE … RETURNING WITH ( { OLD \| NEW } AS output_alias [, ...] )](https://www.postgresql.org/docs/18/sql-update.html) | missing | 0 / 3 |
-| [WITH … UPDATE](https://www.postgresql.org/docs/18/sql-update.html) | missing | 0 / 2 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- UPDATE … SET ( column_name [, ...] ) = [ ROW ] ( … ): `UPDATE st_t SET (a, b) = (1, 'z');`
-- UPDATE … SET ( column_name [, ...] ) = [ ROW ] ( … ): `UPDATE st_t SET (a, b) = ROW (1, DEFAULT);`
-- UPDATE … SET ( column_name [, ...] ) = [ ROW ] ( … ): `UPDATE st_t SET (b) = ROW ('z');`
-- UPDATE … SET ( column_name [, ...] ) = ( sub-SELECT ): `UPDATE st_t SET (a, b) = (SELECT a, c FROM st_u WHERE st_u.a = st_t.a);`
-- UPDATE … SET column with subfield or subscript: `UPDATE st_c SET arr[1] = 5;`
-- UPDATE … SET column with subfield or subscript: `UPDATE st_c SET p.x = 3;`
-- UPDATE table_name *: `UPDATE st_t * SET b = 'z';`
-- UPDATE … FROM from_item [, ...]: `UPDATE st_t SET b = s.c FROM st_u AS s, st_u AS z WHERE st_t.a = s.a AND s.a = z.a;`
-- UPDATE … WHERE CURRENT OF cursor_name: `UPDATE st_t SET b = 'z' WHERE CURRENT OF st_cur;`
-- UPDATE … RETURNING: `UPDATE st_t SET b = 'z' RETURNING *;`
-- UPDATE … RETURNING: `UPDATE st_t SET b = 'z' RETURNING a AS x, b y;`
-- UPDATE … RETURNING: `UPDATE st_t SET b = st_u.c FROM st_u WHERE st_t.a = st_u.a RETURNING st_t.a, st_u.*;`
-- UPDATE … RETURNING old / new references: `UPDATE st_t SET b = 'z' RETURNING old.b, new.b;`
-- UPDATE … RETURNING old / new references: `UPDATE st_t SET b = 'z' RETURNING old.*, new.*;`
-- UPDATE … RETURNING WITH ( { OLD \| NEW } AS output_alias [, ...] ): `UPDATE st_t SET b = 'z' RETURNING WITH (OLD AS o, NEW AS n) o.b, n.b;`
-- UPDATE … RETURNING WITH ( { OLD \| NEW } AS output_alias [, ...] ): `UPDATE st_t SET b = 'z' RETURNING WITH (NEW AS n) n.b;`
-- UPDATE … RETURNING WITH ( { OLD \| NEW } AS output_alias [, ...] ): `UPDATE st_t SET b = 'z' RETURNING WITH (OLD AS o) o.*;`
-- WITH … UPDATE: `WITH w AS (SELECT a FROM st_u) UPDATE st_t SET b = 'z' FROM w WHERE st_t.a = w.a;`
-- WITH … UPDATE: `WITH RECURSIVE w (n) AS (SELECT 1) UPDATE st_t SET b = 'z' WHERE a IN (SELECT n FROM w);`
-
-</details>
+| [UPDATE … WHERE CURRENT OF cursor_name](https://www.postgresql.org/docs/18/sql-update.html) | covered | 1 / 1 |
+| [UPDATE … RETURNING](https://www.postgresql.org/docs/18/sql-update.html) | covered | 3 / 3 |
+| [UPDATE … RETURNING old / new references](https://www.postgresql.org/docs/18/sql-update.html) | covered | 2 / 2 |
+| [UPDATE … RETURNING WITH ( { OLD \| NEW } AS output_alias [, ...] )](https://www.postgresql.org/docs/18/sql-update.html) | covered | 3 / 3 |
+| [WITH … UPDATE](https://www.postgresql.org/docs/18/sql-update.html) | covered | 2 / 2 |
 
 ## DELETE
 
@@ -4040,130 +3751,52 @@ Rejection probes: the dialect refuses 0 of 0.
 | ---- | ------ | ------ |
 | [DELETE FROM table_name](https://www.postgresql.org/docs/18/sql-delete.html) | covered | 2 / 2 |
 | [DELETE FROM ONLY table_name](https://www.postgresql.org/docs/18/sql-delete.html) | covered | 1 / 1 |
-| [DELETE FROM table_name *](https://www.postgresql.org/docs/18/sql-delete.html) | missing | 0 / 1 |
+| [DELETE FROM table_name *](https://www.postgresql.org/docs/18/sql-delete.html) | covered | 1 / 1 |
 | [DELETE FROM table_name [ AS ] alias](https://www.postgresql.org/docs/18/sql-delete.html) | covered | 2 / 2 |
-| [DELETE … USING from_item [, ...]](https://www.postgresql.org/docs/18/sql-delete.html) | partial | 2 / 3 |
+| [DELETE … USING from_item [, ...]](https://www.postgresql.org/docs/18/sql-delete.html) | covered | 3 / 3 |
 | [DELETE … WHERE condition](https://www.postgresql.org/docs/18/sql-delete.html) | covered | 1 / 1 |
-| [DELETE … WHERE CURRENT OF cursor_name](https://www.postgresql.org/docs/18/sql-delete.html) | missing | 0 / 1 |
-| [DELETE … RETURNING](https://www.postgresql.org/docs/18/sql-delete.html) | missing | 0 / 3 |
-| [DELETE … RETURNING old / new references](https://www.postgresql.org/docs/18/sql-delete.html) | missing | 0 / 1 |
-| [DELETE … RETURNING WITH ( { OLD \| NEW } AS output_alias [, ...] )](https://www.postgresql.org/docs/18/sql-delete.html) | missing | 0 / 2 |
-| [WITH … DELETE](https://www.postgresql.org/docs/18/sql-delete.html) | missing | 0 / 2 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- DELETE FROM table_name *: `DELETE FROM st_t *;`
-- DELETE … USING from_item [, ...]: `DELETE FROM st_t USING st_u AS s, st_u AS z WHERE st_t.a = s.a AND s.a = z.a;`
-- DELETE … WHERE CURRENT OF cursor_name: `DELETE FROM st_t WHERE CURRENT OF st_cur;`
-- DELETE … RETURNING: `DELETE FROM st_t RETURNING *;`
-- DELETE … RETURNING: `DELETE FROM st_t RETURNING a AS x, b y;`
-- DELETE … RETURNING: `DELETE FROM st_t USING st_u WHERE st_t.a = st_u.a RETURNING st_t.a, st_u.*;`
-- DELETE … RETURNING old / new references: `DELETE FROM st_t RETURNING old.a, new.a;`
-- DELETE … RETURNING WITH ( { OLD \| NEW } AS output_alias [, ...] ): `DELETE FROM st_t RETURNING WITH (OLD AS o, NEW AS n) o.a, n.a;`
-- DELETE … RETURNING WITH ( { OLD \| NEW } AS output_alias [, ...] ): `DELETE FROM st_t RETURNING WITH (OLD AS o) o.*;`
-- WITH … DELETE: `WITH w AS (SELECT a FROM st_u) DELETE FROM st_t USING w WHERE st_t.a = w.a;`
-- WITH … DELETE: `WITH RECURSIVE w (n) AS (SELECT 1) DELETE FROM st_t WHERE a IN (SELECT n FROM w);`
-
-</details>
+| [DELETE … WHERE CURRENT OF cursor_name](https://www.postgresql.org/docs/18/sql-delete.html) | covered | 1 / 1 |
+| [DELETE … RETURNING](https://www.postgresql.org/docs/18/sql-delete.html) | covered | 3 / 3 |
+| [DELETE … RETURNING old / new references](https://www.postgresql.org/docs/18/sql-delete.html) | covered | 1 / 1 |
+| [DELETE … RETURNING WITH ( { OLD \| NEW } AS output_alias [, ...] )](https://www.postgresql.org/docs/18/sql-delete.html) | covered | 2 / 2 |
+| [WITH … DELETE](https://www.postgresql.org/docs/18/sql-delete.html) | covered | 2 / 2 |
 
 ## MERGE
 
 | Form | Status | Parsed |
 | ---- | ------ | ------ |
-| [MERGE INTO target USING source ON join_condition](https://www.postgresql.org/docs/18/sql-merge.html) | missing | 0 / 2 |
-| [MERGE INTO [ ONLY ] target_table_name [ * ]](https://www.postgresql.org/docs/18/sql-merge.html) | missing | 0 / 2 |
-| [MERGE INTO target [ AS ] target_alias](https://www.postgresql.org/docs/18/sql-merge.html) | missing | 0 / 2 |
-| [MERGE … USING [ ONLY ] source_table_name [ * ] [ [ AS ] source_alias ]](https://www.postgresql.org/docs/18/sql-merge.html) | missing | 0 / 4 |
-| [MERGE … USING ( source_query ) [ [ AS ] source_alias ]](https://www.postgresql.org/docs/18/sql-merge.html) | missing | 0 / 4 |
-| [WHEN MATCHED [ AND condition ] THEN …](https://www.postgresql.org/docs/18/sql-merge.html) | missing | 0 / 1 |
-| [WHEN MATCHED THEN UPDATE SET column_name = { expression \| DEFAULT }](https://www.postgresql.org/docs/18/sql-merge.html) | missing | 0 / 2 |
-| [merge_update SET ( column_name [, ...] ) = [ ROW ] ( … )](https://www.postgresql.org/docs/18/sql-merge.html) | missing | 0 / 2 |
-| [merge_update SET ( column_name [, ...] ) = ( sub-SELECT )](https://www.postgresql.org/docs/18/sql-merge.html) | missing | 0 / 1 |
-| [WHEN MATCHED THEN DO NOTHING](https://www.postgresql.org/docs/18/sql-merge.html) | missing | 0 / 1 |
-| [WHEN NOT MATCHED BY SOURCE [ AND condition ] THEN …](https://www.postgresql.org/docs/18/sql-merge.html) | missing | 0 / 3 |
-| [WHEN NOT MATCHED [ BY TARGET ] [ AND condition ] THEN INSERT …](https://www.postgresql.org/docs/18/sql-merge.html) | missing | 0 / 4 |
-| [merge_insert ( column_name [, ...] ) VALUES ( { expression \| DEFAULT } … )](https://www.postgresql.org/docs/18/sql-merge.html) | missing | 0 / 2 |
-| [merge_insert DEFAULT VALUES](https://www.postgresql.org/docs/18/sql-merge.html) | missing | 0 / 1 |
-| [merge_insert OVERRIDING { SYSTEM \| USER } VALUE](https://www.postgresql.org/docs/18/sql-merge.html) | missing | 0 / 2 |
-| [WHEN NOT MATCHED THEN DO NOTHING](https://www.postgresql.org/docs/18/sql-merge.html) | missing | 0 / 2 |
-| [Several WHEN clauses](https://www.postgresql.org/docs/18/sql-merge.html) | missing | 0 / 1 |
-| [MERGE … RETURNING](https://www.postgresql.org/docs/18/sql-merge.html) | missing | 0 / 2 |
-| [MERGE … RETURNING merge_action()](https://www.postgresql.org/docs/18/sql-merge.html) | missing | 0 / 1 |
-| [MERGE … RETURNING old / new references](https://www.postgresql.org/docs/18/sql-merge.html) | missing | 0 / 1 |
-| [MERGE … RETURNING WITH ( { OLD \| NEW } AS output_alias [, ...] )](https://www.postgresql.org/docs/18/sql-merge.html) | missing | 0 / 2 |
-| [WITH … MERGE](https://www.postgresql.org/docs/18/sql-merge.html) | missing | 0 / 1 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- MERGE INTO target USING source ON join_condition: `MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN MATCHED THEN DELETE;`
-- MERGE INTO target USING source ON join_condition: `MERGE INTO public.st_t USING public.st_u ON st_t.a = st_u.a WHEN MATCHED THEN DELETE;`
-- MERGE INTO [ ONLY ] target_table_name [ * ]: `MERGE INTO ONLY st_t USING st_u ON st_t.a = st_u.a WHEN MATCHED THEN DELETE;`
-- MERGE INTO [ ONLY ] target_table_name [ * ]: `MERGE INTO st_t * USING st_u ON st_t.a = st_u.a WHEN MATCHED THEN DELETE;`
-- MERGE INTO target [ AS ] target_alias: `MERGE INTO st_t AS x USING st_u ON x.a = st_u.a WHEN MATCHED THEN DELETE;`
-- MERGE INTO target [ AS ] target_alias: `MERGE INTO st_t x USING st_u ON x.a = st_u.a WHEN MATCHED THEN DELETE;`
-- MERGE … USING [ ONLY ] source_table_name [ * ] [ [ AS ] source_alias ]: `MERGE INTO st_u USING ONLY st_t ON st_u.a = st_t.a WHEN MATCHED THEN DELETE;`
-- MERGE … USING [ ONLY ] source_table_name [ * ] [ [ AS ] source_alias ]: `MERGE INTO st_u USING st_t * ON st_u.a = st_t.a WHEN MATCHED THEN DELETE;`
-- MERGE … USING [ ONLY ] source_table_name [ * ] [ [ AS ] source_alias ]: `MERGE INTO st_u USING st_t AS s ON st_u.a = s.a WHEN MATCHED THEN DELETE;`
-- MERGE … USING [ ONLY ] source_table_name [ * ] [ [ AS ] source_alias ]: `MERGE INTO st_u USING st_t s ON st_u.a = s.a WHEN MATCHED THEN DELETE;`
-- MERGE … USING ( source_query ) [ [ AS ] source_alias ]: `MERGE INTO st_t USING (SELECT a FROM st_u) AS s ON st_t.a = s.a WHEN MATCHED THEN DELETE;`
-- MERGE … USING ( source_query ) [ [ AS ] source_alias ]: `MERGE INTO st_t USING (SELECT a FROM st_u) s ON st_t.a = s.a WHEN MATCHED THEN DELETE;`
-- MERGE … USING ( source_query ) [ [ AS ] source_alias ]: `MERGE INTO st_t USING (SELECT a AS z FROM st_u) ON st_t.a = z WHEN MATCHED THEN DELETE;`
-- MERGE … USING ( source_query ) [ [ AS ] source_alias ]: `MERGE INTO st_t USING (VALUES (1)) AS s (a) ON st_t.a = s.a WHEN MATCHED THEN DELETE;`
-- WHEN MATCHED [ AND condition ] THEN …: `MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN MATCHED AND st_u.c = 'z' THEN DELETE;`
-- WHEN MATCHED THEN UPDATE SET column_name = { expression \| DEFAULT }: `MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN MATCHED THEN UPDATE SET b = st_u.c;`
-- WHEN MATCHED THEN UPDATE SET column_name = { expression \| DEFAULT }: `MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN MATCHED THEN UPDATE SET b = DEFAULT, a = 3;`
-- merge_update SET ( column_name [, ...] ) = [ ROW ] ( … ): `MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN MATCHED THEN UPDATE SET (a, b) = (st_u.a, st_u.c);`
-- merge_update SET ( column_name [, ...] ) = [ ROW ] ( … ): `MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN MATCHED THEN UPDATE SET (a, b) = ROW (1, DEFAULT);`
-- merge_update SET ( column_name [, ...] ) = ( sub-SELECT ): `MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN MATCHED THEN UPDATE SET (a, b) = (SELECT 1, 'w');`
-- WHEN MATCHED THEN DO NOTHING: `MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN MATCHED THEN DO NOTHING;`
-- WHEN NOT MATCHED BY SOURCE [ AND condition ] THEN …: `MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN NOT MATCHED BY SOURCE THEN DELETE;`
-- WHEN NOT MATCHED BY SOURCE [ AND condition ] THEN …: `MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN NOT MATCHED BY SOURCE AND st_t.a > 1 THEN UPDATE SET b = 'gone';`
-- WHEN NOT MATCHED BY SOURCE [ AND condition ] THEN …: `MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN NOT MATCHED BY SOURCE THEN DO NOTHING;`
-- WHEN NOT MATCHED [ BY TARGET ] [ AND condition ] THEN INSERT …: `MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN NOT MATCHED THEN INSERT VALUES (st_u.a, st_u.c);`
-- WHEN NOT MATCHED [ BY TARGET ] [ AND condition ] THEN INSERT …: `MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN NOT MATCHED BY TARGET THEN INSERT VALUES (st_u.a, st_u.c);`
-- WHEN NOT MATCHED [ BY TARGET ] [ AND condition ] THEN INSERT …: `MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN NOT MATCHED AND st_u.a > 0 THEN INSERT VALUES (st_u.a, st_u.c);`
-- WHEN NOT MATCHED [ BY TARGET ] [ AND condition ] THEN INSERT …: `MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN NOT MATCHED BY TARGET AND st_u.a > 0 THEN INSERT VALUES (st_u.a, st_u.c);`
-- merge_insert ( column_name [, ...] ) VALUES ( { expression \| DEFAULT } … ): `MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN NOT MATCHED THEN INSERT (a) VALUES (st_u.a);`
-- merge_insert ( column_name [, ...] ) VALUES ( { expression \| DEFAULT } … ): `MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN NOT MATCHED THEN INSERT (a, b) VALUES (st_u.a, DEFAULT);`
-- merge_insert DEFAULT VALUES: `MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN NOT MATCHED THEN INSERT DEFAULT VALUES;`
-- merge_insert OVERRIDING { SYSTEM \| USER } VALUE: `MERGE INTO st_m USING st_u ON st_m.a = st_u.a WHEN NOT MATCHED THEN INSERT (a, i) OVERRIDING SYSTEM VALUE VALUES (st_u.a, 5);`
-- merge_insert OVERRIDING { SYSTEM \| USER } VALUE: `MERGE INTO st_m USING st_u ON st_m.a = st_u.a WHEN NOT MATCHED THEN INSERT (a, i) OVERRIDING USER VALUE VALUES (st_u.a, 5);`
-- WHEN NOT MATCHED THEN DO NOTHING: `MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN NOT MATCHED THEN DO NOTHING;`
-- WHEN NOT MATCHED THEN DO NOTHING: `MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN NOT MATCHED BY TARGET THEN DO NOTHING;`
-- Several WHEN clauses: `MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN MATCHED AND st_u.c IS NULL THEN DELETE WHEN MATCHED THEN UPDATE SET b = st_u.c WHEN NOT MATCHED BY SOURCE THEN DELETE WHEN NOT MATCHED THEN INSERT VALUES (st_u.a, st_u.c);`
-- MERGE … RETURNING: `MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN MATCHED THEN DELETE RETURNING *;`
-- MERGE … RETURNING: `MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN MATCHED THEN UPDATE SET b = 'w' RETURNING st_t.a AS x, st_u.c y;`
-- MERGE … RETURNING merge_action(): `MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN MATCHED THEN DELETE RETURNING merge_action(), st_t.a;`
-- MERGE … RETURNING old / new references: `MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN MATCHED THEN UPDATE SET b = 'w' RETURNING old.b, new.b;`
-- MERGE … RETURNING WITH ( { OLD \| NEW } AS output_alias [, ...] ): `MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN MATCHED THEN UPDATE SET b = 'w' RETURNING WITH (OLD AS o, NEW AS n) o.b, n.b;`
-- MERGE … RETURNING WITH ( { OLD \| NEW } AS output_alias [, ...] ): `MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN MATCHED THEN DELETE RETURNING WITH (OLD AS o) o.*;`
-- WITH … MERGE: `WITH w AS (SELECT a FROM st_u) MERGE INTO st_t USING w ON st_t.a = w.a WHEN MATCHED THEN DELETE;`
-
-</details>
+| [MERGE INTO target USING source ON join_condition](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 2 / 2 |
+| [MERGE INTO [ ONLY ] target_table_name [ * ]](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 2 / 2 |
+| [MERGE INTO target [ AS ] target_alias](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 2 / 2 |
+| [MERGE … USING [ ONLY ] source_table_name [ * ] [ [ AS ] source_alias ]](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 4 / 4 |
+| [MERGE … USING ( source_query ) [ [ AS ] source_alias ]](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 4 / 4 |
+| [WHEN MATCHED [ AND condition ] THEN …](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 1 / 1 |
+| [WHEN MATCHED THEN UPDATE SET column_name = { expression \| DEFAULT }](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 2 / 2 |
+| [merge_update SET ( column_name [, ...] ) = [ ROW ] ( … )](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 2 / 2 |
+| [merge_update SET ( column_name [, ...] ) = ( sub-SELECT )](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 1 / 1 |
+| [WHEN MATCHED THEN DO NOTHING](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 1 / 1 |
+| [WHEN NOT MATCHED BY SOURCE [ AND condition ] THEN …](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 3 / 3 |
+| [WHEN NOT MATCHED [ BY TARGET ] [ AND condition ] THEN INSERT …](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 4 / 4 |
+| [merge_insert ( column_name [, ...] ) VALUES ( { expression \| DEFAULT } … )](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 2 / 2 |
+| [merge_insert DEFAULT VALUES](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 1 / 1 |
+| [merge_insert OVERRIDING { SYSTEM \| USER } VALUE](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 2 / 2 |
+| [WHEN NOT MATCHED THEN DO NOTHING](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 2 / 2 |
+| [Several WHEN clauses](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 1 / 1 |
+| [MERGE … RETURNING](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 2 / 2 |
+| [MERGE … RETURNING merge_action()](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 1 / 1 |
+| [MERGE … RETURNING old / new references](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 1 / 1 |
+| [MERGE … RETURNING WITH ( { OLD \| NEW } AS output_alias [, ...] )](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 2 / 2 |
+| [WITH … MERGE](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 1 / 1 |
 
 ## TRUNCATE
 
 | Form | Status | Parsed |
 | ---- | ------ | ------ |
 | [TRUNCATE [ TABLE ] name](https://www.postgresql.org/docs/18/sql-truncate.html) | covered | 2 / 2 |
-| [TRUNCATE ONLY name / name *](https://www.postgresql.org/docs/18/sql-truncate.html) | missing | 0 / 3 |
-| [TRUNCATE name [, ...]](https://www.postgresql.org/docs/18/sql-truncate.html) | partial | 1 / 2 |
-| [TRUNCATE … RESTART IDENTITY \| CONTINUE IDENTITY](https://www.postgresql.org/docs/18/sql-truncate.html) | missing | 0 / 2 |
-| [TRUNCATE … CASCADE \| RESTRICT](https://www.postgresql.org/docs/18/sql-truncate.html) | missing | 0 / 3 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- TRUNCATE ONLY name / name *: `TRUNCATE ONLY st_t;`
-- TRUNCATE ONLY name / name *: `TRUNCATE st_t *;`
-- TRUNCATE ONLY name / name *: `TRUNCATE TABLE ONLY st_t;`
-- TRUNCATE name [, ...]: `TRUNCATE TABLE ONLY st_t, st_u *;`
-- TRUNCATE … RESTART IDENTITY \| CONTINUE IDENTITY: `TRUNCATE st_t RESTART IDENTITY;`
-- TRUNCATE … RESTART IDENTITY \| CONTINUE IDENTITY: `TRUNCATE st_t CONTINUE IDENTITY;`
-- TRUNCATE … CASCADE \| RESTRICT: `TRUNCATE st_t CASCADE;`
-- TRUNCATE … CASCADE \| RESTRICT: `TRUNCATE st_t RESTRICT;`
-- TRUNCATE … CASCADE \| RESTRICT: `TRUNCATE st_t RESTART IDENTITY CASCADE;`
-
-</details>
+| [TRUNCATE ONLY name / name *](https://www.postgresql.org/docs/18/sql-truncate.html) | covered | 3 / 3 |
+| [TRUNCATE name [, ...]](https://www.postgresql.org/docs/18/sql-truncate.html) | covered | 2 / 2 |
+| [TRUNCATE … RESTART IDENTITY \| CONTINUE IDENTITY](https://www.postgresql.org/docs/18/sql-truncate.html) | covered | 2 / 2 |
+| [TRUNCATE … CASCADE \| RESTRICT](https://www.postgresql.org/docs/18/sql-truncate.html) | covered | 3 / 3 |
 
 ## COPY
 

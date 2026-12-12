@@ -124,8 +124,6 @@ test("parenthesized joins and compound operands keep only the parentheses struct
     `CREATE VIEW v AS SELECT o.id, c.name FROM (shop.orders o JOIN shop.customers c ON ((o.customer_id = c.id))) UNION ( SELECT s.id, s.name FROM suppliers s ORDER BY s.name LIMIT 1)`,
     "CREATE VIEW v AS SELECT o.id, c.name FROM shop.orders AS o JOIN shop.customers AS c ON o.customer_id = c.id UNION (SELECT s.id, s.name FROM suppliers AS s ORDER BY s.name LIMIT 1)",
   );
-  unsupported("CREATE VIEW v AS SELECT * FROM (a JOIN (SELECT 1) x ON TRUE)", "a derived table");
-  unsupported("CREATE VIEW v AS SELECT * FROM (a CROSS JOIN LATERAL f())", "LATERAL");
 });
 
 test("view queries read subqueries, as pg_get_viewdef writes them", () => {
@@ -137,7 +135,6 @@ test("view queries read subqueries, as pg_get_viewdef writes them", () => {
     "create view v as select a from t where not exists (select 1 from u) and a not in (select b from w)",
     "CREATE VIEW v AS SELECT a FROM t WHERE NOT EXISTS (SELECT 1 FROM u) AND a NOT IN (SELECT b FROM w)",
   );
-  unsupported("CREATE VIEW v AS SELECT (SELECT 1 FROM (SELECT 1) x)", "a derived table");
   roundTrip(
     "create view v as select a from t where a = any (array[20, 30]) and a <> all (select b from u)",
     "CREATE VIEW v AS SELECT a FROM t WHERE a = ANY (ARRAY[20, 30]) AND a <> ALL (SELECT b FROM u)",
@@ -311,8 +308,6 @@ test("every Out form is a committed error naming it", () => {
   ]) {
     unsupported(`CREATE VIEW v AS SELECT a FROM t ${tail}`, "WITH [CASCADED | LOCAL] CHECK OPTION");
   }
-  // The query's own Out forms keep their messages.
-  unsupported("CREATE VIEW v AS WITH RECURSIVE x AS (SELECT 1) SELECT 1", "WITH RECURSIVE");
   roundTrip(
     "CREATE VIEW v AS WITH x AS (SELECT 1 AS a) SELECT a FROM x",
     "CREATE VIEW v AS WITH x AS (SELECT 1 AS a) SELECT a FROM x",

@@ -231,3 +231,32 @@ test("retypedColumns names the used columns whose type differs between two place
   const unresolved = { reads: "every table", writes: "every table" } as const;
   assert.deepEqual(names(unresolved, unresolved), ["a", "unused"]);
 });
+
+test("a destructive part of a WITH asks for its own table, whatever the main statement is", () => {
+  const other = { name: "orders" };
+  const select = use({
+    kind: "query",
+    overwrites: [],
+    parts: [{ kind: "delete", overwrites: [], target: other }],
+    print: "WITH d AS (DELETE FROM orders RETURNING *) SELECT * FROM d",
+  });
+  const [q] = ask([select]);
+  assert.match(q!.question, /deletes rows of `orders`$/);
+  const insert = use({
+    kind: "insert",
+    parts: [{ kind: "update", overwrites: ["age"], target: other }],
+    print: "WITH u AS (UPDATE orders SET age = 1 RETURNING *) INSERT INTO users SELECT * FROM u",
+  });
+  const [r] = ask([insert], [{ columns: "every column", statement: 0 }]);
+  assert.match(r!.question, /^statement 1 .* overwrites `orders.age`$/);
+  assert.equal(
+    ask([
+      use({
+        kind: "query",
+        parts: [{ kind: "insert", overwrites: [], target: other }],
+        print: "q",
+      }),
+    ]).length,
+    0,
+  );
+});

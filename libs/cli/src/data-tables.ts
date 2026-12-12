@@ -23,14 +23,18 @@ export interface LocatedUse {
 
 const dataKinds: ReadonlySet<string> = new Set(["delete", "insert", "truncate", "update"]);
 
-/** Any `INSERT`, `UPDATE`, `DELETE` or `TRUNCATE`, generated ones included. */
+/** The statement itself or one of its `WITH` parts writes. */
+const writesData = (use: DataStatementUse) =>
+  dataKinds.has(use.kind) || (use.parts?.length ?? 0) > 0;
+
+/** Any `INSERT`, `UPDATE`, `DELETE` or `TRUNCATE`, also in a `WITH`, generated ones included. */
 export const holdsDataStatements = (uses: readonly LocatedUse[]) =>
-  uses.some(({ use }) => dataKinds.has(use.kind));
+  uses.some(({ use }) => writesData(use));
 
 /** The data statements (not queries or locks), as `file: statement N`. */
 export const describeDataStatements = (uses: readonly LocatedUse[]) =>
   uses
-    .filter(({ use }) => dataKinds.has(use.kind))
+    .filter(({ use }) => writesData(use))
     .map(({ path, statement }) => `${path}: statement ${statement + 1}`);
 
 export const tableLabel = (table: TableIdentity) =>

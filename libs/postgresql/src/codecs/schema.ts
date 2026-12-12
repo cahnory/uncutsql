@@ -1,10 +1,9 @@
 import { Effect, Option } from "effect";
 
-import { EncodeError, make, ParseError, parseError, read } from "@uncutsql/codec";
+import { attempt, EncodeError, make, ParseError, parseError, read } from "@uncutsql/codec";
 import type { Codec, Cursor, Read, SourceNode } from "@uncutsql/codec";
-import { lowercaseAscii } from "@uncutsql/core/utils";
 
-import { scanWord } from "../lexer/identifier.ts";
+import { word } from "../lexer/identifier.ts";
 import { trivia } from "../lexer/trivia.ts";
 import type { AlterSequence } from "./alter-sequence.ts";
 import type { AlterTable } from "./alter-table.ts";
@@ -15,7 +14,7 @@ import { rejectedCreateForms } from "./create-function.ts";
 import type { CreateIndex } from "./create-index.ts";
 import type { CreateSchema } from "./create-schema.ts";
 import type { CreateSequence } from "./create-sequence.ts";
-import type { CreateTable, CreateTemporaryTable } from "./create-table/types.ts";
+import type { CreateTable, CreateTableAs, CreateTemporaryTable } from "./create-table/types.ts";
 import { rejectAlterTrigger } from "./create-trigger.ts";
 import type { CreateTrigger } from "./create-trigger.ts";
 import type { AlterType, CreateEnumType } from "./create-type.ts";
@@ -40,7 +39,16 @@ import type {
   DropView,
 } from "./drop-objects.ts";
 import type { DropTable } from "./drop-table.ts";
-import type { Begin, Commit, Insert, LockTable, SequencePositionCopy } from "./session-data.ts";
+import type { Merge } from "./merge.ts";
+import type { WithClause } from "./query/types.ts";
+import type {
+  Begin,
+  Commit,
+  Insert,
+  LockTable,
+  QueryStatement,
+  SequencePositionCopy,
+} from "./session-data.ts";
 
 type ParseErrorFields = ConstructorParameters<typeof ParseError>[0];
 
@@ -80,6 +88,7 @@ export type Statement =
   | CreateSchema
   | CreateSequence
   | CreateTable
+  | CreateTableAs
   | CreateTemporaryTable
   | CreateTrigger
   | CreateView
@@ -99,6 +108,8 @@ export type Statement =
   | Delete
   | Insert
   | LockTable
+  | Merge
+  | QueryStatement
   | SequencePositionCopy
   | Truncate
   | Update;
@@ -161,36 +172,85 @@ export interface PostgresqlStatementMembers {
   readonly STATEMENT_DELETE: StatementMember<Delete>;
   readonly STATEMENT_INSERT: StatementMember<Insert>;
   readonly STATEMENT_LOCK: StatementMember<LockTable>;
-  /** The identity position copy; every other `SELECT` is an unsupported statement. */
-  readonly STATEMENT_SELECT: StatementMember<SequencePositionCopy>;
+  readonly STATEMENT_MERGE: StatementMember<Merge>;
+  /**
+   * Queries, also read under the leading words `VALUES`, `TABLE`, `WITH` and `(`, and the identity
+   * position copy.
+   */
+  readonly STATEMENT_SELECT: StatementMember<QueryStatement | SequencePositionCopy>;
   readonly STATEMENT_TRUNCATE: StatementMember<Truncate>;
   readonly STATEMENT_UPDATE: StatementMember<Update>;
-  /** `CREATE TABLE` and `CREATE TEMPORARY TABLE`. */
-  readonly TABLE: StatementMember<CreateTable | CreateTemporaryTable>;
+  /** `CREATE TABLE`, `CREATE TEMPORARY TABLE` and `CREATE TABLE … AS`. */
+  readonly TABLE: StatementMember<CreateTable | CreateTableAs | CreateTemporaryTable>;
   readonly TRIGGER: StatementMember<CreateTrigger>;
   readonly TYPE: StatementMember<CreateEnumType>;
   readonly VIEW: StatementMember<CreateView>;
 }
 
-/** `CREATE [TEMPORARY | TEMP] TABLE`: each form to its codec. */
+/** `CREATE TABLE`: `AS` when the head reads as one, else each form to its codec. */
 const anyTableRule = (
   createTable: Codec<CreateTable>,
+  createTableAs: Codec<CreateTableAs>,
   temporary: Codec<CreateTemporaryTable>,
-): Codec<CreateTable | CreateTemporaryTable> =>
-  make<CreateTable | CreateTemporaryTable>({
+): Codec<CreateTable | CreateTableAs | CreateTemporaryTable> => {
+  type Created = CreateTable | CreateTableAs | CreateTemporaryTable;
+  return make<Created>({
     decode: (cursor) =>
-      Effect.suspend(() => {
+      Effect.gen(function* () {
+        const as = yield* attempt(createTableAs, cursor);
+        if (as !== undefined) {
+          return as as Read<Created>;
+        }
         const create = word(cursor);
-        return Effect.flatMap(trivia.decode(create?.next ?? cursor), ({ next }) => {
-          const found = word(next)?.word;
-          return (found === "temp" || found === "temporary" ? temporary : createTable).decode(
-            cursor,
-          ) as Effect.Effect<Read<CreateTable | CreateTemporaryTable>, ParseError>;
-        });
+        const { next } = yield* trivia.decode(create?.next ?? cursor);
+        const found = word(next)?.word;
+        return (yield* (found === "temp" || found === "temporary" ? temporary : createTable).decode(
+          cursor,
+        )) as Read<Created>;
       }),
     encode: (value) =>
-      value._tag === "CreateTemporaryTable" ? temporary.encode(value) : createTable.encode(value),
+      value._tag === "CreateTemporaryTable"
+        ? temporary.encode(value)
+        : value._tag === "CreateTableAs"
+          ? createTableAs.encode(value)
+          : createTable.encode(value),
   });
+};
+
+/**
+ * The identity position copy when the text is exactly it, else a query; after a `WITH`, the data
+ * statement of `writes` whose first word follows the clause.
+ */
+const selectRule = (
+  copy: Codec<SequencePositionCopy>,
+  query: Codec<QueryStatement>,
+  withClause: Codec<WithClause>,
+  writes: Readonly<Record<string, Codec<Delete> | Codec<Insert> | Codec<Merge> | Codec<Update>>>,
+): Codec<QueryStatement | SequencePositionCopy> => {
+  const select = (cursor: Cursor) =>
+    Effect.flatMap(Effect.option(copy.decode(cursor)), (found) =>
+      Option.isSome(found)
+        ? Effect.succeed(found.value as Read<QueryStatement | SequencePositionCopy>)
+        : query.decode(cursor),
+    );
+  return make<QueryStatement | SequencePositionCopy>({
+    decode: (cursor) =>
+      Effect.gen(function* () {
+        if (word(cursor)?.word !== "with") {
+          return yield* select(cursor);
+        }
+        const clause = yield* withClause.decode(cursor);
+        const next = word((yield* trivia.decode(clause.next)).next)?.word;
+        const write = next !== undefined && Object.hasOwn(writes, next) ? writes[next] : undefined;
+        return write === undefined
+          ? yield* select(cursor)
+          : // The statement member of the write's own tag encodes it.
+            ((yield* write.decode(cursor)) as unknown as Read<QueryStatement>);
+      }),
+    encode: (value) =>
+      value._tag === "SequencePositionCopy" ? copy.encode(value) : query.encode(value),
+  });
+};
 
 /** Builds the statement kinds of the subset. Keys are tried in record order. */
 export const postgresqlStatementMembers = (codecs: {
@@ -208,6 +268,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly createSchema: Codec<CreateSchema>;
   readonly createSequence: Codec<CreateSequence>;
   readonly createTable: Codec<CreateTable>;
+  readonly createTableAs: Codec<CreateTableAs>;
   readonly createTemporaryTable: Codec<CreateTemporaryTable>;
   readonly createTrigger: Codec<CreateTrigger>;
   readonly createView: Codec<CreateView>;
@@ -227,9 +288,12 @@ export const postgresqlStatementMembers = (codecs: {
   readonly dropView: Codec<DropView>;
   readonly insert: Codec<Insert>;
   readonly lockTable: Codec<LockTable>;
+  readonly merge: Codec<Merge>;
+  readonly queryStatement: Codec<QueryStatement>;
   readonly sequencePositionCopy: Codec<SequencePositionCopy>;
   readonly truncate: Codec<Truncate>;
   readonly update: Codec<Update>;
+  readonly withClause: Codec<WithClause>;
 }): PostgresqlStatementMembers => ({
   ALTER_EXTENSION: {
     codec: codecs.alterExtension,
@@ -296,18 +360,24 @@ export const postgresqlStatementMembers = (codecs: {
   STATEMENT_DELETE: { codec: codecs.deleteStatement, modifiers: [], tags: { Delete: true } },
   STATEMENT_INSERT: { codec: codecs.insert, modifiers: [], tags: { Insert: true } },
   STATEMENT_LOCK: { codec: codecs.lockTable, modifiers: [], tags: { LockTable: true } },
+  STATEMENT_MERGE: { codec: codecs.merge, modifiers: [], tags: { Merge: true } },
   STATEMENT_SELECT: {
-    codec: codecs.sequencePositionCopy,
+    codec: selectRule(codecs.sequencePositionCopy, codecs.queryStatement, codecs.withClause, {
+      delete: codecs.deleteStatement,
+      insert: codecs.insert,
+      merge: codecs.merge,
+      update: codecs.update,
+    }),
     modifiers: [],
-    tags: { SequencePositionCopy: true },
+    tags: { QueryStatement: true, SequencePositionCopy: true },
   },
   STATEMENT_TRUNCATE: { codec: codecs.truncate, modifiers: [], tags: { Truncate: true } },
   STATEMENT_UPDATE: { codec: codecs.update, modifiers: [], tags: { Update: true } },
   TABLE: {
-    codec: anyTableRule(codecs.createTable, codecs.createTemporaryTable),
+    codec: anyTableRule(codecs.createTable, codecs.createTableAs, codecs.createTemporaryTable),
     // Those but TEMP and TEMPORARY are rejected by the CREATE TABLE codec, which names them.
     modifiers: ["global", "local", "temp", "temporary", "unlogged"],
-    tags: { CreateTable: true, CreateTemporaryTable: true },
+    tags: { CreateTable: true, CreateTableAs: true, CreateTemporaryTable: true },
   },
   TRIGGER: {
     codec: codecs.createTrigger,
@@ -335,17 +405,6 @@ interface AnyStatementMember {
   readonly modifiers: readonly string[];
   readonly tags: Readonly<Record<string, true>>;
 }
-
-/** The next bare word at `cursor`, folded, and the cursor after it. */
-const word = (cursor: Cursor): { readonly next: Cursor; readonly word: string } | undefined => {
-  const end = scanWord(cursor.source, cursor.offset);
-  return end === undefined
-    ? undefined
-    : {
-        next: { ...cursor, offset: end },
-        word: lowercaseAscii(cursor.source.slice(cursor.offset, end)),
-      };
-};
 
 /**
  * Builds one statement, without terminator, from a member record: it reads `CREATE`, the
@@ -461,17 +520,14 @@ export const statementRule = (members: PostgresqlStatementMembers): Codec<Statem
         if (create?.word === "declare" && declareKeys.length > 0) {
           return yield* declaration(start, create.next);
         }
-        const leading = `${leadingPrefix}${create?.word.toUpperCase()}`;
+        // A query also starts with `VALUES`, `TABLE`, `WITH` or `(`.
+        const query =
+          create === undefined
+            ? start.source[start.offset] === "("
+            : ["table", "values", "with"].includes(create.word);
+        const leading = `${leadingPrefix}${query ? "SELECT" : create?.word.toUpperCase()}`;
         if (Object.hasOwn(record, leading)) {
-          const member = record[leading]!.codec.decode(start);
-          // A `SELECT` its member does not read is reported below as any other statement.
-          const read = create?.word === "select" ? yield* Effect.option(member) : undefined;
-          if (read === undefined) {
-            return (yield* member) as Read<Statement>;
-          }
-          if (Option.isSome(read)) {
-            return read.value as Read<Statement>;
-          }
+          return (yield* record[leading]!.codec.decode(start)) as Read<Statement>;
         }
         if (create?.word === "comment" && Object.hasOwn(record, commentKey)) {
           return (yield* record[commentKey]!.codec.decode(start)) as Read<Statement>;

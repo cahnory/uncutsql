@@ -408,10 +408,45 @@ const walk = (
     }
   };
   /**
-   * The tables the `FROM` items under a `CREATE VIEW` read. An unqualified name that a `WITH` of
-   * the view shadows anywhere gives no reference.
+   * The `FOR … OF` names under `node`: each is the unaliased `FROM` item of that name before it, so
+   * a reference to its table; any other is only a completion site.
    */
-  const addRelations = (node: SourceNode, value: unknown, statement: number) => {
+  const addLocked = (node: SourceNode, statement: number, completes: boolean) => {
+    // By end, so that the alias of a derived table comes after the tables inside it.
+    const items = [
+      ...descendants(node, "TableReference"),
+      ...descendants(node, "DerivedTable"),
+    ].toSorted((a, b) => a.end - b.end);
+    for (const clause of descendants(node, "LockingClause")) {
+      for (const written of clause.children.filter((child) => child.kind === "QualifiedName")) {
+        const token = qualified(written).name;
+        const item = items.findLast((candidate) => {
+          if (candidate.start > written.start) {
+            return false;
+          }
+          // A derived table has no name but its alias.
+          const alias = identifiers(candidate)[0];
+          const target = candidate.children.find((child) => child.kind === "QualifiedName");
+          const named = alias ?? (target && qualified(target).name);
+          return named !== undefined && nameOf(named) === nameOf(token);
+        });
+        const target = item?.children.find((child) => child.kind === "QualifiedName");
+        if (item !== undefined && identifiers(item)[0] === undefined) {
+          const [namespace, name] = relationOf(target!);
+          const found = names.tables.at(keyOf(namespace, name), statement);
+          tableUse(references, written, token, names.tableKey(found, namespace, name));
+        }
+        if (completes) {
+          site(token, statement, "table", () => keyOf(defaultNamespace));
+        }
+      }
+    }
+  };
+  /**
+   * The tables the `FROM` items under a `CREATE VIEW` or a query read. An unqualified name that a
+   * `WITH` of it shadows anywhere gives no reference. `completes` makes each a completion site.
+   */
+  const addRelations = (node: SourceNode, value: unknown, statement: number, completes = false) => {
     const shadowed = new Set<unknown>();
     rewriteReferences(value, (reference, cte) => {
       if (cte) {
@@ -425,8 +460,9 @@ const walk = (
       if (schema === undefined && shadowed.has(nameOf(name))) {
         continue;
       }
-      addTarget(references, target, statement, false);
+      addTarget(references, target, statement, completes);
     }
+    addLocked(node, statement, completes);
   };
   /** The function calls under `node`, resolved once every declaration is known. */
   const calls: {
@@ -924,6 +960,31 @@ const walk = (
     const node = outer.children.find((child) => child.kind === outer.kind) ?? outer;
     const applies = !failed.has(statement);
     switch (value._tag) {
+      case "QueryStatement": {
+        // A query declares and outlines nothing. Its FROM tables are references and completion
+        // sites; its other names stay unresolved, so rename refuses them.
+        addRelations(node, value, statement, true);
+        addCalls(node, statement);
+        if (!completing) {
+          report("query", identifiersIn(node, new Set()));
+        }
+        return true;
+      }
+      case "Merge": {
+        // As a query: the target and the source tables are references and completion sites.
+        addTarget(
+          references,
+          node.children.find((child) => child.kind === "QualifiedName")!,
+          statement,
+          true,
+        );
+        addRelations(node, value, statement, true);
+        addCalls(node, statement);
+        if (!completing) {
+          report("query", identifiersIn(node, new Set()));
+        }
+        return true;
+      }
       case "CreateTemporaryTable": {
         if (applies) {
           temporaries.set(value.table.name, value.onCommitDrop === true);
@@ -1337,6 +1398,13 @@ const listTails = [...closers, ") REFERENCES uncutsql_target);", ") REFERENCES u
 const setDefaultTail = " SET DEFAULT 0;";
 /** Tried after a word or `.`: `CREATE INDEX … ON`, `ALTER TABLE` and `ALTER TABLE t ALTER`. */
 const wordTails = [...closers, " (uncutsql_target);", " ADD CHECK (true);", setDefaultTail];
+/** Tried too in a `MERGE`, which is not complete before its first `WHEN` action. */
+const mergeTails = [
+  " USING uncutsql_target ON TRUE WHEN MATCHED THEN DELETE;",
+  " ON TRUE WHEN MATCHED THEN DELETE;",
+  ") WHEN MATCHED THEN DELETE;",
+  ") THEN DELETE;",
+];
 /** The bounds of the backward scan for the start of the statement being typed (ADR 0025). */
 const maxBoundaries = 4;
 const maxScan = 64 * 1024;
@@ -1494,7 +1562,7 @@ const complete = (
   for (const boundary of boundaries(source, start)) {
     const head = source.slice(boundary, start);
     let failedBefore = false;
-    for (const tail of tails) {
+    for (const tail of /\bMERGE\b/i.test(head) ? [...tails, ...mergeTails] : tails) {
       // No tail repairs a failure before the placeholder, except that an unfinished
       // `ALTER TABLE t ALTER column` is refused at its action, so `SET DEFAULT` is still tried.
       if (failedBefore && tail !== setDefaultTail) {

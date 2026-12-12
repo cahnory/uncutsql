@@ -2,7 +2,7 @@
  * The cost preview of a migration file (ADR 0049 Decision 7): words the cost items and row writes
  * its data flows state, as shapes and never numbers. Reads only data flows, never SQL text.
  */
-import { label } from "./data-flow.ts";
+import { label, statementGroups } from "./data-flow.ts";
 import type { CostItem, DataFlow, StatementFlow } from "./data-flow.ts";
 import { tableKey } from "./model.ts";
 import type { TableIdentity } from "./model.ts";
@@ -49,7 +49,8 @@ const writtenTables = (flow: StatementFlow): "every table" | readonly TableIdent
   return targets.length === 0 ? "every table" : [...targets, ...others];
 };
 
-const effectsOf = (flows: readonly StatementFlow[]): readonly Effects[] => {
+/** The effects of each statement. */
+const effectsOf = (groups: readonly (readonly StatementFlow[])[]): readonly Effects[] => {
   const relations = new Map<string, Relation>();
   const relation = (table: TableIdentity) => {
     const key = tableKey(table);
@@ -57,7 +58,7 @@ const effectsOf = (flows: readonly StatementFlow[]): readonly Effects[] => {
     relations.set(key, found);
     return found;
   };
-  return flows.map((flow) => {
+  const effectOf = (flow: StatementFlow): Effects => {
     const steps = flow._tag === "StructureFlow" ? flow.steps : [];
     const creates = new Set(
       steps.flatMap((step) => (step._tag === "TableCreated" ? [tableKey(step.table)] : [])),
@@ -88,6 +89,15 @@ const effectsOf = (flows: readonly StatementFlow[]): readonly Effects[] => {
       }
     }
     return { locks, writes };
+  };
+  return groups.map((group) => {
+    const found = group.map(effectOf);
+    return {
+      locks: new Map(found.flatMap(({ locks }) => [...locks])),
+      writes: found.some(({ writes }) => writes === "every table")
+        ? "every table"
+        : new Set(found.flatMap(({ writes }) => [...(writes as ReadonlySet<Relation>)])),
+    };
   });
 };
 
@@ -113,13 +123,13 @@ const conjunction = new Intl.ListFormat("en-GB", { type: "conjunction" });
 const lockText = (
   lock: Lock,
   relation: Relation | undefined,
-  later: readonly { readonly effects: Effects; readonly flow: StatementFlow }[],
+  later: readonly { readonly effects: Effects; readonly statement: number }[],
 ) => {
   const writers = [
     ...new Set(
-      later.flatMap(({ effects: { writes }, flow }) =>
+      later.flatMap(({ effects: { writes }, statement }) =>
         writes === "every table" || (relation ? writes.has(relation) : writes.size > 0)
-          ? [String(flow.statement + 1)]
+          ? [String(statement + 1)]
           : [],
       ),
     ),
@@ -205,25 +215,38 @@ export const costPreview = (
   flows: readonly StatementFlow[],
   notes: readonly CostLine[] = [],
 ): readonly CostLine[] => {
-  const effects = effectsOf(flows);
+  const groups = statementGroups(flows);
+  const effects = effectsOf(groups);
   const reported = reportedLocks(effects);
-  const later = flows.map((flow, index) => ({ effects: effects[index]!, flow }));
-  const lines = flows.flatMap((flow, index) => {
-    const rows = flow._tag === "DataFlow" ? rowsText(flow) : undefined;
-    const items = (flow.costs ?? []).flatMap((item) => {
-      if (item._tag !== "Lock") {
-        return [itemText(item)];
-      }
-      // A lock left out resolves to no relation, and is not the database's.
-      const relation = effects[index]!.locks.get(item);
-      const found = reported.get(relation ?? database);
-      return found?.at === index && found.lock === item
-        ? [lockText(item, relation, later.slice(index + 1))]
-        : [];
+  const later = groups.map((group, index) => ({
+    effects: effects[index]!,
+    statement: group[0]!.statement,
+  }));
+  const lines = groups.flatMap((group, index) => {
+    const rows = group.flatMap((flow) => {
+      const text = flow._tag === "DataFlow" ? rowsText(flow) : undefined;
+      return text === undefined ? [] : [text];
     });
-    return [...(rows === undefined ? [] : [rows]), ...items].map((text) => ({
-      ...(flow.document === undefined ? {} : { document: flow.document }),
-      statement: flow.statement,
+    const itemsOf = (flow: StatementFlow) =>
+      (flow.costs ?? []).flatMap((item) => {
+        if (item._tag !== "Lock") {
+          return [itemText(item)];
+        }
+        // A lock left out resolves to no relation, and is not the database's.
+        const relation = effects[index]!.locks.get(item);
+        const found = reported.get(relation ?? database);
+        return found?.at === index && found.lock === item
+          ? [lockText(item, relation, later.slice(index + 1))]
+          : [];
+      });
+    // What several flows of the statement cost alike is said once.
+    const items = group
+      .map(itemsOf)
+      .reduce<string[]>((all, own) => [...all, ...own.filter((text) => !all.includes(text))], []);
+    const { document, statement } = group[0]!;
+    return [...new Set(rows), ...items].map((text) => ({
+      ...(document === undefined ? {} : { document }),
+      statement,
       text,
     }));
   });

@@ -4,8 +4,11 @@ import { tableKey } from "@uncutsql/core";
 import type { DiffDiagnostic, TableIdentity } from "@uncutsql/core";
 import { isRecord } from "@uncutsql/core/utils";
 
+import { functionItemName } from "../codecs/query/from.ts";
+import type { TableFunction } from "../codecs/query/types.ts";
 import type { Statement } from "../codecs/schema.ts";
 import { relationIdentity } from "./identity.ts";
+import { fromOperands, renameLocked } from "./query-nodes.ts";
 
 type Record_ = Readonly<Record<string, unknown>>;
 
@@ -40,10 +43,18 @@ const sources = (rename: Rename, item: unknown, ctes: ReadonlySet<string>): read
   if (!isRecord(item)) {
     return [];
   }
-  if (item["_tag"] === "Join") {
-    return [...sources(rename, item["left"], ctes), ...sources(rename, item["right"], ctes)];
+  const operands = fromOperands(item);
+  if (operands !== undefined) {
+    return operands.flatMap((operand) => sources(rename, operand, ctes));
   }
   const { alias, schema, table } = item as { alias?: string; schema?: string; table: string };
+  if (item["_tag"] === "DerivedTable") {
+    return [{ aliased: true, isTarget: false, name: alias ?? "" }];
+  }
+  if (item["_tag"] === "TableFunction") {
+    const name = functionItemName(item as unknown as TableFunction);
+    return [{ aliased: true, isTarget: false, name }];
+  }
   return [
     {
       aliased: alias !== undefined,
@@ -99,14 +110,25 @@ const walk = (rename: Rename, value: unknown, scope: Scope): unknown => {
       ]);
       inner = { ctes, levels: scope.levels };
       const body = value["body"] as Record_;
-      const core =
+      const from =
         body["_tag"] === "SelectCore"
-          ? { ctes, levels: [sources(rename, body["from"], ctes), ...scope.levels] }
-          : inner;
+          ? body["from"]
+          : body["_tag"] === "TableBody"
+            ? body["relation"]
+            : undefined;
+      const core =
+        from === undefined
+          ? inner
+          : { ctes, levels: [sources(rename, from, ctes), ...scope.levels] };
+      const locked =
+        rename.column === undefined &&
+        core.levels[0]?.some((source) => source.isTarget && !source.aliased);
       return Object.fromEntries(
         Object.entries(value).map(([key, item]) => [
           key,
-          walk(rename, item, key === "orderBy" ? core : inner),
+          key === "locking" && locked
+            ? renameLocked(item, rename.table.name, rename.to)
+            : walk(rename, item, key === "orderBy" ? core : inner),
         ]),
       );
     }
@@ -261,7 +283,13 @@ const retargetRelation = (statement: Statement, rename: Rename): Statement => {
         ...(when === undefined ? {} : { when: rewrite(when, of(schema, table, "old", "new")) }),
       });
     }
+    case "CreateTableAs":
+      return result({
+        name: relationName(statement.schema, statement.name),
+        query: rewrite(statement.query),
+      });
     case "CreateView":
+    case "QueryStatement":
       return result({ query: rewrite(statement.query) });
     case "DropTable":
       return result({
@@ -282,12 +310,23 @@ const retargetRelation = (statement: Statement, rename: Rename): Statement => {
       return result({ name: relationName(statement.schema, statement.name) });
     case "Insert": {
       const own = denotes(rename, statement.schema, statement.name);
+      // The CTEs of the statement's `WITH` hide the relations of their names.
+      const scope: Scope = {
+        ctes: new Set((statement.with ?? []).map((cte) => cte.name)),
+        levels: [],
+      };
       return result({
         name: relationName(statement.schema, statement.name),
-        ...(statement.query === undefined ? {} : { query: rewrite(statement.query) }),
+        ...(statement.with === undefined ? {} : { with: rewrite(statement.with, scope) }),
+        ...(statement.query === undefined ? {} : { query: rewrite(statement.query, scope) }),
         ...(statement.columns === undefined
           ? {}
-          : { columns: columnNames(own, statement.columns) }),
+          : {
+              columns: statement.columns.map((item) => ({
+                ...item,
+                column: columnNames(own, [item.column])[0]!,
+              })),
+            }),
       });
     }
     default:

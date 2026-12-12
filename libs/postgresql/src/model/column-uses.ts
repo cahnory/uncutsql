@@ -1,9 +1,38 @@
 // The names a model expression or query uses of one table, resolved by scope, so that a rename
-// carries into them and `DROP COLUMN` finds what depends on a column (ADR 0036 Decision 3).
+// carries into them and `DROP COLUMN` finds what depends on a column (ADR 0036 Decision 3). Scopes
+// are those of `scopes.ts`.
 import { tableKey } from "@uncutsql/core";
 import { isRecord } from "@uncutsql/core/utils";
 
-import { hasUsing, mapChildren } from "./query-nodes.ts";
+import { isCteWrite } from "../codecs/query/types.ts";
+import type { CommonTableExpression, LockingClause, WithClause } from "../codecs/query/types.ts";
+import {
+  addedColumns,
+  groupingExpressions,
+  mapChildren,
+  renameLocked,
+  tableBodyCore,
+  valuesColumns,
+} from "./query-nodes.ts";
+import { recursionProblem } from "./recursion.ts";
+import {
+  concealedReference,
+  cteScopes,
+  emptyScope,
+  fromLevel,
+  knownCount,
+  lookupColumn,
+  namingColumn,
+  originsOf,
+  outputNames,
+  plainLevel,
+  positionOrigins,
+  rowOrigins,
+  starItems,
+  systemColumns,
+  withCtes,
+} from "./scopes.ts";
+import type { ColumnsOf, Entry, Level, Origin, Resolver, Scope, UnresolvedName } from "./scopes.ts";
 
 /** A change of one relation: its new name, or one of its columns. */
 export interface RelationChange {
@@ -13,19 +42,6 @@ export interface RelationChange {
   readonly relation: string;
   /** The new name of the table. */
   readonly table?: string;
-}
-
-/** The column names of a table or view, `undefined` when they are not all known. */
-export type ColumnsOf = (schema: string, name: string) => readonly string[] | undefined;
-
-/** A relation an expression reads columns from. */
-export interface Entry {
-  readonly columns: readonly string[] | undefined;
-  readonly name: string;
-  /** `tableKey` of the relation read; absent for a CTE. */
-  readonly relation?: string;
-  /** Present when the entry goes by the relation's own name, which a rename then changes. */
-  readonly schema?: string;
 }
 
 export interface Rewritten<T> {
@@ -39,156 +55,168 @@ export interface Rewritten<T> {
 
 type Record_ = Readonly<Record<string, unknown>>;
 
-interface Scope {
-  readonly ctes: ReadonlyMap<string, readonly string[] | undefined>;
-  /** Innermost first. */
-  readonly levels: readonly (readonly Entry[])[];
-}
-
-/** The relations a resolved `FROM` item reads columns from, as data statements scope them. */
-export const fromItemEntries = (item: unknown, columnsOf: ColumnsOf): readonly Entry[] =>
-  fromEntries(item, { ctes: new Map(), levels: [] }, columnsOf);
-
-const fromEntries = (item: unknown, scope: Scope, columnsOf: ColumnsOf): readonly Entry[] => {
-  if (!isRecord(item)) {
-    return [];
-  }
-  if (item["_tag"] === "Join") {
-    return [
-      ...fromEntries(item["left"], scope, columnsOf),
-      ...fromEntries(item["right"], scope, columnsOf),
-    ];
-  }
-  const { alias, schema, table } = item as { alias?: string; schema?: string; table: string };
-  return [
-    schema === undefined
-      ? { columns: scope.ctes.get(table), name: alias ?? table }
-      : {
-          columns: columnsOf(schema, table),
-          name: alias ?? table,
-          relation: tableKey({ name: table, schema }),
-          ...(alias === undefined ? { schema } : {}),
-        },
-  ];
-};
-
-/** The column an unlabelled result column is named after: a column reference or a cast of one. */
-const namingColumn = (expression: unknown): string | undefined => {
-  if (!isRecord(expression)) {
-    return undefined;
-  }
-  return expression["_tag"] === "CastExpression"
-    ? namingColumn(expression["expression"])
-    : expression["_tag"] === "ColumnReference"
-      ? (expression["column"] as string)
-      : undefined;
-};
-
+/** The scope of a SELECT core's own clauses, its FROM read without telling anything. */
 const coreScope = (core: Record_, scope: Scope, columnsOf: ColumnsOf): Scope => ({
   ctes: scope.ctes,
-  levels: [fromEntries(core["from"], scope, columnsOf), ...scope.levels],
+  levels: [fromLevel(core["from"], scope, { columnsOf }).level, ...scope.levels],
 });
 
-const withCtes = (query: Record_, scope: Scope, columnsOf: ColumnsOf): Scope =>
-  ((query["with"] ?? []) as readonly Record_[]).reduce<Scope>((inner, cte) => {
-    const names = outputNames(cte["query"] as Record_, inner, columnsOf);
-    const listed = (cte["columns"] ?? []) as readonly string[];
-    return {
-      ctes: new Map([
-        ...inner.ctes,
-        [cte["name"] as string, names?.map((name, at) => listed[at] ?? name)],
-      ]),
-      levels: inner.levels,
-    };
-  }, scope);
+/** The SELECT core of a body that reads relations of its own; `undefined` for other bodies. */
+const coreOf = (body: Record_): Record_ | undefined =>
+  body["_tag"] === "SelectCore"
+    ? body
+    : body["_tag"] === "TableBody"
+      ? tableBodyCore(body)
+      : undefined;
 
-/** The output column names of a query, `undefined` when one is not stated. */
-const outputNames = (
-  query: Record_,
-  scope: Scope,
-  columnsOf: ColumnsOf,
-): readonly string[] | undefined => {
-  const inner = withCtes(query, scope, columnsOf);
-  let body = query["body"] as Record_;
-  while (body["_tag"] === "CompoundSelect") {
-    const left = body["left"] as Record_;
-    if (left["_tag"] === "Query") {
-      return outputNames(left, inner, columnsOf);
-    }
-    body = left;
-  }
-  const entries = fromEntries(body["from"], inner, columnsOf);
-  const names: string[] = [];
-  for (const item of body["columns"] as readonly Record_[]) {
-    if (item["_tag"] === "AllColumns") {
-      const covered = entries.filter(
-        (entry) => item["table"] === undefined || entry.name === item["table"],
-      );
-      if (
-        covered.some((entry) => entry.columns === undefined) ||
-        (item["table"] === undefined && hasUsing(body["from"]))
-      ) {
-        return undefined;
-      }
-      names.push(...covered.flatMap((entry) => entry.columns!));
-      continue;
-    }
-    const name = (item["label"] as string | undefined) ?? namingColumn(item["expression"]);
-    if (name === undefined) {
-      return undefined;
-    }
-    names.push(name);
-  }
-  return names;
-};
-
-/** The output column names of a view's query. */
-export const queryColumns = (query: unknown, columnsOf: ColumnsOf): readonly string[] | undefined =>
-  outputNames(query as Record_, { ctes: new Map(), levels: [] }, columnsOf);
-
-/** The relation a `tableKey` names. */
-export const relationOfKey = (key: string): { readonly name: string; readonly schema: string } => {
-  const [, schema, name] = JSON.parse(key) as [null, string, string];
-  return { name, schema };
-};
-
-/** A name of a query that nothing in scope declares. */
-export interface UnresolvedName {
-  readonly code: "UndeclaredColumn" | "UndeclaredTable";
-  readonly column?: string;
-  /** What is not declared, as messages write it. */
-  readonly name: string;
-  /** The missing table, or the one that misses the column when the reference tells which. */
-  readonly relation?: { readonly name: string; readonly schema: string };
+/** The output columns of a SELECT core, and whether all their names are known. */
+interface Outputs {
+  readonly complete: boolean;
+  /** `key` tells two outputs apart for certain: the one relation column each reads. */
+  readonly list: readonly { readonly key?: string; readonly name: string }[];
 }
 
-/** The columns every table has without declaring them. */
-export const systemColumns: ReadonlySet<string> = new Set([
-  "cmax",
-  "cmin",
-  "ctid",
-  "tableoid",
-  "xmax",
-  "xmin",
-]);
+/** The outputs of `core`; `scope` has the core's own level first. */
+const outputsOf = (core: Record_, scope: Scope): Outputs => {
+  const ids = new Map<Entry, number>();
+  const keyOf = (origins: readonly Origin[]): string | undefined => {
+    const [only, ...others] = origins;
+    if (only?.column === undefined || others.length) {
+      return undefined;
+    }
+    ids.set(only.entry, ids.get(only.entry) ?? ids.size);
+    return `${ids.get(only.entry)}.${only.column}`;
+  };
+  let complete = true;
+  const list: { readonly key?: string; readonly name: string }[] = [];
+  for (const item of core["columns"] as readonly Record_[]) {
+    if (item["_tag"] === "AllColumns") {
+      for (const entry of starItems(item, scope).entries) {
+        complete &&= entry.columns !== undefined;
+        for (const [at, name] of (entry.columns ?? []).entries()) {
+          const key = keyOf(positionOrigins(entry, at));
+          list.push(key === undefined ? { name } : { key, name });
+        }
+      }
+      continue;
+    }
+    const expression = item["expression"] as Record_;
+    const name = (item["label"] as string | undefined) ?? namingColumn(expression);
+    if (name === undefined) {
+      complete = false;
+      continue;
+    }
+    const key =
+      expression["_tag"] === "ColumnReference"
+        ? keyOf(lookupColumn(expression, scope).origins)
+        : undefined;
+    list.push(key === undefined ? { name } : { key, name });
+  }
+  return { complete, list };
+};
+
+/** The bare column name of `expression`, `undefined` for any other expression. */
+const bareName = (expression: Record_): string | undefined =>
+  expression["_tag"] === "ColumnReference" && expression["table"] === undefined
+    ? (expression["column"] as string)
+    : undefined;
+
+const namesOutput = (expression: Record_, outputs: Outputs): boolean => {
+  const name = bareName(expression);
+  return name !== undefined && outputs.list.some((output) => output.name === name);
+};
+
+/** The output column names of a query, after the CTEs of `outer`. */
+export const queryColumns = (
+  query: unknown,
+  columnsOf: ColumnsOf,
+  outer: WithClause = {},
+): readonly string[] | undefined =>
+  outputNames(query as Record_, withCtes(outer, emptyScope, columnsOf), columnsOf);
 
 /** What `unresolvedNames` also tells about the names it resolves. */
 export interface NameReads {
   /**
    * The relations of the first scope level, for a node that is not a query (the parts of a data
-   * statement): the written table and its `FROM` item.
+   * statement): the written table, and `excluded` of an upsert.
    */
   readonly entries?: readonly Entry[];
+  /** A `FROM` item resolved after `entries`, in the same level: `UPDATE … FROM`, `DELETE … USING`. */
+  readonly from?: unknown;
+  /** Whether a relation is a view that is not materialized, for `TABLESAMPLE`. */
+  readonly isView?: (schema: string, name: string) => boolean;
+  /**
+   * The `from` level only gives names, and a part of it is read only when the node reads a column
+   * of the item it makes (`ON` conditions and `TABLESAMPLE` arguments never are). For the reads of
+   * one node of a data statement.
+   */
+  readonly lazyFrom?: true;
+  /** For `MERGE`, whose target is `entries` and source `from`: which of them the node sees. */
+  readonly merge?: MergeSides;
   /** A column of a relation that a reference or a `*` reads; `undefined` stands for every column. */
   readonly onColumn?: (entry: Entry, column: string | undefined) => void;
   /** A relation read in `FROM`, at any depth, as written (qualified). */
   readonly onTable?: (relation: { readonly name: string; readonly schema: string }) => void;
+  /** The `RETURNING` of a data statement, resolved after the node, in the same first level. */
+  readonly returning?: ReturningReads;
+  /** The `WITH` of a data statement, whose CTEs the node sees. It is not itself checked. */
+  readonly with?: WithClause;
+}
+
+/** `ON`, `WHEN MATCHED` and `RETURNING` see both; each `NOT MATCHED` kind sees one side. */
+export type MergeSides = "both" | "source" | "target";
+
+export interface ReturningReads {
+  readonly newAlias?: string;
+  readonly oldAlias?: string;
+  readonly outputs: unknown;
+  /** The written table, whose columns the old and new rows have. */
+  readonly row: Entry;
 }
 
 /**
- * The relations and columns that a resolved query reads and that are not declared (ADR 0036
- * Decision 3). A column of a relation whose columns are not all known is taken as declared.
- * `reads` also tells the relations and columns that resolve (ADR 0046 Decision 1.4).
+ * `level` with the old and new rows of `RETURNING`, reached by qualified names only, as PostgreSQL
+ * adds them: an alias of `WITH` must not be a name of the level, and `old` or `new` without one is
+ * left out when the name is taken.
+ */
+const withReturnedRows = (
+  level: Level,
+  { newAlias, oldAlias, row }: ReturningReads,
+  report: (problem: UnresolvedName) => void,
+): Level => {
+  const named = [...level.named];
+  const taken = (name: string) => named.some((entry) => entry.name === name);
+  const add = (name: string) => named.push({ columns: row.columns, name, relation: row.relation! });
+  for (const alias of [oldAlias, newAlias]) {
+    if (alias === undefined) {
+      continue;
+    }
+    if (taken(alias)) {
+      report({
+        code: "DuplicateRelation",
+        name: alias,
+        reason: `table name "${alias}" specified more than once`,
+      });
+    } else {
+      add(alias);
+    }
+  }
+  for (const [alias, name] of [
+    [oldAlias, "old"],
+    [newAlias, "new"],
+  ] as const) {
+    if (alias === undefined && !taken(name)) {
+      add(name);
+    }
+  }
+  return { ...level, named };
+};
+
+/**
+ * The relations and columns that a resolved query reads and that are not declared, and the
+ * references PostgreSQL refuses (ADR 0036 Decision 3, ADR 0054 Decision 3.2). A column of a
+ * relation whose columns are not all known is taken as declared, and ambiguity is refused only when
+ * certain. `reads` also tells the relations and columns that resolve (ADR 0046 Decision 1.4).
  */
 export const unresolvedNames = (
   query: unknown,
@@ -197,58 +225,33 @@ export const unresolvedNames = (
   reads: NameReads = {},
 ): readonly UnresolvedName[] => {
   const found = new Map<string, UnresolvedName>();
-  const add = (item: UnresolvedName) => found.set(JSON.stringify([item.code, item.name]), item);
-
-  const columnReference = (reference: Record_, scope: Scope): void => {
-    const name = reference["column"] as string;
-    const qualifier = reference["table"] as string | undefined;
-    const schema = reference["schema"] as string | undefined;
-    const declares = (entry: Entry) =>
-      entry.columns === undefined || entry.columns.includes(name) || systemColumns.has(name);
-    const written = [schema, qualifier, name].filter((part) => part !== undefined).join(".");
-    const missing = (entries: readonly Entry[]) => {
-      const [only, ...others] = entries;
-      const key = others.length ? undefined : only?.relation;
-      if (key !== undefined) {
-        add({
-          code: "UndeclaredColumn",
-          column: name,
-          name: written,
-          relation: relationOfKey(key),
-        });
-      } else {
-        add({ code: "UndeclaredColumn", column: name, name: written });
-      }
-    };
-    const read = (entries: readonly Entry[], column: string | undefined) => {
+  let concealed: readonly Entry[] = [];
+  const add = (problem: UnresolvedName) => {
+    const item = concealedReference(problem, concealed);
+    found.set(JSON.stringify([item.code, item.name, item.reason]), item);
+  };
+  let sources: ReadonlyMap<Entry, { readonly node: unknown; readonly scope: Scope }> = new Map();
+  const sourced = new Set<Entry>();
+  const read = (origins: readonly Origin[]) => {
+    for (const { column, entry } of origins) {
       if (column === undefined || !systemColumns.has(column)) {
-        entries.forEach((entry) => reads.onColumn?.(entry, column));
+        reads.onColumn?.(entry, column);
       }
-    };
-    for (const level of scope.levels) {
-      if (qualifier === undefined) {
-        // A bare name can also be a whole row.
-        const declaring = level.filter(declares);
-        const row = level.filter((entry) => entry.name === name);
-        if (declaring.length || row.length) {
-          read(declaring.length ? declaring : row, declaring.length ? name : undefined);
-          return;
-        }
-        continue;
-      }
-      const named = level.filter(
-        (entry) => entry.name === qualifier && (schema === undefined || entry.schema === schema),
-      );
-      if (named.length) {
-        if (!named.some(declares)) {
-          missing(named);
-        } else {
-          read(named.filter(declares), name);
-        }
-        return;
+      const source = sources.get(entry);
+      if (source !== undefined && !sourced.has(entry)) {
+        sourced.add(entry);
+        walk(source.node, source.scope);
       }
     }
-    missing(scope.levels.find((level) => level.length) ?? []);
+  };
+  const resolver: Resolver = {
+    columnsOf,
+    ...(reads.isView === undefined ? {} : { isView: reads.isView }),
+    report: add,
+    visit: (node, scope) => {
+      walk(node, scope);
+      return node;
+    },
   };
 
   const walk = (value: unknown, scope: Scope): void => {
@@ -260,9 +263,14 @@ export const unresolvedNames = (
       return;
     }
     switch (value["_tag"]) {
-      case "ColumnReference":
-        columnReference(value, scope);
+      case "ColumnReference": {
+        const { origins, problem } = lookupColumn(value, scope);
+        if (problem !== undefined) {
+          add(problem);
+        }
+        read(origins);
         return;
+      }
       case "TableReference": {
         const { schema, table } = value as { schema?: string; table: string };
         if (schema !== undefined) {
@@ -278,45 +286,127 @@ export const unresolvedNames = (
         return;
       }
       case "AllColumns": {
-        for (const entry of scope.levels[0] ?? []) {
-          if (value["table"] === undefined || entry.name === value["table"]) {
-            reads.onColumn?.(entry, undefined);
-          }
+        const { entries, problem } = starItems(value, scope);
+        const table = value["table"] as string | undefined;
+        if (problem !== undefined) {
+          add(problem);
+        } else if (table !== undefined && entries.length === 0) {
+          const schema = value["schema"] as string | undefined;
+          add({
+            code: "UndeclaredTable",
+            name: schema === undefined ? table : `${schema}.${table}`,
+          });
         }
+        read(entries.flatMap(rowOrigins));
         return;
       }
       case "SelectCore": {
-        const inner = coreScope(value, scope, columnsOf);
-        const labels = outputLabels(value);
+        const { level } = fromLevel(value["from"], scope, resolver);
+        const inner: Scope = { ctes: scope.ctes, levels: [level, ...scope.levels] };
+        const outputs = outputsOf(value, inner);
+        // A bare name in GROUP BY is an input column first, else an output column; in DISTINCT ON
+        // it is an output column first.
+        const input = (term: Record_) =>
+          level.items.some((entry) => knownCount(entry, term["column"] as string) > 0);
         for (const [key, item] of Object.entries(value)) {
-          // A bare name in GROUP BY can name an output column.
-          const grouped =
-            key === "groupBy"
-              ? (item as readonly Record_[]).filter((term) => !namesOutput(term, labels))
-              : item;
-          walk(grouped, inner);
+          if (key === "from") {
+            continue;
+          }
+          if (key === "groupBy") {
+            walk(
+              (item as readonly unknown[])
+                .flatMap(groupingExpressions)
+                .filter((term) => !namesOutput(term, outputs) || input(term)),
+              inner,
+            );
+            continue;
+          }
+          if (key === "distinctOn") {
+            walk(
+              (item as readonly Record_[]).filter((term) => !namesOutput(term, outputs)),
+              outputs.complete ? inner : { ...inner, uncertain: true },
+            );
+            continue;
+          }
+          walk(item, inner);
         }
         return;
       }
+      case "TableBody":
+        walk(tableBodyCore(value), scope);
+        return;
       case "Query": {
-        const inner = withCtes(value, scope, columnsOf);
+        const clause = value as WithClause;
+        const inner = withCtes(clause, scope, columnsOf);
         const body = value["body"] as Record_;
-        const core = body["_tag"] === "SelectCore" ? body : undefined;
-        const order = core === undefined ? inner : coreScope(core, inner, columnsOf);
-        const labels = core === undefined ? undefined : outputLabels(core);
-        let before = scope;
-        for (const cte of (value["with"] ?? []) as readonly Record_[]) {
-          walk(cte, before);
-          before = withCtes({ with: [cte] }, before, columnsOf);
+        const core = coreOf(body);
+        // `ORDER BY` of `VALUES` reads its columns.
+        const rows =
+          body["_tag"] === "ValuesBody"
+            ? { columns: valuesColumns(body), name: "*VALUES*" }
+            : undefined;
+        const order: Scope =
+          core !== undefined
+            ? coreScope(core, inner, columnsOf)
+            : rows === undefined
+              ? inner
+              : { ctes: inner.ctes, levels: [plainLevel([rows]), ...inner.levels] };
+        const outputs: Outputs =
+          core === undefined ? { complete: true, list: [] } : outputsOf(core, order);
+        const refused = recursionProblem(clause, (cte: CommonTableExpression) => {
+          const names = inner.ctes.get(cte.name);
+          const own = names?.slice(0, names.length - addedColumns(cte).length);
+          return own?.every((name) => name !== undefined) === true ? (own as string[]) : undefined;
+        });
+        if (refused !== undefined) {
+          add({ code: "IncompatibleChange", ...refused });
+        }
+        const seenBy = cteScopes(clause, scope, columnsOf);
+        for (const cte of clause.with ?? []) {
+          // A data-modifying CTE is resolved as the statement it is.
+          if (!isCteWrite(cte.query)) {
+            walk(cte, seenBy(cte));
+          }
         }
         walk(body, inner);
+        // `LIMIT` and `OFFSET` do not see the columns of their own query.
+        walk(value["limit"], inner);
+        walk(value["offset"], inner);
+        // `OF` names any item of the FROM, one inside an aliased join too.
+        const own: Level | undefined = order.levels[0];
+        const lockable = own === undefined ? [] : [...own.named, ...own.hidden];
+        for (const { of = [], strength } of (value["locking"] ?? []) as readonly LockingClause[]) {
+          for (const name of of) {
+            if (!lockable.some((entry) => entry.name === name)) {
+              add({
+                code: "UndeclaredTable",
+                name,
+                reason: `relation "${name}" in FOR ${strength} clause not found in FROM clause`,
+              });
+            }
+          }
+        }
         // The order of a compound query only names its outputs.
-        for (const term of (core === undefined
+        for (const term of (core === undefined && rows === undefined
           ? []
           : (value["orderBy"] ?? [])) as readonly Record_[]) {
-          if (!namesOutput(term["expression"] as Record_, labels!)) {
-            walk(term, order);
+          const name = bareName(term["expression"] as Record_);
+          const named = outputs.list.filter((output) => output.name === name);
+          if (named.length) {
+            // Two outputs of the name that read different columns.
+            if (new Set(named.flatMap((output) => output.key ?? [])).size > 1) {
+              add({
+                code: "IncompatibleChange",
+                name: name!,
+                reason: `ORDER BY "${name}" is ambiguous`,
+              });
+            }
+            continue;
           }
+          walk(
+            term,
+            name === undefined || outputs.complete ? order : { ...order, uncertain: true },
+          );
         }
         return;
       }
@@ -324,23 +414,64 @@ export const unresolvedNames = (
     Object.values(value).forEach((item) => walk(item, scope));
   };
 
-  walk(query, { ctes: new Map(), levels: reads.entries?.length ? [reads.entries] : [] });
+  const leading = reads.entries ?? [];
+  const root = withCtes(reads.with ?? {}, emptyScope, columnsOf);
+  const names =
+    reads.lazyFrom === true
+      ? { columnsOf, ...(reads.isView === undefined ? {} : { isView: reads.isView }) }
+      : resolver;
+  const built = fromLevel(
+    reads.from,
+    root,
+    reads.merge === undefined ? names : { ...names, separateNames: true as const },
+    leading,
+  );
+  const top = built.level;
+  if (reads.lazyFrom === true) {
+    sources = built.sources;
+  }
+  let visible = top;
+  if (reads.merge !== undefined) {
+    const target = leading[0]?.name;
+    if (target !== undefined && top.items[leading.length]?.name === target) {
+      add({
+        code: "DuplicateRelation",
+        name: target,
+        reason: `name "${target}" specified more than once. The name is used both as MERGE target table and data source.`,
+      });
+    }
+    if (reads.merge !== "both") {
+      const sees = (entry: Entry) => leading.includes(entry) === (reads.merge === "target");
+      concealed = [...new Set([...top.items, ...top.named])].filter((entry) => !sees(entry));
+      visible = {
+        ...top,
+        hidden: [...top.hidden, ...concealed],
+        items: top.items.filter(sees),
+        named: top.named.filter(sees),
+      };
+    }
+  }
+  walk(query, { ctes: root.ctes, levels: [visible] });
+  if (reads.returning !== undefined) {
+    const level = withReturnedRows(top, reads.returning, add);
+    walk(reads.returning.outputs, { ctes: root.ctes, levels: [level] });
+  }
   return [...found.values()];
 };
 
-/** The names the result columns of a SELECT core give their outputs. */
-const outputLabels = (core: Record_): ReadonlySet<string> =>
-  new Set(
-    (core["columns"] as readonly Record_[]).flatMap((item) => {
-      const name = (item["label"] as string | undefined) ?? namingColumn(item["expression"]);
-      return name === undefined ? [] : [name];
-    }),
-  );
+/** The items a `*` writes out one by one: a join without alias or merged columns is its sides. */
+const starSides = (entry: Entry): readonly Entry[] =>
+  entry.join !== undefined && entry.name === "" && entry.join.merged?.length === 0
+    ? [...starSides(entry.join.left), ...starSides(entry.join.right)]
+    : [entry];
 
-const namesOutput = (expression: Record_, labels: ReadonlySet<string>): boolean =>
-  expression["_tag"] === "ColumnReference" &&
-  expression["table"] === undefined &&
-  labels.has(expression["column"] as string);
+/** The joined tables of an item, at any depth. */
+const joinsOf = (entry: Entry): readonly Entry[] =>
+  entry.renames !== undefined
+    ? joinsOf(entry.renames.item)
+    : entry.join === undefined
+      ? []
+      : [entry, ...joinsOf(entry.join.left), ...joinsOf(entry.join.right)];
 
 /**
  * `node` (a query, an expression or a list of them) with `change` applied. `entries` are the
@@ -355,73 +486,71 @@ export const rewriteRelation = <T>(
   const { column, relation, table } = change;
   let used = false;
   let unsupported: string | undefined;
-
-  const resolve = (reference: Record_, scope: Scope): readonly Entry[] => {
-    const name = reference["column"] as string;
-    const qualifier = reference["table"];
-    for (const level of scope.levels) {
-      if (qualifier === undefined) {
-        const found = level.filter((entry) => entry.columns?.includes(name));
-        if (found.length || level.some((entry) => entry.columns === undefined)) {
-          return found;
-        }
-        continue;
-      }
-      const named = level.filter(
-        (entry) =>
-          entry.name === qualifier &&
-          (reference["schema"] === undefined || entry.schema === reference["schema"]),
-      );
-      if (named.length) {
-        return named;
-      }
-    }
-    return [];
-  };
+  const reaches = (origins: readonly Origin[]) =>
+    origins.some((origin) => origin.entry.relation === relation);
 
   const columnReference = (reference: Record_, scope: Scope): unknown => {
-    const found = resolve(reference, scope);
-    const hit = found.find((entry) => entry.relation === relation);
-    if (hit === undefined) {
-      // A whole-row reference names the relation itself.
-      const row =
-        table !== undefined && reference["table"] === undefined && found.length === 0
-          ? scope.levels
-              .flat()
-              .find((entry) => entry.name === reference["column"] && entry.relation === relation)
-          : undefined;
-      return row?.schema === undefined ? reference : { ...reference, column: table };
+    const found = lookupColumn(reference, scope);
+    const [entry] = found.entries;
+    // A whole-row reference names the relation itself.
+    if (found.row === true) {
+      return table !== undefined && entry?.relation === relation && entry.schema !== undefined
+        ? { ...reference, column: table }
+        : reference;
+    }
+    if (!reaches(found.origins)) {
+      return reference;
     }
     let result = reference;
-    if (column !== undefined && reference["column"] === column.from) {
+    if (
+      column !== undefined &&
+      found.origins.some(
+        (origin) => origin.entry.relation === relation && origin.column === column.from,
+      )
+    ) {
       used = true;
-      result = column.from === column.to ? result : { ...result, column: column.to };
+      // A name of an alias column list stays.
+      if (reference["column"] === column.from && column.from !== column.to) {
+        result = { ...result, column: column.to };
+      }
     }
-    if (table !== undefined && reference["table"] !== undefined && hit.schema !== undefined) {
+    if (
+      table !== undefined &&
+      reference["table"] !== undefined &&
+      entry?.schema !== undefined &&
+      entry.relation === relation
+    ) {
       result = { ...result, table };
     }
     return result;
   };
 
-  const allColumns = (item: Record_, core: Record_, scope: Scope): readonly unknown[] => {
-    const covered = scope.levels[0]!.filter(
-      (entry) => item["table"] === undefined || entry.name === item["table"],
-    );
-    const hit = covered.find((entry) => entry.relation === relation);
+  const allColumns = (item: Record_, scope: Scope): readonly unknown[] => {
+    const covered = starItems(item, scope).entries.flatMap(starSides);
+    const hit = covered.find((entry) => reaches(rowOrigins(entry)));
     if (hit === undefined) {
       return [item];
     }
     if (column === undefined) {
-      return item["table"] !== undefined && hit.schema !== undefined && table !== undefined
+      return item["table"] !== undefined &&
+        hit.schema !== undefined &&
+        hit.relation === relation &&
+        table !== undefined
         ? [{ ...item, table }]
         : [item];
     }
     used = true;
     if (
-      covered.some((entry) => entry.columns === undefined) ||
-      (item["table"] === undefined && hasUsing(core["from"]))
+      covered.some(
+        (entry) =>
+          entry.columns === undefined ||
+          entry.join !== undefined ||
+          entry.renames !== undefined ||
+          entry.name === "",
+      )
     ) {
-      unsupported = "a * over a USING join or over columns that are not all known";
+      unsupported =
+        "a * over a USING or NATURAL join, an alias column list, an item without a name or columns that are not all known";
       return [item];
     }
     // PostgreSQL expanded the `*` when it created the view, so the output names stay.
@@ -441,6 +570,29 @@ export const rewriteRelation = <T>(
     );
   };
 
+  /** A join that merges the column, or a NATURAL join over the table, cannot be rewritten. */
+  const checkJoins = (level: Level) => {
+    if (column === undefined) {
+      return;
+    }
+    const all = [...level.items, ...level.named, ...level.hidden];
+    for (const { join } of new Set(all.flatMap(joinsOf))) {
+      const sides = [join!.left, join!.right];
+      if (join!.natural === true && sides.some((side) => reaches(rowOrigins(side)))) {
+        used ||= sides.some((side) => reaches(originsOf(side, column.from)));
+        unsupported = "a NATURAL join over the table";
+      } else if (
+        join!.merged?.includes(column.from) === true &&
+        sides.some((side) => reaches(originsOf(side, column.from)))
+      ) {
+        used = true;
+        unsupported = "a USING join on the column";
+      }
+    }
+  };
+
+  const visit = (value: unknown, scope: Scope): unknown => walk(value, scope);
+
   const walk = (value: unknown, scope: Scope): unknown => {
     const plain = (item: unknown) => walk(item, scope);
     if (!isRecord(value)) {
@@ -456,27 +608,28 @@ export const rewriteRelation = <T>(
             relation
           ? { ...value, table }
           : value;
-      case "Join": {
-        if (
-          column !== undefined &&
-          (value["using"] as readonly string[] | undefined)?.includes(column.from) &&
-          fromEntries(value, scope, columnsOf).some((entry) => entry.relation === relation)
-        ) {
-          used = true;
-          unsupported = "a USING join on the column";
-        }
-        break;
-      }
       case "SelectCore": {
-        const inner = coreScope(value, scope, columnsOf);
+        const { level, node: from } = fromLevel(value["from"], scope, { columnsOf, visit });
+        checkJoins(level);
+        const inner: Scope = { ctes: scope.ctes, levels: [level, ...scope.levels] };
+        const outputs = outputsOf(value, inner);
         return mapChildren(value, (item, key) => {
+          if (key === "from") {
+            return from;
+          }
+          if (key === "distinctOn") {
+            // A bare name of an output column reads the output, whose name does not change.
+            return mapChildren(item, (term) =>
+              namesOutput(term as Record_, outputs) ? term : walk(term, inner),
+            );
+          }
           if (key !== "columns") {
             return walk(item, inner);
           }
           const columns = item as readonly Record_[];
           const next = columns.flatMap((entry): readonly unknown[] => {
             if (entry["_tag"] === "AllColumns") {
-              return allColumns(entry, value, inner);
+              return allColumns(entry, inner);
             }
             const written = walk(entry, inner) as Record_;
             const before = namingColumn(entry["expression"]);
@@ -489,29 +642,44 @@ export const rewriteRelation = <T>(
             : columns;
         });
       }
+      case "TableBody": {
+        const core = tableBodyCore(value);
+        const next = walk(core, scope) as typeof core;
+        // A rename that reaches the `*` writes the columns out, as a SELECT core.
+        return next.columns !== core.columns
+          ? next
+          : next.from === core.from
+            ? value
+            : { ...value, relation: next.from };
+      }
       case "Query": {
-        const inner = withCtes(value, scope, columnsOf);
-        const body = value["body"] as Record_;
+        const clause = value as WithClause;
+        const inner = withCtes(clause, scope, columnsOf);
         const outputs = outputNames(value, scope, columnsOf) ?? [];
-        const order = body["_tag"] === "SelectCore" ? coreScope(body, inner, columnsOf) : inner;
+        const core = coreOf(value["body"] as Record_);
+        const order = core === undefined ? inner : coreScope(core, inner, columnsOf);
         return mapChildren(value, (item, key) => {
+          if (key === "locking") {
+            // `OF` names a table by its own name where its `FROM` item has no alias.
+            const own = order.levels[0];
+            const renamed =
+              own &&
+              [...own.named, ...own.hidden].find(
+                (entry) => entry.relation === relation && entry.schema !== undefined,
+              )?.name;
+            return table === undefined || core === undefined || renamed === undefined
+              ? item
+              : renameLocked(item, renamed, table);
+          }
           if (key === "with") {
-            let before = scope;
-            return mapChildren(item, (cte) => {
-              const result = walk(cte, before);
-              before = withCtes({ with: [cte] }, before, columnsOf);
-              return result;
-            });
+            const seenBy = cteScopes(clause, scope, columnsOf);
+            return mapChildren(item, (cte) => walk(cte, seenBy(cte as CommonTableExpression)));
           }
           if (key === "orderBy") {
             // A bare name of an output column reads the output, whose name does not change.
             return mapChildren(item, (term) => {
-              const expression = (term as Record_)["expression"] as Record_;
-              return expression["_tag"] === "ColumnReference" &&
-                expression["table"] === undefined &&
-                outputs.includes(expression["column"] as string)
-                ? term
-                : walk(term, order);
+              const name = bareName((term as Record_)["expression"] as Record_);
+              return name !== undefined && outputs.includes(name) ? term : walk(term, order);
             });
           }
           return walk(item, inner);
@@ -523,7 +691,7 @@ export const rewriteRelation = <T>(
 
   const result = walk(node, {
     ctes: new Map(),
-    levels: entries.length ? [entries] : [],
+    levels: entries.length ? [plainLevel(entries)] : [],
   }) as T;
   return { node: result, used, ...(unsupported === undefined ? {} : { unsupported }) };
 };

@@ -1,4 +1,4 @@
-import { lazy } from "@uncutsql/codec";
+import { lazy, taggedUnion } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
 import { alterSequenceRule } from "./codecs/alter-sequence.ts";
@@ -11,7 +11,7 @@ import { alterExtensionRule, createExtensionRule } from "./codecs/create-extensi
 import type { AlterExtensionUpdate, CreateExtension } from "./codecs/create-extension.ts";
 import { createFunctionRule } from "./codecs/create-function.ts";
 import type { CreateFunction } from "./codecs/create-function.ts";
-import { createIndexRule } from "./codecs/create-index.ts";
+import { createIndexRule, indexTermRule } from "./codecs/create-index.ts";
 import type { CreateIndex } from "./codecs/create-index.ts";
 import { createSchemaRule } from "./codecs/create-schema.ts";
 import type { CreateSchema } from "./codecs/create-schema.ts";
@@ -22,6 +22,7 @@ import {
   postgresqlColumnConstraintMembers,
 } from "./codecs/create-table/column-constraints.ts";
 import type { PostgresqlColumnConstraintMembers } from "./codecs/create-table/column-constraints.ts";
+import { createTableAsRule } from "./codecs/create-table/create-table-as.ts";
 import {
   columnDefinitionRule,
   createTableRule,
@@ -36,6 +37,7 @@ import type {
   ColumnConstraint,
   ColumnDefinition,
   CreateTable,
+  CreateTableAs,
   CreateTemporaryTable,
   TableConstraint,
 } from "./codecs/create-table/types.ts";
@@ -45,7 +47,7 @@ import { alterTypeRule, createEnumTypeRule } from "./codecs/create-type.ts";
 import type { AlterType, CreateEnumType } from "./codecs/create-type.ts";
 import { createViewRule } from "./codecs/create-view.ts";
 import type { CreateView } from "./codecs/create-view.ts";
-import { deleteRule, truncateRule, updateRule } from "./codecs/data-statements.ts";
+import { deleteRule, returningRule, truncateRule, updateRule } from "./codecs/data-statements.ts";
 import type { Delete, Truncate, Update } from "./codecs/data-statements.ts";
 import {
   declareExternalExtensionRule,
@@ -90,9 +92,14 @@ import {
 import type { Expression } from "./codecs/expression/types.ts";
 import { postgresNames } from "./codecs/lexical.ts";
 import type { PostgresNames } from "./codecs/lexical.ts";
+import { mergeRule } from "./codecs/merge.ts";
+import type { Merge } from "./codecs/merge.ts";
 import { fromItemRule, tableReferenceRule } from "./codecs/query/from.ts";
 import { queryRule } from "./codecs/query/query.ts";
-import type { Query } from "./codecs/query/types.ts";
+import { bareLabelRule, resultColumnRule } from "./codecs/query/result-columns.ts";
+import type { CteWrite, Query, TableExpression } from "./codecs/query/types.ts";
+import { placed } from "./codecs/query/with-placement.ts";
+import { withRule } from "./codecs/query/with.ts";
 import { postgresqlStatementMembers, schemaRule, statementRule } from "./codecs/schema.ts";
 import type { PostgresqlStatementMembers, Statement } from "./codecs/schema.ts";
 import {
@@ -100,6 +107,7 @@ import {
   commitRule,
   insertRule,
   lockTableRule,
+  queryStatementRule,
   sequencePositionCopyRule,
 } from "./codecs/session-data.ts";
 import type {
@@ -155,6 +163,8 @@ export interface PostgresqlGrammar {
   readonly createSequence: Codec<CreateSequence>;
   /** `CREATE TABLE [IF NOT EXISTS] [schema.]name ( element [, …] )`. */
   readonly createTable: Codec<CreateTable>;
+  /** `CREATE TABLE … AS query` and `AS EXECUTE`, with their options. */
+  readonly createTableAs: Codec<CreateTableAs>;
   /** `CREATE TEMPORARY | TEMP TABLE … [ON COMMIT DROP]`. */
   readonly createTemporaryTable: Codec<CreateTemporaryTable>;
   /** `CREATE [OR REPLACE] [CONSTRAINT] TRIGGER name …`: the syntax of ADR 0027 Decision 1. */
@@ -204,10 +214,12 @@ export interface PostgresqlGrammar {
   readonly lexicon: PostgresLexicon;
   /** `LOCK TABLE [schema.]name IN ACCESS EXCLUSIVE MODE`. */
   readonly lockTable: Codec<LockTable>;
+  /** `MERGE INTO target USING source ON condition when … [RETURNING …]`. */
+  readonly merge: Codec<Merge>;
   readonly names: PostgresNames;
   /**
-   * The query of ADR 0003 Decision 4, used by views: SELECT cores, joins, set operators, then
-   * `ORDER BY`, `LIMIT` and `OFFSET`. It reads expressions, whose subqueries read it back.
+   * The query of ADR 0003 Decision 4, used by views and statements: SELECT cores, `VALUES`,
+   * `TABLE`, joins, set operators, then `ORDER BY`, `LIMIT` and `OFFSET`. It reads expressions, whose subqueries read it back.
    */
   readonly query: Codec<Query>;
   /** A schema document: statements separated by `;`, with empty statements allowed. */
@@ -265,7 +277,8 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     expression,
     members: (context) => rules.expressionMembers(context, lexical, subquery),
   });
-  const query = rules.query({ expression, lexicon, names });
+  const write: Codec<CteWrite> = lazy(() => cteWrite);
+  const query = rules.query({ expression, lexicon, names, typeName: type, write });
   // Statements: each member record is built once, a plain record inside the assembly. PostgreSQL
   // forbids subqueries outside views, so every DDL position reads a guarded expression.
   const checkExpression = withoutSubqueries(expression, "CHECK constraints");
@@ -284,26 +297,87 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const createSchema = createSchemaRule(names);
   const createSequence = createSequenceRule({ names, typeName: type });
   const createTable = createTableRule({ columnDefinition, names, tableConstraint });
+  const createTableAs = placed(createTableAsRule({ expression, names, query }));
   const createTemporaryTable = temporaryTableRule(
     { columnDefinition, names, tableConstraint },
     createTable,
   );
   const begin = beginRule();
   const commit = commitRule();
-  const insert = insertRule({ expression, names, query });
+  const indexExpression = withoutSubqueries(expression, "index expressions");
+  const bareLabel = bareLabelRule(lexicon);
+  const returning = returningRule({
+    names,
+    output: resultColumnRule({ bareLabel, expression, names }),
+  });
+  const withClause = withRule({ expression, names, query, write });
+  const plainInsert = insertRule({
+    expression,
+    names,
+    query,
+    returning,
+    term: indexTermRule({ expression: indexExpression, names }),
+    withClause,
+  });
   const dataRules = {
     expression,
-    from: fromItemRule({ expression, names }, tableReferenceRule(names)),
+    from: fromItemRule(
+      { expression, names, query: () => query, typeName: type },
+      tableReferenceRule({ expression, names }),
+    ),
     names,
+    returning,
+    withClause,
   };
-  const updateStatement = updateRule(dataRules);
-  const deleteStatement = deleteRule(dataRules);
+  // The RETURNING list of MERGE reads `merge_action()`, its subqueries included, so it has its
+  // own expression and query.
+  const mergeOutput: Codec<Expression> = lazy(() => mergeFamily.expression);
+  const mergeSubquery: Codec<Query> = lazy(() => mergeQuery);
+  const mergeFamily: ExpressionFamily<Expression> = rules.expressionFamily({
+    expression: mergeOutput,
+    members: (context) =>
+      rules.expressionMembers(context, { ...lexical, mergeAction: true }, mergeSubquery),
+  });
+  const mergeQuery = rules.query({
+    expression: mergeOutput,
+    lexicon,
+    names,
+    typeName: type,
+    write,
+  });
+  const plainMerge = mergeRule({
+    expression,
+    names,
+    returning: returningRule({
+      names,
+      output: resultColumnRule({ bareLabel, expression: mergeOutput, names }),
+    }),
+    source: fromItemRule(
+      { expression, names, query: () => query, typeName: type },
+      tableReferenceRule({ expression, names }),
+      { single: true },
+    ) as Codec<TableExpression>,
+    withClause,
+  });
+  const plainUpdate = updateRule(dataRules);
+  const plainDelete = deleteRule(dataRules);
+  const cteWrite = taggedUnion({
+    Delete: plainDelete,
+    Insert: plainInsert,
+    Merge: plainMerge,
+    Update: plainUpdate,
+  });
+  const insert = placed(plainInsert);
+  const merge = placed(plainMerge);
+  const updateStatement = placed(plainUpdate);
+  const deleteStatement = placed(plainDelete);
   const truncate = truncateRule(names);
   const lockTable = lockTableRule(names);
   const sequencePositionCopy = sequencePositionCopyRule({ expression, names });
+  const queryStatement = placed(queryStatementRule(query));
   const createFunction = createFunctionRule({ defaultExpression, names, typeName: type });
   const createIndex = createIndexRule({
-    expression: withoutSubqueries(expression, "index expressions"),
+    expression: indexExpression,
     names,
     predicate: withoutSubqueries(expression, "index predicates"),
   });
@@ -311,7 +385,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     names,
     whenExpression: withoutSubqueries(expression, "trigger WHEN conditions"),
   });
-  const createView = createViewRule({ names, query });
+  const createView = placed(createViewRule({ names, query }));
   const dropTable = dropTableRule(names);
   const dropIndex = dropIndexRule(names);
   const dropTrigger = dropTriggerRule(names);
@@ -357,6 +431,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       createSchema,
       createSequence,
       createTable,
+      createTableAs,
       createTemporaryTable,
       createTrigger,
       createView,
@@ -376,9 +451,12 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       dropView,
       insert,
       lockTable,
+      merge,
+      queryStatement,
       sequencePositionCopy,
       truncate,
       update: updateStatement,
+      withClause,
     }),
   );
   const statement = statementRule(statements);
@@ -400,6 +478,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     createSchema,
     createSequence,
     createTable,
+    createTableAs,
     createTemporaryTable,
     createTrigger,
     createView,
@@ -422,6 +501,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     insert,
     lexicon: freezeLexicon(lexicon),
     lockTable,
+    merge,
     names,
     query,
     schema: schemaRule(statement),
@@ -530,6 +610,7 @@ export const createSequence: Codec<CreateSequence> = grammar.createSequence;
 
 /** `CREATE TABLE` of the default grammar. */
 export const createTable: Codec<CreateTable> = grammar.createTable;
+export const createTableAs: Codec<CreateTableAs> = grammar.createTableAs;
 
 /** `CREATE TRIGGER` of the default grammar. */
 export const createTrigger: Codec<CreateTrigger> = grammar.createTrigger;

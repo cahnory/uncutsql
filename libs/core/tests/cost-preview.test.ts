@@ -223,3 +223,31 @@ test("a note is a line of its statement, in statement order", () => {
     { statement: 1, text: "may update every row of public.city" },
   ]);
 });
+
+test("the flows of one statement share its lines and its locks", () => {
+  const costs = [
+    lock(person),
+    { _tag: "TriggersFire", table: person, triggers: ["audit"] } as const,
+  ];
+  const flows = [
+    data(0, { costs, disjointGroup: 0 }),
+    data(0, { costs: [lock(person), costs[1]!], disjointGroup: 0 }),
+    data(0, { target: city, write: "insert" }),
+    data(1),
+  ];
+
+  assert.deepEqual(lines(flows), [
+    [0, "may update every row of public.person"],
+    [0, "may insert rows into public.city"],
+    [
+      0,
+      "ACCESS EXCLUSIVE lock: reads and writes of public.person wait until commit, through statement 2",
+    ],
+    [0, "fires trigger audit on public.person"],
+    [1, "may update every row of public.person"],
+  ]);
+  // Without the shared group, which rows each writes is unknown.
+  assert.deepEqual(lines([data(0), data(0)]), [
+    [0, "may update an unmodeled selection of rows of public.person"],
+  ]);
+});

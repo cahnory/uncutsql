@@ -213,16 +213,15 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       after the tables; native tests compare `pg_get_viewdef`.
 - [x] 10a. Parenthesized joins and compound operands (PGA-08-5, ADR 0019 Decision 2):
       `fromItemRule` reads `( join )` as a FROM item at any depth; it must hold a join (PostgreSQL's
-      `joined_table`), and an alias after it is a committed error `(an alias of a parenthesized
-    join is not supported)`. No node keeps parentheses: left nesting gives the plain chain, and
+      `joined_table`); an alias after it is kept on the `Join` (PGQ-04). Without an alias no node
+      keeps parentheses: left nesting gives the plain chain, and
       `Join.right` is a `FromItem`, a join there being written in parentheses. `querySyntax`
       (`codecs/query/compound.ts`) reads a parenthesized query as an operand: without its own
       `ORDER BY`/`LIMIT`/`OFFSET` it is its body; with them it is a `Query` operand
       (`QueryOperand`), always written in parentheses. A compound is parenthesized only against
       precedence or association. When the whole query is one parenthesized operand, its clauses
       merge with the outer ones as in PostgreSQL, each at most once. AST change for readers of
-      `Join.right` and `CompoundSelect.left`/`right`: both are wider unions now. Derived tables,
-      `LATERAL` and table functions keep their messages, inside parentheses too.
+      `Join.right` and `CompoundSelect.left`/`right`: both are wider unions now.
 - [x] 10b. Subqueries (PGA-08-6, ADR 0019 Decision 2, ADR 0003 Decision 4): the expression ↔
       query knot is tied once in `assemblePostgresqlGrammar` with `lazy(() => query)`, passed to
       `postgresqlExpressionMembers` as its third argument (replacing the `rejectedSubqueries`
@@ -248,6 +247,19 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       `Query` operand, always parenthesized in a compound. `rewriteReferences`
       (`model/views.ts`) tracks the CTE scope: a schema-less `TableReference` to a name in scope
       stays unqualified in the model and is skipped by `viewReferences`. AST change: `Query.with`.
+      PGQ-07-1 moved the clause to `withRule` (`codecs/query/with.ts`), shared with `INSERT`,
+      `UPDATE`, `DELETE` and `MERGE`. AST change: `WithClause` (`with`, `recursive`) on `Query` and
+      those four, and `materialized`, `search` and `cycle` on `CommonTableExpression`.
+      PGQ-07-2: `CommonTableExpression.query` is a `CteBody`, a `Query` or a `CteWrite` (`Insert`,
+      `Update`, `Delete`, `Merge`); the write codecs reach `withRule` through a `lazy` knot
+      (`write`), and `placed` (`codecs/query/with-placement.ts`) wraps the statement members to refuse
+      PostgreSQL's placements as parse errors: a data-modifying CTE in a view (`views must not
+      contain data-modifying statements in WITH`, `materialized views must not use data-modifying
+      statements in WITH`), in a `WITH` that is not the statement's own (`WITH clause containing a
+      data-modifying statement must be at the top level`), a read of one without `RETURNING`
+      (`WITH query "w" does not have a RETURNING clause`) and a self-reference under `RECURSIVE`
+      (`recursive query "w" must not contain data-modifying statements`). The expression and query
+      codecs alone do not check placement; the statement does.
 - [x] 10c. JSON operators `->` and `->>` (PGA-08-8, ADR 0019 Decision 2 step 5): both are in
       `binaryPrecedence` at the other-operator level (7, with `||`), left associative, so the
       binary operator codec reads them as tokens and the encoder parenthesizes them only where the
@@ -1103,7 +1115,7 @@ is synchronous and total:
     in order; a named constraint's label is the first direct identifier and is skipped. String
     literals, function names (`FunctionName` is not entered) and type names (`TypeName` is not entered) are not
     reported there. The `trigger`, `type` and `comment` contexts are described under triggers, enum
-    types and comments (above). `CREATE TABLE AS` and `TEMP` are outside the subset.
+    types and comments (above). `CREATE TABLE AS` contexts are those of its query.
   - Node addition: `ColumnReference` now has its one to three `Identifier` nodes as children
     (it had none). The AST and encoding are unchanged.
   - `name(input)`: trimmed input that is exactly one `ColId` token keeps its text, with the
@@ -1633,11 +1645,12 @@ envelope) only. Tests: `tests/identity-position.test.ts`.
   (`migration/names.ts`) gives each identity's current sequence name. A record left at the end of a
   document is `RenamedIdentitySequence`, and no replayed schema holds one.
 - `SELECT setval('[schema.]sequence', last_value, is_called) FROM [schema.]sequence`
-  (`SequencePositionCopy`, `codecs/session-data.ts`). Another `SELECT` fails in the codec and
-  `statementRule` reports it as unsupported. Both names must be a declared or identity sequence
-  (`UndeclaredSequence`). It changes no structure, is reported as a `query` data statement that reads
-  the owning tables and writes nothing, and lowers to a `StructureFlow` without steps. After
-  `COMMIT` it is `DataStatementAfterCommit`; in a schema file, `UnsupportedStatement`.
+  (`SequencePositionCopy`, `codecs/session-data.ts`; any other `SELECT` is a query). In a
+  migration, both names must be a declared or identity sequence (`UndeclaredSequence`), it changes
+  no structure, is reported as a `query` data statement that reads the owning tables and writes
+  nothing, and lowers to a `StructureFlow` without steps. After `COMMIT` it is
+  `DataStatementAfterCommit`. Outside a migration, the replay reads it as the ordinary query it is
+  (`positionCopyQuery`).
 
 **Breaking changes:** `Statement` gains `SequencePositionCopy`, `PostgresqlStatementMembers`
 `STATEMENT_SELECT`, and the grammar `sequencePositionCopy`.
@@ -1670,6 +1683,23 @@ replaces the first.
 
 ## Static replay: session, data and normal form (ADR 0036, S5-6)
 
+**Queries (ADR 0054 Decision 3.1).** `QueryStatement` wraps the query AST of views; `STATEMENT_SELECT`
+writes it and is also read under `VALUES`, `TABLE`, `WITH` and `(`. Bodies: `SelectCore` (the list may
+be empty), `ValuesBody` (columns `column1`, …), `TableBody` (`SELECT * FROM name`; `tableBodyCore` in
+`model/query-nodes.ts` gives walks that core, and a column rename that reaches its `*` rewrites it
+to one) and compounds. A query is a data statement of kind `query` without target: it writes and
+overwrites nothing, except as below (a query that calls a declared function that may write writes
+every table; see Data flow lowering), changes no structure in any document, and `ONLY` and `*` read the named table.
+Its refusals are reported on the missing relation. After `COMMIT` it is `DataStatementAfterCommit`.
+A data statement calling `set_config` (unqualified or `pg_catalog`) with the setting `search_path`,
+or with a non-literal setting name, is `NotModelledYet` (ADR 0053 Decision 4.3); other settings are
+accepted. A data statement may read an identity sequence. In an `INSERT`, a bare `VALUES` list is `values`;
+with clauses or set operators it is a `query`. Tests: `tests/top-level-query.test.ts`.
+
+**Breaking changes:** `Statement` gains `QueryStatement`; `QueryBody` gains `TableBody` and
+`ValuesBody`; `STATEMENT_SELECT` also writes `QueryStatement`; a query in a schema file is no longer
+refused.
+
 `codecs/session-data.ts` reads `BEGIN`, `COMMIT`, `LOCK TABLE` and `INSERT` (with
 `OVERRIDING { SYSTEM | USER } VALUE` before a query or `VALUES`; before `DEFAULT VALUES` it is a
 syntax error, as in PostgreSQL),
@@ -1683,7 +1713,7 @@ holds their lifetimes and the name checks of data statements.
 - `COMMIT` drops `ON COMMIT DROP` tables. Without a transaction they last to the end of the script,
   though PostgreSQL drops them at once.
 - Data statements check relations and columns only. A column of a relation whose columns are not
-  all known is taken as declared. A write (`INSERT`, `UPDATE`, `DELETE`) to a view is not supported yet.
+  all known is taken as declared. Writes to views: [below](#writes-through-views-adr-0054-decision-52-pgq-05-3).
 - Data statement codecs (DMG-03-3, `codecs/data-statements.ts`): `Update`, `Delete`, `Truncate`, and `Insert` with `values`, `defaultValues` and `onConflict` next to `query` (exactly one source). A value is an expression or `{ _tag: "DefaultValue" }`. Name checks and read/write sets: see below. `DO` is refused in `statementRule` with `doRefusal`.
 
 **Data statement resolution and read/write sets (ADR 0046 Decisions 1.2–1.4, DMG-03-4).**
@@ -1697,19 +1727,27 @@ Refusals keep the shape of `INSERT`: `UndeclaredTable` / `UndeclaredColumn` on t
 also when the replay fails; `print` is `grammar.statement` and `condition` is `grammar.expression` of the
 `WHERE`. The contract (`DataStatementUse`) is in [core](../core/DEVELOPMENT.md).
 
-- `kind`: `insert`, `update`, `delete`, `truncate`, `lock`, and `query` for the identity position copy
-  only, which `database.ts` resolves itself. `target`: the written table, the first one for `TRUNCATE`;
+- `kind`: `insert`, `update`, `delete`, `truncate`, `lock` and `query` (the identity position copy
+  of a migration is a `query` too, which `database.ts` resolves itself). `target`: the written table, the first one for `TRUNCATE`;
   absent for `lock` and `query`. A temporary table is `pg_temp.name`.
-- `overwrites`: the `SET` columns of `UPDATE` and of `ON CONFLICT DO UPDATE`; `[]` otherwise (`DELETE` and
+- `overwrites`: the `SET` columns of `UPDATE` and of `ON CONFLICT DO UPDATE`, each once, the column
+  of a subfield or subscript target included; `[]` otherwise (`DELETE` and
   `TRUNCATE` included); "every column" when a name does not resolve.
 - `reads`: tables and columns read in `FROM`, `USING`, subqueries, `WHERE` and `SET` values; `*` and a
   whole-row reference read every column of their relation. A view is listed with the tables and
   columns its query reads, recursively. `UPDATE`, `DELETE` and any `ON CONFLICT` also read the target
-  table; `INSERT … VALUES`, `TRUNCATE` and `LOCK TABLE` do not. `excluded.*` and the conflict-target
-  columns are not reads.
+  table; `INSERT … VALUES`, `TRUNCATE` and `LOCK TABLE` do not. `excluded.*`, the conflict-target
+  columns and expressions and the constraint name are not reads (the conflict-target predicate is). A
+  subfield or subscript assignment of `UPDATE` or `DO UPDATE` reads its column.
 - `writes`: the target with the assigned columns (`UPDATE`), the listed columns or all of them (`INSERT`
   without a list, `DEFAULT VALUES`), and for `ON CONFLICT DO UPDATE` the inserted columns followed by
-  the `SET` columns, without duplicates; no columns for `DELETE`; every table of a `TRUNCATE`. Any failed name makes `reads` and `writes` "every table".
+  the `SET` columns, without duplicates; no columns for `DELETE`; every truncated table of a `TRUNCATE`. Any
+  refusal makes `reads` and `writes` "every table".
+- `TRUNCATE` (ADR 0054 Decision 5.4, `truncatedTables` in `model/alterations.ts`): the truncated set is
+  the listed tables, once each, then with `CASCADE` every managed or external table with a foreign key
+  to one of them, recursively. Without `CASCADE` such a table outside the list is `DependentObject`,
+  in PostgreSQL's message, detail and hint; a self-reference does not refuse. A view is
+  `WrongObjectKind`.
 - Not modeled: writes by triggers and by foreign-key actions, inheritance (`ONLY` is ignored) and
   partitions.
 - DMG-02-3's `NewEnumValueUsed` now covers the label uses of `INSERT … VALUES`, `ON CONFLICT`, `UPDATE`
@@ -1717,6 +1755,43 @@ also when the replay fails; `print` is `grammar.statement` and `condition` is `g
   data form.
 
 Tests: `tests/data-statement-use.test.ts`.
+
+### INSERT, UPDATE and DELETE clauses (ADR 0054 Decisions 5.1 and 7, PGQ-05-1)
+
+- AST: a `SET` list is `SetClause[]`, an `Assignment` (`column`, `path?`, `value`) or a
+  `RowAssignment` (`targets`, `values` or `query`); `assignedColumns` gives one entry per column.
+  `Insert.columns` is `SetTarget[]`. `OnConflict.target` is `{ terms, where? }` (index terms) or
+  `{ constraint }`. `Update` and `Delete` keep the cursor of `WHERE CURRENT OF` in `cursor`.
+- Refused by the parser, as PostgreSQL does: `ASC`, `DESC` and `NULLS` in a conflict target,
+  `DEFAULT` for a subfield or element, and a row value that is not `ROW (…)`, a list of two or more or
+  a subquery, or whose length differs from the column list. The result count of `= (query)` is not
+  checked.
+- Arbiters (`arbiterRefusal` in `model/alterations.ts`): the declared primary key, unique
+  constraints and unique indexes, matched on the set of columns, the expressions, `COLLATE` and the
+  operator class. `ON CONSTRAINT` takes a primary key or unique constraint. Not decided, so accepted:
+  - whether a written predicate implies a partial index's own (without a predicate, a partial index
+    never matches);
+  - the collation of an expression index term without `COLLATE`.
+- An external table is matched against its declaration, which has no indexes and no constraint names
+  (ADR 0024): only its declared `PRIMARY KEY` and `UNIQUE`, under their derived names.
+- Not refused: a deferrable constraint as arbiter, which PostgreSQL refuses at execution.
+
+Tests: `tests/data-statement-clauses.test.ts`, `tests/native/arbiters.ts`.
+
+### RETURNING (ADR 0054 Decision 5.1, PGQ-05-2)
+
+- AST: `Insert`, `Update` and `Delete` have `returning?: Returning` (`oldAlias?`, `newAlias?`,
+  `outputs: ResultColumn[]`), one codec (`returningRule`). It prints `OLD` before `NEW`.
+- Names (`withReturnedRows` in `model/column-uses.ts`), as PostgreSQL: `old` and `new` answer
+  qualified names only; one without an alias is left out when its name is taken; an alias that is
+  already a name of the statement is `DuplicateRelation`. `OLD` or `NEW` twice is a parse error.
+- Effect: column reads are added to `reads` (`old`, `new` and the target read the target); no write.
+  `DataResolution.sourceReads` leaves an `INSERT`'s `RETURNING` out of its row sources and values.
+- A call of a declared function in `RETURNING` makes the flow unresolved, as in any other clause.
+- Not refused: aggregate and window calls in `RETURNING`. Not rewritten by retargeting.
+
+Tests: `tests/data-statement-clauses.test.ts`, `tests/data-statement-print.test.ts`,
+`tests/native/returning.ts`.
 
 **Statements that cannot run in the transaction (ADR 0045 Decision 4.3, DMG-02-3).** In a document
 that has a `BEGIN … COMMIT` envelope, `toDatabaseSchema` reports, located at the statement (tests:
@@ -1743,16 +1818,281 @@ constraints (`physicalConstraints`, referenced columns resolved), sorted by name
 `CreateTemporaryTable`; `dialect` gains `normalizeSchema`. New codes: `InvalidTemporaryTable`,
 `UnsupportedTemporaryTable`, `UnsupportedStatement`.
 
+### Writes through views (ADR 0054 Decision 5.2, PGQ-05-3)
+
+`model/view-writes.ts` follows PostgreSQL, one view at a time, for `INSERT`, `UPDATE`, `DELETE` and
+the actions of `MERGE`:
+
+1. An `INSTEAD OF` trigger for the operation writes. The flow has no `target` and
+   `sideWrites: "every table"`; the sets write every table.
+2. An automatically updatable view (one table or updatable view in `FROM`; no `DISTINCT`,
+   `GROUP BY`, `HAVING`, set operation, `WITH`, `LIMIT`, `OFFSET`, `FETCH`, `TABLESAMPLE`,
+   aggregate or set-returning function) writes its base table. Columns map to base columns, omitted
+   ones take the base defaults, each view's `WHERE` joins the rows condition, and the base table's
+   triggers and foreign-key actions fire. `ON CONFLICT` infers on the base table.
+3. Anything else is `IncompatibleChange` in PostgreSQL's words, as is writing a view column that is
+   not a column of its base relation. `ON CONSTRAINT` on a view is `UndeclaredConstraint`.
+   `TRUNCATE` of a view and any write to a materialized view are `WrongObjectKind`.
+
+A base view's outputs are named as PostgreSQL does (`viewNames`): the `CREATE VIEW` column list, then
+the item's label, then the column it is, then the function name, else `?column?`; an unlabelled
+expression never hides the other columns.
+
+A `MERGE` needs an `INSTEAD OF` trigger for each of its actions, or none: triggers for some only
+refuse an updatable view, and a view that is not updatable is refused for its first action without
+one. `DO NOTHING` needs nothing.
+
+- `WITH CHECK OPTION` cannot be declared: `CREATE VIEW` refuses it. Every write flow already has
+  `mayAbort: true`.
+- The model keeps no view column default.
+- Aggregates of extensions are not recognized, and window functions do not parse yet.
+- A condition naming a renamed view column is not checked for a new enum label.
+
+### MERGE names and sets (ADR 0054 Decision 5.3, PGQ-06-2)
+
+`resolveDataStatement` resolves `MERGE` as `UPDATE … FROM` with the source as the `FROM` item.
+`NameReads.merge` (`column-uses.ts`) hides the side a clause cannot see: the target in `NOT MATCHED`,
+the source in `NOT MATCHED BY SOURCE`, with PostgreSQL's message and detail. A target and a source of
+one name are `DuplicateRelation`.
+
+The sets read what `ON`, the conditions, the values, `RETURNING` and the source read, and write the
+target with the updated and inserted columns; `overwrites` are the updated ones.
+`DataStatementUse.kind` is `delete` with a `DELETE` action, so that core asks about deleted rows
+(its question then names no overwritten column), `insert` with `INSERT` actions only, else `update`.
+
+### Query result typing (ADR 0054 Decisions 6.2 and 6.3, PGQ-08-1)
+
+`queryResultTypes(query, structure)` (`model/query-result-types.ts`) gives each result column of a
+query its name and its type (`DataType`) or `untyped`, over the structure at the statement. It is
+the one typing helper; view columns may use it later. `CREATE TABLE … AS` calls it (below); tests also call it
+(`tests/query-result-types.test.ts`, and `tests/native/query-result-types.ts`, which compares each
+case with `pg_attribute` after `CREATE TABLE … AS` on PostgreSQL 18; the cases are
+`tests/fixtures/query-result-cases.ts`). The result is `undefined` when the columns themselves are
+not known: `*` over a function in `FROM`, a `USING` or `NATURAL` join, or an unknown relation.
+
+The scope (tables, views, CTEs, derived tables, aliased joins, column aliases) is the one of the
+enum literals walk: `model/enum-literals.ts` keeps each column's `DataType` and takes the output
+rules (`OutputRules`: an expression column, a compound or `VALUES` body, the settling of unknown
+literals) as a parameter; `enumRules` keep the enum walk as it was, and views go through
+`modelRelation`. The query is resolved with `resolveQuery` first.
+
+- Names: the alias, else the column, else the function name, else `?column?`, as `FigureColname`:
+  a cast takes its operand's name or the type's internal name (`int4`, `varchar`), `CASE` the name of
+  its `ELSE`, else `case`; `coalesce`, `greatest`, `least`, `nullif`, `array`, `exists`, a scalar
+  subquery its column's name, and the SQL value functions their own name.
+- Types: column references keep their modifiers; casts and typed literals give the written type; an
+  integer literal is `integer` within int4, `bigint` within int8, else `numeric` (a `-` before it is
+  part of it), a decimal or exponent is `numeric`, a string or `NULL` is `text` once nothing else
+  resolves it; comparisons, `IS`, `IN`, `LIKE`, `BETWEEN`, `EXISTS` and logical operators are
+  `boolean`; `||` is `text`, or the `bytea` or `jsonb` type when both operands are that type or one is
+  an unknown literal (PostgreSQL resolves the literal to the other side's exact operator), `->`, `#>` and `->>` follow `json` and `jsonb`;
+  arithmetic is the wider integer, `numeric`, `real` or `double precision` without modifiers.
+  Date and time arithmetic, other operators and unknown functions are untyped.
+- Functions: the function table of [Data flow lowering](#data-flow-lowering-adr-0048)
+  (`lower`, `upper`, `btrim`, `ltrim`, `rtrim`, `substr`, `substring` give `text`, `length` and
+  `char_length` `integer`), `now()` and the clock values, declared functions (their `RETURNS`
+  without modifiers, as PostgreSQL gives the call; `SETOF`, `TABLE`, `OUT` parameters and
+  polymorphic results are untyped) and the catalog functions of declared extensions (the result when
+  every overload that accepts the arity agrees). A declared function that shares a name with a
+  known one is not guessed. Aggregates: `count`, `sum`, `avg`, `min`, `max`, `bool_and`, `bool_or`,
+  `every`, `string_agg` and `array_agg` over the supported argument types, as `pg_aggregate`; others
+  are untyped (window calls do not parse).
+- Union resolution (`CASE`, `COALESCE`, `NULLIF`, `GREATEST`, `LEAST`, set operations, `VALUES`,
+  `ARRAY[…]`): one type gives that type; unknowns take the other type; two numbers give the wider
+  (`smallint`, `integer`, `bigint`, `numeric`, `real`, `double precision`), two date and time types
+  the wider (`date`, `timestamp`, `timestamptz`; `time`, `timetz`), two strings the first one, as
+  `select_common_type` (the `ELSE` of a `CASE` comes first); any other mix is untyped, where
+  PostgreSQL fails or the dialect does not model the cast. Modifiers stay only when every input has
+  the same type and modifiers, a `NULL` argument of `COALESCE` being dropped first; a bare
+  `character` (PostgreSQL's `bpchar`) is untyped. `NULLIF` has the type of its first argument after
+  the operator's conversion (`text` for strings); when both are integers, both `real`/`double
+  precision`, or both `date`, `timestamp` or `timestamptz`, PostgreSQL's cross-type
+  `=` keeps the left type with its modifiers.
+- Known limits: the `SEARCH` and `CYCLE` columns of a recursive CTE, and columns of table functions
+  and `USING` joins of different types, are untyped; a lateral item does not see the items before it.
+
+### CREATE TABLE … AS and SELECT … INTO (ADR 0054 Decisions 6 and 7, PGQ-08-2)
+
+- AST: `CreateTableAs` (`codecs/create-table/types.ts`, codec `create-table-as.ts`) with `persistence`
+  (`TEMP`, `TEMPORARY` or `UNLOGGED`; `GLOBAL` and `LOCAL` are read and not kept), `columns`, `using`,
+  `parameters` (`StorageParameter`, a number, string or word value), `withoutOids`, `onCommit`,
+  `tablespace`, `noData` (the default `WITH DATA` is not kept) and `query`: a `Query`, or
+  `ExecutePrepared` for `AS EXECUTE`. `SELECT … INTO` is `SelectCore.into` (`IntoClause`; `TABLE`,
+  `GLOBAL` and `LOCAL` are not kept). The statement member `TABLE` tries `CreateTableAs` first: it
+  fails uncommitted, and the other forms read, unless the head has no element list.
+- Placement (`codecs/query/with-placement.ts`): `INTO` stands only in the first core of the query of
+  a top-level query statement; elsewhere `SELECT ... INTO is not allowed here`, after a set operator
+  `INTO is only allowed on first SELECT of UNION/INTERSECT/EXCEPT`, in `CREATE TABLE AS`
+  `CREATE TABLE AS cannot specify INTO`. `INTO` after `FROM` is refused as before.
+- Replay (`createTableAs` in `database.ts`): a `QueryStatement` with `INTO` becomes the
+  `CreateTableAs` without it (`selectIntoTable`). The query's names are checked as a top-level
+  query's (its refusals stop the statement); the columns come from `queryResultTypes` over the
+  structure at the statement, temporary tables included, renamed by the column list, nullable, with
+  no default or constraint. `DuplicateColumn`, `IncompatibleChange` (`too many column names were
+  specified`), `NotModelledYet` (`AS EXECUTE`; a column of an untyped type, with the cast hint; columns
+  the helper cannot know), `InvalidTemporaryTable` (`ON COMMIT` on a table that is not temporary; a
+  temporary table in another schema). `ON COMMIT DROP` is as for `CREATE TEMPORARY TABLE`;
+  `DELETE ROWS` and `PRESERVE ROWS`, `USING`, `WITH (…)`, `WITHOUT OIDS` and `TABLESPACE` have no
+  structural effect. `IF NOT EXISTS` over an equal table skips the statement.
+- Flows (`flowLowering`): a `StructureFlow` with `TableCreated` (every column `Null`), then, unless
+  `WITH NO DATA` or the table existed, the flows of `createTableInsert` (`INSERT INTO t SELECT …`,
+  the query's `WITH` lifted as in `WITH … INSERT`), lowered once the table exists; all carry the
+  statement's location. The data facts are those of that insert (`query` with `WITH NO DATA`).
+- A model from `CREATE TABLE AS` equals the model of the equivalent `CREATE TABLE`, so code generation
+  and diffs see the same table. Tests: `tests/create-table-as-parse.test.ts`,
+  `tests/create-table-as.test.ts`.
+
 ## Canonical prints of data statements (ADR 0046 Decision 3, DMG-05-1)
 
 `DataStatementUse.print` is the codec encoding of the parsed statement, and core hashes it into the
 statement key. Keyword case, whitespace, comments, `TABLE` in `TRUNCATE` and `LOCK`, `AS` before an
-alias and parentheses the AST does not keep do not change it, and `encode(decode(print)) === print`
+alias, the `TRUNCATE` defaults below and parentheses the AST does not keep do not change it, and `encode(decode(print)) === print`
 (`tests/data-statement-print.test.ts`, one spelling table per form: `INSERT` values, query, `DEFAULT
-VALUES`, `OVERRIDING`, `ON CONFLICT`, `UPDATE [FROM]`, `DELETE [USING]`, `TRUNCATE`, `LOCK TABLE`). Spellings the
+VALUES`, `OVERRIDING`, `ON CONFLICT`, `UPDATE [FROM]`, `DELETE [USING]`, `TRUNCATE`, `LOCK TABLE`,
+queries). Spellings the
 AST keeps print differently: a schema qualifier (`t` vs `public.t`), `ONLY`, `OVERRIDING`, and `JOIN` vs `INNER
-JOIN`. The only top-level `SELECT` is the identity position copy, whose literal prints the sequence name
-without spaces, quoted only where needed.
+JOIN`. A query prints without `ALL` after `SELECT`, `DISTINCT` after a set operator, `*` after a
+`TABLE` name or parentheses that change nothing; `TABLE t` and `SELECT * FROM t` print differently.
+The identity position copy's literal prints the sequence name without spaces, quoted only where
+needed.
+
+Select list, grouping and `WINDOW` (`codecs/query/grouping.ts`, `window.ts`): `GROUP BY ALL` and
+`EXCLUDE NO OTHERS` are dropped, `(expr)` is its expression, and a call of a function named `cube` or
+`rollup` is parenthesized in `GROUP BY`. An existing window named `partition`, `range`, `rows` or
+`groups` is quoted. `windowDefinitionRule` reads `( … )` and is the codec for `OVER (…)`. The `WINDOW`
+refusals are parse errors in PostgreSQL's words (`tests/native/windows.ts`). Names: `[schema.]table.*`
+covers the `FROM` item of that name (an aliased item has no schema) or is `UndeclaredTable`; a bare
+name is an output column first in `DISTINCT ON`, an input column first in `GROUP BY`, and always an
+input column in a window.
+
+**Breaking changes:** `AllColumns` gains `schema`; `SelectCore` gains `distinctOn`, `groupByDistinct`
+and `windows`, and `groupBy` holds `GroupingElement`s; a `table.*` that names no `FROM` item is now
+refused.
+
+Ordering, limit and locking (`codecs/query/order-limit.ts`, `locking.ts`), matching PostgreSQL's
+deparse: `LIMIT ALL` and the `ROW`/`ROWS` of `OFFSET` are dropped; `FETCH … ONLY` is the limit and
+prints `LIMIT count`, 1 without a count; `WITH TIES` prints `OFFSET … FETCH FIRST count ROWS WITH
+TIES`, with `count` in parentheses unless PostgreSQL reads it bare. `USING OPERATOR(op)` without a
+schema prints `USING op`, `!=` prints `<>`; the operator is not resolved. Locking clauses print after
+`LIMIT`/`OFFSET`. PostgreSQL's refusals are parse errors in its words (`tests/native/query-tail.ts`);
+of the aggregates, only built-in ones are known. An `OF` name that is no `FROM` item of its query
+level is `UndeclaredTable`, in views too. `LIMIT` and `OFFSET` do not
+see their own query's columns. In the language service an `OF` name of an unaliased table refers to
+it, and `OF` completes any table. `FOR READ ONLY` is not supported yet.
+
+**Breaking changes:** `Query.limit` and `offset` are expressions, not integer texts; `Query` gains
+`withTies` and `locking`, and `OrderTerm` gains `using`.
+
+Relation names, the rule for every statement of the PostgreSQL queries roadmap: `ONLY` is kept per
+relation (`ONLY (t)` prints as `ONLY t`) and `*` is not, since descendants are the default. Likewise
+`TRUNCATE` keeps `RESTART IDENTITY` and `CASCADE`, and drops `TABLE`, `CONTINUE IDENTITY` and
+`RESTRICT`. `UPDATE` and `DELETE` targets do not read `*` yet.
+
+`MERGE` (`codecs/merge.ts`) prints `MERGE INTO [ONLY ]name[ AS alias] USING source ON condition`, then
+each `WHEN MATCHED | NOT MATCHED BY SOURCE | NOT MATCHED[ AND condition] THEN action`, then
+`RETURNING`. `*` and `BY TARGET` are dropped. `source` is one `FROM` item, never a list. Actions are
+`UPDATE SET …`, `DELETE`, `DO NOTHING` and `INSERT[ (target, …)][ OVERRIDING … VALUE] VALUES (…)` or
+`INSERT DEFAULT VALUES`, which takes neither a column list nor `OVERRIDING`. `merge_action()` is a
+`MergeActionCall` node that only the `RETURNING` list of `MERGE` reads, its subqueries included: the
+grammar builds a second expression and query for it. The syntax refusals are at PostgreSQL's
+positions (`tests/native/merge.ts`).
+
+A `WHEN` clause after an unconditional one of its kind is a parse error in PostgreSQL's words.
+
+**Breaking changes:** `Statement` gains `Merge`, `Expression` gains `MergeActionCall`, and the
+grammar gains `merge` and the `STATEMENT_MERGE` member.
+
+`FROM` items and joins (`codecs/query/from.ts`) print as:
+
+- `[ONLY ]name[ AS alias[ (c, …)]][ TABLESAMPLE method (arg, …)[ REPEATABLE (seed)]]`
+- `[LATERAL ](query)[ AS alias[ (c, …)]]`, `VALUES` included
+- `left [NATURAL ]JOIN | LEFT JOIN | RIGHT JOIN | FULL JOIN | CROSS JOIN right[ ON expr | USING (c, …)[ AS alias]]`
+- `(join) AS alias[ (c, …)]`; without an alias, parentheses stay only around a join on the right
+- `item, item[, …]` (`FromList`), looser than `JOIN`
+
+- `[LATERAL ]call[ WITH ORDINALITY][ AS alias[ (c, …)]]`, or `[LATERAL ]call AS[ alias] (name type, …)`
+- `[LATERAL ]ROWS FROM (call[ AS (name type, …)], …)[ WITH ORDINALITY][ AS alias[ (c, …)]]`; a
+  list written after a one-function `ROWS FROM` moves inside it
+
+A table function is a `TableFunction` node. Its calls are plain `FunctionCall`s: the other forms
+PostgreSQL takes there (`coalesce(…)`, `CAST`, `current_date`) are refused, and so is `COLLATE` in a
+definition list. PostgreSQL's refusals of definition lists and of `FOR … OF` a function are parse
+errors in its words.
+
+**Breaking changes:** `FromItem` adds `FromList`, and its other members are `TableExpression`
+(`DerivedTable`, `Join`, `TableFunction`, `TableReference`), which `Join.left` and `right` now hold; `TableReference`
+gains `only`, `columnAliases` and `sample`; `Join` gains `alias`, `columnAliases`, `natural` and
+`usingAlias`.
+
+### FROM scopes (ADR 0054 Decision 3.2, PGQ-04-1-c)
+
+`model/scopes.ts` is the one name resolution of views, top-level queries and data statements: it
+mirrors PostgreSQL's parse namespace. `fromLevel` builds a query level from a FROM item, after the
+written table of an `UPDATE … FROM` or `DELETE … USING` (`NameReads.from` in `column-uses.ts`,
+`NodeScope` in `data-resolution.ts`). A `Level` holds the items bare names and `*` reach (`items`:
+one per comma-list element, a join being one item whose columns are its merged ones, then the
+left's, then the right's), the items qualified names reach (`named`), the FROM items this part
+cannot reference (`hidden`) and the items a LATERAL reference may not use (`blocked`). An `Entry`
+is a relation, a CTE, a derived table, a join (`join`) or one of them under an alias column list
+(`renames`); `originsOf` maps its columns to the relation columns they read, for read sets and
+renames. `ONLY` and `*` read the table. `outputNames` and `queryColumns` read derived tables, CTEs
+and `*` over joins through the same levels. `fromLevel` also returns each item's `sources` (its
+derived query, function arguments or relation reference), which `NameReads.lazyFrom` walks for
+`readsOf` only when the node reads a column of the item.
+
+The columns of a table function, decided for each of its functions:
+
+1. A column definition list gives them.
+2. Else a declared function gives its `RETURNS TABLE` or OUT columns (`columnN` for an unnamed one
+   of several), and any other result one column, named by the alias of a function alone, else by the
+   function. `record` without OUT parameters is not known, nor are overloads that disagree. A table
+   or composite result type would give its columns, but no function can declare one today
+   (`UndeclaredType`).
+3. Else a built-in function reads `builtinResultColumns` (`model/builtin-functions.ts`):
+   `generate_series`, `generate_subscripts`, one-argument `unnest`, `regexp_matches`,
+   `regexp_split_to_table`, `string_to_table`, `json[b]_object_keys` (one column),
+   `json[b]_array_elements[_text]` (`value`) and `json[b]_each[_text]` (`key`, `value`). Any other
+   built-in or extension function is not known. `unnest(tsvector)` reads as the one-column `unnest`.
+4. `WITH ORDINALITY` adds `ordinality`; `ROWS FROM` concatenates. One function not known makes the
+   whole item's columns not all known, so any column name resolves.
+
+Definition lists are not checked against function results. An undeclared function is refused where
+calls are checked (`model/function-calls.ts`).
+
+Parts see what PostgreSQL lets them: a non-LATERAL derived table and `TABLESAMPLE` arguments see
+none of the items before them, a LATERAL one and every table function see them, `ON` sees the two sides of its join, and the
+written table of a data statement is not for its FROM items. The tables inside an aliased join are
+hidden from names but not from `FOR … OF`, which reaches every FROM item of its level; `OF` a join
+alias is a parse error, as in PostgreSQL.
+
+Refusals, each PostgreSQL 18's message after the statement (`tests/native/from-scopes.ts`):
+
+| PostgreSQL refusal                                                                                                                                                  | Code                 |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------- |
+| `table name "t" specified more than once` (the written table counts)                                                                                                | `DuplicateRelation`  |
+| `table "x" has 3 columns available but 4 columns specified`, `join expression "j" …`                                                                                | `IncompatibleChange` |
+| `invalid reference to FROM-clause entry for table "t". <detail or hint>`, a LATERAL reference across a `RIGHT`/`FULL` join or to the written table                  | `IncompatibleChange` |
+| `column reference "a" is ambiguous`, `table reference "t" is ambiguous`, `ORDER BY "a" is ambiguous`, `common column name "a" appears more than once in left table` | `IncompatibleChange` |
+| `invalid reference to FROM-clause entry for table "t"` (a name not visible from that part)                                                                          | `UndeclaredTable`    |
+| `column "c" specified in USING clause does not exist in left table`                                                                                                 | `UndeclaredColumn`   |
+| `column name "a" appears more than once in USING clause`                                                                                                            | `DuplicateColumn`    |
+| `TABLESAMPLE clause can only be applied to tables and materialized views`                                                                                           | `WrongObjectKind`    |
+| `tablesample method foo does not exist` (any method but `system` and `bernoulli`)                                                                                   | `UndeclaredFunction` |
+
+Ambiguity is refused only when certain: two known columns of the name at the same level, after
+PostgreSQL's precedence (merged columns count once; a bare `ORDER BY` or `DISTINCT ON` name is an
+output first, and an `ORDER BY` name is ambiguous only when two outputs read different columns; a
+`GROUP BY` name is an input first; an outer level only when no inner one has the name). A column
+not known (a relation whose columns are unknown, an output PostgreSQL names but the model does not,
+such as `count(*)`) makes it uncertain, and it is not refused. In a view, only these reason-bearing
+refusals and `FOR … OF` are reported, against the whole document's columns; plain undeclared
+columns stay unchecked there. A rename does not rewrite a `NATURAL` join over the table, a `USING`
+join on the column, or a `*` over a join with merged columns, an alias column list or an unnamed
+item (`unsupported`).
+
+**Breaking changes:** `model/column-uses.ts` no longer exports `fromItemEntries`, `ColumnsOf`,
+`Entry`, `UnresolvedName`, `relationOfKey` or `systemColumns` (they are in `scopes.ts`);
+`DataResolution.entriesOf` is `scopeOf`, and `readsOf` takes a `NodeScope`.
 
 ## Data flow lowering (ADR 0048)
 
@@ -1778,8 +2118,83 @@ without spaces, quoted only where needed.
   `implicit` otherwise (generated columns).
 - Data statements: a written column is `Opaque` over the reads of its value, except as below; an
   insert's omitted columns hold their default. Rows are `Filtered` by a `WHERE` and `MayMultiply`
-  with `USING` or a join. They are `Opaque` for `ON CONFLICT`, `DISTINCT`, grouping, `LIMIT`, `WITH`,
-  compounds, views as sources, and result columns calling a function that is not known to be scalar.
+  with `USING` or a join. A subfield or subscript target writes its column `Opaque` over the values'
+  reads, the subscripts' and, for `UPDATE` and `DO UPDATE`, the old value. A row-value `SET` gives
+  each column its element, lowered as a single `SET`; `= (subquery)` is `Opaque` over the subquery's
+  reads. Rows are `Opaque` for `ON CONFLICT`, `DISTINCT [ON]`, grouping (grouping
+  sets, `ROLLUP` and `CUBE` included), a `WINDOW` clause, `LIMIT`, `OFFSET`, `FETCH`, `SKIP LOCKED`, recursive CTEs, compounds, views as sources, and result columns calling a function that is not known to be scalar.
+- `WITH` (ADR 0054 Decision 4.1, `inlinedCtes` in `src/model/derived-tables.ts`): the lowering reads
+  each reference to a CTE as the derived table of its query, so the rules below apply to it;
+  `MATERIALIZED` changes nothing. A recursive CTE (one that reads itself under `RECURSIVE`) keeps
+  its `WITH` in that derived table, which nothing places: `Opaque` rows. What the statement reads is
+  as written, unreferenced CTEs included. This replaced the rule that any `WITH` made the rows of an
+  `INSERT … SELECT` `Opaque` (no test or corpus expectation held it). A placed derived table keeps
+  its column names, so a chain of CTEs or derived tables lowers.
+- Data-modifying CTEs (ADR 0054 Decisions 4.2 and 4.3): `resolveDataStatement` resolves each as the
+  same statement over the CTEs before it, or over all the others under `RECURSIVE` (`partCtes` in
+  `src/model/query-nodes.ts`, used by `flowLowering` too); its reads and writes join the statement's, and
+  `DataFacts.parts` (core `DataStatementPart`) lists its kind, target and overwrites, which finalize
+  asks about one by one (kind and target of the use stay the statement's). Name checks see the
+  structure before the statement. `flowLowering` gives the CTEs' flows first, in `WITH` order, then
+  the statement's, each `MERGE` with its own `disjointGroup` (its position in the `WITH`); core's
+  same-table rule makes two parts writing one table `opaque`. A reference to a data-modifying CTE
+  is placed as `carriedWrite` (`src/model/cte-sources.ts`): for `DELETE` and `UPDATE`, the query of
+  its target, `FROM` or `USING` and `WHERE` whose `RETURNING` columns are the assigned value (`new`,
+  unqualified) or the column before the statement (`old`, `DELETE`). In a `DELETE`, `new` (or the new alias)
+  carries NULL, as PostgreSQL 18 returns. `INSERT`, `MERGE`, `WHERE
+  CURRENT OF`, a column set to `DEFAULT` or to a subfield, a subquery in `RETURNING` and a `*`
+  beside several `FROM` items have no exact carry: the source is `opaque` (as a recursive CTE).
+  Harmless overwrites are per statement, so a CTE's overwrites always ask.
+- Recursion refusals are PostgreSQL's words under `IncompatibleChange` (`src/model/recursion.ts`);
+  `WITH RECURSIVE` before `MERGE` is a parse error. A data statement checks its CTEs first, as a
+  query of their own.
+- `FROM` items (ADR 0054 Decision 3.3): `ONLY`, `*`, alias column lists, `USING … AS` and aliased
+  joins lower as the table or join they name; a comma list or `NATURAL` join is a join
+  (`MayMultiply`). `TABLESAMPLE`, table function, `ROWS FROM` and `LATERAL` rows are `Opaque` (a scalar subquery is an
+  expression, not a `FROM` item, and does not count).
+- The reads of one value or condition (`DataResolution.readsOf`, decision 2026-12-11, PGQ-04-3). A
+  node reads the columns it references. For each `FROM` item one of those columns reaches, it also
+  reads what that item's values come from: for a relation, the column itself (and for a view,
+  everything its query reads, followed as `onTable` follows it); for a derived table (a CTE placed
+  as one included), everything its query reads; for a table function, everything its arguments
+  read. A `FROM` item the node does not reference, a join's `ON` condition and `TABLESAMPLE`
+  arguments are not its reads. They choose or match rows, and the rows' shape (`Filtered`,
+  `MayMultiply`, `Opaque`) already tells that; they do not give values. So in
+  `UPDATE z SET k = t.a FROM t JOIN u ON t.b = u.d` the value is `Opaque` over `t.a` alone, as
+  before PGQ-04, and in `INSERT INTO z (k) SELECT t.a FROM t JOIN u ON t.b = u.d` it is `Opaque`
+  over `t.a` alone. In `UPDATE z SET k = d.p FROM (SELECT a AS p FROM t WHERE t.b > 0) AS d` it
+  stays `Opaque` over `t.a` and `t.b`. Why: a `FROM` item's own reads are not the node's (review of
+  PGQ-04). Skipping the `FROM` level entirely is unsound, because it loses the columns that a
+  derived table, a placed recursive CTE, a table function or a view computes from. Reading the
+  whole body of each referenced item is sound and keeps the outcomes the existing tests hold. Reads
+  per output column of a derived query are not computed. The statement's own reads (`facts.reads`,
+  `sourceReads`) and its refusals still walk every part of its `FROM`.
+- Derived tables (`placedQuery` and `placedSource` in `src/model/derived-tables.ts`, the helper for
+  CTEs too): the query is placed where it is read, so its `FROM` becomes the outer one, its columns
+  replace the references to them and its `WHERE` joins the outer one. This needs a single `SELECT`
+  or `TABLE` without `LATERAL`, `WITH`, `LIMIT`, `OFFSET`, `SKIP LOCKED`, grouping, `DISTINCT`,
+  windows or non-scalar calls, and an outer query without grouping, `DISTINCT`, windows or, when it
+  names columns, subqueries. `SELECT *` over `(VALUES …)` without a `WHERE` inserts as
+  `INSERT … VALUES`. Anything else, `VALUES` elsewhere included, makes rows `Opaque` and leaves
+  values `Opaque` over their reads (a top-level cast stays a `Convert`). A derived table beside
+  other `FROM` items is not placed: the join is `MayMultiply`, or `Opaque` when its query does not
+  lower.
+- Queries: one `DataFlow` with `write: "none"`, the query's reads, rows as for the query of an
+  `INSERT`, and no cost. `TABLE name` lowers as `SELECT * FROM name`, also in an `INSERT`.
+- Calls that may write (decision 2026-12-11, review of the PostgreSQL queries roadmap). A data
+  statement (a top-level query included) that calls a declared or external function whose
+  volatility is absent or `VOLATILE` may write any table: its function body is not modelled. Every
+  flow of the statement gets `sideWrites: "every table"`, and its `DataStatementUse` gets
+  `writes: "every table"` and `overwrites: "every column"`, so finalize asks core's existing "could
+  not be resolved and may write or delete anything" question. This applies ADR 0048's settled D2
+  rule (an unmodelled function body that runs writes every table, as for trigger functions), ADR
+  0046's rejected alternative (a statement whose effect is unknown is treated as writing and
+  deleting everything) and ADR 0054 Decision 1.3. A call of an `IMMUTABLE` or `STABLE` function
+  keeps the existing lowering (reads every table, no side write), because PostgreSQL refuses data
+  changes inside a non-volatile function. The calls looked at are those `callsDeclared` sees: the
+  statement as written (every clause, CTEs and `RETURNING` included) and the queries of the views
+  it writes through. Calls reached through views it reads, column defaults and constraints are not
+  followed.
 - ADR 0048 Decision 7 (4): a single `SELECT` not from one table (or grouped, aggregated, `LIMIT`ed)
   lowers only its top-level casts, with no row in scope. A column a `DO UPDATE` assigns is a `Case`
   of the inserted and updated values (`upsertValue` in core): `excluded.c` adds nothing, and casts to
@@ -1848,9 +2263,13 @@ without spaces, quoted only where needed.
   (`from` "unknown", `garbage`, `mayError`). In `UPDATE … FROM` only a top-level cast is lowered, with
   no row in scope; every other value is `Opaque` (ADR 0048 Decision 7).
 - `update` flows carry the declared `defaults`, lowered as omitted insert values.
-- `UPDATE … FROM` is `Filtered` when the `FROM` is one table and `=` conjuncts equate every column of
-  its primary key, a unique constraint (neither `DEFERRABLE`) or a unique index (not partial, on
-  expressions, or with a collation or operator class) with the target row; otherwise `MayMultiply`.
+- `UPDATE … FROM` is `Filtered` when each table of the `FROM` is matched once (`matchesOnce`):
+  equalities cover every column of its primary key, a unique constraint (neither `DEFERRABLE`) or a
+  unique index (not partial, on expressions, or with a collation or operator class) with the target
+  row or tables already matched. The equalities are the `=` conjuncts of the `WHERE` and the `USING`
+  or `NATURAL` columns (in a `LEFT` join, only toward the right side). The `FROM` may be tables,
+  comma lists and `INNER` or `LEFT` joins with `USING` or `NATURAL`, or one derived table over them;
+  `ON`, `CROSS`, `RIGHT` and `FULL` joins and views are `MayMultiply`, as is `DELETE … USING` a join.
   An equality does not count when PostgreSQL may compare otherwise than the key: a float against a
   non-float key, `character` against a text key, another type against a temporal key, a collation
   that may be nondeterministic and is not the key's, a subquery, an SQL value function or a function
@@ -1861,8 +2280,22 @@ without spaces, quoted only where needed.
   modeled; `UPDATE OF` by assigned column, an upsert also updating), else the child tables of the
   `ON DELETE` (for `DELETE` and `TRUNCATE`) and `ON UPDATE` actions other than `NO ACTION` and
   `RESTRICT`, followed through what those writes fire.
-- `TRUNCATE` of several tables has no `target`, which core reads as every table. PostgreSQL parses
-  no standalone query.
+- `TRUNCATE` gives one `truncate` flow per truncated table (list order, then cascade order), each with
+  its `target` and the statement's index; `sideWrites`, triggers and costs are those of that table.
+  `RESTART IDENTITY` and `CONTINUE IDENTITY` give the same flows. PostgreSQL parses no standalone
+  query.
+- `MERGE` gives at most one `update`, one `delete` and one `insert` flow, in that order, all with
+  `disjointGroup: 0`; `DO NOTHING` gives none.
+  - Rows of `update` and `delete` are `Filtered` by an `OpaqueCondition` over `ON` and every `AND`
+    condition (and the `WHERE` of a written view). They never multiply.
+  - An updated column is a `Case` over the `UPDATE` actions that assign it, in clause order, else
+    the column. A `WHEN MATCHED` value is lowered as in `UPDATE … FROM`, a `NOT MATCHED BY SOURCE`
+    one as in `UPDATE`. `defaults` as for `UPDATE`.
+  - Each `INSERT` action is lowered as `INSERT … SELECT` from the source, a `DEFAULT` value leaving
+    its column out; several are a `Case` per column, or the value they all store. Rows are the
+    source's, filtered: `MayMultiply` and `Opaque` stay.
+  - `sideWrites`, triggers and domains are those of the corresponding write. Into a view written by
+    triggers, each flow has no `target`.
 - Guards: an insert into `pg_temp."__uncutsql_drop_guard"` is a `drop` or `type_change` guard only
   when `dropGuardInsert` or `typeChangeGuardInsert` (`src/migration/encode.ts`) writes the same
   statement. A type-change guard is matched against the next retype of its column.
@@ -2161,6 +2594,55 @@ triggers and comments are dropped and created again), with these differences:
 
 Tests: `tests/tail-recreation.test.ts`, `tests/native/expand-fill-contract.ts` (cases in
 `tests/fixtures/tail-cases.ts`).
+
+## Parser speed budget (PostgreSQL queries roadmap, ADR 0054)
+
+Baseline of the [PostgreSQL queries roadmap](../../docs/roadmaps/postgresql-queries.md), from
+`pnpm bench:dialects`:
+
+- command: `pnpm bench:dialects --runs 30 --warmup 5 --tables 200 --synthetic-runs 3 --synthetic-warmup 0 --postgresql-tables 25`
+- commit: 02afb0f2
+- node: v24.22.3
+- os: darwin 25.6.0 arm64
+- cpu: Apple M1 Pro (10 logical cores)
+
+The PostgreSQL rows use the demo iteration counts; `languageService.analyze` is the operation that
+SQLite's rows call `analyzeSchema (diagnostics + outline)`.
+
+| Document                                      | Bytes | Stmts | Operation               | Median ms | p95 ms |
+| --------------------------------------------- | ----- | ----- | ----------------------- | --------- | ------ |
+| synthetic (25 tables)                         | 19709 | 60    | parse                   | 54.112    | 59.163 |
+| synthetic (25 tables)                         | 19709 | 60    | format (encode)         | 2.512     | 6.759  |
+| synthetic (25 tables)                         | 19709 | 60    | toDatabaseSchema        | 4.080     | 5.261  |
+| synthetic (25 tables)                         | 19709 | 60    | languageService.analyze | 66.613    | 85.929 |
+| synthetic (25 tables) + trailing syntax error | 19755 | 61    | languageService.analyze | 55.282    | 61.150 |
+
+`bench:dialects` measures no PostgreSQL demo: its PostgreSQL files are the 28 fixtures of
+`tests/fixtures/schema/valid`, which stand for the demo files. Sum of their `parse` medians:
+27.000 ms.
+
+Budget: at PGQ-09, run `pnpm bench:dialects` with default parameters on the PGQ-01 commit and on the
+final commit, on the same machine, in the same session. The PostgreSQL synthetic (25 tables) `parse`
+median and `analyzeSchema (diagnostics + outline)` median, and the sum of the demo files' `parse`
+medians (the fixtures that both commits have), may each be at most 25% higher on the final commit.
+Comparing both commits on one machine removes machine variance; the absolute numbers above are for
+reference only. Above budget, PGQ-09 does not close until the parser is brought back within it.
+
+### Budget check at PGQ-09 (2026-12-11)
+
+One `pnpm bench:dialects` run per commit, default parameters, in one session on one machine:
+
+- commits: 02afb0f2 (PGQ-01 baseline, from a temporary worktree, removed afterwards) and 7860a48a
+  (final; this task changes no parser code after it)
+- node: v24.22.3; os: darwin 25.6.0 arm64; cpu: Apple M1 Pro (10 logical cores)
+
+| Measure (ms, median)                                      | 02afb0f2 | 7860a48a | Ratio |
+| --------------------------------------------------------- | -------- | -------- | ----- |
+| PostgreSQL synthetic (25 tables), parse                   | 54.873   | 53.927   | 0.98  |
+| PostgreSQL synthetic (25 tables), languageService.analyze | 64.501   | 67.938   | 1.05  |
+| Sum of `parse` over the 28 fixtures                       | 39.368   | 40.778   | 1.04  |
+
+All three are within the budget (at most 1.25).
 
 ## Roadmap
 

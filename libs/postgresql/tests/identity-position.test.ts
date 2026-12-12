@@ -76,7 +76,7 @@ test("the position copy has one canonical print", () => {
   assert.equal(print(quoted), quoted);
 });
 
-test("every other top-level SELECT stays unsupported", () => {
+test("every other top-level SELECT is a query", () => {
   for (const source of [
     "SELECT 1",
     "SELECT setval('a', 1, true) FROM b",
@@ -84,16 +84,10 @@ test("every other top-level SELECT stays unsupported", () => {
     "SELECT setval('a'::regclass, last_value, is_called) FROM b",
     "SELECT pg_catalog.setval('a', last_value, is_called) FROM b",
     "SELECT setval('a.b.c', last_value, is_called) FROM b",
-    "SELECT setval('a', last_value, is_called) FROM b WHERE true",
+    "SELECT setval('a', last_value, is_called) FROM b WHERE TRUE",
     "SELECT setval('a', last_value, is_called), 1 FROM b",
   ]) {
-    const result = Effect.runSync(Effect.result(dialect.parse(source)));
-    assert.equal(result._tag, "Failure", source);
-    assert.match(
-      result._tag === "Failure" ? String(result.failure.message) : "",
-      /^The SELECT statement at 1:1 is not supported yet$/,
-      source,
-    );
+    assert.equal(Effect.runSync(dialect.parse(source))[0]?._tag, "QueryStatement", source);
   }
 });
 
@@ -103,12 +97,11 @@ test("setval in a default stays refused", () => {
   ]);
 });
 
-test("schema files refuse both forms", () => {
+test("a schema file refuses the rename, and reads the copy as a query", () => {
   assert.deepEqual(codes(`${parent}\n${rename}`), ["UndeclaredSequence"]);
-  const [found] = diagnostics(
-    `${parent}\nSELECT setval('t_c_seq', last_value, is_called) FROM t_c_seq;`,
-  );
-  assert.equal(found?.message, "The SELECT statement is not supported yet");
+  const copy = "SELECT setval('t_c_seq', last_value, is_called) FROM t_c_seq";
+  assert.ok(schemaOf(`${parent}\n${copy};`));
+  assert.deepEqual(codes(copy), ["UndeclaredTable"]);
 });
 
 test("the tail re-creation of an identity column replays to the parent schema", () => {

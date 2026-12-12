@@ -2,6 +2,7 @@
 // lowering states about one row. Anything else is left to the caller as unmodeled.
 import { Result } from "effect";
 
+import { tableKey } from "@uncutsql/core";
 import type {
   ColumnRef,
   Condition,
@@ -18,12 +19,16 @@ import { isRecord } from "@uncutsql/core/utils";
 
 import { subqueryTags } from "../codecs/expression/types.ts";
 import type { Expression } from "../codecs/expression/types.ts";
+import type { FromItem } from "../codecs/query/types.ts";
 import { assignable, lossless, silentlyAlters } from "../migration/casts.ts";
 import { comparesAsKeyType, exceedsLength, statesValue } from "../migration/type-change.ts";
 import { resolveColumnType } from "../semantic/column-type.ts";
 import { collateKind } from "./constraints.ts";
 import { dataTypeLabel, toDataType } from "./data-type.ts";
 import type { DataType, DataTypeName } from "./data-type.ts";
+import { mapChildren } from "./query-nodes.ts";
+import { emptyScope, fromLevel, lookupColumn, originsOf } from "./scopes.ts";
+import type { Entry, Scope } from "./scopes.ts";
 
 export const dataTypeOf = (type: unknown): DataType | undefined =>
   Result.getOrUndefined(toDataType(type as Parameters<typeof toDataType>[0]));
@@ -80,6 +85,8 @@ export const constant = (value: Expression): SchemaValue | undefined => {
 /** A table whose rows an expression reads, under the name the statement gives it. */
 export interface ScopedTable {
   readonly alias?: string | undefined;
+  /** The alias column list, which renames the first columns. */
+  readonly columnAliases?: readonly string[] | undefined;
   readonly identity: TableIdentity;
   /** The enums at the statement. */
   readonly schema: DatabaseSchema;
@@ -92,8 +99,10 @@ const bind = (value: Expression, scope: readonly ScopedTable[]) => {
     return undefined;
   }
   const found = scope.flatMap((scoped) => {
-    const { alias, identity, table } = scoped;
-    const column = table.columns.find((item) => item.name === value.column);
+    const { alias, columnAliases, identity, table } = scoped;
+    const column = table.columns.find(
+      (item, at) => (columnAliases?.[at] ?? item.name) === value.column,
+    );
     return column &&
       (value.table === undefined || value.table === (alias ?? identity.name)) &&
       (value.schema === undefined || (alias === undefined && value.schema === identity.schema))
@@ -615,18 +624,18 @@ export const assignedValue = (
 };
 
 /**
- * Whether `value` reads only the `target` row, and compares with the column `key` as the key's own
- * index does: no conversion of the key's values, no coarser collation.
+ * Whether `value` reads only rows of `matched` tables, and compares with the column `key` as the
+ * key's own index does: no conversion of the key's values, no coarser collation.
  */
 const comparesAsKey = (
   value: unknown,
   key: DatabaseColumn,
-  target: ScopedTable,
+  matched: ReadonlySet<ScopedTable>,
   scope: readonly ScopedTable[],
   converted = false,
 ): boolean => {
   if (Array.isArray(value)) {
-    return value.every((item) => comparesAsKey(item, key, target, scope, converted));
+    return value.every((item) => comparesAsKey(item, key, matched, scope, converted));
   }
   if (!isRecord(value)) {
     return true;
@@ -637,12 +646,13 @@ const comparesAsKey = (
   const typed = (type: DataType | undefined) =>
     converted || (type !== undefined && comparesAsKeyType(typeOf(key), type));
   const within = (inner: boolean) =>
-    Object.values(value).every((item) => comparesAsKey(item, key, target, scope, inner));
+    Object.values(value).every((item) => comparesAsKey(item, key, matched, scope, inner));
   switch (node._tag) {
     case "ColumnReference": {
       const found = bind(node, scope);
       return (
-        found?.scoped === target &&
+        found !== undefined &&
+        matched.has(found.scoped) &&
         typed(typeOf(found.column)) &&
         collates(collationOf(found.column))
       );
@@ -650,7 +660,7 @@ const comparesAsKey = (
     // The result has the written type, whatever the operand reads.
     case "CastExpression": {
       return (
-        typed(dataTypeOf(node.type)) && comparesAsKey(node.expression, key, target, scope, true)
+        typed(dataTypeOf(node.type)) && comparesAsKey(node.expression, key, matched, scope, true)
       );
     }
     case "TypedLiteral": {
@@ -705,32 +715,149 @@ const uniqueKeys = (
   ];
 };
 
+/** A table of a `FROM` with the unique indexes that may key it. */
+export type KeyedTable = ScopedTable & { readonly indexes: readonly DatabaseIndex[] };
+
+/** `key = other`, which holds, or leaves the table of `key` one `NULL` row, in every result row. */
+type Equality = readonly [key: Expression, other: Expression];
+
 /**
- * Whether each `target` row matches at most one `source` row: the top-level conjuncts of `where`
- * equate every column of one key of the source with the target row.
+ * Whether each `target` row matches at most one row of `from`: every table of it has one key whose
+ * columns are equated with the target row or with tables already matched once. The equalities are
+ * the top-level conjuncts of `where` and the `USING` or `NATURAL` columns of its joins; in a
+ * `LEFT` join those match only the right side. Any other join, `FROM` item or view may multiply.
+ * `from` has its names qualified, and `tableOf` reads one of its table references.
  */
 export const matchesOnce = (
-  where: Expression,
+  where: Expression | undefined,
   target: ScopedTable,
-  source: ScopedTable,
-  indexes: readonly DatabaseIndex[],
+  from: FromItem,
+  tableOf: (reference: {
+    readonly schema?: string;
+    readonly table: string;
+  }) => KeyedTable | undefined,
 ): boolean => {
-  const scope = [target, source];
-  const equated = new Set(
-    operands(where, "AND").flatMap((conjunct) => {
+  const { identity } = target;
+  const written: Entry = {
+    columns: target.table.columns.map((column) => column.name),
+    name: target.alias ?? identity.name,
+    relation: tableKey(identity),
+    ...(target.alias === undefined ? { schema: identity.schema } : {}),
+  };
+  const { level } = fromLevel(
+    from,
+    emptyScope,
+    { columnsOf: (schema, table) => tableOf({ schema, table })?.table.columns.map((c) => c.name) },
+    [written],
+  );
+  // Each table under a name of its own, which its references are rewritten to.
+  const own: ScopedTable = { ...target, alias: "\u00000" };
+  const tables = new Map<Entry, ScopedTable>([[written, own]]);
+  const sources: KeyedTable[] = [];
+  const pairs: Equality[] = [];
+  const scope: Scope = { ctes: new Map(), levels: [level] };
+  /** A reference as its table and column; a merged column only when both sides type it alike. */
+  const canonical = (node: Expression): Expression => {
+    if (node._tag !== "ColumnReference") {
+      return mapChildren(node, (item) => canonical(item as Expression)) as Expression;
+    }
+    const found = lookupColumn(node as unknown as Readonly<Record<string, unknown>>, scope);
+    const bound = found.row
+      ? []
+      : found.origins.map(({ column, entry }) => {
+          const scoped = tables.get(entry);
+          const definition = scoped?.table.columns.find((item) => item.name === column);
+          return scoped && definition && { definition, scoped };
+        });
+    const first = bound[0];
+    const alike = bound.every(
+      (item) =>
+        item &&
+        first &&
+        dataTypeLabel(typeOf(item.definition)) === dataTypeLabel(typeOf(first.definition)) &&
+        collationOf(item.definition) === collationOf(first.definition),
+    );
+    return first && alike
+      ? { _tag: "ColumnReference", column: first.definition.name, table: first.scoped.alias! }
+      : { _tag: "ColumnReference", column: node.column, table: "\u0000" };
+  };
+  const collect = (item: FromItem, entry: Entry): boolean => {
+    const read = entry.renames?.item ?? entry;
+    if (item._tag === "TableReference") {
+      const found = item.sample === undefined ? tableOf(item) : undefined;
+      if (!found) {
+        return false;
+      }
+      const source = { ...found, alias: `\u0000${tables.size}` };
+      tables.set(read, source);
+      sources.push(source);
+      return true;
+    }
+    const join = read.join;
+    if (
+      item._tag !== "Join" ||
+      !join?.merged ||
+      !(item.natural || item.using) ||
+      item.kind === "FULL" ||
+      item.kind === "RIGHT" ||
+      !collect(item.left, join.left) ||
+      !collect(item.right, join.right)
+    ) {
+      return false;
+    }
+    for (const column of join.merged) {
+      const [left, right] = [join.left, join.right].map((side) => {
+        const origin = originsOf(side, column)[0];
+        const scoped = origin && tables.get(origin.entry);
+        return scoped && origin.column !== undefined
+          ? ({ _tag: "ColumnReference", column: origin.column, table: scoped.alias! } as const)
+          : undefined;
+      });
+      if (left && right) {
+        pairs.push([right, left]);
+        if (item.kind === "INNER") {
+          pairs.push([left, right]);
+        }
+      }
+    }
+    return true;
+  };
+  const items = from._tag === "FromList" ? from.items : [from];
+  if (!items.every((item, at) => collect(item, level.items[at + 1]!))) {
+    return false;
+  }
+  const equalities: readonly Equality[] = [
+    ...pairs,
+    ...(where ? operands(where, "AND") : []).flatMap((conjunct): readonly Equality[] => {
       if (conjunct._tag !== "BinaryExpression" || conjunct.operator !== "=") {
         return [];
       }
+      const [left, right] = [canonical(conjunct.left), canonical(conjunct.right)];
       return [
-        [conjunct.left, conjunct.right],
-        [conjunct.right, conjunct.left],
-      ].flatMap(([key, other]) => {
-        const found = bind(key!, scope);
-        return found?.scoped === source && comparesAsKey(other, found.column, target, scope)
+        [left, right],
+        [right, left],
+      ];
+    }),
+  ];
+  const all = [own, ...sources];
+  const matched = new Set<ScopedTable>([own]);
+  const once = (source: KeyedTable) => {
+    const equated = new Set(
+      equalities.flatMap(([key, other]) => {
+        const found = bind(key, all);
+        return found?.scoped === source && comparesAsKey(other, found.column, matched, all)
           ? [found.column.name]
           : [];
-      });
-    }),
-  );
-  return uniqueKeys(source.table, indexes).some((key) => key.every((name) => equated.has(name)));
+      }),
+    );
+    return uniqueKeys(source.table, source.indexes).some((key) =>
+      key.every((name) => equated.has(name)),
+    );
+  };
+  let pending = sources;
+  for (let next = pending.find(once); next; next = pending.find(once)) {
+    matched.add(next);
+    pending = pending.filter((source) => source !== next);
+  }
+  return pending.length === 0;
 };

@@ -814,6 +814,12 @@ export const relationSections: Section[] = [
           "CREATE TABLE rel_t AS VALUES (1)",
         ],
         reference: doc("createtableas"),
+        rejects: [
+          "CREATE TABLE rel_t AS SELECT 1 AS a INTO rel_n",
+          "CREATE TABLE rel_t AS WITH DATA",
+          "CREATE TABLE rel_t AS SELECT 1 AS a WITH DATA WITH NO DATA",
+          "CREATE TABLE rel_t AS (SELECT 1 AS a) WHERE true",
+        ],
         setup: "CREATE TABLE rel_src (a integer)",
       },
       {

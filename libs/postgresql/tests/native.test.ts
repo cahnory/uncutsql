@@ -53,6 +53,7 @@ import { resolveTableColumns } from "../src/semantic/columns.ts";
 import { trivia } from "../src/tokens.ts";
 import { commented, defaultComments, quotedComments } from "./fixtures/comment-cases.ts";
 import { rejectedTriggers, triggerSetup } from "./fixtures/trigger-cases.ts";
+import { arbiterTests } from "./native/arbiters.ts";
 import { catalogSnapshot } from "./native/catalog.ts";
 import { collationTests } from "./native/collations.ts";
 import { expandContractTests } from "./native/expand-contract.ts";
@@ -60,7 +61,12 @@ import { expandFillContractTests } from "./native/expand-fill-contract.ts";
 import { extractTests } from "./native/extract.ts";
 import { fitDifferentialTests } from "./native/fit-differential.ts";
 import { foldedGuardTests } from "./native/folded-guard.ts";
+import { fromScopeTests } from "./native/from-scopes.ts";
+import { mergeTests } from "./native/merge.ts";
 import { migrationTests } from "./native/migrations.ts";
+import { queryResultTypesTests } from "./native/query-result-types.ts";
+import { queryTailTests } from "./native/query-tail.ts";
+import { returningTests } from "./native/returning.ts";
 import {
   externalCluster,
   leftoverAction,
@@ -73,6 +79,10 @@ import {
   startEmbedded,
 } from "./native/server.ts";
 import { tailRecreationTests } from "./native/tail-recreation.ts";
+import { truncateTests } from "./native/truncate.ts";
+import { viewWriteTests } from "./native/view-writes.ts";
+import { windowTests } from "./native/windows.ts";
+import { withTests } from "./native/with.ts";
 import { modelOf, script, upMigration } from "./workflow.ts";
 import type { Resolutions } from "./workflow.ts";
 
@@ -1879,6 +1889,16 @@ tailRecreationTests(native, server);
 foldedGuardTests(native, server);
 collationTests(native, server);
 fitDifferentialTests(native, server);
+truncateTests(native, server);
+viewWriteTests(native, server);
+arbiterTests(native, server);
+windowTests(native, server);
+queryTailTests(native, server);
+fromScopeTests(native, server);
+returningTests(native, server);
+mergeTests(native, server);
+withTests(native, server);
+queryResultTypesTests(native, server);
 
 // The dialect side of `extract` (ADR 0031 Decisions 5 and 6): H1 and H2.
 extractTests(

@@ -7,12 +7,16 @@ import type { PostgresLexicon } from "../../lexer/lexicon.ts";
 import { finish, reader } from "../create-table/clauses.ts";
 import type { Expression } from "../expression/types.ts";
 import type { PostgresNames } from "../lexical.ts";
+import type { TypeName } from "../type-name.ts";
+import { tableBodyRule, valuesBodyRule } from "./bodies.ts";
 import { querySyntax } from "./compound.ts";
 import { fromItemRule, tableReferenceRule } from "./from.ts";
+import { groupingElementRule } from "./grouping.ts";
 import { orderTermRule } from "./order-limit.ts";
 import { bareLabelRule, resultColumnRule } from "./result-columns.ts";
 import { selectCoreRule } from "./select-core.ts";
-import type { Query } from "./types.ts";
+import type { CteWrite, Query } from "./types.ts";
+import { windowListRule } from "./window.ts";
 
 /** What the query is built from: the grammar's expression, names and key words. */
 export interface QueryRules {
@@ -21,27 +25,52 @@ export interface QueryRules {
   /** The assembly's key words, for the bare labels of result columns. */
   readonly lexicon: PostgresLexicon;
   readonly names: PostgresNames;
+  /** The types of the column definition lists of table functions. */
+  readonly typeName: Codec<TypeName>;
+  /** The data-modifying statements a CTE may hold, through the assembly's `lazy` knot. */
+  readonly write: Codec<CteWrite>;
 }
 
 /**
- * Builds the query of ADR 0003 Decision 4: a body of SELECT cores and set operators, then
- * `[ORDER BY term [, …]]` and `LIMIT n` / `OFFSET n` in either order, each at most once (see
- * `querySyntax`). Every sub-rule is built once here, over the expression passed in; reading and
+ * Builds the query of ADR 0003 Decision 4: a body of SELECT cores, `VALUES`, `TABLE`
+ * and set operators, then the clauses of `querySyntax`. Every sub-rule is built once here, over the expression passed in; reading and
  * writing build nothing.
  */
-export const queryRule = ({ expression, lexicon, names }: QueryRules): Codec<Query> => {
+export const queryRule = ({
+  expression,
+  lexicon,
+  names,
+  typeName,
+  write,
+}: QueryRules): Codec<Query> => {
   const resultColumn = resultColumnRule({
     bareLabel: bareLabelRule(lexicon),
     expression,
     names,
   });
-  const from = fromItemRule({ expression, names }, tableReferenceRule(names));
+  // Derived tables hold the query built below.
+  const from = fromItemRule(
+    { expression, names, query: () => query, typeName },
+    tableReferenceRule({ expression, names }),
+  );
+  const orderTerm = orderTermRule(expression, names);
   const syntax = querySyntax(
-    selectCoreRule({ expression, from, resultColumn }),
-    orderTermRule(expression),
+    {
+      SelectCore: selectCoreRule({
+        expression,
+        from,
+        grouping: groupingElementRule(expression),
+        names,
+        resultColumn,
+        windows: windowListRule({ expression, names, orderTerm }),
+      }),
+      TableBody: tableBodyRule(names),
+      ValuesBody: valuesBodyRule(expression),
+    },
+    { expression, orderTerm, write },
     names,
   );
-  return located(
+  const query = located(
     "Query",
     make<Query>({
       decode: (cursor) =>
@@ -55,4 +84,5 @@ export const queryRule = ({ expression, lexicon, names }: QueryRules): Codec<Que
       encode: syntax.encode,
     }),
   );
+  return query;
 };

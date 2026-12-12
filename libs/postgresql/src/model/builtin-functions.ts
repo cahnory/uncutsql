@@ -499,6 +499,44 @@ const names = `
   xml_send xmlagg xmlcomment xmlconcat2 xmlexists xmltext xmlvalidate xpath xpath_exists
 `;
 
+/**
+ * The result columns of a function in FROM: their names, `"scalar"` for one column that takes the
+ * item's name, or `undefined` when they are not all known.
+ */
+export type ResultColumns = readonly string[] | "scalar" | undefined;
+
+/** The result columns of the built-in set-returning functions that FROM commonly reads. */
+export const builtinResultColumns: ReadonlyMap<string, ResultColumns> = new Map<
+  string,
+  ResultColumns
+>([
+  ...[
+    "generate_series",
+    "generate_subscripts",
+    "json_object_keys",
+    "jsonb_object_keys",
+    "regexp_matches",
+    "regexp_split_to_table",
+    "string_to_table",
+    // With one argument only.
+    "unnest",
+  ].map((name) => [name, "scalar"] as const),
+  ...["json", "jsonb"].flatMap((type) =>
+    ["", "_text"].flatMap((form) => [
+      [`${type}_array_elements${form}`, ["value"]] as const,
+      [`${type}_each${form}`, ["key", "value"]] as const,
+    ]),
+  ),
+]);
+
+/** The `pg_catalog` functions returning a set that a view's result columns may plausibly call. */
+export const builtinSetReturningNames: ReadonlySet<string> = new Set([
+  ...builtinResultColumns.keys(),
+  ...["json", "jsonb"].flatMap((type) => [`${type}_populate_recordset`, `${type}_to_recordset`]),
+  "jsonb_path_query",
+  "jsonb_path_query_tz",
+]);
+
 /** The `pg_catalog` functions returning `trigger` that a trigger can execute (ADR 0027). */
 export const builtinTriggerFunctions: ReadonlySet<string> = new Set([
   "suppress_redundant_updates_trigger",

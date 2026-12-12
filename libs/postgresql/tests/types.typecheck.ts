@@ -37,6 +37,7 @@ import type {
   CreateSchema,
   CreateSequence,
   CreateTable,
+  CreateTableAs,
   CreateTemporaryTable,
   CreateTrigger,
   CreateView,
@@ -45,6 +46,7 @@ import type {
   DeclareExternalTable,
   DeclareExternalType,
   Delete,
+  DerivedTable,
   DropExtension,
   DropFunction,
   DropIndex,
@@ -57,24 +59,31 @@ import type {
   Expression,
   ExpressionColumn,
   FromItem,
+  FromList,
   Insert,
   Join,
   LockTable,
+  Merge,
   PostgresqlColumnConstraintMembers,
   PostgresqlStatementMembers,
   PostgresqlTableConstraintMembers,
   Query,
   QueryBody,
+  QueryStatement,
   ResultColumn,
   SelectCore,
   SequencePositionCopy,
   Statement,
   StatementMember,
+  TableBody,
   TableConstraint,
   TableElement,
+  TableExpression,
+  TableFunction,
   TableReference,
   Truncate,
   Update,
+  ValuesBody,
 } from "../src/index.ts";
 import type { DataTypeName } from "../src/model/data-type.ts";
 import type { columnTypeDomains } from "../src/semantic/column-type.ts";
@@ -114,6 +123,7 @@ assertType<
     | AlterTypeRenameValue
     | CommentOn
     | SequencePositionCopy
+    | Merge
     | CreateEnumType
     | CreateExtension
     | CreateFunction
@@ -140,9 +150,11 @@ assertType<
     | Begin
     | Commit
     | CreateTemporaryTable
+    | CreateTableAs
     | Delete
     | Insert
     | LockTable
+    | QueryStatement
     | Truncate
     | Update
   >
@@ -153,9 +165,10 @@ assertType<Equal<TableElement, ColumnDefinition | TableConstraint>>();
 // The published query codec has the documented AST type.
 assertType<Equal<typeof query, Codec<Query>>>();
 assertType<Equal<typeof grammar.query, Codec<Query>>>();
-assertType<Equal<QueryBody, CompoundSelect | SelectCore>>();
+assertType<Equal<QueryBody, CompoundSelect | SelectCore | TableBody | ValuesBody>>();
 assertType<Equal<ResultColumn, AllColumns | ExpressionColumn>>();
-assertType<Equal<FromItem, Join | TableReference>>();
+assertType<Equal<FromItem, FromList | TableExpression>>();
+assertType<Equal<TableExpression, DerivedTable | Join | TableFunction | TableReference>>();
 
 // Tag dispatch is total: every constraint and statement tag has exactly one member.
 assertType<Equal<ColumnConstraint["_tag"], keyof PostgresqlColumnConstraintMembers>>();

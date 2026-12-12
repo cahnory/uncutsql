@@ -1,21 +1,48 @@
 // Name resolution and read/write sets of data statements (ADR 0046 Decisions 1.2–1.4). A data
 // statement changes no structure: its names must resolve in the structure at the statement.
 // Queries resolve through `unresolvedNames`, the walk that `INSERT … SELECT` and views use.
-import { tableKey } from "@uncutsql/core";
+import { NotModelledYet, tableKey } from "@uncutsql/core";
 import type {
   DatabaseTable,
+  DataStatementPart,
   DataStatementSet,
   DataStatementUse,
   TableIdentity,
 } from "@uncutsql/core";
+import { taggedNodes } from "@uncutsql/core/utils";
 
-import type { Delete, Truncate, Update } from "../codecs/data-statements.ts";
-import type { Insert, LockTable } from "../codecs/session-data.ts";
-import { columnsOf, missingColumn, tableEntry } from "./alterations.ts";
+import { assignedColumns } from "../codecs/data-statements.ts";
+import type {
+  ConflictTarget,
+  Delete,
+  Returning,
+  SetClause,
+  Truncate,
+  Update,
+} from "../codecs/data-statements.ts";
+import type { Expression } from "../codecs/expression/types.ts";
+import type { Merge, MergeAction, MergeWhen } from "../codecs/merge.ts";
+import { resultCount } from "../codecs/query/result-count.ts";
+import { isCteWrite } from "../codecs/query/types.ts";
+import type { WithClause } from "../codecs/query/types.ts";
+import type { Insert, LockTable, QueryStatement } from "../codecs/session-data.ts";
+import { identitySequenceOf } from "../migration/names.ts";
+import {
+  arbiterRefusal,
+  columnsOf,
+  missingColumn,
+  tableEntry,
+  truncatedTables,
+} from "./alterations.ts";
 import type { Refusal, Structure } from "./alterations.ts";
-import { fromItemEntries, relationOfKey, unresolvedNames } from "./column-uses.ts";
-import type { ColumnsOf, Entry, UnresolvedName } from "./column-uses.ts";
-import { relationIdentity } from "./identity.ts";
+import { queryColumns, unresolvedNames } from "./column-uses.ts";
+import type { MergeSides, ReturningReads } from "./column-uses.ts";
+import { mapReferences } from "./derived-tables.ts";
+import { defaultNamespace, relationIdentity } from "./identity.ts";
+import { termColumn } from "./indexes.ts";
+import { cteQuery, partCtes } from "./query-nodes.ts";
+import { relationOfKey } from "./scopes.ts";
+import type { ColumnsOf, Entry, UnresolvedName } from "./scopes.ts";
 import {
   externalTable,
   lockRefusal,
@@ -24,9 +51,32 @@ import {
   undeclared,
 } from "./temporary-tables.ts";
 import type { Temporaries } from "./temporary-tables.ts";
+import { viewPath, writtenViewColumns } from "./view-writes.ts";
+import type { ViewLevel, ViewOperation, ViewPath } from "./view-writes.ts";
 import { isMaterialized, resolveQuery, rewriteReferences } from "./views.ts";
 
-export type DataStatement = Delete | Insert | LockTable | Truncate | Update;
+export type DataStatement =
+  | Delete
+  | Insert
+  | LockTable
+  | Merge
+  | QueryStatement
+  | Truncate
+  | Update;
+
+const mergeOperations: Partial<Record<MergeAction["_tag"], ViewOperation>> = {
+  MergeDelete: "delete",
+  MergeInsert: "insert",
+  MergeUpdate: "update",
+};
+
+/** Which side of a `MERGE` the condition and action of a `WHEN` clause see. */
+export const mergeSides = ({ kind }: MergeWhen): MergeSides =>
+  kind === "matched" ? "both" : kind === "notMatched" ? "source" : "target";
+
+/** The `SET` lists of the `UPDATE` actions of a `MERGE`, as one. */
+export const mergeAssignments = ({ whens }: Merge): readonly SetClause[] =>
+  whens.flatMap(({ action }) => (action._tag === "MergeUpdate" ? action.assignments : []));
 
 /** A name of a data statement that does not resolve, with the object it is reported on. */
 export interface DataRefusal {
@@ -40,47 +90,147 @@ export interface DataRefusal {
 export interface DataFacts {
   readonly kind: DataStatementUse["kind"];
   readonly overwrites: DataStatementUse["overwrites"];
+  /** The writes of the data-modifying CTEs, in order; their reads and writes are joined below. */
+  readonly parts?: readonly DataStatementPart[];
   readonly reads: DataStatementSet;
   readonly target?: TableIdentity;
   readonly writes: DataStatementSet;
 }
 
+/** The first scope level of a node: entries, then a `FROM` item (ADR 0054 Decision 3.2). */
+export interface NodeScope {
+  readonly entries: readonly Entry[];
+  readonly from?: unknown;
+  readonly merge?: MergeSides;
+}
+
+/** A `WHERE` of a written view, over the relation that view selects from. */
+export interface ViewFilter {
+  readonly alias: string;
+  /** The names it reads the base table's columns by. */
+  readonly columnAliases: readonly string[];
+  readonly condition: Expression;
+  readonly scope: NodeScope;
+}
+
+/** How a write to a view is done (ADR 0054 Decision 5.2). */
+export type ViewWrite =
+  /** The `INSTEAD OF` trigger of `on` writes. */
+  | { readonly _tag: "Trigger"; readonly on: TableIdentity }
+  /** The base table is written. */
+  | {
+      readonly _tag: "Table";
+      /** The name and the column names the statement reads the base table by. */
+      readonly alias: string;
+      /** The base column that a view column is. */
+      readonly baseName: (name: string) => string;
+      readonly columnAliases: readonly string[];
+      readonly filters: readonly ViewFilter[];
+      readonly levels: readonly ViewLevel[];
+      /** The statement with its target and written columns named on the base table. */
+      readonly statement: Delete | Insert | Merge | Update;
+    };
+
 export interface DataResolution {
-  /** The scope entries of a `FROM` item, for `readsOf`. */
-  readonly entriesOf: (item: unknown) => readonly Entry[];
   readonly facts: DataFacts;
   /** Whether a read cannot be enumerated: every column of a relation whose columns are unknown. */
   readonly opaque: boolean;
   /**
-   * The columns `node` alone reads. `entries` are the relations in its scope: by default the
-   * written table and the `FROM` or `USING` item (for an `INSERT`, the table and `excluded`).
+   * The columns `node` alone reads. `scope` is its first scope level: by default the written table
+   * and the `FROM` or `USING` item (for an `INSERT`, the table and `excluded`).
    */
   readonly readsOf: (
     node: unknown,
-    entries?: readonly Entry[],
+    scope?: NodeScope,
   ) => readonly { readonly column: string; readonly table: TableIdentity }[];
   readonly refusals: readonly DataRefusal[];
+  /** The scope of a `FROM` item alone, for `readsOf`. */
+  readonly scopeOf: (item: unknown) => NodeScope;
+  /** The scope of a clause of a `MERGE` that sees `sides`, for `readsOf`. */
+  readonly sidesOf: (sides: MergeSides) => NodeScope;
+  /** The reads without those of an `INSERT`'s `RETURNING`: what its rows and values come from. */
+  readonly sourceReads: {
+    readonly columns: readonly { readonly column: string; readonly table: TableIdentity }[];
+    readonly tables: readonly TableIdentity[];
+  };
+  /** Present for a write to a view. */
+  readonly view?: ViewWrite;
 }
 
 const kinds = {
   Delete: "delete",
   Insert: "insert",
   LockTable: "lock",
+  QueryStatement: "query",
   Truncate: "truncate",
   Update: "update",
 } as const;
 
+const writeVerbs = {
+  Delete: "DELETE FROM",
+  Insert: "INSERT INTO",
+  Merge: "MERGE INTO",
+  Update: "UPDATE",
+} as const;
+
+/** The leading word of a query, as messages write it. */
+export const queryVerb = ({ query }: QueryStatement): string =>
+  query.body._tag === "ValuesBody"
+    ? "VALUES"
+    : query.body._tag === "TableBody"
+      ? "TABLE"
+      : "SELECT";
+
 const labelOf = ({ name, schema }: TableIdentity): string => `${schema}.${name}`;
 
-/** Every unqualified table name that a temporary table holds reads `pg_temp` before `public`. */
-const qualified = <Node>(node: Node, temporaries: Temporaries): Node =>
+/** Each table once, in the order first named. */
+const tables = (items: readonly TableIdentity[]): readonly TableIdentity[] => [
+  ...new Map(items.map((item) => [tableKey(item), item])).values(),
+];
+
+/**
+ * Every unqualified table name that a temporary table holds reads `pg_temp` before `public`.
+ * `ctes` are the CTE names `node` sees from outside it.
+ */
+export const qualified = <Node>(
+  node: Node,
+  temporaries: Temporaries,
+  ctes?: ReadonlySet<string>,
+): Node =>
   resolveQuery(
-    rewriteReferences(node, (reference, cte) =>
-      !cte && reference["schema"] === undefined && temporaries.has(reference["table"] as string)
-        ? { ...reference, schema: temporarySchema }
-        : reference,
+    rewriteReferences(
+      node,
+      (reference, cte) =>
+        !cte && reference["schema"] === undefined && temporaries.has(reference["table"] as string)
+          ? { ...reference, schema: temporarySchema }
+          : reference,
+      ctes,
     ) as Node,
+    ctes,
   );
+
+/** The declared and declared external functions `node` calls, matched by name and schema. */
+const declaredCalled = (node: unknown, structure: Structure) => {
+  const declared = [...structure.functions.values(), ...structure.declaredExternalFunctions];
+  return taggedNodes(node, "FunctionCall").flatMap((call) =>
+    declared.filter(
+      ({ identity }) =>
+        identity.name === call["name"] && identity.schema === (call["schema"] ?? defaultNamespace),
+    ),
+  );
+};
+
+/** Whether `node` calls a function the document declares, whose body is not modeled. */
+export const callsDeclared = (node: unknown, structure: Structure): boolean =>
+  declaredCalled(node, structure).length > 0;
+
+/**
+ * Whether `node` calls a declared function that may write: a volatile one, which the structure
+ * stores without a volatility (`VOLATILE` is the default and is not kept). Its body is not modeled,
+ * so it may write any table.
+ */
+export const callsVolatileDeclared = (node: unknown, structure: Structure): boolean =>
+  declaredCalled(node, structure).some(({ definition }) => definition["volatility"] === undefined);
 
 /**
  * Every name of a data statement that does not resolve in the structure at the statement, and what
@@ -104,12 +254,16 @@ export const resolveDataStatement = (
   const statementReads = collector();
   const { columns: readColumns, tables: readTables } = statementReads;
   let opaque = false;
-  let scope: readonly Entry[] = [];
+  let partReadsEvery = false;
+  let scope: NodeScope = { entries: [] };
   const read = columnsOf(state);
-  const columns: ColumnsOf = (schema, name) =>
-    schema === temporarySchema
-      ? temporaries.get(name)?.table.columns.map((column) => column.name)
-      : read(schema, name);
+  const columns: ColumnsOf = Object.assign(
+    (schema: string, name: string) =>
+      schema === temporarySchema
+        ? temporaries.get(name)?.table.columns.map((column) => column.name)
+        : read(schema, name),
+    { resultOf: read.resultOf! },
+  );
   const exists = (schema: string, name: string): boolean => {
     if (schema === temporarySchema) {
       return temporaries.has(name);
@@ -119,11 +273,23 @@ export const resolveDataStatement = (
       state.relations.has(relation) ||
       state.views.has(relation) ||
       state.sequences.has(relation) ||
+      identitySequenceOf(state.relations.values(), relation) !== undefined ||
       externalTable(state, relation) !== undefined
     );
   };
 
   const onColumn = (into: ReturnType<typeof collector>, entry: Entry, column?: string) => {
+    if (entry.through !== undefined) {
+      const found =
+        column === undefined ? [...entry.through.values()] : [entry.through.get(column)];
+      for (const refs of found) {
+        opaque ||= refs === undefined;
+        for (const ref of refs ?? []) {
+          into.columns.set(JSON.stringify([tableKey(ref.table), ref.column]), ref);
+        }
+      }
+      return;
+    }
     if (entry.relation === undefined) {
       return;
     }
@@ -135,11 +301,25 @@ export const resolveDataStatement = (
     }
   };
   /** The relations and columns of `node`, and a view's own reads, recursively. */
+  const isView = (schema: string, name: string) => {
+    const view = state.views.get(tableKey({ name, schema }));
+    return view !== undefined && !isMaterialized(view);
+  };
+  // The `WITH` of a data statement: its CTEs are in scope everywhere but at the written name.
+  const statementWith: WithClause =
+    "with" in statement && statement.with !== undefined
+      ? { ...(statement.recursive ? { recursive: true } : {}), with: statement.with }
+      : {};
+  const cteNames = new Set((statementWith.with ?? []).map((cte) => cte.name));
+  const clause = qualified(statementWith, temporaries);
   const reads = (
     node: unknown,
-    entries: readonly Entry[],
+    { entries, from, merge }: NodeScope,
     outer: boolean,
     into = statementReads,
+    returning?: ReturningReads,
+    ctes = clause,
+    lazyFrom = false,
   ): readonly UnresolvedName[] =>
     unresolvedNames(
       node,
@@ -152,27 +332,45 @@ export const resolveDataStatement = (
       columns,
       {
         entries,
+        ...(from === undefined ? {} : { from }),
+        ...(lazyFrom ? { lazyFrom: true as const } : {}),
+        ...(merge === undefined ? {} : { merge }),
+        ...(returning === undefined ? {} : { returning }),
+        isView,
         onColumn: (entry, column) => onColumn(into, entry, column),
         onTable: (relation) => {
           into.tables.set(tableKey(relation), relation);
           const view = state.views.get(tableKey(relation));
           if (view !== undefined && !into.views.has(tableKey(relation))) {
             into.views.add(tableKey(relation));
-            reads(view.query, [], false, into);
+            reads(view.query, { entries: [] }, false, into);
           }
         },
+        with: ctes,
       },
     );
 
+  const ownReads = (node: unknown, nodeScope: NodeScope) => {
+    const into = collector();
+    reads(qualified(node, temporaries, cteNames), nodeScope, false, into, undefined, clause, true);
+    return [...into.columns.values()];
+  };
+
   interface Target {
     readonly identity: TableIdentity;
+    readonly isView?: true;
     readonly table: DatabaseTable | undefined;
+    /** The output names of a written view, each absent when not known. */
+    readonly view?: readonly (string | undefined)[] | undefined;
   }
-  /** The table a statement writes or locks; the refusal when it names none. */
+  /**
+   * The table a statement writes or locks; the refusal when it names none. With `writable`, a
+   * view is a target too.
+   */
   const targetOf = (
     named: { readonly name: string; readonly schema?: string },
     verb: (identity: TableIdentity) => string,
-    view: string,
+    writable = false,
   ): Target => {
     const temporary = temporaryOf(temporaries, named.schema, named.name)?.table;
     const identity =
@@ -183,48 +381,264 @@ export const resolveDataStatement = (
     const table = temporary ?? state.relations.get(key) ?? externalTable(state, key);
     if (table === undefined) {
       const found = state.views.get(key);
+      if (writable && found !== undefined && !isMaterialized(found)) {
+        return {
+          identity,
+          isView: true,
+          table,
+          view: writtenViewColumns(state, columns, identity),
+        };
+      }
       refusals.push({
         identity,
-        refusal:
-          found !== undefined && !isMaterialized(found)
-            ? { code: "UnsupportedStatement", reason: `${view} is not supported yet` }
-            : undeclared(state, key, labelOf(identity)),
+        refusal: undeclared(state, key, labelOf(identity)),
         verb: verb(identity),
       });
     }
     return { identity, table };
   };
-  /** `UndeclaredColumn` for each of `names` that `table` does not have. */
-  const checkColumns = (
-    { identity, table }: Target,
-    verb: string,
-    names: readonly string[] | undefined,
-  ) => {
+  /** The column names of a target, when all are known. */
+  const columnNames = ({ table, view }: Target): readonly string[] | undefined =>
+    table?.columns.map((column) => column.name) ??
+    (view?.every((name) => name !== undefined) === true ? (view as string[]) : undefined);
+  /** `UndeclaredColumn` for each of `names` that the target does not have. */
+  const checkColumns = (place: Target, verb: string, names: readonly string[] | undefined) => {
+    const { identity, isView: view } = place;
+    const declared = columnNames(place);
     for (const column of names ?? []) {
-      if (table !== undefined && !table.columns.some((item) => item.name === column)) {
+      if (declared !== undefined && !declared.includes(column)) {
         refusals.push({
           identity,
           refusal: {
             code: "UndeclaredColumn",
             column,
-            missing: missingColumn(tableKey(table.identity), column),
-            reason: `table ${labelOf(identity)} has no column ${column}`,
+            missing: missingColumn(tableKey(identity), column),
+            reason: `${view ? "view" : "table"} ${labelOf(identity)} has no column ${column}`,
           },
           verb,
         });
       }
     }
   };
-  /** The names of `nodes` that do not resolve, reported on the written table. */
+
+  let viewRefused: DataRefusal | undefined;
+  let viewWrite: ViewWrite | undefined;
+  /** The written table or view as a scope entry, under its alias when it has one. */
+  const entryOf = (place: Target, alias: string | undefined): readonly Entry[] => {
+    const { identity, isView: view, table } = place;
+    if (view) {
+      return [
+        {
+          columns: columnNames(place),
+          name: alias ?? identity.name,
+          relation: tableKey(identity),
+          ...(alias === undefined ? { schema: identity.schema! } : {}),
+        },
+      ];
+    }
+    if (table === undefined) {
+      return [];
+    }
+    const own = tableEntry(table);
+    return [
+      alias === undefined ? own : { columns: own.columns, name: alias, relation: own.relation! },
+    ];
+  };
+
+  /**
+   * Where a write of the columns `written` of a view goes, with the scope entry of the view: its
+   * columns read the base columns when the base table is written.
+   */
+  const throughView = (
+    place: Target,
+    verb: string,
+    alias: string | undefined,
+    operations: readonly ViewOperation[],
+    written: readonly string[],
+    merge = false,
+  ) => {
+    const own = entryOf(place, alias);
+    const path = viewPath(state, columns, place.identity, operations, written, merge);
+    if (path._tag !== "Table") {
+      if (path._tag === "Refused") {
+        viewRefused = { identity: place.identity, refusal: path.refusal, verb };
+      }
+      return { own, path };
+    }
+    const base = path.table;
+    let row = base.columns.map((column) => ({
+      base: column.name as string | undefined,
+      name: column.name as string | undefined,
+      reads: [{ column: column.name, table: base.identity }] as ReturnType<typeof ownReads>,
+    }));
+    let below: TableIdentity = base.identity;
+    const aliases = (from: typeof row) =>
+      base.columns.map(
+        (column) => from.find((item) => item.base === column.name)?.name ?? "\u0000",
+      );
+    const filters: ViewFilter[] = [];
+    for (const level of path.levels.toReversed()) {
+      const from = level.names.map((name, at) => ({ ...row[at]!, name }));
+      const entry: Entry = {
+        columns: level.names,
+        name: level.from.alias ?? level.from.table,
+        relation: tableKey(below),
+        through: new Map(from.map((item) => [item.name, item.reads])),
+        ...(level.from.alias === undefined ? { schema: below.schema! } : {}),
+      };
+      if (level.where !== undefined) {
+        filters.push({
+          alias: entry.name,
+          columnAliases: aliases(from),
+          condition: level.where,
+          scope: { entries: [entry] },
+        });
+      }
+      row = level.outputs.map((output) => {
+        const found = output.at === undefined ? undefined : from[output.at];
+        return {
+          base: found?.base,
+          name: output.name,
+          reads: found?.reads ?? ownReads(output.expression, { entries: [entry] }),
+        };
+      });
+      below = level.identity;
+    }
+    const through = new Map(
+      row.flatMap((item) => (item.name === undefined ? [] : [[item.name, item.reads] as const])),
+    );
+    const baseName = (name: string) =>
+      row.find((item) => item.name === name)?.base ?? `\u0000${name}`;
+    return {
+      own: [{ ...own[0]!, through }],
+      path,
+      write: {
+        _tag: "Table" as const,
+        alias: alias ?? place.identity.name,
+        baseName,
+        columnAliases: aliases(row),
+        filters,
+        levels: path.levels,
+      },
+    };
+  };
+
+  /** The scope entry of the written relation, and the table or view that takes the rows. */
+  const writtenAs = (
+    place: Target,
+    alias: string | undefined,
+    throughTo: ReturnType<typeof throughView> | undefined,
+  ) => ({
+    own: throughTo?.own ?? entryOf(place, alias),
+    writtenTo: throughTo?.path._tag === "Table" ? throughTo.path.table.identity : place.identity,
+  });
+
+  /** The statement on the base table, with each written column named there. */
+  const onBase = <S extends Delete | Insert | Merge | Update>(
+    statement: S,
+    { alias, baseName }: { alias: string; baseName: (name: string) => string },
+    { identity }: DatabaseTable,
+  ): S => {
+    const renamed = <A extends { readonly column: string }>(item: A): A => ({
+      ...item,
+      column: baseName(item.column),
+    });
+    const clauses = (list: readonly SetClause[]): readonly SetClause[] =>
+      list.map((clause) =>
+        "targets" in clause ? { ...clause, targets: clause.targets.map(renamed) } : renamed(clause),
+      );
+    const target = { ...statement, alias, name: identity.name, schema: identity.schema! };
+    if (target._tag === "Update") {
+      return { ...target, assignments: clauses((target as Update).assignments) };
+    }
+    if (target._tag === "Merge") {
+      const whens = (target as Merge).whens.map((when) => {
+        const { action } = when;
+        return action._tag === "MergeUpdate"
+          ? { ...when, action: { ...action, assignments: clauses(action.assignments) } }
+          : action._tag === "MergeInsert" && action.columns !== undefined
+            ? { ...when, action: { ...action, columns: action.columns.map(renamed) } }
+            : when;
+      });
+      return { ...target, whens };
+    }
+    if (target._tag !== "Insert") {
+      return target;
+    }
+    const { columns: listed, onConflict } = target as Insert;
+    return {
+      ...target,
+      ...(listed === undefined ? {} : { columns: listed.map(renamed) }),
+      ...(onConflict?.update === undefined
+        ? {}
+        : {
+            onConflict: {
+              ...onConflict,
+              update: {
+                ...onConflict.update,
+                assignments: clauses(onConflict.update.assignments),
+              },
+            },
+          }),
+    };
+  };
+
+  /** Why an `ON CONFLICT` target names no arbiter, of a table or of the base table of a view. */
+  const conflictRefusal = (
+    place: Target,
+    path: ViewPath | undefined,
+    conflict: ConflictTarget,
+  ): Refusal | undefined => {
+    if (path === undefined) {
+      return place.table && arbiterRefusal(state, place.table, conflict);
+    }
+    // A view has no constraint and no index of its own.
+    if ("constraint" in conflict || path._tag !== "Table" || viewWrite?._tag !== "Table") {
+      const { identity } = place;
+      return arbiterRefusal(
+        state,
+        { columns: [], constraints: [], identity, name: identity.name, options: {} },
+        conflict,
+      );
+    }
+    const { baseName } = viewWrite;
+    const onColumns = (node: Expression) =>
+      mapReferences(
+        node,
+        (reference) => ({ _tag: "ColumnReference", column: baseName(reference.column) }),
+        (subquery) => subquery,
+      ) as Expression;
+    return arbiterRefusal(state, path.table, {
+      ...conflict,
+      terms: conflict.terms.map((term) => ({ ...term, expression: onColumns(term.expression) })),
+    });
+  };
+
+  /**
+   * The names of `nodes` that do not resolve, reported on the written table; a query, which has
+   * none, reports on the missing relation.
+   */
   const resolveNodes = (
-    { identity }: Target,
+    place: Pick<Target, "identity"> | undefined,
     verb: string,
     nodes: readonly unknown[],
-    entries: readonly Entry[],
+    nodeScope: NodeScope,
+    into = statementReads,
+    returning?: ReturningReads,
+    ctes = clause,
   ) => {
-    for (const item of reads(qualified(nodes, temporaries), entries, true)) {
+    const names = new Set((ctes.with ?? []).map((cte) => cte.name));
+    const found = reads(
+      qualified(nodes, temporaries, names),
+      nodeScope,
+      true,
+      into,
+      returning && { ...returning, outputs: qualified(returning.outputs, temporaries, names) },
+      ctes,
+    );
+    for (const item of found) {
       refusals.push({
-        identity,
+        identity: place?.identity ?? item.relation ?? { name: "" },
         refusal: {
           code: item.code,
           ...(item.column === undefined ? {} : { column: item.column }),
@@ -237,77 +651,263 @@ export const resolveDataStatement = (
                 },
               }),
           reason:
-            item.code === "UndeclaredTable"
+            item.reason ??
+            (item.code === "UndeclaredTable"
               ? `relation ${item.name} is not declared by an earlier statement`
-              : `column ${item.name} is not declared`,
+              : `column ${item.name} is not declared`),
         },
         verb,
       });
     }
   };
 
-  /** The written table as a scope entry, under its alias when it has one. */
-  const entryOf = ({ table }: Target, alias: string | undefined): readonly Entry[] => {
-    if (table === undefined) {
-      return [];
+  /** The `RETURNING` of a statement on `own`, the written table; none when it is not declared. */
+  const returningOf = (
+    returning: Returning | undefined,
+    own: readonly Entry[],
+  ): ReturningReads | undefined =>
+    returning === undefined || own[0] === undefined ? undefined : { ...returning, row: own[0] };
+
+  /** What a `SET` list evaluates: values, subqueries and the subscripts of its targets. */
+  const evaluated = (clauses: readonly SetClause[]): readonly unknown[] =>
+    clauses.flatMap((clause): readonly unknown[] =>
+      "targets" in clause
+        ? [clause.query ?? clause.values, clause.targets.map((item) => item.path)]
+        : [clause.value, clause.path],
+    );
+  /**
+   * The columns a `SET` list writes. A subfield or subscript keeps the rest of the column, so its
+   * old value is read.
+   */
+  const setColumns = (
+    place: Target,
+    verb: string,
+    own: readonly Entry[],
+    clauses: readonly SetClause[],
+  ): readonly string[] => {
+    const items = assignedColumns(clauses);
+    const names = [...new Set(items.map((item) => item.column))];
+    checkColumns(place, verb, names);
+    for (const { column, path } of items) {
+      if (path !== undefined && own[0] !== undefined) {
+        onColumn(statementReads, own[0], column);
+      }
     }
-    const own = tableEntry(table);
-    return [
-      alias === undefined ? own : { columns: own.columns, name: alias, relation: own.relation! },
-    ];
+    return names;
   };
 
-  let kind: DataStatementUse["kind"] = kinds[statement._tag];
+  let kind: DataStatementUse["kind"] =
+    statement._tag === "Merge" ? "update" : kinds[statement._tag];
   let target: TableIdentity | undefined;
   let overwrites: readonly string[] = [];
   let written: readonly { column: string; table: TableIdentity }[] = [];
   let writes: readonly TableIdentity[] = [];
   let reading = false;
+  let sourced: DataResolution["sourceReads"] | undefined;
+  // PostgreSQL analyzes the CTEs first, as a query of their own.
+  if (
+    statementWith.with !== undefined &&
+    (statement._tag === "Delete" ||
+      statement._tag === "Insert" ||
+      statement._tag === "Merge" ||
+      statement._tag === "Update")
+  ) {
+    const identity = relationIdentity(statement.schema, statement.name);
+    const query = {
+      _tag: "Query",
+      ...statementWith,
+      body: { _tag: "SelectCore", columns: [], distinct: false },
+    };
+    resolveNodes(
+      { identity },
+      `${writeVerbs[statement._tag]} ${labelOf(identity)}`,
+      [query],
+      { entries: [] },
+      statementReads,
+      undefined,
+      {},
+    );
+  }
+  // Each data-modifying CTE is resolved like the same statement, over the CTEs before it.
+  const parts: DataStatementPart[] = [];
+  const partWrites = {
+    columns: [] as { column: string; table: TableIdentity }[],
+    every: false,
+    tables: [] as TableIdentity[],
+  };
+  const holder = statement._tag === "QueryStatement" ? statement.query : statementWith;
+  const ctes = holder.with ?? [];
+  for (const [at, cte] of ctes.entries()) {
+    if (!isCteWrite(cte.query)) {
+      continue;
+    }
+    const before = partCtes(holder, cte, at).map((item) => ({
+      ...item,
+      query: cteQuery(item.query),
+    }));
+    const inner = resolveDataStatement(
+      state,
+      temporaries,
+      {
+        ...cte.query,
+        ...(before.length
+          ? {
+              ...(holder.recursive ? { recursive: true as const } : {}),
+              with: [...before, ...(cte.query.with ?? [])],
+            }
+          : {}),
+      },
+      onRead,
+    );
+    refusals.push(...inner.refusals);
+    opaque ||= inner.opaque;
+    if (inner.facts.reads === "every table") {
+      partReadsEvery = true;
+    } else {
+      for (const item of inner.facts.reads.columns) {
+        readColumns.set(JSON.stringify([tableKey(item.table), item.column]), item);
+      }
+      for (const table of inner.facts.reads.tables) {
+        readTables.set(tableKey(table), table);
+      }
+    }
+    if (inner.facts.writes === "every table") {
+      partWrites.every = true;
+    } else {
+      partWrites.columns.push(...inner.facts.writes.columns);
+      partWrites.tables.push(...inner.facts.writes.tables);
+    }
+    if (inner.facts.kind !== "lock" && inner.facts.kind !== "query") {
+      parts.push({
+        kind: inner.facts.kind,
+        overwrites: inner.facts.overwrites,
+        ...(inner.facts.target === undefined ? {} : { target: inner.facts.target }),
+      });
+    }
+  }
   switch (statement._tag) {
     case "Insert": {
       const verb = (identity: TableIdentity) => `INSERT INTO ${labelOf(identity)}`;
-      const place = targetOf(statement, verb, "an INSERT into a view");
+      const place = targetOf(statement, verb, true);
       const where = verb(place.identity);
-      checkColumns(place, where, statement.columns);
+      const listed = statement.columns && [
+        ...new Set(statement.columns.map((item) => item.column)),
+      ];
+      checkColumns(place, where, listed);
       const { onConflict } = statement;
-      checkColumns(place, where, onConflict?.target?.columns);
-      checkColumns(
-        place,
-        where,
-        onConflict?.update?.assignments.map((assignment) => assignment.column),
-      );
-      const own = entryOf(place, undefined);
+      const conflict = onConflict?.target;
+      // Without a column list, a view's first columns are written, as many as the rows have.
+      const count =
+        statement.values?.[0]?.length ??
+        (statement.query &&
+          (queryColumns(qualified(statement.query, temporaries, cteNames), columns, clause)
+            ?.length ??
+            resultCount(statement.query)));
+      const positional =
+        listed === undefined && !statement.defaultValues
+          ? (place.view ?? []).slice(0, count).map((name) => name ?? "?column?")
+          : [];
+      const declared = columnNames(place);
+      const throughTo = place.isView
+        ? throughView(
+            place,
+            where,
+            statement.alias,
+            ["insert"],
+            // Without a known count, no column is certainly written.
+            [
+              ...(listed ?? (count === undefined ? [] : positional)),
+              ...assignedColumns(onConflict?.update?.assignments ?? []).map((item) => item.column),
+            ].filter((name) => declared?.includes(name) !== false),
+          )
+        : undefined;
+      let inserting = statement;
+      if (throughTo?.path._tag === "Table") {
+        const { baseName } = throughTo.write!;
+        const base = onBase(statement, throughTo.write!, throughTo.path.table);
+        inserting =
+          positional.length === 0
+            ? base
+            : {
+                ...base,
+                columns: positional
+                  .map((name) => ({ column: baseName(name) }))
+                  .filter((item) => !item.column.startsWith("\u0000")),
+              };
+        viewWrite = { ...throughTo.write!, statement: inserting };
+      } else if (throughTo?.path._tag === "Trigger") {
+        viewWrite = throughTo.path;
+      }
+      const { own, writtenTo } = writtenAs(place, statement.alias, throughTo);
       const excluded = own.map((entry) => ({ columns: entry.columns, name: "excluded" }));
-      scope = [...own, ...excluded];
+      scope = { entries: [...own, ...excluded] };
+      const updated = setColumns(place, where, own, onConflict?.update?.assignments ?? []);
+      if (statement.columns !== undefined) {
+        resolveNodes(place, where, [statement.columns.map((item) => item.path)], { entries: [] });
+      }
       if (statement.query !== undefined) {
-        resolveNodes(place, where, [statement.query], []);
+        resolveNodes(place, where, [statement.query], { entries: [] });
       }
       if (statement.values !== undefined) {
-        resolveNodes(place, where, [statement.values], []);
+        resolveNodes(place, where, [statement.values], { entries: [] });
       }
-      if (onConflict?.target?.where !== undefined) {
-        resolveNodes(place, where, [onConflict.target.where], own);
+      if (conflict !== undefined && "terms" in conflict) {
+        const expressions = conflict.terms.map((term) => term.expression);
+        checkColumns(
+          place,
+          where,
+          expressions.flatMap((item) => termColumn(item) ?? []),
+        );
+        // The terms only choose the arbiter: their names are checked and nothing is read.
+        resolveNodes(
+          place,
+          where,
+          expressions.filter((item) => termColumn(item) === undefined),
+          { entries: own },
+          collector(),
+        );
+        if (conflict.where !== undefined) {
+          resolveNodes(place, where, [conflict.where], { entries: own });
+        }
       }
       if (onConflict?.update !== undefined) {
         resolveNodes(
           place,
           where,
-          [
-            onConflict.update.assignments.map((assignment) => assignment.value),
-            onConflict.update.where,
-          ],
-          [...own, ...excluded],
+          [evaluated(onConflict.update.assignments), onConflict.update.where],
+          scope,
         );
       }
-      reading = onConflict !== undefined;
-      target = place.identity;
-      overwrites = onConflict?.update?.assignments.map((assignment) => assignment.column) ?? [];
-      writes = [place.identity];
+      if (conflict !== undefined && refusals.length === 0 && viewRefused === undefined) {
+        const refusal = conflictRefusal(place, throughTo?.path, conflict);
+        if (refusal !== undefined) {
+          refusals.push({ identity: place.identity, refusal, verb: where });
+        }
+      }
+      sourced = {
+        columns: [...readColumns.values()],
+        tables: tables([...readTables.values(), ...(onConflict ? [writtenTo] : [])]),
+      };
+      const returning = returningOf(statement.returning, own);
+      if (returning !== undefined) {
+        // `excluded` is not visible in `RETURNING`.
+        resolveNodes(place, where, [], { entries: own }, statementReads, returning);
+      }
+      reading =
+        onConflict !== undefined ||
+        [...readColumns.values()].some((item) => tableKey(item.table) === tableKey(writtenTo));
+      target = writtenTo;
+      overwrites = throughTo?.write === undefined ? updated : updated.map(throughTo.write.baseName);
+      writes = [writtenTo];
       const inserted =
-        statement.columns ?? (place.table?.columns ?? []).map((column) => column.name);
+        inserting.columns?.map((item) => item.column) ??
+        (throughTo?.path._tag === "Table" ? throughTo.path.table : place.table)?.columns.map(
+          (column) => column.name,
+        ) ??
+        [];
       written = [...new Set([...inserted, ...overwrites])].map((column) => ({
         column,
-        table: place.identity,
+        table: writtenTo,
       }));
       break;
     }
@@ -316,41 +916,206 @@ export const resolveDataStatement = (
       const update = statement._tag === "Update";
       const verb = (identity: TableIdentity) =>
         `${update ? "UPDATE" : "DELETE FROM"} ${labelOf(identity)}`;
-      const place = targetOf(statement, verb, `${update ? "an UPDATE" : "a DELETE"} of a view`);
+      const place = targetOf(statement, verb, true);
       const where = verb(place.identity);
-      const assigned = update ? statement.assignments.map((assignment) => assignment.column) : [];
-      checkColumns(place, where, assigned);
+      const declared = columnNames(place);
+      const throughTo = place.isView
+        ? throughView(
+            place,
+            where,
+            statement.alias,
+            [update ? "update" : "delete"],
+            update
+              ? [
+                  ...new Set(assignedColumns(statement.assignments).map((item) => item.column)),
+                ].filter((name) => declared?.includes(name) !== false)
+              : [],
+          )
+        : undefined;
+      if (throughTo?.path._tag === "Table") {
+        viewWrite = {
+          ...throughTo.write!,
+          statement: onBase(statement, throughTo.write!, throughTo.path.table),
+        };
+      } else if (throughTo?.path._tag === "Trigger") {
+        viewWrite = throughTo.path;
+      }
+      const { own, writtenTo } = writtenAs(place, statement.alias, throughTo);
+      const assigned = update ? setColumns(place, where, own, statement.assignments) : [];
       const item = update ? statement.from : statement.using;
-      const qualifiedItem = qualified(item, temporaries);
-      const entries = [
-        ...entryOf(place, statement.alias),
-        ...fromItemEntries(qualifiedItem, columns),
-      ];
-      scope = entries;
-      if (place.table !== undefined) {
+      // The written table comes first in the level of the `FROM` or `USING` item.
+      scope = {
+        entries: own,
+        ...(item === undefined ? {} : { from: qualified(item, temporaries, cteNames) }),
+      };
+      if (place.table !== undefined || place.isView) {
         resolveNodes(
           place,
           where,
-          [
-            update ? statement.assignments.map((assignment) => assignment.value) : [],
-            item,
-            statement.where,
-          ],
-          entries,
+          [update ? evaluated(statement.assignments) : [], statement.where],
+          scope,
+          statementReads,
+          returningOf(statement.returning, own),
+        );
+      }
+      if (statement.cursor !== undefined) {
+        refusals.push({
+          identity: place.identity,
+          refusal: { code: NotModelledYet, reason: "cursors are not supported yet" },
+          verb: `${where} … WHERE CURRENT OF`,
+        });
+      }
+      reading = true;
+      target = writtenTo;
+      overwrites =
+        throughTo?.write === undefined ? assigned : assigned.map(throughTo.write.baseName);
+      writes = [writtenTo];
+      written = overwrites.map((column) => ({ column, table: writtenTo }));
+      break;
+    }
+    case "Merge": {
+      const verb = (identity: TableIdentity) => `MERGE INTO ${labelOf(identity)}`;
+      const place = targetOf(statement, verb, true);
+      const where = verb(place.identity);
+      const declared = columnNames(place);
+      const operations = [
+        ...new Set(statement.whens.flatMap(({ action }) => mergeOperations[action._tag] ?? [])),
+      ];
+      // Without a column list, a view's first columns are written, as many as the values.
+      const listed: Merge = place.isView
+        ? {
+            ...statement,
+            whens: statement.whens.map((when) => {
+              const { action } = when;
+              if (action._tag !== "MergeInsert" || action.columns || !action.values) {
+                return when;
+              }
+              const names = (place.view ?? []).slice(0, action.values.length);
+              return names.length === 0
+                ? when
+                : {
+                    ...when,
+                    action: {
+                      ...action,
+                      columns: names.map((name) => ({ column: name ?? "?column?" })),
+                    },
+                  };
+            }),
+          }
+        : statement;
+      const insertedBy = ({ whens }: Merge) =>
+        whens.flatMap(({ action }) => (action._tag === "MergeInsert" ? [action] : []));
+      const throughTo =
+        place.isView && operations.length > 0
+          ? throughView(
+              place,
+              where,
+              statement.alias,
+              operations,
+              [
+                ...assignedColumns(mergeAssignments(listed)),
+                ...insertedBy(listed).flatMap((action) => action.columns ?? []),
+              ]
+                .map((item) => item.column)
+                .filter((name) => declared?.includes(name) !== false),
+              true,
+            )
+          : undefined;
+      let merging = statement;
+      if (throughTo?.path._tag === "Table") {
+        merging = onBase(listed, throughTo.write!, throughTo.path.table);
+        viewWrite = { ...throughTo.write!, statement: merging };
+      } else if (throughTo?.path._tag === "Trigger") {
+        viewWrite = throughTo.path;
+      }
+      const { own, writtenTo } = writtenAs(place, statement.alias, throughTo);
+      scope = {
+        entries: own,
+        from: qualified(statement.source, temporaries, cteNames),
+        merge: "both",
+      };
+      if (place.table !== undefined || place.isView) {
+        resolveNodes(
+          place,
+          where,
+          [statement.on],
+          scope,
+          statementReads,
+          returningOf(statement.returning, own),
+        );
+        for (const when of statement.whens) {
+          const { action, condition } = when;
+          const values =
+            action._tag === "MergeUpdate"
+              ? evaluated(action.assignments)
+              : action._tag === "MergeInsert"
+                ? [action.values]
+                : [];
+          resolveNodes(place, where, [condition, values], { ...scope, merge: mergeSides(when) });
+          if (action._tag === "MergeInsert" && action.columns !== undefined) {
+            checkColumns(place, where, [...new Set(action.columns.map((item) => item.column))]);
+            resolveNodes(place, where, [action.columns.map((item) => item.path)], {
+              entries: [],
+            });
+          }
+        }
+      }
+      const assigned = setColumns(place, where, own, mergeAssignments(statement));
+      // An unqualified name in the source is reported by each clause that resolves it.
+      const once = new Map(refusals.map((item) => [JSON.stringify(item), item]));
+      refusals.splice(0, refusals.length, ...once.values());
+      // A view that nothing writes is still read.
+      if (place.isView && operations.length === 0) {
+        resolveNodes(
+          place,
+          where,
+          [{ _tag: "TableReference", ...place.identity, table: place.identity.name }],
+          {
+            entries: [],
+          },
         );
       }
       reading = true;
-      target = place.identity;
-      overwrites = assigned;
-      writes = [place.identity];
-      written = assigned.map((column) => ({ column, table: place.identity }));
+      target = writtenTo;
+      overwrites =
+        throughTo?.write === undefined ? assigned : assigned.map(throughTo.write.baseName);
+      // A delete is asked about first: core words the question of a statement by its kind.
+      kind = operations.includes("delete")
+        ? "delete"
+        : operations.length === 1 && operations[0] === "insert"
+          ? "insert"
+          : "update";
+      writes = [writtenTo];
+      const table = throughTo?.path._tag === "Table" ? throughTo.path.table : place.table;
+      const inserted = insertedBy(merging).flatMap(
+        (action) =>
+          action.columns?.map((item) => item.column) ??
+          table?.columns.map((column) => column.name) ??
+          [],
+      );
+      written = [...new Set([...inserted, ...overwrites])].map((column) => ({
+        column,
+        table: writtenTo,
+      }));
+      break;
+    }
+    case "QueryStatement": {
+      resolveNodes(undefined, queryVerb(statement), [statement.query], { entries: [] });
       break;
     }
     case "Truncate": {
       const verb = (identity: TableIdentity) => `TRUNCATE ${labelOf(identity)}`;
-      const places = statement.tables.map((named) => targetOf(named, verb, "a TRUNCATE of a view"));
+      const places = statement.tables.map((named) => targetOf(named, verb));
       target = places[0]?.identity;
-      writes = places.map((place) => place.identity);
+      writes = tables(places.map((place) => place.identity));
+      if (places.every((place) => place.table !== undefined)) {
+        const found = truncatedTables(state, writes, statement.cascade === true);
+        if ("refusal" in found) {
+          refusals.push({ ...found, verb: verb(found.identity) });
+        } else {
+          writes = found.tables;
+        }
+      }
       break;
     }
     case "LockTable": {
@@ -367,28 +1132,70 @@ export const resolveDataStatement = (
     }
   }
 
+  // The names of the statement resolve before PostgreSQL rewrites the view.
+  if (viewRefused !== undefined && refusals.length === 0) {
+    refusals.push(viewRefused);
+  }
+  if (viewWrite !== undefined) {
+    const { name, schema } = statement as Insert;
+    const identity = relationIdentity(schema, name);
+    // The view and what its query reads.
+    resolveNodes(
+      { identity },
+      "",
+      [{ _tag: "TableReference", schema: identity.schema, table: identity.name }],
+      { entries: [] },
+    );
+  }
+  if (viewWrite?._tag === "Trigger") {
+    target = undefined;
+  }
   if (reading && target !== undefined) {
     readTables.set(tableKey(target), target);
   }
-  const unknown = refusals.length > 0;
+  const unknown = refusals.length > 0 || partReadsEvery;
+  // An `INSTEAD OF` trigger may write anything.
+  const unbounded =
+    viewWrite?._tag === "Trigger" ||
+    partWrites.every ||
+    callsVolatileDeclared(
+      [statement, viewWrite?._tag === "Table" ? viewWrite.levels : undefined],
+      state,
+    );
   return {
-    entriesOf: (item) => fromItemEntries(qualified(item, temporaries), columns),
     facts: {
       kind,
-      overwrites: unknown && statement._tag !== "LockTable" ? "every column" : overwrites,
+      overwrites:
+        unbounded ||
+        (unknown && statement._tag !== "LockTable" && statement._tag !== "QueryStatement")
+          ? "every column"
+          : overwrites,
       reads: unknown
         ? "every table"
         : { columns: [...readColumns.values()], tables: [...readTables.values()] },
       ...(target === undefined ? {} : { target }),
-      writes: unknown ? "every table" : { columns: written, tables: writes },
+      writes:
+        unbounded || (unknown && statement._tag !== "QueryStatement")
+          ? "every table"
+          : {
+              columns: [...written, ...partWrites.columns],
+              tables: [...writes, ...partWrites.tables],
+            },
+      ...(parts.length ? { parts } : {}),
     },
     // The statement's own walk above has met every read `readsOf` can.
     opaque,
-    readsOf: (node, entries = scope) => {
-      const into = collector();
-      reads(qualified(node, temporaries), entries, false, into);
-      return [...into.columns.values()];
-    },
+    readsOf: (node, nodeScope = scope) => ownReads(node, nodeScope),
     refusals,
+    ...(viewWrite === undefined ? {} : { view: viewWrite }),
+    scopeOf: (item) => ({
+      entries: [],
+      ...(item === undefined ? {} : { from: qualified(item, temporaries, cteNames) }),
+    }),
+    sidesOf: (sides) => ({ ...scope, merge: sides }),
+    sourceReads: sourced ?? {
+      columns: [...readColumns.values()],
+      tables: [...readTables.values()],
+    },
   };
 };

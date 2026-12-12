@@ -1,6 +1,6 @@
 // `DROP` and `ALTER TABLE` over the structure that the statements before them give (ADR 0036
 // Decision 3). Each change checks every precondition first, then applies whole.
-import { tableKey } from "@uncutsql/core";
+import { schemaValueEqual, tableKey } from "@uncutsql/core";
 import type {
   Constraint,
   DatabaseColumn,
@@ -15,9 +15,12 @@ import type {
   SchemaValue,
   TableIdentity,
 } from "@uncutsql/core";
+import { isRecord } from "@uncutsql/core/utils";
 
 import type { AlterIdentityChange } from "../codecs/alter-table.ts";
+import type { IndexTerm } from "../codecs/create-index.ts";
 import type { SequenceOption } from "../codecs/create-table/types.ts";
+import type { ConflictTarget } from "../codecs/data-statements.ts";
 import type { Expression } from "../codecs/expression/types.ts";
 import { identitySequence } from "../migration/canonical.ts";
 import { retypableWithoutUsing } from "../migration/casts.ts";
@@ -32,14 +35,16 @@ import {
 } from "../migration/names.ts";
 import type { NamedConstraint } from "../migration/names.ts";
 import { queryColumns, rewriteRelation } from "./column-uses.ts";
-import type { ColumnsOf, Entry, RelationChange } from "./column-uses.ts";
-import { collateKind } from "./constraints.ts";
+import type { RelationChange } from "./column-uses.ts";
+import { collateKind, foreignKeyReferences } from "./constraints.ts";
 import { dataTypeLabel } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
-import { functionDependents } from "./function-calls.ts";
+import { functionDependents, functionResultColumns } from "./function-calls.ts";
 import type { FunctionDependent } from "./function-calls.ts";
 import { maxNameBytes, nameTooLong, relationIdentity } from "./identity.ts";
 import { includeOption, termColumn } from "./indexes.ts";
+import { isDefaultOperatorClass } from "./operator-classes.ts";
+import type { ColumnsOf, Entry } from "./scopes.ts";
 import { canonicalSequenceValues, sequenceProperties } from "./sequences.ts";
 import { isMaterialized, queryRelations } from "./views.ts";
 
@@ -47,9 +52,12 @@ import { isMaterialized, queryRelations } from "./views.ts";
 export interface Structure {
   /** By slot, as `resolveComment` writes them. */
   readonly comments: Map<string, string>;
+  /** The external functions declared so far. */
+  readonly declaredExternalFunctions: readonly DatabaseFunction[];
   readonly enums: ReadonlyMap<string, DatabaseEnum>;
   /** Every external table of the document (ADR 0024 Decision 3). */
   readonly externalTables: readonly DatabaseTable[];
+  readonly functions: ReadonlyMap<string, DatabaseFunction>;
   readonly indexes: Map<string, { readonly index: DatabaseIndex; readonly table: string }>;
   readonly relations: Map<string, DatabaseTable>;
   readonly sequences: Map<string, DatabaseSequence>;
@@ -144,29 +152,32 @@ const holderOfName = (state: Structure, identity: TableIdentity): string | undef
   return backed ? "the index of a constraint" : undefined;
 };
 
-export const columnsOf =
-  (state: Structure): ColumnsOf =>
-  (schema, name) => {
-    const seen = new Set<string>();
-    const read: ColumnsOf = (inSchema, relation) => {
-      const key = tableKey({ name: relation, schema: inSchema });
-      const table =
-        state.relations.get(key) ??
-        state.externalTables.find((item) => tableKey(item.identity) === key);
-      if (table !== undefined) {
-        return table.columns.map((column) => column.name);
-      }
-      const view = state.views.get(key);
-      if (view === undefined || seen.has(key)) {
-        return undefined;
-      }
-      seen.add(key);
-      const names = queryColumns(view.query, read);
-      seen.delete(key);
-      return names?.map((item, at) => view.columns?.[at] ?? item);
-    };
-    return read(schema, name);
+export const columnsOf = (state: Structure): ColumnsOf => {
+  const resultOf = functionResultColumns(() => [
+    ...state.functions.values(),
+    ...state.declaredExternalFunctions,
+  ]);
+  const seen = new Set<string>();
+  const read = (inSchema: string, relation: string): readonly string[] | undefined => {
+    const key = tableKey({ name: relation, schema: inSchema });
+    const table =
+      state.relations.get(key) ??
+      state.externalTables.find((item) => tableKey(item.identity) === key);
+    if (table !== undefined) {
+      return table.columns.map((column) => column.name);
+    }
+    const view = state.views.get(key);
+    if (view === undefined || seen.has(key)) {
+      return undefined;
+    }
+    seen.add(key);
+    const names = queryColumns(view.query, columns);
+    seen.delete(key);
+    return names?.map((item, at) => view.columns?.[at] ?? item);
   };
+  const columns: ColumnsOf = Object.assign(read, { resultOf });
+  return columns;
+};
 
 export const tableEntry = (table: DatabaseTable): Entry => ({
   columns: table.columns.map((column) => column.name),
@@ -280,6 +291,240 @@ const setIndexes = (state: Structure, table: string, next: readonly DatabaseInde
   } else {
     state.tableIndexes.delete(table);
   }
+};
+
+/**
+ * An index expression as `ON CONFLICT` compares it: every column is of the one table, and both
+ * spellings of a cast are one.
+ */
+const compared = (node: unknown): unknown => {
+  if (Array.isArray(node)) {
+    return node.map(compared);
+  }
+  if (!isRecord(node)) {
+    return node;
+  }
+  if (node["_tag"] === "ColumnReference") {
+    return { _tag: "ColumnReference", column: node["column"] };
+  }
+  return Object.fromEntries(
+    Object.entries(node).map(([key, item]) => [
+      key,
+      key === "syntax" && node["_tag"] === "CastExpression" ? "CAST" : compared(item),
+    ]),
+  );
+};
+
+/** The classes of one operator family and input type as another of its names. */
+const operatorClassAliases: Readonly<Record<string, string>> = {
+  cidr_ops: "inet_ops",
+  varchar_ops: "text_ops",
+  varchar_pattern_ops: "text_pattern_ops",
+};
+const operatorClass = (name: string) => operatorClassAliases[name] ?? name;
+
+interface KeyTerm {
+  readonly collation?: string;
+  readonly expression: Expression;
+  readonly opclass?: string;
+}
+
+/**
+ * Whether `element` of an `ON CONFLICT` target is the key `term`: the same column or expression,
+ * and the term has the collation and operator class the element writes. The collation of an
+ * expression term without `COLLATE` is not inferred, so any written one is accepted.
+ */
+const inferred = (table: DatabaseTable, element: IndexTerm, term: KeyTerm): boolean => {
+  const name = termColumn(term.expression);
+  if (
+    name !== termColumn(element.expression) ||
+    (name === undefined &&
+      !schemaValueEqual(
+        compared(element.expression) as SchemaValue,
+        compared(term.expression) as SchemaValue,
+      ))
+  ) {
+    return false;
+  }
+  const column = table.columns.find((item) => item.name === name);
+  const collation =
+    term.collation ??
+    (column === undefined
+      ? undefined
+      : ((column.constraints.find((item) => item.kind === collateKind)?.properties["collation"] as
+          | string
+          | undefined) ?? "default"));
+  if (
+    element.collation !== undefined &&
+    collation !== undefined &&
+    element.collation !== collation
+  ) {
+    return false;
+  }
+  if (element.opclass === undefined) {
+    return true;
+  }
+  const written = operatorClass(element.opclass.name);
+  return term.opclass === undefined
+    ? isDefaultOperatorClass("btree", written, column?.dataType as unknown as DataType | undefined)
+    : written === operatorClass(term.opclass);
+};
+
+/**
+ * Why `ON CONFLICT` finds no arbiter on `table`, as PostgreSQL infers one from its declared keys and
+ * unique indexes. A partial index matches any written predicate: whether it implies the index's own
+ * is not decided.
+ */
+export const arbiterRefusal = (
+  state: Structure,
+  table: DatabaseTable,
+  target: ConflictTarget,
+): Refusal | undefined => {
+  const key = tableKey(table.identity);
+  const keys = namedConstraints(table).filter(
+    (item) => item.kind === "PrimaryKey" || item.kind === "Unique",
+  );
+  if ("constraint" in target) {
+    const name = target.constraint;
+    if (keys.some((item) => item.name === name)) {
+      return undefined;
+    }
+    return namedConstraints(table).some((item) => item.name === name) ||
+      constraintTrigger(state, key, name) !== undefined
+      ? refusal("IncompatibleChange", "constraint in ON CONFLICT clause has no associated index")
+      : refusal(
+          "UndeclaredConstraint",
+          `constraint ${JSON.stringify(name)} for table ${JSON.stringify(table.identity.name)} does not exist`,
+          { missing: missingConstraint(key, name) },
+        );
+  }
+  const candidates: { readonly partial: boolean; readonly terms: readonly KeyTerm[] }[] = [
+    ...keys.map((item) => ({
+      partial: false,
+      terms: ownColumns(item).map((column) => ({
+        expression: { _tag: "ColumnReference" as const, column },
+      })),
+    })),
+    ...(state.tableIndexes.get(key) ?? [])
+      .filter((index) => index.unique)
+      .map((index) => ({
+        partial: index.where !== null,
+        terms: index.terms as unknown as readonly KeyTerm[],
+      })),
+  ];
+  const columnsIn = (terms: readonly { readonly expression: Expression }[]) => [
+    ...new Set(terms.flatMap((term) => termColumn(term.expression) ?? [])),
+  ];
+  // `((t.a))` names the column `a`.
+  const elements = target.terms.map((element) => ({
+    ...element,
+    expression: compared(element.expression) as Expression,
+  }));
+  const found = candidates.some(
+    ({ partial, terms }) =>
+      (!partial || target.where !== undefined) &&
+      sameSet(columnsIn(terms), columnsIn(elements)) &&
+      elements.every((element) => terms.some((term) => inferred(table, element, term))) &&
+      terms.every(
+        (term) =>
+          termColumn(term.expression) !== undefined ||
+          elements.some(({ expression }) => inferred(table, { expression }, term)),
+      ),
+  );
+  return found
+    ? undefined
+    : refusal(
+        "IncompatibleChange",
+        "there is no unique or exclusion constraint matching the ON CONFLICT specification",
+      );
+};
+
+const viewWrites = {
+  delete: { action: "delete from", enable: "deleting from", event: "DELETE" },
+  insert: { action: "insert into", enable: "inserting into", event: "INSERT" },
+  update: { action: "update", enable: "updating", event: "UPDATE" },
+} as const;
+
+/**
+ * A write to a view that is not automatically updatable, in the words of PostgreSQL; `merge` for
+ * an action of `MERGE`, which no rule enables.
+ */
+export const viewRefusal = (
+  operation: keyof typeof viewWrites,
+  view: string,
+  detail: string,
+  merge: boolean,
+): Refusal => {
+  const { action, enable, event } = viewWrites[operation];
+  const hint = merge
+    ? `the view using MERGE, provide an INSTEAD OF ${event} trigger.`
+    : `the view, provide an INSTEAD OF ${event} trigger or an unconditional ON ${event} DO INSTEAD rule.`;
+  return refusal(
+    "IncompatibleChange",
+    `cannot ${action} view ${JSON.stringify(view)}. ${detail} To enable ${enable} ${hint}`,
+  );
+};
+
+/** A `MERGE` into an updatable view that has `INSTEAD OF` triggers for some of its actions. */
+export const viewMergeRefusal = (view: string): Refusal =>
+  refusal(
+    "IncompatibleChange",
+    `cannot merge into view ${JSON.stringify(view)}. MERGE is not supported for views with INSTEAD OF triggers for some actions but not all. To enable merging into the view, either provide a full set of INSTEAD OF triggers or drop the existing INSTEAD OF triggers.`,
+  );
+
+/** A write to a view column that is not a column of its base relation. */
+export const viewColumnRefusal = (
+  operation: keyof typeof viewWrites | "merge",
+  view: string,
+  column: string,
+  detail: string,
+): Refusal => {
+  const action = { delete: "update", insert: "insert into", merge: "merge into", update: "update" };
+  return refusal(
+    "IncompatibleChange",
+    `cannot ${action[operation]} column ${JSON.stringify(column)} of view ${JSON.stringify(view)}. ${detail}`,
+    { column },
+  );
+};
+
+/**
+ * What a `TRUNCATE` of `listed` empties (ADR 0054 Decision 5.4): each listed table once, then with
+ * `CASCADE` the tables that reference one of them, recursively. Without it, such a table refuses
+ * the statement on the table it references, in the words of PostgreSQL.
+ */
+export const truncatedTables = (
+  state: Structure,
+  listed: readonly TableIdentity[],
+  cascade: boolean,
+):
+  | { readonly tables: readonly TableIdentity[] }
+  | { readonly identity: TableIdentity; readonly refusal: Refusal } => {
+  const truncated = new Map(listed.map((identity) => [tableKey(identity), identity]));
+  const children = [...state.relations.values(), ...state.externalTables];
+  // The map grows while it is read, which follows the references recursively.
+  for (const [key, identity] of truncated) {
+    for (const child of children) {
+      const childKey = tableKey(child.identity);
+      if (
+        truncated.has(childKey) ||
+        !foreignKeyReferences(child).some((item) => tableKey(item.target) === key)
+      ) {
+        continue;
+      }
+      if (!cascade) {
+        const name = JSON.stringify(child.identity.name);
+        return {
+          identity,
+          refusal: refusal(
+            "DependentObject",
+            `cannot truncate a table referenced in a foreign key constraint. Table ${name} references ${JSON.stringify(identity.name)}. Truncate table ${name} at the same time, or use TRUNCATE ... CASCADE.`,
+          ),
+        };
+      }
+      truncated.set(childKey, child.identity);
+    }
+  }
+  return { tables: [...truncated.values()] };
 };
 
 /**

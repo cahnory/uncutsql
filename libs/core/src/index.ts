@@ -134,6 +134,7 @@ export { statementCarrier, statementEditor } from "./statement-edits.ts";
 export type { StatementEditing } from "./statement-edits.ts";
 export type {
   CarriedSource,
+  DataStatementPart,
   DataStatementSet,
   DataStatementUse,
   Dialect,

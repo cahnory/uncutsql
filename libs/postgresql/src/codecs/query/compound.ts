@@ -1,76 +1,47 @@
 import { Effect } from "effect";
 
-import { encodeError } from "@uncutsql/codec";
+import { encodeError, make } from "@uncutsql/codec";
 import type { Codec, EncodeError, ParseError } from "@uncutsql/codec";
 
 import {
   closeParen,
-  columnList,
   comma,
+  finish,
   need,
   nonEmpty,
   openParen,
   peek,
   phrase,
-  rejectForms,
+  reader,
   take,
-  unsupported,
 } from "../create-table/clauses.ts";
 import type { Reader } from "../create-table/clauses.ts";
 import { rejectAt } from "../expression/members.ts";
+import type { Expression } from "../expression/types.ts";
 import { keyword } from "../lexical.ts";
 import type { PostgresNames } from "../lexical.ts";
-import { rowCount } from "./order-limit.ts";
+import { lockingClauseRule, tailError } from "./locking.ts";
+import { limitsRule } from "./order-limit.ts";
+import type { Limits } from "./order-limit.ts";
 import type {
-  CommonTableExpression,
+  CteWrite,
+  LockingClause,
   OrderTerm,
   Query,
   QueryOperand,
   SelectCore,
   SetOperator,
+  TableBody,
+  ValuesBody,
 } from "./types.ts";
+import { withRule } from "./with.ts";
 
 const words = {
   all: keyword("ALL"),
-  as: keyword("AS"),
-  limit: keyword("LIMIT"),
-  offset: keyword("OFFSET"),
+  distinct: keyword("DISTINCT"),
+  for: keyword("FOR"),
   orderBy: phrase("ORDER BY"),
-  recursive: keyword("RECURSIVE"),
-  with: keyword("WITH"),
 };
-
-/** Query starts outside the subset, rejected wherever a core can start. */
-const rejectedOperands: readonly (readonly [Codec<void>, string])[] = [
-  [keyword("VALUES"), "VALUES"],
-  [keyword("TABLE"), "TABLE"],
-];
-
-/** What a CTE may hold before its query, outside the subset. */
-const rejectedCteOptions: readonly (readonly [Codec<void>, string])[] = [
-  [phrase("NOT MATERIALIZED"), "NOT MATERIALIZED"],
-  [keyword("MATERIALIZED"), "MATERIALIZED"],
-];
-
-/** CTE bodies that modify data, outside the subset. */
-const rejectedCteBodies: readonly (readonly [Codec<void>, string])[] = [
-  [keyword("INSERT"), "a data-modifying CTE (INSERT)"],
-  [keyword("UPDATE"), "a data-modifying CTE (UPDATE)"],
-  [keyword("DELETE"), "a data-modifying CTE (DELETE)"],
-  [keyword("MERGE"), "a data-modifying CTE (MERGE)"],
-];
-
-/** Clauses after a CTE's query, outside the subset. */
-const rejectedCteTails: readonly (readonly [Codec<void>, string])[] = [
-  [keyword("SEARCH"), "SEARCH"],
-  [keyword("CYCLE"), "CYCLE"],
-];
-
-/** Clauses after a query, outside the subset. */
-const rejectedTails: readonly (readonly [Codec<void>, string])[] = [
-  [keyword("FETCH"), "FETCH FIRST"],
-  [keyword("FOR"), "a locking clause"],
-];
 
 /** The operators of each level, loosest first. INTERSECT binds tighter than UNION and EXCEPT. */
 const levels: readonly (readonly (readonly [Codec<void>, SetOperator])[])[] = [
@@ -88,30 +59,21 @@ const isOperator = (value: unknown): value is SetOperator =>
   value === "UNION" || value === "INTERSECT" || value === "EXCEPT";
 
 /** The clauses after a query body. */
-type Clauses = Pick<Query, "limit" | "offset" | "orderBy">;
+type Clauses = Limits & Pick<Query, "locking" | "orderBy">;
 
 const hasClauses = (query: Query): boolean =>
   query.orderBy !== undefined ||
   query.limit !== undefined ||
   query.offset !== undefined ||
+  query.locking !== undefined ||
   query.with !== undefined;
 
-/**
- * The number of result columns of `query` when it is known without the catalog: the columns of
- * its leftmost SELECT core, unless one of them is `*` or `table.*`.
- */
-export const resultCount = (query: Query): number | undefined => {
-  // Encoding meets asserted values: a malformed body is left to the query encoder.
-  let body: QueryOperand | undefined = query.body;
-  while (body?._tag === "CompoundSelect" || body?._tag === "Query") {
-    body = body._tag === "Query" ? body.body : body.left;
-  }
-  return body === undefined ||
-    !Array.isArray(body.columns) ||
-    body.columns.some((column) => column?._tag === "AllColumns")
-    ? undefined
-    : body.columns.length;
-};
+/** The codec of each body that is not a compound, by `_tag`. */
+export interface QueryPrimaries {
+  readonly SelectCore: Codec<SelectCore>;
+  readonly TableBody: Codec<TableBody>;
+  readonly ValuesBody: Codec<ValuesBody>;
+}
 
 /** Reading and writing a whole query, built by `querySyntax`. */
 export interface QuerySyntax {
@@ -124,27 +86,47 @@ export interface QuerySyntax {
 }
 
 /**
- * Builds the query syntax of ADR 0003 Decision 4: SELECT cores joined by
- * `UNION | INTERSECT | EXCEPT [ALL]`, with PostgreSQL's precedence (INTERSECT tighter) and left
- * associativity, then `[ORDER BY term [, …]]` and `LIMIT n` / `OFFSET n` in either order.
+ * Builds the query syntax of ADR 0003 Decision 4: SELECT cores, `VALUES` and `TABLE` joined by
+ * `UNION | INTERSECT | EXCEPT [ALL | DISTINCT]`, with PostgreSQL's precedence (INTERSECT tighter) and left
+ * associativity, then `[ORDER BY term [, …]]`, and the limit clauses and locking clauses, either
+ * group first (see `limitsRule` and `lockingClauseRule`).
  *
  * An operand may be a parenthesized query, nested to any depth. Parentheses that hold only a body
  * keep no node: `(SELECT …)` is its core and `(a UNION b)` its compound. A parenthesized query with
  * its own clauses is a `Query` operand. When the whole query is one parenthesized operand, its
- * clauses and the outer ones form a single query, as in PostgreSQL: each clause at most once. The
- * query starts `WITH`, `VALUES` and `TABLE` are committed errors.
+ * clauses and the outer ones form a single query, as in PostgreSQL: each clause at most once.
  */
 export const querySyntax = (
-  core: Codec<SelectCore>,
-  orderTerm: Codec<OrderTerm>,
+  primaries: QueryPrimaries,
+  {
+    expression,
+    orderTerm,
+    write,
+  }: { expression: Codec<Expression>; orderTerm: Codec<OrderTerm>; write: Codec<CteWrite> },
   names: PostgresNames,
 ): QuerySyntax => {
-  const columns = columnList(names);
+  // The query a CTE holds is the one built here.
+  const withClause = withRule({
+    expression,
+    names,
+    query: make<Query>({
+      decode: (cursor) =>
+        Effect.gen(function* () {
+          const state = reader(cursor);
+          return finish(state, (yield* decodeQuery(state, true)) as Query);
+        }),
+      encode: (value) => encodeQuery(value),
+    }),
+    write,
+  });
+  const limits = limitsRule(expression);
+  const lockingClause = lockingClauseRule(names);
+  const core = primaries.SelectCore;
 
   /** The clauses at the reader, added to `inner`'s; a clause given twice is a committed error. */
   const decodeClauses = (state: Reader, inner: Clauses): Effect.Effect<Clauses, ParseError> =>
     Effect.gen(function* () {
-      let { limit, offset, orderBy } = inner;
+      let { orderBy } = inner;
       const start = state.cursor;
       if ((yield* take(state, words.orderBy)) !== undefined) {
         if (orderBy !== undefined) {
@@ -156,43 +138,41 @@ export const querySyntax = (
         } while ((yield* take(state, comma)) !== undefined);
         orderBy = terms;
       }
-      while (true) {
-        const at = state.cursor;
-        if ((yield* take(state, words.limit)) !== undefined) {
-          if (limit !== undefined) {
-            return yield* rejectAt(at, "a single LIMIT clause");
-          }
-          limit = yield* need(state, rowCount);
-        } else if ((yield* take(state, words.offset)) !== undefined) {
-          if (offset !== undefined) {
-            return yield* rejectAt(at, "a single OFFSET clause");
-          }
-          offset = yield* need(state, rowCount);
-        } else {
-          break;
-        }
+      // The locking clauses stand together, before or after the limit clauses.
+      const before = yield* limits.decode(state, inner);
+      const locking: LockingClause[] = [...(inner.locking ?? [])];
+      const held = locking.length;
+      while (yield* peek(state, words.for)) {
+        locking.push(yield* need(state, lockingClause));
       }
-      yield* rejectForms(state, rejectedTails);
+      const { read, ...found } =
+        !before.read && locking.length > held ? yield* limits.decode(state, before) : before;
       return {
-        ...(limit === undefined ? {} : { limit }),
-        ...(offset === undefined ? {} : { offset }),
+        ...found,
+        ...(locking.length === 0 ? {} : { locking }),
         ...(orderBy === undefined ? {} : { orderBy }),
       };
     });
 
-  /** One core or parenthesized query; `first` says whether a missing core fails uncommitted. */
+  /** One primary or parenthesized query; `first` says whether a missing one fails uncommitted. */
   const decodeOperand = (
     state: Reader,
     first: boolean,
   ): Effect.Effect<QueryOperand | undefined, ParseError> =>
     Effect.gen(function* () {
-      yield* rejectForms(state, rejectedOperands);
       if ((yield* take(state, openParen)) !== undefined) {
         const inner = (yield* decodeQuery(state, true)) as Query;
         yield* need(state, closeParen);
         return hasClauses(inner) ? inner : inner.body;
       }
-      return first ? (yield* take(state, core))?.value : yield* need(state, core);
+      const found =
+        (yield* take(state, core)) ??
+        (yield* take(state, primaries.ValuesBody)) ??
+        (yield* take(state, primaries.TableBody));
+      if (found !== undefined) {
+        return found.value;
+      }
+      return first ? undefined : yield* need(state, core);
     });
 
   const decodeLevel = (
@@ -221,6 +201,9 @@ export const querySyntax = (
           return left;
         }
         const isAll = (yield* take(state, words.all)) !== undefined;
+        if (!isAll) {
+          yield* take(state, words.distinct);
+        }
         const right = yield* decodeLevel(state, level + 1, false);
         if (right === undefined) {
           return yield* rejectAt(state.cursor, "SELECT");
@@ -229,77 +212,33 @@ export const querySyntax = (
       }
     });
 
-  /** `WITH cte [, …]` at the reader; `undefined` when the query has no `WITH`. */
-  const decodeWith = (
-    state: Reader,
-  ): Effect.Effect<readonly CommonTableExpression[] | undefined, ParseError> =>
-    Effect.gen(function* () {
-      if ((yield* take(state, words.with)) === undefined) {
-        return undefined;
-      }
-      if (yield* peek(state, words.recursive)) {
-        return yield* rejectAt(state.cursor, unsupported("WITH RECURSIVE"));
-      }
-      const found: CommonTableExpression[] = [];
-      do {
-        const start = state.cursor;
-        const name = yield* need(state, names.columnId);
-        if (found.some((item) => item.name === name)) {
-          return yield* rejectAt(
-            start,
-            `a WITH query name other than ${name}, which is already used`,
-          );
-        }
-        const columnsAt = state.cursor;
-        const renamed = (yield* peek(state, openParen)) ? yield* need(state, columns) : undefined;
-        yield* need(state, words.as);
-        yield* rejectForms(state, rejectedCteOptions);
-        yield* need(state, openParen);
-        yield* rejectForms(state, rejectedCteBodies);
-        const query = (yield* decodeQuery(state, true)) as Query;
-        yield* need(state, closeParen);
-        yield* rejectForms(state, rejectedCteTails);
-        const count = resultCount(query);
-        if (renamed !== undefined && count !== undefined && renamed.length > count) {
-          return yield* rejectAt(
-            columnsAt,
-            `at most ${count} column name${count === 1 ? "" : "s"} for WITH query ${name} (the query has ${count} column${count === 1 ? "" : "s"})`,
-          );
-        }
-        found.push({
-          _tag: "CommonTableExpression",
-          ...(renamed === undefined ? {} : { columns: renamed }),
-          name,
-          query,
-        });
-      } while ((yield* take(state, comma)) !== undefined);
-      return found;
-    });
-
   const decodeQuery = (
     state: Reader,
     required: boolean,
   ): Effect.Effect<Query | undefined, ParseError> =>
     Effect.gen(function* () {
       const start = state.cursor;
-      const ctes = yield* decodeWith(state);
-      const body = yield* decodeLevel(state, 0, ctes === undefined && !required);
+      const own = (yield* take(state, withClause))?.value;
+      const body = yield* decodeLevel(state, 0, own === undefined && !required);
       if (body === undefined) {
         return undefined;
       }
       // A whole query in parentheses: its clauses and the outer ones form one query.
       const inner = body._tag === "Query" ? body : undefined;
-      if (ctes !== undefined && inner?.with !== undefined) {
+      if (own !== undefined && inner?.with !== undefined) {
         return yield* rejectAt(start, "a single WITH clause");
       }
       const clauses = yield* decodeClauses(state, inner ?? {});
-      const withClause = ctes ?? inner?.with;
-      return {
+      const { recursive, with: items } = own ?? inner ?? {};
+      const query = {
         _tag: "Query" as const,
         body: inner?.body ?? (body as Query["body"]),
         ...clauses,
-        ...(withClause === undefined ? {} : { with: withClause }),
+        ...(recursive === undefined ? {} : { recursive }),
+        ...(items === undefined ? {} : { with: items }),
       };
+      const error = tailError(query);
+      return error === undefined ? query : yield* rejectAt(start, `a valid query (${error})`);
     });
 
   /** Writes `operand` at `level`, in parentheses when it binds looser than its position. */
@@ -314,7 +253,14 @@ export const querySyntax = (
           : yield* encodeAt(operand.body, level);
       }
       if (operand._tag !== "CompoundSelect") {
-        return yield* core.encode(operand);
+        switch (operand._tag) {
+          case "TableBody":
+            return yield* primaries.TableBody.encode(operand);
+          case "ValuesBody":
+            return yield* primaries.ValuesBody.encode(operand);
+          default:
+            return yield* core.encode(operand);
+        }
       }
       if (!isOperator(operand.operator)) {
         return yield* encodeError(`Unknown set operator ${String(operand.operator)}`);
@@ -333,27 +279,8 @@ export const querySyntax = (
         return yield* encodeError("Expected a query");
       }
       const parts: string[] = [];
-      if (query.with !== undefined) {
-        const items: string[] = [];
-        const seen = new Set<string>();
-        for (const item of yield* nonEmpty(query.with, "WITH query")) {
-          if (typeof item !== "object" || item === null || item._tag !== "CommonTableExpression") {
-            return yield* encodeError("Expected a common table expression");
-          }
-          if (seen.has(item.name)) {
-            return yield* encodeError(`Duplicate WITH query name ${item.name}`);
-          }
-          seen.add(item.name);
-          const renamed = item.columns === undefined ? "" : yield* columns.encode(item.columns);
-          const count = resultCount(item.query);
-          if (item.columns !== undefined && count !== undefined && item.columns.length > count) {
-            return yield* encodeError(`WITH query ${item.name} has more column names than columns`);
-          }
-          items.push(
-            `${yield* names.columnId.encode(item.name)}${renamed === "" ? "" : ` ${renamed}`} AS (${yield* encodeQuery(item.query)})`,
-          );
-        }
-        parts.push(`WITH ${items.join(", ")}`);
+      if (query.with !== undefined || query.recursive !== undefined) {
+        parts.push(yield* withClause.encode(query));
       }
       parts.push(yield* encodeAt(query.body, 0));
       if (query.orderBy !== undefined) {
@@ -363,13 +290,14 @@ export const querySyntax = (
         }
         parts.push(`ORDER BY ${terms.join(", ")}`);
       }
-      if (query.limit !== undefined) {
-        parts.push(`LIMIT ${yield* rowCount.encode(query.limit)}`);
+      parts.push(...(yield* limits.encode(query)));
+      if (query.locking !== undefined) {
+        for (const clause of yield* nonEmpty(query.locking, "locking clause")) {
+          parts.push(yield* lockingClause.encode(clause));
+        }
       }
-      if (query.offset !== undefined) {
-        parts.push(`OFFSET ${yield* rowCount.encode(query.offset)}`);
-      }
-      return parts.join(" ");
+      const error = tailError(query);
+      return error === undefined ? parts.join(" ") : yield* encodeError(error);
     });
 
   return { decode: decodeQuery, encode: encodeQuery };

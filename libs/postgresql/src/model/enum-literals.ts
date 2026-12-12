@@ -12,9 +12,21 @@ import type {
 } from "@uncutsql/core";
 import { isRecord } from "@uncutsql/core/utils";
 
-import { isEnumDataType } from "./data-type.ts";
-import type { DataType } from "./data-type.ts";
-import { hasUsing, mapChildren } from "./query-nodes.ts";
+import { functionItemName } from "../codecs/query/from.ts";
+import type { CommonTableExpression, TableFunction, WithClause } from "../codecs/query/types.ts";
+import { dataTypeLabel, isEnumDataType } from "./data-type.ts";
+import type { DataType, EnumDataType } from "./data-type.ts";
+import {
+  addedColumns,
+  cteQuery,
+  fromOperands,
+  hasUsing,
+  mapChildren,
+  orderedCtes,
+  selfReferencing,
+  starEntries,
+  tableBodyCore,
+} from "./query-nodes.ts";
 
 /** The enum a literal resolves to. */
 interface EnumName {
@@ -35,7 +47,7 @@ export interface EnumLiteralOwner {
 /** Called for each literal that resolves to an enum; returns the label to write there. */
 export type VisitEnumLiteral = (label: string, type: EnumName, owner: EnumLiteralOwner) => string;
 
-type Record_ = Readonly<Record<string, unknown>>;
+export type Record_ = Readonly<Record<string, unknown>>;
 
 const arraySpace = /[ \t\n\r\v\f]/;
 
@@ -154,8 +166,8 @@ const mapArrayLiteral = (text: string, map: (label: string) => string): string =
       : result.slice(0, item.start) + writtenElement(item, label) + result.slice(item.end);
   }, text);
 
-/** The columns of a relation in order, each with its enum when it has a scalar enum type. */
-type Columns = readonly (readonly [name: string, type: EnumName | undefined])[];
+/** The columns of a relation in order, each with its type when it is known. */
+export type Columns = readonly (readonly [name: string, type: DataType | undefined])[];
 
 /** A relation that an expression reads columns from. `columns` is absent when not all are known. */
 interface Entry {
@@ -165,25 +177,50 @@ interface Entry {
   readonly schema?: string;
 }
 
-interface Environment {
+/**
+ * How the output columns of a query are read. The enum walk (`enumRules`) names the columns that
+ * are labelled or are a column, and types casts and columns; query result typing replaces it.
+ */
+export interface OutputRules {
+  /** The compound, `VALUES` or other body that is not a SELECT core; `undefined`: not known. */
+  readonly body?: (body: Record_, environment: Environment) => Columns | undefined;
+  /** The name and type of an expression column; `undefined`: the columns are not known. */
+  readonly column: (
+    item: Record_,
+    environment: Environment,
+  ) => readonly [name: string, type: DataType | undefined] | undefined;
+  /** The columns of a query that a relation, a CTE or a derived table reads, once complete. */
+  readonly settle?: (columns: Columns) => Columns;
+}
+
+export interface Environment {
   readonly ctes: ReadonlyMap<string, Columns | undefined>;
   /** The relations in scope, innermost first; absent where comparisons are not typed. */
   readonly levels?: readonly (readonly Entry[])[];
   /** The columns of a table or view of the model, by schema and name. */
   readonly relation: (schema: string, name: string) => Columns | undefined;
+  /** Absent: {@link enumRules}. */
+  readonly rules?: OutputRules;
 }
 
-const scalarEnum = (type: unknown): EnumName | undefined =>
-  isRecord(type) && isEnumDataType(type) && type.dimensions === undefined
-    ? { name: type.name, schema: type.schema }
-    : undefined;
+const enumType = (type: unknown): EnumDataType | undefined =>
+  isRecord(type) && isEnumDataType(type) && type.dimensions === undefined ? type : undefined;
+
+const scalarEnum = (type: unknown): EnumName | undefined => {
+  const found = enumType(type);
+  return found && { name: found.name, schema: found.schema };
+};
 
 const tableColumns = (
   columns: readonly { readonly dataType: unknown; readonly name: string }[],
-): Columns => columns.map((column) => [column.name, scalarEnum(column.dataType)]);
+): Columns =>
+  columns.map((column) => [
+    column.name,
+    (isRecord(column.dataType) ? column.dataType : undefined) as DataType | undefined,
+  ]);
 
-/** The enum of the column that `expression` names, when it names a column of enum type. */
-const columnEnum = (expression: unknown, environment: Environment): EnumName | undefined => {
+/** The type of the column that `expression` names, when it names one that is typed. */
+export const columnType = (expression: unknown, environment: Environment): DataType | undefined => {
   if (!isRecord(expression) || expression["_tag"] !== "ColumnReference") {
     return undefined;
   }
@@ -212,8 +249,7 @@ const columnEnum = (expression: unknown, environment: Environment): EnumName | u
     // Several columns of one name are the merged column of a `USING` join, or ambiguous.
     const [first] = found;
     return found.every(
-      ([, type]) =>
-        type !== undefined && type.name === first![1]?.name && type.schema === first![1]?.schema,
+      ([, type]) => type !== undefined && dataTypeLabel(type) === dataTypeLabel(first![1]!),
     )
       ? first![1]
       : undefined;
@@ -221,18 +257,61 @@ const columnEnum = (expression: unknown, environment: Environment): EnumName | u
   return undefined;
 };
 
+/** The enum of the column that `expression` names, when it names a column of scalar enum type. */
+const columnEnum = (expression: unknown, environment: Environment): EnumName | undefined =>
+  scalarEnum(columnType(expression, environment));
+
+const settled = (columns: Columns | undefined, environment: Environment) =>
+  columns && (environment.rules?.settle?.(columns) ?? columns);
+
 const fromEntries = (item: unknown, environment: Environment): readonly Entry[] => {
   if (!isRecord(item)) {
     return [];
   }
-  if (item["_tag"] === "Join") {
-    return [...fromEntries(item["left"], environment), ...fromEntries(item["right"], environment)];
+  const { alias, columnAliases, schema, table } = item as {
+    alias?: string;
+    columnAliases?: readonly string[];
+    schema?: string;
+    table: string;
+  };
+  const operands = fromOperands(item);
+  if (operands !== undefined) {
+    const entries = operands.flatMap((operand) => fromEntries(operand, environment));
+    // An aliased join is one relation with the columns of its items.
+    return alias === undefined
+      ? entries
+      : [
+          {
+            columns: renamed(
+              hasUsing(item) || entries.some((entry) => entry.columns === undefined)
+                ? undefined
+                : entries.flatMap((entry) => entry.columns!),
+              columnAliases,
+            ),
+            name: alias,
+          },
+        ];
   }
-  const { alias, schema, table } = item as { alias?: string; schema?: string; table: string };
+  if (item["_tag"] === "DerivedTable") {
+    return [
+      {
+        columns: renamed(
+          settled(outputColumns(item["query"] as Record_, environment), environment),
+          columnAliases,
+        ),
+        name: alias ?? "",
+      },
+    ];
+  }
+  if (item["_tag"] === "TableFunction") {
+    return [{ columns: undefined, name: functionItemName(item as unknown as TableFunction) }];
+  }
   return [
     {
-      columns:
+      columns: renamed(
         schema === undefined ? environment.ctes.get(table) : environment.relation(schema, table),
+        columnAliases,
+      ),
       name: alias ?? table,
       ...(alias === undefined && schema !== undefined ? { schema } : {}),
     },
@@ -242,18 +321,39 @@ const fromEntries = (item: unknown, environment: Environment): readonly Entry[] 
 const renamed = (columns: Columns | undefined, names: unknown): Columns | undefined =>
   columns?.map(([name, type], at) => [(names as string[] | undefined)?.[at] ?? name, type]);
 
-/** The environment of a query's body: its CTEs, each of which reads the ones before it. */
-const withCtes = (query: Record_, environment: Environment): Environment =>
-  ((query["with"] ?? []) as readonly Record_[]).reduce<Environment>(
+/**
+ * The columns of a CTE. A recursive one has those of its non-recursive term, then those `SEARCH`
+ * and `CYCLE` add, of which only a mark of constants can be an enum.
+ */
+const cteColumns = (
+  clause: WithClause,
+  cte: CommonTableExpression,
+  environment: Environment,
+): Columns | undefined => {
+  const query = cteQuery(cte.query) as unknown as Record_;
+  const body = query["body"] as Record_;
+  const term =
+    selfReferencing(clause, cte) && body["_tag"] === "CompoundSelect"
+      ? { _tag: "Query", body: body["left"] }
+      : query;
+  const own = renamed(settled(outputColumns(term, environment), environment), cte.columns);
+  const mark = cte.cycle?.mark?.to as { readonly type?: unknown } | undefined;
+  return (
+    own && [
+      ...own,
+      ...addedColumns(cte).map(
+        (name) => [name, name === cte.cycle?.set ? enumType(mark?.type) : undefined] as const,
+      ),
+    ]
+  );
+};
+
+/** The environment of a query's body: its CTEs, each after those it reads. */
+const withCtes = (clause: WithClause, environment: Environment): Environment =>
+  orderedCtes(clause).reduce<Environment>(
     (inner, cte) => ({
       ...inner,
-      ctes: new Map([
-        ...inner.ctes,
-        [
-          cte["name"] as string,
-          renamed(outputColumns(cte["query"] as Record_, inner), cte["columns"]),
-        ],
-      ]),
+      ctes: new Map([...inner.ctes, [cte.name, cteColumns(clause, cte, inner)]]),
     }),
     environment,
   );
@@ -267,18 +367,19 @@ const coreEnvironment = (core: Record_, environment: Environment): Environment =
  * The output columns of a query, or `undefined` when they are not all known: a compound query, a
  * `*` over an unknown relation or a `USING` join, or an unlabelled expression other than a column.
  */
-const outputColumns = (query: Record_, environment: Environment): Columns | undefined => {
-  const core = query["body"] as Record_;
+export const outputColumns = (query: Record_, environment: Environment): Columns | undefined => {
+  const body = query["body"] as Record_;
+  const core: Record_ = body["_tag"] === "TableBody" ? tableBodyCore(body) : body;
+  const scoped = withCtes(query, environment);
+  const rules = environment.rules ?? enumRules;
   if (core["_tag"] !== "SelectCore") {
-    return undefined;
+    return rules.body?.(core, scoped);
   }
-  const inner = coreEnvironment(core, withCtes(query, environment));
-  const columns: (readonly [string, EnumName | undefined])[] = [];
+  const inner = coreEnvironment(core, scoped);
+  const columns: (readonly [string, DataType | undefined])[] = [];
   for (const item of core["columns"] as readonly Record_[]) {
     if (item["_tag"] === "AllColumns") {
-      const entries = inner.levels![0]!.filter(
-        (entry) => item["table"] === undefined || entry.name === item["table"],
-      );
+      const entries = starEntries(item, inner.levels!);
       if (
         entries.length === 0 ||
         entries.some((entry) => entry.columns === undefined) ||
@@ -289,20 +390,30 @@ const outputColumns = (query: Record_, environment: Environment): Columns | unde
       columns.push(...entries.flatMap((entry) => entry.columns!));
       continue;
     }
+    const column = rules.column(item, inner);
+    if (column === undefined) {
+      return undefined;
+    }
+    columns.push(column);
+  }
+  return columns;
+};
+
+/** The enum walk reads a column that is labelled or is a column; a cast or column has its type. */
+const enumRules: OutputRules = {
+  column: (item, environment) => {
     const expression = item["expression"] as Record_;
     const isColumn = expression["_tag"] === "ColumnReference";
     const name = item["label"] ?? (isColumn ? expression["column"] : undefined);
-    if (typeof name !== "string") {
-      return undefined;
-    }
-    columns.push([
-      name,
-      expression["_tag"] === "CastExpression"
-        ? scalarEnum(expression["type"])
-        : columnEnum(expression, inner),
-    ]);
-  }
-  return columns;
+    return typeof name === "string"
+      ? [
+          name,
+          expression["_tag"] === "CastExpression"
+            ? enumType(expression["type"])
+            : columnType(expression, environment),
+        ]
+      : undefined;
+  },
 };
 
 const comparisons: ReadonlySet<unknown> = new Set(["<", "<=", "<>", "=", ">", ">="]);
@@ -398,15 +509,18 @@ const walker = (visit: VisitEnumLiteral, owner: EnumLiteralOwner) => {
         const body = node["body"] as Record_;
         // `ORDER BY` of a SELECT reads its FROM; that of a compound reads only output names.
         const order =
-          body["_tag"] === "SelectCore"
-            ? coreEnvironment(body, inner)
+          body["_tag"] === "SelectCore" || body["_tag"] === "TableBody"
+            ? coreEnvironment(body["_tag"] === "TableBody" ? tableBodyCore(body) : body, inner)
             : { ctes: inner.ctes, relation: inner.relation };
         return mapChildren(node, (item, key) => {
           if (key === "with") {
-            let before = environment;
+            // With RECURSIVE every CTE sees all of them, else those before it.
+            let before = node["recursive"] === true ? inner : environment;
             return mapChildren(item, (cte) => {
               const result = walk(cte, before);
-              before = withCtes({ with: [cte] }, before);
+              if (node["recursive"] !== true) {
+                before = withCtes({ with: [cte as CommonTableExpression] }, before);
+              }
               return result;
             });
           }
@@ -423,21 +537,24 @@ const walker = (visit: VisitEnumLiteral, owner: EnumLiteralOwner) => {
   return { typed, walk };
 };
 
-/**
- * The model with `visit` applied to every string literal that PostgreSQL reads as a label of an
- * enum, and each element of an array literal of an enum array. An object whose literals `visit`
- * returns unchanged is the same object. External objects are not read.
- */
-export const mapEnumLiterals = (
-  database: DatabaseSchema,
-  visit: VisitEnumLiteral,
-): DatabaseSchema => {
-  const tables = new Map(
+/** The tables of a model, external ones included, by key. */
+const modelTables = (database: DatabaseSchema) =>
+  new Map(
     [...(database.externals?.tables ?? []), ...database.tables].map((table) => [
       tableKey(table.identity),
       table,
     ]),
   );
+
+/**
+ * The columns of the tables and views of a model, by schema and name. A view has the output
+ * columns of its query, read by `rules`, renamed by its column list.
+ */
+export const modelRelation = (
+  database: DatabaseSchema,
+  rules?: OutputRules,
+): ((schema: string, name: string) => Columns | undefined) => {
+  const tables = modelTables(database);
   const views = new Map<string, DatabaseView>(
     (database.views ?? []).map((view) => [tableKey(view.identity), view]),
   );
@@ -454,13 +571,28 @@ export const mapEnumLiterals = (
     }
     // Set first, so that views that read each other end as unknown.
     outputs.set(key, undefined);
+    const environment: Environment = { ctes: new Map(), relation, ...(rules ? { rules } : {}) };
     const columns = renamed(
-      outputColumns(view.query as unknown as Record_, { ctes: new Map(), relation }),
+      settled(outputColumns(view.query as unknown as Record_, environment), environment),
       view.columns,
     );
     outputs.set(key, columns);
     return columns;
   };
+  return relation;
+};
+
+/**
+ * The model with `visit` applied to every string literal that PostgreSQL reads as a label of an
+ * enum, and each element of an array literal of an enum array. An object whose literals `visit`
+ * returns unchanged is the same object. External objects are not read.
+ */
+export const mapEnumLiterals = (
+  database: DatabaseSchema,
+  visit: VisitEnumLiteral,
+): DatabaseSchema => {
+  const tables = modelTables(database);
+  const relation = modelRelation(database);
   const untyped: Environment = { ctes: new Map(), relation };
   const over = (...entries: Entry[]): Environment => ({ ...untyped, levels: [entries] });
   const walked = <T>(node: T, owner: EnumLiteralOwner, environment: Environment): T =>
@@ -683,6 +815,12 @@ export const visitDataEnumLiterals = (
     readonly excluded?: true;
     readonly from?: unknown;
     readonly read: readonly unknown[];
+    /** `RETURNING`, which also reads the old and new rows of the target. */
+    readonly returning?: {
+      readonly newAlias?: string;
+      readonly oldAlias?: string;
+      readonly outputs: unknown;
+    };
     readonly target: {
       readonly alias?: string;
       readonly columns?: readonly { readonly dataType: unknown; readonly name: string }[];
@@ -723,4 +861,15 @@ export const visitDataEnumLiterals = (
   }
   walk(parts.from, environment);
   walk(parts.read, environment);
+  const { returning } = parts;
+  if (returning !== undefined) {
+    const rows = [returning.oldAlias ?? "old", returning.newAlias ?? "new"].map((name) => ({
+      columns: own,
+      name,
+    }));
+    walk(returning.outputs, {
+      ...environment,
+      levels: [[...environment.levels![0]!, ...rows]],
+    });
+  }
 };

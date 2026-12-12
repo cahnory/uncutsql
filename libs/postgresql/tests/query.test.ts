@@ -210,7 +210,7 @@ test("a parenthesized operand with its own ORDER BY, LIMIT or OFFSET is a Query 
     assert.equal(body.left._tag, "SelectCore");
     assert.equal(body.right._tag, "Query");
     if (body.right._tag === "Query") {
-      assert.equal(body.right.limit, "1");
+      assert.deepEqual(body.right.limit, { _tag: "NumericLiteral", value: "1" });
       assert.equal(body.right.body._tag, "SelectCore");
     }
   }
@@ -249,8 +249,7 @@ test("a parenthesized operand with its own ORDER BY, LIMIT or OFFSET is a Query 
   ]) {
     failure(source);
   }
-  unsupported("SELECT 1 UNION (VALUES (1))", "VALUES");
-  unsupported("(SELECT 1 FOR UPDATE)", "a locking clause");
+  roundTrip("SELECT 1 UNION (VALUES (1))", "SELECT 1 UNION VALUES (1)");
 });
 
 test("parenthesized joins: left nesting is not kept, right nesting is", () => {
@@ -284,7 +283,7 @@ test("parenthesized joins: left nesting is not kept, right nesting is", () => {
     "SELECT * FROM (a JOIN (b JOIN c ON TRUE) ON TRUE) JOIN d ON TRUE",
     "SELECT * FROM a JOIN (b JOIN c ON TRUE) ON TRUE JOIN d ON TRUE",
   );
-  // The parentheses must hold a join, and take no alias.
+  // The parentheses must hold a join.
   for (const source of [
     "SELECT * FROM (a)",
     "SELECT * FROM (a JOIN b ON TRUE",
@@ -292,13 +291,6 @@ test("parenthesized joins: left nesting is not kept, right nesting is", () => {
   ]) {
     failure(source);
   }
-  unsupported("SELECT * FROM (a JOIN b ON TRUE) AS j", "an alias of a parenthesized join");
-  unsupported("SELECT * FROM (a JOIN b ON TRUE) j", "an alias of a parenthesized join");
-  // Derived tables, LATERAL and table functions stay rejected inside parentheses.
-  unsupported("SELECT * FROM (a JOIN (SELECT 1) x ON TRUE)", "a derived table");
-  unsupported("SELECT * FROM ((SELECT 1)) x", "a derived table");
-  unsupported("SELECT * FROM a JOIN (LATERAL f() JOIN b ON TRUE) ON TRUE", "LATERAL");
-  unsupported("SELECT * FROM (a JOIN f() ON TRUE)", "a table function");
 });
 
 test("ORDER BY, LIMIT and OFFSET", () => {
@@ -308,12 +300,11 @@ test("ORDER BY, LIMIT and OFFSET", () => {
   roundTrip("SELECT a UNION SELECT b ORDER BY 1 LIMIT 1");
   const value = decode("SELECT a UNION SELECT b ORDER BY 1 LIMIT 2 OFFSET 3");
   assert.equal(value.body._tag, "CompoundSelect");
-  assert.equal(value.limit, "2");
-  assert.equal(value.offset, "3");
+  assert.deepEqual(value.limit, { _tag: "NumericLiteral", value: "2" });
+  assert.deepEqual(value.offset, { _tag: "NumericLiteral", value: "3" });
   assert.ok(failure("SELECT a LIMIT 1 LIMIT 2").includes("a single LIMIT clause"));
   assert.ok(failure("SELECT a OFFSET 1 OFFSET 2").includes("a single OFFSET clause"));
-  assert.ok(failure("SELECT a LIMIT 1.5").includes("an integer"));
-  assert.ok(failure("SELECT a LIMIT x").includes("an integer"));
+  roundTrip("SELECT a FROM t LIMIT 1.5 OFFSET x");
 });
 
 test("WITH queries round trip and keep their structure", () => {
@@ -344,26 +335,13 @@ test("WITH queries round trip and keep their structure", () => {
   roundTrip("WITH a (x, y) AS (SELECT * FROM t) SELECT * FROM a");
 });
 
-test("WITH queries reject the forms outside the subset by name", () => {
-  unsupported("WITH RECURSIVE a AS (SELECT 1) SELECT * FROM a", "WITH RECURSIVE");
-  unsupported("WITH a AS MATERIALIZED (SELECT 1) SELECT * FROM a", "MATERIALIZED");
-  unsupported("WITH a AS NOT MATERIALIZED (SELECT 1) SELECT * FROM a", "NOT MATERIALIZED");
-  unsupported(
-    "WITH a AS (INSERT INTO t VALUES (1) RETURNING *) SELECT * FROM a",
-    "a data-modifying CTE (INSERT)",
-  );
-  unsupported(
-    "WITH a AS (UPDATE t SET x = 1 RETURNING *) SELECT 1",
-    "a data-modifying CTE (UPDATE)",
-  );
-  unsupported("WITH a AS (DELETE FROM t RETURNING *) SELECT 1", "a data-modifying CTE (DELETE)");
-  unsupported(
-    "WITH a AS (MERGE INTO t USING u ON TRUE WHEN MATCHED THEN DELETE) SELECT 1",
-    "a data-modifying CTE (MERGE)",
-  );
-  unsupported("WITH a AS (SELECT 1) SEARCH DEPTH FIRST BY x SET o SELECT 1", "SEARCH");
-  unsupported("WITH a AS (SELECT 1) CYCLE x SET c USING p SELECT 1", "CYCLE");
-  unsupported("WITH a AS (VALUES (1)) SELECT 1", "VALUES");
+test("WITH queries hold data-modifying statements, and refuse a data statement after a query", () => {
+  roundTrip("WITH a AS (INSERT INTO t VALUES (1) RETURNING *) SELECT * FROM a");
+  roundTrip("WITH a AS (UPDATE t SET x = 1 RETURNING x) SELECT 1");
+  roundTrip("WITH a AS (DELETE FROM t RETURNING *) SELECT 1");
+  roundTrip("WITH a AS (MERGE INTO t USING u ON TRUE WHEN MATCHED THEN DELETE) SELECT 1");
+  roundTrip("WITH a AS (VALUES (1)) SELECT 1");
+  // A data statement is not a query.
   failure("WITH a AS (SELECT 1) UPDATE t SET x = 1");
 });
 
@@ -393,41 +371,130 @@ test("WITH queries reject duplicate names, long column lists and a second WITH",
 });
 
 test("every Out form of Decision 4 is a committed error naming the form", () => {
-  unsupported("VALUES (1)", "VALUES");
-  unsupported("SELECT 1 UNION VALUES (1)", "VALUES");
-  unsupported("SELECT * FROM (SELECT 1) AS x", "a derived table");
-  unsupported("SELECT * FROM (VALUES (1)) AS x", "a derived table");
-  unsupported("SELECT * FROM a, LATERAL f(a.x)", "a comma-separated FROM list");
-  unsupported("SELECT * FROM LATERAL f()", "LATERAL");
-  unsupported("SELECT * FROM a CROSS JOIN LATERAL f()", "LATERAL");
-  unsupported("SELECT DISTINCT ON (a) a FROM t", "DISTINCT ON");
-  unsupported("SELECT a FROM t WINDOW w AS (PARTITION BY a)", "WINDOW");
-  unsupported("SELECT a FROM t FETCH FIRST 1 ROW ONLY", "FETCH FIRST");
-  unsupported("SELECT a FROM t ORDER BY a FETCH NEXT 1 ROWS ONLY", "FETCH FIRST");
-  unsupported("SELECT a FROM t FOR UPDATE", "a locking clause");
-  unsupported("SELECT a FROM t LIMIT 1 FOR SHARE", "a locking clause");
-  unsupported("SELECT a FROM t TABLESAMPLE system (10)", "TABLESAMPLE");
-  unsupported("SELECT a FROM t AS x TABLESAMPLE bernoulli (5)", "TABLESAMPLE");
-  unsupported("SELECT a FROM t GROUP BY GROUPING SETS ((a), ())", "GROUPING SETS");
-  unsupported("SELECT a FROM t GROUP BY ROLLUP (a)", "GROUPING SETS (ROLLUP)");
-  unsupported("SELECT a FROM t GROUP BY a, CUBE (a)", "GROUPING SETS (CUBE)");
-  unsupported("SELECT a FROM t GROUP BY ()", "GROUPING SETS (an empty grouping set)");
   // Forms beside the Out list, rejected by name too.
-  unsupported("SELECT * FROM a, b", "a comma-separated FROM list");
-  unsupported("SELECT * FROM a NATURAL JOIN b", "NATURAL JOIN");
-  unsupported("SELECT * FROM ONLY t", "ONLY");
-  unsupported("SELECT * FROM generate_series(1, 2)", "a table function");
-  unsupported("SELECT * FROM t AS x (a, b)", "a column alias list");
-  unsupported("SELECT s.t.* FROM s.t", "schema.table.*");
-  unsupported("SELECT a FROM t ORDER BY a USING <", "ORDER BY … USING");
-  unsupported("TABLE t", "TABLE");
-  unsupported("SELECT a INTO b FROM t", "SELECT INTO");
+  unsupported("SELECT a FROM t INTO b", "SELECT INTO");
+});
+
+test("schema.table.* and DISTINCT ON", () => {
+  assert.deepEqual((roundTrip("SELECT s.t.* FROM s.t").body as SelectCore).columns, [
+    { _tag: "AllColumns", schema: "s", table: "t" },
+  ]);
+  roundTrip("SELECT DISTINCT ON (a) a, b FROM t");
+  roundTrip("select distinct on (a, b + 1) * from t", "SELECT DISTINCT ON (a, b + 1) * FROM t");
+  roundTrip("SELECT DISTINCT (a) FROM t", "SELECT DISTINCT a FROM t");
+  failure("SELECT DISTINCT ON () a");
+  failure("SELECT DISTINCT ON a a");
+  failure("SELECT DISTINCT ON (a)");
+});
+
+test("grouping elements of GROUP BY", () => {
+  for (const source of [
+    "SELECT a FROM t GROUP BY ()",
+    "SELECT a FROM t GROUP BY (a, b), c",
+    "SELECT a FROM t GROUP BY GROUPING SETS (a, (a, b), (), ROLLUP (b), CUBE (a, b), GROUPING SETS (b))",
+    "SELECT a FROM t GROUP BY ROLLUP (a, (a, b))",
+    "SELECT a FROM t GROUP BY a, CUBE ((a, b))",
+    "SELECT a FROM t GROUP BY DISTINCT ROLLUP (a, b), ROLLUP (a)",
+    "SELECT a FROM t GROUP BY (cube(a)), (rollup(a) + 1), (a + 1) * 2",
+    "SELECT a FROM t GROUP BY (SELECT 1)",
+  ]) {
+    roundTrip(source);
+  }
+  roundTrip("SELECT a FROM t GROUP BY ALL (a)", "SELECT a FROM t GROUP BY a");
+  roundTrip("SELECT a FROM t GROUP BY ((a)), cube", "SELECT a FROM t GROUP BY a, cube");
+  assert.deepEqual((decode("SELECT a GROUP BY rollup(a)").body as SelectCore).groupBy, [
+    { _tag: "Rollup", items: [column("a")] },
+  ]);
+  failure("SELECT a GROUP BY ROLLUP (())");
+  failure("SELECT a GROUP BY ROLLUP ()");
+  failure("SELECT a GROUP BY GROUPING SETS ()");
+  failure("SELECT a GROUP BY DISTINCT");
+});
+
+test("the WINDOW clause and its definitions", () => {
+  for (const source of [
+    "SELECT a FROM t WINDOW w AS ()",
+    "SELECT a FROM t WINDOW w AS (PARTITION BY b, c ORDER BY a DESC NULLS LAST)",
+    "SELECT a FROM t WINDOW w1 AS (PARTITION BY b), w2 AS (w1 ORDER BY a)",
+    // An existing window named like a clause stays quoted.
+    `SELECT a FROM t WINDOW rows AS (), w AS ("rows")`,
+    "SELECT a FROM t WINDOW w AS (ORDER BY a ROWS UNBOUNDED PRECEDING)",
+    "SELECT a FROM t WINDOW w AS (ROWS BETWEEN 1 PRECEDING AND 2 FOLLOWING)",
+    "SELECT a FROM t WINDOW w AS (ORDER BY a RANGE BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING EXCLUDE TIES)",
+    "SELECT a FROM t WINDOW w AS (ORDER BY a GROUPS CURRENT ROW EXCLUDE CURRENT ROW)",
+    "SELECT a FROM t WINDOW w AS (ROWS CURRENT ROW EXCLUDE GROUP)",
+    "SELECT a FROM t GROUP BY a HAVING TRUE WINDOW w AS () ORDER BY a",
+  ]) {
+    roundTrip(source);
+  }
+  roundTrip(
+    "SELECT a WINDOW w AS (ROWS CURRENT ROW EXCLUDE NO OTHERS)",
+    "SELECT a WINDOW w AS (ROWS CURRENT ROW)",
+  );
+  failure("SELECT a WINDOW w AS (ROWS 1)");
+  failure("SELECT a WINDOW w AS (ROWS CURRENT ROW EXCLUDE)");
+  failure("SELECT a WINDOW w AS () WINDOW v AS ()");
+});
+
+test("windows are refused with the messages of PostgreSQL", () => {
+  for (const [clause, message] of [
+    ["w AS (v)", 'window "v" does not exist'],
+    ["w AS (w)", 'window "w" does not exist'],
+    ["w AS (v), v AS ()", 'window "v" does not exist'],
+    ["w AS (), w AS ()", 'window "w" is already defined'],
+    ["w AS (), v AS (w PARTITION BY a)", 'cannot override PARTITION BY clause of window "w"'],
+    ["w AS (ORDER BY a), v AS (w ORDER BY a)", 'cannot override ORDER BY clause of window "w"'],
+    ["w AS (ROWS CURRENT ROW), v AS (w)", 'cannot copy window "w" because it has a frame clause'],
+    ["w AS (ROWS UNBOUNDED FOLLOWING)", "frame start cannot be UNBOUNDED FOLLOWING"],
+    ["w AS (ROWS 1 FOLLOWING)", "frame starting from following row cannot end with current row"],
+    [
+      "w AS (ROWS BETWEEN CURRENT ROW AND UNBOUNDED PRECEDING)",
+      "frame end cannot be UNBOUNDED PRECEDING",
+    ],
+    [
+      "w AS (ROWS BETWEEN CURRENT ROW AND 1 PRECEDING)",
+      "frame starting from current row cannot have preceding rows",
+    ],
+    [
+      "w AS (ROWS BETWEEN 1 FOLLOWING AND CURRENT ROW)",
+      "frame starting from following row cannot have preceding rows",
+    ],
+    ["w AS (RANGE 1 PRECEDING)", "RANGE with offset PRECEDING/FOLLOWING requires exactly one"],
+    ["w AS (GROUPS CURRENT ROW)", "GROUPS mode requires an ORDER BY clause"],
+  ] as const) {
+    const found = failure(`SELECT a WINDOW ${clause}`);
+    assert.ok(found.includes(message), `${clause}: ${found}`);
+  }
+  const base = decode("SELECT a WINDOW w AS ()");
+  const windows = [{ definition: { existing: "v" }, name: "w" }];
+  const body = { ...(base.body as SelectCore), windows };
+  assert.ok(Result.isFailure(run(Effect.result(full.encode({ ...base, body })))));
+});
+
+test("VALUES and TABLE are query bodies, and the select list may be empty", () => {
+  roundTrip("values (1, 'a'), (2, 'b')", "VALUES (1, 'a'), (2, 'b')");
+  roundTrip("VALUES (1) ORDER BY column1 LIMIT 1 OFFSET 2");
+  roundTrip("table s.t *", "TABLE s.t");
+  roundTrip("TABLE ONLY (t)", "TABLE ONLY t");
+  roundTrip("TABLE t UNION DISTINCT VALUES (1)", "TABLE t UNION VALUES (1)");
+  roundTrip("SELECT 1 INTERSECT DISTINCT SELECT 2", "SELECT 1 INTERSECT SELECT 2");
+  roundTrip("SELECT 1 EXCEPT DISTINCT TABLE t ORDER BY 1", "SELECT 1 EXCEPT TABLE t ORDER BY 1");
+  roundTrip("(VALUES (1)) LIMIT 1", "VALUES (1) LIMIT 1");
+  roundTrip("SELECT (VALUES (1)) FROM t WHERE a IN (TABLE u)");
+  roundTrip("SELECT");
+  roundTrip("select from t where true", "SELECT FROM t WHERE TRUE");
+  roundTrip("SELECT ALL FROM t", "SELECT FROM t");
+  roundTrip("SELECT UNION SELECT");
+  assert.match(failure("VALUES (1), (1, 2)"), /VALUES lists must all be the same length/);
+  for (const source of ["VALUES ()", "VALUES (DEFAULT)", "TABLE ONLY t *", "TABLE t AS x"]) {
+    failure(source);
+  }
 });
 
 test("invalid queries are rejected", () => {
   for (const source of [
     "",
-    "SELECT",
+    "SELECT DISTINCT",
     "SELECT a,",
     "SELECT a FROM",
     "SELECT a FROM t JOIN u",
@@ -464,15 +531,6 @@ test("subqueries read in every expression position of a query", () => {
   });
 });
 
-test("derived tables and LATERAL stay rejected inside subqueries", () => {
-  unsupported("SELECT (SELECT 1 FROM (SELECT 1) x)", "a derived table");
-  assert.match(failure("SELECT a FROM t WHERE EXISTS (SELECT 1 FROM LATERAL f(a))"), /LATERAL/);
-  assert.match(
-    failure("SELECT a FROM t WHERE a = ANY (SELECT 1 FROM (SELECT 1) x)"),
-    /derived table/,
-  );
-});
-
 test("query is a field of every grammar and reads alike in each", () => {
   const other = postgresqlGrammar();
   assert.equal(query, grammar.query);
@@ -485,8 +543,15 @@ test("query is a field of every grammar and reads alike in each", () => {
 
 test("encoding rejects malformed nodes", () => {
   const bad: readonly unknown[] = [
-    { _tag: "Query", body: { ...core("a"), columns: [] } },
-    { _tag: "Query", body: core("a"), limit: "-1" },
+    { _tag: "Query", body: { ...core("a"), columns: [], distinct: true } },
+    { _tag: "Query", body: { _tag: "ValuesBody", rows: [] } },
+    { _tag: "Query", body: { _tag: "ValuesBody", rows: [[column("a")], []] } },
+    {
+      _tag: "Query",
+      body: { _tag: "TableBody", relation: { _tag: "TableReference", alias: "x", table: "t" } },
+    },
+    { _tag: "Query", body: core("a"), locking: [] },
+    { _tag: "Query", body: core("a"), limit: column("n"), withTies: true },
     { _tag: "Query", body: core("a"), orderBy: [] },
     { _tag: "Query", body: { ...core("a"), groupBy: [] } },
     {

@@ -297,6 +297,21 @@ const candidates = (marked: string, merged = true) => {
   ]).map((item) => item.text);
 };
 
+test("completes the target, the source and subquery tables inside MERGE", () => {
+  const head = "CREATE TABLE a (x int);\nCREATE TABLE b (y int);\n";
+  const on = "MERGE INTO a USING b ON a.x = b.y";
+  for (const typed of [
+    "MERGE INTO ▮",
+    "MERGE INTO a USING ▮",
+    "MERGE INTO a USING b ON EXISTS (SELECT 1 FROM ▮",
+    `${on} WHEN MATCHED AND EXISTS (SELECT 1 FROM ▮`,
+    `${on} WHEN MATCHED THEN UPDATE SET x = (SELECT y FROM ▮`,
+    `${on} WHEN MATCHED THEN DELETE RETURNING (SELECT 1 FROM ▮`,
+  ]) {
+    assert.deepEqual(candidates(head + typed), ["a", "b"], typed);
+  }
+});
+
 test("offers added columns after ADD COLUMN, at index and foreign key sites", () => {
   const head = "CREATE TABLE a (x int);\nALTER TABLE a ADD COLUMN b int;\n";
   assert.deepEqual(candidates(`${head}CREATE INDEX i ON a (▮`), ["x", "b"]);

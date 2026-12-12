@@ -1,4 +1,5 @@
 import type { Expression } from "../expression/types.ts";
+import type { Query } from "../query/types.ts";
 import type { SerialTypeName, TypeName } from "../type-name.ts";
 
 /*
@@ -160,4 +161,49 @@ export interface CreateTable {
   readonly ifNotExists: boolean;
   readonly name: string;
   readonly schema?: string;
+}
+
+/** The value of a storage parameter: a number, a string or a word, as written. */
+export type StorageValue =
+  | { readonly _tag: "Number"; readonly value: string }
+  | { readonly _tag: "String"; readonly value: string }
+  | { readonly _tag: "Word"; readonly value: string };
+
+/** `[namespace.]name [= value]` of `WITH ( … )`. */
+export interface StorageParameter {
+  readonly name: string;
+  readonly namespace?: string;
+  readonly value?: StorageValue;
+}
+
+/** `EXECUTE name [( argument [, …] )]`, the source of `CREATE TABLE … AS EXECUTE`. */
+export interface ExecutePrepared {
+  readonly _tag: "ExecutePrepared";
+  /** At least one argument when present. */
+  readonly arguments?: readonly Expression[];
+  readonly name: string;
+}
+
+/**
+ * `CREATE [TEMPORARY | TEMP | UNLOGGED] TABLE [IF NOT EXISTS] [schema.]name [(column, …)]
+ * [USING method] [WITH (parameter, …) | WITHOUT OIDS] [ON COMMIT …] [TABLESPACE name] AS query
+ * [WITH NO DATA]` (ADR 0054 Decision 6). `GLOBAL` and `LOCAL`, which PostgreSQL ignores, and the
+ * default `WITH DATA` are not kept.
+ */
+export interface CreateTableAs {
+  readonly _tag: "CreateTableAs";
+  /** At least one name when present. */
+  readonly columns?: readonly string[];
+  readonly ifNotExists: boolean;
+  readonly name: string;
+  readonly noData?: true;
+  readonly onCommit?: "DELETE ROWS" | "DROP" | "PRESERVE ROWS";
+  /** At least one parameter when present; never with `withoutOids`. */
+  readonly parameters?: readonly StorageParameter[];
+  readonly persistence?: "TEMP" | "TEMPORARY" | "UNLOGGED";
+  readonly query: ExecutePrepared | Query;
+  readonly schema?: string;
+  readonly tablespace?: string;
+  readonly using?: string;
+  readonly withoutOids?: true;
 }

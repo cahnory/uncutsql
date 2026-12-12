@@ -82,6 +82,13 @@ export type DataStatementSet =
       readonly tables: readonly TableIdentity[];
     };
 
+/** One data-modifying part of a data statement, as `DataStatementUse` describes the statement. */
+export interface DataStatementPart {
+  readonly kind: "delete" | "insert" | "truncate" | "update";
+  readonly overwrites: "every column" | readonly string[];
+  readonly target?: TableIdentity;
+}
+
 /**
  * One data statement of a replay (ADR 0046 Decision 1.4), told to the `onDataStatement` option of
  * `Dialect.toDatabaseSchema`.
@@ -97,6 +104,12 @@ export interface DataStatementUse {
    * write that replaces rows or does not resolve, `[]` when it replaces none.
    */
   readonly overwrites: "every column" | readonly string[];
+  /**
+   * The writes of the statement's data-modifying parts other than the statement itself (the
+   * `INSERT`, `UPDATE`, `DELETE` or `MERGE` of a `WITH`), in order. Each asks its own finalize
+   * question; `kind`, `target` and `overwrites` stay the statement's.
+   */
+  readonly parts?: readonly DataStatementPart[];
   /** The dialect codec's encoding of the parsed statement: what core hashes. */
   readonly print: string;
   readonly reads: DataStatementSet;
@@ -269,9 +282,10 @@ export interface Dialect<
   ) => Effect.Effect<DatabaseSchema, E, R>;
   /**
    * Replays `ast` as `toDatabaseSchema` does, with the same externals and combined documents, and
-   * returns one flow per statement of every document, in order (ADR 0048 Decision 3). A document
-   * that does not replay fails as it does there. Absent means every data statement is `Opaque`
-   * with `opaque` rows.
+   * returns the flows of every statement of every document, in order (ADR 0048 Decision 3): at
+   * least one per statement, several consecutive ones when it has several effects (ADR 0054
+   * Decision 2). A document that does not replay fails as it does there. Absent means every data
+   * statement is `Opaque` with `opaque` rows.
    */
   readonly toDataFlow?: (
     ast: Ast,

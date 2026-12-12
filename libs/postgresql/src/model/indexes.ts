@@ -8,7 +8,7 @@ import { compareCodePoints, isRecord } from "@uncutsql/core/utils";
 import { indexMethods, isIndexMethod } from "../codecs/create-index.ts";
 import type { CreateIndex, IndexMethod, IndexTerm } from "../codecs/create-index.ts";
 import type { Expression } from "../codecs/expression/types.ts";
-import { systemColumns, unresolvedNames } from "./column-uses.ts";
+import { unresolvedNames } from "./column-uses.ts";
 import { dataTypeLabel, isEnumDataType } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
 import { accessMethodExtension, extensionOperatorClass } from "./extensions/catalog.ts";
@@ -18,6 +18,7 @@ import {
   isOperatorClassOf,
   operatorClassNames,
 } from "./operator-classes.ts";
+import { systemColumns } from "./scopes.ts";
 
 /*
  * Indexes of ADR 0003 Decision 5. `key` is the index name, already folded by the decoder; terms

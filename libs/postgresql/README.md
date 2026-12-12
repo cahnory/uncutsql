@@ -30,6 +30,11 @@ To apply those migrations, also install
   `MATCH FULL | SIMPLE`, actions and deferrability), `COLLATE`, identity columns
   (`GENERATED ALWAYS | BY DEFAULT AS IDENTITY`, with sequence options) and generated columns
   (`GENERATED ALWAYS AS (…) STORED | VIRTUAL`).
+- **`CREATE TABLE … AS query`** and **`SELECT … INTO [TEMPORARY | TEMP | UNLOGGED] [TABLE] name`**
+  (also `IF NOT EXISTS`, a column list, `USING`, `WITH (…)`, `WITHOUT OIDS`, `ON COMMIT`,
+  `TABLESPACE`, `WITH [NO] DATA`). The table has the query's columns, nullable, with no default or
+  constraint. A column whose type UncutSQL cannot infer is reported as not supported yet: add a cast,
+  such as `x::text`. `CREATE TABLE … AS EXECUTE` parses and is not supported yet.
 - **`ALTER TABLE [ONLY] table ADD [CONSTRAINT name] constraint`** for `PRIMARY KEY`, `UNIQUE`,
   `FOREIGN KEY` and `CHECK`, as `pg_dump` writes them. It must follow the `CREATE TABLE` it targets
   and gives the same schema as writing the constraint inside the table; a constraint name already
@@ -107,30 +112,55 @@ To apply those migrations, also install
   `CREATE TEMPORARY | TEMP TABLE … [ON COMMIT DROP]` (the table lasts until its `DROP TABLE`, the
   `COMMIT` for `ON COMMIT DROP`, or the end of the schema, and is never part of the schema), and
   these data statements:
-  - `UPDATE [ONLY] t [[AS] a] SET … [FROM item] [WHERE …]`;
-  - `DELETE FROM [ONLY] t [[AS] a] [USING item] [WHERE …]`;
-  - `INSERT INTO t [(columns)] <query> | VALUES (…), … | DEFAULT VALUES`, with an optional
+  - `UPDATE [ONLY] t [*] [[AS] a] SET … [FROM item, …] [WHERE …]`;
+  - `DELETE FROM [ONLY] t [*] [[AS] a] [USING item, …] [WHERE …]`;
+  - `INSERT INTO t [AS a] [(columns)] <query> | VALUES (…), … | DEFAULT VALUES`, with an optional
     `OVERRIDING { SYSTEM | USER } VALUE` before a query or `VALUES`, an optional
-    `ON CONFLICT [(columns) [WHERE …]] DO NOTHING | DO UPDATE SET … [WHERE …]`, and `DEFAULT` allowed as a value;
-  - `TRUNCATE [TABLE] t, …`.
+    `ON CONFLICT [target] DO NOTHING | DO UPDATE SET … [WHERE …]`, and `DEFAULT` allowed as a value.
+    The target is `(column or expression [COLLATE c] [opclass], …) [WHERE …]` or
+    `ON CONSTRAINT name`. As in PostgreSQL, a target that no primary key, unique constraint or
+    unique index of the table matches is refused;
+  - in `SET` and in an `INSERT` column list, a subfield or element (`c.f`, `c[1]`, `c[1:2]`); in
+    `SET`, `(a, b) = (…)` and `(a, b) = (SELECT …)`;
+  - on `INSERT`, `UPDATE` and `DELETE`, `RETURNING [WITH (OLD AS a, NEW AS b)]` followed by `*`,
+    `table.*` or expressions with optional aliases. Its names are the written table (by its alias),
+    the `FROM` or `USING` items, and `old` and `new` or their aliases;
+  - `MERGE INTO [ONLY] t [[AS] alias] USING source ON condition` with `WHEN MATCHED`,
+    `WHEN NOT MATCHED [BY TARGET]` and `WHEN NOT MATCHED BY SOURCE` clauses, their `AND` conditions
+    and `UPDATE SET`, `DELETE`, `INSERT` or `DO NOTHING` actions, then `RETURNING`, which also
+    reads `merge_action()`. As in PostgreSQL, a `NOT MATCHED` clause sees the source only and a
+    `NOT MATCHED BY SOURCE` clause the target only, and a clause after an unconditional one of its
+    kind is refused. A `MERGE` with a `DELETE` action is asked about as a statement that deletes
+    rows;
+  - `UPDATE` and `DELETE … WHERE CURRENT OF cursor` are read, but refused (`NotModelledYet`):
+    cursors are not supported yet;
+  - `TRUNCATE [TABLE] [ONLY] t [*] [, …] [RESTART IDENTITY | CONTINUE IDENTITY]
+    [CASCADE | RESTRICT]`. As in PostgreSQL, it is refused (`DependentObject`) without `CASCADE`
+    when a table outside the list references a listed one.
 
   Data statements must sit between `BEGIN` and `COMMIT`. The tables and columns they name must
-  resolve in the schema at that statement. A write to a view is not supported yet. `finalize`,
+  resolve in the schema at that statement. A view is written as in PostgreSQL: by its
+  `INSTEAD OF` trigger, or into its base table when it is automatically updatable; any other write
+  to it is refused. A `TRUNCATE` of several tables writes each one, a `MERGE` writes by action kind,
+  and every flow of a statement, including those of its `WITH` parts, reads the state before the
+  statement. Where two flows of one statement can write the same row, the rows and values they
+  write are unknown, and fit checks do not pass them. `finalize`,
   `generate` and `rebase` refuse an authored write whose value can never fit its column, such as a
   string longer than its `varchar(n)`, or may be altered without an error, such as a `varchar(255)`
   written into a `varchar(50)`; write the conversion with `CAST` to accept it.
 
-- **Identity position copy**, in migrations only: generated downs that re-create an identity column
+- **Queries** (`SELECT`, with or without a select list or `FROM`; `VALUES`; `TABLE [ONLY] t`; set
+  operations and parenthesized queries), in the forms of view queries below. They change nothing: the
+  names they read must resolve, and in a migration they sit between `BEGIN` and `COMMIT`.
+- **Identity position copy**: generated downs that re-create an identity column
   rename its sequence (`ALTER SEQUENCE table_column_seq RENAME TO name`) and copy its position with
   `SELECT setval('sequence', last_value, is_called) FROM sequence`, between `BEGIN` and `COMMIT`.
-  This is the only accepted top-level `SELECT`. The renamed sequence must be gone, with its column or
+  In a migration, the renamed sequence must be gone, with its column or
   identity, by the end of the migration.
 
 - **Not supported yet**: other statements on a temporary table, its foreign keys, other lock modes,
   other session statements (`SAVEPOINT`, `ROLLBACK`, `SET`, `BEGIN` or `COMMIT` with options),
-  `RETURNING`, `WITH`, `MERGE`, `ON CONFLICT ON CONSTRAINT`, `SET (columns) = …`,
-  `FROM` or `USING` lists with commas, `TRUNCATE ONLY`, `RESTART IDENTITY` and `CASCADE`, and
-  `DO` blocks, refused with "DO blocks are not supported yet: their body is PL/pgSQL, so write the
+  and `DO` blocks, refused with "DO blocks are not supported yet: their body is PL/pgSQL, so write the
   statements directly".
 - **`CREATE [UNIQUE] INDEX name ON table [USING method] (…) [INCLUDE (…)] [WHERE …]`** on columns or
   expressions, with `COLLATE`, `ASC | DESC` and `NULLS FIRST | LAST`. The index name is required.
@@ -173,23 +203,45 @@ To apply those migrations, also install
   `GENERATED ALWAYS AS (…)` or a later `ALTER TABLE … SET DEFAULT`. If the derived name equals a
   table, view, index or sequence of the same schema, or another serial column's, the schema is
   refused (`SerialSequenceNameCollision`): declare the sequence and the default explicitly.
-- **`CREATE VIEW`** with `SELECT` queries: joins, `GROUP BY` / `HAVING`, `UNION` / `INTERSECT` /
-  `EXCEPT`, `ORDER BY`, `LIMIT` / `OFFSET`. Joins and compound operands can be parenthesized, as
+- **`CREATE VIEW`** with `SELECT`, `VALUES` and `TABLE` queries: `[schema.]table.*`, `DISTINCT [ON (…)]`,
+  joins, `GROUP BY` (with `GROUPING SETS`, `ROLLUP`, `CUBE`) / `HAVING`, `WINDOW` (calls with `OVER` are
+  not supported yet), `UNION` / `INTERSECT` / `EXCEPT [ALL | DISTINCT]`, `ORDER BY` (with `USING operator`), `LIMIT` / `OFFSET` / `FETCH`, locking clauses (`FOR UPDATE` and
+  the like; `FOR READ ONLY` is not supported yet). `FETCH … ONLY` is written back as `LIMIT`. Joins and compound operands can be parenthesized, as
   `pg_dump` writes them (`FROM (a JOIN b ON …)`, `… UNION (SELECT … LIMIT 1)`); formatting keeps
   only the parentheses that change the meaning. Expressions in view queries can use subqueries:
   scalar `(SELECT …)`, `[NOT] EXISTS (SELECT …)`, `ARRAY(SELECT …)`, `x [NOT] IN (SELECT …)` and `x op ANY | SOME | ALL (SELECT …)`. The
   quantified form with an array, `x = ANY (ARRAY[…])`, works anywhere an expression does (`op` is
   `=`, `<>`, `<`, `<=`, `>` or `>=`); `SOME` is kept as written.
   As in PostgreSQL, subqueries are rejected in `CHECK`, `DEFAULT`, generated columns and index
-  expressions and predicates, with a message naming the position. Derived tables in `FROM`
-  (`FROM (SELECT …) x`), `LATERAL`, table functions and an alias on a parenthesized join are not
-  supported yet.
-  A query can start with `WITH name [(column, …)] AS (query) [, …]`, also inside a parenthesized
-  operand or a subquery. A `FROM` reference to a CTE name reads the CTE, never a table of that
-  name, and adds no dependency; the tables read in the CTE bodies do. A CTE sees the ones before
-  it. `WITH RECURSIVE`, `[NOT] MATERIALIZED`, `SEARCH` / `CYCLE` and `INSERT` / `UPDATE` /
-  `DELETE` / `MERGE` bodies are not supported yet; duplicate CTE names and a column list longer
-  than the query's columns are refused.
+  expressions and predicates, with a message naming the position. In views, queries and data
+  statements (`UPDATE … FROM`, `DELETE … USING`), `FROM` takes `ONLY`, column alias lists,
+  `TABLESAMPLE SYSTEM | BERNOULLI`, derived tables (`LATERAL` too, `VALUES` included),
+  comma-separated lists, `NATURAL` joins, `USING (…) AS alias`, an alias on a parenthesized join, and
+  table functions and `ROWS FROM` (`LATERAL`, `WITH ORDINALITY`, column definition lists),
+  with PostgreSQL's names and scopes. What PostgreSQL refuses there is refused with its message: a
+  duplicate `FROM` name (`DuplicateRelation`); too many column aliases, a `LATERAL` reference across
+  a `RIGHT` or `FULL` join, or an ambiguous reference (`IncompatibleChange`, ambiguity only when
+  certain); a name that part of the query cannot see (`UndeclaredTable`). Data checks read `ONLY`,
+  alias column lists and derived tables as the tables and queries they stand for; a comma list or
+  join may repeat rows unless keys show that each updated row matches once; the rows of
+  `TABLESAMPLE`, `LATERAL` and of a derived table that is grouped, limited, compound or a `VALUES`
+  list (except `INSERT … SELECT *` from it), of table functions and of `ROWS FROM` are unknown. A
+  function's columns come from its definition list, its declared result or a short list of built-ins
+  (`generate_series`, `unnest`, `json_each` …); for any other function every column name is accepted.
+  A query can start with `WITH [RECURSIVE] name [(column, …)] AS [[NOT] MATERIALIZED] (query)
+  [SEARCH …] [CYCLE …] [, …]`, also inside a parenthesized operand or a subquery, and so can
+  `INSERT`, `UPDATE`, `DELETE` and `MERGE` (without `RECURSIVE` for `MERGE`, as in PostgreSQL). A
+  `FROM` reference to a CTE name reads the CTE, never a table of that name, and adds no dependency;
+  the tables read in the CTE bodies do. A CTE sees the ones before it, and all of them with
+  `RECURSIVE`. In data migrations, a CTE that is not recursive is read as a derived table of its
+  query; the rows and values of a recursive one are unknown. An `INSERT`, `UPDATE`, `DELETE` or
+  `MERGE` in a `WITH` writes on the statement's snapshot: the main statement and the later CTEs read
+  the state before it. Each such write that deletes, truncates or overwrites is asked about by
+  `finalize`, naming its table. A reference to a data-modifying CTE reads its `RETURNING` columns:
+  an `UPDATE` or `DELETE` carries the values it writes (`new` in a `DELETE` is NULL), while those of
+  an `INSERT` or `MERGE` are unknown. Duplicate CTE names, a column list longer than the query's
+  columns, a data-modifying `WITH` in a view or materialized view, a nested one, a CTE read without
+  `RETURNING`, and the recursion PostgreSQL refuses are refused with its words.
 - **`CREATE MATERIALIZED VIEW [IF NOT EXISTS] name [(…)] AS query [WITH [NO] DATA]`**, with the
   queries of `CREATE VIEW`. Schema files, formatting and code generation accept it (generated code
   reads it as a view). `WITH [NO] DATA` is kept as written but means nothing to UncutSQL:

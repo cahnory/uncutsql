@@ -73,3 +73,14 @@ test("a cast and a comparison with an added label are diagnosed; an old label is
   );
   assert.deepEqual(codes(`${head}INSERT INTO public.t (a) SELECT 'a';\nCOMMIT;`), []);
 });
+
+test("RETURNING reads an added label of the old and new rows", () => {
+  const head = `${enumType}\nCREATE TABLE public.t (a public.s);\nBEGIN;\nALTER TYPE public.s ADD VALUE 'b';\n`;
+  for (const written of [
+    "DELETE FROM public.t RETURNING old.a = 'b'",
+    "UPDATE public.t SET a = 'a' RETURNING WITH (NEW AS n) n.a = 'b'",
+    "INSERT INTO public.t DEFAULT VALUES RETURNING a = 'b'",
+  ]) {
+    assert.deepEqual(codes(`${head}${written};\nCOMMIT;`), ["NewEnumValueUsed@4"], written);
+  }
+});
