@@ -44,19 +44,72 @@ export type ParamsOf<D> = D extends { readonly "~types"?: { readonly params: inf
   ? P
   : never;
 
+/**
+ * The shape of the grammar, for the editor: while an object is being written, TypeScript completes
+ * it from the constraint (it does not infer from the object under the cursor). Every value fits it,
+ * so it never refuses a definition itself: the checks are the mirror's, with their messages.
+ */
+type SugarField = SugarObject | boolean | null | number | string;
+type SugarList = SugarField | readonly SugarField[];
+/** Any value a definition holds: a field, or lists of them (`in` nests one). */
+type SugarValue = SugarField | readonly SugarValue[];
+/** Node keys, operators, `value` and `param`, `asc` and `desc` (sort keys): all optional. */
+interface SugarObject {
+  readonly add?: SugarList;
+  readonly and?: SugarList;
+  readonly asc?: SugarField;
+  readonly coalesce?: SugarList;
+  readonly concat?: SugarList;
+  readonly contains?: SugarList;
+  readonly count?: SugarField;
+  readonly desc?: SugarField;
+  readonly div?: SugarList;
+  readonly endsWith?: SugarList;
+  readonly eq?: SugarList;
+  readonly exists?: SugarField;
+  readonly from?: SugarField;
+  readonly gt?: SugarList;
+  readonly gte?: SugarList;
+  readonly in?: SugarList | readonly SugarList[];
+  readonly isDistinct?: SugarList;
+  readonly isNotDistinct?: SugarList;
+  readonly isNull?: SugarList;
+  readonly limit?: SugarField;
+  readonly lt?: SugarList;
+  readonly lte?: SugarList;
+  readonly max?: SugarField;
+  readonly min?: SugarField;
+  readonly mul?: SugarList;
+  readonly neq?: SugarList;
+  readonly not?: SugarList;
+  readonly offset?: SugarField;
+  readonly or?: SugarList;
+  readonly orderBy?: SugarList;
+  readonly param?: SugarField;
+  readonly [key: string]: SugarValue | undefined;
+  readonly required?: SugarList;
+  readonly select?: SugarFields;
+  readonly startsWith?: SugarList;
+  readonly sub?: SugarList;
+  readonly sum?: SugarField;
+  readonly value?: SugarField;
+  readonly where?: SugarField;
+}
+type SugarFields = { readonly [field: string]: SugarField };
+
 type SugarMutation =
   | {
       readonly create: string;
-      readonly onConflict?: object;
-      readonly select?: object;
+      readonly onConflict?: { readonly on?: unknown; readonly set?: SugarFields | SugarField };
+      readonly select?: SugarFields;
       readonly values: unknown;
     }
-  | { readonly delete: string; readonly select?: object; readonly where?: unknown }
+  | { readonly delete: string; readonly select?: SugarFields; readonly where?: SugarField }
   | {
-      readonly select?: object;
-      readonly set: object;
+      readonly select?: SugarFields;
+      readonly set: SugarFields;
       readonly update: string;
-      readonly where?: unknown;
+      readonly where?: SugarField;
     };
 
 export interface Graph<DB extends GraphSchema> {
@@ -71,7 +124,7 @@ export interface Graph<DB extends GraphSchema> {
   readonly mutation: <const M extends SugarMutation & ValidateMutation<DB, M>>(
     mutation: M & MissingKeys<M> & MutationParamConflicts<DB, M>,
   ) => GraphMutation<MutationResult<DB, M>, MutationParams<DB, M>>;
-  readonly query: <const Q extends Readonly<Record<string, unknown>> & ValidateQuery<DB, Q>>(
+  readonly query: <const Q extends SugarFields & ValidateQuery<DB, Q>>(
     query: Q & QueryParamConflicts<DB, Q>,
   ) => GraphQuery<QueryResult<DB, Q>, QueryParams<DB, Q>>;
   readonly schema: DB;

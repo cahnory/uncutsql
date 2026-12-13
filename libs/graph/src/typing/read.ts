@@ -840,7 +840,7 @@ type ValidateNode<
       ? R extends Rows<infer Inner extends Scope, infer M, boolean>
         ? [E, M] extends ["set", false]
           ? Mismatch<R, E>
-          : {
+          : NodeHints & {
               [K in keyof X]: K extends "select"
                 ? ValidateFields<X[K], Inner>
                 : K extends "where"
@@ -935,13 +935,37 @@ type Each<A, S extends Scope, E extends Expectation, T extends string[], Pos = n
   [I in keyof A]: Validate<A[I], S, E, T, Pos>;
 };
 
+// ---------------------------------------------------------------------------
+// Completion: an object being written is incomplete (`{}`, `{ fr }`). Refused as a string, it would
+// make the editor propose the methods of String; refused as an object, the message sits on its
+// keys (or is a missing key for `{}`) and the keys of the grammar are offered beside it.
+
+type NodeHints = {
+  from?: unknown;
+  limit?: unknown;
+  offset?: unknown;
+  orderBy?: unknown;
+  select?: unknown;
+  where?: unknown;
+};
+type OperatorHints = { [K in Operator | Aggregate | "param" | "value"]?: unknown };
+type Hints<E extends Expectation> = E extends "field" | "rows" | "set"
+  ? NodeHints & OperatorHints
+  : OperatorHints;
+
+/** An object refused with `Message`: on each of its keys, or as the key `{}` lacks. */
+type Refused<X, Message extends string, E extends Expectation> = ([keyof X] extends [never]
+  ? { [K in Message]: never }
+  : { [K in keyof X]: Message }) &
+  Hints<E>;
+
 type ValidateOperator<X, S extends Scope, E extends Expectation, T extends string[], Pos> = [
   keyof X,
 ] extends [never]
-  ? "✗ an expression holds one operator, got none"
+  ? Refused<X, "✗ an expression holds one operator, got none", E>
   : true extends IsUnion<keyof X>
     ? UnionToTuple<StringKey<X>> extends infer Keys extends readonly string[]
-      ? `✗ an expression holds one operator, got ${Join<Keys, ", ">}`
+      ? Refused<X, `✗ an expression holds one operator, got ${Join<Keys, ", ">}`, E>
       : never
     : keyof X extends infer Op extends string
       ? Op extends Aggregate
@@ -961,7 +985,7 @@ type ValidateOperator<X, S extends Scope, E extends Expectation, T extends strin
           ? X[Op & keyof X] extends infer A extends readonly unknown[]
             ? Accept<TypeOf<X, S>, E, { [K in Op]: ValidateArgs<Op, A, S, T, Pos> }>
             : { [K in Op]: `✗ ${Op} takes a list of operands` }
-          : `✗ unknown operator '${Op}'`
+          : Refused<X, `✗ unknown operator '${Op}'`, E>
       : never;
 
 type Arity<
