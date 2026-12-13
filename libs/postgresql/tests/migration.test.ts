@@ -2580,6 +2580,25 @@ test("an inherited change is written on the parent only, a child's own additions
   );
 });
 
+test("a created child is written after its parent, up and down", () => {
+  const schema = "CREATE TABLE c (a integer); CREATE TABLE p (a integer); ALTER TABLE c INHERIT p";
+  const text = sqlOf("", schema);
+  assert.ok(text.indexOf("CREATE TABLE public.p") < text.indexOf("CREATE TABLE public.c"), text);
+  assert.match(text, /CREATE TABLE public\.c \([\s\S]*\) INHERITS \(public\.p\);/);
+  // The down of dropping the whole schema re-creates it, so it goes through the same lowering.
+  const drop = upMigration(modelOf(schema), modelOf(""), {
+    "public.c": { action: "migrate" },
+    "public.p": { action: "migrate" },
+  });
+  const down = downMigration(drop);
+  assert.ok(typeof down !== "string", String(down));
+  const downText = Effect.runSync(script(down, modelOf(""), modelOf(schema)));
+  assert.ok(
+    downText.indexOf("CREATE TABLE public.p") < downText.indexOf("CREATE TABLE public.c"),
+    downText,
+  );
+});
+
 test("NO INHERIT and INHERIT start at the first parent that differs, the child's columns first", () => {
   const parents =
     "CREATE TABLE p (a integer); CREATE TABLE q (a integer); CREATE TABLE r (a integer);";

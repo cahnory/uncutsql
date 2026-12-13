@@ -54,6 +54,7 @@ import {
 } from "../model/functions.ts";
 import { defaultNamespace, predefinedNamespaces, predefinedOption } from "../model/identity.ts";
 import { includeOption, indexSyntax, termColumn, withoutAlterOptions } from "../model/indexes.ts";
+import { parentsFirst } from "../model/inheritance.ts";
 import { functionText } from "../model/labels.ts";
 import { defaultSyntax, integerLimits, sequenceSyntax } from "../model/sequences.ts";
 import {
@@ -3606,8 +3607,8 @@ export const lowerMigration = (
     }
 
     // The foreign keys of the created tables, added in phase 11 once all referenced keys exist.
-    const createdTables = after.tables.filter((table) =>
-      created.has(resolvedTableKey(table.identity)),
+    const createdTables = parentsFirst(
+      after.tables.filter((table) => created.has(resolvedTableKey(table.identity))),
     );
     const createdForeignKeys: AddedForeignKey[] = [];
     for (const table of createdTables) {
