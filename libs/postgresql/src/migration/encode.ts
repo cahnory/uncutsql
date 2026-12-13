@@ -4,7 +4,12 @@ import { EncodeError } from "@uncutsql/codec";
 import type { TableIdentity } from "@uncutsql/core";
 
 import { alterIndexRule } from "../codecs/alter-index.ts";
-import type { AlterTablePropertyAction, AlterTableSetTriggerState } from "../codecs/alter-table.ts";
+import type {
+  AlterTableInherit,
+  AlterTableNoInherit,
+  AlterTablePropertyAction,
+  AlterTableSetTriggerState,
+} from "../codecs/alter-table.ts";
 import { encodeExtensionVersion } from "../codecs/create-extension.ts";
 import type { SequenceOption } from "../codecs/create-table/types.ts";
 import type { TypeName } from "../codecs/type-name.ts";
@@ -38,7 +43,11 @@ const propertyTags: ReadonlySet<string> = new Set<
   | AlterTablePropertyAction["_tag"]
   | AlterTableSetTriggerState["_tag"]
   | AlterTableConstraintPropertyAction["_tag"]
+  | AlterTableInherit["_tag"]
+  | AlterTableNoInherit["_tag"]
 >([
+  "Inherit",
+  "NoInherit",
   "AlterConstraint",
   "SetConstraintInheritance",
   "ValidateConstraint",
@@ -156,6 +165,8 @@ const isPropertyAction = (
   | AlterTableColumnPropertyAction
   | AlterTablePropertyAction
   | AlterTableConstraintPropertyAction
+  | AlterTableInherit
+  | AlterTableNoInherit
   | AlterTableSetTriggerState => propertyTags.has(action._tag);
 
 /** The text after `ALTER TABLE s.t` of one action. */
@@ -165,6 +176,8 @@ const encodeAction = (
     | AlterTableColumnPropertyAction
     | AlterTablePropertyAction
     | AlterTableConstraintPropertyAction
+    | AlterTableInherit
+    | AlterTableNoInherit
     | AlterTableSetTriggerState
   >,
 ): Effect.Effect<string, EncodeError> =>

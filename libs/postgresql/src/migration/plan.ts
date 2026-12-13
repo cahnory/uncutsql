@@ -8,6 +8,8 @@ import type {
   AlterTableAlterConstraint,
   AlterTableColumnOptions,
   AlterTableConstraintInheritance,
+  AlterTableInherit,
+  AlterTableNoInherit,
   AlterTablePropertyAction,
   AlterTableSetCompression,
   AlterTableSetStatistics,
@@ -205,6 +207,9 @@ export type AlterTableAction =
   | AlterTableColumnPropertyAction
   | AlterTablePropertyAction
   | AlterTableConstraintPropertyAction
+  /** `INHERIT` and `NO INHERIT` of a table (ADR 0056 Decision 6.7), written by the codec of `ALTER TABLE`. */
+  | AlterTableInherit
+  | AlterTableNoInherit
   /** `ENABLE | DISABLE TRIGGER` (ADR 0056 Decision 8.4), written by the codec of `ALTER TABLE`. */
   | AlterTableSetTriggerState;
 

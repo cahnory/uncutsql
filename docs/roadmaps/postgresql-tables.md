@@ -34,18 +34,18 @@ Decided 2026-12-12 (Claude, under the user's delegation for the PostgreSQL roadm
 
 ## Milestones
 
-| ID     | Owner               | Depends on     | Deliverable                                                    | Relative effort | Status         |
-| ------ | ------------------- | -------------- | -------------------------------------------------------------- | --------------- | -------------- |
-| PGT-01 | Docs                | —              | ADR 0056 accepted, speed budget                                | Low             | ✅ Done        |
-| PGT-02 | PostgreSQL          | PGT-01         | `ALTER TABLE` statements, `IF EXISTS`, drops and `CASCADE`     | Medium–high     | ✅ Done        |
-| PGT-03 | Core / PostgreSQL   | PGT-02         | Table properties in the model, `diff` and `generate`           | High            | ✅ Done        |
-| PGT-04 | PostgreSQL          | PGT-03         | Column properties, identity options, triggers and row security | Medium          | ✅ Done        |
-| PGT-05 | PostgreSQL          | PGT-02, PGT-03 | Constraints: validity, enforcement, `EXCLUDE`, temporal keys   | High            | ✅ Done        |
-| PGT-06 | PostgreSQL          | PGT-03         | Indexes and `ALTER INDEX`                                      | Medium          | ✅ Done        |
-| PGT-07 | PostgreSQL          | PGT-04, PGT-05 | Inheritance                                                    | High            | 🚧 In progress |
-| PGT-08 | PostgreSQL / driver | PGT-06, PGT-07 | Partitions and partitioned indexes                             | High            | ⏳ Pending     |
-| PGT-09 | PostgreSQL          | PGT-04..06     | `LIKE` and typed tables                                        | Medium          | ⏳ Pending     |
-| PGT-10 | Harness / all       | PGT-02..09     | Rejection probes, 100%, documentation, release                 | Medium          | ⏳ Pending     |
+| ID     | Owner               | Depends on     | Deliverable                                                    | Relative effort | Status     |
+| ------ | ------------------- | -------------- | -------------------------------------------------------------- | --------------- | ---------- |
+| PGT-01 | Docs                | —              | ADR 0056 accepted, speed budget                                | Low             | ✅ Done    |
+| PGT-02 | PostgreSQL          | PGT-01         | `ALTER TABLE` statements, `IF EXISTS`, drops and `CASCADE`     | Medium–high     | ✅ Done    |
+| PGT-03 | Core / PostgreSQL   | PGT-02         | Table properties in the model, `diff` and `generate`           | High            | ✅ Done    |
+| PGT-04 | PostgreSQL          | PGT-03         | Column properties, identity options, triggers and row security | Medium          | ✅ Done    |
+| PGT-05 | PostgreSQL          | PGT-02, PGT-03 | Constraints: validity, enforcement, `EXCLUDE`, temporal keys   | High            | ✅ Done    |
+| PGT-06 | PostgreSQL          | PGT-03         | Indexes and `ALTER INDEX`                                      | Medium          | ✅ Done    |
+| PGT-07 | PostgreSQL          | PGT-04, PGT-05 | Inheritance                                                    | High            | ✅ Done    |
+| PGT-08 | PostgreSQL / driver | PGT-06, PGT-07 | Partitions and partitioned indexes                             | High            | ⏳ Pending |
+| PGT-09 | PostgreSQL          | PGT-04..06     | `LIKE` and typed tables                                        | Medium          | ⏳ Pending |
+| PGT-10 | Harness / all       | PGT-02..09     | Rejection probes, 100%, documentation, release                 | Medium          | ⏳ Pending |
 
 ```mermaid
 flowchart TD
@@ -60,8 +60,7 @@ flowchart TD
     T8 & T9 --> T10[PGT-10 Rejection probes, 100%, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class T1,T2,T3,T4,T5,T6 done
-    class T7 active
+    class T1,T2,T3,T4,T5,T6,T7 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -168,9 +167,9 @@ Status: done. PGT-06-1: unnamed indexes take PostgreSQL's derived name, collisio
 - [x] Name resolution and reads: a parent without `ONLY` reads every descendant, in queries, views and data statements; data-flow sources as a `UNION ALL` (Decision 4.3; ADR 0054 Decision 3.2 amended).
 - [x] Writes: `UPDATE`, `DELETE`, `TRUNCATE` and `MERGE` on a parent without `ONLY` give one flow per table; `INSERT` writes the parent only (Decision 4.4; ADR 0054 Decision 5.4 amended).
 - [x] `DROP TABLE` of a parent needs `CASCADE` (Decision 4.5).
-- [ ] `diff` and `generate`: new children with `INHERITS`, `NO INHERIT` and `INHERIT` for changed parents, inherited changes written on the parent only (Decision 6). Codegen sees children with their merged columns.
+- [x] `diff` and `generate`: new children with `INHERITS`, `NO INHERIT` and `INHERIT` for changed parents, inherited changes written on the parent only (Decision 6). Codegen sees children with their merged columns.
 
-Status: PGT-07-1 recorded the model, temporary-table and generate decisions (ADR 0056 Decisions 4.6, 4.7 and 6.7). PGT-07-2 done: parse, replay with PostgreSQL's merge, model, write-back and `DROP` of a parent; `generate` refuses inheritance until PGT-07-7. PGT-07-3 done: `ALTER TABLE` on a parent recurses to descendants action by action, `ONLY` and child refusals with PostgreSQL's messages, structure steps and costs per descendant, checked natively ([record](../../libs/postgresql/DEVELOPMENT.md#inheritance-adr-0056-decisions-4-6-and-9-pgt-07)). PGT-07-4 done: a parent without `ONLY` reads every descendant (reads list them, data-flow source `Opaque` over all tables); `ONLY` and views' dependencies unchanged. PGT-07-5 done: `UPDATE`, `DELETE`, matched `MERGE` actions and `TRUNCATE` on a parent give one flow per table (`INSERT` and `ONLY` the named one), `TRUNCATE` and views follow, checked natively ([record](../../libs/postgresql/DEVELOPMENT.md#inheritance-adr-0056-decisions-4-6-and-9-pgt-07)). PGT-07-6 done: the driver's `inspect` reads parents, `Inherited` entries and constraint `inherited` / `local` equal to replay's, and row reads use `ONLY` ([record](../../libs/postgresql-driver/DEVELOPMENT.md#inheritance-adr-0056-decision-46-pgt-07-6)); `extract` writes a child in the part of its last-loading parent, parents first (ADR 0031 Decision 5, amended). The baseline round trip with rows needs `generate` (PGT-07-7), which still refuses inheritance.
+Status: PGT-07-1 recorded the model, temporary-table and generate decisions (ADR 0056 Decisions 4.6, 4.7 and 6.7). PGT-07-2 done: parse, replay with PostgreSQL's merge, model, write-back and `DROP` of a parent; PGT-07-3 done: `ALTER TABLE` on a parent recurses to descendants action by action, `ONLY` and child refusals with PostgreSQL's messages, structure steps and costs per descendant, checked natively ([record](../../libs/postgresql/DEVELOPMENT.md#inheritance-adr-0056-decisions-4-6-and-9-pgt-07)). PGT-07-4 done: a parent without `ONLY` reads every descendant (reads list them, data-flow source `Opaque` over all tables); `ONLY` and views' dependencies unchanged. PGT-07-5 done: `UPDATE`, `DELETE`, matched `MERGE` actions and `TRUNCATE` on a parent give one flow per table (`INSERT` and `ONLY` the named one), `TRUNCATE` and views follow, checked natively ([record](../../libs/postgresql/DEVELOPMENT.md#inheritance-adr-0056-decisions-4-6-and-9-pgt-07)). PGT-07-6 done: the driver's `inspect` reads parents, `Inherited` entries and constraint `inherited` / `local` equal to replay's, and row reads use `ONLY` ([record](../../libs/postgresql-driver/DEVELOPMENT.md#inheritance-adr-0056-decision-46-pgt-07-6)); `extract` writes a child in the part of its last-loading parent, parents first (ADR 0031 Decision 5, amended). PGT-07-7 done: `generate` writes new children with `INHERITS` and local columns only, `NO INHERIT` / `INHERIT` per Decision 6.7 with the marks they leave computed and unreachable ones refused (`UnsupportedTableOption`), and inherited changes on the parent only; six fixtures apply up and down natively and through the driver ([record](../../libs/postgresql/DEVELOPMENT.md#inheritance-adr-0056-decisions-4-6-and-9-pgt-07)). The acceptance holds in the regenerated report.
 
 **Acceptance:** the coverage report shows `CREATE TABLE … INHERITS`, `ALTER TABLE … INHERIT` and `NO INHERIT` covered and modelled; the 18 probes of `Query: FROM items`, `UPDATE`, `DELETE`, `MERGE` and `TRUNCATE` blocked by the `INHERITS` setup are modelled. Differential tests compare the rows a statement on a parent writes with PostgreSQL's, one per write kind.
 **Depends on:** PGT-04, PGT-05

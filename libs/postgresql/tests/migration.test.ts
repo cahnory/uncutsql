@@ -2547,3 +2547,108 @@ test("sequences: a serial column follows its table's persistence", () => {
     ["ALTER TABLE public.t SET LOGGED;", "ALTER SEQUENCE public.t_id_seq SET UNLOGGED;"],
   );
 });
+
+// ---------------------------------------------------------------------------
+// Inheritance (ADR 0056 Decisions 6.5 and 6.7).
+
+const refusalsOf = (beforeSql: string, afterSql: string) => {
+  const before = modelOf(beforeSql);
+  const after = modelOf(afterSql);
+  const result = lower(upMigration(before, after), before, after);
+  assert.ok(Result.isFailure(result) && result.failure instanceof MigrationPlanError);
+  return result.failure.diagnostics;
+};
+
+test("an inherited change is written on the parent only, a child's own additions first", () => {
+  const before = "CREATE TABLE p (a integer); CREATE TABLE c () INHERITS (p)";
+  // The parent's new column reaches the child: one statement.
+  assert.deepEqual(
+    statements(
+      sqlOf(before, "CREATE TABLE p (a integer, x integer); CREATE TABLE c () INHERITS (p)"),
+    ),
+    ["ALTER TABLE public.p ADD COLUMN x INTEGER;"],
+  );
+  // A child that declares the column too adds it before the parent does, so that PostgreSQL merges.
+  assert.deepEqual(
+    statements(
+      sqlOf(
+        before,
+        "CREATE TABLE p (a integer, x integer); CREATE TABLE c (x integer) INHERITS (p)",
+      ),
+    ),
+    ["ALTER TABLE public.c ADD COLUMN x INTEGER;", "ALTER TABLE public.p ADD COLUMN x INTEGER;"],
+  );
+});
+
+test("NO INHERIT and INHERIT start at the first parent that differs, the child's columns first", () => {
+  const parents =
+    "CREATE TABLE p (a integer); CREATE TABLE q (a integer); CREATE TABLE r (a integer);";
+  const child = (list: string) => `${parents} CREATE TABLE c (a integer) INHERITS (${list})`;
+  assert.deepEqual(statements(sqlOf(child("p, q"), child("p, r"))), [
+    "ALTER TABLE public.c NO INHERIT public.q;",
+    "ALTER TABLE public.c INHERIT public.r;",
+  ]);
+  assert.deepEqual(statements(sqlOf(child("p, q"), child("q, p"))), [
+    "ALTER TABLE public.c NO INHERIT public.p;",
+    "ALTER TABLE public.c NO INHERIT public.q;",
+    "ALTER TABLE public.c INHERIT public.q;",
+    "ALTER TABLE public.c INHERIT public.p;",
+  ]);
+  assert.deepEqual(
+    statements(
+      sqlOf(
+        "CREATE TABLE p (a integer, b integer); CREATE TABLE c (a integer)",
+        "CREATE TABLE p (a integer, b integer); CREATE TABLE c (a integer, b integer) INHERITS (p)",
+      ),
+    ),
+    ["ALTER TABLE public.c ADD COLUMN b INTEGER;", "ALTER TABLE public.c INHERIT public.p;"],
+  );
+});
+
+test("marks that NO INHERIT and INHERIT cannot reach are refused with the table, the column and the property", () => {
+  const table = { name: "c", schema: "public" };
+  // A local column never becomes inherited only again.
+  const local = refusalsOf(
+    "CREATE TABLE p (a integer); CREATE TABLE c (a integer) INHERITS (p)",
+    "CREATE TABLE p (a integer); CREATE TABLE c () INHERITS (p)",
+  );
+  assert.deepEqual(
+    local.map(({ code, column, table }) => ({ code, column, table })),
+    [{ code: "UnsupportedTableOption", column: "a", table }],
+  );
+  assert.match(
+    local[0]!.message,
+    /Table public\.c: column a is inherited only .*\(property local\)/,
+  );
+  // A column that INHERIT needs is added local, so the target cannot mark it inherited only.
+  const required = refusalsOf(
+    "CREATE TABLE p (a integer); CREATE TABLE c (a integer)",
+    "CREATE TABLE p (a integer); CREATE TABLE c () INHERITS (p)",
+  );
+  assert.deepEqual(
+    required.map(({ code, column }) => [code, column]),
+    [["UnsupportedTableOption", "a"]],
+  );
+  // A constraint is named too.
+  const check = refusalsOf(
+    "CREATE TABLE p (a integer, CONSTRAINT ok CHECK (a > 0)); CREATE TABLE c (a integer, CONSTRAINT ok CHECK (a > 0)) INHERITS (p)",
+    "CREATE TABLE p (a integer, CONSTRAINT ok CHECK (a > 0)); CREATE TABLE c (a integer) INHERITS (p)",
+  );
+  assert.ok(
+    check.some(
+      ({ code, message }) =>
+        code === "UnsupportedTableOption" && message.includes("check constraint ok"),
+    ),
+  );
+});
+
+test("a parent's column added before the child's own columns is refused as a position", () => {
+  const diagnostics = refusalsOf(
+    "CREATE TABLE p (a integer); CREATE TABLE c (z integer) INHERITS (p)",
+    "CREATE TABLE p (a integer, x integer); CREATE TABLE c (z integer) INHERITS (p)",
+  );
+  assert.deepEqual(
+    diagnostics.map(({ code }) => code),
+    ["UnsupportedColumnPosition"],
+  );
+});

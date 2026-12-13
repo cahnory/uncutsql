@@ -744,7 +744,7 @@ is named by its `pg_proc` namespace, whether or not that is managed.
 
 Rows: `readData` and the `INSERT` writer read `FROM ONLY`, so a parent never reads its children's rows. Native tests: `tests/inheritance.native.test.ts` (inspect equals replay for multiple and multi-level inheritance, merged columns, inherited `CHECK` and `NOT NULL`, after `INHERIT` and `NO INHERIT`; partitions refused; `ONLY` row counts).
 
-Layout: `extract` writes a table that inherits into the part of the parent that loads last, applied recursively (ADR 0031 Decision 5, amended in ADR 0056 Decision 4.8), and `checkReadBack` compares without the parent-given `NOT NULL` names. Native test: extract of a family of tables (multi-level, multiple parents) replays equal. The baseline round trip with rows (`compact`) waits for `generate` of inheritance (PGT-07-7).
+Layout: `extract` writes a table that inherits into the part of the parent that loads last, applied recursively (ADR 0031 Decision 5, amended in ADR 0056 Decision 4.8), and `checkReadBack` compares without the parent-given `NOT NULL` names. Native test: extract of a family of tables (multi-level, multiple parents) replays equal. `generate` writes inheritance since PGT-07-7 (the `inherits-*` migration fixtures run through the fixture tests); a baseline round trip with rows of a family has no test yet, and the catalog fingerprint does not read `pg_inherits`.
 
 ## Targets
 

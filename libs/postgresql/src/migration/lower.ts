@@ -35,7 +35,6 @@ import {
   columnConstraintSyntax,
   foreignKeyReferences,
   hasOwnIndex,
-  inheritedKind,
   tableConstraintSyntax,
 } from "../model/constraints.ts";
 import { dataTypeLabel, fromDataType, isEnumDataType } from "../model/data-type.ts";
@@ -58,7 +57,6 @@ import { includeOption, indexSyntax, termColumn, withoutAlterOptions } from "../
 import { functionText } from "../model/labels.ts";
 import { defaultSyntax, integerLimits, sequenceSyntax } from "../model/sequences.ts";
 import {
-  inheritsOption,
   knownKeys,
   propertyActionsOf,
   unloggedOption,
@@ -113,6 +111,7 @@ import {
   withoutIndexProperties,
   withoutKeyIndexProperties,
 } from "./index-properties.ts";
+import { childrenFirst, planInheritance } from "./inheritance.ts";
 import {
   checkName,
   derivedNameCollisions,
@@ -878,35 +877,6 @@ const optionDiagnostics = (
     table: qualified(identity),
   }));
 
-/**
- * The diagnostics of a table that holds inheritance (ADR 0056 Decision 4.6): `generate` does not
- * write it yet, and would write the merged columns of a child as its own.
- */
-const inheritanceDiagnostics = (table: DatabaseTable): readonly MigrationDiagnostic[] => {
-  const keys = [
-    ...(table.options?.[inheritsOption] === undefined ? [] : [inheritsOption]),
-    ...(table.columns ?? []).flatMap((column) =>
-      (column.constraints ?? []).flatMap((item) =>
-        item.kind === inheritedKind
-          ? [`the ${inheritedKind} entry of column ${column.name}`]
-          : "inherited" in item.properties || "local" in item.properties
-            ? [`the inherited and local keys of a ${item.kind} constraint of column ${column.name}`]
-            : [],
-      ),
-    ),
-    ...(table.constraints ?? []).flatMap((item) =>
-      "inherited" in item.properties || "local" in item.properties
-        ? [`the inherited and local keys of a ${item.kind} constraint`]
-        : [],
-    ),
-  ];
-  return keys.map((key) => ({
-    code: "UnsupportedTableOption",
-    message: `Table ${label(table.identity)} has ${key}, which generate does not write yet (inheritance); remove it from the schema`,
-    table: qualified(table.identity),
-  }));
-};
-
 /** The diagnostics of procedures this slice cannot lower. */
 const procedureDiagnostics = (
   procedure: MigrationProcedure,
@@ -968,41 +938,29 @@ const procedureDiagnostics = (
     case "ReplaceTrigger":
       return [...triggerDiagnostics(procedure.before), ...triggerDiagnostics(procedure.after)];
     case "CreateTable":
-      return [
-        ...optionDiagnostics(procedure.table.identity, procedure.table.options),
-        ...inheritanceDiagnostics(procedure.table),
-      ];
-    case "DropTable":
-      return inheritanceDiagnostics(procedure.table);
+      return optionDiagnostics(procedure.table.identity, procedure.table.options);
     case "RenameTable":
     case "AlterTable": {
       const table = qualified(procedure.after.identity);
-      const inheritance = [
-        ...inheritanceDiagnostics(procedure.before),
-        ...inheritanceDiagnostics(procedure.after),
-      ];
-      return [
-        ...inheritance,
-        ...procedure.changes.flatMap((change): readonly MigrationDiagnostic[] => {
-          switch (change._tag) {
-            case "TableOptionsChanged":
-              return optionDiagnostics(table, { ...change.before, ...change.after });
-            case "ColumnOrderChanged":
-              if (restoresOrder || movesOnlyMigrated(procedure, typeChanges, rebuilt)) {
-                return [];
-              }
-              return [
-                {
-                  code: "UnsupportedColumnOrder",
-                  message: `Table ${label(table)} reorders its columns, which PostgreSQL cannot do; keep the existing order`,
-                  table,
-                },
-              ];
-            default:
+      return procedure.changes.flatMap((change): readonly MigrationDiagnostic[] => {
+        switch (change._tag) {
+          case "TableOptionsChanged":
+            return optionDiagnostics(table, { ...change.before, ...change.after });
+          case "ColumnOrderChanged":
+            if (restoresOrder || movesOnlyMigrated(procedure, typeChanges, rebuilt)) {
               return [];
-          }
-        }),
-      ];
+            }
+            return [
+              {
+                code: "UnsupportedColumnOrder",
+                message: `Table ${label(table)} reorders its columns, which PostgreSQL cannot do; keep the existing order`,
+                table,
+              },
+            ];
+          default:
+            return [];
+        }
+      });
     }
     default:
       return [];
@@ -1251,13 +1209,19 @@ interface SurvivingTable {
  * written; model values the subset cannot write fail as `fromDatabaseSchema` refuses them.
  */
 export const lowerMigration = (
-  migration: DatabaseMigration,
-  original: DatabaseSchema,
-  after: DatabaseSchema,
+  logical: DatabaseMigration,
+  originalModel: DatabaseSchema,
+  afterModel: DatabaseSchema,
 ): Effect.Effect<MigrationPlan, EncodeError | MigrationPlanError | SchemaDiffError> =>
   Effect.gen(function* () {
     const fail = (diagnostics: readonly MigrationDiagnostic[]) =>
       Effect.fail(new MigrationPlanError({ diagnostics }));
+    // ADR 0056 Decision 6: a table is lowered by what it declares, without what its parents give.
+    const inheritance = planInheritance(logical.procedures, originalModel, afterModel);
+    const migration =
+      inheritance === undefined ? logical : { ...logical, procedures: inheritance.procedures };
+    const original = inheritance?.before ?? originalModel;
+    const after = inheritance?.after ?? afterModel;
     // ADR 0047 Decision 2: a removal or a type change answered `migrate` splits the plan around a
     // fill, and so does a down that re-creates what up removed (Decision 6). Carried statements need
     // the fill too (ADR 0050 Decision 1).
@@ -1284,7 +1248,7 @@ export const lowerMigration = (
           : [],
       ),
     ]);
-    const unsupported = [
+    const unsupported: MigrationDiagnostic[] = [
       ...migration.procedures.flatMap((procedure) =>
         procedureDiagnostics(procedure, migration.typeChanges ?? [], rebuilt, restoresOrder),
       ),
@@ -1295,12 +1259,15 @@ export const lowerMigration = (
         new Set((after.sequences ?? []).map((item) => resolvedTableKey(item.identity))),
       ),
     ];
+    if (inheritance !== undefined) {
+      unsupported.push(...inheritance.diagnostics);
+    }
     if (unsupported.length) {
       return yield* fail(unsupported);
     }
     // Lowering refuses exactly what materialization refuses.
-    yield* fromDatabaseSchema(withoutUnreproducibleStates(original));
-    const afterStatements = yield* fromDatabaseSchema(withoutUnreproducibleStates(after));
+    yield* fromDatabaseSchema(withoutUnreproducibleStates(originalModel));
+    const afterStatements = yield* fromDatabaseSchema(withoutUnreproducibleStates(afterModel));
     // ADR 0028 Decision 4: PostgreSQL carries enum renames into every dependent, so the rest of
     // the plan reads the before model as renamed. Phase 2d runs before anything that names them.
     const carried = enumRenames(migration.procedures);
@@ -1426,7 +1393,7 @@ export const lowerMigration = (
     const beforeIndex = new Map(
       before.tables.map((table, index) => [resolvedTableKey(table.identity), index]),
     );
-    const surviving: SurvivingTable[] = after.tables.flatMap((table) => {
+    const survivingTables: SurvivingTable[] = after.tables.flatMap((table) => {
       const key = resolvedTableKey(table.identity);
       if (created.has(key)) {
         return [];
@@ -1447,6 +1414,11 @@ export const lowerMigration = (
         },
       ];
     });
+    // A child's own additions precede its parent's, so that PostgreSQL merges them (Decision 6.5).
+    const surviving =
+      inheritance?.childFirst === true
+        ? childrenFirst(survivingTables, afterModel)
+        : survivingTables;
 
     // Foreign keys to a dropped or renamed table fail first: they cannot be resolved.
     const retained: MigrationDiagnostic[] = [];
@@ -3971,6 +3943,8 @@ export const lowerMigration = (
         view: qualified(view.identity),
       });
     }
+    // Decision 6.7: the old parents go before any change would recurse to them or drop them.
+    drop(inheritance?.detach ?? []);
     // Phases 4 to 6: drop indexes, then foreign keys, then other constraints of surviving tables.
     drop([...releasedProperties, ...steps.drops, ...foreignKeyDrops, ...constraintDrops]);
     // Phase 6a: release what phases 7 to 9 would otherwise drop with an owner or hold: defaults
@@ -4153,6 +4127,8 @@ export const lowerMigration = (
     // tables, once all referenced keys exist.
     // Opted-in unique indexes that a foreign key needs are created before it (ADR 0030).
     operations.push(...constraintAdds, ...steps.early);
+    // Decision 6.7: the new parents, once the child holds what they require and they exist.
+    operations.push(...(inheritance?.attach ?? []));
     /** Where every created table exists and no foreign key of phase 11 does. */
     const beforeForeignKeys = operations.length;
     for (const { constraint, table } of createdForeignKeys) {

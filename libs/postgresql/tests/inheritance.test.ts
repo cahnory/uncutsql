@@ -12,6 +12,7 @@ import type { Constraint, DatabaseColumn, DatabaseSchema, DatabaseTable } from "
 
 import {
   dialect,
+  encodeMigration,
   fromDatabaseSchema,
   languageService,
   lowerMigration,
@@ -567,26 +568,15 @@ test("a child whose column order only INHERIT can give is not written back", () 
   assert.ok(Result.isFailure(result));
 });
 
-test("generate refuses a table that holds an inheritance key, naming it", () => {
+test("generate writes a new child with INHERITS and its local columns only", () => {
   const before = modelOf("CREATE TABLE p (a integer)");
   const after = modelFor("CREATE TABLE p (a integer);\nCREATE TABLE c (x integer) INHERITS (p)");
   const result = Effect.runSync(
     Effect.result(lowerMigration(upMigration(before, after), before, after)),
   );
-  assert.ok(Result.isFailure(result));
-  const messages = (result.failure as { diagnostics: readonly { code: string; message: string }[] })
-    .diagnostics;
-  assert.ok(messages.every((item) => item.code === "UnsupportedTableOption"));
-  assert.ok(messages.some((item) => item.message.includes("postgresql:inherits")));
-  assert.ok(messages.some((item) => item.message.includes("Inherited entry of column a")));
-  assert.ok(messages.every((item) => item.message.includes("public.c")));
-  // A schema without inheritance generates as before.
-  const plain = modelOf("CREATE TABLE p (a integer);\nCREATE TABLE c (a integer, x integer)");
-  assert.ok(
-    Result.isSuccess(
-      Effect.runSync(Effect.result(lowerMigration(upMigration(before, plain), before, plain))),
-    ),
-  );
+  assert.ok(Result.isSuccess(result));
+  const text = Effect.runSync(encodeMigration(result.success));
+  assert.ok(text.includes("CREATE TABLE public.c (\n  x INTEGER\n) INHERITS (public.p);"), text);
 });
 
 test("codegen sees a child with its merged columns, and Inherited changes no type", () => {

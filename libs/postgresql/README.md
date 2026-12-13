@@ -51,10 +51,20 @@ To apply those migrations, also install
   `NO INHERIT parent`. A child has its parents' columns first, merged with its own by PostgreSQL's
   rules (same type and collation, `NOT NULL` and `DEFAULT` combined), and their `CHECK` and
   `NOT NULL` constraints except the `NO INHERIT` ones; keys, indexes and foreign keys are not
-  inherited. PostgreSQL's refusals are mirrored with its messages. `DROP TABLE` of a parent needs
-  `CASCADE`, which drops its descendants. A temporary table cannot inherit yet, and `generate` does not
-  write inheritance yet: a schema with a child is refused with `UnsupportedTableOption`. `ALTER TABLE`
-  on a parent does not reach its children yet.
+  inherited. PostgreSQL's refusals are mirrored with its messages. `ALTER TABLE` on a parent reaches
+  every descendant, action by action as PostgreSQL does, and `ONLY` stops at the named table. A
+  parent without `ONLY` in a query, a view or a data statement reads and writes its descendants:
+  `UPDATE`, `DELETE`, `MERGE` and `TRUNCATE` give one data flow per table, and `INSERT` writes the
+  named table only. `DROP TABLE` of a parent needs `CASCADE`, which drops its descendants. A
+  temporary table cannot inherit. `generate` writes a new child as `CREATE TABLE … INHERITS (…)`
+  after its parents with its own columns and constraints only, and a change of a parent's columns,
+  `NOT NULL` or `CHECK` on the parent only. A kept table whose parents change gets `NO INHERIT`
+  and `INHERIT` from the first parent that differs, after the columns and constraints that `INHERIT`
+  requires are added to it as its own. PostgreSQL never makes a column or constraint that a table
+  declares inherited only again, so a schema that asks for that is refused with
+  `UnsupportedTableOption`, naming the table, the column or constraint and the property `local`;
+  re-create the table and migrate its data. A column order that adding a column to a parent cannot
+  give is refused too.
 - **Column `STORAGE` and `COMPRESSION`** in `CREATE TABLE` and `ADD COLUMN`, and
   `ALTER COLUMN … SET STORAGE | SET COMPRESSION | SET STATISTICS | SET (n_distinct …) | RESET (…)`.
   They are part of the column in the model and are checked as PostgreSQL checks them (a storage the
