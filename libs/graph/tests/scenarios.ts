@@ -194,6 +194,36 @@ export const scenario = async (executor: GraphExecutor, schema: GraphSchema): Pr
   assert.ok(Result.isFailure(negative));
   assert.equal(negative.failure._tag, "GraphParamError");
 
+  // An integer beyond 2^53 (SQLite INTEGER is 64-bit) is refused when read, never rounded.
+  if (executor.dialect === "sqlite") {
+    const big = "9007199254740993";
+    await Effect.runPromise(
+      executor.all(
+        `INSERT INTO users (id, email, first_name) VALUES (${big}, 'big@example.com', 'Big')`,
+        [],
+      ),
+    );
+    const refused = await Effect.runPromise(
+      Effect.result(
+        runQuery(
+          executor,
+          checkQuery(schema, {
+            users: {
+              from: "users",
+              select: { id: "id" },
+              where: { eq: ["email", { value: "big@example.com" }] },
+            },
+          }),
+          {},
+        ),
+      ),
+    );
+    assert.ok(Result.isFailure(refused));
+    assert.equal(refused.failure._tag, "GraphDecodeError");
+    assert.equal((refused.failure as { path: string }).path, "users.0.id");
+    await Effect.runPromise(executor.all(`DELETE FROM users WHERE id = ${big}`, []));
+  }
+
   // NULL: honest result types, explicit intent.
   assert.deepEqual(
     await read(executor, schema, {

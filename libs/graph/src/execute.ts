@@ -21,6 +21,13 @@ export class GraphParamError extends Data.TaggedError("GraphParamError")<{
   readonly message: string;
 }> {}
 
+/** A value its result type cannot hold exactly (an integer beyond 2^53): refused, never rounded. */
+export class GraphDecodeError extends Data.TaggedError("GraphDecodeError")<{
+  readonly message: string;
+  /** Where the value is in the result, as `field.index.field`. */
+  readonly path: string;
+}> {}
+
 /** The database refused a statement. */
 export class GraphExecutionError extends Data.TaggedError("GraphExecutionError")<{
   readonly cause: unknown;
@@ -167,24 +174,56 @@ const bind = (
 // ---------------------------------------------------------------------------
 // Decoding
 
-const decodeValue = (value: unknown, shape: Shape): unknown => {
+interface Problem {
+  readonly message: string;
+  readonly path: string;
+}
+
+/** A wide integer travels as text: it becomes a number only when the number holds it exactly. */
+const decodeNumber = (value: unknown, shape: Shape, problems: Problem[], path: string): unknown => {
+  if (typeof value !== "string" || shape.kind !== "value" || shape.type.wide !== true) {
+    return value;
+  }
+  const number = Number(value);
+  if (!Number.isSafeInteger(number)) {
+    problems.push({
+      message: `${path}: ${value} does not fit a JavaScript number exactly (beyond 2^53), it is not rounded`,
+      path,
+    });
+  }
+  return number;
+};
+
+const decodeValue = (value: unknown, shape: Shape, problems: Problem[], path: string): unknown => {
   if (value === null || value === undefined) {
     return null;
   }
   if (shape.kind === "object") {
-    const fields = (row: unknown) =>
+    const fields = (row: unknown, at: string) =>
       Object.fromEntries(
         Object.entries(shape.fields).map(([alias, field]) => [
           alias,
-          decodeValue((row as Record<string, unknown>)[alias], field),
+          decodeValue((row as Record<string, unknown>)[alias], field, problems, `${at}${alias}`),
         ]),
       );
-    return shape.many ? (value as unknown[]).map(fields) : fields(value);
+    return shape.many
+      ? (value as unknown[]).map((row, index) => fields(row, `${path}${index}.`))
+      : fields(value, path);
   }
   if (shape.type.scalar === "boolean") {
     return value === true || value === 1;
   }
-  return value;
+  return shape.type.scalar === "number" ? decodeNumber(value, shape, problems, path) : value;
+};
+
+/** A decoding that reports the values its types cannot hold exactly, instead of rounding them. */
+const decoded = <A>(build: (problems: Problem[]) => A): Effect.Effect<A, GraphDecodeError> => {
+  const problems: Problem[] = [];
+  const value = build(problems);
+  const [first] = problems;
+  return first === undefined
+    ? Effect.succeed(value)
+    : Effect.fail(new GraphDecodeError({ message: first.message, path: first.path }));
 };
 
 /**
@@ -195,6 +234,8 @@ const decodeRow = (
   dialect: SqlDialect,
   row: Row,
   fields: Readonly<Record<string, Shape>>,
+  problems: Problem[],
+  path: string,
 ): unknown =>
   Object.fromEntries(
     Object.entries(fields).map(([alias, field]) => {
@@ -203,17 +244,25 @@ const decodeRow = (
         dialect === "sqlite" &&
         typeof value === "string" &&
         (field.kind === "object" || field.type.scalar === "json");
-      return [alias, decodeValue(json ? JSON.parse(value) : value, field)];
+      return [
+        alias,
+        decodeValue(json ? JSON.parse(value) : value, field, problems, `${path}${alias}`),
+      ];
     }),
   );
 
-const decodeObject = (value: unknown, fields: Readonly<Record<string, Shape>>): unknown =>
-  decodeValue(typeof value === "string" ? JSON.parse(value) : value, {
-    fields,
-    kind: "object",
-    many: false,
-    nullable: false,
-  });
+const decodeObject = (
+  value: unknown,
+  fields: Readonly<Record<string, Shape>>,
+  problems: Problem[],
+  path = "",
+): unknown =>
+  decodeValue(
+    typeof value === "string" ? JSON.parse(value) : value,
+    { fields, kind: "object", many: false, nullable: false },
+    problems,
+    path,
+  );
 
 // ---------------------------------------------------------------------------
 // Checked definitions
@@ -259,7 +308,10 @@ export const runQuery = (
   executor: GraphExecutor,
   checked: CheckedQuery,
   params: Readonly<Record<string, unknown>>,
-): Effect.Effect<unknown, GraphCheckError | GraphExecutionError | GraphParamError> =>
+): Effect.Effect<
+  unknown,
+  GraphCheckError | GraphDecodeError | GraphExecutionError | GraphParamError
+> =>
   Effect.gen(function* () {
     yield* prepare(executor, checked, params);
     const checker = new Checker(checked.schema);
@@ -268,9 +320,14 @@ export const runQuery = (
     const shapes = shapeOf(checker, checked.query, checker.queryScope(checked.query));
     const root = statement.rows === undefined ? undefined : shapes[statement.rows];
     if (statement.rows === undefined || root?.kind !== "object") {
-      return decodeObject(rows[0]?.["result"], shapes);
+      return yield* decoded((problems) => decodeObject(rows[0]?.["result"], shapes, problems));
     }
-    return { [statement.rows]: rows.map((row) => decodeRow(executor.dialect, row, root.fields)) };
+    const alias = statement.rows;
+    return yield* decoded((problems) => ({
+      [alias]: rows.map((row, index) =>
+        decodeRow(executor.dialect, row, root.fields, problems, `${alias}.${index}.`),
+      ),
+    }));
   });
 
 /** Reads the written row back by its key, with the read grammar. */
@@ -296,14 +353,19 @@ const readBack = (
       `SELECT ${object} AS result FROM ${compiler.table(mutation.table)} AS ${alias} WHERE ${conds.join(" AND ")}`,
     );
     const rows = yield* runStatement(executor, statement, {}, checked.params);
-    return decodeObject(rows[0]?.["result"], shapeOf(checker, mutation.select ?? {}, scope));
+    return yield* decoded((problems) =>
+      decodeObject(rows[0]?.["result"], shapeOf(checker, mutation.select ?? {}, scope), problems),
+    );
   });
 
 export const runMutation = (
   executor: GraphExecutor,
   checked: CheckedMutation,
   params: Readonly<Record<string, unknown>>,
-): Effect.Effect<unknown, GraphCheckError | GraphExecutionError | GraphParamError> =>
+): Effect.Effect<
+  unknown,
+  GraphCheckError | GraphDecodeError | GraphExecutionError | GraphParamError
+> =>
   Effect.gen(function* () {
     yield* prepare(executor, checked, params);
     const mutation = checked.mutation!;
@@ -344,7 +406,7 @@ const write = (
   checked: CheckedMutation,
   mutation: Mutation,
   params: Readonly<Record<string, unknown>>,
-): Effect.Effect<Written, GraphExecutionError> =>
+): Effect.Effect<Written, GraphDecodeError | GraphExecutionError> =>
   Effect.gen(function* () {
     const checker = new Checker(checked.schema);
     const compiler = () => new Compiler(checker, executor.dialect, checked.params);
@@ -407,7 +469,9 @@ const write = (
         return {
           count: deleted.length,
           returned: [],
-          rows: deleted.map((row) => decodeObject(row["result"], fields)),
+          rows: yield* decoded((problems) =>
+            deleted.map((row, index) => decodeObject(row["result"], fields, problems, `${index}.`)),
+          ),
         };
       }
     }

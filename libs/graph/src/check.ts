@@ -31,6 +31,8 @@ export interface ValueType {
   readonly nullable: boolean;
   /** `null` for the literal null: it has no type of its own. */
   readonly scalar: Scalar | null;
+  /** An integer that may go beyond 2^53 (a wide column, its sum): it travels as text. */
+  readonly wide?: true;
 }
 
 /**
@@ -438,6 +440,7 @@ export class Checker {
               column: column.type,
               nullable: column.nullable || nullable,
               scalar: scalarOf(column.type),
+              ...(column.wide === true ? { wide: true as const } : {}),
             },
           },
         };
@@ -588,7 +591,9 @@ export class Checker {
           return single({ nullable: false, scalar: "number" });
         }
         if (expr.fn === "sum") {
-          return single({ nullable: true, scalar: "number" });
+          // A sum of integers may go beyond what each one holds.
+          const integers = arg.kind === "value" && arg.type.column === "integer";
+          return single({ nullable: true, scalar: "number", ...(integers ? { wide: true } : {}) });
         }
         return arg.kind === "value"
           ? single({ ...arg.type, nullable: true })
@@ -656,6 +661,9 @@ export class Checker {
     // coalesce: NULL only when every operand may be NULL.
     return single({
       ...(first?.type.column === undefined ? {} : { column: first.type.column }),
+      ...(types.some((result) => result.kind === "value" && result.type.wide === true)
+        ? { wide: true as const }
+        : {}),
       nullable: types.every(
         (result) => result.kind !== "value" || result.type.nullable || result.type.scalar === null,
       ),

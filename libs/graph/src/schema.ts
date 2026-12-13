@@ -35,6 +35,11 @@ export interface GraphColumn {
   readonly type: GraphColumnType;
   /** Whether an update can write the column (false for generated columns). */
   readonly update: boolean;
+  /**
+   * An integer column that may hold values beyond 2^53: they travel as text and are checked when
+   * decoded, never rounded silently.
+   */
+  readonly wide?: true;
 }
 
 export interface GraphRelation {
@@ -86,16 +91,27 @@ const typeOfDomain = (domain: SemanticValueDomain | null | undefined): GraphColu
   }
 };
 
+/** Integer bounds a JavaScript number holds exactly; unknown bounds are not. */
+const safeBounds = (minimum: string | undefined, maximum: string | undefined): boolean =>
+  minimum !== undefined &&
+  maximum !== undefined &&
+  BigInt(minimum) >= BigInt(Number.MIN_SAFE_INTEGER) &&
+  BigInt(maximum) <= BigInt(Number.MAX_SAFE_INTEGER);
+
 const columnOf = (column: SemanticColumn): GraphColumn => {
   // Unknown facts are read the cautious way: a column may be NULL, may have to be written, may
   // be written. The database stays the judge of what is left unknown.
   const allowed = known(column.insert.allowed) ?? true;
   const omission = known(column.insert.omission) ?? "required";
+  const domain = known(column.type.declared);
   return {
     insert: allowed ? (omission === "allowed" ? "optional" : "required") : "forbidden",
     nullable: known(column.readNullable) ?? true,
-    type: typeOfDomain(known(column.type.declared)),
+    type: typeOfDomain(domain),
     update: known(column.update.allowed) ?? true,
+    ...(domain?.kind === "integer" && !safeBounds(domain.minimum, domain.maximum)
+      ? { wide: true as const }
+      : {}),
   };
 };
 

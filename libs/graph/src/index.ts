@@ -9,6 +9,7 @@ export {
   checkParams,
   compileQuery,
   GraphCheckError,
+  GraphDecodeError,
   GraphExecutionError,
   GraphParamError,
   postgresqlExecutor,

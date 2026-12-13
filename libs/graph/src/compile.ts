@@ -398,14 +398,18 @@ export class Compiler {
       : `json_build_object(${entries.join(", ")})`;
   }
 
-  /** SQLite loses the JSON subtype across a subquery: a nested JSON text is parsed again. */
+  /**
+   * A value as the JSON object holds it. SQLite loses the JSON subtype across a subquery: a nested
+   * JSON text is parsed again. A decimal or a wide integer travels as text: a JSON number would be
+   * rounded to a double by the parser (a decimal stays a string, a wide integer is checked).
+   */
   private embed(sql: string, field: Expr, scope: Scope): string {
     const type = field.kind === "node" ? undefined : this.checker.typeOf(field, scope, []);
-    const json = field.kind === "node" || (type?.kind === "value" && type.type.scalar === "json");
-    if (this.dialect === "sqlite") {
-      return json ? `json(${sql})` : sql;
+    const value = type?.kind === "value" ? type.type : undefined;
+    if (field.kind === "node" || value?.scalar === "json") {
+      return this.dialect === "sqlite" ? `json(${sql})` : sql;
     }
-    return type?.kind === "value" && type.type.column === "decimal" ? `CAST(${sql} AS TEXT)` : sql;
+    return value?.column === "decimal" || value?.wide === true ? `CAST(${sql} AS TEXT)` : sql;
   }
 
   /** A selected node: an array of objects (`many`), or one object or NULL (`one`). */

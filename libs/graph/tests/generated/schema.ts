@@ -9,7 +9,8 @@ export const schema = {
           "insert": "optional",
           "nullable": false,
           "type": "integer",
-          "update": true
+          "update": true,
+          "wide": true
         },
         "email": {
           "insert": "required",
@@ -69,13 +70,15 @@ export const schema = {
           "insert": "optional",
           "nullable": false,
           "type": "integer",
-          "update": true
+          "update": true,
+          "wide": true
         },
         "user_id": {
           "insert": "required",
           "nullable": false,
           "type": "integer",
-          "update": true
+          "update": true,
+          "wide": true
         },
         "content": {
           "insert": "required",
@@ -87,7 +90,8 @@ export const schema = {
           "insert": "optional",
           "nullable": false,
           "type": "integer",
-          "update": true
+          "update": true,
+          "wide": true
         },
         "slug": {
           "insert": "forbidden",
@@ -132,25 +136,29 @@ export const schema = {
           "insert": "optional",
           "nullable": false,
           "type": "integer",
-          "update": true
+          "update": true,
+          "wide": true
         },
         "post_id": {
           "insert": "required",
           "nullable": false,
           "type": "integer",
-          "update": true
+          "update": true,
+          "wide": true
         },
         "user_id": {
           "insert": "required",
           "nullable": false,
           "type": "integer",
-          "update": true
+          "update": true,
+          "wide": true
         },
         "parent_id": {
           "insert": "optional",
           "nullable": true,
           "type": "integer",
-          "update": true
+          "update": true,
+          "wide": true
         },
         "message": {
           "insert": "required",

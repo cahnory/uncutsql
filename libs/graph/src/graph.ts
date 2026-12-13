@@ -8,6 +8,7 @@ import type { CheckedMutation, CheckedQuery } from "./define.ts";
 import { runMutation, runQuery } from "./execute.ts";
 import type {
   GraphCheckError,
+  GraphDecodeError,
   GraphExecutionError,
   GraphExecutor,
   GraphParamError,
@@ -99,11 +100,17 @@ export const run = <D extends GraphMutation<unknown, unknown> | GraphQuery<unkno
   executor: GraphExecutor,
   definition: D,
   ...[params]: ParamsArgument<ParamsOf<D>>
-): Effect.Effect<ResultOf<D>, GraphCheckError | GraphExecutionError | GraphParamError> =>
+): Effect.Effect<
+  ResultOf<D>,
+  GraphCheckError | GraphDecodeError | GraphExecutionError | GraphParamError
+> =>
   (definition.kind === "query"
     ? runQuery(executor, definition.checked, (params ?? {}) as Readonly<Record<string, unknown>>)
     : runMutation(
         executor,
         definition.checked as CheckedMutation,
         (params ?? {}) as Readonly<Record<string, unknown>>,
-      )) as Effect.Effect<ResultOf<D>, GraphCheckError | GraphExecutionError | GraphParamError>;
+      )) as Effect.Effect<
+    ResultOf<D>,
+    GraphCheckError | GraphDecodeError | GraphExecutionError | GraphParamError
+  >;
