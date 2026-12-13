@@ -1404,6 +1404,13 @@ const walk = (
       addKeyColumns(list);
     }
     addReferences(node, position);
+    // The bare columns of a partition key are columns of the table being created; the rest of the
+    // key (expressions, operator classes) is reported as an index's is.
+    for (const key of descendants(node, "PartitionBy")) {
+      const bare = [...descendants(key, "IndexColumn")];
+      bare.forEach(addKeyColumns);
+      report("index", identifiersIn(key, new Set(bare)));
+    }
     // The parents of INHERITS follow the table's own name.
     for (const parent of node.children.filter((child) => child.kind === "QualifiedName").slice(1)) {
       addTarget(references, parent, position);

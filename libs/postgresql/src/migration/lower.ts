@@ -23,7 +23,7 @@ import type {
   TableIdentity,
   TypeChangeAnswer,
 } from "@uncutsql/core";
-import { compareCodePoints, stringList } from "@uncutsql/core/utils";
+import { compareCodePoints, isRecord, stringList } from "@uncutsql/core/utils";
 
 import type { IdentityColumnConstraint, SequenceOption } from "../codecs/create-table/types.ts";
 import type { Expression } from "../codecs/expression/types.ts";
@@ -59,6 +59,7 @@ import { functionText } from "../model/labels.ts";
 import { defaultSyntax, integerLimits, sequenceSyntax } from "../model/sequences.ts";
 import {
   knownKeys,
+  partitionByOption,
   propertyActionsOf,
   unloggedOption,
   unsupportedOptionKeys,
@@ -878,6 +879,42 @@ const optionDiagnostics = (
     table: qualified(identity),
   }));
 
+/**
+ * The diagnostic of a change of the partition strategy or key of a table, or of a table that becomes
+ * partitioned or stops being: PostgreSQL cannot make it in place (ADR 0056 Decision 6.4).
+ */
+const partitionDiagnostics = (
+  identity: TableIdentity,
+  before: DatabaseTable["options"] | undefined,
+  after: DatabaseTable["options"] | undefined,
+): readonly MigrationDiagnostic[] => {
+  const was = before?.[partitionByOption];
+  const will = after?.[partitionByOption];
+  if (was === undefined && will === undefined) {
+    return [];
+  }
+  const strategyOf = (value: unknown) => (isRecord(value) ? value["strategy"] : undefined);
+  const change =
+    was === undefined
+      ? "becomes partitioned"
+      : will === undefined
+        ? "stops being partitioned"
+        : strategyOf(was) !== strategyOf(will)
+          ? `changes its partition strategy from ${String(strategyOf(was))} to ${String(strategyOf(will))}`
+          : schemaValueEqual(was, will)
+            ? undefined
+            : "changes its partition key";
+  return change === undefined
+    ? []
+    : [
+        {
+          code: "UnsupportedTableOption",
+          message: `Table ${label(identity)} ${change} (property ${partitionByOption}), which PostgreSQL cannot do in place; re-create the table and migrate its data`,
+          table: qualified(identity),
+        },
+      ];
+};
+
 /** The diagnostics of procedures this slice cannot lower. */
 const procedureDiagnostics = (
   procedure: MigrationProcedure,
@@ -946,7 +983,10 @@ const procedureDiagnostics = (
       return procedure.changes.flatMap((change): readonly MigrationDiagnostic[] => {
         switch (change._tag) {
           case "TableOptionsChanged":
-            return optionDiagnostics(table, { ...change.before, ...change.after });
+            return [
+              ...optionDiagnostics(table, { ...change.before, ...change.after }),
+              ...partitionDiagnostics(procedure.after.identity, change.before, change.after),
+            ];
           case "ColumnOrderChanged":
             if (restoresOrder || movesOnlyMigrated(procedure, typeChanges, rebuilt)) {
               return [];

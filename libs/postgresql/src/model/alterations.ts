@@ -78,7 +78,12 @@ import { childKeys, descendantKeys, withRenamedParent } from "./inheritance.ts";
 import { isDefaultOperatorClass } from "./operator-classes.ts";
 import type { ColumnsOf, Entry } from "./scopes.ts";
 import { canonicalSequenceValues, sequenceProperties } from "./sequences.ts";
-import { parametersOption, tablespaceOption, unloggedOption } from "./table-options.ts";
+import {
+  parametersOption,
+  partitionByOption,
+  tablespaceOption,
+  unloggedOption,
+} from "./table-options.ts";
 import { isTemporalKey, periodActionProblem, periodReferenceProblem } from "./temporal-keys.ts";
 import {
   actionTriggersKey,
@@ -1639,8 +1644,20 @@ const rewriteTable = (
   if (!own) {
     return result;
   }
+  const key = result.options?.[partitionByOption];
   return {
     ...result,
+    // The partition key keeps its columns under their new names.
+    ...(key === undefined || change.column === undefined
+      ? {}
+      : {
+          options: {
+            ...result.options,
+            [partitionByOption]: rewriteRelation(key, change, columnsOf(state), [
+              tableEntry(changed),
+            ]).node,
+          },
+        }),
     columns: result.columns.map((column) =>
       column.name === change.column?.from
         ? { ...column, key: change.column.to, name: change.column.to }

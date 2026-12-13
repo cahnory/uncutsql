@@ -258,21 +258,46 @@ const textCoercible: ReadonlySet<string> = new Set(["character varying", "citext
  * is binary coercible.
  */
 export const defaultOperatorClass = (method: string, type: DataType): string | undefined => {
-  const input =
-    type.dimensions !== undefined
-      ? "anyarray"
-      : isEnumDataType(type)
-        ? "anyenum"
-        : type.name === "character varying"
-          ? "text"
-          : type.schema === undefined && type.name.endsWith("multirange")
-            ? "anymultirange"
-            : type.schema === undefined && type.name.endsWith("range")
-              ? "anyrange"
-              : type.name;
+  const input = classInput(type);
   return Object.entries(classesOf(method)).find(
     ([, [found, isDefault]]) => isDefault && found === input,
   )?.[0];
+};
+
+/** The input type of the built-in classes that take a column of `type`. */
+const classInput = (type: DataType): string =>
+  type.dimensions !== undefined
+    ? "anyarray"
+    : isEnumDataType(type)
+      ? "anyenum"
+      : type.name === "character varying"
+        ? "text"
+        : type.schema === undefined && type.name.endsWith("multirange")
+          ? "anymultirange"
+          : type.schema === undefined && type.name.endsWith("range")
+            ? "anyrange"
+            : type.name;
+
+/** The input types that a built-in class of the key accepts besides its own: binary coercible ones. */
+const coercibleInputs: Readonly<Record<string, readonly string[]>> = {
+  character: ["text"],
+  inet: ["cidr"],
+  oid: ["integer"],
+  text: ["character", "name"],
+};
+
+/**
+ * Whether the built-in class `name` of `method` takes a column of `type`: its input is the type's
+ * or one the type is binary coercible to. A class the table does not hold, and a type of a schema,
+ * are accepted: the model does not know what they take.
+ */
+export const operatorClassAccepts = (method: string, name: string, type: DataType): boolean => {
+  const found = classesOf(method)[name];
+  if (found === undefined || (type.schema !== undefined && !isEnumDataType(type))) {
+    return true;
+  }
+  const input = classInput(type);
+  return found[0] === input || (coercibleInputs[found[0]] ?? []).includes(input);
 };
 
 /**

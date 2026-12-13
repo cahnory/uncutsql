@@ -304,12 +304,19 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const createTable = createTableRule({
     columnConstraint,
     columnDefinition,
+    indexTerm: constraintLexical.indexTerm,
     names,
     tableConstraint,
   });
   const createTableAs = placed(createTableAsRule({ expression, names, query }));
   const createTemporaryTable = temporaryTableRule(
-    { columnConstraint, columnDefinition, names, tableConstraint },
+    {
+      columnConstraint,
+      columnDefinition,
+      indexTerm: constraintLexical.indexTerm,
+      names,
+      tableConstraint,
+    },
     createTable,
   );
   const begin = beginRule();

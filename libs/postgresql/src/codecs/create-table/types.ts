@@ -294,9 +294,27 @@ export interface CreateTemporaryTable {
 }
 
 /**
- * `CREATE [UNLOGGED] TABLE [IF NOT EXISTS] [schema.]name ( element [, …] ) [USING method]
- * [WITH (parameter, …) | WITHOUT OIDS] [ON COMMIT …] [TABLESPACE name]`. Each optional field is present exactly
- * when written.
+ * One element of a partition key: a column, a function call or a parenthesized expression, then
+ * `[COLLATE collation] [opclass]` (ADR 0056 Decision 5.1). A column is a `ColumnReference` without
+ * table. The element takes no sort order and no operator class parameters.
+ */
+export interface PartitionKeyElement {
+  readonly collation?: string;
+  readonly expression: Expression;
+  /** A built-in operator class, or one of the extension catalog, with the qualifier as written. */
+  readonly opclass?: { readonly name: string; readonly schema?: string };
+}
+
+/** `PARTITION BY RANGE | LIST | HASH ( element [, …] )`: the strategy and the key, at least one element. */
+export interface PartitionBy {
+  readonly key: readonly PartitionKeyElement[];
+  readonly strategy: "hash" | "list" | "range";
+}
+
+/**
+ * `CREATE [UNLOGGED] TABLE [IF NOT EXISTS] [schema.]name ( element [, …] ) [INHERITS (parent, …)]
+ * [PARTITION BY …] [USING method] [WITH (parameter, …) | WITHOUT OIDS] [ON COMMIT …] [TABLESPACE name]`. Each
+ * optional field is present exactly when written.
  */
 export interface CreateTable {
   readonly _tag: "CreateTable";
@@ -321,6 +339,8 @@ export interface CreateTable {
   readonly onCommit?: OnCommit;
   /** At least one parameter when present; never with `withoutOids`. */
   readonly parameters?: readonly StorageParameter[];
+  /** `PARTITION BY`, read after `INHERITS` and before `USING` (PostgreSQL's clause order). */
+  readonly partitionBy?: PartitionBy;
   readonly schema?: string;
   readonly tablespace?: string;
   readonly unlogged?: true;

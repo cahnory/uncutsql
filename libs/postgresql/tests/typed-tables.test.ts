@@ -66,13 +66,23 @@ test("CREATE TEMP TABLE … OF parses and prints", () => {
   assert.equal(table.onCommit, "DROP");
 });
 
+test("CREATE TABLE … OF takes PARTITION BY after the list, and the temporary form too", () => {
+  const table = roundTrip(
+    "CREATE TABLE t OF ty (\n  a WITH OPTIONS\n) PARTITION BY LIST (a)",
+  ) as CreateTable;
+  assert.deepEqual(table.partitionBy?.strategy, "list");
+  const temporary = roundTrip(
+    "CREATE TEMPORARY TABLE t OF ty PARTITION BY RANGE (a, b) ON COMMIT DROP",
+  ) as CreateTemporaryTable;
+  assert.equal(temporary.table.partitionBy?.key.length, 2);
+});
+
 test("a typed table takes neither a column type, LIKE, INHERITS nor an empty list", () => {
   for (const sql of [
     "CREATE TABLE t OF ty (a integer)",
     "CREATE TABLE t OF ty (LIKE s)",
     "CREATE TABLE t OF ty ()",
     "CREATE TABLE t OF ty INHERITS (p)",
-    "CREATE TABLE t OF ty PARTITION BY LIST (a)",
   ]) {
     assert.ok(Result.isFailure(Effect.runSync(Effect.result(dialect.parse(sql)))), sql);
   }

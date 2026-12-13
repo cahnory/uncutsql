@@ -3,6 +3,8 @@ import { Effect } from "effect";
 import { encodeError, located, make, parseError } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
+import type { IndexTerm } from "../create-index.ts";
+import { rejectAt } from "../expression/members.ts";
 import { keyword } from "../lexical.ts";
 import type { PostgresNames } from "../lexical.ts";
 import { serialSpelling, serialTypeName } from "../type-name.ts";
@@ -33,6 +35,8 @@ import type {
   CreateTemporaryTable,
   LikeOption,
   LikeOptionKind,
+  PartitionBy,
+  PartitionKeyElement,
   TableConstraint,
   TableElement,
   TableLike,
@@ -49,6 +53,7 @@ export interface ColumnDefinitionRules {
 export interface CreateTableRules {
   readonly columnConstraint: Codec<ColumnConstraint>;
   readonly columnDefinition: Codec<ColumnDefinition>;
+  readonly indexTerm: Codec<IndexTerm>;
   readonly names: PostgresNames;
   readonly tableConstraint: Codec<TableConstraint>;
 }
@@ -61,6 +66,7 @@ const words = {
   ifNotExists: phrase("IF NOT EXISTS"),
   inherits: keyword("INHERITS"),
   local: keyword("LOCAL"),
+  partitionBy: phrase("PARTITION BY"),
   storage: keyword("STORAGE"),
   table: keyword("TABLE"),
   temp: keyword("TEMP"),
@@ -291,10 +297,77 @@ const likeRule = (names: PostgresNames): Codec<TableLike> =>
     }),
   );
 
-/** Table options before the storage clauses, outside the subset. */
-const rejectedInheritance: readonly (readonly [Codec<void>, string])[] = [
-  [phrase("PARTITION BY"), "PARTITION BY"],
-];
+const partitionStrategies = [
+  ["range", keyword("RANGE")],
+  ["list", keyword("LIST")],
+  ["hash", keyword("HASH")],
+] as const;
+
+/**
+ * `PARTITION BY RANGE | LIST | HASH ( element [, …] )`, each element an index term without sort
+ * order and operator class parameters, as PostgreSQL's `part_elem` (ADR 0056 Decision 5.1).
+ */
+const partitionByRule = (term: Codec<IndexTerm>): Codec<PartitionBy> =>
+  located(
+    "PartitionBy",
+    make<PartitionBy>({
+      decode: (cursor) =>
+        Effect.gen(function* () {
+          const state = reader(cursor);
+          if ((yield* take(state, words.partitionBy)) === undefined) {
+            return yield* Effect.fail(parseError(cursor, "PARTITION BY"));
+          }
+          let strategy: PartitionBy["strategy"] | undefined;
+          for (const [name, word] of partitionStrategies) {
+            if ((yield* take(state, word)) !== undefined) {
+              strategy = name;
+              break;
+            }
+          }
+          if (strategy === undefined) {
+            return yield* rejectAt(state.cursor, "RANGE, LIST or HASH");
+          }
+          yield* need(state, openParen);
+          const key: PartitionKeyElement[] = [];
+          do {
+            const start = state.cursor;
+            const element = yield* need(state, term);
+            if (
+              element.order !== undefined ||
+              element.nulls !== undefined ||
+              element.opclassParameters !== undefined
+            ) {
+              return yield* rejectAt(
+                start,
+                "a partition key element without ASC, DESC, NULLS or operator class parameters",
+              );
+            }
+            key.push({
+              ...(element.collation === undefined ? {} : { collation: element.collation }),
+              expression: element.expression,
+              ...(element.opclass === undefined ? {} : { opclass: element.opclass }),
+            });
+          } while ((yield* take(state, comma)) !== undefined);
+          yield* need(state, closeParen);
+          return finish(state, { key, strategy });
+        }),
+      encode: (value) =>
+        Effect.gen(function* () {
+          if (
+            !partitionStrategies.some(([name]) => name === value.strategy) ||
+            !Array.isArray(value.key) ||
+            value.key.length === 0
+          ) {
+            return yield* encodeError("PARTITION BY needs RANGE, LIST or HASH and a key element");
+          }
+          const elements: string[] = [];
+          for (const element of value.key) {
+            elements.push(yield* term.encode(element));
+          }
+          return `PARTITION BY ${value.strategy.toUpperCase()} (${elements.join(", ")})`;
+        }),
+    }),
+  );
 
 /** An element of a typed table: a table constraint or `name [WITH OPTIONS] …`. */
 const typedElementRule = ({
@@ -396,9 +469,13 @@ const readInherits = (names: PostgresNames, state: Reader) =>
     return parents;
   });
 
-/** The clauses after the element list: `INHERITS`, `USING`, `WITH`, `ON COMMIT`, `TABLESPACE`. */
+/**
+ * The clauses after the element list: `INHERITS`, `PARTITION BY`, `USING`, `WITH`, `ON COMMIT`,
+ * `TABLESPACE`.
+ */
 const readTrailing = (
   names: PostgresNames,
+  partition: Codec<PartitionBy>,
   storage: StorageClauseCodecs,
   state: Reader,
   typed: boolean,
@@ -406,11 +483,11 @@ const readTrailing = (
   Effect.gen(function* () {
     // A typed table has no INHERITS clause: PostgreSQL's grammar does not take one after OF.
     const inherits = typed ? undefined : yield* readInherits(names, state);
-    yield* rejectForms(state, rejectedInheritance);
+    const partitionBy = (yield* take(state, partition))?.value;
     const clauses = yield* storage.read(state);
     const onCommit = yield* storage.readOnCommit(state);
     const tablespace = yield* storage.readTablespace(state);
-    return { ...clauses, inherits, onCommit, tablespace };
+    return { ...clauses, inherits, onCommit, partitionBy, tablespace };
   });
 
 /**
@@ -424,6 +501,7 @@ export const createTableRule = (rules: CreateTableRules): Codec<CreateTable> => 
   const element = tableElementRule(rules);
   const typedElement = typedElementRule(rules);
   const storage = storageClauseCodecs(names);
+  const partition = partitionByRule(rules.indexTerm);
   return located(
     "CreateTable",
     make<CreateTable>({
@@ -444,8 +522,8 @@ export const createTableRule = (rules: CreateTableRules): Codec<CreateTable> => 
             typedElement,
             state,
           );
-          const { inherits, onCommit, parameters, tablespace, using, withoutOids } =
-            yield* readTrailing(names, storage, state, ofType !== undefined);
+          const { inherits, onCommit, parameters, partitionBy, tablespace, using, withoutOids } =
+            yield* readTrailing(names, partition, storage, state, ofType !== undefined);
           return finish(state, {
             _tag: "CreateTable" as const,
             elements,
@@ -455,6 +533,7 @@ export const createTableRule = (rules: CreateTableRules): Codec<CreateTable> => 
             ...(ofType === undefined ? {} : { ofType }),
             ...(onCommit === undefined ? {} : { onCommit }),
             ...(parameters === undefined ? {} : { parameters }),
+            ...(partitionBy === undefined ? {} : { partitionBy }),
             ...(schema === undefined ? {} : { schema }),
             ...(tablespace === undefined ? {} : { tablespace }),
             ...(unlogged ? { unlogged: true as const } : {}),
@@ -496,6 +575,9 @@ export const createTableRule = (rules: CreateTableRules): Codec<CreateTable> => 
           }
           const clauses = [
             ...(value.inherits === undefined ? [] : [`INHERITS (${parents.join(", ")})`]),
+            ...(value.partitionBy === undefined
+              ? []
+              : [yield* partition.encode(value.partitionBy)]),
             ...(yield* storage.encode(value)),
             ...(value.onCommit === undefined ? [] : [`ON COMMIT ${value.onCommit}`]),
             ...(value.tablespace === undefined
@@ -521,6 +603,7 @@ export const temporaryTableRule = (
   const element = tableElementRule(rules);
   const typedElement = typedElementRule(rules);
   const storage = storageClauseCodecs(names);
+  const partition = partitionByRule(rules.indexTerm);
   return located(
     "CreateTemporaryTable",
     make<CreateTemporaryTable>({
@@ -547,8 +630,8 @@ export const temporaryTableRule = (
             typedElement,
             state,
           );
-          const { inherits, onCommit, parameters, tablespace, using, withoutOids } =
-            yield* readTrailing(names, storage, state, ofType !== undefined);
+          const { inherits, onCommit, parameters, partitionBy, tablespace, using, withoutOids } =
+            yield* readTrailing(names, partition, storage, state, ofType !== undefined);
           return finish(state, {
             _tag: "CreateTemporaryTable" as const,
             ...(temp ? { keyword: "TEMP" as const } : {}),
@@ -561,6 +644,7 @@ export const temporaryTableRule = (
               name,
               ...(ofType === undefined ? {} : { ofType }),
               ...(parameters === undefined ? {} : { parameters }),
+              ...(partitionBy === undefined ? {} : { partitionBy }),
               ...(schema === undefined ? {} : { schema }),
               ...(tablespace === undefined ? {} : { tablespace }),
               ...(using === undefined ? {} : { using }),

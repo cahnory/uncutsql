@@ -22,6 +22,8 @@ export const rowSecurityOption = "postgresql:rowSecurity";
 export const forceRowSecurityOption = "postgresql:forceRowSecurity";
 /** The parents of a table, in `INHERITS` order (ADR 0056 Decision 4.6). */
 export const inheritsOption = "postgresql:inherits";
+/** The strategy and key of a partitioned table (ADR 0056 Decision 5.7). */
+export const partitionByOption = "postgresql:partitionBy";
 
 /** The access method and tablespace PostgreSQL uses when none is written. */
 const defaultAccessMethod = "heap";
@@ -75,6 +77,7 @@ export const knownKeys = [
   rowSecurityOption,
   forceRowSecurityOption,
   inheritsOption,
+  partitionByOption,
 ] as const;
 
 /**
@@ -310,6 +313,26 @@ export const isTableOption = (key: string): boolean =>
 const nonEmpty = (value: SchemaValue | undefined): boolean =>
   typeof value === "string" && value !== "";
 
+const partitionTermKeys = new Set(["collation", "expression", "opclass", "opclassSchema"]);
+
+/** Whether `value` has the shape of the `postgresql:partitionBy` option: a strategy and a key of index terms. */
+export const hasPartitionByShape = (value: SchemaValue | undefined): boolean =>
+  isRecord(value) &&
+  Object.keys(value).length === 2 &&
+  (value["strategy"] === "hash" || value["strategy"] === "list" || value["strategy"] === "range") &&
+  Array.isArray(value["key"]) &&
+  value["key"].length > 0 &&
+  value["key"].every(
+    (term) =>
+      isRecord(term) &&
+      Object.keys(term).every((key) => partitionTermKeys.has(key)) &&
+      isRecord(term["expression"]) &&
+      (term["collation"] === undefined || nonEmpty(term["collation"] as SchemaValue)) &&
+      (term["opclass"] === undefined || nonEmpty(term["opclass"] as SchemaValue)) &&
+      (term["opclassSchema"] === undefined ||
+        (term["opclass"] !== undefined && nonEmpty(term["opclassSchema"] as SchemaValue))),
+  );
+
 /** Whether `value` has the shape the table property `key` is written with. */
 const hasPropertyShape = (key: string, value: SchemaValue | undefined): boolean => {
   switch (key) {
@@ -334,6 +357,8 @@ const hasPropertyShape = (key: string, value: SchemaValue | undefined): boolean 
             nonEmpty(item["schema"] as SchemaValue),
         )
       );
+    case partitionByOption:
+      return hasPartitionByShape(value);
     case ownerOption:
       return nonEmpty(value) && !isOwnerWord(value as string);
     case replicaIdentityOption:

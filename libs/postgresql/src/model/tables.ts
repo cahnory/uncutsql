@@ -30,10 +30,12 @@ import { fromDataType } from "./data-type.ts";
 import type { DataTypeError } from "./data-type.ts";
 import { dependsOnOption, indexSyntax, statisticsOption, withoutAlterOptions } from "./indexes.ts";
 import { declaredPart, parentsOf } from "./inheritance.ts";
+import { partitionBySyntax } from "./partitioning.ts";
 import { serialColumnKey } from "./serial.ts";
 import type { SerialColumns } from "./serial.ts";
 import {
   isTableOption,
+  partitionByOption,
   propertyActionsOf,
   storageParameterOf,
   tableClauses,
@@ -202,6 +204,11 @@ export const tableSyntax = (
     );
     const { parameters, tablespace, unlogged, using } = tableClauses(table.options);
     const parents = parentsOf(table);
+    const partitioned = table.options[partitionByOption];
+    const partitionBy =
+      partitioned === undefined
+        ? undefined
+        : yield* partitionBySyntax(`Table ${identity.schema}.${identity.name}`, partitioned);
     return {
       _tag: "CreateTable" as const,
       elements: [...columns, ...constraints],
@@ -211,6 +218,7 @@ export const tableSyntax = (
         : { inherits: parents.map(({ name, schema }) => ({ name, schema })) }),
       name: table.name,
       ...(parameters === undefined ? {} : { parameters: parameters.map(storageParameterOf) }),
+      ...(partitionBy === undefined ? {} : { partitionBy }),
       schema: identity.schema,
       ...(tablespace === undefined ? {} : { tablespace }),
       ...(unlogged === undefined ? {} : { unlogged }),

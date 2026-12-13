@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **37.0%**. Of 1856 forms, 670 are covered, 40 partial and 1146 missing; 1332 of 3989 probes parse.
+Coverage: **37.4%**. Of 1856 forms, 677 are covered, 39 partial and 1140 missing; 1342 of 3989 probes parse.
 
-Modelled: **31.5%**. Of 3989 probes, 1172 are modelled, 0 refused by design, 0 not modelled yet, 160 blocked by setup and 0 defects; 2657 do not parse.
+Modelled: **31.8%**. Of 3989 probes, 1181 are modelled, 0 refused by design, 0 not modelled yet, 161 blocked by setup and 0 defects; 2647 do not parse.
 
 Rejection probes: the dialect refuses 49 of 49.
 
@@ -16,7 +16,7 @@ Model defects: none.
 
 | Section | Coverage | Forms | Covered | Partial | Missing | Probes parsed | Modelled | Probes modelled | Refused by design | Not modelled yet | Blocked by setup | Defects |
 | ------- | -------- | ----- | ------- | ------- | ------- | ------------- | -------- | --------------- | ----------------- | ---------------- | ---------------- | ------- |
-| [CREATE TABLE](#create-table) | 70.9% | 43 | 30 | 1 | 12 | 66 / 91 | 65.1% | 58 / 91 | 0 | 0 | 8 | 0 |
+| [CREATE TABLE](#create-table) | 86.0% | 43 | 37 | 0 | 6 | 76 / 91 | 79.1% | 67 / 91 | 0 | 0 | 9 | 0 |
 | [CREATE TABLE: column constraints](#create-table-column-constraints) | 100.0% | 24 | 24 | 0 | 0 | 59 / 59 | 100.0% | 59 / 59 | 0 | 0 | 0 | 0 |
 | [CREATE TABLE: table constraints](#create-table-table-constraints) | 100.0% | 33 | 33 | 0 | 0 | 73 / 73 | 100.0% | 73 / 73 | 0 | 0 | 0 | 0 |
 | [CREATE TABLE AS](#create-table-as) | 100.0% | 13 | 13 | 0 | 0 | 27 / 27 | 92.3% | 25 / 27 | 0 | 0 | 2 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 7.9% | 19 | 1 | 1 | 17 | 2 / 42 | 5.3% | 1 / 42 | 0 | 0 | 1 | 0 |
 | [SQL/JSON](#sqljson) | 0.0% | 37 | 0 | 0 | 37 | 0 / 139 | 0.0% | 0 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 52.0% | 122 | 63 | 1 | 58 | 84 / 160 | 52.0% | 84 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 37.0% | 1856 | 670 | 40 | 1146 | 1332 / 3989 | 31.5% | 1172 / 3989 | 0 | 0 | 160 | 0 |
+| **All** | 37.4% | 1856 | 677 | 39 | 1140 | 1342 / 3989 | 31.8% | 1181 / 3989 | 0 | 0 | 161 | 0 |
 
 ## CREATE TABLE
 
@@ -140,12 +140,12 @@ Model defects: none.
 | [CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } STORAGE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-LIKE-OPT-STORAGE) | covered | 2 / 2 | modelled | 2 / 2 |
 | [CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } ALL](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-LIKE-OPT-ALL) | covered | 2 / 2 | modelled | 2 / 2 |
 | [CREATE TABLE … INHERITS](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-INHERITS) | covered | 3 / 3 | modelled | 3 / 3 |
-| [CREATE TABLE … PARTITION BY RANGE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-PARTITION-BY) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE TABLE … PARTITION BY LIST](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-PARTITION-BY) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE TABLE … PARTITION BY HASH](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-PARTITION-BY) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE TABLE … PARTITION BY … ( expression )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-PARTITION-BY) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE TABLE … PARTITION BY … COLLATE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-PARTITION-BY) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE TABLE … PARTITION BY … opclass](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-PARTITION-BY) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [CREATE TABLE … PARTITION BY RANGE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-PARTITION-BY) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE TABLE … PARTITION BY LIST](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-PARTITION-BY) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE TABLE … PARTITION BY HASH](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-PARTITION-BY) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE TABLE … PARTITION BY … ( expression )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-PARTITION-BY) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE TABLE … PARTITION BY … COLLATE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-PARTITION-BY) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE TABLE … PARTITION BY … opclass](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-PARTITION-BY) | covered | 2 / 2 | modelled | 2 / 2 |
 | [CREATE TABLE … USING method](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-METHOD) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE TABLE … WITH ( storage_parameter )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-WITH) | covered | 4 / 4 | modelled | 4 / 4 |
 | [CREATE TABLE … WITHOUT OIDS](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-WITHOUT-OIDS) | covered | 1 / 1 | modelled | 1 / 1 |
@@ -156,7 +156,7 @@ Model defects: none.
 | [CREATE TABLE … with every trailing clause](https://www.postgresql.org/docs/18/sql-createtable.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [CREATE TABLE … OF type_name](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-TYPE-NAME) | covered | 2 / 2 | not modelled | 0 / 2 |
 | [CREATE TABLE … OF type_name ( column WITH OPTIONS … )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-TYPE-NAME) | covered | 5 / 5 | not modelled | 0 / 5 |
-| [CREATE TABLE … OF type_name … with trailing clauses](https://www.postgresql.org/docs/18/sql-createtable.html) | partial | 1 / 2 | not modelled | 0 / 2 |
+| [CREATE TABLE … OF type_name … with trailing clauses](https://www.postgresql.org/docs/18/sql-createtable.html) | covered | 2 / 2 | not modelled | 0 / 2 |
 | [CREATE TABLE … PARTITION OF … FOR VALUES IN](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARTITION) | missing | 0 / 3 | not modelled | 0 / 3 |
 | [CREATE TABLE … PARTITION OF … FOR VALUES FROM … TO](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARTITION) | missing | 0 / 3 | not modelled | 0 / 3 |
 | [CREATE TABLE … PARTITION OF … FOR VALUES WITH ( MODULUS … REMAINDER … )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARTITION) | missing | 0 / 1 | not modelled | 0 / 1 |
@@ -166,16 +166,6 @@ Model defects: none.
 
 <details><summary>Probes not parsed yet</summary>
 
-- CREATE TABLE … PARTITION BY RANGE: `CREATE TABLE rel_t (a integer) PARTITION BY RANGE (a)`
-- CREATE TABLE … PARTITION BY RANGE: `CREATE TABLE rel_t (a integer, b text) PARTITION BY RANGE (a, b)`
-- CREATE TABLE … PARTITION BY LIST: `CREATE TABLE rel_t (a integer) PARTITION BY LIST (a)`
-- CREATE TABLE … PARTITION BY HASH: `CREATE TABLE rel_t (a integer) PARTITION BY HASH (a)`
-- CREATE TABLE … PARTITION BY … ( expression ): `CREATE TABLE rel_t (a integer) PARTITION BY RANGE ((a + 1))`
-- CREATE TABLE … PARTITION BY … ( expression ): `CREATE TABLE rel_t (b text) PARTITION BY LIST (lower(b))`
-- CREATE TABLE … PARTITION BY … COLLATE: `CREATE TABLE rel_t (b text) PARTITION BY RANGE (b COLLATE "C")`
-- CREATE TABLE … PARTITION BY … opclass: `CREATE TABLE rel_t (b text) PARTITION BY LIST (b text_pattern_ops)`
-- CREATE TABLE … PARTITION BY … opclass: `CREATE TABLE rel_t (b text) PARTITION BY RANGE (b COLLATE "C" text_pattern_ops)`
-- CREATE TABLE … OF type_name … with trailing clauses: `CREATE TABLE rel_t OF rel_ty PARTITION BY LIST (a)`
 - CREATE TABLE … PARTITION OF … FOR VALUES IN: `CREATE TABLE rel_t PARTITION OF rel_lp FOR VALUES IN (1)`
 - CREATE TABLE … PARTITION OF … FOR VALUES IN: `CREATE TABLE rel_t PARTITION OF rel_lp FOR VALUES IN (1, 2, 3)`
 - CREATE TABLE … PARTITION OF … FOR VALUES IN: `CREATE TABLE rel_t PARTITION OF rel_lp FOR VALUES IN (NULL)`
@@ -203,6 +193,7 @@ Model defects: none.
 - CREATE TABLE … OF type_name ( column WITH OPTIONS … ): `CREATE TABLE rel_t OF rel_ty (a WITH OPTIONS)` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:23, found "(a integer, b te"
 - CREATE TABLE … OF type_name ( column WITH OPTIONS … ): `CREATE TABLE rel_t OF rel_ty (PRIMARY KEY (a))` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:23, found "(a integer, b te"
 - CREATE TABLE … OF type_name ( column WITH OPTIONS … ): `CREATE TABLE rel_t OF rel_ty (a WITH OPTIONS PRIMARY KEY, CHECK (b <> ''))` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:23, found "(a integer, b te"
+- CREATE TABLE … OF type_name … with trailing clauses: `CREATE TABLE rel_t OF rel_ty PARTITION BY LIST (a)` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:23, found "(a integer, b te"
 - CREATE TABLE … OF type_name … with trailing clauses: `CREATE TEMP TABLE rel_t OF rel_ty USING heap WITH (fillfactor = 70) ON COMMIT DROP TABLESPACE pg_default` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:23, found "(a integer, b te"
 
 </details>

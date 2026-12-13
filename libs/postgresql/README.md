@@ -65,6 +65,18 @@ To apply those migrations, also install
   `UnsupportedTableOption`, naming the table, the column or constraint and the property `local`;
   re-create the table and migrate its data. A column order that adding a column to a parent cannot
   give is refused too.
+- **Partitioned tables**: `CREATE TABLE … PARTITION BY RANGE | LIST | HASH (key, …)`, also temporary,
+  where a key element is a column, an expression or a function call, with `COLLATE` and an operator
+  class. PostgreSQL's checks are mirrored with its messages: a key on a missing, generated or
+  system column, a constant or a non-immutable expression, a `PRIMARY KEY`, `UNIQUE` or `EXCLUDE`
+  constraint that lacks a key column (or whose key has an expression), `ADD … USING INDEX`,
+  `DROP COLUMN` or `ALTER COLUMN TYPE` of a key column, `INHERITS` with `PARTITION BY`, a
+  partitioned parent, and the properties a partitioned table cannot have (`UNLOGGED`,
+  `SET LOGGED`, storage parameters, `CLUSTER ON`, `NO INHERIT` constraints). `generate` writes a
+  new partitioned table with its key in `CREATE TABLE`; a changed strategy or key, or a table that
+  becomes partitioned or stops being, is refused with `UnsupportedTableOption`, naming the table
+  and the property `postgresql:partitionBy`. Partitions (`PARTITION OF`, `ATTACH PARTITION`) and
+  the indexes of partitioned tables are not supported yet.
 - **`CREATE TABLE … LIKE source [{ INCLUDING | EXCLUDING } option …]`**, anywhere among the columns
   and constraints, with every option (`COMMENTS`, `COMPRESSION`, `CONSTRAINTS`, `DEFAULTS`,
   `GENERATED`, `IDENTITY`, `INDEXES`, `STATISTICS`, `STORAGE`, `ALL`). The copy is what PostgreSQL
@@ -74,7 +86,7 @@ To apply those migrations, also install
   temporary table, or a view (its result columns). A missing source, an index or sequence, a column
   written twice and a second primary key are refused as PostgreSQL refuses them. The source's
   collation is not kept for a view column.
-- **Typed tables** (`CREATE TABLE … OF type`, `ALTER TABLE … OF`, `NOT OF`) parse and are refused with `NotModelledYet` until composite types exist; `OF … PARTITION BY` does not parse yet.
+- **Typed tables** (`CREATE TABLE … OF type`, `ALTER TABLE … OF`, `NOT OF`) parse and are refused with `NotModelledYet` until composite types exist; `OF … PARTITION BY` parses.
 - **Column `STORAGE` and `COMPRESSION`** in `CREATE TABLE` and `ADD COLUMN`, and
   `ALTER COLUMN … SET STORAGE | SET COMPRESSION | SET STATISTICS | SET (n_distinct …) | RESET (…)`.
   They are part of the column in the model and are checked as PostgreSQL checks them (a storage the
@@ -454,7 +466,7 @@ Limits:
 
 **Not supported yet** (rejected with a message naming the form): domains, composite, range and table
 row types and other user-defined types,
-event triggers, indexes on materialized views, partitioned,
+event triggers, indexes on materialized views, partitions and the indexes of partitioned tables,
 unlogged tables, other forms of temporary tables (see **Session and data statements** above),
 function languages other than `sql` and `plpgsql`,
 `VARIADIC` and polymorphic arguments, row types in functions, `CREATE PROCEDURE`,

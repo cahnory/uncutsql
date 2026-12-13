@@ -178,7 +178,7 @@ Status: done. PGT-07-1 recorded ADR 0056 Decisions 4.6, 4.7 and 6.7; PGT-07-2 pa
 
 ### PGT-08 — Partitions and partitioned indexes
 
-Status: PGT-08-1 recorded ADR 0056 Decisions 5.7 to 5.11 (model keys, clones, partition refusals, temporary trees, ATTACH cost and driver) and the keys in libs/postgresql/DEVELOPMENT.md ("Partitions").
+Status: PGT-08-1 recorded ADR 0056 Decisions 5.7 to 5.11 (model keys, clones, partition refusals, temporary trees, ATTACH cost and driver) and the keys in libs/postgresql/DEVELOPMENT.md ("Partitions"). PGT-08-2 parses, replays and writes back `PARTITION BY` with PostgreSQL's key and partitioned-table refusals, and `generate` writes new partitioned tables and refuses a changed strategy or key (libs/postgresql/DEVELOPMENT.md, "Partitioned tables").
 
 - [ ] `PARTITION BY RANGE | LIST | HASH` with columns, expressions, `COLLATE` and operator classes; unique and primary keys checked against the key (Decision 5.1).
 - [ ] `CREATE TABLE … PARTITION OF … FOR VALUES IN | FROM … TO | WITH (MODULUS, REMAINDER)` and `DEFAULT`, with `column WITH OPTIONS`, table constraints, trailing clauses, sub-partitioning, temporary partitions of a temporary parent; bound checks for literal bounds (Decisions 5.2, 5.3).

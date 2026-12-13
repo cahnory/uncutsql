@@ -143,6 +143,24 @@ const queries = {
     WHERE t.tgisinternal AND ${userSchema("n.nspname")}
     GROUP BY 1, 2, 3, 4
     ORDER BY 1, 2, 3, 4`,
+  // The partition key of each partitioned table (ADR 0056 Decision 5.7): strategy, the column of
+  // each key element (null for an expression), the expressions as PostgreSQL deparses them, and the
+  // collation and operator class of each element.
+  partitioned: `
+    SELECT n.nspname AS schema, c.relname AS "table", p.partstrat AS strategy,
+      (SELECT array_agg(a.attname::text ORDER BY k.position) FROM unnest(p.partattrs::int2[])
+        WITH ORDINALITY k(attnum, position)
+        LEFT JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = k.attnum) AS columns,
+      pg_get_expr(p.partexprs, p.partrelid) AS expressions,
+      (SELECT array_agg(coalesce(o.collname::text, '-') ORDER BY k.position) FROM unnest(p.partcollation::oid[])
+        WITH ORDINALITY k(oid, position) LEFT JOIN pg_collation o ON o.oid = k.oid) AS collations,
+      (SELECT array_agg(o.opcname::text ORDER BY k.position) FROM unnest(p.partclass::oid[])
+        WITH ORDINALITY k(oid, position) JOIN pg_opclass o ON o.oid = k.oid) AS "operatorClasses"
+    FROM pg_partitioned_table p
+    JOIN pg_class c ON c.oid = p.partrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE ${userSchema("n.nspname")}
+    ORDER BY 1, 2`,
   relations: `
     SELECT n.nspname AS schema, c.relname AS name, c.relkind AS kind,
       c.relpersistence AS persistence

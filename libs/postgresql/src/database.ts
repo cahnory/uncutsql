@@ -287,6 +287,17 @@ import { likeChecks, likeColumns, likeFlags, likeIndexes } from "./model/like.ts
 import type { LikeCopy, LikeResult } from "./model/like.ts";
 import { dropNamespace } from "./model/namespace-changes.ts";
 import { namespaceStatement } from "./model/namespaces.ts";
+import {
+  isPartitioned,
+  keyColumnProblem,
+  keyedConstraintProblem,
+  noInheritProblem,
+  partitionedProperties,
+  partitionedSetProblem,
+  partitionKeyModel,
+  partitionProblem,
+} from "./model/partitioning.ts";
+import type { PartitionProblem } from "./model/partitioning.ts";
 import { cteQuery } from "./model/query-nodes.ts";
 import {
   createTableInsert,
@@ -310,6 +321,7 @@ import {
   alteredTableOptions,
   clusterOnOption,
   movedByAll,
+  partitionByOption,
   replicaIdentityOption,
   tableOptionsOf,
   unloggedOption,
@@ -2054,6 +2066,13 @@ const replay = (
           );
           return undefined;
         }
+        if (!detaching && isPartitioned(table)) {
+          refused(identity, verb, {
+            code: "IncompatibleChange",
+            reason: `cannot inherit from partitioned table ${name}`,
+          });
+          return undefined;
+        }
         uses.relation(parent);
         found.push(table);
       }
@@ -2238,6 +2257,50 @@ const replay = (
       );
       return true;
     };
+    /**
+     * The options of a new table: its properties and, when it is partitioned, its key, after the
+     * checks of PostgreSQL on both (ADR 0056 Decisions 5.1 and 5.9). A refusal is reported and gives
+     * `undefined`.
+     */
+    const newTableOptions = (
+      statement: CreateTable,
+      identity: TableIdentity,
+      label: string,
+      table: DatabaseTable,
+      copied: readonly DatabaseIndex[],
+    ): DatabaseTable["options"] | undefined => {
+      const refuse = (reason: string, code = "IncompatibleChange", column?: string) => {
+        report(identity, code, `CREATE TABLE ${label}: ${reason}`, column);
+        return undefined;
+      };
+      const { partitionBy } = statement;
+      if (partitionBy !== undefined && statement.inherits !== undefined) {
+        return refuse("cannot create partitioned table as inheritance child");
+      }
+      const wanted =
+        partitionBy === undefined ? { properties: statement } : partitionedProperties(statement);
+      if ("refusal" in wanted) {
+        return refuse(wanted.refusal.reason, wanted.refusal.code);
+      }
+      const properties = tableOptionsOf(wanted.properties);
+      if ("refusal" in properties) {
+        return refuse(properties.refusal);
+      }
+      if (partitionBy === undefined) {
+        return properties.options;
+      }
+      const key = partitionKeyModel(partitionBy, table, (expression) =>
+        calls(identity, "partition key", `the partition key of table ${label}`, expression),
+      );
+      if ("problem" in key) {
+        return refuse(key.problem.reason, key.problem.code, key.problem.column);
+      }
+      const options = { ...properties.options, [partitionByOption]: key.value };
+      const refused =
+        noInheritProblem({ ...table, options }) ??
+        keyedConstraintProblem({ ...table, options }, copied);
+      return refused === undefined ? options : refuse(refused.reason, refused.code, refused.column);
+    };
     const createTable = (statement: CreateTable) => {
       const identity = relationIdentity(statement.schema, statement.name);
       if (refuseTypedTable(statement, identity, `${identity.schema}.${identity.name}`)) {
@@ -2271,16 +2334,17 @@ const replay = (
         );
         return;
       }
-      const properties = tableOptionsOf(statement);
-      if ("refusal" in properties) {
-        report(
-          identity,
-          "IncompatibleChange",
-          `CREATE TABLE ${identity.schema}.${identity.name}: ${properties.refusal}`,
-        );
+      const options = newTableOptions(
+        statement,
+        identity,
+        `${identity.schema}.${identity.name}`,
+        table,
+        modelled.likes.flatMap((item) => item.indexes.map(({ index }) => index)),
+      );
+      if (options === undefined) {
         return;
       }
-      table = { ...table, options: properties.options };
+      table = { ...table, options };
       if (statement.inherits !== undefined) {
         const verb = `CREATE TABLE ${identity.schema}.${identity.name}`;
         const parents = parentTables(identity, verb, statement.inherits);
@@ -3068,6 +3132,22 @@ const replay = (
         relations.set(tableKey(target), { ...table, options });
         return;
       }
+      if (
+        isPartitioned(table) &&
+        (action._tag === "SetParameters" || action._tag === "ResetParameters")
+      ) {
+        // A table without a toast table keeps no `toast.` parameter: PostgreSQL accepts them and stores nothing.
+        const refusal =
+          action._tag === "SetParameters"
+            ? partitionedSetProblem(action.parameters)
+            : action.parameters.some((item) => item.value !== undefined)
+              ? partitionProblem("RESET must not include values for parameters")
+              : undefined;
+        if (refusal !== undefined) {
+          refused(target, verb, refusal);
+        }
+        return;
+      }
       const next = alteredTableOptions(table.options, action);
       if ("refusal" in next) {
         refused(target, verb, { code: "IncompatibleChange", reason: next.refusal });
@@ -3159,6 +3239,13 @@ const replay = (
       if (table === undefined) {
         return;
       }
+      if (action._tag === "Inherit" && isPartitioned(table)) {
+        refused(target, verb, {
+          code: "IncompatibleChange",
+          reason: "cannot change inheritance of partitioned table",
+        });
+        return;
+      }
       const found = parentTables(target, verb, [action.parent], action._tag === "NoInherit");
       if (found === undefined) {
         return;
@@ -3173,7 +3260,9 @@ const replay = (
           relations.set(key, detachedFromParent(table, parent));
         } else {
           refuse(
-            `relation ${parentLabel} is not a parent of relation ${JSON.stringify(target.name)}`,
+            isPartitioned(parent)
+              ? `relation ${JSON.stringify(target.name)} is not a partition of relation ${parentLabel}`
+              : `relation ${parentLabel} is not a parent of relation ${JSON.stringify(target.name)}`,
           );
         }
         return;
@@ -3191,6 +3280,62 @@ const replay = (
           relations.set(key, attached.table);
         }
       }
+    };
+    /**
+     * What PostgreSQL refuses on a partitioned table (ADR 0056 Decisions 5.1 and 5.9): properties and
+     * constraints it cannot have, and a change to a column of the key. Reports it and returns whether it did.
+     */
+    const refusedByPartitioning = (statement: AlterTable, action: AlterTableStatementAction) => {
+      const target = relationIdentity(statement.schema, statement.table);
+      const table = relations.get(tableKey(target));
+      if (table === undefined || !isPartitioned(table)) {
+        return false;
+      }
+      const quoted = JSON.stringify(table.name);
+      const refusal = ((): PartitionProblem | undefined => {
+        switch (action._tag) {
+          case "SetPersistence":
+            return partitionProblem(
+              `ALTER action SET ${action.persistence} cannot be performed on relation ${quoted}`,
+              "WrongObjectKind",
+            );
+          case "ClusterOn":
+          case "SetWithoutCluster":
+            return partitionProblem("cannot mark index clustered in partitioned table");
+          case "AddConstraintUsingIndex":
+            return partitionProblem(
+              "ALTER TABLE / ADD CONSTRAINT USING INDEX is not supported on partitioned tables",
+            );
+          case "DropColumn":
+            return keyColumnProblem(table, action.column, "drop");
+          case "AlterColumnType":
+            return keyColumnProblem(table, action.column, "alter");
+          case "AddColumn": {
+            const added = {
+              constraints: action.column.constraints.map(columnConstraintModel),
+              dataType: {} as DatabaseColumn["dataType"],
+              key: action.column.name,
+              name: action.column.name,
+            };
+            const next = { ...table, columns: [...table.columns, added] };
+            return noInheritProblem(next) ?? keyedConstraintProblem(next);
+          }
+          case "AddConstraint": {
+            const next = {
+              ...table,
+              constraints: [...(table.constraints ?? []), tableConstraintModel(action.constraint)],
+            };
+            return noInheritProblem(next) ?? keyedConstraintProblem(next);
+          }
+          default:
+            return undefined;
+        }
+      })();
+      if (refusal === undefined) {
+        return false;
+      }
+      refused(target, `ALTER TABLE ${target.schema}.${target.name} ${actionText(action)}`, refusal);
+      return true;
     };
     /**
      * What PostgreSQL refuses on the named table of an `ALTER TABLE` because of inheritance (ADR 0056
@@ -3950,7 +4095,7 @@ const replay = (
         const mark = diagnostics.length;
         const known = new Set(failed);
         const pre = relations.get(key);
-        if (!refusedByInheritance(statement, action)) {
+        if (!refusedByPartitioning(statement, action) && !refusedByInheritance(statement, action)) {
           alterAction(statement, action, before);
           if (diagnostics.slice(mark).every((item) => item.code === "NameTooLong")) {
             descend(statement, action, pre, before);
@@ -4255,9 +4400,9 @@ const replay = (
           );
         }
       }
-      const properties = tableOptionsOf(definition);
-      if ("refusal" in properties) {
-        report(identity, "IncompatibleChange", `CREATE TABLE ${label}: ${properties.refusal}`);
+      const copied = modelled.likes.flatMap((item) => item.indexes.map(({ index }) => index));
+      const options = newTableOptions(definition, identity, label, modelled.table, copied);
+      if (options === undefined) {
         return;
       }
       if (definition.inherits !== undefined) {
@@ -4267,11 +4412,10 @@ const replay = (
           `Temporary table ${label}: INHERITS of a temporary table is not supported yet`,
         );
       }
-      const copied = modelled.likes.flatMap((item) => item.indexes.map(({ index }) => index));
       const table = {
         ...modelled.table,
         ...(copied.length === 0 ? {} : { indexes: copied }),
-        options: properties.options,
+        options,
       };
       if (foreignKeyReferences(table).length) {
         report(
