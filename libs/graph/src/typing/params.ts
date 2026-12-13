@@ -232,7 +232,11 @@ type Conflicts<E> = {
   > extends { scalar: infer S }
     ? Ordered<S> extends [infer A extends string, infer B extends string, ...string[]]
       ? `✗ param '${N}' is used as ${A} and as ${B}`
-      : never
+      : [Extract<E, { list: true; name: N }>] extends [never]
+        ? never
+        : [Exclude<Extract<E, { name: N }>, { list: true }>] extends [never]
+          ? never
+          : `✗ param '${N}' is used as a list and as a single value`
     : never;
 }[E extends { name: infer Name extends string } ? Name : never];
 

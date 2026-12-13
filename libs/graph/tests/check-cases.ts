@@ -340,6 +340,16 @@ export const queryCases: readonly (readonly [unknown, readonly (readonly [string
     [["p.select.x.in.0", "✗ cannot infer the type of 'a': both operands are params"]],
   ],
   [
+    {
+      u: {
+        from: "users",
+        select: { id: "id" },
+        where: { and: [{ in: ["id", { param: "x" }] }, { eq: ["id", { param: "x" }] }] },
+      },
+    },
+    [["u.where.and.1.eq.1.param", "✗ param 'x' is used as a list and as a single value"]],
+  ],
+  [
     { p: { from: "posts", select: { x: { in: ["likes"] } } } },
     [
       [
