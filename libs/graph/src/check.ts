@@ -116,7 +116,7 @@ type Expectation =
 
 const expected: Record<Expectation, string> = {
   boolean: "a boolean",
-  field: "a single value or a node",
+  field: "a value, a set of values or a node",
   known:
     "a boolean that is never unknown (NOT unknown stays unknown, the NULL rows would be dropped): compare with isDistinct/isNotDistinct or test isNull",
   number: "a number",
@@ -161,6 +161,7 @@ const describe = (result: Result) =>
 const fits = (result: Result, expectation: Expectation): boolean => {
   switch (expectation) {
     case "field":
+      return result.kind === "value";
     case "value":
       return result.kind === "value" && !result.many;
     case "boolean":

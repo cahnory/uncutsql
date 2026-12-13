@@ -26,7 +26,7 @@ export type Shape =
       readonly many: boolean;
       readonly nullable: boolean;
     }
-  | { readonly kind: "value"; readonly type: ValueType };
+  | { readonly kind: "value"; readonly many?: true; readonly type: ValueType };
 
 /**
  * What a scope's row is when compiling: a SQL alias of the statement, or a row the run already
@@ -76,6 +76,8 @@ interface Source {
   readonly conds: readonly string[];
   readonly env: Env;
   readonly items: readonly string[];
+  /** The rows the walk went through, in order (a node's own rows have none). */
+  readonly rows?: readonly { readonly alias: string; readonly table: string | null }[];
 }
 
 /** One compiled sort key. */
@@ -161,16 +163,24 @@ export class Compiler {
     let scopeEnv = env;
     const items: string[] = [];
     const conds: string[] = [];
+    const rows: { readonly alias: string; readonly table: string | null }[] = [];
     for (const hop of resolution.hops) {
       const next = this.hop(hop, current, items, conds, scopeEnv);
       current = next.row;
       scopeEnv = next.env;
+      if ("alias" in next.row && hop.kind !== "new") {
+        rows.push({
+          alias: next.row.alias,
+          table: hop.kind === "node" ? hop.inner.table : hop.table,
+        });
+      }
     }
     return {
       alias: current !== undefined && "alias" in current ? current.alias : undefined,
       conds,
       env: scopeEnv,
       items,
+      rows,
     };
   }
 
@@ -458,6 +468,10 @@ export class Compiler {
   /** The JSON object of a selection, its fields read in `scope` (the row is in `env`). */
   object(select: Readonly<Record<string, Expr>> | null, scope: Scope, env: Env): string {
     const entries = Object.entries(select ?? {}).flatMap(([alias, field]) => {
+      if (field.kind === "ref" && this.isValueSet(field, scope)) {
+        const array = this.valuesJson(field.path, field, scope, env);
+        return [literal(alias), this.dialect === "sqlite" ? `json(${array})` : array];
+      }
       const value =
         field.kind === "node"
           ? this.nodeJson(field, scope, `${scope.id}/$${alias}`, env)
@@ -467,6 +481,45 @@ export class Compiler {
     return this.dialect === "sqlite"
       ? `json_object(${entries.join(", ")})`
       : `json_build_object(${entries.join(", ")})`;
+  }
+
+  private isValueSet(field: Expr, scope: Scope): boolean {
+    const type = this.checker.typeOf(field, scope, []);
+    return type.kind === "value" && type.many;
+  }
+
+  /**
+   * A set of values as a JSON array, in the order of the walk: by the key of each row it goes
+   * through, first hop first (the order of strings depends on each engine's collation, a key's
+   * does not). Rows without a key add the value itself.
+   */
+  private valuesJson(path: string, field: Expr, scope: Scope, env: Env): string {
+    const resolution = this.checker.resolve(path, scope, []);
+    const source = this.walk(resolution, env);
+    const { end } = resolution;
+    const value =
+      end.kind === "column"
+        ? `${source.alias}.${quote(end.name)}`
+        : end.kind === "field"
+          ? this.expr(end.expr, end.scope, source.env)
+          : "NULL";
+    const keyed = (source.rows ?? []).map(({ alias, table }) => ({
+      alias,
+      key: this.checker.schema.tables[table ?? ""]?.keys[0],
+    }));
+    const keys: readonly Key[] = [
+      ...keyed.flatMap(({ alias, key }) =>
+        (key ?? []).map((name): Key => ({ direction: "ASC", sql: `${alias}.${quote(name)}` })),
+      ),
+      ...(keyed.every(({ key }) => key !== undefined) && keyed.length > 0
+        ? []
+        : [{ direction: "ASC" as const, sql: value }]),
+    ];
+    const item = this.embed(value, field, scope);
+    const rows = `${from(source.items)}${where(source.conds)}`;
+    return this.dialect === "sqlite"
+      ? `(SELECT json_group_array(${item}${orderBy(keys)})${rows})`
+      : `(SELECT COALESCE(json_agg(${item}${orderBy(keys)}), '[]'::json)${rows})`;
   }
 
   /**
@@ -545,6 +598,9 @@ export class Compiler {
         const json = this.nodeJson(field, inner.scope, `${inner.scope.id}/$${name}`, rows.env);
         return `${json} AS ${quote(name)}`;
       }
+      if (field.kind === "ref" && this.isValueSet(field, inner.scope)) {
+        return `${this.valuesJson(field.path, field, inner.scope, rows.env)} AS ${quote(name)}`;
+      }
       const value = this.embed(this.expr(field, inner.scope, rows.env), field, inner.scope);
       return `${this.dialect === "postgresql" ? `to_json(${value})` : value} AS ${quote(name)}`;
     });
@@ -595,6 +651,7 @@ export const shapeOf = (
         alias,
         {
           kind: "value",
+          ...(type.kind === "value" && type.many ? { many: true as const } : {}),
           type: type.kind === "value" ? type.type : { nullable: true, scalar: "unknown" },
         },
       ];

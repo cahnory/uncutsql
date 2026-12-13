@@ -11,11 +11,15 @@ export const queryCases: readonly (readonly [unknown, readonly (readonly [string
     ],
   ],
   [
-    { p: { from: "posts", select: { x: "comments/message" } } },
+    { p: { from: "posts", select: { x: "author" } } },
+    [["p.select.x", "✗ 'author': got a row, expected a value, a set of values or a node"]],
+  ],
+  [
+    { p: { from: "posts", select: { x: { eq: ["comments/message", { value: "a" }] } } } },
     [
       [
-        "p.select.x",
-        "✗ 'comments/message': got a set of string (the path crosses a 'many' relation), expected a single value or a node",
+        "p.select.x.eq.0",
+        "✗ 'comments/message': got a set of string (the path crosses a 'many' relation), expected a single value",
       ],
     ],
   ],

@@ -132,6 +132,14 @@ const bump = profiled.mutation({
 });
 assertType<Equal<ParamsOf<typeof bump>, { author: UserId; likes: bigint }>>();
 
+// A set of values as a field: an array, its items nullable when the values are.
+const sets = db.query({
+  posts: { from: "posts", select: { ids: "comments/id", parents: "comments/parent_id" } },
+});
+assertType<
+  Equal<ResultOf<typeof sets>, { posts: { ids: number[]; parents: (number | null)[] }[] }>
+>();
+
 // A where that fixes a whole key gives one row or null.
 const byKey = db.query({
   byEmail: {

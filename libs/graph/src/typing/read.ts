@@ -688,7 +688,7 @@ export type Expectation =
 
 type Expected = {
   boolean: "a boolean";
-  field: "a single value or a node";
+  field: "a value, a set of values or a node";
   known: "a boolean that is never unknown (NOT unknown stays unknown, the NULL rows would be dropped): compare with isDistinct/isNotDistinct or test isNull";
   number: "a number";
   ordered: "a single value that can be sorted (json cannot)";
@@ -714,41 +714,45 @@ type Describe<R> =
         : "a row"
       : "an invalid expression";
 
-type Fits<R, E extends Expectation> = E extends "field" | "value"
-  ? R extends Value<Scalar, boolean, false, unknown>
+type Fits<R, E extends Expectation> = E extends "field"
+  ? R extends Value<Scalar, boolean, boolean, unknown>
     ? true
     : false
-  : E extends "boolean"
-    ? R extends Value<"boolean" | "unknown" | "null", boolean, false, unknown>
+  : E extends "value"
+    ? R extends Value<Scalar, boolean, false, unknown>
       ? true
       : false
-    : E extends "known"
-      ? R extends Value<"boolean" | "unknown", false, false, unknown>
+    : E extends "boolean"
+      ? R extends Value<"boolean" | "unknown" | "null", boolean, false, unknown>
         ? true
         : false
-      : E extends "number"
-        ? R extends Value<"number" | "unknown", boolean, false, unknown>
+      : E extends "known"
+        ? R extends Value<"boolean" | "unknown", false, false, unknown>
           ? true
           : false
-        : E extends "string"
-          ? R extends Value<"string" | "unknown", boolean, false, unknown>
+        : E extends "number"
+          ? R extends Value<"number" | "unknown", boolean, false, unknown>
             ? true
             : false
-          : E extends "ordered"
-            ? R extends Value<Exclude<Scalar, "json">, boolean, false, unknown>
+          : E extends "string"
+            ? R extends Value<"string" | "unknown", boolean, false, unknown>
               ? true
               : false
-            : E extends "values"
-              ? R extends Value<Scalar, boolean, true, unknown>
+            : E extends "ordered"
+              ? R extends Value<Exclude<Scalar, "json">, boolean, false, unknown>
                 ? true
                 : false
-              : E extends "set"
-                ? R extends Rows<Scope, true, boolean> | Value<Scalar, boolean, true, unknown>
+              : E extends "values"
+                ? R extends Value<Scalar, boolean, true, unknown>
                   ? true
                   : false
-                : R extends Rows<Scope, boolean, boolean>
-                  ? true
-                  : false;
+                : E extends "set"
+                  ? R extends Rows<Scope, true, boolean> | Value<Scalar, boolean, true, unknown>
+                    ? true
+                    : false
+                  : R extends Rows<Scope, boolean, boolean>
+                    ? true
+                    : false;
 
 type MismatchText<R, E extends Expectation> = `got ${Describe<R>}, expected ${Expected[E]}`;
 export type Mismatch<R, E extends Expectation> = `✗ ${MismatchText<R, E>}`;
@@ -1148,8 +1152,12 @@ export type ResultOfField<X, S extends Scope, Id extends string> = X extends { f
       ? RowOf<X, Inner>[]
       : RowOf<X, Inner> | (N extends true ? null : never)
     : never
-  : TypeOf<X, S> extends Value<infer V, infer N, boolean, unknown, infer Ts>
-    ? (unknown extends Ts ? TsOf<V> : Ts) | (N extends true ? null : never)
+  : TypeOf<X, S> extends Value<infer V, infer N, infer M, unknown, infer Ts>
+    ? (unknown extends Ts ? TsOf<V> : Ts) | (N extends true ? null : never) extends infer Item
+      ? M extends true
+        ? Item[]
+        : Item
+      : never
     : never;
 
 export type RowOf<X, Inner extends Scope> = X extends { select: infer Sel }

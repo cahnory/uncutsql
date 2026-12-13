@@ -307,6 +307,12 @@ const decodeValue = (value: unknown, shape: Shape, problems: Problem[], path: st
       ? (value as unknown[]).map((row, index) => fields(row, `${prefix}${index}.`))
       : fields(value, prefix);
   }
+  if (shape.many === true) {
+    const { many: _, ...item } = shape;
+    return (value as unknown[]).map((element, index) =>
+      decodeValue(element, item, problems, `${path}.${index}`),
+    );
+  }
   if (shape.type.read !== undefined) {
     return decodeRead(value, shape.type.read, shape, problems, path);
   }
@@ -346,7 +352,7 @@ const decodeRow = (
       const json =
         dialect === "sqlite" &&
         typeof value === "string" &&
-        (field.kind === "object" || field.type.scalar === "json");
+        (field.kind === "object" || field.many === true || field.type.scalar === "json");
       return [
         alias,
         decodeValue(json ? JSON.parse(value) : value, field, problems, `${path}${alias}`),

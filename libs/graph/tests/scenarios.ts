@@ -258,6 +258,48 @@ export const scenario = async (executor: GraphExecutor, schema: GraphSchema): Pr
     },
   );
 
+  // A set of values as a field: an array in the order of the walk (each row's key), on both
+  // databases; read as rows (one root node) and inside the JSON object (two root fields).
+  const values = {
+    postList: {
+      from: "posts",
+      orderBy: [{ asc: "id" }],
+      select: {
+        authors: "comments/author/first_name",
+        commentIds: "comments/id",
+        id: "id",
+        parentIds: "comments/parent_id",
+      },
+    },
+  };
+  assert.deepEqual(await read(executor, schema, { ...values, nbPosts: { count: "posts" } }), {
+    nbPosts: 2,
+    postList: [
+      { authors: ["Ada", "Bob"], commentIds: [1, 2], id: 1, parentIds: [null, 1] },
+      { authors: ["Ada"], commentIds: [3], id: 2, parentIds: [null] },
+    ],
+  });
+  assert.deepEqual(
+    await read(executor, schema, {
+      postList: {
+        from: "posts",
+        orderBy: [{ asc: "id" }],
+        select: {
+          authors: "comments/author/first_name",
+          commentIds: "comments/id",
+          id: "id",
+          parentIds: "comments/parent_id",
+        },
+      },
+    }),
+    {
+      postList: [
+        { authors: ["Ada", "Bob"], commentIds: [1, 2], id: 1, parentIds: [null, 1] },
+        { authors: ["Ada"], commentIds: [3], id: 2, parentIds: [null] },
+      ],
+    },
+  );
+
   // An integer beyond 2^53 (SQLite INTEGER is 64-bit) is refused when read, never rounded.
   if (executor.dialect === "sqlite") {
     const big = "9007199254740993";
