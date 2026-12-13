@@ -29,7 +29,7 @@ import type { IdentityColumnConstraint, SequenceOption } from "../codecs/create-
 import type { Expression } from "../codecs/expression/types.ts";
 import type { TypeName } from "../codecs/type-name.ts";
 import { fromDatabaseSchema } from "../database.ts";
-import { plainIndexProperties } from "../model/alter-index.ts";
+import { indexUsesColumn, keyUsesColumn, plainIndexProperties } from "../model/alter-index.ts";
 import {
   collateKind,
   columnConstraintSyntax,
@@ -2535,10 +2535,14 @@ export const lowerMigration = (
         }
         // A key whose index properties differ keeps its index: `ALTER INDEX` changes them.
         if (isKeyConstraint(item)) {
+          // A retype rebuilds the index, which loses its extension dependency: write it again.
+          const rebuilt = [...(retyped.get(newKey) ?? [])].some((column) =>
+            keyUsesColumn(entry, column),
+          );
           for (const statement of indexAlterations(
             newId.schema!,
             nameOf(item),
-            keyPropertiesOf(entry),
+            rebuilt ? { ...keyPropertiesOf(entry), dependsOn: [] } : keyPropertiesOf(entry),
             keyPropertiesOf(item),
           )) {
             indexAlters.push({ _tag: "AlterIndex", statement });
@@ -2796,14 +2800,29 @@ export const lowerMigration = (
         noteRebuilt(calls, `index ${oldId.schema}.${index.name}`);
       }
 
-      for (const { after: next, before: old } of alteredIndexes) {
+      // A retype rebuilds the indexes that use the column, without statistics targets or extension
+      // dependencies: they are written again, whether or not the index changed.
+      const retypedHere = [...(retyped.get(newKey) ?? [])];
+      const rebuiltByRetype = (index: DatabaseIndex): boolean =>
+        retypedHere.some((column) => indexUsesColumn(index, column));
+      const alteredNames = new Set(alteredIndexes.map((item) => item.before.name));
+      const restored = [
+        ...alteredIndexes,
+        ...(renamed.indexes ?? []).flatMap((index) => {
+          const target = (afterTable.indexes ?? []).find((item) => item.name === index.name);
+          return alteredNames.has(index.name) || !rebuiltByRetype(index) || target === undefined
+            ? []
+            : [{ after: target, before: index }];
+        }),
+      ];
+      for (const { after: next, before: old } of restored) {
         if (droppedIndexes.has(old.name)) {
           continue;
         }
         for (const statement of indexAlterations(
           newId.schema!,
           next.name,
-          plainIndexProperties(old),
+          plainIndexProperties(rebuiltByRetype(old) ? withoutAlterOptions(old) : old),
           plainIndexProperties(next),
         )) {
           indexAlters.push({ _tag: "AlterIndex", statement });

@@ -566,6 +566,23 @@ const references = (value: unknown, column: string): boolean => {
   );
 };
 
+/** Whether the index reads `column` in a term, its predicate or `INCLUDE`. */
+export const indexUsesColumn = (index: DatabaseIndex, column: string): boolean =>
+  references(index.terms, column) ||
+  references(index.where, column) ||
+  texts(index.options?.[includeOption]).includes(column);
+
+/** Whether the index of a key constraint reads `column`, which `inColumn` declares it on. */
+export const keyUsesColumn = (item: Constraint, column: string, inColumn?: string): boolean => {
+  const props = item.properties as Record<string, unknown>;
+  return (
+    inColumn === column ||
+    texts(props["columns"]).includes(column) ||
+    texts(props["include"]).includes(column) ||
+    excludeColumns(item).includes(column)
+  );
+};
+
 /**
  * After `ALTER COLUMN … TYPE`: PostgreSQL rebuilds the indexes that use the column, and the
  * rebuilt index has no statistics target and no extension dependency (checked natively on 18.7).
@@ -576,13 +593,7 @@ export const resetRebuiltIndexes = (state: Structure, key: string, column: strin
     setIndexes(
       state,
       key,
-      indexes.map((index) => {
-        const uses =
-          references(index.terms, column) ||
-          references(index.where, column) ||
-          texts(index.options?.[includeOption]).includes(column);
-        return uses ? withoutAlterOptions(index) : index;
-      }),
+      indexes.map((index) => (indexUsesColumn(index, column) ? withoutAlterOptions(index) : index)),
     );
   }
   const table = state.relations.get(key)!;
@@ -593,12 +604,7 @@ export const resetRebuiltIndexes = (state: Structure, key: string, column: strin
       if (
         !hasOwnIndex(item.kind) ||
         props["dependsOn"] === undefined ||
-        !(
-          inColumn === column ||
-          texts(props["columns"]).includes(column) ||
-          texts(props["include"]).includes(column) ||
-          excludeColumns(item).includes(column)
-        )
+        !keyUsesColumn(item, column, inColumn)
       ) {
         return item;
       }

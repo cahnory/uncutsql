@@ -2334,6 +2334,49 @@ test("a rebuilt index gets its statistics and dependencies again", () => {
   ]);
 });
 
+const retypeSetup = (type: string, statistics: number, extra = "") =>
+  `CREATE EXTENSION pg_trgm; CREATE TABLE t (a ${type}, b text${extra});
+   CREATE INDEX i ON t (a, lower(b)); ALTER INDEX i ALTER COLUMN 2 SET STATISTICS ${statistics};
+   ALTER INDEX i DEPENDS ON EXTENSION pg_trgm;`;
+
+test("a retype writes the statistics and dependencies of the rebuilt index again, once", () => {
+  const text = sqlOf(retypeSetup("integer", 90), retypeSetup("bigint", 90));
+  assertOrder(text, [
+    "ALTER TABLE public.t ALTER COLUMN a TYPE BIGINT",
+    "ALTER INDEX public.i ALTER COLUMN 2 SET STATISTICS 90",
+    "ALTER INDEX public.i DEPENDS ON EXTENSION pg_trgm",
+  ]);
+  assert.equal(text.split("SET STATISTICS").length, 2);
+  assert.equal(text.split("DEPENDS ON EXTENSION").length, 2);
+});
+
+test("a retype and a changed statistics target write one SET STATISTICS", () => {
+  const text = sqlOf(retypeSetup("integer", 90), retypeSetup("bigint", 120));
+  assert.equal(text.split("SET STATISTICS 120").length, 2);
+  assert.equal(text.split("SET STATISTICS").length, 2);
+  assert.equal(text.split("DEPENDS ON EXTENSION").length, 2);
+});
+
+test("a retype writes the dependency of a kept key again", () => {
+  const key = (type: string) =>
+    `CREATE EXTENSION pg_trgm; CREATE TABLE t (a ${type}, CONSTRAINT t_a_key UNIQUE (a));
+     ALTER INDEX t_a_key DEPENDS ON EXTENSION pg_trgm`;
+  const text = sqlOf(key("integer"), key("bigint"));
+  assertOrder(text, [
+    "ALTER TABLE public.t ALTER COLUMN a TYPE BIGINT",
+    "ALTER INDEX public.t_a_key DEPENDS ON EXTENSION pg_trgm",
+  ]);
+});
+
+test("a retype of a column the index does not use writes no ALTER INDEX", () => {
+  const text = sqlOf(
+    retypeSetup("integer", 90, ", c integer"),
+    retypeSetup("integer", 90, ", c bigint"),
+  );
+  assert.match(text, /ALTER COLUMN c TYPE BIGINT/);
+  assert.doesNotMatch(text, /ALTER INDEX/);
+});
+
 test("a changed tablespace of an index or a key is SET TABLESPACE, and removing it is pg_default", () => {
   const text = sqlOf(
     `CREATE TABLE t (a integer, CONSTRAINT t_a_key UNIQUE (a) USING INDEX TABLESPACE ts1);
