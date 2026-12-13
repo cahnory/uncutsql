@@ -434,10 +434,49 @@ export class Compiler {
       : `(SELECT COALESCE(json_agg(${alias}.o${aggregateOrder}), '[]'::json) FROM ${rowsSql})`;
   }
 
-  query(query: Query): Statement {
+  /**
+   * A query of one root node reads its rows as rows: aggregating the outer level into one JSON
+   * value only costs (see DEVELOPMENT.md, read strategies). Any other query is one JSON object.
+   */
+  query(query: Query): QueryStatement {
     const scope = this.checker.queryScope(query);
+    const [only, ...others] = Object.entries(query);
+    if (only !== undefined && others.length === 0 && only[1].kind === "node") {
+      const rows = this.rootRows(only[0], only[1], scope);
+      if (rows !== undefined) {
+        return rows;
+      }
+    }
     return this.finish(`SELECT ${this.object(query, scope, new Map())} AS result`);
   }
+
+  private rootRows(alias: string, node: NodeExpr, scope: Scope): QueryStatement | undefined {
+    const id = `${scope.id}/$${alias}`;
+    const inner = this.checker.nodeScope(node, scope, id, []);
+    const fields = Object.entries(node.select ?? {});
+    if (inner.kind !== "rows" || !inner.many || fields.length === 0) {
+      return undefined;
+    }
+    const rows = this.nodeRows(node, scope, id, new Map());
+    // Each column is the value the JSON object would hold: PostgreSQL gives it as JSON (`to_json`,
+    // so dates and numbers come back as in a nested node), SQLite as is (a node or a json value is
+    // JSON text, parsed when decoded).
+    const columns = fields.map(([name, field]) => {
+      if (field.kind === "node") {
+        const json = this.nodeJson(field, inner.scope, `${inner.scope.id}/$${name}`, rows.env);
+        return `${json} AS ${quote(name)}`;
+      }
+      const value = this.embed(this.expr(field, inner.scope, rows.env), field, inner.scope);
+      return `${this.dialect === "postgresql" ? `to_json(${value})` : value} AS ${quote(name)}`;
+    });
+    const sql = `SELECT ${columns.join(", ")}${from(rows.items)}${where(rows.conds)}${orderBy(rows.order())}${this.bounds(node)}`;
+    return { ...this.finish(sql), rows: alias };
+  }
+}
+
+/** A query's statement: `rows` names the root node when its rows come back as rows. */
+export interface QueryStatement extends Statement {
+  readonly rows?: string;
 }
 
 /** NULL sorts last in both directions: SQLite puts it first, PostgreSQL last, by default. */

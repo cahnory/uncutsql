@@ -187,6 +187,26 @@ const decodeValue = (value: unknown, shape: Shape): unknown => {
   return value;
 };
 
+/**
+ * A row of a root node read as rows: each column holds what the JSON object would. SQLite gives a
+ * node or a json value as JSON text; pg has parsed the JSON columns already.
+ */
+const decodeRow = (
+  dialect: SqlDialect,
+  row: Row,
+  fields: Readonly<Record<string, Shape>>,
+): unknown =>
+  Object.fromEntries(
+    Object.entries(fields).map(([alias, field]) => {
+      const value = row[alias];
+      const json =
+        dialect === "sqlite" &&
+        typeof value === "string" &&
+        (field.kind === "object" || field.type.scalar === "json");
+      return [alias, decodeValue(json ? JSON.parse(value) : value, field)];
+    }),
+  );
+
 const decodeObject = (value: unknown, fields: Readonly<Record<string, Shape>>): unknown =>
   decodeValue(typeof value === "string" ? JSON.parse(value) : value, {
     fields,
@@ -245,10 +265,12 @@ export const runQuery = (
     const checker = new Checker(checked.schema);
     const statement = new Compiler(checker, executor.dialect, checked.params).query(checked.query);
     const rows = yield* runStatement(executor, statement, params, checked.params);
-    return decodeObject(
-      rows[0]?.["result"],
-      shapeOf(checker, checked.query, checker.queryScope(checked.query)),
-    );
+    const shapes = shapeOf(checker, checked.query, checker.queryScope(checked.query));
+    const root = statement.rows === undefined ? undefined : shapes[statement.rows];
+    if (statement.rows === undefined || root?.kind !== "object") {
+      return decodeObject(rows[0]?.["result"], shapes);
+    }
+    return { [statement.rows]: rows.map((row) => decodeRow(executor.dialect, row, root.fields)) };
   });
 
 /** Reads the written row back by its key, with the read grammar. */

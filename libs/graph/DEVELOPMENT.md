@@ -95,8 +95,10 @@ Decisions that keep the types fast and correct:
 ## Compilation
 
 A node is a correlated subquery that aggregates its rows as JSON (SQLite `json_group_array` /
-`json_object`, PostgreSQL `json_agg` / `json_build_object`); the root is one `SELECT` of one JSON
-object. A path is a chain of `FROM` items from the row it starts at; a `$alias` that names a value is
+`json_object`, PostgreSQL `json_agg` / `json_build_object`). A query of one root node reads that
+node's rows as rows, one column per field holding what the JSON object would hold (PostgreSQL wraps
+values in `to_json`, so dates and numbers read as in a nested node; SQLite gives nested nodes and
+json values as text, parsed when decoded). Any other query is one `SELECT` of one JSON object. A path is a chain of `FROM` items from the row it starts at; a `$alias` that names a value is
 inlined where it is defined, one that names a node gives its rows (its `from` and `where`; a node
 cut by `limit` or `offset` becomes a derived table, sorted by its `orderBy`). A JSON aggregate keeps
 no order from its subquery: the sort keys are selected next to each row object and read again by the
