@@ -1700,7 +1700,7 @@ be empty), `ValuesBody` (columns `column1`, …), `TableBody` (`SELECT * FROM na
 `model/query-nodes.ts` gives walks that core, and a column rename that reaches its `*` rewrites it
 to one) and compounds. A query is a data statement of kind `query` without target: it writes and
 overwrites nothing, except as below (a query that calls a declared function that may write writes
-every table; see Data flow lowering), changes no structure in any document, and `ONLY` and `*` read the named table.
+every table; see Data flow lowering), changes no structure in any document, and without `ONLY` a table reads its inheritance descendants too (see Inheritance).
 Its refusals are reported on the missing relation. After `COMMIT` it is `DataStatementAfterCommit`.
 A data statement calling `set_config` (unqualified or `pg_catalog`) with the setting `search_path`,
 or with a non-literal setting name, is `NotModelledYet` (ADR 0053 Decision 4.3); other settings are
@@ -1759,8 +1759,8 @@ also when the replay fails; `print` is `grammar.statement` and `condition` is `g
   to one of them, recursively. Without `CASCADE` such a table outside the list is `DependentObject`,
   in PostgreSQL's message, detail and hint; a self-reference does not refuse. A view is
   `WrongObjectKind`.
-- Not modeled: writes by triggers and by foreign-key actions, the reads and writes of inheritance
-  (`ONLY` is ignored until PGT-07-5 and PGT-07-6) and partitions.
+- Not modeled: writes by triggers and by foreign-key actions, the writes of inheritance
+  (`ONLY` is ignored by writes until PGT-07-5 and PGT-07-6) and partitions.
 - DMG-02-3's `NewEnumValueUsed` now covers the label uses of `INSERT … VALUES`, `ON CONFLICT`, `UPDATE`
   and `DELETE` (`visitDataEnumLiterals` in `model/enum-literals.ts`), and `DataStatementAfterCommit` every
   data form.
@@ -2048,7 +2048,7 @@ left's, then the right's), the items qualified names reach (`named`), the FROM i
 cannot reference (`hidden`) and the items a LATERAL reference may not use (`blocked`). An `Entry`
 is a relation, a CTE, a derived table, a join (`join`) or one of them under an alias column list
 (`renames`); `originsOf` maps its columns to the relation columns they read, for read sets and
-renames. `ONLY` and `*` read the table. `outputNames` and `queryColumns` read derived tables, CTEs
+renames. `ONLY` reads the table; without it the entry has `descends`, and the reads list every descendant (ADR 0056 Decision 4.3). `outputNames` and `queryColumns` read derived tables, CTEs
 and `*` over joins through the same levels. `fromLevel` also returns each item's `sources` (its
 derived query, function arguments or relation reference), which `NameReads.lazyFrom` walks for
 `readsOf` only when the node reads a column of the item.
@@ -2161,8 +2161,8 @@ item (`unsupported`).
 - Recursion refusals are PostgreSQL's words under `IncompatibleChange` (`src/model/recursion.ts`);
   `WITH RECURSIVE` before `MERGE` is a parse error. A data statement checks its CTEs first, as a
   query of their own.
-- `FROM` items (ADR 0054 Decision 3.3): `ONLY`, `*`, alias column lists, `USING … AS` and aliased
-  joins lower as the table or join they name; a comma list or `NATURAL` join is a join
+- `FROM` items (ADR 0054 Decision 3.3): alias column lists, `USING … AS` and aliased
+  joins lower as the table or join they name; a table with descendants read without `ONLY` (or with `*`) is a `UNION ALL` of itself and each descendant, rows `Opaque`, sources every table (`fromSources`, `descendsIn`); `ONLY` and a table without descendants lower as before; a comma list or `NATURAL` join is a join
   (`MayMultiply`). `TABLESAMPLE`, table function, `ROWS FROM` and `LATERAL` rows are `Opaque` (a scalar subquery is an
   expression, not a `FROM` item, and does not count).
 - The reads of one value or condition (`DataResolution.readsOf`, decision 2026-12-11, PGQ-04-3). A
@@ -3204,6 +3204,8 @@ PGT-05-7. `ADD [CONSTRAINT name] { UNIQUE | PRIMARY KEY } USING INDEX index [def
 | `SET COMPRESSION`, column `SET (…)`, identity actions, `SET` / `RESET (…)`, `SET LOGGED` / `UNLOGGED`, access method, tablespace, owner, row security, replica identity, `CLUSTER`, triggers, `UNIQUE`, `EXCLUDE`, foreign keys, indexes | named table only                                                      | named table only                                                                      | allowed                                                             |
 
 Data flow: an action that changes descendants gives its structure steps for each of them (`ColumnAdded` only where the column is new, `ColumnDropped` only where it goes, `ColumnConverted`, `ColumnRenamed`, `ColumnRecomputed`, `ColumnMaterialized`), and costs the lock and rewrite the same action takes on it (`reachedTables`, `structureSteps`, `structureCosts`). Tables without children behave as before.
+
+**Reads** (PGT-07-4, ADR 0056 Decision 4.3). A table reference without `ONLY` reads the table and every descendant, recursively, in queries, view queries, subqueries, `FROM` / `USING` and `MERGE … USING`; the visible columns are the parent's. `Entry.descends` (`model/scopes.ts`) marks it, `onTable` and `onColumn` (`model/data-resolution.ts`) add each descendant's table and the same-named columns to the reads, and a view read in a data statement reads its query's descendants. In the data flow the source is `Opaque` rows over the parent and each descendant (`fromSources`, `opaqueSource`'s `descends`), and its values are not lowered from the parent's columns. Unchanged: a view that reads a parent depends on the parent only, and foreign-key checks read the referenced table only. Writes (`ONLY` on `UPDATE`, `DELETE`, `TRUNCATE`, `MERGE` targets) come with PGT-07-5 and PGT-07-6.
 
 **Drop** (`dropTables`). A parent with a child outside the list is `DependentObject` naming it (`table s.c depends on table s.p`, PostgreSQL's detail); a list that holds the parent and its children drops them together; `CASCADE` drops every descendant with its own views, foreign keys and owned sequences. Data flow: `TableDropped` for each dropped table, the descendants after the table (`structureSteps`); `CREATE TABLE … INHERITS` is `TableCreated` with the merged columns and their defaults.
 

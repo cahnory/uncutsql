@@ -42,6 +42,8 @@ interface Joined {
 export interface Entry {
   /** The names of its columns in order, `undefined` when they are not all known. */
   readonly columns: readonly string[] | undefined;
+  /** Written without `ONLY`: reading the relation reads its inheritance descendants too. */
+  readonly descends?: true;
   readonly join?: Joined;
   /** The name it goes by; empty for an item without one (a derived table or a join). */
   readonly name: string;
@@ -807,7 +809,8 @@ export const fromLevel = (
         };
       }
       default: {
-        const { sample, schema, table } = node as {
+        const { only, sample, schema, table } = node as {
+          readonly only?: true;
           readonly sample?: Record_;
           readonly schema?: string;
           readonly table: string;
@@ -819,6 +822,7 @@ export const fromLevel = (
             ? { columns: allNamed(cte), name: alias ?? table }
             : {
                 columns: columnsOf(schema, table),
+                ...(only === true ? {} : { descends: true as const }),
                 name: alias ?? table,
                 relation: tableKey({ name: table, schema }),
                 ...(alias === undefined ? { schema } : {}),

@@ -102,7 +102,7 @@ import {
   selectBody,
   substituted,
 } from "./derived-tables.ts";
-import type { NamesOf } from "./derived-tables.ts";
+import type { Descends, NamesOf } from "./derived-tables.ts";
 import { defaultNamespace, relationIdentity } from "./identity.ts";
 import { descendantKeys } from "./inheritance.ts";
 import { partCtes } from "./query-nodes.ts";
@@ -611,6 +611,7 @@ const fromSources = (
 ) => {
   const sources: TableIdentity[] = [];
   let derived = false;
+  let inherited = false;
   /** The relations of the subqueries under `node`. */
   const nested = (node: unknown) => {
     rewriteReferences(node, (found, cte) => {
@@ -655,12 +656,27 @@ const fromSources = (
       !structure.relations.has(key) &&
       !externalTable(structure, key);
     sources.push(identity);
+    // Without `ONLY` the table is a `UNION ALL` of itself and its descendants, rows opaque
+    // (ADR 0056 Decision 4.3).
+    if (from.only !== true) {
+      const below = descendantKeys(structure.relations, key);
+      if (below.length > 0) {
+        inherited = true;
+        sources.push(...below.map((child) => structure.relations.get(child)!.identity));
+      }
+    }
   };
   if (item) {
     visit(item);
   }
-  return { derived, sources };
+  return { derived: derived || inherited, inherited, sources };
 };
+
+/** Whether a table reference reads descendants: it has some and is written without `ONLY`. */
+const descendsIn =
+  ({ structure, temporaries }: Pick<ReplayState, "structure" | "temporaries">): Descends =>
+  (reference) =>
+    descendantKeys(structure.relations, tableKey(identityOf(temporaries, reference))).length > 0;
 
 /** The table at the statement as a scope; `undefined` for a view or an unknown relation. */
 const scopedTable = (
@@ -711,7 +727,7 @@ const columnDefaults = (
 const queryRows = (query: Query, resolution: Resolution, state: ReplayState): DataFlow["rows"] => {
   const placed = placedQuery(query, namesOf(state));
   const core = placed && plainCore(placed);
-  if (!core || opaqueSource(core.from, namesOf(state))) {
+  if (!core || opaqueSource(core.from, namesOf(state), descendsIn(state))) {
     return {
       shape: { _tag: "Opaque" },
       // A refused statement names no set: the replay then fails and drops the flows.
@@ -784,7 +800,10 @@ const insertedValue = (
   }
   const { from } = core!;
   const scoped =
-    plainCore(query!) && from?._tag === "TableReference" && !grouped(core!)
+    plainCore(query!) &&
+    from?._tag === "TableReference" &&
+    !grouped(core!) &&
+    !fromSources(from, state).inherited
       ? scopedTable(state, fromSources(from, state).sources[0]!, from.alias, from.columnAliases)
       : undefined;
   const reads: Reads = (node) => columnRefs(resolution.readsOf(node, resolution.scopeOf(from)));
@@ -1496,7 +1515,7 @@ const dataFlow = (
       return writing("delete", [target!], {
         assignments: [],
         rows: shaped({
-          shape: opaqueSource(item, namesOf(state))
+          shape: opaqueSource(item, namesOf(state), descendsIn(state))
             ? { _tag: "Opaque" }
             : item
               ? { _tag: "MayMultiply" }
@@ -1564,7 +1583,7 @@ const dataFlow = (
         assignments: setValues(statement.assignments, sameRow, reads),
         ...(own ? { defaults: columnDefaults(own.table, own.schema) } : {}),
         rows: shaped({
-          shape: opaqueSource(from, namesOf(state))
+          shape: opaqueSource(from, namesOf(state), descendsIn(state))
             ? { _tag: "Opaque" }
             : viewed(
                 from === undefined

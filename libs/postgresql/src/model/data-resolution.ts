@@ -40,6 +40,7 @@ import type { MergeSides, ReturningReads } from "./column-uses.ts";
 import { mapReferences } from "./derived-tables.ts";
 import { defaultNamespace, relationIdentity } from "./identity.ts";
 import { termColumn } from "./indexes.ts";
+import { descendantKeys } from "./inheritance.ts";
 import { cteQuery, partCtes } from "./query-nodes.ts";
 import { relationOfKey } from "./scopes.ts";
 import type { ColumnsOf, Entry, UnresolvedName } from "./scopes.ts";
@@ -293,11 +294,17 @@ export const resolveDataStatement = (
     if (entry.relation === undefined) {
       return;
     }
-    const table = relationOfKey(entry.relation);
-    const every = column === undefined ? columns(table.schema, table.name) : [column];
-    opaque ||= every === undefined;
-    for (const name of every ?? []) {
-      into.columns.set(JSON.stringify([entry.relation, name]), { column: name, table });
+    // Without `ONLY` the descendants are read by the parent's column names (ADR 0056 Decision 4.3).
+    for (const key of [
+      entry.relation,
+      ...(entry.descends === true ? descendantKeys(state.relations, entry.relation) : []),
+    ]) {
+      const table = relationOfKey(key);
+      const every = column === undefined ? columns(table.schema, table.name) : [column];
+      opaque ||= every === undefined;
+      for (const name of every ?? []) {
+        into.columns.set(JSON.stringify([key, name]), { column: name, table });
+      }
     }
   };
   /** The relations and columns of `node`, and a view's own reads, recursively. */
@@ -338,8 +345,13 @@ export const resolveDataStatement = (
         ...(returning === undefined ? {} : { returning }),
         isView,
         onColumn: (entry, column) => onColumn(into, entry, column),
-        onTable: (relation) => {
+        onTable: (relation, only) => {
           into.tables.set(tableKey(relation), relation);
+          if (!only) {
+            for (const key of descendantKeys(state.relations, tableKey(relation))) {
+              into.tables.set(key, relationOfKey(key));
+            }
+          }
           const view = state.views.get(tableKey(relation));
           if (view !== undefined && !into.views.has(tableKey(relation))) {
             into.views.add(tableKey(relation));

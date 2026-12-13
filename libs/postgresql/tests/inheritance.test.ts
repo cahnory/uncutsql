@@ -872,3 +872,75 @@ test("the data flow of an ALTER TABLE on a parent has a step and costs for each 
     ["p"],
   );
 });
+
+// Reads (ADR 0056 Decision 4.3): a parent without `ONLY` reads every descendant.
+
+const lastFlow = (sql: string) => {
+  const found = flowsOf(`${family}CREATE TABLE z (k integer); ${sql}`).at(-1) as {
+    reads: readonly { column: string; table: { name: string } }[] | "every table";
+    rows: { shape: { _tag: string }; sources: readonly { name: string }[] };
+  };
+  assert.notEqual(found.reads, "every table", sql);
+  return found;
+};
+const names = (sources: readonly { name: string }[]) => sources.map((item) => item.name).toSorted();
+
+test("a parent without ONLY reads every descendant, ONLY and a plain table read one", () => {
+  for (const source of [
+    "SELECT a FROM p",
+    "SELECT a FROM p *",
+    "INSERT INTO z (k) SELECT a FROM p",
+    "UPDATE z SET k = 1 FROM p WHERE z.k = p.a",
+    "DELETE FROM z USING p WHERE z.k = p.a",
+  ]) {
+    const flow = lastFlow(source);
+    assert.equal(flow.rows.shape._tag, "Opaque", source);
+    const sources = names(flow.rows.sources).filter((name) => name !== "z");
+    assert.deepEqual(sources, ["c", "d", "p"], source);
+  }
+  for (const source of [
+    "SELECT a FROM ONLY p",
+    "INSERT INTO z (k) SELECT a FROM ONLY p",
+    "UPDATE z SET k = 1 FROM ONLY p WHERE z.k = p.a",
+  ]) {
+    const flow = lastFlow(source);
+    assert.deepEqual(
+      names(flow.rows.sources).filter((name) => name !== "z"),
+      ["p"],
+      source,
+    );
+  }
+  // A descendant has none of its own below it: a leaf reads itself.
+  assert.deepEqual(names(lastFlow("SELECT x FROM d").rows.sources), ["d"]);
+  assert.deepEqual(names(lastFlow("SELECT x FROM c").rows.sources), ["c", "d"]);
+});
+
+test("a view over a parent reads the descendants in a data statement", () => {
+  const flow = lastFlow("CREATE VIEW v AS SELECT a FROM p; INSERT INTO z (k) SELECT a FROM v");
+  assert.equal(flow.rows.shape._tag, "Opaque");
+  assert.deepEqual(
+    flow.reads === "every table"
+      ? []
+      : flow.reads.map((item) => `${item.table.name}.${item.column}`).toSorted(),
+    ["c.a", "d.a", "p.a", "v.a"],
+  );
+});
+
+test("the columns a parent's read lists are read in every descendant", () => {
+  const flow = lastFlow("SELECT a FROM p WHERE b = 'x'");
+  assert.deepEqual(
+    flow.reads === "every table"
+      ? []
+      : flow.reads.map((item) => `${item.table.name}.${item.column}`).toSorted(),
+    ["c.a", "c.b", "d.a", "d.b", "p.a", "p.b"],
+  );
+});
+
+test("a view over a parent depends on the parent only", () => {
+  const dropped = replay(`${family}CREATE VIEW v AS SELECT a FROM p; DROP TABLE d`);
+  assert.ok(Result.isSuccess(dropped), "dropping a child is not held back by the view");
+  const column = replay(
+    `${family}CREATE VIEW v AS SELECT a FROM p; ALTER TABLE ONLY c DROP COLUMN x`,
+  );
+  assert.ok(Result.isSuccess(column), "dropping a child's column is not held back by the view");
+});

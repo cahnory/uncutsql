@@ -158,7 +158,10 @@ export interface NameReads {
   /** A column of a relation that a reference or a `*` reads; `undefined` stands for every column. */
   readonly onColumn?: (entry: Entry, column: string | undefined) => void;
   /** A relation read in `FROM`, at any depth, as written (qualified). */
-  readonly onTable?: (relation: { readonly name: string; readonly schema: string }) => void;
+  readonly onTable?: (
+    relation: { readonly name: string; readonly schema: string },
+    only: boolean,
+  ) => void;
   /** The `RETURNING` of a data statement, resolved after the node, in the same first level. */
   readonly returning?: ReturningReads;
   /** The `WITH` of a data statement, whose CTEs the node sees. It is not itself checked. */
@@ -274,9 +277,13 @@ export const unresolvedNames = (
         return;
       }
       case "TableReference": {
-        const { schema, table } = value as { schema?: string; table: string };
+        const { only, schema, table } = value as {
+          only?: boolean;
+          schema?: string;
+          table: string;
+        };
         if (schema !== undefined) {
-          reads.onTable?.({ name: table, schema });
+          reads.onTable?.({ name: table, schema }, only === true);
           if (!relationExists(schema, table)) {
             add({
               code: "UndeclaredTable",
