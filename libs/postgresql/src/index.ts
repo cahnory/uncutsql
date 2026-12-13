@@ -154,6 +154,8 @@ export type {
   AlterSequenceOptions,
   AlterSequenceOwner,
   AlterSequenceRename,
+  AlterSequenceSetPersistence,
+  AlterSequenceSetSchema,
 } from "./codecs/alter-sequence.ts";
 export type {
   AlterIdentityChange,

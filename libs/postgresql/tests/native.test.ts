@@ -80,6 +80,7 @@ import { migrationTests } from "./native/migrations.ts";
 import { queryResultTypesTests } from "./native/query-result-types.ts";
 import { queryTailTests } from "./native/query-tail.ts";
 import { returningTests } from "./native/returning.ts";
+import { sequencePersistenceTests } from "./native/sequence-persistence.ts";
 import {
   externalCluster,
   leftoverAction,
@@ -1924,6 +1925,7 @@ usingIndexTests(native, server);
 excludeTests(native, server);
 temporalKeyTests(native, server);
 identityOptionsTests(native, server);
+sequencePersistenceTests(native, server);
 alterTableActionsTests(native, server);
 alterTableIndexPropertiesTests(native, server);
 alterIndexTests(native, server);

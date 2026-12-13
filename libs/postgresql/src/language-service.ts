@@ -232,6 +232,9 @@ const otherRelations = (statements: readonly Statement[]) =>
       case "AlterSequenceRename": {
         return found(statement.schema, [statement.target]);
       }
+      case "AlterSequenceSetSchema": {
+        return found(statement.target, [statement.name]);
+      }
       case "AlterIndexRename": {
         return found(statement.schema, [statement.target]);
       }

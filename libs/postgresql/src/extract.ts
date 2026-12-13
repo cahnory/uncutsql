@@ -596,6 +596,8 @@ const assignment = (
           : table(statement.owner.table, statement.owner.schema);
       case "AlterSequenceOptions":
       case "AlterSequenceRename":
+      case "AlterSequenceSetPersistence":
+      case "AlterSequenceSetSchema":
       case "DropSequence":
         return category("4-sequences");
       case "DropFunction":

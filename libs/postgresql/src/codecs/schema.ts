@@ -340,7 +340,13 @@ export const postgresqlStatementMembers = (codecs: {
   ALTER_SEQUENCE: {
     codec: codecs.alterSequence,
     modifiers: [],
-    tags: { AlterSequence: true, AlterSequenceOptions: true, AlterSequenceRename: true },
+    tags: {
+      AlterSequence: true,
+      AlterSequenceOptions: true,
+      AlterSequenceRename: true,
+      AlterSequenceSetPersistence: true,
+      AlterSequenceSetSchema: true,
+    },
   },
   ALTER_TABLE: {
     codec: anyAlterTableRule(codecs.alterTable, codecs.alterTableMoveAll),

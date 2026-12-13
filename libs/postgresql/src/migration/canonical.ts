@@ -944,7 +944,7 @@ export const canonicalDatabaseSchema = (
     );
     const sequences = (yield* Effect.forEach(model.sequences ?? [], (sequence) =>
       Effect.gen(function* () {
-        yield* sequenceSyntax(sequence, declared);
+        yield* sequenceSyntax(sequence, declared, true);
         const owner = yield* alterSequenceSyntax(sequence);
         return {
           ...commentOf(sequence),

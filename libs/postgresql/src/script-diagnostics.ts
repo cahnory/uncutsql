@@ -80,6 +80,10 @@ export const declaredNames = (statements: readonly Statement[]) => {
         relation(statement.schema, statement.target);
         break;
       }
+      case "AlterSequenceSetSchema": {
+        relation(statement.target, statement.name);
+        break;
+      }
       case "CreateEnumType":
       case "CreateFunction":
       case "DeclareExternalFunction":

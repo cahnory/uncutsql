@@ -1,5 +1,5 @@
 // `ALTER SEQUENCE` with one of `OWNED BY`, `RENAME TO` or `[AS type] option …` (ADR 0022
-// Decision 2, ADR 0036). `RESTART`, `IF EXISTS` and other actions are committed errors.
+// Decision 2, ADR 0036). `RESTART` and other actions are committed errors; `IF EXISTS` is accepted before `SET LOGGED | UNLOGGED` and `SET SCHEMA` only.
 import { Effect } from "effect";
 
 import { encodeError, located, make, parseError } from "@uncutsql/codec";
@@ -52,7 +52,27 @@ export interface AlterSequenceOptions extends SequenceTarget {
   readonly options: readonly (SequenceAs | SequenceOption)[];
 }
 
-export type AlterSequence = AlterSequenceOptions | AlterSequenceOwner | AlterSequenceRename;
+/** `ALTER SEQUENCE [IF EXISTS] [schema.]name SET LOGGED | SET UNLOGGED`. */
+export interface AlterSequenceSetPersistence extends SequenceTarget {
+  readonly _tag: "AlterSequenceSetPersistence";
+  readonly ifExists: boolean;
+  readonly unlogged: boolean;
+}
+
+/** `ALTER SEQUENCE [IF EXISTS] [schema.]name SET SCHEMA target`. */
+export interface AlterSequenceSetSchema extends SequenceTarget {
+  readonly _tag: "AlterSequenceSetSchema";
+  readonly ifExists: boolean;
+  /** The schema the sequence moves to. */
+  readonly target: string;
+}
+
+export type AlterSequence =
+  | AlterSequenceOptions
+  | AlterSequenceOwner
+  | AlterSequenceRename
+  | AlterSequenceSetPersistence
+  | AlterSequenceSetSchema;
 
 const words = {
   alter: keyword("ALTER"),
@@ -61,6 +81,9 @@ const words = {
   ownedBy: phrase("OWNED BY"),
   renameTo: phrase("RENAME TO"),
   sequence: keyword("SEQUENCE"),
+  setLogged: phrase("SET LOGGED"),
+  setSchema: phrase("SET SCHEMA"),
+  setUnlogged: phrase("SET UNLOGGED"),
 };
 
 /** Options that a migration never writes. */
@@ -123,6 +146,12 @@ export const alterSequenceRule = (
     });
   const encodeAction = (value: AlterSequence): Effect.Effect<string, EncodeError> =>
     Effect.gen(function* () {
+      if (value._tag === "AlterSequenceSetPersistence") {
+        return value.unlogged ? "SET UNLOGGED" : "SET LOGGED";
+      }
+      if (value._tag === "AlterSequenceSetSchema") {
+        return `SET SCHEMA ${yield* names.columnId.encode(value.target)}`;
+      }
       if (value._tag === "AlterSequenceRename") {
         return `RENAME TO ${yield* names.columnId.encode(value.target)}`;
       }
@@ -159,10 +188,37 @@ export const alterSequenceRule = (
           ) {
             return yield* Effect.fail(parseError(cursor, "ALTER SEQUENCE"));
           }
-          if ((yield* take(state, words.ifExists)) !== undefined) {
-            return yield* rejectAt(state.cursor, unsupported("ALTER SEQUENCE IF EXISTS"));
-          }
+          const ifExists = (yield* take(state, words.ifExists)) !== undefined;
+          const afterIfExists = state.cursor;
           const target = yield* decodeQualifiedName(names, state);
+          const persistence =
+            (yield* take(state, words.setLogged)) !== undefined
+              ? false
+              : (yield* take(state, words.setUnlogged)) !== undefined
+                ? true
+                : undefined;
+          if (persistence !== undefined) {
+            yield* rejectMore(state);
+            return finish(state, {
+              _tag: "AlterSequenceSetPersistence" as const,
+              ...target,
+              ifExists,
+              unlogged: persistence,
+            });
+          }
+          if ((yield* take(state, words.setSchema)) !== undefined) {
+            const moved = yield* need(state, names.columnId);
+            yield* rejectMore(state);
+            return finish(state, {
+              _tag: "AlterSequenceSetSchema" as const,
+              ...target,
+              ifExists,
+              target: moved,
+            });
+          }
+          if (ifExists) {
+            return yield* rejectAt(afterIfExists, unsupported("ALTER SEQUENCE IF EXISTS"));
+          }
           if ((yield* take(state, words.renameTo)) !== undefined) {
             const renamed = yield* need(state, names.columnId);
             yield* rejectMore(state);
@@ -195,7 +251,13 @@ export const alterSequenceRule = (
               ? { name: value.name }
               : { name: value.name, schema: value.schema },
           );
-          return `ALTER SEQUENCE ${target} ${yield* encodeAction(value)}`;
+          const guard =
+            (value._tag === "AlterSequenceSetPersistence" ||
+              value._tag === "AlterSequenceSetSchema") &&
+            value.ifExists
+              ? "IF EXISTS "
+              : "";
+          return `ALTER SEQUENCE ${guard}${target} ${yield* encodeAction(value)}`;
         }),
     }),
   );

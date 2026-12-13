@@ -998,6 +998,122 @@ export const identitiesAfterPersistence = (
   })),
 });
 
+/** The `definition` of a standalone sequence with its persistence set (ADR 0056 Decision 2.9). */
+const withSequencePersistence = (
+  definition: DatabaseSequence["definition"],
+  unlogged: boolean,
+): DatabaseSequence["definition"] => {
+  const { unlogged: _own, ...rest } = definition as { unlogged?: unknown };
+  return (unlogged ? { ...rest, unlogged: true } : rest) as DatabaseSequence["definition"];
+};
+
+/**
+ * `ALTER SEQUENCE … SET LOGGED | UNLOGGED` of the model's sequence `key`, or of an identity's
+ * sequence (which holds its persistence on the identity, absent when it is the table's own).
+ * `undefined` when `key` is neither.
+ */
+export const setSequencePersistence = (
+  state: Structure,
+  key: string,
+  unlogged: boolean,
+): true | undefined => {
+  const sequence = state.sequences.get(key);
+  if (sequence !== undefined) {
+    state.sequences.set(key, {
+      ...sequence,
+      definition: withSequencePersistence(sequence.definition, unlogged),
+    });
+    return true;
+  }
+  const owner = identitySequenceOf(state.relations.values(), key);
+  const tableKeyOf = owner === undefined ? undefined : tableKey(owner.table);
+  const table = tableKeyOf === undefined ? undefined : state.relations.get(tableKeyOf);
+  if (owner === undefined || tableKeyOf === undefined || table === undefined) {
+    return undefined;
+  }
+  const own = (table.options?.[unloggedOption] === true) === unlogged;
+  state.relations.set(tableKeyOf, {
+    ...table,
+    columns: table.columns.map((column) =>
+      column.name !== owner.column
+        ? column
+        : {
+            ...column,
+            constraints: column.constraints.map((item) => {
+              if (item.kind !== "Identity") {
+                return item;
+              }
+              const { [sequencePersistenceProperty]: _kept, ...rest } = item.properties;
+              return {
+                ...item,
+                properties: own
+                  ? rest
+                  : { ...rest, [sequencePersistenceProperty]: unlogged ? "unlogged" : "logged" },
+              };
+            }),
+          },
+    ),
+  });
+  return true;
+};
+
+/**
+ * The standalone sequences that `table` owns after `ALTER TABLE … SET LOGGED | UNLOGGED` changed
+ * its persistence to `unlogged`; those of the `skipped` columns keep theirs (ADR 0056 Decision 2.9).
+ */
+export const ownedSequencesAfterPersistence = (
+  sequences: ReadonlyMap<string, DatabaseSequence>,
+  table: string,
+  unlogged: boolean,
+  skipped: ReadonlySet<string>,
+): ReadonlyMap<string, DatabaseSequence> =>
+  new Map(
+    [...sequences].map(([key, sequence]) => [
+      key,
+      sequence.owner !== undefined &&
+      tableKey(sequence.owner.table) === table &&
+      !skipped.has(sequence.owner.column)
+        ? { ...sequence, definition: withSequencePersistence(sequence.definition, unlogged) }
+        : sequence,
+    ]),
+  );
+
+/**
+ * `ALTER SEQUENCE … SET SCHEMA` of the model's sequence `key`. PostgreSQL's `AlterTableNamespace`
+ * refuses a sequence a column owns (a serial column's, an `OWNED BY` one or an identity's); an
+ * unowned one moves with the checks of `ALTER TABLE … SET SCHEMA`, and its `nextval` defaults,
+ * views and comments follow.
+ */
+export const moveSequence = (
+  state: Structure,
+  key: string,
+  schema: string,
+): Refusal | undefined => {
+  const sequence = state.sequences.get(key);
+  if (
+    identitySequenceOf(state.relations.values(), key) !== undefined ||
+    sequence?.owner !== undefined
+  ) {
+    return refusal("SequenceOwnerSchema", "cannot move an owned sequence into another schema");
+  }
+  if (sequence === undefined || sequence.identity.schema === schema) {
+    return undefined;
+  }
+  const identity = { ...sequence.identity, schema };
+  if (
+    holderOfName(state, identity) !== undefined ||
+    identitySequences(state.relations.values()).some(
+      (item) => item.name === sequence.name && item.table.schema === schema,
+    )
+  ) {
+    return refusal(
+      "RelationNameCollision",
+      `relation "${sequence.name}" already exists in schema "${schema}"`,
+    );
+  }
+  return relocateSequence(state, key, identity, { relation: key, schema });
+};
+
 /**
  * The refusal when the sequence name that identity column `columns` of `table` write is a
  * relation already: `state` holds the table as it is before the change (ADR 0056 Decision 2.9).

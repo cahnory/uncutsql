@@ -91,7 +91,10 @@ test("every other ALTER SEQUENCE action is rejected under the corpus key", () =>
     ["ALTER SEQUENCE s RESTART", "ALTER SEQUENCE … RESTART"],
     ["ALTER SEQUENCE s RESTART WITH 5", "ALTER SEQUENCE … RESTART"],
     ["ALTER SEQUENCE s INCREMENT 2 RESTART", "ALTER SEQUENCE … RESTART"],
-    ["ALTER SEQUENCE s SET SCHEMA a", "ALTER SEQUENCE … SET SCHEMA"],
+    ["ALTER SEQUENCE s SET ACCESS METHOD x", "ALTER SEQUENCE … SET ACCESS"],
+    ["ALTER SEQUENCE IF EXISTS s RENAME TO r", "ALTER SEQUENCE IF EXISTS"],
+    ["ALTER SEQUENCE IF EXISTS s AS smallint", "ALTER SEQUENCE IF EXISTS"],
+    ["ALTER SEQUENCE IF EXISTS s RESTART", "ALTER SEQUENCE IF EXISTS"],
     ["ALTER SEQUENCE s OWNER TO me", "ALTER SEQUENCE … OWNER TO"],
     ["ALTER SEQUENCE IF EXISTS s OWNED BY t.c", "ALTER SEQUENCE IF EXISTS"],
     ["ALTER SEQUENCE s RENAME TO r CYCLE", "multiple ALTER SEQUENCE options"],
@@ -249,4 +252,189 @@ test("fromDatabaseSchema refuses a malformed owner", () => {
   } as unknown as DatabaseSchema;
   const result = run(Effect.result(fromDatabaseSchema(broken)));
   assert.ok(Result.isFailure(result));
+});
+
+const messages = (sql: string) => {
+  const result = run(Effect.result(toDatabaseSchema(parse(sql))));
+  assert.ok(Result.isFailure(result), `${sql} maps to a model`);
+  return result.failure.diagnostics.map((item) => `${item.code}: ${item.message}`);
+};
+
+test("SET LOGGED, SET UNLOGGED and SET SCHEMA parse and encode canonically", () => {
+  assert.deepEqual(roundTrip("alter sequence s set unlogged", "ALTER SEQUENCE s SET UNLOGGED"), {
+    _tag: "AlterSequenceSetPersistence",
+    ifExists: false,
+    name: "s",
+    unlogged: true,
+  });
+  assert.deepEqual(
+    roundTrip("ALTER SEQUENCE IF EXISTS a.s SET LOGGED", "ALTER SEQUENCE IF EXISTS a.s SET LOGGED"),
+    {
+      _tag: "AlterSequenceSetPersistence",
+      ifExists: true,
+      name: "s",
+      schema: "a",
+      unlogged: false,
+    },
+  );
+  assert.deepEqual(roundTrip("ALTER SEQUENCE s SET SCHEMA a", "ALTER SEQUENCE s SET SCHEMA a"), {
+    _tag: "AlterSequenceSetSchema",
+    ifExists: false,
+    name: "s",
+    target: "a",
+  });
+  assert.deepEqual(
+    roundTrip(
+      "ALTER SEQUENCE IF EXISTS public.s SET SCHEMA a",
+      "ALTER SEQUENCE IF EXISTS public.s SET SCHEMA a",
+    ),
+    { _tag: "AlterSequenceSetSchema", ifExists: true, name: "s", schema: "public", target: "a" },
+  );
+  for (const source of [
+    "ALTER SEQUENCE s SET",
+    "ALTER SEQUENCE s SET SCHEMA",
+    "ALTER SEQUENCE s SET LOGGED x",
+  ]) {
+    failure(statements, source);
+  }
+});
+
+test("SET LOGGED | UNLOGGED sets unlogged on a standalone sequence", () => {
+  const unlogged = convert("CREATE SEQUENCE s; ALTER SEQUENCE s SET UNLOGGED");
+  assert.deepEqual(unlogged.sequences![0]!.definition, { dataType: "bigint", unlogged: true });
+  assert.deepEqual(
+    convert("CREATE SEQUENCE s; ALTER SEQUENCE s SET UNLOGGED; ALTER SEQUENCE s SET LOGGED"),
+    convert("CREATE SEQUENCE s"),
+  );
+  // Sequence options keep the persistence.
+  const kept = convert(
+    "CREATE SEQUENCE s; ALTER SEQUENCE s SET UNLOGGED; ALTER SEQUENCE s INCREMENT 2",
+  );
+  assert.deepEqual(kept.sequences![0]!.definition, {
+    dataType: "bigint",
+    increment: "2",
+    unlogged: true,
+  });
+});
+
+test("SET LOGGED | UNLOGGED of an identity's sequence sets sequencePersistence", () => {
+  const property = (sql: string) =>
+    convert(sql).tables[0]!.columns[0]!.constraints.find((item) => item.kind === "Identity")!
+      .properties["sequencePersistence"];
+  const table = "CREATE TABLE t (id integer GENERATED ALWAYS AS IDENTITY);";
+  assert.equal(property(`${table} ALTER SEQUENCE t_id_seq SET UNLOGGED`), "unlogged");
+  assert.equal(property(`${table} ALTER SEQUENCE t_id_seq SET LOGGED`), undefined);
+  assert.equal(
+    property(
+      "CREATE UNLOGGED TABLE t (id integer GENERATED ALWAYS AS IDENTITY); ALTER SEQUENCE t_id_seq SET LOGGED",
+    ),
+    "logged",
+  );
+  assert.equal(
+    property(
+      "CREATE UNLOGGED TABLE t (id integer GENERATED ALWAYS AS IDENTITY); ALTER SEQUENCE t_id_seq SET UNLOGGED",
+    ),
+    undefined,
+  );
+});
+
+test("SET SCHEMA moves an unowned sequence and its nextval defaults", () => {
+  const moved = convert(`CREATE SCHEMA a; CREATE SEQUENCE s;
+    CREATE TABLE t (n bigint DEFAULT nextval('s'));
+    ALTER SEQUENCE s SET SCHEMA a`);
+  assert.deepEqual(moved.sequences![0]!.identity, { name: "s", schema: "a" });
+  assert.deepEqual(
+    moved,
+    convert(`CREATE SCHEMA a; CREATE SEQUENCE a.s;
+      CREATE TABLE t (n bigint DEFAULT nextval('a.s'))`),
+  );
+});
+
+test("SET SCHEMA refuses an owned or identity sequence and checks the target", () => {
+  const owned = "cannot move an owned sequence into another schema";
+  for (const sql of [
+    "CREATE SCHEMA a; CREATE TABLE t (id serial); ALTER SEQUENCE t_id_seq SET SCHEMA a",
+    "CREATE SCHEMA a; CREATE TABLE t (id integer GENERATED ALWAYS AS IDENTITY); ALTER SEQUENCE t_id_seq SET SCHEMA a",
+    "CREATE SCHEMA a; CREATE TABLE t (id integer); CREATE SEQUENCE s OWNED BY t.id; ALTER SEQUENCE s SET SCHEMA a",
+    "CREATE SCHEMA a; CREATE TABLE t (id integer); CREATE SEQUENCE s; ALTER SEQUENCE s OWNED BY t.id; ALTER SEQUENCE IF EXISTS s SET SCHEMA a",
+  ]) {
+    assert.deepEqual(
+      messages(sql).map((item) => item.split(": ").slice(0, 1)[0]),
+      ["SequenceOwnerSchema"],
+    );
+    assert.ok(messages(sql)[0]!.includes(owned), sql);
+  }
+  assert.deepEqual(codes("CREATE SEQUENCE s; ALTER SEQUENCE s SET SCHEMA a"), [
+    "UndeclaredNamespace",
+  ]);
+  assert.deepEqual(
+    codes("CREATE SCHEMA a; CREATE SEQUENCE s; CREATE SEQUENCE a.s; ALTER SEQUENCE s SET SCHEMA a"),
+    ["RelationNameCollision"],
+  );
+  assert.ok(
+    messages(
+      "CREATE SCHEMA a; CREATE SEQUENCE s; CREATE TABLE a.s (x integer); ALTER SEQUENCE s SET SCHEMA a",
+    )[0]!.includes('relation "s" already exists in schema "a"'),
+  );
+});
+
+test("IF EXISTS on a missing sequence has no effect; a table is not a sequence", () => {
+  const base = convert("CREATE TABLE t (id integer)");
+  assert.deepEqual(
+    convert("CREATE TABLE t (id integer); ALTER SEQUENCE IF EXISTS s SET UNLOGGED"),
+    base,
+  );
+  assert.deepEqual(
+    convert("CREATE TABLE t (id integer); ALTER SEQUENCE IF EXISTS s SET SCHEMA nowhere"),
+    base,
+  );
+  assert.deepEqual(codes("ALTER SEQUENCE s SET LOGGED"), ["UndeclaredSequence"]);
+  assert.deepEqual(codes("CREATE TABLE t (id integer); ALTER SEQUENCE IF EXISTS t SET LOGGED"), [
+    "NotASequence",
+  ]);
+});
+
+test("serial sequences take the persistence of their table", () => {
+  const unlogged = (sql: string) =>
+    convert(sql).sequences!.map((item) => item.definition["unlogged"]);
+  assert.deepEqual(unlogged("CREATE UNLOGGED TABLE t (id serial)"), [true]);
+  assert.deepEqual(unlogged("CREATE TABLE t (id serial)"), [undefined]);
+  assert.deepEqual(
+    unlogged("CREATE UNLOGGED TABLE t (a integer); ALTER TABLE t ADD COLUMN id serial"),
+    [true],
+  );
+  assert.deepEqual(unlogged("CREATE TABLE t (id serial); ALTER TABLE t SET UNLOGGED"), [true]);
+  assert.deepEqual(unlogged("CREATE UNLOGGED TABLE t (id serial); ALTER TABLE t SET LOGGED"), [
+    undefined,
+  ]);
+  assert.deepEqual(
+    unlogged(
+      "CREATE TABLE t (a integer); CREATE SEQUENCE s OWNED BY t.a; ALTER TABLE t SET UNLOGGED",
+    ),
+    [true],
+  );
+  // A table already unlogged leaves the sequences alone.
+  assert.deepEqual(
+    unlogged(
+      "CREATE UNLOGGED TABLE t (id serial); ALTER SEQUENCE t_id_seq SET LOGGED; ALTER TABLE t SET UNLOGGED",
+    ),
+    [undefined],
+  );
+});
+
+test("fromDatabaseSchema writes SET UNLOGGED after the CREATE SEQUENCE", () => {
+  const model = convert("CREATE SEQUENCE s; ALTER SEQUENCE s SET UNLOGGED");
+  const written = write(model);
+  assert.equal(
+    written,
+    "CREATE SEQUENCE public.s AS BIGINT;\nALTER SEQUENCE public.s SET UNLOGGED;",
+  );
+  assert.deepEqual(convert(written), model);
+  // A serial of an unlogged table is the serial; one that differs is a sequence of its own.
+  const serial = convert("CREATE UNLOGGED TABLE t (id serial)");
+  assert.ok(!write(serial).includes("SEQUENCE"), write(serial));
+  assert.deepEqual(convert(write(serial)), serial);
+  const apart = convert("CREATE UNLOGGED TABLE t (id serial); ALTER SEQUENCE t_id_seq SET LOGGED");
+  assert.ok(write(apart).includes("CREATE SEQUENCE public.t_id_seq"), write(apart));
+  assert.deepEqual(convert(write(apart)), apart);
 });

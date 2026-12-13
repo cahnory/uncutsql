@@ -138,7 +138,9 @@ import {
   identityNameProblem,
   missingColumn,
   missingConstraint,
+  moveSequence,
   moveTable,
+  ownedSequencesAfterPersistence,
   relationKindOf,
   renameColumn,
   renameConstraint,
@@ -146,6 +148,7 @@ import {
   renameSequence,
   renameTable,
   setConstraintInheritance,
+  setSequencePersistence,
   setTriggerState,
   validateConstraint,
 } from "./model/alterations.ts";
@@ -267,6 +270,7 @@ import {
   ownedByOf,
   sequenceFunctionCalls,
   sequenceModel,
+  sequencePersistenceSyntax,
   sequenceSyntax,
 } from "./model/sequences.ts";
 import { serialColumns } from "./model/serial.ts";
@@ -1431,6 +1435,10 @@ const replay = (
       let verb = `ALTER SEQUENCE ${label}`;
       if (statement._tag === "AlterSequenceRename") {
         verb += ` RENAME TO ${statement.target}`;
+      } else if (statement._tag === "AlterSequenceSetPersistence") {
+        verb += ` SET ${statement.unlogged ? "UNLOGGED" : "LOGGED"}`;
+      } else if (statement._tag === "AlterSequenceSetSchema") {
+        verb += ` SET SCHEMA ${statement.target}`;
       } else if (statement._tag === "AlterSequence") {
         const { owner } = statement;
         verb +=
@@ -1459,6 +1467,22 @@ const replay = (
           }
           return;
         }
+        if (owned !== undefined && statement._tag === "AlterSequenceSetPersistence") {
+          setSequencePersistence(structure, key, statement.unlogged);
+          return;
+        }
+        if (owned !== undefined && statement._tag === "AlterSequenceSetSchema") {
+          // PostgreSQL refuses an owned sequence before it looks the schema up.
+          const refusal = moveSequence(structure, key, statement.target);
+          if (refusal !== undefined) {
+            refused(identity, verb, refusal);
+          }
+          return;
+        }
+        // `IF EXISTS` on a missing relation has no effect, as for `ALTER TABLE IF EXISTS`.
+        if (other === undefined && "ifExists" in statement && statement.ifExists) {
+          return;
+        }
         refused(
           identity,
           verb,
@@ -1474,6 +1498,24 @@ const replay = (
       }
       if (statement._tag === "AlterSequenceRename") {
         const refusal = renameSequence(structure, key, statement.target);
+        if (refusal !== undefined) {
+          refused(identity, verb, refusal);
+        }
+        return;
+      }
+      if (statement._tag === "AlterSequenceSetPersistence") {
+        setSequencePersistence(structure, key, statement.unlogged);
+        return;
+      }
+      if (statement._tag === "AlterSequenceSetSchema") {
+        if (sequence.owner === undefined && !namespaces.has(statement.target)) {
+          refused(identity, verb, {
+            code: "UndeclaredNamespace",
+            reason: `schema ${statement.target} is not declared by an earlier CREATE SCHEMA; ${externalHint}`,
+          });
+          return;
+        }
+        const refusal = moveSequence(structure, key, statement.target);
         if (refusal !== undefined) {
           refused(identity, verb, refusal);
         }
@@ -1791,7 +1833,12 @@ const replay = (
       seed.shadowFunction(fn);
     };
     /** The sequences of the serial columns of a table, which must have free derived names. */
-    const addSerialSequences = (identity: TableIdentity, serials: readonly SerialColumn[]) => {
+    /** `unlogged`: the persistence of the table, which its serial sequences take (ADR 0056 2.9). */
+    const addSerialSequences = (
+      identity: TableIdentity,
+      serials: readonly SerialColumn[],
+      unlogged: boolean,
+    ) => {
       for (const { column, dataType } of serials) {
         const name = serialSequenceName(identity.name, column);
         const sequenceIdentity = relationIdentity(identity.schema, name);
@@ -1806,7 +1853,7 @@ const replay = (
           continue;
         }
         sequences.set(sequenceKey, {
-          definition: { dataType },
+          definition: unlogged ? { dataType, unlogged: true } : { dataType },
           identity: sequenceIdentity,
           name,
           owner: { column, table: identity },
@@ -1888,7 +1935,7 @@ const replay = (
           );
         }
         relations.set(key, table);
-        addSerialSequences(identity, serials);
+        addSerialSequences(identity, serials, statement.unlogged === true);
       } else if (
         !statement.ifNotExists ||
         existing === undefined ||
@@ -2300,7 +2347,7 @@ const replay = (
         // Problems of the type or of an expression are reported above.
         if (diagnostics.length === before) {
           relations.set(key, next);
-          addSerialSequences(target, serials);
+          addSerialSequences(target, serials, table.options?.[unloggedOption] === true);
         }
       };
       apply();
@@ -2666,6 +2713,16 @@ const replay = (
           ? identitiesAfterPersistence({ ...table, options: next.options }, created, unlogged)
           : { ...table, options: next.options },
       );
+      if (changesPersistence) {
+        for (const [name, sequence] of ownedSequencesAfterPersistence(
+          sequences,
+          tableKey(target),
+          unlogged,
+          created,
+        )) {
+          sequences.set(name, sequence);
+        }
+      }
     };
     /** `ALTER TABLE ALL IN TABLESPACE … SET TABLESPACE …`: the matching tables move. */
     const moveAllTables = (statement: AlterTableMoveAll) => {
@@ -3900,6 +3957,8 @@ const replay = (
         case "AlterSequence":
         case "AlterSequenceOptions":
         case "AlterSequenceRename":
+        case "AlterSequenceSetPersistence":
+        case "AlterSequenceSetSchema":
           alterSequence(statement);
           break;
         case "AlterTable":
@@ -4346,7 +4405,14 @@ export const fromDatabaseSchema = (
     const sequenceComment = ({ comment, identity, name }: DatabaseSequence) =>
       commentStatements(comment, () => ({ kind: "SEQUENCE", name, schema: identity.schema! }));
     const sequences = yield* Effect.forEach(standalone, (item) =>
-      Effect.map(sequenceSyntax(item, declared), (created) => [created, ...sequenceComment(item)]),
+      Effect.map(sequenceSyntax(item, declared, true), (created) => {
+        const persistence = sequencePersistenceSyntax(item);
+        return [
+          created,
+          ...(persistence === undefined ? [] : [persistence]),
+          ...sequenceComment(item),
+        ];
+      }),
     );
     const functions = yield* Effect.forEach(
       publicNames.size ? qualifyBuiltinCalls(orderedFunctions, publicNames) : orderedFunctions,

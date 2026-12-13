@@ -1708,7 +1708,9 @@ export const flowLowering = (statements: readonly Statement[]) => {
             : [relationIdentity(owner.schema, owner.table)];
         return [...ownerOf(statement), ...named];
       }
-      case "AlterSequenceRename": {
+      case "AlterSequenceRename":
+      case "AlterSequenceSetPersistence":
+      case "AlterSequenceSetSchema": {
         return ownerOf(statement);
       }
       case "SequencePositionCopy": {

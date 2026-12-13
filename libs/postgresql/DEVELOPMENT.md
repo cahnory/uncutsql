@@ -2868,7 +2868,7 @@ PGT-04-4. `SEQUENCE NAME`, `RESTART` and several identity changes in one `ALTER 
 adds the identity `LOGGED` and `UNLOGGED` options and a schema-qualified `SEQUENCE NAME`, as ADR 0056
 Decision 2.9 (corrected 2026-12-13) models them: `sequencePersistence` on the `Identity` entry,
 `unlogged` on other sequences, no identity sequence schema. In-place changes of a kept identity's
-persistence and `ALTER SEQUENCE … SET LOGGED | UNLOGGED | SET SCHEMA` follow (PGT-04-10 to PGT-04-12).
+persistence follow (PGT-04-11, PGT-04-12); PGT-04-10 adds `ALTER SEQUENCE … SET LOGGED | UNLOGGED | SET SCHEMA` and the persistence of serial and owned sequences.
 
 **Parse.** `IdentityOption` is a `SequenceOption`, `{ _tag: "SequenceName", name, schema? }` or
 `{ _tag: "Persistence", unlogged }` (`LOGGED | UNLOGGED`, one group, so both in one list is `conflicting
@@ -2909,6 +2909,25 @@ ACCESS EXCLUSIVE on the table, as every identity change (`pg_locks`, confirmed n
 sequence's RowExclusive and ShareRowExclusive locks, which no cost reports). `introspect` of the driver
 reads the name too (`inspect.ts`), and its fingerprint shows it.
 
+**Sequence persistence and schema (PGT-04-10).** `ALTER SEQUENCE [IF EXISTS] [s.]n SET LOGGED | UNLOGGED` parses to
+`AlterSequenceSetPersistence { ifExists, unlogged }` and `… SET SCHEMA s` to `AlterSequenceSetSchema { ifExists, target }`;
+`IF EXISTS` is taken before these two only, and any other action keeps `ALTER SEQUENCE IF EXISTS is not supported yet`.
+The persistence of a sequence of the model is the `unlogged: true` key of its `definition` (absent when logged);
+`ALTER SEQUENCE … option` keeps it. On an identity's sequence it sets that identity's `sequencePersistence`
+(absent when it equals the table's), in any document (`setSequencePersistence`). A serial column's sequence takes the
+persistence of its table in `CREATE TABLE` and `ADD COLUMN`; `ALTER TABLE … SET LOGGED | UNLOGGED` that changes the
+table's persistence sets it on every sequence the table owns, `OWNED BY` ones included, except those of serial columns
+`ADD COLUMN` creates in the same statement (`ownedSequencesAfterPersistence`); `OWNED BY` alone changes nothing. `serialColumns`
+expects `unlogged: true` exactly when the table is unlogged, so a serial that differs is written as a sequence of its own.
+`SET SCHEMA` of an identity's sequence or of one with an `owner` is `SequenceOwnerSchema` with PostgreSQL's
+`cannot move an owned sequence into another schema` (0A000), before the schema is looked up; an unowned sequence moves
+(`moveSequence`) with `UndeclaredNamespace` and `RelationNameCollision` (`relation "n" already exists in schema "s"`), and its `nextval`
+defaults, views and comments follow as in a rename. `IF EXISTS` on a missing sequence has no effect; a relation that is not a sequence
+is `NotASequence`. No row flow; locks and costs are those of the other `ALTER SEQUENCE` forms. `fromDatabaseSchema` writes
+`ALTER SEQUENCE … SET UNLOGGED` after the `CREATE SEQUENCE` of an unlogged sequence; `canonicalDatabaseSchema` keeps the key. `generate`
+still refuses an unlogged sequence (`sequenceSyntax` without `persistence`) until PGT-04-11. Checked natively in
+`tests/native/sequence-persistence.ts` against `pg_class.relpersistence` and `relnamespace`.
+
 **Generate.** A new identity writes `SEQUENCE NAME`, and `LOGGED` or `UNLOGGED` when `sequencePersistence`
 is present, in its options (`columnConstraintSyntax`; `fromDatabaseSchema` and the plan's `AddIdentity`).
 A changed `sequencePersistence` of a kept identity is not written yet (PGT-04-11). A changed
@@ -2932,13 +2951,16 @@ refusals and their codes; the locks. Migration fixtures
 `AddIdentity.options` are `IdentityOption[]`; `AlterIdentityChange` gains `Restart` and
 `SequenceName`; `rejectedSequenceOptions` no longer lists `SEQUENCE NAME` and `RESTART` (the sequence
 statements keep their own lists); `sequenceOptions` is `identityOptions(names)`; the fingerprint of the
-driver gains the identity sequence `name`; `identitySequenceName` is exported. PGT-04-9: `IdentityOption`
+driver gains the identity sequence `name`; `identitySequenceName` is exported. PGT-04-10: the `AlterSequence` union gains `AlterSequenceSetPersistence` and
+`AlterSequenceSetSchema`; the `definition` of a sequence gains `unlogged`, so the serial sequences of unlogged tables carry it;
+`sequenceSyntax` takes a `persistence` flag. PGT-04-9: `IdentityOption`
 gains `Persistence` and `SequenceName` gains `schema`; `withoutDerivedSequenceName` is `identityInTable`
 (with the table's persistence); the `Identity` entry gains `sequencePersistence`.
 
 **Changed messages:** `ALTER COLUMN … RESTART` is no longer refused; `LOGGED`, `UNLOGGED` and a qualified
 `SEQUENCE NAME` in identity options are accepted instead of `… is not supported yet`; `SET LOGGED` and
-`SET UNLOGGED` of a column are `IncompatibleChange` instead of a parse error.
+`SET UNLOGGED` of a column are `IncompatibleChange` instead of a parse error. PGT-04-10: `ALTER SEQUENCE … SET LOGGED | UNLOGGED | SET SCHEMA` are
+accepted instead of `… is not supported yet`; `ALTER SEQUENCE IF EXISTS` with another action reports its message after the sequence name.
 
 ## Trigger states (ADR 0056 Decision 8.4, PGT-04)
 
