@@ -47,53 +47,104 @@ export type ParamsOf<D> = D extends { readonly "~types"?: { readonly params: inf
 /**
  * The shape of the grammar, for the editor: while an object is being written, TypeScript completes
  * it from the constraint (it does not infer from the object under the cursor). Each position offers
- * its own keys: an expression its operators, a node its keys once `from` is written (`from` tells
- * them apart: an expression has none), a field both. Every value fits it, so it never refuses a
- * definition itself: the checks are the mirror's, with their messages.
+ * what it takes: a where what gives a boolean, an operand of add what gives a number, a node its keys
+ * once `from` is written (an expression declares no `from`, which tells them apart), a field all.
+ * The index signatures take every other key and every declared key takes a single value as well as a
+ * list: every value fits, so the constraint never refuses a definition itself (the mirror does, with
+ * its messages).
  */
 type SugarScalar = boolean | null | number | string;
-/** Any value a definition holds (the index signatures take the keys the grammar does not have). */
+/** Any value a definition holds. */
 type SugarValue = SugarScalar | object | readonly SugarValue[];
-type SugarExpr = SugarExprObject | SugarScalar;
-/** Where a node is allowed too: an expression has no `from`, which tells the two apart. */
-type SugarField = SugarNode | SugarScalar | (SugarExprObject & { readonly from?: undefined });
-type SugarOperands = readonly SugarExpr[] | SugarExpr;
-type SugarSet = SugarField;
-type SugarFields = { readonly [field: string]: SugarField };
-type SugarExprs = { readonly [column: string]: SugarExpr };
+type Open = { readonly [key: string]: SugarValue | undefined };
+type List<T> = T | readonly T[];
 
-/** Operators, and `value` / `param`: one of them per object. */
-interface SugarExprObject {
-  readonly add?: SugarOperands;
-  readonly and?: SugarOperands;
-  readonly coalesce?: SugarOperands;
-  readonly concat?: SugarOperands;
-  readonly contains?: SugarOperands;
-  readonly count?: SugarSet;
-  readonly div?: SugarOperands;
-  readonly endsWith?: SugarOperands;
-  readonly eq?: SugarOperands;
-  readonly exists?: SugarSet;
-  readonly gt?: SugarOperands;
-  readonly gte?: SugarOperands;
-  readonly in?: readonly (SugarExpr | readonly SugarExpr[])[] | SugarExpr;
-  readonly isDistinct?: SugarOperands;
-  readonly isNotDistinct?: SugarOperands;
-  readonly isNull?: SugarOperands;
-  readonly lt?: SugarOperands;
-  readonly lte?: SugarOperands;
-  readonly max?: SugarSet;
-  readonly min?: SugarSet;
-  readonly mul?: SugarOperands;
-  readonly neq?: SugarOperands;
-  readonly not?: SugarOperands;
-  readonly or?: SugarOperands;
+type SugarBoolean = SugarScalar | SugarBooleanObject;
+type SugarNumber = SugarScalar | SugarNumberObject;
+type SugarString = SugarScalar | SugarStringObject;
+type SugarOperand = SugarScalar | SugarOperandObject;
+/** The argument of count and exists: a path, or rows. */
+type SugarRows = SugarNode | SugarScalar;
+/** The argument of sum, min, max: a path. */
+type SugarValues = Open | SugarScalar;
+/** A field: a node, or any expression. */
+type SugarField =
+  | SugarNode
+  | SugarScalar
+  | (SugarBooleanObject & SugarOperandObject & { readonly from?: undefined });
+type SugarFields = { readonly [field: string]: SugarField };
+type SugarExprs = { readonly [column: string]: SugarBoolean | SugarOperand };
+
+/** What gives a boolean: a where, the operands of and, or, not. */
+interface SugarBooleanObject {
+  readonly and?: List<SugarBoolean>;
+  readonly coalesce?: List<SugarBoolean>;
+  readonly contains?: List<SugarString>;
+  readonly endsWith?: List<SugarString>;
+  readonly eq?: List<SugarOperand>;
+  readonly exists?: SugarRows;
+  readonly gt?: List<SugarOperand>;
+  readonly gte?: List<SugarOperand>;
+  readonly in?: List<SugarOperand | readonly SugarOperand[]>;
+  readonly isDistinct?: List<SugarOperand>;
+  readonly isNotDistinct?: List<SugarOperand>;
+  readonly isNull?: List<SugarOperand>;
+  readonly lt?: List<SugarOperand>;
+  readonly lte?: List<SugarOperand>;
+  readonly neq?: List<SugarOperand>;
+  readonly not?: List<SugarBoolean>;
+  readonly or?: List<SugarBoolean>;
   readonly param?: SugarValue;
   readonly [key: string]: SugarValue | undefined;
-  readonly required?: SugarOperands;
-  readonly startsWith?: SugarOperands;
-  readonly sub?: SugarOperands;
-  readonly sum?: SugarSet;
+  readonly required?: List<SugarBoolean>;
+  readonly startsWith?: List<SugarString>;
+  readonly value?: SugarValue;
+}
+
+/** What gives a number: the operands of add, sub, mul, div. */
+interface SugarNumberObject {
+  readonly add?: List<SugarNumber>;
+  readonly coalesce?: List<SugarNumber>;
+  readonly count?: SugarRows;
+  readonly div?: List<SugarNumber>;
+  readonly max?: SugarValues;
+  readonly min?: SugarValues;
+  readonly mul?: List<SugarNumber>;
+  readonly param?: SugarValue;
+  readonly [key: string]: SugarValue | undefined;
+  readonly required?: List<SugarNumber>;
+  readonly sub?: List<SugarNumber>;
+  readonly sum?: SugarValues;
+  readonly value?: SugarValue;
+}
+
+/** What gives a string: the operands of concat and of the text tests. */
+interface SugarStringObject {
+  readonly coalesce?: List<SugarString>;
+  readonly concat?: List<SugarString>;
+  readonly max?: SugarValues;
+  readonly min?: SugarValues;
+  readonly param?: SugarValue;
+  readonly [key: string]: SugarValue | undefined;
+  readonly required?: List<SugarString>;
+  readonly value?: SugarValue;
+}
+
+/** A single value to compare or sort: a number or a string. */
+interface SugarOperandObject {
+  readonly add?: List<SugarNumber>;
+  readonly coalesce?: List<SugarOperand>;
+  readonly concat?: List<SugarOperand>;
+  readonly count?: SugarRows;
+  readonly div?: List<SugarNumber>;
+  readonly max?: SugarValues;
+  readonly min?: SugarValues;
+  readonly mul?: List<SugarNumber>;
+  readonly param?: SugarValue;
+  readonly [key: string]: SugarValue | undefined;
+  readonly required?: List<SugarOperand>;
+  readonly sub?: List<SugarNumber>;
+  readonly sum?: SugarValues;
   readonly value?: SugarValue;
 }
 
@@ -105,13 +156,13 @@ interface SugarNode {
   readonly orderBy?: readonly SugarOrder[] | SugarOrder | SugarScalar;
   readonly [key: string]: SugarValue | undefined;
   readonly select?: SugarFields;
-  readonly where?: SugarExpr;
+  readonly where?: SugarBoolean;
 }
 
 /** A sort key of an orderBy. */
 interface SugarOrder {
-  readonly asc?: SugarExpr;
-  readonly desc?: SugarExpr;
+  readonly asc?: SugarOperand;
+  readonly desc?: SugarOperand;
   readonly [key: string]: SugarValue | undefined;
 }
 
@@ -122,12 +173,12 @@ type SugarMutation =
       readonly select?: SugarFields;
       readonly values: unknown;
     }
-  | { readonly delete: string; readonly select?: SugarFields; readonly where?: SugarExpr }
+  | { readonly delete: string; readonly select?: SugarFields; readonly where?: SugarBoolean }
   | {
       readonly select?: SugarFields;
       readonly set: SugarExprs;
       readonly update: string;
-      readonly where?: SugarExpr;
+      readonly where?: SugarBoolean;
     };
 
 export interface Graph<DB extends GraphSchema> {

@@ -50,6 +50,30 @@ const cases: readonly (readonly [string, string, readonly string[], readonly str
     ["asc", "desc"],
     ["eq", "from"],
   ],
+  [
+    "an eq operand",
+    `db.query({ u: { from: "users", select: { id: "id" }, where: { eq: ["id", { | }] } } });`,
+    ["add", "count", "param"],
+    ["eq", "and", "exists", "from"],
+  ],
+  [
+    "an add operand",
+    `db.query({ u: { from: "posts", select: { x: { add: ["likes", { | }] } } } });`,
+    ["sub", "sum"],
+    ["concat", "eq"],
+  ],
+  [
+    "a text test operand",
+    `db.query({ u: { from: "posts", select: { id: "id" }, where: { startsWith: ["content", { | }] } } });`,
+    ["concat", "param"],
+    ["add", "eq"],
+  ],
+  [
+    "a count argument",
+    `db.query({ u: { from: "users", select: { n: { count: { | } } } } });`,
+    ["from", "where"],
+    ["eq", "add"],
+  ],
   ["a from", `db.query({ u: { from: "|" } });`, ["users", "posts"], []],
   [
     "a path",

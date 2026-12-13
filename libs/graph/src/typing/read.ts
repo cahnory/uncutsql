@@ -948,10 +948,52 @@ type NodeHints = {
   select?: unknown;
   where?: unknown;
 };
-type OperatorHints = { [K in Operator | Aggregate | "param" | "value"]?: unknown };
-type Hints<E extends Expectation> = E extends "field" | "rows" | "set"
-  ? NodeHints & OperatorHints
-  : OperatorHints;
+
+/** What gives a boolean: where, and/or/not operands. */
+type BooleanKeys =
+  | Comparison
+  | NullSafe
+  | TextTest
+  | "and"
+  | "coalesce"
+  | "exists"
+  | "in"
+  | "isNull"
+  | "not"
+  | "or"
+  | "param"
+  | "required"
+  | "value";
+/** What gives a number: arithmetic operands. */
+type NumberKeys =
+  | Arithmetic
+  | "coalesce"
+  | "count"
+  | "max"
+  | "min"
+  | "param"
+  | "required"
+  | "sum"
+  | "value";
+/** What gives a string: concat and text test operands. */
+type StringKeys = "coalesce" | "concat" | "max" | "min" | "param" | "required" | "value";
+/** What gives a single value to compare or sort: a number or a string. */
+type OperandKeys = NumberKeys | StringKeys;
+
+type KeyHints<K extends string> = { [P in K]?: unknown };
+type Hints<E extends Expectation> = E extends "field"
+  ? NodeHints & KeyHints<BooleanKeys | OperandKeys>
+  : E extends "rows" | "set"
+    ? NodeHints
+    : E extends "boolean" | "known"
+      ? KeyHints<BooleanKeys>
+      : E extends "number"
+        ? KeyHints<NumberKeys>
+        : E extends "string"
+          ? KeyHints<StringKeys>
+          : E extends "value" | "ordered"
+            ? KeyHints<OperandKeys>
+            : unknown;
 
 /** An object refused with `Message`: on each of its keys, or as the key `{}` lacks. */
 // `object`: met with the constraint's scalars (a path is a string), it reduces them to never instead
