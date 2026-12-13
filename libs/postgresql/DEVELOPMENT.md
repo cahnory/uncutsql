@@ -2865,9 +2865,9 @@ fixtures `storage.sql` and `compression.sql` are gone.
 ## Identity options (ADR 0056 Decisions 2.5 and 2.9, PGT-04)
 
 PGT-04-4. `SEQUENCE NAME`, `RESTART` and several identity changes in one `ALTER COLUMN`. `LOGGED`,
-`UNLOGGED` and a schema-qualified `SEQUENCE NAME` wait for the user's decision (the roadmap item stays
-open): they are parse errors that say `… is not supported yet`, because `generate` could change them in
-place only with `ALTER SEQUENCE … SET LOGGED | SET SCHEMA`, forms of the Sequences section.
+`UNLOGGED` and a schema-qualified `SEQUENCE NAME` are still parse errors that say `… is not supported
+yet`; ADR 0056 Decision 2.9 (2026-12-13) models them, with `ALTER SEQUENCE … SET LOGGED | UNLOGGED |
+SET SCHEMA` brought forward so `generate` changes them in place (the roadmap item stays open).
 
 **Parse.** `IdentityOption` is a `SequenceOption` or `{ _tag: "SequenceName", name }`; the options of
 `GENERATED … AS IDENTITY ( … )` in `CREATE TABLE`, `ADD COLUMN` and `ALTER COLUMN … ADD GENERATED` are
