@@ -147,9 +147,13 @@ To apply those migrations, also install
   renaming it renames the constraint. `DROP EXTENSION` drops the indexes that depend on it, and is
   refused while a constraint's index does. `ALTER COLUMN … TYPE` rebuilds the indexes of the column:
   their statistics targets and extension dependencies are gone, as in PostgreSQL. `generate` writes
-  statistics targets and extension dependencies with `ALTER INDEX` after the index; a change of
-  those properties on an existing index is not lowered yet. `ALTER INDEX … ATTACH PARTITION` is not
-  supported yet. Renaming a table, view or sequence with `ALTER INDEX`, which PostgreSQL runs, is
+  statistics targets and extension dependencies with `ALTER INDEX` after the index, and a change of
+  an index's parameters, tablespace, statistics targets or extension dependencies (also those of a
+  `PRIMARY KEY` or `UNIQUE` constraint's index) with `ALTER INDEX SET`, `RESET`, `SET TABLESPACE`,
+  `ALTER COLUMN n SET STATISTICS` and `[NO] DEPENDS ON EXTENSION`, without rebuilding it; any other
+  change still rebuilds. A property of an index built after `COMMIT` with `CONCURRENTLY` is refused
+  (`UnsatisfiableOrder`): make the two changes in separate migrations.
+  `ALTER INDEX … ATTACH PARTITION` is not supported yet. Renaming a table, view or sequence with `ALTER INDEX`, which PostgreSQL runs, is
   refused.
 - **`DROP INDEX [CONCURRENTLY] [IF EXISTS] index [, …] [CASCADE | RESTRICT]`**. It applies where it
   is written and fails at that statement when an index is not declared or is of another kind; a list
@@ -244,8 +248,16 @@ To apply those migrations, also install
   other session statements (`SAVEPOINT`, `ROLLBACK`, `SET`, `BEGIN` or `COMMIT` with options),
   and `DO` blocks, refused with "DO blocks are not supported yet: their body is PL/pgSQL, so write the
   statements directly".
-- **`CREATE [UNIQUE] INDEX name ON table [USING method] (…) [INCLUDE (…)] [WHERE …]`** on columns or
-  expressions, with `COLLATE`, `ASC | DESC` and `NULLS FIRST | LAST`. The index name is required.
+- **`CREATE [UNIQUE] INDEX [CONCURRENTLY] [[IF NOT EXISTS] name] ON table [USING method] (…) [INCLUDE (…)] [NULLS [NOT] DISTINCT] [WITH (…)] [TABLESPACE name] [WHERE …]`**
+  on columns or expressions, with `COLLATE`, an operator class with parameters
+  (`(col opclass (param = value))`), `ASC | DESC` and `NULLS FIRST | LAST`. Without a name the
+  index takes the one PostgreSQL derives (`table_columns_idx`, with its counters and collision
+  suffixes), and it is written back named. `NULLS NOT DISTINCT` is kept and written back; `WITH (…)`
+  storage parameters are checked against the access method as PostgreSQL does (`fillfactor`,
+  `deduplicate_items`, `buffering`, `fastupdate`, `pages_per_range`, …) and those of an extension
+  method are recorded as written. A tablespace is recorded as written, never checked (`pg_default`
+  is the default and is not kept), and so are the parameters of an operator class. `ALTER INDEX`
+  forms are listed above.
   `method` is one of the built-in access methods `btree` (the default: `USING btree` and no
   `USING` are the same index), `hash`, `gin`, `gist`, `spgist` and `brin`, or `hnsw` and `ivfflat`
   with a declared `vector` extension (see [Extensions](#extensions)). A changed method

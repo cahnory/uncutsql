@@ -3,6 +3,7 @@ import { Effect } from "effect";
 import { EncodeError } from "@uncutsql/codec";
 import type { TableIdentity } from "@uncutsql/core";
 
+import { alterIndexRule } from "../codecs/alter-index.ts";
 import type { AlterTablePropertyAction, AlterTableSetTriggerState } from "../codecs/alter-table.ts";
 import { encodeExtensionVersion } from "../codecs/create-extension.ts";
 import type { SequenceOption } from "../codecs/create-table/types.ts";
@@ -29,6 +30,7 @@ import type { TypeChangeAction } from "./type-change.ts";
  */
 
 const { columnId } = grammar.names;
+const alterIndexCodec = alterIndexRule(grammar.names);
 
 const propertyTags: ReadonlySet<string> = new Set<
   | AlterTableColumnPropertyAction["_tag"]
@@ -280,6 +282,8 @@ const encodeOperation = (operation: MigrationOperation): Effect.Effect<string, E
         return `ALTER TABLE ${yield* qualified(operation.table)} ${yield* encodeAction(operation.action)}`;
       case "CreateIndex":
         return yield* grammar.createIndex.encode({ ...operation.definition, ifNotExists: false });
+      case "AlterIndex":
+        return yield* alterIndexCodec.encode(operation.statement);
       case "DropIndex":
         return `DROP INDEX ${operation.concurrently === true ? "CONCURRENTLY " : ""}${yield* qualified(operation.index)}`;
       case "CreateTrigger":

@@ -48,12 +48,14 @@ import { mapTableConstraints } from "./trigger-states.ts";
  */
 
 /** The properties of an index that `ALTER INDEX` changes. */
-interface Properties {
+export interface IndexProperties {
   readonly dependsOn: readonly string[];
   readonly parameters: readonly string[];
   readonly statistics: readonly { readonly column: number; readonly target: number }[];
   readonly tablespace: string | undefined;
 }
+
+type Properties = IndexProperties;
 
 /** The index `ALTER INDEX` finds: a plain index, or the index of a key constraint. */
 type Found =
@@ -110,27 +112,34 @@ const missing = (statement: { readonly name: string; readonly schema?: string })
     missing: tableKey(relationIdentity(statement.schema, statement.name)),
   });
 
-const propertiesOf = (found: Found): Properties => {
-  if (found.kind === "key") {
-    const item = found.constraint.constraint!.properties;
-    return {
-      dependsOn: texts(item["dependsOn"]),
-      parameters: texts(item["parameters"]),
-      statistics: [],
-      tablespace: typeof item["tablespace"] === "string" ? item["tablespace"] : undefined,
-    };
-  }
-  const options = found.index.options ?? {};
+/** The properties of the index of a primary key or unique constraint, from its properties. */
+export const keyIndexProperties = (
+  item: Readonly<Record<string, SchemaValue>>,
+): IndexProperties => ({
+  dependsOn: texts(item["dependsOn"]),
+  parameters: texts(item["parameters"]),
+  statistics: [],
+  tablespace: typeof item["tablespace"] === "string" ? item["tablespace"] : undefined,
+});
+
+/** The properties of a plain index, from its options. */
+export const plainIndexProperties = (index: DatabaseIndex): IndexProperties => {
+  const options = index.options ?? {};
   return {
     dependsOn: texts(options[dependsOnOption]),
     parameters: texts(options[parametersOption]),
     statistics: (Array.isArray(options[statisticsOption])
       ? options[statisticsOption]
-      : []) as Properties["statistics"],
+      : []) as IndexProperties["statistics"],
     tablespace:
       typeof options[tablespaceOption] === "string" ? options[tablespaceOption] : undefined,
   };
 };
+
+const propertiesOf = (found: Found): Properties =>
+  found.kind === "key"
+    ? keyIndexProperties(found.constraint.constraint!.properties)
+    : plainIndexProperties(found.index);
 
 /** `values` under `prefix` keys, each key absent when its value is. */
 const entries = (

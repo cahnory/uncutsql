@@ -360,7 +360,7 @@ const extensionList = (value: unknown, label: string) =>
  */
 export const indexPropertyStatements = (
   table: DatabaseTable,
-): Effect.Effect<readonly Statement[], EncodeError> =>
+): Effect.Effect<readonly (AlterIndex | AlterIndexDependsOn)[], EncodeError> =>
   Effect.gen(function* () {
     const schema = table.identity.schema!;
     const statements: (AlterIndex | AlterIndexDependsOn)[] = [];

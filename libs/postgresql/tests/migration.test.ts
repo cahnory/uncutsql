@@ -2280,3 +2280,69 @@ test("a column copied by a down's tail re-creation keeps its storage and compres
   assert.match(text, /ADD COLUMN b TEXT STORAGE EXTERNAL COMPRESSION pglz/);
   assert.match(text, /-- Contract\nALTER TABLE public.t ALTER COLUMN b SET \(n_distinct = 3\);/);
 });
+
+// ADR 0056 Decision 2.4: changed index properties are written with `ALTER INDEX`, never a rebuild.
+
+test("a change besides the index properties still rebuilds the index", () => {
+  const text = sqlOf(
+    `CREATE TABLE t (a integer, b integer); CREATE INDEX i ON t (a) WITH (fillfactor = 70)`,
+    `CREATE TABLE t (a integer, b integer); CREATE INDEX i ON t (b) WITH (fillfactor = 90)`,
+  );
+  assert.match(text, /DROP INDEX public.i;/);
+  assert.match(text, /CREATE INDEX i ON public.t \(b\) WITH \(fillfactor = '90'\);/);
+  assert.doesNotMatch(text, /ALTER INDEX/);
+});
+
+test("the statistics and dependencies of a new table's indexes and keys follow them", () => {
+  const text = sqlOf(
+    `CREATE EXTENSION pg_trgm`,
+    `CREATE EXTENSION pg_trgm;
+     CREATE TABLE t (a integer, b text, CONSTRAINT t_a_key UNIQUE (a));
+     CREATE INDEX i ON t (a, lower(b));
+     ALTER INDEX i ALTER COLUMN 2 SET STATISTICS 90;
+     ALTER INDEX i DEPENDS ON EXTENSION pg_trgm;
+     ALTER INDEX t_a_key DEPENDS ON EXTENSION pg_trgm`,
+  );
+  assertOrder(text, [
+    "CREATE INDEX i ",
+    "ALTER INDEX public.i ALTER COLUMN 2 SET STATISTICS 90",
+    "ALTER INDEX public.i DEPENDS ON EXTENSION pg_trgm",
+  ]);
+  assert.match(text, /ALTER INDEX public.t_a_key DEPENDS ON EXTENSION pg_trgm;/);
+});
+
+test("a dependency is removed before its extension is dropped", () => {
+  const text = sqlOf(
+    `CREATE EXTENSION pg_trgm; CREATE TABLE t (a text); CREATE INDEX i ON t (a);
+     ALTER INDEX i DEPENDS ON EXTENSION pg_trgm`,
+    `CREATE TABLE t (a text); CREATE INDEX i ON t (a)`,
+  );
+  assertOrder(text, ["ALTER INDEX public.i NO DEPENDS ON EXTENSION pg_trgm", "DROP EXTENSION"]);
+});
+
+test("a rebuilt index gets its statistics and dependencies again", () => {
+  const text = sqlOf(
+    `CREATE EXTENSION pg_trgm; CREATE TABLE t (a text, b text); CREATE INDEX i ON t (lower(a))`,
+    `CREATE EXTENSION pg_trgm; CREATE TABLE t (a text, b text); CREATE INDEX i ON t (lower(b));
+     ALTER INDEX i ALTER COLUMN 1 SET STATISTICS 70; ALTER INDEX i DEPENDS ON EXTENSION pg_trgm`,
+  );
+  assertOrder(text, [
+    "DROP INDEX public.i",
+    "CREATE INDEX i ",
+    "ALTER INDEX public.i ALTER COLUMN 1 SET STATISTICS 70",
+    "ALTER INDEX public.i DEPENDS ON EXTENSION pg_trgm",
+  ]);
+});
+
+test("a changed tablespace of an index or a key is SET TABLESPACE, and removing it is pg_default", () => {
+  const text = sqlOf(
+    `CREATE TABLE t (a integer, CONSTRAINT t_a_key UNIQUE (a) USING INDEX TABLESPACE ts1);
+     CREATE INDEX i ON t (a) TABLESPACE ts1`,
+    `CREATE TABLE t (a integer, CONSTRAINT t_a_key UNIQUE (a) USING INDEX TABLESPACE ts2);
+     CREATE INDEX i ON t (a)`,
+  );
+  assert.deepEqual(statements(text), [
+    "ALTER INDEX public.t_a_key SET TABLESPACE ts2;",
+    "ALTER INDEX public.i SET TABLESPACE pg_default;",
+  ]);
+});

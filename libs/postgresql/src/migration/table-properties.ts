@@ -47,7 +47,7 @@ const texts = (value: SchemaValue | undefined): readonly string[] =>
   Array.isArray(value) ? value.map(String) : [];
 
 /** The parameter a `RESET (…)` names. */
-const resetParameter = (key: string): StorageParameter =>
+export const resetParameter = (key: string): StorageParameter =>
   key.startsWith("toast.")
     ? { name: key.slice("toast.".length), namespace: "toast" }
     : { name: key };

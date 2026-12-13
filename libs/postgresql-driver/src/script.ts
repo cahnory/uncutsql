@@ -264,7 +264,12 @@ const allowed = (tokens: readonly Token[]): boolean => {
       );
     case "alter":
       return (
-        second === "extension" || second === "table" || second === "sequence" || second === "type"
+        second === "extension" ||
+        // ADR 0056 Decision 2.4: changed index properties.
+        second === "index" ||
+        second === "table" ||
+        second === "sequence" ||
+        second === "type"
       );
     case "lock":
       return second === "table";

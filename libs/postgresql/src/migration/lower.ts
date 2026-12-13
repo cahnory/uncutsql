@@ -29,6 +29,7 @@ import type { IdentityColumnConstraint, SequenceOption } from "../codecs/create-
 import type { Expression } from "../codecs/expression/types.ts";
 import type { TypeName } from "../codecs/type-name.ts";
 import { fromDatabaseSchema } from "../database.ts";
+import { plainIndexProperties } from "../model/alter-index.ts";
 import {
   collateKind,
   columnConstraintSyntax,
@@ -51,11 +52,16 @@ import {
   typeSyntax,
 } from "../model/functions.ts";
 import { defaultNamespace, predefinedNamespaces, predefinedOption } from "../model/identity.ts";
-import { includeOption, indexSyntax, termColumn } from "../model/indexes.ts";
+import { includeOption, indexSyntax, termColumn, withoutAlterOptions } from "../model/indexes.ts";
 import { functionText } from "../model/labels.ts";
 import { defaultSyntax, integerLimits, sequenceSyntax } from "../model/sequences.ts";
 import { knownKeys, propertyActionsOf, unsupportedOptionKeys } from "../model/table-options.ts";
-import { columnSyntax, tableAdditionConstraints, tableSyntax } from "../model/tables.ts";
+import {
+  columnSyntax,
+  indexPropertyStatements,
+  tableAdditionConstraints,
+  tableSyntax,
+} from "../model/tables.ts";
 import { triggerStateOf, withTriggerState } from "../model/trigger-states.ts";
 import {
   orderTriggers,
@@ -92,6 +98,13 @@ import {
   usesEnum,
 } from "./enum-changes.ts";
 import type { RebuiltEnum } from "./enum-changes.ts";
+import {
+  indexAlterations,
+  isKeyConstraint,
+  keyPropertiesOf,
+  withoutIndexProperties,
+  withoutKeyIndexProperties,
+} from "./index-properties.ts";
 import {
   checkName,
   derivedNameCollisions,
@@ -1437,6 +1450,8 @@ export const lowerMigration = (
     const releasedProperties: MigrationOperation[] = [];
     const storageProperties: MigrationOperation[] = [];
     const indexedProperties: MigrationOperation[] = [];
+    /** `ALTER INDEX` statements (ADR 0056 Decision 2.4), once every index and extension exists. */
+    const indexAlters: MigrationOperation[] = [];
     const persistenceChanges: {
       readonly persistence: "LOGGED" | "UNLOGGED";
       readonly table: TableIdentity;
@@ -2324,7 +2339,8 @@ export const lowerMigration = (
           }
           const entry = [...unmatched].find(
             (candidate) =>
-              (!sameName || nameOf(candidate) === nameOf(item)) && sameDefinition(candidate, item),
+              (!sameName || nameOf(candidate) === nameOf(item)) &&
+              sameDefinition(withoutKeyIndexProperties(candidate), withoutKeyIndexProperties(item)),
           );
           if (entry !== undefined) {
             matched.set(item, entry);
@@ -2362,6 +2378,17 @@ export const lowerMigration = (
         keptConstraints.set(constraintSlot(newId, nameOf(item)), entry);
         if (item.comment !== entry.comment) {
           changedConstraints.add(constraintSlot(newId, nameOf(item)));
+        }
+        // A key whose index properties differ keeps its index: `ALTER INDEX` changes them.
+        if (isKeyConstraint(item)) {
+          for (const statement of indexAlterations(
+            newId.schema!,
+            nameOf(item),
+            keyPropertiesOf(entry),
+            keyPropertiesOf(item),
+          )) {
+            indexAlters.push({ _tag: "AlterIndex", statement });
+          }
         }
       }
       /** Kept name (after derived-name renames) → desired name. */
@@ -2412,6 +2439,17 @@ export const lowerMigration = (
         }
       }
       constraintRenames.push(...notNullRenames);
+      // The dependencies of a new key's index are written once it exists.
+      for (const item of [...inline, ...addedConstraints].filter(isKeyConstraint)) {
+        for (const statement of indexAlterations(
+          newId.schema!,
+          nameOf(item),
+          undefined,
+          keyPropertiesOf(item),
+        )) {
+          indexAlters.push({ _tag: "AlterIndex", statement });
+        }
+      }
       for (const item of addedConstraints.filter((entry) => entry.kind !== "ForeignKey")) {
         constraintAdds.push(
           on(newId, {
@@ -2497,11 +2535,23 @@ export const lowerMigration = (
           createdIndexes.add(indexSlot(newId, index.name));
           const operation = {
             _tag: "CreateIndex" as const,
-            definition: yield* indexSyntax(index, newId.schema!, newId.name),
+            definition: yield* indexSyntax(withoutAlterOptions(index), newId.schema!, newId.name),
           };
           indexCreates.push(operation);
           createdIndexInfo.set(operation, { index, operation, table: newId });
+          // Its statistics targets and dependencies follow, once it exists.
+          for (const statement of indexAlterations(
+            newId.schema!,
+            index.name,
+            undefined,
+            plainIndexProperties(index),
+          )) {
+            indexAlters.push({ _tag: "AlterIndex", statement });
+          }
         });
+      /** Indexes that only `ALTER INDEX` changes, unless a later rebuild drops them. */
+      const alteredIndexes: { readonly after: DatabaseIndex; readonly before: DatabaseIndex }[] =
+        [];
       for (const change of changes) {
         if (change._tag === "IndexChanged") {
           const current = (renamed.indexes ?? []).find(
@@ -2510,6 +2560,18 @@ export const lowerMigration = (
           if (current !== undefined && sameIndexDefinition(current, change.after)) {
             // A change of the opt-in alone has no statement, but the plan records it.
             optInChanged ||= optedIn(change.before) !== optedIn(change.after);
+            continue;
+          }
+          if (
+            current !== undefined &&
+            sameIndexDefinition(
+              withoutIndexProperties(current),
+              withoutIndexProperties(change.after),
+            )
+          ) {
+            // Only parameters, tablespace, statistics or dependencies differ: no rebuild.
+            optInChanged ||= optedIn(change.before) !== optedIn(change.after);
+            alteredIndexes.push({ after: change.after, before: current });
             continue;
           }
         }
@@ -2559,6 +2621,20 @@ export const lowerMigration = (
           yield* createIndex(target);
         }
         noteRebuilt(calls, `index ${oldId.schema}.${index.name}`);
+      }
+
+      for (const { after: next, before: old } of alteredIndexes) {
+        if (droppedIndexes.has(old.name)) {
+          continue;
+        }
+        for (const statement of indexAlterations(
+          newId.schema!,
+          next.name,
+          plainIndexProperties(old),
+          plainIndexProperties(next),
+        )) {
+          indexAlters.push({ _tag: "AlterIndex", statement });
+        }
       }
 
       for (const index of renamed.indexes ?? []) {
@@ -3756,9 +3832,20 @@ export const lowerMigration = (
         operations.push(
           inTransaction({
             _tag: "CreateIndex",
-            definition: yield* indexSyntax(index, identity.schema!, identity.name),
+            definition: yield* indexSyntax(
+              withoutAlterOptions(index),
+              identity.schema!,
+              identity.name,
+            ),
           }),
         );
+      }
+      // The statistics targets and dependencies of its indexes and keys, once they exist.
+      for (const statement of yield* indexPropertyStatements(table)) {
+        indexAlters.push({
+          _tag: "AlterIndex",
+          statement: { ...statement, schema: identity.schema! },
+        });
       }
       // The owner, clustering and replica identity of a new table, once its indexes exist.
       const properties = propertyActionsOf(table.options);
@@ -3809,6 +3896,29 @@ export const lowerMigration = (
       return yield* fail(diagnostics);
     }
     operations.push(...indexedProperties);
+    // `ALTER INDEX` names an index that exists: one built after COMMIT does not yet.
+    const builtLater = new Set(
+      steps.laterCreates.map(
+        ({ definition }) => `${definition.schema ?? defaultNamespace}.${definition.name}`,
+      ),
+    );
+    for (const operation of indexAlters) {
+      if (operation._tag !== "AlterIndex") {
+        continue;
+      }
+      const { name, schema } = operation.statement;
+      if (builtLater.has(`${schema ?? defaultNamespace}.${name}`)) {
+        diagnostics.push({
+          code: "UnsatisfiableOrder",
+          message: `A property of index ${schema}.${name} is changed, but the index is built after COMMIT with CONCURRENTLY; make the two changes in separate migrations`,
+          table: { name, schema: schema ?? defaultNamespace },
+        });
+      }
+    }
+    if (diagnostics.length) {
+      return yield* fail(diagnostics);
+    }
+    operations.push(...indexAlters);
     for (const key of afterOrder) {
       if (viewCreates.has(key)) {
         const view = afterViews.get(key)!;
