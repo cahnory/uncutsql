@@ -732,6 +732,8 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE TABLE t ()",
       "create table t (a int, b text, unique (a, b))",
       "CREATE TABLE t () INHERITS (p, s.q)",
+      "CREATE TABLE t (LIKE p)",
+      "create table t (a int, like s.p including all excluding comments, unique (a))",
     ],
     rejected: [
       "CREATE TABLE t",
@@ -739,7 +741,8 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE TEMP TABLE t ()",
       "CREATE TABLE a.b.c ()",
       "CREATE TABLE t () INHERITS ()",
-      "CREATE TABLE t (LIKE p)",
+      "CREATE TABLE t (LIKE)",
+      "CREATE TABLE t (LIKE p INCLUDING)",
     ],
   },
   createTableAs: {

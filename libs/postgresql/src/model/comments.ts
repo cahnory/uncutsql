@@ -59,7 +59,8 @@ export type CommentResolution =
 export const isUndeclared = (resolution: CommentResolution): boolean =>
   "code" in resolution && resolution.code.startsWith("Undeclared");
 
-const slotOf = (...parts: readonly string[]): string => JSON.stringify(parts);
+/** The comment slot of an object: its kind, then its key and, for a member, its name. */
+export const slotOf = (...parts: readonly string[]): string => JSON.stringify(parts);
 
 /** Names PostgreSQL also reads as built-in types, beyond the catalog and canonical spellings. */
 const typeAliases: readonly string[] = ["char", "decimal", "int", "varchar"];

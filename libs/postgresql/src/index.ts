@@ -292,6 +292,8 @@ export type {
   GeneratedColumnConstraint,
   IdentityColumnConstraint,
   IdentityOption,
+  LikeOption,
+  LikeOptionKind,
   NotNullColumnConstraint,
   NullColumnConstraint,
   NullsTreatment,
@@ -303,6 +305,7 @@ export type {
   SequenceOption,
   TableConstraint,
   TableElement,
+  TableLike,
   UniqueColumnConstraint,
   UniqueTableConstraint,
 } from "./codecs/create-table/types.ts";

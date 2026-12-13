@@ -269,11 +269,17 @@ const retargetRelation = (statement: Statement, rename: Rename): Statement => {
     }
     case "CreateTable": {
       const { inherits, name, schema } = statement;
+      const likeSource = (source: { readonly name: string; readonly schema?: string }) => ({
+        ...source,
+        name: relationName(source.schema, source.name),
+      });
       return result({
         elements: (node["elements"] as readonly Record_[]).map((item) =>
-          "constraints" in item
-            ? columnDefinition(item, schema, name)
-            : constraint(item, schema, name),
+          item["_tag"] === "Like"
+            ? { ...item, source: likeSource(item["source"] as { name: string; schema?: string }) }
+            : "constraints" in item
+              ? columnDefinition(item, schema, name)
+              : constraint(item, schema, name),
         ),
         ...(inherits === undefined
           ? {}

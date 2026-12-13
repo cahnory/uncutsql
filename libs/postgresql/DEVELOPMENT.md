@@ -3219,6 +3219,38 @@ Data flow: an action that changes descendants gives its structure steps for each
 
 **Breaking changes:** `CreateTable` gains `inherits` (and the temporary form); `AlterTableStatementAction` gains `Inherit` and `NoInherit`; `isLeadingKind` includes `Inherited`; `knownKeys` includes `postgresql:inherits`; `dropTables` takes the listed keys and expands them; the `INHERITS` rejection and the fixture `rejected/out-of-scope/inherits.sql` are removed; the native catalog snapshot gains `local` and `inheritCount` on columns and constraints and the `inherits` query.
 
+## LIKE (ADR 0056 Decision 10.1, PGT-09)
+
+PGT-09-1 parses and replays `CREATE TABLE … LIKE`; PGT-09-2 (typed tables) is not done.
+
+**Parse.** `TableLike` (`_tag: "Like"`) is a `TableElement`: `source` is `{ name, schema? }` and `options` the ordered list of `{ include, kind }`, printed `LIKE s INCLUDING ALL EXCLUDING COMMENTS`. The language service resolves and completes `source` as a table use (`TableLike` node).
+
+**Replay** (`model/like.ts`, `likeCopy` and `tableModel` in `database.ts`). `likeFlags` applies the options in order (`ALL` sets all; `STATISTICS` changes nothing the model holds). The columns are copied where the element stands, so a constraint of the new table may name them; a column name that appears twice is `DuplicateColumn`, `column "x" specified more than once`. Checked natively (`tests/native/create-table-like.ts`, PostgreSQL 18.7), and ADR 0056 Decision 10.1 corrected where it differed:
+
+| Copied                                               | When                     | Detail                                                                                                                                                                                                                                       |
+| ---------------------------------------------------- | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| names, types, collations                             | always                   |                                                                                                                                                                                                                                              |
+| `NOT NULL`                                           | always                   | an explicit `NotNull` entry with the source's constraint name (also for a key, identity or serial column), `noInherit` kept, valid                                                                                                           |
+| default                                              | `DEFAULTS`               | a serial default keeps the source's sequence                                                                                                                                                                                                 |
+| generation expression                                | `GENERATED`              |                                                                                                                                                                                                                                              |
+| identity                                             | `IDENTITY`               | options kept; `sequenceName` and `sequencePersistence` dropped: the sequence is `<table>_<column>_seq`, persistence the table's                                                                                                              |
+| `CHECK`                                              | `CONSTRAINTS`            | table constraints with the source's names (the name is a property only when the new table would derive another), `NO INHERIT` and `NOT ENFORCED` kept, `NOT VALID` becomes valid                                                             |
+| `PRIMARY KEY`, `UNIQUE`, `EXCLUDE`, indexes          | `INDEXES`                | named as PostgreSQL derives them for the new table (`likeIndexes`), after the table's own keys, with its counters (`t_pkey1`); `dependsOn`, index statistics and trigger states are not copied; a second primary key is `IncompatibleChange` |
+| `STORAGE`, `COMPRESSION`                             | `STORAGE`, `COMPRESSION` |                                                                                                                                                                                                                                              |
+| comments of columns, `CHECK` constraints and indexes | `COMMENTS`               | copied from the comment map as it is at the statement (`copyComments`); the comment of a key constraint is not copied by PostgreSQL                                                                                                          |
+
+Never copied: foreign keys, triggers, table properties, column statistics targets and attribute options (no option copies them, natively). The copy holds no `Inherited` entry and no `inherited` / `local` key, also from an inheritance child; with `INHERITS` the copied columns merge with the parents as local columns. A copied name equal to another explicit constraint name of the table is `IncompatibleChange` (`constraint "x" for relation "t" already exists`).
+
+**Sources.** A table, an external table, a temporary table (`pg_temp` first for an unqualified name) and a view or materialized view, whose columns are its result columns (`resultTypes`, as `CREATE TABLE … AS` types them: nullable, no collation, an untyped column is `NotModelledYet`). A name that is an index, sequence, constraint index or identity sequence is `WrongObjectKind` (`relation "i" is invalid in LIKE clause`); a missing one `UndeclaredTable` (`relation "x" does not exist`). PostgreSQL also accepts a composite type, a foreign table and a partitioned table, which the model does not hold yet (they are `UndeclaredTable` here until the objects exist).
+
+**Engine details left out of the model.** The sequence of an identity that `LIKE` creates is typed `bigint` with the source's limits as explicit `MINVALUE` / `MAXVALUE`; the model has no sequence type, so the native test compares the catalogs without `identitySequences.type`. `INCLUDING STATISTICS` copies extended statistics, which `CREATE STATISTICS` (not parsed) would create; the native test checks that fact without replay. PostgreSQL picks `t_a_seq1` when `t_a_seq` exists, and the replay refuses the collision as for any identity (`identityNameProblem`). Comments on `NOT NULL` constraints are not supported by the model, so none are copied.
+
+**Data flow.** `TableCreated` lists the copied columns with their defaults (the table after the statement). **Write-back** writes a plain table: the copied `NOT NULL` names, checks, keys, indexes and comments, with no `LIKE`.
+
+**Tests.** `tests/create-table-like.test.ts` (parse, print, replay, refusals, flows, write-back, language service) and `tests/native/create-table-like.ts` (every option and a mix of forms replayed, written back and compared with the catalog and the comments; each refusal with PostgreSQL's message).
+
+**Breaking changes:** `TableElement` gains `TableLike`; `CreateTable.elements` of a script with `LIKE` replays instead of being refused (`tests/fixtures/schema/rejected/out-of-scope/like.sql` is gone).
+
 ## Parser speed budget (PostgreSQL queries roadmap, ADR 0054)
 
 Baseline of the [PostgreSQL queries roadmap](../../docs/roadmaps/postgresql-queries.md), from

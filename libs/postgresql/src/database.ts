@@ -60,6 +60,7 @@ import type {
   ExcludeTableConstraint,
   NotNullTableConstraint,
   PrimaryKeyTableConstraint,
+  TableLike,
   UniqueTableConstraint,
 } from "./codecs/create-table/types.ts";
 import type { CreateTrigger } from "./codecs/create-trigger.ts";
@@ -92,7 +93,7 @@ import type { DropTable } from "./codecs/drop-table.ts";
 import type { Expression } from "./codecs/expression/types.ts";
 import type { Merge } from "./codecs/merge.ts";
 import { isCteWrite } from "./codecs/query/types.ts";
-import type { WithClause } from "./codecs/query/types.ts";
+import type { Query, WithClause } from "./codecs/query/types.ts";
 import type { Statement } from "./codecs/schema.ts";
 import { positionCopyQuery } from "./codecs/session-data.ts";
 import type { Insert, QueryStatement, SequencePositionCopy } from "./codecs/session-data.ts";
@@ -105,6 +106,7 @@ import {
   derivedIndexName,
   identitySequenceOf,
   identitySequences,
+  namedConstraints,
   primaryKeyColumns,
   serialSequenceName,
   tableConstraintNames,
@@ -133,6 +135,7 @@ import {
   dropTables,
   dropTrigger,
   dropView,
+  holderOfName,
   identitiesAfterPersistence,
   identityInTable,
   identityNameProblem,
@@ -162,6 +165,7 @@ import {
   functionComments,
   isUndeclared,
   resolveComment,
+  slotOf,
   tableComments,
   viewComments,
   withoutDefaultComments,
@@ -174,6 +178,7 @@ import {
   constraintNames,
   createdValid,
   foreignKeyReferences,
+  hasOwnIndex,
   isLeadingKind,
   tableConstraintModel,
 } from "./model/constraints.ts";
@@ -278,6 +283,8 @@ import {
   parentsFirst,
   parentsOf,
 } from "./model/inheritance.ts";
+import { likeChecks, likeColumns, likeFlags, likeIndexes } from "./model/like.ts";
+import type { LikeCopy, LikeResult } from "./model/like.ts";
 import { dropNamespace } from "./model/namespace-changes.ts";
 import { namespaceStatement } from "./model/namespaces.ts";
 import { cteQuery } from "./model/query-nodes.ts";
@@ -359,10 +366,14 @@ interface TableHooks {
     item: ExcludeTableConstraint,
     columnTypes: ColumnTypes,
   ) => readonly { readonly code: string; readonly column?: string; readonly message: string }[];
+  /** What a `LIKE` element copies, or none after its source has been refused. */
+  readonly like?: (element: TableLike) => LikeCopy | undefined;
   /** The `Default` constraint with its `nextval` call resolved to a sequence. */
   readonly resolveDefault: (model: Constraint, column: string) => Constraint;
   /** Reports the sequence functions called in `node`, which stands in `place`. */
   readonly scan: (place: string, node: unknown, column?: string) => void;
+  /** Whether a relation of the table's schema has the name, which an index copied by `LIKE` cannot take. */
+  readonly taken?: (name: string) => boolean;
   /** What PostgreSQL refuses in a key `WITHOUT OVERLAPS`, with the codes of its diagnostics. */
   readonly temporalKeyProblems: (
     item: PrimaryKeyTableConstraint | UniqueTableConstraint,
@@ -418,6 +429,7 @@ const tableModel = (
   report: (code: string, message: string, column?: string) => void,
   hooks: TableHooks,
 ): {
+  readonly likes: readonly LikeResult[];
   readonly serials: readonly SerialColumn[];
   readonly table: DatabaseTable;
 } => {
@@ -435,13 +447,26 @@ const tableModel = (
   };
   const label = `table ${identity.schema}.${identity.name}`;
   names(label, [...(statement.schema === undefined ? [] : [statement.schema]), statement.name]);
+  /** What each `LIKE` element copies, read before the elements so that its columns are declared. */
+  const copies = new Map<TableLike, LikeCopy | undefined>();
+  for (const element of statement.elements) {
+    if (element._tag === "Like") {
+      copies.set(element, hooks.like?.(element));
+    }
+  }
+  const copiedColumns = [...copies.values()].flatMap((copy) => copy?.columns ?? []);
+  /** The names of the columns the table declares, written or copied. */
+  const declaredNames = [
+    ...statement.elements.flatMap((item) => (item._tag === "ColumnDefinition" ? [item.name] : [])),
+    ...copiedColumns.map((column) => column.name),
+  ];
   /** The type of a declared column, for the operator classes of an `EXCLUDE`. */
   const declaredTypes: ColumnTypes = (name) => {
     const column = statement.elements.find(
       (element) => element._tag === "ColumnDefinition" && element.name === name,
     ) as ColumnDefinition | undefined;
     if (column === undefined) {
-      return undefined;
+      return copiedColumns.find((item) => item.name === name)?.dataType as DataType | undefined;
     }
     const spelling = serialSpelling(column.type);
     if (spelling !== undefined) {
@@ -455,6 +480,14 @@ const tableModel = (
   /** The table-level NOT NULL constraints: they join their column's own once all are known. */
   const notNulls: NotNullTableConstraint[] = [];
   for (const element of statement.elements) {
+    if (element._tag === "Like") {
+      const copy = copies.get(element);
+      if (copy !== undefined) {
+        columns.push(...copy.columns);
+        constraints.push(...copy.checks);
+      }
+      continue;
+    }
     if (element._tag === "NotNull") {
       notNulls.push(element);
       names(label, [element.column, ...(element.name === undefined ? [] : [element.name])]);
@@ -498,10 +531,11 @@ const tableModel = (
         report("IncompatibleChange", `${label}: ${refusedIndex}`);
       }
       if (element._tag === "Exclude") {
-        const declared = statement.elements.flatMap((item) =>
-          item._tag === "ColumnDefinition" ? [item.name] : [],
-        );
-        for (const column of undeclaredIndexColumns(excludeAsIndex(element), identity, declared)) {
+        for (const column of undeclaredIndexColumns(
+          excludeAsIndex(element),
+          identity,
+          declaredNames,
+        )) {
           report(
             "UndeclaredColumn",
             `${label}: an EXCLUDE constraint reads column ${column}, which the table does not declare`,
@@ -521,9 +555,7 @@ const tableModel = (
         const problem = deleteColumnsProblem(
           element.onDeleteColumns,
           element.columns,
-          statement.elements.flatMap((item) =>
-            item._tag === "ColumnDefinition" ? [item.name] : [],
-          ),
+          declaredNames,
         );
         if (problem !== undefined) {
           report(problem.code, `${label}: ${problem.message}`, problem.column);
@@ -590,9 +622,7 @@ const tableModel = (
           const problem = deleteColumnsProblem(
             constraint.onDeleteColumns,
             [element.name],
-            statement.elements.flatMap((item) =>
-              item._tag === "ColumnDefinition" ? [item.name] : [],
-            ),
+            declaredNames,
           );
           if (problem !== undefined) {
             report(problem.code, `Column ${element.name}: ${problem.message}`, problem.column);
@@ -684,6 +714,75 @@ const tableModel = (
       columns[at] = merged;
     }
   }
+  const likes: LikeResult[] = [];
+  if (copies.size > 0) {
+    // PostgreSQL expands each LIKE into column definitions, so a name written twice is refused.
+    const seen = new Set<string>();
+    for (let at = 0; at < columns.length; at++) {
+      const name = columns[at]!.name;
+      if (seen.has(name)) {
+        report("DuplicateColumn", `column "${name}" specified more than once`, name);
+        columns.splice(at--, 1);
+      }
+      seen.add(name);
+    }
+    const current = (): DatabaseTable => ({
+      columns,
+      constraints,
+      identity,
+      name: identity.name,
+      options: {},
+    });
+    for (const copy of copies.values()) {
+      if (copy === undefined) {
+        continue;
+      }
+      if (!copy.flags.indexes) {
+        likes.push({ copy, indexes: [] });
+        continue;
+      }
+      // The table's own indexes and sequences exist first; each copy then takes the names left.
+      const own = new Set([
+        identity.name,
+        ...namedConstraints(current()).flatMap((item) =>
+          hasOwnIndex(item.kind) ? [item.name] : [],
+        ),
+        ...identitySequences([current()]).map((item) => item.name),
+        ...serials.map((item) => serialSequenceName(identity.name, item.column)),
+      ]);
+      const named = likeIndexes(
+        copy.source,
+        copy.indexes,
+        identity.name,
+        (name) => own.has(name) || hooks.taken?.(name) === true,
+      );
+      const hasKey = primaryKeyColumns(current()) !== undefined;
+      for (const item of named.constraints) {
+        if (item.kind === "PrimaryKey" && hasKey) {
+          report(
+            "IncompatibleChange",
+            `multiple primary keys for table "${identity.name}" are not allowed`,
+          );
+        } else {
+          constraints.push(item);
+        }
+      }
+      likes.push({ copy, indexes: named.indexes });
+    }
+    const resolved = namedConstraints(current());
+    const repeated = resolved.find(
+      (item, at) =>
+        resolved.findIndex((other) => other.name === item.name) !== at &&
+        (!item.derived || resolved.some((other) => other.name === item.name && !other.derived)),
+    );
+    if (repeated !== undefined) {
+      report(
+        "IncompatibleChange",
+        `constraint "${repeated.name}" for relation "${identity.name}" already exists`,
+        repeated.column,
+      );
+    }
+  }
   // PostgreSQL refuses a NO INHERIT NOT NULL constraint on a column of the primary key.
   const keyed = primaryKeyColumns({ columns, constraints } as unknown as DatabaseTable) ?? [];
   for (const column of columns.filter((item) => keyed.includes(item.name))) {
@@ -700,6 +799,7 @@ const tableModel = (
     }
   }
   return {
+    likes,
     serials,
     table: { columns, constraints, identity, name: identity.name, options: {} },
   };
@@ -1951,19 +2051,180 @@ const replay = (
       }
       return found;
     };
+    /** The result columns of a query over what the replay holds now, and the temporary tables. */
+    const resultTypes = (source: Query) => {
+      const schema = modelUserTypes<DatabaseSchema>(declaredSchema());
+      return queryResultTypes(source, {
+        ...schema,
+        externals: {
+          ...schema.externals,
+          tables: [
+            ...new Map(
+              [...externalTables, ...structure.externalTables].map((item) => [
+                tableKey(item.identity),
+                item,
+              ]),
+            ).values(),
+          ],
+        },
+        tables: [...schema.tables, ...[...temporaries.values()].map(({ table }) => table)],
+      });
+    };
+    /** Whether a relation of the schema has the name: any relation, constraint index or identity sequence. */
+    const relationNameTaken = (schema: string | undefined, name: string) => {
+      const key = tableKey(relationIdentity(schema, name));
+      return (
+        taken(key) ||
+        [...relations.values()].some(
+          (table) =>
+            (table.identity.schema ?? defaultNamespace) === schema &&
+            (tableConstraintNames(table).some(
+              (item) =>
+                (item.kind === "PrimaryKey" || item.kind === "Unique") && item.name === name,
+            ) ||
+              identitySequences([table]).some((item) => item.name === name)),
+        )
+      );
+    };
+    /**
+     * What a `LIKE` element copies (ADR 0056 Decision 10.1): the columns of a table, an external
+     * table, a temporary table, or the result columns of a view, as `CREATE TABLE … AS` types
+     * them. A source that is missing or not a table or view is refused as PostgreSQL refuses it.
+     */
+    const likeCopy = (
+      element: TableLike,
+      target: TableIdentity,
+      verb: string,
+    ): LikeCopy | undefined => {
+      const source = relationIdentity(element.source.schema, element.source.name);
+      const key = tableKey(source);
+      const flags = likeFlags(element.options);
+      const found = (
+        table: DatabaseTable,
+        sourceIndexes: readonly DatabaseIndex[],
+        view?: true,
+      ): LikeCopy => ({
+        checks: flags.constraints ? likeChecks(table, target.name) : [],
+        columns: likeColumns(table, flags, target.name),
+        flags,
+        indexes: flags.indexes ? sourceIndexes : [],
+        key,
+        source: table,
+        ...(view === undefined ? {} : { view }),
+      });
+      const temporary = temporaryOf(temporaries, element.source.schema, element.source.name);
+      if (temporary !== undefined) {
+        return found(temporary.table, temporary.table.indexes ?? []);
+      }
+      const table = relations.get(key) ?? externalTable(structure, key);
+      if (table !== undefined) {
+        return found(table, tableIndexes.get(key) ?? []);
+      }
+      const view = views.get(key);
+      if (view === undefined) {
+        const other =
+          holderOfName(structure, source) ??
+          (identitySequenceOf(relations.values(), key) === undefined
+            ? undefined
+            : "an identity sequence");
+        const written =
+          element.source.schema === undefined
+            ? element.source.name
+            : `${element.source.schema}.${element.source.name}`;
+        refused(
+          target,
+          verb,
+          other === undefined
+            ? {
+                code: "UndeclaredTable",
+                missing: key,
+                reason: `relation ${JSON.stringify(written)} does not exist`,
+              }
+            : {
+                code: "WrongObjectKind",
+                reason: `relation ${JSON.stringify(element.source.name)} is invalid in LIKE clause`,
+              },
+        );
+        return undefined;
+      }
+      const result = resultTypes(view.query as unknown as Query);
+      const untyped = result?.find((item) => item.type === "untyped");
+      if (result === undefined || untyped !== undefined) {
+        report(
+          target,
+          NotModelledYet,
+          `${verb} LIKE ${element.source.name}: the columns of the view are not known to UncutSQL; this is not supported yet`,
+        );
+        return undefined;
+      }
+      const written = view.columns ?? [];
+      const columns = result.map(({ name, type }, at) => ({
+        constraints: [],
+        dataType: type as DataType,
+        key: written[at] ?? name,
+        name: written[at] ?? name,
+      }));
+      return found(
+        { columns, constraints: [], identity: source, name: source.name, options: {} },
+        [],
+        true,
+      );
+    };
+    /** The comments a `LIKE … INCLUDING COMMENTS` copies: those of the objects it copied, as they are now. */
+    const copyComments = (target: TableIdentity, likes: readonly LikeResult[]) => {
+      const key = tableKey(target);
+      const copyTo = (from: readonly string[], to: readonly string[]) => {
+        const text = comments.get(slotOf(...from));
+        if (text !== undefined) {
+          comments.set(slotOf(...to), text);
+        }
+      };
+      for (const { copy, indexes: named } of likes) {
+        if (!copy.flags.comments) {
+          continue;
+        }
+        for (const column of copy.columns) {
+          copyTo(
+            [copy.view === true ? "viewColumn" : "column", copy.key, column.name],
+            ["column", key, column.name],
+          );
+        }
+        for (const item of namedConstraints(copy.source)) {
+          if (item.kind === "Check" && copy.flags.constraints) {
+            copyTo(["constraint", copy.key, item.name], ["constraint", key, item.name]);
+          }
+        }
+        for (const { from, index } of named) {
+          copyTo(
+            ["index", tableKey(relationIdentity(copy.source.identity.schema, from))],
+            ["index", tableKey(relationIdentity(target.schema, index.name))],
+          );
+        }
+      }
+    };
+    /** The hooks of a table's model: the replay's checks on the table `identity`, and what `LIKE` needs. */
+    const tableHooks = (
+      identity: TableIdentity,
+      like: Pick<TableHooks, "like" | "taken"> = {},
+    ): TableHooks => ({
+      calls: (position, place, node, column) => calls(identity, position, place, node, column),
+      excludeProblems: excludeProblemsOf,
+      resolveDefault: (model, column) => resolveDefault(identity, model, column),
+      scan: (place, node, column) => scan(identity, place, node, column),
+      temporalKeyProblems: temporalKeyProblemsOf,
+      ...like,
+    });
     const createTable = (statement: CreateTable) => {
       const identity = relationIdentity(statement.schema, statement.name);
       const modelled = tableModel(
         statement,
         identity,
         (code, message, column) => report(identity, code, message, column),
-        {
-          calls: (position, place, node, column) => calls(identity, position, place, node, column),
-          excludeProblems: excludeProblemsOf,
-          resolveDefault: (model, column) => resolveDefault(identity, model, column),
-          scan: (place, node, column) => scan(identity, place, node, column),
-          temporalKeyProblems: temporalKeyProblemsOf,
-        },
+        tableHooks(identity, {
+          like: (element) =>
+            likeCopy(element, identity, `CREATE TABLE ${identity.schema}.${identity.name}`),
+          taken: (name) => relationNameTaken(identity.schema, name),
+        }),
       );
       const { serials } = modelled;
       let { table } = modelled;
@@ -2032,6 +2293,17 @@ const replay = (
         }
         relations.set(key, table);
         addSerialSequences(identity, serials, statement.unlogged === true);
+        const copied = modelled.likes.flatMap((item) => item.indexes.map(({ index }) => index));
+        if (copied.length > 0) {
+          tableIndexes.set(key, copied);
+          for (const index of copied) {
+            indexes.set(tableKey(relationIdentity(identity.schema, index.name)), {
+              index,
+              table: key,
+            });
+          }
+        }
+        copyComments(identity, modelled.likes);
       } else if (
         !statement.ifNotExists ||
         existing === undefined ||
@@ -2051,21 +2323,7 @@ const replay = (
       const target = relationIdentity(written.schema, written.table);
       // An unnamed index gets the name PostgreSQL derives from the relations that exist now
       // (ADR 0056 Decision 10.2): any relation of the schema, constraint indexes and sequences too.
-      const inSchema = (name: string) => {
-        const key = tableKey(relationIdentity(target.schema, name));
-        return (
-          taken(key) ||
-          [...relations.values()].some(
-            (table) =>
-              (table.identity.schema ?? defaultNamespace) === target.schema &&
-              (tableConstraintNames(table).some(
-                (item) =>
-                  (item.kind === "PrimaryKey" || item.kind === "Unique") && item.name === name,
-              ) ||
-                identitySequences([table]).some((item) => item.name === name)),
-          )
-        );
-      };
+      const inSchema = (name: string) => relationNameTaken(target.schema, name);
       const statement = {
         ...written,
         name:
@@ -2388,13 +2646,7 @@ const replay = (
           },
           target,
           (code, message, column) => report(target, code, message, column),
-          {
-            calls: (position, place, node, column) => calls(target, position, place, node, column),
-            excludeProblems: excludeProblemsOf,
-            resolveDefault: (model, column) => resolveDefault(target, model, column),
-            scan: (place, node, column) => scan(target, place, node, column),
-            temporalKeyProblems: temporalKeyProblemsOf,
-          },
+          tableHooks(target),
         );
       const apply = () => {
         const table = alteredTable(target, verb);
@@ -3933,13 +4185,15 @@ const replay = (
         definition,
         { name: definition.name, schema: temporarySchema },
         (code, message, column) => report(identity, code, message, column),
-        {
-          calls: (position, place, node, column) => calls(identity, position, place, node, column),
-          excludeProblems: excludeProblemsOf,
-          resolveDefault: (model, column) => resolveDefault(identity, model, column),
-          scan: (place, node, column) => scan(identity, place, node, column),
-          temporalKeyProblems: temporalKeyProblemsOf,
-        },
+        tableHooks(identity, {
+          like: (element) =>
+            likeCopy(
+              element,
+              { name: definition.name, schema: temporarySchema },
+              `CREATE TABLE ${label}`,
+            ),
+          taken: (name) => temporaries.has(name),
+        }),
       );
       for (const element of definition.elements) {
         if (
@@ -3970,7 +4224,12 @@ const replay = (
           `Temporary table ${label}: INHERITS of a temporary table is not supported yet`,
         );
       }
-      const table = { ...modelled.table, options: properties.options };
+      const copied = modelled.likes.flatMap((item) => item.indexes.map(({ index }) => index));
+      const table = {
+        ...modelled.table,
+        ...(copied.length === 0 ? {} : { indexes: copied }),
+        options: properties.options,
+      };
       if (foreignKeyReferences(table).length) {
         report(
           identity,
@@ -4180,24 +4439,9 @@ const replay = (
       if (diagnostics.length > reported) {
         return;
       }
-      const schema = modelUserTypes<DatabaseSchema>(declaredSchema());
       // The query runs before the table exists: it is qualified before the table is registered.
       const source = qualified(query, temporaries);
-      const result = queryResultTypes(source, {
-        ...schema,
-        externals: {
-          ...schema.externals,
-          tables: [
-            ...new Map(
-              [...externalTables, ...structure.externalTables].map((item) => [
-                tableKey(item.identity),
-                item,
-              ]),
-            ).values(),
-          ],
-        },
-        tables: [...schema.tables, ...[...temporaries.values()].map(({ table }) => table)],
-      });
+      const result = resultTypes(source);
       if (result === undefined) {
         report(
           identity,

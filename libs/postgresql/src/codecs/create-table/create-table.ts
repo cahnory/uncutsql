@@ -30,8 +30,11 @@ import type {
   ColumnDefinition,
   CreateTable,
   CreateTemporaryTable,
+  LikeOption,
+  LikeOptionKind,
   TableConstraint,
   TableElement,
+  TableLike,
 } from "./types.ts";
 
 /** The codecs a column definition is built from. */
@@ -150,8 +153,84 @@ const rejectedHeads: readonly (readonly [Codec<void>, string])[] = [
   [phrase("PARTITION OF"), "PARTITION OF"],
 ];
 
-/** Elements outside the subset. */
-const rejectedElements: readonly (readonly [Codec<void>, string])[] = [[keyword("LIKE"), "LIKE"]];
+const likeOptionKinds: readonly LikeOptionKind[] = [
+  "ALL",
+  "COMMENTS",
+  "COMPRESSION",
+  "CONSTRAINTS",
+  "DEFAULTS",
+  "GENERATED",
+  "IDENTITY",
+  "INDEXES",
+  "STATISTICS",
+  "STORAGE",
+];
+
+const likeWords = {
+  excluding: keyword("EXCLUDING"),
+  including: keyword("INCLUDING"),
+  like: keyword("LIKE"),
+  options: new Map(likeOptionKinds.map((kind) => [kind, keyword(kind)])),
+};
+
+/** `LIKE source [{ INCLUDING | EXCLUDING } option …]`. */
+const likeRule = (names: PostgresNames): Codec<TableLike> =>
+  located(
+    "TableLike",
+    make<TableLike>({
+      decode: (cursor) =>
+        Effect.gen(function* () {
+          const state = reader(cursor);
+          if ((yield* take(state, likeWords.like)) === undefined) {
+            return yield* Effect.fail(parseError(cursor, "LIKE"));
+          }
+          const source = yield* decodeQualifiedName(names, state);
+          const options: LikeOption[] = [];
+          while (true) {
+            const include =
+              (yield* take(state, likeWords.including)) !== undefined
+                ? true
+                : (yield* take(state, likeWords.excluding)) !== undefined
+                  ? false
+                  : undefined;
+            if (include === undefined) {
+              break;
+            }
+            let found: LikeOptionKind | undefined;
+            for (const [kind, word] of likeWords.options) {
+              if ((yield* take(state, word)) !== undefined) {
+                found = kind;
+                break;
+              }
+            }
+            if (found === undefined) {
+              return yield* Effect.fail(
+                parseError(
+                  state.cursor,
+                  "COMMENTS, COMPRESSION, CONSTRAINTS, DEFAULTS, GENERATED, IDENTITY, INDEXES, STATISTICS, STORAGE or ALL",
+                ).with({ committed: true }),
+              );
+            }
+            options.push({ include, kind: found });
+          }
+          return finish(state, { _tag: "Like" as const, options, source });
+        }),
+      encode: (value) =>
+        Effect.gen(function* () {
+          if (!Array.isArray(value.options)) {
+            return yield* encodeError("LIKE needs an option list");
+          }
+          const parts = ["LIKE", yield* encodeQualifiedName(names, value.source)];
+          for (const option of value.options) {
+            if (!likeOptionKinds.includes(option.kind)) {
+              return yield* encodeError(`LIKE has an unknown option ${String(option.kind)}`);
+            }
+            parts.push(`${option.include ? "INCLUDING" : "EXCLUDING"} ${option.kind}`);
+          }
+          return parts.join(" ");
+        }),
+    }),
+  );
 
 /** Table options before the storage clauses, outside the subset. */
 const rejectedInheritance: readonly (readonly [Codec<void>, string])[] = [
@@ -160,22 +239,30 @@ const rejectedInheritance: readonly (readonly [Codec<void>, string])[] = [
 
 const tableElementRule = ({
   columnDefinition,
+  names,
   tableConstraint,
-}: CreateTableRules): Codec<TableElement> =>
-  make<TableElement>({
+}: CreateTableRules): Codec<TableElement> => {
+  const like = likeRule(names);
+  return make<TableElement>({
     decode: (cursor) =>
       Effect.gen(function* () {
         const state = reader(cursor);
-        yield* rejectForms(state, rejectedElements);
+        const copy = yield* take(state, like);
+        if (copy !== undefined) {
+          return finish(state, copy.value);
+        }
         const constraint = yield* take(state, tableConstraint);
         const value = constraint?.value ?? (yield* need(state, columnDefinition));
         return finish(state, value);
       }),
     encode: (value) =>
-      value._tag === "ColumnDefinition"
-        ? columnDefinition.encode(value)
-        : tableConstraint.encode(value),
+      value._tag === "Like"
+        ? like.encode(value)
+        : value._tag === "ColumnDefinition"
+          ? columnDefinition.encode(value)
+          : tableConstraint.encode(value),
   });
+};
 
 /** `[schema.]name ( element [, …] )`, after `TABLE [IF NOT EXISTS]`. */
 const readDefinition = (names: PostgresNames, element: Codec<TableElement>, state: Reader) =>

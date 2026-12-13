@@ -230,7 +230,39 @@ export type TableConstraint =
   | PrimaryKeyTableConstraint
   | UniqueTableConstraint;
 
-export type TableElement = ColumnDefinition | TableConstraint;
+/** What `LIKE` can copy, as `INCLUDING` and `EXCLUDING` name it. */
+export type LikeOptionKind =
+  | "ALL"
+  | "COMMENTS"
+  | "COMPRESSION"
+  | "CONSTRAINTS"
+  | "DEFAULTS"
+  | "GENERATED"
+  | "IDENTITY"
+  | "INDEXES"
+  | "STATISTICS"
+  | "STORAGE";
+
+/** `INCLUDING option` or `EXCLUDING option`. */
+export interface LikeOption {
+  readonly include: boolean;
+  readonly kind: LikeOptionKind;
+}
+
+/**
+ * `LIKE source [{ INCLUDING | EXCLUDING } option …]`, an element of `CREATE TABLE` that copies the
+ * columns of `source` where it stands. The options apply in the order written.
+ */
+export interface TableLike {
+  readonly _tag: "Like";
+  readonly options: readonly LikeOption[];
+  readonly source: {
+    readonly name: string;
+    readonly schema?: string;
+  };
+}
+
+export type TableElement = ColumnDefinition | TableConstraint | TableLike;
 
 /** `ON COMMIT` of a table: what happens to its rows at the end of a transaction. */
 export type OnCommit = "DELETE ROWS" | "DROP" | "PRESERVE ROWS";

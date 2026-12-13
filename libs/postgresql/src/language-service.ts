@@ -163,10 +163,14 @@ const constraintContexts: Partial<Record<string, SchemaNameContext>> = {
   Generated: "generated",
 };
 
-/** The column definition and table constraint nodes of a `CreateTable`, in element order. */
+/** The column definition, table constraint and `LIKE` nodes of a `CreateTable`, in element order. */
 function* elementNodes(node: SourceNode): Generator<SourceNode> {
   for (const child of node.children) {
-    if (child.kind === "ColumnDefinition" || child.kind === "TableConstraint") {
+    if (
+      child.kind === "ColumnDefinition" ||
+      child.kind === "TableConstraint" ||
+      child.kind === "TableLike"
+    ) {
       yield child;
     } else {
       yield* elementNodes(child);
@@ -1386,9 +1390,11 @@ const walk = (
     reportConstraints(
       [...elementNodes(node)].flatMap((element, order) => {
         const value = created.elements[order];
-        return element.kind === "TableConstraint"
-          ? [{ node: element, value }]
-          : columnConstraints(element, value);
+        return element.kind === "TableLike"
+          ? []
+          : element.kind === "TableConstraint"
+            ? [{ node: element, value }]
+            : columnConstraints(element, value);
       }),
     );
     for (const list of descendants(node, "ConstraintColumns")) {
@@ -1398,6 +1404,14 @@ const walk = (
     // The parents of INHERITS follow the table's own name.
     for (const parent of node.children.filter((child) => child.kind === "QualifiedName").slice(1)) {
       addTarget(references, parent, position);
+    }
+    // The source of a LIKE element is a table the statement reads.
+    for (const like of descendants(node, "TableLike")) {
+      addTarget(
+        references,
+        like.children.find((child) => child.kind === "QualifiedName")!,
+        position,
+      );
     }
   }
   // A view column has no declaration, so it is only a rename site. A relation that no view of the

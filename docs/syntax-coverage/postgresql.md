@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **36.2%**. Of 1856 forms, 655 are covered, 39 partial and 1162 missing; 1299 of 3989 probes parse.
+Coverage: **36.8%**. Of 1856 forms, 666 are covered, 39 partial and 1151 missing; 1322 of 3989 probes parse.
 
-Modelled: **30.9%**. Of 3989 probes, 1149 are modelled, 0 refused by design, 0 not modelled yet, 150 blocked by setup and 0 defects; 2690 do not parse.
+Modelled: **31.5%**. Of 3989 probes, 1172 are modelled, 0 refused by design, 0 not modelled yet, 150 blocked by setup and 0 defects; 2667 do not parse.
 
 Rejection probes: the dialect refuses 49 of 49.
 
@@ -16,7 +16,7 @@ Model defects: none.
 
 | Section | Coverage | Forms | Covered | Partial | Missing | Probes parsed | Modelled | Probes modelled | Refused by design | Not modelled yet | Blocked by setup | Defects |
 | ------- | -------- | ----- | ------- | ------- | ------- | ------------- | -------- | --------------- | ----------------- | ---------------- | ---------------- | ------- |
-| [CREATE TABLE](#create-table) | 39.5% | 43 | 17 | 0 | 26 | 35 / 91 | 39.5% | 35 / 91 | 0 | 0 | 0 | 0 |
+| [CREATE TABLE](#create-table) | 65.1% | 43 | 28 | 0 | 15 | 58 / 91 | 65.1% | 58 / 91 | 0 | 0 | 0 | 0 |
 | [CREATE TABLE: column constraints](#create-table-column-constraints) | 100.0% | 24 | 24 | 0 | 0 | 59 / 59 | 100.0% | 59 / 59 | 0 | 0 | 0 | 0 |
 | [CREATE TABLE: table constraints](#create-table-table-constraints) | 100.0% | 33 | 33 | 0 | 0 | 73 / 73 | 100.0% | 73 / 73 | 0 | 0 | 0 | 0 |
 | [CREATE TABLE AS](#create-table-as) | 100.0% | 13 | 13 | 0 | 0 | 27 / 27 | 92.3% | 25 / 27 | 0 | 0 | 2 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 7.9% | 19 | 1 | 1 | 17 | 2 / 42 | 5.3% | 1 / 42 | 0 | 0 | 1 | 0 |
 | [SQL/JSON](#sqljson) | 0.0% | 37 | 0 | 0 | 37 | 0 / 139 | 0.0% | 0 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 52.0% | 122 | 63 | 1 | 58 | 84 / 160 | 52.0% | 84 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 36.2% | 1856 | 655 | 39 | 1162 | 1299 / 3989 | 30.9% | 1149 / 3989 | 0 | 0 | 150 | 0 |
+| **All** | 36.8% | 1856 | 666 | 39 | 1151 | 1322 / 3989 | 31.5% | 1172 / 3989 | 0 | 0 | 150 | 0 |
 
 ## CREATE TABLE
 
@@ -128,17 +128,17 @@ Model defects: none.
 | [CREATE TABLE … column … STORAGE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-STORAGE) | covered | 5 / 5 | modelled | 5 / 5 |
 | [CREATE TABLE … column … COMPRESSION](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-COMPRESSION) | covered | 2 / 2 | modelled | 2 / 2 |
 | [CREATE TABLE … column … STORAGE … COMPRESSION … COLLATE … constraint](https://www.postgresql.org/docs/18/sql-createtable.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [CREATE TABLE … LIKE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-LIKE) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } COMMENTS](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-LIKE-OPT-COMMENTS) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } COMPRESSION](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-LIKE-OPT-COMPRESSION) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } CONSTRAINTS](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-LIKE-OPT-CONSTRAINTS) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } DEFAULTS](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-LIKE-OPT-DEFAULTS) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } GENERATED](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-LIKE-OPT-GENERATED) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } IDENTITY](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-LIKE-OPT-IDENTITY) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } INDEXES](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-LIKE-OPT-INDEXES) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } STATISTICS](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-LIKE-OPT-STATISTICS) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } STORAGE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-LIKE-OPT-STORAGE) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } ALL](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-LIKE-OPT-ALL) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [CREATE TABLE … LIKE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-LIKE) | covered | 3 / 3 | modelled | 3 / 3 |
+| [CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } COMMENTS](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-LIKE-OPT-COMMENTS) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } COMPRESSION](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-LIKE-OPT-COMPRESSION) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } CONSTRAINTS](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-LIKE-OPT-CONSTRAINTS) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } DEFAULTS](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-LIKE-OPT-DEFAULTS) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } GENERATED](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-LIKE-OPT-GENERATED) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } IDENTITY](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-LIKE-OPT-IDENTITY) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } INDEXES](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-LIKE-OPT-INDEXES) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } STATISTICS](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-LIKE-OPT-STATISTICS) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } STORAGE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-LIKE-OPT-STORAGE) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } ALL](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-LIKE-OPT-ALL) | covered | 2 / 2 | modelled | 2 / 2 |
 | [CREATE TABLE … INHERITS](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-INHERITS) | covered | 3 / 3 | modelled | 3 / 3 |
 | [CREATE TABLE … PARTITION BY RANGE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-PARTITION-BY) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [CREATE TABLE … PARTITION BY LIST](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-PARTITION-BY) | missing | 0 / 1 | not modelled | 0 / 1 |
@@ -166,29 +166,6 @@ Model defects: none.
 
 <details><summary>Probes not parsed yet</summary>
 
-- CREATE TABLE … LIKE: `CREATE TABLE rel_t (LIKE rel_src)`
-- CREATE TABLE … LIKE: `CREATE TABLE rel_t (a integer, LIKE rel_src, c text)`
-- CREATE TABLE … LIKE: `CREATE TABLE rel_t (LIKE rel_src INCLUDING ALL EXCLUDING COMMENTS)`
-- CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } COMMENTS: `CREATE TABLE rel_t (LIKE rel_src INCLUDING COMMENTS)`
-- CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } COMMENTS: `CREATE TABLE rel_t (LIKE rel_src EXCLUDING COMMENTS)`
-- CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } COMPRESSION: `CREATE TABLE rel_t (LIKE rel_src INCLUDING COMPRESSION)`
-- CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } COMPRESSION: `CREATE TABLE rel_t (LIKE rel_src EXCLUDING COMPRESSION)`
-- CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } CONSTRAINTS: `CREATE TABLE rel_t (LIKE rel_src INCLUDING CONSTRAINTS)`
-- CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } CONSTRAINTS: `CREATE TABLE rel_t (LIKE rel_src EXCLUDING CONSTRAINTS)`
-- CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } DEFAULTS: `CREATE TABLE rel_t (LIKE rel_src INCLUDING DEFAULTS)`
-- CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } DEFAULTS: `CREATE TABLE rel_t (LIKE rel_src EXCLUDING DEFAULTS)`
-- CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } GENERATED: `CREATE TABLE rel_t (LIKE rel_src INCLUDING GENERATED)`
-- CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } GENERATED: `CREATE TABLE rel_t (LIKE rel_src EXCLUDING GENERATED)`
-- CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } IDENTITY: `CREATE TABLE rel_t (LIKE rel_src INCLUDING IDENTITY)`
-- CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } IDENTITY: `CREATE TABLE rel_t (LIKE rel_src EXCLUDING IDENTITY)`
-- CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } INDEXES: `CREATE TABLE rel_t (LIKE rel_src INCLUDING INDEXES)`
-- CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } INDEXES: `CREATE TABLE rel_t (LIKE rel_src EXCLUDING INDEXES)`
-- CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } STATISTICS: `CREATE TABLE rel_t (LIKE rel_src INCLUDING STATISTICS)`
-- CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } STATISTICS: `CREATE TABLE rel_t (LIKE rel_src EXCLUDING STATISTICS)`
-- CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } STORAGE: `CREATE TABLE rel_t (LIKE rel_src INCLUDING STORAGE)`
-- CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } STORAGE: `CREATE TABLE rel_t (LIKE rel_src EXCLUDING STORAGE)`
-- CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } ALL: `CREATE TABLE rel_t (LIKE rel_src INCLUDING ALL)`
-- CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } ALL: `CREATE TABLE rel_t (LIKE rel_src EXCLUDING ALL)`
 - CREATE TABLE … PARTITION BY RANGE: `CREATE TABLE rel_t (a integer) PARTITION BY RANGE (a)`
 - CREATE TABLE … PARTITION BY RANGE: `CREATE TABLE rel_t (a integer, b text) PARTITION BY RANGE (a, b)`
 - CREATE TABLE … PARTITION BY LIST: `CREATE TABLE rel_t (a integer) PARTITION BY LIST (a)`

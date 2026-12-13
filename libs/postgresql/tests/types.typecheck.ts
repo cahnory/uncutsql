@@ -82,6 +82,7 @@ import type {
   TableElement,
   TableExpression,
   TableFunction,
+  TableLike,
   TableReference,
   Truncate,
   Update,
@@ -164,7 +165,7 @@ assertType<
   >
 >();
 assertType<Equal<typeof createSequence, Codec<CreateSequence>>>();
-assertType<Equal<TableElement, ColumnDefinition | TableConstraint>>();
+assertType<Equal<TableElement, ColumnDefinition | TableConstraint | TableLike>>();
 
 // The published query codec has the documented AST type.
 assertType<Equal<typeof query, Codec<Query>>>();

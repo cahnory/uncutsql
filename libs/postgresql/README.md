@@ -65,6 +65,15 @@ To apply those migrations, also install
   `UnsupportedTableOption`, naming the table, the column or constraint and the property `local`;
   re-create the table and migrate its data. A column order that adding a column to a parent cannot
   give is refused too.
+- **`CREATE TABLE … LIKE source [{ INCLUDING | EXCLUDING } option …]`**, anywhere among the columns
+  and constraints, with every option (`COMMENTS`, `COMPRESSION`, `CONSTRAINTS`, `DEFAULTS`,
+  `GENERATED`, `IDENTITY`, `INDEXES`, `STATISTICS`, `STORAGE`, `ALL`). The copy is what PostgreSQL
+  gives: names, types, collations and `NOT NULL` always, the rest by option, a new identity sequence
+  and new index and key names for the new table. It is a plain table afterwards, with no link to
+  the source, and `generate` writes it as one. The source may be a table, an external or
+  temporary table, or a view (its result columns). A missing source, an index or sequence, a column
+  written twice and a second primary key are refused as PostgreSQL refuses them. The source's
+  collation is not kept for a view column.
 - **Column `STORAGE` and `COMPRESSION`** in `CREATE TABLE` and `ADD COLUMN`, and
   `ALTER COLUMN … SET STORAGE | SET COMPRESSION | SET STATISTICS | SET (n_distinct …) | RESET (…)`.
   They are part of the column in the model and are checked as PostgreSQL checks them (a storage the
