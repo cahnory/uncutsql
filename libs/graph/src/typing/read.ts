@@ -791,30 +791,73 @@ export type Validate<
           : Mismatch<TypeOf<X, S>, E>
         : ValidateOperator<X, S, E, T, Pos>;
 
-type Suggest<H, T extends string[]> = H extends {
+type Suggest<H, T extends string[], E extends Expectation> = H extends {
   prefix: infer Prefix extends string;
   scope: infer S extends Scope;
 }
-  ? `${Prefix}${Candidates<S, T>}`
+  ? `${Prefix}${Candidates<S, T, Leads<E>>}`
   : never;
 
-type Candidates<S extends Scope, T extends string[]> =
+/**
+ * What a path written at a position must lead to: rows (`from`, count, exists), a set of values
+ * (sum, min, max), a value or a set of values (a field), or a single value (everywhere else).
+ */
+type Leads<E extends Expectation> = E extends "rows" | "set"
+  ? "rows"
+  : E extends "values"
+    ? "values"
+    : E extends "field"
+      ? "field"
+      : "value";
+
+/**
+ * The next segments that can still lead where the position wants: a column ends a path to a value;
+ * a table, a relation or a node ends a path to rows, and goes on (`author/`) to a value.
+ */
+type Candidates<
+  S extends Scope,
+  T extends string[],
+  To extends "field" | "rows" | "value" | "values",
+> =
   | ([TableOf<S>] extends [never]
       ? S["write"] extends "read"
-        ? StringKey<S["db"]["tables"]>
+        ? To extends "value"
+          ? never
+          : Goes<StringKey<S["db"]["tables"]>, To>
         : never
       :
-          | StringKey<TableOf<S>["columns"]>
-          | (S["write"] extends "read" ? StringKey<TableOf<S>["relations"]> : never))
+          | (To extends "field" | "value" ? StringKey<TableOf<S>["columns"]> : never)
+          | (S["write"] extends "read"
+              ? {
+                  // Inline, not an alias: an error message then lists the names.
+                  [N in StringKey<TableOf<S>["relations"]>]: [
+                    To,
+                    TableOf<S>["relations"][N],
+                  ] extends ["value", { cardinality: "many" }]
+                    ? never
+                    : Goes<N, To>;
+                }[StringKey<TableOf<S>["relations"]>]
+              : never))
   | (S["write"] extends "read"
       ? {
           [A in StringKey<S["select"]>]: CyclePath<`$${A}`, S, T> extends Fail<string, unknown>
             ? never
-            : ResolvePath<`$${A}`, S> extends Fail<string, unknown>
-              ? never
-              : `$${A}`;
+            : ResolvePath<`$${A}`, S> extends infer R
+              ? R extends Rows<Scope, infer M, boolean>
+                ? [To, M] extends ["value", true]
+                  ? never
+                  : Goes<`$${A}`, To>
+                : R extends Value<Scalar, boolean, false, unknown>
+                  ? To extends "value"
+                    ? `$${A}`
+                    : never
+                  : never
+              : never;
         }[StringKey<S["select"]>]
       : never);
+
+/** A name that leads to rows: itself where rows are wanted, a step further (`name/`) elsewhere. */
+type Goes<Name extends string, To> = To extends "rows" ? Name : `${Name}/`;
 
 // The trail only matters once a path fails: a cycle is then named from the field being validated.
 type ValidatePath<P extends string, S extends Scope, E extends Expectation, T extends string[]> =
@@ -822,10 +865,15 @@ type ValidatePath<P extends string, S extends Scope, E extends Expectation, T ex
     ? R extends Fail<infer Message, infer H>
       ?
           | (CyclePath<P, S, T> extends Fail<infer Cycle, unknown> ? `✗ ${Cycle}` : `✗ ${Message}`)
-          | Suggest<H, T>
+          | Suggest<H, T, E>
       : Fits<R, E> extends true
         ? P
-        : `✗ '${P}': ${MismatchText<R, E>}`
+        :
+            | `✗ '${P}': ${MismatchText<R, E>}`
+            // Rows where a value is wanted: the path goes on (`author` → `author/first_name`).
+            | (R extends Rows<infer Inner extends Scope, boolean, boolean>
+                ? Suggest<{ prefix: `${P}/`; scope: Inner }, T, E>
+                : never)
     : never;
 
 type ValidateNode<
