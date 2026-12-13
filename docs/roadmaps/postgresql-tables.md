@@ -190,7 +190,7 @@ Status: done. PGT-07-1 recorded ADR 0056 Decisions 4.6, 4.7 and 6.7; PGT-07-2 pa
 
 ### PGT-09 — `LIKE` and typed tables
 
-Status: PGT-09-1 done: `CREATE TABLE … LIKE` parses with every option, replays the copy as PostgreSQL 18 makes it (names, `NOT NULL`, defaults, identity, checks, keys and indexes, comments), checked natively ([record](../../libs/postgresql/DEVELOPMENT.md#like-adr-0056-decision-101-pgt-09)). PGT-09-2 done: `CREATE TABLE … OF` (all three forms), `ALTER TABLE … OF` and `NOT OF` parse and print, and replay refuses them with `NotModelledYet`. Exceptions: the typed-table probes stay blocked by the `CREATE TYPE … AS` setup (types and expressions roadmap), and `OF … PARTITION BY` waits for PGT-08 ([record](../../libs/postgresql/DEVELOPMENT.md#typed-tables-adr-0056-decision-111-pgt-09)).
+Status: PGT-09-1 done: `CREATE TABLE … LIKE` replays the copy PostgreSQL 18 makes, checked natively ([record](../../libs/postgresql/DEVELOPMENT.md#like-adr-0056-decision-101-pgt-09)). PGT-09-2 done: typed tables (`OF`, `ALTER TABLE … OF`, `NOT OF`) parse and print, replay refuses them with `NotModelledYet`; probes blocked by the `CREATE TYPE … AS` setup, `OF … PARTITION BY` waits for PGT-08 ([record](../../libs/postgresql/DEVELOPMENT.md#typed-tables-adr-0056-decision-111-pgt-09)).
 
 - [x] `LIKE source` with every `INCLUDING` and `EXCLUDING` option, `ALL`, and mixed with columns: the copy of Decision 10.1, checked against the catalog PostgreSQL gives.
 - [x] `CREATE TABLE … OF type_name` with `column WITH OPTIONS`, table constraints and trailing clauses, `ALTER TABLE … OF`, `NOT OF`: parse; replay refuses them with `NotModelledYet` until composite types exist (Decision 11.1).
