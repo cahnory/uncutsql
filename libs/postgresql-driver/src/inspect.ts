@@ -187,7 +187,8 @@ const queries = (scope: readonly string[]) => ({
       format_type(a.atttypid, a.atttypmod) AS type, a.attndims AS dimensions,
       ${extensionTypeOf("a.atttypid")} AS "extensionType",
       ${enumTypeOf("a.atttypid")} AS "enumType",
-      a.attnotnull AS "notNull", a.attidentity AS identity, a.attgenerated AS generated,
+      a.attnotnull AS "notNull", nn.convalidated AS "notNullValidated",
+      nn.connoinherit AS "notNullNoInherit", a.attidentity AS identity, a.attgenerated AS generated,
       d.oid IS NOT NULL AS "hasDefault", co.collname AS collation,
       CASE WHEN d.oid IS NULL THEN NULL ELSE pg_get_expr(d.adbin, d.adrelid) END AS "defaultText",
       -- ADR 0022 Decision 6: the sequences a default reads come from its pg_attrdef dependencies.
@@ -219,6 +220,10 @@ const queries = (scope: readonly string[]) => ({
     JOIN pg_namespace n ON n.oid = c.relnamespace
     LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
     LEFT JOIN pg_collation co ON co.oid = a.attcollation
+    -- A column has at most one NOT NULL constraint (pg_constraint_conrelid_contypid_conname_index
+    -- and the one-per-column rule of PostgreSQL 18), so the join adds no row.
+    LEFT JOIN pg_constraint nn ON nn.conrelid = a.attrelid AND nn.contype = 'n'
+      AND nn.conkey[1] = a.attnum
     LEFT JOIN LATERAL (
       SELECT seq.*, sc.relname AS "sequenceName"
       FROM pg_depend dep
@@ -1001,7 +1006,13 @@ const columnModel = (row: Row): Effect.Effect<DatabaseColumn, RefusalError> =>
       constraints.push({ kind: "Options", properties: { options: row["columnOptions"] } });
     }
     if (row["notNull"] === true) {
-      constraints.push({ kind: "NotNull", properties: {} });
+      constraints.push({
+        kind: "NotNull",
+        properties: {
+          ...(row["notNullValidated"] === false ? { notValid: true } : {}),
+          ...(row["notNullNoInherit"] === true ? { noInherit: true } : {}),
+        },
+      });
     }
     if (row["hasDefault"] === true && row["generated"] === "") {
       constraints.push({ kind: "Default", properties: {} });

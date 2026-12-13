@@ -426,6 +426,30 @@ native(
   },
 );
 
+native("introspection reads NOT VALID and NO INHERIT NOT NULL and extract round-trips them", () =>
+  server.withDatabase(async (client) => {
+    const text = `CREATE TABLE t (a integer, b integer CONSTRAINT t_b_not_null NOT NULL NO INHERIT, c integer NOT NULL);
+      ALTER TABLE t ADD CONSTRAINT t_a_not_null NOT NULL a NOT VALID`;
+    await client.query(text);
+    const { model } = await read(client);
+    const expected = declared(text);
+    assert.deepEqual(model, expected);
+    const columns = Object.fromEntries(
+      model.tables[0]!.columns.map((c) => [c.name, c.constraints]),
+    );
+    assert.deepEqual(columns["a"], [{ kind: "NotNull", properties: { notValid: true } }]);
+    assert.deepEqual(columns["b"], [{ kind: "NotNull", properties: { noInherit: true } }]);
+    assert.deepEqual(columns["c"], [{ kind: "NotNull", properties: {} }]);
+    // The verifier's comparison finds no difference.
+    assert.equal((await Effect.runPromise(diffDatabases(expected, model))).changes.length, 0);
+    const target = await urlOf(client);
+    const { parts } = await Effect.runPromise(
+      executor.extract!(target, { managedSchemas: ["public"] }),
+    );
+    assert.deepEqual(declared(parts.map(({ sql }) => sql).join("\n")), expected);
+  }),
+);
+
 native("introspection ignores grants", async () => {
   const text = "CREATE SCHEMA app; CREATE TABLE app.t (a integer PRIMARY KEY)";
   const { model } = await live(`${text};

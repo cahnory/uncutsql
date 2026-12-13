@@ -667,7 +667,10 @@ is named by its `pg_proc` namespace, whether or not that is managed.
 - A `CHECK` or foreign key with `convalidated` or `conenforced` false is read as `notValid` and
   `notEnforced` (a not enforced one is never validated, so it carries both, as in the dialect's
   model); on any other constraint kind it is refused. Period keys and `NO INHERIT` checks are
-  refused as `Unsupported live schema object constraint s.t.k`.
+  refused as `Unsupported live schema object constraint s.t.k`. A `NOT NULL` is read from its
+  `pg_constraint` row (`contype` `n`, joined once per column in the columns query):
+  `convalidated` false gives `notValid`, `connoinherit` gives `noInherit`; a plain one keeps
+  `properties: {}`.
 - The catalog fingerprint has a `triggers` entry: schema, table, name, `pg_get_triggerdef(oid)`
   (read under `search_path = pg_catalog`; no OIDs) and `tgenabled`. It covers the `WHEN` text,
   which the canonical model does not.
