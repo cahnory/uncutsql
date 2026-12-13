@@ -249,13 +249,20 @@ const queries = (scope: readonly string[]) => ({
         JOIN pg_attribute a ON a.attrelid = con.confrelid AND a.attnum = k.attnum
         ORDER BY k.i) AS "referencedColumns",
       COALESCE(ix.indnullsnotdistinct, false) AS "nullsNotDistinct",
+      -- The index of a key: its INCLUDE columns, parameters and tablespace.
+      ARRAY(SELECT a.attname::text FROM generate_series(ix.indnkeyatts + 1, ix.indnatts) k(i)
+        JOIN pg_attribute a ON a.attrelid = ix.indrelid AND a.attnum = ix.indkey[k.i - 1]
+        ORDER BY k.i) AS include,
+      (SELECT array_agg(o ORDER BY o COLLATE "C") FROM unnest(ci.reloptions) o) AS parameters,
+      (SELECT s.spcname FROM pg_tablespace s WHERE s.oid = ci.reltablespace) AS tablespace,
       ${description("pg_constraint", "con.oid")} AS comment
     FROM pg_constraint con
     JOIN pg_class c ON c.oid = con.conrelid
     JOIN pg_namespace n ON n.oid = c.relnamespace
     LEFT JOIN pg_class rc ON rc.oid = con.confrelid
     LEFT JOIN pg_namespace rn ON rn.oid = rc.relnamespace
-    LEFT JOIN pg_index ix ON ix.indexrelid = con.conindid AND con.contype = 'u'
+    LEFT JOIN pg_index ix ON ix.indexrelid = con.conindid AND con.contype IN ('p', 'u')
+    LEFT JOIN pg_class ci ON ci.oid = ix.indexrelid
     -- 'n': NOT NULL is read from the column. 't': the row belongs to its constraint trigger.
     WHERE con.contype NOT IN ('n', 't') AND ${managedNamespace("n", scope)} AND ${notHistory("n", "c")}
       AND ${notExtensionRelation("c")}
@@ -1035,6 +1042,13 @@ const deferrability = (row: Row): Record<string, SchemaValue> => ({
   ...(row["deferred"] === true ? { initially: "DEFERRED" } : {}),
 });
 
+/** The `include`, `parameters` and `tablespace` of the index of a key. */
+const keyIndex = (row: Row): Record<string, SchemaValue> => ({
+  ...(strings(row["include"]).length === 0 ? {} : { include: strings(row["include"]) }),
+  ...(strings(row["parameters"]).length === 0 ? {} : { parameters: strings(row["parameters"]) }),
+  ...(typeof row["tablespace"] === "string" ? { tablespace: row["tablespace"] } : {}),
+});
+
 const strings = (value: unknown): string[] => (Array.isArray(value) ? value.map(String) : []);
 
 const constraintModel = (row: Row): Effect.Effect<Constraint, RefusalError> =>
@@ -1055,7 +1069,12 @@ const constraintModel = (row: Row): Effect.Effect<Constraint, RefusalError> =>
       case "p":
         return {
           kind: "PrimaryKey",
-          properties: { columns: strings(row["columns"]), name, ...deferrability(row) },
+          properties: {
+            columns: strings(row["columns"]),
+            name,
+            ...keyIndex(row),
+            ...deferrability(row),
+          },
         };
       case "u":
         return {
@@ -1064,6 +1083,7 @@ const constraintModel = (row: Row): Effect.Effect<Constraint, RefusalError> =>
             columns: strings(row["columns"]),
             name,
             ...(row["nullsNotDistinct"] === true ? { nulls: "NOT DISTINCT" } : {}),
+            ...keyIndex(row),
             ...deferrability(row),
           },
         };

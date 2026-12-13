@@ -153,6 +153,7 @@ import type { CommentState } from "./model/comments.ts";
 import {
   collateKind,
   columnConstraintModel,
+  constraintIndexRefusal,
   constraintNames,
   createdValid,
   foreignKeyReferences,
@@ -364,6 +365,10 @@ const tableModel = (
               ),
             }
           : element;
+      const refusedIndex = constraintIndexRefusal(element);
+      if (refusedIndex !== undefined) {
+        report("IncompatibleChange", `${label}: ${refusedIndex}`);
+      }
       // PostgreSQL marks the constraints of a new table valid, even when NOT VALID is written.
       const model = createdValid(tableConstraintModel(written));
       hooks.scan(label, element);
@@ -417,6 +422,10 @@ const tableModel = (
                 ),
               }
             : original;
+        const refusedIndex = constraintIndexRefusal(constraint);
+        if (refusedIndex !== undefined) {
+          report("IncompatibleChange", `Column ${element.name}: ${refusedIndex}`, element.name);
+        }
         const model = columnConstraintModel(constraint);
         if (constraint._tag === "Default") {
           return hooks.resolveDefault(model, element.name);
@@ -2582,6 +2591,12 @@ const replay = (
           ...table,
           columns: columns.map((item, at) => (at === index ? { ...item, constraints } : item)),
         });
+        return;
+      }
+      const refusedIndex =
+        action._tag === "AddConstraint" ? constraintIndexRefusal(action.constraint) : undefined;
+      if (refusedIndex !== undefined) {
+        report(target, "IncompatibleChange", `ALTER TABLE ${label}: ${refusedIndex}`);
         return;
       }
       const name = model.properties.name;

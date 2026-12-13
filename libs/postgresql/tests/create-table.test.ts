@@ -364,10 +364,6 @@ test("each out-of-scope form of CREATE SCHEMA and CREATE TABLE is a parse error 
     ["CREATE TABLE t (a int REFERENCES db.s.p)", "a three-part name"],
     ["CREATE TABLE t (a int GENERATED ALWAYS AS IDENTITY (AS bigint))", "AS type"],
     ["CREATE TABLE t (a int GENERATED ALWAYS AS IDENTITY (OWNED BY t.a))", "OWNED BY"],
-    ["CREATE TABLE t (a int, b int, UNIQUE (a) INCLUDE (b))", "INCLUDE"],
-    ["CREATE TABLE t (a int PRIMARY KEY WITH (fillfactor = 70))", "WITH (…) index parameters"],
-    ["CREATE TABLE t (a int, PRIMARY KEY (a) WITH (fillfactor = 70))", "WITH (…) index parameters"],
-    ["CREATE TABLE t (a int UNIQUE USING INDEX TABLESPACE x)", "USING INDEX TABLESPACE"],
     [
       "CREATE TABLE t (a int, FOREIGN KEY (a) REFERENCES p ON DELETE SET NULL (a))",
       "a column list after SET NULL",

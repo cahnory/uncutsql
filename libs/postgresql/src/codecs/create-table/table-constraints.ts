@@ -18,20 +18,20 @@ import {
   openParen,
   phrase,
   reader,
-  rejectForms,
   sequence,
   take,
 } from "./clauses.ts";
 import type { Reader } from "./clauses.ts";
 import {
+  constraintIndexParameters,
   decodeNulls,
   decodeParenthesized,
   namedConstraintRule,
-  rejectedIndexParameters,
 } from "./column-constraints.ts";
 import type { ConstraintLexical } from "./column-constraints.ts";
 import type {
   CheckTableConstraint,
+  ConstraintIndexParameters,
   ForeignKeyTableConstraint,
   NotNullTableConstraint,
   PrimaryKeyTableConstraint,
@@ -69,6 +69,7 @@ const member = <A>(
 const words = {
   check: keyword("CHECK"),
   foreignKey: phrase("FOREIGN KEY"),
+  include: keyword("INCLUDE"),
   notNull: phrase("NOT NULL"),
   primaryKey: phrase("PRIMARY KEY"),
   references: keyword("REFERENCES"),
@@ -93,6 +94,28 @@ export const postgresqlTableConstraintMembers = ({
   names,
 }: ConstraintLexical): PostgresqlTableConstraintMembers => {
   const columns = columnList(names);
+  const indexParameters = constraintIndexParameters(names);
+  /** `[INCLUDE (columns)]`, then `[WITH (…)] [USING INDEX TABLESPACE name]`. */
+  const readIndex = (state: Reader) =>
+    Effect.gen(function* () {
+      const include =
+        (yield* take(state, words.include)) === undefined
+          ? undefined
+          : yield* needWrapped(state, columns, "ConstraintColumns");
+      return {
+        ...(include === undefined ? {} : { include }),
+        ...(yield* indexParameters.read(state)),
+      };
+    });
+  /** The same clauses as text, with a leading space each. */
+  const encodeIndex = (
+    value: ConstraintIndexParameters & { readonly include?: readonly string[] },
+  ) =>
+    Effect.gen(function* () {
+      const include =
+        value.include === undefined ? "" : ` INCLUDE ${yield* columns.encode(value.include)}`;
+      return `${include}${yield* indexParameters.encode(value)}`;
+    });
   return {
     Check: member(
       "CHECK",
@@ -121,18 +144,19 @@ export const postgresqlTableConstraintMembers = ({
         Effect.gen(function* () {
           const nulls = yield* decodeNulls(state);
           const keys = yield* needWrapped(state, columns, "ConstraintColumns");
-          yield* rejectForms(state, rejectedIndexParameters);
+          const index = yield* readIndex(state);
           return {
             _tag: "Unique" as const,
             columns: keys,
             ...(nulls === undefined ? {} : { nulls }),
+            ...index,
             ...(yield* decodeDeferrability(state, "UNIQUE")),
           };
         }),
       (value: UniqueTableConstraint) =>
         Effect.gen(function* () {
           const nulls = value.nulls === undefined ? "" : ` NULLS ${value.nulls}`;
-          return `UNIQUE${nulls} ${yield* columns.encode(value.columns)}${encodeDeferrability(value)}`;
+          return `UNIQUE${nulls} ${yield* columns.encode(value.columns)}${yield* encodeIndex(value)}${encodeDeferrability(value)}`;
         }),
     ),
 
@@ -142,18 +166,19 @@ export const postgresqlTableConstraintMembers = ({
       (state) =>
         Effect.gen(function* () {
           const keys = yield* needWrapped(state, columns, "ConstraintColumns");
-          yield* rejectForms(state, rejectedIndexParameters);
+          const index = yield* readIndex(state);
           return {
             _tag: "PrimaryKey" as const,
             columns: keys,
+            ...index,
             ...(yield* decodeDeferrability(state, "PRIMARY KEY")),
           };
         }),
       (value: PrimaryKeyTableConstraint) =>
-        Effect.map(
-          columns.encode(value.columns),
-          (text) => `PRIMARY KEY ${text}${encodeDeferrability(value)}`,
-        ),
+        Effect.gen(function* () {
+          const text = yield* columns.encode(value.columns);
+          return `PRIMARY KEY ${text}${yield* encodeIndex(value)}${encodeDeferrability(value)}`;
+        }),
     ),
 
     ForeignKey: member(

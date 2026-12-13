@@ -106,9 +106,13 @@ export interface StorageClauseCodecs {
   readonly read: (state: Reader) => Effect.Effect<Omit<StorageClauses, "tablespace">, ParseError>;
   /** `ON COMMIT PRESERVE ROWS | DELETE ROWS | DROP`, when written. */
   readonly readOnCommit: (state: Reader) => Effect.Effect<OnCommit | undefined, ParseError>;
-  /** `(name [= value], …)` as a `reloption_list`. */
+  /**
+   * `(name [= value], …)` as a `reloption_list`; a `definition` of a constraint index
+   * (`namespaced` false) takes no `namespace.`.
+   */
   readonly readParameters: (
     state: Reader,
+    namespaced?: boolean,
   ) => Effect.Effect<readonly StorageParameter[], ParseError>;
   readonly readTablespace: (state: Reader) => Effect.Effect<string | undefined, ParseError>;
 }
@@ -116,14 +120,17 @@ export interface StorageClauseCodecs {
 /** The storage clause codecs of a lexicon, built once. */
 export const storageClauseCodecs = (names: PostgresNames): StorageClauseCodecs => {
   const value = storageValue(names);
-  const readParameters = (state: Reader): Effect.Effect<readonly StorageParameter[], ParseError> =>
+  const readParameters = (
+    state: Reader,
+    namespaced = true,
+  ): Effect.Effect<readonly StorageParameter[], ParseError> =>
     Effect.gen(function* () {
       yield* need(state, openParen);
       const parameters: StorageParameter[] = [];
       do {
         const first = yield* need(state, names.columnLabel);
         const second =
-          (yield* take(state, dot)) === undefined
+          !namespaced || (yield* take(state, dot)) === undefined
             ? undefined
             : yield* need(state, names.columnLabel);
         const assigned =

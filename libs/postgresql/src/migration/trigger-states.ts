@@ -89,7 +89,10 @@ export const triggerStateOperations = (
           input.created.has(key) ||
           input.createdConstraints.has(constraintSlot(table.identity, name)) ||
           (!foreignKey &&
-            stringList(item.properties["columns"]).some((column) => rewritten?.has(column)));
+            [
+              ...stringList(item.properties["columns"]),
+              ...stringList(item.properties["include"]),
+            ].some((column) => rewritten?.has(column)));
         const current = (property: string) =>
           reset ? undefined : stateOf(kept?.properties[property]);
         if (foreignKey) {

@@ -154,6 +154,12 @@ const referencedColumns = (item: Constraint): readonly string[] =>
 const ownColumns = (item: NamedConstraint): readonly string[] =>
   item.column === undefined ? strings(item.constraint?.properties["columns"]) : [item.column];
 
+/** The columns the index of a key holds: its key columns and its `INCLUDE` columns. */
+const indexedColumns = (item: NamedConstraint): readonly string[] => [
+  ...ownColumns(item),
+  ...strings(item.constraint?.properties["include"]),
+];
+
 const sameSet = (left: readonly string[], right: readonly string[]): boolean =>
   left.length === right.length && left.every((item) => right.includes(item));
 
@@ -1271,7 +1277,10 @@ const resetRebuiltStates = (state: Structure, key: string, column: string) => {
     state.relations.set(
       name,
       mapTableConstraints(table, (item, inColumn) => {
-        const columns = inColumn === undefined ? strings(properties(item)["columns"]) : [inColumn];
+        const columns =
+          inColumn === undefined
+            ? [...strings(properties(item)["columns"]), ...strings(properties(item)["include"])]
+            : [inColumn];
         const listed = referencedColumns(item);
         const rebuilt = isForeignKey(item)
           ? (own && columns.includes(column)) ||
@@ -1413,8 +1422,10 @@ const rewriteTable = (
       };
     }
     if (own) {
-      if (change.column !== undefined && next["columns"] !== undefined) {
-        next = { ...next, columns: rename(strings(next["columns"])) };
+      for (const listed of ["columns", "include"]) {
+        if (change.column !== undefined && next[listed] !== undefined) {
+          next = { ...next, [listed]: rename(strings(next[listed])) };
+        }
       }
       if (next["expression"] !== undefined) {
         const expression = rewriteRelation(next["expression"], change, columnsOf(state), [
@@ -1839,14 +1850,17 @@ export const dropColumn = (
       const involved =
         constraint.kind === "Check"
           ? uses(properties(constraint)["expression"])
-          : ownColumns(item).includes(name);
+          : indexedColumns(item).includes(name);
       return involved ? [item.name] : [];
     }),
   );
   const keeps = (item: Constraint) =>
     item.kind === "Check"
       ? !uses(properties(item)["expression"])
-      : !strings(properties(item)["columns"]).includes(name);
+      : ![
+          ...strings(properties(item)["columns"]),
+          ...strings(properties(item)["include"]),
+        ].includes(name);
   const dropsKey = primaryKeyColumns(table)?.includes(name) ?? false;
   const keyColumns = dropsKey ? primaryKeyColumns(table)! : [];
   const columns: DatabaseColumn[] = table.columns
@@ -2825,7 +2839,13 @@ export const addedConstraintProblem = (
   let hasKey = primaryKeyColumns(table) !== undefined;
   for (const { column, constraint } of added) {
     const indexed = constraint.kind === "PrimaryKey" || constraint.kind === "Unique";
-    const listed = column === undefined ? strings(properties(constraint)["columns"]) : [column];
+    const listed =
+      column === undefined
+        ? [
+            ...strings(properties(constraint)["columns"]),
+            ...strings(properties(constraint)["include"]),
+          ]
+        : [column];
     const read =
       properties(constraint)["expression"] === undefined
         ? []

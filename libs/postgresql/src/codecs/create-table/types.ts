@@ -92,12 +92,24 @@ export interface IdentityColumnConstraint extends ConstraintName {
   readonly options?: readonly IdentityOption[];
 }
 
-export interface UniqueColumnConstraint extends ConstraintName, Deferrability {
+/**
+ * `[WITH (…)] [USING INDEX TABLESPACE name]` of `UNIQUE` and `PRIMARY KEY`: the parameters and
+ * the tablespace of the constraint index, each present exactly when written.
+ */
+export interface ConstraintIndexParameters {
+  /** At least one parameter when present. */
+  readonly parameters?: readonly StorageParameter[];
+  readonly tablespace?: string;
+}
+
+export interface UniqueColumnConstraint
+  extends ConstraintName, ConstraintIndexParameters, Deferrability {
   readonly _tag: "Unique";
   readonly nulls?: NullsTreatment;
 }
 
-export interface PrimaryKeyColumnConstraint extends ConstraintName, Deferrability {
+export interface PrimaryKeyColumnConstraint
+  extends ConstraintName, ConstraintIndexParameters, Deferrability {
   readonly _tag: "PrimaryKey";
 }
 
@@ -151,15 +163,21 @@ export interface NotNullTableConstraint extends ConstraintName {
   readonly notValid?: true;
 }
 
-export interface UniqueTableConstraint extends ConstraintName, Deferrability {
+export interface UniqueTableConstraint
+  extends ConstraintName, ConstraintIndexParameters, Deferrability {
   readonly _tag: "Unique";
   readonly columns: readonly string[];
+  /** `INCLUDE (…)`, at least one column when present, in written order. */
+  readonly include?: readonly string[];
   readonly nulls?: NullsTreatment;
 }
 
-export interface PrimaryKeyTableConstraint extends ConstraintName, Deferrability {
+export interface PrimaryKeyTableConstraint
+  extends ConstraintName, ConstraintIndexParameters, Deferrability {
   readonly _tag: "PrimaryKey";
   readonly columns: readonly string[];
+  /** `INCLUDE (…)`, at least one column when present, in written order. */
+  readonly include?: readonly string[];
 }
 
 export interface ForeignKeyTableConstraint

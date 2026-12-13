@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **34.3%**. Of 1856 forms, 617 are covered, 43 partial and 1196 missing; 1225 of 3989 probes parse.
+Coverage: **34.6%**. Of 1856 forms, 622 are covered, 43 partial and 1191 missing; 1236 of 3989 probes parse.
 
-Modelled: **28.5%**. Of 3989 probes, 1059 are modelled, 0 refused by design, 0 not modelled yet, 166 blocked by setup and 0 defects; 2764 do not parse.
+Modelled: **28.8%**. Of 3989 probes, 1070 are modelled, 0 refused by design, 0 not modelled yet, 166 blocked by setup and 0 defects; 2753 do not parse.
 
 Rejection probes: the dialect refuses 49 of 49.
 
@@ -17,12 +17,12 @@ Model defects: none.
 | Section | Coverage | Forms | Covered | Partial | Missing | Probes parsed | Modelled | Probes modelled | Refused by design | Not modelled yet | Blocked by setup | Defects |
 | ------- | -------- | ----- | ------- | ------- | ------- | ------------- | -------- | --------------- | ----------------- | ---------------- | ---------------- | ------- |
 | [CREATE TABLE](#create-table) | 36.0% | 43 | 15 | 1 | 27 | 31 / 91 | 36.0% | 31 / 91 | 0 | 0 | 0 | 0 |
-| [CREATE TABLE: column constraints](#create-table-column-constraints) | 90.5% | 24 | 21 | 1 | 2 | 53 / 59 | 90.5% | 53 / 59 | 0 | 0 | 0 | 0 |
-| [CREATE TABLE: table constraints](#create-table-table-constraints) | 44.7% | 33 | 14 | 1 | 18 | 40 / 73 | 44.7% | 40 / 73 | 0 | 0 | 0 | 0 |
+| [CREATE TABLE: column constraints](#create-table-column-constraints) | 98.8% | 24 | 23 | 1 | 0 | 57 / 59 | 98.8% | 57 / 59 | 0 | 0 | 0 | 0 |
+| [CREATE TABLE: table constraints](#create-table-table-constraints) | 53.8% | 33 | 17 | 1 | 15 | 46 / 73 | 53.8% | 46 / 73 | 0 | 0 | 0 | 0 |
 | [CREATE TABLE AS](#create-table-as) | 100.0% | 13 | 13 | 0 | 0 | 27 / 27 | 92.3% | 25 / 27 | 0 | 0 | 2 | 0 |
 | [ALTER TABLE: forms](#alter-table-forms) | 100.0% | 5 | 5 | 0 | 0 | 11 / 11 | 100.0% | 11 / 11 | 0 | 0 | 0 | 0 |
 | [ALTER TABLE: columns](#alter-table-columns) | 100.0% | 28 | 28 | 0 | 0 | 76 / 76 | 100.0% | 76 / 76 | 0 | 0 | 0 | 0 |
-| [ALTER TABLE: constraints](#alter-table-constraints) | 77.9% | 11 | 8 | 1 | 2 | 24 / 34 | 77.9% | 24 / 34 | 0 | 0 | 0 | 0 |
+| [ALTER TABLE: constraints](#alter-table-constraints) | 79.2% | 11 | 8 | 1 | 2 | 25 / 34 | 79.2% | 25 / 34 | 0 | 0 | 0 | 0 |
 | [ALTER TABLE: triggers, rules and row security](#alter-table-triggers-rules-and-row-security) | 100.0% | 10 | 10 | 0 | 0 | 16 / 16 | 60.0% | 12 / 16 | 0 | 0 | 4 | 0 |
 | [ALTER TABLE: storage and ownership](#alter-table-storage-and-ownership) | 76.5% | 17 | 13 | 0 | 4 | 30 / 34 | 64.7% | 22 / 34 | 0 | 0 | 8 | 0 |
 | [ALTER TABLE: partitions](#alter-table-partitions) | 0.0% | 5 | 0 | 0 | 5 | 0 / 9 | 0.0% | 0 / 9 | 0 | 0 | 0 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 7.9% | 19 | 1 | 1 | 17 | 2 / 42 | 5.3% | 1 / 42 | 0 | 0 | 1 | 0 |
 | [SQL/JSON](#sqljson) | 0.0% | 37 | 0 | 0 | 37 | 0 / 139 | 0.0% | 0 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 52.0% | 122 | 63 | 1 | 58 | 84 / 160 | 52.0% | 84 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 34.3% | 1856 | 617 | 43 | 1196 | 1225 / 3989 | 28.5% | 1059 / 3989 | 0 | 0 | 166 | 0 |
+| **All** | 34.6% | 1856 | 622 | 43 | 1191 | 1236 / 3989 | 28.8% | 1070 / 3989 | 0 | 0 | 166 | 0 |
 
 ## CREATE TABLE
 
@@ -245,8 +245,8 @@ Model defects: none.
 | [column_constraint GENERATED … AS IDENTITY ( sequence_options )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-GENERATED-IDENTITY) | partial | 5 / 7 | partial | 5 / 7 |
 | [column_constraint UNIQUE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-UNIQUE) | covered | 3 / 3 | modelled | 3 / 3 |
 | [column_constraint PRIMARY KEY](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-PRIMARY-KEY) | covered | 1 / 1 | modelled | 1 / 1 |
-| [column_constraint index_parameters WITH ( storage_parameter )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-UNIQUE) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [column_constraint index_parameters USING INDEX TABLESPACE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-USING-INDEX-TABLESPACE) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [column_constraint index_parameters WITH ( storage_parameter )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-UNIQUE) | covered | 2 / 2 | modelled | 2 / 2 |
+| [column_constraint index_parameters USING INDEX TABLESPACE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-USING-INDEX-TABLESPACE) | covered | 2 / 2 | modelled | 2 / 2 |
 | [column_constraint REFERENCES](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-REFERENCES) | covered | 3 / 3 | modelled | 3 / 3 |
 | [column_constraint REFERENCES … MATCH FULL](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-REFERENCES) | covered | 1 / 1 | modelled | 1 / 1 |
 | [column_constraint REFERENCES … MATCH SIMPLE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-REFERENCES) | covered | 1 / 1 | modelled | 1 / 1 |
@@ -262,10 +262,6 @@ Model defects: none.
 
 - column_constraint GENERATED … AS IDENTITY ( sequence_options ): `CREATE TABLE rel_t (a integer GENERATED ALWAYS AS IDENTITY (LOGGED))`
 - column_constraint GENERATED … AS IDENTITY ( sequence_options ): `CREATE TABLE rel_t (a integer GENERATED ALWAYS AS IDENTITY (UNLOGGED))`
-- column_constraint index_parameters WITH ( storage_parameter ): `CREATE TABLE rel_t (a integer UNIQUE WITH (fillfactor = 70))`
-- column_constraint index_parameters WITH ( storage_parameter ): `CREATE TABLE rel_t (a integer PRIMARY KEY WITH (fillfactor = 70))`
-- column_constraint index_parameters USING INDEX TABLESPACE: `CREATE TABLE rel_t (a integer UNIQUE USING INDEX TABLESPACE pg_default)`
-- column_constraint index_parameters USING INDEX TABLESPACE: `CREATE TABLE rel_t (a integer PRIMARY KEY WITH (fillfactor = 70) USING INDEX TABLESPACE pg_default)`
 
 </details>
 
@@ -283,9 +279,9 @@ Model defects: none.
 | [table_constraint UNIQUE ( … column_name WITHOUT OVERLAPS )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-UNIQUE) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [table_constraint PRIMARY KEY ( column_name [, ...] )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-PRIMARY-KEY) | covered | 2 / 2 | modelled | 2 / 2 |
 | [table_constraint PRIMARY KEY ( … column_name WITHOUT OVERLAPS )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-PRIMARY-KEY) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [index_parameters INCLUDE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-UNIQUE) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [index_parameters WITH ( storage_parameter )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-UNIQUE) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [index_parameters USING INDEX TABLESPACE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-USING-INDEX-TABLESPACE) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [index_parameters INCLUDE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-UNIQUE) | covered | 2 / 2 | modelled | 2 / 2 |
+| [index_parameters WITH ( storage_parameter )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-UNIQUE) | covered | 2 / 2 | modelled | 2 / 2 |
+| [index_parameters USING INDEX TABLESPACE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-USING-INDEX-TABLESPACE) | covered | 2 / 2 | modelled | 2 / 2 |
 | [table_constraint EXCLUDE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-EXCLUDE) | missing | 0 / 3 | not modelled | 0 / 3 |
 | [table_constraint EXCLUDE USING index_method](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-EXCLUDE) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [exclude_element ( expression )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-EXCLUDE) | missing | 0 / 1 | not modelled | 0 / 1 |
@@ -311,12 +307,6 @@ Model defects: none.
 
 - table_constraint UNIQUE ( … column_name WITHOUT OVERLAPS ): `CREATE TABLE rel_t (id int4range, valid daterange, UNIQUE (id, valid WITHOUT OVERLAPS))`
 - table_constraint PRIMARY KEY ( … column_name WITHOUT OVERLAPS ): `CREATE TABLE rel_t (id int4range, valid daterange, PRIMARY KEY (id, valid WITHOUT OVERLAPS))`
-- index_parameters INCLUDE: `CREATE TABLE rel_t (a integer, b text, UNIQUE (a) INCLUDE (b))`
-- index_parameters INCLUDE: `CREATE TABLE rel_t (a integer, b text, c text, PRIMARY KEY (a) INCLUDE (b, c))`
-- index_parameters WITH ( storage_parameter ): `CREATE TABLE rel_t (a integer, b text, UNIQUE (a) WITH (fillfactor = 70))`
-- index_parameters WITH ( storage_parameter ): `CREATE TABLE rel_t (a integer, b text, PRIMARY KEY (a) WITH (fillfactor = 70, deduplicate_items = off))`
-- index_parameters USING INDEX TABLESPACE: `CREATE TABLE rel_t (a integer, b text, UNIQUE (a) USING INDEX TABLESPACE pg_default)`
-- index_parameters USING INDEX TABLESPACE: `CREATE TABLE rel_t (a integer, b text, PRIMARY KEY (a) INCLUDE (b) WITH (fillfactor = 70) USING INDEX TABLESPACE pg_default)`
 - table_constraint EXCLUDE: `CREATE TABLE rel_t (a integer, b text, EXCLUDE (a WITH =))`
 - table_constraint EXCLUDE: `CREATE TABLE rel_t (a integer, b text, EXCLUDE (a WITH =, b WITH =))`
 - table_constraint EXCLUDE: `CREATE TABLE rel_t (a integer, b text, CONSTRAINT rel_t_ex EXCLUDE (a WITH =))`
@@ -417,7 +407,7 @@ Model defects: none.
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [ALTER TABLE … ADD table_constraint](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ADD-TABLE-CONSTRAINT) | partial | 4 / 7 | partial | 4 / 7 |
+| [ALTER TABLE … ADD table_constraint](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ADD-TABLE-CONSTRAINT) | partial | 5 / 7 | partial | 5 / 7 |
 | [ALTER TABLE … ADD table_constraint NOT VALID](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ADD-TABLE-CONSTRAINT) | covered | 3 / 3 | modelled | 3 / 3 |
 | [ALTER TABLE … ADD { UNIQUE \| PRIMARY KEY } USING INDEX](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ADD-TABLE-CONSTRAINT-USING-INDEX) | missing | 0 / 3 | not modelled | 0 / 3 |
 | [ALTER TABLE … ADD … USING INDEX … DEFERRABLE \| INITIALLY](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ADD-TABLE-CONSTRAINT-USING-INDEX) | missing | 0 / 4 | not modelled | 0 / 4 |
@@ -431,7 +421,6 @@ Model defects: none.
 
 <details><summary>Probes not parsed yet</summary>
 
-- ALTER TABLE … ADD table_constraint: `ALTER TABLE rel_t ADD UNIQUE NULLS NOT DISTINCT (a, b) INCLUDE (c)`
 - ALTER TABLE … ADD table_constraint: `ALTER TABLE rel_t ADD EXCLUDE (a WITH =) WHERE (a > 0)`
 - ALTER TABLE … ADD table_constraint: `ALTER TABLE rel_t ADD FOREIGN KEY (a) REFERENCES rel_ref ON DELETE SET NULL (a)`
 - ALTER TABLE … ADD { UNIQUE \| PRIMARY KEY } USING INDEX: `ALTER TABLE rel_t ADD UNIQUE USING INDEX rel_t_ui`

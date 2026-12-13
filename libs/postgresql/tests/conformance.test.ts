@@ -568,8 +568,14 @@ const postgresqlCorpus: RuleCorpus = {
       "PRIMARY KEY",
       "PRIMARY KEY DEFERRABLE INITIALLY DEFERRED",
       "PRIMARY KEY NOT DEFERRABLE",
+      "PRIMARY KEY WITH (fillfactor = 70) USING INDEX TABLESPACE x DEFERRABLE",
     ],
-    rejected: ["PRIMARY", "PRIMARY KEY WITH (fillfactor = 70)", "PRIMARY KEY INITIALLY"],
+    rejected: [
+      "PRIMARY",
+      "PRIMARY KEY WITH ()",
+      "PRIMARY KEY WITH (toast.fillfactor = 70)",
+      "PRIMARY KEY INITIALLY",
+    ],
   },
   "columnConstraints.References": {
     accepted: [
@@ -1045,12 +1051,30 @@ const postgresqlCorpus: RuleCorpus = {
     rejected: ["NOT NULL", "NOT NULL a NOT ENFORCED", "NOT NULL a DEFERRABLE"],
   },
   "tableConstraints.PrimaryKey": {
-    accepted: ["PRIMARY KEY (a)", "PRIMARY KEY (a, b) NOT DEFERRABLE INITIALLY IMMEDIATE"],
-    rejected: ["PRIMARY KEY", "PRIMARY KEY ()", "PRIMARY KEY (a, b WITHOUT OVERLAPS)"],
+    accepted: [
+      "PRIMARY KEY (a)",
+      "PRIMARY KEY (a, b) NOT DEFERRABLE INITIALLY IMMEDIATE",
+      "PRIMARY KEY (a) INCLUDE (b) WITH (fillfactor = 70) USING INDEX TABLESPACE x DEFERRABLE",
+    ],
+    rejected: [
+      "PRIMARY KEY",
+      "PRIMARY KEY ()",
+      "PRIMARY KEY (a, b WITHOUT OVERLAPS)",
+      "PRIMARY KEY (a) WITH (fillfactor = 70) INCLUDE (b)",
+    ],
   },
   "tableConstraints.Unique": {
-    accepted: ["UNIQUE (a)", "UNIQUE NULLS NOT DISTINCT (a, b) DEFERRABLE"],
-    rejected: ["UNIQUE", "UNIQUE (a) INCLUDE (b)", "UNIQUE (a) USING INDEX TABLESPACE x"],
+    accepted: [
+      "UNIQUE (a)",
+      "UNIQUE NULLS NOT DISTINCT (a, b) DEFERRABLE",
+      "UNIQUE (a) INCLUDE (b)",
+      "UNIQUE (a) USING INDEX TABLESPACE x",
+    ],
+    rejected: [
+      "UNIQUE",
+      "UNIQUE (a) INCLUDE ()",
+      "UNIQUE (a) USING INDEX TABLESPACE x INCLUDE (b)",
+    ],
   },
   truncate,
   typeName: {

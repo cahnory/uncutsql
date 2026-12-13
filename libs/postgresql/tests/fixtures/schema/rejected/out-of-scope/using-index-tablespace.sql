@@ -1,1 +1,0 @@
-CREATE TABLE t (a integer PRIMARY KEY USING INDEX TABLESPACE pg_default);

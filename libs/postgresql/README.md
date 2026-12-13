@@ -26,7 +26,8 @@ To apply those migrations, also install
   [Extensions](#extensions): their types and functions are usable, and migrations create, update
   and drop the managed ones.
 - **`CREATE TABLE`** with columns and the constraints `NOT NULL`, `CHECK`, `DEFAULT`,
-  `UNIQUE [NULLS [NOT] DISTINCT]`, `PRIMARY KEY`, `REFERENCES` / `FOREIGN KEY` (with
+  `UNIQUE [NULLS [NOT] DISTINCT]`, `PRIMARY KEY` (both with `INCLUDE (…)` at table level, `WITH (…)` and
+  `USING INDEX TABLESPACE`, which UncutSQL checks as PostgreSQL does), `REFERENCES` / `FOREIGN KEY` (with
   `MATCH FULL | SIMPLE`, actions and deferrability), `NO INHERIT` on `CHECK` and `NOT NULL`,
   `[NOT] ENFORCED` on `CHECK` and foreign keys, table-level `NOT NULL column`, `COLLATE`, identity columns
   (`GENERATED ALWAYS | BY DEFAULT AS IDENTITY`, with sequence options and an unqualified

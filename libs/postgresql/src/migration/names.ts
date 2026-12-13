@@ -308,7 +308,10 @@ export const namedConstraints = (table: DatabaseTable): readonly NamedConstraint
         add("PrimaryKey", () => primaryKeyName(name));
         break;
       case "Unique":
-        add("Unique", () => uniqueName(name, columns));
+        // The name lists the INCLUDE columns after the key columns, as PostgreSQL derives it.
+        add("Unique", () =>
+          uniqueName(name, [...columns, ...stringList(item.properties["include"])]),
+        );
         break;
       case "ForeignKey":
         add("ForeignKey", () => foreignKeyName(name, columns));

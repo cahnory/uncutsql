@@ -250,7 +250,9 @@ const namedTable = (table: DatabaseTable): DatabaseTable => {
           case "PrimaryKey":
             return withName(item, () => primaryKeyName(name));
           case "Unique":
-            return withName(item, () => uniqueName(name, columns));
+            return withName(item, () =>
+              uniqueName(name, [...columns, ...stringList(item.properties["include"])]),
+            );
           default:
             return item;
         }
@@ -964,7 +966,7 @@ const same = (left: Constraint, right: Constraint): boolean =>
 const constraintColumns = (item: Constraint): readonly string[] =>
   item.kind === "Check"
     ? expressionColumns(item.properties["expression"])
-    : stringList(item.properties["columns"]);
+    : [...stringList(item.properties["columns"]), ...stringList(item.properties["include"])];
 
 const typeLabel = (type: DataType): string => dataTypeLabel(type);
 

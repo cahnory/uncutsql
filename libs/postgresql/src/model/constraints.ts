@@ -5,6 +5,7 @@ import type { Constraint, DatabaseTable, SchemaValue } from "@uncutsql/core";
 
 import type {
   ColumnConstraint,
+  ConstraintIndexParameters,
   Deferrability,
   IdentityOption,
   ReferenceClause,
@@ -12,6 +13,8 @@ import type {
 } from "../codecs/create-table/types.ts";
 import { defaultNamespace } from "./identity.ts";
 import { defaultSyntax, sequenceProperties } from "./sequences.ts";
+import { indexStorageParameters, textParameters } from "./storage-parameters.ts";
+import { defaultTablespace } from "./table-options.ts";
 import {
   actionTriggersKey,
   checkTriggersKey,
@@ -108,6 +111,40 @@ const validity = (item: { readonly enforced?: boolean; readonly notValid?: true 
 const inheritance = (item: { readonly noInherit?: true }): Properties =>
   item.noInherit === true ? { noInherit: true } : {};
 
+/** The index clauses of a key written on its own. */
+type KeyIndex = ConstraintIndexParameters & { readonly include?: readonly string[] };
+
+/** PostgreSQL's refusal of the `WITH (…)` list of a key's index, or `undefined` when it holds. */
+export const constraintIndexRefusal = (
+  item: ColumnConstraint | TableConstraint,
+): string | undefined => {
+  if ((item._tag !== "PrimaryKey" && item._tag !== "Unique") || item.parameters === undefined) {
+    return undefined;
+  }
+  const checked = indexStorageParameters("btree", item.parameters);
+  return "refusal" in checked ? checked.refusal : undefined;
+};
+
+/**
+ * The index properties of a key (ADR 0056 Decision 2.1): `include` in written order, `parameters`
+ * as the checked `name=value` texts of `reloptions`, and `tablespace`; each is absent when empty or
+ * default. A bad list is refused by `constraintIndexRefusal` before the model is built.
+ */
+const keyIndex = (item: KeyIndex): Properties => {
+  const checked =
+    item.parameters === undefined ? undefined : indexStorageParameters("btree", item.parameters);
+  const parameters = checked !== undefined && "parameters" in checked ? checked.parameters : [];
+  return {
+    ...(item.include === undefined || item.include.length === 0
+      ? {}
+      : { include: [...item.include] }),
+    ...(parameters.length === 0 ? {} : { parameters: [...parameters] }),
+    ...(item.tablespace === undefined || item.tablespace === defaultTablespace
+      ? {}
+      : { tablespace: item.tablespace }),
+  };
+};
+
 const named = (constraint: { readonly name?: string }): Properties =>
   constraint.name === undefined ? {} : { name: constraint.name };
 
@@ -118,11 +155,15 @@ export const columnConstraintModel = (item: ColumnConstraint): Constraint => {
   switch (item._tag) {
     case "Null":
     case "NotNull":
+      return constraint(item._tag, {
+        ...named(item),
+        ...(item._tag === "NotNull" ? inheritance(item) : {}),
+      });
     case "PrimaryKey":
       return constraint(item._tag, {
         ...named(item),
-        ...(item._tag === "PrimaryKey" ? deferrabilityProperties(item) : {}),
-        ...(item._tag === "NotNull" ? inheritance(item) : {}),
+        ...keyIndex(item),
+        ...deferrabilityProperties(item),
       });
     case "Check":
       return constraint(item._tag, {
@@ -149,6 +190,7 @@ export const columnConstraintModel = (item: ColumnConstraint): Constraint => {
       return constraint(item._tag, {
         ...named(item),
         ...(item.nulls === "NOT DISTINCT" ? { nulls: "NOT DISTINCT" } : {}),
+        ...keyIndex(item),
         ...deferrabilityProperties(item),
       });
     case "References":
@@ -183,6 +225,7 @@ export const tableConstraintModel = (item: TableConstraint): Constraint => {
       return constraint(item._tag, {
         ...named(item),
         columns: [...item.columns],
+        ...keyIndex(item),
         ...deferrabilityProperties(item),
       });
     case "Unique":
@@ -190,6 +233,7 @@ export const tableConstraintModel = (item: TableConstraint): Constraint => {
         ...named(item),
         columns: [...item.columns],
         ...(item.nulls === "NOT DISTINCT" ? { nulls: "NOT DISTINCT" } : {}),
+        ...keyIndex(item),
         ...deferrabilityProperties(item),
       });
     case "ForeignKey":
@@ -217,16 +261,23 @@ export const createdValid = (item: Constraint): Constraint => {
 
 /** The names referred to by a constraint model: its own name and the names it references. */
 export const constraintNames = (item: Constraint): readonly string[] =>
-  ["name", "schema", "table", "column", "collation", "columns", "referencedColumns"].flatMap(
-    (key) => {
-      const property = item.properties[key];
-      return typeof property === "string"
-        ? [property]
-        : Array.isArray(property)
-          ? property.filter((name): name is string => typeof name === "string")
-          : [];
-    },
-  );
+  [
+    "name",
+    "schema",
+    "table",
+    "column",
+    "collation",
+    "columns",
+    "include",
+    "referencedColumns",
+  ].flatMap((key) => {
+    const property = item.properties[key];
+    return typeof property === "string"
+      ? [property]
+      : Array.isArray(property)
+        ? property.filter((name): name is string => typeof name === "string")
+        : [];
+  });
 
 /** The target of a foreign key of a table. */
 export interface ForeignKeyReference {
@@ -290,6 +341,7 @@ export const foreignKeyReferences = (table: DatabaseTable): readonly ForeignKeyR
 
 const deferrabilityKeys = ["deferrable", "initially"];
 const validityKeys = ["notEnforced", "notValid"];
+const keyIndexKeys = ["parameters", "tablespace"];
 const referenceKeys = ["schema", "table", "match", "onDelete", "onUpdate"];
 const foreignKeyStateKeys = [checkTriggersKey, actionTriggersKey];
 const sequenceKeys = [
@@ -310,7 +362,7 @@ const columnKinds: Readonly<Record<string, readonly string[]>> = {
   Identity: ["generation", ...sequenceKeys],
   NotNull: ["noInherit", "notValid"],
   Null: [],
-  PrimaryKey: [...deferrabilityKeys, recheckTriggerKey],
+  PrimaryKey: [...keyIndexKeys, ...deferrabilityKeys, recheckTriggerKey],
   References: [
     ...referenceKeys,
     "column",
@@ -318,7 +370,7 @@ const columnKinds: Readonly<Record<string, readonly string[]>> = {
     ...validityKeys,
     ...foreignKeyStateKeys,
   ],
-  Unique: ["nulls", ...deferrabilityKeys, recheckTriggerKey],
+  Unique: ["nulls", ...keyIndexKeys, ...deferrabilityKeys, recheckTriggerKey],
 };
 
 const tableKinds: Readonly<Record<string, readonly string[]>> = {
@@ -331,8 +383,8 @@ const tableKinds: Readonly<Record<string, readonly string[]>> = {
     ...validityKeys,
     ...foreignKeyStateKeys,
   ],
-  PrimaryKey: ["columns", ...deferrabilityKeys, recheckTriggerKey],
-  Unique: ["columns", "nulls", ...deferrabilityKeys, recheckTriggerKey],
+  PrimaryKey: ["columns", "include", ...keyIndexKeys, ...deferrabilityKeys, recheckTriggerKey],
+  Unique: ["columns", "include", "nulls", ...keyIndexKeys, ...deferrabilityKeys, recheckTriggerKey],
 };
 
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
@@ -383,6 +435,28 @@ const validitySyntax = (
   });
 };
 
+/** The stored `name=value` texts of `parameters` as the parameters the AST holds; the tablespace is checked. */
+const keyIndexSyntax = (properties: Properties): Effect.Effect<Properties, EncodeError> => {
+  const { parameters, tablespace } = properties;
+  if (
+    tablespace !== undefined &&
+    (typeof tablespace !== "string" || tablespace === "" || tablespace === defaultTablespace)
+  ) {
+    return refuse(
+      `Constraint has tablespace ${JSON.stringify(tablespace)}, which is not the name of a tablespace other than ${defaultTablespace}`,
+    );
+  }
+  if (parameters === undefined) {
+    return Effect.succeed(properties);
+  }
+  const parsed = textParameters(parameters);
+  return parsed === undefined
+    ? refuse(
+        `Constraint has parameters ${JSON.stringify(parameters)}, which is not a non-empty list of name=value texts`,
+      )
+    : Effect.succeed({ ...properties, parameters: value(parsed) });
+};
+
 const sequenceOptions = (properties: Properties): readonly IdentityOption[] => [
   ...(properties["sequenceName"] === undefined
     ? []
@@ -417,33 +491,35 @@ const sequenceOptions = (properties: Properties): readonly IdentityOption[] => [
 export const columnConstraintSyntax = (
   item: Constraint,
 ): Effect.Effect<ColumnConstraint, EncodeError> =>
-  Effect.flatMap(checked(item, columnKinds, "column"), (checkedProperties) =>
-    Effect.map(validitySyntax(checkedProperties, true), (properties) => {
-      if (item.kind === "Default") {
+  Effect.flatMap(
+    Effect.flatMap(checked(item, columnKinds, "column"), keyIndexSyntax),
+    (checkedProperties) =>
+      Effect.map(validitySyntax(checkedProperties, true), (properties) => {
+        if (item.kind === "Default") {
+          return {
+            _tag: item.kind,
+            ...properties,
+            expression: defaultSyntax(properties["expression"]),
+          } as unknown as ColumnConstraint;
+        }
+        if (item.kind !== "Identity") {
+          return { _tag: item.kind, ...properties } as unknown as ColumnConstraint;
+        }
+        const options = sequenceOptions(properties);
         return {
-          _tag: item.kind,
-          ...properties,
-          expression: defaultSyntax(properties["expression"]),
+          _tag: "Identity",
+          generation: properties["generation"],
+          ...(properties["name"] === undefined ? {} : { name: properties["name"] }),
+          ...(options.length ? { options } : {}),
         } as unknown as ColumnConstraint;
-      }
-      if (item.kind !== "Identity") {
-        return { _tag: item.kind, ...properties } as unknown as ColumnConstraint;
-      }
-      const options = sequenceOptions(properties);
-      return {
-        _tag: "Identity",
-        generation: properties["generation"],
-        ...(properties["name"] === undefined ? {} : { name: properties["name"] }),
-        ...(options.length ? { options } : {}),
-      } as unknown as ColumnConstraint;
-    }),
+      }),
   );
 
 /** The AST of a table constraint model. */
 export const tableConstraintSyntax = (
   item: Constraint,
 ): Effect.Effect<TableConstraint, EncodeError> =>
-  Effect.flatMap(checked(item, tableKinds, "table"), (properties) =>
+  Effect.flatMap(Effect.flatMap(checked(item, tableKinds, "table"), keyIndexSyntax), (properties) =>
     Effect.map(
       validitySyntax(properties, false),
       (written) => ({ _tag: item.kind, ...written }) as unknown as TableConstraint,

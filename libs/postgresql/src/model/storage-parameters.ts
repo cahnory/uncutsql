@@ -391,3 +391,30 @@ export const columnAttributeOptions = (
     ].toSorted(compareCodePoints),
   };
 };
+
+/** A stored `name=value` text as a parameter written with a string value, or `undefined` when it is none. */
+const textParameter = (text: unknown): StorageParameter | undefined => {
+  if (typeof text !== "string") {
+    return undefined;
+  }
+  const at = text.indexOf("=");
+  const name = text.slice(0, at);
+  if (at < 1 || name.startsWith(".") || name.endsWith(".")) {
+    return undefined;
+  }
+  const dot = name.indexOf(".");
+  return {
+    name: dot < 0 ? name : name.slice(dot + 1),
+    ...(dot < 0 ? {} : { namespace: name.slice(0, dot) }),
+    value: { _tag: "String", value: text.slice(at + 1) },
+  };
+};
+
+/** The parameters of a non-empty list of stored texts, `undefined` when it is not one. */
+export const textParameters = (texts: unknown): readonly StorageParameter[] | undefined => {
+  if (!Array.isArray(texts) || texts.length === 0) {
+    return undefined;
+  }
+  const parameters = texts.map(textParameter);
+  return parameters.every((item) => item !== undefined) ? parameters : undefined;
+};

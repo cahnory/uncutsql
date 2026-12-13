@@ -26,9 +26,11 @@ import {
   take,
 } from "./clauses.ts";
 import type { Reader } from "./clauses.ts";
+import { storageClauseCodecs } from "./storage-clauses.ts";
 import type {
   CheckColumnConstraint,
   ColumnConstraint,
+  ConstraintIndexParameters,
   DefaultColumnConstraint,
   GeneratedColumnConstraint,
   IdentityColumnConstraint,
@@ -113,12 +115,44 @@ export const decodeNulls = (state: Reader): Effect.Effect<NullsTreatment | undef
     return (yield* take(state, nullsNotDistinct)) === undefined ? undefined : "NOT DISTINCT";
   });
 
-/** Index parameters of UNIQUE and PRIMARY KEY, outside the subset. */
-export const rejectedIndexParameters: readonly (readonly [Codec<void>, string])[] = [
-  [keyword("INCLUDE"), "INCLUDE"],
-  [keyword("WITH"), "WITH (…) index parameters"],
-  [phrase("USING INDEX TABLESPACE"), "USING INDEX TABLESPACE"],
-];
+const indexWords = {
+  tablespace: phrase("USING INDEX TABLESPACE"),
+  with: keyword("WITH"),
+};
+
+/** `[WITH (…)] [USING INDEX TABLESPACE name]`, read and written after the key of UNIQUE and PRIMARY KEY. */
+export const constraintIndexParameters = (names: PostgresNames) => {
+  const storage = storageClauseCodecs(names);
+  return {
+    encode: (value: ConstraintIndexParameters): Effect.Effect<string, EncodeError> =>
+      Effect.gen(function* () {
+        const parameters =
+          value.parameters === undefined
+            ? ""
+            : ` WITH ${yield* storage.encodeParameters(value.parameters)}`;
+        const tablespace =
+          value.tablespace === undefined
+            ? ""
+            : ` USING INDEX TABLESPACE ${yield* names.columnId.encode(value.tablespace)}`;
+        return `${parameters}${tablespace}`;
+      }),
+    read: (state: Reader): Effect.Effect<ConstraintIndexParameters, ParseError> =>
+      Effect.gen(function* () {
+        const parameters =
+          (yield* take(state, indexWords.with)) === undefined
+            ? undefined
+            : yield* storage.readParameters(state, false);
+        const tablespace =
+          (yield* take(state, indexWords.tablespace)) === undefined
+            ? undefined
+            : yield* need(state, names.columnId);
+        return {
+          ...(parameters === undefined ? {} : { parameters }),
+          ...(tablespace === undefined ? {} : { tablespace }),
+        };
+      }),
+  };
+};
 
 const words = {
   always: keyword("ALWAYS"),
@@ -164,6 +198,7 @@ export const postgresqlColumnConstraintMembers = ({
   names,
 }: ConstraintLexical): PostgresqlColumnConstraintMembers => {
   const column = referencedColumn(names);
+  const indexParameters = constraintIndexParameters(names);
   const identityOptionList = identityOptions(names);
   const generatedLead = make<void>({
     // GENERATED ALWAYS AS ( : the expression form; GENERATED … AS IDENTITY is the next member.
@@ -296,17 +331,20 @@ export const postgresqlColumnConstraintMembers = ({
       (state) =>
         Effect.gen(function* () {
           const nulls = yield* decodeNulls(state);
-          yield* rejectForms(state, rejectedIndexParameters);
+          const index = yield* indexParameters.read(state);
           const deferrability = yield* decodeDeferrability(state, "UNIQUE");
           return {
             _tag: "Unique" as const,
             ...(nulls === undefined ? {} : { nulls }),
+            ...index,
             ...deferrability,
           };
         }),
       (value: UniqueColumnConstraint) =>
-        Effect.succeed(
-          `UNIQUE${value.nulls === undefined ? "" : ` NULLS ${value.nulls}`}${encodeDeferrability(value)}`,
+        Effect.map(
+          indexParameters.encode(value),
+          (index) =>
+            `UNIQUE${value.nulls === undefined ? "" : ` NULLS ${value.nulls}`}${index}${encodeDeferrability(value)}`,
         ),
     ),
 
@@ -315,14 +353,18 @@ export const postgresqlColumnConstraintMembers = ({
       words.primaryKey,
       (state) =>
         Effect.gen(function* () {
-          yield* rejectForms(state, rejectedIndexParameters);
+          const index = yield* indexParameters.read(state);
           return {
             _tag: "PrimaryKey" as const,
+            ...index,
             ...(yield* decodeDeferrability(state, "PRIMARY KEY")),
           };
         }),
       (value: PrimaryKeyColumnConstraint) =>
-        Effect.succeed(`PRIMARY KEY${encodeDeferrability(value)}`),
+        Effect.map(
+          indexParameters.encode(value),
+          (index) => `PRIMARY KEY${index}${encodeDeferrability(value)}`,
+        ),
     ),
     References: member(
       "REFERENCES",
