@@ -775,8 +775,9 @@ export type Validate<
   T extends string[],
   Pos = never,
   Id extends string = `${S["id"]}/~inline`,
+  Want extends Scalar = Scalar,
 > = X extends string
-  ? ValidatePath<X, S, E, T>
+  ? ValidatePath<X, S, E, T, Want>
   : X extends { param: infer N extends string }
     ? [Pos | ParamFrom<E>] extends [never]
       ? {
@@ -791,11 +792,31 @@ export type Validate<
           : Mismatch<TypeOf<X, S>, E>
         : ValidateOperator<X, S, E, T, Pos>;
 
-type Suggest<H, T extends string[], E extends Expectation> = H extends {
+type Suggest<H, T extends string[], E extends Expectation, Want extends Scalar> = H extends {
   prefix: infer Prefix extends string;
   scope: infer S extends Scope;
 }
-  ? `${Prefix}${Candidates<S, T, Leads<E>>}`
+  ? `${Prefix}${Candidates<S, T, Leads<E>, Narrow<E, Want>>}`
+  : never;
+
+/** The scalars a path may end on at a position: its own, and the other operand's for a comparison. */
+type Narrow<E extends Expectation, Want extends Scalar> = E extends "boolean" | "known"
+  ? "boolean"
+  : E extends "number" | "string"
+    ? E
+    : E extends "ordered"
+      ? Exclude<Want, "json">
+      : Want;
+
+/** The columns of a table whose values are one of the scalars wanted. */
+type Columns<Table, Want extends Scalar> = Table extends { columns: infer C }
+  ? {
+      [N in StringKey<C>]: C[N] extends { type: infer Type }
+        ? ScalarOfColumn<Type> extends Want
+          ? N
+          : never
+        : never;
+    }[StringKey<C>]
   : never;
 
 /**
@@ -811,31 +832,34 @@ type Leads<E extends Expectation> = E extends "rows" | "set"
       : "value";
 
 /**
- * The next segments that can still lead where the position wants: a column ends a path to a value;
- * a table, a relation or a node ends a path to rows, and goes on (`author/`) to a value.
+ * The paths, one step deep, that end where the position wants: a column ends a path to a value; a
+ * table, a relation or a node ends a path to rows, and leads through its columns (`author/id`) to a
+ * value. Each one is complete: a step that still has to go on (`author/`) would be refused once
+ * chosen. Deeper paths are offered once their first step is written.
  */
 type Candidates<
   S extends Scope,
   T extends string[],
   To extends "field" | "rows" | "value" | "values",
+  Want extends Scalar = Scalar,
 > =
   | ([TableOf<S>] extends [never]
       ? S["write"] extends "read"
-        ? To extends "value"
-          ? never
-          : Goes<StringKey<S["db"]["tables"]>, To>
+        ? To extends "rows"
+          ? StringKey<S["db"]["tables"]>
+          : never
         : never
       :
-          | (To extends "field" | "value" ? StringKey<TableOf<S>["columns"]> : never)
+          | (To extends "field" | "value" ? Columns<TableOf<S>, Want> : never)
           | (S["write"] extends "read"
               ? {
                   // Inline, not an alias: an error message then lists the names.
                   [N in StringKey<TableOf<S>["relations"]>]: [
                     To,
                     TableOf<S>["relations"][N],
-                  ] extends ["value", { cardinality: "many" }]
+                  ] extends ["value", { cardinality: "many" }] | ["values", { cardinality: "one" }]
                     ? never
-                    : Goes<N, To>;
+                    : Goes<N, S["db"]["tables"][TableOf<S>["relations"][N]["table"]], To, Want>;
                 }[StringKey<TableOf<S>["relations"]>]
               : never))
   | (S["write"] extends "read"
@@ -843,12 +867,12 @@ type Candidates<
           [A in StringKey<S["select"]>]: CyclePath<`$${A}`, S, T> extends Fail<string, unknown>
             ? never
             : ResolvePath<`$${A}`, S> extends infer R
-              ? R extends Rows<Scope, infer M, boolean>
-                ? [To, M] extends ["value", true]
+              ? R extends Rows<infer Inner extends Scope, infer M, boolean>
+                ? [To, M] extends ["value", true] | ["values", false]
                   ? never
-                  : Goes<`$${A}`, To>
-                : R extends Value<Scalar, boolean, false, unknown>
-                  ? To extends "value"
+                  : Goes<`$${A}`, TableOf<Inner>, To, Want>
+                : R extends Value<infer V, boolean, false, unknown>
+                  ? [To, V] extends ["value", Want]
                     ? `$${A}`
                     : never
                   : never
@@ -856,23 +880,31 @@ type Candidates<
         }[StringKey<S["select"]>]
       : never);
 
-/** A name that leads to rows: itself where rows are wanted, a step further (`name/`) elsewhere. */
-type Goes<Name extends string, To> = To extends "rows" ? Name : `${Name}/`;
+/** A name that leads to rows: itself where rows are wanted, through a column of them elsewhere. */
+type Goes<Name extends string, Table, To, Want extends Scalar> = To extends "rows"
+  ? Name
+  : `${Name}/${Columns<Table, Want>}`;
 
 // The trail only matters once a path fails: a cycle is then named from the field being validated.
-type ValidatePath<P extends string, S extends Scope, E extends Expectation, T extends string[]> =
+type ValidatePath<
+  P extends string,
+  S extends Scope,
+  E extends Expectation,
+  T extends string[],
+  Want extends Scalar = Scalar,
+> =
   ResolvePath<P, S> extends infer R
     ? R extends Fail<infer Message, infer H>
       ?
           | (CyclePath<P, S, T> extends Fail<infer Cycle, unknown> ? `✗ ${Cycle}` : `✗ ${Message}`)
-          | Suggest<H, T, E>
+          | Suggest<H, T, E, Want>
       : Fits<R, E> extends true
         ? P
         :
             | `✗ '${P}': ${MismatchText<R, E>}`
             // Rows where a value is wanted: the path goes on (`author` → `author/first_name`).
             | (R extends Rows<infer Inner extends Scope, boolean, boolean>
-                ? Suggest<{ prefix: `${P}/`; scope: Inner }, T, E>
+                ? Suggest<{ prefix: `${P}/`; scope: Inner }, T, E, Want>
                 : never)
     : never;
 
@@ -1165,8 +1197,16 @@ type Operand<Op, X, Other, S extends Scope, T extends string[]> = X extends null
   : Op extends "neq"
     ? IsNullValue<TypeOf<X, S>> extends true
       ? "✗ neq on a nullable operand is unknown for NULL, those rows never match: use { isDistinct: [...] }"
-      : Validate<X, S, "value", T, PositionFrom<Op, Other>>
-    : Validate<X, S, "value", T, PositionFrom<Op, Other>>;
+      : Validate<X, S, "value", T, PositionFrom<Op, Other>, `${S["id"]}/~inline`, Comparable<Other>>
+    : Validate<X, S, "value", T, PositionFrom<Op, Other>, `${S["id"]}/~inline`, Comparable<Other>>;
+
+/** The scalars a value compares with: the other operand's, or any while that one is unknown. */
+type Comparable<Other> =
+  Other extends Value<infer V, boolean, boolean, unknown>
+    ? V extends "null" | "unknown"
+      ? Scalar
+      : V
+    : Scalar;
 
 type SingleOf<R> = R extends Value<infer V, infer N, boolean, infer P> ? Value<V, N, false, P> : R;
 

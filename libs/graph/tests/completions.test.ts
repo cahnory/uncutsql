@@ -16,7 +16,10 @@ const header = [
   "",
 ].join("\n");
 
-/** Each definition, `|` where the cursor is, names the completions hold, and names they must not. */
+/**
+ * Each definition, `|` where the cursor is, names the completions hold, and names they must not.
+ * Every path offered inside a string must then be accepted where it is offered.
+ */
 const cases: readonly (readonly [string, string, readonly string[], readonly string[]])[] = [
   ["a root field", `db.query({ u: { | } });`, ["from", "select", "count", "eq"], ["charAt"]],
   ["a key being typed", `db.query({ u: { fr| } });`, ["from"], ["charAt"]],
@@ -77,39 +80,45 @@ const cases: readonly (readonly [string, string, readonly string[], readonly str
   [
     "a path to a single value",
     `db.query({ u: { from: "comments", select: { id: "id" }, where: { eq: ["id", "|"] } } });`,
-    ["user_id", "author/", "parent/"],
-    ["author", "comments/", "users/"],
+    ["user_id", "author/id", "parent/id"],
+    ["message", "author", "author/", "author/email", "comments/id", "users/id"],
   ],
   [
     "a path that leads to a row where a value is wanted",
     `db.query({ u: { from: "comments", select: { id: "id" }, where: { eq: ["id", "author|"] } } });`,
-    ["author/id", "author/first_name"],
-    [],
+    ["author/id"],
+    ["author/first_name"],
+  ],
+  [
+    "a path to a string",
+    `db.query({ u: { from: "posts", select: { id: "id" }, where: { startsWith: ["content", "|"] } } });`,
+    ["slug", "author/first_name"],
+    ["id", "likes", "author/id"],
   ],
   [
     "a path to rows",
     `db.query({ u: { from: "users", select: { n: { count: "|" } } } });`,
     ["posts", "comments"],
-    ["id", "posts/"],
+    ["id", "posts/id"],
   ],
   [
     "a path to a set of values",
     `db.query({ u: { from: "users", select: { n: { sum: "|" } } } });`,
-    ["posts/", "comments/"],
-    ["id", "posts"],
+    ["posts/likes", "comments/id"],
+    ["id", "posts", "posts/"],
   ],
   [
     "a path in a field",
     `db.query({ u: { from: "comments", select: { x: "|" } } });`,
-    ["message", "author/", "comments/"],
-    ["author"],
+    ["message", "author/id", "comments/id"],
+    ["author", "author/"],
   ],
   ["a from", `db.query({ u: { from: "|" } });`, ["users", "posts"], []],
   [
     "a path",
     `db.query({ u: { from: "users", select: { x: "|" } } });`,
-    ["first_name", "posts/"],
-    [],
+    ["first_name", "posts/id"],
+    ["posts/"],
   ],
   ["a mutation", `db.mutation({ | });`, ["create", "update", "delete"], []],
   [
@@ -154,6 +163,22 @@ test("objects and paths being written complete with the grammar", () => {
         service.getCompletionsAtPosition(file, header.length + body.indexOf("|"), {})?.entries ?? []
       ).map((entry) => entry.name),
     );
+    const at = body.indexOf("|");
+    const open = body.lastIndexOf('"', at);
+    if (body.slice(0, at).split('"').length % 2 === 0) {
+      const close = body.indexOf('"', at);
+      // An entry starting with ✗ is the message of the error the path being written raises.
+      for (const path of [...names].filter((entry) => !entry.startsWith("✗"))) {
+        text = header + body.slice(0, open + 1) + path + body.slice(close);
+        version += 1;
+        const errors = service.getSemanticDiagnostics(file);
+        if (errors.length > 0) {
+          failures.push(
+            `${name}: offers '${path}', which is refused: ${ts.flattenDiagnosticMessageText(errors[0]?.messageText, " ")}`,
+          );
+        }
+      }
+    }
     const missing = expected.filter((item) => !names.has(item));
     const extra = absent.filter((item) => names.has(item));
     if (extra.length > 0) {
