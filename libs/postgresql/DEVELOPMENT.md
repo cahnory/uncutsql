@@ -3170,6 +3170,17 @@ PGT-05-7. `ADD [CONSTRAINT name] { UNIQUE | PRIMARY KEY } USING INDEX index [def
 
 **Breaking changes:** `AlterTableStatementAction` gains `AddConstraintUsingIndex`; the `USING INDEX` rejection of `ADD UNIQUE | PRIMARY KEY` is removed.
 
+## Inheritance (ADR 0056 Decisions 4, 6 and 9, PGT-07)
+
+| Key or entry          | Where                                               | Value                                                  | Absent when                                 |
+| --------------------- | --------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------- |
+| `postgresql:inherits` | table option                                        | list of `{ name, schema }` in `INHERITS` order         | no parent                                   |
+| `Inherited`           | column entry, after `Options`                       | `count` (at least 1), `local: true` when also declared | local-only column                           |
+| `inherited`           | `Constraint.properties` of `CHECK`, `NotNull` entry | integer, at least 1                                    | declared by the table only                  |
+| `local`               | same                                                | `true`                                                 | not inherited, or not declared by the table |
+
+[ADR 0056](../../docs/adr/0056-postgresql-tables.md) Decisions 4.6, 4.7 and 6.7 define these keys. The PGT-07 tasks fill in parse, replay, recursion, reads, writes, driver and generate, and record each here.
+
 ## Parser speed budget (PostgreSQL queries roadmap, ADR 0054)
 
 Baseline of the [PostgreSQL queries roadmap](../../docs/roadmaps/postgresql-queries.md), from
