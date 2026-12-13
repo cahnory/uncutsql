@@ -47,6 +47,14 @@ To apply those migrations, also install
   checked against a server; `pg_default` and `heap` are the defaults, so a table that names them
   has no such property. An owner of `CURRENT_USER`, `CURRENT_ROLE` or `SESSION_USER` is the
   default owner too.
+- **Table inheritance**: `CREATE TABLE … INHERITS (parent, …)`, `ALTER TABLE … INHERIT parent` and
+  `NO INHERIT parent`. A child has its parents' columns first, merged with its own by PostgreSQL's
+  rules (same type and collation, `NOT NULL` and `DEFAULT` combined), and their `CHECK` and
+  `NOT NULL` constraints except the `NO INHERIT` ones; keys, indexes and foreign keys are not
+  inherited. PostgreSQL's refusals are mirrored with its messages. `DROP TABLE` of a parent needs
+  `CASCADE`, which drops its descendants. A temporary table cannot inherit yet, and `generate` does not
+  write inheritance yet: a schema with a child is refused with `UnsupportedTableOption`. `ALTER TABLE`
+  on a parent does not reach its children yet.
 - **Column `STORAGE` and `COMPRESSION`** in `CREATE TABLE` and `ADD COLUMN`, and
   `ALTER COLUMN … SET STORAGE | SET COMPRESSION | SET STATISTICS | SET (n_distinct …) | RESET (…)`.
   They are part of the column in the model and are checked as PostgreSQL checks them (a storage the
@@ -426,7 +434,7 @@ Limits:
 
 **Not supported yet** (rejected with a message naming the form): domains, composite, range and table
 row types and other user-defined types,
-event triggers, indexes on materialized views, partitioned, inherited,
+event triggers, indexes on materialized views, partitioned,
 unlogged tables, other forms of temporary tables (see **Session and data statements** above),
 function languages other than `sql` and `plpgsql`,
 `VARIADIC` and polymorphic arguments, row types in functions, `CREATE PROCEDURE`,

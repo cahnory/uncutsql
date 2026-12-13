@@ -64,7 +64,7 @@ test("CREATE TABLE reads its trailing clauses in PostgreSQL's order and prints t
     "CREATE TABLE t () WITH (fillfactor = 70) WITHOUT OIDS",
     "CREATE TABLE t () WITH ()",
     "CREATE UNLOGGED TEMP TABLE t ()",
-    "CREATE TABLE t () INHERITS (p)",
+    "CREATE TABLE t () INHERITS ()",
   ]) {
     assert.ok(
       Result.isFailure(Effect.runSync(Effect.result(documentCodec.decode(refused)))),

@@ -24,7 +24,9 @@ const queries = {
       NULLIF(a.attstorage, ty.typstorage) AS storage, NULLIF(a.attcompression, '') AS compression,
       a.attstattarget AS statistics,
       NULLIF(ARRAY(SELECT o FROM unnest(a.attoptions) o WHERE o NOT LIKE 'pg\\_attver=%'
-        ORDER BY o COLLATE "C"), '{}') AS options
+        ORDER BY o COLLATE "C"), '{}') AS options,
+      -- Inheritance (ADR 0056 Decision 4.6): declared by the table, and the parents that give it.
+      a.attislocal AS local, a.attinhcount AS "inheritCount"
     FROM pg_attribute a
     JOIN pg_class c ON c.oid = a.attrelid
     JOIN pg_type ty ON ty.oid = a.atttypid
@@ -49,7 +51,9 @@ const queries = {
       pg_get_constraintdef(con.oid) AS definition,
       -- The operators of an exclusion constraint (type x), in element order.
       ARRAY(SELECT o::regoperator::text FROM unnest(con.conexclop) WITH ORDINALITY u(o, i)
-        ORDER BY u.i) AS operators
+        ORDER BY u.i) AS operators,
+      -- Inheritance (ADR 0056 Decision 4.6), for CHECK and NOT NULL constraints.
+      con.conislocal AS local, con.coninhcount AS "inheritCount"
     FROM pg_constraint con
     JOIN pg_class c ON c.oid = con.conrelid
     JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -111,6 +115,19 @@ const queries = {
     JOIN pg_namespace n ON n.oid = t.relnamespace
     WHERE ${userSchema("n.nspname")}
     ORDER BY 1, 2, 3`,
+  // The parents of each table in `INHERITS` order (`inhseqno`).
+  inherits: `
+    SELECT n.nspname AS schema, c.relname AS "table", pn.nspname AS "parentSchema",
+      p.relname AS parent,
+      -- The rank: PostgreSQL keeps the inhseqno of the parents that stay after a NO INHERIT.
+      row_number() OVER (PARTITION BY i.inhrelid ORDER BY i.inhseqno)::integer AS position
+    FROM pg_inherits i
+    JOIN pg_class c ON c.oid = i.inhrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    JOIN pg_class p ON p.oid = i.inhparent
+    JOIN pg_namespace pn ON pn.oid = p.relnamespace
+    WHERE ${userSchema("n.nspname")}
+    ORDER BY 1, 2, 5`,
   // The internal triggers of constraints by the constraint (their names derive from an OID): a
   // foreign key's check side on the referencing table and its action side on the referenced
   // table, and the recheck trigger of a deferrable key.

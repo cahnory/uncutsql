@@ -727,13 +727,18 @@ const postgresqlCorpus: RuleCorpus = {
     ],
   },
   createTable: {
-    accepted: [table, "CREATE TABLE t ()", "create table t (a int, b text, unique (a, b))"],
+    accepted: [
+      table,
+      "CREATE TABLE t ()",
+      "create table t (a int, b text, unique (a, b))",
+      "CREATE TABLE t () INHERITS (p, s.q)",
+    ],
     rejected: [
       "CREATE TABLE t",
       "CREATE TABLE t (a int,)",
       "CREATE TEMP TABLE t ()",
       "CREATE TABLE a.b.c ()",
-      "CREATE TABLE t () INHERITS (p)",
+      "CREATE TABLE t () INHERITS ()",
       "CREATE TABLE t (LIKE p)",
     ],
   },
@@ -1026,7 +1031,7 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.STATEMENT_UPDATE.codec": update,
   "statements.TABLE.codec": {
     accepted: [table],
-    rejected: ["CREATE SCHEMA s", "CREATE TABLE t (a integer) INHERITS (p)"],
+    rejected: ["CREATE SCHEMA s", "CREATE TABLE t (a integer) PARTITION BY RANGE (a)"],
   },
   "statements.TRIGGER.codec": {
     accepted: ["CREATE CONSTRAINT TRIGGER t AFTER INSERT ON a FOR EACH ROW EXECUTE FUNCTION f()"],

@@ -35,6 +35,7 @@ import {
   columnConstraintSyntax,
   foreignKeyReferences,
   hasOwnIndex,
+  inheritedKind,
   tableConstraintSyntax,
 } from "../model/constraints.ts";
 import { dataTypeLabel, fromDataType, isEnumDataType } from "../model/data-type.ts";
@@ -57,6 +58,7 @@ import { includeOption, indexSyntax, termColumn, withoutAlterOptions } from "../
 import { functionText } from "../model/labels.ts";
 import { defaultSyntax, integerLimits, sequenceSyntax } from "../model/sequences.ts";
 import {
+  inheritsOption,
   knownKeys,
   propertyActionsOf,
   unloggedOption,
@@ -876,6 +878,35 @@ const optionDiagnostics = (
     table: qualified(identity),
   }));
 
+/**
+ * The diagnostics of a table that holds inheritance (ADR 0056 Decision 4.6): `generate` does not
+ * write it yet, and would write the merged columns of a child as its own.
+ */
+const inheritanceDiagnostics = (table: DatabaseTable): readonly MigrationDiagnostic[] => {
+  const keys = [
+    ...(table.options?.[inheritsOption] === undefined ? [] : [inheritsOption]),
+    ...(table.columns ?? []).flatMap((column) =>
+      (column.constraints ?? []).flatMap((item) =>
+        item.kind === inheritedKind
+          ? [`the ${inheritedKind} entry of column ${column.name}`]
+          : "inherited" in item.properties || "local" in item.properties
+            ? [`the inherited and local keys of a ${item.kind} constraint of column ${column.name}`]
+            : [],
+      ),
+    ),
+    ...(table.constraints ?? []).flatMap((item) =>
+      "inherited" in item.properties || "local" in item.properties
+        ? [`the inherited and local keys of a ${item.kind} constraint`]
+        : [],
+    ),
+  ];
+  return keys.map((key) => ({
+    code: "UnsupportedTableOption",
+    message: `Table ${label(table.identity)} has ${key}, which generate does not write yet (inheritance); remove it from the schema`,
+    table: qualified(table.identity),
+  }));
+};
+
 /** The diagnostics of procedures this slice cannot lower. */
 const procedureDiagnostics = (
   procedure: MigrationProcedure,
@@ -937,29 +968,41 @@ const procedureDiagnostics = (
     case "ReplaceTrigger":
       return [...triggerDiagnostics(procedure.before), ...triggerDiagnostics(procedure.after)];
     case "CreateTable":
-      return optionDiagnostics(procedure.table.identity, procedure.table.options);
+      return [
+        ...optionDiagnostics(procedure.table.identity, procedure.table.options),
+        ...inheritanceDiagnostics(procedure.table),
+      ];
+    case "DropTable":
+      return inheritanceDiagnostics(procedure.table);
     case "RenameTable":
     case "AlterTable": {
       const table = qualified(procedure.after.identity);
-      return procedure.changes.flatMap((change): readonly MigrationDiagnostic[] => {
-        switch (change._tag) {
-          case "TableOptionsChanged":
-            return optionDiagnostics(table, { ...change.before, ...change.after });
-          case "ColumnOrderChanged":
-            if (restoresOrder || movesOnlyMigrated(procedure, typeChanges, rebuilt)) {
+      const inheritance = [
+        ...inheritanceDiagnostics(procedure.before),
+        ...inheritanceDiagnostics(procedure.after),
+      ];
+      return [
+        ...inheritance,
+        ...procedure.changes.flatMap((change): readonly MigrationDiagnostic[] => {
+          switch (change._tag) {
+            case "TableOptionsChanged":
+              return optionDiagnostics(table, { ...change.before, ...change.after });
+            case "ColumnOrderChanged":
+              if (restoresOrder || movesOnlyMigrated(procedure, typeChanges, rebuilt)) {
+                return [];
+              }
+              return [
+                {
+                  code: "UnsupportedColumnOrder",
+                  message: `Table ${label(table)} reorders its columns, which PostgreSQL cannot do; keep the existing order`,
+                  table,
+                },
+              ];
+            default:
               return [];
-            }
-            return [
-              {
-                code: "UnsupportedColumnOrder",
-                message: `Table ${label(table)} reorders its columns, which PostgreSQL cannot do; keep the existing order`,
-                table,
-              },
-            ];
-          default:
-            return [];
-        }
-      });
+          }
+        }),
+      ];
     }
     default:
       return [];

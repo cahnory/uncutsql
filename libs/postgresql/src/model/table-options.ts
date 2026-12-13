@@ -20,6 +20,8 @@ export const replicaIdentityOption = "postgresql:replicaIdentity";
 export const clusterOnOption = "postgresql:clusterOn";
 export const rowSecurityOption = "postgresql:rowSecurity";
 export const forceRowSecurityOption = "postgresql:forceRowSecurity";
+/** The parents of a table, in `INHERITS` order (ADR 0056 Decision 4.6). */
+export const inheritsOption = "postgresql:inherits";
 
 /** The access method and tablespace PostgreSQL uses when none is written. */
 const defaultAccessMethod = "heap";
@@ -72,6 +74,7 @@ export const knownKeys = [
   clusterOnOption,
   rowSecurityOption,
   forceRowSecurityOption,
+  inheritsOption,
 ] as const;
 
 /**
@@ -318,6 +321,18 @@ const hasPropertyShape = (key: string, value: SchemaValue | undefined): boolean 
       return (
         Array.isArray(value) &&
         value.every((item) => typeof item === "string" && item.indexOf("=") > 0)
+      );
+    case inheritsOption:
+      return (
+        Array.isArray(value) &&
+        value.length > 0 &&
+        value.every(
+          (item) =>
+            isRecord(item) &&
+            Object.keys(item).length === 2 &&
+            nonEmpty(item["name"] as SchemaValue) &&
+            nonEmpty(item["schema"] as SchemaValue),
+        )
       );
     case ownerOption:
       return nonEmpty(value) && !isOwnerWord(value as string);

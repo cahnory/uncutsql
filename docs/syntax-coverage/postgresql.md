@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **36.0%**. Of 1856 forms, 651 are covered, 40 partial and 1165 missing; 1293 of 3989 probes parse.
+Coverage: **36.2%**. Of 1856 forms, 655 are covered, 39 partial and 1162 missing; 1299 of 3989 probes parse.
 
-Modelled: **30.1%**. Of 3989 probes, 1125 are modelled, 0 refused by design, 0 not modelled yet, 168 blocked by setup and 0 defects; 2696 do not parse.
+Modelled: **30.9%**. Of 3989 probes, 1149 are modelled, 0 refused by design, 0 not modelled yet, 150 blocked by setup and 0 defects; 2690 do not parse.
 
 Rejection probes: the dialect refuses 49 of 49.
 
@@ -16,7 +16,7 @@ Model defects: none.
 
 | Section | Coverage | Forms | Covered | Partial | Missing | Probes parsed | Modelled | Probes modelled | Refused by design | Not modelled yet | Blocked by setup | Defects |
 | ------- | -------- | ----- | ------- | ------- | ------- | ------------- | -------- | --------------- | ----------------- | ---------------- | ---------------- | ------- |
-| [CREATE TABLE](#create-table) | 36.0% | 43 | 15 | 1 | 27 | 31 / 91 | 36.0% | 31 / 91 | 0 | 0 | 0 | 0 |
+| [CREATE TABLE](#create-table) | 39.5% | 43 | 17 | 0 | 26 | 35 / 91 | 39.5% | 35 / 91 | 0 | 0 | 0 | 0 |
 | [CREATE TABLE: column constraints](#create-table-column-constraints) | 100.0% | 24 | 24 | 0 | 0 | 59 / 59 | 100.0% | 59 / 59 | 0 | 0 | 0 | 0 |
 | [CREATE TABLE: table constraints](#create-table-table-constraints) | 100.0% | 33 | 33 | 0 | 0 | 73 / 73 | 100.0% | 73 / 73 | 0 | 0 | 0 | 0 |
 | [CREATE TABLE AS](#create-table-as) | 100.0% | 13 | 13 | 0 | 0 | 27 / 27 | 92.3% | 25 / 27 | 0 | 0 | 2 | 0 |
@@ -24,7 +24,7 @@ Model defects: none.
 | [ALTER TABLE: columns](#alter-table-columns) | 100.0% | 28 | 28 | 0 | 0 | 76 / 76 | 100.0% | 76 / 76 | 0 | 0 | 0 | 0 |
 | [ALTER TABLE: constraints](#alter-table-constraints) | 100.0% | 11 | 11 | 0 | 0 | 34 / 34 | 100.0% | 34 / 34 | 0 | 0 | 0 | 0 |
 | [ALTER TABLE: triggers, rules and row security](#alter-table-triggers-rules-and-row-security) | 100.0% | 10 | 10 | 0 | 0 | 16 / 16 | 60.0% | 12 / 16 | 0 | 0 | 4 | 0 |
-| [ALTER TABLE: storage and ownership](#alter-table-storage-and-ownership) | 76.5% | 17 | 13 | 0 | 4 | 30 / 34 | 64.7% | 22 / 34 | 0 | 0 | 8 | 0 |
+| [ALTER TABLE: storage and ownership](#alter-table-storage-and-ownership) | 88.2% | 17 | 15 | 0 | 2 | 32 / 34 | 76.5% | 24 / 34 | 0 | 0 | 8 | 0 |
 | [ALTER TABLE: partitions](#alter-table-partitions) | 0.0% | 5 | 0 | 0 | 5 | 0 / 9 | 0.0% | 0 / 9 | 0 | 0 | 0 | 0 |
 | [DROP TABLE](#drop-table) | 100.0% | 3 | 3 | 0 | 0 | 7 / 7 | 100.0% | 7 / 7 | 0 | 0 | 0 | 0 |
 | [CREATE INDEX](#create-index) | 94.4% | 18 | 17 | 0 | 1 | 39 / 41 | 94.4% | 39 / 41 | 0 | 0 | 0 | 0 |
@@ -74,7 +74,7 @@ Model defects: none.
 | [OWNED, ALTER SYSTEM, LARGE OBJECT](#owned-alter-system-large-object) | 0.0% | 6 | 0 | 0 | 6 | 0 / 27 | 0.0% | 0 / 27 | 0 | 0 | 0 | 0 |
 | [Query statements](#query-statements) | 100.0% | 6 | 6 | 0 | 0 | 12 / 12 | 100.0% | 12 / 12 | 0 | 0 | 0 | 0 |
 | [Query: select list and DISTINCT](#query-select-list-and-distinct) | 100.0% | 8 | 8 | 0 | 0 | 14 / 14 | 100.0% | 14 / 14 | 0 | 0 | 0 | 0 |
-| [Query: FROM items](#query-from-items) | 100.0% | 26 | 26 | 0 | 0 | 41 / 41 | 88.5% | 38 / 41 | 0 | 0 | 3 | 0 |
+| [Query: FROM items](#query-from-items) | 100.0% | 26 | 26 | 0 | 0 | 41 / 41 | 100.0% | 41 / 41 | 0 | 0 | 0 | 0 |
 | [Query: joins](#query-joins) | 100.0% | 11 | 11 | 0 | 0 | 27 / 27 | 100.0% | 27 / 27 | 0 | 0 | 0 | 0 |
 | [Query: WHERE, GROUP BY, HAVING, WINDOW](#query-where-group-by-having-window) | 100.0% | 13 | 13 | 0 | 0 | 22 / 22 | 100.0% | 22 / 22 | 0 | 0 | 0 | 0 |
 | [Query: set operations](#query-set-operations) | 100.0% | 7 | 7 | 0 | 0 | 16 / 16 | 100.0% | 16 / 16 | 0 | 0 | 0 | 0 |
@@ -83,10 +83,10 @@ Model defects: none.
 | [Query: WITH](#query-with) | 100.0% | 17 | 17 | 0 | 0 | 21 / 21 | 100.0% | 21 / 21 | 0 | 0 | 0 | 0 |
 | [Query: VALUES, TABLE and SELECT INTO](#query-values-table-and-select-into) | 100.0% | 9 | 9 | 0 | 0 | 24 / 24 | 100.0% | 24 / 24 | 0 | 0 | 0 | 0 |
 | [INSERT](#insert) | 100.0% | 27 | 27 | 0 | 0 | 47 / 47 | 96.3% | 45 / 47 | 0 | 0 | 2 | 0 |
-| [UPDATE](#update) | 100.0% | 15 | 15 | 0 | 0 | 29 / 29 | 73.3% | 24 / 29 | 0 | 0 | 5 | 0 |
-| [DELETE](#delete) | 100.0% | 11 | 11 | 0 | 0 | 19 / 19 | 72.7% | 16 / 19 | 0 | 0 | 3 | 0 |
-| [MERGE](#merge) | 100.0% | 22 | 22 | 0 | 0 | 43 / 43 | 90.9% | 37 / 43 | 0 | 0 | 6 | 0 |
-| [TRUNCATE](#truncate) | 100.0% | 5 | 5 | 0 | 0 | 12 / 12 | 60.0% | 7 / 12 | 0 | 0 | 5 | 0 |
+| [UPDATE](#update) | 100.0% | 15 | 15 | 0 | 0 | 29 / 29 | 86.7% | 26 / 29 | 0 | 0 | 3 | 0 |
+| [DELETE](#delete) | 100.0% | 11 | 11 | 0 | 0 | 19 / 19 | 90.9% | 18 / 19 | 0 | 0 | 1 | 0 |
+| [MERGE](#merge) | 100.0% | 22 | 22 | 0 | 0 | 43 / 43 | 100.0% | 43 / 43 | 0 | 0 | 0 | 0 |
+| [TRUNCATE](#truncate) | 100.0% | 5 | 5 | 0 | 0 | 12 / 12 | 100.0% | 12 / 12 | 0 | 0 | 0 | 0 |
 | [COPY](#copy) | 0.0% | 33 | 0 | 0 | 33 | 0 / 73 | 0.0% | 0 / 73 | 0 | 0 | 0 | 0 |
 | [Transactions](#transactions) | 2.8% | 24 | 0 | 2 | 22 | 2 / 71 | 2.8% | 2 / 71 | 0 | 0 | 0 | 0 |
 | [Session: SET, RESET, SHOW](#session-set-reset-show) | 0.0% | 23 | 0 | 0 | 23 | 0 / 61 | 0.0% | 0 / 61 | 0 | 0 | 0 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 7.9% | 19 | 1 | 1 | 17 | 2 / 42 | 5.3% | 1 / 42 | 0 | 0 | 1 | 0 |
 | [SQL/JSON](#sqljson) | 0.0% | 37 | 0 | 0 | 37 | 0 / 139 | 0.0% | 0 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 52.0% | 122 | 63 | 1 | 58 | 84 / 160 | 52.0% | 84 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 36.0% | 1856 | 651 | 40 | 1165 | 1293 / 3989 | 30.1% | 1125 / 3989 | 0 | 0 | 168 | 0 |
+| **All** | 36.2% | 1856 | 655 | 39 | 1162 | 1299 / 3989 | 30.9% | 1149 / 3989 | 0 | 0 | 150 | 0 |
 
 ## CREATE TABLE
 
@@ -139,7 +139,7 @@ Model defects: none.
 | [CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } STATISTICS](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-LIKE-OPT-STATISTICS) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } STORAGE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-LIKE-OPT-STORAGE) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } ALL](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-LIKE-OPT-ALL) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE TABLE … INHERITS](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-INHERITS) | missing | 0 / 3 | not modelled | 0 / 3 |
+| [CREATE TABLE … INHERITS](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-INHERITS) | covered | 3 / 3 | modelled | 3 / 3 |
 | [CREATE TABLE … PARTITION BY RANGE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-PARTITION-BY) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [CREATE TABLE … PARTITION BY LIST](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-PARTITION-BY) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [CREATE TABLE … PARTITION BY HASH](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-PARTITION-BY) | missing | 0 / 1 | not modelled | 0 / 1 |
@@ -153,7 +153,7 @@ Model defects: none.
 | [CREATE TABLE … ON COMMIT DELETE ROWS](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-ON-COMMIT-DELETE-ROWS) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE TABLE … ON COMMIT DROP](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-ON-COMMIT-DROP) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE TABLE … TABLESPACE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-TABLESPACE) | covered | 1 / 1 | modelled | 1 / 1 |
-| [CREATE TABLE … with every trailing clause](https://www.postgresql.org/docs/18/sql-createtable.html) | partial | 1 / 2 | partial | 1 / 2 |
+| [CREATE TABLE … with every trailing clause](https://www.postgresql.org/docs/18/sql-createtable.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [CREATE TABLE … OF type_name](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-TYPE-NAME) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [CREATE TABLE … OF type_name ( column WITH OPTIONS … )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-TYPE-NAME) | missing | 0 / 5 | not modelled | 0 / 5 |
 | [CREATE TABLE … OF type_name … with trailing clauses](https://www.postgresql.org/docs/18/sql-createtable.html) | missing | 0 / 2 | not modelled | 0 / 2 |
@@ -189,9 +189,6 @@ Model defects: none.
 - CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } STORAGE: `CREATE TABLE rel_t (LIKE rel_src EXCLUDING STORAGE)`
 - CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } ALL: `CREATE TABLE rel_t (LIKE rel_src INCLUDING ALL)`
 - CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } ALL: `CREATE TABLE rel_t (LIKE rel_src EXCLUDING ALL)`
-- CREATE TABLE … INHERITS: `CREATE TABLE rel_t (c integer) INHERITS (rel_parent)`
-- CREATE TABLE … INHERITS: `CREATE TABLE rel_t (c integer) INHERITS (rel_parent, rel_parent2)`
-- CREATE TABLE … INHERITS: `CREATE TABLE rel_t () INHERITS (rel_parent)`
 - CREATE TABLE … PARTITION BY RANGE: `CREATE TABLE rel_t (a integer) PARTITION BY RANGE (a)`
 - CREATE TABLE … PARTITION BY RANGE: `CREATE TABLE rel_t (a integer, b text) PARTITION BY RANGE (a, b)`
 - CREATE TABLE … PARTITION BY LIST: `CREATE TABLE rel_t (a integer) PARTITION BY LIST (a)`
@@ -201,7 +198,6 @@ Model defects: none.
 - CREATE TABLE … PARTITION BY … COLLATE: `CREATE TABLE rel_t (b text) PARTITION BY RANGE (b COLLATE "C")`
 - CREATE TABLE … PARTITION BY … opclass: `CREATE TABLE rel_t (b text) PARTITION BY LIST (b text_pattern_ops)`
 - CREATE TABLE … PARTITION BY … opclass: `CREATE TABLE rel_t (b text) PARTITION BY RANGE (b COLLATE "C" text_pattern_ops)`
-- CREATE TABLE … with every trailing clause: `CREATE TABLE rel_t (a integer) INHERITS (rel_parent) USING heap WITHOUT OIDS TABLESPACE pg_default`
 - CREATE TABLE … OF type_name: `CREATE TABLE rel_t OF rel_ty`
 - CREATE TABLE … OF type_name: `CREATE TABLE rel_t OF public.rel_ty`
 - CREATE TABLE … OF type_name ( column WITH OPTIONS … ): `CREATE TABLE rel_t OF rel_ty (a WITH OPTIONS NOT NULL)`
@@ -416,8 +412,8 @@ Model defects: none.
 | [ALTER TABLE … SET { LOGGED \| UNLOGGED }](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-LOGGED-UNLOGGED) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER TABLE … SET ( storage_parameter )](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-STORAGE-PARAMETER) | covered | 4 / 4 | modelled | 4 / 4 |
 | [ALTER TABLE … RESET ( storage_parameter )](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-RESET-STORAGE-PARAMETER) | covered | 2 / 2 | modelled | 2 / 2 |
-| [ALTER TABLE … INHERIT](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-INHERIT) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER TABLE … NO INHERIT](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-NO-INHERIT) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [ALTER TABLE … INHERIT](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-INHERIT) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER TABLE … NO INHERIT](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-NO-INHERIT) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER TABLE … OF type_name](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-OF) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [ALTER TABLE … NOT OF](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-NOT-OF) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [ALTER TABLE … OWNER TO](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-OWNER-TO) | covered | 4 / 4 | not modelled | 0 / 4 |
@@ -428,8 +424,6 @@ Model defects: none.
 
 <details><summary>Probes not parsed yet</summary>
 
-- ALTER TABLE … INHERIT: `ALTER TABLE rel_t INHERIT rel_parent`
-- ALTER TABLE … NO INHERIT: `ALTER TABLE rel_t NO INHERIT rel_parent`
 - ALTER TABLE … OF type_name: `ALTER TABLE rel_t OF rel_ty`
 - ALTER TABLE … NOT OF: `ALTER TABLE rel_t NOT OF`
 
@@ -3335,9 +3329,9 @@ Model defects: none.
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
 | [FROM table_name](https://www.postgresql.org/docs/18/sql-select.html#SQL-FROM) | covered | 2 / 2 | modelled | 2 / 2 |
-| [FROM ONLY table_name](https://www.postgresql.org/docs/18/sql-select.html#SQL-FROM) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [FROM table_name *](https://www.postgresql.org/docs/18/sql-select.html#SQL-FROM) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [FROM ONLY ( table_name )](https://www.postgresql.org/docs/18/sql-select.html#SQL-FROM) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [FROM ONLY table_name](https://www.postgresql.org/docs/18/sql-select.html#SQL-FROM) | covered | 1 / 1 | modelled | 1 / 1 |
+| [FROM table_name *](https://www.postgresql.org/docs/18/sql-select.html#SQL-FROM) | covered | 1 / 1 | modelled | 1 / 1 |
+| [FROM ONLY ( table_name )](https://www.postgresql.org/docs/18/sql-select.html#SQL-FROM) | covered | 1 / 1 | modelled | 1 / 1 |
 | [FROM table_name [ AS ] alias](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-TABLE-ALIASES) | covered | 2 / 2 | modelled | 2 / 2 |
 | [FROM table_name [ AS ] alias ( column_alias [, ...] )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-TABLE-ALIASES) | covered | 2 / 2 | modelled | 2 / 2 |
 | [FROM … TABLESAMPLE SYSTEM ( argument )](https://www.postgresql.org/docs/18/sql-select.html#SQL-FROM) | covered | 2 / 2 | modelled | 2 / 2 |
@@ -3360,14 +3354,6 @@ Model defects: none.
 | [FROM ROWS FROM ( … ) WITH ORDINALITY](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-TABLEFUNCTIONS) | covered | 2 / 2 | modelled | 2 / 2 |
 | [FROM LATERAL ROWS FROM ( … )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-LATERAL) | covered | 1 / 1 | modelled | 1 / 1 |
 | [FROM from_item, from_item (comma list)](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-FROM) | covered | 2 / 2 | modelled | 2 / 2 |
-
-<details><summary>Probes blocked by setup</summary>
-
-- FROM ONLY table_name: `CREATE VIEW st_v AS SELECT a FROM ONLY st_t;` — Expected supported syntax (INHERITS is not supported) at 1:104, found "INHERITS (st_t);"
-- FROM table_name *: `CREATE VIEW st_v AS SELECT a FROM st_t *;` — Expected supported syntax (INHERITS is not supported) at 1:104, found "INHERITS (st_t);"
-- FROM ONLY ( table_name ): `CREATE VIEW st_v AS SELECT a FROM ONLY (st_t);` — Expected supported syntax (INHERITS is not supported) at 1:104, found "INHERITS (st_t);"
-
-</details>
 
 ## Query: joins
 
@@ -3529,8 +3515,8 @@ Model defects: none.
 | [UPDATE … SET ( column_name [, ...] ) = [ ROW ] ( … )](https://www.postgresql.org/docs/18/sql-update.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [UPDATE … SET ( column_name [, ...] ) = ( sub-SELECT )](https://www.postgresql.org/docs/18/sql-update.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [UPDATE … SET column with subfield or subscript](https://www.postgresql.org/docs/18/sql-update.html) | covered | 2 / 2 | not modelled | 0 / 2 |
-| [UPDATE ONLY table_name](https://www.postgresql.org/docs/18/sql-update.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [UPDATE table_name *](https://www.postgresql.org/docs/18/sql-update.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [UPDATE ONLY table_name](https://www.postgresql.org/docs/18/sql-update.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [UPDATE table_name *](https://www.postgresql.org/docs/18/sql-update.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [UPDATE table_name [ AS ] alias](https://www.postgresql.org/docs/18/sql-update.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [UPDATE … FROM from_item [, ...]](https://www.postgresql.org/docs/18/sql-update.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [UPDATE … WHERE condition](https://www.postgresql.org/docs/18/sql-update.html) | covered | 1 / 1 | modelled | 1 / 1 |
@@ -3544,8 +3530,6 @@ Model defects: none.
 
 - UPDATE … SET column with subfield or subscript: `UPDATE st_c SET arr[1] = 5;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:24, found "(x integer, y in"
 - UPDATE … SET column with subfield or subscript: `UPDATE st_c SET p.x = 3;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:24, found "(x integer, y in"
-- UPDATE ONLY table_name: `UPDATE ONLY st_t SET b = 'z';` — Expected supported syntax (INHERITS is not supported) at 1:104, found "INHERITS (st_t);"
-- UPDATE table_name *: `UPDATE st_t * SET b = 'z';` — Expected supported syntax (INHERITS is not supported) at 1:104, found "INHERITS (st_t);"
 - UPDATE … WHERE CURRENT OF cursor_name: `UPDATE st_t SET b = 'z' WHERE CURRENT OF st_cur;` — Expected EXTERNAL (other DECLARE statements are not supported) at 1:172, found "st_cur CURSOR FO"
 
 </details>
@@ -3555,8 +3539,8 @@ Model defects: none.
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
 | [DELETE FROM table_name](https://www.postgresql.org/docs/18/sql-delete.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [DELETE FROM ONLY table_name](https://www.postgresql.org/docs/18/sql-delete.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [DELETE FROM table_name *](https://www.postgresql.org/docs/18/sql-delete.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [DELETE FROM ONLY table_name](https://www.postgresql.org/docs/18/sql-delete.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [DELETE FROM table_name *](https://www.postgresql.org/docs/18/sql-delete.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [DELETE FROM table_name [ AS ] alias](https://www.postgresql.org/docs/18/sql-delete.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [DELETE … USING from_item [, ...]](https://www.postgresql.org/docs/18/sql-delete.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [DELETE … WHERE condition](https://www.postgresql.org/docs/18/sql-delete.html) | covered | 1 / 1 | modelled | 1 / 1 |
@@ -3568,8 +3552,6 @@ Model defects: none.
 
 <details><summary>Probes blocked by setup</summary>
 
-- DELETE FROM ONLY table_name: `DELETE FROM ONLY st_t;` — Expected supported syntax (INHERITS is not supported) at 1:104, found "INHERITS (st_t);"
-- DELETE FROM table_name *: `DELETE FROM st_t *;` — Expected supported syntax (INHERITS is not supported) at 1:104, found "INHERITS (st_t);"
 - DELETE … WHERE CURRENT OF cursor_name: `DELETE FROM st_t WHERE CURRENT OF st_cur;` — Expected EXTERNAL (other DECLARE statements are not supported) at 1:172, found "st_cur CURSOR FO"
 
 </details>
@@ -3579,9 +3561,9 @@ Model defects: none.
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
 | [MERGE INTO target USING source ON join_condition](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [MERGE INTO [ ONLY ] target_table_name [ * ]](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [MERGE INTO [ ONLY ] target_table_name [ * ]](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [MERGE INTO target [ AS ] target_alias](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [MERGE … USING [ ONLY ] source_table_name [ * ] [ [ AS ] source_alias ]](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 4 / 4 | not modelled | 0 / 4 |
+| [MERGE … USING [ ONLY ] source_table_name [ * ] [ [ AS ] source_alias ]](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 4 / 4 | modelled | 4 / 4 |
 | [MERGE … USING ( source_query ) [ [ AS ] source_alias ]](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 4 / 4 | modelled | 4 / 4 |
 | [WHEN MATCHED [ AND condition ] THEN …](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [WHEN MATCHED THEN UPDATE SET column_name = { expression \| DEFAULT }](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 2 / 2 | modelled | 2 / 2 |
@@ -3601,36 +3583,15 @@ Model defects: none.
 | [MERGE … RETURNING WITH ( { OLD \| NEW } AS output_alias [, ...] )](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [WITH … MERGE](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 1 / 1 | modelled | 1 / 1 |
 
-<details><summary>Probes blocked by setup</summary>
-
-- MERGE INTO [ ONLY ] target_table_name [ * ]: `MERGE INTO ONLY st_t USING st_u ON st_t.a = st_u.a WHEN MATCHED THEN DELETE;` — Expected supported syntax (INHERITS is not supported) at 1:104, found "INHERITS (st_t);"
-- MERGE INTO [ ONLY ] target_table_name [ * ]: `MERGE INTO st_t * USING st_u ON st_t.a = st_u.a WHEN MATCHED THEN DELETE;` — Expected supported syntax (INHERITS is not supported) at 1:104, found "INHERITS (st_t);"
-- MERGE … USING [ ONLY ] source_table_name [ * ] [ [ AS ] source_alias ]: `MERGE INTO st_u USING ONLY st_t ON st_u.a = st_t.a WHEN MATCHED THEN DELETE;` — Expected supported syntax (INHERITS is not supported) at 1:104, found "INHERITS (st_t);"
-- MERGE … USING [ ONLY ] source_table_name [ * ] [ [ AS ] source_alias ]: `MERGE INTO st_u USING st_t * ON st_u.a = st_t.a WHEN MATCHED THEN DELETE;` — Expected supported syntax (INHERITS is not supported) at 1:104, found "INHERITS (st_t);"
-- MERGE … USING [ ONLY ] source_table_name [ * ] [ [ AS ] source_alias ]: `MERGE INTO st_u USING st_t AS s ON st_u.a = s.a WHEN MATCHED THEN DELETE;` — Expected supported syntax (INHERITS is not supported) at 1:104, found "INHERITS (st_t);"
-- MERGE … USING [ ONLY ] source_table_name [ * ] [ [ AS ] source_alias ]: `MERGE INTO st_u USING st_t s ON st_u.a = s.a WHEN MATCHED THEN DELETE;` — Expected supported syntax (INHERITS is not supported) at 1:104, found "INHERITS (st_t);"
-
-</details>
-
 ## TRUNCATE
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
 | [TRUNCATE [ TABLE ] name](https://www.postgresql.org/docs/18/sql-truncate.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [TRUNCATE ONLY name / name *](https://www.postgresql.org/docs/18/sql-truncate.html) | covered | 3 / 3 | not modelled | 0 / 3 |
-| [TRUNCATE name [, ...]](https://www.postgresql.org/docs/18/sql-truncate.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [TRUNCATE ONLY name / name *](https://www.postgresql.org/docs/18/sql-truncate.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [TRUNCATE name [, ...]](https://www.postgresql.org/docs/18/sql-truncate.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [TRUNCATE … RESTART IDENTITY \| CONTINUE IDENTITY](https://www.postgresql.org/docs/18/sql-truncate.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [TRUNCATE … CASCADE \| RESTRICT](https://www.postgresql.org/docs/18/sql-truncate.html) | covered | 3 / 3 | modelled | 3 / 3 |
-
-<details><summary>Probes blocked by setup</summary>
-
-- TRUNCATE ONLY name / name *: `TRUNCATE ONLY st_t;` — Expected supported syntax (INHERITS is not supported) at 1:104, found "INHERITS (st_t);"
-- TRUNCATE ONLY name / name *: `TRUNCATE st_t *;` — Expected supported syntax (INHERITS is not supported) at 1:104, found "INHERITS (st_t);"
-- TRUNCATE ONLY name / name *: `TRUNCATE TABLE ONLY st_t;` — Expected supported syntax (INHERITS is not supported) at 1:104, found "INHERITS (st_t);"
-- TRUNCATE name [, ...]: `TRUNCATE st_t, st_u;` — Expected supported syntax (INHERITS is not supported) at 1:104, found "INHERITS (st_t);"
-- TRUNCATE name [, ...]: `TRUNCATE TABLE ONLY st_t, st_u *;` — Expected supported syntax (INHERITS is not supported) at 1:104, found "INHERITS (st_t);"
-
-</details>
 
 ## COPY
 

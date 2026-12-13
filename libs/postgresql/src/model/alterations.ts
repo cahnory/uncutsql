@@ -74,6 +74,7 @@ import {
   withSettledIndexProperties,
 } from "./index-properties.ts";
 import { dependsOnOption, includeOption, nullsNotDistinctOption, termColumn } from "./indexes.ts";
+import { childKeys, descendantKeys, withRenamedParent } from "./inheritance.ts";
 import { isDefaultOperatorClass } from "./operator-classes.ts";
 import type { ColumnsOf, Entry } from "./scopes.ts";
 import { canonicalSequenceValues, sequenceProperties } from "./sequences.ts";
@@ -685,9 +686,24 @@ export const truncatedTables = (
  */
 export const dropTables = (
   state: Structure,
-  keys: readonly string[],
+  listed: readonly string[],
   cascade = false,
 ): Refusal | undefined => {
+  // An inheritance child needs its parent to go with it (ADR 0056 Decision 4.5): without `CASCADE`
+  // each child must be listed; with it every descendant goes, with its own dependents.
+  const named = new Set(listed);
+  for (const key of listed) {
+    const child = childKeys(state.relations, key).find((item) => !named.has(item));
+    if (child !== undefined && !cascade) {
+      return refusal(
+        "DependentObject",
+        `table ${label(state.relations.get(child)!.identity)} depends on table ${label(state.relations.get(key)!.identity)}`,
+      );
+    }
+  }
+  const keys = cascade
+    ? [...new Set([...listed, ...listed.flatMap((key) => descendantKeys(state.relations, key))])]
+    : listed;
   const dropped = new Set(keys);
   const owned: string[] = [];
   const readers: string[] = [];
@@ -1720,8 +1736,12 @@ const carry = (state: Structure, change: RelationChange): Refusal | undefined =>
       },
     ] as const;
   });
+  const parent = {
+    name: change.table ?? table.identity.name,
+    schema: change.schema ?? table.identity.schema!,
+  };
   const tables = [...state.relations].map(([tableName, item]) => {
-    const rewritten = rewriteTable(state, item, table, change);
+    const rewritten = withRenamedParent(rewriteTable(state, item, table, change), key, parent);
     return [
       tableName === key ? next : tableName,
       tableName === key ? keepNames(item, rewritten) : rewritten,

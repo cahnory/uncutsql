@@ -104,6 +104,7 @@ import {
 } from "./derived-tables.ts";
 import type { NamesOf } from "./derived-tables.ts";
 import { defaultNamespace, relationIdentity } from "./identity.ts";
+import { descendantKeys } from "./inheritance.ts";
 import { partCtes } from "./query-nodes.ts";
 import { createTableInsert } from "./query-result-types.ts";
 import { nextvalDefault } from "./sequences.ts";
@@ -541,8 +542,16 @@ const structureSteps = (
         if (temporaryOf(temporaries, schema, name)) {
           return [{ _tag: "TableDropped", table: { name, schema: temporarySchema } }];
         }
-        const table = structure.relations.get(tableKey(relationIdentity(schema, name)));
-        return table ? [{ _tag: "TableDropped", table: table.identity }] : [];
+        const key = tableKey(relationIdentity(schema, name));
+        const table = structure.relations.get(key);
+        if (!table) {
+          return [];
+        }
+        // `CASCADE` drops the inheritance descendants too (ADR 0056 Decision 4.5).
+        const gone = statement.cascade === true ? descendantKeys(structure.relations, key) : [];
+        return [table, ...gone.map((item) => structure.relations.get(item)!)].map(
+          (item): StructureStep => ({ _tag: "TableDropped", table: item.identity }),
+        );
       });
       return () => steps;
     }

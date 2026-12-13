@@ -29,6 +29,7 @@ import {
 import { fromDataType } from "./data-type.ts";
 import type { DataTypeError } from "./data-type.ts";
 import { dependsOnOption, indexSyntax, statisticsOption, withoutAlterOptions } from "./indexes.ts";
+import { declaredPart, parentsOf } from "./inheritance.ts";
 import { serialColumnKey } from "./serial.ts";
 import type { SerialColumns } from "./serial.ts";
 import {
@@ -53,7 +54,8 @@ const needsAlter = (item: Constraint): boolean =>
  * constraint that is not valid, every table constraint (so that they read back in order), and the
  * NOT NULL constraints that are not valid.
  */
-const splitTable = (table: DatabaseTable) => {
+const splitTable = (whole: DatabaseTable) => {
+  const table = declaredPart(whole);
   const constraints = Array.isArray(table.constraints) ? table.constraints : [];
   const first = constraints.findIndex(needsAlter);
   const columns = Array.isArray(table.columns) ? table.columns : [];
@@ -199,10 +201,14 @@ export const tableSyntax = (
       tableConstraintSyntax,
     );
     const { parameters, tablespace, unlogged, using } = tableClauses(table.options);
+    const parents = parentsOf(table);
     return {
       _tag: "CreateTable" as const,
       elements: [...columns, ...constraints],
       ifNotExists: false,
+      ...(parents.length === 0
+        ? {}
+        : { inherits: parents.map(({ name, schema }) => ({ name, schema })) }),
       name: table.name,
       ...(parameters === undefined ? {} : { parameters: parameters.map(storageParameterOf) }),
       schema: identity.schema,

@@ -894,6 +894,14 @@ const walk = (
           }
           return;
         }
+        case "Inherit":
+        case "NoInherit": {
+          const parent = actionNode.children.find((child) => child.kind === "QualifiedName");
+          if (parent !== undefined) {
+            addTarget(references, parent, statement);
+          }
+          return;
+        }
         case "SetTriggerState": {
           // A named trigger is a use of that trigger; `ALL` and `USER` name nothing.
           if (typeof action.trigger === "object") {
@@ -1387,6 +1395,10 @@ const walk = (
       addKeyColumns(list);
     }
     addReferences(node, position);
+    // The parents of INHERITS follow the table's own name.
+    for (const parent of node.children.filter((child) => child.kind === "QualifiedName").slice(1)) {
+      addTarget(references, parent, position);
+    }
   }
   // A view column has no declaration, so it is only a rename site. A relation that no view of the
   // document names is read as a table, which another document may declare.

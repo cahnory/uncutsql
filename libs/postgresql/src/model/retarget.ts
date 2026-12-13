@@ -219,6 +219,10 @@ const retargetRelation = (statement: Statement, rename: Rename): Statement => {
         if (action["_tag"] === "AddConstraint") {
           next["constraint"] = constraint(action["constraint"] as Record_, schema, table);
         }
+        if (action["_tag"] === "Inherit" || action["_tag"] === "NoInherit") {
+          const parent = action["parent"] as { readonly name: string; readonly schema?: string };
+          next["parent"] = { ...parent, name: relationName(parent.schema, parent.name) };
+        }
         return next;
       });
       return result({ actions, table: relationName(schema, table) });
@@ -264,13 +268,21 @@ const retargetRelation = (statement: Statement, rename: Rename): Statement => {
       });
     }
     case "CreateTable": {
-      const { name, schema } = statement;
+      const { inherits, name, schema } = statement;
       return result({
         elements: (node["elements"] as readonly Record_[]).map((item) =>
           "constraints" in item
             ? columnDefinition(item, schema, name)
             : constraint(item, schema, name),
         ),
+        ...(inherits === undefined
+          ? {}
+          : {
+              inherits: inherits.map((parent) => ({
+                ...parent,
+                name: relationName(parent.schema, parent.name),
+              })),
+            }),
       });
     }
     case "CreateTrigger": {

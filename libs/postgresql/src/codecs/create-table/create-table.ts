@@ -54,6 +54,7 @@ const words = {
   create: keyword("CREATE"),
   global: keyword("GLOBAL"),
   ifNotExists: phrase("IF NOT EXISTS"),
+  inherits: keyword("INHERITS"),
   local: keyword("LOCAL"),
   storage: keyword("STORAGE"),
   table: keyword("TABLE"),
@@ -154,7 +155,6 @@ const rejectedElements: readonly (readonly [Codec<void>, string])[] = [[keyword(
 
 /** Table options before the storage clauses, outside the subset. */
 const rejectedInheritance: readonly (readonly [Codec<void>, string])[] = [
-  [keyword("INHERITS"), "INHERITS"],
   [phrase("PARTITION BY"), "PARTITION BY"],
 ];
 
@@ -193,14 +193,30 @@ const readDefinition = (names: PostgresNames, element: Codec<TableElement>, stat
     return { ...target, elements };
   });
 
-/** The clauses after the element list: `USING`, `WITH`, `ON COMMIT`, `TABLESPACE`. */
-const readTrailing = (storage: StorageClauseCodecs, state: Reader) =>
+/** `INHERITS ( [schema.]name [, …] )`, in PostgreSQL's clause order right after the elements. */
+const readInherits = (names: PostgresNames, state: Reader) =>
   Effect.gen(function* () {
+    if ((yield* take(state, words.inherits)) === undefined) {
+      return undefined;
+    }
+    yield* need(state, openParen);
+    const parents = [yield* decodeQualifiedName(names, state)];
+    while ((yield* take(state, comma)) !== undefined) {
+      parents.push(yield* decodeQualifiedName(names, state));
+    }
+    yield* need(state, closeParen);
+    return parents;
+  });
+
+/** The clauses after the element list: `INHERITS`, `USING`, `WITH`, `ON COMMIT`, `TABLESPACE`. */
+const readTrailing = (names: PostgresNames, storage: StorageClauseCodecs, state: Reader) =>
+  Effect.gen(function* () {
+    const inherits = yield* readInherits(names, state);
     yield* rejectForms(state, rejectedInheritance);
     const clauses = yield* storage.read(state);
     const onCommit = yield* storage.readOnCommit(state);
     const tablespace = yield* storage.readTablespace(state);
-    return { ...clauses, onCommit, tablespace };
+    return { ...clauses, inherits, onCommit, tablespace };
   });
 
 /**
@@ -228,14 +244,13 @@ export const createTableRule = (rules: CreateTableRules): Codec<CreateTable> => 
           }
           const ifNotExists = (yield* take(state, words.ifNotExists)) !== undefined;
           const { elements, name, schema } = yield* readDefinition(names, element, state);
-          const { onCommit, parameters, tablespace, using, withoutOids } = yield* readTrailing(
-            storage,
-            state,
-          );
+          const { inherits, onCommit, parameters, tablespace, using, withoutOids } =
+            yield* readTrailing(names, storage, state);
           return finish(state, {
             _tag: "CreateTable" as const,
             elements,
             ifNotExists,
+            ...(inherits === undefined ? {} : { inherits }),
             name,
             ...(onCommit === undefined ? {} : { onCommit }),
             ...(parameters === undefined ? {} : { parameters }),
@@ -262,7 +277,17 @@ export const createTableRule = (rules: CreateTableRules): Codec<CreateTable> => 
             elements.push(`  ${yield* element.encode(item)}`);
           }
           const body = elements.length === 0 ? "()" : `(\n${elements.join(",\n")}\n)`;
+          const parents: string[] = [];
+          if (value.inherits !== undefined) {
+            if (!Array.isArray(value.inherits) || value.inherits.length === 0) {
+              return yield* encodeError("INHERITS needs at least one parent");
+            }
+            for (const parent of value.inherits) {
+              parents.push(yield* encodeQualifiedName(names, parent));
+            }
+          }
           const clauses = [
+            ...(value.inherits === undefined ? [] : [`INHERITS (${parents.join(", ")})`]),
             ...(yield* storage.encode(value)),
             ...(value.onCommit === undefined ? [] : [`ON COMMIT ${value.onCommit}`]),
             ...(value.tablespace === undefined
@@ -308,10 +333,8 @@ export const temporaryTableRule = (
           }
           yield* rejectForms(state, rejectedTemporaryHeads);
           const { elements, name, schema } = yield* readDefinition(names, element, state);
-          const { onCommit, parameters, tablespace, using, withoutOids } = yield* readTrailing(
-            storage,
-            state,
-          );
+          const { inherits, onCommit, parameters, tablespace, using, withoutOids } =
+            yield* readTrailing(names, storage, state);
           return finish(state, {
             _tag: "CreateTemporaryTable" as const,
             ...(temp ? { keyword: "TEMP" as const } : {}),
@@ -320,6 +343,7 @@ export const temporaryTableRule = (
               _tag: "CreateTable" as const,
               elements,
               ifNotExists: false,
+              ...(inherits === undefined ? {} : { inherits }),
               name,
               ...(parameters === undefined ? {} : { parameters }),
               ...(schema === undefined ? {} : { schema }),

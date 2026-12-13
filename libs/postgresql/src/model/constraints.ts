@@ -51,12 +51,20 @@ export const compressionKind = "Compression";
 export const statisticsKind = "Statistics";
 export const optionsKind = "Options";
 
+/**
+ * The inheritance of a column (ADR 0056 Decision 4.6), the last leading entry: `count` is the
+ * number of direct parents that hold the column (`attinhcount`), `local: true` that the table
+ * declares it too (`attislocal`). A column that is local only has no entry.
+ */
+export const inheritedKind = "Inherited";
+
 const leadingKinds: readonly string[] = [
   collateKind,
   storageKind,
   compressionKind,
   statisticsKind,
   optionsKind,
+  inheritedKind,
 ];
 
 /** Whether a column entry of this kind comes before the constraints: collation or a property. */

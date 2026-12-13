@@ -259,6 +259,11 @@ export interface CreateTable {
   readonly _tag: "CreateTable";
   readonly elements: readonly TableElement[];
   readonly ifNotExists: boolean;
+  /** `INHERITS (parent, …)`, read right after the element list; at least one parent when present. */
+  readonly inherits?: readonly {
+    readonly name: string;
+    readonly schema?: string;
+  }[];
   readonly name: string;
   /** Refused in replay unless the table is temporary. */
   readonly onCommit?: OnCommit;

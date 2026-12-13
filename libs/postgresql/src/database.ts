@@ -254,6 +254,15 @@ import {
   undeclaredIndexColumns,
 } from "./model/indexes.ts";
 import type { ColumnTypes } from "./model/indexes.ts";
+import {
+  attachedToParent,
+  descendantKeys,
+  detachedFromParent,
+  mergedWithParents,
+  parentKey,
+  parentsFirst,
+  parentsOf,
+} from "./model/inheritance.ts";
 import { dropNamespace } from "./model/namespace-changes.ts";
 import { namespaceStatement } from "./model/namespaces.ts";
 import { cteQuery } from "./model/query-nodes.ts";
@@ -301,6 +310,7 @@ import {
   temporaryOf,
   temporarySchema,
   temporaryTarget,
+  undeclared,
 } from "./model/temporary-tables.ts";
 import type { Temporaries } from "./model/temporary-tables.ts";
 import { withTriggerState } from "./model/trigger-states.ts";
@@ -710,6 +720,9 @@ const actionText = (action: AlterTableStatementAction): string => {
       return `ALTER CONSTRAINT ${action.name}`;
     case "SetConstraintInheritance":
       return `ALTER CONSTRAINT ${action.name} ${action.inherit ? "" : "NO "}INHERIT`;
+    case "Inherit":
+    case "NoInherit":
+      return `${action._tag === "Inherit" ? "" : "NO "}INHERIT ${action.parent.name}`;
     case "RenameColumn":
       return `RENAME COLUMN ${action.column} TO ${action.target}`;
     case "RenameConstraint":
@@ -1876,6 +1889,53 @@ const replay = (
         }
       }
     };
+    /**
+     * The tables `INHERITS` or `INHERIT` names, or none after reporting why one cannot be a parent
+     * (ADR 0056 Decisions 4.1 and 4.7). `NO INHERIT` takes any relation: PostgreSQL asks whether it
+     * is a parent, not what it is.
+     */
+    const parentTables = (
+      identity: TableIdentity,
+      verb: string,
+      parents: readonly { readonly name: string; readonly schema?: string }[],
+      detaching = false,
+    ): readonly DatabaseTable[] | undefined => {
+      const found: DatabaseTable[] = [];
+      for (const written of parents) {
+        const parent = relationIdentity(written.schema, written.name);
+        const key = tableKey(parent);
+        const name = JSON.stringify(parent.name);
+        if (!detaching && temporaryOf(temporaries, written.schema, written.name) !== undefined) {
+          refused(identity, verb, {
+            code: "IncompatibleChange",
+            reason: `cannot inherit from temporary relation ${name}`,
+          });
+          return undefined;
+        }
+        const table = relations.get(key) ?? externalTable(structure, key);
+        if (table === undefined) {
+          const refusal = undeclared(structure, key, `${parent.schema}.${parent.name}`);
+          refused(
+            identity,
+            verb,
+            refusal.code === "UndeclaredTable"
+              ? refusal
+              : {
+                  code: detaching ? "IncompatibleChange" : "WrongObjectKind",
+                  reason: detaching
+                    ? `relation ${name} is not a parent of relation ${JSON.stringify(identity.name)}`
+                    : verb.startsWith("ALTER")
+                      ? `ALTER action INHERIT cannot be performed on relation ${name}`
+                      : `inherited relation ${name} is not a table or foreign table`,
+                },
+          );
+          return undefined;
+        }
+        uses.relation(parent);
+        found.push(table);
+      }
+      return found;
+    };
     const createTable = (statement: CreateTable) => {
       const identity = relationIdentity(statement.schema, statement.name);
       const modelled = tableModel(
@@ -1918,6 +1978,27 @@ const replay = (
         return;
       }
       table = { ...table, options: properties.options };
+      if (statement.inherits !== undefined) {
+        const verb = `CREATE TABLE ${identity.schema}.${identity.name}`;
+        const parents = parentTables(identity, verb, statement.inherits);
+        if (parents === undefined) {
+          return;
+        }
+        const repeated = parents.find((item, at) => parents.indexOf(item) !== at);
+        if (repeated !== undefined) {
+          refused(identity, verb, {
+            code: "IncompatibleChange",
+            reason: `relation ${JSON.stringify(repeated.name)} would be inherited from more than once`,
+          });
+          return;
+        }
+        const merged = mergedWithParents(table, parents);
+        if ("problem" in merged) {
+          refused(identity, verb, merged.problem);
+          return;
+        }
+        table = merged.table;
+      }
       const key = tableKey(identity);
       const existing = relations.get(key);
       if (!taken(key)) {
@@ -2211,12 +2292,14 @@ const replay = (
       }
       const keys = [...new Set(targets.map(tableKey))];
       const readers = [...views.keys()];
+      const descendants =
+        statement.cascade === true ? keys.flatMap((key) => descendantKeys(relations, key)) : [];
       const refusal = dropTables(structure, keys, statement.cascade === true);
       if (refusal !== undefined) {
         refused(targets[0]!, verb, refusal);
         return;
       }
-      keys.forEach((key) => origin.delete(key));
+      [...keys, ...descendants].forEach((key) => origin.delete(key));
       forgetViews(readers);
     };
     /** The origin of the views of `before` that a `CASCADE` dropped is gone. */
@@ -2771,6 +2854,50 @@ const replay = (
         refused(identity, verb, refusal);
       }
     };
+    /** `INHERIT parent` and `NO INHERIT parent` (ADR 0056 Decision 4.1). */
+    const inheritanceAction = (
+      target: TableIdentity,
+      action: Extract<AlterTableStatementAction, { readonly _tag: "Inherit" | "NoInherit" }>,
+      verb: string,
+    ) => {
+      const key = tableKey(target);
+      const table = alteredTable(target, verb);
+      if (table === undefined) {
+        return;
+      }
+      const found = parentTables(target, verb, [action.parent], action._tag === "NoInherit");
+      if (found === undefined) {
+        return;
+      }
+      const parent = found[0]!;
+      const parentLabel = JSON.stringify(parent.name);
+      const listed = parentsOf(table).some((item) => parentKey(item) === tableKey(parent.identity));
+      const refuse = (reason: string) =>
+        refused(target, verb, { code: "IncompatibleChange", reason });
+      if (action._tag === "NoInherit") {
+        if (listed) {
+          relations.set(key, detachedFromParent(table, parent));
+        } else {
+          refuse(
+            `relation ${parentLabel} is not a parent of relation ${JSON.stringify(target.name)}`,
+          );
+        }
+        return;
+      }
+      const parentKeyOf = tableKey(parent.identity);
+      if (parentKeyOf === key || descendantKeys(relations, key).includes(parentKeyOf)) {
+        refuse("circular inheritance not allowed");
+      } else if (listed) {
+        refuse(`relation ${parentLabel} would be inherited from more than once`);
+      } else {
+        const attached = attachedToParent(table, parent);
+        if ("problem" in attached) {
+          refused(target, verb, attached.problem);
+        } else {
+          relations.set(key, attached.table);
+        }
+      }
+    };
     const alterAction = (
       statement: AlterTable,
       action: AlterTableStatementAction,
@@ -2782,6 +2909,10 @@ const replay = (
       const verb = `ALTER TABLE ${label} ${actionText(action)}`;
       if (action._tag === "AddColumn") {
         addColumn(statement, action, verb, before);
+        return;
+      }
+      if (action._tag === "Inherit" || action._tag === "NoInherit") {
+        inheritanceAction(target, action, verb);
         return;
       }
       if (isPropertyAction(action)) {
@@ -3356,6 +3487,13 @@ const replay = (
       if ("refusal" in properties) {
         report(identity, "IncompatibleChange", `CREATE TABLE ${label}: ${properties.refusal}`);
         return;
+      }
+      if (definition.inherits !== undefined) {
+        report(
+          identity,
+          "UnsupportedTemporaryTable",
+          `Temporary table ${label}: INHERITS of a temporary table is not supported yet`,
+        );
       }
       const table = { ...modelled.table, options: properties.options };
       if (foreignKeyReferences(table).length) {
@@ -4366,7 +4504,9 @@ export const fromDatabaseSchema = (
         .filter((item) => item.identity?.schema === defaultNamespace)
         .map((item) => item.name),
     );
-    const tables = publicNames.size ? qualifyBuiltinCalls(model.tables, publicNames) : model.tables;
+    const tables = parentsFirst(
+      publicNames.size ? qualifyBuiltinCalls(model.tables, publicNames) : model.tables,
+    );
     const views = publicNames.size
       ? qualifyBuiltinCalls(model.views ?? [], publicNames)
       : (model.views ?? []);

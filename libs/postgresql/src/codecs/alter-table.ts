@@ -34,7 +34,7 @@ import {
   unsupported,
   wrapNodes,
 } from "./create-table/clauses.ts";
-import type { Reader } from "./create-table/clauses.ts";
+import type { QualifiedName, Reader } from "./create-table/clauses.ts";
 import { storageClauseCodecs } from "./create-table/storage-clauses.ts";
 import type {
   ColumnDefinition,
@@ -229,6 +229,18 @@ export interface AlterTableConstraintInheritance {
   readonly name: string;
 }
 
+/** `INHERIT parent` (ADR 0056 Decision 4.1): the table becomes a child of `parent`. */
+export interface AlterTableInherit {
+  readonly _tag: "Inherit";
+  readonly parent: QualifiedName;
+}
+
+/** `NO INHERIT parent`: the table stops being a child of `parent`. */
+export interface AlterTableNoInherit {
+  readonly _tag: "NoInherit";
+  readonly parent: QualifiedName;
+}
+
 /** `RENAME CONSTRAINT name TO target`. */
 export interface AlterTableRenameConstraint {
   readonly _tag: "RenameConstraint";
@@ -326,6 +338,8 @@ export type AlterTableStatementAction =
   | AlterTableConstraintInheritance
   | AlterTableDropColumn
   | AlterTableDropConstraint
+  | AlterTableInherit
+  | AlterTableNoInherit
   | AlterTablePropertyAction
   | AlterTableRenameColumn
   | AlterTableRenameConstraint
@@ -566,7 +580,15 @@ const propertyActionTag = ([first, second, third]: readonly (string | undefined)
   | "SetRule"
   | "SetSchema"
   | "SetTriggerState"
+  | "Inherit"
+  | "NoInherit"
   | undefined => {
+  if (first === "INHERIT") {
+    return "Inherit";
+  }
+  if (first === "NO" && second === "INHERIT") {
+    return "NoInherit";
+  }
   if (first === "ENABLE" || first === "DISABLE") {
     if (second === "ROW") {
       return "SetRowSecurity";
@@ -658,6 +680,8 @@ const actionTags: ReadonlySet<string> = new Set<AlterTableStatementAction["_tag"
   "AlterConstraint",
   "SetConstraintInheritance",
   "ValidateConstraint",
+  "Inherit",
+  "NoInherit",
   "DropColumn",
   "DropConstraint",
   "DropDefault",
@@ -878,9 +902,22 @@ export const alterTableRule = ({
   /** The table-level action at the reader, whose tag `propertyActionTag` gave. */
   const decodePropertyAction = (
     state: Reader,
-    tag: AlterTablePropertyAction["_tag"] | "SetRule" | "SetSchema" | "SetTriggerState",
+    tag:
+      | AlterTablePropertyAction["_tag"]
+      | "Inherit"
+      | "NoInherit"
+      | "SetRule"
+      | "SetSchema"
+      | "SetTriggerState",
   ) =>
     Effect.gen(function* () {
+      if (tag === "Inherit" || tag === "NoInherit") {
+        yield* need(state, tag === "Inherit" ? words.inherit : words.noInherit);
+        const parent = yield* decodeQualifiedName(names, state);
+        return tag === "Inherit"
+          ? { _tag: "Inherit" as const, parent }
+          : { _tag: "NoInherit" as const, parent };
+      }
       if (tag === "SetTriggerState") {
         const enabled = (yield* take(state, words.enable)) !== undefined;
         if (!enabled) {
@@ -1141,6 +1178,9 @@ export const alterTableRule = ({
           return `ALTER CONSTRAINT ${yield* name(action.name)}${encodeDeferrability(action)}${encodeEnforcement(action)}`;
         case "SetConstraintInheritance":
           return `ALTER CONSTRAINT ${yield* name(action.name)} ${action.inherit ? "" : "NO "}INHERIT`;
+        case "Inherit":
+        case "NoInherit":
+          return `${action._tag === "Inherit" ? "" : "NO "}INHERIT ${yield* encodeQualifiedName(names, action.parent)}`;
         case "RenameColumn":
           return `RENAME ${written(action.columnKeyword)}${yield* name(action.column)} TO ${yield* name(action.target)}`;
         case "RenameConstraint":

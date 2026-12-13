@@ -74,6 +74,8 @@ const deferrabilityKeys = ["deferrable", "initially"];
 const keyIndexKeys = ["dependsOn", "include", "parameters", "tablespace"];
 /** Validity, enforcement and inheritability (ADR 0056 Decision 2.4). */
 const validityKeys = ["noInherit", "notEnforced", "notValid"];
+/** What a constraint has from its parents (ADR 0056 Decision 4.6). */
+const inheritanceKeys = ["inherited", "local"];
 const actionKeys = ["match", "onDelete", "onDeleteColumns", "onUpdate", "period"];
 
 const byIdentity = (left: TableIdentity, right: TableIdentity): number =>
@@ -173,6 +175,7 @@ const physicalSet = (
             ...own(item, () => checkName(name, properties["expression"])),
             expression: properties["expression"]!,
             ...pick(properties, validityKeys),
+            ...pick(properties, inheritanceKeys),
           },
         };
       case "PrimaryKey":
@@ -711,7 +714,12 @@ const canonicalColumn = (column: DatabaseColumn, keyColumns: ReadonlySet<string>
       ? [
           {
             kind: "NotNull",
-            properties: pick(find("NotNull")?.properties ?? {}, ["noInherit", "notValid"]),
+            properties: pick(find("NotNull")?.properties ?? {}, [
+              "inherited",
+              "local",
+              "noInherit",
+              "notValid",
+            ]),
           },
         ]
       : []),
@@ -795,7 +803,11 @@ const canonicalTable = (
         ? {
             ...commentOf(item),
             kind: "Check",
-            properties: { name: item.properties["name"]!, ...pick(item.properties, validityKeys) },
+            properties: {
+              name: item.properties["name"]!,
+              ...pick(item.properties, validityKeys),
+              ...pick(item.properties, inheritanceKeys),
+            },
           }
         : item,
     ),

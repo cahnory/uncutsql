@@ -55,7 +55,7 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       table constraints `CHECK`, `UNIQUE`, `PRIMARY KEY` and `FOREIGN KEY`. A missing generated
       keyword decodes as `VIRTUAL`, and the formatter always writes it. `schema` reads statements
       separated by `;`, with empty statements, and dispatches by key word with no fallback.
-      Every out-of-scope form (`TEMPORARY`, `LIKE`, `INHERITS`, partitions, `OF`,
+      Every out-of-scope form (`TEMPORARY`, `LIKE`, partitions, `OF`,
       `ON COMMIT`, three-part names, `SEQUENCE NAME`/`AS`/`OWNED BY`, index parameters, `SET NULL (…)`,
       `MATCH PARTIAL`, `STORAGE`, `COMPRESSION`,
       `WITHOUT OVERLAPS`, `PERIOD`, `AUTHORIZATION` and schema elements) is a parse error that
@@ -1759,8 +1759,8 @@ also when the replay fails; `print` is `grammar.statement` and `condition` is `g
   to one of them, recursively. Without `CASCADE` such a table outside the list is `DependentObject`,
   in PostgreSQL's message, detail and hint; a self-reference does not refuse. A view is
   `WrongObjectKind`.
-- Not modeled: writes by triggers and by foreign-key actions, inheritance (`ONLY` is ignored) and
-  partitions.
+- Not modeled: writes by triggers and by foreign-key actions, the reads and writes of inheritance
+  (`ONLY` is ignored until PGT-07-5 and PGT-07-6) and partitions.
 - DMG-02-3's `NewEnumValueUsed` now covers the label uses of `INSERT … VALUES`, `ON CONFLICT`, `UPDATE`
   and `DELETE` (`visitDataEnumLiterals` in `model/enum-literals.ts`), and `DataStatementAfterCommit` every
   data form.
@@ -2694,13 +2694,13 @@ statement all or none:
 | column                                                           | trigger whose column list or `WHEN` uses it                                         | the trigger and its comment                                                                                          |
 | table, column                                                    | default that uses a sequence the table or column owns; view that reads the sequence | the default only; the view with its readers (`releaseSequence`)                                                      |
 
-Inheritance children, partitions and partition indexes come at PGT-07 and PGT-08. The language service
+Inheritance children go with `DROP TABLE … CASCADE` (below); partitions and partition indexes come at PGT-08. The language service
 ends the trigger holders of the views that `DROP TABLE … CASCADE` takes, read from the earlier
 `CREATE VIEW` statements that read the tables; `DROP COLUMN … CASCADE` ends none, because the service
 does not resolve the columns a view reads.
 
 **Data flow.** `TableDropped` for each table dropped, nothing for a skipped name; a dependent view or
-foreign key adds nothing, and `CASCADE` drops no other table until PGT-07. Costs: an `ACCESS EXCLUSIVE`
+foreign key adds nothing, and `CASCADE` drops the descendants of an inheritance parent too, each with its own `TableDropped` (PGT-07-2). Costs: an `ACCESS EXCLUSIVE`
 lock per table of the dropped indexes, none with `CONCURRENTLY`; with `CASCADE` also one on each other
 table whose foreign key goes (`RemoveConstraintById` opens it with that lock), read before the statement
 applies (`columnForeignKeys`, `constraintForeignKeys`, `foreignKeysNeeding`). Diagnostics of a
@@ -2727,7 +2727,7 @@ applies (`columnForeignKeys`, `constraintForeignKeys`, `foreignKeysNeeding`). Di
 `unlogged`, `using`, `parameters` (`StorageParameter[]`), `withoutOids` and `tablespace`, each present
 exactly when written; the codec reads them after the element list in PostgreSQL's order
 (`codecs/create-table/storage-clauses.ts`, shared with `CREATE TABLE … AS`; a parameter value may carry
-a sign). `INHERITS`, `PARTITION BY` and `ON COMMIT` stay refused, and the temporary form takes none of
+a sign). `PARTITION BY` and `ON COMMIT` stay refused (`INHERITS` is read since PGT-07-2), and the temporary form takes none of
 the new clauses until PGT-03-3. Replay builds `options` with `tableOptionsOf` (`model/table-options.ts`;
 `CREATE TABLE`, `CREATE TABLE … AS`, `SELECT … INTO`); `IF NOT EXISTS` compares options. The access
 method and tablespace names are recorded, not checked against a server. `fromDatabaseSchema` writes the
@@ -3179,7 +3179,21 @@ PGT-05-7. `ADD [CONSTRAINT name] { UNIQUE | PRIMARY KEY } USING INDEX index [def
 | `inherited`           | `Constraint.properties` of `CHECK`, `NotNull` entry | integer, at least 1                                    | declared by the table only                  |
 | `local`               | same                                                | `true`                                                 | not inherited, or not declared by the table |
 
-[ADR 0056](../../docs/adr/0056-postgresql-tables.md) Decisions 4.6, 4.7 and 6.7 define these keys. The PGT-07 tasks fill in parse, replay, recursion, reads, writes, driver and generate, and record each here.
+[ADR 0056](../../docs/adr/0056-postgresql-tables.md) Decisions 4.6, 4.7 and 6.7 define these keys. PGT-07-2 does parse, replay and write-back below; the recursion of `ALTER TABLE`, reads, writes, the driver and `generate` come with the other PGT-07 tasks, which record each here.
+
+**Parse.** `CreateTable.inherits?` is a list of `QualifiedName`, present exactly when written, read right after the element list and before `PARTITION BY`, `USING`, `WITH`, `ON COMMIT` and `TABLESPACE` (`readInherits`, `codecs/create-table/create-table.ts`; the temporary form reads it too and replay refuses it). `ALTER TABLE` gains `Inherit { parent }` and `NoInherit { parent }`, pass 11 (`AT_PASS_MISC`, `model/alter-order.ts`). The language service resolves, highlights and completes the parents as other table references.
+
+**Replay** (`model/inheritance.ts`; `database.ts`, `model/alterations.ts`). `mergedWithParents` merges as `MergeAttributes` does (checked natively, `tests/native/inheritance.ts`). The child's columns are the parents' in `INHERITS` order merged by name, then its own that merged with none. Merging needs equal types (typmod included) and collations. `NOT NULL` is the union: an entry the child declares keeps its name and counts the parents' (`inherited`, `local: true`); otherwise the entry takes the name the parent has (`p_a_not_null`, also for a primary key or identity column of the parent). A `DEFAULT` the child declares wins; two parents' defaults must be equal. A generated parent column is the child's (the child may repeat it, not give it a default or an identity); a child generation on a plain column is refused. Identity is not inherited. `Storage` and `Compression` entries are the parent's (two parents must agree). `Statistics` and `Options` are not inherited. A `CHECK` keeps the parent's name; a same-named one of the child with the same expression merges, another expression is refused; the same expression under another name does not merge. `NO INHERIT` constraints, keys, indexes and foreign keys are not inherited; a `NOT ENFORCED` check stays so, a `NOT VALID` one is valid in the child. `attachedToParent` (`INHERIT`) requires each parent column (same type and collation, generated alike, `NOT NULL` where the parent has it) and each inheritable `CHECK` (same name and expression) and counts the parent; the child keeps its column order. `detachedFromParent` (`NO INHERIT`) lowers the counts; one that reaches 0 loses the `Inherited` entry or the `inherited` and `local` keys. PostgreSQL keeps the `inhseqno` of the parents that stay, so the native snapshot compares the rank. `INHERIT` is refused for a parent that is a view (`ALTER action INHERIT cannot be performed on relation`, `WrongObjectKind`), `NO INHERIT` of anything that is no parent says `relation "p" is not a parent of relation "c"`. A missing parent is `UndeclaredTable`, an external table may be a parent, and a temporary parent is refused as PostgreSQL does; `CREATE TEMPORARY TABLE … INHERITS` is `UnsupportedTemporaryTable`. `RENAME TO` and `SET SCHEMA` of a parent rewrite the entry of each child (`carry`); `IF NOT EXISTS` compares the whole model, parents included. `ALTER TABLE` still applies to the named table only.
+
+**Drop** (`dropTables`). A parent with a child outside the list is `DependentObject` naming it (`table s.c depends on table s.p`, PostgreSQL's detail); a list that holds the parent and its children drops them together; `CASCADE` drops every descendant with its own views, foreign keys and owned sequences. Data flow: `TableDropped` for each dropped table, the descendants after the table (`structureSteps`); `CREATE TABLE … INHERITS` is `TableCreated` with the merged columns and their defaults.
+
+**Write back** (`declaredPart`, `parentsFirst`, `tableSyntax`). A child is written `CREATE TABLE c (<local columns and constraints>) INHERITS (…)` after its parents. A column with `Inherited` and `local` is written as a local column; an inherited-only column, `NOT NULL` or `CHECK` is not written. The round-trip check refuses a child whose column order only `INHERIT` or `NO INHERIT` can give (`EncodeError`), as PostgreSQL's `CREATE TABLE` cannot produce it.
+
+**Generate** refuses with `UnsupportedTableOption` any table that holds `postgresql:inherits`, an `Inherited` entry or the `inherited` and `local` keys of a constraint (`inheritanceDiagnostics`, `migration/lower.ts`), until the diff writes inheritance. `canonicalDatabaseSchema` keeps the keys.
+
+**Native checks** (`tests/native/inheritance.ts`, PostgreSQL 18.7): 39 forms replayed and compared with the `pg_inherits` rank, `attislocal`, `attinhcount`, `conislocal` and `coninhcount` of the catalog snapshot (`tests/native/catalog.ts`), and written back where the order allows; 40 refusals with PostgreSQL's message. `tests/inheritance.test.ts` covers the rest without a server, among them the language service, `generate` and the semantic columns of a child.
+
+**Breaking changes:** `CreateTable` gains `inherits` (and the temporary form); `AlterTableStatementAction` gains `Inherit` and `NoInherit`; `isLeadingKind` includes `Inherited`; `knownKeys` includes `postgresql:inherits`; `dropTables` takes the listed keys and expands them; the `INHERITS` rejection and the fixture `rejected/out-of-scope/inherits.sql` are removed; the native catalog snapshot gains `local` and `inheritCount` on columns and constraints and the `inherits` query.
 
 ## Parser speed budget (PostgreSQL queries roadmap, ADR 0054)
 

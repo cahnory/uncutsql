@@ -56,6 +56,8 @@ const alterPass = (action: AlterTableStatementAction): number => {
     case "SetTriggerState":
     case "AlterConstraint":
     case "SetConstraintInheritance":
+    case "Inherit":
+    case "NoInherit":
     case "ValidateConstraint":
       return 11;
     case "RenameColumn":
