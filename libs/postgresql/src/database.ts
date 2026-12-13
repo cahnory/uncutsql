@@ -119,6 +119,7 @@ import {
 import { applicationOrder } from "./model/alter-order.ts";
 import {
   addedConstraintProblem,
+  addKeyUsingIndex,
   addNotNull,
   alterColumn,
   alterConstraint,
@@ -676,6 +677,8 @@ const actionText = (action: AlterTableStatementAction): string => {
         ? `ADD ${kind === "Unique" ? "UNIQUE" : words[kind]}`
         : `ADD CONSTRAINT ${name}`;
     }
+    case "AddConstraintUsingIndex":
+      return `ADD ${action.name === undefined ? "" : `CONSTRAINT ${action.name} `}${action.key === "Unique" ? "UNIQUE" : "PRIMARY KEY"} USING INDEX ${action.index}`;
     case "DropColumn":
       return `DROP COLUMN ${action.column}`;
     case "DropConstraint":
@@ -2398,7 +2401,13 @@ const replay = (
         AlterTableStatementAction,
         | AlterTableColumnAction
         | AlterTablePropertyAction
-        | { readonly _tag: "AddColumn" | "AddConstraint" | "SetTriggerState" }
+        | {
+            readonly _tag:
+              | "AddColumn"
+              | "AddConstraint"
+              | "AddConstraintUsingIndex"
+              | "SetTriggerState";
+          }
       >,
       verb: string,
     ) => {
@@ -2677,6 +2686,22 @@ const replay = (
           const refusal = setTriggerState(structure, target, action.trigger, action.mode);
           if (refusal !== undefined) {
             refused(target, verb, refusal);
+          }
+        }
+        return;
+      }
+      if (action._tag === "AddConstraintUsingIndex") {
+        if (action.name !== undefined && nameTooLong(action.name)) {
+          report(
+            target,
+            "NameTooLong",
+            `Name ${JSON.stringify(action.name)} in table ${label} is longer than ${maxNameBytes} bytes; PostgreSQL would truncate it`,
+          );
+        }
+        if (alteredTable(target, verb) !== undefined) {
+          const problem = addKeyUsingIndex(structure, key, action);
+          if (problem !== undefined) {
+            refused(target, verb, problem);
           }
         }
         return;

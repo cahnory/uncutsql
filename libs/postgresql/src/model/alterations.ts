@@ -72,10 +72,11 @@ import {
   withRenamedIndexProperties,
   withSettledIndexProperties,
 } from "./index-properties.ts";
-import { includeOption, termColumn } from "./indexes.ts";
+import { dependsOnOption, includeOption, nullsNotDistinctOption, termColumn } from "./indexes.ts";
 import { isDefaultOperatorClass } from "./operator-classes.ts";
 import type { ColumnsOf, Entry } from "./scopes.ts";
 import { canonicalSequenceValues, sequenceProperties } from "./sequences.ts";
+import { parametersOption, tablespaceOption } from "./table-options.ts";
 import { isTemporalKey, periodActionProblem, periodReferenceProblem } from "./temporal-keys.ts";
 import {
   actionTriggersKey,
@@ -2592,6 +2593,140 @@ export const renameConstraint = (
   );
   moveComments(state, (kind, owner, item) =>
     slot(kind, owner, kind === "constraint" && owner === key && item === name ? to : item),
+  );
+  return undefined;
+};
+
+/**
+ * `ADD [CONSTRAINT name] { UNIQUE | PRIMARY KEY } USING INDEX index [deferrability]` (ADR 0056
+ * Decision 10.3), with the checks of `transformIndexConstraint` (`parse_utilcmd.c`) in its order,
+ * checked natively on PostgreSQL 18.7. The index becomes the constraint's own: it takes the
+ * constraint's name, and its `INCLUDE`, `WITH`, `TABLESPACE` and `NULLS NOT DISTINCT` become the
+ * constraint's properties. A `PRIMARY KEY` makes its columns NOT NULL, as the model of a key does.
+ */
+export const addKeyUsingIndex = (
+  state: Structure,
+  key: string,
+  action: Extract<AlterTableStatementAction, { readonly _tag: "AddConstraintUsingIndex" }>,
+): Refusal | undefined => {
+  const table = state.relations.get(key)!;
+  const schema = table.identity.schema;
+  const indexKey = tableKey(relationIdentity(schema, action.index));
+  const incompatible = (reason: string) => refusal("IncompatibleChange", reason);
+  const plain = state.indexes.get(indexKey);
+  const owner = [...state.relations.values()].find(
+    (other) =>
+      other.identity.schema === schema &&
+      namedConstraints(other).some((item) => item.name === action.index && hasOwnIndex(item.kind)),
+  );
+  if (plain === undefined && owner === undefined) {
+    return holderOfName(state, relationIdentity(schema, action.index)) === undefined
+      ? refusal("UndeclaredIndex", `index "${action.index}" does not exist`)
+      : incompatible(`"${action.index}" is not an index`);
+  }
+  if ((plain !== undefined && plain.table !== key) || (owner !== undefined && owner !== table)) {
+    return incompatible(`index "${action.index}" does not belong to table "${table.name}"`);
+  }
+  if (plain === undefined) {
+    return incompatible(`index "${action.index}" is already associated with a constraint`);
+  }
+  const index = plain.index;
+  if (!index.unique) {
+    return incompatible(`"${action.index}" is not a unique index`);
+  }
+  const terms = index.terms as readonly { readonly [key: string]: SchemaValue }[];
+  const columns = terms.map((term) => termColumn(term["expression"] as unknown as Expression));
+  if (columns.some((column) => column === undefined)) {
+    return incompatible(`index "${action.index}" contains expressions`);
+  }
+  if (index.where !== null) {
+    return incompatible(`"${action.index}" is a partial index`);
+  }
+  // PostgreSQL accepts the default sort order, null order, operator class and collation written out;
+  // the model omits the first three when they are the default.
+  const unordered = terms.findIndex((term, at) => {
+    const collation = table.columns
+      .find((column) => column.name === columns[at])
+      ?.constraints.find((item) => item.kind === collateKind)?.properties["collation"];
+    return (
+      (term["expression"] as unknown as Expression)._tag === "CollateExpression" ||
+      Object.keys(term).some(
+        (property) =>
+          !(
+            property === "expression" ||
+            (property === "collation" && term[property] === "default")
+          ) && !(property === "collation" && term[property] === collation),
+      )
+    );
+  });
+  if (unordered >= 0) {
+    return incompatible(
+      `index "${action.index}" column number ${unordered + 1} does not have default sorting behavior`,
+    );
+  }
+  const name = action.name ?? action.index;
+  if (name !== action.index) {
+    const holder = holderOfName(state, relationIdentity(schema, name));
+    if (holder !== undefined) {
+      return refusal("RelationNameCollision", `relation "${name}" already exists`);
+    }
+  }
+  if (action.key === "PrimaryKey") {
+    if (primaryKeyColumns(table) !== undefined) {
+      return incompatible(`multiple primary keys for table "${table.name}" are not allowed`);
+    }
+    for (const column of table.columns.filter((item) => columns.includes(item.name))) {
+      const entry = column.constraints.find((item) => item.kind === "NotNull");
+      if (entry !== undefined && properties(entry)["notValid"] === true) {
+        return incompatible(
+          `incompatible NOT VALID constraint "${notNullNameOf(table, column.name, entry)}" on relation "${table.name}"`,
+        );
+      }
+      if (entry !== undefined && properties(entry)["noInherit"] === true) {
+        return incompatible(
+          `cannot change NO INHERIT status of NOT NULL constraint "${notNullNameOf(table, column.name, entry)}" on relation "${table.name}"`,
+        );
+      }
+    }
+  }
+  if (state.comments.has(JSON.stringify(slot("index", indexKey, undefined)))) {
+    return incompatible(
+      `index "${action.index}" has a comment, which the model cannot keep on the index of a constraint`,
+    );
+  }
+  const taken = takenConstraintName(state, table, name, false);
+  if (taken !== undefined) {
+    return taken;
+  }
+  const options = (index.options ?? {}) as Readonly<Record<string, SchemaValue>>;
+  const constraint: Constraint = {
+    kind: action.key,
+    properties: {
+      columns: columns as string[],
+      name,
+      ...(options[nullsNotDistinctOption] === true ? { nulls: "NOT DISTINCT" } : {}),
+      ...(options[includeOption] === undefined ? {} : { include: options[includeOption] }),
+      ...(options[parametersOption] === undefined ? {} : { parameters: options[parametersOption] }),
+      ...(options[tablespaceOption] === undefined ? {} : { tablespace: options[tablespaceOption] }),
+      ...(options[dependsOnOption] === undefined ? {} : { dependsOn: options[dependsOnOption] }),
+      ...deferrabilityProperties(action),
+    },
+  };
+  setIndexes(
+    state,
+    key,
+    (state.tableIndexes.get(key) ?? []).filter((item) => item !== index),
+  );
+  state.relations.set(
+    key,
+    withSettledIndexProperties(
+      state,
+      withRenamedIndexProperties(
+        { ...table, constraints: [...table.constraints, constraint] },
+        action.index,
+        name,
+      ),
+    ),
   );
   return undefined;
 };

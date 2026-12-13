@@ -160,6 +160,7 @@ export type {
   AlterTable,
   AlterTableAddColumn,
   AlterTableAddConstraint,
+  AlterTableAddConstraintUsingIndex,
   AlterTableAddIdentity,
   AlterTableColumnAction,
   AlterTableColumnOptions,

@@ -248,6 +248,29 @@ const alterCosts = (
           ...constraintCosts(before, after!),
         ];
       }
+      // The index exists: nothing is built or checked for uniqueness. A primary key makes its
+      // columns NOT NULL, which scans unless they are already (ADR 0056 Decision 8).
+      case "AddConstraintUsingIndex": {
+        const added = action.name ?? action.index;
+        const keyed = namedConstraints(after!).find((item) => item.name === added)?.constraint
+          ?.properties["columns"];
+        const nullable =
+          action.key === "PrimaryKey" &&
+          before.columns.some(
+            (column) =>
+              Array.isArray(keyed) &&
+              keyed.includes(column.name) &&
+              !column.constraints.some(
+                (item) =>
+                  item.kind === "Identity" ||
+                  (item.kind === "NotNull" && item.properties["notValid"] !== true),
+              ),
+          );
+        return [
+          ...locks([own("ACCESS EXCLUSIVE")]),
+          ...(nullable ? [{ _tag: "Scan", reason: "not null", table } as const] : []),
+        ];
+      }
       case "AddColumn": {
         const column = after!.columns.find((item) => item.name === action.column.name);
         // IF NOT EXISTS over an existing column adds nothing, unless the statement drops that column

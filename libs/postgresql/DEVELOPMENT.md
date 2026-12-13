@@ -3085,6 +3085,29 @@ PGT-05-6. `UNIQUE | PRIMARY KEY (…, col WITHOUT OVERLAPS)`, `FOREIGN KEY (…,
 
 **Breaking changes:** `ReferenceClause`, `UniqueTableConstraint`, `PrimaryKeyTableConstraint` and `ForeignKeyTableConstraint` gain the fields above; `columnList` no longer refuses `PERIOD` and `WITHOUT OVERLAPS` (the key codecs use `markedColumnList`); `ForeignKeyReference` gains `onDeleteColumns` and `period`; the `set-null-columns` out-of-scope fixture and the `PERIOD`, `WITHOUT OVERLAPS` and column-list rejections are removed.
 
+## ADD UNIQUE | PRIMARY KEY USING INDEX (ADR 0056 Decision 10.3, PGT-05-7)
+
+PGT-05-7. `ADD [CONSTRAINT name] { UNIQUE | PRIMARY KEY } USING INDEX index [deferrability]` (`gram.y`: `ExistingIndex`; `transformIndexConstraint`, `parse_utilcmd.c`). Checked natively on PostgreSQL 18.7.
+
+**Parse.** One action, `AlterTableAddConstraintUsingIndex` (`_tag: "AddConstraintUsingIndex"`, `key: "Unique" | "PrimaryKey"`, `name?`, `index`, `Deferrability`), read in `codecs/alter-table.ts`. The index name is unqualified. `NOT VALID`, `NO INHERIT`, `[NOT] ENFORCED`, `INCLUDE`, `WITH`, `NULLS NOT DISTINCT` and `NOT DEFERRABLE INITIALLY DEFERRED` are parse errors (PostgreSQL refuses them with 42601 or 0A000).
+
+**Replay** (`addKeyUsingIndex`, `model/alterations.ts`). The plain index leaves the model and the constraint takes its place, named after `name`, else after the index (no rename when they are equal). `include`, `parameters`, `tablespace`, `dependsOn` and `nulls` come from the index's options; deferrability is the action's (`INITIALLY DEFERRED` implies `DEFERRABLE`, and the key has the recheck trigger in origin mode like any deferrable key). `clusterOn` and `replicaIdentity` follow the rename. A `PRIMARY KEY` makes its columns NOT NULL as the model of any primary key does (no NOT NULL entry is added; one that exists is kept). Refusals, in PostgreSQL's order, with its message and `IncompatibleChange` unless named:
+
+- missing index (`UndeclaredIndex`, 42704); a relation that is not an index (42809);
+- an index of another table (55000, `index "i" does not belong to table "t"`); an index of a constraint, exclusion included (55000, already associated);
+- not unique, expressions, partial (42809); a column with a descending order, `NULLS FIRST`, an operator class that is not the default or a collation other than the column's (42809, "does not have default sorting behavior"); the default written out is accepted;
+- a constraint name that a relation has (42P07, `RelationNameCollision`); a second primary key (42P16);
+- a primary key over a `NOT VALID` or `NO INHERIT` NOT NULL (55000).
+  "Is not valid" and "is a deferrable index" cannot arise: the model holds no invalid index, and a deferrable index belongs to a constraint already. An index with a comment is refused (`index "i" has a comment, which the model cannot keep on the index of a constraint`): PostgreSQL keeps the comment on the index, which the model cannot hold for the index of a key (`COMMENT ON INDEX` of one is refused too). The refusal for a partitioned table (0A000) waits for partitioned tables (PGT-07).
+
+**Costs** (`data-flow-costs.ts`). `ACCESS EXCLUSIVE` on the table; no index build and no uniqueness scan (the index exists); a `PRIMARY KEY` over a column that is not NOT NULL (valid) or identity scans for NOT NULL.
+
+**Generate.** Nothing is written for the form: the model holds an ordinary constraint (`CONSTRAINT k UNIQUE (a) …`), and a table that uses no key adoption generates what it did.
+
+**Native checks** (`tests/native/using-index.ts`): 18 forms replayed, written back and compared with the catalog snapshot (constraints, index names, NOT NULL, clustering, replica identity, tablespace); 17 refusals with PostgreSQL's SQLSTATE and message; the grammar errors. `tests/using-index.test.ts` covers the rest without a server.
+
+**Breaking changes:** `AlterTableStatementAction` gains `AddConstraintUsingIndex`; the `USING INDEX` rejection of `ADD UNIQUE | PRIMARY KEY` is removed.
+
 ## Parser speed budget (PostgreSQL queries roadmap, ADR 0054)
 
 Baseline of the [PostgreSQL queries roadmap](../../docs/roadmaps/postgresql-queries.md), from

@@ -903,6 +903,8 @@ const walk = (
         case "RenameConstraint":
         case "SetConstraintInheritance":
         case "ValidateConstraint":
+        // The index it adopts is a relation of the schema, not a column or a constraint.
+        case "AddConstraintUsingIndex":
         // The table properties name no column, constraint or table of the document.
         case "ClusterOn":
         case "OwnerTo":

@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **35.8%**. Of 1856 forms, 646 are covered, 41 partial and 1169 missing; 1280 of 3989 probes parse.
+Coverage: **35.9%**. Of 1856 forms, 648 are covered, 41 partial and 1167 missing; 1287 of 3989 probes parse.
 
-Modelled: **29.9%**. Of 3989 probes, 1112 are modelled, 0 refused by design, 0 not modelled yet, 168 blocked by setup and 0 defects; 2709 do not parse.
+Modelled: **30.0%**. Of 3989 probes, 1119 are modelled, 0 refused by design, 0 not modelled yet, 168 blocked by setup and 0 defects; 2702 do not parse.
 
 Rejection probes: the dialect refuses 49 of 49.
 
@@ -22,7 +22,7 @@ Model defects: none.
 | [CREATE TABLE AS](#create-table-as) | 100.0% | 13 | 13 | 0 | 0 | 27 / 27 | 92.3% | 25 / 27 | 0 | 0 | 2 | 0 |
 | [ALTER TABLE: forms](#alter-table-forms) | 100.0% | 5 | 5 | 0 | 0 | 11 / 11 | 100.0% | 11 / 11 | 0 | 0 | 0 | 0 |
 | [ALTER TABLE: columns](#alter-table-columns) | 100.0% | 28 | 28 | 0 | 0 | 76 / 76 | 100.0% | 76 / 76 | 0 | 0 | 0 | 0 |
-| [ALTER TABLE: constraints](#alter-table-constraints) | 81.8% | 11 | 9 | 0 | 2 | 27 / 34 | 81.8% | 27 / 34 | 0 | 0 | 0 | 0 |
+| [ALTER TABLE: constraints](#alter-table-constraints) | 100.0% | 11 | 11 | 0 | 0 | 34 / 34 | 100.0% | 34 / 34 | 0 | 0 | 0 | 0 |
 | [ALTER TABLE: triggers, rules and row security](#alter-table-triggers-rules-and-row-security) | 100.0% | 10 | 10 | 0 | 0 | 16 / 16 | 60.0% | 12 / 16 | 0 | 0 | 4 | 0 |
 | [ALTER TABLE: storage and ownership](#alter-table-storage-and-ownership) | 76.5% | 17 | 13 | 0 | 4 | 30 / 34 | 64.7% | 22 / 34 | 0 | 0 | 8 | 0 |
 | [ALTER TABLE: partitions](#alter-table-partitions) | 0.0% | 5 | 0 | 0 | 5 | 0 / 9 | 0.0% | 0 / 9 | 0 | 0 | 0 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 7.9% | 19 | 1 | 1 | 17 | 2 / 42 | 5.3% | 1 / 42 | 0 | 0 | 1 | 0 |
 | [SQL/JSON](#sqljson) | 0.0% | 37 | 0 | 0 | 37 | 0 / 139 | 0.0% | 0 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 52.0% | 122 | 63 | 1 | 58 | 84 / 160 | 52.0% | 84 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 35.8% | 1856 | 646 | 41 | 1169 | 1280 / 3989 | 29.9% | 1112 / 3989 | 0 | 0 | 168 | 0 |
+| **All** | 35.9% | 1856 | 648 | 41 | 1167 | 1287 / 3989 | 30.0% | 1119 / 3989 | 0 | 0 | 168 | 0 |
 
 ## CREATE TABLE
 
@@ -377,8 +377,8 @@ Model defects: none.
 | ---- | ------ | ------ | ----- | -------- |
 | [ALTER TABLE … ADD table_constraint](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ADD-TABLE-CONSTRAINT) | covered | 7 / 7 | modelled | 7 / 7 |
 | [ALTER TABLE … ADD table_constraint NOT VALID](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ADD-TABLE-CONSTRAINT) | covered | 3 / 3 | modelled | 3 / 3 |
-| [ALTER TABLE … ADD { UNIQUE \| PRIMARY KEY } USING INDEX](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ADD-TABLE-CONSTRAINT-USING-INDEX) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [ALTER TABLE … ADD … USING INDEX … DEFERRABLE \| INITIALLY](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ADD-TABLE-CONSTRAINT-USING-INDEX) | missing | 0 / 4 | not modelled | 0 / 4 |
+| [ALTER TABLE … ADD { UNIQUE \| PRIMARY KEY } USING INDEX](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ADD-TABLE-CONSTRAINT-USING-INDEX) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ALTER TABLE … ADD … USING INDEX … DEFERRABLE \| INITIALLY](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ADD-TABLE-CONSTRAINT-USING-INDEX) | covered | 4 / 4 | modelled | 4 / 4 |
 | [ALTER TABLE … ALTER CONSTRAINT … DEFERRABLE \| NOT DEFERRABLE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ALTER-CONSTRAINT) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER TABLE … ALTER CONSTRAINT … INITIALLY DEFERRED \| INITIALLY IMMEDIATE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ALTER-CONSTRAINT) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER TABLE … ALTER CONSTRAINT … ENFORCED \| NOT ENFORCED](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ALTER-CONSTRAINT) | covered | 2 / 2 | modelled | 2 / 2 |
@@ -386,18 +386,6 @@ Model defects: none.
 | [ALTER TABLE … VALIDATE CONSTRAINT](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-VALIDATE-CONSTRAINT) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER TABLE … DROP CONSTRAINT](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DROP-CONSTRAINT) | covered | 5 / 5 | modelled | 5 / 5 |
 | [ALTER TABLE … RENAME CONSTRAINT](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-RENAME) | covered | 3 / 3 | modelled | 3 / 3 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- ALTER TABLE … ADD { UNIQUE \| PRIMARY KEY } USING INDEX: `ALTER TABLE rel_t ADD UNIQUE USING INDEX rel_t_ui`
-- ALTER TABLE … ADD { UNIQUE \| PRIMARY KEY } USING INDEX: `ALTER TABLE rel_t ADD PRIMARY KEY USING INDEX rel_t_ui`
-- ALTER TABLE … ADD { UNIQUE \| PRIMARY KEY } USING INDEX: `ALTER TABLE rel_t ADD CONSTRAINT rel_t_uq UNIQUE USING INDEX rel_t_ui`
-- ALTER TABLE … ADD … USING INDEX … DEFERRABLE \| INITIALLY: `ALTER TABLE rel_t ADD UNIQUE USING INDEX rel_t_ui DEFERRABLE`
-- ALTER TABLE … ADD … USING INDEX … DEFERRABLE \| INITIALLY: `ALTER TABLE rel_t ADD UNIQUE USING INDEX rel_t_ui NOT DEFERRABLE`
-- ALTER TABLE … ADD … USING INDEX … DEFERRABLE \| INITIALLY: `ALTER TABLE rel_t ADD PRIMARY KEY USING INDEX rel_t_ui DEFERRABLE INITIALLY DEFERRED`
-- ALTER TABLE … ADD … USING INDEX … DEFERRABLE \| INITIALLY: `ALTER TABLE rel_t ADD CONSTRAINT rel_t_pk PRIMARY KEY USING INDEX rel_t_ui INITIALLY IMMEDIATE`
-
-</details>
 
 ## ALTER TABLE: triggers, rules and row security
 

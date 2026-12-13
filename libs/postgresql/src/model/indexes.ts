@@ -119,7 +119,7 @@ export const includeOption = "postgresql:include";
  * The index option of `NULLS NOT DISTINCT` (ADR 0056 Decision 2): `true`, absent for the default
  * `NULLS DISTINCT`.
  */
-const nullsNotDistinctOption = "postgresql:nullsNotDistinct";
+export const nullsNotDistinctOption = "postgresql:nullsNotDistinct";
 
 /**
  * The index option of the statistics targets of expression columns (ADR 0056 Decision 2): a list

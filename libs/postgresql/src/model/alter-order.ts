@@ -30,6 +30,8 @@ const alterPass = (action: AlterTableStatementAction): number => {
         : action.constraint._tag === "PrimaryKey" || action.constraint._tag === "Unique"
           ? 9
           : 10;
+    case "AddConstraintUsingIndex":
+      return 9;
     case "AddIdentity":
     case "SetDefault":
       return 10;

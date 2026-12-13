@@ -10,6 +10,7 @@ import {
   comma,
   decodeAttributes,
   decodeColumnSetting,
+  decodeDeferrability,
   decodeIdentityOption,
   decodeQualifiedName,
   decodeRelationExpr,
@@ -54,6 +55,17 @@ import type { TypeName } from "./type-name.ts";
 export interface AlterTableAddConstraint {
   readonly _tag: "AddConstraint";
   readonly constraint: TableConstraint;
+}
+
+/**
+ * `ADD [CONSTRAINT name] { UNIQUE | PRIMARY KEY } USING INDEX index [deferrability]`: the existing
+ * index becomes the constraint's (ADR 0056 Decision 10.3).
+ */
+export interface AlterTableAddConstraintUsingIndex extends Deferrability {
+  readonly _tag: "AddConstraintUsingIndex";
+  readonly index: string;
+  readonly key: "PrimaryKey" | "Unique";
+  readonly name?: string;
 }
 
 /** `ALTER [COLUMN] column`; `columnKeyword` is present when `COLUMN` was written. */
@@ -308,6 +320,7 @@ export interface AlterTableSetTriggerState {
 export type AlterTableStatementAction =
   | AlterTableAddColumn
   | AlterTableAddConstraint
+  | AlterTableAddConstraintUsingIndex
   | AlterTableAlterConstraint
   | AlterTableColumnAction
   | AlterTableConstraintInheritance
@@ -637,6 +650,7 @@ const rejectAction = (names: PostgresNames, state: Reader): Effect.Effect<never,
 const actionTags: ReadonlySet<string> = new Set<AlterTableStatementAction["_tag"]>([
   "AddColumn",
   "AddConstraint",
+  "AddConstraintUsingIndex",
   "AddIdentity",
   "AlterColumnType",
   "AlterConstraint",
@@ -1105,6 +1119,12 @@ export const alterTableRule = ({
       switch (action._tag) {
         case "AddConstraint":
           return `ADD ${yield* tableConstraint.encode(action.constraint)}`;
+        case "AddConstraintUsingIndex": {
+          const constraint =
+            action.name === undefined ? "" : `CONSTRAINT ${yield* name(action.name)} `;
+          const key = action.key === "Unique" ? "UNIQUE" : "PRIMARY KEY";
+          return `ADD ${constraint}${key} USING INDEX ${yield* name(action.index)}${encodeDeferrability(action)}`;
+        }
         case "AddColumn": {
           const column = yield* columnDefinition.encode(action.column);
           return `ADD ${written(action.columnKeyword)}${action.ifNotExists === true ? "IF NOT EXISTS " : ""}${column}`;
@@ -1347,16 +1367,35 @@ export const alterTableRule = ({
               }
               // `UNIQUE USING INDEX idx` and `PRIMARY KEY USING INDEX idx` adopt an existing index.
               const probe = reader(state.cursor);
-              if ((yield* take(probe, words.constraint)) !== undefined) {
-                yield* take(probe, names.columnId);
-              }
-              if (
-                (yield* take(probe, words.unique)) !== undefined ||
-                (yield* take(probe, words.primaryKey)) !== undefined
-              ) {
-                if (yield* peek(probe, words.usingIndex)) {
-                  return yield* rejectAt(probe.cursor, unsupported("USING INDEX"));
+              const named =
+                (yield* take(probe, words.constraint)) === undefined
+                  ? undefined
+                  : yield* take(probe, names.columnId);
+              const adopted =
+                (yield* take(probe, words.unique)) !== undefined
+                  ? ("Unique" as const)
+                  : (yield* take(probe, words.primaryKey)) !== undefined
+                    ? ("PrimaryKey" as const)
+                    : undefined;
+              if (adopted !== undefined && (yield* peek(probe, words.usingIndex))) {
+                yield* take(state, words.constraint);
+                if (named !== undefined) {
+                  yield* need(state, names.columnId);
                 }
+                yield* take(state, adopted === "Unique" ? words.unique : words.primaryKey);
+                yield* need(state, words.usingIndex);
+                const index = yield* need(state, names.columnId);
+                const deferrability = yield* decodeDeferrability(
+                  state,
+                  adopted === "Unique" ? "UNIQUE" : "PRIMARY KEY",
+                );
+                return yield* complete({
+                  _tag: "AddConstraintUsingIndex",
+                  ...deferrability,
+                  index,
+                  key: adopted,
+                  ...(named === undefined ? {} : { name: named.value }),
+                });
               }
               const constraint = yield* need(state, tableConstraint);
               return yield* complete({ _tag: "AddConstraint", constraint });
