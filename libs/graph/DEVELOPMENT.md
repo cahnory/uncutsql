@@ -112,6 +112,40 @@ nested rows get their foreign key from the returned row, and `..` reads it. Upse
 `ON CONFLICT ... DO UPDATE / DO NOTHING`. Update and delete use `RETURNING`; the `select` of a
 create or an update reads the written rows back by their first key, with the read grammar.
 
+## Read strategies: measured
+
+Benchmark of 2026-12-13 (script kept out of the repo in `.local/graph/bench/query/bench.ts`): the
+test schema with indexed foreign keys, 1,000 users, 10,000 posts, 100,000 comments (10 per post),
+SQLite in memory and the embedded PostgreSQL 18 on a Unix socket (no network round trip), medians of
+30 interleaved runs on a loaded machine (load 7-8). Every strategy returns the same rows.
+
+- **json**: the current compiler, one statement, one JSON value.
+- **hybrid**: one statement, the root node's rows as native rows, its nested nodes as JSON columns
+  (prototyped with the compiler's own pieces).
+- **per level**: one statement per node level (`WHERE fk IN (...)`), assembled in JS.
+
+| Shape                                      | SQLite hybrid | SQLite per level | PostgreSQL hybrid | PostgreSQL per level |
+| ------------------------------------------ | ------------- | ---------------- | ----------------- | -------------------- |
+| 1,000 posts, flat                          | 0.34x         | 0.33x            | 0.56x             | 0.52x                |
+| 200 posts + comments                       | 0.72x         | 0.88x            | 0.76x             | 0.77x                |
+| 2,000 posts + comments (20,000 rows)       | 0.67x         | 1.22x            | 0.77x             | 0.73x                |
+| 200 posts + author + comments with authors | 0.73x         | 0.55x            | 0.82x             | 0.45x                |
+| 200 posts + 3 latest comments each         | 0.69x         | 2.42x            | 0.92x             | 0.68x                |
+
+Times relative to json (json: 1.0 to 33 ms). Per level takes 1 to 3 round trips where the others
+take one; none is counted here.
+
+- Hybrid beats json on every shape: the root aggregate (and, on SQLite, the `json(...)` that parses
+  each nested value again) is pure overhead for the outer level.
+- Per level wins where a `one` relation is read under a `many` one (an author per comment): json
+  runs a correlated subquery per row, per level one `IN` lookup joined in JS. A `one` relation
+  compiled as a join, in the single statement, would be the first thing to try against that.
+- Per level loses on SQLite for large trees and for a limit per parent (window function), and
+  would need a read transaction for a consistent snapshot, parent columns joined into child
+  conditions (`../user_id`), and paths across levels: a planner of its own.
+- Native rows bring native driver types back: pg gives `bigint` and `numeric` as strings, so the
+  hybrid decodes by shape at the root as the JSON path must for nested values.
+
 ## Tests
 
 - `schema.test.ts`: the graph schema from SQL, both dialects; the generated module of the tests is
