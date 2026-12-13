@@ -5,6 +5,7 @@ import type {
   ConflictScope,
   CreatingScope,
   Join,
+  KeysText,
   RowScope,
   ScalarOfColumn,
   Scope,
@@ -145,12 +146,6 @@ type IsKey<T extends Table, On extends readonly string[]> =
       : false
     : false;
 
-type KeyTexts<Keys> = {
-  [I in keyof Keys]: Keys[I] extends readonly string[] ? `"${Join<Keys[I], ", ">}"` : never;
-};
-type KeysText<T extends Table> =
-  KeyTexts<T["keys"]> extends infer Texts extends readonly string[] ? Join<Texts, " | "> : never;
-
 type ValidateConflict<
   DB extends GraphSchema,
   C,
@@ -161,7 +156,7 @@ type ValidateConflict<
         ? C[K] extends infer On extends readonly string[]
           ? IsKey<T, On> extends true
             ? On
-            : `✗ '${Join<On, ", ">}' is not a key of '${TName}': on needs one (${KeysText<T>})`
+            : `✗ '${Join<On, ", ">}' is not a key of '${TName}': on needs one (${KeysText<T["keys"]>})`
           : "✗ on lists the columns of a key"
         : K extends "set"
           ? C[K] extends "nothing"

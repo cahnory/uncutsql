@@ -2,7 +2,8 @@
 // path is a chain of joins from the row it starts at; a `$alias` that names a value is inlined
 // where it is defined. Literals are written in the SQL, params are placeholders.
 import { comparisons } from "./ast.ts";
-import type { arithmetics, Expr, NodeExpr, Query, ScalarFn } from "./ast.ts";
+import type { arithmetics, Bound, Expr, NodeExpr, Query, ScalarFn } from "./ast.ts";
+import { isCut } from "./check.ts";
 import type { Checker, Hop, ParamType, Resolution, Result, Scope, ValueType } from "./check.ts";
 
 export type SqlDialect = "postgresql" | "sqlite";
@@ -75,6 +76,17 @@ interface Source {
   readonly conds: readonly string[];
   readonly env: Env;
   readonly items: readonly string[];
+}
+
+/** One compiled sort key. */
+interface Key {
+  readonly direction: "ASC" | "DESC";
+  readonly sql: string;
+}
+
+/** The rows of a node, with what reads its sort keys (compiled only where the order matters). */
+interface NodeRows extends Source {
+  readonly order: () => readonly Key[];
 }
 
 export class Compiler {
@@ -187,15 +199,15 @@ export class Compiler {
       }
       case "node": {
         const rows = this.nodeRows(hop.node, hop.scope, hop.inner.id, env);
-        if (hop.node.limit === undefined) {
+        if (!isCut(hop.node)) {
           items.push(...rows.items);
           conds.push(...rows.conds);
           return { env: rows.env, row: { alias: rows.alias! } };
         }
-        // A limit applies to the node's own rows: they become a derived table.
+        // A limit or an offset applies to the node's own rows: they become a derived table.
         const alias = this.fresh();
         items.push(
-          `(SELECT ${rows.alias}.* FROM ${rows.items.join(", ")}${where(rows.conds)} LIMIT ${hop.node.limit}) AS ${alias}`,
+          `(SELECT ${rows.alias}.* FROM ${rows.items.join(", ")}${where(rows.conds)}${orderBy(rows.order())}${this.bounds(hop.node)}) AS ${alias}`,
         );
         return { env: new Map(env).set(hop.inner.id, { alias }), row: { alias } };
       }
@@ -210,7 +222,7 @@ export class Compiler {
   }
 
   /** The rows of a node: its `from` walked from the scope it is written in, and its `where`. */
-  nodeRows(node: NodeExpr, scope: Scope, id: string, env: Env): Source {
+  nodeRows(node: NodeExpr, scope: Scope, id: string, env: Env): NodeRows {
     const resolution = this.checker.resolve(node.from, scope, []);
     const source = this.walk(resolution, env);
     const inner = this.checker.nodeScope(node, scope, id, []);
@@ -222,7 +234,33 @@ export class Compiler {
     if (node.where !== undefined && inner.kind === "rows") {
       conds.push(this.expr(node.where, inner.scope, innerEnv));
     }
-    return { alias: source.alias, conds, env: innerEnv, items: source.items };
+    // A literal sorts nothing, and a bare integer in ORDER BY would name an output column.
+    const order = () =>
+      inner.kind !== "rows"
+        ? []
+        : (node.orderBy ?? [])
+            .filter((item) => item.expr.kind !== "value")
+            .map((item): Key => ({
+              direction: item.direction === "asc" ? "ASC" : "DESC",
+              sql: this.expr(item.expr, inner.scope, innerEnv),
+            }));
+    return { alias: source.alias, conds, env: innerEnv, items: source.items, order };
+  }
+
+  private bound(bound: Bound): string {
+    return typeof bound === "number"
+      ? String(bound)
+      : this.slot({ kind: "param", name: bound.param });
+  }
+
+  /** `LIMIT` and `OFFSET`; SQLite needs a `LIMIT` before an `OFFSET` (-1 is none). */
+  private bounds(node: NodeExpr): string {
+    const limit = node.limit === undefined ? undefined : this.bound(node.limit);
+    if (node.offset === undefined) {
+      return limit === undefined ? "" : ` LIMIT ${limit}`;
+    }
+    const all = this.dialect === "sqlite" ? "-1" : "ALL";
+    return ` LIMIT ${limit ?? all} OFFSET ${this.bound(node.offset)}`;
   }
 
   /** A path that gives one value. */
@@ -254,9 +292,9 @@ export class Compiler {
       fn === "count" ? `COUNT(${value ?? "*"})` : `${fn.toUpperCase()}(${value})`;
     if (arg.kind === "node") {
       const rows = this.nodeRows(arg, scope, `${scope.id}/~inline`, env);
-      return arg.limit === undefined
-        ? `(SELECT ${call(undefined)}${from(rows.items)}${where(rows.conds)})`
-        : `(SELECT ${call(undefined)} FROM (SELECT 1 AS one${from(rows.items)}${where(rows.conds)} LIMIT ${arg.limit}) AS ${this.fresh()})`;
+      return isCut(arg)
+        ? `(SELECT ${call(undefined)} FROM (SELECT 1 AS one${from(rows.items)}${where(rows.conds)}${orderBy(rows.order())}${this.bounds(arg)}) AS ${this.fresh()})`
+        : `(SELECT ${call(undefined)}${from(rows.items)}${where(rows.conds)})`;
     }
     if (arg.kind !== "ref") {
       return `${call(this.expr(arg, scope, env))}`;
@@ -378,15 +416,22 @@ export class Compiler {
       return "NULL";
     }
     const object = this.object(node.select, inner.scope, rows.env);
-    const limit = node.limit === undefined ? "" : ` LIMIT ${node.limit}`;
     if (!inner.many) {
-      return `(SELECT ${object}${from(rows.items)}${where(rows.conds)}${inner.nullable || limit !== "" ? limit || " LIMIT 1" : ""})`;
+      const cut = isCut(node) ? this.bounds(node) : inner.nullable ? " LIMIT 1" : "";
+      return `(SELECT ${object}${from(rows.items)}${where(rows.conds)}${cut === "" ? "" : orderBy(rows.order())}${cut})`;
     }
+    const keys = rows.order();
+    // The sort keys are columns of the rows, read again by the aggregate: a JSON aggregate keeps no
+    // order from its subquery, only its own ORDER BY (SQLite 3.44).
     const alias = this.fresh();
-    const rowsSql = `(SELECT ${object} AS o${from(rows.items)}${where(rows.conds)}${limit}) AS ${alias}`;
+    const named = keys.map((key, index) => ({ ...key, sql: `k${index + 1}` }));
+    const columns = keys.map((key, index) => `, ${key.sql} AS k${index + 1}`).join("");
+    const cut = isCut(node) ? `${orderBy(named)}${this.bounds(node)}` : "";
+    const rowsSql = `(SELECT ${object} AS o${columns}${from(rows.items)}${where(rows.conds)}${cut}) AS ${alias}`;
+    const aggregateOrder = orderBy(named.map((key) => ({ ...key, sql: `${alias}.${key.sql}` })));
     return this.dialect === "sqlite"
-      ? `(SELECT json_group_array(json(${alias}.o)) FROM ${rowsSql})`
-      : `(SELECT COALESCE(json_agg(${alias}.o), '[]'::json) FROM ${rowsSql})`;
+      ? `(SELECT json_group_array(json(${alias}.o)${aggregateOrder}) FROM ${rowsSql})`
+      : `(SELECT COALESCE(json_agg(${alias}.o${aggregateOrder}), '[]'::json) FROM ${rowsSql})`;
   }
 
   query(query: Query): Statement {
@@ -394,6 +439,12 @@ export class Compiler {
     return this.finish(`SELECT ${this.object(query, scope, new Map())} AS result`);
   }
 }
+
+/** NULL sorts last in both directions: SQLite puts it first, PostgreSQL last, by default. */
+const orderBy = (keys: readonly Key[]) =>
+  keys.length === 0
+    ? ""
+    : ` ORDER BY ${keys.map((key) => `${key.sql} ${key.direction} NULLS LAST`).join(", ")}`;
 
 const from = (items: readonly string[]) => (items.length === 0 ? "" : ` FROM ${items.join(", ")}`);
 const where = (conds: readonly string[]) =>

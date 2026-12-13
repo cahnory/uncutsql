@@ -102,9 +102,10 @@ const fitsParam = (value: unknown, type: ParamType): string | undefined => {
       if (typeof value !== "number" || !Number.isFinite(value)) {
         return "is not a finite number";
       }
-      return type.column === "integer" && !Number.isSafeInteger(value)
-        ? "is not an integer"
-        : undefined;
+      if (type.column === "integer" && !Number.isSafeInteger(value)) {
+        return "is not an integer";
+      }
+      return type.count === true && value < 0 ? "is a row count, it cannot be negative" : undefined;
     case "boolean":
       return typeof value === "boolean" ? undefined : "is not a boolean";
     case "binary":

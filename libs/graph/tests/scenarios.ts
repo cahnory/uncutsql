@@ -131,6 +131,69 @@ export const scenario = async (executor: GraphExecutor, schema: GraphSchema): Pr
     },
   );
 
+  // Order, pages and values read from the root. NULL sorts last on both databases.
+  const ordered = {
+    hasPosts: { gt: [{ count: "posts" }, 0] },
+    maxLikes: { max: "posts/likes" },
+    nbPosts: { count: "posts" },
+    page: {
+      from: "comments",
+      limit: { param: "pageSize" },
+      offset: { param: "skip" },
+      orderBy: [{ asc: "id" }],
+      select: { id: "id" },
+    },
+    postList: {
+      from: "posts",
+      orderBy: [{ asc: "$nbComments" }, { asc: 0 }],
+      select: {
+        id: "id",
+        lastComment: {
+          from: "comments",
+          limit: 1,
+          orderBy: [{ desc: "id" }],
+          select: { id: "id" },
+        },
+        nbComments: { count: "comments" },
+        nbOlder: { count: "$older" },
+        newestFirst: { from: "comments", orderBy: [{ desc: "id" }], select: { id: "id" } },
+        older: { from: "comments", offset: 1, orderBy: [{ desc: "id" }], select: { id: "id" } },
+      },
+    },
+    users: { from: "users", orderBy: [{ asc: "nickname" }, { asc: "id" }], select: { id: "id" } },
+  };
+  assert.deepEqual(await read(executor, schema, ordered, { pageSize: 2, skip: 1 }), {
+    hasPosts: true,
+    maxLikes: 80,
+    nbPosts: 2,
+    page: [{ id: 2 }, { id: 3 }],
+    postList: [
+      {
+        id: 2,
+        lastComment: [{ id: 3 }],
+        nbComments: 1,
+        nbOlder: 0,
+        newestFirst: [{ id: 3 }],
+        older: [],
+      },
+      {
+        id: 1,
+        lastComment: [{ id: 2 }],
+        nbComments: 2,
+        nbOlder: 1,
+        newestFirst: [{ id: 2 }, { id: 1 }],
+        older: [{ id: 1 }],
+      },
+    ],
+    users: [{ id: 2 }, { id: 1 }],
+  });
+  // A negative count means no limit to SQLite and an error to PostgreSQL: it is refused first.
+  const negative = await Effect.runPromise(
+    Effect.result(runQuery(executor, checkQuery(schema, ordered), { pageSize: 2, skip: -1 })),
+  );
+  assert.ok(Result.isFailure(negative));
+  assert.equal(negative.failure._tag, "GraphParamError");
+
   // NULL: honest result types, explicit intent.
   assert.deepEqual(
     await read(executor, schema, {

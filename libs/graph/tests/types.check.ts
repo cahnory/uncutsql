@@ -60,6 +60,34 @@ assertType<
 >();
 assertType<Equal<ParamsOf<typeof feed>, { minLikes: number }>>();
 
+// Order, pages, and values read from the root.
+const page = db.query({
+  hasPosts: { gt: [{ count: "posts" }, 0] },
+  maxLikes: { max: "posts/likes" },
+  nbPosts: { count: "posts" },
+  postList: {
+    from: "posts",
+    limit: { param: "pageSize" },
+    offset: { param: "skip" },
+    orderBy: [{ desc: "$nbComments" }, { asc: "id" }],
+    select: { id: "id", nbComments: { count: "comments" } },
+  },
+});
+assertType<
+  Equal<
+    ResultOf<typeof page>,
+    {
+      hasPosts: boolean;
+      maxLikes: number | null;
+      nbPosts: number;
+      postList: { id: number; nbComments: number }[];
+    }
+  >
+>();
+assertType<Equal<ParamsOf<typeof page>, { pageSize: number; skip: number }>>();
+// @ts-expect-error an offset whose order does not cover a key
+db.query({ p: { from: "posts", offset: 1, orderBy: [{ desc: "likes" }], select: { id: "id" } } });
+
 const nulls = db.query({
   commentList: {
     from: "comments",

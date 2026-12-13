@@ -43,13 +43,6 @@ export type ParamsOf<D> = D extends { readonly "~types"?: { readonly params: inf
   ? P
   : never;
 
-interface SugarNode {
-  readonly from: string;
-  readonly limit?: number;
-  readonly select?: object;
-  readonly where?: unknown;
-}
-
 type SugarMutation =
   | {
       readonly create: string;
@@ -77,7 +70,7 @@ export interface Graph<DB extends GraphSchema> {
   readonly mutation: <const M extends SugarMutation & ValidateMutation<DB, M>>(
     mutation: M & MissingKeys<M> & MutationParamConflicts<DB, M>,
   ) => GraphMutation<MutationResult<DB, M>, MutationParams<DB, M>>;
-  readonly query: <const Q extends Readonly<Record<string, SugarNode>> & ValidateQuery<DB, Q>>(
+  readonly query: <const Q extends Readonly<Record<string, unknown>> & ValidateQuery<DB, Q>>(
     query: Q & QueryParamConflicts<DB, Q>,
   ) => GraphQuery<QueryResult<DB, Q>, QueryParams<DB, Q>>;
   readonly schema: DB;

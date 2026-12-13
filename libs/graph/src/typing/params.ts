@@ -50,6 +50,7 @@ type Each<A, S extends Scope, P> = A extends readonly unknown[]
   : never;
 
 type Boolean = { nullable: false; scalar: "boolean" };
+type Count = { nullable: false; scalar: "number" };
 
 /** The params of an expression, as entries `{ name, scalar, nullable }`. */
 type Collect<X, S extends Scope, P> = X extends { param: infer N }
@@ -101,6 +102,8 @@ type CollectNode<X extends { from: string }, S extends Scope, Id extends string>
     ?
         | (X extends { where: infer W } ? Collect<W, Inner, Boolean> : never)
         | (X extends { select: infer Sel } ? CollectFields<Sel, Inner> : never)
+        | (X extends { limit: { param: infer N } } ? Entry<N, Count> : never)
+        | (X extends { offset: { param: infer N } } ? Entry<N, Count> : never)
     : never;
 
 type Columns<DB extends GraphSchema, T extends string> = DB["tables"][T]["columns"];

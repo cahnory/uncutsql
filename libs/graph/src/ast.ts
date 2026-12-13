@@ -29,16 +29,28 @@ export type Expr =
   | { readonly kind: "value"; readonly value: Literal }
   | NodeExpr;
 
+/** A row count (`limit`, `offset`): a literal, or a param given at run time. */
+export type Bound = number | { readonly param: string };
+
+/** One sort key of a node. NULL sorts last in both directions, on every dialect. */
+export interface OrderItem {
+  readonly direction: "asc" | "desc";
+  readonly expr: Expr;
+}
+
 export interface NodeExpr {
   readonly from: string;
   readonly kind: "node";
-  readonly limit?: number;
+  readonly limit?: Bound;
+  readonly offset?: Bound;
+  readonly orderBy?: readonly OrderItem[];
   /** Null when the node has no `select`: its rows are only counted or walked through. */
   readonly select: Readonly<Record<string, Expr>> | null;
   readonly where?: Expr;
 }
 
-export type Query = Readonly<Record<string, NodeExpr>>;
+/** The fields of a query: nodes, or single values read from the root (`{ count: "posts" }`). */
+export type Query = Readonly<Record<string, Expr>>;
 
 /** One row to create: its columns, and the rows to create through its `many` relations. */
 export interface CreateRow {

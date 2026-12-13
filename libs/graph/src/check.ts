@@ -102,6 +102,7 @@ type Expectation =
   | "field"
   | "known"
   | "number"
+  | "ordered"
   | "rows"
   | "set"
   | "string"
@@ -114,6 +115,7 @@ const expected: Record<Expectation, string> = {
   known:
     "a boolean that is never unknown (NOT unknown stays unknown, the NULL rows would be dropped): compare with isDistinct/isNotDistinct or test isNull",
   number: "a number",
+  ordered: "a single value that can be sorted (json cannot)",
   rows: "rows",
   set: "a set of rows or values",
   string: "a string",
@@ -183,6 +185,8 @@ const fits = (result: Result, expectation: Expectation): boolean => {
         !result.many &&
         (result.type.scalar === "string" || result.type.scalar === "unknown")
       );
+    case "ordered":
+      return result.kind === "value" && !result.many && result.type.scalar !== "json";
     case "values":
       return result.kind === "value" && result.many;
     case "set":
@@ -213,9 +217,18 @@ const quoteKeys = (keys: readonly (readonly string[])[]) =>
 /** The param types a definition needs, merged across the positions each param is written in. */
 export interface ParamType {
   readonly column?: GraphColumnType;
+  /** A row count (`limit`, `offset`): SQLite reads a negative one as no limit, PostgreSQL refuses it. */
+  readonly count?: true;
   readonly nullable: boolean;
   readonly scalar: Scalar;
 }
+
+/** The position of a `limit` or an `offset` param. */
+const countParam: ParamType = { column: "integer", count: true, nullable: false, scalar: "number" };
+
+/** A node whose rows are cut (`limit`, `offset`): its rows depend on its order. */
+export const isCut = (node: NodeExpr): boolean =>
+  node.limit !== undefined || node.offset !== undefined;
 
 export class Checker {
   readonly issues: GraphIssue[] = [];
@@ -322,11 +335,11 @@ export class Checker {
           });
         }
         if (field.kind === "node") {
-          if (field.limit !== undefined && hops.length > 0) {
+          if (isCut(field) && hops.length > 0) {
             // Its rows would depend on the row before it: that needs LATERAL, left out of v1.
             return this.stop(
               anchor,
-              `'${path}': '${head}' has a limit, it can only start a path in v1`,
+              `'${path}': '${head}' has a limit or an offset, it can only start a path in v1`,
             );
           }
           const rows = this.nodeOf(field, current, id, [...trail, id]);
@@ -524,14 +537,17 @@ export class Checker {
     };
   }
 
-  // Referencing a node depends on its rows: its `from` and its `where`.
+  // Referencing a node depends on its rows: its `from`, its `where`, and its order when it is cut.
   nodeOf(node: NodeExpr, scope: Scope, id: string, trail: readonly string[]): Result {
     const rows = this.nodeScope(node, scope, id, trail);
-    if (rows.kind !== "rows" || node.where === undefined) {
+    if (rows.kind !== "rows") {
       return rows;
     }
-    const where = this.typeOf(node.where, rows.scope, trail);
-    return where.kind === "fail" ? where : rows;
+    const depends = [
+      ...(node.where === undefined ? [] : [node.where]),
+      ...(isCut(node) ? (node.orderBy ?? []).map((item) => item.expr) : []),
+    ];
+    return this.firstFail(depends, rows.scope, trail) ?? rows;
   }
 
   // -------------------------------------------------------------------------
@@ -666,6 +682,7 @@ export class Checker {
     }
     // A value that fits every position: NULL only if every position takes it.
     this.params.set(name, {
+      ...(known.count === true || type.count === true ? { count: true as const } : {}),
       ...(known.column === "integer" || type.column === undefined
         ? known.column === undefined
           ? {}
@@ -781,6 +798,47 @@ export class Checker {
     this.validateFields(node.select, rows.scope, [...at, "select"]);
     if (node.where !== undefined) {
       this.validate(node.where, rows.scope, "boolean", nodeTrail, [...at, "where"]);
+    }
+    node.orderBy?.forEach((item, index) =>
+      this.validate(item.expr, rows.scope, "ordered", nodeTrail, [
+        ...at,
+        "orderBy",
+        index,
+        item.direction,
+      ]),
+    );
+    for (const key of ["limit", "offset"] as const) {
+      const bound = node[key];
+      if (bound !== undefined && typeof bound !== "number") {
+        this.param(bound.param, countParam, [...at, key, "param"]);
+      }
+    }
+    if (node.offset !== undefined) {
+      this.checkOffset(node, rows.scope, [...at, "offset"]);
+    }
+  }
+
+  // Rows with equal sort keys have no order between them: a page boundary could split them anywhere.
+  private checkOffset(node: NodeExpr, scope: Scope, at: Location) {
+    const table = this.table(scope.table);
+    if (table === undefined) {
+      return;
+    }
+    if (table.keys.length === 0) {
+      this.issue(at, `'${scope.table}' has no key: offset needs one to page in a stable order`);
+      return;
+    }
+    // Only the columns sorted on directly count: `"id"` or `"./id"`, not an expression or an alias.
+    const columns = new Set(
+      (node.orderBy ?? []).flatMap(({ expr }) =>
+        expr.kind === "ref" ? [expr.path.replace(/^\.\//, "")] : [],
+      ),
+    );
+    if (!table.keys.some((key) => key.every((name) => columns.has(name)))) {
+      this.issue(
+        at,
+        `offset needs an orderBy that covers a key of '${scope.table}' (${quoteKeys(table.keys)}): rows with equal sort keys would move between pages`,
+      );
     }
   }
 

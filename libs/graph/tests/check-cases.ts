@@ -145,7 +145,132 @@ export const queryCases: readonly (readonly [unknown, readonly (readonly [string
         },
       },
     },
-    [["p.select.n.count", "✗ '$list/$top': '$top' has a limit, it can only start a path in v1"]],
+    [
+      [
+        "p.select.n.count",
+        "✗ '$list/$top': '$top' has a limit or an offset, it can only start a path in v1",
+      ],
+    ],
+  ],
+  [
+    {
+      p: {
+        from: "posts",
+        select: {
+          list: {
+            from: "comments",
+            select: {
+              rest: { from: "comments", offset: 1, orderBy: [{ asc: "id" }], select: { id: "id" } },
+            },
+          },
+          n: { count: "$list/$rest" },
+        },
+      },
+    },
+    [
+      [
+        "p.select.n.count",
+        "✗ '$list/$rest': '$rest' has a limit or an offset, it can only start a path in v1",
+      ],
+    ],
+  ],
+  [
+    { p: { from: "posts", offset: 10, select: { id: "id" } } },
+    [
+      [
+        "p.offset",
+        "✗ offset needs an orderBy that covers a key of 'posts' (\"id\"): rows with equal sort keys would move between pages",
+      ],
+    ],
+  ],
+  [
+    {
+      u: {
+        from: "users",
+        offset: { param: "skip" },
+        orderBy: [{ desc: "first_name" }, { asc: { concat: ["email", { value: "" }] } }],
+        select: { id: "id" },
+      },
+    },
+    [
+      [
+        "u.offset",
+        '✗ offset needs an orderBy that covers a key of \'users\' ("id" | "email"): rows with equal sort keys would move between pages',
+      ],
+    ],
+  ],
+  [
+    { p: { from: "posts", limit: "ten", select: { id: "id" } } },
+    [["p.limit", '✗ limit is a non-negative integer or { param: "..." }']],
+  ],
+  [
+    { p: { from: "posts", order: [{ asc: "id" }], select: { id: "id" } } },
+    [["p.order", "✗ a node holds from, select, where, orderBy, limit and offset, not 'order'"]],
+  ],
+  [
+    { p: { from: "posts", orderBy: { asc: "id" }, select: { id: "id" } } },
+    [["p.orderBy", "✗ orderBy is a list of { asc: ... } or { desc: ... }"]],
+  ],
+  [
+    { p: { from: "posts", orderBy: [{ asc: "id", desc: "likes" }], select: { id: "id" } } },
+    [["p.orderBy.0", "✗ an orderBy item is { asc: ... } or { desc: ... }"]],
+  ],
+  [
+    { p: { from: "posts", orderBy: [{ desc: "comments/id" }], select: { id: "id" } } },
+    [
+      [
+        "p.orderBy.0.desc",
+        "✗ 'comments/id': got a set of number (the path crosses a 'many' relation), expected a single value that can be sorted (json cannot)",
+      ],
+    ],
+  ],
+  [
+    { p: { from: "posts", orderBy: [{ desc: { param: "column" } }], select: { id: "id" } } },
+    [
+      [
+        "p.orderBy.0.desc.param",
+        "✗ cannot infer the type of 'column': write it where a column or an operand gives it a type",
+      ],
+    ],
+  ],
+  [
+    {
+      p: {
+        from: "posts",
+        select: {
+          first: {
+            from: "comments",
+            limit: 1,
+            orderBy: [{ asc: "../$nbFirst" }],
+            select: { id: "id" },
+          },
+          nbFirst: { count: "$first" },
+        },
+      },
+    },
+    [
+      [
+        "p.select.first.orderBy.0.asc",
+        "✗ '../$nbFirst' → '$first': cycle /$p/$first → /$p/$nbFirst → /$p/$first (valid: '../id', '../user_id', '../content', '../likes', '../slug', '../author', '../comments')",
+      ],
+      [
+        "p.select.nbFirst.count",
+        "✗ '$first' → '../$nbFirst': cycle /$p/$nbFirst → /$p/$first → /$p/$nbFirst (valid: 'id', 'user_id', 'content', 'likes', 'slug', 'author', 'comments')",
+      ],
+    ],
+  ],
+  [
+    { n: { count: "nope" }, v: { param: "version" } },
+    [
+      [
+        "n.count",
+        "✗ 'nope': unknown segment 'nope' (a string is a path; a string literal is written { value: \"...\" }) (valid: 'users', 'posts', 'comments', '$v')",
+      ],
+      [
+        "v.param",
+        "✗ cannot infer the type of 'version': write it where a column or an operand gives it a type",
+      ],
+    ],
   ],
   [
     { p: { from: "posts", select: { x: { eq: [{ param: "a" }, { param: "b" }] } } } },

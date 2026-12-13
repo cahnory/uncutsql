@@ -30,14 +30,17 @@ const feed = db.query({
       nbShown: { count: "$comments" },
     },
     where: { gt: ["likes", { param: "minLikes" }] },
+    orderBy: [{ desc: "$nbShown" }, { asc: "id" }], // NULL sorts last, on every database
     limit: 20,
+    offset: { param: "skip" },
   },
+  nbPosts: { count: "posts" }, // a single value, read from the root
 });
-// ResultOf<typeof feed>: { postList: { author: { name: string }; body: string; comments: { body: string }[]; nbShown: number }[] }
-// ParamsOf<typeof feed>: { minLikes: number }
+// ResultOf<typeof feed>: { postList: { author: { name: string }; body: string; comments: { body: string }[]; nbShown: number }[]; nbPosts: number }
+// ParamsOf<typeof feed>: { minLikes: number; skip: number }
 
 const result = await Effect.runPromise(
-  run(sqliteExecutor(new DatabaseSync("app.db")), feed, { minLikes: 10 }),
+  run(sqliteExecutor(new DatabaseSync("app.db")), feed, { minLikes: 10, skip: 0 }),
 );
 ```
 

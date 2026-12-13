@@ -3,12 +3,14 @@
 import { aggregateFns, scalarFns } from "./ast.ts";
 import type {
   AggregateFn,
+  Bound,
   CreateRow,
   Expr,
   GraphIssue,
   Location,
   Mutation,
   NodeExpr,
+  OrderItem,
   Query,
   ScalarFn,
 } from "./ast.ts";
@@ -19,7 +21,8 @@ const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
 const isIn = <T extends string>(list: readonly T[], key: string): key is T =>
   (list as readonly string[]).includes(key);
 
-const nodeKeys = ["from", "limit", "select", "where"];
+const nodeKeys = ["from", "limit", "offset", "orderBy", "select", "where"];
+const nodeKeysText = "from, select, where, orderBy, limit and offset";
 
 class Normalizer {
   readonly issues: GraphIssue[] = [];
@@ -93,30 +96,67 @@ class Normalizer {
   node(value: Readonly<Record<string, unknown>>, at: Location): NodeExpr {
     for (const key of Object.keys(value)) {
       if (!nodeKeys.includes(key)) {
-        this.fail([...at, key], `a node holds from, select, where and limit, not '${key}'`);
+        this.fail([...at, key], `a node holds ${nodeKeysText}, not '${key}'`);
       }
     }
     const from = typeof value["from"] === "string" ? value["from"] : "";
     if (typeof value["from"] !== "string") {
       this.fail([...at, "from"], "from is a path");
     }
-    const { limit } = value;
-    if (
-      limit !== undefined &&
-      !(typeof limit === "number" && Number.isSafeInteger(limit) && limit >= 0)
-    ) {
-      this.fail([...at, "limit"], "limit is a non-negative integer");
-    }
+    const limit = this.bound(value["limit"], [...at, "limit"]);
+    const offset = this.bound(value["offset"], [...at, "offset"]);
+    const orderBy =
+      value["orderBy"] === undefined
+        ? undefined
+        : this.orderBy(value["orderBy"], [...at, "orderBy"]);
     return {
       from,
       kind: "node",
       select:
         value["select"] === undefined ? null : this.fields(value["select"], [...at, "select"]),
-      ...(typeof limit === "number" ? { limit } : {}),
+      ...(limit === undefined ? {} : { limit }),
+      ...(offset === undefined ? {} : { offset }),
+      ...(orderBy === undefined ? {} : { orderBy }),
       ...(value["where"] === undefined
         ? {}
         : { where: this.expr(value["where"], [...at, "where"]) }),
     };
+  }
+
+  /** `limit` and `offset`: a non-negative integer, or a param. */
+  private bound(value: unknown, at: Location): Bound | undefined {
+    if (value === undefined) {
+      return undefined;
+    }
+    if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) {
+      return value;
+    }
+    if (
+      isRecord(value) &&
+      Object.keys(value).length === 1 &&
+      typeof value["param"] === "string" &&
+      value["param"].length > 0
+    ) {
+      return { param: value["param"] };
+    }
+    this.fail(at, `${at.at(-1) as string} is a non-negative integer or { param: "..." }`);
+    return undefined;
+  }
+
+  private orderBy(value: unknown, at: Location): readonly OrderItem[] {
+    if (!Array.isArray(value)) {
+      this.fail(at, "orderBy is a list of { asc: ... } or { desc: ... }");
+      return [];
+    }
+    return value.flatMap((item: unknown, index): OrderItem[] => {
+      const keys = isRecord(item) ? Object.keys(item) : [];
+      const direction = keys[0];
+      if (!isRecord(item) || keys.length !== 1 || (direction !== "asc" && direction !== "desc")) {
+        this.fail([...at, index], "an orderBy item is { asc: ... } or { desc: ... }");
+        return [];
+      }
+      return [{ direction, expr: this.expr(item[direction], [...at, index, direction]) }];
+    });
   }
 
   fields(value: unknown, at: Location): Readonly<Record<string, Expr>> {
@@ -236,15 +276,7 @@ export const normalizeQuery = (
     normalizer.fail([], "a query is an object of nodes");
     return { issues: normalizer.issues, query: {} };
   }
-  const query: Record<string, NodeExpr> = {};
-  for (const [alias, node] of Object.entries(value)) {
-    if (isRecord(node) && "from" in node) {
-      query[alias] = normalizer.node(node, [alias]);
-    } else {
-      normalizer.fail([alias], "a query field is a node: { from, select, where, limit }");
-    }
-  }
-  return { issues: normalizer.issues, query };
+  return { issues: normalizer.issues, query: normalizer.fields(value, []) };
 };
 
 export const normalizeMutation = (

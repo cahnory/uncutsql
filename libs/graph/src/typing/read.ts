@@ -228,9 +228,21 @@ type CycleRows<
 > =
   CyclePath<X["from"], S, T> extends infer R extends Fail<string, unknown>
     ? R
-    : X extends { where: infer W }
-      ? CycleExpr<W, { id: Id; parent: S; root: CRoot<S>; select: SelectOf<X> }, T>
-      : Ok;
+    : CycleEach<Depends<X>, { id: Id; parent: S; root: CRoot<S>; select: SelectOf<X> }, T>;
+
+/** What a node's rows depend on: its `where`, and its sort keys when it is cut. */
+type Depends<X> = [
+  ...(X extends { where: infer W } ? [W] : []),
+  ...(X extends { limit: unknown } | { offset: unknown }
+    ? X extends { orderBy: infer O extends readonly unknown[] }
+      ? OrderExprs<O>
+      : []
+    : []),
+];
+
+type OrderExprs<O extends readonly unknown[]> = {
+  [I in keyof O]: O[I] extends { asc: infer E } | { desc: infer E } ? E : never;
+};
 
 type CycleExpr<X, S extends CScope, T extends string[]> = X extends string
   ? CyclePath<X, S, T>
@@ -385,8 +397,11 @@ type WalkAlias<
   Descended extends boolean,
 > =
   Alias extends StringKey<S["select"]>
-    ? [Descended, S["select"][Alias]] extends [true, { from: string; limit: number }]
-      ? Fail<`'${P}': '$${Alias}' has a limit, it can only start a path in v1`>
+    ? [Descended, S["select"][Alias]] extends [
+        true,
+        { from: string } & ({ limit: unknown } | { offset: unknown }),
+      ]
+      ? Fail<`'${P}': '$${Alias}' has a limit or an offset, it can only start a path in v1`>
       : CycleAt<S, Alias> extends Fail<infer Message, unknown>
         ? Fail<`'${P}' → ${Message}`, Hint<Prefix, S>>
         : S["select"][Alias] extends infer Field
@@ -443,13 +458,13 @@ export type NodeScope<X extends { from: string }, S extends Scope, Id extends st
         : Fail<`'${X["from"]}': 'from' must lead to rows, not to a value`>
     : never;
 
-// Referencing a node depends on its rows: its `from` and its `where`.
+// Referencing a node depends on its rows: its `from`, its `where`, and its order when it is cut.
 type NodeOf<X extends { from: string }, S extends Scope, Id extends string> =
   NodeScope<X, S, Id> extends infer R
     ? R extends Rows<infer Inner extends Scope, boolean, boolean>
-      ? X extends { where: infer W }
-        ? Then<TypeOf<W, Inner>, R>
-        : R
+      ? Depends<X> extends []
+        ? R
+        : Then<FirstFail<Depends<X>, Inner>, R>
       : R
     : never;
 
@@ -570,6 +585,7 @@ export type Expectation =
   | "field"
   | "known"
   | "number"
+  | "ordered"
   | "rows"
   | "set"
   | "string"
@@ -581,6 +597,7 @@ type Expected = {
   field: "a single value or a node";
   known: "a boolean that is never unknown (NOT unknown stays unknown, the NULL rows would be dropped): compare with isDistinct/isNotDistinct or test isNull";
   number: "a number";
+  ordered: "a single value that can be sorted (json cannot)";
   rows: "rows";
   set: "a set of rows or values";
   string: "a string";
@@ -623,17 +640,21 @@ type Fits<R, E extends Expectation> = E extends "field" | "value"
           ? R extends Value<"string" | "unknown", boolean, false, unknown>
             ? true
             : false
-          : E extends "values"
-            ? R extends Value<Scalar, boolean, true, unknown>
+          : E extends "ordered"
+            ? R extends Value<Exclude<Scalar, "json">, boolean, false, unknown>
               ? true
               : false
-            : E extends "set"
-              ? R extends Rows<Scope, true, boolean> | Value<Scalar, boolean, true, unknown>
+            : E extends "values"
+              ? R extends Value<Scalar, boolean, true, unknown>
                 ? true
                 : false
-              : R extends Rows<Scope, boolean, boolean>
-                ? true
-                : false;
+              : E extends "set"
+                ? R extends Rows<Scope, true, boolean> | Value<Scalar, boolean, true, unknown>
+                  ? true
+                  : false
+                : R extends Rows<Scope, boolean, boolean>
+                  ? true
+                  : false;
 
 type MismatchText<R, E extends Expectation> = `got ${Describe<R>}, expected ${Expected[E]}`;
 export type Mismatch<R, E extends Expectation> = `✗ ${MismatchText<R, E>}`;
@@ -726,9 +747,15 @@ type ValidateNode<
                 ? ValidateFields<X[K], Inner>
                 : K extends "where"
                   ? Validate<X[K], Inner, "boolean", NodeTrail>
-                  : K extends "from" | "limit"
-                    ? X[K]
-                    : `✗ a node holds from, select, where and limit, not '${K & string}'`;
+                  : K extends "orderBy"
+                    ? ValidateOrderBy<X[K], Inner, NodeTrail>
+                    : K extends "offset"
+                      ? ValidateOffset<X, Inner>
+                      : K extends "limit"
+                        ? ValidateBound<X[K], K>
+                        : K extends "from"
+                          ? X[K]
+                          : `✗ a node holds from, select, where, orderBy, limit and offset, not '${K & string}'`;
             }
         : {
             [K in keyof X]: K extends "from" ? ValidatePath<X["from"], S, "rows", NodeTrail> : X[K];
@@ -736,6 +763,58 @@ type ValidateNode<
       : never
     : never
   : `✗ got a node, expected ${Expected[E]}`;
+
+type ValidateBound<B, K extends string> = B extends number | { param: string }
+  ? B
+  : `✗ ${K} is a non-negative integer or { param: "..." }`;
+
+type KeyTexts<Keys> = {
+  [I in keyof Keys]: Keys[I] extends readonly string[] ? `"${Join<Keys[I], ", ">}"` : never;
+};
+/** The keys of a table as messages list them: `"id" | "email"`. */
+export type KeysText<Keys> =
+  KeyTexts<Keys> extends infer Texts extends readonly string[] ? Join<Texts, " | "> : never;
+
+/** The columns an orderBy sorts on directly: `"id"` or `"./id"`, not an expression or an alias. */
+type OrderColumns<O> = O extends readonly unknown[]
+  ? {
+      [I in keyof O]: O[I] extends { asc: infer E } | { desc: infer E }
+        ? E extends `./${infer C}`
+          ? C
+          : E extends string
+            ? E
+            : never
+        : never;
+    }[number]
+  : never;
+
+type CoversKey<Keys, Columns> = {
+  [I in keyof Keys]: Keys[I] extends readonly string[]
+    ? [Keys[I][number]] extends [Columns]
+      ? true
+      : false
+    : false;
+};
+
+// Rows with equal sort keys have no order between them: a page boundary could split them anywhere.
+type ValidateOffset<X, S extends Scope> =
+  TableOf<S> extends { keys: infer Keys extends readonly (readonly string[])[] }
+    ? Keys extends readonly []
+      ? `✗ '${S["table"] & string}' has no key: offset needs one to page in a stable order`
+      : true extends CoversKey<Keys, OrderColumns<X extends { orderBy: infer O } ? O : []>>[number]
+        ? ValidateBound<X["offset" & keyof X], "offset">
+        : `✗ offset needs an orderBy that covers a key of '${S["table"] & string}' (${KeysText<Keys>}): rows with equal sort keys would move between pages`
+    : ValidateBound<X["offset" & keyof X], "offset">;
+
+type ValidateOrderBy<O, S extends Scope, T extends string[]> = O extends readonly unknown[]
+  ? { [I in keyof O]: ValidateOrderItem<O[I], S, T> }
+  : "✗ orderBy is a list of { asc: ... } or { desc: ... }";
+
+type ValidateOrderItem<X, S extends Scope, T extends string[]> = [keyof X] extends ["asc"]
+  ? { [K in keyof X]: Validate<X[K], S, "ordered", T> }
+  : [keyof X] extends ["desc"]
+    ? { [K in keyof X]: Validate<X[K], S, "ordered", T> }
+    : "✗ an orderBy item is { asc: ... } or { desc: ... }";
 
 export type ValidateFields<Sel, Inner extends Scope> = {
   [F in keyof Sel]: Validate<
@@ -909,17 +988,9 @@ export type SelectResult<Sel, S extends Scope> = {
   -readonly [K in keyof Sel]: ResultOfField<Sel[K], S, AliasId<S, K & string>>;
 };
 
-type RootId<K> = `/$${K & string}`;
+export type ValidateQuery<DB extends GraphSchema, Q> = ValidateFields<Q, QueryScope<DB, Q>>;
 
-export type ValidateQuery<DB extends GraphSchema, Q> = {
-  [K in keyof Q]: Q[K] extends { from: string }
-    ? Validate<Q[K], QueryScope<DB, Q>, "field", [RootId<K>], never, RootId<K>>
-    : "✗ a query field is a node: { from, select, where, limit }";
-};
-
-export type QueryResult<DB extends GraphSchema, Q> = {
-  -readonly [K in keyof Q]: ResultOfField<Q[K], QueryScope<DB, Q>, RootId<K>>;
-};
+export type QueryResult<DB extends GraphSchema, Q> = SelectResult<Q, QueryScope<DB, Q>>;
 
 // ---------------------------------------------------------------------------
 // Union to tuple, for messages that list keys.

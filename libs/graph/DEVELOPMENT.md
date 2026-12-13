@@ -22,7 +22,21 @@ SQLite and PostgreSQL.
 
 - **A string is always a path.** Literals are numbers, booleans, `null` and `{ value: "..." }`; a
   value given at run time is `{ param: "name" }`.
-- **An object holds one operator key**, except a node (`{ from, select, where, limit }`).
+- **An object holds one operator key**, except a node
+  (`{ from, select, where, orderBy, limit, offset }`).
+- A query is an object of fields read from the root: nodes, or single values
+  (`nbPosts: { count: "posts" }`).
+- **Order and pages.** `orderBy` lists `{ asc: expr }` or `{ desc: expr }`: a single value of the
+  node's row (a column, a `$alias`, an expression), never json. NULL sorts last in both directions
+  on both databases (written `NULLS LAST`: SQLite puts it first by default). Strings sort by the
+  database's collation (SQLite `BINARY`, PostgreSQL the column's), as comparisons already do.
+  `limit` and `offset` are non-negative integers or params; a count param is refused when negative
+  (SQLite reads it as no limit, PostgreSQL fails). `offset` needs an `orderBy` that sorts on every
+  column of a key of the node's table, written as columns (`"id"`, `"./id"`; an expression or an
+  alias does not count): rows with equal sort keys have no order between them, and would move
+  between pages (on PostgreSQL the order of ties follows the plan; SQLite's rowid order hides it in
+  tests). `limit` alone needs nothing: "the first N by this order", ties included, or one row, any
+  row, are legitimate reads.
 - Path segments: `name` (column or relation), `$alias` (a field of the selection), `.` (current
   row, optional), `..` (parent row, only at the start), leading `/` (the root: tables), `~new` (the
   row proposed to an upsert, only in `onConflict.set`). `..` and a `one` relation give one value,
@@ -83,8 +97,11 @@ Decisions that keep the types fast and correct:
 A node is a correlated subquery that aggregates its rows as JSON (SQLite `json_group_array` /
 `json_object`, PostgreSQL `json_agg` / `json_build_object`); the root is one `SELECT` of one JSON
 object. A path is a chain of `FROM` items from the row it starts at; a `$alias` that names a value is
-inlined where it is defined, one that names a node gives its rows (its `from`, `where` and `limit`:
-a limited node becomes a derived table). SQLite loses the JSON subtype across a subquery, so nested
+inlined where it is defined, one that names a node gives its rows (its `from` and `where`; a node
+cut by `limit` or `offset` becomes a derived table, sorted by its `orderBy`). A JSON aggregate keeps
+no order from its subquery: the sort keys are selected next to each row object and read again by the
+aggregate's own `ORDER BY` (`json_agg(o ORDER BY ...)`, SQLite 3.44+). A sort key is recomputed
+there even when it names a selected `$alias`. SQLite loses the JSON subtype across a subquery, so nested
 JSON is wrapped in `json(...)`; its booleans come back as 0 or 1 and are decoded from the result
 shape. PostgreSQL decimals are read as text. Literals are written in the SQL (strings escaped, NUL
 refused); params are placeholders, numbered in the order of the final text, and cast in
@@ -106,17 +123,26 @@ create or an update reads the written rows back by their first key, with the rea
   the native test uses the shared embedded server (`UNCUTSQL_POSTGRES=off` skips it).
 - `api.test.ts`: `graph(schema)` and `run`, typed and dynamic.
 
+## To optimize
+
+- A sort key that names a selected `$alias` (`orderBy: [{ desc: "$nbComments" }]`) is compiled
+  again next to the row object, so the value is computed twice per row. Reuse it instead: select
+  the row object's fields as columns of the rows' subquery and build the object above it, or read
+  the key back from the object (`o->>'nbComments'`, with its type restored).
+
 ## Left out of v1
 
 - Several steps in one mutation, a read that feeds a write (`INSERT ... SELECT`, `$step` targets).
 - `~old` in the `select` of an update (needs PostgreSQL 18 `RETURNING old.*`), locks, protection
   against write skew.
 - Nested writes in an update, creation through a `one` relation, `onConflict` on nested rows.
-- `Row | null` from a `where` that fixes a whole key; `orderBy`.
+- `Row | null` from a `where` that fixes a whole key.
 - A set of values as a field (`"comments/message"` read as `string[]`), a node without `select` as
   a field.
 - Column types come from the semantic model's declared domain, not yet from the
   `@uncutsql/typescript` profiles: a non-STRICT SQLite `BOOLEAN` is a number. PostgreSQL `bigint`
   values (and `count`) come back through JSON as numbers.
-- A node with a `limit` only starts a path: reached after another hop (`$a/$limited`), its rows
-  would depend on the row before it, which needs `LATERAL`. It is refused.
+- A node with a `limit` or an `offset` only starts a path: reached after another hop
+  (`$a/$limited`), its rows would depend on the row before it, which needs `LATERAL`. It is
+  refused. Its sort keys are part of its rows: a cycle through them is refused like one through a
+  `where`.
