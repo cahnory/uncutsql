@@ -54,6 +54,34 @@ db.query({
 // ✗ neq on a nullable operand is unknown for NULL, those rows never match: use { isDistinct: [...] }
 ```
 
+## Reads
+
+```ts
+db.query({
+  // A where that fixes a key gives one row or null: { id: number; commentIds: number[] } | null
+  post: {
+    from: "posts",
+    select: { id: "id", commentIds: "comments/id" }, // a set of values is an array
+    where: { eq: ["id", { param: "id" }] },
+  },
+  authors: {
+    from: "users",
+    select: { name: "first_name" },
+    where: {
+      and: [
+        { in: ["id", { param: "ids" }] }, // ids: readonly number[]
+        { exists: "posts" },
+        { startsWith: ["first_name", { param: "prefix" }] }, // exact and case-sensitive
+      ],
+    },
+  },
+});
+```
+
+There is no `like`: its case folding and escapes differ between SQLite and PostgreSQL. A result is
+never rounded: decimals are strings, and an integer that a `number` cannot hold exactly fails the
+read instead of coming back wrong.
+
 ## The schema comes from the SQL
 
 `graphSchemaFromSql(dialect, sql)` replays a schema (or migrations in order) with a dialect and
@@ -62,6 +90,10 @@ per side of each foreign key. The side that holds the key is named by its constr
 (`CONSTRAINT author FOREIGN KEY (user_id) ...` gives `author`), or by its column without `_id`; the
 other side by the table that holds the key. `renderGraphSchemaModule(schema)` writes it as the
 TypeScript module that `graph(schema)` types its definitions from.
+
+`graphSchemaFromSql(dialect, sql, { typescript: profile })` applies a
+[@uncutsql/typescript](../typescript/README.md) profile, the one the generators use: integers as
+`bigint`, timestamps as `Date`, branded keys, literal unions. Results and params follow it.
 
 ## Writes
 
