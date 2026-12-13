@@ -101,8 +101,9 @@ To apply those migrations, also install
   column, and `TYPE` without `USING` when PostgreSQL has no cast (casts of extension types are not
   known yet) or while a view, generated column or trigger uses the column. Existing rows are not
   checked. `RESTART` changes the sequence's position, which is data: nothing in the schema changes.
-  `SET SEQUENCE NAME` fails as in PostgreSQL. A schema-qualified `SEQUENCE NAME`, and the `LOGGED` and
-  `UNLOGGED` identity options, are not supported yet. A table or column rename keeps the identity
+  `SET SEQUENCE NAME` fails as in PostgreSQL. The identity options also take `LOGGED` and `UNLOGGED`
+  (the sequence's persistence, the table's when omitted) and a `SEQUENCE NAME` qualified with the
+  table's schema (another schema fails as in PostgreSQL). A table or column rename keeps the identity
   sequence's name, as PostgreSQL does, and a generated rename of either also renames the sequence
   (`ALTER SEQUENCE … RENAME TO`) to the name the schema declares. Other `ALTER COLUMN` actions are
   not supported yet. `DROP EXPRESSION IF
@@ -195,8 +196,12 @@ To apply those migrations, also install
   **`DROP SEQUENCE a [, …] RESTRICT`**. They apply where they are written. Options change the
   sequence as PostgreSQL does and are checked as in `CREATE SEQUENCE`; a renamed sequence is renamed
   in the defaults and views that use it. A drop is refused (`DependentObject`) while a default or a
-  view uses the sequence, and a list applies whole or not at all. `RESTART`, `SET SCHEMA`,
-  `OWNER TO`, `IF EXISTS`, several actions, `CASCADE` and `DROP SEQUENCE` without `RESTRICT` are
+  view uses the sequence, and a list applies whole or not at all. `ALTER SEQUENCE [IF EXISTS] …
+  SET LOGGED | UNLOGGED` and `SET SCHEMA` are accepted too; `SET SCHEMA` only for a sequence no
+  column owns (an identity or owned sequence stays in its table's schema, as PostgreSQL requires).
+  `generate` writes a persistence change in place (`ALTER SEQUENCE … SET LOGGED | UNLOGGED`), and
+  drops and re-creates an unowned sequence that moved schema, with the `SequenceDataLoss` warning.
+  `RESTART`, `OWNER TO`, several actions, `CASCADE` and `DROP SEQUENCE` without `RESTRICT` are
   not supported yet.
 - **`DROP FUNCTION f(type, …) [, …] RESTRICT`**, each function named by its input argument types.
   It is refused (`DependentObject`) while a trigger, default, check, generated column, index or view

@@ -2944,7 +2944,10 @@ creates a sequence gives it that persistence yet). A sequence no column owns tha
 and create with `SequenceDataLoss`. Down migrations use the same rules. Fixtures `identity-unlogged-create`,
 `identity-unlogged-add`, `identity-persistence-change` (`migrations`) and `identity-unlogged-table`,
 `sequence-unlogged`, `serial-unlogged-table` (`migrations-driver-pending`: the driver reads neither
-unlogged tables nor unlogged sequences that are not identities'), applied natively up and down. A changed
+unlogged tables nor unlogged sequences that are not identities'), applied natively up and down. The driver
+(PGT-04-12) reads `relpersistence` of each identity sequence into `sequencePersistence` (absent when logged,
+as the table is: unlogged tables are refused), so the fingerprint shows it; an unlogged sequence that no
+identity owns stays refused. Native round trip: `libs/postgresql-driver/tests/native.test.ts`. A changed
 `sequenceName` of a kept identity is `ALTER SEQUENCE [schema.]old RENAME TO new`, in phase 8 after the
 table, column and owned-sequence renames (`identityRenameOps` in `migration/lower.ts`), up and down.
 This changes the output of a table or column rename of an identity column on purpose: it renames the

@@ -204,7 +204,7 @@ const queries = (scope: readonly string[]) => ({
           AND dep.refclassid = 'pg_class'::regclass AND dep.deptype = 'n' AND sc.relkind = 'S'
           AND pg_get_expr(d.adbin, d.adrelid)
             = format('nextval(%L::regclass)', sc.oid::regclass::text)) AS "nextval",
-      s."sequenceName", s.seqstart::text AS start, s.seqincrement::text AS increment,
+      s."sequenceName", s."sequencePersistence", s.seqstart::text AS start, s.seqincrement::text AS increment,
       s.seqmin::text AS "minValue",
       s.seqmax::text AS "maxValue", s.seqcache::text AS cache, s.seqcycle AS cycle,
       CASE NULLIF(a.attstorage, ty.typstorage) WHEN 'p' THEN 'PLAIN' WHEN 'e' THEN 'EXTERNAL'
@@ -225,7 +225,7 @@ const queries = (scope: readonly string[]) => ({
     LEFT JOIN pg_constraint nn ON nn.conrelid = a.attrelid AND nn.contype = 'n'
       AND nn.conkey[1] = a.attnum
     LEFT JOIN LATERAL (
-      SELECT seq.*, sc.relname AS "sequenceName"
+      SELECT seq.*, sc.relname AS "sequenceName", sc.relpersistence AS "sequencePersistence"
       FROM pg_depend dep
       JOIN pg_sequence seq ON seq.seqrelid = dep.objid
       JOIN pg_class sc ON sc.oid = seq.seqrelid
@@ -939,6 +939,9 @@ const identityProperties = (row: Row, type: DataType): Record<string, SchemaValu
     ...(row["sequenceName"] === identitySequenceName(text(row["table"]), text(row["name"]))
       ? {}
       : { sequenceName: text(row["sequenceName"]) }),
+    // ADR 0056 Decision 2.9: absent when it equals the table's persistence. A table that is not
+    // logged is refused, so the table's persistence is logged here.
+    ...(row["sequencePersistence"] === "u" ? { sequencePersistence: "unlogged" } : {}),
   });
 
 const sequenceKey = (schema: unknown, name: unknown): string =>
