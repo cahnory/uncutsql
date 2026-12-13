@@ -1624,6 +1624,23 @@ export const lowerMigration = (
         table: TableIdentity,
         action: Extract<MigrationOperation, { _tag: "AlterTable" }>["action"],
       ): MigrationOperation => ({ _tag: "AlterTable", action, table });
+      /** `ADD [CONSTRAINT n] NOT NULL column`, which carries NOT VALID and NO INHERIT. */
+      const addNotNull = (
+        table: TableIdentity,
+        column: string,
+        constraintName: string,
+        flags: { readonly noInherit: boolean; readonly notValid: boolean },
+      ): MigrationOperation =>
+        on(table, {
+          _tag: "AddConstraint",
+          constraint: {
+            _tag: "NotNull",
+            column,
+            ...(constraintName === notNullName(table.name, column) ? {} : { name: constraintName }),
+            ...(flags.noInherit ? { noInherit: true as const } : {}),
+            ...(flags.notValid ? { notValid: true as const } : {}),
+          },
+        });
       const report = (code: MigrationDiagnostic["code"], message: string, column?: string) =>
         diagnostics.push({
           code,
@@ -2324,8 +2341,20 @@ export const lowerMigration = (
         if (!wasNotNull && isNotNull) {
           // After a released generation is restored, which the NOT NULL check needs.
           const target = releasedGenerations.has(pair.before.name) ? additions : nulls;
-          target.push(...setNotNull(newId, name, targetNotNull));
-          if (!releasedNotNulls.has(pair.before.name)) {
+          const wantedNotNull = findKind(pair.after, "NotNull");
+          const wantedNotValid = wantedNotNull?.properties["notValid"] === true;
+          const wantedNoInherit = wantedNotNull?.properties["noInherit"] === true;
+          if (wantedNotValid || wantedNoInherit) {
+            target.push(
+              addNotNull(newId, name, targetNotNull ?? notNullName(newId.name, name), {
+                noInherit: wantedNoInherit,
+                notValid: wantedNotValid,
+              }),
+            );
+          } else {
+            target.push(...setNotNull(newId, name, targetNotNull));
+          }
+          if (!wantedNotValid && !releasedNotNulls.has(pair.before.name)) {
             alterationWarnings.push({
               code: "RowsMayFail",
               column: name,
@@ -2361,17 +2390,9 @@ export const lowerMigration = (
               // A valid constraint cannot become not valid: it is dropped and added again.
               nulls.push(
                 on(newId, { _tag: "DropNotNull", column: name }),
-                on(newId, {
-                  _tag: "AddConstraint",
-                  constraint: {
-                    _tag: "NotNull",
-                    column: name,
-                    ...(constraintName === notNullName(newId.name, name)
-                      ? {}
-                      : { name: constraintName }),
-                    ...(flag(wanted, "noInherit") ? { noInherit: true as const } : {}),
-                    notValid: true,
-                  },
+                addNotNull(newId, name, constraintName, {
+                  noInherit: flag(wanted, "noInherit"),
+                  notValid: true,
                 }),
               );
             } else {
@@ -2919,8 +2940,31 @@ export const lowerMigration = (
               }),
             );
           }
+          // NOT VALID cannot be written inside a column definition: ADD CONSTRAINT follows.
+          const addedNotNull = findKind(column, "NotNull");
+          const addedNotValid = addedNotNull?.properties["notValid"] === true;
+          const addedNoInherit = addedNotNull?.properties["noInherit"] === true;
+          if (addedNotValid && !phased) {
+            written = {
+              ...written,
+              constraints: written.constraints.filter((item) => item.kind !== "NotNull"),
+            };
+          }
           const definition = yield* columnSyntax(written);
           const addition = on(newId, { _tag: "AddColumn", column: definition });
+          if (addedNotValid && !phased) {
+            additions.push(
+              addNotNull(
+                newId,
+                column.name,
+                resolvedNotNull(afterNames, column.name) ?? notNullName(newId.name, column.name),
+                {
+                  noInherit: addedNoInherit,
+                  notValid: true,
+                },
+              ),
+            );
+          }
           columnProperties.push(
             ...columnPropertyChanges(undefined, column, false).map((action) => on(newId, action)),
           );
@@ -2964,9 +3008,22 @@ export const lowerMigration = (
             const identity = findKind(column, "Identity");
             if (notNullOf(column, afterKeys) && (identity === undefined || copy !== undefined)) {
               (tail.size ? tailRestrictions : nulls).push(
-                ...setNotNull(newId, column.name, resolvedNotNull(afterNames, column.name)),
+                ...(addedNotValid || addedNoInherit
+                  ? [
+                      addNotNull(
+                        newId,
+                        column.name,
+                        resolvedNotNull(afterNames, column.name) ??
+                          notNullName(newId.name, column.name),
+                        { noInherit: addedNoInherit, notValid: addedNotValid },
+                      ),
+                    ]
+                  : setNotNull(newId, column.name, resolvedNotNull(afterNames, column.name))),
               );
-              if (copy === undefined || (!restoresOrder && !notNullOf(copy.renamed, beforeKeys))) {
+              if (
+                !addedNotValid &&
+                (copy === undefined || (!restoresOrder && !notNullOf(copy.renamed, beforeKeys)))
+              ) {
                 warnings.push({
                   code: "RowsMayFail",
                   column: column.name,
@@ -3022,6 +3079,7 @@ export const lowerMigration = (
           }
           if (
             !phased &&
+            !addedNotValid &&
             notNullOf(column, afterKeys) &&
             ["Default", "Identity", "Generated"].every(
               (kind) => findKind(column, kind) === undefined,

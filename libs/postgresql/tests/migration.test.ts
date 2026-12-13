@@ -2417,3 +2417,30 @@ test("validity, enforcement, deferrability and NO INHERIT change in place; a val
     ],
   );
 });
+
+test("an added NOT NULL with NOT VALID or NO INHERIT is ADD CONSTRAINT and warns only when it is validated", () => {
+  const before = "CREATE TABLE t (id integer, b integer);";
+  const notValid = `${before} ALTER TABLE t ADD CONSTRAINT t_b_not_null NOT NULL b NOT VALID;`;
+  const kept = sqlOf(before, notValid);
+  assert.deepEqual(statements(kept), ["ALTER TABLE public.t ADD NOT NULL b NOT VALID;"]);
+  assert.doesNotMatch(kept, /WARNING/);
+  const plain = sqlOf(before, "CREATE TABLE t (id integer, b integer NOT NULL);");
+  assert.deepEqual(statements(plain), ["ALTER TABLE public.t ALTER COLUMN b SET NOT NULL;"]);
+  assert.match(plain, /WARNING/);
+  assert.deepEqual(
+    statements(sqlOf(before, "CREATE TABLE t (id integer, b integer NOT NULL NO INHERIT);")),
+    ["ALTER TABLE public.t ADD NOT NULL b NO INHERIT;"],
+  );
+  assert.deepEqual(
+    statements(
+      sqlOf(
+        "CREATE TABLE t (id integer);",
+        "CREATE TABLE t (id integer, c integer); ALTER TABLE t ADD CONSTRAINT t_c_not_null NOT NULL c NOT VALID;",
+      ),
+    ),
+    [
+      "ALTER TABLE public.t ADD COLUMN c INTEGER;",
+      "ALTER TABLE public.t ADD NOT NULL c NOT VALID;",
+    ],
+  );
+});
