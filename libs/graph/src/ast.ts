@@ -36,6 +36,10 @@ export type Expr =
   | { readonly items: readonly Expr[]; readonly kind: "list" }
   | NodeExpr;
 
+/** A divisor written as a number other than zero: the division never gives NULL for it. */
+export const isNonZero = (expr: Expr): boolean =>
+  expr.kind === "value" && typeof expr.value === "number" && expr.value !== 0;
+
 /** A row count (`limit`, `offset`): a literal, or a param given at run time. */
 export type Bound = number | { readonly param: string };
 

@@ -33,8 +33,12 @@ SQLite and PostgreSQL.
   for rows without a key), so the same on both engines whatever their collations.
 - **Order and pages.** `orderBy` lists `{ asc: expr }` or `{ desc: expr }`: a single value of the
   node's row (a column, a `$alias`, an expression), never json. NULL sorts last in both directions
-  on both databases (written `NULLS LAST`: SQLite puts it first by default). Strings sort by the
-  database's collation (SQLite `BINARY`, PostgreSQL the column's), as comparisons already do.
+  on both databases (written `NULLS LAST`: SQLite puts it first by default). The key of the
+  node's table always comes after the written keys: rows the orderBy leaves equal, or all of them
+  without an orderBy, come in key order on every database (a key-less table keeps the engine's
+  order). Strings sort by the database's collation (SQLite `BINARY`, PostgreSQL the column's), as
+  ranges and min/max do; a definition that targets several dialects sorts and compares them by
+  their bytes instead (see Dialects and targets).
   `limit` and `offset` are non-negative integers or params; a count param is refused when negative
   (SQLite reads it as no limit, PostgreSQL fails). `offset` needs an `orderBy` that sorts on every
   column of a key of the node's table, written as columns (`"id"`, `"./id"`; an expression or an
@@ -47,7 +51,9 @@ SQLite and PostgreSQL.
   row proposed to an upsert, only in `onConflict.set`). `..` and a `one` relation give one value,
   nullable if the relation is; a `many` relation or `/` give a set.
 - Operators: comparisons `eq neq lt lte gt gte`, NULL-safe `isDistinct isNotDistinct`, logic
-  `isNull and or not`, values `concat add sub mul div coalesce required`, aggregates
+  `isNull and or not`, values `concat add sub mul div coalesce required` (`div` gives NULL by
+  zero, so it is nullable unless every divisor is a number other than zero; integers divide
+  whole; a boolean reads `true`/`false` in a `concat`), aggregates
   `count sum min max`, `exists` (rows: compiled `EXISTS`, never unknown), membership `in`, text
   tests `startsWith endsWith contains`.
 - `in: [value, set]`: the set is a list (`[1, { param: "a" }]`, empty is false, `null` refused as in
@@ -197,13 +203,32 @@ the types and at runtime. A definition stays a value, bound to no connection: th
 when the schema is generated, the connection when the definition runs.
 
 Portability is only claimed between the dialects the graph compiles for, never for SQL at large.
+The grammar was audited for parts that compile on both but give different results; each one found
+is normalized, and `tests/portability.ts` runs them on both databases (PostgreSQL with an ICU
+collation, as a database created with a locale has):
+
+- the order of rows without an orderBy, and of ties: the key comes last (on every target);
+- a division by zero: NULL on both (PostgreSQL fails the statement), typed nullable;
+- a boolean in a `concat`: `true`/`false` (SQLite writes 1/0);
+- text order: sorts, ranges (`lt lte gt gte`), `min`/`max` and value sets follow each database's
+  collation. Across several targets they use the bytes (`COLLATE BINARY`, `COLLATE "C"`): the same
+  order everywhere, but a PostgreSQL index of the column's collation no longer serves them.
+  Equality needs nothing: a deterministic collation compares bytes. One target keeps its
+  database's order, the one its users expect.
+
+Agreed as they are: integer division (truncated on both), text tests, `in`, `coalesce`, NULL in a
+`concat`, sums and their empty sets, NULLS LAST.
+
 What is left to make it hold:
 
-- an audit of the grammar for parts that compile on both but give different results (collations
-  and case, integer division, date representation, JSON order), each normalized or refused, with a
-  scenario on both databases;
+- a real or a decimal in a `concat`: each engine writes it its own way (`1.0` and `1`,
+  `0.33333333333333332` and `0.3333333333333333`, `1.0e+20` and `1e+20`);
 - the schema: it is replayed from one dialect, and a column can differ between dialects (an SQLite
-  `INTEGER` is 64-bit). Checking that the schemas of each target agree is a step of its own;
+  `INTEGER` is 64-bit, and a product beyond PostgreSQL's `integer` fails there). SQLite also gives
+  `BOOLEAN`, `TIMESTAMP`, `DATE` and `NUMERIC` columns a number type (their affinity), where
+  PostgreSQL has booleans, timestamps (read as `2024-01-02T09:00:00`, where SQLite gives the text
+  it holds), dates and decimals. Checking that the schemas of each target agree is a step of its
+  own;
 - the first part specific to a dialect: it declares the dialects it runs on, and the checker, the
   types and the completions offer it only when every target does.
 
@@ -216,6 +241,8 @@ What is left to make it hold:
   (compile-only, run by `check:types`).
 - `sqlite.test.ts`, `postgresql.native.test.ts`: one scenario (`scenarios.ts`) on both databases;
   the native test uses the shared embedded server (`UNCUTSQL_POSTGRES=off` skips it).
+- `portability.ts`: the parts of the grammar each database would run its own way give the same
+  results on both (from `sqlite.test.ts` and `postgresql.native.test.ts`).
 - `api.test.ts`: `graph(schema)`, `run` and `connect`, typed and dynamic; the targets.
 
 ## To optimize

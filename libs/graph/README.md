@@ -77,7 +77,9 @@ db.query({
 });
 ```
 
-There is no `like`: its case folding and escapes differ between SQLite and PostgreSQL. A result is
+Rows come in key order unless an orderBy says otherwise, and the key breaks its ties. A division
+by zero gives `null`. There is no `like`: its case folding and escapes differ between SQLite and
+PostgreSQL. A result is
 never rounded: decimals are strings, and an integer that a `number` cannot hold exactly fails the
 read instead of coming back wrong.
 
@@ -90,7 +92,8 @@ without a database. `run(executor, definition, params)` runs it on any executor;
 The schema records the dialect it is replayed from, and its definitions run only on an executor of
 that dialect: running a SQLite schema on PostgreSQL is refused by the types, and by `run`.
 `graph(schema, { targets: ["sqlite", "postgresql"] })` names more dialects, to change dialect over
-time or by environment: the definitions then run on each of them. Every part of the grammar
+time or by environment: the definitions then run on each of them, and text sorts and compares by
+its bytes on every one (a PostgreSQL index of the column's collation no longer serves those sorts). Every part of the grammar
 compiles for both today; a part specific to one dialect will only be offered when the targets allow
 it. The targets cover the definitions, not the schema: it stays the one replayed from
 its dialect's SQL, and a column can differ between dialects (an SQLite `INTEGER` is 64-bit).

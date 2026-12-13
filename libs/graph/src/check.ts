@@ -1,7 +1,7 @@
 // The checker: resolves paths, types expressions and reports what is wrong, with the messages the
 // types show. It is the runtime twin of `types/`: a definition built dynamically is only checked
 // here. The compiler reuses its resolution (`Checker.resolve`, `Checker.typeOf`).
-import { arithmetics, comparisons, nullSafeComparisons, textTests } from "./ast.ts";
+import { arithmetics, comparisons, isNonZero, nullSafeComparisons, textTests } from "./ast.ts";
 import type {
   Create,
   CreateRow,
@@ -733,7 +733,9 @@ export class Checker {
       return single({ nullable: this.anyNull(args, scope, trail), scalar: "string" });
     }
     if (isIn(arithmetics, fn)) {
-      return single({ nullable: this.anyNull(args, scope, trail), scalar: "number" });
+      // A division by zero gives NULL: a divisor other than a literal may be zero.
+      const byZero = fn === "div" && args.slice(1).some((arg) => !isNonZero(arg));
+      return single({ nullable: byZero || this.anyNull(args, scope, trail), scalar: "number" });
     }
     const types = args.map((arg) => this.typeOf(arg, scope, trail));
     const first = types.find(

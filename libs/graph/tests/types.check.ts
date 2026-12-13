@@ -259,6 +259,24 @@ assertType<Equal<ResultOf<typeof like>, { likes: number }[]>>();
 const purge = db.mutation({ delete: "comments", where: { eq: ["post_id", { param: "postId" }] } });
 assertType<Equal<ResultOf<typeof purge>, number>>();
 
+// A division gives NULL by zero: only a divisor written as a number other than zero rules it out.
+const ratios = db.query({
+  p: {
+    from: "posts",
+    select: {
+      byZero: { div: ["likes", 0] },
+      half: { div: ["likes", 2] },
+      perPost: { div: ["likes", "id"] },
+    },
+  },
+});
+assertType<
+  Equal<
+    ResultOf<typeof ratios>,
+    { p: { byZero: number | null; half: number; perPost: number | null }[] }
+  >
+>();
+
 // `run` takes the params of the definition and gives its result.
 declare const executor: GraphExecutor<"sqlite">;
 const liked = run(executor, like, { postId: 1 });

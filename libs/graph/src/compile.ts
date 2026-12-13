@@ -1,7 +1,7 @@
 // Checked definitions → SQL. A node is a correlated subquery that aggregates its rows as JSON; a
 // path is a chain of joins from the row it starts at; a `$alias` that names a value is inlined
 // where it is defined. Literals are written in the SQL, params are placeholders.
-import { comparisons, textTests } from "./ast.ts";
+import { comparisons, isNonZero, textTests } from "./ast.ts";
 import type { arithmetics, Bound, Expr, NodeExpr, Query, ScalarFn } from "./ast.ts";
 import { isCut } from "./check.ts";
 import type { Checker, Hop, ParamType, Resolution, Result, Scope, ValueType } from "./check.ts";
@@ -97,11 +97,47 @@ export class Compiler {
   readonly checker: Checker;
   readonly dialect: SqlDialect;
   private readonly paramTypes: ReadonlyMap<string, ParamType>;
+  /** The definition targets several dialects: text is ordered by its bytes on each of them. */
+  private readonly portable: boolean;
 
-  constructor(checker: Checker, dialect: SqlDialect, paramTypes: ReadonlyMap<string, ParamType>) {
+  constructor(
+    checker: Checker,
+    dialect: SqlDialect,
+    paramTypes: ReadonlyMap<string, ParamType>,
+    targets: readonly SqlDialect[],
+  ) {
     this.checker = checker;
     this.dialect = dialect;
     this.paramTypes = paramTypes;
+    this.portable = targets.length > 1;
+  }
+
+  /**
+   * Text where its order matters (sorts, ranges, min and max). Each database orders it by its own
+   * collation: across targets, by its bytes, which SQLite's BINARY and PostgreSQL's "C" agree on.
+   * Equality needs none: a deterministic collation compares bytes.
+   */
+  private ordered(sql: string, text: boolean): string {
+    return !this.portable || !text
+      ? sql
+      : `${sql} COLLATE ${this.dialect === "sqlite" ? "BINARY" : '"C"'}`;
+  }
+
+  /** Text, or a string of another column type (a date, a time): those take no collation. */
+  private textOf(expr: Expr, scope: Scope): "other" | "text" | undefined {
+    const type = this.checker.typeOf(expr, scope, []);
+    if (type.kind !== "value" || type.type.scalar !== "string") {
+      return undefined;
+    }
+    return type.type.column === undefined || type.type.column === "text" ? "text" : "other";
+  }
+
+  private isText(expr: Expr, scope: Scope): boolean {
+    return this.textOf(expr, scope) === "text";
+  }
+
+  private isTextColumn(table: string | null, column: string): boolean {
+    return this.checker.schema.tables[table ?? ""]?.columns[column]?.type === "text";
   }
 
   /** Numbers the placeholders in the order they appear in `sql`. */
@@ -243,16 +279,37 @@ export class Compiler {
     if (node.where !== undefined && inner.kind === "rows") {
       conds.push(this.expr(node.where, inner.scope, innerEnv));
     }
-    // A literal sorts nothing, and a bare integer in ORDER BY would name an output column.
-    const order = () =>
-      inner.kind !== "rows"
-        ? []
-        : (node.orderBy ?? [])
-            .filter((item) => item.expr.kind !== "value")
-            .map((item): Key => ({
-              direction: item.direction === "asc" ? "ASC" : "DESC",
-              sql: this.expr(item.expr, inner.scope, innerEnv),
-            }));
+    // A literal sorts nothing, and a bare integer in ORDER BY would name an output column. The key
+    // of the rows comes last: rows the orderBy leaves equal, or all of them without one, come in
+    // the same order on every database (a key-less table keeps the engine's order).
+    const order = () => {
+      if (inner.kind !== "rows") {
+        return [];
+      }
+      const written = (node.orderBy ?? []).filter((item) => item.expr.kind !== "value");
+      const sorted = new Set(
+        written.flatMap((item) => (item.expr.kind === "ref" ? [item.expr.path] : [])),
+      );
+      const table = inner.scope.table;
+      const key = this.checker.schema.tables[table ?? ""]?.keys[0] ?? [];
+      return [
+        ...written.map((item): Key => ({
+          direction: item.direction === "asc" ? "ASC" : "DESC",
+          sql: this.ordered(
+            this.expr(item.expr, inner.scope, innerEnv),
+            this.isText(item.expr, inner.scope),
+          ),
+        })),
+        ...(source.alias === undefined
+          ? []
+          : key
+              .filter((name) => !sorted.has(name))
+              .map((name): Key => ({
+                direction: "ASC",
+                sql: this.ordered(`${source.alias}.${quote(name)}`, this.isTextColumn(table, name)),
+              }))),
+      ];
+    };
     return { alias: source.alias, conds, env: innerEnv, items: source.items, order };
   }
 
@@ -303,6 +360,7 @@ export class Compiler {
         : fn === "count"
           ? `COUNT(${value ?? "*"})`
           : `${fn.toUpperCase()}(${value})`;
+    const text = (fn === "min" || fn === "max") && this.isText(arg, scope);
     // `exists` stops at the first row instead of counting them all.
     const wrap = (select: string) => (fn === "exists" ? `EXISTS ${select}` : select);
     if (arg.kind === "node") {
@@ -314,7 +372,7 @@ export class Compiler {
       );
     }
     if (arg.kind !== "ref") {
-      return `${call(this.expr(arg, scope, env))}`;
+      return `${call(this.ordered(this.expr(arg, scope, env), text))}`;
     }
     const resolution = this.checker.resolve(arg.path, scope, []);
     const source = this.walk(resolution, env);
@@ -325,7 +383,9 @@ export class Compiler {
         : end.kind === "field"
           ? this.expr(end.expr, end.scope, source.env)
           : undefined;
-    return wrap(`(SELECT ${call(value)}${from(source.items)}${where(source.conds)})`);
+    return wrap(
+      `(SELECT ${call(value === undefined ? undefined : this.ordered(value, text))}${from(source.items)}${where(source.conds)})`,
+    );
   }
 
   /** The values a path gives across a `many` relation, as a subquery. */
@@ -416,6 +476,16 @@ export class Compiler {
     return cast === "text" && this.dialect === "postgresql" ? `CAST(${sql} AS TEXT)` : sql;
   }
 
+  /** A boolean reads `true` or `false` in a text, as PostgreSQL writes it (SQLite has 1 and 0). */
+  private concatOperand(arg: Expr, scope: Scope, env: Env): string {
+    const type = this.checker.typeOf(arg, scope, []);
+    if (this.dialect === "sqlite" && type.kind === "value" && type.type.scalar === "boolean") {
+      const sql = this.expr(arg, scope, env);
+      return `(CASE WHEN ${sql} THEN 'true' WHEN NOT ${sql} THEN 'false' END)`;
+    }
+    return this.operand(arg, scope, env, "text");
+  }
+
   private call(fn: ScalarFn, args: readonly Expr[], scope: Scope, env: Env): string {
     if (fn === "in") {
       return this.inList(args, scope, env);
@@ -425,7 +495,10 @@ export class Compiler {
     }
     const sql = args.map((arg) => this.expr(arg, scope, env));
     if (isIn(comparisons, fn)) {
-      return `(${sql[0]} ${operators[fn]} ${sql[1]})`;
+      const kinds = args.map((arg) => this.textOf(arg, scope));
+      const range =
+        fn !== "eq" && fn !== "neq" && kinds.includes("text") && !kinds.includes("other");
+      return `(${this.ordered(sql[0]!, range)} ${operators[fn]} ${sql[1]})`;
     }
     switch (fn) {
       case "isDistinct":
@@ -445,12 +518,19 @@ export class Compiler {
       case "not":
         return `(NOT ${sql[0]})`;
       case "concat":
-        return `(${args.map((arg) => this.operand(arg, scope, env, "text")).join(" || ")})`;
+        return `(${args.map((arg) => this.concatOperand(arg, scope, env)).join(" || ")})`;
       case "add":
       case "sub":
       case "mul":
-      case "div":
         return `(${args.map((arg) => this.operand(arg, scope, env, "number")).join(` ${arithmeticOperators[fn]} `)})`;
+      case "div":
+        // Dividing by zero gives NULL: SQLite does, PostgreSQL fails the statement.
+        return `(${args
+          .map((arg, index) => {
+            const operand = this.operand(arg, scope, env, "number");
+            return index === 0 || isNonZero(arg) ? operand : `NULLIF(${operand}, 0)`;
+          })
+          .join(" / ")})`;
       case "coalesce":
         return `COALESCE(${sql.join(", ")})`;
       case "required":
@@ -505,14 +585,18 @@ export class Compiler {
     const keyed = (source.rows ?? []).map(({ alias, table }) => ({
       alias,
       key: this.checker.schema.tables[table ?? ""]?.keys[0],
+      table,
     }));
     const keys: readonly Key[] = [
-      ...keyed.flatMap(({ alias, key }) =>
-        (key ?? []).map((name): Key => ({ direction: "ASC", sql: `${alias}.${quote(name)}` })),
+      ...keyed.flatMap(({ alias, key, table }) =>
+        (key ?? []).map((name): Key => ({
+          direction: "ASC",
+          sql: this.ordered(`${alias}.${quote(name)}`, this.isTextColumn(table, name)),
+        })),
       ),
       ...(keyed.every(({ key }) => key !== undefined) && keyed.length > 0
         ? []
-        : [{ direction: "ASC" as const, sql: value }]),
+        : [{ direction: "ASC" as const, sql: this.ordered(value, this.isText(field, scope)) }]),
     ];
     const item = this.embed(value, field, scope);
     const rows = `${from(source.items)}${where(source.conds)}`;

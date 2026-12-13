@@ -644,6 +644,17 @@ type ListOf<X extends readonly unknown[], S extends Scope> =
         true
       >;
 
+/** A division by zero gives NULL: a divisor other than a literal may be zero (see isNonZero). */
+type ByZero<A> = A extends readonly [unknown, ...infer Divisors]
+  ? [Divisors[number]] extends [number | { value: number }]
+    ? 0 extends NumberOf<Divisors[number]>
+      ? true
+      : false
+    : true
+  : true;
+
+type NumberOf<D> = D extends { value: infer V } ? V : D;
+
 type TypeOfCall<X, S extends Scope> = keyof X extends infer Op extends Operator
   ? X[Op & keyof X] extends infer A
     ? FirstFail<A, S> extends infer F extends Fail<string, unknown>
@@ -655,7 +666,11 @@ type TypeOfCall<X, S extends Scope> = keyof X extends infer Op extends Operator
           : Op extends "concat"
             ? Value<"string", HasNull<A, S>, false>
             : Op extends Arithmetic
-              ? Value<"number", HasNull<A, S>, false>
+              ? Value<
+                  "number",
+                  Op extends "div" ? Or<ByZero<A>, HasNull<A, S>> : HasNull<A, S>,
+                  false
+                >
               : Op extends "required"
                 ? A extends readonly [infer Only]
                   ? TypeOf<Only, S> extends Value<infer V, boolean, false, unknown, infer Ts>

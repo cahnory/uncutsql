@@ -389,7 +389,7 @@ const refuse = (issues: readonly GraphIssue[]) =>
 /** The SQL of a query, for one dialect. */
 export const compileQuery = (checked: CheckedQuery, dialect: SqlDialect): Statement => {
   const checker = new Checker(checked.schema);
-  return new Compiler(checker, dialect, checked.params).query(checked.query);
+  return new Compiler(checker, dialect, checked.params, checked.targets).query(checked.query);
 };
 
 const prepare = (
@@ -436,7 +436,12 @@ export const runQuery = (
   Effect.gen(function* () {
     yield* prepare(executor, checked, params);
     const checker = new Checker(checked.schema);
-    const statement = new Compiler(checker, executor.dialect, checked.params).query(checked.query);
+    const statement = new Compiler(
+      checker,
+      executor.dialect,
+      checked.params,
+      checked.targets,
+    ).query(checked.query);
     const rows = yield* runStatement(executor, statement, params, checked.params);
     const shapes = shapeOf(checker, checked.query, checker.queryScope(checked.query));
     const root = statement.rows === undefined ? undefined : shapes[statement.rows];
@@ -461,7 +466,7 @@ const readBack = (
 ) =>
   Effect.gen(function* () {
     const checker = new Checker(checked.schema);
-    const compiler = new Compiler(checker, executor.dialect, checked.params);
+    const compiler = new Compiler(checker, executor.dialect, checked.params, checked.targets);
     const scope = checker.rowScope(mutation.table, mutation.select ?? {}, "read");
     const alias = "w";
     const env: Env = new Map([[scope.id, { alias }]]);
@@ -530,7 +535,7 @@ const write = (
 ): Effect.Effect<Written, GraphDecodeError | GraphExecutionError> =>
   Effect.gen(function* () {
     const checker = new Checker(checked.schema);
-    const compiler = () => new Compiler(checker, executor.dialect, checked.params);
+    const compiler = () => new Compiler(checker, executor.dialect, checked.params, checked.targets);
     const target = quote(mutation.table);
     const run = (statement: Statement) => runStatement(executor, statement, params, checked.params);
     switch (mutation.kind) {
@@ -618,7 +623,7 @@ const createRow = (
   root: boolean,
 ): Effect.Effect<Row | undefined, GraphExecutionError> =>
   Effect.gen(function* () {
-    const c = new Compiler(checker, executor.dialect, checked.params);
+    const c = new Compiler(checker, executor.dialect, checked.params, checked.targets);
     const names = [...filled.map(([name]) => name), ...Object.keys(row.columns)];
     const values = [
       ...filled.map(([, value]) => c.slot({ kind: "value", value })),
