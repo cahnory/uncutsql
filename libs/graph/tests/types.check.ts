@@ -88,6 +88,33 @@ assertType<Equal<ParamsOf<typeof page>, { pageSize: number; skip: number }>>();
 // @ts-expect-error an offset whose order does not cover a key
 db.query({ p: { from: "posts", offset: 1, orderBy: [{ desc: "likes" }], select: { id: "id" } } });
 
+// A where that fixes a whole key gives one row or null.
+const byKey = db.query({
+  byEmail: {
+    from: "users",
+    select: { id: "id" },
+    where: { and: [{ eq: [{ param: "email" }, "email"] }, { gt: ["id", 0] }] },
+  },
+  byId: { from: "users", select: { id: "id" }, where: { eq: ["./id", { param: "id" }] } },
+  either: {
+    from: "users",
+    select: { id: "id" },
+    where: { or: [{ eq: ["id", 1] }, { eq: ["id", 2] }] },
+  },
+  nullSafe: { from: "users", select: { id: "id" }, where: { isNotDistinct: ["id", 1] } },
+});
+assertType<
+  Equal<
+    ResultOf<typeof byKey>,
+    {
+      byEmail: { id: number } | null;
+      byId: { id: number } | null;
+      either: { id: number }[];
+      nullSafe: { id: number }[];
+    }
+  >
+>();
+
 // in, exists and text tests.
 const tests = db.query({
   users: {

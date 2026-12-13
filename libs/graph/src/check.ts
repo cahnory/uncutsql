@@ -527,10 +527,13 @@ export class Checker {
     if (result.kind !== "rows") {
       return fail(`'${node.from}': 'from' must lead to rows, not to a value`);
     }
+    // A where that fixes a whole key leaves at most one row: the node is a nullable `one`.
+    const many =
+      result.many && !(node.where !== undefined && this.fixesKey(node.where, result.scope.table));
     return {
       kind: "rows",
-      many: result.many,
-      nullable: result.many ? false : node.where !== undefined ? true : result.nullable,
+      many,
+      nullable: many ? false : node.where !== undefined ? true : result.nullable,
       scope: {
         id,
         parent: scope,
@@ -540,6 +543,49 @@ export class Checker {
         write: "read",
       },
     };
+  }
+
+  /**
+   * Whether `where` fixes every column of a key of `table`: `eq` (alone or under `and`) between a
+   * column of the row and a fixed value (a literal, a param, a `../` path). `isNotDistinct` does
+   * not count: a unique key may hold several NULLs.
+   */
+  private fixesKey(where: Expr, table: string | null): boolean {
+    const keys = this.table(table)?.keys ?? [];
+    const pinned = new Set<string>();
+    const fixed = (expr: Expr) =>
+      expr.kind === "param" ||
+      (expr.kind === "value" && expr.value !== null) ||
+      (expr.kind === "ref" && expr.path.startsWith("../"));
+    const column = (expr: Expr) => {
+      if (expr.kind !== "ref") {
+        return undefined;
+      }
+      const name = expr.path.replace(/^\.\//, "");
+      return name.includes("/") || name.startsWith("$") || name.startsWith(".") ? undefined : name;
+    };
+    const collect = (expr: Expr): void => {
+      if (expr.kind !== "call") {
+        return;
+      }
+      if (expr.fn === "and") {
+        return expr.args.forEach(collect);
+      }
+      if (expr.fn === "eq" && expr.args.length === 2) {
+        const [a, b] = expr.args as [Expr, Expr];
+        for (const [side, other] of [
+          [a, b],
+          [b, a],
+        ] as const) {
+          const name = column(side);
+          if (name !== undefined && fixed(other)) {
+            pinned.add(name);
+          }
+        }
+      }
+    };
+    collect(where);
+    return keys.some((key) => key.every((name) => pinned.has(name)));
   }
 
   // Referencing a node depends on its rows: its `from`, its `where`, and its order when it is cut.

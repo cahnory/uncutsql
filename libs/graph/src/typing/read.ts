@@ -450,13 +450,52 @@ export type NodeScope<X extends { from: string }, S extends Scope, Id extends st
             table: Inner["table"];
             write: "read";
           },
-          M,
-          M extends true ? false : X extends { where: unknown } ? true : N
+          ManyOf<X, M, S["db"], Inner["table"]>,
+          ManyOf<X, M, S["db"], Inner["table"]> extends true
+            ? false
+            : X extends { where: unknown }
+              ? true
+              : N
         >
       : R extends Fail<infer Message, infer H>
         ? Fail<Message, H>
         : Fail<`'${X["from"]}': 'from' must lead to rows, not to a value`>
     : never;
+
+// A where that fixes a whole key leaves at most one row (see fixesKey in check.ts).
+type ManyOf<X, M extends boolean, DB extends GraphSchema, Table> = M extends true
+  ? X extends { where: infer W }
+    ? Table extends keyof DB["tables"]
+      ? true extends CoversKey<DB["tables"][Table]["keys"], Pinned<W>>[number]
+        ? false
+        : true
+      : true
+    : true
+  : false;
+
+type Pinned<W> = W extends { eq: readonly [infer A, infer B] }
+  ? PinnedPair<A, B> | PinnedPair<B, A>
+  : W extends { and: infer Items extends readonly unknown[] }
+    ? Pinned<Items[number]>
+    : never;
+
+type PinnedPair<C, V> = FixedValue<V> extends true ? ColumnName<C> : never;
+
+type ColumnName<C> = C extends `./${infer Name}`
+  ? ColumnName<Name>
+  : C extends `${string}/${string}` | `$${string}` | `.${string}`
+    ? never
+    : C extends string
+      ? C
+      : never;
+
+type FixedValue<V> = V extends number | boolean | { param: string } | `../${string}`
+  ? true
+  : V extends { value: infer L }
+    ? L extends null
+      ? false
+      : true
+    : false;
 
 // Referencing a node depends on its rows: its `from`, its `where`, and its order when it is cut.
 type NodeOf<X extends { from: string }, S extends Scope, Id extends string> =

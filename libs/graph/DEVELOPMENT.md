@@ -69,7 +69,11 @@ SQLite and PostgreSQL.
 ## Results
 
 A `many` node gives `Row[]`; a `one` node `Row`, or `Row | null` when its relation is nullable or
-it has a `where`; `count` a number; `sum`, `min`, `max` a nullable value. A create of one row gives
+it has a `where`; `count` a number; `sum`, `min`, `max` a nullable value. A `many` node whose
+`where` fixes every column of a key of its table is a `one` node, `Row | null`: `eq` between a
+column of the row (`"id"`, `"./id"`) and a fixed value (a literal, a param, a `../` path), alone or
+under `and`. `or` fixes nothing, nor does `isNotDistinct` (a unique key may hold several NULLs).
+Such a node is no longer a set: `count` refuses it. A create of one row gives
 `Row` (`Row | null` with `set: "nothing"`), of a list `Row[]`; update and delete give `Row[]`;
 without `select`, every mutation gives the number of rows written.
 
@@ -184,7 +188,6 @@ take one; none is counted here.
 - `~old` in the `select` of an update (needs PostgreSQL 18 `RETURNING old.*`), locks, protection
   against write skew.
 - Nested writes in an update, creation through a `one` relation, `onConflict` on nested rows.
-- `Row | null` from a `where` that fixes a whole key.
 - A set of values as a field (`"comments/message"` read as `string[]`), a node without `select` as
   a field.
 - Column types come from the semantic model's declared domain, not yet from the

@@ -115,19 +115,18 @@ export const scenario = async (executor: GraphExecutor, schema: GraphSchema): Pr
       },
     }),
     {
-      postList: [
-        {
-          commentList: [
-            { id: 1, siblings: 2 },
-            { id: 2, siblings: 2 },
-          ],
-          firstCommentId: 1,
-          heading: "Hello!",
-          latest: [{ id: 1 }],
-          nbLatest: 1,
-          title: "Hello",
-        },
-      ],
+      // `where` fixes the key `id`: one post or null, not a list.
+      postList: {
+        commentList: [
+          { id: 1, siblings: 2 },
+          { id: 2, siblings: 2 },
+        ],
+        firstCommentId: 1,
+        heading: "Hello!",
+        latest: [{ id: 1 }],
+        nbLatest: 1,
+        title: "Hello",
+      },
     },
   );
 
@@ -285,7 +284,7 @@ export const scenario = async (executor: GraphExecutor, schema: GraphSchema): Pr
     );
     assert.ok(Result.isFailure(refused));
     assert.equal(refused.failure._tag, "GraphDecodeError");
-    assert.equal((refused.failure as { path: string }).path, "users.0.id");
+    assert.equal((refused.failure as { path: string }).path, "users.id");
     await Effect.runPromise(executor.all(`DELETE FROM users WHERE id = ${big}`, []));
   }
 
@@ -443,7 +442,7 @@ export const scenario = async (executor: GraphExecutor, schema: GraphSchema): Pr
         where: { eq: ["email", { value: "dan@example.com" }] },
       },
     }),
-    { dan: [] },
+    { dan: null },
   );
 
   // Params are checked against their position before anything is sent.

@@ -223,9 +223,10 @@ const decodeValue = (value: unknown, shape: Shape, problems: Problem[], path: st
           decodeValue((row as Record<string, unknown>)[alias], field, problems, `${at}${alias}`),
         ]),
       );
+    const prefix = path === "" ? "" : `${path}.`;
     return shape.many
-      ? (value as unknown[]).map((row, index) => fields(row, `${path}${index}.`))
-      : fields(value, path);
+      ? (value as unknown[]).map((row, index) => fields(row, `${prefix}${index}.`))
+      : fields(value, prefix);
   }
   if (shape.type.scalar === "boolean") {
     return value === true || value === 1;
@@ -487,7 +488,9 @@ const write = (
           count: deleted.length,
           returned: [],
           rows: yield* decoded((problems) =>
-            deleted.map((row, index) => decodeObject(row["result"], fields, problems, `${index}.`)),
+            deleted.map((row, index) =>
+              decodeObject(row["result"], fields, problems, String(index)),
+            ),
           ),
         };
       }
