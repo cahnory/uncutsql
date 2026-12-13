@@ -85,7 +85,16 @@ class Normalizer {
         return this.fail([...at, key], `${key} takes a list of operands`);
       }
       return {
-        args: arg.map((item: unknown, index) => this.expr(item, [...at, key, index])),
+        args: arg.map((item: unknown, index) =>
+          key === "in" && index === 1 && Array.isArray(item)
+            ? {
+                items: item.map((value: unknown, position) =>
+                  this.expr(value, [...at, key, index, position]),
+                ),
+                kind: "list" as const,
+              }
+            : this.expr(item, [...at, key, index]),
+        ),
         fn: key,
         kind: "call",
       };

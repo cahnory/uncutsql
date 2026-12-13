@@ -88,6 +88,37 @@ assertType<Equal<ParamsOf<typeof page>, { pageSize: number; skip: number }>>();
 // @ts-expect-error an offset whose order does not cover a key
 db.query({ p: { from: "posts", offset: 1, orderBy: [{ desc: "likes" }], select: { id: "id" } } });
 
+// in, exists and text tests.
+const tests = db.query({
+  users: {
+    from: "users",
+    select: {
+      hasPosts: { exists: "posts" },
+      inList: { in: ["first_name", [{ value: "Ada" }, { param: "other" }]] },
+      inParam: { in: ["id", { param: "ids" }] },
+      inSet: { in: ["id", "/comments/parent/user_id"] },
+      nickStarts: { startsWith: ["nickname", { param: "prefix" }] },
+    },
+  },
+});
+assertType<
+  Equal<
+    ResultOf<typeof tests>,
+    {
+      users: {
+        hasPosts: boolean;
+        inList: boolean;
+        inParam: boolean;
+        inSet: boolean | null;
+        nickStarts: boolean | null;
+      }[];
+    }
+  >
+>();
+assertType<
+  Equal<ParamsOf<typeof tests>, { ids: readonly number[]; other: string; prefix: string }>
+>();
+
 const nulls = db.query({
   commentList: {
     from: "comments",

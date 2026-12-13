@@ -1,7 +1,7 @@
 // The checker: resolves paths, types expressions and reports what is wrong, with the messages the
 // types show. It is the runtime twin of `types/`: a definition built dynamically is only checked
 // here. The compiler reuses its resolution (`Checker.resolve`, `Checker.typeOf`).
-import { arithmetics, comparisons, nullSafeComparisons } from "./ast.ts";
+import { arithmetics, comparisons, nullSafeComparisons, textTests } from "./ast.ts";
 import type {
   Create,
   CreateRow,
@@ -221,6 +221,8 @@ export interface ParamType {
   readonly column?: GraphColumnType;
   /** A row count (`limit`, `offset`): SQLite reads a negative one as no limit, PostgreSQL refuses it. */
   readonly count?: true;
+  /** A list of values (`in`): an array whose elements fit the rest of the type. */
+  readonly list?: true;
   readonly nullable: boolean;
   readonly scalar: Scalar;
 }
@@ -582,10 +584,36 @@ export class Checker {
         };
       case "node":
         return this.nodeOf(expr, scope, `${scope.id}/~inline`, trail);
+      case "list": {
+        // A set of values: the first known scalar types it, NULL if any item may be NULL.
+        const failed = this.firstFail(expr.items, scope, trail);
+        if (failed !== undefined) {
+          return failed;
+        }
+        const known = expr.items
+          .map((item) => this.typeOf(item, scope, trail))
+          .find(
+            (result): result is Value =>
+              result.kind === "value" &&
+              result.type.scalar !== null &&
+              result.type.scalar !== "unknown",
+          );
+        return {
+          kind: "value",
+          many: true,
+          type: {
+            nullable: this.anyNull(expr.items, scope, trail),
+            scalar: known?.type.scalar ?? "unknown",
+          },
+        };
+      }
       case "aggregate": {
         const arg = this.typeOf(expr.arg, scope, trail);
         if (arg.kind === "fail") {
           return arg;
+        }
+        if (expr.fn === "exists") {
+          return boolean(false);
         }
         if (expr.fn === "count") {
           return single({ nullable: false, scalar: "number" });
@@ -638,7 +666,14 @@ export class Checker {
     if (fn === "isNull" || isIn(nullSafeComparisons, fn)) {
       return boolean(false);
     }
-    if (isIn(comparisons, fn) || fn === "and" || fn === "or" || fn === "not") {
+    if (
+      isIn(comparisons, fn) ||
+      isIn(textTests, fn) ||
+      fn === "in" ||
+      fn === "and" ||
+      fn === "or" ||
+      fn === "not"
+    ) {
       return boolean(this.anyNull(args, scope, trail));
     }
     if (fn === "concat") {
@@ -688,9 +723,17 @@ export class Checker {
       }
       return;
     }
+    if ((known.list === true) !== (type.list === true)) {
+      if (!this.paramConflicts.has(name)) {
+        this.paramConflicts.add(name);
+        this.issue(at, `param '${name}' is used as a list and as a single value`);
+      }
+      return;
+    }
     // A value that fits every position: NULL only if every position takes it.
     this.params.set(name, {
       ...(known.count === true || type.count === true ? { count: true as const } : {}),
+      ...(known.list === true ? { list: true as const } : {}),
       ...(known.column === "integer" || type.column === undefined
         ? known.column === undefined
           ? {}
@@ -748,11 +791,12 @@ export class Checker {
           this.issue(at, mismatch(result, expectation));
           return;
         }
-        return this.validate(expr.arg, scope, expr.fn === "count" ? "set" : "values", trail, [
-          ...at,
-          expr.fn,
-        ]);
+        const of = expr.fn === "count" ? "set" : expr.fn === "exists" ? "rows" : "values";
+        return this.validate(expr.arg, scope, of, trail, [...at, expr.fn]);
       }
+      case "list":
+        this.issue(at, "a list of values only goes in { in: [value, [...]] }");
+        return;
       case "call":
         return this.validateCall(expr.fn, expr.args, scope, expectation, trail, at, position);
     }
@@ -879,6 +923,17 @@ export class Checker {
     if (isIn(comparisons, fn) || isIn(nullSafeComparisons, fn)) {
       return this.validateComparison(fn, args, scope, trail, own);
     }
+    if (fn === "in") {
+      return this.validateIn(args, scope, trail, own);
+    }
+    if (isIn(textTests, fn)) {
+      if (args.length !== 2) {
+        return this.issue(own, `${fn} takes exactly two operands`);
+      }
+      return args.forEach((arg, index) =>
+        this.validate(arg, scope, "string", trail, [...own, index]),
+      );
+    }
     switch (fn) {
       case "and":
       case "or":
@@ -971,6 +1026,102 @@ export class Checker {
       }
       default:
         return;
+    }
+  }
+
+  /**
+   * `in`: a value and a list (`[...]`), a list param, or a set of values (a path across a `many`
+   * relation). The value types the param of the other side, as in a comparison.
+   */
+  private validateIn(args: readonly Expr[], scope: Scope, trail: readonly string[], at: Location) {
+    if (args.length !== 2) {
+      return this.issue(
+        at,
+        "in takes exactly two operands: a value and a list, a param or a set of values",
+      );
+    }
+    const [left, right] = args as [Expr, Expr];
+    const positionOf = (result: Result): ParamType | undefined =>
+      result.kind === "value" &&
+      result.param === undefined &&
+      result.type.scalar !== null &&
+      result.type.scalar !== "unknown"
+        ? {
+            ...(result.type.column === undefined ? {} : { column: result.type.column }),
+            nullable: false,
+            scalar: result.type.scalar,
+          }
+        : undefined;
+    const compared = (a: Result, b: Result, location: Location): boolean => {
+      if (
+        a.kind === "value" &&
+        b.kind === "value" &&
+        a.type.scalar !== null &&
+        b.type.scalar !== null &&
+        a.type.scalar !== "unknown" &&
+        b.type.scalar !== "unknown" &&
+        a.type.scalar !== b.type.scalar
+      ) {
+        this.issue(location, `cannot compare ${a.type.scalar} with ${b.type.scalar}`);
+        return false;
+      }
+      return true;
+    };
+    const leftType = this.typeOf(left, scope, trail);
+    if (right.kind === "param") {
+      if (left.kind === "param") {
+        this.issue([...at, 0], `cannot infer the type of '${left.name}': both operands are params`);
+        return;
+      }
+      this.validate(left, scope, "value", trail, [...at, 0]);
+      const position = positionOf(leftType);
+      if (position === undefined) {
+        this.issue(
+          [...at, 1, "param"],
+          `cannot infer the type of '${right.name}': write it where a column or an operand gives it a type`,
+        );
+        return;
+      }
+      return this.param(right.name, { ...position, list: true }, [...at, 1, "param"]);
+    }
+    if (right.kind === "list") {
+      const rightType = this.typeOf(right, scope, trail);
+      this.validate(
+        left,
+        scope,
+        "value",
+        trail,
+        [...at, 0],
+        positionOf({ ...rightType, many: false } as Result),
+      );
+      right.items.forEach((item, index) => {
+        const location = [...at, 1, index];
+        if (item.kind === "value" && item.value === null) {
+          this.issue(
+            location,
+            "comparing with null never matches in SQL, use { isNull: [...] } or { isNotDistinct: [...] }",
+          );
+          return;
+        }
+        if (compared(leftType, this.typeOf(item, scope, trail), location)) {
+          this.validate(item, scope, "value", trail, location, positionOf(leftType));
+        }
+      });
+      return;
+    }
+    const rightType = this.typeOf(right, scope, trail);
+    this.validate(
+      left,
+      scope,
+      "value",
+      trail,
+      [...at, 0],
+      rightType.kind === "value" ? positionOf({ ...rightType, many: false }) : undefined,
+    );
+    const before = this.issues.length;
+    this.validate(right, scope, "values", trail, [...at, 1]);
+    if (this.issues.length === before) {
+      compared(leftType, rightType, [...at, 1]);
     }
   }
 

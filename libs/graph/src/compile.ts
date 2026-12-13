@@ -1,7 +1,7 @@
 // Checked definitions → SQL. A node is a correlated subquery that aggregates its rows as JSON; a
 // path is a chain of joins from the row it starts at; a `$alias` that names a value is inlined
 // where it is defined. Literals are written in the SQL, params are placeholders.
-import { comparisons } from "./ast.ts";
+import { comparisons, textTests } from "./ast.ts";
 import type { arithmetics, Bound, Expr, NodeExpr, Query, ScalarFn } from "./ast.ts";
 import { isCut } from "./check.ts";
 import type { Checker, Hop, ParamType, Resolution, Result, Scope, ValueType } from "./check.ts";
@@ -289,12 +289,20 @@ export class Compiler {
   /** An aggregate over the set an expression gives: rows (count) or values. */
   private aggregate(fn: string, arg: Expr, scope: Scope, env: Env): string {
     const call = (value: string | undefined) =>
-      fn === "count" ? `COUNT(${value ?? "*"})` : `${fn.toUpperCase()}(${value})`;
+      fn === "exists"
+        ? "1"
+        : fn === "count"
+          ? `COUNT(${value ?? "*"})`
+          : `${fn.toUpperCase()}(${value})`;
+    // `exists` stops at the first row instead of counting them all.
+    const wrap = (select: string) => (fn === "exists" ? `EXISTS ${select}` : select);
     if (arg.kind === "node") {
       const rows = this.nodeRows(arg, scope, `${scope.id}/~inline`, env);
-      return isCut(arg)
-        ? `(SELECT ${call(undefined)} FROM (SELECT 1 AS one${from(rows.items)}${where(rows.conds)}${orderBy(rows.order())}${this.bounds(arg)}) AS ${this.fresh()})`
-        : `(SELECT ${call(undefined)}${from(rows.items)}${where(rows.conds)})`;
+      return wrap(
+        isCut(arg)
+          ? `(SELECT ${call(undefined)} FROM (SELECT 1 AS one${from(rows.items)}${where(rows.conds)}${orderBy(rows.order())}${this.bounds(arg)}) AS ${this.fresh()})`
+          : `(SELECT ${call(undefined)}${from(rows.items)}${where(rows.conds)})`,
+      );
     }
     if (arg.kind !== "ref") {
       return `${call(this.expr(arg, scope, env))}`;
@@ -308,7 +316,62 @@ export class Compiler {
         : end.kind === "field"
           ? this.expr(end.expr, end.scope, source.env)
           : undefined;
-    return `(SELECT ${call(value)}${from(source.items)}${where(source.conds)})`;
+    return wrap(`(SELECT ${call(value)}${from(source.items)}${where(source.conds)})`);
+  }
+
+  /** The values a path gives across a `many` relation, as a subquery. */
+  private values(path: string, scope: Scope, env: Env): string {
+    const resolution = this.checker.resolve(path, scope, []);
+    const source = this.walk(resolution, env);
+    const { end } = resolution;
+    const value =
+      end.kind === "column"
+        ? `${source.alias}.${quote(end.name)}`
+        : end.kind === "field"
+          ? this.expr(end.expr, end.scope, source.env)
+          : "NULL";
+    return `(SELECT ${value}${from(source.items)}${where(source.conds)})`;
+  }
+
+  /** `in`: a list of values, a list param, or the values of a path. */
+  private inList(args: readonly Expr[], scope: Scope, env: Env): string {
+    const [left, right] = args as [Expr, Expr];
+    const value = this.expr(left, scope, env);
+    if (right.kind === "list") {
+      return right.items.length === 0
+        ? "FALSE"
+        : `(${value} IN (${right.items.map((item) => this.expr(item, scope, env)).join(", ")}))`;
+    }
+    if (right.kind === "param") {
+      const slot = this.slot({ kind: "param", name: right.name });
+      return this.dialect === "sqlite"
+        ? `(${value} IN (SELECT value FROM json_each(${slot})))`
+        : `(${value} = ANY(${slot}::${this.castOf(right.name) ?? "text"}[]))`;
+    }
+    return right.kind === "ref" ? `(${value} IN ${this.values(right.path, scope, env)})` : "NULL";
+  }
+
+  /**
+   * Exact, case-sensitive text tests, without pattern characters: `LIKE` differs between engines
+   * (case folding, escapes), these do not. Operands that may be NULL give NULL.
+   */
+  private textTest(fn: string, args: readonly Expr[], scope: Scope, env: Env): string {
+    const [text, part] = args.map((arg) => this.operand(arg, scope, env, "text")) as [
+      string,
+      string,
+    ];
+    if (this.dialect === "postgresql") {
+      return fn === "startsWith"
+        ? `starts_with(${text}, ${part})`
+        : fn === "contains"
+          ? `(strpos(${text}, ${part}) > 0)`
+          : `(right(${text}, length(${part})) = ${part})`;
+    }
+    return fn === "startsWith"
+      ? `(substr(${text}, 1, length(${part})) = ${part} COLLATE BINARY)`
+      : fn === "contains"
+        ? `(instr(${text}, ${part}) > 0)`
+        : `(length(${part}) = 0 OR substr(${text}, -length(${part})) = ${part} COLLATE BINARY)`;
   }
 
   // -------------------------------------------------------------------------
@@ -326,6 +389,8 @@ export class Compiler {
         return this.aggregate(expr.fn, expr.arg, scope, env);
       case "node":
         return this.nodeJson(expr, scope, `${scope.id}/~inline`, env);
+      case "list":
+        return `(${expr.items.map((item) => this.expr(item, scope, env)).join(", ")})`;
       case "call":
         return this.call(expr.fn, expr.args, scope, env);
     }
@@ -343,6 +408,12 @@ export class Compiler {
   }
 
   private call(fn: ScalarFn, args: readonly Expr[], scope: Scope, env: Env): string {
+    if (fn === "in") {
+      return this.inList(args, scope, env);
+    }
+    if (isIn(textTests, fn)) {
+      return this.textTest(fn, args, scope, env);
+    }
     const sql = args.map((arg) => this.expr(arg, scope, env));
     if (isIn(comparisons, fn)) {
       return `(${sql[0]} ${operators[fn]} ${sql[1]})`;

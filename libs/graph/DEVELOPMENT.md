@@ -43,7 +43,15 @@ SQLite and PostgreSQL.
   nullable if the relation is; a `many` relation or `/` give a set.
 - Operators: comparisons `eq neq lt lte gt gte`, NULL-safe `isDistinct isNotDistinct`, logic
   `isNull and or not`, values `concat add sub mul div coalesce required`, aggregates
-  `count sum min max`.
+  `count sum min max`, `exists` (rows: compiled `EXISTS`, never unknown), membership `in`, text
+  tests `startsWith endsWith contains`.
+- `in: [value, set]`: the set is a list (`[1, { param: "a" }]`, empty is false, `null` refused as in
+  a comparison), a list param (`{ param: "ids" }`, typed `readonly T[]` from the value; PostgreSQL
+  `= ANY($1::type[])`, SQLite `json_each`), or a path giving a set of values
+  (`"comments/user_id"`). It is unknown when the value or an element may be NULL.
+- **No `like`.** Its case folding (SQLite ignores ASCII case, PostgreSQL does not) and its escapes
+  differ between engines. `startsWith`, `endsWith` and `contains` are exact and case-sensitive on
+  both, with no pattern characters; a case-insensitive variant waits for a defined case folding.
 - NULL: a comparison with a nullable operand is `boolean | null`; `where` keeps only `true`; `not`
   requires a boolean that is never unknown; `neq` refuses a nullable operand; comparing with `null`
   is refused except with the NULL-safe comparisons. `required` asserts a value is there: if not,

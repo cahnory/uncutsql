@@ -194,6 +194,71 @@ export const scenario = async (executor: GraphExecutor, schema: GraphSchema): Pr
   assert.ok(Result.isFailure(negative));
   assert.equal(negative.failure._tag, "GraphParamError");
 
+  // in, exists and text tests: the same answers on both databases, case-sensitive.
+  assert.deepEqual(
+    await read(
+      executor,
+      schema,
+      {
+        anyComment: { exists: "comments" },
+        users: {
+          from: "users",
+          orderBy: [{ asc: "id" }],
+          select: {
+            emptyEnd: { endsWith: ["first_name", { value: "" }] },
+            endsOb: { endsWith: ["first_name", { value: "ob" }] },
+            hasD: { contains: ["first_name", { value: "d" }] },
+            hasPosts: { exists: "posts" },
+            id: "id",
+            inList: { in: ["first_name", [{ value: "Ada" }, { value: "Zed" }]] },
+            inNone: { in: ["id", []] },
+            inParam: { in: ["id", { param: "ids" }] },
+            inSet: { in: ["id", "/comments/parent/user_id"] },
+            startsA: { startsWith: ["first_name", { value: "A" }] },
+            startsLowerA: { startsWith: ["first_name", { value: "a" }] },
+            wroteReply: {
+              exists: { from: "comments", where: { eq: ["message", { value: "reply" }] } },
+            },
+          },
+        },
+      },
+      { ids: [2] },
+    ),
+    {
+      anyComment: true,
+      users: [
+        {
+          emptyEnd: true,
+          endsOb: false,
+          hasD: true,
+          hasPosts: true,
+          id: 1,
+          inList: true,
+          inNone: false,
+          inParam: false,
+          inSet: true,
+          startsA: true,
+          startsLowerA: false,
+          wroteReply: false,
+        },
+        {
+          emptyEnd: true,
+          endsOb: true,
+          hasD: false,
+          hasPosts: true,
+          id: 2,
+          inList: false,
+          inNone: false,
+          inParam: true,
+          inSet: false,
+          startsA: false,
+          startsLowerA: false,
+          wroteReply: true,
+        },
+      ],
+    },
+  );
+
   // An integer beyond 2^53 (SQLite INTEGER is 64-bit) is refused when read, never rounded.
   if (executor.dialect === "sqlite") {
     const big = "9007199254740993";

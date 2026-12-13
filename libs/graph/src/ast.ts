@@ -7,14 +7,19 @@ export const nullSafeComparisons = ["isDistinct", "isNotDistinct"] as const;
 const logicals = ["and", "or", "not", "isNull"] as const;
 export const arithmetics = ["add", "sub", "mul", "div"] as const;
 const valueFns = ["concat", "coalesce", "required"] as const;
+/** Exact, case-sensitive text tests: no pattern characters, the same on every dialect. */
+export const textTests = ["startsWith", "endsWith", "contains"] as const;
 export const scalarFns = [
   ...comparisons,
   ...nullSafeComparisons,
   ...logicals,
   ...arithmetics,
   ...valueFns,
+  ...textTests,
+  "in",
 ] as const;
-export const aggregateFns = ["count", "sum", "min", "max"] as const;
+/** Functions of a set: `exists` takes rows, `count` rows or values, the others values. */
+export const aggregateFns = ["count", "exists", "sum", "min", "max"] as const;
 
 export type ScalarFn = (typeof scalarFns)[number];
 export type AggregateFn = (typeof aggregateFns)[number];
@@ -27,6 +32,8 @@ export type Expr =
   | { readonly kind: "param"; readonly name: string }
   | { readonly kind: "ref"; readonly path: string }
   | { readonly kind: "value"; readonly value: Literal }
+  /** A list of values, only as the second operand of `in`. */
+  | { readonly items: readonly Expr[]; readonly kind: "list" }
   | NodeExpr;
 
 /** A row count (`limit`, `offset`): a literal, or a param given at run time. */

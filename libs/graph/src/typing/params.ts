@@ -23,6 +23,10 @@ import type {
 type Entry<N, P> = P extends Position
   ? { name: N; nullable: P["nullable"]; scalar: P["scalar"] }
   : never;
+type ListEntry<N, P> = P extends Position
+  ? { list: true; name: N; nullable: false; scalar: P["scalar"] }
+  : never;
+type SingleOf<R> = R extends Value<infer V, infer N, boolean, infer P> ? Value<V, N, false, P> : R;
 
 type Comparison = "eq" | "gt" | "gte" | "lt" | "lte" | "neq" | "isDistinct" | "isNotDistinct";
 
@@ -59,37 +63,54 @@ type Collect<X, S extends Scope, P> = X extends { param: infer N }
     ? never
     : X extends { from: string }
       ? CollectNode<X, S, `${S["id"]}/~inline`>
-      : X extends { count: infer A } | { sum: infer A } | { min: infer A } | { max: infer A }
+      : X extends
+            | { count: infer A }
+            | { exists: infer A }
+            | { sum: infer A }
+            | { min: infer A }
+            | { max: infer A }
         ? Collect<A, S, never>
-        : keyof X extends infer Op
-          ? X[Op & keyof X] extends infer A
-            ? Op extends Comparison
-              ? A extends readonly [infer L, infer R]
-                ? Collect<L, S, Other<Op, TypeOf<R, S>>> | Collect<R, S, Other<Op, TypeOf<L, S>>>
+        : X extends { in: readonly [infer L, infer R] }
+          ? R extends { param: infer N }
+            ? Collect<L, S, never> | ListEntry<N, Other<"eq", TypeOf<L, S>>>
+            : R extends readonly unknown[]
+              ?
+                  | Collect<L, S, Other<"eq", SingleOf<TypeOf<R, S>>>>
+                  | Each<R, S, Other<"eq", TypeOf<L, S>>>
+              : Collect<L, S, Other<"eq", SingleOf<TypeOf<R, S>>>> | Collect<R, S, never>
+          : X extends { startsWith: infer A } | { endsWith: infer A } | { contains: infer A }
+            ? Each<A, S, { nullable: false; scalar: "string" }>
+            : keyof X extends infer Op
+              ? X[Op & keyof X] extends infer A
+                ? Op extends Comparison
+                  ? A extends readonly [infer L, infer R]
+                    ?
+                        | Collect<L, S, Other<Op, TypeOf<R, S>>>
+                        | Collect<R, S, Other<Op, TypeOf<L, S>>>
+                    : never
+                  : Op extends "and" | "or" | "not"
+                    ? Each<A, S, Boolean>
+                    : Op extends "concat"
+                      ? Each<A, S, { nullable: false; scalar: "string" }>
+                      : Op extends "add" | "sub" | "mul" | "div"
+                        ? Each<A, S, { nullable: false; scalar: "number" }>
+                        : Op extends "required"
+                          ? Each<
+                              A,
+                              S,
+                              P extends Position ? { nullable: false; scalar: P["scalar"] } : never
+                            >
+                          : Op extends "coalesce"
+                            ? Each<
+                                A,
+                                S,
+                                [Known<A, S>] extends [never]
+                                  ? P
+                                  : { nullable: false; scalar: Known<A, S> }
+                              >
+                            : never
                 : never
-              : Op extends "and" | "or" | "not"
-                ? Each<A, S, Boolean>
-                : Op extends "concat"
-                  ? Each<A, S, { nullable: false; scalar: "string" }>
-                  : Op extends "add" | "sub" | "mul" | "div"
-                    ? Each<A, S, { nullable: false; scalar: "number" }>
-                    : Op extends "required"
-                      ? Each<
-                          A,
-                          S,
-                          P extends Position ? { nullable: false; scalar: P["scalar"] } : never
-                        >
-                      : Op extends "coalesce"
-                        ? Each<
-                            A,
-                            S,
-                            [Known<A, S>] extends [never]
-                              ? P
-                              : { nullable: false; scalar: Known<A, S> }
-                          >
-                        : never
-            : never
-          : never;
+              : never;
 
 type CollectFields<Sel, S extends Scope> = {
   [F in keyof Sel]: Sel[F] extends { from: string }
@@ -185,7 +206,9 @@ type ParamsOfEntries<E> = [E] extends [never]
         { name: N }
       > extends infer Of
         ? Of extends { scalar: infer S extends Scalar }
-          ? TsOf<S> | (Extract<Of, { nullable: false }> extends never ? null : never)
+          ? [Extract<Of, { list: true }>] extends [never]
+            ? TsOf<S> | (Extract<Of, { nullable: false }> extends never ? null : never)
+            : readonly TsOf<S>[]
           : never
         : never;
     };

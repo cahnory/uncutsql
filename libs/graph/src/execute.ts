@@ -99,6 +99,19 @@ export const postgresqlExecutor = (connection: PostgresqlConnection): GraphExecu
 // Params
 
 const fitsParam = (value: unknown, type: ParamType): string | undefined => {
+  if (type.list === true) {
+    if (!Array.isArray(value)) {
+      return "is not a list";
+    }
+    const { list: _, ...element } = type;
+    for (const [index, item] of value.entries()) {
+      const problem = fitsParam(item, { ...element, nullable: false });
+      if (problem !== undefined) {
+        return `element ${index} ${problem}`;
+      }
+    }
+    return undefined;
+  }
   if (value === null) {
     return type.nullable ? undefined : "is NULL, its position is NOT NULL";
   }
@@ -151,6 +164,10 @@ const driverValue = (dialect: SqlDialect, value: unknown, type: ParamType | unde
     return null;
   }
   if (type?.scalar === "json" && value !== null) {
+    return JSON.stringify(value);
+  }
+  // A list param: an array for pg, JSON text for SQLite's json_each.
+  if (type?.list === true && dialect === "sqlite") {
     return JSON.stringify(value);
   }
   if (dialect === "sqlite" && typeof value === "boolean") {

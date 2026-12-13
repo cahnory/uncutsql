@@ -310,6 +310,52 @@ export const queryCases: readonly (readonly [unknown, readonly (readonly [string
     { p: { from: "posts", select: { a: { like: ["likes", 1] } } } },
     [["p.select.a", "✗ unknown operator 'like'"]],
   ],
+  [
+    { p: { from: "posts", select: { x: { in: ["likes", [{ value: "a" }]] } } } },
+    [["p.select.x.in.1.0", "✗ cannot compare number with string"]],
+  ],
+  [
+    { p: { from: "posts", select: { x: { in: ["likes", [1, null]] } } } },
+    [
+      [
+        "p.select.x.in.1.1",
+        "✗ comparing with null never matches in SQL, use { isNull: [...] } or { isNotDistinct: [...] }",
+      ],
+    ],
+  ],
+  [
+    { p: { from: "posts", select: { x: { in: ["likes", "content"] } } } },
+    [["p.select.x.in.1", "✗ 'content': got a single string, expected a set of values"]],
+  ],
+  [
+    { p: { from: "posts", select: { x: { in: ["likes", "comments/message"] } } } },
+    [["p.select.x.in.1", "✗ cannot compare number with string"]],
+  ],
+  [
+    { p: { from: "posts", select: { x: { in: [{ param: "a" }, { param: "b" }] } } } },
+    [["p.select.x.in.0", "✗ cannot infer the type of 'a': both operands are params"]],
+  ],
+  [
+    { p: { from: "posts", select: { x: { in: ["likes"] } } } },
+    [
+      [
+        "p.select.x.in",
+        "✗ in takes exactly two operands: a value and a list, a param or a set of values",
+      ],
+    ],
+  ],
+  [
+    { p: { from: "posts", select: { x: { startsWith: ["likes", { value: "1" }] } } } },
+    [["p.select.x.startsWith.0", "✗ 'likes': got a single number, expected a string"]],
+  ],
+  [
+    { p: { from: "posts", select: { x: { endsWith: ["content"] } } } },
+    [["p.select.x.endsWith", "✗ endsWith takes exactly two operands"]],
+  ],
+  [
+    { p: { from: "posts", select: { x: { exists: "content" } } } },
+    [["p.select.x.exists", "✗ 'content': got a single string, expected rows"]],
+  ],
 ];
 
 export const mutationCases: readonly (readonly [

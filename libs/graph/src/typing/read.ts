@@ -484,8 +484,11 @@ type Operator =
   | "isNull"
   | "not"
   | "or"
-  | "required";
-type Aggregate = "count" | "max" | "min" | "sum";
+  | "required"
+  | "in"
+  | TextTest;
+type TextTest = "contains" | "endsWith" | "startsWith";
+type Aggregate = "count" | "exists" | "max" | "min" | "sum";
 
 type ScalarOfLiteral<V> = V extends null
   ? "null"
@@ -530,25 +533,39 @@ type AllNull<A, S extends Scope> = A extends readonly [infer Head, ...infer Rest
 
 export type TypeOf<X, S extends Scope> = X extends string
   ? ResolvePath<X, S>
-  : X extends boolean | null | number
-    ? Value<ScalarOfLiteral<X>, X extends null ? true : false, false>
-    : X extends { value: infer V }
-      ? Value<ScalarOfLiteral<V>, V extends null ? true : false, false>
-      : X extends { param: infer N }
-        ? Value<"unknown", false, false, N>
-        : X extends { from: string }
-          ? NodeOf<X, S, `${S["id"]}/~inline`>
-          : X extends { count: infer A }
-            ? Then<TypeOf<A, S>, Value<"number", false, false>>
-            : X extends { sum: infer A }
-              ? Then<TypeOf<A, S>, Value<"number", true, false>>
-              : X extends { min: infer A } | { max: infer A }
-                ? TypeOf<A, S> extends infer R
-                  ? R extends Value<infer V, boolean, boolean, unknown>
-                    ? Value<V, true, false>
-                    : Then<R, Fail<"min/max takes a set of values">>
-                  : never
-                : TypeOfCall<X, S>;
+  : X extends readonly unknown[]
+    ? ListOf<X, S>
+    : X extends boolean | null | number
+      ? Value<ScalarOfLiteral<X>, X extends null ? true : false, false>
+      : X extends { value: infer V }
+        ? Value<ScalarOfLiteral<V>, V extends null ? true : false, false>
+        : X extends { param: infer N }
+          ? Value<"unknown", false, false, N>
+          : X extends { from: string }
+            ? NodeOf<X, S, `${S["id"]}/~inline`>
+            : X extends { exists: infer A }
+              ? Then<TypeOf<A, S>, Value<"boolean", false, false>>
+              : X extends { count: infer A }
+                ? Then<TypeOf<A, S>, Value<"number", false, false>>
+                : X extends { sum: infer A }
+                  ? Then<TypeOf<A, S>, Value<"number", true, false>>
+                  : X extends { min: infer A } | { max: infer A }
+                    ? TypeOf<A, S> extends infer R
+                      ? R extends Value<infer V, boolean, boolean, unknown>
+                        ? Value<V, true, false>
+                        : Then<R, Fail<"min/max takes a set of values">>
+                      : never
+                    : TypeOfCall<X, S>;
+
+/** A list of values (`in`): the first known scalar types it, NULL if any item may be NULL. */
+type ListOf<X extends readonly unknown[], S extends Scope> =
+  FirstFail<X, S> extends infer F extends Fail<string, unknown>
+    ? F
+    : Value<
+        [KnownScalar<X, S>] extends [never] ? "unknown" : KnownScalar<X, S>,
+        HasNull<X, S>,
+        true
+      >;
 
 type TypeOfCall<X, S extends Scope> = keyof X extends infer Op extends Operator
   ? X[Op & keyof X] extends infer A
@@ -556,7 +573,7 @@ type TypeOfCall<X, S extends Scope> = keyof X extends infer Op extends Operator
       ? F
       : Op extends NullSafe | "isNull"
         ? Value<"boolean", false, false>
-        : Op extends Comparison | "and" | "or" | "not"
+        : Op extends Comparison | TextTest | "in" | "and" | "or" | "not"
           ? Value<"boolean", HasNull<A, S>, false>
           : Op extends "concat"
             ? Value<"string", HasNull<A, S>, false>
@@ -850,7 +867,14 @@ type ValidateOperator<X, S extends Scope, E extends Expectation, T extends strin
         ? Accept<
             TypeOf<X, S>,
             E,
-            { [K in Op]: Validate<X[K & keyof X], S, Op extends "count" ? "set" : "values", T> }
+            {
+              [K in Op]: Validate<
+                X[K & keyof X],
+                S,
+                Op extends "count" ? "set" : Op extends "exists" ? "rows" : "values",
+                T
+              >;
+            }
           >
         : Op extends Operator
           ? X[Op & keyof X] extends infer A extends readonly unknown[]
@@ -874,35 +898,41 @@ type ValidateArgs<
   Pos,
 > = Op extends Comparison | NullSafe
   ? ValidateComparison<Op, A, S, T>
-  : Op extends "and" | "or"
-    ? Each<A, S, "boolean", T>
-    : Op extends "not"
-      ? Arity<Op, A, 1, "exactly one operand"> extends infer Check extends string
+  : Op extends "in"
+    ? ValidateIn<A, S, T>
+    : Op extends TextTest
+      ? Arity<Op, A, 2, "exactly two operands"> extends infer Check extends string
         ? Check
-        : Each<A, S, "known", T>
-      : Op extends "isNull"
-        ? Arity<Op, A, 1, "exactly one operand"> extends infer Check extends string
-          ? Check
-          : Each<A, S, "value", T>
-        : Op extends "concat"
-          ? Each<A, S, "value", T, { nullable: false; scalar: "string" }>
-          : Op extends Arithmetic
-            ? A extends readonly [unknown, unknown, ...unknown[]]
-              ? Each<A, S, "number", T>
-              : `✗ ${Op} takes at least two operands`
-            : Op extends "required"
-              ? Arity<Op, A, 1, "exactly one operand"> extends infer Check extends string
-                ? Check
-                : Each<
-                    A,
-                    S,
-                    "value",
-                    T,
-                    Pos extends Position ? { nullable: false; scalar: Pos["scalar"] } : never
-                  >
-              : A extends readonly [unknown, unknown, ...unknown[]]
-                ? ValidateCoalesce<A, S, T, Pos>
-                : `✗ coalesce takes at least two operands`;
+        : Each<A, S, "string", T>
+      : Op extends "and" | "or"
+        ? Each<A, S, "boolean", T>
+        : Op extends "not"
+          ? Arity<Op, A, 1, "exactly one operand"> extends infer Check extends string
+            ? Check
+            : Each<A, S, "known", T>
+          : Op extends "isNull"
+            ? Arity<Op, A, 1, "exactly one operand"> extends infer Check extends string
+              ? Check
+              : Each<A, S, "value", T>
+            : Op extends "concat"
+              ? Each<A, S, "value", T, { nullable: false; scalar: "string" }>
+              : Op extends Arithmetic
+                ? A extends readonly [unknown, unknown, ...unknown[]]
+                  ? Each<A, S, "number", T>
+                  : `✗ ${Op} takes at least two operands`
+                : Op extends "required"
+                  ? Arity<Op, A, 1, "exactly one operand"> extends infer Check extends string
+                    ? Check
+                    : Each<
+                        A,
+                        S,
+                        "value",
+                        T,
+                        Pos extends Position ? { nullable: false; scalar: Pos["scalar"] } : never
+                      >
+                  : A extends readonly [unknown, unknown, ...unknown[]]
+                    ? ValidateCoalesce<A, S, T, Pos>
+                    : `✗ coalesce takes at least two operands`;
 
 type ValidateCoalesce<A extends readonly unknown[], S extends Scope, T extends string[], Pos> = {
   [I in keyof A]: TypeOf<A[I], S> extends Value<infer V, boolean, boolean, never>
@@ -941,6 +971,71 @@ type Operand<Op, X, Other, S extends Scope, T extends string[]> = X extends null
       ? "✗ neq on a nullable operand is unknown for NULL, those rows never match: use { isDistinct: [...] }"
       : Validate<X, S, "value", T, PositionFrom<Op, Other>>
     : Validate<X, S, "value", T, PositionFrom<Op, Other>>;
+
+type SingleOf<R> = R extends Value<infer V, infer N, boolean, infer P> ? Value<V, N, false, P> : R;
+
+type NullItem =
+  "✗ comparing with null never matches in SQL, use { isNull: [...] } or { isNotDistinct: [...] }";
+
+/** `in`: a value and a list, a list param, or a set of values (see validateIn in check.ts). */
+type ValidateIn<
+  A extends readonly unknown[],
+  S extends Scope,
+  T extends string[],
+> = A extends readonly [infer L, infer R]
+  ? R extends { param: infer M extends string }
+    ? L extends { param: infer N extends string }
+      ? readonly [{ param: `✗ cannot infer the type of '${N}': both operands are params` }, R]
+      : readonly [
+          Validate<L, S, "value", T>,
+          [PositionFrom<"eq", TypeOf<L, S>>] extends [never]
+            ? {
+                param: `✗ cannot infer the type of '${M}': write it where a column or an operand gives it a type`;
+              }
+            : R,
+        ]
+    : readonly [
+        Validate<L, S, "value", T, PositionFrom<"eq", SingleOf<TypeOf<R, S>>>>,
+        R extends readonly unknown[] ? InItems<R, L, S, T> : InSet<L, R, S, T>,
+      ]
+  : "✗ in takes exactly two operands: a value and a list, a param or a set of values";
+
+type InItems<R extends readonly unknown[], L, S extends Scope, T extends string[]> = {
+  [I in keyof R]: InItem<R[I], L, S, T>;
+};
+
+type Compared<VL, VR> = [VL | VR] extends [VL & VR]
+  ? true
+  : VL extends "null" | "unknown"
+    ? true
+    : VR extends "null" | "unknown"
+      ? true
+      : `✗ cannot compare ${VL & string} with ${VR & string}`;
+
+type InItem<X, L, S extends Scope, T extends string[]> = X extends null | { value: null }
+  ? NullItem
+  : [TypeOf<L, S>, TypeOf<X, S>] extends [
+        Value<infer VL, boolean, false, never>,
+        Value<infer VX, boolean, false, never>,
+      ]
+    ? Compared<VL, VX> extends infer C extends string
+      ? C
+      : Validate<X, S, "value", T, PositionFrom<"eq", TypeOf<L, S>>>
+    : Validate<X, S, "value", T, PositionFrom<"eq", TypeOf<L, S>>>;
+
+type InSet<L, R, S extends Scope, T extends string[]> =
+  Validate<R, S, "values", T> extends infer V
+    ? [V] extends [R]
+      ? [TypeOf<L, S>, TypeOf<R, S>] extends [
+          Value<infer VL, boolean, false, unknown>,
+          Value<infer VR, boolean, true, unknown>,
+        ]
+        ? Compared<VL, VR> extends infer C extends string
+          ? C
+          : R
+        : R
+      : V
+    : never;
 
 type ValidateComparison<
   Op extends Comparison | NullSafe,
