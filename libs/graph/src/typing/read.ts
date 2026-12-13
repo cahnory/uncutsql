@@ -954,9 +954,10 @@ type Hints<E extends Expectation> = E extends "field" | "rows" | "set"
   : OperatorHints;
 
 /** An object refused with `Message`: on each of its keys, or as the key `{}` lacks. */
-type Refused<X, Message extends string, E extends Expectation> = ([keyof X] extends [never]
-  ? { [K in Message]: never }
-  : { [K in keyof X]: Message }) &
+// `object`: met with the constraint's scalars (a path is a string), it reduces them to never instead
+// of offering the methods of String.
+type Refused<X, Message extends string, E extends Expectation> = object &
+  ([keyof X] extends [never] ? { [K in Message]: never } : { [K in keyof X]: Message }) &
   Hints<E>;
 
 type ValidateOperator<X, S extends Scope, E extends Expectation, T extends string[], Pos> = [

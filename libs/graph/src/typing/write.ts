@@ -177,7 +177,9 @@ type ValidateSelect<
     ? `✗ '${TName}' has no key: reading the written rows needs one`
     : ValidateFields<Sel, RowScope<DB, TName, Sel, W>>;
 
-type WhereRequired<M, Verb extends string, TName extends string> = M extends { where: unknown }
+// `where` in the keys, optional or not: while a definition is completed, M is the constraint, whose
+// `where` is optional, and a message here would make the editor offer the methods of String.
+type WhereRequired<M, Verb extends string, TName extends string> = "where" extends keyof M
   ? unknown
   : {
       where: `✗ ${Verb} without where changes every row of '${TName}': write where: true if that is the intent`;
