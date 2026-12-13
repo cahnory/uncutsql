@@ -34,18 +34,18 @@ Decided 2026-12-12 (Claude, under the user's delegation for the PostgreSQL roadm
 
 ## Milestones
 
-| ID     | Owner               | Depends on     | Deliverable                                                    | Relative effort | Status     |
-| ------ | ------------------- | -------------- | -------------------------------------------------------------- | --------------- | ---------- |
-| PGT-01 | Docs                | —              | ADR 0056 accepted, speed budget                                | Low             | ✅ Done    |
-| PGT-02 | PostgreSQL          | PGT-01         | `ALTER TABLE` statements, `IF EXISTS`, drops and `CASCADE`     | Medium–high     | ✅ Done    |
-| PGT-03 | Core / PostgreSQL   | PGT-02         | Table properties in the model, `diff` and `generate`           | High            | ✅ Done    |
-| PGT-04 | PostgreSQL          | PGT-03         | Column properties, identity options, triggers and row security | Medium          | ✅ Done    |
-| PGT-05 | PostgreSQL          | PGT-02, PGT-03 | Constraints: validity, enforcement, `EXCLUDE`, temporal keys   | High            | ✅ Done    |
-| PGT-06 | PostgreSQL          | PGT-03         | Indexes and `ALTER INDEX`                                      | Medium          | ✅ Done    |
-| PGT-07 | PostgreSQL          | PGT-04, PGT-05 | Inheritance                                                    | High            | ✅ Done    |
-| PGT-08 | PostgreSQL / driver | PGT-06, PGT-07 | Partitions and partitioned indexes                             | High            | ⏳ Pending |
-| PGT-09 | PostgreSQL          | PGT-04..06     | `LIKE` and typed tables                                        | Medium          | ✅ Done    |
-| PGT-10 | Harness / all       | PGT-02..09     | Rejection probes, 100%, documentation, release                 | Medium          | ⏳ Pending |
+| ID     | Owner               | Depends on     | Deliverable                                                    | Relative effort | Status         |
+| ------ | ------------------- | -------------- | -------------------------------------------------------------- | --------------- | -------------- |
+| PGT-01 | Docs                | —              | ADR 0056 accepted, speed budget                                | Low             | ✅ Done        |
+| PGT-02 | PostgreSQL          | PGT-01         | `ALTER TABLE` statements, `IF EXISTS`, drops and `CASCADE`     | Medium–high     | ✅ Done        |
+| PGT-03 | Core / PostgreSQL   | PGT-02         | Table properties in the model, `diff` and `generate`           | High            | ✅ Done        |
+| PGT-04 | PostgreSQL          | PGT-03         | Column properties, identity options, triggers and row security | Medium          | ✅ Done        |
+| PGT-05 | PostgreSQL          | PGT-02, PGT-03 | Constraints: validity, enforcement, `EXCLUDE`, temporal keys   | High            | ✅ Done        |
+| PGT-06 | PostgreSQL          | PGT-03         | Indexes and `ALTER INDEX`                                      | Medium          | ✅ Done        |
+| PGT-07 | PostgreSQL          | PGT-04, PGT-05 | Inheritance                                                    | High            | ✅ Done        |
+| PGT-08 | PostgreSQL / driver | PGT-06, PGT-07 | Partitions and partitioned indexes                             | High            | 🚧 In progress |
+| PGT-09 | PostgreSQL          | PGT-04..06     | `LIKE` and typed tables                                        | Medium          | ✅ Done        |
+| PGT-10 | Harness / all       | PGT-02..09     | Rejection probes, 100%, documentation, release                 | Medium          | ⏳ Pending     |
 
 ```mermaid
 flowchart TD
@@ -61,6 +61,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class T1,T2,T3,T4,T5,T6,T7,T9 done
+    class T8 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -176,6 +177,8 @@ Status: done. PGT-07-1 recorded ADR 0056 Decisions 4.6, 4.7 and 6.7; PGT-07-2 pa
 **Design:** ADR 0056 Decisions 4, 6 and 9; ADR 0054 Decision 2.
 
 ### PGT-08 — Partitions and partitioned indexes
+
+Status: PGT-08-1 recorded ADR 0056 Decisions 5.7 to 5.11 (model keys, clones, partition refusals, temporary trees, ATTACH cost and driver) and the keys in libs/postgresql/DEVELOPMENT.md ("Partitions").
 
 - [ ] `PARTITION BY RANGE | LIST | HASH` with columns, expressions, `COLLATE` and operator classes; unique and primary keys checked against the key (Decision 5.1).
 - [ ] `CREATE TABLE … PARTITION OF … FOR VALUES IN | FROM … TO | WITH (MODULUS, REMAINDER)` and `DEFAULT`, with `column WITH OPTIONS`, table constraints, trailing clauses, sub-partitioning, temporary partitions of a temporary parent; bound checks for literal bounds (Decisions 5.2, 5.3).

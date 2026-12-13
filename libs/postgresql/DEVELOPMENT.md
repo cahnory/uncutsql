@@ -3219,6 +3219,18 @@ Data flow: an action that changes descendants gives its structure steps for each
 
 **Breaking changes:** `CreateTable` gains `inherits` (and the temporary form); `AlterTableStatementAction` gains `Inherit` and `NoInherit`; `isLeadingKind` includes `Inherited`; `knownKeys` includes `postgresql:inherits`; `dropTables` takes the listed keys and expands them; the `INHERITS` rejection and the fixture `rejected/out-of-scope/inherits.sql` are removed; the native catalog snapshot gains `local` and `inheritCount` on columns and constraints and the `inherits` query.
 
+## Partitions (ADR 0056 Decisions 5 and 6, PGT-08)
+
+| Key or entry                                      | Where                           | Value                                                                                                  | Absent when     |
+| ------------------------------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------ | --------------- |
+| `postgresql:partitionBy`                          | table option                    | `{ strategy, key: [index-term shape] }`                                                                | not partitioned |
+| `postgresql:partitionOf`                          | table option                    | `{ name, schema, bound }`, bound `"default"` \| `{ in }` \| `{ from, to }` \| `{ modulus, remainder }` | not a partition |
+| `postgresql:attachedTo`                           | index option                    | `{ name, schema }` of the parent index                                                                 | not attached    |
+| `inherited` (constraints) / `Inherited` (columns) | as in Inheritance               | `count` / `inherited` 1, no `local` on a partition                                                     | —               |
+| `inherited: true`                                 | trigger `definition` of a clone | `true`                                                                                                 | not a clone     |
+
+[ADR 0056](../../docs/adr/0056-postgresql-tables.md) Decisions 5.7 to 5.11 define these keys; the PGT-08 tasks record parse, replay, data flow, driver and `generate` below.
+
 ## LIKE (ADR 0056 Decision 10.1, PGT-09)
 
 PGT-09-1 parses and replays `CREATE TABLE … LIKE`; [typed tables](#typed-tables-adr-0056-decision-111-pgt-09) (PGT-09-2) parse and are refused.
