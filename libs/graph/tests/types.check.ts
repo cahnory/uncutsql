@@ -3,7 +3,7 @@ import type { Effect } from "effect";
 
 import type { Brand } from "@uncutsql/typescript";
 
-import { graph, run } from "../src/index.ts";
+import { connect, graph, run } from "../src/index.ts";
 import type { GraphExecutor, ParamsOf, ResultOf } from "../src/index.ts";
 import { schema as bigintSchema } from "./generated/schema-bigint.ts";
 import { schema } from "./generated/schema.ts";
@@ -260,7 +260,7 @@ const purge = db.mutation({ delete: "comments", where: { eq: ["post_id", { param
 assertType<Equal<ResultOf<typeof purge>, number>>();
 
 // `run` takes the params of the definition and gives its result.
-declare const executor: GraphExecutor;
+declare const executor: GraphExecutor<"sqlite">;
 const liked = run(executor, like, { postId: 1 });
 assertType<Equal<Effect.Success<typeof liked>, { likes: number }[]>>();
 // @ts-expect-error a param of the wrong type
@@ -269,6 +269,36 @@ run(executor, like, { postId: "1" });
 run(executor, like, {});
 // A definition without params takes none.
 run(executor, db.query({ u: { from: "users", select: { id: "id" } } }));
+
+// A definition runs only on an executor of a dialect it targets: the schema's, or those named.
+declare const postgresql: GraphExecutor<"postgresql">;
+declare const anyDialect: GraphExecutor;
+// @ts-expect-error the schema is replayed from SQLite: its definitions target SQLite alone
+run(postgresql, like, { postId: 1 });
+// @ts-expect-error an executor that may be of any dialect
+run(anyDialect, like, { postId: 1 });
+const portable = graph(schema, { targets: ["sqlite", "postgresql"] });
+const portableLike = portable.query({ p: { from: "posts", select: { likes: "likes" } } });
+run(postgresql, portableLike);
+run(executor, portableLike);
+run(anyDialect, portableLike);
+// @ts-expect-error targets without the dialect of the schema
+graph(schema, { targets: ["postgresql"] });
+
+// A graph bound to an executor runs its definitions, and those of graphs that target its dialect.
+const app = connect(db, executor);
+const connected = app.run(app.query({ u: { from: "users", select: { id: "id" } } }));
+assertType<Equal<Effect.Success<typeof connected>, { u: { id: number }[] }>>();
+app.run(like, { postId: 1 });
+app.run(portableLike);
+// @ts-expect-error a missing param
+app.run(like, {});
+// @ts-expect-error an executor of a dialect the graph does not target
+connect(db, postgresql);
+const both = connect(portable, anyDialect);
+both.run(portableLike);
+// @ts-expect-error a definition that targets SQLite alone, on an executor that may be PostgreSQL
+both.run(like, { postId: 1 });
 
 // Missing keys are reported where they are missing.
 // @ts-expect-error update without where

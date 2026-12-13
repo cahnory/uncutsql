@@ -126,5 +126,5 @@ export const applyProfile = (
         return [name, { ...table, columns }];
       }),
     );
-    return { diagnostics, schema: { tables } };
+    return { diagnostics, schema: { dialect: schema.dialect, tables } };
   });

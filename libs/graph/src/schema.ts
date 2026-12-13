@@ -73,8 +73,13 @@ export interface GraphTable {
   readonly schema?: string;
 }
 
+/** The dialects the graph compiles for. */
+export type SqlDialect = "postgresql" | "sqlite";
+
 /** The schema the graph grammar checks and compiles against. Keys are SQL names. */
 export interface GraphSchema {
+  /** The dialect whose SQL the schema is replayed from. */
+  readonly dialect: SqlDialect;
   readonly tables: { readonly [name: string]: GraphTable };
 }
 
@@ -188,6 +193,7 @@ interface PendingRelation {
  * relations are left out with a warning.
  */
 export const graphSchemaOf = (
+  dialect: SqlDialect,
   structural: DatabaseSchema,
   semantic: SemanticDatabaseSchema,
 ): { readonly diagnostics: readonly GraphSchemaDiagnostic[]; readonly schema: GraphSchema } => {
@@ -323,7 +329,7 @@ export const graphSchemaOf = (
     }
   }
 
-  return { diagnostics, schema: { tables } };
+  return { diagnostics, schema: { dialect, tables } };
 };
 
 /** The dialect cannot give the semantic facts the graph schema is made of. */

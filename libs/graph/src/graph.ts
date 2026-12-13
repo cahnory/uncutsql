@@ -1,6 +1,7 @@
 // The typed entry point: `graph(schema)` binds the types to a schema written as a literal (the
 // module `renderGraphSchemaModule` generates from the SQL). A definition written as a literal is
-// checked by the types, where it is written; every definition is checked again at runtime.
+// checked by the types, where it is written; every definition is checked again at runtime. A
+// definition is a value, bound to no connection: it runs on any executor of a dialect it targets.
 import type { Effect } from "effect";
 
 import { checkMutation, checkQuery } from "./define.ts";
@@ -13,7 +14,7 @@ import type {
   GraphExecutor,
   GraphParamError,
 } from "./execute.ts";
-import type { GraphSchema } from "./schema.ts";
+import type { GraphSchema, SqlDialect } from "./schema.ts";
 import type {
   MutationParamConflicts,
   MutationParams,
@@ -23,19 +24,32 @@ import type {
 import type { QueryResult, ValidateQuery } from "./typing/read.ts";
 import type { MissingKeys, MutationResult, ValidateMutation } from "./typing/write.ts";
 
-/** A checked query: its result type and its params travel with it. */
-export interface GraphQuery<Result, Params> {
-  readonly "~types"?: { readonly params: Params; readonly result: Result };
+/** A checked query: its result type, its params and the dialects it targets travel with it. */
+export interface GraphQuery<Result, Params, Targets extends SqlDialect = SqlDialect> {
+  readonly "~types"?: {
+    readonly params: Params;
+    readonly result: Result;
+    readonly targets: Targets;
+  };
   readonly checked: CheckedQuery;
   readonly kind: "query";
 }
 
-/** A checked mutation: its result type and its params travel with it. */
-export interface GraphMutation<Result, Params> {
-  readonly "~types"?: { readonly params: Params; readonly result: Result };
+/** A checked mutation: its result type, its params and the dialects it targets travel with it. */
+export interface GraphMutation<Result, Params, Targets extends SqlDialect = SqlDialect> {
+  readonly "~types"?: {
+    readonly params: Params;
+    readonly result: Result;
+    readonly targets: Targets;
+  };
   readonly checked: CheckedMutation;
   readonly kind: "mutation";
 }
+
+/** The dialects a definition may run on. */
+export type TargetsOf<D> = D extends { readonly "~types"?: { readonly targets: infer T } }
+  ? T & SqlDialect
+  : SqlDialect;
 
 export type ResultOf<D> = D extends { readonly "~types"?: { readonly result: infer R } }
   ? R
@@ -181,34 +195,63 @@ type SugarMutation =
       readonly where?: SugarBoolean;
     };
 
-export interface Graph<DB extends GraphSchema> {
+export interface Graph<DB extends GraphSchema, Targets extends SqlDialect = DB["dialect"]> {
   /** A mutation built at runtime: checked at runtime only, its result and params are unknown. */
   readonly dynamicMutation: (
     definition: unknown,
-  ) => GraphMutation<unknown, Readonly<Record<string, unknown>>>;
+  ) => GraphMutation<unknown, Readonly<Record<string, unknown>>, Targets>;
   /** A query built at runtime: checked at runtime only, its result and params are unknown. */
   readonly dynamicQuery: (
     definition: unknown,
-  ) => GraphQuery<unknown, Readonly<Record<string, unknown>>>;
+  ) => GraphQuery<unknown, Readonly<Record<string, unknown>>, Targets>;
   readonly mutation: <const M extends SugarMutation & ValidateMutation<DB, M>>(
     mutation: M & MissingKeys<M> & MutationParamConflicts<DB, M>,
-  ) => GraphMutation<MutationResult<DB, M>, MutationParams<DB, M>>;
+  ) => GraphMutation<MutationResult<DB, M>, MutationParams<DB, M>, Targets>;
   readonly query: <const Q extends SugarFields & ValidateQuery<DB, Q>>(
     query: Q & QueryParamConflicts<DB, Q>,
-  ) => GraphQuery<QueryResult<DB, Q>, QueryParams<DB, Q>>;
+  ) => GraphQuery<QueryResult<DB, Q>, QueryParams<DB, Q>, Targets>;
   readonly schema: DB;
+  /** The dialects its definitions may run on. */
+  readonly targets: readonly Targets[];
 }
 
-export const graph = <const DB extends GraphSchema>(schema: DB): Graph<DB> => ({
-  dynamicMutation: (definition) => ({
-    checked: checkMutation(schema, definition),
-    kind: "mutation",
-  }),
-  dynamicQuery: (definition) => ({ checked: checkQuery(schema, definition), kind: "query" }),
-  mutation: (mutation) => ({ checked: checkMutation(schema, mutation), kind: "mutation" }),
-  query: (query) => ({ checked: checkQuery(schema, query), kind: "query" }),
-  schema,
-});
+export interface GraphOptions<Targets extends SqlDialect> {
+  /**
+   * The dialects the definitions may run on, the schema's among them. Absent: the schema's alone.
+   * Several: only what every one of them runs the same way, to change dialect over time or by
+   * environment. The schema itself stays the one replayed from its dialect's SQL.
+   */
+  readonly targets?: readonly Targets[];
+}
+
+// The schema is replayed from its dialect's SQL: targets without it are refused where written.
+type TargetsCheck<DB extends GraphSchema, Targets> = DB["dialect"] extends Targets
+  ? unknown
+  : { readonly targets: `✗ the targets must include ${DB["dialect"]}, the dialect of the schema` };
+
+export const graph = <const DB extends GraphSchema, Targets extends SqlDialect = DB["dialect"]>(
+  schema: DB,
+  options?: GraphOptions<Targets> & TargetsCheck<DB, Targets>,
+): Graph<DB, Targets> => {
+  const targets = (options?.targets ?? [schema.dialect]) as readonly Targets[];
+  return {
+    dynamicMutation: (definition) => ({
+      checked: checkMutation(schema, definition, targets),
+      kind: "mutation",
+    }),
+    dynamicQuery: (definition) => ({
+      checked: checkQuery(schema, definition, targets),
+      kind: "query",
+    }),
+    mutation: (mutation) => ({
+      checked: checkMutation(schema, mutation, targets),
+      kind: "mutation",
+    }),
+    query: (query) => ({ checked: checkQuery(schema, query, targets), kind: "query" }),
+    schema,
+    targets,
+  };
+};
 
 // No params: the argument may be left out. A dynamic definition's params are only known at runtime.
 type ParamsArgument<P> = keyof P extends never
@@ -217,22 +260,54 @@ type ParamsArgument<P> = keyof P extends never
     ? [params?: P]
     : [params: P];
 
-/** Runs a query, or a mutation in one transaction. */
-export const run = <D extends GraphMutation<unknown, unknown> | GraphQuery<unknown, unknown>>(
-  executor: GraphExecutor,
+type Definition = GraphMutation<unknown, unknown> | GraphQuery<unknown, unknown>;
+
+type RunError = GraphCheckError | GraphDecodeError | GraphExecutionError | GraphParamError;
+
+/** Runs a query, or a mutation in one transaction, on an executor of a dialect it targets. */
+export const run = <D extends Definition>(
+  executor: GraphExecutor<TargetsOf<D>>,
   definition: D,
   ...[params]: ParamsArgument<ParamsOf<D>>
-): Effect.Effect<
-  ResultOf<D>,
-  GraphCheckError | GraphDecodeError | GraphExecutionError | GraphParamError
-> =>
+): Effect.Effect<ResultOf<D>, RunError> =>
   (definition.kind === "query"
     ? runQuery(executor, definition.checked, (params ?? {}) as Readonly<Record<string, unknown>>)
     : runMutation(
         executor,
         definition.checked as CheckedMutation,
         (params ?? {}) as Readonly<Record<string, unknown>>,
-      )) as Effect.Effect<
-    ResultOf<D>,
-    GraphCheckError | GraphDecodeError | GraphExecutionError | GraphParamError
-  >;
+      )) as Effect.Effect<ResultOf<D>, RunError>;
+
+// A definition of another graph runs only if it targets every dialect the executor may be of.
+type RunsOn<D, Targets extends SqlDialect> = [Targets] extends [TargetsOf<D>]
+  ? unknown
+  : { readonly targets: `✗ the definition does not target ${Exclude<Targets, TargetsOf<D>>}` };
+
+// What `connect` needs of a graph. Not `Graph<...>`: checking a graph against it is deep.
+type Bound = { readonly targets: readonly SqlDialect[] };
+
+/** A graph bound to a connection: definitions are written and run from one handle. */
+export type Connected<G extends Bound> = G & {
+  readonly executor: GraphExecutor<G["targets"][number]>;
+  /** Runs a query, or a mutation in one transaction. */
+  readonly run: <D extends Definition>(
+    definition: D & RunsOn<D, G["targets"][number]>,
+    ...[params]: ParamsArgument<ParamsOf<D>>
+  ) => Effect.Effect<ResultOf<D>, RunError>;
+};
+
+/**
+ * Binds a graph to an executor of a dialect it targets. The definitions stay values: they run on
+ * any other executor of their targets with `run`.
+ */
+export const connect = <G extends Bound>(
+  db: G,
+  executor: GraphExecutor<G["targets"][number]>,
+): Connected<G> =>
+  ({
+    ...db,
+    executor,
+    // The result and params types are the definition's: `Connected["run"]` states them.
+    run: (definition: Definition, ...params: [never]) =>
+      run<Definition>(executor, definition, ...params),
+  }) as Connected<G>;

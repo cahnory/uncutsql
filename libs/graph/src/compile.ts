@@ -5,8 +5,7 @@ import { comparisons, textTests } from "./ast.ts";
 import type { arithmetics, Bound, Expr, NodeExpr, Query, ScalarFn } from "./ast.ts";
 import { isCut } from "./check.ts";
 import type { Checker, Hop, ParamType, Resolution, Result, Scope, ValueType } from "./check.ts";
-
-export type SqlDialect = "postgresql" | "sqlite";
+import type { SqlDialect } from "./schema.ts";
 
 /** A placeholder's value: a named param, or a value the run already knows (a row just written). */
 export type Slot =

@@ -6,9 +6,9 @@ import type { CreateRow, GraphIssue, Mutation } from "./ast.ts";
 import { Checker } from "./check.ts";
 import type { ParamType, Scope } from "./check.ts";
 import { Compiler, quote, shapeOf } from "./compile.ts";
-import type { Env, Shape, Slot, SqlDialect, Statement } from "./compile.ts";
+import type { Env, Shape, Slot, Statement } from "./compile.ts";
 import type { Checked, CheckedMutation, CheckedQuery } from "./define.ts";
-import type { GraphRead } from "./schema.ts";
+import type { GraphRead, SqlDialect } from "./schema.ts";
 
 /** The definition does not check: run is refused before anything reaches the database. */
 export class GraphCheckError extends Data.TaggedError("GraphCheckError")<{
@@ -39,12 +39,12 @@ export class GraphExecutionError extends Data.TaggedError("GraphExecutionError")
 export type Row = Readonly<Record<string, unknown>>;
 
 /** What the graph needs from a connection. `sqliteExecutor` and `postgresqlExecutor` adapt drivers. */
-export interface GraphExecutor {
+export interface GraphExecutor<D extends SqlDialect = SqlDialect> {
   readonly all: (
     sql: string,
     params: readonly unknown[],
   ) => Effect.Effect<readonly Row[], GraphExecutionError>;
-  readonly dialect: SqlDialect;
+  readonly dialect: D;
   readonly transaction: <A, E>(
     body: Effect.Effect<A, E>,
   ) => Effect.Effect<A, E | GraphExecutionError>;
@@ -73,7 +73,7 @@ export interface SqliteConnection {
   readonly prepare: (sql: string) => { readonly all: (...params: never[]) => unknown[] };
 }
 
-export const sqliteExecutor = (connection: SqliteConnection): GraphExecutor => {
+export const sqliteExecutor = (connection: SqliteConnection): GraphExecutor<"sqlite"> => {
   const all: GraphExecutor["all"] = (sql, params) =>
     Effect.try({
       catch: executionError(sql),
@@ -87,7 +87,9 @@ export interface PostgresqlConnection {
   readonly query: (text: string, values: unknown[]) => Promise<{ readonly rows: unknown[] }>;
 }
 
-export const postgresqlExecutor = (connection: PostgresqlConnection): GraphExecutor => {
+export const postgresqlExecutor = (
+  connection: PostgresqlConnection,
+): GraphExecutor<"postgresql"> => {
   const all: GraphExecutor["all"] = (sql, params) =>
     Effect.tryPromise({
       catch: executionError(sql),
@@ -397,6 +399,16 @@ const prepare = (
 ) => {
   if (checked.issues.length > 0) {
     return Effect.fail(refuse(checked.issues));
+  }
+  if (!checked.targets.includes(executor.dialect)) {
+    return Effect.fail(
+      refuse([
+        {
+          location: [],
+          message: `✗ the definition targets ${checked.targets.join(" and ")}, not ${executor.dialect}`,
+        },
+      ]),
+    );
   }
   const issues = checkParams(checked.params, params);
   return issues.length > 0

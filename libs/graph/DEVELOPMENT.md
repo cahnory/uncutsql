@@ -187,6 +187,26 @@ take one; none is counted here.
 - Native rows bring native driver types back: pg gives `bigint` and `numeric` as strings, so the
   hybrid decodes by shape at the root as the JSON path must for nested values.
 
+## Dialects and targets
+
+The schema records the dialect it is replayed by (`GraphSchema.dialect`), and an executor its own
+(`GraphExecutor<"sqlite">`). A graph's targets are the schema's dialect, or those named with
+`graph(schema, { targets })`, which must include it. They travel in the type of each definition
+(`TargetsOf`) and in `checked.targets`: `run` and `connect` take only an executor of a target, in
+the types and at runtime. A definition stays a value, bound to no connection: the dialect is fixed
+when the schema is generated, the connection when the definition runs.
+
+Portability is only claimed between the dialects the graph compiles for, never for SQL at large.
+What is left to make it hold:
+
+- an audit of the grammar for parts that compile on both but give different results (collations
+  and case, integer division, date representation, JSON order), each normalized or refused, with a
+  scenario on both databases;
+- the schema: it is replayed from one dialect, and a column can differ between dialects (an SQLite
+  `INTEGER` is 64-bit). Checking that the schemas of each target agree is a step of its own;
+- the first part specific to a dialect: it declares the dialects it runs on, and the checker, the
+  types and the completions offer it only when every target does.
+
 ## Tests
 
 - `schema.test.ts`: the graph schema from SQL, both dialects; the generated module of the tests is
@@ -196,7 +216,7 @@ take one; none is counted here.
   (compile-only, run by `check:types`).
 - `sqlite.test.ts`, `postgresql.native.test.ts`: one scenario (`scenarios.ts`) on both databases;
   the native test uses the shared embedded server (`UNCUTSQL_POSTGRES=off` skips it).
-- `api.test.ts`: `graph(schema)` and `run`, typed and dynamic.
+- `api.test.ts`: `graph(schema)`, `run` and `connect`, typed and dynamic; the targets.
 
 ## To optimize
 

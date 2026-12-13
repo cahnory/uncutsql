@@ -10,7 +10,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import { Effect } from "effect";
 
-import { graph, run, sqliteExecutor } from "@uncutsql/graph";
+import { connect, graph, sqliteExecutor } from "@uncutsql/graph";
 
 import { schema } from "./graph-schema.ts"; // generated from the SQL, see below
 
@@ -39,9 +39,8 @@ const feed = db.query({
 // ResultOf<typeof feed>: { postList: { author: { name: string }; body: string; comments: { body: string }[]; nbShown: number }[]; nbPosts: number }
 // ParamsOf<typeof feed>: { minLikes: number; skip: number }
 
-const result = await Effect.runPromise(
-  run(sqliteExecutor(new DatabaseSync("app.db")), feed, { minLikes: 10, skip: 0 }),
-);
+const app = connect(db, sqliteExecutor(new DatabaseSync("app.db")));
+const result = await Effect.runPromise(app.run(feed, { minLikes: 10, skip: 0 }));
 ```
 
 A mistake is reported where it is written, with what to write instead:
@@ -82,11 +81,25 @@ There is no `like`: its case folding and escapes differ between SQLite and Postg
 never rounded: decimals are strings, and an integer that a `number` cannot hold exactly fails the
 read instead of coming back wrong.
 
+## Definitions, executors and dialects
+
+A definition is a value, bound to no connection: write it in a module, check it and compile it
+without a database. `run(executor, definition, params)` runs it on any executor;
+`connect(db, executor)` binds a graph to one, for `app.run(definition, params)`.
+
+The schema records the dialect it is replayed from, and its definitions run only on an executor of
+that dialect: running a SQLite schema on PostgreSQL is refused by the types, and by `run`.
+`graph(schema, { targets: ["sqlite", "postgresql"] })` names more dialects, to change dialect over
+time or by environment: the definitions then run on each of them. Every part of the grammar
+compiles for both today; a part specific to one dialect will only be offered when the targets allow
+it. The targets cover the definitions, not the schema: it stays the one replayed from
+its dialect's SQL, and a column can differ between dialects (an SQLite `INTEGER` is 64-bit).
+
 ## The schema comes from the SQL
 
 `graphSchemaFromSql(dialect, sql)` replays a schema (or migrations in order) with a dialect and
 returns the graph schema: columns, nullability, defaults, generated columns, keys, and one relation
-per side of each foreign key. The side that holds the key is named by its constraint
+per side of each foreign key, and the dialect it is replayed by (SQLite or PostgreSQL). The side that holds the key is named by its constraint
 (`CONSTRAINT author FOREIGN KEY (user_id) ...` gives `author`), or by its column without `_id`; the
 other side by the table that holds the key. `renderGraphSchemaModule(schema)` writes it as the
 TypeScript module that `graph(schema)` types its definitions from.

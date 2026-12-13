@@ -4,12 +4,13 @@ import { test } from "node:test";
 
 import { Effect, Result } from "effect";
 
-import { graph, run, sqliteExecutor } from "../src/index.ts";
+import { connect, graph, postgresqlExecutor, run, sqliteExecutor } from "../src/index.ts";
+import type { GraphExecutor } from "../src/index.ts";
 import { sqliteSql } from "./fixtures.ts";
 import { schema } from "./generated/schema.ts";
 import { seedSql } from "./scenarios.ts";
 
-const connect = () => {
+const open = () => {
   const database = new DatabaseSync(":memory:");
   database.exec(sqliteSql);
   database.exec(seedSql);
@@ -19,7 +20,7 @@ const connect = () => {
 const db = graph(schema);
 
 test("a typed definition runs with its params and gives its result", async () => {
-  const executor = connect();
+  const executor = open();
   const popular = db.query({
     posts: {
       from: "posts",
@@ -44,8 +45,51 @@ test("a typed definition runs with its params and gives its result", async () =>
 test("a dynamic definition is checked at runtime: issues come back, nothing is thrown", async () => {
   const query = db.dynamicQuery({ p: { from: "posts", select: { x: "nope" } } });
   assert.equal(query.checked.issues.length, 1);
-  const result = await Effect.runPromise(Effect.result(run(connect(), query)));
+  const result = await Effect.runPromise(Effect.result(run(open(), query)));
   assert.ok(Result.isFailure(result));
   assert.equal(result.failure._tag, "GraphCheckError");
   assert.match(result.failure.message, /^p\.select\.x: ✗ 'nope': unknown segment 'nope'/);
+});
+
+test("a graph bound to an executor runs its definitions", async () => {
+  const app = connect(db, open());
+  const users = app.query({
+    u: { from: "users", limit: 1, orderBy: [{ asc: "id" }], select: { id: "id" } },
+  });
+  assert.deepEqual(await Effect.runPromise(app.run(users)), { u: [{ id: 1 }] });
+});
+
+test("a definition runs only on an executor of a dialect it targets", async () => {
+  const postgresql = postgresqlExecutor({
+    query: () => Promise.reject(new Error("nothing reaches the database")),
+  });
+  const users = { u: { from: "users", select: { id: "id" } } };
+  const refused = await Effect.runPromise(
+    // The types refuse it too: the cast reaches the runtime check.
+    Effect.result(run(postgresql as GraphExecutor<never>, db.dynamicQuery(users))),
+  );
+  assert.ok(Result.isFailure(refused));
+  assert.equal(refused.failure._tag, "GraphCheckError");
+  assert.match(refused.failure.message, /the definition targets sqlite, not postgresql/);
+
+  // Several targets: the definition reaches each of them.
+  const portable = graph(schema, { targets: ["sqlite", "postgresql"] });
+  const reached = await Effect.runPromise(
+    Effect.result(run(postgresql, portable.dynamicQuery(users))),
+  );
+  assert.ok(Result.isFailure(reached));
+  assert.equal(reached.failure._tag, "GraphExecutionError");
+  assert.deepEqual(await Effect.runPromise(run(open(), portable.dynamicQuery(users))), {
+    u: [{ id: 1 }, { id: 2 }],
+  });
+});
+
+test("targets without the dialect of the schema are refused", () => {
+  const elsewhere = graph(schema, { targets: ["postgresql"] } as never);
+  assert.deepEqual(
+    elsewhere
+      .dynamicQuery({ u: { from: "users", select: { id: "id" } } })
+      .checked.issues.map(({ message }) => message),
+    ["✗ the targets must include sqlite, the dialect of the schema"],
+  );
 });

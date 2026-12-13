@@ -2,6 +2,7 @@
 import type { GraphSchema } from "../../src/index.ts";
 
 export const schema = {
+  "dialect": "sqlite",
   "tables": {
     "users": {
       "columns": {

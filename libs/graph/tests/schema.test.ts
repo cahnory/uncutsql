@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { renderGraphSchemaModule } from "../src/index.ts";
+import { Effect, Result } from "effect";
+
+import { dialect as sqlite } from "@uncutsql/sqlite";
+
+import { graphSchemaFromSql, renderGraphSchemaModule } from "../src/index.ts";
 import { graphOf, postgresqlSql, sqliteSql } from "./fixtures.ts";
 
 for (const [dialect, sql] of [
@@ -10,7 +14,8 @@ for (const [dialect, sql] of [
   ["postgresql", postgresqlSql],
 ] as const) {
   test(`derives the graph schema from the SQL (${dialect})`, () => {
-    const { tables } = graphOf(dialect, sql);
+    const { dialect: replayedBy, tables } = graphOf(dialect, sql);
+    assert.equal(replayedBy, dialect);
     assert.deepEqual(Object.keys(tables), ["users", "posts", "comments"]);
 
     // Relations: the constraint names the side that holds the key, the table names the other.
@@ -88,4 +93,15 @@ test("two foreign keys to the same table name their reverse sides apart", () => 
 test("the generated schema module of the tests is up to date", () => {
   const expected = renderGraphSchemaModule(graphOf("sqlite", sqliteSql), "../../src/index.ts");
   assert.equal(readFileSync(new URL("generated/schema.ts", import.meta.url), "utf8"), expected);
+});
+
+test("a dialect the graph does not compile for is refused", () => {
+  const result = Effect.runSync(
+    Effect.result(graphSchemaFromSql({ ...sqlite, name: "mysql" }, sqliteSql)),
+  );
+  assert.ok(Result.isFailure(result));
+  assert.equal(
+    result.failure.message,
+    "the graph compiles for postgresql and sqlite, not for 'mysql'",
+  );
 });
