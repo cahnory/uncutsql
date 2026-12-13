@@ -4,6 +4,8 @@ import type { DatabaseExtension, DatabaseIndex, DatabaseTable } from "@uncutsql/
 import { isRecord } from "@uncutsql/core/utils";
 
 import type { Expression } from "../codecs/expression/types.ts";
+import { dependentIndexes } from "./alter-index.ts";
+import { dropIndexes } from "./alterations.ts";
 import type { Refusal } from "./alterations.ts";
 import type { DataType } from "./data-type.ts";
 import { isEnumDataType } from "./data-type.ts";
@@ -178,16 +180,47 @@ const userOf = (state: ExtensionStructure, extension: DatabaseExtension): string
   return undefined;
 };
 
-/** `DROP EXTENSION`: refused while an object, external ones included, uses it. */
+/**
+ * `DROP EXTENSION`: refused while an object, external ones included, uses it. The plain indexes
+ * that depend on it (`ALTER INDEX … DEPENDS ON EXTENSION`) are dropped with it; the index of a key
+ * constraint is not, so that the extension is refused without `CASCADE` (checked natively).
+ */
 export const dropExtension = (state: ExtensionStructure, name: string): Refusal | undefined => {
   const refusal = notManaged(state, name);
   if (refusal !== undefined) {
     return refusal;
   }
   const extension = state.extensions.find((item) => item.name === name)!;
-  const user = userOf(state, extension);
+  const { keys, plain } = dependentIndexes(state, name);
+  const key = keys[0];
+  if (key !== undefined) {
+    return {
+      code: "DependentObject",
+      reason: `index ${key.schema}.${key.name} depends on extension ${writtenName(name)}`,
+    };
+  }
+  // The indexes that depend on the extension go with it: they use it in no other way.
+  const dropped = new Set(plain.map((item) => `${item.schema}.${item.name}`));
+  const user = userOf(
+    {
+      ...state,
+      tableIndexes: new Map(
+        [...state.tableIndexes].map(([table, indexes]) => [
+          table,
+          indexes.filter(
+            (index) => !dropped.has(`${state.relations.get(table)!.identity.schema}.${index.name}`),
+          ),
+        ]),
+      ),
+    },
+    extension,
+  );
   if (user !== undefined) {
     return { code: "DependentObject", reason: `${user} depends on extension ${writtenName(name)}` };
+  }
+  const dropping = dropIndexes(state, plain, false);
+  if (dropping !== undefined) {
+    return dropping;
   }
   for (let at = state.extensions.length - 1; at >= 0; at -= 1) {
     if (state.extensions[at]!.name === name) {

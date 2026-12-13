@@ -118,6 +118,33 @@ export const includeOption = "postgresql:include";
 const nullsNotDistinctOption = "postgresql:nullsNotDistinct";
 
 /**
+ * The index option of the statistics targets of expression columns (ADR 0056 Decision 2): a list
+ * of `{ column, target }` sorted by column number, absent when none is set. `ALTER INDEX` sets it;
+ * `fromDatabaseSchema` writes it with `ALTER INDEX`, after the index.
+ */
+export const statisticsOption = "postgresql:statistics";
+
+/**
+ * The index option of the extensions the index depends on (`ALTER INDEX … DEPENDS ON EXTENSION`):
+ * sorted names, absent when none. A key's index holds them as the constraint's `dependsOn`.
+ */
+export const dependsOnOption = "postgresql:dependsOn";
+
+/** The index without the options that `ALTER INDEX` sets: statistics targets and dependencies. */
+export const withoutAlterOptions = (index: DatabaseIndex): DatabaseIndex => {
+  const options = index?.options;
+  if (
+    !isRecord(options) ||
+    (options[statisticsOption] === undefined && options[dependsOnOption] === undefined)
+  ) {
+    return index;
+  }
+  const { [dependsOnOption]: _depends, [statisticsOption]: _statistics, ...rest } = options;
+  const { options: _options, ...bare } = index;
+  return Object.keys(rest).length === 0 ? bare : { ...bare, options: rest };
+};
+
+/**
  * The index option of the `CONCURRENTLY` opt-in, whose only value is `true` (ADR 0030 Decision 1).
  * It is a migration option, not live state: canonical models omit it.
  */

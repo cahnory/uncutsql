@@ -5,6 +5,7 @@ import { tableKey } from "@uncutsql/core";
 import type { Constraint, DatabaseColumn, DatabaseTable } from "@uncutsql/core";
 import { isRecord } from "@uncutsql/core/utils";
 
+import type { AlterIndex, AlterIndexDependsOn } from "../codecs/alter-index.ts";
 import type { AlterTable, AlterTableStatementAction } from "../codecs/alter-table.ts";
 import type {
   ColumnConstraint,
@@ -14,7 +15,7 @@ import type {
 } from "../codecs/create-table/types.ts";
 import type { Statement } from "../codecs/schema.ts";
 import type { SerialSpelling, SerialTypeName, TypeName } from "../codecs/type-name.ts";
-import { primaryKeyColumns } from "../migration/names.ts";
+import { namedConstraints, primaryKeyColumns } from "../migration/names.ts";
 import {
   collateKind,
   columnConstraintSyntax,
@@ -27,7 +28,7 @@ import {
 } from "./constraints.ts";
 import { fromDataType } from "./data-type.ts";
 import type { DataTypeError } from "./data-type.ts";
-import { indexSyntax } from "./indexes.ts";
+import { dependsOnOption, indexSyntax, statisticsOption, withoutAlterOptions } from "./indexes.ts";
 import { serialColumnKey } from "./serial.ts";
 import type { SerialColumns } from "./serial.ts";
 import {
@@ -337,7 +338,77 @@ export const tableStatements = (
       return yield* refuse(`Table ${created.schema}.${created.name} has malformed indexes`);
     }
     const items = yield* Effect.forEach(table.indexes ?? [], (index) =>
-      indexSyntax(index, created.schema!, created.name),
+      indexSyntax(withoutAlterOptions(index), created.schema!, created.name),
     );
     return [created, ...items];
+  });
+
+/** The extensions of a `dependsOn` value, or why it is malformed. */
+const extensionList = (value: unknown, label: string) =>
+  value === undefined
+    ? Effect.succeed([] as readonly string[])
+    : Array.isArray(value) &&
+        value.length > 0 &&
+        value.every((item) => typeof item === "string" && item !== "")
+      ? Effect.succeed(value as readonly string[])
+      : refuse(`${label} has a malformed dependsOn`);
+
+/**
+ * The `ALTER INDEX` statements of a table's indexes: the statistics targets of expression columns
+ * and the extension dependencies, which no `CREATE INDEX` or key constraint holds. They follow the
+ * indexes and constraints they name.
+ */
+export const indexPropertyStatements = (
+  table: DatabaseTable,
+): Effect.Effect<readonly Statement[], EncodeError> =>
+  Effect.gen(function* () {
+    const schema = table.identity.schema!;
+    const statements: (AlterIndex | AlterIndexDependsOn)[] = [];
+    const depends = (name: string, extensions: readonly string[]) => {
+      for (const extension of extensions) {
+        statements.push({ _tag: "AlterIndexDependsOn", depends: true, extension, name, schema });
+      }
+    };
+    for (const index of table.indexes ?? []) {
+      const label = `Index ${schema}.${index.name}`;
+      const targets = index.options?.[statisticsOption];
+      if (targets !== undefined) {
+        if (
+          !Array.isArray(targets) ||
+          targets.length === 0 ||
+          !targets.every(
+            (item) =>
+              isRecord(item) &&
+              Number.isInteger(item["column"]) &&
+              Number.isInteger(item["target"]),
+          )
+        ) {
+          return yield* refuse(`${label} has a malformed statistics option`);
+        }
+        statements.push({
+          _tag: "AlterIndex",
+          actions: (targets as readonly { column: number; target: number }[]).map((item) => ({
+            _tag: "SetStatistics" as const,
+            column: item.column,
+            columnKeyword: true as const,
+            target: String(item.target),
+          })),
+          name: index.name,
+          schema,
+        });
+      }
+      depends(index.name, yield* extensionList(index.options?.[dependsOnOption], label));
+    }
+    for (const item of namedConstraints(table)) {
+      if (item.kind === "PrimaryKey" || item.kind === "Unique") {
+        depends(
+          item.name,
+          yield* extensionList(
+            item.constraint?.properties["dependsOn"],
+            `Constraint ${schema}.${item.name}`,
+          ),
+        );
+      }
+    }
+    return statements;
   });

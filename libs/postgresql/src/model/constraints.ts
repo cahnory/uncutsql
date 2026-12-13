@@ -341,7 +341,7 @@ export const foreignKeyReferences = (table: DatabaseTable): readonly ForeignKeyR
 
 const deferrabilityKeys = ["deferrable", "initially"];
 const validityKeys = ["notEnforced", "notValid"];
-const keyIndexKeys = ["parameters", "tablespace"];
+const keyIndexKeys = ["dependsOn", "parameters", "tablespace"];
 const referenceKeys = ["schema", "table", "match", "onDelete", "onUpdate"];
 const foreignKeyStateKeys = [checkTriggersKey, actionTriggersKey];
 const sequenceKeys = [
@@ -436,7 +436,9 @@ const validitySyntax = (
 };
 
 /** The stored `name=value` texts of `parameters` as the parameters the AST holds; the tablespace is checked. */
-const keyIndexSyntax = (properties: Properties): Effect.Effect<Properties, EncodeError> => {
+const keyIndexSyntax = (written: Properties): Effect.Effect<Properties, EncodeError> => {
+  // `dependsOn` is written by an `ALTER INDEX` of its own.
+  const { dependsOn: _dependsOn, ...properties } = written;
   const { parameters, tablespace } = properties;
   if (
     tablespace !== undefined &&

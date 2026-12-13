@@ -86,7 +86,14 @@ const queries = {
       (SELECT array_agg(o ORDER BY o) FROM unnest(i.reloptions) o) AS parameters,
       (SELECT s.spcname FROM pg_tablespace s WHERE s.oid = i.reltablespace) AS tablespace,
       (SELECT json_agg(json_build_object('column', a.attnum, 'options', a.attoptions) ORDER BY a.attnum)
-        FROM pg_attribute a WHERE a.attrelid = i.oid AND a.attoptions IS NOT NULL) AS "columnOptions"
+        FROM pg_attribute a WHERE a.attrelid = i.oid AND a.attoptions IS NOT NULL) AS "columnOptions",
+      -- The statistics target of each column that has one (ALTER INDEX … SET STATISTICS) and the
+      -- extensions the index depends on (ALTER INDEX … DEPENDS ON EXTENSION, pg_depend type x).
+      (SELECT json_agg(json_build_object('column', a.attnum, 'target', a.attstattarget) ORDER BY a.attnum)
+        FROM pg_attribute a WHERE a.attrelid = i.oid AND a.attstattarget IS NOT NULL) AS statistics,
+      (SELECT array_agg(e.extname::text ORDER BY e.extname) FROM pg_depend d
+        JOIN pg_extension e ON e.oid = d.refobjid AND d.refclassid = 'pg_extension'::regclass
+        WHERE d.classid = 'pg_class'::regclass AND d.objid = i.oid AND d.deptype = 'x') AS "dependsOn"
     FROM pg_index x
     JOIN pg_class i ON i.oid = x.indexrelid
     JOIN pg_class t ON t.oid = x.indrelid

@@ -107,7 +107,16 @@ export const movedByAll = (
 ): boolean =>
   tablespaceOf(options) === statement.tablespace &&
   statement.tablespace !== statement.target &&
-  (statement.owners === undefined || statement.owners.some((role) => ownedBy(options, role)));
+  ownedByAny(options, statement.owners);
+
+/**
+ * Whether a table with `options` is owned by one of the `OWNED BY` `roles`; any table is when none
+ * is written. `ALTER INDEX ALL IN TABLESPACE` reads the owner of the index's table.
+ */
+export const ownedByAny = (
+  options: DatabaseTable["options"] | undefined,
+  roles: readonly string[] | undefined,
+): boolean => roles === undefined || roles.some((role) => ownedBy(options, role));
 
 /** `options` with `key` set to `value`, or without it when `value` is undefined. */
 const withOption = (
@@ -128,7 +137,7 @@ const withOption = (
 };
 
 /** The key of a stored `name=value` parameter text, `toast.` prefix included. */
-const parameterKey = (text: string): string => text.slice(0, text.indexOf("="));
+export const parameterKey = (text: string): string => text.slice(0, text.indexOf("="));
 
 /**
  * The options of a table after one `SET LOGGED | UNLOGGED`, `SET ACCESS METHOD`, `SET TABLESPACE`,

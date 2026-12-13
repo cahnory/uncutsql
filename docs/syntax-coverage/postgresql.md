@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **34.6%**. Of 1856 forms, 622 are covered, 43 partial and 1191 missing; 1236 of 3989 probes parse.
+Coverage: **35.0%**. Of 1856 forms, 629 are covered, 43 partial and 1184 missing; 1251 of 3989 probes parse.
 
-Modelled: **28.8%**. Of 3989 probes, 1070 are modelled, 0 refused by design, 0 not modelled yet, 166 blocked by setup and 0 defects; 2753 do not parse.
+Modelled: **29.1%**. Of 3989 probes, 1083 are modelled, 0 refused by design, 0 not modelled yet, 168 blocked by setup and 0 defects; 2738 do not parse.
 
 Rejection probes: the dialect refuses 49 of 49.
 
@@ -28,7 +28,7 @@ Model defects: none.
 | [ALTER TABLE: partitions](#alter-table-partitions) | 0.0% | 5 | 0 | 0 | 5 | 0 / 9 | 0.0% | 0 / 9 | 0 | 0 | 0 | 0 |
 | [DROP TABLE](#drop-table) | 100.0% | 3 | 3 | 0 | 0 | 7 / 7 | 100.0% | 7 / 7 | 0 | 0 | 0 | 0 |
 | [CREATE INDEX](#create-index) | 94.4% | 18 | 17 | 0 | 1 | 39 / 41 | 94.4% | 39 / 41 | 0 | 0 | 0 | 0 |
-| [ALTER INDEX and DROP INDEX](#alter-index-and-drop-index) | 33.3% | 12 | 4 | 0 | 8 | 9 / 25 | 33.3% | 9 / 25 | 0 | 0 | 0 | 0 |
+| [ALTER INDEX and DROP INDEX](#alter-index-and-drop-index) | 91.7% | 12 | 11 | 0 | 1 | 24 / 25 | 83.3% | 22 / 25 | 0 | 0 | 2 | 0 |
 | [Views](#views) | 12.0% | 18 | 2 | 1 | 15 | 5 / 47 | 12.0% | 5 / 47 | 0 | 0 | 0 | 0 |
 | [Materialized views](#materialized-views) | 15.4% | 27 | 4 | 1 | 22 | 8 / 57 | 15.4% | 8 / 57 | 0 | 0 | 0 | 0 |
 | [Sequences](#sequences) | 66.7% | 28 | 17 | 4 | 7 | 37 / 61 | 66.7% | 37 / 61 | 0 | 0 | 0 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 7.9% | 19 | 1 | 1 | 17 | 2 / 42 | 5.3% | 1 / 42 | 0 | 0 | 1 | 0 |
 | [SQL/JSON](#sqljson) | 0.0% | 37 | 0 | 0 | 37 | 0 / 139 | 0.0% | 0 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 52.0% | 122 | 63 | 1 | 58 | 84 / 160 | 52.0% | 84 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 34.6% | 1856 | 622 | 43 | 1191 | 1236 / 3989 | 28.8% | 1070 / 3989 | 0 | 0 | 166 | 0 |
+| **All** | 35.0% | 1856 | 629 | 43 | 1184 | 1251 / 3989 | 29.1% | 1083 / 3989 | 0 | 0 | 168 | 0 |
 
 ## CREATE TABLE
 
@@ -567,14 +567,14 @@ Model defects: none.
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [ALTER INDEX … RENAME TO](https://www.postgresql.org/docs/18/sql-alterindex.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER INDEX … SET TABLESPACE](https://www.postgresql.org/docs/18/sql-alterindex.html) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [ALTER INDEX … RENAME TO](https://www.postgresql.org/docs/18/sql-alterindex.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER INDEX … SET TABLESPACE](https://www.postgresql.org/docs/18/sql-alterindex.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER INDEX … ATTACH PARTITION](https://www.postgresql.org/docs/18/sql-alterindex.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER INDEX … [ NO ] DEPENDS ON EXTENSION](https://www.postgresql.org/docs/18/sql-alterindex.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER INDEX … SET ( storage_parameter )](https://www.postgresql.org/docs/18/sql-alterindex.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER INDEX … RESET ( storage_parameter )](https://www.postgresql.org/docs/18/sql-alterindex.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER INDEX … ALTER [ COLUMN ] … SET STATISTICS](https://www.postgresql.org/docs/18/sql-alterindex.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [ALTER INDEX ALL IN TABLESPACE … SET TABLESPACE](https://www.postgresql.org/docs/18/sql-alterindex.html) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [ALTER INDEX … [ NO ] DEPENDS ON EXTENSION](https://www.postgresql.org/docs/18/sql-alterindex.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER INDEX … SET ( storage_parameter )](https://www.postgresql.org/docs/18/sql-alterindex.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER INDEX … RESET ( storage_parameter )](https://www.postgresql.org/docs/18/sql-alterindex.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER INDEX … ALTER [ COLUMN ] … SET STATISTICS](https://www.postgresql.org/docs/18/sql-alterindex.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ALTER INDEX ALL IN TABLESPACE … SET TABLESPACE](https://www.postgresql.org/docs/18/sql-alterindex.html) | covered | 2 / 2 | not modelled | 0 / 2 |
 | [DROP INDEX](https://www.postgresql.org/docs/18/sql-dropindex.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [DROP INDEX CONCURRENTLY](https://www.postgresql.org/docs/18/sql-dropindex.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [DROP INDEX IF EXISTS](https://www.postgresql.org/docs/18/sql-dropindex.html) | covered | 2 / 2 | modelled | 2 / 2 |
@@ -582,22 +582,14 @@ Model defects: none.
 
 <details><summary>Probes not parsed yet</summary>
 
-- ALTER INDEX … RENAME TO: `ALTER INDEX rel_t_i RENAME TO rel_t_i2`
-- ALTER INDEX … RENAME TO: `ALTER INDEX IF EXISTS public.rel_t_i RENAME TO rel_t_i3`
-- ALTER INDEX … SET TABLESPACE: `ALTER INDEX rel_t_i SET TABLESPACE pg_default`
-- ALTER INDEX … SET TABLESPACE: `ALTER INDEX IF EXISTS rel_t_i SET TABLESPACE pg_default`
 - ALTER INDEX … ATTACH PARTITION: `ALTER INDEX rel_lp_i ATTACH PARTITION rel_t_i`
-- ALTER INDEX … [ NO ] DEPENDS ON EXTENSION: `ALTER INDEX rel_t_i DEPENDS ON EXTENSION plpgsql`
-- ALTER INDEX … [ NO ] DEPENDS ON EXTENSION: `ALTER INDEX rel_t_i NO DEPENDS ON EXTENSION plpgsql`
-- ALTER INDEX … SET ( storage_parameter ): `ALTER INDEX rel_t_i SET (fillfactor = 70)`
-- ALTER INDEX … SET ( storage_parameter ): `ALTER INDEX IF EXISTS rel_t_i SET (fillfactor = 70, deduplicate_items = off)`
-- ALTER INDEX … RESET ( storage_parameter ): `ALTER INDEX rel_t_i RESET (fillfactor)`
-- ALTER INDEX … RESET ( storage_parameter ): `ALTER INDEX IF EXISTS rel_t_i RESET (fillfactor, deduplicate_items)`
-- ALTER INDEX … ALTER [ COLUMN ] … SET STATISTICS: `ALTER INDEX rel_t_i ALTER COLUMN 2 SET STATISTICS 100`
-- ALTER INDEX … ALTER [ COLUMN ] … SET STATISTICS: `ALTER INDEX rel_t_i ALTER 2 SET STATISTICS 50`
-- ALTER INDEX … ALTER [ COLUMN ] … SET STATISTICS: `ALTER INDEX IF EXISTS rel_t_i ALTER COLUMN 2 SET STATISTICS -1`
-- ALTER INDEX ALL IN TABLESPACE … SET TABLESPACE: `ALTER INDEX ALL IN TABLESPACE pg_default SET TABLESPACE pg_default`
-- ALTER INDEX ALL IN TABLESPACE … SET TABLESPACE: `ALTER INDEX ALL IN TABLESPACE pg_default OWNED BY cov_rel_owner SET TABLESPACE pg_default NOWAIT`
+
+</details>
+
+<details><summary>Probes blocked by setup</summary>
+
+- ALTER INDEX ALL IN TABLESPACE … SET TABLESPACE: `ALTER INDEX ALL IN TABLESPACE pg_default SET TABLESPACE pg_default` — Expected EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER INDEX ALL IN TABLESPACE … SET TABLESPACE: `ALTER INDEX ALL IN TABLESPACE pg_default OWNED BY cov_rel_owner SET TABLESPACE pg_default NOWAIT` — Expected EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
 
 </details>
 

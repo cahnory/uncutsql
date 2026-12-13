@@ -142,6 +142,14 @@ export type {
   ExtensionVolatility,
 } from "./model/extensions/entry.ts";
 export type {
+  AlterIndex,
+  AlterIndexAction,
+  AlterIndexDependsOn,
+  AlterIndexMoveAll,
+  AlterIndexRename,
+  AlterIndexStatement,
+} from "./codecs/alter-index.ts";
+export type {
   AlterSequence,
   AlterSequenceOptions,
   AlterSequenceOwner,

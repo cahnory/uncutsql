@@ -35,6 +35,7 @@ import type {
 } from "@uncutsql/core";
 import { compareCodePoints, taggedNodes } from "@uncutsql/core/utils";
 
+import type { AlterIndexAction, AlterIndexStatement } from "./codecs/alter-index.ts";
 import type { AlterSequence } from "./codecs/alter-sequence.ts";
 import type {
   AlterTable,
@@ -104,6 +105,13 @@ import {
   serialSequenceName,
   tableConstraintNames,
 } from "./migration/names.ts";
+import {
+  alterIndex,
+  dependIndex,
+  moveAllIndexes,
+  renameIndex,
+  resetRebuiltIndexes,
+} from "./model/alter-index.ts";
 import { applicationOrder } from "./model/alter-order.ts";
 import {
   addedConstraintProblem,
@@ -263,7 +271,12 @@ import {
   tableOptionsOf,
   unloggedOption,
 } from "./model/table-options.ts";
-import { tableAdditions, tablePropertyStatements, tableStatements } from "./model/tables.ts";
+import {
+  indexPropertyStatements,
+  tableAdditions,
+  tablePropertyStatements,
+  tableStatements,
+} from "./model/tables.ts";
 import {
   endTransaction,
   externalTable,
@@ -622,6 +635,20 @@ const actionText = (action: AlterTableStatementAction): string => {
   }
 };
 
+/** An `ALTER INDEX` action as messages write it. */
+const indexActionText = (action: AlterIndexAction): string => {
+  switch (action._tag) {
+    case "SetTablespace":
+      return `SET TABLESPACE ${action.tablespace}`;
+    case "SetParameters":
+      return "SET (…)";
+    case "ResetParameters":
+      return "RESET (…)";
+    case "SetStatistics":
+      return `ALTER COLUMN ${action.column} SET STATISTICS ${action.target ?? "DEFAULT"}`;
+  }
+};
+
 const propertyActionTags: ReadonlySet<string> = new Set<AlterTablePropertyAction["_tag"]>([
   "ClusterOn",
   "OwnerTo",
@@ -936,9 +963,14 @@ const statementIdentity = (statement: Statement): TableIdentity => {
       return relationIdentity(statement.tables[0]!.schema, statement.tables[0]!.name);
     case "SequencePositionCopy":
       return relationIdentity(statement.target.schema, statement.target.name);
+    case "AlterIndex":
+    case "AlterIndexDependsOn":
+    case "AlterIndexRename":
+      return relationIdentity(statement.schema, statement.name);
     case "Begin":
     case "Commit":
     case "QueryStatement":
+    case "AlterIndexMoveAll":
     case "AlterTableMoveAll":
       // Names no object.
       return { name: "" };
@@ -2203,6 +2235,8 @@ const replay = (
       const refusal = alterColumn(structure, key, name, change);
       if (refusal !== undefined) {
         refused(target, verb, refusal);
+      } else if (action._tag === "AlterColumnType") {
+        resetRebuiltIndexes(structure, key, name);
       }
     };
     /** The actions that only rewrite the structure as it is. */
@@ -2434,6 +2468,39 @@ const replay = (
             relations.set(key, { ...table, options: moved.options });
           }
         }
+      }
+    };
+    /** `ALTER INDEX`: the properties of one index, or the name of one. */
+    const alterIndexStatement = (
+      statement: Exclude<AlterIndexStatement, { readonly _tag: "AlterIndexMoveAll" }>,
+    ) => {
+      const identity = statementIdentity(statement);
+      const head = `ALTER INDEX ${identity.schema}.${identity.name}`;
+      let refusal: Refusal | undefined;
+      let verb: string;
+      switch (statement._tag) {
+        case "AlterIndex":
+          verb = `${head} ${statement.actions.map(indexActionText).join(", ")}`;
+          refusal = alterIndex(structure, statement);
+          break;
+        case "AlterIndexRename":
+          verb = `${head} RENAME TO ${statement.target}`;
+          refusal = renameIndex(structure, statement);
+          break;
+        case "AlterIndexDependsOn":
+          verb = `${head} ${statement.depends ? "" : "NO "}DEPENDS ON EXTENSION ${statement.extension}`;
+          refusal = dependIndex(
+            structure,
+            statement,
+            (name) =>
+              name === "plpgsql" ||
+              extensions.some((item) => item.name === name) ||
+              externalExtensions.some((item) => item.name === name),
+          );
+          break;
+      }
+      if (refusal !== undefined) {
+        refused(identity, verb, refusal);
       }
     };
     const alterAction = (
@@ -3555,6 +3622,14 @@ const replay = (
         case "AlterTableMoveAll":
           moveAllTables(statement);
           break;
+        case "AlterIndex":
+        case "AlterIndexDependsOn":
+        case "AlterIndexRename":
+          alterIndexStatement(statement);
+          break;
+        case "AlterIndexMoveAll":
+          moveAllIndexes(structure, statement);
+          break;
         case "DropTable":
           dropAnyTable(statement);
           break;
@@ -3973,8 +4048,9 @@ export const fromDatabaseSchema = (
           tableStatements(table, declared, serials),
           tablePropertyStatements(table),
           tableAdditions(table),
+          indexPropertyStatements(table),
         ]),
-        ([[created, ...indexes], properties, additions]) => [
+        ([[created, ...indexes], properties, additions, indexProperties]) => [
           created!,
           // A constraint that is not valid follows the table, before the comments that may name it.
           ...additions!,
@@ -4000,6 +4076,7 @@ export const fromDatabaseSchema = (
           }),
           // After the indexes and constraints they may name.
           ...properties,
+          ...indexProperties,
         ],
       ),
     );

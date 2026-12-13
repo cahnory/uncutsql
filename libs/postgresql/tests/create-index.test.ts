@@ -196,11 +196,11 @@ test("CONCURRENTLY is written after INDEX and before IF NOT EXISTS", () => {
   );
 });
 
-test("REINDEX, ALTER INDEX and materialized view indexes stay rejected by name", () => {
+test("REINDEX, ALTER INDEX … ATTACH PARTITION and materialized view indexes stay rejected by name", () => {
   const statements = document(schema, trivia);
   for (const [source, name] of [
     ["REINDEX INDEX CONCURRENTLY i", "REINDEX"],
-    ["ALTER INDEX i RENAME TO j", "INDEX"],
+    ["ALTER INDEX i ATTACH PARTITION j", "ATTACH PARTITION"],
   ] as const) {
     const result = run(Effect.result(statements.decode(source)));
     assert.ok(Result.isFailure(result), source);

@@ -174,10 +174,12 @@ export const indexPropertiesTests = (native: Native, server: NativeServer): void
             {
               columnOptions: null,
               definition: undefined,
+              dependsOn: null,
               name: "i",
               nullsNotDistinct: undefined,
               parameters: null,
               schema: "public",
+              statistics: null,
               table: "t",
               tablespace: null,
               ...expected,

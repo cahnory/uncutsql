@@ -176,7 +176,7 @@ export const relationKindOf = (state: Structure, key: string): string | undefine
           : undefined;
 
 /** What has the relation name `identity`, indexes of constraints included. */
-const holderOfName = (state: Structure, identity: TableIdentity): string | undefined => {
+export const holderOfName = (state: Structure, identity: TableIdentity): string | undefined => {
   const key = tableKey(identity);
   const kind = relationKindOf(state, key);
   if (kind !== undefined) {
@@ -406,7 +406,7 @@ const releaseSequence = (state: Structure, key: string) => {
 };
 
 /** Removes or moves the comment of every slot: `move` returns the new slot, or none to remove. */
-const moveComments = (
+export const moveComments = (
   state: Structure,
   move: (kind: string, owner: string, name: string | undefined) => readonly string[] | undefined,
 ) => {
@@ -421,10 +421,10 @@ const moveComments = (
   }
 };
 
-const slot = (kind: string, owner: string, name: string | undefined): readonly string[] =>
+export const slot = (kind: string, owner: string, name: string | undefined): readonly string[] =>
   name === undefined ? [kind, owner] : [kind, owner, name];
 
-const setIndexes = (state: Structure, table: string, next: readonly DatabaseIndex[]) => {
+export const setIndexes = (state: Structure, table: string, next: readonly DatabaseIndex[]) => {
   const schema = state.relations.get(table)!.identity.schema;
   for (const index of state.tableIndexes.get(table) ?? []) {
     state.indexes.delete(tableKey(relationIdentity(schema, index.name)));

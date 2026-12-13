@@ -916,6 +916,15 @@ const postgresqlCorpus: RuleCorpus = {
     ],
   },
   "statements.ALTER_EXTENSION.codec": alterExtension,
+  "statements.ALTER_INDEX.codec": {
+    accepted: [
+      "ALTER INDEX i RENAME TO j",
+      "ALTER INDEX IF EXISTS s.i SET (fillfactor = 70), ALTER COLUMN 2 SET STATISTICS 10",
+      "ALTER INDEX i NO DEPENDS ON EXTENSION e",
+      "ALTER INDEX ALL IN TABLESPACE a OWNED BY u SET TABLESPACE b NOWAIT",
+    ],
+    rejected: ["CREATE INDEX i ON t (a)", "ALTER INDEX i ATTACH PARTITION j"],
+  },
   "statements.ALTER_SEQUENCE.codec": {
     accepted: ["ALTER SEQUENCE s OWNED BY t.c", "ALTER SEQUENCE a.s OWNED BY a.t.c"],
     rejected: ["CREATE SEQUENCE s", "ALTER SEQUENCE s RESTART"],

@@ -19,6 +19,7 @@ import type {
 import type {
   AllColumns,
   AlterExtensionUpdate,
+  AlterIndexStatement,
   AlterSequence,
   AlterTable,
   AlterTableMoveAll,
@@ -117,6 +118,7 @@ assertType<Equal<CreateView["query"], Query>>();
 assertType<
   Equal<
     Statement,
+    | AlterIndexStatement
     | AlterSequence
     | AlterTable
     | AlterTableMoveAll

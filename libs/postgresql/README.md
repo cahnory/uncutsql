@@ -135,6 +135,22 @@ To apply those migrations, also install
   access method or operator class of the extension; uses of its operators and inside function
   bodies are not seen. `IF EXISTS`, `CASCADE`, `RESTRICT`, lists and other `ALTER EXTENSION`
   actions are not supported yet.
+- **`ALTER INDEX [IF EXISTS] index`** with `RENAME TO name`, one or more of `SET TABLESPACE`,
+  `SET (parameter [= value], …)`, `RESET (parameter, …)` and `ALTER [COLUMN] n SET STATISTICS target`,
+  or `[NO] DEPENDS ON EXTENSION extension`; and **`ALTER INDEX ALL IN TABLESPACE a [OWNED BY role, …]
+  SET TABLESPACE b [NOWAIT]`**. They apply where they are written and fail at that statement, as
+  PostgreSQL does: an index that nothing declares (`IF EXISTS` skips it), another kind of relation,
+  a parameter the index method does not have, a statistics target below -1, a column that is not an
+  expression column (statistics need an expression, not a plain or included column), an extension
+  that is not declared (`plpgsql` always is). Several actions apply all or none. The index of a
+  `PRIMARY KEY` or `UNIQUE` constraint takes parameters, tablespace and an extension dependency;
+  renaming it renames the constraint. `DROP EXTENSION` drops the indexes that depend on it, and is
+  refused while a constraint's index does. `ALTER COLUMN … TYPE` rebuilds the indexes of the column:
+  their statistics targets and extension dependencies are gone, as in PostgreSQL. `generate` writes
+  statistics targets and extension dependencies with `ALTER INDEX` after the index; a change of
+  those properties on an existing index is not lowered yet. `ALTER INDEX … ATTACH PARTITION` is not
+  supported yet. Renaming a table, view or sequence with `ALTER INDEX`, which PostgreSQL runs, is
+  refused.
 - **`DROP INDEX [CONCURRENTLY] [IF EXISTS] index [, …] [CASCADE | RESTRICT]`**. It applies where it
   is written and fails at that statement when an index is not declared or is of another kind; a list
   is all or none, and `IF EXISTS` skips a name that nothing declares. An index of a `PRIMARY KEY` or

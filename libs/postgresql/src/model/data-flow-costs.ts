@@ -14,6 +14,7 @@ import type { AlterTable, AlterTableStatementAction } from "../codecs/alter-tabl
 import type { Statement } from "../codecs/schema.ts";
 import { binaryCoercible } from "../migration/casts.ts";
 import { derivedIndexName, namedConstraints } from "../migration/names.ts";
+import { indexTablespaceOf, movedIndexes } from "./alter-index.ts";
 import { applicationOrder } from "./alter-order.ts";
 import {
   columnForeignKeys,
@@ -380,6 +381,34 @@ export const structureCosts = (
         alterCosts(statement, action, structure),
       );
       return (steps) => unionCosts(actionCosts.flatMap((costs) => costs(steps)));
+    }
+    case "AlterIndex": {
+      // `SET TABLESPACE` takes ACCESS EXCLUSIVE on the index and copies it; `SET (…)`,
+      // `RESET (…)` and `SET STATISTICS` take SHARE UPDATE EXCLUSIVE, which no item reports.
+      const found = indexTablespaceOf(structure, statement);
+      const target = statement.actions.findLast(
+        (action) => action._tag === "SetTablespace",
+      )?.tablespace;
+      if (found === undefined || target === undefined) {
+        return () => [];
+      }
+      const changed = target !== found.tablespace;
+      return () => [
+        ...tableLock(found.identity),
+        ...(changed ? [{ _tag: "Rewrite", table: found.identity } as const] : []),
+      ];
+    }
+    case "AlterIndexDependsOn": {
+      // ACCESS EXCLUSIVE on the index alone, not on its table (`pg_locks`, PostgreSQL 18.7).
+      const found = indexTablespaceOf(structure, statement);
+      return () => (found === undefined ? [] : tableLock(found.identity));
+    }
+    case "AlterIndexMoveAll": {
+      const moved = movedIndexes(structure, statement);
+      return () => [
+        ...locks(moved.map((index) => [index, "ACCESS EXCLUSIVE"] as const)),
+        ...moved.map((table) => ({ _tag: "Rewrite", table }) as const),
+      ];
     }
     case "AlterTableMoveAll": {
       // Each table of the tablespace is rewritten into the new one, under ACCESS EXCLUSIVE.

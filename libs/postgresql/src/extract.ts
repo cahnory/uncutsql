@@ -26,6 +26,7 @@ import type { Statement } from "./codecs/schema.ts";
 import { fromDatabaseSchema } from "./database.ts";
 import { grammar, schema } from "./grammar.ts";
 import { trivia } from "./lexer/trivia.ts";
+import { namedConstraints } from "./migration/names.ts";
 import type { DataType } from "./model/data-type.ts";
 import { modelUserTypes } from "./model/enums.ts";
 import { resolveExtensionTypes } from "./model/extensions/types.ts";
@@ -516,6 +517,21 @@ const assignment = (
         : [],
     ),
   );
+  /** The indexes of key constraints, which a `CREATE TABLE` writes. */
+  const keyIndexes = new Map(
+    model.tables.flatMap((item) =>
+      namedConstraints(item).flatMap((constraint) =>
+        constraint.kind === "PrimaryKey" || constraint.kind === "Unique"
+          ? [
+              [
+                key(constraint.name, item.identity.schema),
+                table(item.name, item.identity.schema),
+              ] as const,
+            ]
+          : [],
+      ),
+    ),
+  );
   const serials = serialColumns(model).sequences;
   const serialOwners = new Map(
     (model.sequences ?? [])
@@ -532,6 +548,7 @@ const assignment = (
       case "DropSchema":
       // Never in an extracted schema.
       case "AlterTableMoveAll":
+      case "AlterIndexMoveAll":
       // Session statements and temporary tables are never in an extracted schema.
       case "Begin":
       case "Commit":
@@ -585,6 +602,13 @@ const assignment = (
       case "CreateView":
       case "DropView":
         return category("7-views");
+      case "AlterIndex":
+      case "AlterIndexDependsOn":
+      case "AlterIndexRename": {
+        // Written after the index they name, in the part of its table.
+        const named = key(statement.name, statement.schema);
+        return indexes.get(named) ?? keyIndexes.get(named) ?? category("0-schemas");
+      }
       case "DropIndex":
         // With IF EXISTS, no listed index may be declared: the statement goes with the schemas.
         return (

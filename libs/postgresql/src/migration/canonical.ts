@@ -69,7 +69,7 @@ const pick = (properties: Readonly<Properties>, keys: readonly string[]): Proper
 
 const deferrabilityKeys = ["deferrable", "initially"];
 /** The index clauses of a key: `INCLUDE` columns (renamed with the table), parameters and tablespace. */
-const keyIndexKeys = ["include", "parameters", "tablespace"];
+const keyIndexKeys = ["dependsOn", "include", "parameters", "tablespace"];
 /** Validity, enforcement and inheritability (ADR 0056 Decision 2.4). */
 const validityKeys = ["noInherit", "notEnforced", "notValid"];
 const actionKeys = ["match", "onDelete", "onUpdate"];

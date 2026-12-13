@@ -1407,6 +1407,55 @@ export const alterTableRule = ({
 export const startsMoveAll = (cursor: Cursor): Effect.Effect<boolean, ParseError> =>
   Effect.map(tokensAt(cursor, 5), (found) => found.join(" ") === "ALTER TABLE ALL IN TABLESPACE");
 
+/** The clauses of `ALL IN TABLESPACE` that follow those words: for tables, indexes. */
+export interface MoveAllClauses {
+  readonly nowait?: true;
+  readonly owners?: readonly string[];
+  readonly tablespace: string;
+  readonly target: string;
+}
+
+/** Reads `name [OWNED BY role [, …]] SET TABLESPACE name [NOWAIT]`. */
+export const decodeMoveAll = (names: PostgresNames, state: Reader) =>
+  Effect.gen(function* () {
+    const tablespace = yield* need(state, names.columnId);
+    const owners: string[] = [];
+    if ((yield* take(state, words.ownedBy)) !== undefined) {
+      owners.push(yield* roleSpec(names, state));
+      while ((yield* take(state, comma)) !== undefined) {
+        owners.push(yield* roleSpec(names, state));
+      }
+    }
+    yield* need(state, words.setTablespace);
+    const target = yield* need(state, names.columnId);
+    const nowait = (yield* take(state, words.nowait)) !== undefined;
+    return {
+      ...(nowait ? { nowait: true as const } : {}),
+      ...(owners.length === 0 ? {} : { owners }),
+      tablespace,
+      target,
+    };
+  });
+
+/** Writes `head name [OWNED BY role [, …]] SET TABLESPACE name [NOWAIT]`. */
+export const encodeMoveAll = (names: PostgresNames, head: string, value: MoveAllClauses) =>
+  Effect.gen(function* () {
+    const parts = [`${head} ${yield* names.columnId.encode(value.tablespace)}`];
+    if (value.owners !== undefined) {
+      const owners = yield* nonEmpty(value.owners, "owner role");
+      const written: string[] = [];
+      for (const role of owners) {
+        written.push(yield* encodeRole(names, role));
+      }
+      parts.push(`OWNED BY ${written.join(", ")}`);
+    }
+    parts.push(`SET TABLESPACE ${yield* names.columnId.encode(value.target)}`);
+    if (value.nowait === true) {
+      parts.push("NOWAIT");
+    }
+    return parts.join(" ");
+  });
+
 /**
  * Builds `ALTER TABLE ALL IN TABLESPACE name [OWNED BY role [, …]] SET TABLESPACE name [NOWAIT]`
  * (ADR 0056 Decision 3).
@@ -1425,43 +1474,11 @@ export const alterTableMoveAllRule = (names: PostgresNames): Codec<AlterTableMov
           ) {
             return yield* Effect.fail(parseError(cursor, "ALTER TABLE ALL IN TABLESPACE"));
           }
-          const tablespace = yield* need(state, names.columnId);
-          const owners: string[] = [];
-          if ((yield* take(state, words.ownedBy)) !== undefined) {
-            owners.push(yield* roleSpec(names, state));
-            while ((yield* take(state, comma)) !== undefined) {
-              owners.push(yield* roleSpec(names, state));
-            }
-          }
-          yield* need(state, words.setTablespace);
-          const target = yield* need(state, names.columnId);
-          const nowait = (yield* take(state, words.nowait)) !== undefined;
           return finish(state, {
             _tag: "AlterTableMoveAll" as const,
-            ...(nowait ? { nowait: true as const } : {}),
-            ...(owners.length === 0 ? {} : { owners }),
-            tablespace,
-            target,
+            ...(yield* decodeMoveAll(names, state)),
           });
         }),
-      encode: (value) =>
-        Effect.gen(function* () {
-          const parts = [
-            `ALTER TABLE ALL IN TABLESPACE ${yield* names.columnId.encode(value.tablespace)}`,
-          ];
-          if (value.owners !== undefined) {
-            const owners = yield* nonEmpty(value.owners, "owner role");
-            const written: string[] = [];
-            for (const role of owners) {
-              written.push(yield* encodeRole(names, role));
-            }
-            parts.push(`OWNED BY ${written.join(", ")}`);
-          }
-          parts.push(`SET TABLESPACE ${yield* names.columnId.encode(value.target)}`);
-          if (value.nowait === true) {
-            parts.push("NOWAIT");
-          }
-          return parts.join(" ");
-        }),
+      encode: (value) => encodeMoveAll(names, "ALTER TABLE ALL IN TABLESPACE", value),
     }),
   );
