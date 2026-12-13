@@ -303,35 +303,9 @@ export const mergedWithParents = (
       properties: { count: slot.count, ...(local === undefined ? {} : { local: true }) },
     };
     if (local === undefined) {
-      const kept = base.constraints.filter(
-        (item) =>
-          item.kind !== "Statistics" &&
-          item.kind !== "Options" &&
-          item.kind !== inheritedKind &&
-          item.kind !== "NotNull" &&
-          item.kind !== "Identity" &&
-          item.kind !== "PrimaryKey" &&
-          item.kind !== "Unique" &&
-          item.kind !== "Check" &&
-          item.kind !== "References",
+      merged.push(
+        inheritedCopy(base, slot.count, slot.notNull === undefined ? undefined : slot.notNull),
       );
-      const leading = kept.filter((item) => isLeadingKind(item.kind));
-      merged.push({
-        ...base,
-        constraints: [
-          ...leading,
-          inherited,
-          ...(slot.notNull === undefined
-            ? []
-            : [
-                {
-                  kind: "NotNull",
-                  properties: { inherited: slot.notNull.count, name: slot.notNull.name },
-                },
-              ]),
-          ...kept.filter((item) => !isLeadingKind(item.kind)),
-        ],
-      });
       continue;
     }
     if (!same(local.dataType, base.dataType)) {
@@ -718,3 +692,458 @@ export const withRenamedParent = (
       }
     : table;
 };
+
+/*
+ * `ALTER TABLE` on a parent (ADR 0056 Decisions 4.2 and 7.3): what an action gives to a child or
+ * takes from one, as `ATExecAddColumn`, `ATExecDropColumn`, `dropconstraint_internal` and
+ * `ATExecSetNotNull` do in PostgreSQL 18 (checked natively, `tests/native/inheritance.ts`). An
+ * action reaches the children one level at a time: it stops at a child that already holds what it
+ * adds, or that keeps what it removes.
+ */
+
+/** A `CHECK` or `NOT NULL` constraint of a table, as the inheritance marks see it. */
+export interface MarkedConstraint {
+  readonly column?: string | undefined;
+  /** The model entry; absent for a `NOT NULL` that a key or an identity implies. */
+  readonly entry?: Constraint | undefined;
+  readonly kind: "Check" | "NotNull";
+  readonly name: string;
+}
+
+/** The `CHECK` or `NOT NULL` constraint `name` of `table`. */
+export const markedConstraint = (
+  table: DatabaseTable,
+  name: string,
+): MarkedConstraint | undefined => {
+  for (const item of namedConstraints(table)) {
+    if (item.name !== name) {
+      continue;
+    }
+    if (item.kind === "Check") {
+      return { entry: item.constraint, kind: "Check", name };
+    }
+    if (item.kind === "NotNull") {
+      return {
+        column: item.column,
+        entry: table.columns
+          .find((column) => column.name === item.column)
+          ?.constraints.find((entry) => entry.kind === "NotNull"),
+        kind: "NotNull",
+        name,
+      };
+    }
+  }
+  return undefined;
+};
+
+/** The `NOT NULL` constraint of a column of `table`, with its name. */
+export const markedNotNull = (
+  table: DatabaseTable,
+  column: string,
+): MarkedConstraint | undefined => {
+  const found = namedConstraints(table).find(
+    (item) => item.kind === "NotNull" && item.column === column,
+  );
+  return found === undefined ? undefined : markedConstraint(table, found.name);
+};
+
+/** How many parents give a constraint (`coninhcount`); 0 when the table alone declares it. */
+export const constraintParents = (item: MarkedConstraint): number => count(item.entry, "inherited");
+
+/** Whether a constraint passes to children: not `NO INHERIT`. */
+export const inheritsDown = (item: MarkedConstraint): boolean =>
+  item.entry?.properties["noInherit"] !== true;
+
+/** How many parents give a column (`attinhcount`); 0 when the table alone declares it. */
+export const columnParents = (table: DatabaseTable, name: string): number =>
+  count(
+    inheritedEntry(table.columns.find((column) => column.name === name) ?? emptyColumn),
+    "count",
+  );
+
+const emptyColumn = { constraints: [] } as unknown as DatabaseColumn;
+
+/** What giving something to a child makes of it, or why it cannot. */
+export type Given =
+  | { readonly created: boolean; readonly table: DatabaseTable }
+  | { readonly problem: InheritanceProblem };
+
+const problemOf = (reason: string, column?: string): { readonly problem: InheritanceProblem } => ({
+  problem: {
+    code: "IncompatibleChange",
+    ...(column === undefined ? {} : { column }),
+    reason,
+  },
+});
+
+/** A column of a parent as a child that has none holds it: the parent's, with one parent counted. */
+const inheritedCopy = (
+  base: DatabaseColumn,
+  parents: number,
+  notNull: { readonly count: number; readonly name: string } | undefined,
+): DatabaseColumn => {
+  const kept = base.constraints.filter(
+    (item) =>
+      item.kind !== "Statistics" &&
+      item.kind !== "Options" &&
+      item.kind !== inheritedKind &&
+      item.kind !== "NotNull" &&
+      item.kind !== "Identity" &&
+      item.kind !== "PrimaryKey" &&
+      item.kind !== "Unique" &&
+      item.kind !== "Check" &&
+      item.kind !== "References",
+  );
+  return {
+    ...base,
+    constraints: [
+      ...kept.filter((item) => isLeadingKind(item.kind)),
+      { kind: inheritedKind, properties: { count: parents } },
+      ...(notNull === undefined
+        ? []
+        : [
+            {
+              kind: "NotNull",
+              properties: { inherited: notNull.count, name: notNull.name },
+            },
+          ]),
+      ...kept.filter((item) => !isLeadingKind(item.kind)),
+    ],
+  };
+};
+
+/** The inheritable `CHECK` constraints of `table`, by name. */
+export const checksOf = (table: DatabaseTable) => inheritableChecks(table);
+
+/** `child` with a constraint the parent's `NOT NULL` of `name` gives to `column`. */
+export const notNullGiven = (child: DatabaseTable, column: string, name: string): Given => {
+  const found = child.columns.find((item) => item.name === column);
+  if (found === undefined) {
+    return problemOf(`child table is missing column ${JSON.stringify(column)}`, column);
+  }
+  const existing = markedNotNull(child, column);
+  const own = existing?.entry;
+  const was = count(own, "inherited");
+  const entry: Constraint =
+    own === undefined
+      ? existing === undefined
+        ? { kind: "NotNull", properties: { inherited: 1, name } }
+        : { kind: "NotNull", properties: { inherited: 1, local: true, name: existing.name } }
+      : withProperties(own, {
+          inherited: was + 1,
+          ...(was === 0 || own.properties["local"] === true ? { local: true } : {}),
+        });
+  return {
+    created: existing === undefined,
+    table: {
+      ...child,
+      columns: child.columns.map((item) =>
+        item === found
+          ? { ...item, constraints: putEntry(item.constraints, "NotNull", entry) }
+          : item,
+      ),
+    },
+  };
+};
+
+/** `child` with the `CHECK` constraint `check` of a parent: merged by name, or added. */
+export const checkGiven = (
+  child: DatabaseTable,
+  check: { readonly expression: unknown; readonly name: string; readonly notEnforced: boolean },
+): Given => {
+  const match = namedConstraints(child).find(
+    (item) => item.kind === "Check" && item.name === check.name,
+  );
+  if (match?.constraint === undefined) {
+    return {
+      created: true,
+      table: {
+        ...child,
+        constraints: [
+          ...child.constraints,
+          checkEntry(check.name, check.expression, check.notEnforced, 1),
+        ],
+      },
+    };
+  }
+  if (!same(match.constraint.properties["expression"], check.expression)) {
+    return problemOf(
+      `constraint ${JSON.stringify(check.name)} for relation ${JSON.stringify(child.name)} already exists`,
+    );
+  }
+  const was = count(match.constraint, "inherited");
+  const next = withProperties(match.constraint, {
+    inherited: was + 1,
+    ...(was === 0 || match.constraint.properties["local"] === true ? { local: true } : {}),
+  });
+  const replace = (item: Constraint): Constraint => (item === match.constraint ? next : item);
+  return {
+    created: false,
+    table: {
+      ...child,
+      columns: child.columns.map((column) => ({
+        ...column,
+        constraints: column.constraints.map(replace),
+      })),
+      constraints: child.constraints.map(replace),
+    },
+  };
+};
+
+/**
+ * `child` with `column` of its parent, and the constraints it brings (`checks`, and `notNull`, the
+ * name of the parent's `NOT NULL`): added when the child has none, merged when it has one that has
+ * the parent's type and collation. `created` tells whether the child got a column or a constraint it
+ * did not have, which its own children then lack too.
+ */
+export const columnGiven = (
+  child: DatabaseTable,
+  column: DatabaseColumn,
+  notNull: string | undefined,
+  checks: readonly {
+    readonly expression: unknown;
+    readonly name: string;
+    readonly notEnforced: boolean;
+  }[],
+): Given => {
+  const found = child.columns.find((item) => item.name === column.name);
+  const childLabel = JSON.stringify(child.name);
+  const label = JSON.stringify(column.name);
+  let given: Given;
+  if (found === undefined) {
+    given = {
+      created: true,
+      table: {
+        ...child,
+        columns: [
+          ...child.columns,
+          inheritedCopy(column, 1, notNull === undefined ? undefined : { count: 1, name: notNull }),
+        ],
+      },
+    };
+  } else {
+    if (!same(found.dataType, column.dataType)) {
+      return problemOf(
+        `child table ${childLabel} has different type for column ${label}`,
+        column.name,
+      );
+    }
+    if (!same(collationOf(found), collationOf(column))) {
+      return problemOf(
+        `child table ${childLabel} has different collation for column ${label}`,
+        column.name,
+      );
+    }
+    const entry = inheritedEntry(found);
+    const marked: DatabaseTable = {
+      ...child,
+      columns: child.columns.map((item) =>
+        item === found
+          ? {
+              ...item,
+              constraints: putEntry(item.constraints, inheritedKind, {
+                kind: inheritedKind,
+                properties: {
+                  count: count(entry, "count") + 1,
+                  ...(entry === undefined || entry.properties["local"] === true
+                    ? { local: true }
+                    : {}),
+                },
+              }),
+            }
+          : item,
+      ),
+    };
+    given = { created: false, table: marked };
+  }
+  // A new column already holds the `NOT NULL`.
+  const rest = constraintsGiven(
+    given.table,
+    column.name,
+    found === undefined ? undefined : notNull,
+    checks,
+  );
+  return "problem" in rest ? rest : { created: given.created || rest.created, table: rest.table };
+};
+
+/**
+ * `table` with the constraints a column of its parent brings (see `columnGiven`); `created` tells
+ * whether the table lacked one, so that its own children may lack it too.
+ */
+export const constraintsGiven = (
+  table: DatabaseTable,
+  column: string,
+  notNull: string | undefined,
+  checks: readonly {
+    readonly expression: unknown;
+    readonly name: string;
+    readonly notEnforced: boolean;
+  }[],
+): Given => {
+  let given: Given = { created: false, table };
+  if (notNull !== undefined) {
+    const merged = notNullGiven(table, column, notNull);
+    if ("problem" in merged) {
+      return merged;
+    }
+    given = merged;
+  }
+  for (const check of checks) {
+    const next = checkGiven(given.table, check);
+    if ("problem" in next) {
+      return next;
+    }
+    given = { created: given.created || next.created, table: next.table };
+  }
+  return given;
+};
+
+/** What taking something from a child leaves: the child with its marks lowered, or nothing of it. */
+export type Taken = { readonly drop: true } | { readonly table: DatabaseTable };
+
+/**
+ * `child` after its parent dropped `column`: the child column goes with it when no other parent
+ * gives it and the child does not declare it; otherwise it counts one parent less. With `only` it
+ * stays and is the child's own (`ONLY … DROP COLUMN`).
+ */
+export const columnTaken = (child: DatabaseTable, column: string, only: boolean): Taken => {
+  const found = child.columns.find((item) => item.name === column);
+  const entry = found === undefined ? undefined : inheritedEntry(found);
+  if (found === undefined || entry === undefined) {
+    return { table: child };
+  }
+  const parents = count(entry, "count");
+  const local = entry.properties["local"] === true;
+  if (!only && parents === 1 && !local) {
+    return { drop: true };
+  }
+  const remaining = parents - 1;
+  const next =
+    remaining < 1
+      ? undefined
+      : withProperties(entry, { count: remaining, ...(only || local ? { local: true } : {}) });
+  return {
+    table: {
+      ...child,
+      columns: child.columns.map((item) =>
+        item === found
+          ? { ...item, constraints: putEntry(item.constraints, inheritedKind, next) }
+          : item,
+      ),
+    },
+  };
+};
+
+/**
+ * `child` after its parent dropped the constraint `item` (the child's own is found by name, a
+ * `NOT NULL` by its column): it goes when no other parent gives it and the child does not declare
+ * it; otherwise it counts one parent less and is the child's own when `only`.
+ */
+export const constraintTaken = (
+  child: DatabaseTable,
+  item: MarkedConstraint,
+  only: boolean,
+): Taken => {
+  const found =
+    item.kind === "NotNull"
+      ? markedNotNull(child, item.column!)
+      : markedConstraint(child, item.name);
+  const entry = found?.entry;
+  if (found === undefined || entry === undefined || count(entry, "inherited") === 0) {
+    return { table: child };
+  }
+  const parents = count(entry, "inherited");
+  if (!only && parents === 1 && entry.properties["local"] !== true) {
+    return { drop: true };
+  }
+  const next =
+    parents > 1
+      ? withProperties(entry, {
+          inherited: parents - 1,
+          ...(only || entry.properties["local"] === true ? { local: true } : {}),
+        })
+      : withProperties(entry, {}, ["inherited", "local"]);
+  const replace = (candidate: Constraint): Constraint => (candidate === entry ? next : candidate);
+  return {
+    table: {
+      ...child,
+      columns: child.columns.map((column) => ({
+        ...column,
+        constraints: column.constraints.map(replace),
+      })),
+      constraints: child.constraints.map(replace),
+    },
+  };
+};
+
+/** `child` without the constraint `item` it inherits (after `constraintTaken` said to drop it). */
+export const constraintRemoved = (child: DatabaseTable, item: MarkedConstraint): DatabaseTable => {
+  const found =
+    item.kind === "NotNull"
+      ? markedNotNull(child, item.column!)
+      : markedConstraint(child, item.name);
+  if (found?.entry === undefined) {
+    return child;
+  }
+  return found.kind === "NotNull"
+    ? {
+        ...child,
+        columns: child.columns.map((column) =>
+          column.name === found.column
+            ? { ...column, constraints: putEntry(column.constraints, "NotNull", undefined) }
+            : column,
+        ),
+      }
+    : {
+        ...child,
+        columns: child.columns.map((column) => ({
+          ...column,
+          constraints: column.constraints.filter((entry) => entry !== found.entry),
+        })),
+        constraints: child.constraints.filter((entry) => entry !== found.entry),
+      };
+};
+
+/** The table keys that an action reaches below `key`, one level at a time (see above). */
+export const reachDown = (
+  relations: ReadonlyMap<string, DatabaseTable>,
+  key: string,
+  /** Whether the action goes on below this child. */
+  goesOn: (child: DatabaseTable) => boolean,
+): readonly string[] => {
+  const reached: string[] = [];
+  const visit = (from: string) => {
+    for (const childKey of childKeys(relations, from)) {
+      const child = relations.get(childKey);
+      if (child === undefined) {
+        continue;
+      }
+      if (!reached.includes(childKey)) {
+        reached.push(childKey);
+      }
+      if (goesOn(child)) {
+        visit(childKey);
+      }
+    }
+  };
+  visit(key);
+  return reached;
+};
+
+/** `table` with the `NOT NULL` of `column` marked `NO INHERIT`: `ONLY … SET NOT NULL` on a parent. */
+export const notNullKept = (table: DatabaseTable, column: string): DatabaseTable => ({
+  ...table,
+  columns: table.columns.map((item) => {
+    const entry = entryOf(item, "NotNull");
+    return item.name === column && entry !== undefined
+      ? {
+          ...item,
+          constraints: putEntry(
+            item.constraints,
+            "NotNull",
+            withProperties(entry, { noInherit: true }),
+          ),
+        }
+      : item;
+  }),
+});

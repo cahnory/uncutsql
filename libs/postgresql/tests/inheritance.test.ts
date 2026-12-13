@@ -621,3 +621,254 @@ test("the language service resolves, highlights and completes parent names", () 
     ["parent", "child"],
   );
 });
+
+// ALTER TABLE on a parent (ADR 0056 Decisions 4.2 and 7.3, PGT-07-3): the recursion, action by
+// action, and the refusals. `tests/native/inheritance.ts` compares each with PostgreSQL's catalog.
+
+const family =
+  "CREATE TABLE p (a integer, b text, n integer NOT NULL, k integer CONSTRAINT pk CHECK (k > 0)); CREATE TABLE c (x integer) INHERITS (p); CREATE TABLE d () INHERITS (c); ";
+
+/** A column of `table` as `[count, local]`: how many parents give it, and whether the table declares it. */
+const parentMarks = (table: DatabaseTable, column: string): readonly [number, boolean] => {
+  const found = table.columns.find((item) => item.name === column);
+  assert.ok(found, `${table.name}.${column}`);
+  const inherited = entry(found, "Inherited");
+  return [
+    Number(inherited?.properties["count"] ?? 0),
+    inherited === undefined || inherited.properties["local"] === true,
+  ];
+};
+
+const typeOf = (table: DatabaseTable, column: string) =>
+  JSON.stringify(table.columns.find((item) => item.name === column)?.dataType);
+
+test("a column added to a parent is added to each descendant, merged with a child's own", () => {
+  const added = family + "ALTER TABLE p ADD COLUMN z integer NOT NULL CHECK (z > 0)";
+  for (const name of ["p", "c", "d"]) {
+    assert.ok(
+      tableOf(added, name).columns.some((column) => column.name === "z"),
+      name,
+    );
+  }
+  assert.deepEqual(parentMarks(tableOf(added, "c"), "z"), [1, false]);
+  assert.deepEqual(parentMarks(tableOf(added, "d"), "z"), [1, false]);
+  const merged =
+    "CREATE TABLE p (a integer); CREATE TABLE c (x integer) INHERITS (p); CREATE TABLE d () INHERITS (c); ALTER TABLE p ADD COLUMN x integer";
+  assert.deepEqual(parentMarks(tableOf(merged, "c"), "x"), [1, true]);
+  assert.deepEqual(parentMarks(tableOf(merged, "d"), "x"), [1, false]);
+});
+
+test("a column added to a parent that a child holds with another type is refused", () => {
+  assert.deepEqual(
+    diagnostics(
+      "CREATE TABLE p (a integer); CREATE TABLE c (x text) INHERITS (p); ALTER TABLE p ADD COLUMN x integer",
+    ).slice(-1),
+    [
+      'IncompatibleChange: ALTER TABLE public.p ADD COLUMN x: child table "c" has different type for column "x"',
+    ],
+  );
+});
+
+test("a refusal on a descendant refuses the whole statement", () => {
+  const failure = diagnostics(
+    "CREATE TABLE p (a integer); CREATE TABLE c (z text) INHERITS (p); ALTER TABLE p ADD COLUMN y integer, ADD COLUMN z integer",
+  );
+  assert.equal(failure.length, 1);
+  assert.match(failure[0]!, /child table "c" has different type for column "z"/);
+});
+
+test("ONLY refuses what PostgreSQL requires on the children too, with its messages", () => {
+  const refused: readonly (readonly [string, string])[] = [
+    ["ALTER TABLE ONLY p ADD COLUMN z integer", "column must be added to child tables too"],
+    [
+      "ALTER TABLE ONLY p ADD CONSTRAINT ck CHECK (a > 0)",
+      "constraint must be added to child tables too",
+    ],
+    [
+      "ALTER TABLE ONLY p ALTER COLUMN a TYPE bigint",
+      'type of inherited column "a" must be changed in child tables too',
+    ],
+    [
+      "ALTER TABLE ONLY p RENAME COLUMN a TO aa",
+      'inherited column "a" must be renamed in child tables too',
+    ],
+    [
+      "ALTER TABLE ONLY p RENAME CONSTRAINT pk TO pk2",
+      'inherited constraint "pk" must be renamed in child tables too',
+    ],
+  ];
+  for (const [statement, message] of refused) {
+    const [last] = diagnostics(family + statement).slice(-1);
+    assert.ok(last?.startsWith("IncompatibleChange: ") && last.endsWith(`: ${message}`), last);
+  }
+});
+
+test("ONLY changes the named table, and a table without children behaves as before", () => {
+  const only = family + "ALTER TABLE ONLY p ALTER COLUMN a SET DEFAULT 1";
+  assert.ok(entry(tableOf(only, "p").columns[0]!, "Default"));
+  assert.equal(entry(tableOf(only, "c").columns[0]!, "Default"), undefined);
+  const everywhere = family + "ALTER TABLE p ALTER COLUMN a SET DEFAULT 1";
+  assert.ok(entry(tableOf(everywhere, "d").columns[0]!, "Default"));
+  const alone =
+    "CREATE TABLE t (a integer); ALTER TABLE ONLY t ADD COLUMN z integer; ALTER TABLE ONLY t ALTER COLUMN a SET NOT NULL";
+  assert.deepEqual(
+    tableOf(alone, "t").columns.map((column) => column.constraints.map((item) => item.kind)),
+    [["NotNull"], []],
+  );
+  assert.equal(
+    entry(tableOf(alone, "t").columns[0]!, "NotNull")?.properties["noInherit"],
+    undefined,
+  );
+});
+
+test("ONLY SET NOT NULL on a parent is NO INHERIT; a key gives NOT NULL to the children", () => {
+  const only = family + "ALTER TABLE ONLY p ALTER COLUMN a SET NOT NULL";
+  assert.equal(entry(tableOf(only, "p").columns[0]!, "NotNull")?.properties["noInherit"], true);
+  assert.equal(entry(tableOf(only, "c").columns[0]!, "NotNull"), undefined);
+  const key = family + "ALTER TABLE p ADD PRIMARY KEY (a)";
+  assert.equal(entry(tableOf(key, "c").columns[0]!, "NotNull")?.properties["inherited"], 1);
+  assert.deepEqual(
+    diagnostics(
+      "CREATE TABLE p (a integer); CREATE TABLE c () INHERITS (p); ALTER TABLE ONLY p ADD PRIMARY KEY (a)",
+    ).slice(-1),
+    [
+      'IncompatibleChange: ALTER TABLE public.p ADD PRIMARY KEY: column "a" of table "c" is not marked NOT NULL',
+    ],
+  );
+});
+
+test("DROP COLUMN drops a child column at count 0 unless it is local; ONLY makes it local", () => {
+  const dropped = family + "ALTER TABLE p DROP COLUMN a";
+  for (const name of ["p", "c", "d"]) {
+    assert.ok(!tableOf(dropped, name).columns.some((column) => column.name === "a"), name);
+  }
+  const kept =
+    "CREATE TABLE p (a integer, b text); CREATE TABLE c (b text) INHERITS (p); ALTER TABLE p DROP COLUMN b";
+  assert.deepEqual(parentMarks(tableOf(kept, "c"), "b"), [0, true]);
+  const only = family + "ALTER TABLE ONLY p DROP COLUMN a";
+  assert.deepEqual(parentMarks(tableOf(only, "c"), "a"), [0, true]);
+  assert.deepEqual(parentMarks(tableOf(only, "d"), "a"), [1, false]);
+});
+
+test("a diamond counts each path: the column goes with its last parent", () => {
+  const diamond =
+    "CREATE TABLE p (z integer, y integer); CREATE TABLE c1 () INHERITS (p); CREATE TABLE c2 () INHERITS (p); CREATE TABLE d () INHERITS (c1, c2); ";
+  assert.deepEqual(parentMarks(tableOf(diamond, "d"), "z"), [2, false]);
+  assert.deepEqual(parentMarks(tableOf(diamond + "ALTER TABLE p ADD COLUMN w integer", "d"), "w"), [
+    2,
+    false,
+  ]);
+  assert.ok(
+    !tableOf(diamond + "ALTER TABLE p DROP COLUMN z", "d").columns.some((c) => c.name === "z"),
+  );
+});
+
+test("constraints follow the same marks: add, drop, rename, validate, drop NOT NULL", () => {
+  const added = family + "ALTER TABLE p ADD CONSTRAINT ck CHECK (a > 0)";
+  assert.equal(
+    tableOf(added, "d").constraints.find((item) => item.properties["name"] === "ck")?.properties[
+      "inherited"
+    ],
+    1,
+  );
+  const noInherit = family + "ALTER TABLE p ADD CONSTRAINT ck CHECK (a > 0) NO INHERIT";
+  assert.equal(
+    tableOf(noInherit, "c").constraints.some((item) => item.properties["name"] === "ck"),
+    false,
+  );
+  const named = (sql: string, table: string, name: string) =>
+    tableOf(sql, table).constraints.find((item) => item.properties["name"] === name);
+  assert.equal(named(family + "ALTER TABLE p DROP CONSTRAINT pk", "d", "pk"), undefined);
+  const only = named(family + "ALTER TABLE ONLY p DROP CONSTRAINT pk", "c", "pk");
+  assert.equal(only?.properties["inherited"], undefined);
+  assert.equal(only?.properties["local"], undefined);
+  assert.ok(named(family + "ALTER TABLE p RENAME CONSTRAINT pk TO pk2", "d", "pk2"));
+  const noNull = family + "ALTER TABLE p ALTER COLUMN n DROP NOT NULL";
+  assert.equal(entry(tableOf(noNull, "d").columns[2]!, "NotNull"), undefined);
+});
+
+test("the named table's own refusals: a child cannot change what it inherits", () => {
+  const refused: readonly (readonly [string, string])[] = [
+    ["ALTER TABLE c DROP COLUMN a", 'cannot drop inherited column "a"'],
+    ["ALTER TABLE c DROP COLUMN IF EXISTS a", 'cannot drop inherited column "a"'],
+    ["ALTER TABLE c RENAME COLUMN a TO aa", 'cannot rename inherited column "a"'],
+    ["ALTER TABLE c RENAME CONSTRAINT pk TO pk2", 'cannot rename inherited constraint "pk"'],
+    ["ALTER TABLE c ALTER COLUMN a TYPE bigint", 'cannot alter inherited column "a"'],
+    ["ALTER TABLE c DROP CONSTRAINT pk", 'cannot drop inherited constraint "pk" of relation "c"'],
+    [
+      "ALTER TABLE c ALTER COLUMN n DROP NOT NULL",
+      'cannot drop inherited constraint "p_n_not_null" of relation "c"',
+    ],
+  ];
+  for (const [statement, message] of refused) {
+    const [last] = diagnostics(family + statement).slice(-1);
+    assert.ok(last?.startsWith("IncompatibleChange: ") && last.endsWith(`: ${message}`), last);
+  }
+});
+
+test("a type change and a rename reach the descendants; storage stays where PostgreSQL keeps it", () => {
+  const retyped = family + "ALTER TABLE p ALTER COLUMN a TYPE bigint";
+  assert.equal(typeOf(tableOf(retyped, "d"), "a"), typeOf(tableOf(retyped, "p"), "a"));
+  assert.notEqual(typeOf(tableOf(retyped, "d"), "a"), typeOf(tableOf(family, "d"), "a"));
+  const renamed = family + "ALTER TABLE p RENAME COLUMN a TO aa";
+  assert.ok(tableOf(renamed, "d").columns.some((column) => column.name === "aa"));
+  const compressed = family + "ALTER TABLE p ALTER COLUMN b SET COMPRESSION pglz";
+  assert.equal(entry(tableOf(compressed, "c").columns[1]!, "Compression"), undefined);
+  const stored = family + "ALTER TABLE p ALTER COLUMN b SET STORAGE external";
+  assert.ok(entry(tableOf(stored, "d").columns[1]!, "Storage"));
+});
+
+const flowsOf = (sql: string) =>
+  Effect.runSync(Effect.flatMap(dialect.parse(sql), (ast) => dialect.toDataFlow!(ast)));
+
+test("the data flow of an ALTER TABLE on a parent has a step and costs for each descendant", () => {
+  const all = flowsOf(family + "ALTER TABLE p ADD COLUMN z integer; ALTER TABLE p DROP COLUMN a");
+  const tables = (tag: string) =>
+    all.flatMap((flow) =>
+      flow._tag === "StructureFlow"
+        ? flow.steps.flatMap((step) =>
+            step._tag === tag ? [(step as { table: { name: string } }).table.name] : [],
+          )
+        : [],
+    );
+  assert.deepEqual(tables("ColumnAdded"), ["p", "c", "d"]);
+  assert.deepEqual(tables("ColumnDropped"), ["p", "c", "d"]);
+  const retyped = flowsOf(
+    family + "ALTER TABLE p ALTER COLUMN a TYPE bigint; ALTER TABLE p RENAME COLUMN b TO bb",
+  ).slice(3);
+  const converted = retyped.flatMap((flow) =>
+    flow._tag === "StructureFlow"
+      ? flow.steps.flatMap((step) =>
+          step._tag === "ColumnConverted" || step._tag === "ColumnRenamed"
+            ? [`${step._tag} ${step.table.name}`]
+            : [],
+        )
+      : [],
+  );
+  assert.deepEqual(converted, [
+    "ColumnConverted p",
+    "ColumnConverted c",
+    "ColumnConverted d",
+    "ColumnRenamed p",
+    "ColumnRenamed c",
+    "ColumnRenamed d",
+  ]);
+  const costs = retyped[0]!.costs ?? [];
+  for (const name of ["p", "c", "d"]) {
+    assert.ok(
+      costs.some((item) => item._tag === "Rewrite" && item.table.name === name),
+      `rewrite ${name}`,
+    );
+    assert.ok(
+      costs.some((item) => item._tag === "Lock" && item.table?.name === name),
+      `lock ${name}`,
+    );
+  }
+  const only = flowsOf(family + "ALTER TABLE ONLY p ALTER COLUMN a SET DEFAULT 1").slice(3);
+  assert.deepEqual(
+    (only[0]!.costs ?? []).flatMap((item) =>
+      "table" in item && item.table ? [item.table.name] : [],
+    ),
+    ["p"],
+  );
+});

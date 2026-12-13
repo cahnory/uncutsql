@@ -15,7 +15,7 @@ import type { Statement } from "../codecs/schema.ts";
 import { binaryCoercible } from "../migration/casts.ts";
 import { derivedIndexName, namedConstraints } from "../migration/names.ts";
 import { indexTablespaceOf, movedIndexes } from "./alter-index.ts";
-import { applicationOrder } from "./alter-order.ts";
+import { applicationOrder, reachedTables } from "./alter-order.ts";
 import {
   columnForeignKeys,
   constraintForeignKeys,
@@ -401,9 +401,32 @@ export const structureCosts = (
   switch (statement._tag) {
     case "AlterTable": {
       // Each action reads the structure before the statement applies, as one `alterCosts` does.
-      const actionCosts = applicationOrder(statement).map(({ action }) =>
+      // A descendant that an action changes takes the locks and rewrites of the same action on it
+      // (ADR 0056 Decision 4.2), from the steps of its own table.
+      const actionCosts = applicationOrder(statement).flatMap(({ action }) => [
         alterCosts(statement, action, structure),
-      );
+        ...reachedTables(
+          structure.relations,
+          keyOf(statement.schema, statement.table),
+          statement,
+          action,
+        ).map((child) => {
+          const { identity } = structure.relations.get(child)!;
+          const costs = alterCosts(
+            { ...statement, only: true, schema: identity.schema!, table: identity.name },
+            action,
+            structure,
+          );
+          return (steps: readonly StructureStep[]) =>
+            costs(
+              steps.filter(
+                (step) =>
+                  !("table" in step) ||
+                  (step.table.schema === identity.schema && step.table.name === identity.name),
+              ),
+            );
+        }),
+      ]);
       return (steps) => unionCosts(actionCosts.flatMap((costs) => costs(steps)));
     }
     case "AlterIndex": {

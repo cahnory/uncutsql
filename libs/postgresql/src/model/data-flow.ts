@@ -63,7 +63,7 @@ import {
   typeConversion,
 } from "../migration/type-change.ts";
 import { trivia } from "../tokens.ts";
-import { applicationOrder } from "./alter-order.ts";
+import { applicationOrder, reachedTables } from "./alter-order.ts";
 import { skippedAction } from "./alterations.ts";
 import { builtinAggregateNames } from "./builtin-functions.ts";
 import { foreignKeyReferences } from "./constraints.ts";
@@ -394,17 +394,33 @@ const alterSteps = (
   state: ReplayState,
 ): (() => readonly StructureStep[]) => {
   const key = tableKey(relationIdentity(statement.schema, statement.table));
-  const before = state.structure.relations.get(key);
-  /** The steps of one action; `writtenAction` is the same action before its types resolve. */
+  const { relations } = state.structure;
+  const before = relations.get(key);
+  // The descendants an action changes, as they are before the statement (ADR 0056 Decision 4.2).
+  const reached = new Map(
+    statement.actions.map((action) => [
+      action,
+      reachedTables(relations, key, statement, action).map(
+        (child) => [child, relations.get(child)!] as const,
+      ),
+    ]),
+  );
+  /**
+   * The steps of one action on the table `at`, which was `from` before the statement; `writtenAction`
+   * is the same action before its types resolve.
+   */
   const stepsOf = (
     action: AlterTableStatementAction,
     writtenAction: AlterTableStatementAction | undefined,
+    at = key,
+    from = before,
   ): readonly StructureStep[] => {
-    if (!before) {
+    if (!from) {
       return [];
     }
-    const table = before.identity;
-    if (skippedAction(before, action, statement.actions)) {
+    const table = from.identity;
+    const descendant = at !== key;
+    if (!descendant && skippedAction(from, action, statement.actions)) {
       return [];
     }
     switch (action._tag) {
@@ -420,12 +436,15 @@ const alterSteps = (
         return [{ _tag: "ColumnRenamed", from: action.column, table, to: action.target }];
       }
       case "DropColumn": {
-        return [{ _tag: "ColumnDropped", column: action.column, table }];
+        // A descendant that keeps the column as its own has no drop.
+        return descendant && columnOf(relations.get(at), action.column)
+          ? []
+          : [{ _tag: "ColumnDropped", column: action.column, table }];
       }
       case "AddColumn": {
-        const after = state.structure.relations.get(key)!;
+        const after = relations.get(at)!;
         const column = columnOf(after, action.column.name);
-        return column
+        return column && !(descendant && columnOf(from, column.name))
           ? [
               {
                 _tag: "ColumnAdded",
@@ -438,12 +457,12 @@ const alterSteps = (
           : [];
       }
       case "AlterColumnType": {
-        const column = columnOf(before, action.column);
-        const after = columnOf(state.structure.relations.get(key), action.column);
+        const column = columnOf(from, action.column);
+        const after = columnOf(relations.get(at), action.column);
         if (!column || !after) {
           return [];
         }
-        const change = changeOf(state, before, column, after);
+        const change = changeOf(state, from, column, after);
         const classification = typeChange.classify(change);
         return [
           {
@@ -456,7 +475,7 @@ const alterSteps = (
         ];
       }
       case "SetExpression": {
-        const after = state.structure.relations.get(key)!;
+        const after = relations.get(at)!;
         const column = columnOf(after, action.column);
         return column
           ? [
@@ -478,7 +497,12 @@ const alterSteps = (
     }
   };
   return () =>
-    applicationOrder(statement).flatMap(({ action, at }) => stepsOf(action, written.actions[at]));
+    applicationOrder(statement).flatMap(({ action, at }) => [
+      ...stepsOf(action, written.actions[at]),
+      ...(reached.get(action) ?? []).flatMap(([child, from]) =>
+        stepsOf(action, written.actions[at], child, from),
+      ),
+    ]);
 };
 
 /** The content steps of a structural statement, to call once it applied. */

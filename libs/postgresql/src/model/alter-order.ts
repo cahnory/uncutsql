@@ -1,4 +1,16 @@
+import type { DatabaseTable } from "@uncutsql/core";
+
 import type { AlterTable, AlterTableStatementAction } from "../codecs/alter-table.ts";
+import {
+  childKeys,
+  columnTaken,
+  constraintTaken,
+  descendantKeys,
+  inheritsDown,
+  markedConstraint,
+  markedNotNull,
+  reachDown,
+} from "./inheritance.ts";
 
 /**
  * The pass of PostgreSQL 18's `AlterTablePass` (`tablecmds.c`) in which `ATPrepCmd` and
@@ -75,3 +87,91 @@ export const applicationOrder = ({
   actions
     .map((action, at) => ({ action, at }))
     .sort((a, b) => alterPass(a.action) - alterPass(b.action) || a.at - b.at);
+
+/** The actions that PostgreSQL applies to every descendant once, unless `ONLY` is written. */
+const reachesAllDescendants: ReadonlySet<AlterTableStatementAction["_tag"]> = new Set([
+  "AlterColumnType",
+  "DropDefault",
+  "DropExpression",
+  "RenameColumn",
+  "SetDefault",
+  "SetExpression",
+  "SetStatistics",
+  "SetStorage",
+]);
+
+/**
+ * The tables below `key` that `action` of `statement` changes, read on the structure before it
+ * (ADR 0056 Decision 4.2): none for `ONLY` where PostgreSQL does not recurse, and for the actions it
+ * keeps on the named table. An action that adds or drops a column or a constraint goes one level at
+ * a time and stops where the child already holds it, or keeps it. `ONLY … DROP COLUMN` and
+ * `DROP CONSTRAINT` still change the marks of the children.
+ */
+export const reachedTables = (
+  relations: ReadonlyMap<string, DatabaseTable>,
+  key: string,
+  statement: AlterTable,
+  action: AlterTableStatementAction,
+): readonly string[] => {
+  const table = relations.get(key);
+  if (table === undefined || childKeys(relations, key).length === 0) {
+    return [];
+  }
+  const only = statement.only === true;
+  const all = () => (only ? [] : descendantKeys(relations, key));
+  if (reachesAllDescendants.has(action._tag)) {
+    return all();
+  }
+  switch (action._tag) {
+    case "AddColumn": {
+      const { name } = action.column;
+      // PostgreSQL locks every descendant; a child with the column merges and goes on only for a
+      // constraint it lacks, so the descendants are all listed.
+      return only || table.columns.some((column) => column.name === name)
+        ? []
+        : descendantKeys(relations, key);
+    }
+    case "DropColumn": {
+      return table.columns.some((column) => column.name === action.column)
+        ? reachDown(relations, key, (child) => "drop" in columnTaken(child, action.column, only))
+        : [];
+    }
+    case "DropConstraint":
+    case "DropNotNull": {
+      const item =
+        action._tag === "DropConstraint"
+          ? markedConstraint(table, action.name)
+          : markedNotNull(table, action.column);
+      return item === undefined || !inheritsDown(item)
+        ? []
+        : reachDown(relations, key, (child) => "drop" in constraintTaken(child, item, only));
+    }
+    case "SetNotNull": {
+      return only || markedNotNull(table, action.column) !== undefined
+        ? []
+        : reachDown(relations, key, (child) => markedNotNull(child, action.column) === undefined);
+    }
+    case "AddConstraint": {
+      const added = action.constraint;
+      return added._tag === "PrimaryKey"
+        ? descendantKeys(relations, key)
+        : (added._tag === "Check" || added._tag === "NotNull") && added.noInherit !== true
+          ? all()
+          : [];
+    }
+    case "AddConstraintUsingIndex": {
+      return action.key === "PrimaryKey" ? descendantKeys(relations, key) : [];
+    }
+    case "RenameConstraint":
+    case "ValidateConstraint": {
+      const item = markedConstraint(table, action.name);
+      return item === undefined || !inheritsDown(item) ? [] : all();
+    }
+    case "SetConstraintInheritance": {
+      return childKeys(relations, key);
+    }
+    default: {
+      return [];
+    }
+  }
+};

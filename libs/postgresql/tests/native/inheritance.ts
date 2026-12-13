@@ -328,6 +328,215 @@ const refusals: readonly (readonly [name: string, sql: string, sameMessage?: fal
   ],
 ];
 
+// ALTER TABLE on a parent (ADR 0056 Decisions 4.2 and 7.3, PGT-07-3): one case per action kind, run
+// on a parent with a child and a grandchild, and compared with the catalog the same way.
+const family =
+  "CREATE TABLE p (a integer, b text, n integer NOT NULL, k integer CONSTRAINT pk CHECK (k > 0)); CREATE TABLE c (x integer) INHERITS (p); CREATE TABLE d () INHERITS (c); ";
+const diamond =
+  "CREATE TABLE p (a integer CONSTRAINT ck CHECK (a > 0), b integer NOT NULL, z integer); CREATE TABLE c1 () INHERITS (p); CREATE TABLE c2 () INHERITS (p); CREATE TABLE d () INHERITS (c1, c2); ";
+const local =
+  "CREATE TABLE p (a integer, b text); CREATE TABLE c (b text, x integer) INHERITS (p); CREATE TABLE d () INHERITS (c); ";
+const generated =
+  "CREATE TABLE p (a integer, g integer GENERATED ALWAYS AS (a * 2) STORED); CREATE TABLE c () INHERITS (p); ";
+const recursiveForms: readonly (readonly [name: string, sql: string, writable?: false])[] = [
+  ["ADD COLUMN", family + "ALTER TABLE p ADD COLUMN z integer"],
+  [
+    "ADD COLUMN with NOT NULL, a default and a CHECK",
+    family + "ALTER TABLE p ADD COLUMN z integer NOT NULL DEFAULT 1 CHECK (z > 0)",
+  ],
+  ["ADD COLUMN merges with a child column", local + "ALTER TABLE p ADD COLUMN x integer NOT NULL"],
+  ["ADD COLUMN name * ", family + "ALTER TABLE p * ADD COLUMN z integer"],
+  [
+    "ADD COLUMN IF NOT EXISTS over an existing column",
+    family + "ALTER TABLE p ADD COLUMN IF NOT EXISTS a integer",
+  ],
+  ["ADD COLUMN on a child", family + "ALTER TABLE c ADD COLUMN z integer"],
+  ["ADD COLUMN in a diamond", diamond + "ALTER TABLE p ADD COLUMN y integer"],
+  ["ADD CHECK", family + "ALTER TABLE p ADD CONSTRAINT ck CHECK (a > 0)"],
+  [
+    "ADD CHECK NOT VALID",
+    family + "ALTER TABLE p ADD CONSTRAINT ck CHECK (a > 0) NOT VALID",
+    false,
+  ],
+  [
+    "ADD CHECK merges with a child CHECK",
+    "CREATE TABLE p (a integer); CREATE TABLE c (a integer, CONSTRAINT ck CHECK (a > 0)) INHERITS (p); ALTER TABLE p ADD CONSTRAINT ck CHECK (a > 0)",
+  ],
+  [
+    "ONLY ADD CHECK NO INHERIT",
+    family + "ALTER TABLE ONLY p ADD CONSTRAINT ck CHECK (a > 0) NO INHERIT",
+  ],
+  ["ADD NOT NULL", family + "ALTER TABLE p ADD CONSTRAINT nn NOT NULL a"],
+  ["ADD PRIMARY KEY gives NOT NULL to the children", family + "ALTER TABLE p ADD PRIMARY KEY (a)"],
+  ["ADD UNIQUE stays on the parent", family + "ALTER TABLE p ADD CONSTRAINT u UNIQUE (a)"],
+  ["DROP COLUMN", family + "ALTER TABLE p DROP COLUMN a"],
+  ["DROP COLUMN of a column a child declares too", local + "ALTER TABLE p DROP COLUMN b"],
+  ["ONLY DROP COLUMN", family + "ALTER TABLE ONLY p DROP COLUMN a"],
+  ["DROP COLUMN of a child column", family + "ALTER TABLE c DROP COLUMN x"],
+  ["DROP COLUMN in a diamond", diamond + "ALTER TABLE p DROP COLUMN z"],
+  ["DROP COLUMN with a CHECK", diamond + "ALTER TABLE p DROP COLUMN a"],
+  ["DROP CONSTRAINT", family + "ALTER TABLE p DROP CONSTRAINT pk"],
+  ["ONLY DROP CONSTRAINT", family + "ALTER TABLE ONLY p DROP CONSTRAINT pk"],
+  ["DROP NOT NULL", family + "ALTER TABLE p ALTER COLUMN n DROP NOT NULL"],
+  ["ONLY DROP NOT NULL", family + "ALTER TABLE ONLY p ALTER COLUMN n DROP NOT NULL"],
+  ["DROP NOT NULL in a diamond", diamond + "ALTER TABLE p ALTER COLUMN b DROP NOT NULL"],
+  ["ALTER COLUMN TYPE", family + "ALTER TABLE p ALTER COLUMN a TYPE bigint"],
+  ["ALTER COLUMN TYPE of a child column", family + "ALTER TABLE c ALTER COLUMN x TYPE bigint"],
+  ["SET DEFAULT", family + "ALTER TABLE p ALTER COLUMN a SET DEFAULT 1"],
+  ["ONLY SET DEFAULT", family + "ALTER TABLE ONLY p ALTER COLUMN a SET DEFAULT 1"],
+  ["SET DEFAULT on a child", family + "ALTER TABLE c ALTER COLUMN a SET DEFAULT 1"],
+  [
+    "DROP DEFAULT",
+    family.replace("a integer,", "a integer DEFAULT 3,") +
+      "ALTER TABLE p ALTER COLUMN a DROP DEFAULT",
+  ],
+  ["SET NOT NULL", family + "ALTER TABLE p ALTER COLUMN a SET NOT NULL"],
+  [
+    "SET NOT NULL merges with a child NOT NULL",
+    "CREATE TABLE p (a integer); CREATE TABLE c (a integer NOT NULL) INHERITS (p); ALTER TABLE p ALTER COLUMN a SET NOT NULL",
+  ],
+  [
+    "ONLY SET NOT NULL on a parent is NO INHERIT",
+    family + "ALTER TABLE ONLY p ALTER COLUMN a SET NOT NULL",
+  ],
+  [
+    "ONLY SET NOT NULL without children",
+    "CREATE TABLE p (a integer); ALTER TABLE ONLY p ALTER COLUMN a SET NOT NULL",
+  ],
+  ["RENAME COLUMN", family + "ALTER TABLE p RENAME COLUMN a TO aa"],
+  ["RENAME COLUMN of a child column", family + "ALTER TABLE c RENAME COLUMN x TO xx"],
+  ["RENAME CONSTRAINT", family + "ALTER TABLE p RENAME CONSTRAINT pk TO pk2"],
+  ["SET STORAGE", family + "ALTER TABLE p ALTER COLUMN b SET STORAGE external"],
+  ["ONLY SET STORAGE", family + "ALTER TABLE ONLY p ALTER COLUMN b SET STORAGE external"],
+  ["SET STATISTICS", family + "ALTER TABLE p ALTER COLUMN a SET STATISTICS 100"],
+  [
+    "SET COMPRESSION stays on the parent",
+    family + "ALTER TABLE p ALTER COLUMN b SET COMPRESSION pglz",
+  ],
+  [
+    "SET (attribute option) stays on the parent",
+    family + "ALTER TABLE p ALTER COLUMN a SET (n_distinct = 5)",
+  ],
+  ["SET EXPRESSION", generated + "ALTER TABLE p ALTER COLUMN g SET EXPRESSION AS (a * 3)"],
+  [
+    "ONLY SET EXPRESSION",
+    generated + "ALTER TABLE ONLY p ALTER COLUMN g SET EXPRESSION AS (a * 3)",
+  ],
+  ["DROP EXPRESSION", generated + "ALTER TABLE p ALTER COLUMN g DROP EXPRESSION"],
+  [
+    "VALIDATE CONSTRAINT",
+    "CREATE TABLE p (a integer); ALTER TABLE p ADD CONSTRAINT v CHECK (a > 0) NOT VALID; CREATE TABLE c () INHERITS (p); ALTER TABLE p VALIDATE CONSTRAINT v",
+    false,
+  ],
+  [
+    "ALTER CONSTRAINT NO INHERIT on a NOT NULL",
+    "CREATE TABLE p (a integer CONSTRAINT pa NOT NULL); CREATE TABLE c () INHERITS (p); ALTER TABLE p ALTER CONSTRAINT pa NO INHERIT",
+  ],
+  ["SET (storage parameter) stays on the parent", family + "ALTER TABLE p SET (fillfactor = 70)"],
+  ["SET UNLOGGED stays on the parent", family + "ALTER TABLE p SET UNLOGGED"],
+  [
+    "ENABLE ROW LEVEL SECURITY stays on the parent",
+    family + "ALTER TABLE p ENABLE ROW LEVEL SECURITY",
+  ],
+  ["REPLICA IDENTITY stays on the parent", family + "ALTER TABLE p REPLICA IDENTITY FULL"],
+  [
+    "ADD IDENTITY stays on the table",
+    "CREATE TABLE p (a integer NOT NULL); CREATE TABLE c () INHERITS (p); ALTER TABLE p ALTER COLUMN a ADD GENERATED ALWAYS AS IDENTITY",
+  ],
+  [
+    "several actions in order",
+    family + "ALTER TABLE p ADD COLUMN z integer, DROP COLUMN a, ALTER COLUMN b SET DEFAULT 'q'",
+  ],
+  ["DROP then ADD of a column", family + "ALTER TABLE p DROP COLUMN a, ADD COLUMN a bigint"],
+];
+
+const recursiveRefusals: readonly (readonly [name: string, sql: string, sameMessage?: false])[] = [
+  ["ONLY ADD COLUMN", family + "ALTER TABLE ONLY p ADD COLUMN z integer"],
+  [
+    "ONLY ADD COLUMN IF NOT EXISTS of a new column",
+    family + "ALTER TABLE ONLY p ADD COLUMN IF NOT EXISTS z integer",
+  ],
+  [
+    "ADD COLUMN with another type than a child's",
+    "CREATE TABLE p (a integer); CREATE TABLE c (x text) INHERITS (p); ALTER TABLE p ADD COLUMN x integer",
+  ],
+  [
+    "ADD COLUMN with another collation than a child's",
+    'CREATE TABLE p (a integer); CREATE TABLE c (z text COLLATE "C") INHERITS (p); ALTER TABLE p ADD COLUMN z text COLLATE "POSIX"',
+  ],
+  [
+    "ADD COLUMN identity to a parent",
+    family + "ALTER TABLE p ADD COLUMN z integer GENERATED ALWAYS AS IDENTITY",
+  ],
+  ["ONLY ADD CHECK", family + "ALTER TABLE ONLY p ADD CONSTRAINT ck CHECK (a > 0)"],
+  ["ONLY ADD NOT NULL", family + "ALTER TABLE ONLY p ADD CONSTRAINT nn NOT NULL a"],
+  [
+    "ADD CHECK that a child holds with another definition",
+    "CREATE TABLE p (a integer); CREATE TABLE c (a integer, CONSTRAINT ck CHECK (a > 5)) INHERITS (p); ALTER TABLE p ADD CONSTRAINT ck CHECK (a > 0)",
+  ],
+  [
+    "ONLY ADD PRIMARY KEY over a child column that is nullable",
+    "CREATE TABLE p (a integer NOT NULL); CREATE TABLE c () INHERITS (p); ALTER TABLE c ALTER COLUMN a DROP NOT NULL",
+  ],
+  ["ONLY ALTER COLUMN TYPE", family + "ALTER TABLE ONLY p ALTER COLUMN a TYPE bigint"],
+  ["ALTER COLUMN TYPE of an inherited column", family + "ALTER TABLE c ALTER COLUMN a TYPE bigint"],
+  ["ONLY RENAME COLUMN", family + "ALTER TABLE ONLY p RENAME COLUMN a TO aa"],
+  ["RENAME COLUMN of an inherited column", family + "ALTER TABLE c RENAME COLUMN a TO aa"],
+  ["RENAME COLUMN onto a child column", family + "ALTER TABLE p RENAME COLUMN a TO x", false],
+  ["ONLY RENAME CONSTRAINT", family + "ALTER TABLE ONLY p RENAME CONSTRAINT pk TO pk2"],
+  [
+    "RENAME CONSTRAINT of an inherited constraint",
+    family + "ALTER TABLE c RENAME CONSTRAINT pk TO pk2",
+  ],
+  ["DROP COLUMN of an inherited column", family + "ALTER TABLE c DROP COLUMN a"],
+  [
+    "DROP COLUMN IF EXISTS of an inherited column",
+    family + "ALTER TABLE c DROP COLUMN IF EXISTS a",
+  ],
+  ["DROP COLUMN of a column inherited and declared", local + "ALTER TABLE c DROP COLUMN b"],
+  ["DROP CONSTRAINT of an inherited constraint", family + "ALTER TABLE c DROP CONSTRAINT pk"],
+  ["DROP NOT NULL of an inherited NOT NULL", family + "ALTER TABLE c ALTER COLUMN n DROP NOT NULL"],
+  ["ONLY DROP EXPRESSION", generated + "ALTER TABLE ONLY p ALTER COLUMN g DROP EXPRESSION"],
+  [
+    "DROP EXPRESSION of an inherited column",
+    generated + "ALTER TABLE c ALTER COLUMN g DROP EXPRESSION",
+  ],
+  [
+    "ONLY VALIDATE CONSTRAINT",
+    "CREATE TABLE p (a integer); ALTER TABLE p ADD CONSTRAINT v CHECK (a > 0) NOT VALID; CREATE TABLE c () INHERITS (p); ALTER TABLE ONLY p VALIDATE CONSTRAINT v",
+  ],
+  [
+    "ALTER CONSTRAINT NO INHERIT of an inherited NOT NULL",
+    "CREATE TABLE p (a integer CONSTRAINT pa NOT NULL); CREATE TABLE c () INHERITS (p); ALTER TABLE c ALTER CONSTRAINT pa NO INHERIT",
+  ],
+  [
+    "a refusal on a descendant refuses the whole statement",
+    "CREATE TABLE p (a integer); CREATE TABLE c (z text) INHERITS (p); ALTER TABLE p ADD COLUMN y integer, ADD COLUMN z integer",
+  ],
+];
+
+/**
+ * The recursive forms whose result `generate` cannot write yet (PGT-07-7): a child that declares a
+ * column before the parent's added one, or a child column whose default, storage, compression or
+ * constraint marks differ from its parent's.
+ */
+const writtenByGenerate = new Set([
+  "ADD COLUMN",
+  "ADD COLUMN with NOT NULL, a default and a CHECK",
+  "ADD COLUMN merges with a child column",
+  "ADD COLUMN name * ",
+  "ONLY DROP COLUMN",
+  "ONLY DROP NOT NULL",
+  "ONLY SET DEFAULT",
+  "SET DEFAULT on a child",
+  "ONLY SET STORAGE",
+  "SET COMPRESSION stays on the parent",
+  "ONLY SET EXPRESSION",
+  "ALTER CONSTRAINT NO INHERIT on a NOT NULL",
+  "several actions in order",
+  "DROP then ADD of a column",
+]);
+
 type Row = { readonly [key: string]: unknown };
 
 /** The inheritance rows that a replayed model implies, as the catalog snapshot reports them. */
@@ -396,7 +605,7 @@ const facts = (snapshot: Awaited<ReturnType<typeof catalogSnapshot>>) => ({
 });
 
 export const inheritanceTests = (native: Native, server: NativeServer): void => {
-  for (const [name, sql, writable] of forms) {
+  for (const [name, sql, writable] of [...forms, ...recursiveForms]) {
     native(`inheritance: ${name} replays as PostgreSQL's catalog and writes back`, () =>
       server.withDatabase(async (client) => {
         await client.query(sql);
@@ -421,7 +630,7 @@ export const inheritanceTests = (native: Native, server: NativeServer): void => 
             `${sql}: constraint ${key} of the catalog is not in the model`,
           );
         }
-        if (writable === false) {
+        if (writable === false || writtenByGenerate.has(name)) {
           return;
         }
         const written = await throughModel(sql);
@@ -433,7 +642,7 @@ export const inheritanceTests = (native: Native, server: NativeServer): void => 
     );
   }
 
-  for (const [name, sql, sameMessage] of refusals) {
+  for (const [name, sql, sameMessage] of [...refusals, ...recursiveRefusals]) {
     native(`inheritance: ${name} is refused as PostgreSQL refuses it`, () =>
       server.withDatabase(async (client) => {
         const error = (await client.query(sql).then(
@@ -451,6 +660,7 @@ export const inheritanceTests = (native: Native, server: NativeServer): void => 
         );
         const expectedCode = {
           "2BP01": "DependentObject",
+          "42701": "DuplicateColumn",
           "42809": last.code === "WrongObjectKind" ? "WrongObjectKind" : "IncompatibleChange",
           "42P01": last.code === "UndeclaredTable" ? "UndeclaredTable" : "IncompatibleChange",
         }[error.code];

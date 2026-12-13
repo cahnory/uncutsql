@@ -116,7 +116,7 @@ import {
   renameIndex,
   resetRebuiltIndexes,
 } from "./model/alter-index.ts";
-import { applicationOrder } from "./model/alter-order.ts";
+import { applicationOrder, reachedTables } from "./model/alter-order.ts";
 import {
   addedConstraintProblem,
   addKeyUsingIndex,
@@ -256,9 +256,24 @@ import {
 import type { ColumnTypes } from "./model/indexes.ts";
 import {
   attachedToParent,
+  checkGiven,
+  checksOf,
+  childKeys,
+  columnGiven,
+  columnParents,
+  columnTaken,
+  constraintParents,
+  constraintRemoved,
+  constraintsGiven,
+  constraintTaken,
   descendantKeys,
   detachedFromParent,
+  inheritsDown,
+  markedConstraint,
+  markedNotNull,
   mergedWithParents,
+  notNullGiven,
+  notNullKept,
   parentKey,
   parentsFirst,
   parentsOf,
@@ -2898,6 +2913,460 @@ const replay = (
         }
       }
     };
+    /**
+     * What PostgreSQL refuses on the named table of an `ALTER TABLE` because of inheritance (ADR 0056
+     * Decisions 4.2 and 7.3): `ONLY` where it recurses, and a change to what a parent gives. Reports
+     * the refusal and returns whether it did.
+     */
+    const refusedByInheritance = (statement: AlterTable, action: AlterTableStatementAction) => {
+      const target = relationIdentity(statement.schema, statement.table);
+      const key = tableKey(target);
+      const table = relations.get(key);
+      if (table === undefined) {
+        return false;
+      }
+      const children = childKeys(relations, key).length > 0;
+      if (!children && parentsOf(table).length === 0) {
+        return false;
+      }
+      const only = statement.only === true;
+      const has = (column: string) => table.columns.some((item) => item.name === column);
+      const quoted = (name: string) => JSON.stringify(name);
+      const reason = ((): { readonly column?: string; readonly reason: string } | undefined => {
+        switch (action._tag) {
+          case "AddColumn": {
+            const { name } = action.column;
+            if (!children || has(name)) {
+              return undefined;
+            }
+            if (only) {
+              return { column: name, reason: "column must be added to child tables too" };
+            }
+            return action.column.constraints.some((item) => item._tag === "Identity")
+              ? {
+                  column: name,
+                  reason: "cannot recursively add identity column to table that has child tables",
+                }
+              : undefined;
+          }
+          case "DropColumn": {
+            return columnParents(table, action.column) > 0
+              ? {
+                  column: action.column,
+                  reason: `cannot drop inherited column ${quoted(action.column)}`,
+                }
+              : undefined;
+          }
+          case "DropConstraint":
+          case "DropNotNull": {
+            const item =
+              action._tag === "DropConstraint"
+                ? markedConstraint(table, action.name)
+                : markedNotNull(table, action.column);
+            return item !== undefined && constraintParents(item) > 0
+              ? {
+                  reason: `cannot drop inherited constraint ${quoted(item.name)} of relation ${quoted(table.name)}`,
+                }
+              : undefined;
+          }
+          case "AddConstraint": {
+            const added = action.constraint;
+            if (!children || !only) {
+              return undefined;
+            }
+            if ((added._tag === "Check" || added._tag === "NotNull") && added.noInherit !== true) {
+              return { reason: "constraint must be added to child tables too" };
+            }
+            if (added._tag === "PrimaryKey") {
+              for (const childKey of descendantKeys(relations, key)) {
+                const child = relations.get(childKey)!;
+                const missing = added.columns.find(
+                  (column) => markedNotNull(child, column) === undefined,
+                );
+                if (missing !== undefined) {
+                  return {
+                    column: missing,
+                    reason: `column ${quoted(missing)} of table ${quoted(child.name)} is not marked NOT NULL`,
+                  };
+                }
+              }
+            }
+            return undefined;
+          }
+          case "RenameConstraint": {
+            const item = markedConstraint(table, action.name);
+            if (item === undefined) {
+              return undefined;
+            }
+            if (constraintParents(item) > 0) {
+              return { reason: `cannot rename inherited constraint ${quoted(item.name)}` };
+            }
+            return only && children && inheritsDown(item)
+              ? {
+                  reason: `inherited constraint ${quoted(item.name)} must be renamed in child tables too`,
+                }
+              : undefined;
+          }
+          case "RenameColumn": {
+            if (!has(action.column)) {
+              return undefined;
+            }
+            if (columnParents(table, action.column) > 0) {
+              return {
+                column: action.column,
+                reason: `cannot rename inherited column ${quoted(action.column)}`,
+              };
+            }
+            return only && children
+              ? {
+                  column: action.column,
+                  reason: `inherited column ${quoted(action.column)} must be renamed in child tables too`,
+                }
+              : undefined;
+          }
+          case "AlterColumnType": {
+            if (!has(action.column)) {
+              return undefined;
+            }
+            if (columnParents(table, action.column) > 0) {
+              return {
+                column: action.column,
+                reason: `cannot alter inherited column ${quoted(action.column)}`,
+              };
+            }
+            return only && children
+              ? {
+                  column: action.column,
+                  reason: `type of inherited column ${quoted(action.column)} must be changed in child tables too`,
+                }
+              : undefined;
+          }
+          case "DropExpression": {
+            if (columnParents(table, action.column) > 0) {
+              return {
+                column: action.column,
+                reason: "cannot drop generation expression from inherited column",
+              };
+            }
+            return only && children && has(action.column)
+              ? {
+                  column: action.column,
+                  reason: "ALTER TABLE / DROP EXPRESSION must be applied to child tables too",
+                }
+              : undefined;
+          }
+          case "ValidateConstraint": {
+            const item = markedConstraint(table, action.name);
+            return only &&
+              children &&
+              item?.kind === "Check" &&
+              inheritsDown(item) &&
+              item.entry?.properties["notValid"] === true
+              ? { reason: "constraint must be validated on child tables too" }
+              : undefined;
+          }
+          case "SetConstraintInheritance": {
+            const item = markedConstraint(table, action.name);
+            return item !== undefined && constraintParents(item) > 0
+              ? {
+                  reason: `cannot alter inherited constraint ${quoted(item.name)} on relation ${quoted(table.name)}`,
+                }
+              : undefined;
+          }
+          default: {
+            return undefined;
+          }
+        }
+      })();
+      if (reason === undefined) {
+        return false;
+      }
+      refused(target, `ALTER TABLE ${target.schema}.${target.name} ${actionText(action)}`, {
+        code: "IncompatibleChange",
+        ...reason,
+      });
+      return true;
+    };
+    /**
+     * What an action of `ALTER TABLE` on a parent does to its descendants, after it applied to the
+     * named table (`pre`, the table before it): PostgreSQL's recursion, action by action (ADR 0056
+     * Decision 4.2). A refusal on any of them refuses the statement.
+     */
+    const descend = (
+      statement: AlterTable,
+      action: AlterTableStatementAction,
+      pre: DatabaseTable | undefined,
+      before: number,
+    ) => {
+      const target = relationIdentity(statement.schema, statement.table);
+      const key = tableKey(target);
+      const post = relations.get(key);
+      if (pre === undefined || post === undefined || childKeys(relations, key).length === 0) {
+        return;
+      }
+      const only = statement.only === true;
+      const verb = `ALTER TABLE ${target.schema}.${target.name} ${actionText(action)}`;
+      const fail = (child: DatabaseTable, reason: string, column?: string) =>
+        refused(child.identity as TableIdentity, verb, {
+          code: "IncompatibleChange",
+          ...(column === undefined ? {} : { column }),
+          reason,
+        });
+      /** Goes down one level at a time; `step` says whether to go on below a child, or refuses. */
+      const edges = (
+        from: string,
+        step: (
+          parent: DatabaseTable,
+          childKey: string,
+          child: DatabaseTable,
+        ) => boolean | undefined,
+      ): boolean => {
+        for (const childKey of childKeys(relations, from)) {
+          const parent = relations.get(from);
+          const child = relations.get(childKey);
+          if (parent === undefined || child === undefined) {
+            continue;
+          }
+          const goOn = step(parent, childKey, child);
+          if (goOn === undefined || (goOn && !edges(childKey, step))) {
+            return false;
+          }
+        }
+        return true;
+      };
+      const giveNotNull = (column: string) =>
+        edges(key, (parent, childKey, child) => {
+          const given = notNullGiven(child, column, markedNotNull(parent, column)!.name);
+          if ("problem" in given) {
+            fail(child, given.problem.reason, column);
+            return undefined;
+          }
+          relations.set(childKey, given.table);
+          return given.created;
+        });
+      const takeConstraint = (item: ReturnType<typeof markedConstraint>, alone: boolean) =>
+        edges(key, (_parent, childKey, child) => {
+          const taken = constraintTaken(child, item!, alone);
+          if ("drop" in taken) {
+            relations.set(childKey, constraintRemoved(child, item!));
+            return true;
+          }
+          relations.set(childKey, taken.table);
+          return false;
+        });
+      switch (action._tag) {
+        case "AddColumn": {
+          const column = post.columns.find((item) => item.name === action.column.name);
+          if (
+            only ||
+            column === undefined ||
+            pre.columns.some((item) => item.name === column.name)
+          ) {
+            return;
+          }
+          const known = new Set(checksOf(pre).map((item) => item.name));
+          const fresh = new Set(
+            checksOf(post).flatMap((item) => (known.has(item.name) ? [] : [item.name])),
+          );
+          // A child that lacks the column gets it, and its own children may lack it; one that has
+          // it counts a parent more and passes on only the constraints it lacked.
+          const give = (from: string, withColumn: boolean): boolean => {
+            for (const childKey of childKeys(relations, from)) {
+              const parent = relations.get(from)!;
+              const child = relations.get(childKey)!;
+              const notNull = markedNotNull(parent, column.name)?.name;
+              const checks = checksOf(parent).filter((item) => fresh.has(item.name));
+              const given = withColumn
+                ? columnGiven(
+                    child,
+                    parent.columns.find((item) => item.name === column.name)!,
+                    notNull,
+                    checks,
+                  )
+                : constraintsGiven(child, column.name, notNull, checks);
+              if ("problem" in given) {
+                fail(child, given.problem.reason, column.name);
+                return false;
+              }
+              relations.set(childKey, given.table);
+              if (
+                given.created &&
+                !give(
+                  childKey,
+                  withColumn && !child.columns.some((item) => item.name === column.name),
+                )
+              ) {
+                return false;
+              }
+            }
+            return true;
+          };
+          give(key, true);
+          return;
+        }
+        case "DropColumn": {
+          if (!pre.columns.some((item) => item.name === action.column)) {
+            return;
+          }
+          edges(key, (_parent, childKey, child) => {
+            const taken = columnTaken(child, action.column, only);
+            if (!("drop" in taken)) {
+              relations.set(childKey, taken.table);
+              return false;
+            }
+            const readers = [...views.keys()];
+            const refusal = dropColumn(
+              structure,
+              childKey,
+              action.column,
+              false,
+              action.cascade === true,
+            );
+            forgetViews(readers);
+            if (refusal !== undefined) {
+              refused(child.identity as TableIdentity, verb, refusal);
+              return undefined;
+            }
+            return true;
+          });
+          return;
+        }
+        case "DropConstraint":
+        case "DropNotNull": {
+          const item =
+            action._tag === "DropConstraint"
+              ? markedConstraint(pre, action.name)
+              : markedNotNull(pre, action.column);
+          if (item !== undefined && inheritsDown(item)) {
+            takeConstraint(item, only);
+          }
+          return;
+        }
+        case "SetNotNull": {
+          if (markedNotNull(pre, action.column) !== undefined) {
+            return;
+          }
+          if (only) {
+            relations.set(key, notNullKept(post, action.column));
+          } else if (markedNotNull(post, action.column) !== undefined) {
+            giveNotNull(action.column);
+          }
+          return;
+        }
+        case "AddConstraint":
+        case "AddConstraintUsingIndex": {
+          const added = action._tag === "AddConstraint" ? action.constraint : undefined;
+          if (added?._tag === "Check") {
+            if (only || added.noInherit === true) {
+              return;
+            }
+            const known = new Set(checksOf(pre).map((item) => item.name));
+            for (const check of checksOf(post).filter((item) => !known.has(item.name))) {
+              edges(key, (_parent, childKey, child) => {
+                const given = checkGiven(child, check);
+                if ("problem" in given) {
+                  fail(child, given.problem.reason);
+                  return undefined;
+                }
+                relations.set(childKey, given.table);
+                return given.created;
+              });
+            }
+          } else if (added?._tag === "NotNull") {
+            if (
+              !only &&
+              added.noInherit !== true &&
+              markedNotNull(pre, added.column) === undefined
+            ) {
+              giveNotNull(added.column);
+            }
+          } else if (added?._tag === "PrimaryKey" || action._tag === "AddConstraintUsingIndex") {
+            // A key makes its columns NOT NULL in the children too, `ONLY` or not.
+            for (const column of primaryKeyColumns(post) ?? []) {
+              if (
+                markedNotNull(pre, column) === undefined &&
+                markedNotNull(post, column) !== undefined
+              ) {
+                giveNotNull(column);
+              }
+            }
+          }
+          return;
+        }
+        case "ValidateConstraint":
+        case "RenameConstraint": {
+          const item = markedConstraint(pre, action.name);
+          if (only || item === undefined || !inheritsDown(item)) {
+            return;
+          }
+          for (const childKey of descendantKeys(relations, key)) {
+            const child = relations.get(childKey)!;
+            const found =
+              item.kind === "NotNull"
+                ? markedNotNull(child, item.column!)
+                : markedConstraint(child, item.name);
+            const refusal =
+              found === undefined
+                ? undefined
+                : action._tag === "ValidateConstraint"
+                  ? validateConstraint(structure, childKey, found.name)
+                  : renameConstraint(structure, childKey, found.name, action.target);
+            if (refusal !== undefined) {
+              refused(child.identity as TableIdentity, verb, refusal);
+              return;
+            }
+          }
+          return;
+        }
+        case "SetConstraintInheritance": {
+          const item = markedConstraint(pre, action.name);
+          if (item?.kind !== "NotNull" || inheritsDown(item) !== !action.inherit) {
+            return;
+          }
+          if (action.inherit) {
+            giveNotNull(item.column!);
+          } else {
+            for (const childKey of childKeys(relations, key)) {
+              const taken = constraintTaken(relations.get(childKey)!, item, true);
+              if (!("drop" in taken)) {
+                relations.set(childKey, taken.table);
+              }
+            }
+          }
+          return;
+        }
+        case "AlterColumnType":
+        case "DropDefault":
+        case "DropExpression":
+        case "RenameColumn":
+        case "SetDefault":
+        case "SetExpression":
+        case "SetStatistics":
+        case "SetStorage": {
+          for (const childKey of reachedTables(relations, key, statement, action)) {
+            const child = relations.get(childKey)!;
+            const mark = diagnostics.length;
+            alterAction(
+              {
+                ...statement,
+                only: true,
+                schema: child.identity.schema!,
+                table: child.name,
+              },
+              action,
+              before,
+            );
+            if (diagnostics.slice(mark).some((item) => item.code !== "NameTooLong")) {
+              return;
+            }
+          }
+          return;
+        }
+        default: {
+          return;
+        }
+      }
+    };
     const alterAction = (
       statement: AlterTable,
       action: AlterTableStatementAction,
@@ -3188,7 +3657,13 @@ const replay = (
       for (const { action } of applicationOrder(statement)) {
         const mark = diagnostics.length;
         const known = new Set(failed);
-        alterAction(statement, action, before);
+        const pre = relations.get(key);
+        if (!refusedByInheritance(statement, action)) {
+          alterAction(statement, action, before);
+          if (diagnostics.slice(mark).every((item) => item.code === "NameTooLong")) {
+            descend(statement, action, pre, before);
+          }
+        }
         // A too-long name is reported and the action still applies; any other report refuses it.
         if (diagnostics.slice(mark).every((item) => item.code === "NameTooLong")) {
           continue;
