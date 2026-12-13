@@ -4,6 +4,7 @@
 import type { GraphSchema } from "../schema.ts";
 import type {
   AliasId,
+  ColumnTs,
   ConflictScope,
   CreatingScope,
   NodeScope,
@@ -20,22 +21,23 @@ import type {
   Value,
 } from "./read.ts";
 
+type TsOfPosition<P> = P extends { ts: infer T } ? T : unknown;
 type Entry<N, P> = P extends Position
-  ? { name: N; nullable: P["nullable"]; scalar: P["scalar"] }
+  ? { name: N; nullable: P["nullable"]; scalar: P["scalar"]; ts: TsOfPosition<P> }
   : never;
 type ListEntry<N, P> = P extends Position
-  ? { list: true; name: N; nullable: false; scalar: P["scalar"] }
+  ? { list: true; name: N; nullable: false; scalar: P["scalar"]; ts: TsOfPosition<P> }
   : never;
 type SingleOf<R> = R extends Value<infer V, infer N, boolean, infer P> ? Value<V, N, false, P> : R;
 
 type Comparison = "eq" | "gt" | "gte" | "lt" | "lte" | "neq" | "isDistinct" | "isNotDistinct";
 
 type Other<Op, R> =
-  R extends Value<infer V, infer N, false, infer P>
+  R extends Value<infer V, infer N, false, infer P, infer Ts>
     ? [P] extends [never]
       ? V extends "null" | "unknown"
         ? never
-        : { nullable: Op extends "isDistinct" | "isNotDistinct" ? N : false; scalar: V }
+        : { nullable: Op extends "isDistinct" | "isNotDistinct" ? N : false; scalar: V; ts: Ts }
       : never
     : never;
 
@@ -137,6 +139,7 @@ type CollectRow<DB extends GraphSchema, Row, T extends string, S extends Scope> 
         {
           nullable: Columns<DB, T>[K]["nullable"];
           scalar: ScalarOfColumn<Columns<DB, T>[K]["type"]>;
+          ts: ColumnTs<Columns<DB, T>[K]>;
         }
       >
     : K extends StringKey<DB["tables"][T]["relations"]>
@@ -156,6 +159,7 @@ type CollectSet<DB extends GraphSchema, Set, T extends string, S extends Scope> 
         {
           nullable: Columns<DB, T>[K]["nullable"];
           scalar: ScalarOfColumn<Columns<DB, T>[K]["type"]>;
+          ts: ColumnTs<Columns<DB, T>[K]>;
         }
       >
     : never;
@@ -207,11 +211,18 @@ type ParamsOfEntries<E> = [E] extends [never]
       > extends infer Of
         ? Of extends { scalar: infer S extends Scalar }
           ? [Extract<Of, { list: true }>] extends [never]
-            ? TsOf<S> | (Extract<Of, { nullable: false }> extends never ? null : never)
-            : readonly TsOf<S>[]
+            ? EntryTs<Of, S> | (Extract<Of, { nullable: false }> extends never ? null : never)
+            : readonly EntryTs<Of, S>[]
           : never
         : never;
     };
+
+/** The TypeScript type of a param's positions: its column's (a profile), or its scalar's. */
+type EntryTs<Of, S extends Scalar> = Of extends { ts: infer T }
+  ? unknown extends T
+    ? TsOf<S>
+    : T
+  : TsOf<S>;
 
 /** Params used with two scalars: each becomes a required key named by the message. */
 type Conflicts<E> = {

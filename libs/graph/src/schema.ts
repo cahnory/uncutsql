@@ -1,9 +1,8 @@
-import { Data, Effect } from "effect";
+import { Data } from "effect";
 
 import type {
   DatabaseSchema,
   DatabaseTable,
-  Dialect,
   SemanticColumn,
   SemanticDatabaseSchema,
   SemanticFact,
@@ -28,10 +27,24 @@ export type GraphColumnType =
   | "time"
   | "timestamp";
 
+/**
+ * The JavaScript value a column is read and written as, from a @uncutsql/typescript profile.
+ * Absent: the value as JSON gives it (`number`, `string`, `boolean`, ...).
+ */
+export interface GraphRead {
+  readonly as: "bigint" | "binary" | "boolean" | "date" | "number" | "string";
+  /** A brand identity: the value is `Brand<T, identity>` in the types. */
+  readonly brand?: string;
+  /** The only values the column holds (an enum), as a union of literals in the types. */
+  readonly literals?: readonly (number | string)[];
+}
+
 export interface GraphColumn {
   /** Whether an insert must, may or cannot write the column (NOT NULL without default, default, generated). */
   readonly insert: "forbidden" | "optional" | "required";
   readonly nullable: boolean;
+  /** The representation a profile gives the column. */
+  readonly read?: GraphRead;
   readonly type: GraphColumnType;
   /** Whether an update can write the column (false for generated columns). */
   readonly update: boolean;
@@ -317,30 +330,3 @@ export const graphSchemaOf = (
 export class GraphSchemaError extends Data.TaggedError("GraphSchemaError")<{
   readonly message: string;
 }> {}
-
-/**
- * The graph schema of a SQL script, replayed by a dialect: a schema file, or migrations
- * concatenated in order. SQL stays the source of truth: nothing is declared beside it.
- */
-export const graphSchemaFromSql = <Ast, E extends Error, R, SE extends Error, SR>(
-  dialect: Pick<
-    Dialect<Ast, unknown, E, R, SE, SR>,
-    "parse" | "resolveSemanticSchema" | "toDatabaseSchema"
-  >,
-  sql: string,
-): Effect.Effect<
-  { readonly diagnostics: readonly GraphSchemaDiagnostic[]; readonly schema: GraphSchema },
-  E | GraphSchemaError | SE,
-  R | SR
-> =>
-  Effect.gen(function* () {
-    const resolve = dialect.resolveSemanticSchema;
-    if (resolve === undefined) {
-      return yield* new GraphSchemaError({
-        message: "the dialect does not resolve semantic facts: the graph needs them",
-      });
-    }
-    const structural = yield* dialect.toDatabaseSchema(yield* dialect.parse(sql));
-    const semantic = yield* resolve(structural);
-    return graphSchemaOf(structural, semantic.schema);
-  });

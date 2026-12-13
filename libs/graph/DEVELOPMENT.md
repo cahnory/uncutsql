@@ -9,6 +9,8 @@ SQLite and PostgreSQL.
 | File                   | Role                                                                                                   |
 | ---------------------- | ------------------------------------------------------------------------------------------------------ |
 | `src/schema.ts`        | The graph schema, derived from the semantic model of the replayed SQL.                                 |
+| `src/profile.ts`       | A @uncutsql/typescript profile applied to the schema: each column's read representation.               |
+| `src/from-sql.ts`      | `graphSchemaFromSql`: replay, then the profile when one is given.                                      |
 | `src/schema-module.ts` | The schema as a TypeScript literal, the input of the types.                                            |
 | `src/ast.ts`           | The canonical form.                                                                                    |
 | `src/normalize.ts`     | Sugar → canonical form; only the shape is checked.                                                     |
@@ -76,6 +78,24 @@ under `and`. `or` fixes nothing, nor does `isNotDistinct` (a unique key may hold
 Such a node is no longer a set: `count` refuses it. A create of one row gives
 `Row` (`Row | null` with `set: "nothing"`), of a list `Row[]`; update and delete give `Row[]`;
 without `select`, every mutation gives the number of rows written.
+
+## Profiles
+
+`graphSchemaFromSql(dialect, sql, { typescript: profile })` maps the replayed schema with the
+@uncutsql/typescript mapper, the profile the generators use, and stores each column's select
+representation as `read`: `bigint`, `number`, `string`, `boolean`, `date` (`Date`), `binary`
+(`Uint8Array`), with its literal values (an enum) and its brand. The mapper leaves booleans, dates,
+times, timestamps, decimals and json without a default because a driver decides them; here the
+graph is the driver, so it gives them the JSON value's (`boolean`, `string`) unless the profile
+says otherwise. The mapper is imported on demand (it brings the TypeScript compiler): with a
+profile, the effect is asynchronous.
+
+The decoder reads each value as its column's representation and refuses what does not fit (a date
+that does not parse, a non-integer for a bigint) with `GraphDecodeError`; params are checked the
+same way and encoded for the driver (a bigint as text for pg, a `Date` as ISO text for SQLite).
+The types carry the column's TypeScript type in `Value` (`ts`), so a branded key keeps its brand in
+results and in the params compared with it or written to it. That field costs about 16% more
+instantiations on the test definitions (313k to 363k).
 
 ## Types and checker: one set of rules, two places
 
@@ -190,9 +210,12 @@ take one; none is counted here.
 - Nested writes in an update, creation through a `one` relation, `onConflict` on nested rows.
 - A set of values as a field (`"comments/message"` read as `string[]`), a node without `select` as
   a field.
-- Column types come from the semantic model's declared domain, not yet from the
-  `@uncutsql/typescript` profiles: a non-STRICT SQLite `BOOLEAN` is a number, and a wide integer
-  beyond 2^53 is refused instead of read as `bigint`.
+- Without a profile, a non-STRICT SQLite `BOOLEAN` is a number and a wide integer beyond 2^53 is
+  refused (a profile with `runtime: "bigint"` reads it).
+- Profile representations the graph cannot decode (external types such as `Buffer`, unions of
+  several types, nested lists and structs) fall back to the JSON value, with a warning. A
+  representation only follows a column read directly (a path, `min`, `max`, `required`):
+  `coalesce` and arithmetic give the scalar's type.
 - Arithmetic on wide integers (`add`, `mul`) is not marked wide: its JSON number can be rounded.
 - A create reads the written row through the driver (`RETURNING *`): node:sqlite gives a key beyond
   2^53 as a rounded number, and a nested row would get that rounded foreign key. Params refuse such

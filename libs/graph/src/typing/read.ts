@@ -5,6 +5,8 @@
 // and a trail argument would make every reference to an alias a new instantiation that retypes
 // its whole definition. The trail lives in a separate, syntactic cycle walk (`CyclePath`), which
 // only runs to name a cycle once a path fails; resolution is guarded by `CycleAt`.
+import type { Brand } from "@uncutsql/typescript";
+
 import type { GraphSchema } from "../schema.ts";
 
 // ---------------------------------------------------------------------------
@@ -35,13 +37,47 @@ export type TsOf<S> = S extends "number"
           ? null
           : unknown;
 
-export type Value<S extends Scalar, N extends boolean, M extends boolean, P = never> = {
+/**
+ * A value: its scalar, nullability, cardinality, the param it is, and `T`, the TypeScript type of
+ * the column it comes from when a profile gives one (`unknown`: the scalar's type).
+ */
+export type Value<
+  S extends Scalar,
+  N extends boolean,
+  M extends boolean,
+  P = never,
+  T = unknown,
+> = {
   kind: "value";
   many: M;
   nullable: N;
   param: P;
   scalar: S;
+  ts: T;
 };
+
+/** The TypeScript type a profile gives a column (see GraphRead), `unknown` without one. */
+export type ColumnTs<C> = C extends { read: infer R } ? ReadTs<R> : unknown;
+
+type ReadBase<As> = As extends "bigint"
+  ? bigint
+  : As extends "binary"
+    ? Uint8Array
+    : As extends "boolean"
+      ? boolean
+      : As extends "date"
+        ? Date
+        : As extends "number"
+          ? number
+          : string;
+
+type ReadTs<R> = R extends { as: infer As }
+  ? (R extends { literals: readonly (infer L)[] } ? L : ReadBase<As>) extends infer Base
+    ? R extends { brand: infer B extends string }
+      ? Brand<Base, B>
+      : Base
+    : never
+  : unknown;
 
 export type Rows<S extends Scope, M extends boolean, N extends boolean> = {
   kind: "rows";
@@ -354,7 +390,9 @@ type WalkSchema<
           : Value<
               ScalarOfColumn<Table["columns"][Name]["type"]>,
               Or<Table["columns"][Name]["nullable"], Nullable>,
-              Many
+              Many,
+              never,
+              ColumnTs<Table["columns"][Name]>
             >
         : Fail<`'${P}': '${Name}' is a column, the path cannot go further`>
       : Name extends StringKey<Table["relations"]>
@@ -424,8 +462,8 @@ type WalkAlias<
               : never
             : Rest extends []
               ? TypeOf<Field, S> extends infer R
-                ? R extends Value<infer V, infer N, false, unknown>
-                  ? Value<V, Or<N, Nullable>, Many>
+                ? R extends Value<infer V, infer N, false, unknown, infer Ts>
+                  ? Value<V, Or<N, Nullable>, Many, never, Ts>
                   : R extends Fail<infer Message, unknown>
                     ? Fail<`'${P}' → ${Message}`, Hint<Prefix, S>>
                     : Fail<`'${P}': '$${Alias}' is not a single value`>
@@ -590,8 +628,8 @@ export type TypeOf<X, S extends Scope> = X extends string
                   ? Then<TypeOf<A, S>, Value<"number", true, false>>
                   : X extends { min: infer A } | { max: infer A }
                     ? TypeOf<A, S> extends infer R
-                      ? R extends Value<infer V, boolean, boolean, unknown>
-                        ? Value<V, true, false>
+                      ? R extends Value<infer V, boolean, boolean, unknown, infer Ts>
+                        ? Value<V, true, false, never, Ts>
                         : Then<R, Fail<"min/max takes a set of values">>
                       : never
                     : TypeOfCall<X, S>;
@@ -620,8 +658,8 @@ type TypeOfCall<X, S extends Scope> = keyof X extends infer Op extends Operator
               ? Value<"number", HasNull<A, S>, false>
               : Op extends "required"
                 ? A extends readonly [infer Only]
-                  ? TypeOf<Only, S> extends Value<infer V, boolean, false, unknown>
-                    ? Value<V, false, false>
+                  ? TypeOf<Only, S> extends Value<infer V, boolean, false, unknown, infer Ts>
+                    ? Value<V, false, false, never, Ts>
                     : Fail<"required takes one value">
                   : Fail<"required takes one value">
                 : // coalesce: NULL only when every operand may be NULL.
@@ -716,7 +754,7 @@ type MismatchText<R, E extends Expectation> = `got ${Describe<R>}, expected ${Ex
 export type Mismatch<R, E extends Expectation> = `✗ ${MismatchText<R, E>}`;
 
 /** The type a param gets from its position: a scalar and whether it may be NULL. */
-export type Position = { nullable: boolean; scalar: Scalar };
+export type Position = { nullable: boolean; scalar: Scalar; ts?: unknown };
 
 type ParamFrom<E extends Expectation> = E extends "boolean" | "known"
   ? { nullable: false; scalar: "boolean" }
@@ -993,11 +1031,11 @@ type IsNullValue<R> = R extends Value<Scalar, true, boolean, never> ? true : fal
 
 /** The position an operand gives to a param on the other side of a comparison. */
 type PositionFrom<Op, Other> =
-  Other extends Value<infer V, infer N, false, infer P>
+  Other extends Value<infer V, infer N, false, infer P, infer Ts>
     ? [P] extends [never]
       ? V extends "null" | "unknown"
         ? never
-        : { nullable: Op extends NullSafe ? N : false; scalar: V }
+        : { nullable: Op extends NullSafe ? N : false; scalar: V; ts: Ts }
       : never
     : never;
 
@@ -1110,8 +1148,8 @@ export type ResultOfField<X, S extends Scope, Id extends string> = X extends { f
       ? RowOf<X, Inner>[]
       : RowOf<X, Inner> | (N extends true ? null : never)
     : never
-  : TypeOf<X, S> extends Value<infer V, infer N, boolean, unknown>
-    ? TsOf<V> | (N extends true ? null : never)
+  : TypeOf<X, S> extends Value<infer V, infer N, boolean, unknown, infer Ts>
+    ? (unknown extends Ts ? TsOf<V> : Ts) | (N extends true ? null : never)
     : never;
 
 export type RowOf<X, Inner extends Scope> = X extends { select: infer Sel }

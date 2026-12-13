@@ -480,6 +480,10 @@ export class Compiler {
     if (field.kind === "node" || value?.scalar === "json") {
       return this.dialect === "sqlite" ? `json(${sql})` : sql;
     }
+    // JSON holds no bytes (SQLite refuses a BLOB): they travel as hex.
+    if (value?.scalar === "binary") {
+      return this.dialect === "sqlite" ? `hex(${sql})` : `encode(${sql}, 'hex')`;
+    }
     return value?.column === "decimal" || value?.wide === true ? `CAST(${sql} AS TEXT)` : sql;
   }
 

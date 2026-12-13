@@ -8,6 +8,7 @@ import type { ParamType, Scope } from "./check.ts";
 import { Compiler, quote, shapeOf } from "./compile.ts";
 import type { Env, Shape, Slot, SqlDialect, Statement } from "./compile.ts";
 import type { Checked, CheckedMutation, CheckedQuery } from "./define.ts";
+import type { GraphRead } from "./schema.ts";
 
 /** The definition does not check: run is refused before anything reaches the database. */
 export class GraphCheckError extends Data.TaggedError("GraphCheckError")<{
@@ -98,6 +99,31 @@ export const postgresqlExecutor = (connection: PostgresqlConnection): GraphExecu
 // ---------------------------------------------------------------------------
 // Params
 
+/** A param written where a profile gives the column a representation. */
+const fitsRead = (value: unknown, read: GraphRead): string | undefined => {
+  if (read.literals !== undefined && !read.literals.includes(value as number | string)) {
+    return `is not one of ${read.literals.map((item) => JSON.stringify(item)).join(", ")}`;
+  }
+  switch (read.as) {
+    case "bigint":
+      return typeof value === "bigint" ? undefined : "is not a bigint";
+    case "date":
+      return value instanceof Date && !Number.isNaN(value.getTime())
+        ? undefined
+        : "is not a valid Date";
+    case "binary":
+      return value instanceof Uint8Array ? undefined : "is not a Uint8Array";
+    case "boolean":
+      return typeof value === "boolean" ? undefined : "is not a boolean";
+    case "string":
+      return typeof value === "string" ? undefined : "is not a string";
+    case "number":
+      return typeof value === "number" && Number.isFinite(value)
+        ? undefined
+        : "is not a finite number";
+  }
+};
+
 const fitsParam = (value: unknown, type: ParamType): string | undefined => {
   if (type.list === true) {
     if (!Array.isArray(value)) {
@@ -114,6 +140,9 @@ const fitsParam = (value: unknown, type: ParamType): string | undefined => {
   }
   if (value === null) {
     return type.nullable ? undefined : "is NULL, its position is NOT NULL";
+  }
+  if (type.read !== undefined) {
+    return fitsRead(value, type.read);
   }
   switch (type.scalar) {
     case "string":
@@ -166,6 +195,16 @@ const driverValue = (dialect: SqlDialect, value: unknown, type: ParamType | unde
   if (type?.scalar === "json" && value !== null) {
     return JSON.stringify(value);
   }
+  // pg cannot send a bigint or a Uint8Array as such; SQLite cannot bind a Date.
+  if (typeof value === "bigint" && dialect === "postgresql") {
+    return String(value);
+  }
+  if (value instanceof Uint8Array && dialect === "postgresql") {
+    return Buffer.from(value);
+  }
+  if (value instanceof Date && dialect === "sqlite") {
+    return value.toISOString();
+  }
   // A list param: an array for pg, JSON text for SQLite's json_each.
   if (type?.list === true && dialect === "sqlite") {
     return JSON.stringify(value);
@@ -211,6 +250,46 @@ const decodeNumber = (value: unknown, shape: Shape, problems: Problem[], path: s
   return number;
 };
 
+const fromHex = (hex: string): Uint8Array =>
+  Uint8Array.from({ length: hex.length / 2 }, (_, index) =>
+    Number.parseInt(hex.slice(index * 2, index * 2 + 2), 16),
+  );
+
+/** A value as its column's profile reads it: bigint, Date, string, ... checked, never guessed. */
+const decodeRead = (
+  value: unknown,
+  read: GraphRead,
+  shape: Shape,
+  problems: Problem[],
+  path: string,
+): unknown => {
+  const refuse = (what: string) => {
+    problems.push({ message: `${path}: ${JSON.stringify(value)} is not ${what}`, path });
+    return value;
+  };
+  switch (read.as) {
+    case "bigint":
+      return typeof value === "bigint"
+        ? value
+        : (typeof value === "string" && /^-?\d+$/.test(value)) ||
+            (typeof value === "number" && Number.isInteger(value))
+          ? BigInt(value)
+          : refuse("an integer");
+    case "date": {
+      const date = new Date(value as string);
+      return Number.isNaN(date.getTime()) ? refuse("a date") : date;
+    }
+    case "string":
+      return typeof value === "string" ? value : String(value);
+    case "boolean":
+      return value === true || value === 1;
+    case "binary":
+      return typeof value === "string" ? fromHex(value) : value;
+    case "number":
+      return decodeNumber(value, shape, problems, path);
+  }
+};
+
 const decodeValue = (value: unknown, shape: Shape, problems: Problem[], path: string): unknown => {
   if (value === null || value === undefined) {
     return null;
@@ -227,6 +306,12 @@ const decodeValue = (value: unknown, shape: Shape, problems: Problem[], path: st
     return shape.many
       ? (value as unknown[]).map((row, index) => fields(row, `${prefix}${index}.`))
       : fields(value, prefix);
+  }
+  if (shape.type.read !== undefined) {
+    return decodeRead(value, shape.type.read, shape, problems, path);
+  }
+  if (shape.type.scalar === "binary" && typeof value === "string") {
+    return fromHex(value);
   }
   if (shape.type.scalar === "boolean") {
     return value === true || value === 1;

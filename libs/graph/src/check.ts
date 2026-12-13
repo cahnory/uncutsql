@@ -18,6 +18,7 @@ import type {
 import type {
   GraphColumn,
   GraphColumnType,
+  GraphRead,
   GraphRelation,
   GraphSchema,
   GraphTable,
@@ -29,6 +30,8 @@ export type Scalar = "binary" | "boolean" | "json" | "number" | "string" | "unkn
 export interface ValueType {
   readonly column?: GraphColumnType;
   readonly nullable: boolean;
+  /** The representation of the column the value comes from, when a profile gives one. */
+  readonly read?: GraphRead;
   /** `null` for the literal null: it has no type of its own. */
   readonly scalar: Scalar | null;
   /** An integer that may go beyond 2^53 (a wide column, its sum): it travels as text. */
@@ -224,6 +227,8 @@ export interface ParamType {
   /** A list of values (`in`): an array whose elements fit the rest of the type. */
   readonly list?: true;
   readonly nullable: boolean;
+  /** The representation of the column the param is written to or compared with. */
+  readonly read?: GraphRead;
   readonly scalar: Scalar;
 }
 
@@ -443,6 +448,7 @@ export class Checker {
               nullable: column.nullable || nullable,
               scalar: scalarOf(column.type),
               ...(column.wide === true ? { wide: true as const } : {}),
+              ...(column.read === undefined ? {} : { read: column.read }),
             },
           },
         };
@@ -780,6 +786,7 @@ export class Checker {
     this.params.set(name, {
       ...(known.count === true || type.count === true ? { count: true as const } : {}),
       ...(known.list === true ? { list: true as const } : {}),
+      ...((known.read ?? type.read) === undefined ? {} : { read: (known.read ?? type.read)! }),
       ...(known.column === "integer" || type.column === undefined
         ? known.column === undefined
           ? {}
@@ -1038,6 +1045,7 @@ export class Checker {
         const operand: ParamType | undefined = known
           ? {
               ...(known.type.column === undefined ? {} : { column: known.type.column }),
+              ...(known.type.read === undefined ? {} : { read: known.type.read }),
               nullable: false,
               scalar: known.type.scalar as Scalar,
             }
@@ -1094,6 +1102,7 @@ export class Checker {
       result.type.scalar !== "unknown"
         ? {
             ...(result.type.column === undefined ? {} : { column: result.type.column }),
+            ...(result.type.read === undefined ? {} : { read: result.type.read }),
             nullable: false,
             scalar: result.type.scalar,
           }
@@ -1214,6 +1223,7 @@ export class Checker {
         other.type.scalar !== "unknown"
           ? {
               ...(other.type.column === undefined ? {} : { column: other.type.column }),
+              ...(other.type.read === undefined ? {} : { read: other.type.read }),
               nullable: nullSafe && other.type.nullable,
               scalar: other.type.scalar,
             }
@@ -1340,6 +1350,7 @@ export class Checker {
     const position: ParamType = {
       column: column.type,
       nullable: column.nullable,
+      ...(column.read === undefined ? {} : { read: column.read }),
       scalar: scalarOf(column.type),
     };
     if (expr.kind === "value" && expr.value === null) {

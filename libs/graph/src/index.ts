@@ -19,10 +19,13 @@ export {
 } from "./execute.ts";
 export type { CheckedMutation, CheckedQuery } from "./define.ts";
 export type { GraphExecutor, PostgresqlConnection, Row, SqliteConnection } from "./execute.ts";
-export { GraphSchemaError, graphSchemaFromSql, graphSchemaOf } from "./schema.ts";
+export { graphSchemaFromSql } from "./from-sql.ts";
+export type { GraphSchemaOptions } from "./from-sql.ts";
+export { GraphSchemaError, graphSchemaOf } from "./schema.ts";
 export type {
   GraphColumn,
   GraphColumnType,
+  GraphRead,
   GraphRelation,
   GraphSchema,
   GraphSchemaDiagnostic,

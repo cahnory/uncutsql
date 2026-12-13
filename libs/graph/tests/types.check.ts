@@ -1,8 +1,11 @@
 // Compile-only: the result and param types the types infer from literal definitions.
 import type { Effect } from "effect";
 
+import type { Brand } from "@uncutsql/typescript";
+
 import { graph, run } from "../src/index.ts";
 import type { GraphExecutor, ParamsOf, ResultOf } from "../src/index.ts";
+import { schema as bigintSchema } from "./generated/schema-bigint.ts";
 import { schema } from "./generated/schema.ts";
 
 type Equal<A, B> =
@@ -87,6 +90,47 @@ assertType<
 assertType<Equal<ParamsOf<typeof page>, { pageSize: number; skip: number }>>();
 // @ts-expect-error an offset whose order does not cover a key
 db.query({ p: { from: "posts", offset: 1, orderBy: [{ desc: "likes" }], select: { id: "id" } } });
+
+// A profile's representations: bigint integers, branded keys shared by their foreign keys.
+const profiled = graph(bigintSchema);
+const post = profiled.query({
+  post: {
+    from: "posts",
+    select: {
+      authorId: "author/id",
+      id: "id",
+      likes: "likes",
+      maxLikes: { max: "author/posts/likes" },
+      nbComments: { count: "comments" },
+      userId: "user_id",
+    },
+    where: { eq: ["id", { param: "id" }] },
+  },
+});
+type UserId = Brand<bigint, '["column",null,"main",null,"users","id"]'>;
+type PostId = Brand<bigint, '["column",null,"main",null,"posts","id"]'>;
+assertType<
+  Equal<
+    ResultOf<typeof post>,
+    {
+      post: {
+        authorId: UserId;
+        id: PostId;
+        likes: bigint;
+        maxLikes: bigint | null;
+        nbComments: number;
+        userId: UserId;
+      } | null;
+    }
+  >
+>();
+assertType<Equal<ParamsOf<typeof post>, { id: PostId }>>();
+const bump = profiled.mutation({
+  set: { likes: { param: "likes" } },
+  update: "posts",
+  where: { eq: ["user_id", { param: "author" }] },
+});
+assertType<Equal<ParamsOf<typeof bump>, { author: UserId; likes: bigint }>>();
 
 // A where that fixes a whole key gives one row or null.
 const byKey = db.query({
