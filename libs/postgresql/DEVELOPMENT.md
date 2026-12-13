@@ -819,7 +819,7 @@ Puts deparsed texts, read under `search_path = pg_catalog`, into a canonical mod
 
 Runs `fromDatabaseSchema` and assigns each statement to the part of the Decision 5 table. Each
 part is `{ name, path, sql }`, formatted by `dialect.format`; empty parts are absent. Parts are in
-load order, table parts in code-point order of `path`. Constraints are inline, foreign keys
+load order, table parts in code-point order of `path`. A table that inherits is in the part of the parent that loads last (recursively), after its parents. Constraints are inline, foreign keys
 included, so the files are declarations and PostgreSQL may not run them in file order. The model
 holds no `NOT NULL` constraint names, so PostgreSQL names those constraints itself.
 

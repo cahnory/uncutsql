@@ -178,7 +178,7 @@ layout. To keep using the source database, generate the first migration from the
   the database lacks is an error. The other schemas are named after the success message ("Not
   extracted (not in managedSchemas): auth, storage").
 - **Extracted.** Schemas, extensions, enum types, `sql` and `plpgsql` functions, sequences,
-  tables with their columns, constraints and indexes, views, materialized views, triggers and
+  tables (also those that inherit, `INHERITS`) with their columns, constraints and indexes, views, materialized views, triggers and
   comments, as far as the [dialect](../postgresql/README.md) supports them.
 - **External objects.** Objects of other schemas that yours depend on are written as
   `DECLARE EXTERNAL` statements: referenced tables with the columns and keys used, functions, enum

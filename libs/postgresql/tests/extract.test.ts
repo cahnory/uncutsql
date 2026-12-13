@@ -335,6 +335,35 @@ test("schemaParts writes externals in their own part", () => {
   );
 });
 
+test("a table that inherits is written in the part of the parent that loads last, parents first", () => {
+  // `m` inherits from `z` and `a`; `b` inherits from `m` and sorts before both; `other.c` is in
+  // a schema that loads before `public`, and goes with its parent `a`.
+  const sql = `CREATE SCHEMA other;
+    CREATE TABLE a (x integer);
+    CREATE TABLE z (y integer);
+    CREATE TABLE m (w integer) INHERITS (z, a);
+    COMMENT ON TABLE m IS 'merged';
+    CREATE TABLE b () INHERITS (m);
+    CREATE TABLE other.c () INHERITS (a);`;
+  const model = canonicalOf(sql);
+  const parts = partsOf(model);
+  assert.deepEqual(
+    parts.map((part) => [part.name, part.sql.match(/CREATE TABLE \S+/g)]),
+    [
+      ["schemas", null],
+      ["public.a", ["CREATE TABLE public.a", "CREATE TABLE other.c"]],
+      ["public.z", ["CREATE TABLE public.z", "CREATE TABLE public.m", "CREATE TABLE public.b"]],
+    ],
+  );
+  const home = parts.find((part) => part.name === "public.z")!;
+  assert.match(
+    home.sql,
+    /CREATE TABLE public\.m[^]*COMMENT ON TABLE public\.m IS .merged.[^]*CREATE TABLE public\.b/i,
+  );
+  // Loading the parts in name order declares each parent before its child.
+  assertReadsBack(parts.map((part) => part.sql).join("\n"), model);
+});
+
 test("schemaParts leaves out empty parts: an empty schema has none", () => {
   assert.deepEqual(partsOf(dialect.emptyDatabaseSchema!), []);
 });

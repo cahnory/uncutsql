@@ -34,6 +34,7 @@ import { resolveExtensionTypes } from "./model/extensions/types.ts";
 import type { ExtensionScope } from "./model/extensions/types.ts";
 import { defaultNamespace, relationIdentity } from "./model/identity.ts";
 import { indexModel } from "./model/indexes.ts";
+import { parentsOf } from "./model/inheritance.ts";
 import { nextvalDefault, sequenceFunctionCalls } from "./model/sequences.ts";
 import { serialColumns } from "./model/serial.ts";
 import { parametersOption, tablespaceOption } from "./model/table-options.ts";
@@ -500,11 +501,36 @@ const assignment = (
 ): ((statement: Statement) => readonly string[]) => {
   const key = (name: string, schemaName: string | undefined) =>
     tableKey(relationIdentity(schemaName, name));
-  const table = (name: string, schemaName: string | undefined): readonly string[] => [
+  const own = (name: string, schemaName: string | undefined): readonly string[] => [
     "6-tables",
     schemaName ?? defaultNamespace,
     name,
   ];
+  const declared = new Map(model.tables.map((item) => [tableKey(item.identity), item]));
+  const homes = new Map<string, readonly string[]>();
+  /**
+   * The part of a table: its own, or for a table that inherits the part of the parent that loads
+   * last, so that every parent is declared before its child (ADR 0031 Decision 5).
+   */
+  const home = (name: string, schemaName: string | undefined): readonly string[] => {
+    const id = key(name, schemaName);
+    const known = homes.get(id);
+    if (known !== undefined) {
+      return known;
+    }
+    const item = declared.get(id);
+    const parents = item === undefined ? [] : parentsOf(item);
+    // A cycle is refused by replay; the guard keeps a malformed model from looping.
+    homes.set(id, own(name, schemaName));
+    const [first, ...rest] = parents.map((parent) => home(parent.name, parent.schema));
+    const result =
+      first === undefined
+        ? own(name, schemaName)
+        : rest.reduce((last, next) => (byPath(next, last) > 0 ? next : last), first);
+    homes.set(id, result);
+    return result;
+  };
+  const table = home;
   const views = new Set(
     statements.flatMap((item) => (item._tag === "CreateView" ? [key(item.name, item.schema)] : [])),
   );

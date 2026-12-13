@@ -4849,6 +4849,9 @@ const replay = (
 
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
 
+const byTable = (left: DatabaseTable, right: DatabaseTable): number =>
+  compareCodePoints(tableKey(left.identity), tableKey(right.identity));
+
 const bySequence = (left: DatabaseSequence, right: DatabaseSequence): number =>
   compareCodePoints(tableKey(left.identity), tableKey(right.identity));
 
@@ -4930,7 +4933,11 @@ const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => 
       [...(model.functions ?? [])].sort(byFunction) as unknown as SchemaValue,
       [...(restored.functions ?? [])].sort(byFunction) as unknown as SchemaValue,
     ) &&
-    schemaValueEqual(model.tables.map(comparable), restored.tables.map(comparable)) &&
+    // A child is written after its parents, so the order of tables can differ.
+    schemaValueEqual(
+      [...model.tables].sort(byTable).map(comparable),
+      [...restored.tables].sort(byTable).map(comparable),
+    ) &&
     // Triggers are written by target and name.
     schemaValueEqual(
       [...(model.triggers ?? [])].sort(byTrigger) as unknown as SchemaValue,

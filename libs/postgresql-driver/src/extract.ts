@@ -176,6 +176,27 @@ const entriesOf = (
 };
 
 /**
+ * `model` without the names of the `NOT NULL` constraints taken from a parent: the inspected model
+ * carries the parent's name, which the canonical model leaves out.
+ */
+const unnamedInherited = (model: DatabaseSchema): DatabaseSchema => ({
+  ...model,
+  tables: model.tables.map((table) => ({
+    ...table,
+    columns: table.columns.map((column) => ({
+      ...column,
+      constraints: column.constraints.map((item) => {
+        if (item.kind !== "NotNull" || item.properties["inherited"] === undefined) {
+          return item;
+        }
+        const { name: _name, ...properties } = item.properties;
+        return { ...item, properties };
+      }),
+    })),
+  })),
+});
+
+/**
  * Checks that `parts` read back as `expected`, the inspected model without the omitted units,
  * whose definitions are presence only, and as `externals`.
  */
@@ -195,7 +216,7 @@ export const checkReadBack = (
     ),
     Effect.mapError((error) => new PostgresExecutionError({ message: differs(error.message) })),
     Effect.flatMap((actual) => {
-      const wanted = entriesOf(expected, externals);
+      const wanted = entriesOf(unnamedInherited(expected), externals);
       const entries = [...new Set([...wanted.keys(), ...actual.keys()])]
         .filter((key) => !isDeepStrictEqual(actual.get(key)?.object, wanted.get(key)?.object))
         .map((key) => (wanted.get(key) ?? actual.get(key))!.label)

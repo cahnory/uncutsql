@@ -188,7 +188,9 @@ const queries = (scope: readonly string[]) => ({
       ${extensionTypeOf("a.atttypid")} AS "extensionType",
       ${enumTypeOf("a.atttypid")} AS "enumType",
       a.attnotnull AS "notNull", nn.convalidated AS "notNullValidated",
-      nn.connoinherit AS "notNullNoInherit", a.attidentity AS identity, a.attgenerated AS generated,
+      nn.connoinherit AS "notNullNoInherit", nn.coninhcount AS "notNullInherited",
+      nn.conislocal AS "notNullLocal", nn.conname AS "notNullName", a.attinhcount AS "inheritCount", a.attislocal AS "isLocal",
+      a.attidentity AS identity, a.attgenerated AS generated,
       d.oid IS NOT NULL AS "hasDefault", co.collname AS collation,
       CASE WHEN d.oid IS NULL THEN NULL ELSE pg_get_expr(d.adbin, d.adrelid) END AS "defaultText",
       -- ADR 0022 Decision 6: the sequences a default reads come from its pg_attrdef dependencies.
@@ -243,7 +245,8 @@ const queries = (scope: readonly string[]) => ({
       n.nspname AS schema, c.relname AS "table", con.conname AS name, con.contype AS type,
       con.condeferrable AS deferrable, con.condeferred AS deferred,
       con.convalidated AS validated, con.conenforced AS enforced, con.conperiod AS period,
-      con.connoinherit AS "noInherit", con.confmatchtype AS match,
+      con.connoinherit AS "noInherit", con.coninhcount AS "inheritCount",
+      con.conislocal AS "isLocal", con.confmatchtype AS match,
       con.confupdtype AS "onUpdate", con.confdeltype AS "onDelete",
       con.confdelsetcols IS NOT NULL AS "deleteSetColumns",
       ARRAY(SELECT a.attname::text FROM unnest(con.conkey) WITH ORDINALITY k(attnum, i)
@@ -405,8 +408,18 @@ const queries = (scope: readonly string[]) => ({
       n.nspname AS schema, c.relname AS name, c.relkind AS kind,
       c.relpersistence AS persistence, c.relispartition AS partition,
       c.relrowsecurity OR c.relforcerowsecurity AS "rowSecurity",
-      EXISTS (SELECT 1 FROM pg_inherits h WHERE h.inhrelid = c.oid OR h.inhparent = c.oid)
-        AS inherits,
+      -- The direct parents in INHERITS order (ADR 0056 Decision 4.6).
+      (SELECT json_agg(json_build_object('schema', pn.nspname, 'name', pc.relname)
+          ORDER BY h.inhseqno)
+        FROM pg_inherits h
+        JOIN pg_class pc ON pc.oid = h.inhparent
+        JOIN pg_namespace pn ON pn.oid = pc.relnamespace
+        WHERE h.inhrelid = c.oid) AS parents,
+      -- An inheritance link to a relation that is not an ordinary table (a partition, a foreign table).
+      EXISTS (SELECT 1 FROM pg_inherits h
+        JOIN pg_class o ON o.oid = CASE WHEN h.inhrelid = c.oid THEN h.inhparent ELSE h.inhrelid END
+        WHERE (h.inhrelid = c.oid OR h.inhparent = c.oid) AND o.relkind <> 'r')
+        AS "inheritsOther",
       c.relkind = 'S' AND ${identityOwned("c")} AS "identitySequence",
       ${description("pg_class", "c.oid")} AS comment
     FROM pg_class c
@@ -586,7 +599,8 @@ const attributeQuery = (scope: readonly string[]): string => {
 
 /** The `NOT NULL` constraints of managed tables. Only `inspectForExtract` reads them. */
 const notNullQuery = (scope: readonly string[]): string => `
-  SELECT n.nspname AS schema, c.relname AS "table", a.attname AS "column", con.conname AS name
+  SELECT n.nspname AS schema, c.relname AS "table", a.attname AS "column", con.conname AS name,
+    (con.coninhcount > 0 AND NOT con.conislocal) AS "taken"
   FROM pg_constraint con
   JOIN pg_class c ON c.oid = con.conrelid
   JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -1008,10 +1022,26 @@ const columnModel = (row: Row): Effect.Effect<DatabaseColumn, RefusalError> =>
     if (Array.isArray(row["columnOptions"])) {
       constraints.push({ kind: "Options", properties: { options: row["columnOptions"] } });
     }
+    if (typeof row["inheritCount"] === "number" && row["inheritCount"] > 0) {
+      constraints.push({
+        kind: "Inherited",
+        properties: {
+          count: row["inheritCount"],
+          ...(row["isLocal"] === true ? { local: true } : {}),
+        },
+      });
+    }
     if (row["notNull"] === true) {
+      const inherited = typeof row["notNullInherited"] === "number" ? row["notNullInherited"] : 0;
+      const given = String(row["notNullName"]);
       constraints.push({
         kind: "NotNull",
         properties: {
+          ...inheritance(inherited, row["notNullLocal"] === true),
+          // A constraint taken from a parent keeps the parent's name, as replay does.
+          ...(inherited > 0 && given !== defaultNotNullName(text(row["table"]), name)
+            ? { name: given }
+            : {}),
           ...(row["notNullValidated"] === false ? { notValid: true } : {}),
           ...(row["notNullNoInherit"] === true ? { noInherit: true } : {}),
         },
@@ -1069,6 +1099,37 @@ const validity = (row: Row): Record<string, SchemaValue> => ({
   ...(row["enforced"] === true ? {} : { notEnforced: true }),
 });
 
+/** The `inherited` and `local` keys of a constraint (ADR 0056 Decision 4.6); none when not inherited. */
+const inheritance = (inherited: number, local: boolean): Record<string, SchemaValue> =>
+  inherited > 0 ? { inherited, ...(local ? { local: true } : {}) } : {};
+
+/** `tables` (in name order) with each parent before its children, as a script creates them. */
+const keyOf = (identity: { readonly name: string; readonly schema?: string }): string =>
+  JSON.stringify([identity.schema, identity.name]);
+
+const parentsFirst = (tables: readonly DatabaseTable[]): DatabaseTable[] => {
+  const byKey = new Map(tables.map((table) => [keyOf(table.identity), table]));
+  const ordered: DatabaseTable[] = [];
+  const seen = new Set<string>();
+  const visit = (table: DatabaseTable): void => {
+    const key = keyOf(table.identity);
+    if (seen.has(key)) {
+      return;
+    }
+    seen.add(key);
+    const parents = table.options?.["postgresql:inherits"];
+    for (const parent of Array.isArray(parents) ? parents : []) {
+      const found = byKey.get(keyOf(parent as { name: string; schema: string }));
+      if (found !== undefined) {
+        visit(found);
+      }
+    }
+    ordered.push(table);
+  };
+  tables.forEach(visit);
+  return ordered;
+};
+
 const strings = (value: unknown): string[] => (Array.isArray(value) ? value.map(String) : []);
 
 const constraintModel = (row: Row): Effect.Effect<Constraint, RefusalError> =>
@@ -1086,7 +1147,17 @@ const constraintModel = (row: Row): Effect.Effect<Constraint, RefusalError> =>
     }
     switch (row["type"]) {
       case "c":
-        return { kind: "Check", properties: { name, ...validity(row) } };
+        return {
+          kind: "Check",
+          properties: {
+            name,
+            ...validity(row),
+            ...inheritance(
+              typeof row["inheritCount"] === "number" ? row["inheritCount"] : 0,
+              row["isLocal"] === true,
+            ),
+          },
+        };
       case "p":
         return {
           kind: "PrimaryKey",
@@ -1632,7 +1703,7 @@ const refuseUnsupported = (
         if (row["partition"] === true) {
           return Effect.fail(unsupported("partition", row["schema"], row["name"]));
         }
-        if (row["inherits"] === true) {
+        if (row["inheritsOther"] === true) {
           return Effect.fail(unsupported("inheritance", row["schema"], row["name"]));
         }
         return Effect.void;
@@ -1947,7 +2018,7 @@ const buildModel = (
       compareCodePoints(text(left["schema"]), text(right["schema"])) ||
       compareCodePoints(text(left["name"]), text(right["name"]));
     const relations = rows.relations.toSorted(byIdentity);
-    const tables = relations
+    const named = relations
       .filter((row) => row["kind"] === "r" && !isOmitted(collection, row))
       .map((row): DatabaseTable => {
         const key = tableKey(row, "name");
@@ -1964,10 +2035,18 @@ const buildModel = (
           identity: { name, schema: text(row["schema"]) },
           ...(tableIndexes.length ? { indexes: tableIndexes } : {}),
           name,
-          options: {},
+          options: Array.isArray(row["parents"])
+            ? {
+                "postgresql:inherits": row["parents"].map((parent) => ({
+                  name: text(parent.name),
+                  schema: text(parent.schema),
+                })),
+              }
+            : {},
         };
         return unitOf(collection, row, "table", table, row["schema"], name);
       });
+    const tables = parentsFirst(named);
     const viewColumnComments = yield* groupBy(rows.viewColumnComments, (row) =>
       Effect.succeed([text(row["name"]), text(row["comment"])] as const),
     );
@@ -2124,7 +2203,11 @@ export const inspectForExtract = (
         }
         for (const row of notNulls) {
           const name = text(row["name"]);
-          if (name !== defaultNotNullName(text(row["table"]), text(row["column"]))) {
+          // A constraint only taken from a parent has the name PostgreSQL derives from it.
+          if (
+            row["taken"] !== true &&
+            name !== defaultNotNullName(text(row["table"]), text(row["column"]))
+          ) {
             yield* attempt(collection, undefined, () =>
               Effect.fail(
                 refused(

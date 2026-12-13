@@ -267,7 +267,7 @@ omission and per sequence that was called and whose `last_value + increment` pas
 written as the first migration of that model (`firstMigration`). No external object or
 `CONCURRENTLY` is written.
 
-- **Rows.** Every table `readData` digests, in name order; partitioned tables are omissions, so
+- **Rows.** Every table `readData` digests (`FROM ONLY`), in name order; partitioned tables are omissions, so
   none is read twice. One multi-row `INSERT` per table with rows, in the order of the row text
   (`COLLATE "C"`), over the columns that are neither dropped nor generated. A table without such a
   column gets one `INSERT … DEFAULT VALUES` per row.
@@ -731,6 +731,20 @@ is named by its `pg_proc` namespace, whether or not that is managed.
 - The catalog fingerprint has a new `comments` entry. A comment set by hand on a database with
   older history rows is reported as drift: declare it with `COMMENT ON` or remove it.
 - `inspectDatabase` returns comments, which it ignored, and refuses the comments listed above.
+
+## Inheritance (ADR 0056 Decision 4.6, PGT-07-6)
+
+`inspectDatabase` reads ordinary-table inheritance into the model replay builds (see `libs/postgresql/DEVELOPMENT.md`, "Inheritance"):
+
+- `postgresql:inherits`: the direct parents from `pg_inherits` in `inhseqno` order.
+- `Inherited` column entry: `count` is `attinhcount`, `local: true` when `attislocal`; none when `attinhcount` is 0.
+- `inherited` / `local` on `CHECK` constraints and `NotNull` entries: `coninhcount` and `conislocal`. A `NOT NULL` taken from a parent whose name is not `<table>_<column>_not_null` carries that `name`, as replay's does.
+- Tables come parents first (name order otherwise), as a script creates them; `sameModel` in the write-back compares order.
+- Still refused: any inheritance link to a relation that is not an ordinary table (partitions, partitioned tables, foreign tables), as before.
+
+Rows: `readData` and the `INSERT` writer read `FROM ONLY`, so a parent never reads its children's rows. Native tests: `tests/inheritance.native.test.ts` (inspect equals replay for multiple and multi-level inheritance, merged columns, inherited `CHECK` and `NOT NULL`, after `INHERIT` and `NO INHERIT`; partitions refused; `ONLY` row counts).
+
+Layout: `extract` writes a table that inherits into the part of the parent that loads last, applied recursively (ADR 0031 Decision 5, amended in ADR 0056 Decision 4.8), and `checkReadBack` compares without the parent-given `NOT NULL` names. Native test: extract of a family of tables (multi-level, multiple parents) replays equal. The baseline round trip with rows (`compact`) waits for `generate` of inheritance (PGT-07-7).
 
 ## Targets
 
