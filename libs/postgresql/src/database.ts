@@ -59,6 +59,8 @@ import type {
   CreateTemporaryTable,
   ExcludeTableConstraint,
   NotNullTableConstraint,
+  PrimaryKeyTableConstraint,
+  UniqueTableConstraint,
 } from "./codecs/create-table/types.ts";
 import type { CreateTrigger } from "./codecs/create-trigger.ts";
 import type {
@@ -282,6 +284,11 @@ import {
   tableStatements,
 } from "./model/tables.ts";
 import {
+  periodActionProblem,
+  periodReferenceProblem,
+  temporalKeyProblems,
+} from "./model/temporal-keys.ts";
+import {
   endTransaction,
   externalTable,
   onCommitOf,
@@ -325,6 +332,11 @@ interface TableHooks {
   readonly resolveDefault: (model: Constraint, column: string) => Constraint;
   /** Reports the sequence functions called in `node`, which stands in `place`. */
   readonly scan: (place: string, node: unknown, column?: string) => void;
+  /** What PostgreSQL refuses in a key `WITHOUT OVERLAPS`, with the codes of its diagnostics. */
+  readonly temporalKeyProblems: (
+    item: PrimaryKeyTableConstraint | UniqueTableConstraint,
+    columnTypes: ColumnTypes,
+  ) => readonly { readonly code: string; readonly column?: string; readonly message: string }[];
 }
 
 /** A serial column of a table and the integer type its sequence has. */
@@ -339,6 +351,33 @@ const serialConflicts: Readonly<Record<string, string>> = {
   Generated: "GENERATED ALWAYS AS (…)",
   Identity: "GENERATED … AS IDENTITY",
   Null: "NULL",
+};
+
+/**
+ * What PostgreSQL refuses in the column list of `ON DELETE SET NULL | SET DEFAULT (…)`: a column
+ * the table does not declare, then one that is not a column of the foreign key.
+ */
+const deleteColumnsProblem = (
+  listed: readonly string[] | undefined,
+  own: readonly string[],
+  declared: readonly string[],
+): { readonly code: string; readonly column: string; readonly message: string } | undefined => {
+  const unknown = (listed ?? []).find((column) => !declared.includes(column));
+  if (unknown !== undefined) {
+    return {
+      code: "UndeclaredColumn",
+      column: unknown,
+      message: `column "${unknown}" referenced in foreign key constraint does not exist`,
+    };
+  }
+  const outside = (listed ?? []).find((column) => !own.includes(column));
+  return outside === undefined
+    ? undefined
+    : {
+        code: "IncompatibleChange",
+        column: outside,
+        message: `column "${outside}" referenced in ON DELETE SET action must be part of foreign key`,
+      };
 };
 
 /** The model of a table and its serial columns, with the diagnostics of its names and types. */
@@ -442,6 +481,23 @@ const tableModel = (
           report(problem.code, `${label}: ${problem.message}`, problem.column);
         }
       }
+      if (element._tag === "Unique" || element._tag === "PrimaryKey") {
+        for (const problem of hooks.temporalKeyProblems(element, declaredTypes)) {
+          report(problem.code, `${label}: ${problem.message}`, problem.column);
+        }
+      }
+      if (element._tag === "ForeignKey") {
+        const problem = deleteColumnsProblem(
+          element.onDeleteColumns,
+          element.columns,
+          statement.elements.flatMap((item) =>
+            item._tag === "ColumnDefinition" ? [item.name] : [],
+          ),
+        );
+        if (problem !== undefined) {
+          report(problem.code, `${label}: ${problem.message}`, problem.column);
+        }
+      }
       // PostgreSQL marks the constraints of a new table valid, even when NOT VALID is written.
       const model = createdValid(tableConstraintModel(written, declaredTypes));
       hooks.scan(label, element);
@@ -498,6 +554,18 @@ const tableModel = (
         const refusedIndex = constraintIndexRefusal(constraint);
         if (refusedIndex !== undefined) {
           report("IncompatibleChange", `Column ${element.name}: ${refusedIndex}`, element.name);
+        }
+        if (constraint._tag === "References") {
+          const problem = deleteColumnsProblem(
+            constraint.onDeleteColumns,
+            [element.name],
+            statement.elements.flatMap((item) =>
+              item._tag === "ColumnDefinition" ? [item.name] : [],
+            ),
+          );
+          if (problem !== undefined) {
+            report(problem.code, `Column ${element.name}: ${problem.message}`, problem.column);
+          }
         }
         const model = columnConstraintModel(constraint);
         if (constraint._tag === "Default") {
@@ -1236,6 +1304,8 @@ const replay = (
         }),
       ),
     ];
+    const temporalKeyProblemsOf: TableHooks["temporalKeyProblems"] = (item, columnTypes) =>
+      temporalKeyProblems(item, columnTypes, extensionScope);
     const calls = <T>(
       identity: TableIdentity,
       position: CallPosition,
@@ -1750,6 +1820,7 @@ const replay = (
           excludeProblems: excludeProblemsOf,
           resolveDefault: (model, column) => resolveDefault(identity, model, column),
           scan: (place, node, column) => scan(identity, place, node, column),
+          temporalKeyProblems: temporalKeyProblemsOf,
         },
       );
       const { serials } = modelled;
@@ -2156,6 +2227,7 @@ const replay = (
             excludeProblems: excludeProblemsOf,
             resolveDefault: (model, column) => resolveDefault(target, model, column),
             scan: (place, node, column) => scan(target, place, node, column),
+            temporalKeyProblems: temporalKeyProblemsOf,
           },
         );
       const apply = () => {
@@ -2773,14 +2845,18 @@ const replay = (
         report(target, "IncompatibleChange", `ALTER TABLE ${label}: ${refusedIndex}`);
         return;
       }
-      if (action._tag === "AddConstraint" && action.constraint._tag === "Exclude") {
-        const problems = excludeProblemsOf(action.constraint, addedTypes);
-        for (const problem of problems) {
-          report(target, problem.code, `ALTER TABLE ${label}: ${problem.message}`, problem.column);
-        }
-        if (problems.length > 0) {
-          return;
-        }
+      const added = action._tag === "AddConstraint" ? action.constraint : undefined;
+      const problems =
+        added?._tag === "Exclude"
+          ? excludeProblemsOf(added, addedTypes)
+          : added?._tag === "Unique" || added?._tag === "PrimaryKey"
+            ? temporalKeyProblemsOf(added, addedTypes)
+            : [];
+      for (const problem of problems) {
+        report(target, problem.code, `ALTER TABLE ${label}: ${problem.message}`, problem.column);
+      }
+      if (problems.length > 0) {
+        return;
       }
       const name = model.properties.name;
       const declared = [
@@ -3124,6 +3200,7 @@ const replay = (
           excludeProblems: excludeProblemsOf,
           resolveDefault: (model, column) => resolveDefault(identity, model, column),
           scan: (place, node, column) => scan(identity, place, node, column),
+          temporalKeyProblems: temporalKeyProblemsOf,
         },
       );
       const properties = tableOptionsOf(definition);
@@ -3825,7 +3902,14 @@ const replay = (
       );
       for (const table of relations.values()) {
         const label = `Table ${table.identity.schema}.${table.name}`;
-        for (const { column, referenced, target } of foreignKeyReferences(table)) {
+        for (const {
+          column,
+          onDelete,
+          onUpdate,
+          period,
+          referenced,
+          target,
+        } of foreignKeyReferences(table)) {
           const name = `${target.schema}.${target.name}`;
           const found = targets.get(tableKey(target));
           if (
@@ -3851,8 +3935,10 @@ const replay = (
             );
             continue;
           }
+          let absent = false;
           for (const item of referenced) {
             if (!(found.columns ?? []).some((candidate) => candidate.name === item)) {
+              absent = true;
               report(
                 table.identity,
                 "UndeclaredColumn",
@@ -3861,6 +3947,25 @@ const replay = (
                 { column: item, table: target },
               );
             }
+          }
+          // The `PERIOD` rules of PostgreSQL 18: a key WITHOUT OVERLAPS is referenced with PERIOD only.
+          const periodProblem = absent
+            ? undefined
+            : (periodReferenceProblem(
+                found,
+                target.name,
+                referenced,
+                period === true,
+                primaryKeyColumns(found) !== undefined,
+              ) ?? (period === true ? periodActionProblem(onDelete, onUpdate) : undefined));
+          if (periodProblem !== undefined) {
+            report(
+              table.identity,
+              periodProblem.code,
+              `${label}: ${periodProblem.message}`,
+              column,
+              { table: target },
+            );
           }
         }
       }

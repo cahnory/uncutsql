@@ -459,6 +459,42 @@ test("foreign-key actions report the child tables", () => {
   assert.deepEqual(sideWrites(`${child("ON DELETE RESTRICT ON UPDATE NO ACTION")} ${remove}`), []);
 });
 
+test("ON DELETE SET NULL (columns) writes only the listed columns of the child", () => {
+  const keyed = "CREATE TABLE q (a integer, b integer, PRIMARY KEY (a, b));";
+  const on = (columns: string, trigger: string) => `${keyed}
+CREATE TABLE d (a integer, b integer, FOREIGN KEY (a, b) REFERENCES q ON DELETE SET NULL${columns});
+CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$;
+CREATE TRIGGER log AFTER UPDATE OF ${trigger} ON d FOR EACH ROW EXECUTE FUNCTION f();
+DELETE FROM q;`;
+  // The listed column is written, so its trigger fires; a trigger on the other column does not.
+  assert.equal(sideWrites(on(" (b)", "b")), "every table");
+  assert.deepEqual(sideWrites(on(" (b)", "a")), [onP("d")]);
+  // Without a list the action sets every column of the key.
+  assert.equal(sideWrites(on("", "a")), "every table");
+  assert.equal(sideWrites(on(" (a, b)", "a")), "every table");
+  // SET DEFAULT with a list writes the same columns.
+  assert.deepEqual(sideWrites(on(" (b)", "a").replace("SET NULL", "SET DEFAULT")), [onP("d")]);
+});
+
+test("a key WITHOUT OVERLAPS is not a unique key on its columns", () => {
+  const schema = `CREATE EXTENSION btree_gist;
+CREATE TABLE k (a integer, r int4range, PRIMARY KEY (a, r WITHOUT OVERLAPS));
+CREATE TABLE m (a integer, r int4range, UNIQUE (a, r WITHOUT OVERLAPS));
+CREATE TABLE u (a integer, r int4range, PRIMARY KEY (a, r));
+CREATE TABLE t (a integer, r int4range, v text);`;
+  const shape = (source: string) =>
+    data(
+      flows(
+        `${schema}\nUPDATE t SET v = 'z' FROM ${source} WHERE ${source}.a = t.a AND ${source}.r = t.r`,
+      ),
+    ).at(-1)!.rows.shape._tag;
+  // A plain key matches each updated row at most once: the update is filtered, not opaque.
+  assert.equal(shape("u"), "Filtered");
+  // The same columns as a key WITHOUT OVERLAPS (equal ranges aside, rows may overlap): not a key.
+  assert.notEqual(shape("k"), "Filtered");
+  assert.notEqual(shape("m"), "Filtered");
+});
+
 test("what an action writes fires further ones", () => {
   const chain = `${child("ON DELETE CASCADE")}
 CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN OLD; END $$;

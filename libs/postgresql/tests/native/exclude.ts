@@ -135,7 +135,7 @@ const unparsed: readonly string[] = [
   "ALTER TABLE t ADD EXCLUDE (a WITH =) WITH (toast.fillfactor = 70)",
 ];
 
-const rejected = async (client: { query: (sql: string) => Promise<unknown> }, sql: string) =>
+export const rejected = async (client: { query: (sql: string) => Promise<unknown> }, sql: string) =>
   (await client.query(sql).then(
     () => assert.fail(`${sql} was accepted`),
     (error: unknown) => error,

@@ -4,6 +4,7 @@ import { make, parseError } from "@uncutsql/codec";
 import type { Codec, EncodeError, ParseError } from "@uncutsql/codec";
 
 import { decodeIndexMethod } from "../create-index.ts";
+import { rejectAt } from "../expression/members.ts";
 import { keyword } from "../lexical.ts";
 import { sortOperatorRule } from "../query/order-limit.ts";
 import {
@@ -17,6 +18,7 @@ import {
   encodeDeferrability,
   encodeReferences,
   finish,
+  markedColumnList,
   need,
   needWrapped,
   nonEmpty,
@@ -55,6 +57,12 @@ export interface PostgresqlTableConstraintMembers {
   readonly PrimaryKey: Codec<PrimaryKeyTableConstraint>;
   readonly Unique: Codec<UniqueTableConstraint>;
 }
+
+/** The columns of a key with its `WITHOUT OVERLAPS` mark, as the list codec reads them. */
+const keyList = (value: {
+  readonly columns: readonly string[];
+  readonly withoutOverlaps?: true;
+}) => ({ columns: value.columns, marked: value.withoutOverlaps === true });
 
 const member = <A>(
   expected: string,
@@ -118,6 +126,8 @@ export const postgresqlTableConstraintMembers = ({
   names,
 }: ConstraintLexical): PostgresqlTableConstraintMembers => {
   const columns = columnList(names);
+  const keyColumns = markedColumnList(names, "WITHOUT OVERLAPS");
+  const periodColumns = markedColumnList(names, "PERIOD");
   const indexParameters = constraintIndexParameters(names);
   const operatorRule = sortOperatorRule(names);
   /** `[INCLUDE (columns)]`, then `[WITH (…)] [USING INDEX TABLESPACE name]`. */
@@ -215,11 +225,12 @@ export const postgresqlTableConstraintMembers = ({
       (state) =>
         Effect.gen(function* () {
           const nulls = yield* decodeNulls(state);
-          const keys = yield* needWrapped(state, columns, "ConstraintColumns");
+          const keys = yield* needWrapped(state, keyColumns, "ConstraintColumns");
           const index = yield* readIndex(state);
           return {
             _tag: "Unique" as const,
-            columns: keys,
+            columns: keys.columns,
+            ...(keys.marked ? { withoutOverlaps: true as const } : {}),
             ...(nulls === undefined ? {} : { nulls }),
             ...index,
             ...(yield* decodeDeferrability(state, "UNIQUE")),
@@ -228,7 +239,7 @@ export const postgresqlTableConstraintMembers = ({
       (value: UniqueTableConstraint) =>
         Effect.gen(function* () {
           const nulls = value.nulls === undefined ? "" : ` NULLS ${value.nulls}`;
-          return `UNIQUE${nulls} ${yield* columns.encode(value.columns)}${yield* encodeIndex(value)}${encodeDeferrability(value)}`;
+          return `UNIQUE${nulls} ${yield* keyColumns.encode(keyList(value))}${yield* encodeIndex(value)}${encodeDeferrability(value)}`;
         }),
     ),
 
@@ -237,18 +248,19 @@ export const postgresqlTableConstraintMembers = ({
       words.primaryKey,
       (state) =>
         Effect.gen(function* () {
-          const keys = yield* needWrapped(state, columns, "ConstraintColumns");
+          const keys = yield* needWrapped(state, keyColumns, "ConstraintColumns");
           const index = yield* readIndex(state);
           return {
             _tag: "PrimaryKey" as const,
-            columns: keys,
+            columns: keys.columns,
+            ...(keys.marked ? { withoutOverlaps: true as const } : {}),
             ...index,
             ...(yield* decodeDeferrability(state, "PRIMARY KEY")),
           };
         }),
       (value: PrimaryKeyTableConstraint) =>
         Effect.gen(function* () {
-          const text = yield* columns.encode(value.columns);
+          const text = yield* keyColumns.encode(keyList(value));
           return `PRIMARY KEY ${text}${yield* encodeIndex(value)}${encodeDeferrability(value)}`;
         }),
     ),
@@ -258,14 +270,23 @@ export const postgresqlTableConstraintMembers = ({
       words.foreignKey,
       (state) =>
         Effect.gen(function* () {
-          const keys = yield* needWrapped(state, columns, "ConstraintColumns");
+          const keys = yield* needWrapped(state, periodColumns, "ConstraintColumns");
           yield* need(state, words.references);
-          const { columns: referenced, ...clause } = yield* decodeReferences(names, state, columns);
+          const start = state.cursor;
+          const { columns: referenced, ...clause } = yield* decodeReferences(
+            names,
+            state,
+            periodColumns,
+          );
+          if (referenced !== undefined && referenced.marked !== keys.marked) {
+            return yield* rejectAt(start, "PERIOD in both column lists or in neither");
+          }
           return {
             _tag: "ForeignKey" as const,
-            columns: keys,
+            columns: keys.columns,
+            ...(keys.marked ? { period: true as const } : {}),
             ...clause,
-            ...(referenced === undefined ? {} : { referencedColumns: referenced }),
+            ...(referenced === undefined ? {} : { referencedColumns: referenced.columns }),
             ...(yield* decodeAttributes(state, "FOREIGN KEY", {
               deferrable: true,
               enforced: true,
@@ -275,11 +296,12 @@ export const postgresqlTableConstraintMembers = ({
         }),
       (value: ForeignKeyTableConstraint) =>
         Effect.gen(function* () {
-          const keys = yield* columns.encode(value.columns);
+          const period = value.period === true;
+          const keys = yield* periodColumns.encode({ columns: value.columns, marked: period });
           const referenced =
             value.referencedColumns === undefined
               ? ""
-              : yield* columns.encode(value.referencedColumns);
+              : yield* periodColumns.encode({ columns: value.referencedColumns, marked: period });
           const clause = yield* encodeReferences(names, value, referenced);
           return `FOREIGN KEY ${keys} ${clause}${encodeAttributes(value)}`;
         }),

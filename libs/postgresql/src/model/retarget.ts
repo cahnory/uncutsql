@@ -184,7 +184,7 @@ const retargetRelation = (statement: Statement, rename: Rename): Statement => {
         );
       }
     }
-    for (const key of ["columns", "include"]) {
+    for (const key of ["columns", "include", "onDeleteColumns"]) {
       if (item[key] !== undefined) {
         next[key] = columnNames(own, item[key] as readonly string[]);
       }

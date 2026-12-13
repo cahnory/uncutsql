@@ -101,6 +101,7 @@ const reference = (clause: ReferenceClause): Properties => ({
   ...(clause.onDelete === undefined || clause.onDelete === "NO ACTION"
     ? {}
     : { onDelete: clause.onDelete }),
+  ...(clause.onDeleteColumns === undefined ? {} : { onDeleteColumns: [...clause.onDeleteColumns] }),
   ...(clause.onUpdate === undefined || clause.onUpdate === "NO ACTION"
     ? {}
     : { onUpdate: clause.onUpdate }),
@@ -118,6 +119,10 @@ const inheritance = (item: { readonly noInherit?: true }): Properties =>
 /** The index clauses of a key written on its own. */
 type KeyIndex = ConstraintIndexParameters & { readonly include?: readonly string[] };
 
+/** The access method of a key's index: `WITHOUT OVERLAPS` makes it a GiST index. */
+const keyMethod = (item: { readonly withoutOverlaps?: true }): string =>
+  item.withoutOverlaps === undefined ? "btree" : "gist";
+
 /** PostgreSQL's refusal of the `WITH (…)` list of a key's index, or `undefined` when it holds. */
 export const constraintIndexRefusal = (
   item: ColumnConstraint | TableConstraint,
@@ -129,7 +134,9 @@ export const constraintIndexRefusal = (
     return undefined;
   }
   const checked = indexStorageParameters(
-    item._tag === "Exclude" ? (item.method ?? "btree") : "btree",
+    item._tag === "Exclude"
+      ? (item.method ?? "btree")
+      : keyMethod(item as { readonly withoutOverlaps?: true }),
     item.parameters,
   );
   return "refusal" in checked ? checked.refusal : undefined;
@@ -154,6 +161,15 @@ const keyIndex = (item: KeyIndex, method = "btree"): Properties => {
       : { tablespace: item.tablespace }),
   };
 };
+
+/** `withoutOverlaps` of a key: the temporal column, the last of its columns. */
+const periodKey = (item: {
+  readonly columns: readonly string[];
+  readonly withoutOverlaps?: true;
+}): Properties =>
+  item.withoutOverlaps === true && item.columns.length > 0
+    ? { withoutOverlaps: item.columns[item.columns.length - 1]! }
+    : {};
 
 const named = (constraint: { readonly name?: string }): Properties =>
   constraint.name === undefined ? {} : { name: constraint.name };
@@ -267,21 +283,24 @@ export const tableConstraintModel = (
       return constraint(item._tag, {
         ...named(item),
         columns: [...item.columns],
-        ...keyIndex(item),
+        ...periodKey(item),
+        ...keyIndex(item, keyMethod(item)),
         ...deferrabilityProperties(item),
       });
     case "Unique":
       return constraint(item._tag, {
         ...named(item),
         columns: [...item.columns],
+        ...periodKey(item),
         ...(item.nulls === "NOT DISTINCT" ? { nulls: "NOT DISTINCT" } : {}),
-        ...keyIndex(item),
+        ...keyIndex(item, keyMethod(item)),
         ...deferrabilityProperties(item),
       });
     case "ForeignKey":
       return constraint(item._tag, {
         ...named(item),
         columns: [...item.columns],
+        ...(item.period === true ? { period: true } : {}),
         ...reference(item),
         ...(item.referencedColumns === undefined
           ? {}
@@ -311,7 +330,9 @@ export const constraintNames = (item: Constraint): readonly string[] =>
     "collation",
     "columns",
     "include",
+    "onDeleteColumns",
     "referencedColumns",
+    "withoutOverlaps",
   ].flatMap((key) => {
     const property = item.properties[key];
     return typeof property === "string"
@@ -335,7 +356,11 @@ export interface ForeignKeyReference {
   readonly notEnforced?: true;
   /** Absent for `NO ACTION`. */
   readonly onDelete?: string;
+  /** The referencing columns `SET NULL` and `SET DEFAULT` write on delete; absent for all of them. */
+  readonly onDeleteColumns?: readonly string[];
   readonly onUpdate?: string;
+  /** `true` for a `PERIOD` foreign key: the last column of each list is the temporal one. */
+  readonly period?: true;
   /** The referenced columns as listed; empty for the primary key of the target. */
   readonly referenced: readonly string[];
   readonly target: { readonly name: string; readonly schema: string };
@@ -347,10 +372,11 @@ export const foreignKeyReferences = (table: DatabaseTable): readonly ForeignKeyR
     const properties = item.properties;
     const referenced =
       item.kind === "References" ? properties["column"] : properties["referencedColumns"];
-    const { actionTriggers, checkTriggers, onDelete, onUpdate } = properties as {
+    const { actionTriggers, checkTriggers, onDelete, onDeleteColumns, onUpdate } = properties as {
       actionTriggers?: string;
       checkTriggers?: string;
       onDelete?: string;
+      onDeleteColumns?: readonly string[];
       onUpdate?: string;
     };
     return {
@@ -361,7 +387,9 @@ export const foreignKeyReferences = (table: DatabaseTable): readonly ForeignKeyR
         column === undefined ? (properties["columns"] as unknown as readonly string[]) : [column],
       ...(properties["notEnforced"] === true ? { notEnforced: true as const } : {}),
       ...(onDelete === undefined ? {} : { onDelete }),
+      ...(onDeleteColumns === undefined ? {} : { onDeleteColumns }),
       ...(onUpdate === undefined ? {} : { onUpdate }),
+      ...(properties["period"] === true ? { period: true as const } : {}),
       referenced:
         referenced === undefined ? [] : ([referenced].flat() as unknown as readonly string[]),
       target: { name: properties["table"] as string, schema: properties["schema"] as string },
@@ -384,7 +412,7 @@ export const foreignKeyReferences = (table: DatabaseTable): readonly ForeignKeyR
 const deferrabilityKeys = ["deferrable", "initially"];
 const validityKeys = ["notEnforced", "notValid"];
 const keyIndexKeys = ["dependsOn", "parameters", "tablespace"];
-const referenceKeys = ["schema", "table", "match", "onDelete", "onUpdate"];
+const referenceKeys = ["schema", "table", "match", "onDelete", "onDeleteColumns", "onUpdate"];
 const foreignKeyStateKeys = [checkTriggersKey, actionTriggersKey];
 const sequenceKeys = [
   "start",
@@ -428,14 +456,30 @@ const tableKinds: Readonly<Record<string, readonly string[]>> = {
   ],
   ForeignKey: [
     "columns",
+    "period",
     ...referenceKeys,
     "referencedColumns",
     ...deferrabilityKeys,
     ...validityKeys,
     ...foreignKeyStateKeys,
   ],
-  PrimaryKey: ["columns", "include", ...keyIndexKeys, ...deferrabilityKeys, recheckTriggerKey],
-  Unique: ["columns", "include", "nulls", ...keyIndexKeys, ...deferrabilityKeys, recheckTriggerKey],
+  PrimaryKey: [
+    "columns",
+    "include",
+    "withoutOverlaps",
+    ...keyIndexKeys,
+    ...deferrabilityKeys,
+    recheckTriggerKey,
+  ],
+  Unique: [
+    "columns",
+    "include",
+    "nulls",
+    "withoutOverlaps",
+    ...keyIndexKeys,
+    ...deferrabilityKeys,
+    recheckTriggerKey,
+  ],
 };
 
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
@@ -592,22 +636,40 @@ const excludeElementsSyntax = (
             }));
       });
 
+/** `withoutOverlaps` as the AST has it: `true`, which the model's column must be the last one for. */
+const withoutOverlapsSyntax = (properties: Properties): Effect.Effect<Properties, EncodeError> => {
+  const { withoutOverlaps, ...rest } = properties;
+  if (withoutOverlaps === undefined) {
+    return Effect.succeed(properties);
+  }
+  const columns = rest["columns"];
+  return Array.isArray(columns) &&
+    columns.length > 1 &&
+    columns[columns.length - 1] === withoutOverlaps
+    ? Effect.succeed({ ...rest, withoutOverlaps: true })
+    : refuse(
+        `Constraint has withoutOverlaps ${JSON.stringify(withoutOverlaps)}, which is not the last of at least two columns`,
+      );
+};
+
 /** The AST of a table constraint model. */
 export const tableConstraintSyntax = (
   item: Constraint,
 ): Effect.Effect<TableConstraint, EncodeError> =>
   Effect.flatMap(Effect.flatMap(checked(item, tableKinds, "table"), keyIndexSyntax), (properties) =>
-    Effect.flatMap(validitySyntax(properties, false), (written) =>
-      item.kind === "Exclude"
-        ? Effect.map(
-            excludeElementsSyntax(
-              "Exclude constraint",
-              typeof written["method"] === "string" ? written["method"] : "btree",
-              written["elements"],
-            ),
-            (elements) =>
-              ({ ...written, _tag: item.kind, elements }) as unknown as ExcludeTableConstraint,
-          )
-        : Effect.succeed({ _tag: item.kind, ...written } as unknown as TableConstraint),
+    Effect.flatMap(validitySyntax(properties, false), (marked) =>
+      Effect.flatMap(withoutOverlapsSyntax(marked), (written) =>
+        item.kind === "Exclude"
+          ? Effect.map(
+              excludeElementsSyntax(
+                "Exclude constraint",
+                typeof written["method"] === "string" ? written["method"] : "btree",
+                written["elements"],
+              ),
+              (elements) =>
+                ({ ...written, _tag: item.kind, elements }) as unknown as ExcludeTableConstraint,
+            )
+          : Effect.succeed({ _tag: item.kind, ...written } as unknown as TableConstraint),
+      ),
     ),
   );

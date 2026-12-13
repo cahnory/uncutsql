@@ -364,19 +364,7 @@ test("each out-of-scope form of CREATE SCHEMA and CREATE TABLE is a parse error 
     ["CREATE TABLE t (a int REFERENCES db.s.p)", "a three-part name"],
     ["CREATE TABLE t (a int GENERATED ALWAYS AS IDENTITY (AS bigint))", "AS type"],
     ["CREATE TABLE t (a int GENERATED ALWAYS AS IDENTITY (OWNED BY t.a))", "OWNED BY"],
-    [
-      "CREATE TABLE t (a int, FOREIGN KEY (a) REFERENCES p ON DELETE SET NULL (a))",
-      "a column list after SET NULL",
-    ],
-    [
-      "CREATE TABLE t (a int REFERENCES p ON DELETE SET DEFAULT (a))",
-      "a column list after SET DEFAULT",
-    ],
     ["CREATE TABLE t (a int REFERENCES p MATCH PARTIAL)", "MATCH PARTIAL"],
-    ["CREATE TABLE t (a int, r int, PRIMARY KEY (a, r WITHOUT OVERLAPS))", "WITHOUT OVERLAPS"],
-    ["CREATE TABLE t (a int, r int, UNIQUE (a, r WITHOUT OVERLAPS))", "WITHOUT OVERLAPS"],
-    ["CREATE TABLE t (a int, r int, FOREIGN KEY (a, PERIOD r) REFERENCES p)", "PERIOD"],
-    ["CREATE TABLE t (a int, r int, FOREIGN KEY (a, r) REFERENCES p (a, PERIOD r))", "PERIOD"],
   ];
   for (const [source, what] of cases) {
     unsupported(createTable, source, what);

@@ -74,7 +74,7 @@ const deferrabilityKeys = ["deferrable", "initially"];
 const keyIndexKeys = ["dependsOn", "include", "parameters", "tablespace"];
 /** Validity, enforcement and inheritability (ADR 0056 Decision 2.4). */
 const validityKeys = ["noInherit", "notEnforced", "notValid"];
-const actionKeys = ["match", "onDelete", "onUpdate"];
+const actionKeys = ["match", "onDelete", "onDeleteColumns", "onUpdate", "period"];
 
 const byIdentity = (left: TableIdentity, right: TableIdentity): number =>
   compareCodePoints(left.schema ?? defaultNamespace, right.schema ?? defaultNamespace) ||
@@ -181,7 +181,12 @@ const physicalSet = (
           properties: {
             ...own(item, () => primaryKeyName(name)),
             columns: [...columns],
-            ...pick(properties, [...keyIndexKeys, ...deferrabilityKeys, recheckTriggerKey]),
+            ...pick(properties, [
+              "withoutOverlaps",
+              ...keyIndexKeys,
+              ...deferrabilityKeys,
+              recheckTriggerKey,
+            ]),
           },
         };
       case "Unique":
@@ -194,6 +199,7 @@ const physicalSet = (
             columns: [...columns],
             ...pick(properties, [
               "nulls",
+              "withoutOverlaps",
               ...keyIndexKeys,
               ...deferrabilityKeys,
               recheckTriggerKey,
@@ -370,10 +376,14 @@ const renameConstraint = (item: Constraint, table: TableIdentity, renames: Renam
       properties[key] = renameExpression(properties[key], table, renames);
     }
   }
-  for (const listed of ["columns", "include"]) {
+  for (const listed of ["columns", "include", "onDeleteColumns"]) {
     if (properties[listed] !== undefined) {
       properties[listed] = renameColumns(properties[listed], columns);
     }
+  }
+  if (typeof properties["withoutOverlaps"] === "string") {
+    properties["withoutOverlaps"] =
+      columns.get(properties["withoutOverlaps"]) ?? properties["withoutOverlaps"];
   }
   if (typeof properties["table"] === "string" && typeof properties["schema"] === "string") {
     const target = resolvedTableKey({ name: properties["table"], schema: properties["schema"] });

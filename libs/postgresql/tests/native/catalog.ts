@@ -40,6 +40,12 @@ const queries = {
     -- (type n) are rows too, with their names.
     SELECT n.nspname AS schema, c.relname AS "table", con.conname AS name, con.contype AS type,
       con.convalidated AS valid, con.conenforced AS enforced, con.connoinherit AS "noInherit",
+      -- Temporal keys and PERIOD foreign keys (conperiod), and the referencing columns that
+      -- ON DELETE SET NULL | SET DEFAULT (columns) writes (confdelsetcols), by column name.
+      con.conperiod AS period,
+      ARRAY(SELECT a.attname::text FROM unnest(con.confdelsetcols) WITH ORDINALITY u(n, i)
+        JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = u.n
+        ORDER BY u.i) AS "deleteSetColumns",
       pg_get_constraintdef(con.oid) AS definition,
       -- The operators of an exclusion constraint (type x), in element order.
       ARRAY(SELECT o::regoperator::text FROM unnest(con.conexclop) WITH ORDINALITY u(o, i)

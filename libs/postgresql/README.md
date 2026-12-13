@@ -27,8 +27,11 @@ To apply those migrations, also install
   and drop the managed ones.
 - **`CREATE TABLE`** with columns and the constraints `NOT NULL`, `CHECK`, `DEFAULT`,
   `UNIQUE [NULLS [NOT] DISTINCT]`, `PRIMARY KEY` (both with `INCLUDE (…)` at table level, `WITH (…)` and
-  `USING INDEX TABLESPACE`, which UncutSQL checks as PostgreSQL does), `REFERENCES` / `FOREIGN KEY` (with
-  `MATCH FULL | SIMPLE`, actions and deferrability), table-level
+  `USING INDEX TABLESPACE`, which UncutSQL checks as PostgreSQL does, and `col WITHOUT OVERLAPS` as the
+  last column of a table-level key, which needs a range or multirange column and `btree_gist` for the
+  others), `REFERENCES` / `FOREIGN KEY` (with `MATCH FULL | SIMPLE`, actions, deferrability,
+  `ON DELETE SET NULL | SET DEFAULT (columns)` and `PERIOD col` as the last column of a table-level key
+  that references a `WITHOUT OVERLAPS` key, which takes no action but `NO ACTION`), table-level
   `EXCLUDE [USING method] (element WITH operator, …)` with the index clauses, `WHERE (…)` and
   deferrability (the operators are recorded as written and PostgreSQL checks them when the migration
   runs; access methods without exclusion support are refused as PostgreSQL refuses them), `NO INHERIT` on `CHECK` and `NOT NULL`,

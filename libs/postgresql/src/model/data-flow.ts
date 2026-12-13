@@ -1009,7 +1009,17 @@ const sideWrites = (
             }
             return action === "CASCADE" && kind !== "update"
               ? [{ kind: "delete", table: child.identity }]
-              : [{ columns: key.columns, kind: "update", table: child.identity }];
+              : [
+                  {
+                    // `SET NULL (cols)` and `SET DEFAULT (cols)` of ON DELETE write only those.
+                    columns:
+                      kind !== "update" && key.onDeleteColumns !== undefined
+                        ? key.onDeleteColumns
+                        : key.columns,
+                    kind: "update",
+                    table: child.identity,
+                  },
+                ];
           }),
         );
   const found = firedSideWrites(writes, (write) => {

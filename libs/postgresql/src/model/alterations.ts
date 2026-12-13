@@ -76,6 +76,7 @@ import { includeOption, termColumn } from "./indexes.ts";
 import { isDefaultOperatorClass } from "./operator-classes.ts";
 import type { ColumnsOf, Entry } from "./scopes.ts";
 import { canonicalSequenceValues, sequenceProperties } from "./sequences.ts";
+import { isTemporalKey, periodActionProblem, periodReferenceProblem } from "./temporal-keys.ts";
 import {
   actionTriggersKey,
   checkTriggersKey,
@@ -1422,10 +1423,13 @@ const rewriteTable = (
       };
     }
     if (own) {
-      for (const listed of ["columns", "include"]) {
+      for (const listed of ["columns", "include", "onDeleteColumns"]) {
         if (change.column !== undefined && next[listed] !== undefined) {
           next = { ...next, [listed]: rename(strings(next[listed])) };
         }
+      }
+      if (change.column !== undefined && next["withoutOverlaps"] !== undefined) {
+        next = { ...next, withoutOverlaps: rename(strings(next["withoutOverlaps"]))[0] };
       }
       for (const read of ["elements", "expression", "where"]) {
         if (next[read] !== undefined) {
@@ -2405,7 +2409,9 @@ const keysOf = (
 ) => [
   ...namedConstraints(table).flatMap((item) =>
     (item.kind === "PrimaryKey" || item.kind === "Unique") &&
-    item.constraint !== without?.constraint
+    item.constraint !== without?.constraint &&
+    // A key WITHOUT OVERLAPS is not unique on its columns: only a PERIOD foreign key uses it.
+    (item.constraint === undefined || !isTemporalKey(item.constraint))
       ? [ownColumns(item)]
       : [],
   ),
@@ -2446,8 +2452,12 @@ export const constraintForeignKeys = (
     return [];
   }
   const columns = ownColumns(target);
+  const temporal = target.constraint !== undefined && isTemporalKey(target.constraint);
   const served = keysOf(state, table, target).some((item) => sameSet(item, columns));
   return referencing(state, tableKey(table.identity)).filter(({ constraint }) => {
+    if ((properties(constraint)["period"] === true) !== temporal) {
+      return false;
+    }
     const listed = referencedColumns(constraint);
     return listed.length ? !served && sameSet(listed, columns) : target.kind === "PrimaryKey";
   });
@@ -2850,6 +2860,7 @@ export const addedConstraintProblem = (
         ? [
             ...strings(properties(constraint)["columns"]),
             ...strings(properties(constraint)["include"]),
+            ...strings(properties(constraint)["onDeleteColumns"]),
             ...excludeColumns(constraint),
           ]
         : [column];
@@ -2914,10 +2925,32 @@ export const addedConstraintProblem = (
         const { column: _, ...problem } = undeclaredColumn(parent, absent);
         return { ...problem, object: { column: absent, table: parent.identity } };
       }
-      const referenced = written.length ? written : primaryKeyColumns(parent);
+      const own = column === undefined ? strings(properties(constraint)["columns"]) : [column];
+      const unlisted = strings(properties(constraint)["onDeleteColumns"]).find(
+        (item) => !own.includes(item),
+      );
+      if (unlisted !== undefined) {
+        return refusal(
+          "IncompatibleChange",
+          `column "${unlisted}" referenced in ON DELETE SET action must be part of foreign key`,
+        );
+      }
+      const period = properties(constraint)["period"] === true;
+      const pkColumns = primaryKeyColumns(parent);
+      const periodProblem = periodReferenceProblem(
+        parent,
+        String(properties(constraint)["table"]),
+        written,
+        period,
+        pkColumns !== undefined,
+      );
+      if (periodProblem !== undefined) {
+        return refusal(periodProblem.code, periodProblem.message);
+      }
+      const referenced = written.length ? written : pkColumns;
       if (
         referenced === undefined ||
-        !keysOf(state, parent).some((item) => sameSet(item, referenced))
+        (!period && !keysOf(state, parent).some((item) => sameSet(item, referenced)))
       ) {
         return refusal(
           "MissingReferencedKey",
@@ -2925,6 +2958,15 @@ export const addedConstraintProblem = (
             ? `table ${parentName} has no primary key or unique constraint on (${written.join(", ")})`
             : `table ${parentName} has no primary key`,
         );
+      }
+      const forbidden = period
+        ? periodActionProblem(
+            properties(constraint)["onDelete"] as string | undefined,
+            properties(constraint)["onUpdate"] as string | undefined,
+          )
+        : undefined;
+      if (forbidden !== undefined) {
+        return refusal(forbidden.code, forbidden.message);
       }
     }
   }

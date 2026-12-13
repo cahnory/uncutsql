@@ -30,6 +30,8 @@ export type ReferentialAction = "NO ACTION" | "RESTRICT" | "CASCADE" | "SET NULL
 export interface ReferenceClause {
   readonly match?: "FULL" | "SIMPLE";
   readonly onDelete?: ReferentialAction;
+  /** `ON DELETE SET NULL | SET DEFAULT (columns)`: at least one referencing column when present. */
+  readonly onDeleteColumns?: readonly string[];
   readonly onUpdate?: ReferentialAction;
   readonly schema?: string;
   readonly table: string;
@@ -171,6 +173,8 @@ export interface UniqueTableConstraint
   /** `INCLUDE (…)`, at least one column when present, in written order. */
   readonly include?: readonly string[];
   readonly nulls?: NullsTreatment;
+  /** `WITHOUT OVERLAPS` after the last of `columns` (replay refuses a single column). */
+  readonly withoutOverlaps?: true;
 }
 
 export interface PrimaryKeyTableConstraint
@@ -179,6 +183,8 @@ export interface PrimaryKeyTableConstraint
   readonly columns: readonly string[];
   /** `INCLUDE (…)`, at least one column when present, in written order. */
   readonly include?: readonly string[];
+  /** `WITHOUT OVERLAPS` after the last of `columns` (replay refuses a single column). */
+  readonly withoutOverlaps?: true;
 }
 
 /** `term WITH operator` of `EXCLUDE`: an index term and its operator, which is not resolved. */
@@ -207,6 +213,8 @@ export interface ForeignKeyTableConstraint
   readonly _tag: "ForeignKey";
   readonly columns: readonly string[];
   readonly notValid?: true;
+  /** `PERIOD` before the last of `columns` and of `referencedColumns` (when listed). */
+  readonly period?: true;
   readonly referencedColumns?: readonly string[];
 }
 

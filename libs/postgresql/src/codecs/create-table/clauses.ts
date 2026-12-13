@@ -220,32 +220,16 @@ export const encodeQualifiedName = (
       : `${yield* names.columnId.encode(value.schema)}.${name}`;
   });
 
-const without = keyword("WITHOUT");
-
-/**
- * `( column [, …] )`, at least one. `WITHOUT OVERLAPS` and `PERIOD column` are rejected:
- * PERIOD is an unreserved key word, so `period` alone is still a column name.
- */
+/** `( column [, …] )`, at least one. */
 export const columnList = (names: PostgresNames): Codec<readonly string[]> =>
   make<readonly string[]>({
     decode: (cursor) =>
       Effect.gen(function* () {
         const state = reader((yield* openParen.decode(cursor)).next);
         const columns: string[] = [];
-        while (true) {
-          const start = state.cursor;
-          const column = yield* need(state, names.columnId);
-          if (column === "period" && (yield* peek(state, names.columnId))) {
-            return yield* rejectAt(start, unsupported("PERIOD"));
-          }
-          if (yield* peek(state, without)) {
-            return yield* rejectAt(state.cursor, unsupported("WITHOUT OVERLAPS"));
-          }
-          columns.push(column);
-          if ((yield* take(state, comma)) === undefined) {
-            break;
-          }
-        }
+        do {
+          columns.push(yield* need(state, names.columnId));
+        } while ((yield* take(state, comma)) !== undefined);
         yield* need(state, closeParen);
         return finish(state, columns);
       }),
@@ -258,6 +242,85 @@ export const columnList = (names: PostgresNames): Codec<readonly string[]> =>
         return `(${parts.join(", ")})`;
       }),
   });
+
+/**
+ * A column list whose last column is marked: `columns` holds every column, and `marked` says the
+ * last one is the temporal one (`col WITHOUT OVERLAPS` of a key, `, PERIOD col` of a foreign key).
+ */
+export interface MarkedColumns {
+  readonly columns: readonly string[];
+  readonly marked: boolean;
+}
+
+const withoutOverlapsWords = phrase("WITHOUT OVERLAPS");
+const periodWord = keyword("PERIOD");
+
+/**
+ * `( column [, …] [WITHOUT OVERLAPS] )` of `mark` `"WITHOUT OVERLAPS"`, `( column [, …] [, PERIOD
+ * column] )` of `"PERIOD"`. PERIOD is an unreserved key word: it marks a column only before another
+ * column name, so `period` alone is still a column name.
+ */
+export const markedColumnList = (
+  names: PostgresNames,
+  mark: "PERIOD" | "WITHOUT OVERLAPS",
+): Codec<MarkedColumns> => {
+  const periodLead = make<void>({
+    decode: (cursor) =>
+      Effect.gen(function* () {
+        const state = reader(cursor);
+        if (
+          (yield* take(state, periodWord)) === undefined ||
+          !(yield* peek(state, names.columnId))
+        ) {
+          return yield* Effect.fail(parseError(cursor, "PERIOD"));
+        }
+        return finish(state, undefined);
+      }),
+    encode: () => Effect.succeed("PERIOD"),
+  });
+  return make<MarkedColumns>({
+    decode: (cursor) =>
+      Effect.gen(function* () {
+        const state = reader((yield* openParen.decode(cursor)).next);
+        const columns: string[] = [yield* need(state, names.columnId)];
+        let marked = false;
+        while ((yield* take(state, comma)) !== undefined) {
+          if (mark === "PERIOD" && (yield* take(state, periodLead)) !== undefined) {
+            columns.push(yield* need(state, names.columnId));
+            marked = true;
+            break;
+          }
+          columns.push(yield* need(state, names.columnId));
+        }
+        if (
+          mark === "WITHOUT OVERLAPS" &&
+          (yield* take(state, withoutOverlapsWords)) !== undefined
+        ) {
+          marked = true;
+        }
+        yield* need(state, closeParen);
+        return finish(state, { columns, marked });
+      }),
+    encode: (value) =>
+      Effect.gen(function* () {
+        const listed = yield* nonEmpty(value.columns, "column");
+        // `WITHOUT OVERLAPS` on one column reads and is refused by replay, as PostgreSQL refuses it.
+        if (value.marked && mark === "PERIOD" && listed.length < 2) {
+          return yield* encodeError("PERIOD needs a column before it");
+        }
+        const parts: string[] = [];
+        for (const column of listed) {
+          parts.push(yield* names.columnId.encode(column));
+        }
+        const last = parts.length - 1;
+        if (value.marked) {
+          parts[last] =
+            mark === "PERIOD" ? `PERIOD ${parts[last]}` : `${parts[last]} WITHOUT OVERLAPS`;
+        }
+        return `(${parts.join(", ")})`;
+      }),
+  });
+};
 
 // Constraint attributes.
 
@@ -429,7 +492,18 @@ const actions: readonly (readonly [Codec<void>, ReferentialAction])[] = [
   [phrase("SET DEFAULT"), "SET DEFAULT"],
 ];
 
-const decodeAction = (state: Reader): Effect.Effect<ReferentialAction, ParseError> =>
+/**
+ * One referential action. `SET NULL` and `SET DEFAULT` of `ON DELETE` may list the referencing
+ * columns they apply to; PostgreSQL refuses a list on `ON UPDATE`.
+ */
+const decodeAction = (
+  names: PostgresNames,
+  state: Reader,
+  event: "DELETE" | "UPDATE",
+): Effect.Effect<
+  { readonly action: ReferentialAction; readonly columns?: readonly string[] },
+  ParseError
+> =>
   Effect.gen(function* () {
     for (const [codec, action] of actions) {
       if ((yield* take(state, codec)) !== undefined) {
@@ -437,9 +511,15 @@ const decodeAction = (state: Reader): Effect.Effect<ReferentialAction, ParseErro
           (action === "SET NULL" || action === "SET DEFAULT") &&
           (yield* peek(state, openParen))
         ) {
-          return yield* rejectAt(state.cursor, unsupported(`a column list after ${action}`));
+          if (event === "UPDATE") {
+            return yield* rejectAt(
+              state.cursor,
+              `${action} without a column list (a column list is only supported for ON DELETE actions)`,
+            );
+          }
+          return { action, columns: yield* needWrapped(state, columnList(names), "ActionColumns") };
         }
-        return action;
+        return { action };
       }
     }
     return yield* rejectAt(state.cursor, "NO ACTION, RESTRICT, CASCADE, SET NULL or SET DEFAULT");
@@ -490,6 +570,7 @@ const decodeReferenceParts = <Columns>(
       }
     }
     let deleteAction: ReferentialAction | undefined;
+    let deleteColumns: readonly string[] | undefined;
     let updateAction: ReferentialAction | undefined;
     while (true) {
       const start = state.cursor;
@@ -497,12 +578,14 @@ const decodeReferenceParts = <Columns>(
         if (deleteAction !== undefined) {
           return yield* rejectAt(start, "a single ON DELETE clause");
         }
-        deleteAction = yield* decodeAction(state);
+        const read = yield* decodeAction(names, state, "DELETE");
+        deleteAction = read.action;
+        deleteColumns = read.columns;
       } else if ((yield* take(state, onUpdate)) !== undefined) {
         if (updateAction !== undefined) {
           return yield* rejectAt(start, "a single ON UPDATE clause");
         }
-        updateAction = yield* decodeAction(state);
+        updateAction = (yield* decodeAction(names, state, "UPDATE")).action;
       } else {
         break;
       }
@@ -511,6 +594,7 @@ const decodeReferenceParts = <Columns>(
       ...(referenced === undefined ? {} : { columns: referenced.value }),
       ...(matchType === undefined ? {} : { match: matchType }),
       ...(deleteAction === undefined ? {} : { onDelete: deleteAction }),
+      ...(deleteColumns === undefined ? {} : { onDeleteColumns: deleteColumns }),
       ...(updateAction === undefined ? {} : { onUpdate: updateAction }),
       ...(target.schema === undefined ? {} : { schema: target.schema }),
       table: target.name,
@@ -530,11 +614,15 @@ export const encodeReferences = (
         ? { name: value.table }
         : { name: value.table, schema: value.schema },
     );
+    const deleteColumns =
+      value.onDeleteColumns === undefined
+        ? ""
+        : ` ${yield* columnList(names).encode(value.onDeleteColumns)}`;
     return [
       `REFERENCES ${target}`,
       columns === "" ? "" : ` ${columns}`,
       value.match === undefined ? "" : ` MATCH ${value.match}`,
-      value.onDelete === undefined ? "" : ` ON DELETE ${value.onDelete}`,
+      value.onDelete === undefined ? "" : ` ON DELETE ${value.onDelete}${deleteColumns}`,
       value.onUpdate === undefined ? "" : ` ON UPDATE ${value.onUpdate}`,
     ].join("");
   });

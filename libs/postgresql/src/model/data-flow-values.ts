@@ -694,7 +694,9 @@ const uniqueKeys = (
   const holds = (item: DatabaseTable["constraints"][number]) =>
     (item.kind === "PrimaryKey" || item.kind === "Unique") &&
     // A deferrable key may be violated until the commit.
-    item.properties["deferrable"] !== true;
+    item.properties["deferrable"] !== true &&
+    // A key WITHOUT OVERLAPS lets rows share its scalar columns: it is not unique on its columns.
+    item.properties["withoutOverlaps"] === undefined;
   return [
     ...table.columns.flatMap((column) => (column.constraints.some(holds) ? [[column.name]] : [])),
     ...table.constraints.filter(holds).map((item) => item.properties["columns"] as string[]),

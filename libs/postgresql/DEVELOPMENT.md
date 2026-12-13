@@ -3059,6 +3059,32 @@ PGT-05-5. `[CONSTRAINT name] EXCLUDE [USING method] (element WITH operator, …)
 
 **Breaking changes:** `TableConstraint` gains `ExcludeTableConstraint`; `ConstraintLexical` gains `indexTerm` and `indexPredicate`; `undeclaredIndexColumns` takes the column names; `termModel` and `termSyntax` of `model/indexes.ts` are exported as `indexTermModel` and `indexTermSyntax`; the `EXCLUDE` out-of-scope fixture and the `ADD EXCLUDE` rejections are removed.
 
+## Temporal keys, PERIOD foreign keys and ON DELETE column lists (ADR 0056 Decision 2.1, PGT-05-6)
+
+PGT-05-6. `UNIQUE | PRIMARY KEY (…, col WITHOUT OVERLAPS)`, `FOREIGN KEY (…, PERIOD col) REFERENCES t [(…, PERIOD refcol)]` and `ON DELETE SET NULL | SET DEFAULT (cols)` (`gram.y`: `opt_without_overlaps`, `optionalPeriodName`, `opt_column_list` of `key_action`). Checked natively on PostgreSQL 18.7.
+
+**Parse.** `markedColumnList` (`codecs/create-table/clauses.ts`) reads a key's column list with its mark; `PERIOD` and `WITHOUT` stay unreserved (`PERIOD` marks a column only before another column name). The AST keeps every column in `columns` and flags the last one: `withoutOverlaps?: true` on `UniqueTableConstraint` and `PrimaryKeyTableConstraint`, `period?: true` on `ForeignKeyTableConstraint` (its `referencedColumns` end in the period column too). `PERIOD` on one list only, `ON UPDATE SET NULL (…)` and an empty list are parse errors. `ReferenceClause` gains `onDeleteColumns?` (also in a column `REFERENCES`).
+
+**Model.** Keys: `withoutOverlaps` is the temporal column (the last of `columns`, which hold all). Foreign keys: `period: true` (the last column of each list), `onDeleteColumns` (a list as written, duplicates kept). Derived names use every column, as PostgreSQL does (`t_a_r_key`, `c_a_r_fkey`). A temporal key's index is GiST, so `WITH (…)` and `ALTER INDEX … SET (…)` are checked for `gist` (`keyMethod`, `model/index-properties.ts`, `model/alter-index.ts`). A rename follows `withoutOverlaps` and `onDeleteColumns`; `canonical.ts` carries all three in the physical set, so a change is a drop and an add.
+
+**Replay** (`model/temporal-keys.ts`, `model/alterations.ts`, `database.ts`), each with PostgreSQL's message and `IncompatibleChange` unless named:
+
+- fewer than two columns (42601); a last column that is not a range or multirange (42804), checked before the operator classes;
+- a scalar column without a GiST operator class (42704, `UndeclaredOperatorClass`): the built-in classes, else `btree_gist` declared before it;
+- a `PERIOD` foreign key needs a `WITHOUT OVERLAPS` key on its referenced columns, the period column being the key's (42830, `MissingReferencedKey`); with the list omitted, a primary key that is not one gives 42704 ("could not identify an overlaps operator");
+- a foreign key without `PERIOD` that references a temporal primary key is refused (42830, two messages: list omitted or written);
+- a `PERIOD` foreign key accepts `NO ACTION` only: any other `ON DELETE` or `ON UPDATE` action is 0A000;
+- the `ON DELETE SET` list names declared columns (42703, `UndeclaredColumn`) among the foreign key's (42P10).
+  `CREATE TABLE` checks the foreign key rules in `resolveReferences`, `ALTER TABLE` in `addedConstraintProblem`. A deferrable temporal key has the recheck trigger (`hasRecheckTrigger`, checked natively).
+
+**Data flow.** `uniqueKeys` skips a key with `withoutOverlaps`: rows may share its scalar columns, so a join on them is not a one-to-one match. `sideWrites` updates `onDeleteColumns` only for a delete; an update, or no list, writes every foreign key column. A `PERIOD` key has no action, so no side write. Costs are those of any key.
+
+**Known limits.** The type of the foreign key columns is not compared with the referenced ones (as for plain foreign keys), so PostgreSQL's 42804 "cannot be implemented" is left to the run. A key column retyped to a type without a GiST class is not rechecked. A deferrable referenced key is not refused. `parameters` are kept in code point order, so `WITH (fillfactor = 70, buffering = on)` is written back as `buffering` first, as for every key.
+
+**Native checks** (`tests/native/temporal-keys.ts`): 17 forms replayed, written back and compared with the whole catalog snapshot, which now reports `conperiod` (`period`) and `confdelsetcols` (`deleteSetColumns`); 23 refusals with PostgreSQL's code and message; the grammar errors. `tests/temporal-keys.test.ts` and `tests/data-flow.test.ts` cover the rest without a server. Fixture `migrations-driver-pending/temporal-keys` (applied natively up and down) waits for the driver's `inspect`, as `exclude-constraint` does.
+
+**Breaking changes:** `ReferenceClause`, `UniqueTableConstraint`, `PrimaryKeyTableConstraint` and `ForeignKeyTableConstraint` gain the fields above; `columnList` no longer refuses `PERIOD` and `WITHOUT OVERLAPS` (the key codecs use `markedColumnList`); `ForeignKeyReference` gains `onDeleteColumns` and `period`; the `set-null-columns` out-of-scope fixture and the `PERIOD`, `WITHOUT OVERLAPS` and column-list rejections are removed.
+
 ## Parser speed budget (PostgreSQL queries roadmap, ADR 0054)
 
 Baseline of the [PostgreSQL queries roadmap](../../docs/roadmaps/postgresql-queries.md), from

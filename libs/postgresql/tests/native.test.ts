@@ -94,6 +94,7 @@ import {
 import { setSchemaTests } from "./native/set-schema.ts";
 import { tablePropertiesTests } from "./native/table-properties.ts";
 import { tailRecreationTests } from "./native/tail-recreation.ts";
+import { temporalKeyTests } from "./native/temporal-keys.ts";
 import { triggerStateTests } from "./native/trigger-state.ts";
 import { truncateTests } from "./native/truncate.ts";
 import { viewWriteTests } from "./native/view-writes.ts";
@@ -1919,6 +1920,7 @@ triggerStateTests(native, server);
 constraintValidityTests(native, server);
 constraintIndexParametersTests(native, server);
 excludeTests(native, server);
+temporalKeyTests(native, server);
 identityOptionsTests(native, server);
 alterTableActionsTests(native, server);
 alterTableIndexPropertiesTests(native, server);

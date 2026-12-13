@@ -303,7 +303,12 @@ const applyAction = (
         tablespace: action.tablespace === defaultTablespace ? undefined : action.tablespace,
       };
     case "SetParameters": {
-      const method = found.kind === "plain" ? found.index.options?.[methodOption] : undefined;
+      const method =
+        found.kind === "plain"
+          ? found.index.options?.[methodOption]
+          : found.constraint.constraint?.properties["withoutOverlaps"] === undefined
+            ? undefined
+            : "gist";
       // A `toast.` item is read and ignored: an index has no TOAST table (checked natively).
       const foreign = action.parameters.find(
         (item) => item.namespace !== undefined && item.namespace !== "toast",

@@ -96,7 +96,8 @@ const tableIndexesOf = (state: Structure, table: DatabaseTable): readonly TableI
               ? (listed as string[])
               : []
             : [item.column],
-        method: "btree",
+        // The index of a key WITHOUT OVERLAPS is a GiST index.
+        method: constraint.properties["withoutOverlaps"] === undefined ? "btree" : "gist",
         name: item.name,
         partial: false,
         unique: true,
