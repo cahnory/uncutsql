@@ -62,25 +62,178 @@ test("SEQUENCE NAME parses in CREATE TABLE, ADD COLUMN and ADD GENERATED, and pr
   );
 });
 
-test("a schema-qualified SEQUENCE NAME, LOGGED and UNLOGGED are not supported yet", () => {
-  for (const [option, what] of [
-    ["SEQUENCE NAME s.x", "a schema-qualified SEQUENCE NAME"],
-    ["LOGGED", "the LOGGED identity option"],
-    ["UNLOGGED", "the UNLOGGED identity option"],
-  ] as const) {
+test("a schema-qualified SEQUENCE NAME, LOGGED and UNLOGGED parse and print canonically", () => {
+  for (const option of ["SEQUENCE NAME s.x", 'SEQUENCE NAME "S"."X y"', "LOGGED", "UNLOGGED"]) {
     for (const sql of [
       `CREATE TABLE t (a int ${identity} (${option}))`,
       `ALTER TABLE t ADD COLUMN a int ${identity} (${option})`,
       `ALTER TABLE t ALTER a ADD ${identity} (${option})`,
     ]) {
-      assert.ok(failure(sql).includes(`(${what} is not supported yet)`), sql);
+      roundTrip(`${sql};`, `(${option})`);
     }
   }
-  assert.ok(
-    failure(`CREATE TABLE t (a int ${identity} (SEQUENCE NAME a SEQUENCE NAME b))`).includes(
-      "without conflicting or redundant",
+  const [create] = Effect.runSync(
+    dialect.parse(`CREATE TABLE t (a int ${identity} (SEQUENCE NAME s.x UNLOGGED))`),
+  ) as unknown as readonly {
+    elements: readonly { constraints: readonly { options: unknown }[] }[];
+  }[];
+  assert.deepEqual(create?.elements[0]?.constraints[0]?.options, [
+    { _tag: "SequenceName", name: "x", schema: "s" },
+    { _tag: "Persistence", unlogged: true },
+  ]);
+  for (const sql of [
+    `CREATE TABLE t (a int ${identity} (SEQUENCE NAME a SEQUENCE NAME b))`,
+    `CREATE TABLE t (a int ${identity} (LOGGED UNLOGGED))`,
+    `CREATE TABLE t (a int ${identity} (UNLOGGED UNLOGGED))`,
+    `ALTER TABLE t ALTER a SET LOGGED SET UNLOGGED`,
+  ]) {
+    assert.ok(failure(sql).includes("without conflicting or redundant"), sql);
+  }
+});
+
+test("ALTER COLUMN SET LOGGED and SET UNLOGGED parse, print, and are refused by replay as PostgreSQL refuses them", () => {
+  roundTrip("ALTER TABLE t ALTER c SET LOGGED;", "ALTER c SET LOGGED");
+  roundTrip("ALTER TABLE t ALTER c SET UNLOGGED SET INCREMENT BY 2;", "SET UNLOGGED SET INCREMENT");
+  for (const option of ["LOGGED", "UNLOGGED"]) {
+    const found = diagnostics(
+      `CREATE TABLE t (a int ${identity});\nALTER TABLE t ALTER a SET ${option};`,
+    );
+    assert.deepEqual(
+      found.map((item) => item.code),
+      ["IncompatibleChange"],
+    );
+    assert.ok(found[0]?.message.includes(`option "${option.toLowerCase()}" not recognized`));
+  }
+});
+
+/** The identity properties of column `column` of table `table`. */
+const identityOf = (sql: string, table: string, column: string) =>
+  model(sql)
+    .tables.find((item) => item.name === table)
+    ?.columns.find((item) => item.name === column)
+    ?.constraints.find((item) => item.kind === "Identity")?.properties;
+
+test("sequencePersistence is absent when it equals the table's persistence", () => {
+  const persistence = (sql: string, table = "t", column = "a") =>
+    identityOf(sql, table, column)?.["sequencePersistence"];
+  assert.equal(persistence(`CREATE TABLE t (a int ${identity} (UNLOGGED))`), "unlogged");
+  assert.equal(persistence(`CREATE TABLE t (a int ${identity} (LOGGED))`), undefined);
+  assert.equal(persistence(`CREATE UNLOGGED TABLE t (a int ${identity})`), undefined);
+  assert.equal(persistence(`CREATE UNLOGGED TABLE t (a int ${identity} (UNLOGGED))`), undefined);
+  assert.equal(persistence(`CREATE UNLOGGED TABLE t (a int ${identity} (LOGGED))`), "logged");
+  const add = (table: string, column: string, option: string) =>
+    persistence(`${table};\nALTER TABLE t ADD COLUMN b int ${identity} (${option});`, "t", column);
+  assert.equal(add("CREATE TABLE t (a int)", "b", "UNLOGGED"), "unlogged");
+  assert.equal(add("CREATE UNLOGGED TABLE t (a int)", "b", "UNLOGGED"), undefined);
+  assert.equal(add("CREATE UNLOGGED TABLE t (a int)", "b", "LOGGED"), "logged");
+  assert.equal(
+    persistence(
+      `CREATE UNLOGGED TABLE t (a int NOT NULL);\nALTER TABLE t ALTER a ADD ${identity} (LOGGED);`,
     ),
+    "logged",
   );
+  assert.equal(
+    persistence(
+      `CREATE TABLE t (a int NOT NULL);\nALTER TABLE t ALTER a ADD ${identity} (LOGGED);`,
+    ),
+    undefined,
+  );
+});
+
+test("ALTER TABLE SET LOGGED and SET UNLOGGED remove the identities' sequencePersistence", () => {
+  const persistence = (sql: string, column = "a") =>
+    identityOf(sql, "t", column)?.["sequencePersistence"];
+  const base = `CREATE TABLE t (a int ${identity} (UNLOGGED), b int ${identity})`;
+  assert.equal(persistence(`${base};\nALTER TABLE t SET UNLOGGED;`), undefined);
+  assert.equal(persistence(`${base};\nALTER TABLE t SET UNLOGGED;`, "b"), undefined);
+  assert.equal(persistence(`${base};\nALTER TABLE t SET LOGGED;`), "unlogged");
+  // A change of persistence is needed: SET LOGGED of a logged table leaves the sequences alone.
+  assert.equal(
+    persistence(`${base};\nALTER TABLE t SET UNLOGGED;\nALTER TABLE t SET LOGGED;`),
+    undefined,
+  );
+  // A column added by the same statement keeps the persistence the table had.
+  const added = `CREATE TABLE t (x int);\nALTER TABLE t ADD COLUMN a int ${identity}, SET UNLOGGED;`;
+  assert.equal(persistence(added), "logged");
+  assert.equal(
+    persistence(
+      `CREATE TABLE t (x int);\nALTER TABLE t ADD COLUMN a int ${identity} (UNLOGGED), SET UNLOGGED;`,
+    ),
+    undefined,
+  );
+  assert.equal(
+    persistence(
+      `CREATE UNLOGGED TABLE t (x int);\nALTER TABLE t SET LOGGED, ADD COLUMN a int ${identity};`,
+    ),
+    "unlogged",
+  );
+  // ADD GENERATED is linked before the change: the sequence follows the table.
+  assert.equal(
+    persistence(
+      `CREATE TABLE t (a int NOT NULL);\nALTER TABLE t ALTER a ADD ${identity} (LOGGED), SET UNLOGGED;`,
+    ),
+    undefined,
+  );
+  // SET of an identity keeps the persistence.
+  assert.equal(persistence(`${base};\nALTER TABLE t ALTER a SET INCREMENT BY 3;`), "unlogged");
+});
+
+test("a qualified SEQUENCE NAME in the table's schema is the unqualified name; another schema is SequenceOwnerSchema", () => {
+  assert.equal(
+    recorded(`CREATE TABLE public.t (a int ${identity} (SEQUENCE NAME public.n))`, "t", "a"),
+    "n",
+  );
+  assert.equal(
+    recorded(`CREATE TABLE public.t (a int ${identity} (SEQUENCE NAME public.t_a_seq))`, "t", "a"),
+    undefined,
+  );
+  assert.equal(
+    recorded(
+      `CREATE TABLE t (a int NOT NULL);\nALTER TABLE t ADD COLUMN b int ${identity} (SEQUENCE NAME public.n);\nALTER TABLE t ALTER a ADD ${identity} (SEQUENCE NAME public.m);`,
+      "t",
+      "a",
+    ),
+    "m",
+  );
+  const setup = "CREATE SCHEMA s;\nCREATE TABLE t (a int NOT NULL);\n";
+  for (const sql of [
+    `CREATE SCHEMA s;\nCREATE TABLE t (a int ${identity} (SEQUENCE NAME s.n));`,
+    `${setup}ALTER TABLE t ADD COLUMN b int ${identity} (SEQUENCE NAME s.n);`,
+    `${setup}ALTER TABLE t ALTER a ADD ${identity} (SEQUENCE NAME s.n);`,
+  ]) {
+    const found = diagnostics(sql);
+    assert.deepEqual(
+      found.map((item) => item.code),
+      ["SequenceOwnerSchema"],
+      sql,
+    );
+    assert.ok(found[0]?.message.includes('relation "s.t" does not exist'), found[0]?.message);
+  }
+});
+
+test("a temporary table refuses the identity LOGGED and UNLOGGED options as PostgreSQL does", () => {
+  for (const option of ["LOGGED", "UNLOGGED"]) {
+    const found = diagnostics(`CREATE TEMP TABLE t (a int ${identity} (${option}))`);
+    assert.deepEqual(
+      found.map((item) => item.code),
+      ["InvalidTemporaryTable"],
+    );
+    assert.ok(found[0]?.message.includes("cannot set logged status of a temporary sequence"));
+  }
+});
+
+test("fromDatabaseSchema writes the identity's LOGGED and UNLOGGED, and a new identity in generate has them", () => {
+  const found = scripts(
+    "CREATE TABLE t (a int NOT NULL);",
+    `CREATE TABLE t (a int NOT NULL, b int ${identity} (UNLOGGED));`,
+  );
+  assert.ok(found.up.includes("(UNLOGGED)"), found.up);
+  const created = scripts("", `CREATE TABLE t (a int ${identity} (SEQUENCE NAME an UNLOGGED));`);
+  assert.ok(created.up.includes("SEQUENCE NAME an UNLOGGED"), created.up);
+  const logged = scripts("", `CREATE UNLOGGED TABLE t (a int ${identity} (LOGGED));`);
+  assert.ok(logged.up.includes("LOGGED"), logged.up);
+  const plain = scripts("", `CREATE UNLOGGED TABLE t (a int ${identity});`);
+  assert.ok(!plain.up.includes(`${identity} (`), plain.up);
 });
 
 test("RESTART and several changes are AlterIdentityChange entries in written order", () => {
@@ -111,7 +264,6 @@ test("RESTART and several changes are AlterIdentityChange entries in written ord
     "SET RESTART",
     "RESTART SET GENERATED ALWAYS SET GENERATED BY DEFAULT",
     "SET SEQUENCE NAME a SET SEQUENCE NAME b",
-    "SET LOGGED",
   ]) {
     failure(`ALTER TABLE t ALTER c ${bad}`);
   }

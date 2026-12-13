@@ -81,12 +81,14 @@ const queries = {
   identitySequences: `
     SELECT n.nspname AS schema, c.relname AS "table", a.attname AS "column",
       s.seqtypid::regtype::text AS type, s.seqstart AS start, s.seqincrement AS increment,
-      s.seqmin AS min, s.seqmax AS max, s.seqcache AS cache, s.seqcycle AS cycle
+      s.seqmin AS min, s.seqmax AS max, s.seqcache AS cache, s.seqcycle AS cycle,
+      sc.relpersistence AS persistence
     FROM pg_attribute a
     JOIN pg_class c ON c.oid = a.attrelid
     JOIN pg_namespace n ON n.oid = c.relnamespace
     JOIN pg_sequence s ON s.seqrelid =
       pg_get_serial_sequence(format('%I.%I', n.nspname, c.relname), a.attname)::regclass
+    JOIN pg_class sc ON sc.oid = s.seqrelid
     WHERE a.attidentity <> '' AND NOT a.attisdropped AND ${userSchema("n.nspname")}
     ORDER BY 1, 2, 3`,
   indexes: `

@@ -748,37 +748,28 @@ const rejectedSequenceOptions: readonly (readonly [Codec<void>, string])[] = [
   [phrase("OWNED BY"), "OWNED BY"],
 ];
 
-/** `LOGGED` and `UNLOGGED` wait for the user's decision (ADR 0056 Decision 2.9). */
-const persistenceOptions: readonly (readonly [Codec<void>, string])[] = [
-  [keyword("LOGGED"), "the LOGGED identity option"],
-  [keyword("UNLOGGED"), "the UNLOGGED identity option"],
-];
-
+const loggedWord = keyword("LOGGED");
+const unloggedWord = keyword("UNLOGGED");
 const sequenceNameWords = phrase("SEQUENCE NAME");
 
 /**
- * Reads `SEQUENCE NAME name` or an identity sequence option, or `undefined` when none starts here.
- * A schema-qualified name and `LOGGED` and `UNLOGGED` are refused as not supported yet.
+ * Reads `SEQUENCE NAME [schema.]name`, `LOGGED`, `UNLOGGED` or an identity sequence option, or
+ * `undefined` when none starts here.
  */
 export const decodeIdentityOption = (
   names: PostgresNames,
   state: Reader,
 ): Effect.Effect<IdentityOption | undefined, ParseError> =>
   Effect.gen(function* () {
-    for (const [codec, what] of persistenceOptions) {
-      if (yield* peek(state, codec)) {
-        return yield* rejectAt(state.cursor, `supported syntax (${what} is not supported yet)`);
-      }
+    if ((yield* take(state, loggedWord)) !== undefined) {
+      return { _tag: "Persistence", unlogged: false };
+    }
+    if ((yield* take(state, unloggedWord)) !== undefined) {
+      return { _tag: "Persistence", unlogged: true };
     }
     if ((yield* take(state, sequenceNameWords)) !== undefined) {
-      const name = yield* need(state, names.columnId);
-      if (yield* peek(state, dot)) {
-        return yield* rejectAt(
-          state.cursor,
-          "supported syntax (a schema-qualified SEQUENCE NAME is not supported yet)",
-        );
-      }
-      return { _tag: "SequenceName", name };
+      const { name, schema } = yield* decodeQualifiedName(names, state);
+      return { _tag: "SequenceName", name, ...(schema === undefined ? {} : { schema }) };
     }
     return yield* decodeSequenceOption(state, rejectedSequenceOptions);
   });
@@ -856,12 +847,26 @@ export const encodeIdentityOption = (
   option: IdentityOption,
 ): Effect.Effect<string, EncodeError> =>
   option._tag === "SequenceName"
-    ? Effect.map(names.columnId.encode(option.name), (name) => `SEQUENCE NAME ${name}`)
-    : encodeSequenceOption(option);
+    ? Effect.map(
+        encodeQualifiedName(names, {
+          name: option.name,
+          ...(option.schema === undefined ? {} : { schema: option.schema }),
+        }),
+        (name) => `SEQUENCE NAME ${name}`,
+      )
+    : option._tag === "Persistence"
+      ? Effect.succeed(option.unlogged ? "UNLOGGED" : "LOGGED")
+      : encodeSequenceOption(option);
 
-/** The group of an identity option: `SEQUENCE NAME` is its own group. */
-export const identityOptionGroup = (option: IdentityOption): OptionGroup | "name" =>
-  option._tag === "SequenceName" ? "name" : sequenceOptionGroup(option);
+/** The group of an identity option: `SEQUENCE NAME` and `LOGGED | UNLOGGED` are one group each. */
+export const identityOptionGroup = (
+  option: IdentityOption,
+): OptionGroup | "name" | "persistence" =>
+  option._tag === "SequenceName"
+    ? "name"
+    : option._tag === "Persistence"
+      ? "persistence"
+      : sequenceOptionGroup(option);
 
 /** `( option … )`: at least one option, each kind at most once, without commas. */
 export const identityOptions = (names: PostgresNames): Codec<readonly IdentityOption[]> =>
@@ -870,7 +875,7 @@ export const identityOptions = (names: PostgresNames): Codec<readonly IdentityOp
       Effect.gen(function* () {
         const state = reader((yield* openParen.decode(cursor)).next);
         const options: IdentityOption[] = [];
-        const groups = new Set<OptionGroup | "name">();
+        const groups = new Set<ReturnType<typeof identityOptionGroup>>();
         while (true) {
           const at = state.cursor;
           const option = yield* decodeIdentityOption(names, state);

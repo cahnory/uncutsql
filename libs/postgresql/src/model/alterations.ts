@@ -39,6 +39,7 @@ import {
   notNullName,
   primaryKeyColumns,
   sequenceNameProperty,
+  sequencePersistenceProperty,
   tableConstraintNames,
 } from "../migration/names.ts";
 import type { NamedConstraint } from "../migration/names.ts";
@@ -76,7 +77,7 @@ import { dependsOnOption, includeOption, nullsNotDistinctOption, termColumn } fr
 import { isDefaultOperatorClass } from "./operator-classes.ts";
 import type { ColumnsOf, Entry } from "./scopes.ts";
 import { canonicalSequenceValues, sequenceProperties } from "./sequences.ts";
-import { parametersOption, tablespaceOption } from "./table-options.ts";
+import { parametersOption, tablespaceOption, unloggedOption } from "./table-options.ts";
 import { isTemporalKey, periodActionProblem, periodReferenceProblem } from "./temporal-keys.ts";
 import {
   actionTriggersKey,
@@ -931,21 +932,71 @@ export const renameIdentitySequence = (
   return undefined;
 };
 
-/** The identity `constraint` of column `column` of `table`, without a sequence name that is derived. */
-export const withoutDerivedSequenceName = (
+/**
+ * The identity `constraint` of column `column` of `table` as the model holds it: without a
+ * sequence name that is derived, and without a sequence persistence that is the table's own
+ * (`unlogged`: the table's persistence when the identity is created, ADR 0056 Decision 2.9).
+ */
+export const identityInTable = (
   constraint: Constraint,
   table: string,
   column: string,
+  unlogged: boolean,
 ): Constraint => {
-  if (
-    constraint.kind !== "Identity" ||
-    constraint.properties[sequenceNameProperty] !== identitySequenceName(table, column)
-  ) {
+  if (constraint.kind !== "Identity") {
     return constraint;
   }
-  const { [sequenceNameProperty]: _derived, ...rest } = constraint.properties;
-  return { ...constraint, properties: rest };
+  const {
+    [sequenceNameProperty]: name,
+    [sequencePersistenceProperty]: persistence,
+    ...rest
+  } = constraint.properties;
+  return {
+    ...constraint,
+    properties: {
+      ...rest,
+      ...(name === undefined || name === identitySequenceName(table, column)
+        ? {}
+        : { [sequenceNameProperty]: name }),
+      ...(persistence === undefined || persistence === (unlogged ? "unlogged" : "logged")
+        ? {}
+        : { [sequencePersistenceProperty]: persistence }),
+    },
+  };
 };
+
+/**
+ * The table after `ALTER TABLE … SET LOGGED | UNLOGGED` that changes its persistence to
+ * `unlogged`: every sequence the table owns takes it, so the identities lose their own. The
+ * identities of `created` columns (`ADD COLUMN` in the same statement, whose sequence PostgreSQL
+ * links after the change) keep the persistence the table had, checked natively.
+ */
+export const identitiesAfterPersistence = (
+  table: DatabaseTable,
+  created: ReadonlySet<string>,
+  unlogged: boolean,
+): DatabaseTable => ({
+  ...table,
+  columns: table.columns.map((column) => ({
+    ...column,
+    constraints: column.constraints.map((item) => {
+      if (item.kind !== "Identity") {
+        return item;
+      }
+      const { [sequencePersistenceProperty]: own, ...rest } = item.properties;
+      const kept = created.has(column.name)
+        ? (own ?? (unlogged ? "logged" : "unlogged"))
+        : undefined;
+      return {
+        ...item,
+        properties:
+          kept === undefined || kept === (unlogged ? "unlogged" : "logged")
+            ? rest
+            : { ...rest, [sequencePersistenceProperty]: kept },
+      };
+    }),
+  })),
+});
 
 /**
  * The refusal when the sequence name that identity column `columns` of `table` write is a
@@ -2009,7 +2060,13 @@ const changedIdentity = (
   dataType: DatabaseColumn["dataType"],
   changes: readonly AlterIdentityChange[],
 ): Constraint => {
-  const { generation, name, [sequenceNameProperty]: record, ...written } = properties(identity);
+  const {
+    generation,
+    name,
+    [sequenceNameProperty]: record,
+    [sequencePersistenceProperty]: persistence,
+    ...written
+  } = properties(identity);
   const resolved = identitySequence(written as Record<string, SchemaValue>, dataType);
   const values: Record<string, SchemaValue> =
     resolved === undefined
@@ -2029,7 +2086,11 @@ const changedIdentity = (
       nextGeneration = change.generation;
       continue;
     }
-    if (change._tag === "Restart" || change._tag === "SequenceName") {
+    if (
+      change._tag === "Restart" ||
+      change._tag === "SequenceName" ||
+      change._tag === "Persistence"
+    ) {
       continue;
     }
     if (change._tag === "NoMinValue") {
@@ -2046,6 +2107,9 @@ const changedIdentity = (
     properties: {
       ...(name === undefined ? {} : { name: name as SchemaValue }),
       ...(record === undefined ? {} : { [sequenceNameProperty]: record as SchemaValue }),
+      ...(persistence === undefined
+        ? {}
+        : { [sequencePersistenceProperty]: persistence as SchemaValue }),
       generation: nextGeneration as SchemaValue,
       ...canonicalSequenceValues(
         { ...values, ...sequenceProperties(options) },
@@ -2178,7 +2242,12 @@ const alteredColumn = (
         ...column,
         constraints: [
           ...column.constraints,
-          withoutDerivedSequenceName(change.constraint, table.name, name),
+          identityInTable(
+            change.constraint,
+            table.name,
+            name,
+            table.options?.[unloggedOption] === true,
+          ),
         ],
       };
       return (
@@ -2190,11 +2259,21 @@ const alteredColumn = (
       );
     }
     case "SetIdentity":
-      // PostgreSQL's parser takes `SET SEQUENCE NAME`; the sequence code refuses it (42601).
-      if (identity !== undefined && change.changes.some((item) => item._tag === "SequenceName")) {
-        return refusal("IncompatibleChange", "invalid sequence option SEQUENCE NAME", {
-          column: name,
-        });
+      // PostgreSQL's parser takes `SET SEQUENCE NAME`, `SET LOGGED` and `SET UNLOGGED`; the
+      // sequence code refuses them (42601 and XX000).
+      if (identity !== undefined) {
+        const refused = change.changes.find(
+          (item) => item._tag === "SequenceName" || item._tag === "Persistence",
+        );
+        if (refused !== undefined) {
+          return refusal(
+            "IncompatibleChange",
+            refused._tag === "SequenceName"
+              ? "invalid sequence option SEQUENCE NAME"
+              : `option "${refused.unlogged ? "unlogged" : "logged"}" not recognized`,
+            { column: name },
+          );
+        }
       }
       if (identity === undefined) {
         return incompatible("is not an identity column");

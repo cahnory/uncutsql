@@ -170,6 +170,12 @@ export const identitySequenceName = (table: string, column: string): string =>
  */
 export const sequenceNameProperty = "sequenceName";
 
+/**
+ * The property of an `Identity` constraint that holds its sequence's persistence (`"logged"` or
+ * `"unlogged"`) when it differs from the table's (ADR 0056 Decision 2.9).
+ */
+export const sequencePersistenceProperty = "sequencePersistence";
+
 /** The sequence of each identity column of `tables`, under the name it has. */
 export const identitySequences = (tables: Iterable<DatabaseTable>) =>
   [...tables].flatMap((table) =>

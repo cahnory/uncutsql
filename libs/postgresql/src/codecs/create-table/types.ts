@@ -83,10 +83,14 @@ export type SequenceOption =
   | { readonly _tag: "Cache"; readonly value: string }
   | { readonly _tag: "Cycle"; readonly cycle: boolean };
 
-/** An identity option: a sequence option or `SEQUENCE NAME name` (unqualified, ADR 0056 2.9). */
+/**
+ * An identity option: a sequence option, `SEQUENCE NAME [schema.]name` or `LOGGED | UNLOGGED`
+ * (ADR 0056 2.9).
+ */
 export type IdentityOption =
   | SequenceOption
-  | { readonly _tag: "SequenceName"; readonly name: string };
+  | { readonly _tag: "SequenceName"; readonly name: string; readonly schema?: string }
+  | { readonly _tag: "Persistence"; readonly unlogged: boolean };
 
 /** `GENERATED ALWAYS | BY DEFAULT AS IDENTITY [(option …)]`. */
 export interface IdentityColumnConstraint extends ConstraintName {

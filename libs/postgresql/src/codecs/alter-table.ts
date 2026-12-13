@@ -498,11 +498,13 @@ const identityStarts = [
   "CYCLE",
   "GENERATED",
   "INCREMENT",
+  "LOGGED",
   "MAXVALUE",
   "MINVALUE",
   "NO",
   "SEQUENCE",
   "START",
+  "UNLOGGED",
 ];
 
 /** The accepted `ALTER COLUMN` action that the words after the column start, if any. */

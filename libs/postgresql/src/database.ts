@@ -133,6 +133,8 @@ import {
   dropTables,
   dropTrigger,
   dropView,
+  identitiesAfterPersistence,
+  identityInTable,
   identityNameProblem,
   missingColumn,
   missingConstraint,
@@ -146,7 +148,6 @@ import {
   setConstraintInheritance,
   setTriggerState,
   validateConstraint,
-  withoutDerivedSequenceName,
 } from "./model/alterations.ts";
 import type { ColumnAlteration, Refusal } from "./model/alterations.ts";
 import { definedEntries } from "./model/column-properties.ts";
@@ -568,6 +569,22 @@ const tableModel = (
             report(problem.code, `Column ${element.name}: ${problem.message}`, problem.column);
           }
         }
+        if (constraint._tag === "Identity") {
+          // PostgreSQL looks the table up in the schema of a qualified sequence name.
+          const other = constraint.options?.find(
+            (option) =>
+              option._tag === "SequenceName" &&
+              option.schema !== undefined &&
+              option.schema !== identity.schema,
+          );
+          if (other?._tag === "SequenceName") {
+            report(
+              "SequenceOwnerSchema",
+              `Column ${element.name}: relation "${other.schema}.${identity.name}" does not exist: SEQUENCE NAME ${other.schema}.${other.name} is in another schema than table ${identity.schema}.${identity.name}, and an identity sequence is in its table's schema`,
+              element.name,
+            );
+          }
+        }
         const model = columnConstraintModel(constraint);
         if (constraint._tag === "Default") {
           return hooks.resolveDefault(model, element.name);
@@ -614,7 +631,7 @@ const tableModel = (
     }
     columns.push({
       constraints: columnConstraints.map((item) =>
-        withoutDerivedSequenceName(item, identity.name, element.name),
+        identityInTable(item, identity.name, element.name, statement.unlogged === true),
       ),
       dataType: Result.isSuccess(dataType) ? dataType.success : null,
       key: element.name,
@@ -2214,13 +2231,14 @@ const replay = (
       const key = tableKey(target);
       const name = action.column.name;
       /** The column as a one-column `CREATE TABLE` models it. */
-      const build = () =>
+      const build = (unlogged: boolean) =>
         tableModel(
           {
             _tag: "CreateTable",
             elements: [action.column],
             ifNotExists: false,
             name: statement.table,
+            ...(unlogged ? { unlogged: true } : {}),
             ...(statement.schema === undefined ? {} : { schema: statement.schema }),
           },
           target,
@@ -2241,7 +2259,7 @@ const replay = (
         const existing = table.columns.find((column) => column.name === name);
         if (existing !== undefined && action.ifNotExists === true) {
           const label = `${target.schema}.${target.name}`;
-          const { table: added } = build();
+          const { table: added } = build(table.options?.[unloggedOption] === true);
           if (!sameDeclaration(existing, added.columns[0])) {
             report(
               target,
@@ -2260,7 +2278,7 @@ const replay = (
           });
           return;
         }
-        const { serials, table: added } = build();
+        const { serials, table: added } = build(table.options?.[unloggedOption] === true);
         uses.foreignKeys(added);
         const column = added.columns[0]!;
         const next = { ...table, columns: [...table.columns, column] };
@@ -2346,7 +2364,22 @@ const replay = (
           };
           break;
         }
-        case "AddIdentity":
+        case "AddIdentity": {
+          const other = action.options?.find(
+            (option) =>
+              option._tag === "SequenceName" &&
+              option.schema !== undefined &&
+              option.schema !== target.schema,
+          );
+          if (other?._tag === "SequenceName") {
+            report(
+              target,
+              "SequenceOwnerSchema",
+              `Column ${name}: relation "${other.schema}.${target.name}" does not exist: SEQUENCE NAME ${other.schema}.${other.name} is in another schema than table ${target.schema}.${target.name}, and an identity sequence is in its table's schema`,
+              name,
+            );
+            return;
+          }
           change = {
             _tag: action._tag,
             constraint: columnConstraintModel({
@@ -2356,6 +2389,7 @@ const replay = (
             }),
           };
           break;
+        }
         case "SetIdentity":
           change = { _tag: action._tag, changes: action.changes };
           break;
@@ -2615,7 +2649,23 @@ const replay = (
         refused(target, verb, { code: "IncompatibleChange", reason: next.refusal });
         return;
       }
-      relations.set(tableKey(target), { ...table, options: next.options });
+      // A change of persistence gives the sequences the table owns its new one (ADR 0056 2.9).
+      const unlogged = action._tag === "SetPersistence" && action.persistence === "UNLOGGED";
+      const changesPersistence =
+        action._tag === "SetPersistence" && unlogged !== (table.options?.[unloggedOption] === true);
+      const created = new Set(
+        changesPersistence
+          ? statement.actions.flatMap((item) =>
+              item._tag === "AddColumn" ? [item.column.name] : [],
+            )
+          : [],
+      );
+      relations.set(
+        tableKey(target),
+        changesPersistence
+          ? identitiesAfterPersistence({ ...table, options: next.options }, created, unlogged)
+          : { ...table, options: next.options },
+      );
     };
     /** `ALTER TABLE ALL IN TABLESPACE … SET TABLESPACE …`: the matching tables move. */
     const moveAllTables = (statement: AlterTableMoveAll) => {
@@ -3228,6 +3278,23 @@ const replay = (
           temporalKeyProblems: temporalKeyProblemsOf,
         },
       );
+      for (const element of definition.elements) {
+        if (
+          element._tag === "ColumnDefinition" &&
+          element.constraints.some(
+            (item) =>
+              item._tag === "Identity" &&
+              item.options?.some((option) => option._tag === "Persistence"),
+          )
+        ) {
+          report(
+            identity,
+            "InvalidTemporaryTable",
+            `Column ${element.name}: cannot set logged status of a temporary sequence`,
+            element.name,
+          );
+        }
+      }
       const properties = tableOptionsOf(definition);
       if ("refusal" in properties) {
         report(identity, "IncompatibleChange", `CREATE TABLE ${label}: ${properties.refusal}`);

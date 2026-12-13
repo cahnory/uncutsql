@@ -2864,13 +2864,15 @@ fixtures `storage.sql` and `compression.sql` are gone.
 
 ## Identity options (ADR 0056 Decisions 2.5 and 2.9, PGT-04)
 
-PGT-04-4. `SEQUENCE NAME`, `RESTART` and several identity changes in one `ALTER COLUMN`. `LOGGED`,
-`UNLOGGED` and a schema-qualified `SEQUENCE NAME` are still parse errors that say `… is not supported
-yet`. ADR 0056 Decision 2.9 (corrected 2026-12-13) models them: `sequencePersistence` on the `Identity`
-entry, `unlogged` on other sequences, no identity sequence schema, and `ALTER SEQUENCE … SET LOGGED |
-UNLOGGED | SET SCHEMA` brought forward (PGT-04-9 to PGT-04-12).
+PGT-04-4. `SEQUENCE NAME`, `RESTART` and several identity changes in one `ALTER COLUMN`. PGT-04-9
+adds the identity `LOGGED` and `UNLOGGED` options and a schema-qualified `SEQUENCE NAME`, as ADR 0056
+Decision 2.9 (corrected 2026-12-13) models them: `sequencePersistence` on the `Identity` entry,
+`unlogged` on other sequences, no identity sequence schema. In-place changes of a kept identity's
+persistence and `ALTER SEQUENCE … SET LOGGED | UNLOGGED | SET SCHEMA` follow (PGT-04-10 to PGT-04-12).
 
-**Parse.** `IdentityOption` is a `SequenceOption` or `{ _tag: "SequenceName", name }`; the options of
+**Parse.** `IdentityOption` is a `SequenceOption`, `{ _tag: "SequenceName", name, schema? }` or
+`{ _tag: "Persistence", unlogged }` (`LOGGED | UNLOGGED`, one group, so both in one list is `conflicting
+or redundant options`); the options of
 `GENERATED … AS IDENTITY ( … )` in `CREATE TABLE`, `ADD COLUMN` and `ALTER COLUMN … ADD GENERATED` are
 `IdentityOption`s, at most one per group. `AlterIdentityChange` is `Generation`, an `IdentityOption` or
 `{ _tag: "Restart", value?, withKeyword? }` (the optional `WITH` is kept as written, as `columnKeyword`
@@ -2879,10 +2881,20 @@ is). An `ALTER COLUMN` holds one or more changes in written order (`SET GENERATE
 `alter_identity_column_option_list` requires. `SET RESTART` is a PostgreSQL error (`sequence option
 "restart" not supported here`) and stays a parse error here. `SET SEQUENCE NAME x` parses and replay
 refuses it with `IncompatibleChange` and PostgreSQL's text, `invalid sequence option SEQUENCE NAME`
-(42601).
+(42601). `SET LOGGED` and `SET UNLOGGED` of a column parse and are refused as `IncompatibleChange` with
+`option "logged" not recognized` (XX000).
 
 **Model.** `sequenceName` is a property of the `Identity` entry, absent when it is
-`<table>_<column>_seq` (`withoutDerivedSequenceName`). `RENAME TO` and `RENAME COLUMN` keep PostgreSQL's
+`<table>_<column>_seq` (`identityInTable`). `sequencePersistence` (`"logged"` or `"unlogged"`) is absent
+when it equals the table's persistence when the identity is created (`CREATE TABLE`, `ADD COLUMN`, `ADD
+GENERATED`). A qualified `SEQUENCE NAME` in the table's schema is the unqualified name; in another schema
+it is `SequenceOwnerSchema` with `relation "s.t" does not exist` (PostgreSQL looks the table up in the
+sequence's schema; it does not report 55000). On a temporary table both options are
+`InvalidTemporaryTable` (`cannot set logged status of a temporary sequence`, 42P16). `ALTER TABLE … SET
+LOGGED | UNLOGGED` that changes the table's persistence removes `sequencePersistence`
+(`identitiesAfterPersistence`), except for a column `ADD COLUMN` creates in the same statement, which keeps
+the persistence the table had (PostgreSQL links that sequence after the change); `ADD GENERATED` in the
+same statement follows the table. `SET LOGGED` of a logged table changes nothing. `RENAME TO` and `RENAME COLUMN` keep PostgreSQL's
 name: `keepSequenceNames` (`model/alterations.ts`, next to `keepNames`) records the name the sequence
 had when it no longer equals the derived one, and drops the record when it does again; `SET SCHEMA`
 moves the sequence under its name. `applyRenames` (`migration/canonical.ts`) applies the same rule to the
@@ -2897,7 +2909,9 @@ ACCESS EXCLUSIVE on the table, as every identity change (`pg_locks`, confirmed n
 sequence's RowExclusive and ShareRowExclusive locks, which no cost reports). `introspect` of the driver
 reads the name too (`inspect.ts`), and its fingerprint shows it.
 
-**Generate.** A new identity writes `SEQUENCE NAME` in its options (`columnConstraintSyntax`). A changed
+**Generate.** A new identity writes `SEQUENCE NAME`, and `LOGGED` or `UNLOGGED` when `sequencePersistence`
+is present, in its options (`columnConstraintSyntax`; `fromDatabaseSchema` and the plan's `AddIdentity`).
+A changed `sequencePersistence` of a kept identity is not written yet (PGT-04-11). A changed
 `sequenceName` of a kept identity is `ALTER SEQUENCE [schema.]old RENAME TO new`, in phase 8 after the
 table, column and owned-sequence renames (`identityRenameOps` in `migration/lower.ts`), up and down.
 This changes the output of a table or column rename of an identity column on purpose: it renames the
@@ -2906,7 +2920,10 @@ is renamed aside, the position copied) with the actual name of the old and of th
 
 **Native checks** (`tests/native/identity-options.ts`, PostgreSQL 18.7): the sequence names of
 `pg_class` and `pg_depend` after `SEQUENCE NAME`, renames, `SET SCHEMA`, `ALTER SEQUENCE … RENAME TO`
-and `RESTART`, replayed and written back; the refusals and their codes; the locks. Migration fixtures
+and `RESTART`, replayed and written back; `pg_class.relpersistence` of each identity sequence (snapshot
+`identitySequences` holds it) after `LOGGED`, `UNLOGGED`, `CREATE UNLOGGED TABLE`, `ADD COLUMN`, `ADD
+GENERATED` and `SET LOGGED | UNLOGGED`, alone and in one statement, replayed and written back; the
+refusals and their codes; the locks. Migration fixtures
 `identity-sequence-name` and `rename-table-identity`, applied up and down.
 
 **Breaking changes:** `RenamedIdentitySequence` and `takeRenamedSequences` are removed;
@@ -2915,10 +2932,13 @@ and `RESTART`, replayed and written back; the refusals and their codes; the lock
 `AddIdentity.options` are `IdentityOption[]`; `AlterIdentityChange` gains `Restart` and
 `SequenceName`; `rejectedSequenceOptions` no longer lists `SEQUENCE NAME` and `RESTART` (the sequence
 statements keep their own lists); `sequenceOptions` is `identityOptions(names)`; the fingerprint of the
-driver gains the identity sequence `name`; `identitySequenceName` is exported.
+driver gains the identity sequence `name`; `identitySequenceName` is exported. PGT-04-9: `IdentityOption`
+gains `Persistence` and `SequenceName` gains `schema`; `withoutDerivedSequenceName` is `identityInTable`
+(with the table's persistence); the `Identity` entry gains `sequencePersistence`.
 
-**Changed messages:** `LOGGED`, `UNLOGGED` and a qualified `SEQUENCE NAME` in identity options read
-`… is not supported yet`; `ALTER COLUMN … RESTART` is no longer refused.
+**Changed messages:** `ALTER COLUMN … RESTART` is no longer refused; `LOGGED`, `UNLOGGED` and a qualified
+`SEQUENCE NAME` in identity options are accepted instead of `… is not supported yet`; `SET LOGGED` and
+`SET UNLOGGED` of a column are `IncompatibleChange` instead of a parse error.
 
 ## Trigger states (ADR 0056 Decision 8.4, PGT-04)
 

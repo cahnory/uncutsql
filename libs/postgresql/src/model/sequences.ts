@@ -79,6 +79,9 @@ export const sequenceProperties = (options: readonly IdentityOption[] = []): Pro
       case "SequenceName":
         properties["sequenceName"] = option.name;
         break;
+      case "Persistence":
+        properties["sequencePersistence"] = option.unlogged ? "unlogged" : "logged";
+        break;
       case "NoMinValue":
       case "NoMaxValue":
         break;

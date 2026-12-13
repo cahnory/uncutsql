@@ -648,6 +648,7 @@ const canonicalIdentity = (properties: Readonly<Properties>, dataType: SchemaVal
       "cache",
       "cycle",
       "sequenceName",
+      "sequencePersistence",
     ]),
     isRecord(dataType) ? String(dataType["name"]) : "",
   );

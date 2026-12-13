@@ -98,6 +98,114 @@ const forms: readonly (readonly [
   ],
 ];
 
+/** The persistence (`pg_class.relpersistence`) of each identity sequence, `sequence` → `p | u`. */
+const persistenceOf = async (client: Client) =>
+  (
+    await client.query(
+      `SELECT format('%s.%s', sn.nspname, s.relname) AS sequence, s.relpersistence AS persistence
+      FROM pg_depend d
+      JOIN pg_class s ON s.oid = d.objid AND s.relkind = 'S'
+      JOIN pg_namespace sn ON sn.oid = s.relnamespace
+      JOIN pg_class c ON c.oid = d.refobjid
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+      JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = d.refobjsubid
+      WHERE d.classid = 'pg_class'::regclass AND d.deptype = 'i' AND a.attidentity <> ''
+        AND n.nspname !~ '^pg_'
+      ORDER BY 1`,
+    )
+  ).rows.map((row: { persistence: string; sequence: string }) => [row.sequence, row.persistence]);
+
+/** Each script, with the persistence PostgreSQL gives each identity sequence after it. */
+const persistences: readonly (readonly [
+  name: string,
+  sql: string,
+  expected: readonly (readonly [string, string])[],
+])[] = [
+  [
+    "LOGGED and UNLOGGED in CREATE TABLE",
+    `CREATE TABLE t (a int ${identity} (UNLOGGED), b int ${identity} (LOGGED), c int ${identity})`,
+    [
+      ["public.t_a_seq", "u"],
+      ["public.t_b_seq", "p"],
+      ["public.t_c_seq", "p"],
+    ],
+  ],
+  [
+    "CREATE UNLOGGED TABLE without and with an option",
+    `CREATE UNLOGGED TABLE t (a int ${identity}, b int ${identity} (LOGGED), c int ${identity} (UNLOGGED))`,
+    [
+      ["public.t_a_seq", "u"],
+      ["public.t_b_seq", "p"],
+      ["public.t_c_seq", "u"],
+    ],
+  ],
+  [
+    "a qualified SEQUENCE NAME in the table's schema and LOGGED",
+    `CREATE TABLE public.t (a int ${identity} (SEQUENCE NAME public.n UNLOGGED))`,
+    [["public.n", "u"]],
+  ],
+  [
+    "ADD COLUMN and ADD GENERATED, on a logged and an unlogged table",
+    `CREATE TABLE t (a int NOT NULL, b int NOT NULL);\nALTER TABLE t ADD COLUMN c int ${identity} (UNLOGGED);\nALTER TABLE t ALTER a ADD ${identity} (UNLOGGED);\nCREATE UNLOGGED TABLE u (a int NOT NULL, b int NOT NULL);\nALTER TABLE u ADD COLUMN c int ${identity};\nALTER TABLE u ADD COLUMN d int ${identity} (LOGGED);\nALTER TABLE u ALTER a ADD ${identity} (LOGGED);\nALTER TABLE u ALTER b ADD ${identity}`,
+    [
+      ["public.t_a_seq", "u"],
+      ["public.t_c_seq", "u"],
+      ["public.u_a_seq", "p"],
+      ["public.u_b_seq", "u"],
+      ["public.u_c_seq", "u"],
+      ["public.u_d_seq", "p"],
+    ],
+  ],
+  [
+    "SET UNLOGGED then SET LOGGED give the table's persistence to every identity sequence",
+    `CREATE TABLE t (a int ${identity} (UNLOGGED), b int ${identity});\nALTER TABLE t SET UNLOGGED`,
+    [
+      ["public.t_a_seq", "u"],
+      ["public.t_b_seq", "u"],
+    ],
+  ],
+  [
+    "SET LOGGED",
+    `CREATE UNLOGGED TABLE t (a int ${identity} (LOGGED), b int ${identity});\nALTER TABLE t SET LOGGED`,
+    [
+      ["public.t_a_seq", "p"],
+      ["public.t_b_seq", "p"],
+    ],
+  ],
+  [
+    "SET LOGGED of a logged table leaves the sequences alone",
+    `CREATE TABLE t (a int ${identity} (UNLOGGED));\nALTER TABLE t SET LOGGED`,
+    [["public.t_a_seq", "u"]],
+  ],
+  [
+    "SET UNLOGGED twice in two statements",
+    `CREATE TABLE t (a int ${identity} (UNLOGGED));\nALTER TABLE t SET UNLOGGED;\nALTER TABLE t SET LOGGED`,
+    [["public.t_a_seq", "p"]],
+  ],
+  [
+    "ADD COLUMN in the same statement as SET UNLOGGED or SET LOGGED keeps the table's earlier persistence",
+    `CREATE TABLE t (x int);\nALTER TABLE t ADD COLUMN a int ${identity}, SET UNLOGGED;\nCREATE UNLOGGED TABLE u (x int);\nALTER TABLE u SET LOGGED, ADD COLUMN a int ${identity};\nCREATE TABLE v (x int);\nALTER TABLE v ADD COLUMN a int ${identity} (UNLOGGED), SET UNLOGGED`,
+    [
+      ["public.t_a_seq", "p"],
+      ["public.u_a_seq", "u"],
+      ["public.v_a_seq", "u"],
+    ],
+  ],
+  [
+    "ADD GENERATED in the same statement as SET UNLOGGED follows the table",
+    `CREATE TABLE t (a int NOT NULL, b int NOT NULL);\nALTER TABLE t ALTER a ADD ${identity}, ALTER b ADD ${identity} (LOGGED), SET UNLOGGED`,
+    [
+      ["public.t_a_seq", "u"],
+      ["public.t_b_seq", "u"],
+    ],
+  ],
+  [
+    "SET of an identity keeps the sequence's persistence",
+    `CREATE TABLE t (a int ${identity} (UNLOGGED));\nALTER TABLE t ALTER a SET INCREMENT BY 3 RESTART`,
+    [["public.t_a_seq", "u"]],
+  ],
+];
+
 /** The statements PostgreSQL refuses, after a setup, with the code and the replay's diagnostic. */
 const refusals: readonly (readonly [
   name: string,
@@ -156,6 +264,55 @@ const refusals: readonly (readonly [
     "RelationNameCollision",
   ],
   [
+    "SET LOGGED of an identity sequence",
+    `CREATE TABLE t (a int ${identity})`,
+    "ALTER TABLE t ALTER a SET LOGGED",
+    "XX000",
+    "IncompatibleChange",
+  ],
+  [
+    "SET UNLOGGED of an identity sequence",
+    `CREATE TABLE t (a int ${identity})`,
+    "ALTER TABLE t ALTER a SET UNLOGGED",
+    "XX000",
+    "IncompatibleChange",
+  ],
+  [
+    "a qualified SEQUENCE NAME in another schema, in CREATE TABLE",
+    "CREATE SCHEMA s",
+    `CREATE TABLE t (a int ${identity} (SEQUENCE NAME s.n))`,
+    "42P01",
+    "SequenceOwnerSchema",
+  ],
+  [
+    "a qualified SEQUENCE NAME in another schema, in ADD COLUMN",
+    "CREATE SCHEMA s;\nCREATE TABLE t (a int)",
+    `ALTER TABLE t ADD COLUMN b int ${identity} (SEQUENCE NAME s.n)`,
+    "42P01",
+    "SequenceOwnerSchema",
+  ],
+  [
+    "a qualified SEQUENCE NAME in another schema, in ADD GENERATED",
+    "CREATE SCHEMA s;\nCREATE TABLE t (a int NOT NULL)",
+    `ALTER TABLE t ALTER a ADD ${identity} (SEQUENCE NAME s.n)`,
+    "42P01",
+    "SequenceOwnerSchema",
+  ],
+  [
+    "UNLOGGED on a temporary table",
+    "",
+    `CREATE TEMP TABLE t (a int ${identity} (UNLOGGED))`,
+    "42P16",
+    "InvalidTemporaryTable",
+  ],
+  [
+    "LOGGED on a temporary table",
+    "",
+    `CREATE TEMPORARY TABLE t (a int ${identity} (LOGGED))`,
+    "42P16",
+    "InvalidTemporaryTable",
+  ],
+  [
     "RESTART below MINVALUE",
     `CREATE TABLE t (a int ${identity})`,
     "ALTER TABLE t ALTER a RESTART WITH -5",
@@ -202,6 +359,24 @@ export const identityOptionsTests = (native: Native, server: NativeServer): void
           assert.deepEqual(await catalogSnapshot(other), direct, written);
         });
       }),
+    );
+  }
+
+  for (const [name, sql, expected] of persistences) {
+    native(
+      `identity options: ${name} give PostgreSQL's sequence persistence, written back too`,
+      () =>
+        server.withDatabase(async (client) => {
+          await client.query(sql);
+          const direct = await catalogSnapshot(client);
+          assert.deepEqual(await persistenceOf(client), expected, sql);
+          const written = await throughModel(sql);
+          await server.withDatabase(async (other) => {
+            await other.query(written);
+            assert.deepEqual(await persistenceOf(other), expected, written);
+            assert.deepEqual(await catalogSnapshot(other), direct, written);
+          });
+        }),
     );
   }
 

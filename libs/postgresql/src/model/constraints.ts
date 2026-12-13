@@ -422,6 +422,7 @@ const sequenceKeys = [
   "cache",
   "cycle",
   "sequenceName",
+  "sequencePersistence",
 ];
 
 /** The properties each kind may hold. Anything else is refused rather than dropped. */
@@ -558,6 +559,14 @@ const sequenceOptions = (properties: Properties): readonly IdentityOption[] => [
   ...(properties["sequenceName"] === undefined
     ? []
     : [{ _tag: "SequenceName" as const, name: properties["sequenceName"] as string }]),
+  ...(properties["sequencePersistence"] === undefined
+    ? []
+    : [
+        {
+          _tag: "Persistence" as const,
+          unlogged: properties["sequencePersistence"] === "unlogged",
+        },
+      ]),
   ...(["start", "increment", "minValue", "maxValue", "cache"] as const).flatMap((key) =>
     properties[key] === undefined
       ? []

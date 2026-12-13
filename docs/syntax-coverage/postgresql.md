@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **35.9%**. Of 1856 forms, 648 are covered, 41 partial and 1167 missing; 1287 of 3989 probes parse.
+Coverage: **35.9%**. Of 1856 forms, 649 are covered, 40 partial and 1167 missing; 1289 of 3989 probes parse.
 
-Modelled: **30.0%**. Of 3989 probes, 1119 are modelled, 0 refused by design, 0 not modelled yet, 168 blocked by setup and 0 defects; 2702 do not parse.
+Modelled: **30.0%**. Of 3989 probes, 1121 are modelled, 0 refused by design, 0 not modelled yet, 168 blocked by setup and 0 defects; 2700 do not parse.
 
 Rejection probes: the dialect refuses 49 of 49.
 
@@ -17,7 +17,7 @@ Model defects: none.
 | Section | Coverage | Forms | Covered | Partial | Missing | Probes parsed | Modelled | Probes modelled | Refused by design | Not modelled yet | Blocked by setup | Defects |
 | ------- | -------- | ----- | ------- | ------- | ------- | ------------- | -------- | --------------- | ----------------- | ---------------- | ---------------- | ------- |
 | [CREATE TABLE](#create-table) | 36.0% | 43 | 15 | 1 | 27 | 31 / 91 | 36.0% | 31 / 91 | 0 | 0 | 0 | 0 |
-| [CREATE TABLE: column constraints](#create-table-column-constraints) | 98.8% | 24 | 23 | 1 | 0 | 57 / 59 | 98.8% | 57 / 59 | 0 | 0 | 0 | 0 |
+| [CREATE TABLE: column constraints](#create-table-column-constraints) | 100.0% | 24 | 24 | 0 | 0 | 59 / 59 | 100.0% | 59 / 59 | 0 | 0 | 0 | 0 |
 | [CREATE TABLE: table constraints](#create-table-table-constraints) | 100.0% | 33 | 33 | 0 | 0 | 73 / 73 | 100.0% | 73 / 73 | 0 | 0 | 0 | 0 |
 | [CREATE TABLE AS](#create-table-as) | 100.0% | 13 | 13 | 0 | 0 | 27 / 27 | 92.3% | 25 / 27 | 0 | 0 | 2 | 0 |
 | [ALTER TABLE: forms](#alter-table-forms) | 100.0% | 5 | 5 | 0 | 0 | 11 / 11 | 100.0% | 11 / 11 | 0 | 0 | 0 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 7.9% | 19 | 1 | 1 | 17 | 2 / 42 | 5.3% | 1 / 42 | 0 | 0 | 1 | 0 |
 | [SQL/JSON](#sqljson) | 0.0% | 37 | 0 | 0 | 37 | 0 / 139 | 0.0% | 0 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 52.0% | 122 | 63 | 1 | 58 | 84 / 160 | 52.0% | 84 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 35.9% | 1856 | 648 | 41 | 1167 | 1287 / 3989 | 30.0% | 1119 / 3989 | 0 | 0 | 168 | 0 |
+| **All** | 35.9% | 1856 | 649 | 40 | 1167 | 1289 / 3989 | 30.0% | 1121 / 3989 | 0 | 0 | 168 | 0 |
 
 ## CREATE TABLE
 
@@ -242,7 +242,7 @@ Model defects: none.
 | [column_constraint DEFAULT](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-DEFAULT) | covered | 2 / 2 | modelled | 2 / 2 |
 | [column_constraint GENERATED ALWAYS AS ( generation_expr )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-GENERATED-STORED) | covered | 3 / 3 | modelled | 3 / 3 |
 | [column_constraint GENERATED { ALWAYS \| BY DEFAULT } AS IDENTITY](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-GENERATED-IDENTITY) | covered | 2 / 2 | modelled | 2 / 2 |
-| [column_constraint GENERATED … AS IDENTITY ( sequence_options )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-GENERATED-IDENTITY) | partial | 5 / 7 | partial | 5 / 7 |
+| [column_constraint GENERATED … AS IDENTITY ( sequence_options )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-GENERATED-IDENTITY) | covered | 7 / 7 | modelled | 7 / 7 |
 | [column_constraint UNIQUE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-UNIQUE) | covered | 3 / 3 | modelled | 3 / 3 |
 | [column_constraint PRIMARY KEY](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-PRIMARY-KEY) | covered | 1 / 1 | modelled | 1 / 1 |
 | [column_constraint index_parameters WITH ( storage_parameter )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-UNIQUE) | covered | 2 / 2 | modelled | 2 / 2 |
@@ -257,13 +257,6 @@ Model defects: none.
 | [column_constraint INITIALLY DEFERRED \| INITIALLY IMMEDIATE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-INITIALLY) | covered | 4 / 4 | modelled | 4 / 4 |
 | [column_constraint ENFORCED \| NOT ENFORCED](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-ENFORCED) | covered | 4 / 4 | modelled | 4 / 4 |
 | [column_constraint [ ... ] (several constraints on one column)](https://www.postgresql.org/docs/18/sql-createtable.html) | covered | 1 / 1 | modelled | 1 / 1 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- column_constraint GENERATED … AS IDENTITY ( sequence_options ): `CREATE TABLE rel_t (a integer GENERATED ALWAYS AS IDENTITY (LOGGED))`
-- column_constraint GENERATED … AS IDENTITY ( sequence_options ): `CREATE TABLE rel_t (a integer GENERATED ALWAYS AS IDENTITY (UNLOGGED))`
-
-</details>
 
 ## CREATE TABLE: table constraints
 
