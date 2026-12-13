@@ -1299,7 +1299,8 @@ unchanged: a dollar-quoted body is one token whatever it contains (`;`, an inner
 Lowering writes `CREATE SEQUENCE s.x AS type …` without `OWNED BY`, `DROP SEQUENCE a, b, …
 RESTRICT`, and `ALTER SEQUENCE` with exactly one of `RENAME TO`, `OWNED BY t.c | NONE` or the
 changed parameters (`AS`, `INCREMENT BY`, `[NO] MINVALUE`, `[NO] MAXVALUE`, `START WITH`,
-`CACHE`, `[NO] CYCLE`, in that order), never `RESTART`. `nextval` defaults are written
+`CACHE`, `[NO] CYCLE`, in that order), or `SET LOGGED | UNLOGGED` (`SetPersistence`, never an option of
+`SetOptions`), never `RESTART`. `nextval` defaults are written
 `nextval('name'::regclass)`, schema-qualified outside `public`.
 
 `CONCURRENTLY` is refused in the body, and no statement may name `__uncutsql_migrations` or another
@@ -2930,7 +2931,20 @@ still refuses an unlogged sequence (`sequenceSyntax` without `persistence`) unti
 
 **Generate.** A new identity writes `SEQUENCE NAME`, and `LOGGED` or `UNLOGGED` when `sequencePersistence`
 is present, in its options (`columnConstraintSyntax`; `fromDatabaseSchema` and the plan's `AddIdentity`).
-A changed `sequencePersistence` of a kept identity is not written yet (PGT-04-11). A changed
+A changed persistence is `ALTER SEQUENCE [schema.]name SET LOGGED | UNLOGGED` (PGT-04-11),
+written in phase 9e after the table's `SET LOGGED | UNLOGGED` (phase 9d) and the sequence renames. For
+each kept identity (not a column the tail re-creation or a retype adds again) and each kept sequence,
+`lower.ts` computes the persistence the earlier statements leave: the table's new persistence when the
+table changes and owns it (an identity always; a sequence only if the owner is the same after renames, as
+phase 6a releases the others until phase 11b), else the persistence it had, or for a new identity its
+option or the table's before the change. It writes `SET` only where that differs from the target's:
+`sequencePersistence`, else the table's, for an identity; `unlogged` for another sequence. A created
+sequence with `unlogged: true` is `CREATE SEQUENCE` then `SET UNLOGGED` in phase 8b (no statement that
+creates a sequence gives it that persistence yet). A sequence no column owns that moves schema stays drop
+and create with `SequenceDataLoss`. Down migrations use the same rules. Fixtures `identity-unlogged-create`,
+`identity-unlogged-add`, `identity-persistence-change` (`migrations`) and `identity-unlogged-table`,
+`sequence-unlogged`, `serial-unlogged-table` (`migrations-driver-pending`: the driver reads neither
+unlogged tables nor unlogged sequences that are not identities'), applied natively up and down. A changed
 `sequenceName` of a kept identity is `ALTER SEQUENCE [schema.]old RENAME TO new`, in phase 8 after the
 table, column and owned-sequence renames (`identityRenameOps` in `migration/lower.ts`), up and down.
 This changes the output of a table or column rename of an identity column on purpose: it renames the

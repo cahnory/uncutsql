@@ -159,7 +159,9 @@ export type AlterSequenceAction =
       /** `undefined` for `OWNED BY NONE`. */
       readonly owner?: { readonly column: string; readonly table: TableIdentity };
     }
-  | { readonly _tag: "Rename"; readonly target: string };
+  | { readonly _tag: "Rename"; readonly target: string }
+  /** `SET LOGGED | UNLOGGED` (ADR 0056 Decision 2.9): not an option of `SetOptions`. */
+  | { readonly _tag: "SetPersistence"; readonly unlogged: boolean };
 
 /** One `ALTER TABLE` action: one statement per action keeps errors attributable. */
 export type AlterTableAction =

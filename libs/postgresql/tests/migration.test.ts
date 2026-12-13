@@ -2444,3 +2444,106 @@ test("an added NOT NULL with NOT VALID or NO INHERIT is ADD CONSTRAINT and warns
     ],
   );
 });
+
+test("sequences: an unlogged created sequence is CREATE SEQUENCE then SET UNLOGGED", () => {
+  assert.deepEqual(statements(sqlOf("", "CREATE SEQUENCE s; ALTER SEQUENCE s SET UNLOGGED")), [
+    "CREATE SEQUENCE public.s AS BIGINT;",
+    "ALTER SEQUENCE public.s SET UNLOGGED;",
+  ]);
+});
+
+test("sequences: a standalone sequence changes persistence in place, up and down", () => {
+  const [logged, unlogged] = [
+    "CREATE SEQUENCE s",
+    "CREATE SEQUENCE s; ALTER SEQUENCE s SET UNLOGGED",
+  ];
+  assert.deepEqual(statements(sqlOf(logged, unlogged)), ["ALTER SEQUENCE public.s SET UNLOGGED;"]);
+  assert.deepEqual(statements(sqlOf(unlogged, logged)), ["ALTER SEQUENCE public.s SET LOGGED;"]);
+});
+
+test("sequences: a sequence that moves schema keeps its persistence as drop and create", () => {
+  const schemas = "CREATE SCHEMA a; CREATE SCHEMA b;";
+  const [beforeSql, afterSql] = [
+    `${schemas} CREATE SEQUENCE a.s`,
+    `${schemas} CREATE SEQUENCE b.s; ALTER SEQUENCE b.s SET UNLOGGED`,
+  ];
+  assert.deepEqual(statements(sqlOf(beforeSql, afterSql)), [
+    "DROP SEQUENCE a.s RESTRICT;",
+    "CREATE SEQUENCE b.s AS BIGINT;",
+    "ALTER SEQUENCE b.s SET UNLOGGED;",
+  ]);
+  assert.ok(planOf(beforeSql, afterSql).warnings.some((item) => item.code === "SequenceDataLoss"));
+});
+
+test("identity: a persistence the table statement gives is not written again", () => {
+  const identity = (table: string, option = "") =>
+    `${table} t (id integer GENERATED ALWAYS AS IDENTITY${option})`;
+  // The table becomes unlogged and takes its identity along: nothing more to write.
+  assert.deepEqual(statements(sqlOf(identity("CREATE TABLE"), identity("CREATE UNLOGGED TABLE"))), [
+    "ALTER TABLE public.t SET UNLOGGED;",
+  ]);
+  // The identity stays logged while its table becomes unlogged.
+  assert.deepEqual(
+    statements(sqlOf(identity("CREATE TABLE"), identity("CREATE UNLOGGED TABLE", " (LOGGED)"))),
+    ["ALTER TABLE public.t SET UNLOGGED;", "ALTER SEQUENCE public.t_id_seq SET LOGGED;"],
+  );
+  // An identity changes in place; the table is untouched.
+  assert.deepEqual(
+    statements(sqlOf(identity("CREATE TABLE"), identity("CREATE TABLE", " (UNLOGGED)"))),
+    ["ALTER SEQUENCE public.t_id_seq SET UNLOGGED;"],
+  );
+  assert.deepEqual(
+    statements(sqlOf(identity("CREATE TABLE", " (UNLOGGED)"), identity("CREATE TABLE"))),
+    ["ALTER SEQUENCE public.t_id_seq SET LOGGED;"],
+  );
+  // A table that becomes logged with an identity that stays unlogged.
+  assert.deepEqual(
+    statements(sqlOf(identity("CREATE UNLOGGED TABLE"), identity("CREATE TABLE", " (UNLOGGED)"))),
+    ["ALTER TABLE public.t SET LOGGED;", "ALTER SEQUENCE public.t_id_seq SET UNLOGGED;"],
+  );
+});
+
+test("identity: an added identity writes its persistence in its options", () => {
+  assert.deepEqual(
+    statements(
+      sqlOf(
+        "CREATE TABLE t (a integer)",
+        "CREATE TABLE t (a integer, id integer GENERATED ALWAYS AS IDENTITY (UNLOGGED))",
+      ),
+    ),
+    [
+      "ALTER TABLE public.t ADD COLUMN id INTEGER GENERATED ALWAYS AS IDENTITY (UNLOGGED) CONSTRAINT t_id_not_null NOT NULL;",
+    ],
+  );
+  // The column is added before the table changes, so its sequence follows the table afterwards.
+  assert.deepEqual(
+    statements(
+      sqlOf(
+        "CREATE TABLE t (a integer)",
+        "CREATE UNLOGGED TABLE t (a integer, id integer GENERATED ALWAYS AS IDENTITY (LOGGED))",
+      ),
+    ),
+    [
+      "ALTER TABLE public.t ADD COLUMN id INTEGER GENERATED ALWAYS AS IDENTITY (LOGGED) CONSTRAINT t_id_not_null NOT NULL;",
+      "ALTER TABLE public.t SET UNLOGGED;",
+      "ALTER SEQUENCE public.t_id_seq SET LOGGED;",
+    ],
+  );
+});
+
+test("sequences: a serial column follows its table's persistence", () => {
+  const serial = (table: string) => `${table} t (id serial)`;
+  assert.deepEqual(statements(sqlOf(serial("CREATE TABLE"), serial("CREATE UNLOGGED TABLE"))), [
+    "ALTER TABLE public.t SET UNLOGGED;",
+  ]);
+  // The sequence stays unlogged when its table becomes logged.
+  assert.deepEqual(
+    statements(
+      sqlOf(
+        serial("CREATE UNLOGGED TABLE"),
+        `${serial("CREATE TABLE")}; ALTER SEQUENCE t_id_seq SET UNLOGGED`,
+      ),
+    ),
+    ["ALTER TABLE public.t SET LOGGED;", "ALTER SEQUENCE public.t_id_seq SET UNLOGGED;"],
+  );
+});

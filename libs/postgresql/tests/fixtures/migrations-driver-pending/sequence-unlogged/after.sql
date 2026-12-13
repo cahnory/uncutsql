@@ -1,0 +1,4 @@
+CREATE SEQUENCE ticket_numbers;
+ALTER SEQUENCE ticket_numbers SET UNLOGGED;
+CREATE SEQUENCE ticket_extra;
+ALTER SEQUENCE ticket_extra SET UNLOGGED;

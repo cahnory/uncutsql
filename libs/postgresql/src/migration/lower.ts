@@ -56,7 +56,12 @@ import { defaultNamespace, predefinedNamespaces, predefinedOption } from "../mod
 import { includeOption, indexSyntax, termColumn, withoutAlterOptions } from "../model/indexes.ts";
 import { functionText } from "../model/labels.ts";
 import { defaultSyntax, integerLimits, sequenceSyntax } from "../model/sequences.ts";
-import { knownKeys, propertyActionsOf, unsupportedOptionKeys } from "../model/table-options.ts";
+import {
+  knownKeys,
+  propertyActionsOf,
+  unloggedOption,
+  unsupportedOptionKeys,
+} from "../model/table-options.ts";
 import {
   columnSyntax,
   indexPropertyStatements,
@@ -118,6 +123,7 @@ import {
   primaryKeyColumns,
   primaryKeyName,
   resolvedTableKey,
+  sequencePersistenceProperty,
   tableConstraintNames,
   uniqueName,
 } from "./names.ts";
@@ -384,6 +390,10 @@ const sequenceOwnerDiagnostics = (
         ];
   });
 };
+
+/** Whether a sequence model is unlogged (the `unlogged: true` key of its definition). */
+const sequenceUnlogged = (sequence: DatabaseSequence): boolean =>
+  (sequence.definition as { readonly unlogged?: unknown })["unlogged"] === true;
 
 /** The resolved parameters of a sequence definition, or `undefined` for a malformed one. */
 const resolvedSequence = (definition: { readonly [key: string]: SchemaValue }) =>
@@ -3260,6 +3270,66 @@ export const lowerMigration = (
         });
       }
     }
+    // Phase 9e: the persistence the statements before it leave a kept sequence or identity, from
+    // the table statements above (`SET LOGGED | UNLOGGED` gives every owned sequence the table's
+    // persistence) and from its own creation, against the one the after model wants.
+    const sequencePersistenceOps: MigrationOperation[] = [];
+    const tableChange = (table: TableIdentity) =>
+      persistenceChanges.find((item) => resolvedTableKey(item.table) === resolvedTableKey(table));
+    const setPersistence = (sequence: TableIdentity, left: boolean, wanted: boolean) => {
+      if (left !== wanted) {
+        sequencePersistenceOps.push({
+          _tag: "AlterSequence",
+          action: { _tag: "SetPersistence", unlogged: wanted },
+          sequence,
+        });
+      }
+    };
+    for (const next of after.sequences ?? []) {
+      const old = (renamedBefore.sequences ?? []).find(
+        (item) => resolvedTableKey(item.identity) === resolvedTableKey(next.identity),
+      );
+      if (old === undefined || createdSequenceKeys.has(resolvedTableKey(next.identity))) {
+        continue;
+      }
+      // An owner that the migration releases and sets again later does not own the sequence here.
+      const owner =
+        old.owner !== undefined && next.owner !== undefined && ownerKeyOf(old) === ownerKeyOf(next)
+          ? tableChange(qualified(next.owner.table))
+          : undefined;
+      setPersistence(
+        qualified(next.identity),
+        owner === undefined ? sequenceUnlogged(old) : owner.persistence === "UNLOGGED",
+        sequenceUnlogged(next),
+      );
+    }
+    for (const { after: afterTable, renamed } of surviving) {
+      const newId = qualified(afterTable.identity);
+      const unloggedTable = (table: DatabaseTable) => table.options?.[unloggedOption] === true;
+      const changed = tableChange(newId);
+      for (const column of afterTable.columns) {
+        const identity = findKind(column, "Identity");
+        // A moved or added-again column gets its identity after phase 9e, with the table's state.
+        if (identity === undefined || createdColumns.has(columnSlot(newId, column.name))) {
+          continue;
+        }
+        const own = identity.properties[sequencePersistenceProperty];
+        const wanted = (own ?? (unloggedTable(afterTable) ? "unlogged" : "logged")) === "unlogged";
+        const kept = renamed.columns.find((item) => item.name === column.name);
+        const was = kept === undefined ? undefined : findKind(kept, "Identity");
+        // A new identity takes its option or the table's persistence before the table changes.
+        const start = (was === undefined ? own : was.properties[sequencePersistenceProperty]) as
+          | string
+          | undefined;
+        setPersistence(
+          { name: identitySequenceNameOf(afterTable, column.name), schema: newId.schema },
+          changed === undefined
+            ? (start ?? (unloggedTable(renamed) ? "unlogged" : "logged")) === "unlogged"
+            : changed.persistence === "UNLOGGED",
+          wanted,
+        );
+      }
+    }
     // A foreign key that is not dropped and added again changes its properties in place.
     for (const { alters, current, table } of keptForeignKeys) {
       if (!redropped.has(JSON.stringify([resolvedTableKey(table), current]))) {
@@ -3574,11 +3644,20 @@ export const lowerMigration = (
       },
     );
     const createSequenceOps: MigrationOperation[] = [];
+    /** `SET UNLOGGED` of a created sequence, right after its `CREATE SEQUENCE` (Decision 2.9). */
+    const createdPersistenceOps: MigrationOperation[] = [];
     for (const sequence of createdSequences) {
       createSequenceOps.push({
         _tag: "CreateSequence",
-        definition: yield* sequenceSyntax(sequence, declared),
+        definition: yield* sequenceSyntax(sequence, declared, true),
       });
+      if (sequenceUnlogged(sequence)) {
+        createdPersistenceOps.push({
+          _tag: "AlterSequence",
+          action: { _tag: "SetPersistence", unlogged: true },
+          sequence: qualified(sequence.identity),
+        });
+      }
     }
     const createTableOps: MigrationOperation[] = [];
     for (const table of createdTables) {
@@ -3951,7 +4030,7 @@ export const lowerMigration = (
     // Phase 8b: create sequences without their owner, then change parameters, before phase 9's
     // defaults and identities and phase 10's tables read them. Never RESTART: the current value
     // is data state.
-    early.push(...createSequenceOps);
+    early.push(...createSequenceOps, ...createdPersistenceOps);
     for (const { after: next, before: old } of [...alteredSequences, ...renamedSequences]) {
       if (schemaValueEqual(old.definition, next.definition)) {
         continue;
@@ -4014,7 +4093,7 @@ export const lowerMigration = (
     early.push(...expandColumns);
     operations.push(...earlyGenerations, ...columnWork);
     // Phase 9d: table properties, persistence first (ordered by the foreign keys above).
-    operations.push(...persistenceOps, ...storageProperties);
+    operations.push(...persistenceOps, ...sequencePersistenceOps, ...storageProperties);
     // Phase 9b: drop the removed functions, dependents first: phases 3 to 9 removed every
     // dependent the after model no longer has.
     yield* dropFunctions(new Set(lateFunctionDrops));

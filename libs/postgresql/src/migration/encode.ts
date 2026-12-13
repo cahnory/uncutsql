@@ -126,6 +126,8 @@ const encodeSequenceAction = (
     switch (action._tag) {
       case "Rename":
         return `RENAME TO ${yield* name(action.target)}`;
+      case "SetPersistence":
+        return action.unlogged ? "SET UNLOGGED" : "SET LOGGED";
       case "OwnedBy":
         return action.owner === undefined
           ? "OWNED BY NONE"

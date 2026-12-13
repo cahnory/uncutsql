@@ -1,0 +1,4 @@
+BEGIN;
+ALTER TABLE public.ticket SET UNLOGGED;
+ALTER SEQUENCE public.ticket_id_seq SET LOGGED;
+COMMIT;

@@ -1,0 +1,6 @@
+BEGIN;
+CREATE TABLE public.ticket (
+  id INTEGER GENERATED ALWAYS AS IDENTITY (UNLOGGED) CONSTRAINT ticket_id_not_null NOT NULL,
+  label TEXT
+);
+COMMIT;

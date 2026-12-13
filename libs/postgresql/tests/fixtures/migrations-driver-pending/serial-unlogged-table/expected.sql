@@ -1,0 +1,3 @@
+BEGIN;
+ALTER TABLE public.ticket SET UNLOGGED;
+COMMIT;

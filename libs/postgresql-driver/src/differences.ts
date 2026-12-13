@@ -118,7 +118,7 @@ const shapes: Readonly<Record<Entry, Shape>> = {
   identitySequences: {
     ...columns("schema", "table", "column"),
     // The name is state (ADR 0056 Decision 2.9): a sequence keeps it under renames.
-    attributes: { ...sameNames("name"), ...sequenceParameters },
+    attributes: { ...sameNames("name", "persistence"), ...sequenceParameters },
     kind: () => "identity sequence of column",
     parent: parentOf("table"),
   },
