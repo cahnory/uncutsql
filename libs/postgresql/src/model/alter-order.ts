@@ -70,6 +70,8 @@ const alterPass = (action: AlterTableStatementAction): number => {
     case "SetConstraintInheritance":
     case "Inherit":
     case "NoInherit":
+    case "NotOf":
+    case "Of":
     case "ValidateConstraint":
       return 11;
     case "RenameColumn":

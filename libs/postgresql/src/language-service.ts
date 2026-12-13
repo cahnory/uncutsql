@@ -932,6 +932,9 @@ const walk = (
         case "SetPersistence":
         case "SetRowSecurity":
         case "SetRule":
+        // A composite type is not a document object yet.
+        case "Of":
+        case "NotOf":
         case "SetTablespace":
         case "SetWithoutOids": {
           return;

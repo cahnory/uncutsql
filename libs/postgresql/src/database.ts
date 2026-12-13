@@ -488,6 +488,10 @@ const tableModel = (
       }
       continue;
     }
+    if (element._tag === "ColumnOptions") {
+      // A typed table is refused before its elements are read.
+      continue;
+    }
     if (element._tag === "NotNull") {
       notNulls.push(element);
       names(label, [element.column, ...(element.name === undefined ? [] : [element.name])]);
@@ -838,6 +842,10 @@ const actionText = (action: AlterTableStatementAction): string => {
     case "Inherit":
     case "NoInherit":
       return `${action._tag === "Inherit" ? "" : "NO "}INHERIT ${action.parent.name}`;
+    case "Of":
+      return `OF ${action.type.name}`;
+    case "NotOf":
+      return "NOT OF";
     case "RenameColumn":
       return `RENAME COLUMN ${action.column} TO ${action.target}`;
     case "RenameConstraint":
@@ -2214,8 +2222,27 @@ const replay = (
       temporalKeyProblems: temporalKeyProblemsOf,
       ...like,
     });
+    /** A typed table needs a composite type, which is not modelled: the statement is refused whole. */
+    const refuseTypedTable = (
+      statement: CreateTable,
+      identity: { readonly name: string; readonly schema?: string },
+      label: string,
+    ) => {
+      if (statement.ofType === undefined) {
+        return false;
+      }
+      report(
+        identity,
+        NotModelledYet,
+        `CREATE TABLE ${label} OF ${statement.ofType.name}: typed tables are not modelled yet (composite types are a form of the types and expressions roadmap)`,
+      );
+      return true;
+    };
     const createTable = (statement: CreateTable) => {
       const identity = relationIdentity(statement.schema, statement.name);
+      if (refuseTypedTable(statement, identity, `${identity.schema}.${identity.name}`)) {
+        return;
+      }
       const modelled = tableModel(
         statement,
         identity,
@@ -3891,6 +3918,19 @@ const replay = (
         );
         return;
       }
+      // Typed tables need composite types, which are not modelled: refused as a whole too.
+      const typed = statement.actions.find(
+        (action) => action._tag === "Of" || action._tag === "NotOf",
+      );
+      if (typed !== undefined) {
+        const target = relationIdentity(statement.schema, statement.table);
+        report(
+          target,
+          NotModelledYet,
+          `ALTER TABLE ${target.schema}.${target.name} ${actionText(typed)}: typed tables are not modelled yet (composite types are a form of the types and expressions roadmap)`,
+        );
+        return;
+      }
       if (refusedBeforeApplying(statement)) {
         return;
       }
@@ -4174,6 +4214,9 @@ const replay = (
       const definition = statement.table;
       const identity = relationIdentity(definition.schema ?? temporarySchema, definition.name);
       const label = `${temporarySchema}.${definition.name}`;
+      if (refuseTypedTable(definition, identity, label)) {
+        return;
+      }
       if (identity.schema !== temporarySchema) {
         report(
           identity,

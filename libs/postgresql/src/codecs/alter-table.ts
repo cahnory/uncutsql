@@ -241,6 +241,20 @@ export interface AlterTableNoInherit {
   readonly parent: QualifiedName;
 }
 
+/**
+ * `OF type_name` (ADR 0056 Decision 11.1): the table becomes a typed table. Replay refuses it:
+ * composite types are not modelled yet.
+ */
+export interface AlterTableOf {
+  readonly _tag: "Of";
+  readonly type: QualifiedName;
+}
+
+/** `NOT OF`: the table stops being a typed table. Replay refuses it as it does `OF`. */
+export interface AlterTableNotOf {
+  readonly _tag: "NotOf";
+}
+
 /** `RENAME CONSTRAINT name TO target`. */
 export interface AlterTableRenameConstraint {
   readonly _tag: "RenameConstraint";
@@ -340,6 +354,8 @@ export type AlterTableStatementAction =
   | AlterTableDropConstraint
   | AlterTableInherit
   | AlterTableNoInherit
+  | AlterTableNotOf
+  | AlterTableOf
   | AlterTablePropertyAction
   | AlterTableRenameColumn
   | AlterTableRenameConstraint
@@ -415,8 +431,10 @@ const words = {
   noInherit: phrase("NO INHERIT"),
   not: keyword("NOT"),
   nothing: keyword("NOTHING"),
+  notOf: phrase("NOT OF"),
   nowait: keyword("NOWAIT"),
   null: keyword("NULL"),
+  of: keyword("OF"),
   ownedBy: phrase("OWNED BY"),
   ownerTo: phrase("OWNER TO"),
   primaryKey: phrase("PRIMARY KEY"),
@@ -582,7 +600,15 @@ const propertyActionTag = ([first, second, third]: readonly (string | undefined)
   | "SetTriggerState"
   | "Inherit"
   | "NoInherit"
+  | "NotOf"
+  | "Of"
   | undefined => {
+  if (first === "OF") {
+    return "Of";
+  }
+  if (first === "NOT" && second === "OF") {
+    return "NotOf";
+  }
   if (first === "INHERIT") {
     return "Inherit";
   }
@@ -682,6 +708,8 @@ const actionTags: ReadonlySet<string> = new Set<AlterTableStatementAction["_tag"
   "ValidateConstraint",
   "Inherit",
   "NoInherit",
+  "NotOf",
+  "Of",
   "DropColumn",
   "DropConstraint",
   "DropDefault",
@@ -906,11 +934,21 @@ export const alterTableRule = ({
       | AlterTablePropertyAction["_tag"]
       | "Inherit"
       | "NoInherit"
+      | "NotOf"
+      | "Of"
       | "SetRule"
       | "SetSchema"
       | "SetTriggerState",
   ) =>
     Effect.gen(function* () {
+      if (tag === "Of") {
+        yield* need(state, words.of);
+        return { _tag: tag, type: yield* decodeQualifiedName(names, state) };
+      }
+      if (tag === "NotOf") {
+        yield* need(state, words.notOf);
+        return { _tag: tag };
+      }
       if (tag === "Inherit" || tag === "NoInherit") {
         yield* need(state, tag === "Inherit" ? words.inherit : words.noInherit);
         const parent = yield* decodeQualifiedName(names, state);
@@ -1181,6 +1219,10 @@ export const alterTableRule = ({
         case "Inherit":
         case "NoInherit":
           return `${action._tag === "Inherit" ? "" : "NO "}INHERIT ${yield* encodeQualifiedName(names, action.parent)}`;
+        case "Of":
+          return `OF ${yield* encodeQualifiedName(names, action.type)}`;
+        case "NotOf":
+          return "NOT OF";
         case "RenameColumn":
           return `RENAME ${written(action.columnKeyword)}${yield* name(action.column)} TO ${yield* name(action.target)}`;
         case "RenameConstraint":

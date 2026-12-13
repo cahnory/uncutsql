@@ -3221,7 +3221,7 @@ Data flow: an action that changes descendants gives its structure steps for each
 
 ## LIKE (ADR 0056 Decision 10.1, PGT-09)
 
-PGT-09-1 parses and replays `CREATE TABLE … LIKE`; PGT-09-2 (typed tables) is not done.
+PGT-09-1 parses and replays `CREATE TABLE … LIKE`; [typed tables](#typed-tables-adr-0056-decision-111-pgt-09) (PGT-09-2) parse and are refused.
 
 **Parse.** `TableLike` (`_tag: "Like"`) is a `TableElement`: `source` is `{ name, schema? }` and `options` the ordered list of `{ include, kind }`, printed `LIKE s INCLUDING ALL EXCLUDING COMMENTS`. The language service resolves and completes `source` as a table use (`TableLike` node).
 
@@ -3250,6 +3250,16 @@ Never copied: foreign keys, triggers, table properties, column statistics target
 **Tests.** `tests/create-table-like.test.ts` (parse, print, replay, refusals, flows, write-back, language service) and `tests/native/create-table-like.ts` (every option and a mix of forms replayed, written back and compared with the catalog and the comments; each refusal with PostgreSQL's message).
 
 **Breaking changes:** `TableElement` gains `TableLike`; `CreateTable.elements` of a script with `LIKE` replays instead of being refused (`tests/fixtures/schema/rejected/out-of-scope/like.sql` is gone).
+
+## Typed tables (ADR 0056 Decision 11.1, PGT-09)
+
+**Parse.** `CreateTable.ofType` (`{ name, schema? }`) marks `CREATE [TEMP | UNLOGGED] TABLE [IF NOT EXISTS] name OF type [( … )]`. The list is optional and never empty: `elements` is empty when it is absent. Its elements are table constraints and `ColumnOptions` (`name [WITH OPTIONS] [constraint …]`, `withOptions` kept as written), never a column type or `LIKE`. The trailing clauses are the shared reader's, except `INHERITS`, which PostgreSQL does not take after `OF`. `ALTER TABLE` actions are `Of { type }` and `NotOf`. `OF … PARTITION BY` stays unparsed until PGT-08 adds `PARTITION BY` to the trailing-clause reader.
+
+**Replay.** The whole `CREATE TABLE`, or the whole `ALTER TABLE` that holds `OF` or `NOT OF`, is refused with `NotModelledYet` (composite types are the types and expressions roadmap's); nothing is applied, as for `ENABLE RULE`. The language service highlights and outlines the forms.
+
+**Tests.** `tests/typed-tables.test.ts`. `tests/fixtures/schema/rejected/out-of-scope/of-type.sql` stays rejected because its setup, `CREATE TYPE … AS`, does not parse.
+
+**Breaking changes:** `TableElement` gains `ColumnOptions`; `CREATE TABLE … OF` no longer fails to parse.
 
 ## Parser speed budget (PostgreSQL queries roadmap, ADR 0054)
 

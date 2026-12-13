@@ -29,6 +29,7 @@ import type {
   Begin,
   ColumnConstraint,
   ColumnDefinition,
+  ColumnOptions,
   CommentOn,
   Commit,
   CompoundSelect,
@@ -165,7 +166,7 @@ assertType<
   >
 >();
 assertType<Equal<typeof createSequence, Codec<CreateSequence>>>();
-assertType<Equal<TableElement, ColumnDefinition | TableConstraint | TableLike>>();
+assertType<Equal<TableElement, ColumnDefinition | ColumnOptions | TableConstraint | TableLike>>();
 
 // The published query codec has the documented AST type.
 assertType<Equal<typeof query, Codec<Query>>>();

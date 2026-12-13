@@ -301,10 +301,15 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const columnDefinition = columnDefinitionRule({ columnConstraint, names, typeName: type });
   const createSchema = createSchemaRule(names);
   const createSequence = createSequenceRule({ names, typeName: type });
-  const createTable = createTableRule({ columnDefinition, names, tableConstraint });
+  const createTable = createTableRule({
+    columnConstraint,
+    columnDefinition,
+    names,
+    tableConstraint,
+  });
   const createTableAs = placed(createTableAsRule({ expression, names, query }));
   const createTemporaryTable = temporaryTableRule(
-    { columnDefinition, names, tableConstraint },
+    { columnConstraint, columnDefinition, names, tableConstraint },
     createTable,
   );
   const begin = beginRule();

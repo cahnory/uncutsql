@@ -74,6 +74,7 @@ To apply those migrations, also install
   temporary table, or a view (its result columns). A missing source, an index or sequence, a column
   written twice and a second primary key are refused as PostgreSQL refuses them. The source's
   collation is not kept for a view column.
+- **Typed tables** (`CREATE TABLE … OF type`, `ALTER TABLE … OF`, `NOT OF`) parse and are refused with `NotModelledYet` until composite types exist; `OF … PARTITION BY` does not parse yet.
 - **Column `STORAGE` and `COMPRESSION`** in `CREATE TABLE` and `ADD COLUMN`, and
   `ALTER COLUMN … SET STORAGE | SET COMPRESSION | SET STATISTICS | SET (n_distinct …) | RESET (…)`.
   They are part of the column in the model and are checked as PostgreSQL checks them (a storage the

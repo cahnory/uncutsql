@@ -262,7 +262,18 @@ export interface TableLike {
   };
 }
 
-export type TableElement = ColumnDefinition | TableConstraint | TableLike;
+/**
+ * `name [WITH OPTIONS] [constraint …]`, a column of a typed table (`CREATE TABLE … OF type`): the
+ * type comes from the composite type. `withOptions` is present when `WITH OPTIONS` is written.
+ */
+export interface ColumnOptions {
+  readonly _tag: "ColumnOptions";
+  readonly constraints: readonly ColumnConstraint[];
+  readonly name: string;
+  readonly withOptions?: true;
+}
+
+export type TableElement = ColumnDefinition | ColumnOptions | TableConstraint | TableLike;
 
 /** `ON COMMIT` of a table: what happens to its rows at the end of a transaction. */
 export type OnCommit = "DELETE ROWS" | "DROP" | "PRESERVE ROWS";
@@ -297,6 +308,15 @@ export interface CreateTable {
     readonly schema?: string;
   }[];
   readonly name: string;
+  /**
+   * `OF type_name`, a typed table (ADR 0056 Decision 11.1): `elements` are then column options and
+   * table constraints, and the parenthesised list is written only when it is not empty. Replay
+   * refuses it until composite types are modelled.
+   */
+  readonly ofType?: {
+    readonly name: string;
+    readonly schema?: string;
+  };
   /** Refused in replay unless the table is temporary. */
   readonly onCommit?: OnCommit;
   /** At least one parameter when present; never with `withoutOids`. */

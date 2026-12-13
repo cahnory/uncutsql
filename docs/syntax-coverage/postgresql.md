@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **36.8%**. Of 1856 forms, 666 are covered, 39 partial and 1151 missing; 1322 of 3989 probes parse.
+Coverage: **37.0%**. Of 1856 forms, 670 are covered, 40 partial and 1146 missing; 1332 of 3989 probes parse.
 
-Modelled: **31.5%**. Of 3989 probes, 1172 are modelled, 0 refused by design, 0 not modelled yet, 150 blocked by setup and 0 defects; 2667 do not parse.
+Modelled: **31.5%**. Of 3989 probes, 1172 are modelled, 0 refused by design, 0 not modelled yet, 160 blocked by setup and 0 defects; 2657 do not parse.
 
 Rejection probes: the dialect refuses 49 of 49.
 
@@ -16,7 +16,7 @@ Model defects: none.
 
 | Section | Coverage | Forms | Covered | Partial | Missing | Probes parsed | Modelled | Probes modelled | Refused by design | Not modelled yet | Blocked by setup | Defects |
 | ------- | -------- | ----- | ------- | ------- | ------- | ------------- | -------- | --------------- | ----------------- | ---------------- | ---------------- | ------- |
-| [CREATE TABLE](#create-table) | 65.1% | 43 | 28 | 0 | 15 | 58 / 91 | 65.1% | 58 / 91 | 0 | 0 | 0 | 0 |
+| [CREATE TABLE](#create-table) | 70.9% | 43 | 30 | 1 | 12 | 66 / 91 | 65.1% | 58 / 91 | 0 | 0 | 8 | 0 |
 | [CREATE TABLE: column constraints](#create-table-column-constraints) | 100.0% | 24 | 24 | 0 | 0 | 59 / 59 | 100.0% | 59 / 59 | 0 | 0 | 0 | 0 |
 | [CREATE TABLE: table constraints](#create-table-table-constraints) | 100.0% | 33 | 33 | 0 | 0 | 73 / 73 | 100.0% | 73 / 73 | 0 | 0 | 0 | 0 |
 | [CREATE TABLE AS](#create-table-as) | 100.0% | 13 | 13 | 0 | 0 | 27 / 27 | 92.3% | 25 / 27 | 0 | 0 | 2 | 0 |
@@ -24,7 +24,7 @@ Model defects: none.
 | [ALTER TABLE: columns](#alter-table-columns) | 100.0% | 28 | 28 | 0 | 0 | 76 / 76 | 100.0% | 76 / 76 | 0 | 0 | 0 | 0 |
 | [ALTER TABLE: constraints](#alter-table-constraints) | 100.0% | 11 | 11 | 0 | 0 | 34 / 34 | 100.0% | 34 / 34 | 0 | 0 | 0 | 0 |
 | [ALTER TABLE: triggers, rules and row security](#alter-table-triggers-rules-and-row-security) | 100.0% | 10 | 10 | 0 | 0 | 16 / 16 | 60.0% | 12 / 16 | 0 | 0 | 4 | 0 |
-| [ALTER TABLE: storage and ownership](#alter-table-storage-and-ownership) | 88.2% | 17 | 15 | 0 | 2 | 32 / 34 | 76.5% | 24 / 34 | 0 | 0 | 8 | 0 |
+| [ALTER TABLE: storage and ownership](#alter-table-storage-and-ownership) | 100.0% | 17 | 17 | 0 | 0 | 34 / 34 | 76.5% | 24 / 34 | 0 | 0 | 10 | 0 |
 | [ALTER TABLE: partitions](#alter-table-partitions) | 0.0% | 5 | 0 | 0 | 5 | 0 / 9 | 0.0% | 0 / 9 | 0 | 0 | 0 | 0 |
 | [DROP TABLE](#drop-table) | 100.0% | 3 | 3 | 0 | 0 | 7 / 7 | 100.0% | 7 / 7 | 0 | 0 | 0 | 0 |
 | [CREATE INDEX](#create-index) | 94.4% | 18 | 17 | 0 | 1 | 39 / 41 | 94.4% | 39 / 41 | 0 | 0 | 0 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 7.9% | 19 | 1 | 1 | 17 | 2 / 42 | 5.3% | 1 / 42 | 0 | 0 | 1 | 0 |
 | [SQL/JSON](#sqljson) | 0.0% | 37 | 0 | 0 | 37 | 0 / 139 | 0.0% | 0 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 52.0% | 122 | 63 | 1 | 58 | 84 / 160 | 52.0% | 84 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 36.8% | 1856 | 666 | 39 | 1151 | 1322 / 3989 | 31.5% | 1172 / 3989 | 0 | 0 | 150 | 0 |
+| **All** | 37.0% | 1856 | 670 | 40 | 1146 | 1332 / 3989 | 31.5% | 1172 / 3989 | 0 | 0 | 160 | 0 |
 
 ## CREATE TABLE
 
@@ -154,9 +154,9 @@ Model defects: none.
 | [CREATE TABLE … ON COMMIT DROP](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-ON-COMMIT-DROP) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE TABLE … TABLESPACE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-TABLESPACE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE TABLE … with every trailing clause](https://www.postgresql.org/docs/18/sql-createtable.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [CREATE TABLE … OF type_name](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-TYPE-NAME) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE TABLE … OF type_name ( column WITH OPTIONS … )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-TYPE-NAME) | missing | 0 / 5 | not modelled | 0 / 5 |
-| [CREATE TABLE … OF type_name … with trailing clauses](https://www.postgresql.org/docs/18/sql-createtable.html) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [CREATE TABLE … OF type_name](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-TYPE-NAME) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [CREATE TABLE … OF type_name ( column WITH OPTIONS … )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-TYPE-NAME) | covered | 5 / 5 | not modelled | 0 / 5 |
+| [CREATE TABLE … OF type_name … with trailing clauses](https://www.postgresql.org/docs/18/sql-createtable.html) | partial | 1 / 2 | not modelled | 0 / 2 |
 | [CREATE TABLE … PARTITION OF … FOR VALUES IN](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARTITION) | missing | 0 / 3 | not modelled | 0 / 3 |
 | [CREATE TABLE … PARTITION OF … FOR VALUES FROM … TO](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARTITION) | missing | 0 / 3 | not modelled | 0 / 3 |
 | [CREATE TABLE … PARTITION OF … FOR VALUES WITH ( MODULUS … REMAINDER … )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARTITION) | missing | 0 / 1 | not modelled | 0 / 1 |
@@ -175,15 +175,7 @@ Model defects: none.
 - CREATE TABLE … PARTITION BY … COLLATE: `CREATE TABLE rel_t (b text) PARTITION BY RANGE (b COLLATE "C")`
 - CREATE TABLE … PARTITION BY … opclass: `CREATE TABLE rel_t (b text) PARTITION BY LIST (b text_pattern_ops)`
 - CREATE TABLE … PARTITION BY … opclass: `CREATE TABLE rel_t (b text) PARTITION BY RANGE (b COLLATE "C" text_pattern_ops)`
-- CREATE TABLE … OF type_name: `CREATE TABLE rel_t OF rel_ty`
-- CREATE TABLE … OF type_name: `CREATE TABLE rel_t OF public.rel_ty`
-- CREATE TABLE … OF type_name ( column WITH OPTIONS … ): `CREATE TABLE rel_t OF rel_ty (a WITH OPTIONS NOT NULL)`
-- CREATE TABLE … OF type_name ( column WITH OPTIONS … ): `CREATE TABLE rel_t OF rel_ty (a NOT NULL, b DEFAULT 'x')`
-- CREATE TABLE … OF type_name ( column WITH OPTIONS … ): `CREATE TABLE rel_t OF rel_ty (a WITH OPTIONS)`
-- CREATE TABLE … OF type_name ( column WITH OPTIONS … ): `CREATE TABLE rel_t OF rel_ty (PRIMARY KEY (a))`
-- CREATE TABLE … OF type_name ( column WITH OPTIONS … ): `CREATE TABLE rel_t OF rel_ty (a WITH OPTIONS PRIMARY KEY, CHECK (b <> ''))`
 - CREATE TABLE … OF type_name … with trailing clauses: `CREATE TABLE rel_t OF rel_ty PARTITION BY LIST (a)`
-- CREATE TABLE … OF type_name … with trailing clauses: `CREATE TEMP TABLE rel_t OF rel_ty USING heap WITH (fillfactor = 70) ON COMMIT DROP TABLESPACE pg_default`
 - CREATE TABLE … PARTITION OF … FOR VALUES IN: `CREATE TABLE rel_t PARTITION OF rel_lp FOR VALUES IN (1)`
 - CREATE TABLE … PARTITION OF … FOR VALUES IN: `CREATE TABLE rel_t PARTITION OF rel_lp FOR VALUES IN (1, 2, 3)`
 - CREATE TABLE … PARTITION OF … FOR VALUES IN: `CREATE TABLE rel_t PARTITION OF rel_lp FOR VALUES IN (NULL)`
@@ -199,6 +191,19 @@ Model defects: none.
 - CREATE TABLE … PARTITION OF … with trailing clauses: `CREATE TABLE rel_t PARTITION OF rel_lp DEFAULT USING heap WITH (fillfactor = 70) TABLESPACE pg_default`
 - CREATE TABLE … PARTITION OF … with trailing clauses: `CREATE TEMP TABLE rel_t PARTITION OF rel_tlp FOR VALUES IN (1) ON COMMIT PRESERVE ROWS`
 - CREATE TABLE … PARTITION OF … with trailing clauses: `CREATE TABLE IF NOT EXISTS rel_t PARTITION OF rel_lp DEFAULT WITHOUT OIDS`
+
+</details>
+
+<details><summary>Probes blocked by setup</summary>
+
+- CREATE TABLE … OF type_name: `CREATE TABLE rel_t OF rel_ty` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:23, found "(a integer, b te"
+- CREATE TABLE … OF type_name: `CREATE TABLE rel_t OF public.rel_ty` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:23, found "(a integer, b te"
+- CREATE TABLE … OF type_name ( column WITH OPTIONS … ): `CREATE TABLE rel_t OF rel_ty (a WITH OPTIONS NOT NULL)` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:23, found "(a integer, b te"
+- CREATE TABLE … OF type_name ( column WITH OPTIONS … ): `CREATE TABLE rel_t OF rel_ty (a NOT NULL, b DEFAULT 'x')` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:23, found "(a integer, b te"
+- CREATE TABLE … OF type_name ( column WITH OPTIONS … ): `CREATE TABLE rel_t OF rel_ty (a WITH OPTIONS)` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:23, found "(a integer, b te"
+- CREATE TABLE … OF type_name ( column WITH OPTIONS … ): `CREATE TABLE rel_t OF rel_ty (PRIMARY KEY (a))` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:23, found "(a integer, b te"
+- CREATE TABLE … OF type_name ( column WITH OPTIONS … ): `CREATE TABLE rel_t OF rel_ty (a WITH OPTIONS PRIMARY KEY, CHECK (b <> ''))` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:23, found "(a integer, b te"
+- CREATE TABLE … OF type_name … with trailing clauses: `CREATE TEMP TABLE rel_t OF rel_ty USING heap WITH (fillfactor = 70) ON COMMIT DROP TABLESPACE pg_default` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:23, found "(a integer, b te"
 
 </details>
 
@@ -391,23 +396,18 @@ Model defects: none.
 | [ALTER TABLE … RESET ( storage_parameter )](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-RESET-STORAGE-PARAMETER) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER TABLE … INHERIT](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-INHERIT) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER TABLE … NO INHERIT](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-NO-INHERIT) | covered | 1 / 1 | modelled | 1 / 1 |
-| [ALTER TABLE … OF type_name](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-OF) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER TABLE … NOT OF](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-NOT-OF) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [ALTER TABLE … OF type_name](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-OF) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER TABLE … NOT OF](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-NOT-OF) | covered | 1 / 1 | not modelled | 0 / 1 |
 | [ALTER TABLE … OWNER TO](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-OWNER-TO) | covered | 4 / 4 | not modelled | 0 / 4 |
 | [ALTER TABLE … REPLICA IDENTITY](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-REPLICA-IDENTITY) | covered | 4 / 4 | modelled | 4 / 4 |
 | [ALTER TABLE … RENAME TO](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-RENAME) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER TABLE … SET SCHEMA](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-SCHEMA) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER TABLE ALL IN TABLESPACE … SET TABLESPACE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-TABLESPACE) | covered | 4 / 4 | not modelled | 0 / 4 |
 
-<details><summary>Probes not parsed yet</summary>
-
-- ALTER TABLE … OF type_name: `ALTER TABLE rel_t OF rel_ty`
-- ALTER TABLE … NOT OF: `ALTER TABLE rel_t NOT OF`
-
-</details>
-
 <details><summary>Probes blocked by setup</summary>
 
+- ALTER TABLE … OF type_name: `ALTER TABLE rel_t OF rel_ty` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:23, found "(a integer, b te"
+- ALTER TABLE … NOT OF: `ALTER TABLE rel_t NOT OF` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:23, found "(a integer, b te"
 - ALTER TABLE … OWNER TO: `ALTER TABLE rel_t OWNER TO cov_rel_owner` — Expected EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
 - ALTER TABLE … OWNER TO: `ALTER TABLE rel_t OWNER TO CURRENT_ROLE` — Expected EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
 - ALTER TABLE … OWNER TO: `ALTER TABLE rel_t OWNER TO CURRENT_USER` — Expected EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
