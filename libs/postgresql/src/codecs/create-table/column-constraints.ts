@@ -3,6 +3,7 @@ import { Effect } from "effect";
 import { encodeError, expect, located, make, parseError, taggedUnion } from "@uncutsql/codec";
 import type { Codec, Cursor, EncodeError, ParseError, Read } from "@uncutsql/codec";
 
+import type { IndexTerm } from "../create-index.ts";
 import type { Expression } from "../expression/types.ts";
 import { keyword } from "../lexical.ts";
 import type { PostgresNames } from "../lexical.ts";
@@ -53,6 +54,10 @@ export interface ConstraintLexical {
   readonly defaultExpression: Codec<Expression>;
   /** The full expression of `GENERATED ALWAYS AS (…)`. */
   readonly generatedExpression: Codec<Expression>;
+  /** The expression of the `WHERE` predicate of `EXCLUDE`. */
+  readonly indexPredicate: Codec<Expression>;
+  /** One index term of `EXCLUDE`. */
+  readonly indexTerm: Codec<IndexTerm>;
   readonly names: PostgresNames;
 }
 

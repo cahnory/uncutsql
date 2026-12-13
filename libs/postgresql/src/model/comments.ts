@@ -21,6 +21,7 @@ import type { CommentOn, CommentTarget } from "../codecs/comment.ts";
 import { isCatalogTypeName, typeNames } from "../codecs/type-name.ts";
 import type { TypeName } from "../codecs/type-name.ts";
 import { identitySequenceOf, namedConstraints } from "../migration/names.ts";
+import { hasOwnIndex } from "./constraints.ts";
 import { dataTypeLabel } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
 import { extensionByName, extensionFunctions, extensionType } from "./extensions/catalog.ts";
@@ -69,9 +70,7 @@ const isBuiltinType = (name: string): boolean =>
   typeAliases.includes(name);
 
 const primaryOrUnique = (table: DatabaseTable, name: string) =>
-  namedConstraints(table).some(
-    (item) => item.name === name && (item.kind === "PrimaryKey" || item.kind === "Unique"),
-  );
+  namedConstraints(table).some((item) => item.name === name && hasOwnIndex(item.kind));
 
 type RelationKind =
   | "a materialized view"

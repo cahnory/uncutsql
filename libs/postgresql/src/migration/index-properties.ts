@@ -3,6 +3,7 @@ import type { Constraint, DatabaseIndex, SchemaValue } from "@uncutsql/core";
 import type { AlterIndex, AlterIndexAction, AlterIndexDependsOn } from "../codecs/alter-index.ts";
 import { keyIndexProperties } from "../model/alter-index.ts";
 import type { IndexProperties } from "../model/alter-index.ts";
+import { hasOwnIndex } from "../model/constraints.ts";
 import { dependsOnOption, statisticsOption } from "../model/indexes.ts";
 import {
   defaultTablespace,
@@ -45,8 +46,7 @@ export const withoutIndexProperties = (index: DatabaseIndex): DatabaseIndex => {
 };
 
 /** Whether `item` is a constraint whose index `ALTER INDEX` can name. */
-export const isKeyConstraint = (item: Constraint): boolean =>
-  item.kind === "PrimaryKey" || item.kind === "Unique";
+export const isKeyConstraint = (item: Constraint): boolean => hasOwnIndex(item.kind);
 
 /** The constraint without the properties of its index, which a primary key or unique one holds. */
 export const withoutKeyIndexProperties = (item: Constraint): Constraint => {

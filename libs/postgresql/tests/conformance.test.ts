@@ -1032,7 +1032,7 @@ const postgresqlCorpus: RuleCorpus = {
       "NOT NULL a",
       "CHECK (a) NOT VALID",
     ],
-    rejected: ["CONSTRAINT c", "EXCLUDE USING gist (a WITH &&)", "UNIQUE (a) NOT VALID"],
+    rejected: ["CONSTRAINT c", "EXCLUDE USING nope (a WITH &&)", "UNIQUE (a) NOT VALID"],
   },
   "tableConstraints.Check": {
     accepted: [
@@ -1041,6 +1041,20 @@ const postgresqlCorpus: RuleCorpus = {
       "CHECK (a) ENFORCED",
     ],
     rejected: ["CHECK a", "CHECK (a) DEFERRABLE", "CHECK (a) ENFORCED NOT ENFORCED"],
+  },
+  "tableConstraints.Exclude": {
+    accepted: [
+      "EXCLUDE (a WITH =)",
+      "EXCLUDE USING gist (a WITH &&, (b + 1) WITH OPERATOR(pg_catalog.=))",
+      "EXCLUDE (a text_pattern_ops DESC NULLS FIRST WITH =) INCLUDE (b) WITH (fillfactor = 70) USING INDEX TABLESPACE x WHERE (a > 0) DEFERRABLE",
+    ],
+    rejected: [
+      "EXCLUDE",
+      "EXCLUDE (a)",
+      "EXCLUDE (a WITH =) WHERE a > 0",
+      "EXCLUDE (a WITH =) WITH (fillfactor = 70) INCLUDE (b)",
+      "EXCLUDE (a WITH =) NOT VALID",
+    ],
   },
   "tableConstraints.ForeignKey": {
     accepted: [

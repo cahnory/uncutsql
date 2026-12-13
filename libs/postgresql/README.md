@@ -28,7 +28,10 @@ To apply those migrations, also install
 - **`CREATE TABLE`** with columns and the constraints `NOT NULL`, `CHECK`, `DEFAULT`,
   `UNIQUE [NULLS [NOT] DISTINCT]`, `PRIMARY KEY` (both with `INCLUDE (…)` at table level, `WITH (…)` and
   `USING INDEX TABLESPACE`, which UncutSQL checks as PostgreSQL does), `REFERENCES` / `FOREIGN KEY` (with
-  `MATCH FULL | SIMPLE`, actions and deferrability), `NO INHERIT` on `CHECK` and `NOT NULL`,
+  `MATCH FULL | SIMPLE`, actions and deferrability), table-level
+  `EXCLUDE [USING method] (element WITH operator, …)` with the index clauses, `WHERE (…)` and
+  deferrability (the operators are recorded as written and PostgreSQL checks them when the migration
+  runs; access methods without exclusion support are refused as PostgreSQL refuses them), `NO INHERIT` on `CHECK` and `NOT NULL`,
   `[NOT] ENFORCED` on `CHECK` and foreign keys, table-level `NOT NULL column`, `COLLATE`, identity columns
   (`GENERATED ALWAYS | BY DEFAULT AS IDENTITY`, with sequence options and an unqualified
   `SEQUENCE NAME name`) and generated columns
@@ -412,7 +415,7 @@ Limits:
 row types and other user-defined types,
 event triggers, indexes on materialized views, partitioned, inherited,
 unlogged tables, other forms of temporary tables (see **Session and data statements** above),
-`EXCLUDE` constraints, function languages other than `sql` and `plpgsql`,
+function languages other than `sql` and `plpgsql`,
 `VARIADIC` and polymorphic arguments, row types in functions, `CREATE PROCEDURE`,
 `CREATE AGGREGATE`, SQL-standard function bodies (`BEGIN ATOMIC`, `RETURN`), `SET` of parameters
 other than `search_path` in a function, `INCLUDE` on `UNIQUE` and `PRIMARY KEY` constraints,

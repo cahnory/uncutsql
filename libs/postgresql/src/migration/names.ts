@@ -84,6 +84,31 @@ export const primaryKeyName = (table: string): string => makeObjectName(table, u
 export const uniqueName = (table: string, columns: readonly string[]): string =>
   makeObjectName(table, columnsAddition(columns), "key");
 
+/** The elements of an `EXCLUDE` model, as far as naming reads them. */
+export const excludeElements = (item: Constraint): readonly { readonly expression: Expression }[] =>
+  (Array.isArray(item.properties["elements"])
+    ? item.properties["elements"]
+    : []) as unknown as readonly { readonly expression: Expression }[];
+
+/**
+ * The name of an `EXCLUDE` written without one (`ChooseIndexName`, then `ChooseRelationName`):
+ * `<table>_<columns>_excl`, or with the label `excl1`, `excl2`, … until `taken` does not hold
+ * for the name. The columns are those of the elements, then the `INCLUDE` columns.
+ */
+export const excludeName = (
+  table: string,
+  elements: readonly { readonly expression: Expression }[],
+  include: readonly string[],
+  taken: (name: string) => boolean,
+): string => {
+  const addition = columnsAddition(indexColumnNames(elements, include));
+  let name = makeObjectName(table, addition, "excl");
+  for (let pass = 1; taken(name); pass++) {
+    name = makeObjectName(table, addition, `excl${pass}`);
+  }
+  return name;
+};
+
 /** `<table>_<columns>_fkey`, from the referencing columns. */
 export const foreignKeyName = (table: string, columns: readonly string[]): string =>
   makeObjectName(table, columnsAddition(columns), "fkey");
@@ -197,13 +222,24 @@ export const expressionColumns = (expression: unknown): readonly string[] => {
   return [...columns];
 };
 
+/** The columns an `EXCLUDE` constraint reads: its elements, predicate and `INCLUDE` columns. */
+export const excludeColumns = (item: Constraint): readonly string[] =>
+  item.kind === "Exclude"
+    ? [
+        ...new Set([
+          ...expressionColumns([item.properties["elements"], item.properties["where"]]),
+          ...stringList(item.properties["include"]),
+        ]),
+      ]
+    : [];
+
 /** `<table>_<column>_check` when the expression reads exactly one distinct column, else `<table>_check`. */
 export const checkName = (table: string, expression: unknown): string => {
   const columns = expressionColumns(expression);
   return makeObjectName(table, columns.length === 1 ? columns[0] : undefined, "check");
 };
 
-type ConstraintNameKind = "Check" | "ForeignKey" | "NotNull" | "PrimaryKey" | "Unique";
+type ConstraintNameKind = "Check" | "Exclude" | "ForeignKey" | "NotNull" | "PrimaryKey" | "Unique";
 
 /** The name a constraint has in the catalog: the model's own, or the derived one. */
 export interface ResolvedConstraintName {
@@ -315,6 +351,16 @@ export const namedConstraints = (table: DatabaseTable): readonly NamedConstraint
         break;
       case "ForeignKey":
         add("ForeignKey", () => foreignKeyName(name, columns));
+        break;
+      case "Exclude":
+        add("Exclude", () =>
+          excludeName(
+            name,
+            excludeElements(item),
+            stringList(item.properties["include"]),
+            (taken) => names.some((other) => other.name === taken),
+          ),
+        );
         break;
     }
   }

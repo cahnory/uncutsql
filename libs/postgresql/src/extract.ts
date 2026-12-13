@@ -27,6 +27,7 @@ import { fromDatabaseSchema } from "./database.ts";
 import { grammar, schema } from "./grammar.ts";
 import { trivia } from "./lexer/trivia.ts";
 import { namedConstraints } from "./migration/names.ts";
+import { hasOwnIndex } from "./model/constraints.ts";
 import type { DataType } from "./model/data-type.ts";
 import { modelUserTypes } from "./model/enums.ts";
 import { resolveExtensionTypes } from "./model/extensions/types.ts";
@@ -521,7 +522,7 @@ const assignment = (
   const keyIndexes = new Map(
     model.tables.flatMap((item) =>
       namedConstraints(item).flatMap((constraint) =>
-        constraint.kind === "PrimaryKey" || constraint.kind === "Unique"
+        hasOwnIndex(constraint.kind)
           ? [
               [
                 key(constraint.name, item.identity.schema),

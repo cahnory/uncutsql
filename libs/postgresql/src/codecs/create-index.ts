@@ -138,6 +138,21 @@ export const isIndexMethod = (name: unknown): name is IndexMethod =>
 const isAcceptedMethod = (name: unknown): boolean =>
   isIndexMethod(name) || (typeof name === "string" && accessMethodExtension(name) !== undefined);
 
+/** The access method name after `USING`; an unknown one is a committed rejection. */
+export const decodeIndexMethod = (
+  names: PostgresNames,
+  state: Reader,
+): Effect.Effect<string, ParseError> =>
+  Effect.gen(function* () {
+    const start = state.cursor;
+    const found = yield* need(state, names.columnId);
+    if (!isAcceptedMethod(found)) {
+      // A quoted name keeps its case, so `"GIN"` is unknown too, as in PostgreSQL.
+      return yield* rejectAt(start, unsupported(`index access method ${found}`));
+    }
+    return found;
+  });
+
 /** Whether the syntax accepts the class: a catalog class, or a built-in one in `pg_catalog`. */
 const isAcceptedClass = (name: string, schema: string | undefined): boolean =>
   extensionOperatorClassNames.has(name) ||
@@ -393,16 +408,10 @@ export const createIndexRule = (rules: CreateIndexRules): Codec<CreateIndex> => 
           yield* need(state, words.on);
           yield* rejectForms(state, rejectedTargets);
           const target = yield* decodeQualifiedName(names, state);
-          let method: string | undefined;
-          if ((yield* take(state, words.using)) !== undefined) {
-            const start = state.cursor;
-            const found = yield* need(state, names.columnId);
-            if (!isAcceptedMethod(found)) {
-              // A quoted name keeps its case, so `"GIN"` is unknown too, as in PostgreSQL.
-              return yield* rejectAt(start, unsupported(`index access method ${found}`));
-            }
-            method = found;
-          }
+          const method =
+            (yield* take(state, words.using)) === undefined
+              ? undefined
+              : yield* decodeIndexMethod(names, state);
           yield* need(state, openParen);
           const terms: IndexTerm[] = [];
           do {

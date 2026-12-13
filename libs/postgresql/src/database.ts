@@ -53,9 +53,11 @@ import type { CreateIndex, NamedCreateIndex } from "./codecs/create-index.ts";
 import type { CreateSchema } from "./codecs/create-schema.ts";
 import type { CreateSequence, SequenceOwnerName } from "./codecs/create-sequence.ts";
 import type {
+  ColumnDefinition,
   CreateTable,
   CreateTableAs,
   CreateTemporaryTable,
+  ExcludeTableConstraint,
   NotNullTableConstraint,
 } from "./codecs/create-table/types.ts";
 import type { CreateTrigger } from "./codecs/create-trigger.ts";
@@ -199,6 +201,7 @@ import {
   shadowedTypeName,
 } from "./model/enums.ts";
 import type { EnumProblem } from "./model/enums.ts";
+import { excludeAsIndex, excludeProblems } from "./model/exclusions.ts";
 import { dropExtension, updateExtension } from "./model/extension-changes.ts";
 import {
   extensionModel,
@@ -243,6 +246,7 @@ import {
   methodViolations,
   undeclaredIndexColumns,
 } from "./model/indexes.ts";
+import type { ColumnTypes } from "./model/indexes.ts";
 import { dropNamespace } from "./model/namespace-changes.ts";
 import { namespaceStatement } from "./model/namespaces.ts";
 import { cteQuery } from "./model/query-nodes.ts";
@@ -312,6 +316,11 @@ const externalHint = "declare objects that another tool owns with DECLARE EXTERN
 interface TableHooks {
   /** The expression with its function calls resolved (ADR 0023 Decision 5). */
   readonly calls: <T>(position: CallPosition, place: string, node: T, column?: string) => T;
+  /** What the access method of an `EXCLUDE` refuses, with the codes of its diagnostics. */
+  readonly excludeProblems: (
+    item: ExcludeTableConstraint,
+    columnTypes: ColumnTypes,
+  ) => readonly { readonly code: string; readonly column?: string; readonly message: string }[];
   /** The `Default` constraint with its `nextval` call resolved to a sequence. */
   readonly resolveDefault: (model: Constraint, column: string) => Constraint;
   /** Reports the sequence functions called in `node`, which stands in `place`. */
@@ -356,6 +365,21 @@ const tableModel = (
   };
   const label = `table ${identity.schema}.${identity.name}`;
   names(label, [...(statement.schema === undefined ? [] : [statement.schema]), statement.name]);
+  /** The type of a declared column, for the operator classes of an `EXCLUDE`. */
+  const declaredTypes: ColumnTypes = (name) => {
+    const column = statement.elements.find(
+      (element) => element._tag === "ColumnDefinition" && element.name === name,
+    ) as ColumnDefinition | undefined;
+    if (column === undefined) {
+      return undefined;
+    }
+    const spelling = serialSpelling(column.type);
+    if (spelling !== undefined) {
+      return { name: serialTypes[spelling] } as DataType;
+    }
+    const made = toDataType(column.type as TypeName);
+    return Result.isSuccess(made) ? made.success : undefined;
+  };
   const columns: DatabaseColumn[] = [];
   const constraints: Constraint[] = [];
   /** The table-level NOT NULL constraints: they join their column's own once all are known. */
@@ -377,13 +401,49 @@ const tableModel = (
                 element.expression,
               ),
             }
-          : element;
+          : element._tag === "Exclude"
+            ? {
+                ...element,
+                elements: element.elements.map((item) => ({
+                  ...item,
+                  expression: hooks.calls(
+                    "index expression",
+                    `an EXCLUDE constraint of ${label}`,
+                    item.expression,
+                  ),
+                })),
+                ...(element.where === undefined
+                  ? {}
+                  : {
+                      where: hooks.calls(
+                        "index predicate",
+                        `the predicate of an EXCLUDE constraint of ${label}`,
+                        element.where,
+                      ),
+                    }),
+              }
+            : element;
       const refusedIndex = constraintIndexRefusal(element);
       if (refusedIndex !== undefined) {
         report("IncompatibleChange", `${label}: ${refusedIndex}`);
       }
+      if (element._tag === "Exclude") {
+        const declared = statement.elements.flatMap((item) =>
+          item._tag === "ColumnDefinition" ? [item.name] : [],
+        );
+        for (const column of undeclaredIndexColumns(excludeAsIndex(element), identity, declared)) {
+          report(
+            "UndeclaredColumn",
+            `${label}: an EXCLUDE constraint reads column ${column}, which the table does not declare`,
+            column,
+          );
+        }
+        for (const problem of hooks.excludeProblems(element, declaredTypes)) {
+          report(problem.code, `${label}: ${problem.message}`, problem.column);
+        }
+      }
       // PostgreSQL marks the constraints of a new table valid, even when NOT VALID is written.
-      const model = createdValid(tableConstraintModel(written));
+      const model = createdValid(tableConstraintModel(written, declaredTypes));
       hooks.scan(label, element);
       names(label, constraintNames(model));
       constraints.push(model);
@@ -539,6 +599,7 @@ const actionText = (action: AlterTableStatementAction): string => {
       const { _tag: kind, name } = action.constraint;
       const words = {
         Check: "CHECK",
+        Exclude: "EXCLUDE",
         ForeignKey: "FOREIGN KEY",
         NotNull: "NOT NULL",
         PrimaryKey: "PRIMARY KEY",
@@ -1162,6 +1223,19 @@ const replay = (
       extensions: extensionScope,
       used: (fn) => uses.function(fn),
     };
+    const excludeProblemsOf: TableHooks["excludeProblems"] = (item, columnTypes) => [
+      ...excludeProblems(item, columnTypes).map((message) => ({
+        code: "UnsupportedIndexMethodOption",
+        message,
+      })),
+      ...indexExtensionProblems(excludeAsIndex(item), extensionScope, columnTypes).map(
+        ({ code, column, message }) => ({
+          code,
+          ...(column === undefined ? {} : { column }),
+          message,
+        }),
+      ),
+    ];
     const calls = <T>(
       identity: TableIdentity,
       position: CallPosition,
@@ -1673,6 +1747,7 @@ const replay = (
         (code, message, column) => report(identity, code, message, column),
         {
           calls: (position, place, node, column) => calls(identity, position, place, node, column),
+          excludeProblems: excludeProblemsOf,
           resolveDefault: (model, column) => resolveDefault(identity, model, column),
           scan: (place, node, column) => scan(identity, place, node, column),
         },
@@ -1795,7 +1870,11 @@ const replay = (
         );
         return;
       }
-      const undeclared = undeclaredIndexColumns(statement, target, relations.get(owner)!);
+      const undeclared = undeclaredIndexColumns(
+        statement,
+        target,
+        relations.get(owner)!.columns?.map((column) => column.name),
+      );
       for (const column of undeclared) {
         report(
           identity,
@@ -2074,6 +2153,7 @@ const replay = (
           (code, message, column) => report(target, code, message, column),
           {
             calls: (position, place, node, column) => calls(target, position, place, node, column),
+            excludeProblems: excludeProblemsOf,
             resolveDefault: (model, column) => resolveDefault(target, model, column),
             scan: (place, node, column) => scan(target, place, node, column),
           },
@@ -2576,12 +2656,39 @@ const replay = (
                 action.constraint.expression,
               ),
             }
-          : action._tag === "AddConstraint"
-            ? action.constraint
-            : undefined;
+          : action._tag === "AddConstraint" && action.constraint._tag === "Exclude"
+            ? {
+                ...action.constraint,
+                elements: action.constraint.elements.map((item) => ({
+                  ...item,
+                  expression: calls(
+                    target,
+                    "index expression",
+                    `an EXCLUDE constraint of table ${label}`,
+                    item.expression,
+                  ),
+                })),
+                ...(action.constraint.where === undefined
+                  ? {}
+                  : {
+                      where: calls(
+                        target,
+                        "index predicate",
+                        `the predicate of an EXCLUDE constraint of table ${label}`,
+                        action.constraint.where,
+                      ),
+                    }),
+              }
+            : action._tag === "AddConstraint"
+              ? action.constraint
+              : undefined;
+      const addedTypes: ColumnTypes = (column) =>
+        relations.get(key)?.columns.find((item) => item.name === column)?.dataType as unknown as
+          | DataType
+          | undefined;
       const model =
         action._tag === "AddConstraint"
-          ? tableConstraintModel(written!)
+          ? tableConstraintModel(written!, addedTypes)
           : columnConstraintModel({
               _tag: "Default",
               expression: calls(
@@ -2665,6 +2772,15 @@ const replay = (
       if (refusedIndex !== undefined) {
         report(target, "IncompatibleChange", `ALTER TABLE ${label}: ${refusedIndex}`);
         return;
+      }
+      if (action._tag === "AddConstraint" && action.constraint._tag === "Exclude") {
+        const problems = excludeProblemsOf(action.constraint, addedTypes);
+        for (const problem of problems) {
+          report(target, problem.code, `ALTER TABLE ${label}: ${problem.message}`, problem.column);
+        }
+        if (problems.length > 0) {
+          return;
+        }
       }
       const name = model.properties.name;
       const declared = [
@@ -3005,6 +3121,7 @@ const replay = (
         (code, message, column) => report(identity, code, message, column),
         {
           calls: (position, place, node, column) => calls(identity, position, place, node, column),
+          excludeProblems: excludeProblemsOf,
           resolveDefault: (model, column) => resolveDefault(identity, model, column),
           scan: (place, node, column) => scan(identity, place, node, column),
         },

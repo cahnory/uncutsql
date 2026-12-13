@@ -2,7 +2,7 @@ import { Effect } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
 import { tableKey } from "@uncutsql/core";
-import type { DatabaseIndex, DatabaseTable, SchemaValue, TableIdentity } from "@uncutsql/core";
+import type { DatabaseIndex, SchemaValue, TableIdentity } from "@uncutsql/core";
 import { compareCodePoints, isRecord } from "@uncutsql/core/utils";
 
 import { indexMethods, isIndexMethod } from "../codecs/create-index.ts";
@@ -83,7 +83,11 @@ const isStoredSchema = (schema: string | undefined): boolean =>
   schema !== undefined && schema !== "pg_catalog" && schema !== defaultNamespace;
 
 /** The semantic value of one index term of an index of `method`. */
-const termModel = (method: string, term: IndexTerm, columnTypes: ColumnTypes): SchemaValue => {
+export const indexTermModel = (
+  method: string,
+  term: IndexTerm,
+  columnTypes: ColumnTypes,
+): SchemaValue => {
   const descending = term.order === "DESC";
   const nulls = term.nulls ?? (descending ? "FIRST" : "LAST");
   const properties: Properties = {
@@ -231,9 +235,8 @@ export const methodViolations = (
 export const undeclaredIndexColumns = (
   statement: CreateIndex,
   target: TableIdentity,
-  table: DatabaseTable,
+  columns: readonly string[] | undefined,
 ): readonly string[] => {
-  const columns = table.columns?.map((column) => column.name);
   if (columns === undefined) {
     return [];
   }
@@ -287,7 +290,9 @@ export const indexModel = (
     key: statement.name,
     name: statement.name,
     ...(Object.keys(options).length === 0 ? {} : { options }),
-    terms: statement.terms.map((term) => termModel(statement.method ?? "btree", term, columnTypes)),
+    terms: statement.terms.map((term) =>
+      indexTermModel(statement.method ?? "btree", term, columnTypes),
+    ),
     unique: statement.unique,
     where: statement.where === undefined ? null : value(statement.where),
   };
@@ -333,7 +338,7 @@ const isModelClass = (method: string, name: unknown, schema: unknown): boolean =
         extensionOperatorClass(method, name) !== undefined;
 };
 
-const termSyntax = (
+export const indexTermSyntax = (
   label: string,
   method: string,
   term: SchemaValue,
@@ -490,7 +495,7 @@ export const indexSyntax = (
       }
     }
     const terms = yield* Effect.forEach(index.terms, (term) =>
-      termSyntax(label, method ?? "btree", term),
+      indexTermSyntax(label, method ?? "btree", term),
     );
     return {
       _tag: "CreateIndex" as const,

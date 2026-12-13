@@ -40,7 +40,10 @@ const queries = {
     -- (type n) are rows too, with their names.
     SELECT n.nspname AS schema, c.relname AS "table", con.conname AS name, con.contype AS type,
       con.convalidated AS valid, con.conenforced AS enforced, con.connoinherit AS "noInherit",
-      pg_get_constraintdef(con.oid) AS definition
+      pg_get_constraintdef(con.oid) AS definition,
+      -- The operators of an exclusion constraint (type x), in element order.
+      ARRAY(SELECT o::regoperator::text FROM unnest(con.conexclop) WITH ORDINALITY u(o, i)
+        ORDER BY u.i) AS operators
     FROM pg_constraint con
     JOIN pg_class c ON c.oid = con.conrelid
     JOIN pg_namespace n ON n.oid = c.relnamespace

@@ -10,6 +10,7 @@ import type {
   TableIdentity,
 } from "@uncutsql/core";
 
+import { hasOwnIndex } from "../model/constraints.ts";
 import { defaultNamespace, nameTooLong } from "../model/identity.ts";
 import { resolvedTableKey, retarget, tableConstraintNames } from "./names.ts";
 import type { MigrationDiagnostic, MigrationOperation } from "./plan.ts";
@@ -53,7 +54,7 @@ const attached = (table: DatabaseTable) => {
       kind: "index" as const,
     })),
     ...tableConstraintNames(table)
-      .filter((item) => item.kind === "PrimaryKey" || item.kind === "Unique")
+      .filter((item) => hasOwnIndex(item.kind))
       .map((item) => ({ identity: { name: item.name, schema }, kind: "constraint" as const })),
   ];
 };

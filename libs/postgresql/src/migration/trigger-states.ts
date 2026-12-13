@@ -18,6 +18,7 @@ import {
 import type { TriggerState } from "../model/trigger-states.ts";
 import { orderTriggers, unreproducibleStatesMessage } from "../model/triggers.ts";
 import { constraintSlot } from "./comments.ts";
+import { excludeColumns } from "./names.ts";
 import type { MigrationDiagnostic, MigrationOperation, MigrationPlanError } from "./plan.ts";
 
 /*
@@ -92,6 +93,7 @@ export const triggerStateOperations = (
             [
               ...stringList(item.properties["columns"]),
               ...stringList(item.properties["include"]),
+              ...excludeColumns(item),
             ].some((column) => rewritten?.has(column)));
         const current = (property: string) =>
           reset ? undefined : stateOf(kept?.properties[property]);
@@ -116,7 +118,7 @@ export const triggerStateOperations = (
         } else {
           add(key, {
             current: current(recheckTriggerKey),
-            label: `${item.kind === "PrimaryKey" ? "primary key" : "unique constraint"} ${name}`,
+            label: `${item.kind === "PrimaryKey" ? "primary key" : item.kind === "Exclude" ? "exclusion constraint" : "unique constraint"} ${name}`,
             wanted: stateOf(item.properties[recheckTriggerKey]),
           });
         }

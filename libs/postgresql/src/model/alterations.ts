@@ -29,6 +29,7 @@ import type { Expression } from "../codecs/expression/types.ts";
 import { identitySequence } from "../migration/canonical.ts";
 import { retypableWithoutUsing } from "../migration/casts.ts";
 import {
+  excludeColumns,
   expressionColumns,
   identitySequenceName,
   identitySequenceNameOf,
@@ -54,6 +55,7 @@ import {
   compressionKind,
   deferrabilityProperties,
   foreignKeyReferences,
+  hasOwnIndex,
   isLeadingKind,
   optionsKind,
   statisticsKind,
@@ -192,8 +194,7 @@ export const holderOfName = (state: Structure, identity: TableIdentity): string 
     (table) =>
       table.identity.schema === identity.schema &&
       tableConstraintNames(table).some(
-        (item) =>
-          item.name === identity.name && (item.kind === "PrimaryKey" || item.kind === "Unique"),
+        (item) => item.name === identity.name && hasOwnIndex(item.kind),
       ),
   );
   return backed ? "the index of a constraint" : undefined;
@@ -970,10 +971,7 @@ export const identityNameProblem = (
       identitySequenceOf(state.relations.values(), tableKey({ ...table.identity, name })) !==
         undefined ||
       tableConstraintNames(table).some(
-        (item) =>
-          !item.derived &&
-          item.name === name &&
-          (item.kind === "PrimaryKey" || item.kind === "Unique"),
+        (item) => !item.derived && item.name === name && hasOwnIndex(item.kind),
       ) ||
       holderOfName(state, { ...table.identity, name }) !== undefined ||
       state.enums.has(tableKey({ ...table.identity, name }));
@@ -1094,9 +1092,7 @@ export const dropIndexes = (
       const owner =
         table.identity.schema === identity.schema
           ? tableConstraintNames(table).find(
-              (item) =>
-                item.name === identity.name &&
-                (item.kind === "PrimaryKey" || item.kind === "Unique"),
+              (item) => item.name === identity.name && hasOwnIndex(item.kind),
             )
           : undefined;
       if (owner !== undefined) {
@@ -1279,7 +1275,11 @@ const resetRebuiltStates = (state: Structure, key: string, column: string) => {
       mapTableConstraints(table, (item, inColumn) => {
         const columns =
           inColumn === undefined
-            ? [...strings(properties(item)["columns"]), ...strings(properties(item)["include"])]
+            ? [
+                ...strings(properties(item)["columns"]),
+                ...strings(properties(item)["include"]),
+                ...excludeColumns(item),
+              ]
             : [inColumn];
         const listed = referencedColumns(item);
         const rebuilt = isForeignKey(item)
@@ -1427,11 +1427,14 @@ const rewriteTable = (
           next = { ...next, [listed]: rename(strings(next[listed])) };
         }
       }
-      if (next["expression"] !== undefined) {
-        const expression = rewriteRelation(next["expression"], change, columnsOf(state), [
-          tableEntry(changed),
-        ]).node;
-        next = { ...next, expression };
+      for (const read of ["elements", "expression", "where"]) {
+        if (next[read] !== undefined) {
+          next = {
+            ...next,
+            [read]: rewriteRelation(next[read], change, columnsOf(state), [tableEntry(changed)])
+              .node,
+          };
+        }
       }
     }
     return next === item.properties
@@ -1627,7 +1630,7 @@ export const moveTable = (state: Structure, key: string, schema: string): Refusa
     table.name,
     ...(state.tableIndexes.get(key) ?? []).map((index) => index.name),
     ...tableConstraintNames(table)
-      .filter((item) => item.kind === "PrimaryKey" || item.kind === "Unique")
+      .filter((item) => hasOwnIndex(item.kind))
       .map((item) => item.name),
     ...identitySequences([table]).map((sequence) => sequence.name),
     ...owned.map(([, sequence]) => sequence.name),
@@ -1840,6 +1843,10 @@ export const dropColumn = (
     }
   }
 
+  const excludeUses = (item: Constraint) =>
+    uses(properties(item)["elements"]) ||
+    uses(properties(item)["where"]) ||
+    strings(properties(item)["include"]).includes(name);
   // Every index and constraint of the table that involves the column goes with it (H5).
   const removed = new Set(
     namedConstraints(table).flatMap((item) => {
@@ -1850,17 +1857,21 @@ export const dropColumn = (
       const involved =
         constraint.kind === "Check"
           ? uses(properties(constraint)["expression"])
-          : indexedColumns(item).includes(name);
+          : constraint.kind === "Exclude"
+            ? excludeUses(constraint)
+            : indexedColumns(item).includes(name);
       return involved ? [item.name] : [];
     }),
   );
   const keeps = (item: Constraint) =>
     item.kind === "Check"
       ? !uses(properties(item)["expression"])
-      : ![
-          ...strings(properties(item)["columns"]),
-          ...strings(properties(item)["include"]),
-        ].includes(name);
+      : item.kind === "Exclude"
+        ? !excludeUses(item)
+        : ![
+            ...strings(properties(item)["columns"]),
+            ...strings(properties(item)["include"]),
+          ].includes(name);
   const dropsKey = primaryKeyColumns(table)?.includes(name) ?? false;
   const keyColumns = dropsKey ? primaryKeyColumns(table)! : [];
   const columns: DatabaseColumn[] = table.columns
@@ -2559,18 +2570,13 @@ export const renameConstraint = (
   if ("reason" in target) {
     return target;
   }
-  const taken = takenConstraintName(
-    state,
-    table,
-    to,
-    target.kind === "PrimaryKey" || target.kind === "Unique",
-  );
+  const taken = takenConstraintName(state, table, to, hasOwnIndex(target.kind));
   if (taken !== undefined) {
     return taken;
   }
   state.relations.set(
     key,
-    target.kind === "PrimaryKey" || target.kind === "Unique"
+    hasOwnIndex(target.kind)
       ? withRenamedIndexProperties(nameConstraint(table, target, to), name, to)
       : nameConstraint(table, target, to),
   );
@@ -2838,12 +2844,13 @@ export const addedConstraintProblem = (
   const names = new Set<string>();
   let hasKey = primaryKeyColumns(table) !== undefined;
   for (const { column, constraint } of added) {
-    const indexed = constraint.kind === "PrimaryKey" || constraint.kind === "Unique";
+    const indexed = hasOwnIndex(constraint.kind);
     const listed =
       column === undefined
         ? [
             ...strings(properties(constraint)["columns"]),
             ...strings(properties(constraint)["include"]),
+            ...excludeColumns(constraint),
           ]
         : [column];
     const read =

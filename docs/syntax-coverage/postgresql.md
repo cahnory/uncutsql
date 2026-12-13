@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **35.0%**. Of 1856 forms, 629 are covered, 43 partial and 1184 missing; 1251 of 3989 probes parse.
+Coverage: **35.5%**. Of 1856 forms, 640 are covered, 42 partial and 1174 missing; 1271 of 3989 probes parse.
 
-Modelled: **29.1%**. Of 3989 probes, 1083 are modelled, 0 refused by design, 0 not modelled yet, 168 blocked by setup and 0 defects; 2738 do not parse.
+Modelled: **29.6%**. Of 3989 probes, 1103 are modelled, 0 refused by design, 0 not modelled yet, 168 blocked by setup and 0 defects; 2718 do not parse.
 
 Rejection probes: the dialect refuses 49 of 49.
 
@@ -18,11 +18,11 @@ Model defects: none.
 | ------- | -------- | ----- | ------- | ------- | ------- | ------------- | -------- | --------------- | ----------------- | ---------------- | ---------------- | ------- |
 | [CREATE TABLE](#create-table) | 36.0% | 43 | 15 | 1 | 27 | 31 / 91 | 36.0% | 31 / 91 | 0 | 0 | 0 | 0 |
 | [CREATE TABLE: column constraints](#create-table-column-constraints) | 98.8% | 24 | 23 | 1 | 0 | 57 / 59 | 98.8% | 57 / 59 | 0 | 0 | 0 | 0 |
-| [CREATE TABLE: table constraints](#create-table-table-constraints) | 53.8% | 33 | 17 | 1 | 15 | 46 / 73 | 53.8% | 46 / 73 | 0 | 0 | 0 | 0 |
+| [CREATE TABLE: table constraints](#create-table-table-constraints) | 84.8% | 33 | 28 | 0 | 5 | 65 / 73 | 84.8% | 65 / 73 | 0 | 0 | 0 | 0 |
 | [CREATE TABLE AS](#create-table-as) | 100.0% | 13 | 13 | 0 | 0 | 27 / 27 | 92.3% | 25 / 27 | 0 | 0 | 2 | 0 |
 | [ALTER TABLE: forms](#alter-table-forms) | 100.0% | 5 | 5 | 0 | 0 | 11 / 11 | 100.0% | 11 / 11 | 0 | 0 | 0 | 0 |
 | [ALTER TABLE: columns](#alter-table-columns) | 100.0% | 28 | 28 | 0 | 0 | 76 / 76 | 100.0% | 76 / 76 | 0 | 0 | 0 | 0 |
-| [ALTER TABLE: constraints](#alter-table-constraints) | 79.2% | 11 | 8 | 1 | 2 | 25 / 34 | 79.2% | 25 / 34 | 0 | 0 | 0 | 0 |
+| [ALTER TABLE: constraints](#alter-table-constraints) | 80.5% | 11 | 8 | 1 | 2 | 26 / 34 | 80.5% | 26 / 34 | 0 | 0 | 0 | 0 |
 | [ALTER TABLE: triggers, rules and row security](#alter-table-triggers-rules-and-row-security) | 100.0% | 10 | 10 | 0 | 0 | 16 / 16 | 60.0% | 12 / 16 | 0 | 0 | 4 | 0 |
 | [ALTER TABLE: storage and ownership](#alter-table-storage-and-ownership) | 76.5% | 17 | 13 | 0 | 4 | 30 / 34 | 64.7% | 22 / 34 | 0 | 0 | 8 | 0 |
 | [ALTER TABLE: partitions](#alter-table-partitions) | 0.0% | 5 | 0 | 0 | 5 | 0 / 9 | 0.0% | 0 / 9 | 0 | 0 | 0 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 7.9% | 19 | 1 | 1 | 17 | 2 / 42 | 5.3% | 1 / 42 | 0 | 0 | 1 | 0 |
 | [SQL/JSON](#sqljson) | 0.0% | 37 | 0 | 0 | 37 | 0 / 139 | 0.0% | 0 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 52.0% | 122 | 63 | 1 | 58 | 84 / 160 | 52.0% | 84 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 35.0% | 1856 | 629 | 43 | 1184 | 1251 / 3989 | 29.1% | 1083 / 3989 | 0 | 0 | 168 | 0 |
+| **All** | 35.5% | 1856 | 640 | 42 | 1174 | 1271 / 3989 | 29.6% | 1103 / 3989 | 0 | 0 | 168 | 0 |
 
 ## CREATE TABLE
 
@@ -282,16 +282,16 @@ Model defects: none.
 | [index_parameters INCLUDE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-UNIQUE) | covered | 2 / 2 | modelled | 2 / 2 |
 | [index_parameters WITH ( storage_parameter )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-UNIQUE) | covered | 2 / 2 | modelled | 2 / 2 |
 | [index_parameters USING INDEX TABLESPACE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-USING-INDEX-TABLESPACE) | covered | 2 / 2 | modelled | 2 / 2 |
-| [table_constraint EXCLUDE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-EXCLUDE) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [table_constraint EXCLUDE USING index_method](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-EXCLUDE) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [exclude_element ( expression )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-EXCLUDE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [exclude_element COLLATE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-EXCLUDE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [exclude_element opclass](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-EXCLUDE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [exclude_element opclass ( opclass_parameter = value )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-EXCLUDE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [exclude_element ASC \| DESC](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-EXCLUDE) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [exclude_element NULLS { FIRST \| LAST }](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-EXCLUDE) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [table_constraint EXCLUDE … index_parameters](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-EXCLUDE) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [table_constraint EXCLUDE … WHERE ( predicate )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-EXCLUDE) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [table_constraint EXCLUDE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-EXCLUDE) | covered | 3 / 3 | modelled | 3 / 3 |
+| [table_constraint EXCLUDE USING index_method](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-EXCLUDE) | covered | 2 / 2 | modelled | 2 / 2 |
+| [exclude_element ( expression )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-EXCLUDE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [exclude_element COLLATE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-EXCLUDE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [exclude_element opclass](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-EXCLUDE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [exclude_element opclass ( opclass_parameter = value )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-EXCLUDE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [exclude_element ASC \| DESC](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-EXCLUDE) | covered | 2 / 2 | modelled | 2 / 2 |
+| [exclude_element NULLS { FIRST \| LAST }](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-EXCLUDE) | covered | 2 / 2 | modelled | 2 / 2 |
+| [table_constraint EXCLUDE … index_parameters](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-EXCLUDE) | covered | 3 / 3 | modelled | 3 / 3 |
+| [table_constraint EXCLUDE … WHERE ( predicate )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-EXCLUDE) | covered | 2 / 2 | modelled | 2 / 2 |
 | [table_constraint FOREIGN KEY … REFERENCES](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-REFERENCES) | covered | 4 / 4 | modelled | 4 / 4 |
 | [table_constraint FOREIGN KEY ( …, PERIOD column_name ) REFERENCES … ( …, PERIOD refcolumn )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-REFERENCES) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [table_constraint FOREIGN KEY … MATCH FULL \| MATCH SIMPLE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-REFERENCES) | covered | 2 / 2 | modelled | 2 / 2 |
@@ -299,7 +299,7 @@ Model defects: none.
 | [referential_action SET NULL ( column_name [, ...] )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-REFERENCES-REFACT-SET-NULL) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [referential_action SET DEFAULT ( column_name [, ...] )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-REFERENCES-REFACT-SET-DEFAULT) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [table_constraint FOREIGN KEY … ON UPDATE referential_action](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-REFERENCES) | covered | 6 / 6 | modelled | 6 / 6 |
-| [table_constraint DEFERRABLE \| NOT DEFERRABLE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-DEFERRABLE) | partial | 3 / 4 | partial | 3 / 4 |
+| [table_constraint DEFERRABLE \| NOT DEFERRABLE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-DEFERRABLE) | covered | 4 / 4 | modelled | 4 / 4 |
 | [table_constraint INITIALLY DEFERRED \| INITIALLY IMMEDIATE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-INITIALLY) | covered | 3 / 3 | modelled | 3 / 3 |
 | [table_constraint ENFORCED \| NOT ENFORCED](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-ENFORCED) | covered | 4 / 4 | modelled | 4 / 4 |
 
@@ -307,31 +307,12 @@ Model defects: none.
 
 - table_constraint UNIQUE ( … column_name WITHOUT OVERLAPS ): `CREATE TABLE rel_t (id int4range, valid daterange, UNIQUE (id, valid WITHOUT OVERLAPS))`
 - table_constraint PRIMARY KEY ( … column_name WITHOUT OVERLAPS ): `CREATE TABLE rel_t (id int4range, valid daterange, PRIMARY KEY (id, valid WITHOUT OVERLAPS))`
-- table_constraint EXCLUDE: `CREATE TABLE rel_t (a integer, b text, EXCLUDE (a WITH =))`
-- table_constraint EXCLUDE: `CREATE TABLE rel_t (a integer, b text, EXCLUDE (a WITH =, b WITH =))`
-- table_constraint EXCLUDE: `CREATE TABLE rel_t (a integer, b text, CONSTRAINT rel_t_ex EXCLUDE (a WITH =))`
-- table_constraint EXCLUDE USING index_method: `CREATE TABLE rel_t (r int4range, EXCLUDE USING gist (r WITH &&))`
-- table_constraint EXCLUDE USING index_method: `CREATE TABLE rel_t (a integer, EXCLUDE USING hash (a WITH =))`
-- exclude_element ( expression ): `CREATE TABLE rel_t (a integer, b text, EXCLUDE ((a + 1) WITH =))`
-- exclude_element COLLATE: `CREATE TABLE rel_t (a integer, b text, EXCLUDE (b COLLATE "C" WITH =))`
-- exclude_element opclass: `CREATE TABLE rel_t (a integer, b text, EXCLUDE (b text_pattern_ops WITH =))`
-- exclude_element opclass ( opclass_parameter = value ): `CREATE TABLE rel_t (b text, EXCLUDE USING gist (b gist_trgm_ops (siglen = 32) WITH =))`
-- exclude_element ASC \| DESC: `CREATE TABLE rel_t (a integer, b text, EXCLUDE (a ASC WITH =))`
-- exclude_element ASC \| DESC: `CREATE TABLE rel_t (a integer, b text, EXCLUDE (a DESC WITH =))`
-- exclude_element NULLS { FIRST \| LAST }: `CREATE TABLE rel_t (a integer, b text, EXCLUDE (a NULLS FIRST WITH =))`
-- exclude_element NULLS { FIRST \| LAST }: `CREATE TABLE rel_t (a integer, b text, EXCLUDE (a DESC NULLS LAST WITH =))`
-- table_constraint EXCLUDE … index_parameters: `CREATE TABLE rel_t (a integer, b text, EXCLUDE (a WITH =) INCLUDE (b))`
-- table_constraint EXCLUDE … index_parameters: `CREATE TABLE rel_t (a integer, b text, EXCLUDE (a WITH =) WITH (fillfactor = 70))`
-- table_constraint EXCLUDE … index_parameters: `CREATE TABLE rel_t (a integer, b text, EXCLUDE (a WITH =) USING INDEX TABLESPACE pg_default)`
-- table_constraint EXCLUDE … WHERE ( predicate ): `CREATE TABLE rel_t (a integer, b text, EXCLUDE (a WITH =) WHERE (b <> ''))`
-- table_constraint EXCLUDE … WHERE ( predicate ): `CREATE TABLE rel_t (a integer, b text, EXCLUDE (a WITH =) INCLUDE (b) WHERE (a > 0))`
 - table_constraint FOREIGN KEY ( …, PERIOD column_name ) REFERENCES … ( …, PERIOD refcolumn ): `CREATE TABLE rel_t (id int4range, valid daterange, FOREIGN KEY (id, PERIOD valid) REFERENCES rel_pref (id, PERIOD valid))`
 - table_constraint FOREIGN KEY ( …, PERIOD column_name ) REFERENCES … ( …, PERIOD refcolumn ): `CREATE TABLE rel_t (id int4range, valid daterange, FOREIGN KEY (id, PERIOD valid) REFERENCES rel_pref)`
 - referential_action SET NULL ( column_name [, ...] ): `CREATE TABLE rel_t (a integer, b integer, FOREIGN KEY (a, b) REFERENCES rel_ref2 ON DELETE SET NULL (b))`
 - referential_action SET NULL ( column_name [, ...] ): `CREATE TABLE rel_t (a integer, b integer, FOREIGN KEY (a, b) REFERENCES rel_ref2 ON DELETE SET NULL (a, b))`
 - referential_action SET DEFAULT ( column_name [, ...] ): `CREATE TABLE rel_t (a integer, b integer DEFAULT 0, FOREIGN KEY (a, b) REFERENCES rel_ref2 ON DELETE SET DEFAULT (b))`
 - referential_action SET DEFAULT ( column_name [, ...] ): `CREATE TABLE rel_t (a integer DEFAULT 0, b integer DEFAULT 0, FOREIGN KEY (a, b) REFERENCES rel_ref2 ON DELETE SET DEFAULT (a, b))`
-- table_constraint DEFERRABLE \| NOT DEFERRABLE: `CREATE TABLE rel_t (a integer, EXCLUDE (a WITH =) DEFERRABLE)`
 
 </details>
 
@@ -407,7 +388,7 @@ Model defects: none.
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [ALTER TABLE … ADD table_constraint](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ADD-TABLE-CONSTRAINT) | partial | 5 / 7 | partial | 5 / 7 |
+| [ALTER TABLE … ADD table_constraint](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ADD-TABLE-CONSTRAINT) | partial | 6 / 7 | partial | 6 / 7 |
 | [ALTER TABLE … ADD table_constraint NOT VALID](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ADD-TABLE-CONSTRAINT) | covered | 3 / 3 | modelled | 3 / 3 |
 | [ALTER TABLE … ADD { UNIQUE \| PRIMARY KEY } USING INDEX](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ADD-TABLE-CONSTRAINT-USING-INDEX) | missing | 0 / 3 | not modelled | 0 / 3 |
 | [ALTER TABLE … ADD … USING INDEX … DEFERRABLE \| INITIALLY](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ADD-TABLE-CONSTRAINT-USING-INDEX) | missing | 0 / 4 | not modelled | 0 / 4 |
@@ -421,7 +402,6 @@ Model defects: none.
 
 <details><summary>Probes not parsed yet</summary>
 
-- ALTER TABLE … ADD table_constraint: `ALTER TABLE rel_t ADD EXCLUDE (a WITH =) WHERE (a > 0)`
 - ALTER TABLE … ADD table_constraint: `ALTER TABLE rel_t ADD FOREIGN KEY (a) REFERENCES rel_ref ON DELETE SET NULL (a)`
 - ALTER TABLE … ADD { UNIQUE \| PRIMARY KEY } USING INDEX: `ALTER TABLE rel_t ADD UNIQUE USING INDEX rel_t_ui`
 - ALTER TABLE … ADD { UNIQUE \| PRIMARY KEY } USING INDEX: `ALTER TABLE rel_t ADD PRIMARY KEY USING INDEX rel_t_ui`

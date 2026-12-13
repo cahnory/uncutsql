@@ -1,5 +1,6 @@
+import type { IndexTerm } from "../create-index.ts";
 import type { Expression } from "../expression/types.ts";
-import type { Query } from "../query/types.ts";
+import type { Query, SortOperator } from "../query/types.ts";
 import type { SerialTypeName, TypeName } from "../type-name.ts";
 
 /*
@@ -180,6 +181,27 @@ export interface PrimaryKeyTableConstraint
   readonly include?: readonly string[];
 }
 
+/** `term WITH operator` of `EXCLUDE`: an index term and its operator, which is not resolved. */
+export interface ExcludeElement extends IndexTerm {
+  readonly operator: SortOperator;
+}
+
+/**
+ * `EXCLUDE [USING method] (term WITH operator, …) [INCLUDE (…)] [WITH (…)] [USING INDEX
+ * TABLESPACE name] [WHERE (predicate)]`. `method` is present exactly when written; PostgreSQL
+ * defaults to btree.
+ */
+export interface ExcludeTableConstraint
+  extends ConstraintName, ConstraintIndexParameters, Deferrability {
+  readonly _tag: "Exclude";
+  /** At least one element. */
+  readonly elements: readonly ExcludeElement[];
+  /** `INCLUDE (…)`, at least one column when present, in written order. */
+  readonly include?: readonly string[];
+  readonly method?: string;
+  readonly where?: Expression;
+}
+
 export interface ForeignKeyTableConstraint
   extends ConstraintName, Deferrability, Enforcement, ReferenceClause {
   readonly _tag: "ForeignKey";
@@ -190,6 +212,7 @@ export interface ForeignKeyTableConstraint
 
 export type TableConstraint =
   | CheckTableConstraint
+  | ExcludeTableConstraint
   | ForeignKeyTableConstraint
   | NotNullTableConstraint
   | PrimaryKeyTableConstraint

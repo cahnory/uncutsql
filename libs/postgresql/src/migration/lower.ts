@@ -34,6 +34,7 @@ import {
   collateKind,
   columnConstraintSyntax,
   foreignKeyReferences,
+  hasOwnIndex,
   tableConstraintSyntax,
 } from "../model/constraints.ts";
 import { dataTypeLabel, fromDataType, isEnumDataType } from "../model/data-type.ts";
@@ -108,9 +109,11 @@ import {
 import {
   checkName,
   derivedNameCollisions,
+  excludeColumns,
   expressionColumns,
   identitySequenceNameOf,
   implicitSequenceCollisions,
+  namedConstraints,
   notNullName,
   primaryKeyColumns,
   primaryKeyName,
@@ -211,6 +214,12 @@ const withName = (item: Constraint, derive: () => string): Constraint =>
 const namedTable = (table: DatabaseTable): DatabaseTable => {
   const name = table.name;
   const keyColumns = new Set(primaryKeyColumns(table) ?? []);
+  /** The names of the constraints the model leaves unnamed, collisions between them included. */
+  const derivedNames = new Map(
+    namedConstraints(table).flatMap((item) =>
+      item.constraint === undefined ? [] : [[item.constraint, item.name] as const],
+    ),
+  );
   const notNullNames = new Map(
     tableConstraintNames(table)
       .filter((item) => item.kind === "NotNull")
@@ -260,6 +269,8 @@ const namedTable = (table: DatabaseTable): DatabaseTable => {
         switch (item.kind) {
           case "Check":
             return withName(item, () => checkName(name, item.properties["expression"]));
+          case "Exclude":
+            return withName(item, () => derivedNames.get(item) ?? "");
           case "PrimaryKey":
             return withName(item, () => primaryKeyName(name));
           case "Unique":
@@ -979,7 +990,11 @@ const same = (left: Constraint, right: Constraint): boolean =>
 const constraintColumns = (item: Constraint): readonly string[] =>
   item.kind === "Check"
     ? expressionColumns(item.properties["expression"])
-    : [...stringList(item.properties["columns"]), ...stringList(item.properties["include"])];
+    : [
+        ...stringList(item.properties["columns"]),
+        ...stringList(item.properties["include"]),
+        ...excludeColumns(item),
+      ];
 
 const typeLabel = (type: DataType): string => dataTypeLabel(type);
 
@@ -2649,7 +2664,7 @@ export const lowerMigration = (
       // Table properties: a change of an index property runs before the index it names is dropped
       // and after the one it names is created. An index dropped and created again under the same
       // name is written again even when the options are unchanged.
-      const isKey = (item: Constraint) => item.kind === "PrimaryKey" || item.kind === "Unique";
+      const isKey = (item: Constraint) => hasOwnIndex(item.kind);
       const goneKeys = new Set(droppedConstraints.filter(isKey).map(originalName));
       const addedKeys = new Set([...inline, ...addedConstraints].filter(isKey).map(nameOf));
       const found = propertyChanges(beforeTable.options, afterTable.options, {

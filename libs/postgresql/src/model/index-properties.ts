@@ -4,6 +4,7 @@ import type { DatabaseTable, SchemaValue } from "@uncutsql/core";
 import type { Expression } from "../codecs/expression/types.ts";
 import { namedConstraints } from "../migration/names.ts";
 import type { Structure } from "./alterations.ts";
+import { hasOwnIndex } from "./constraints.ts";
 import { relationIdentity } from "./identity.ts";
 import { methodOption, termColumn } from "./indexes.ts";
 import { clusterOnOption, replicaIdentityOption } from "./table-options.ts";
@@ -62,8 +63,27 @@ const tableIndexesOf = (state: Structure, table: DatabaseTable): readonly TableI
   );
   const keys = namedConstraints(table).flatMap((item): TableIndex[] => {
     const constraint = item.constraint;
-    if (constraint === undefined || (item.kind !== "PrimaryKey" && item.kind !== "Unique")) {
+    if (constraint === undefined || !hasOwnIndex(item.kind)) {
       return [];
+    }
+    if (item.kind === "Exclude") {
+      // An exclusion index is not unique; its terms can be expressions and its predicate partial.
+      const terms = constraint.properties["elements"];
+      const columns = (Array.isArray(terms) ? terms : []).map((term) =>
+        termColumn((term as { readonly expression: unknown }).expression as Expression),
+      );
+      const method = constraint.properties["method"];
+      return [
+        {
+          deferrable: constraint.properties["deferrable"] === true,
+          expression: columns.some((column) => column === undefined),
+          keyColumns: columns.filter((column) => column !== undefined),
+          method: typeof method === "string" ? method : "btree",
+          name: item.name,
+          partial: constraint.properties["where"] !== undefined,
+          unique: false,
+        },
+      ];
     }
     const listed = constraint.properties["columns"];
     return [

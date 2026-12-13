@@ -47,6 +47,8 @@ import { triggerStatements } from "../model/triggers.ts";
 import { isMaterialized, materializedOption, viewSyntax } from "../model/views.ts";
 import {
   checkName,
+  excludeElements,
+  excludeName,
   foreignKeyName,
   identitySequenceName,
   identitySequenceNameOf,
@@ -192,6 +194,25 @@ const physicalSet = (
             columns: [...columns],
             ...pick(properties, [
               "nulls",
+              ...keyIndexKeys,
+              ...deferrabilityKeys,
+              recheckTriggerKey,
+            ]),
+          },
+        };
+      case "Exclude":
+        return {
+          kind: "Exclude",
+          properties: {
+            ...own(item, () =>
+              excludeName(name, excludeElements(item), stringList(properties["include"]), (taken) =>
+                set.some((other) => other.properties["name"] === taken),
+              ),
+            ),
+            elements: properties["elements"]!,
+            ...pick(properties, [
+              "method",
+              "where",
               ...keyIndexKeys,
               ...deferrabilityKeys,
               recheckTriggerKey,
@@ -344,7 +365,7 @@ const renameColumns = (
 const renameConstraint = (item: Constraint, table: TableIdentity, renames: Renames): Constraint => {
   const columns = renames.columns?.get(resolvedTableKey(table)) ?? noColumns;
   const properties: Properties = { ...item.properties };
-  for (const key of ["expression"]) {
+  for (const key of ["elements", "expression", "where"]) {
     if (properties[key] !== undefined) {
       properties[key] = renameExpression(properties[key], table, renames);
     }

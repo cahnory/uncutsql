@@ -284,10 +284,14 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   // forbids subqueries outside views, so every DDL position reads a guarded expression.
   const checkExpression = withoutSubqueries(expression, "CHECK constraints");
   const defaultExpression = withoutSubqueries(family.defaultExpression, "DEFAULT expressions");
+  const indexExpression = withoutSubqueries(expression, "index expressions");
+  const indexPredicate = withoutSubqueries(expression, "index predicates");
   const constraintLexical = {
     checkExpression,
     defaultExpression,
     generatedExpression: withoutSubqueries(expression, "generated column expressions"),
+    indexPredicate,
+    indexTerm: indexTermRule({ expression: indexExpression, names }),
     names,
   };
   const columnConstraints = Object.freeze(postgresqlColumnConstraintMembers(constraintLexical));
@@ -305,7 +309,6 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   );
   const begin = beginRule();
   const commit = commitRule();
-  const indexExpression = withoutSubqueries(expression, "index expressions");
   const bareLabel = bareLabelRule(lexicon);
   const returning = returningRule({
     names,
@@ -380,7 +383,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const createIndex = createIndexRule({
     expression: indexExpression,
     names,
-    predicate: withoutSubqueries(expression, "index predicates"),
+    predicate: indexPredicate,
   });
   const createTrigger = createTriggerRule({
     names,

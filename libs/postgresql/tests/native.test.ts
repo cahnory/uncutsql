@@ -65,6 +65,7 @@ import { constraintIndexParametersTests } from "./native/constraint-index-parame
 import { constraintValidityTests } from "./native/constraint-validity.ts";
 import { dropCascadeTests } from "./native/drop-cascade.ts";
 import { dropsTests } from "./native/drops.ts";
+import { excludeTests } from "./native/exclude.ts";
 import { expandContractTests } from "./native/expand-contract.ts";
 import { expandFillContractTests } from "./native/expand-fill-contract.ts";
 import { extractTests } from "./native/extract.ts";
@@ -709,6 +710,7 @@ for (const file of valid) {
 
 const contypes = {
   Check: "c",
+  Exclude: "x",
   ForeignKey: "f",
   NotNull: "n",
   PrimaryKey: "p",
@@ -1916,6 +1918,7 @@ columnPropertiesTests(native, server);
 triggerStateTests(native, server);
 constraintValidityTests(native, server);
 constraintIndexParametersTests(native, server);
+excludeTests(native, server);
 identityOptionsTests(native, server);
 alterTableActionsTests(native, server);
 alterTableIndexPropertiesTests(native, server);

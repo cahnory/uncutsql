@@ -20,22 +20,21 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | ---- | --------------------------------- | ------- | ----------- |
 | 1    | `DO`                              | 4       | 115         |
 | 2    | `window function`                 | 3       | 9           |
-| 3    | `model: UndeclaredTable`          | 2       | 40          |
-| 4    | `model: UndeclaredType`           | 2       | 17          |
+| 3    | `model: UndeclaredTable`          | 2       | 38          |
+| 4    | `model: UndeclaredType`           | 2       | 19          |
 | 5    | `DROP TRIGGER`                    | 2       | 3           |
 | 6    | `model: DuplicateFunction`        | 2       | 3           |
 | 7    | `PARTITION BY`                    | 1       | 43          |
 | 8    | `AT TIME ZONE`                    | 1       | 14          |
 | 9    | `model: UndeclaredOperatorClass`  | 1       | 14          |
 | 10   | `CREATE FUNCTION`                 | 1       | 2           |
-| 11   | `EXCLUDE`                         | 1       | 2           |
-| 12   | `model: UndeclaredIndex`          | 1       | 2           |
-| 13   | `CREATE TYPE … AS RANGE`          | 1       | 1           |
-| 14   | `DROP FUNCTION`                   | 1       | 1           |
-| 15   | `UPDATE`                          | 1       | 1           |
-| 16   | `model: DuplicateTrigger`         | 1       | 1           |
-| 17   | `model: NameTooLong`              | 1       | 1           |
-| 18   | `model: UnboundSequenceReference` | 1       | 1           |
+| 11   | `model: UndeclaredIndex`          | 1       | 2           |
+| 12   | `CREATE TYPE … AS RANGE`          | 1       | 1           |
+| 13   | `DROP FUNCTION`                   | 1       | 1           |
+| 14   | `UPDATE`                          | 1       | 1           |
+| 15   | `model: DuplicateTrigger`         | 1       | 1           |
+| 16   | `model: NameTooLong`              | 1       | 1           |
+| 17   | `model: UnboundSequenceReference` | 1       | 1           |
 
 ## Blocking forms: pg_dump
 
@@ -75,10 +74,10 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 
 | Rank | Form                                      | Schemas | Occurrences |
 | ---- | ----------------------------------------- | ------- | ----------- |
-| 1    | `model: UndeclaredTable`                  | 5       | 144         |
+| 1    | `model: UndeclaredTable`                  | 5       | 142         |
 | 2    | `model: NotModelledYet`                   | 5       | 5           |
 | 3    | `DO`                                      | 4       | 115         |
-| 4    | `model: UndeclaredType`                   | 4       | 32          |
+| 4    | `model: UndeclaredType`                   | 4       | 34          |
 | 5    | `window function`                         | 3       | 9           |
 | 6    | `PARTITION BY`                            | 2       | 44          |
 | 7    | `CREATE FUNCTION`                         | 2       | 8           |
@@ -98,21 +97,20 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | 21   | `inet`                                    | 1       | 6           |
 | 22   | `model: AmbiguousFunctionCall`            | 1       | 4           |
 | 23   | `CREATE DOMAIN`                           | 1       | 2           |
-| 24   | `EXCLUDE`                                 | 1       | 2           |
-| 25   | `CREATE AGGREGATE`                        | 1       | 1           |
-| 26   | `CREATE INDEX`                            | 1       | 1           |
-| 27   | `CREATE OPERATOR`                         | 1       | 1           |
-| 28   | `CREATE PUBLICATION`                      | 1       | 1           |
-| 29   | `CREATE TYPE … AS RANGE`                  | 1       | 1           |
-| 30   | `DROP FUNCTION`                           | 1       | 1           |
-| 31   | `FILTER`                                  | 1       | 1           |
-| 32   | `UPDATE`                                  | 1       | 1           |
-| 33   | `bit`                                     | 1       | 1           |
-| 34   | `model: DuplicateTrigger`                 | 1       | 1           |
-| 35   | `model: NameTooLong`                      | 1       | 1           |
-| 36   | `model: UnboundSequenceReference`         | 1       | 1           |
-| 37   | `model: UnknownExtension`                 | 1       | 1           |
-| 38   | `model: UnsupportedMaterializedViewIndex` | 1       | 1           |
+| 24   | `CREATE AGGREGATE`                        | 1       | 1           |
+| 25   | `CREATE INDEX`                            | 1       | 1           |
+| 26   | `CREATE OPERATOR`                         | 1       | 1           |
+| 27   | `CREATE PUBLICATION`                      | 1       | 1           |
+| 28   | `CREATE TYPE … AS RANGE`                  | 1       | 1           |
+| 29   | `DROP FUNCTION`                           | 1       | 1           |
+| 30   | `FILTER`                                  | 1       | 1           |
+| 31   | `UPDATE`                                  | 1       | 1           |
+| 32   | `bit`                                     | 1       | 1           |
+| 33   | `model: DuplicateTrigger`                 | 1       | 1           |
+| 34   | `model: NameTooLong`                      | 1       | 1           |
+| 35   | `model: UnboundSequenceReference`         | 1       | 1           |
+| 36   | `model: UnknownExtension`                 | 1       | 1           |
+| 37   | `model: UnsupportedMaterializedViewIndex` | 1       | 1           |
 
 ## Environment forms
 
@@ -141,7 +139,7 @@ Session and ownership forms (`SET`, `set_config`, `OWNER TO`, `GRANT`, `REVOKE`,
 | feedbin             | pg_dump | rails       | MIT          | unspecified | 345        | 11       | no       | valid on 18.7                                                                                      | omissions on 18.7: 1 unsupported                              |
 | graphile-starter    | pg_dump | other       | MIT          | 13.4        | 289        | 127      | no       | valid on 18.7                                                                                      | omissions on 18.7: 15 unsupported, 23 unmanaged, 30 dependent |
 | harbor              | ddl     | application | Apache-2.0   | 15          | 420        | 31       | no       | invalid on 18.7: harbor/0030_2.0.0_schema.up.sql:22:1: relation "schema_migrations" does not exist | not checked                                                   |
-| hatchet             | ddl     | application | MIT          | 15          | 637        | 48       | no       | valid on 18.7                                                                                      | omissions on 18.7: 181 unsupported, 5 dependent               |
+| hatchet             | ddl     | application | MIT          | 15          | 637        | 46       | no       | valid on 18.7                                                                                      | omissions on 18.7: 181 unsupported, 5 dependent               |
 | hoppscotch          | ddl     | prisma      | MIT          | 15          | 125        | 21       | no       | valid on 18.7                                                                                      | round-trips on 18.7                                           |
 | nextjs-saas-starter | ddl     | drizzle     | MIT          | 16          | 11         | 6        | no       | valid on 18.7                                                                                      | round-trips on 18.7                                           |
 | pagila              | pg_dump | other       | PostgreSQL   | 12.11       | 388        | 87       | no       | unverified on 18.7: extension "vector" not available on the server                                 | not checked                                                   |

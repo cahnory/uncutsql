@@ -1225,7 +1225,7 @@ export const alterTableRule = ({
                 action !== "RENAME" &&
                 action !== "VALIDATE" &&
                 !(action === "ALTER" && next === "CONSTRAINT") &&
-                (action !== "ADD" || next === undefined || next === "EXCLUDE")
+                (action !== "ADD" || next === undefined)
               ) {
                 return yield* rejectAction(names, state);
               }
@@ -1331,7 +1331,12 @@ export const alterTableRule = ({
                 });
               }
               yield* take(state, words.add);
-              if (!constraintStarts.includes(next!)) {
+              // `EXCLUDE` is unreserved: it starts a constraint only before `(` or `USING`.
+              const [, afterNext] = yield* tokensAt(state.cursor, 2);
+              const startsConstraint =
+                constraintStarts.includes(next!) &&
+                (next !== "EXCLUDE" || afterNext === "(" || afterNext === "USING");
+              if (!startsConstraint) {
                 const keywordWritten = yield* columnKeyword;
                 const guard =
                   (yield* take(state, words.ifNotExists)) === undefined

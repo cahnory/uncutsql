@@ -3,9 +3,13 @@ import { Effect } from "effect";
 import { make, parseError } from "@uncutsql/codec";
 import type { Codec, EncodeError, ParseError } from "@uncutsql/codec";
 
+import { decodeIndexMethod } from "../create-index.ts";
 import { keyword } from "../lexical.ts";
+import { sortOperatorRule } from "../query/order-limit.ts";
 import {
+  closeParen,
   columnList,
+  comma,
   decodeAttributes,
   decodeDeferrability,
   decodeReferences,
@@ -15,10 +19,11 @@ import {
   finish,
   need,
   needWrapped,
+  nonEmpty,
   openParen,
+  peek,
   phrase,
   reader,
-  sequence,
   take,
 } from "./clauses.ts";
 import type { Reader } from "./clauses.ts";
@@ -32,6 +37,8 @@ import type { ConstraintLexical } from "./column-constraints.ts";
 import type {
   CheckTableConstraint,
   ConstraintIndexParameters,
+  ExcludeElement,
+  ExcludeTableConstraint,
   ForeignKeyTableConstraint,
   NotNullTableConstraint,
   PrimaryKeyTableConstraint,
@@ -42,6 +49,7 @@ import type {
 /** The PostgreSQL table constraint forms, each under the `_tag` it reads and writes. */
 export interface PostgresqlTableConstraintMembers {
   readonly Check: Codec<CheckTableConstraint>;
+  readonly Exclude: Codec<ExcludeTableConstraint>;
   readonly ForeignKey: Codec<ForeignKeyTableConstraint>;
   readonly NotNull: Codec<NotNullTableConstraint>;
   readonly PrimaryKey: Codec<PrimaryKeyTableConstraint>;
@@ -68,22 +76,36 @@ const member = <A>(
 
 const words = {
   check: keyword("CHECK"),
+  exclude: keyword("EXCLUDE"),
   foreignKey: phrase("FOREIGN KEY"),
   include: keyword("INCLUDE"),
   notNull: phrase("NOT NULL"),
   primaryKey: phrase("PRIMARY KEY"),
   references: keyword("REFERENCES"),
   unique: keyword("UNIQUE"),
+  using: keyword("USING"),
+  where: keyword("WHERE"),
+  with: keyword("WITH"),
 };
 
 /**
- * Table constraints outside the subset. `EXCLUDE` is an unreserved key word, so it starts a
- * constraint only before `(` or `USING`; `exclude integer` stays a column.
+ * The start of `EXCLUDE`, an unreserved key word: it starts a constraint only before `(` or
+ * `USING`; `exclude integer` stays a column.
  */
-const rejectedTableConstraints: readonly (readonly [Codec<void>, string])[] = [
-  [sequence("EXCLUDE (", [keyword("EXCLUDE"), openParen]), "EXCLUDE"],
-  [phrase("EXCLUDE USING"), "EXCLUDE"],
-];
+const excludeLead = make<void>({
+  decode: (cursor) =>
+    Effect.gen(function* () {
+      const state = reader(cursor);
+      if (
+        (yield* take(state, words.exclude)) === undefined ||
+        !((yield* peek(state, openParen)) || (yield* peek(state, words.using)))
+      ) {
+        return yield* Effect.fail(parseError(cursor, "EXCLUDE"));
+      }
+      return finish(state, undefined);
+    }),
+  encode: () => Effect.succeed("EXCLUDE"),
+});
 
 /**
  * Builds the PostgreSQL table constraint forms: CHECK reads the full expression, the others
@@ -91,10 +113,13 @@ const rejectedTableConstraints: readonly (readonly [Codec<void>, string])[] = [
  */
 export const postgresqlTableConstraintMembers = ({
   checkExpression,
+  indexPredicate,
+  indexTerm,
   names,
 }: ConstraintLexical): PostgresqlTableConstraintMembers => {
   const columns = columnList(names);
   const indexParameters = constraintIndexParameters(names);
+  const operatorRule = sortOperatorRule(names);
   /** `[INCLUDE (columns)]`, then `[WITH (…)] [USING INDEX TABLESPACE name]`. */
   const readIndex = (state: Reader) =>
     Effect.gen(function* () {
@@ -136,6 +161,53 @@ export const postgresqlTableConstraintMembers = ({
           (text) =>
             `CHECK (${text})${value.noInherit === true ? " NO INHERIT" : ""}${encodeAttributes(value)}`,
         ),
+    ),
+    Exclude: member<ExcludeTableConstraint>(
+      "EXCLUDE",
+      excludeLead,
+      (state) =>
+        Effect.gen(function* () {
+          const method =
+            (yield* take(state, words.using)) === undefined
+              ? undefined
+              : yield* decodeIndexMethod(names, state);
+          yield* need(state, openParen);
+          const elements: ExcludeElement[] = [];
+          do {
+            const term = yield* need(state, indexTerm);
+            yield* need(state, words.with);
+            elements.push({ ...term, operator: yield* operatorRule.decode(state) });
+          } while ((yield* take(state, comma)) !== undefined);
+          yield* need(state, closeParen);
+          const index = yield* readIndex(state);
+          const where =
+            (yield* take(state, words.where)) === undefined
+              ? undefined
+              : yield* decodeParenthesized(indexPredicate, state);
+          return {
+            _tag: "Exclude" as const,
+            elements,
+            ...index,
+            ...(method === undefined ? {} : { method }),
+            ...(where === undefined ? {} : { where }),
+            ...(yield* decodeDeferrability(state, "EXCLUDE")),
+          };
+        }),
+      (value: ExcludeTableConstraint) =>
+        Effect.gen(function* () {
+          const parts: string[] = [];
+          for (const element of yield* nonEmpty(value.elements, "EXCLUDE element")) {
+            parts.push(
+              `${yield* indexTerm.encode(element)} WITH ${yield* operatorRule.encode(element.operator)}`,
+            );
+          }
+          const method = value.method === undefined ? "" : ` USING ${value.method}`;
+          const where =
+            value.where === undefined
+              ? ""
+              : ` WHERE (${yield* indexPredicate.encode(value.where)})`;
+          return `EXCLUDE${method} (${parts.join(", ")})${yield* encodeIndex(value)}${where}${encodeDeferrability(value)}`;
+        }),
     ),
     Unique: member(
       "UNIQUE",
@@ -248,5 +320,4 @@ export const tableConstraintRule = (
     "TableConstraint",
     members as unknown as Parameters<typeof namedConstraintRule>[1],
     names,
-    rejectedTableConstraints,
   );

@@ -150,6 +150,7 @@ const constraintCosts = (before: DatabaseTable, after: DatabaseTable): readonly 
         return [];
       }
       switch (kind) {
+        case "Exclude":
         case "PrimaryKey":
         case "Unique": {
           return [

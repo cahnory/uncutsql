@@ -12,6 +12,7 @@ import type {
 } from "@uncutsql/core";
 
 import type { Expression } from "../codecs/expression/types.ts";
+import { hasOwnIndex } from "../model/constraints.ts";
 import { accessMethodExtension, extensionOperatorClass } from "../model/extensions/catalog.ts";
 import { defaultNamespace } from "../model/identity.ts";
 import { concurrentlyOption, methodOption, termColumn } from "../model/indexes.ts";
@@ -105,7 +106,7 @@ const transactionRelations = (
       }
     }
     for (const { kind, name } of namedConstraints(table)) {
-      if (kind === "PrimaryKey" || kind === "Unique") {
+      if (hasOwnIndex(kind)) {
         add(table.identity, name);
       }
     }

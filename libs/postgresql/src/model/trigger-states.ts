@@ -65,7 +65,8 @@ export const isForeignKeyConstraint = (item: Constraint): boolean =>
 
 /** Whether a constraint has an internal recheck trigger: a deferrable key. */
 export const hasRecheckTrigger = (item: Constraint): boolean =>
-  (item.kind === "PrimaryKey" || item.kind === "Unique") && item.properties["deferrable"] === true;
+  (item.kind === "PrimaryKey" || item.kind === "Unique" || item.kind === "Exclude") &&
+  item.properties["deferrable"] === true;
 
 /**
  * Whether a name has the form PostgreSQL gives the internal triggers of foreign keys and

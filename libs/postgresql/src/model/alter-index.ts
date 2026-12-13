@@ -16,10 +16,11 @@ import type {
   AlterIndexRename,
 } from "../codecs/alter-index.ts";
 import type { Expression } from "../codecs/expression/types.ts";
-import { namedConstraints } from "../migration/names.ts";
+import { excludeColumns, namedConstraints } from "../migration/names.ts";
 import type { NamedConstraint } from "../migration/names.ts";
 import { holderOfName, moveComments, renameConstraint, setIndexes, slot } from "./alterations.ts";
 import type { Refusal, Structure } from "./alterations.ts";
+import { hasOwnIndex } from "./constraints.ts";
 import { maxNameBytes, nameTooLong, relationIdentity } from "./identity.ts";
 import { withRenamedIndexProperties } from "./index-properties.ts";
 import {
@@ -91,8 +92,7 @@ const find = (
     const constraint =
       table.identity.schema === identity.schema
         ? namedConstraints(table).find(
-            (item) =>
-              item.name === identity.name && (item.kind === "PrimaryKey" || item.kind === "Unique"),
+            (item) => item.name === identity.name && hasOwnIndex(item.kind),
           )
         : undefined;
     if (constraint?.constraint !== undefined) {
@@ -239,12 +239,16 @@ const columnsOf = (
 /** The columns of the index of a key: its columns, then the `INCLUDE` ones; all are columns. */
 const keyColumnsOf = (found: Extract<Found, { readonly kind: "key" }>) => {
   const item = found.constraint.constraint!.properties;
-  const own =
-    found.constraint.column === undefined ? texts(item["columns"]) : [found.constraint.column];
-  return {
-    key: own.length,
-    names: [...own, ...texts(item["include"])] as readonly (string | undefined)[],
-  };
+  // The terms of an `EXCLUDE` can be expressions, which have no column name.
+  const own: readonly (string | undefined)[] =
+    found.constraint.kind === "Exclude"
+      ? (Array.isArray(item["elements"]) ? item["elements"] : []).map((element) =>
+          termColumn((element as { readonly expression: unknown }).expression as Expression),
+        )
+      : found.constraint.column === undefined
+        ? texts(item["columns"])
+        : [found.constraint.column];
+  return { key: own.length, names: [...own, ...texts(item["include"])] };
 };
 
 /** The statistics target of `SET STATISTICS` and the refusals of `ATExecSetStatistics`, in order. */
@@ -268,6 +272,12 @@ const statisticsAction = (
     );
   }
   const column = names[action.column - 1];
+  if (column === undefined && found.kind === "key") {
+    // The statistics of an expression column of a constraint index are not recorded.
+    return incompatible(
+      `cannot alter statistics on expression column ${action.column} of the index "${name}" of a constraint: not supported`,
+    );
+  }
   if (column !== undefined) {
     return incompatible(
       `cannot alter statistics on non-expression column "${column}" of index "${name}"`,
@@ -476,8 +486,7 @@ const movedBy = (
         table: key,
       })),
       ...namedConstraints(table).flatMap((constraint): Found[] =>
-        constraint.constraint !== undefined &&
-        (constraint.kind === "PrimaryKey" || constraint.kind === "Unique")
+        constraint.constraint !== undefined && hasOwnIndex(constraint.kind)
           ? [{ constraint, kind: "key", table }]
           : [],
       ),
@@ -530,8 +539,7 @@ export const dependentIndexes = (state: Structure, extension: string) => {
   );
   const keys = [...state.relations.values()].flatMap((table) =>
     namedConstraints(table).flatMap((item) =>
-      (item.kind === "PrimaryKey" || item.kind === "Unique") &&
-      texts(item.constraint?.properties["dependsOn"]).includes(extension)
+      hasOwnIndex(item.kind) && texts(item.constraint?.properties["dependsOn"]).includes(extension)
         ? [relationIdentity(table.identity.schema, item.name)]
         : [],
     ),
@@ -578,12 +586,13 @@ export const resetRebuiltIndexes = (state: Structure, key: string, column: strin
     mapTableConstraints(table, (item, inColumn) => {
       const props = item.properties as Record<string, unknown>;
       if (
-        (item.kind !== "PrimaryKey" && item.kind !== "Unique") ||
+        !hasOwnIndex(item.kind) ||
         props["dependsOn"] === undefined ||
         !(
           inColumn === column ||
           texts(props["columns"]).includes(column) ||
-          texts(props["include"]).includes(column)
+          texts(props["include"]).includes(column) ||
+          excludeColumns(item).includes(column)
         )
       ) {
         return item;

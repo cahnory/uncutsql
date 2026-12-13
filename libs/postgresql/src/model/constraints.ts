@@ -7,11 +7,15 @@ import type {
   ColumnConstraint,
   ConstraintIndexParameters,
   Deferrability,
+  ExcludeElement,
+  ExcludeTableConstraint,
   IdentityOption,
   ReferenceClause,
   TableConstraint,
 } from "../codecs/create-table/types.ts";
 import { defaultNamespace } from "./identity.ts";
+import { indexTermModel, indexTermSyntax } from "./indexes.ts";
+import type { ColumnTypes } from "./indexes.ts";
 import { defaultSyntax, sequenceProperties } from "./sequences.ts";
 import { indexStorageParameters, textParameters } from "./storage-parameters.ts";
 import { defaultTablespace } from "./table-options.ts";
@@ -118,10 +122,16 @@ type KeyIndex = ConstraintIndexParameters & { readonly include?: readonly string
 export const constraintIndexRefusal = (
   item: ColumnConstraint | TableConstraint,
 ): string | undefined => {
-  if ((item._tag !== "PrimaryKey" && item._tag !== "Unique") || item.parameters === undefined) {
+  if (
+    (item._tag !== "PrimaryKey" && item._tag !== "Unique" && item._tag !== "Exclude") ||
+    item.parameters === undefined
+  ) {
     return undefined;
   }
-  const checked = indexStorageParameters("btree", item.parameters);
+  const checked = indexStorageParameters(
+    item._tag === "Exclude" ? (item.method ?? "btree") : "btree",
+    item.parameters,
+  );
   return "refusal" in checked ? checked.refusal : undefined;
 };
 
@@ -130,9 +140,9 @@ export const constraintIndexRefusal = (
  * as the checked `name=value` texts of `reloptions`, and `tablespace`; each is absent when empty or
  * default. A bad list is refused by `constraintIndexRefusal` before the model is built.
  */
-const keyIndex = (item: KeyIndex): Properties => {
+const keyIndex = (item: KeyIndex, method = "btree"): Properties => {
   const checked =
-    item.parameters === undefined ? undefined : indexStorageParameters("btree", item.parameters);
+    item.parameters === undefined ? undefined : indexStorageParameters(method, item.parameters);
   const parameters = checked !== undefined && "parameters" in checked ? checked.parameters : [];
   return {
     ...(item.include === undefined || item.include.length === 0
@@ -149,6 +159,10 @@ const named = (constraint: { readonly name?: string }): Properties =>
   constraint.name === undefined ? {} : { name: constraint.name };
 
 const constraint = (kind: string, properties: Properties): Constraint => ({ kind, properties });
+
+/** Whether a constraint of this kind has an index of its own, named as the constraint. */
+export const hasOwnIndex = (kind: string): boolean =>
+  kind === "Exclude" || kind === "PrimaryKey" || kind === "Unique";
 
 /** The model of a column constraint. Identity columns keep their generation and sequence options. */
 export const columnConstraintModel = (item: ColumnConstraint): Constraint => {
@@ -204,9 +218,37 @@ export const columnConstraintModel = (item: ColumnConstraint): Constraint => {
   }
 };
 
-/** The model of a table constraint. */
-export const tableConstraintModel = (item: TableConstraint): Constraint => {
+/** The model of one element of `EXCLUDE`: its index term and the operator as written. */
+const excludeElementModel = (
+  method: string,
+  element: ExcludeElement,
+  columnTypes: ColumnTypes,
+): SchemaValue => ({
+  ...(indexTermModel(method, element, columnTypes) as Properties),
+  operator: element.operator.operator,
+  ...(element.operator.schema === undefined ? {} : { operatorSchema: element.operator.schema }),
+});
+
+/**
+ * The model of a table constraint. `columnTypes` gives the column types of its table for the
+ * operator classes of `EXCLUDE`, which the model omits when they are the default.
+ */
+export const tableConstraintModel = (
+  item: TableConstraint,
+  columnTypes: ColumnTypes = () => undefined,
+): Constraint => {
   switch (item._tag) {
+    case "Exclude": {
+      const method = item.method ?? "btree";
+      return constraint(item._tag, {
+        ...named(item),
+        elements: item.elements.map((element) => excludeElementModel(method, element, columnTypes)),
+        ...(method === "btree" ? {} : { method }),
+        ...keyIndex(item, method),
+        ...(item.where === undefined ? {} : { where: value(item.where) }),
+        ...deferrabilityProperties(item),
+      });
+    }
     case "Check":
       return constraint(item._tag, {
         ...named(item),
@@ -375,6 +417,15 @@ const columnKinds: Readonly<Record<string, readonly string[]>> = {
 
 const tableKinds: Readonly<Record<string, readonly string[]>> = {
   Check: ["expression", "noInherit", ...validityKeys],
+  Exclude: [
+    "elements",
+    "include",
+    "method",
+    "where",
+    ...keyIndexKeys,
+    ...deferrabilityKeys,
+    recheckTriggerKey,
+  ],
   ForeignKey: [
     "columns",
     ...referenceKeys,
@@ -517,13 +568,46 @@ export const columnConstraintSyntax = (
       }),
   );
 
+/** The elements of an `EXCLUDE` model as AST elements, each with its operator. */
+const excludeElementsSyntax = (
+  label: string,
+  method: string,
+  elements: unknown,
+): Effect.Effect<readonly ExcludeElement[], EncodeError> =>
+  !Array.isArray(elements) || elements.length === 0
+    ? refuse(`${label} has elements that are not a non-empty list`)
+    : Effect.forEach(elements, (element) => {
+        const { operator, operatorSchema, ...term } = (element ?? {}) as Properties;
+        return typeof operator !== "string" ||
+          operator === "" ||
+          (operatorSchema !== undefined &&
+            (typeof operatorSchema !== "string" || operatorSchema === ""))
+          ? refuse(`${label} has an element without an operator`)
+          : Effect.map(indexTermSyntax(label, method, term), (written): ExcludeElement => ({
+              ...written,
+              operator: {
+                operator,
+                ...(operatorSchema === undefined ? {} : { schema: operatorSchema as string }),
+              },
+            }));
+      });
+
 /** The AST of a table constraint model. */
 export const tableConstraintSyntax = (
   item: Constraint,
 ): Effect.Effect<TableConstraint, EncodeError> =>
   Effect.flatMap(Effect.flatMap(checked(item, tableKinds, "table"), keyIndexSyntax), (properties) =>
-    Effect.map(
-      validitySyntax(properties, false),
-      (written) => ({ _tag: item.kind, ...written }) as unknown as TableConstraint,
+    Effect.flatMap(validitySyntax(properties, false), (written) =>
+      item.kind === "Exclude"
+        ? Effect.map(
+            excludeElementsSyntax(
+              "Exclude constraint",
+              typeof written["method"] === "string" ? written["method"] : "btree",
+              written["elements"],
+            ),
+            (elements) =>
+              ({ ...written, _tag: item.kind, elements }) as unknown as ExcludeTableConstraint,
+          )
+        : Effect.succeed({ _tag: item.kind, ...written } as unknown as TableConstraint),
     ),
   );
