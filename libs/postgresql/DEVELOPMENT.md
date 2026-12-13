@@ -2763,7 +2763,7 @@ of `CREATE TABLE` are accepted instead of refused.
 
 **Table actions of `ALTER TABLE` (PGT-03-4).** `AlterTablePropertyAction` (`codecs/alter-table.ts`) adds `SetPersistence`, `SetAccessMethod` (`method` absent for `DEFAULT`), `SetTablespace`, `SetParameters`, `ResetParameters` (a value parses, replay refuses it) and `SetWithoutOids`, in action lists; the parameter list is the one of `WITH (…)` (`storage-clauses.ts`). Replay (`alterAction`, `alteredTableOptions` in `model/table-options.ts`): `SET (…)` merges by name with the `CREATE TABLE` checks, except that `oids` is an unknown parameter (as in PostgreSQL); `RESET (…)` removes by name and validates none, as PostgreSQL does; a default (`heap`, `DEFAULT`, `pg_default`, the current persistence) leaves the key absent. The written-order refusals of `ATPrepCmd` run before any action applies, on the table as the statement finds it (`refusedBeforeApplying`): a second `SET TABLESPACE` (42601); a second `SET ACCESS METHOD` or persistence change after one that changes the table (0A000; a first action with no effect does not count); the foreign key rule (42P16): `SET LOGGED` of a table that references an unlogged one, `SET UNLOGGED` of a table that a logged one references (that message names the referencing table), self-references ignored. Passes are in the table above (`tablecmds.c`, `ATPrepCmd`). Costs: `SET LOGGED | UNLOGGED`, `SET ACCESS METHOD`, `SET TABLESPACE` and `SET WITHOUT OIDS` take ACCESS EXCLUSIVE, and the first three add a `Rewrite` only when the property changes. `SET` and `RESET (…)` take SHARE UPDATE EXCLUSIVE, which no cost reports, except `user_catalog_table`, ACCESS EXCLUSIVE (`reloptions.c`, confirmed with `pg_locks`); no rewrite. None has a row flow. A `toast.` parameter is validated and recorded even when the table has no TOAST table, where PostgreSQL ignores it. Tests: `tests/alter-table-properties.test.ts`, `tests/native/alter-table-actions.ts`.
 
-**Note for PGT-04:** PostgreSQL 15+ also changes the persistence of a table's owned (identity) sequences on `SET LOGGED | UNLOGGED`. The model does not yet; ADR 0056 Decision 2.9 (2026-12-13) makes it follow, with the identity options, at PGT-04.
+**Note for PGT-04:** PostgreSQL 15+ also changes the persistence of a table's owned sequences on `SET LOGGED | UNLOGGED`; ADR 0056 Decision 2.9 (corrected 2026-12-13) makes the model follow at PGT-04-9 and PGT-04-10.
 
 **Breaking changes (PGT-03-4):** `AlterTableStatementAction` gains `SetPersistence`, `SetAccessMethod`, `SetTablespace`, `SetParameters`, `ResetParameters` and `SetWithoutOids`; `ALTER TABLE … SET LOGGED | UNLOGGED | ACCESS METHOD | TABLESPACE | (…) | WITHOUT OIDS` and `RESET (…)` are accepted instead of rejected.
 
@@ -2866,8 +2866,9 @@ fixtures `storage.sql` and `compression.sql` are gone.
 
 PGT-04-4. `SEQUENCE NAME`, `RESTART` and several identity changes in one `ALTER COLUMN`. `LOGGED`,
 `UNLOGGED` and a schema-qualified `SEQUENCE NAME` are still parse errors that say `… is not supported
-yet`; ADR 0056 Decision 2.9 (2026-12-13) models them, with `ALTER SEQUENCE … SET LOGGED | UNLOGGED |
-SET SCHEMA` brought forward so `generate` changes them in place (the roadmap item stays open).
+yet`. ADR 0056 Decision 2.9 (corrected 2026-12-13) models them: `sequencePersistence` on the `Identity`
+entry, `unlogged` on other sequences, no identity sequence schema, and `ALTER SEQUENCE … SET LOGGED |
+UNLOGGED | SET SCHEMA` brought forward (PGT-04-9 to PGT-04-12).
 
 **Parse.** `IdentityOption` is a `SequenceOption` or `{ _tag: "SequenceName", name }`; the options of
 `GENERATED … AS IDENTITY ( … )` in `CREATE TABLE`, `ADD COLUMN` and `ALTER COLUMN … ADD GENERATED` are
