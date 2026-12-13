@@ -16,7 +16,7 @@ import {
   sequencePersistenceProperty,
 } from "../migration/names.ts";
 import { collateKind, compressionKind, createdValid, storageKind } from "./constraints.ts";
-import { includeOption } from "./indexes.ts";
+import { concurrentlyOption, includeOption, withoutAlterOptions } from "./indexes.ts";
 import { internalStateKeys } from "./trigger-states.ts";
 
 /*
@@ -236,7 +236,19 @@ export const likeIndexes = (
       const written = Array.isArray(include) ? (include as readonly string[]) : undefined;
       const name = derivedIndexName(table, terms, written, unavailable);
       used.add(name);
-      return { from: index.name, index: { ...index, key: name, name } };
+      // The copy is created plainly: no extension dependency, statistics target or `CONCURRENTLY`.
+      const stripped = withoutAlterOptions(index);
+      const { [concurrentlyOption]: _concurrently, ...options } = stripped.options ?? {};
+      const { options: _o, ...bare } = stripped;
+      return {
+        from: index.name,
+        index: {
+          ...bare,
+          ...(Object.keys(options).length > 0 ? { options } : {}),
+          key: name,
+          name,
+        },
+      };
     }),
   };
 };

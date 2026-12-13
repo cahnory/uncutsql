@@ -218,6 +218,29 @@ test("INCLUDING INDEXES names the keys and indexes for the new table", () => {
   assert.deepEqual(kinds(column(table, "a")), ["NotNull"]);
 });
 
+test("INCLUDING INDEXES copies no extension dependency, statistics target or CONCURRENTLY opt-in", () => {
+  const sql =
+    "CREATE TABLE s (a integer); CREATE INDEX i ON s ((a + 1)); ALTER INDEX i DEPENDS ON EXTENSION plpgsql; ALTER INDEX i ALTER COLUMN 1 SET STATISTICS 100; CREATE TABLE t (LIKE s INCLUDING INDEXES)";
+  const [source] = tableOf(sql, "s").indexes ?? [];
+  assert.ok(source?.options?.["postgresql:dependsOn"] !== undefined, "s keeps the dependency");
+  assert.ok(source?.options?.["postgresql:statistics"] !== undefined, "s keeps the statistics");
+  const [copied] = tableOf(sql, "t").indexes ?? [];
+  assert.ok(copied, "t has a copied index");
+  assert.equal(copied.options?.["postgresql:dependsOn"], undefined);
+  assert.equal(copied.options?.["postgresql:statistics"], undefined);
+  assert.equal(copied.options?.["postgresql:concurrently"], undefined);
+});
+
+test("INCLUDING INDEXES does not copy the CONCURRENTLY opt-in", () => {
+  const sql =
+    "CREATE TABLE s (a integer); CREATE INDEX CONCURRENTLY i ON s (a); CREATE TABLE t (LIKE s INCLUDING INDEXES)";
+  const [copied] = tableOf(sql, "t").indexes ?? [];
+  assert.ok(copied, "t has a copied index");
+  assert.equal(copied.options?.["postgresql:concurrently"], undefined);
+  const [source] = modelFor(sql).tables.find((item) => item.name === "s")!.indexes ?? [];
+  assert.equal(source?.options?.["postgresql:concurrently"], true);
+});
+
 test("a derived name that is taken takes PostgreSQL's counter", () => {
   const table = tableOf(
     "CREATE TABLE s (a integer PRIMARY KEY, b integer UNIQUE); CREATE TABLE t_pkey (x integer); CREATE TABLE t_b_key (y integer); CREATE TABLE t (LIKE s INCLUDING INDEXES)",

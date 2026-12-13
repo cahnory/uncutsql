@@ -155,6 +155,10 @@ const forms: readonly (readonly [name: string, sql: string])[] = [
     "CREATE TABLE s (a integer UNIQUE NULLS NOT DISTINCT WITH (fillfactor = 50)); CREATE TABLE t (LIKE s INCLUDING INDEXES)",
   ],
   [
+    "INDEXES drops extension dependencies and statistics targets",
+    "CREATE TABLE s (a integer); CREATE INDEX i ON s ((a + 1)); ALTER INDEX i DEPENDS ON EXTENSION plpgsql; ALTER INDEX i ALTER COLUMN 1 SET STATISTICS 100; CREATE TABLE t (LIKE s INCLUDING INDEXES)",
+  ],
+  [
     "statistics targets and attribute options are not copied by any option",
     "CREATE TABLE s (a text); ALTER TABLE s ALTER COLUMN a SET STATISTICS 100, ALTER COLUMN a SET (n_distinct = 5); CREATE TABLE t (LIKE s INCLUDING ALL)",
   ],
