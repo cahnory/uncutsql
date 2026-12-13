@@ -80,7 +80,11 @@ To apply those migrations, also install
   the deferrability and enforcement of a foreign key or the `INHERIT` of a `NOT NULL`, refused where
   PostgreSQL refuses it. A `NOT ENFORCED` foreign key has no internal triggers, so
   `DISABLE TRIGGER ALL` skips it; `generate` writes a constraint that is not valid as an `ALTER TABLE`
-  after its table. It must follow the `CREATE TABLE` it targets
+  after its table, and changes a kept constraint in place where PostgreSQL allows it: `VALIDATE
+  CONSTRAINT` (with a `RowsMayFail` warning) when a `CHECK`, foreign key or `NOT NULL` becomes valid,
+  `ALTER CONSTRAINT … [NOT] DEFERRABLE | [NOT] ENFORCED` on a foreign key, and `ALTER CONSTRAINT …
+  [NO] INHERIT` on a `NOT NULL`. A valid constraint that becomes `NOT VALID`, and a `CHECK` whose
+  enforcement changes, are dropped and added again. It must follow the `CREATE TABLE` it targets
   and gives the same schema as writing the constraint inside the table; a constraint name already
   on the table is an error. `ALTER TABLE [ONLY] table ALTER [COLUMN] column SET DEFAULT expression`
   is accepted the same way: it sets or replaces the column default, and is an error on an identity
@@ -131,8 +135,9 @@ To apply those migrations, also install
   column, a trigger or another default uses it, or when it is the last column. A rename carries
   into foreign keys, views, indexes, triggers, sequences, checks and comments, and constraints keep
   their names. A column or constraint added by `ALTER TABLE` can only reference what is declared
-  before it. Every other `ALTER TABLE` action and `USING INDEX` are not supported yet,
-  and rejected with a message naming them.
+  before it. `ADD UNIQUE | PRIMARY KEY USING INDEX index [deferrability]` turns an existing plain
+  index into the constraint, with PostgreSQL's refusals. Every other `ALTER TABLE` action is not
+  supported yet, and rejected with a message naming them.
 - **`DROP SCHEMA schema`**, **`ALTER EXTENSION name UPDATE TO version`** and
   **`DROP EXTENSION name`**, on what an earlier statement creates; external extensions cannot be
   changed. A dropped schema must be empty (`DependentObject`), and `public` cannot be dropped yet.

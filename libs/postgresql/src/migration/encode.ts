@@ -15,6 +15,7 @@ import type {
   AlterSequenceAction,
   AlterTableAction,
   AlterTableColumnPropertyAction,
+  AlterTableConstraintPropertyAction,
   MigrationOperation,
   MigrationPlan,
 } from "./plan.ts";
@@ -36,7 +37,11 @@ const propertyTags: ReadonlySet<string> = new Set<
   | AlterTableColumnPropertyAction["_tag"]
   | AlterTablePropertyAction["_tag"]
   | AlterTableSetTriggerState["_tag"]
+  | AlterTableConstraintPropertyAction["_tag"]
 >([
+  "AlterConstraint",
+  "SetConstraintInheritance",
+  "ValidateConstraint",
   "ClusterOn",
   "OwnerTo",
   "ReplicaIdentity",
@@ -148,13 +153,17 @@ const isPropertyAction = (
 ): action is
   | AlterTableColumnPropertyAction
   | AlterTablePropertyAction
+  | AlterTableConstraintPropertyAction
   | AlterTableSetTriggerState => propertyTags.has(action._tag);
 
 /** The text after `ALTER TABLE s.t` of one action. */
 const encodeAction = (
   action: Exclude<
     AlterTableAction,
-    AlterTableColumnPropertyAction | AlterTablePropertyAction | AlterTableSetTriggerState
+    | AlterTableColumnPropertyAction
+    | AlterTablePropertyAction
+    | AlterTableConstraintPropertyAction
+    | AlterTableSetTriggerState
   >,
 ): Effect.Effect<string, EncodeError> =>
   Effect.gen(function* () {

@@ -1049,15 +1049,22 @@ const keyIndex = (row: Row): Record<string, SchemaValue> => ({
   ...(typeof row["tablespace"] === "string" ? { tablespace: row["tablespace"] } : {}),
 });
 
+/** `notValid` and `notEnforced` as the dialect's model has them: a not enforced constraint is stored not valid. */
+const validity = (row: Row): Record<string, SchemaValue> => ({
+  ...(row["validated"] === true ? {} : { notValid: true }),
+  ...(row["enforced"] === true ? {} : { notEnforced: true }),
+});
+
 const strings = (value: unknown): string[] => (Array.isArray(value) ? value.map(String) : []);
 
 const constraintModel = (row: Row): Effect.Effect<Constraint, RefusalError> =>
   Effect.gen(function* () {
     const name = text(row["name"]);
     const label = [row["schema"], row["table"], name] as const;
+    // Only a check or a foreign key can be not valid or not enforced (ADR 0056 Decision 8).
+    const checkable = row["type"] === "c" || row["type"] === "f";
     if (
-      row["validated"] !== true ||
-      row["enforced"] !== true ||
+      (!checkable && (row["validated"] !== true || row["enforced"] !== true)) ||
       row["period"] === true ||
       (row["noInherit"] === true && row["type"] === "c")
     ) {
@@ -1065,7 +1072,7 @@ const constraintModel = (row: Row): Effect.Effect<Constraint, RefusalError> =>
     }
     switch (row["type"]) {
       case "c":
-        return { kind: "Check", properties: { name } };
+        return { kind: "Check", properties: { name, ...validity(row) } };
       case "p":
         return {
           kind: "PrimaryKey",
@@ -1110,6 +1117,7 @@ const constraintModel = (row: Row): Effect.Effect<Constraint, RefusalError> =>
             ...(onDelete === undefined ? {} : { onDelete }),
             ...(onUpdate === undefined ? {} : { onUpdate }),
             ...deferrability(row),
+            ...validity(row),
           },
         };
       }

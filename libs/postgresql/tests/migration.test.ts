@@ -2346,3 +2346,31 @@ test("a changed tablespace of an index or a key is SET TABLESPACE, and removing 
     "ALTER INDEX public.i SET TABLESPACE pg_default;",
   ]);
 });
+
+test("validity, enforcement, deferrability and NO INHERIT change in place; a valid constraint becomes not valid by drop and add", () => {
+  const parent = "CREATE TABLE p (id integer PRIMARY KEY); ";
+  const child = "CREATE TABLE c (a integer, n integer); ";
+  const fk = (clause: string) =>
+    `ALTER TABLE c ADD CONSTRAINT c_a_fkey FOREIGN KEY (a) REFERENCES p (id) ${clause};`;
+  assert.deepEqual(statements(sqlOf(parent + child + fk("NOT VALID"), parent + child + fk(""))), [
+    "ALTER TABLE public.c VALIDATE CONSTRAINT c_a_fkey;",
+  ]);
+  assert.deepEqual(statements(sqlOf(parent + child + fk(""), parent + child + fk("NOT VALID"))), [
+    "ALTER TABLE public.c DROP CONSTRAINT c_a_fkey;",
+    "ALTER TABLE public.c ADD CONSTRAINT c_a_fkey FOREIGN KEY (a) REFERENCES public.p (id) NOT VALID;",
+  ]);
+  assert.deepEqual(
+    statements(sqlOf(parent + child + fk("NOT ENFORCED"), parent + child + fk("DEFERRABLE"))),
+    ["ALTER TABLE public.c ALTER CONSTRAINT c_a_fkey DEFERRABLE INITIALLY IMMEDIATE ENFORCED;"],
+  );
+  // A CHECK cannot change its enforcement in place.
+  const check = (clause: string) =>
+    `ALTER TABLE c ADD CONSTRAINT c_n_check CHECK (n > 0) ${clause};`;
+  assert.deepEqual(
+    statements(sqlOf(parent + child + check("NOT ENFORCED"), parent + child + check(""))),
+    [
+      "ALTER TABLE public.c DROP CONSTRAINT c_n_check;",
+      "ALTER TABLE public.c ADD CONSTRAINT c_n_check CHECK (n > 0);",
+    ],
+  );
+});

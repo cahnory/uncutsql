@@ -986,6 +986,83 @@ const unnamed = (item: Constraint | undefined): SchemaValue => {
 const same = (left: Constraint, right: Constraint): boolean =>
   schemaValueEqual(left as unknown as SchemaValue, right as unknown as SchemaValue);
 
+type TableAction = Extract<MigrationOperation, { _tag: "AlterTable" }>["action"];
+
+const validityProperties = ["notEnforced", "notValid"];
+const deferralProperties = ["deferrable", "initially"];
+
+const withoutProperties = (item: Constraint, keys: readonly string[]): Constraint => ({
+  ...item,
+  properties: Object.fromEntries(
+    Object.entries(item.properties).filter(([key]) => !keys.includes(key)),
+  ) as Constraint["properties"],
+});
+
+/**
+ * ADR 0056 Decision 2.4: how a kept CHECK or foreign key reaches its after validity, enforcement
+ * and deferrability without a rebuild, or `undefined` when only a drop and an add reach it.
+ * PostgreSQL 18 validates a constraint in place and alters a foreign key's deferrability and
+ * enforcement; it cannot make a valid constraint not valid, nor alter a CHECK's enforcement.
+ * `enforcing` is a foreign key that becomes enforced: its triggers are created.
+ */
+const propertyChange = (
+  before: Constraint,
+  after: Constraint,
+): { readonly actions: readonly TableAction[]; readonly enforcing: boolean } | undefined => {
+  if (before.kind !== after.kind || (after.kind !== "ForeignKey" && after.kind !== "Check")) {
+    return undefined;
+  }
+  const foreign = after.kind === "ForeignKey";
+  const keys = foreign ? [...validityProperties, ...deferralProperties] : validityProperties;
+  if (!sameDefinition(withoutProperties(before, keys), withoutProperties(after, keys))) {
+    return undefined;
+  }
+  const flag = (item: Constraint, key: string) => item.properties[key] === true;
+  const [notValid, notEnforced] = [flag(before, "notValid"), flag(before, "notEnforced")];
+  const [wantsNotValid, wantsNotEnforced] = [flag(after, "notValid"), flag(after, "notEnforced")];
+  let attributes: {
+    deferrable?: boolean;
+    enforced?: boolean;
+    initially?: "DEFERRED" | "IMMEDIATE";
+  } = {};
+  if (
+    foreign &&
+    deferralProperties.some((key) => before.properties[key] !== after.properties[key])
+  ) {
+    attributes =
+      after.properties["deferrable"] === true
+        ? {
+            deferrable: true,
+            initially: after.properties["initially"] === "DEFERRED" ? "DEFERRED" : "IMMEDIATE",
+          }
+        : { deferrable: false };
+  }
+  let enforcing = false;
+  let validate = false;
+  if (notValid !== wantsNotValid || notEnforced !== wantsNotEnforced) {
+    if (foreign && notEnforced && !wantsNotEnforced && !wantsNotValid) {
+      attributes = { ...attributes, enforced: true };
+      enforcing = true;
+    } else if (foreign && !notEnforced && wantsNotEnforced && wantsNotValid) {
+      attributes = { ...attributes, enforced: false };
+    } else if (!notEnforced && !wantsNotEnforced && notValid && !wantsNotValid) {
+      validate = true;
+    } else {
+      return undefined;
+    }
+  }
+  const name = String(after.properties["name"]);
+  return {
+    actions: [
+      ...(Object.keys(attributes).length
+        ? [{ _tag: "AlterConstraint" as const, name, ...attributes }]
+        : []),
+      ...(validate ? [{ _tag: "ValidateConstraint" as const, name }] : []),
+    ],
+    enforcing,
+  };
+};
+
 /** The columns of the table a physical constraint uses. */
 const constraintColumns = (item: Constraint): readonly string[] =>
   item.kind === "Check"
@@ -1523,6 +1600,8 @@ export const lowerMigration = (
     const keyOf = (table: string, columns: readonly string[]) =>
       JSON.stringify([table, columns.toSorted(compareCodePoints)]);
     const keptForeignKeys: {
+      /** Property changes in place, which a rebuild of the key replaces. */
+      readonly alters: readonly MigrationOperation[];
       /** The name after derived-name renames, which keys its `RenameConstraint`. */
       readonly current: string;
       readonly item: Constraint;
@@ -2272,6 +2351,50 @@ export const lowerMigration = (
               }),
             });
           }
+          // ADR 0056 Decision 2.4: validity and inheritability of a kept NOT NULL constraint.
+          const written = findKind(pair.renamed, "NotNull");
+          const wanted = findKind(pair.after, "NotNull");
+          if (written !== undefined && wanted !== undefined) {
+            const flag = (item: Constraint, key: string) => item.properties[key] === true;
+            const constraintName = targetNotNull ?? current ?? notNullName(newId.name, name);
+            if (!flag(written, "notValid") && flag(wanted, "notValid")) {
+              // A valid constraint cannot become not valid: it is dropped and added again.
+              nulls.push(
+                on(newId, { _tag: "DropNotNull", column: name }),
+                on(newId, {
+                  _tag: "AddConstraint",
+                  constraint: {
+                    _tag: "NotNull",
+                    column: name,
+                    ...(constraintName === notNullName(newId.name, name)
+                      ? {}
+                      : { name: constraintName }),
+                    ...(flag(wanted, "noInherit") ? { noInherit: true as const } : {}),
+                    notValid: true,
+                  },
+                }),
+              );
+            } else {
+              if (flag(written, "notValid") && !flag(wanted, "notValid")) {
+                nulls.push(on(newId, { _tag: "ValidateConstraint", name: constraintName }));
+                alterationWarnings.push({
+                  code: "RowsMayFail",
+                  column: name,
+                  message: `Validating NOT NULL on ${label(newId)}.${name} fails if a row holds NULL.`,
+                  table: newId,
+                });
+              }
+              if (flag(written, "noInherit") !== flag(wanted, "noInherit")) {
+                nulls.push(
+                  on(newId, {
+                    _tag: "SetConstraintInheritance",
+                    inherit: !flag(wanted, "noInherit"),
+                    name: constraintName,
+                  }),
+                );
+              }
+            }
+          }
         }
         const beforeDefault = findKind(pair.renamed, "Default");
         const afterDefault = findKind(pair.after, "Default");
@@ -2347,19 +2470,35 @@ export const lowerMigration = (
       /** Desired constraint → the kept constraint it continues. */
       const matched = new Map<Constraint, Constraint>();
       const unmatched = new Set(kept);
-      for (const sameName of [true, false]) {
+      /** Desired constraint → how its kept constraint reaches its properties in place. */
+      const inPlace = new Map<Constraint, NonNullable<ReturnType<typeof propertyChange>>>();
+      // An equal definition first under the same name, then under another; then, under the same
+      // name, one that differs by validity, enforcement or deferrability only.
+      for (const pass of ["named", "any", "properties"] as const) {
         for (const item of desired) {
           if (matched.has(item)) {
             continue;
           }
-          const entry = [...unmatched].find(
-            (candidate) =>
-              (!sameName || nameOf(candidate) === nameOf(item)) &&
-              sameDefinition(withoutKeyIndexProperties(candidate), withoutKeyIndexProperties(item)),
-          );
-          if (entry !== undefined) {
-            matched.set(item, entry);
-            unmatched.delete(entry);
+          for (const candidate of unmatched) {
+            if (pass !== "any" && nameOf(candidate) !== nameOf(item)) {
+              continue;
+            }
+            const change = pass === "properties" ? propertyChange(candidate, item) : undefined;
+            if (
+              pass === "properties"
+                ? change !== undefined
+                : sameDefinition(
+                    withoutKeyIndexProperties(candidate),
+                    withoutKeyIndexProperties(item),
+                  )
+            ) {
+              matched.set(item, candidate);
+              unmatched.delete(candidate);
+              if (change !== undefined) {
+                inPlace.set(item, change);
+              }
+              break;
+            }
           }
         }
       }
@@ -2485,14 +2624,33 @@ export const lowerMigration = (
         );
       }
       for (const [item, entry] of matched) {
+        const change = inPlace.get(item);
+        const alters = (change?.actions ?? []).map((action) => on(newId, action));
+        for (const action of change?.actions ?? []) {
+          if (action._tag === "ValidateConstraint" || change?.enforcing === true) {
+            alterationWarnings.push({
+              code: "RowsMayFail",
+              message: `Validating constraint ${nameOf(item)} of ${label(newId)} fails if a row violates it.`,
+              table: newId,
+            });
+            break;
+          }
+        }
+        // ALTER CONSTRAINT … ENFORCED creates the triggers of the foreign key (Decision 8.4).
+        if (change?.enforcing === true) {
+          createdConstraints.add(constraintSlot(newId, nameOf(item)));
+        }
         if (item.kind === "ForeignKey") {
           keptForeignKeys.push({
+            alters,
             current: nameOf(entry),
             item,
             name: originalName(entry),
             old: oldId,
             table: newId,
           });
+        } else {
+          constraintAdds.push(...alters);
         }
       }
 
@@ -3023,6 +3181,12 @@ export const lowerMigration = (
           action: { _tag: "SetPersistence", persistence },
           table,
         });
+      }
+    }
+    // A foreign key that is not dropped and added again changes its properties in place.
+    for (const { alters, current, table } of keptForeignKeys) {
+      if (!redropped.has(JSON.stringify([resolvedTableKey(table), current]))) {
+        constraintAdds.push(...alters);
       }
     }
     // A dropped table's foreign key to a replaced column would block the drop of the old key.

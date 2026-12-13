@@ -791,7 +791,11 @@ const canonicalTable = (
     columns: (table.columns ?? []).map((column) => canonicalColumn(column, keyColumns)),
     constraints: physicalSet(table, tables, diagnostics).map((item) =>
       item.kind === "Check"
-        ? { ...commentOf(item), kind: "Check", properties: { name: item.properties["name"]! } }
+        ? {
+            ...commentOf(item),
+            kind: "Check",
+            properties: { name: item.properties["name"]!, ...pick(item.properties, validityKeys) },
+          }
         : item,
     ),
     identity,
@@ -868,7 +872,7 @@ const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
  *   primary key or identity), `Default` (presence only), `Identity` (generation and options,
  *   without the type's defaults) and `Generated` (storage only);
  * - the physical constraint set as table constraints sorted by resolved name, with `Check`
- *   reduced to its name;
+ *   reduced to its name and validity keys;
  * - indexes sorted by name, each term reduced to its column or `{ expression: null }` with its
  *   order, nulls, collation and non-default operator class, `where` reduced to `true` or `null`,
  *   and non-empty options (the

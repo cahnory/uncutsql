@@ -664,6 +664,10 @@ is named by its `pg_proc` namespace, whether or not that is managed.
   first, so the partition message has no native test.
 - Constraint introspection skips the `pg_constraint` rows of type `t`; the `constraints`
   fingerprint entry lists them.
+- A `CHECK` or foreign key with `convalidated` or `conenforced` false is read as `notValid` and
+  `notEnforced` (a not enforced one is never validated, so it carries both, as in the dialect's
+  model); on any other constraint kind it is refused. Period keys and `NO INHERIT` checks are
+  refused as `Unsupported live schema object constraint s.t.k`.
 - The catalog fingerprint has a `triggers` entry: schema, table, name, `pg_get_triggerdef(oid)`
   (read under `search_path = pg_catalog`; no OIDs) and `tgenabled`. It covers the `WHEN` text,
   which the canonical model does not.

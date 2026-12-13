@@ -40,7 +40,7 @@ Decided 2026-12-12 (Claude, under the user's delegation for the PostgreSQL roadm
 | PGT-02 | PostgreSQL          | PGT-01         | `ALTER TABLE` statements, `IF EXISTS`, drops and `CASCADE`     | Medium–high     | ✅ Done        |
 | PGT-03 | Core / PostgreSQL   | PGT-02         | Table properties in the model, `diff` and `generate`           | High            | ✅ Done        |
 | PGT-04 | PostgreSQL          | PGT-03         | Column properties, identity options, triggers and row security | Medium          | 🚧 In progress |
-| PGT-05 | PostgreSQL          | PGT-02, PGT-03 | Constraints: validity, enforcement, `EXCLUDE`, temporal keys   | High            | 🚧 In progress |
+| PGT-05 | PostgreSQL          | PGT-02, PGT-03 | Constraints: validity, enforcement, `EXCLUDE`, temporal keys   | High            | ✅ Done        |
 | PGT-06 | PostgreSQL          | PGT-03         | Indexes and `ALTER INDEX`                                      | Medium          | ✅ Done        |
 | PGT-07 | PostgreSQL          | PGT-04, PGT-05 | Inheritance                                                    | High            | ⏳ Pending     |
 | PGT-08 | PostgreSQL / driver | PGT-06, PGT-07 | Partitions and partitioned indexes                             | High            | ⏳ Pending     |
@@ -60,8 +60,8 @@ flowchart TD
     T8 & T9 --> T10[PGT-10 Rejection probes, 100%, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class T1,T2,T3,T6 done
-    class T4,T5 active
+    class T1,T2,T3,T5,T6 done
+    class T4 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -131,15 +131,15 @@ PGT-04-6 parses, replays, models and writes back trigger states and gives them t
 ### PGT-05 — Constraints: validity, enforcement, `EXCLUDE`, temporal keys
 
 - [x] PGT-05-1: the six range types, the six multirange types and `tsvector` are built-in column types (ADR 0056 settled question 1): labelled text domain of any content (`anything`), `string` in codegen, storage `EXTENDED`; no casts between them, so a retype needs `USING`. The coverage report lists them as covered and modelled.
-- [ ] `NOT VALID` on `ADD CHECK`, `FOREIGN KEY` and `NOT NULL`; `VALIDATE CONSTRAINT`; `[NOT] ENFORCED` on column and table constraints; `ALTER CONSTRAINT … [NOT] DEFERRABLE`, `INITIALLY`, `[NOT] ENFORCED`, `[NO] INHERIT`. Recorded as constraint properties; `generate` writes them (Decision 2.4).
+- [x] `NOT VALID` on `ADD CHECK`, `FOREIGN KEY` and `NOT NULL`; `VALIDATE CONSTRAINT`; `[NOT] ENFORCED` on column and table constraints; `ALTER CONSTRAINT … [NOT] DEFERRABLE`, `INITIALLY`, `[NOT] ENFORCED`, `[NO] INHERIT`. Recorded as constraint properties; `generate` writes them (Decision 2.4). PGT-05-8 done: validity, foreign key enforcement and deferrability, and NOT NULL `NO INHERIT` change in place ([record](../../libs/postgresql/DEVELOPMENT.md#constraint-validity-enforcement-and-inheritability-adr-0056-decisions-24-and-8-pgt-05)).
 - [x] Data and fit checks never assume a `NOT VALID` or `NOT ENFORCED` constraint holds for existing rows; a `NOT ENFORCED` foreign key adds no side write; cost preview gives no scan for `NOT VALID` and a scan for `VALIDATE` (Decision 8). PGT-05-3 done: reads no longer assume a not valid NOT NULL, a NOT ENFORCED key adds no side write, VALIDATE and ENFORCED scan ([record](../../libs/postgresql/DEVELOPMENT.md#constraint-validity-enforcement-and-inheritability-adr-0056-decisions-24-and-8-pgt-05)).
-- [ ] Table-level `NOT NULL column`, named, with `NO INHERIT`; `CHECK … NO INHERIT` (recorded; inheritance effect at PGT-07).
+- [x] Table-level `NOT NULL column`, named, with `NO INHERIT`; `CHECK … NO INHERIT` (recorded; inheritance effect at PGT-07).
 - [x] Index parameters of `UNIQUE`, `PRIMARY KEY` and `EXCLUDE`: `INCLUDE`, `WITH (…)`, `USING INDEX TABLESPACE`, at column and table level. PGT-05-4 done for `UNIQUE` and `PRIMARY KEY`: parsed, modelled as `include`, `parameters` and `tablespace`, replayed and written inline ([record](../../libs/postgresql/DEVELOPMENT.md#constraint-index-parameters-adr-0056-decision-21-pgt-05)); `EXCLUDE` follows its own item.
 - [x] `EXCLUDE [USING method] (element WITH operator, …)` with expressions, `COLLATE`, operator classes and their parameters, `ASC | DESC`, `NULLS FIRST | LAST`, index parameters, `WHERE`, deferrability. PGT-05-5 done: parsed, modelled as kind `Exclude`, replayed, written back inline, `ALTER INDEX` for property changes, checked against `pg_constraint` on PostgreSQL 18.7 ([record](../../libs/postgresql/DEVELOPMENT.md#exclude-constraints-adr-0056-decision-33-pgt-05-5)); operators are recorded as written.
 - [x] `WITHOUT OVERLAPS` in `UNIQUE` and `PRIMARY KEY`; `PERIOD` foreign keys; `ON DELETE SET NULL (…)` and `SET DEFAULT (…)` with a column list, also in the data-flow side writes. Scope follows ADR 0056 settled question 1. PGT-05-6 done: parsed, modelled, replayed with PostgreSQL 18.7's refusals, written back inline, `onDeleteColumns` in the side writes ([record](../../libs/postgresql/DEVELOPMENT.md#temporal-keys-period-foreign-keys-and-on-delete-column-lists-adr-0056-decision-21-pgt-05-6)).
 - [x] `ADD UNIQUE | PRIMARY KEY USING INDEX` with deferrability (Decision 10.3). PGT-05-7 done: typed action, the index becomes the constraint (renamed, properties and cluster/replica identity follow), PostgreSQL 18.7's refusals, no scan but NOT NULL for a primary key ([record](../../libs/postgresql/DEVELOPMENT.md#add-unique--primary-key-using-index-adr-0056-decision-103-pgt-05-7)).
 
-Status: PGT-05-2 parses, replays, models and writes back `NOT VALID`, `[NOT] ENFORCED`, `NO INHERIT`, table-level `NOT NULL`, `VALIDATE CONSTRAINT` and `ALTER CONSTRAINT`, checked against `pg_constraint` on PostgreSQL 18.7 ([record](../../libs/postgresql/DEVELOPMENT.md#constraint-validity-enforcement-and-inheritability-adr-0056-decisions-24-and-8-pgt-05)). The first item stays open for the in-place lowering of changes (PGT-05-8).
+Status: PGT-05-2 parses, replays, models and writes back `NOT VALID`, `[NOT] ENFORCED`, `NO INHERIT`, table-level `NOT NULL`, `VALIDATE CONSTRAINT` and `ALTER CONSTRAINT`, checked against `pg_constraint` on PostgreSQL 18.7 ([record](../../libs/postgresql/DEVELOPMENT.md#constraint-validity-enforcement-and-inheritability-adr-0056-decisions-24-and-8-pgt-05)). PGT-05-8 lowers changes in place. PGT-05 done: acceptance checked against the regenerated report, `CREATE TABLE: table constraints` and `ALTER TABLE: constraints` 100% parsed and modelled; `CREATE TABLE: column constraints` 98.8%, the one gap being the `LOGGED`/`UNLOGGED` identity-option probe owned by PGT-04.
 
 **Acceptance:** the coverage report shows `CREATE TABLE: column constraints`, `CREATE TABLE: table constraints` and `ALTER TABLE: constraints` covered and modelled (the range-type probes as ADR 0056 settled question 1 settles). Fit and data-flow tests cover a `NOT VALID` `NOT NULL`, a `NOT ENFORCED` foreign key with `ON DELETE CASCADE`, and `VALIDATE`.
 **Depends on:** PGT-02, PGT-03

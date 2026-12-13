@@ -400,8 +400,6 @@ const unsupportedCases: readonly (readonly [string, string])[] = [
     "extended statistics public.st",
   ],
   [`CREATE TABLE t (a integer, EXCLUDE USING btree (a WITH =))`, "constraint public.t.t_a_excl"],
-  [`${table} ALTER TABLE t ADD CONSTRAINT k CHECK (a > 0) NOT VALID`, "constraint public.t.k"],
-  [`${table} ALTER TABLE t ADD CONSTRAINT k CHECK (a > 0) NOT ENFORCED`, "constraint public.t.k"],
 ];
 
 for (const [text, object] of unsupportedCases) {
@@ -409,6 +407,24 @@ for (const [text, object] of unsupportedCases) {
     assert.equal(await failure(text), `Unsupported live schema object ${object}`);
   });
 }
+
+native(
+  "introspection reads not valid and not enforced check and foreign key constraints",
+  async () => {
+    const text = `CREATE TABLE p (id integer PRIMARY KEY);
+    CREATE TABLE t (a integer, b integer,
+      CONSTRAINT c_valid CHECK (a > 0),
+      CONSTRAINT c_not_valid CHECK (a > 1) NOT VALID,
+      CONSTRAINT c_not_enforced CHECK (a > 2) NOT ENFORCED,
+      CONSTRAINT f_not_valid FOREIGN KEY (b) REFERENCES p (id) NOT VALID,
+      CONSTRAINT f_not_enforced FOREIGN KEY (a) REFERENCES p (id) NOT ENFORCED)`;
+    const { model } = await live(text);
+    assert.deepEqual(model, declared(text));
+    const constraints = JSON.stringify(model);
+    assert.match(constraints, /"notValid":true/);
+    assert.match(constraints, /"notEnforced":true/);
+  },
+);
 
 native("introspection ignores grants", async () => {
   const text = "CREATE SCHEMA app; CREATE TABLE app.t (a integer PRIMARY KEY)";
