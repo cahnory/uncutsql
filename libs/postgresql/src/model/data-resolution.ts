@@ -548,7 +548,11 @@ export const resolveDataStatement = (
   /** The statement on the base table, with each written column named there. */
   const onBase = <S extends Delete | Insert | Merge | Update>(
     statement: S,
-    { alias, baseName }: { alias: string; baseName: (name: string) => string },
+    {
+      alias,
+      baseName,
+      levels,
+    }: { alias: string; baseName: (name: string) => string; levels: readonly ViewLevel[] },
     { identity }: DatabaseTable,
   ): S => {
     const renamed = <A extends { readonly column: string }>(item: A): A => ({
@@ -559,7 +563,18 @@ export const resolveDataStatement = (
       list.map((clause) =>
         "targets" in clause ? { ...clause, targets: clause.targets.map(renamed) } : renamed(clause),
       );
-    const target = { ...statement, alias, name: identity.name, schema: identity.schema! };
+    // The view's own reference to its base relation says whether the descendants are written, not
+    // the `ONLY` of the statement (ADR 0056 Decision 4.4).
+    const { only: _only, ...unrestricted } = statement as S & { readonly only?: true };
+    const target = {
+      ...(statement._tag === "Insert" ? statement : unrestricted),
+      alias,
+      name: identity.name,
+      schema: identity.schema!,
+      ...(statement._tag !== "Insert" && levels.at(-1)!.from.only === true
+        ? { only: true as const }
+        : {}),
+    } as S;
     if (target._tag === "Update") {
       return { ...target, assignments: clauses((target as Update).assignments) };
     }
@@ -708,6 +723,15 @@ export const resolveDataStatement = (
     return names;
   };
 
+  /** The descendants a write of `identity` reaches, unless it is `only` (ADR 0056 Decision 4.4). */
+  const reached = (identity: TableIdentity, only: boolean): readonly TableIdentity[] =>
+    only ? [] : descendantKeys(state.relations, tableKey(identity)).map(relationOfKey);
+  /** `only` of the statement that writes a table, the base one when it writes through a view. */
+  const writtenOnly = (written: Delete | Merge | Update) => {
+    const own = viewWrite?._tag === "Table" ? viewWrite.statement : written;
+    return "only" in own && own.only === true;
+  };
+  let below: readonly TableIdentity[] = [];
   let kind: DataStatementUse["kind"] =
     statement._tag === "Merge" ? "update" : kinds[statement._tag];
   let target: TableIdentity | undefined;
@@ -981,8 +1005,9 @@ export const resolveDataStatement = (
       target = writtenTo;
       overwrites =
         throughTo?.write === undefined ? assigned : assigned.map(throughTo.write.baseName);
-      writes = [writtenTo];
-      written = overwrites.map((column) => ({ column, table: writtenTo }));
+      below = reached(writtenTo, writtenOnly(statement));
+      writes = [writtenTo, ...below];
+      written = overwrites.flatMap((column) => writes.map((table) => ({ column, table })));
       break;
     }
     case "Merge": {
@@ -1097,7 +1122,11 @@ export const resolveDataStatement = (
         : operations.length === 1 && operations[0] === "insert"
           ? "insert"
           : "update";
-      writes = [writtenTo];
+      // Only the matched actions write the descendants; a `NOT MATCHED` insert writes the parent.
+      below = operations.some((operation) => operation !== "insert")
+        ? reached(writtenTo, writtenOnly(statement))
+        : [];
+      writes = [writtenTo, ...below];
       const table = throughTo?.path._tag === "Table" ? throughTo.path.table : place.table;
       const inserted = insertedBy(merging).flatMap(
         (action) =>
@@ -1105,10 +1134,16 @@ export const resolveDataStatement = (
           table?.columns.map((column) => column.name) ??
           [],
       );
-      written = [...new Set([...inserted, ...overwrites])].map((column) => ({
-        column,
-        table: writtenTo,
-      }));
+      written = [
+        ...inserted.map((column) => ({ column, table: writtenTo })),
+        ...overwrites.flatMap((column) => writes.map((table) => ({ column, table }))),
+      ].filter(
+        (item, at, all) =>
+          all.findIndex(
+            (other) =>
+              other.column === item.column && tableKey(other.table) === tableKey(item.table),
+          ) === at,
+      );
       break;
     }
     case "QueryStatement": {
@@ -1121,7 +1156,14 @@ export const resolveDataStatement = (
       target = places[0]?.identity;
       writes = tables(places.map((place) => place.identity));
       if (places.every((place) => place.table !== undefined)) {
-        const found = truncatedTables(state, writes, statement.cascade === true);
+        const found = truncatedTables(
+          state,
+          places.map(({ identity }, at) => ({
+            identity,
+            only: statement.tables[at]!.only === true,
+          })),
+          statement.cascade === true,
+        );
         if ("refusal" in found) {
           refusals.push({ ...found, verb: verb(found.identity) });
         } else {
@@ -1164,6 +1206,19 @@ export const resolveDataStatement = (
   }
   if (reading && target !== undefined) {
     readTables.set(tableKey(target), target);
+    // What is read of the written table is read of each descendant it writes (ADR 0056 Decision
+    // 4.4): a row read by its parent's column names.
+    for (const table of below) {
+      readTables.set(tableKey(table), table);
+      for (const item of readColumns.values()) {
+        if (tableKey(item.table) === tableKey(target)) {
+          readColumns.set(JSON.stringify([tableKey(table), item.column]), {
+            column: item.column,
+            table,
+          });
+        }
+      }
+    }
   }
   const unknown = refusals.length > 0 || partReadsEvery;
   // An `INSTEAD OF` trigger may write anything.

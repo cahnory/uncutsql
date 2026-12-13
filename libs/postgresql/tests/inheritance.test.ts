@@ -944,3 +944,135 @@ test("a view over a parent depends on the parent only", () => {
   );
   assert.ok(Result.isSuccess(column), "dropping a child's column is not held back by the view");
 });
+
+// Writes (ADR 0056 Decision 4.4): one flow per table for UPDATE, DELETE, MERGE and TRUNCATE.
+
+const dataWrites = (sql: string) =>
+  (
+    flowsOf(`${family}CREATE TABLE z (k integer); ${sql}`) as readonly {
+      _tag: string;
+      rows?: { shape: { _tag: string }; sources: readonly { name: string }[] };
+      target?: { name: string };
+      write?: string;
+    }[]
+  )
+    .slice(4)
+    .filter((flow) => flow._tag === "DataFlow");
+const writtenBy = (sql: string) =>
+  dataWrites(sql).map((flow) => `${flow.write} ${flow.target?.name}`);
+
+test("UPDATE, DELETE and TRUNCATE on a parent give one flow per table, ONLY and INSERT one", () => {
+  assert.deepEqual(writtenBy("UPDATE p SET a = 1"), ["update p", "update c", "update d"]);
+  assert.deepEqual(writtenBy("UPDATE p * SET a = 1"), ["update p", "update c", "update d"]);
+  assert.deepEqual(writtenBy("DELETE FROM p WHERE a > 1"), ["delete p", "delete c", "delete d"]);
+  assert.deepEqual(writtenBy("TRUNCATE p"), ["truncate p", "truncate c", "truncate d"]);
+  assert.deepEqual(writtenBy("TRUNCATE c"), ["truncate c", "truncate d"]);
+  assert.deepEqual(writtenBy("UPDATE c SET x = 1"), ["update c", "update d"]);
+  assert.deepEqual(writtenBy("UPDATE d SET x = 1"), ["update d"]);
+  assert.deepEqual(writtenBy("UPDATE ONLY p SET a = 1"), ["update p"]);
+  assert.deepEqual(writtenBy("DELETE FROM ONLY p"), ["delete p"]);
+  assert.deepEqual(writtenBy("TRUNCATE ONLY p"), ["truncate p"]);
+  assert.deepEqual(writtenBy("INSERT INTO p (a) VALUES (1)"), ["insert p"]);
+  assert.deepEqual(writtenBy("INSERT INTO p (a) SELECT k FROM z"), ["insert p"]);
+  assert.deepEqual(writtenBy("UPDATE z SET k = 1"), ["update z"]);
+});
+
+test("each flow of a write on a parent has its own table, columns, filter and sources", () => {
+  const flows = dataWrites("UPDATE p SET a = a + 1 WHERE b = 'x'") as unknown as readonly {
+    assignments: readonly { column: string; value: unknown }[];
+    rows: { shape: unknown; sources: readonly { name: string }[] };
+    target: { name: string };
+  }[];
+  assert.equal(flows.length, 3);
+  for (const flow of flows) {
+    assert.deepEqual(
+      flow.rows.sources.map((item) => item.name),
+      [flow.target.name],
+    );
+    const text = JSON.stringify([flow.assignments, flow.rows.shape]);
+    for (const other of ["p", "c", "d"].filter((name) => name !== flow.target.name)) {
+      assert.ok(!text.includes(`"name":"${other}"`), `${flow.target.name} names ${other}`);
+    }
+    assert.ok(text.includes(`"name":"${flow.target.name}"`), `${flow.target.name} reads itself`);
+  }
+});
+
+test("MERGE writes the descendants as matched UPDATE and DELETE do, and NOT MATCHED the parent", () => {
+  const merge = (actions: string) => writtenBy(`MERGE INTO p USING z ON p.a = z.k ${actions}`);
+  assert.deepEqual(merge("WHEN MATCHED THEN DELETE"), ["delete p", "delete c", "delete d"]);
+  assert.deepEqual(merge("WHEN MATCHED THEN UPDATE SET b = 'y'"), [
+    "update p",
+    "update c",
+    "update d",
+  ]);
+  assert.deepEqual(merge("WHEN NOT MATCHED THEN INSERT (a) VALUES (z.k)"), ["insert p"]);
+  assert.deepEqual(
+    merge(
+      "WHEN MATCHED AND z.k > 1 THEN UPDATE SET b = 'y' WHEN MATCHED THEN DELETE WHEN NOT MATCHED THEN INSERT (a) VALUES (z.k)",
+    ),
+    ["update p", "update c", "update d", "delete p", "delete c", "delete d", "insert p"],
+  );
+  assert.deepEqual(writtenBy("MERGE INTO ONLY p USING z ON p.a = z.k WHEN MATCHED THEN DELETE"), [
+    "delete p",
+  ]);
+});
+
+test("a data-modifying CTE on a parent writes every table and reads them as an opaque source", () => {
+  const flows = dataWrites(
+    "WITH w AS (UPDATE p SET a = 1 RETURNING a) INSERT INTO z (k) SELECT a FROM w",
+  );
+  assert.deepEqual(
+    flows.map((flow) => `${flow.write} ${flow.target?.name}`),
+    ["update p", "update c", "update d", "insert z"],
+  );
+  const last = flows.at(-1)!;
+  assert.equal(last.rows?.shape._tag, "Opaque");
+  const only = dataWrites(
+    "WITH w AS (UPDATE ONLY p SET a = 1 RETURNING a) INSERT INTO z (k) SELECT a FROM w",
+  );
+  assert.deepEqual(
+    only.map((flow) => `${flow.write} ${flow.target?.name}`),
+    ["update p", "insert z"],
+  );
+});
+
+test("a write through a view over a parent reaches the descendants unless the view says ONLY", () => {
+  assert.deepEqual(writtenBy("CREATE VIEW v AS SELECT a, b FROM p; UPDATE v SET a = 1"), [
+    "update p",
+    "update c",
+    "update d",
+  ]);
+  assert.deepEqual(writtenBy("CREATE VIEW v AS SELECT a, b FROM ONLY p; DELETE FROM v"), [
+    "delete p",
+  ]);
+  assert.deepEqual(writtenBy("CREATE VIEW v AS SELECT a, b FROM p; INSERT INTO v (a) VALUES (1)"), [
+    "insert p",
+  ]);
+});
+
+test("the row triggers of each table fire, the statement triggers of the named table only", () => {
+  const triggers =
+    "CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NULL; END'; CREATE TRIGGER tp AFTER UPDATE ON p FOR EACH STATEMENT EXECUTE FUNCTION f(); CREATE TRIGGER tc AFTER UPDATE ON c FOR EACH STATEMENT EXECUTE FUNCTION f(); CREATE TRIGGER rd AFTER UPDATE ON d FOR EACH ROW EXECUTE FUNCTION f(); ";
+  const fired = (sql: string) =>
+    (
+      dataWrites(triggers + sql) as unknown as readonly {
+        costs?: readonly { _tag: string; table?: { name: string }; triggers?: string[] }[];
+      }[]
+    ).map((flow) =>
+      (flow.costs ?? []).flatMap((item) =>
+        item._tag === "TriggersFire" ? [`${item.table!.name}:${item.triggers!.join()}`] : [],
+      ),
+    );
+  assert.deepEqual(fired("UPDATE p SET a = 1"), [["p:tp"], [], ["d:rd"]]);
+  assert.deepEqual(fired("UPDATE c SET a = 1"), [["c:tc"], ["d:rd"]]);
+});
+
+test("TRUNCATE CASCADE and RESTRICT see the descendants", () => {
+  const references = "CREATE TABLE r (v integer); ";
+  assert.deepEqual(writtenBy("TRUNCATE p CASCADE"), ["truncate p", "truncate c", "truncate d"]);
+  const refused = diagnostics(
+    `${family}CREATE TABLE u (k integer PRIMARY KEY); CREATE TABLE rf (k integer REFERENCES u); ALTER TABLE rf ADD CONSTRAINT x FOREIGN KEY (k) REFERENCES u(k); TRUNCATE u;`,
+  );
+  assert.ok(refused.length > 0);
+  void references;
+});

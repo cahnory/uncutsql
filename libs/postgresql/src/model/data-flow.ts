@@ -40,6 +40,7 @@ import type {
 import { assignedColumns } from "../codecs/data-statements.ts";
 import type { AssignedColumn, SetClause, SetTarget } from "../codecs/data-statements.ts";
 import type { Expression } from "../codecs/expression/types.ts";
+import { subqueryTags } from "../codecs/expression/types.ts";
 import type { Merge, MergeInsert, MergeWhen } from "../codecs/merge.ts";
 import type {
   FromItem,
@@ -1009,19 +1010,28 @@ const generatedLock = (statement: Statement): boolean => {
  * The declared triggers that a write fires. A statement runs in the `origin` replication role
  * (ADR 0056 Decision 8.4): a disabled trigger and a `replica` one do not fire.
  */
-const firedTriggers = ({ structure }: ReplayState, { columns, kind, table }: FiringWrite) =>
+const firedTriggers = (
+  { structure }: ReplayState,
+  { columns, kind, table }: FiringWrite,
+  rowsOnly: ReadonlySet<string> = new Set(),
+) =>
   [...structure.triggers.values()].filter(({ definition, target }) => {
     const {
       columns: listed,
       enabled,
       events,
+      level,
     } = definition as {
       readonly columns?: readonly string[];
       readonly enabled?: string;
       readonly events: readonly string[];
+      readonly level?: string;
     };
     return (
       !firesOnlyOutsideOrigin(enabled) &&
+      // A statement on a parent fires the statement triggers of the parent only, and the row
+      // triggers of each table it writes (ADR 0056 Decision 4.4).
+      (level === "row" || !rowsOnly.has(tableKey(table))) &&
       tableKey(target) === tableKey(table) &&
       events.includes(kind) &&
       (kind !== "update" || !listed || listed.some((item) => columns?.includes(item)))
@@ -1031,11 +1041,13 @@ const firedTriggers = ({ structure }: ReplayState, { columns, kind, table }: Fir
 /**
  * What the declared triggers and foreign-key actions write when a statement writes (ADR 0048, D2),
  * and the triggers that fire on each table on the way. Trigger functions are not modeled: one that
- * fires writes every table.
+ * fires writes every table. `rowsOnly` holds the tables a statement writes only because they
+ * descend from the table it names: their statement triggers do not fire.
  */
 const sideWrites = (
   state: ReplayState,
   writes: readonly FiringWrite[],
+  rowsOnly: ReadonlySet<string> = new Set(),
 ): { readonly tables: DataFlow["sideWrites"]; readonly triggers: readonly CostItem[] } => {
   const { structure } = state;
   const firing = new Map<string, { readonly names: Set<string>; readonly table: TableIdentity }>();
@@ -1075,7 +1087,7 @@ const sideWrites = (
           }),
         );
   const found = firedSideWrites(writes, (write) => {
-    const fired = firedTriggers(state, write);
+    const fired = firedTriggers(state, write, rowsOnly);
     if (fired.length && (!truncates || write.kind === "truncate")) {
       triggered = true;
       const key = tableKey(write.table);
@@ -1223,9 +1235,11 @@ const dataFlow = (
     kind: FiringWrite["kind"],
     targets: readonly TableIdentity[],
     flow: Omit<Flow, "_tag" | "mayAbort" | "reads" | "sideWrites" | "write">,
+    rowsOnly = false,
   ): Flow => {
     const writes = firing(kind, targets);
-    const fired = sideWrites(state, writes);
+    const rows = new Set(rowsOnly ? targets.map(tableKey) : []);
+    const fired = sideWrites(state, writes, rows);
     const own: Flow = {
       ...base,
       ...flow,
@@ -1235,7 +1249,7 @@ const dataFlow = (
     };
     // A BEFORE row trigger may replace what the statement writes.
     const replaced = writes.some((write) =>
-      firedTriggers(state, write).some(({ definition }) => {
+      firedTriggers(state, write, rows).some(({ definition }) => {
         const { level, timing } = definition as Readonly<Record<string, unknown>>;
         return level === "row" && timing === "before";
       }),
@@ -1246,6 +1260,84 @@ const dataFlow = (
   const shaped = (rows: DataFlow["rows"]): DataFlow["rows"] =>
     unresolved ? { ...rows, shape: { _tag: "Opaque" } } : rows;
   const target = facts.target;
+  // Without `ONLY`, an `UPDATE`, `DELETE` and the matched actions of a `MERGE` write each
+  // descendant of the table too, one flow per table on the statement's snapshot (ADR 0056
+  // Decision 4.4). The tables are distinct, so the same-rows rule does not apply between them.
+  const descendants: readonly TableIdentity[] =
+    target !== undefined &&
+    view?._tag !== "Trigger" &&
+    (statement._tag === "Update" || statement._tag === "Delete" || statement._tag === "Merge") &&
+    statement.only !== true
+      ? descendantKeys(state.structure.relations, tableKey(target)).map(
+          (key) => state.structure.relations.get(key)!.identity,
+        )
+      : [];
+  /**
+   * Whether the statement may read the written table other than as the row it writes: a subquery,
+   * or a reference to it in a `FROM`, `USING` or `MERGE` source.
+   */
+  const rereads = (node: unknown): boolean =>
+    Array.isArray(node)
+      ? node.some(rereads)
+      : typeof node === "object" && node !== null
+        ? subqueryTags.has((node as { _tag?: string })._tag as string) ||
+          ((node as { _tag?: string })._tag === "TableReference" &&
+            (node as { table?: string }).table === target?.name) ||
+          Object.values(node).some(rereads)
+        : false;
+  const mixed = descendants.length > 0 && rereads(statement);
+  /**
+   * The flow of the written table as the one of `child`: its own table, the same columns by name,
+   * its own side writes. A read of the written row is a read of the row of `child`; where the
+   * statement may also read the written table as a whole, both are read.
+   */
+  const retargeted = (node: unknown, child: TableIdentity): unknown => {
+    if (Array.isArray(node)) {
+      return node.map((item) => retargeted(item, child));
+    }
+    if (typeof node !== "object" || node === null) {
+      return node;
+    }
+    const record = node as Record<string, unknown>;
+    const ofTarget = (value: unknown) =>
+      typeof value === "object" &&
+      value !== null &&
+      tableKey(value as TableIdentity) === tableKey(target!);
+    if (record["_tag"] === "Column" && ofTarget(record["table"])) {
+      return { ...record, table: child };
+    }
+    return Object.fromEntries(
+      Object.entries(record).map(([key, value]): [string, unknown] => [
+        key,
+        key === "reads" && Array.isArray(value)
+          ? value.flatMap((ref: { readonly table?: unknown }) =>
+              ofTarget(ref.table) ? [...(mixed ? [ref] : []), { ...ref, table: child }] : [ref],
+            )
+          : retargeted(value, child),
+      ]),
+    );
+  };
+  /** The flows of a write of the written table and of each descendant; `others` are its other sources. */
+  const writingEach = (
+    kind: "delete" | "update",
+    flow: Omit<Flow, "_tag" | "mayAbort" | "reads" | "sideWrites" | "write">,
+    others: readonly TableIdentity[],
+  ): Flow[] => [
+    writing(kind, [target!], flow),
+    ...descendants.map((child) => {
+      const moved = retargeted(flow, child) as typeof flow;
+      return writing(
+        kind,
+        [child],
+        {
+          ...moved,
+          rows: { ...moved.rows, sources: tables([child, ...others]) },
+          target: child,
+        },
+        true,
+      );
+    }),
+  ];
   const own =
     target &&
     scopedTable(
@@ -1391,27 +1483,31 @@ const dataFlow = (
     const inserts = whens.flatMap((when) =>
       when.action._tag === "MergeInsert" ? [{ action: when.action, when }] : [],
     );
-    const updateFlow = (): Flow => {
+    const updateFlow = (): Flow[] => {
       const columns = [...new Set(updates.flatMap(({ set }) => set.map((item) => item.column)))];
-      return writing("update", [target!], {
-        assignments: columns.map((column) => ({
-          column,
-          value: {
-            _tag: "Case",
-            branches: updates.flatMap(({ set, when }) =>
-              set
-                .filter((item) => item.column === column)
-                // oxlint-disable-next-line unicorn/no-thenable -- ADR 0048 names the field.
-                .map((item) => ({ then: item.value, when })),
-            ),
-            else: { _tag: "Column", column, table: target! },
-          },
-        })),
-        ...(own ? { defaults: columnDefaults(own.table, own.schema) } : {}),
-        disjointGroup,
-        rows: matched(),
-        target: target!,
-      });
+      return writingEach(
+        "update",
+        {
+          assignments: columns.map((column) => ({
+            column,
+            value: {
+              _tag: "Case",
+              branches: updates.flatMap(({ set, when }) =>
+                set
+                  .filter((item) => item.column === column)
+                  // oxlint-disable-next-line unicorn/no-thenable -- ADR 0048 names the field.
+                  .map((item) => ({ then: item.value, when })),
+              ),
+              else: { _tag: "Column", column, table: target! },
+            },
+          })),
+          ...(own ? { defaults: columnDefaults(own.table, own.schema) } : {}),
+          disjointGroup,
+          rows: matched(),
+          target: target!,
+        },
+        sources,
+      );
     };
     const insertFlow = (): Flow => {
       const names = own?.table.columns.map((column) => column.name) ?? [];
@@ -1472,17 +1568,21 @@ const dataFlow = (
         target: target!,
       });
     };
-    return mergeKinds(merge).map((kind) =>
+    return mergeKinds(merge).flatMap((kind) =>
       kind === "update"
         ? updateFlow()
         : kind === "insert"
-          ? insertFlow()
-          : writing("delete", [target!], {
-              assignments: [],
-              disjointGroup,
-              rows: matched(),
-              target: target!,
-            }),
+          ? [insertFlow()]
+          : writingEach(
+              "delete",
+              {
+                assignments: [],
+                disjointGroup,
+                rows: matched(),
+                target: target!,
+              },
+              sources,
+            ),
     );
   };
   switch (statement._tag) {
@@ -1512,18 +1612,23 @@ const dataFlow = (
     }
     case "Delete": {
       const item = statement.using;
-      return writing("delete", [target!], {
-        assignments: [],
-        rows: shaped({
-          shape: opaqueSource(item, namesOf(state), descendsIn(state))
-            ? { _tag: "Opaque" }
-            : item
-              ? { _tag: "MayMultiply" }
-              : viewed(filtered(statement.where, reads, modeled)),
-          sources: tables([target!, ...fromSources(item, state).sources]),
-        }),
-        target: target!,
-      });
+      const { sources } = fromSources(item, state);
+      return writingEach(
+        "delete",
+        {
+          assignments: [],
+          rows: shaped({
+            shape: opaqueSource(item, namesOf(state), descendsIn(state))
+              ? { _tag: "Opaque" }
+              : item
+                ? { _tag: "MayMultiply" }
+                : viewed(filtered(statement.where, reads, modeled)),
+            sources: tables([target!, ...sources]),
+          }),
+          target: target!,
+        },
+        sources,
+      );
     }
     case "Update": {
       const { from, where } = statement;
@@ -1579,21 +1684,25 @@ const dataFlow = (
       // Values of an UPDATE … FROM are not modeled, except a top-level explicit cast, which is
       // lowered with no row in scope (ADR 0048 Decision 7).
       const sameRow = from === undefined ? modeled : undefined;
-      return writing("update", [target!], {
-        assignments: setValues(statement.assignments, sameRow, reads),
-        ...(own ? { defaults: columnDefaults(own.table, own.schema) } : {}),
-        rows: shaped({
-          shape: opaqueSource(from, namesOf(state), descendsIn(state))
-            ? { _tag: "Opaque" }
-            : viewed(
-                from === undefined
-                  ? filtered(where, reads, modeled)
-                  : (keyed() ?? { _tag: "MayMultiply" }),
-              ),
-          sources: tables([target!, ...sources]),
-        }),
-        target: target!,
-      });
+      return writingEach(
+        "update",
+        {
+          assignments: setValues(statement.assignments, sameRow, reads),
+          ...(own ? { defaults: columnDefaults(own.table, own.schema) } : {}),
+          rows: shaped({
+            shape: opaqueSource(from, namesOf(state), descendsIn(state))
+              ? { _tag: "Opaque" }
+              : viewed(
+                  from === undefined
+                    ? filtered(where, reads, modeled)
+                    : (keyed() ?? { _tag: "MayMultiply" }),
+                ),
+            sources: tables([target!, ...sources]),
+          }),
+          target: target!,
+        },
+        sources,
+      );
     }
     case "Insert": {
       const inserted = placedInsert(statement, state);

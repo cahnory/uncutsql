@@ -639,18 +639,25 @@ export const viewColumnRefusal = (
 };
 
 /**
- * What a `TRUNCATE` of `listed` empties (ADR 0054 Decision 5.4): each listed table once, then with
- * `CASCADE` the tables that reference one of them, recursively. Without it, such a table refuses
- * the statement on the table it references, in the words of PostgreSQL.
+ * What a `TRUNCATE` of `listed` empties (ADR 0054 Decision 5.4, amended by ADR 0056 Decision 4.4):
+ * each listed table once, with its inheritance descendants unless it is `only`, then with `CASCADE`
+ * the tables that reference one of them, recursively. Without it, such a table refuses the
+ * statement on the table it references, in the words of PostgreSQL.
  */
 export const truncatedTables = (
   state: Structure,
-  listed: readonly TableIdentity[],
+  listed: readonly { readonly identity: TableIdentity; readonly only?: boolean }[],
   cascade: boolean,
 ):
   | { readonly tables: readonly TableIdentity[] }
   | { readonly identity: TableIdentity; readonly refusal: Refusal } => {
-  const truncated = new Map(listed.map((identity) => [tableKey(identity), identity]));
+  const truncated = new Map<string, TableIdentity>();
+  for (const { identity, only } of listed) {
+    truncated.set(tableKey(identity), identity);
+    for (const key of only === true ? [] : descendantKeys(state.relations, tableKey(identity))) {
+      truncated.set(key, state.relations.get(key)!.identity);
+    }
+  }
   const children = [...state.relations.values(), ...state.externalTables];
   // The map grows while it is read, which follows the references recursively.
   for (const [key, identity] of truncated) {

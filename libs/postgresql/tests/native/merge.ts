@@ -41,7 +41,10 @@ const unreachable = `MERGE INTO t USING s ON t.id = s.id WHEN MATCHED THEN DELET
 type Row = Readonly<Record<string, unknown>>;
 
 /** The values `value` may be over `rows`, by table name; fails on what a flow does not know. */
-const possible = (value: ValueExpression, rows: Readonly<Record<string, Row>>): unknown[] => {
+export const possible = (
+  value: ValueExpression,
+  rows: Readonly<Record<string, Row>>,
+): unknown[] => {
   switch (value._tag) {
     case "Column":
       return [rows[value.table.name]![value.column]];
