@@ -38,11 +38,11 @@ const forms: readonly (readonly [
 ])[] = [
   [
     "STORAGE and COMPRESSION in CREATE TABLE",
-    'CREATE TABLE t (a text STORAGE MAIN COMPRESSION pglz COLLATE "C" NOT NULL, b text STORAGE EXTERNAL, c text COMPRESSION lz4, d numeric STORAGE PLAIN)',
+    'CREATE TABLE t (a text STORAGE MAIN COMPRESSION pglz COLLATE "C" NOT NULL, b text STORAGE EXTERNAL, c text COMPRESSION pglz, d numeric STORAGE PLAIN)',
     [
       { ...none, compression: "p", name: "a", storage: "m" },
       { ...none, name: "b", storage: "e" },
-      { ...none, compression: "l", name: "c" },
+      { ...none, compression: "p", name: "c" },
       { ...none, name: "d", storage: "p" },
     ],
   ],
@@ -62,9 +62,9 @@ const forms: readonly (readonly [
   ],
   [
     "SET STORAGE and SET COMPRESSION",
-    "CREATE TABLE t (a text, b text STORAGE MAIN COMPRESSION pglz);\nALTER TABLE t ALTER a SET STORAGE EXTERNAL, ALTER a SET COMPRESSION lz4, ALTER b SET STORAGE DEFAULT, ALTER b SET COMPRESSION default",
+    "CREATE TABLE t (a text, b text STORAGE MAIN COMPRESSION pglz);\nALTER TABLE t ALTER a SET STORAGE EXTERNAL, ALTER a SET COMPRESSION pglz, ALTER b SET STORAGE DEFAULT, ALTER b SET COMPRESSION default",
     [
-      { ...none, compression: "l", name: "a", storage: "e" },
+      { ...none, compression: "p", name: "a", storage: "e" },
       { ...none, name: "b" },
     ],
   ],

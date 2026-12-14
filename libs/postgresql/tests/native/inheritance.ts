@@ -11,9 +11,17 @@ import type { DatabaseSchema, DatabaseTable, SchemaDiffError } from "@uncutsql/c
 
 import { namedConstraints } from "../../src/migration/names.ts";
 import { catalogSnapshot } from "./catalog.ts";
-import type { Native } from "./expand-contract.ts";
+import type { Client, Native } from "./expand-contract.ts";
 import type { NativeServer } from "./server.ts";
 import { replay, throughModel } from "./table-properties.ts";
+
+/** Whether this PostgreSQL build has lz4: only then does `default_toast_compression` list it. */
+const supportsLz4 = async (client: Client): Promise<boolean> =>
+  (
+    await client.query<{ lz4: boolean }>(
+      "SELECT 'lz4' = ANY (enumvals) AS lz4 FROM pg_settings WHERE name = 'default_toast_compression'",
+    )
+  ).rows[0]?.lz4 === true;
 
 /** Each form: the statements, and whether the model writes back (a column order only INHERIT gives cannot). */
 const forms: readonly (readonly [name: string, sql: string, writable?: false])[] = [
@@ -643,8 +651,13 @@ export const inheritanceTests = (native: Native, server: NativeServer): void => 
   }
 
   for (const [name, sql, sameMessage] of [...refusals, ...recursiveRefusals]) {
-    native(`inheritance: ${name} is refused as PostgreSQL refuses it`, () =>
+    native(`inheritance: ${name} is refused as PostgreSQL refuses it`, (t) =>
       server.withDatabase(async (client) => {
+        // Some PostgreSQL builds (the Linux embedded one) lack lz4: they refuse the method itself first.
+        if (sql.includes("lz4") && !(await supportsLz4(client))) {
+          t.skip("this PostgreSQL build has no lz4 support");
+          return;
+        }
         const error = (await client.query(sql).then(
           () => assert.fail(`${sql} was accepted`),
           (cause: unknown) => cause,
