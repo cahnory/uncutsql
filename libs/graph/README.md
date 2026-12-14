@@ -94,8 +94,7 @@ that dialect: running a SQLite schema on PostgreSQL is refused by the types, and
 `graph(schema, { targets: ["sqlite", "postgresql"] })` names more dialects, to change dialect over
 time or by environment: the definitions then run on each of them, and text sorts and compares by
 its bytes on every one (a PostgreSQL index of the column's collation no longer serves those sorts). Every part of the grammar
-compiles for both today; a part specific to one dialect will only be offered when the targets allow
-it. The targets cover the definitions, not the schema: it stays the one replayed from
+compiles for every dialect, the same way. The targets cover the definitions, not the schema: it stays the one replayed from
 its dialect's SQL, and a column can differ between dialects (an SQLite `INTEGER` is 64-bit).
 
 ## The schema comes from the SQL

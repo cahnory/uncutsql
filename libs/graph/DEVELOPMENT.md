@@ -231,8 +231,8 @@ stays the one replayed from its dialect, and a column can differ on another (an 
 64-bit where a product beyond PostgreSQL's `integer` fails; SQLite gives `BOOLEAN`, `TIMESTAMP`,
 `DATE` and `NUMERIC` columns a number type, its affinity).
 
-What is left: the first part specific to a dialect. It declares the dialects it runs on, and the
-checker, the types and the completions offer it only when every target does.
+Out of scope too: parts specific to one dialect. The grammar is the part every dialect it compiles
+for runs the same way.
 
 ## Tests
 
