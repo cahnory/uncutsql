@@ -203,7 +203,7 @@ Status: PGT-09-1 done: `CREATE TABLE … LIKE` replays the copy PostgreSQL 18 ma
 
 ### PGT-10 — Rejection probes, 100%, documentation and release
 
-Status: PGT-10-1 added 25 rejection probes to the table and index sections of `relations.ts`; PostgreSQL 18.7 and the dialect refuse all (74 of 74 in the report), so no parser change. PGT-10-2 opened the driver allowlist to the temporary and unlogged `CREATE TABLE` forms. PGT-10-5: speed budget within 1.25 (parse 0.92, analyze 0.97, fixtures 0.97; [record](../../libs/postgresql/DEVELOPMENT.md#budget-check-at-pgt-10-2026-12-14)); the twelve sections read 100% parsed and modelled except the listed exceptions.
+Status: PGT-10-1 added 25 table and index rejection probes to `relations.ts`, all refused (no parser change). PGT-10-2 opened the driver allowlist to temporary and unlogged `CREATE TABLE`. PGT-10-5 found the speed budget met ([record](../../libs/postgresql/DEVELOPMENT.md#budget-check-at-pgt-10-2026-12-14)); sections read 100% parsed and modelled except the listed exceptions.
 
 - [x] PostgreSQL rejection probes for these sections where a rule is easy to get too loose: clause order (`PARTITION BY` before `INHERITS`, `USING` after `WITH`), option combinations (`TEMPORARY` with `UNLOGGED`, `FROM` without `TO`, `MODULUS` without `REMAINDER`, `DEFAULT` with `FOR VALUES`), reserved words as names, a trailing comma in an action list, forms the grammar diagrams suggest that PostgreSQL refuses. Checked with `--native`, in `relations.ts`.
 - [x] The sections of this roadmap read 100% parsed and 100% modelled, except the probes blocked by setups of later roadmaps listed in Goal and scope and any exception ADR 0056 ADR 0056 settled questions 1 and 2 settled; no rejection probe is accepted.
