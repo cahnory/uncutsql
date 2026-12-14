@@ -296,10 +296,11 @@ export class Compiler {
   }
 
   table(name: string): string {
-    const schema = this.checker.schema.tables[name]?.schema;
-    return schema === undefined || this.dialect === "sqlite"
-      ? quote(name)
-      : `${quote(schema)}.${quote(name)}`;
+    const table = this.checker.schema.tables[name];
+    const sql = quote(table?.name ?? name);
+    return table?.schema === undefined || this.dialect === "sqlite"
+      ? sql
+      : `${quote(table.schema)}.${sql}`;
   }
 
   /** The rows of a node: its `from` walked from the scope it is written in, and its `where`. */

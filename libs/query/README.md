@@ -125,7 +125,8 @@ its dialect's SQL, and a column can differ between dialects (an SQLite `INTEGER`
 returns the graph schema: columns, nullability, defaults, generated columns, keys, and one relation
 per side of each foreign key, and the dialect it is replayed by (SQLite or PostgreSQL). The side that holds the key is named by its constraint
 (`CONSTRAINT author FOREIGN KEY (user_id) ...` gives `author`), or by its column without `_id`; the
-other side by the table that holds the key. `renderGraphSchemaModule(schema)` writes it as the
+other side by the table that holds the key. A table is named by its SQL name, or by its namespace
+and its name when several PostgreSQL namespaces hold that name (`public.users`, `audit.users`). `renderGraphSchemaModule(schema)` writes it as the
 TypeScript module that `database(schema)` types its definitions from.
 
 `graphSchemaFromSql(dialect, sql, { typescript: profile })` applies a

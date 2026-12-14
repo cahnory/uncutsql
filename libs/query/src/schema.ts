@@ -68,6 +68,11 @@ export interface GraphTable {
   readonly columns: { readonly [name: string]: GraphColumn };
   /** The primary key first, then the unique keys, each as column names. */
   readonly keys: readonly (readonly string[])[];
+  /**
+   * The SQL name of the table, when the graph names it otherwise: a name that several namespaces
+   * hold is qualified in the graph (`audit.users`).
+   */
+  readonly name?: string;
   readonly relations: { readonly [name: string]: GraphRelation };
   /** The namespace that holds the table, when the dialect has one. */
   readonly schema?: string;
@@ -189,8 +194,9 @@ interface PendingRelation {
  * The graph schema of a database: its columns and keys from the semantic model, and a relation
  * for each side of each foreign key. The side that holds the key is named after the constraint
  * (`CONSTRAINT author FOREIGN KEY (user_id) ...` gives `author`), or after its column without its
- * `_id` suffix; the other side is named after the table that holds the key. Views and unresolved
- * relations are left out with a warning.
+ * `_id` suffix; the other side is named after the table that holds the key. A table is named by
+ * its SQL name, or by its namespace and its name (`audit.users`) when several namespaces hold that
+ * name. Views and unresolved relations are left out with a warning.
  */
 export const graphSchemaOf = (
   dialect: SqlDialect,
@@ -208,14 +214,23 @@ export const graphSchemaOf = (
     }
     return [relation];
   });
-  const nameOfIdentity = (identity: TableIdentity) =>
-    resolved.find((relation) => sameTable(relation.identity, identity))?.name;
+  // A name several namespaces hold is qualified by each one's namespace.
+  const shared = groupBy(resolved, (relation) => relation.name);
+  const graphName = (relation: (typeof resolved)[number]) =>
+    (shared.get(relation.name)?.length ?? 0) > 1 && relation.identity.schema !== undefined
+      ? `${relation.identity.schema}.${relation.name}`
+      : relation.name;
+  const nameOfIdentity = (identity: TableIdentity) => {
+    const found = resolved.find((relation) => sameTable(relation.identity, identity));
+    return found === undefined ? undefined : graphName(found);
+  };
 
   const tables: Record<
     string,
     {
       columns: Record<string, GraphColumn>;
       keys: string[][];
+      name?: string;
       relations: Record<string, GraphRelation>;
       schema?: string;
     }
@@ -223,9 +238,10 @@ export const graphSchemaOf = (
   const pending: PendingRelation[] = [];
 
   for (const relation of resolved) {
-    if (tables[relation.name] !== undefined) {
+    const tableName = graphName(relation);
+    if (tables[tableName] !== undefined) {
       diagnostics.push({
-        message: `'${relation.name}' exists in several namespaces: the graph keeps the first one`,
+        message: `'${tableName}' names two tables: the graph keeps the first one`,
         severity: "warning",
       });
       continue;
@@ -238,9 +254,10 @@ export const graphSchemaOf = (
     const keys = [...relation.keys]
       .sort((a, b) => (a.kind === b.kind ? 0 : a.kind === "primary" ? -1 : 1))
       .map((key) => key.columns.map(nameOfKey));
-    tables[relation.name] = {
+    tables[tableName] = {
       columns,
       keys,
+      ...(tableName === relation.name ? {} : { name: relation.name }),
       relations: {},
       ...(relation.identity.schema === undefined ? {} : { schema: relation.identity.schema }),
     };
@@ -253,7 +270,7 @@ export const graphSchemaOf = (
     for (const foreignKey of relation.foreignKeys) {
       if (foreignKey.target.status !== "resolved") {
         diagnostics.push({
-          message: `a foreign key of '${relation.name}' references '${foreignKey.target.name}', which is not resolved: its relations are left out`,
+          message: `a foreign key of '${tableName}' references '${foreignKey.target.name}', which is not resolved: its relations are left out`,
           severity: "warning",
         });
         continue;
@@ -276,14 +293,14 @@ export const graphSchemaOf = (
         targetName;
       pending.push({
         name: forward,
-        origin: `${relation.name}(${local.join(", ")})`,
+        origin: `${tableName}(${local.join(", ")})`,
         relation: {
           cardinality: "one",
           nullable,
           on: local.map((name, index) => [name, remote[index]!] as const),
           table: targetName,
         },
-        table: relation.name,
+        table: tableName,
       });
       // The reverse side is a `one` relation when the foreign key is itself a key: at most one
       // row holds a given value.
@@ -293,12 +310,12 @@ export const graphSchemaOf = (
       pending.push({
         forward,
         name: relation.name,
-        origin: `${relation.name}(${local.join(", ")})`,
+        origin: `${tableName}(${local.join(", ")})`,
         relation: {
           cardinality: unique ? "one" : "many",
           nullable: unique,
           on: remote.map((name, index) => [name, local[index]!] as const),
-          table: relation.name,
+          table: tableName,
         },
         table: targetName,
       });
