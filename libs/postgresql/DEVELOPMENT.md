@@ -3431,6 +3431,20 @@ ADR 0056 Decisions 4.3, 4.4 and 5.4, on the machinery of "Inheritance" (Reads, W
 
 **Breaking changes:** `ExtractDefinitions` gains `partitionKeys`; the canonical model reduces the partition key terms.
 
+### Partitions: generate (PGT-08-10)
+
+ADR 0056 Decisions 6.1, 6.2, 6.4 and 6.5. `planInheritance` (`migration/inheritance.ts`) also plans partitions; a model with none skips it.
+
+- **New partition.** Written `CREATE TABLE … PARTITION OF parent [(own columns and constraints)] bound [PARTITION BY …]` after its parent, with `partitionDeclaredPart` only: inherited columns, `CHECK` and `NOT NULL` and the clones of keys and foreign keys are never written. The lowering sees a created partition without its inherited marks, so derived names do not collide.
+- **Kept partition, same parent and bound.** Its columns are its parent's: `ownPartition` drops the link, the marks, the inherited-only constraints and the clones, and `withColumnsOf` puts it on the target's columns, so the parent's column additions, removals, renames and type changes are not written for it (`ColumnAdded`, `ColumnRemoved`, `ColumnRenamed` and `ColumnOrderChanged` are dropped). What it declares itself (a default, its own `CHECK`) is still written. The parent's change is written on the parent and PostgreSQL recurses.
+- **Changed bound or parent, regular table to partition, partition to regular table.** `DETACH PARTITION` from the old parent before phase 4 (with the `NO INHERIT` list, `InheritancePlan.detach`), the table's own changes as an ordinary table (types no longer follow the parent), then `ATTACH PARTITION … FOR VALUES …` after phase 11 (`InheritancePlan.attach`), so the table is aligned and a new parent exists; a dropped parent goes after the detach. The clones of keys and foreign keys are in neither side, so PostgreSQL's own attach adopts or builds them. A `RowsMayFail` warning names the partition, the parent and the bound. After `ATTACH` the table keeps its columns' order, so a target order that the kept and added columns cannot give is `UnsupportedColumnPosition` (the helper of `INHERIT`, `columnOrderDiagnostics`). A constraint name that differs after attach (a `NOT NULL` named for the parent) is renamed.
+- **Refusals.** A changed strategy or key and a table that becomes partitioned or the reverse stay `UnsupportedTableOption` (PGT-08-2). Interim limit: until PGT-08-11, an index that PostgreSQL clones onto a partition (`postgresql:attachedTo`) on a new partition, or one that changes on a kept partition, is `UnsupportedTableOption`; per-table index lowering would write a clone. Trigger clones are not written by `fromDatabaseSchema`; dropping or changing a parent's row trigger on a tree is not covered by a fixture.
+- **Not covered.** The driver's fingerprint does not read bounds, so `partition-rebound` is in `migrations-driver-pending`. A new sub-partition repeats a `WITH OPTIONS DEFAULT` that equals its parent's (harmless).
+
+Tests: `tests/partition-migrations.test.ts`; fixtures `partition-{new-tree,new-partition,attach,detach,parent-add-column}` in `tests/fixtures/migrations` and `partition-rebound` in `migrations-driver-pending`, applied natively up and down.
+
+**Breaking changes:** `InheritancePlan` gains `warnings`; `AlterTableAction` gains `AttachPartition` and `DetachPartition`; `generate` no longer refuses a model with a partition (the `UnsupportedTableOption` of PGT-08-3 is gone); `inheritedOnly` (model/inheritance.ts) is exported and `withoutMarks` (model/partitions.ts) too.
+
 ## LIKE (ADR 0056 Decision 10.1, PGT-09)
 
 PGT-09-1 parses and replays `CREATE TABLE … LIKE`; [typed tables](#typed-tables-adr-0056-decision-111-pgt-09) (PGT-09-2) parse and are refused.

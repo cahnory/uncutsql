@@ -5,6 +5,8 @@ import type { TableIdentity } from "@uncutsql/core";
 
 import { alterIndexRule } from "../codecs/alter-index.ts";
 import type {
+  AlterTableAttachPartition,
+  AlterTableDetachPartition,
   AlterTableInherit,
   AlterTableNoInherit,
   AlterTablePropertyAction,
@@ -45,7 +47,11 @@ const propertyTags: ReadonlySet<string> = new Set<
   | AlterTableConstraintPropertyAction["_tag"]
   | AlterTableInherit["_tag"]
   | AlterTableNoInherit["_tag"]
+  | AlterTableAttachPartition["_tag"]
+  | AlterTableDetachPartition["_tag"]
 >([
+  "AttachPartition",
+  "DetachPartition",
   "Inherit",
   "NoInherit",
   "AlterConstraint",
@@ -167,6 +173,8 @@ const isPropertyAction = (
   | AlterTableConstraintPropertyAction
   | AlterTableInherit
   | AlterTableNoInherit
+  | AlterTableAttachPartition
+  | AlterTableDetachPartition
   | AlterTableSetTriggerState => propertyTags.has(action._tag);
 
 /** The text after `ALTER TABLE s.t` of one action. */
@@ -178,6 +186,8 @@ const encodeAction = (
     | AlterTableConstraintPropertyAction
     | AlterTableInherit
     | AlterTableNoInherit
+    | AlterTableAttachPartition
+    | AlterTableDetachPartition
     | AlterTableSetTriggerState
   >,
 ): Effect.Effect<string, EncodeError> =>

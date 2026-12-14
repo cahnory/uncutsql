@@ -10,17 +10,10 @@ import { Effect, Result } from "effect";
 import { document } from "@uncutsql/codec";
 import type { DatabaseSchema, DatabaseTable } from "@uncutsql/core";
 
-import {
-  dialect,
-  fromDatabaseSchema,
-  languageService,
-  lowerMigration,
-  schema,
-} from "../src/index.ts";
+import { dialect, fromDatabaseSchema, languageService, schema } from "../src/index.ts";
 import type { CreateTable, CreateTemporaryTable } from "../src/index.ts";
 import { trivia } from "../src/tokens.ts";
 import { drops, forms, refusals } from "./fixtures/partition-of-cases.ts";
-import { modelOf, upMigration } from "./workflow.ts";
 
 const documentCodec = document(schema, trivia);
 
@@ -410,38 +403,6 @@ test("every form written back replays as itself", () => {
     );
     assert.deepEqual(modelFor(written), model, `${name}\n${written}`);
   }
-});
-
-test("generate refuses a model that holds a partition with UnsupportedTableOption", () => {
-  const parent = "CREATE TABLE p (a integer) PARTITION BY LIST (a)";
-  const withPartition = `${parent}; CREATE TABLE c PARTITION OF p FOR VALUES IN (1)`;
-  const refused = (before: string, after: string) => {
-    const from = modelOf(before);
-    const to = modelOf(after);
-    return Effect.runSync(Effect.result(lowerMigration(upMigration(from, to), from, to)));
-  };
-  for (const [before, after] of [
-    [parent, withPartition],
-    [withPartition, parent],
-    [withPartition, `${withPartition}; CREATE TABLE o (a integer)`],
-  ] as const) {
-    const result = refused(before, after);
-    assert.ok(Result.isFailure(result), `${before} -> ${after}`);
-    const { diagnostics } = result.failure as {
-      diagnostics: readonly { code: string; message: string }[];
-    };
-    assert.ok(
-      diagnostics.some(
-        (item) =>
-          item.code === "UnsupportedTableOption" &&
-          item.message.includes("postgresql:partitionOf") &&
-          item.message.includes("public.c"),
-      ),
-      JSON.stringify(diagnostics),
-    );
-  }
-  // Without a partition, generate is unchanged.
-  assert.ok(Result.isSuccess(refused(parent, `${parent}; CREATE TABLE o (a integer)`)));
 });
 
 test("the language service resolves the parent of a partition as a table", () => {

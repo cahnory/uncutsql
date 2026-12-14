@@ -60,7 +60,6 @@ import { defaultSyntax, integerLimits, sequenceSyntax } from "../model/sequences
 import {
   knownKeys,
   partitionByOption,
-  partitionOfOption,
   propertyActionsOf,
   unloggedOption,
   unsupportedOptionKeys,
@@ -916,32 +915,6 @@ const partitionDiagnostics = (
       ];
 };
 
-/**
- * The diagnostic of each partition of the models: `generate` does not write partitions yet (ADR
- * 0056 Decision 6, a task of PGT-08), so a model that holds one is refused, whether it changes or not.
- */
-const partitionOfDiagnostics = (
-  ...models: readonly DatabaseSchema[]
-): readonly MigrationDiagnostic[] => {
-  const seen = new Set<string>();
-  return models.flatMap((model) =>
-    (model.tables ?? []).flatMap((table): readonly MigrationDiagnostic[] => {
-      const key = resolvedTableKey(table.identity);
-      if (table.options?.[partitionOfOption] === undefined || seen.has(key)) {
-        return [];
-      }
-      seen.add(key);
-      return [
-        {
-          code: "UnsupportedTableOption",
-          message: `Table ${label(table.identity)} is a partition (property ${partitionOfOption}), which generate does not write yet; write the migration with CREATE TABLE … PARTITION OF`,
-          table: qualified(table.identity),
-        },
-      ];
-    }),
-  );
-};
-
 /** The diagnostics of procedures this slice cannot lower. */
 const procedureDiagnostics = (
   procedure: MigrationProcedure,
@@ -1320,7 +1293,6 @@ export const lowerMigration = (
       ...migration.procedures.flatMap((procedure) =>
         procedureDiagnostics(procedure, migration.typeChanges ?? [], rebuilt, restoresOrder),
       ),
-      ...partitionOfDiagnostics(originalModel, afterModel),
       ...reservedNames(after),
       ...sequenceOwnerDiagnostics(after),
       ...sequenceOwnerDiagnostics(
@@ -1610,7 +1582,7 @@ export const lowerMigration = (
 
     // Surviving tables: diagnostics and the operations of phases 4 to 6, 8, 9, 11 and 12.
     const diagnostics: MigrationDiagnostic[] = [];
-    const warnings: MigrationWarning[] = [];
+    const warnings: MigrationWarning[] = [...(inheritance?.warnings ?? [])];
     const indexDrops: MigrationOperation[] = [];
     const foreignKeyDrops: MigrationOperation[] = [];
     const constraintDrops: MigrationOperation[] = [];

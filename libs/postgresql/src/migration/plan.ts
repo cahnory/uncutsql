@@ -6,8 +6,10 @@ import type { TableIdentity } from "@uncutsql/core";
 import type { AlterIndex, AlterIndexDependsOn } from "../codecs/alter-index.ts";
 import type {
   AlterTableAlterConstraint,
+  AlterTableAttachPartition,
   AlterTableColumnOptions,
   AlterTableConstraintInheritance,
+  AlterTableDetachPartition,
   AlterTableInherit,
   AlterTableNoInherit,
   AlterTablePropertyAction,
@@ -210,6 +212,9 @@ export type AlterTableAction =
   /** `INHERIT` and `NO INHERIT` of a table (ADR 0056 Decision 6.7), written by the codec of `ALTER TABLE`. */
   | AlterTableInherit
   | AlterTableNoInherit
+  /** `ATTACH PARTITION` and `DETACH PARTITION` (ADR 0056 Decision 6.2), written by the codec of `ALTER TABLE`. */
+  | AlterTableAttachPartition
+  | AlterTableDetachPartition
   /** `ENABLE | DISABLE TRIGGER` (ADR 0056 Decision 8.4), written by the codec of `ALTER TABLE`. */
   | AlterTableSetTriggerState;
 

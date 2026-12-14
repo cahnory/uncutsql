@@ -593,7 +593,8 @@ export const detachedFromParent = (child: DatabaseTable, parent: DatabaseTable):
 };
 
 /** Whether a constraint is inherited only: its parents give it and the table does not declare it. */
-const inheritedOnly = (item: Constraint): boolean =>
+/** Whether a constraint is inherited only: a parent gives it and the table does not declare it. */
+export const inheritedOnly = (item: Constraint): boolean =>
   count(item, "inherited") > 0 && item.properties["local"] !== true;
 
 /**

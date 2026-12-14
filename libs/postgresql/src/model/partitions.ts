@@ -13,7 +13,12 @@ import { trivia } from "../tokens.ts";
 import { hasOwnIndex, inheritedKind, isLeadingKind, tableConstraintModel } from "./constraints.ts";
 import { dataTypeLabel } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
-import { attachedToParent, detachedFromParent, mergedWithParents } from "./inheritance.ts";
+import {
+  attachedToParent,
+  detachedFromParent,
+  inheritedOnly,
+  mergedWithParents,
+} from "./inheritance.ts";
 import type { ParentName } from "./inheritance.ts";
 import { partitionProblem } from "./partitioning.ts";
 import type { PartitionProblem } from "./partitioning.ts";
@@ -697,13 +702,8 @@ export const mergedWithPartitionParent = (
 
 // Write-back.
 
-/** Whether a constraint is inherited only: the parent gives it and the partition does not declare it. */
-const inheritedOnly = (item: Constraint): boolean =>
-  typeof item.properties["inherited"] === "number" &&
-  item.properties["inherited"] > 0 &&
-  item.properties["local"] !== true;
-
-const withoutMarks = (item: Constraint): Constraint => {
+/** `item` without its inheritance marks. */
+export const withoutMarks = (item: Constraint): Constraint => {
   const { inherited: _inherited, local: _local, ...rest } = item.properties;
   return { ...item, properties: rest };
 };

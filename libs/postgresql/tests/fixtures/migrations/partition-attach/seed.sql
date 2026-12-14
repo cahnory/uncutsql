@@ -1,0 +1,1 @@
+INSERT INTO events_2026 VALUES (2, '2026-02-02');

@@ -1,5 +1,8 @@
+import { Effect } from "effect";
+
 import { schemaValueEqual } from "@uncutsql/core";
 import type {
+  Constraint,
   DatabaseColumn,
   DatabaseSchema,
   DatabaseTable,
@@ -9,7 +12,7 @@ import type {
   TableIdentity,
 } from "@uncutsql/core";
 
-import { inheritedKind } from "../model/constraints.ts";
+import { hasOwnIndex, inheritedKind } from "../model/constraints.ts";
 import { defaultNamespace } from "../model/identity.ts";
 import {
   checksOf,
@@ -20,9 +23,13 @@ import {
   parentsOf,
 } from "../model/inheritance.ts";
 import type { ParentName } from "../model/inheritance.ts";
-import { inheritsOption } from "../model/table-options.ts";
+import { inheritedOnly } from "../model/inheritance.ts";
+import { attachedToOf } from "../model/partition-indexes.ts";
+import { partitionLinkOf, partitionOfSyntax, withoutMarks } from "../model/partitions.ts";
+import type { PartitionLink } from "../model/partitions.ts";
+import { inheritsOption, partitionOfOption } from "../model/table-options.ts";
 import { namedConstraints, resolvedTableKey } from "./names.ts";
-import type { MigrationDiagnostic, MigrationOperation } from "./plan.ts";
+import type { MigrationDiagnostic, MigrationOperation, MigrationWarning } from "./plan.ts";
 
 /*
  * `generate` for inheritance (ADR 0056 Decisions 6.1, 6.3, 6.5 and 6.7). PostgreSQL carries what
@@ -37,15 +44,17 @@ type Procedure = MigrationProcedure;
 /** What lowering reads once inheritance is taken out of the way. */
 export interface InheritancePlan {
   readonly after: DatabaseSchema;
-  /** `INHERIT` for the kept tables whose parents change, after the other changes. */
+  /** `INHERIT` and `ATTACH PARTITION` for the kept tables whose parents change, after the other changes. */
   readonly attach: readonly MigrationOperation[];
   readonly before: DatabaseSchema;
   /** Whether a child's own additions must precede its parent's, so that PostgreSQL merges them. */
   readonly childFirst: boolean;
-  /** `NO INHERIT`, before the changes that would recurse to the old parents. */
+  /** `NO INHERIT` and `DETACH PARTITION`, before the changes that would recurse to the old parents. */
   readonly detach: readonly MigrationOperation[];
   readonly diagnostics: readonly MigrationDiagnostic[];
   readonly procedures: readonly Procedure[];
+  /** `RowsMayFail` of each `ATTACH PARTITION`. */
+  readonly warnings: readonly MigrationWarning[];
 }
 
 const schemaOf = (identity: TableIdentity): string => identity.schema ?? defaultNamespace;
@@ -58,6 +67,13 @@ const qualified = (identity: TableIdentity) => ({
 const label = (identity: TableIdentity): string => `${schemaOf(identity)}.${identity.name}`;
 
 const keyOf = (identity: TableIdentity): string => resolvedTableKey(identity);
+
+/** The interim refusal of an index that PostgreSQL clones onto a partition (PGT-08-11). */
+const indexCloneDiagnostic = (table: DatabaseTable): MigrationDiagnostic => ({
+  code: "UnsupportedTableOption",
+  message: `Table ${label(table.identity)}: the indexes that PostgreSQL clones onto partitions are not generated yet (partitioned indexes wait for a later task); write the migration with CREATE INDEX on the partitioned table`,
+  table: qualified(table.identity),
+});
 
 const withoutParents = (table: DatabaseTable): DatabaseTable => ({
   ...table,
@@ -135,6 +151,7 @@ const givenBy = (parent: DatabaseTable): ReadonlySet<string> => {
 
 const inheritanceOf = (table: DatabaseTable): boolean =>
   parentsOf(table).length > 0 ||
+  partitionLinkOf(table) !== undefined ||
   table.columns.some((column) => column.constraints.some((item) => item.kind === inheritedKind));
 
 /** The table keys of the tables that `procedures` rename, from the before key to the after identity. */
@@ -152,6 +169,8 @@ const declaredChanges = (
   changes: readonly TableAlteration[],
   before: DatabaseTable,
   after: DatabaseTable,
+  /** Whether a column's type is its parents' (not for a table that is detached and attached). */
+  followsParent = true,
 ): readonly TableAlteration[] => {
   const beforeColumns = new Map(before.columns.map((column) => [column.key, column]));
   const afterColumns = new Map(after.columns.map((column) => [column.key, column]));
@@ -181,7 +200,11 @@ const declaredChanges = (
         if (old === undefined || next === undefined) {
           break;
         }
-        const target = sameType(old, next, change.before.constraints.some(isInherited));
+        const target = sameType(
+          old,
+          next,
+          followsParent && change.before.constraints.some(isInherited),
+        );
         const fields: ("dataType" | "constraints")[] = [];
         if (!schemaValueEqual(old.dataType, target.dataType)) {
           fields.push("dataType");
@@ -263,6 +286,109 @@ export const childrenFirst = <T extends { readonly after: DatabaseTable }>(
     .map(({ item }) => item);
 };
 
+/** A key, foreign key or exclusion that a parent's index gives a partition: PostgreSQL clones it. */
+const isKeyClone = (item: Constraint): boolean =>
+  inheritedOnly(item) &&
+  (hasOwnIndex(item.kind) || item.kind === "References" || item.kind === "ForeignKey");
+
+/**
+ * A partition as its own `CREATE TABLE` and `ALTER TABLE` write it (ADR 0056 Decision 6.5): without
+ * the link, the marks and the clones of keys and foreign keys. `inherited` keeps what the parent
+ * gives as the table's own, for a table that is detached and attached.
+ */
+const ownPartition = (table: DatabaseTable, inherited: boolean): DatabaseTable => {
+  const clean = (items: readonly Constraint[]) =>
+    items
+      .filter((item) => !isKeyClone(item) && (inherited || !inheritedOnly(item)))
+      .map(withoutMarks);
+  const { [partitionOfOption]: _link, ...options } = table.options ?? {};
+  return {
+    ...table,
+    columns: table.columns.map((column) => ({
+      ...column,
+      constraints: clean(column.constraints.filter((item) => !isInherited(item))),
+    })),
+    constraints: clean(table.constraints),
+    options,
+  };
+};
+
+/**
+ * `source` on the columns of `target`: the columns of a partition are its parent's, so the
+ * parent's additions, removals, renames and type changes are not the partition's changes. A
+ * column keeps what the partition declares of it.
+ */
+const withColumnsOf = (
+  source: DatabaseTable,
+  target: DatabaseTable,
+  procedures: readonly Procedure[],
+  next: DatabaseTable,
+): DatabaseTable => {
+  const renamedFrom = new Map(
+    procedures.flatMap((procedure) =>
+      (procedure._tag === "AlterTable" || procedure._tag === "RenameTable") &&
+      keyOf(procedure.after.identity) === keyOf(next.identity)
+        ? procedure.changes.flatMap((change) =>
+            change._tag === "ColumnRenamed" ? [[change.after.key, change.before.key] as const] : [],
+          )
+        : [],
+    ),
+  );
+  const was = new Map(source.columns.map((column) => [column.key, column]));
+  return {
+    ...source,
+    columns: target.columns.map((column) => {
+      const old = was.get(renamedFrom.get(column.key) ?? column.key);
+      return old === undefined
+        ? column
+        : { ...old, dataType: column.dataType, key: column.key, name: column.name };
+    }),
+  };
+};
+
+/** The bound of a partition as `FOR VALUES` writes it, for a message. */
+const boundLabel = (bound: PartitionLink["bound"]): string => {
+  if (bound === "default") {
+    return "DEFAULT";
+  }
+  const list = (value: unknown) => (Array.isArray(value) ? value.join(", ") : String(value));
+  const record = bound as Record<string, unknown>;
+  if ("in" in record) {
+    return `FOR VALUES IN (${list(record["in"])})`;
+  }
+  if ("from" in record) {
+    return `FOR VALUES FROM (${list(record["from"])}) TO (${list(record["to"])})`;
+  }
+  return `FOR VALUES WITH (MODULUS ${String(record["modulus"])}, REMAINDER ${String(record["remainder"])})`;
+};
+
+/** The column order that `ATTACH` leaves, as a diagnostic when it is not the table's wanted order. */
+const columnOrderDiagnostics = (
+  detached: DatabaseTable,
+  next: DatabaseTable,
+): readonly MigrationDiagnostic[] => {
+  const nextKeys = new Set(next.columns.map((column) => column.key));
+  const expected = [
+    ...detached.columns.filter((column) => nextKeys.has(column.key)).map((column) => column.key),
+    ...next.columns
+      .filter((column) => !detached.columns.some((item) => item.key === column.key))
+      .map((column) => column.key),
+  ];
+  const wantedOrder = next.columns.map((column) => column.key);
+  if (schemaValueEqual(expected, wantedOrder)) {
+    return [];
+  }
+  const column = next.columns.find((item, index) => item.key !== expected[index]);
+  return [
+    {
+      code: "UnsupportedColumnPosition",
+      ...(column === undefined ? {} : { column: column.name }),
+      message: `Table ${label(next.identity)}: PostgreSQL adds a column to a table and its descendants after their existing columns; keep the column order of the table and its parents`,
+      table: qualified(next.identity),
+    },
+  ];
+};
+
 /**
  * The plan of the inheritance of a migration, or `undefined` when neither model holds any (the
  * generated migration is then the one of a schema without inheritance).
@@ -284,6 +410,9 @@ export const planInheritance = (
     ),
   );
   const diagnostics: MigrationDiagnostic[] = [];
+  const warnings: MigrationWarning[] = [];
+  /** The tables whose own changes are written even though they are partitions or were. */
+  const relinked = new Set<string>();
   const detach: MigrationOperation[] = [];
   const attach: MigrationOperation[] = [];
   /** The before tables as the plan reads them: kept ones without the parents' marks. */
@@ -293,8 +422,22 @@ export const planInheritance = (
 
   for (const table of after.tables) {
     const key = keyOf(table.identity);
+    if (
+      created.has(key) &&
+      partitionLinkOf(table) !== undefined &&
+      (table.indexes ?? []).some((item) => attachedToOf(item) !== undefined)
+    ) {
+      diagnostics.push(indexCloneDiagnostic(table));
+    }
     if (inheritanceOf(table)) {
-      targets.set(key, created.has(key) ? declaredPart(table) : declaredOf(table));
+      targets.set(
+        key,
+        partitionLinkOf(table) !== undefined && created.has(key)
+          ? { ...ownPartition(table, false), options: table.options }
+          : created.has(key)
+            ? declaredPart(table)
+            : declaredOf(table),
+      );
     }
   }
 
@@ -311,6 +454,72 @@ export const planInheritance = (
       continue;
     }
     if (!inheritanceOf(table) && !inheritanceOf(next)) {
+      continue;
+    }
+    const linkBefore = partitionLinkOf(table);
+    const linkAfter = partitionLinkOf(next);
+    if (linkBefore !== undefined || linkAfter !== undefined) {
+      // Decisions 6.2 and 6.5: a partition keeps its parent's columns and clones; a changed bound or
+      // parent is DETACH and ATTACH, between which the table is an ordinary table.
+      const same =
+        linkBefore !== undefined &&
+        linkAfter !== undefined &&
+        renamedKey(linkBefore.parent) === parentKey(linkAfter.parent) &&
+        schemaValueEqual(linkBefore.bound, linkAfter.bound);
+      const attached = ownPartition(next, !same);
+      const own = ownPartition(table, !same);
+      const detached = same ? withColumnsOf(own, attached, procedures, next) : own;
+      sources.set(key, detached);
+      targets.set(keyOf(next.identity), attached);
+      if (!same) {
+        relinked.add(keyOf(next.identity));
+      }
+      if (
+        (table.indexes ?? [])
+          .concat(next.indexes ?? [])
+          .some((item) => attachedToOf(item) !== undefined) &&
+        !sameValue(table.indexes ?? [], next.indexes ?? [])
+      ) {
+        diagnostics.push(indexCloneDiagnostic(next));
+      }
+      if (same) {
+        continue;
+      }
+      if (linkBefore !== undefined) {
+        detach.push({
+          _tag: "AlterTable",
+          action: { _tag: "DetachPartition", partition: qualified(table.identity) },
+          table: qualified(linkBefore.parent),
+        });
+      }
+      if (linkAfter !== undefined) {
+        const syntax = Effect.runSync(
+          Effect.result(partitionOfSyntax(`Table ${label(next.identity)}`, linkAfter)),
+        );
+        if (syntax._tag === "Failure") {
+          diagnostics.push({
+            code: "UnsupportedTableOption",
+            message: syntax.failure.message,
+            table: qualified(next.identity),
+          });
+          continue;
+        }
+        attach.push({
+          _tag: "AlterTable",
+          action: {
+            _tag: "AttachPartition",
+            bound: syntax.success.bound,
+            partition: qualified(next.identity),
+          },
+          table: qualified(linkAfter.parent),
+        });
+        warnings.push({
+          code: "RowsMayFail",
+          message: `Attaching ${label(next.identity)} to ${linkAfter.parent.schema}.${linkAfter.parent.name} ${boundLabel(linkAfter.bound)}: PostgreSQL scans the table (and the parent's default partition) and the migration fails if a row is outside the bound.`,
+          table: qualified(next.identity),
+        });
+        diagnostics.push(...columnOrderDiagnostics(detached, next));
+      }
       continue;
     }
     // Decision 6.7: the parents from the first position that differs are detached and attached.
@@ -439,23 +648,7 @@ export const planInheritance = (
     }
     sources.set(key, declaredOf(detached));
     // The column order PostgreSQL leaves: the kept columns, then the added ones as the target has them.
-    const nextKeys = new Set(next.columns.map((column) => column.key));
-    const expected = [
-      ...detached.columns.filter((column) => nextKeys.has(column.key)).map((column) => column.key),
-      ...next.columns
-        .filter((column) => !detached.columns.some((item) => item.key === column.key))
-        .map((column) => column.key),
-    ];
-    const wantedOrder = next.columns.map((column) => column.key);
-    if (!schemaValueEqual(expected, wantedOrder)) {
-      const column = next.columns.find((item, index) => item.key !== expected[index]);
-      diagnostics.push({
-        code: "UnsupportedColumnPosition",
-        ...(column === undefined ? {} : { column: column.name }),
-        message: `Table ${label(next.identity)}: PostgreSQL adds a column to a table and its descendants after their existing columns; keep the column order of the table and its parents`,
-        table: qualified(next.identity),
-      });
-    }
+    diagnostics.push(...columnOrderDiagnostics(detached, next));
   }
 
   const beforeSide: DatabaseSchema = {
@@ -478,7 +671,24 @@ export const planInheritance = (
     }
     const oldTable = source ?? procedure.before;
     const newTable = target ?? procedure.after;
-    const changes = declaredChanges(procedure.changes, oldTable, newTable);
+    const key = keyOf(procedure.after.identity);
+    const partition =
+      partitionLinkOf(procedure.before) !== undefined ||
+      partitionLinkOf(procedure.after) !== undefined;
+    const kept = relinked.has(key) || !partition;
+    const changes = declaredChanges(
+      procedure.changes,
+      oldTable,
+      newTable,
+      !relinked.has(key),
+    ).filter(
+      // The columns of a partition are its parent's: only what it declares itself is written.
+      (change) =>
+        kept ||
+        !["ColumnAdded", "ColumnOrderChanged", "ColumnRemoved", "ColumnRenamed"].includes(
+          change._tag,
+        ),
+    );
     if (changes.length === 0 && procedure._tag === "AlterTable") {
       return [];
     }
@@ -520,5 +730,6 @@ export const planInheritance = (
     detach,
     diagnostics,
     procedures: rewritten,
+    warnings,
   };
 };
