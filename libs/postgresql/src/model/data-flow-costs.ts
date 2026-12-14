@@ -26,6 +26,7 @@ import { foreignKeyReferences } from "./constraints.ts";
 import { constant } from "./data-flow-values.ts";
 import type { DataType } from "./data-type.ts";
 import { defaultNamespace, relationIdentity } from "./identity.ts";
+import { partitionLinkOf } from "./partitions.ts";
 import { parametersLockExclusively } from "./storage-parameters.ts";
 import { accessMethodOf, movedByAll, tablespaceOf, unloggedOption } from "./table-options.ts";
 import { temporaryOf } from "./temporary-tables.ts";
@@ -227,6 +228,18 @@ const alterCosts = (
         : constraint
           ? constraintForeignKeys(structure, before, constraint)
           : [];
+  // The partition an `ATTACH` or `DETACH` names, and the default partition of the parent, as they are
+  // before the statement.
+  const partition =
+    action._tag === "AttachPartition" || action._tag === "DetachPartition"
+      ? structure.relations.get(
+          tableKey(relationIdentity(action.partition.schema, action.partition.name)),
+        )?.identity
+      : undefined;
+  const defaultPartition = [...structure.relations.values()].find((item) => {
+    const link = partitionLinkOf(item);
+    return link !== undefined && link.bound === "default" && tableKey(link.parent) === key;
+  })?.identity;
   return (steps) => {
     if (!before) {
       return [];
@@ -327,6 +340,32 @@ const alterCosts = (
       case "SetTablespace": {
         const changed = tablespaceOf(before.options) !== tablespaceOf(after?.options);
         return [...tableLock(table), ...(changed ? [{ _tag: "Rewrite", table } as const] : [])];
+      }
+      // `ATTACH` takes SHARE UPDATE EXCLUSIVE on the parent, below what a cost reports, and ACCESS
+      // EXCLUSIVE on the table and on the default partition (`pg_locks`, PostgreSQL 18.7); it checks
+      // the rows of both against the bound, as `ADD CONSTRAINT … CHECK` does (ADR 0056 Decision 5.11).
+      case "AttachPartition": {
+        const checked = [partition, defaultPartition].flatMap((item) => (item ? [item] : []));
+        return [
+          ...locks(checked.map((item) => [item, "ACCESS EXCLUSIVE"] as const)),
+          ...checked.map((item) => ({ _tag: "Scan", reason: "check", table: item }) as const),
+        ];
+      }
+      // `DETACH` takes ACCESS EXCLUSIVE on the parent, the partition and the default partition and
+      // scans nothing. `CONCURRENTLY` takes SHARE UPDATE EXCLUSIVE on the parent and, once the
+      // transactions that may read the partition are gone, ACCESS EXCLUSIVE on the partition (checked
+      // natively with a second session): `FINALIZE` is that last step.
+      case "DetachPartition": {
+        const own = partition === undefined ? [] : ([[partition, "ACCESS EXCLUSIVE"]] as const);
+        return action.mode === undefined
+          ? locks([
+              [table, "ACCESS EXCLUSIVE"],
+              ...own,
+              ...(defaultPartition === undefined
+                ? []
+                : ([[defaultPartition, "ACCESS EXCLUSIVE"]] as const)),
+            ])
+          : locks(own);
       }
       // Storage parameters take SHARE UPDATE EXCLUSIVE, below what a cost reports, but for
       // `user_catalog_table`.

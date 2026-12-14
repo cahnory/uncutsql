@@ -301,10 +301,14 @@ import {
 } from "./model/partitioning.ts";
 import type { PartitionProblem } from "./model/partitioning.ts";
 import {
+  attachedAsPartition,
+  detachedPartition,
   mergedWithPartitionParent,
   partitionBoundModel,
   partitionKeys,
+  partitionLinkOf,
   siblingsOf,
+  withDetachedCheck,
 } from "./model/partitions.ts";
 import type { Sibling } from "./model/partitions.ts";
 import { cteQuery } from "./model/query-nodes.ts";
@@ -931,6 +935,10 @@ const actionText = (action: AlterTableStatementAction): string => {
     case "Inherit":
     case "NoInherit":
       return `${action._tag === "Inherit" ? "" : "NO "}INHERIT ${action.parent.name}`;
+    case "AttachPartition":
+      return `ATTACH PARTITION ${action.partition.name}`;
+    case "DetachPartition":
+      return `DETACH PARTITION ${action.partition.name}${action.mode === undefined ? "" : ` ${action.mode}`}`;
     case "Of":
       return `OF ${action.type.name}`;
     case "NotOf":
@@ -3496,6 +3504,101 @@ const replay = (
         }
       }
     };
+    /** `ATTACH PARTITION` and `DETACH PARTITION` (ADR 0056 Decisions 5.2 and 5.6, checked natively). */
+    const partitionAction = (
+      target: TableIdentity,
+      action: Extract<
+        AlterTableStatementAction,
+        { readonly _tag: "AttachPartition" | "DetachPartition" }
+      >,
+      verb: string,
+    ) => {
+      const key = tableKey(target);
+      const parent = alteredTable(target, verb);
+      if (parent === undefined) {
+        return;
+      }
+      const attaching = action._tag === "AttachPartition";
+      const refuse = (reason: string, code = "IncompatibleChange") =>
+        refused(target, verb, { code, reason });
+      if (!isPartitioned(parent)) {
+        refuse(
+          `ALTER action ${attaching ? "ATTACH" : "DETACH"} PARTITION cannot be performed on relation ${JSON.stringify(parent.name)}`,
+          "WrongObjectKind",
+        );
+        return;
+      }
+      const parentName = { name: parent.name, schema: target.schema! };
+      // PostgreSQL looks for the default partition before it opens the partition.
+      if (
+        action._tag === "DetachPartition" &&
+        action.mode === "CONCURRENTLY" &&
+        siblingsOf(relations.values(), parentName).some((item) => item.bound === "default")
+      ) {
+        refuse("cannot detach partitions concurrently when a default partition exists");
+        return;
+      }
+      const written = relationIdentity(action.partition.schema, action.partition.name);
+      const partitionKey = tableKey(written);
+      const quoted = JSON.stringify(written.name);
+      const parentLabel = JSON.stringify(parent.name);
+      if (temporaryOf(temporaries, action.partition.schema, action.partition.name) !== undefined) {
+        refuse(
+          attaching
+            ? `cannot attach a temporary relation as partition of permanent relation ${parentLabel}`
+            : `relation ${quoted} is not a partition of relation ${parentLabel}`,
+        );
+        return;
+      }
+      const partition = relations.get(partitionKey);
+      if (partition === undefined) {
+        refused(
+          target,
+          verb,
+          undeclared(structure, partitionKey, `${written.schema}.${written.name}`),
+        );
+        return;
+      }
+      uses.relation(written);
+      const link = partitionLinkOf(partition);
+      if (!attaching) {
+        if (link === undefined || tableKey(link.parent) !== key) {
+          refuse(`relation ${quoted} is not a partition of relation ${parentLabel}`);
+          return;
+        }
+        // The partition constraint a concurrent detach leaves on the table, read with the link.
+        const kept =
+          action.mode === undefined ? partition : withDetachedCheck(relations, partition);
+        relations.set(partitionKey, detachedPartition(kept, parent));
+        return;
+      }
+      if (link !== undefined) {
+        refuse(`${quoted} is already a partition`);
+      } else if (parentsOf(partition).length > 0) {
+        refuse("cannot attach inheritance child as partition");
+      } else if (childKeys(relations, partitionKey).length > 0) {
+        refuse("cannot attach inheritance parent as partition");
+      } else if (partitionKey === key || partitionKeys(relations, partitionKey).includes(key)) {
+        refuse("circular inheritance not allowed");
+      } else {
+        const placed = attachedAsPartition(partition, parent, parentName, () => {
+          const bound = partitionBoundModel(
+            parent,
+            action.bound,
+            written.name,
+            siblingsOf(relations.values(), parentName),
+            (expression) =>
+              calls(written, "partition bound", `a partition bound of ${written.name}`, expression),
+          );
+          return bound;
+        });
+        if ("problem" in placed) {
+          refused(target, verb, placed.problem);
+        } else {
+          relations.set(partitionKey, placed.table);
+        }
+      }
+    };
     /**
      * What PostgreSQL refuses on a partitioned table (ADR 0056 Decisions 5.1 and 5.9): properties and
      * constraints it cannot have, and a change to a column of the key. Reports it and returns whether it did.
@@ -4021,6 +4124,10 @@ const replay = (
       }
       if (action._tag === "Inherit" || action._tag === "NoInherit") {
         inheritanceAction(target, action, verb);
+        return;
+      }
+      if (action._tag === "AttachPartition" || action._tag === "DetachPartition") {
+        partitionAction(target, action, verb);
         return;
       }
       if (isPropertyAction(action)) {

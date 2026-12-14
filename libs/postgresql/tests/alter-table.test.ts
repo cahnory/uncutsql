@@ -148,12 +148,12 @@ test("a rename is a statement of its own: no comma before or after it, none trai
 
 test("an unsupported action inside a list is named as when alone", () => {
   unsupported(
-    "ALTER TABLE t DROP c, ATTACH PARTITION p FOR VALUES IN (1)",
-    "ALTER TABLE … ATTACH PARTITION",
+    "ALTER TABLE t DROP c, MERGE PARTITIONS (a, b) INTO c",
+    "ALTER TABLE … MERGE PARTITIONS",
   );
   unsupported(
-    "ALTER TABLE t ADD UNIQUE (a), ATTACH PARTITION p FOR VALUES IN (1)",
-    "ALTER TABLE … ATTACH PARTITION",
+    "ALTER TABLE t ADD UNIQUE (a), SPLIT PARTITION a INTO (PARTITION b DEFAULT)",
+    "ALTER TABLE … SPLIT PARTITION",
   );
 });
 
@@ -200,7 +200,7 @@ test("a schema document dispatches ALTER TABLE and keeps statement order", () =>
 
 test("every other action, form and statement is a committed error that names it", () => {
   const cases: readonly (readonly [string, string])[] = [
-    ["ALTER TABLE t ATTACH PARTITION p FOR VALUES IN (1)", "ALTER TABLE … ATTACH PARTITION"],
+    ["ALTER TABLE t MERGE PARTITIONS (a, b) INTO c", "ALTER TABLE … MERGE PARTITIONS"],
   ];
   for (const [source, what] of cases) {
     unsupported(source, what);

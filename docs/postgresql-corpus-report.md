@@ -46,25 +46,24 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | 3    | `model: UndeclaredType`                   | 2       | 15          |
 | 4    | `model: UndeclaredFunction`               | 2       | 6           |
 | 5    | `CREATE TABLE`                            | 2       | 3           |
-| 6    | `ALTER TABLE … ATTACH PARTITION`          | 1       | 55          |
-| 7    | `regconfig`                               | 1       | 21          |
-| 8    | `model: AlterTableTargetNotTable`         | 1       | 20          |
-| 9    | `CREATE POLICY`                           | 1       | 12          |
-| 10   | `model: UndeclaredSequenceOwner`          | 1       | 7           |
-| 11   | `CREATE EVENT TRIGGER`                    | 1       | 6           |
-| 12   | `CREATE FUNCTION`                         | 1       | 6           |
-| 13   | `inet`                                    | 1       | 6           |
-| 14   | `model: AmbiguousFunctionCall`            | 1       | 4           |
-| 15   | `CREATE DOMAIN`                           | 1       | 2           |
-| 16   | `CREATE AGGREGATE`                        | 1       | 1           |
-| 17   | `CREATE INDEX`                            | 1       | 1           |
-| 18   | `CREATE OPERATOR`                         | 1       | 1           |
-| 19   | `CREATE PUBLICATION`                      | 1       | 1           |
-| 20   | `FILTER`                                  | 1       | 1           |
-| 21   | `bit`                                     | 1       | 1           |
-| 22   | `model: UndeclaredIndex`                  | 1       | 1           |
-| 23   | `model: UnknownExtension`                 | 1       | 1           |
-| 24   | `model: UnsupportedMaterializedViewIndex` | 1       | 1           |
+| 6    | `regconfig`                               | 1       | 21          |
+| 7    | `model: AlterTableTargetNotTable`         | 1       | 20          |
+| 8    | `CREATE POLICY`                           | 1       | 12          |
+| 9    | `model: UndeclaredSequenceOwner`          | 1       | 7           |
+| 10   | `CREATE EVENT TRIGGER`                    | 1       | 6           |
+| 11   | `CREATE FUNCTION`                         | 1       | 6           |
+| 12   | `inet`                                    | 1       | 6           |
+| 13   | `model: AmbiguousFunctionCall`            | 1       | 4           |
+| 14   | `CREATE DOMAIN`                           | 1       | 2           |
+| 15   | `CREATE AGGREGATE`                        | 1       | 1           |
+| 16   | `CREATE INDEX`                            | 1       | 1           |
+| 17   | `CREATE OPERATOR`                         | 1       | 1           |
+| 18   | `CREATE PUBLICATION`                      | 1       | 1           |
+| 19   | `FILTER`                                  | 1       | 1           |
+| 20   | `bit`                                     | 1       | 1           |
+| 21   | `model: UndeclaredIndex`                  | 1       | 1           |
+| 22   | `model: UnknownExtension`                 | 1       | 1           |
+| 23   | `model: UnsupportedMaterializedViewIndex` | 1       | 1           |
 
 ## Blocking forms: Overall
 
@@ -83,31 +82,30 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | 9    | `DROP TRIGGER`                            | 2       | 3           |
 | 10   | `model: DuplicateFunction`                | 2       | 3           |
 | 11   | `model: UndeclaredIndex`                  | 2       | 3           |
-| 12   | `ALTER TABLE … ATTACH PARTITION`          | 1       | 55          |
-| 13   | `regconfig`                               | 1       | 21          |
-| 14   | `model: AlterTableTargetNotTable`         | 1       | 20          |
-| 15   | `AT TIME ZONE`                            | 1       | 14          |
-| 16   | `model: UndeclaredOperatorClass`          | 1       | 14          |
-| 17   | `CREATE POLICY`                           | 1       | 12          |
-| 18   | `model: UndeclaredSequenceOwner`          | 1       | 7           |
-| 19   | `CREATE EVENT TRIGGER`                    | 1       | 6           |
-| 20   | `inet`                                    | 1       | 6           |
-| 21   | `model: AmbiguousFunctionCall`            | 1       | 4           |
-| 22   | `CREATE DOMAIN`                           | 1       | 2           |
-| 23   | `CREATE AGGREGATE`                        | 1       | 1           |
-| 24   | `CREATE INDEX`                            | 1       | 1           |
-| 25   | `CREATE OPERATOR`                         | 1       | 1           |
-| 26   | `CREATE PUBLICATION`                      | 1       | 1           |
-| 27   | `CREATE TYPE … AS RANGE`                  | 1       | 1           |
-| 28   | `DROP FUNCTION`                           | 1       | 1           |
-| 29   | `FILTER`                                  | 1       | 1           |
-| 30   | `UPDATE`                                  | 1       | 1           |
-| 31   | `bit`                                     | 1       | 1           |
-| 32   | `model: DuplicateTrigger`                 | 1       | 1           |
-| 33   | `model: NameTooLong`                      | 1       | 1           |
-| 34   | `model: UnboundSequenceReference`         | 1       | 1           |
-| 35   | `model: UnknownExtension`                 | 1       | 1           |
-| 36   | `model: UnsupportedMaterializedViewIndex` | 1       | 1           |
+| 12   | `regconfig`                               | 1       | 21          |
+| 13   | `model: AlterTableTargetNotTable`         | 1       | 20          |
+| 14   | `AT TIME ZONE`                            | 1       | 14          |
+| 15   | `model: UndeclaredOperatorClass`          | 1       | 14          |
+| 16   | `CREATE POLICY`                           | 1       | 12          |
+| 17   | `model: UndeclaredSequenceOwner`          | 1       | 7           |
+| 18   | `CREATE EVENT TRIGGER`                    | 1       | 6           |
+| 19   | `inet`                                    | 1       | 6           |
+| 20   | `model: AmbiguousFunctionCall`            | 1       | 4           |
+| 21   | `CREATE DOMAIN`                           | 1       | 2           |
+| 22   | `CREATE AGGREGATE`                        | 1       | 1           |
+| 23   | `CREATE INDEX`                            | 1       | 1           |
+| 24   | `CREATE OPERATOR`                         | 1       | 1           |
+| 25   | `CREATE PUBLICATION`                      | 1       | 1           |
+| 26   | `CREATE TYPE … AS RANGE`                  | 1       | 1           |
+| 27   | `DROP FUNCTION`                           | 1       | 1           |
+| 28   | `FILTER`                                  | 1       | 1           |
+| 29   | `UPDATE`                                  | 1       | 1           |
+| 30   | `bit`                                     | 1       | 1           |
+| 31   | `model: DuplicateTrigger`                 | 1       | 1           |
+| 32   | `model: NameTooLong`                      | 1       | 1           |
+| 33   | `model: UnboundSequenceReference`         | 1       | 1           |
+| 34   | `model: UnknownExtension`                 | 1       | 1           |
+| 35   | `model: UnsupportedMaterializedViewIndex` | 1       | 1           |
 
 ## Environment forms
 
@@ -139,7 +137,7 @@ Session and ownership forms (`SET`, `set_config`, `OWNER TO`, `GRANT`, `REVOKE`,
 | hatchet             | ddl     | application | MIT          | 15          | 637        | 3        | no       | valid on 18.7                                                                                      | omissions on 18.7: 181 unsupported, 5 dependent               |
 | hoppscotch          | ddl     | prisma      | MIT          | 15          | 125        | 21       | no       | valid on 18.7                                                                                      | round-trips on 18.7                                           |
 | nextjs-saas-starter | ddl     | drizzle     | MIT          | 16          | 11         | 6        | no       | valid on 18.7                                                                                      | round-trips on 18.7                                           |
-| pagila              | pg_dump | other       | PostgreSQL   | 12.11       | 388        | 86       | no       | unverified on 18.7: extension "vector" not available on the server                                 | not checked                                                   |
+| pagila              | pg_dump | other       | PostgreSQL   | 12.11       | 388        | 31       | no       | unverified on 18.7: extension "vector" not available on the server                                 | not checked                                                   |
 | supabase-postgres   | pg_dump | other       | PostgreSQL   | 17.12       | 80         | 27       | no       | unverified on 18.7: extension "supabase_vault" not available on the server                         | not checked                                                   |
 | temporal            | ddl     | application | MIT          | 12          | 43         | 0        | yes      | valid on 18.7                                                                                      | round-trips on 18.7                                           |
 | temporal-visibility | ddl     | application | MIT          | 12          | 79         | 1        | no       | valid on 18.7                                                                                      | omissions on 18.7: 1 unsupported, 76 dependent                |

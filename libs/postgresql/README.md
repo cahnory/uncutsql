@@ -75,8 +75,7 @@ To apply those migrations, also install
   `SET LOGGED`, storage parameters, `CLUSTER ON`, `NO INHERIT` constraints). `generate` writes a
   new partitioned table with its key in `CREATE TABLE`; a changed strategy or key, or a table that
   becomes partitioned or stops being, is refused with `UnsupportedTableOption`, naming the table
-  and the property `postgresql:partitionBy`. `ATTACH PARTITION` and the indexes of partitioned
-  tables are not supported yet.
+  and the property `postgresql:partitionBy`. The indexes of partitioned tables are not supported yet.
 - **Partitions**: `CREATE [TEMP | UNLOGGED] TABLE name PARTITION OF parent [(column WITH OPTIONS …,
   constraint, …)] FOR VALUES IN (…) | FROM (…) TO (…) | WITH (MODULUS m, REMAINDER r) | DEFAULT`,
   with the trailing clauses and `PARTITION BY` for a sub-partition; a temporary partition needs a
@@ -90,6 +89,13 @@ To apply those migrations, also install
   `ALTER TABLE` on a partitioned table does not reach its partitions, and `generate` refuses a
   schema that holds a partition with `UnsupportedTableOption`, naming the property
   `postgresql:partitionOf`.
+- **`ALTER TABLE [IF EXISTS] [ONLY] parent ATTACH PARTITION table { FOR VALUES … | DEFAULT }`**
+  and **`DETACH PARTITION table [CONCURRENTLY | FINALIZE]`**, each alone in its statement. `ATTACH`
+  checks the table's columns and constraints against the parent's and the bound as PostgreSQL does,
+  with its messages, and costs a check scan of the table and of the `DEFAULT` partition. `DETACH`
+  makes the columns and constraints the table's own; `CONCURRENTLY` also leaves the partition
+  constraint as a `CHECK`. The rows are not checked against the bound. `generate` refuses a partition,
+  as above, and the driver refusal of `CONCURRENTLY` and `FINALIZE` comes with the driver support.
 - **`CREATE TABLE … LIKE source [{ INCLUDING | EXCLUDING } option …]`**, anywhere among the columns
   and constraints, with every option (`COMMENTS`, `COMPRESSION`, `CONSTRAINTS`, `DEFAULTS`,
   `GENERATED`, `IDENTITY`, `INDEXES`, `STATISTICS`, `STORAGE`, `ALL`). The copy is what PostgreSQL

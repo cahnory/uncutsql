@@ -68,6 +68,8 @@ const alterPass = (action: AlterTableStatementAction): number => {
     case "SetTriggerState":
     case "AlterConstraint":
     case "SetConstraintInheritance":
+    case "AttachPartition":
+    case "DetachPartition":
     case "Inherit":
     case "NoInherit":
     case "NotOf":

@@ -616,13 +616,13 @@ test("an out-of-line foreign key references its target table and columns; ALTER 
     "CREATE TABLE orders (account integer, code text);\n" +
     "ALTER TABLE ONLY orders ADD CONSTRAINT fk FOREIGN KEY (account, code) REFERENCES app.accounts (id, Code) ON DELETE CASCADE;\n" +
     "ALTER TABLE orders ADD PRIMARY KEY (account);\n" +
-    "ALTER TABLE orders ATTACH PARTITION accounts DEFAULT;";
+    "ALTER TABLE orders MERGE PARTITIONS (a, b) INTO c;";
   const analysis = analyze(source);
   assert.deepEqual(
     analysis.diagnostics.map((item) => item.start),
-    [source.indexOf("ATTACH")],
+    [source.indexOf("MERGE")],
   );
-  const valid = source.slice(0, source.indexOf("\nALTER TABLE orders ATTACH"));
+  const valid = source.slice(0, source.indexOf("\nALTER TABLE orders MERGE"));
   const result = analyze(valid);
   assert.deepEqual(result.diagnostics, []);
   assert.deepEqual(

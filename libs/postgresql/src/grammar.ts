@@ -421,6 +421,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     generatedExpression: constraintLexical.generatedExpression,
     identity: columnConstraints.Identity,
     names,
+    partitionBound,
     setDefaultExpression: withoutSubqueries(expression, "DEFAULT expressions"),
     tableConstraint,
     typeName: type,

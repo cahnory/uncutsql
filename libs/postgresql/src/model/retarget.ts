@@ -223,6 +223,16 @@ const retargetRelation = (statement: Statement, rename: Rename): Statement => {
           const parent = action["parent"] as { readonly name: string; readonly schema?: string };
           next["parent"] = { ...parent, name: relationName(parent.schema, parent.name) };
         }
+        if (action["_tag"] === "AttachPartition" || action["_tag"] === "DetachPartition") {
+          const partition = action["partition"] as {
+            readonly name: string;
+            readonly schema?: string;
+          };
+          next["partition"] = {
+            ...partition,
+            name: relationName(partition.schema, partition.name),
+          };
+        }
         return next;
       });
       return result({ actions, table: relationName(schema, table) });

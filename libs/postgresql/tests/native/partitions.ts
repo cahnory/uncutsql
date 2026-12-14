@@ -8,6 +8,7 @@ import { Effect } from "effect";
 
 import type { DatabaseSchema, DatabaseTable, SchemaDiffError } from "@uncutsql/core";
 
+import * as attach from "../fixtures/partition-attach-cases.ts";
 import { drops, forms, refusals } from "../fixtures/partition-of-cases.ts";
 import { catalogSnapshot } from "./catalog.ts";
 import type { Native } from "./expand-contract.ts";
@@ -61,16 +62,26 @@ const partitionRows = (model: DatabaseSchema): readonly Row[] =>
         ];
   });
 
+/** Runs the statements one by one: `DETACH … CONCURRENTLY` refuses to run in a multi-statement query. */
+const runEach = async (client: { query: (sql: string) => Promise<unknown> }, sql: string) => {
+  for (const statement of sql.split("; ")) {
+    await client.query(statement);
+  }
+};
+
 const byTable = (rows: readonly Row[]) =>
   rows.toSorted((a, b) =>
     `${a["schema"]}.${a["table"]}`.localeCompare(`${b["schema"]}.${b["table"]}`),
   );
 
 export const partitionTests = (native: Native, server: NativeServer): void => {
-  for (const [name, sql] of forms) {
+  for (const [name, sql, writable] of [
+    ...forms.map(([name, sql]) => [name, sql, true] as const),
+    ...attach.forms.map(([name, sql, written]) => [name, sql, written !== false] as const),
+  ]) {
     native(`partitions: ${name} replays as PostgreSQL's catalog and writes back`, () =>
       server.withDatabase(async (client) => {
-        await client.query(sql);
+        await runEach(client, sql);
         const direct = await catalogSnapshot(client);
         const model = (await Effect.runPromise(replay(sql))) as DatabaseSchema;
         assert.deepEqual(
@@ -85,6 +96,9 @@ export const partitionTests = (native: Native, server: NativeServer): void => {
         }
         for (const [key, row] of expected.constraints) {
           assert.deepEqual(actual.constraints.get(key), row, `${sql}: constraint ${key}`);
+        }
+        if (!writable) {
+          return;
         }
         const written = await throughModel(sql);
         await server.withDatabase(async (other) => {
@@ -128,13 +142,13 @@ export const partitionTests = (native: Native, server: NativeServer): void => {
     );
   }
 
-  for (const [name, sql, expected, sameMessage] of refusals) {
+  for (const [name, sql, expected, sameMessage] of [...refusals, ...attach.refusals]) {
     native(`partitions: ${name} is refused as PostgreSQL refuses it`, () =>
       server.withDatabase(async (client) => {
         const [, code, message] = /^(\w+): .*?\b(?:public|pg_temp)\.\w+[^:]*: (.*)$/.exec(
           expected,
         )!;
-        const error = (await client.query(sql).then(
+        const error = (await runEach(client, sql).then(
           () => assert.fail(`${sql} was accepted`),
           (cause: unknown) => cause,
         )) as { detail?: string; message: string };

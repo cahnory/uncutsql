@@ -898,6 +898,8 @@ const walk = (
           }
           return;
         }
+        case "AttachPartition":
+        case "DetachPartition":
         case "Inherit":
         case "NoInherit": {
           const parent = actionNode.children.find((child) => child.kind === "QualifiedName");

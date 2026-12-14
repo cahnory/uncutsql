@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **37.7%**. Of 1856 forms, 683 are covered, 39 partial and 1134 missing; 1357 of 3989 probes parse.
+Coverage: **38.0%**. Of 1856 forms, 688 are covered, 39 partial and 1129 missing; 1366 of 3989 probes parse.
 
-Modelled: **32.2%**. Of 3989 probes, 1196 are modelled, 0 refused by design, 0 not modelled yet, 161 blocked by setup and 0 defects; 2632 do not parse.
+Modelled: **32.4%**. Of 3989 probes, 1204 are modelled, 0 refused by design, 0 not modelled yet, 162 blocked by setup and 0 defects; 2623 do not parse.
 
 Rejection probes: the dialect refuses 49 of 49.
 
@@ -25,7 +25,7 @@ Model defects: none.
 | [ALTER TABLE: constraints](#alter-table-constraints) | 100.0% | 11 | 11 | 0 | 0 | 34 / 34 | 100.0% | 34 / 34 | 0 | 0 | 0 | 0 |
 | [ALTER TABLE: triggers, rules and row security](#alter-table-triggers-rules-and-row-security) | 100.0% | 10 | 10 | 0 | 0 | 16 / 16 | 60.0% | 12 / 16 | 0 | 0 | 4 | 0 |
 | [ALTER TABLE: storage and ownership](#alter-table-storage-and-ownership) | 100.0% | 17 | 17 | 0 | 0 | 34 / 34 | 76.5% | 24 / 34 | 0 | 0 | 10 | 0 |
-| [ALTER TABLE: partitions](#alter-table-partitions) | 0.0% | 5 | 0 | 0 | 5 | 0 / 9 | 0.0% | 0 / 9 | 0 | 0 | 0 | 0 |
+| [ALTER TABLE: partitions](#alter-table-partitions) | 100.0% | 5 | 5 | 0 | 0 | 9 / 9 | 80.0% | 8 / 9 | 0 | 0 | 1 | 0 |
 | [DROP TABLE](#drop-table) | 100.0% | 3 | 3 | 0 | 0 | 7 / 7 | 100.0% | 7 / 7 | 0 | 0 | 0 | 0 |
 | [CREATE INDEX](#create-index) | 94.4% | 18 | 17 | 0 | 1 | 39 / 41 | 94.4% | 39 / 41 | 0 | 0 | 0 | 0 |
 | [ALTER INDEX and DROP INDEX](#alter-index-and-drop-index) | 91.7% | 12 | 11 | 0 | 1 | 24 / 25 | 83.3% | 22 / 25 | 0 | 0 | 2 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 7.9% | 19 | 1 | 1 | 17 | 2 / 42 | 5.3% | 1 / 42 | 0 | 0 | 1 | 0 |
 | [SQL/JSON](#sqljson) | 0.0% | 37 | 0 | 0 | 37 | 0 / 139 | 0.0% | 0 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 52.0% | 122 | 63 | 1 | 58 | 84 / 160 | 52.0% | 84 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 37.7% | 1856 | 683 | 39 | 1134 | 1357 / 3989 | 32.2% | 1196 / 3989 | 0 | 0 | 161 | 0 |
+| **All** | 38.0% | 1856 | 688 | 39 | 1129 | 1366 / 3989 | 32.4% | 1204 / 3989 | 0 | 0 | 162 | 0 |
 
 ## CREATE TABLE
 
@@ -394,23 +394,15 @@ Model defects: none.
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [ALTER TABLE … ATTACH PARTITION … FOR VALUES](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-ATTACH-PARTITION) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [ALTER TABLE … ATTACH PARTITION … DEFAULT](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-ATTACH-PARTITION) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER TABLE … DETACH PARTITION](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DETACH-PARTITION) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER TABLE … DETACH PARTITION … CONCURRENTLY](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DETACH-PARTITION) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER TABLE … DETACH PARTITION … FINALIZE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DETACH-PARTITION) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [ALTER TABLE … ATTACH PARTITION … FOR VALUES](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-ATTACH-PARTITION) | covered | 4 / 4 | modelled | 4 / 4 |
+| [ALTER TABLE … ATTACH PARTITION … DEFAULT](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-ATTACH-PARTITION) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER TABLE … DETACH PARTITION](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DETACH-PARTITION) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER TABLE … DETACH PARTITION … CONCURRENTLY](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DETACH-PARTITION) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER TABLE … DETACH PARTITION … FINALIZE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DETACH-PARTITION) | covered | 1 / 1 | not modelled | 0 / 1 |
 
-<details><summary>Probes not parsed yet</summary>
+<details><summary>Probes blocked by setup</summary>
 
-- ALTER TABLE … ATTACH PARTITION … FOR VALUES: `ALTER TABLE rel_lp ATTACH PARTITION rel_t FOR VALUES IN (1, 2)`
-- ALTER TABLE … ATTACH PARTITION … FOR VALUES: `ALTER TABLE rel_rp ATTACH PARTITION rel_t2 FOR VALUES FROM (1, MINVALUE) TO (10, MAXVALUE)`
-- ALTER TABLE … ATTACH PARTITION … FOR VALUES: `ALTER TABLE rel_hp ATTACH PARTITION rel_t3 FOR VALUES WITH (MODULUS 4, REMAINDER 1)`
-- ALTER TABLE … ATTACH PARTITION … FOR VALUES: `ALTER TABLE IF EXISTS rel_lp ATTACH PARTITION rel_t FOR VALUES IN (3)`
-- ALTER TABLE … ATTACH PARTITION … DEFAULT: `ALTER TABLE rel_lp ATTACH PARTITION rel_t DEFAULT`
-- ALTER TABLE … DETACH PARTITION: `ALTER TABLE rel_lp DETACH PARTITION rel_t`
-- ALTER TABLE … DETACH PARTITION: `ALTER TABLE IF EXISTS rel_lp DETACH PARTITION rel_t`
-- ALTER TABLE … DETACH PARTITION … CONCURRENTLY: `ALTER TABLE rel_lp DETACH PARTITION rel_t CONCURRENTLY`
-- ALTER TABLE … DETACH PARTITION … FINALIZE: `ALTER TABLE rel_lp DETACH PARTITION rel_t FINALIZE`
+- ALTER TABLE … DETACH PARTITION … FINALIZE: `ALTER TABLE rel_lp DETACH PARTITION rel_t FINALIZE` — setup statement 3: UPDATE public.pg_inherits: table public.pg_inherits is not declared by an earlier statement
 
 </details>
 

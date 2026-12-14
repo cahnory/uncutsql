@@ -42,6 +42,7 @@ import type {
   Enforcement,
   IdentityColumnConstraint,
   IdentityOption,
+  PartitionBound,
   StorageParameter,
   TableConstraint,
 } from "./create-table/types.ts";
@@ -242,6 +243,26 @@ export interface AlterTableNoInherit {
 }
 
 /**
+ * `ATTACH PARTITION partition bound` (ADR 0056 Decision 5.2): the table `partition` becomes a
+ * partition of the table, with `bound`. PostgreSQL takes it alone in its statement.
+ */
+export interface AlterTableAttachPartition {
+  readonly _tag: "AttachPartition";
+  readonly bound: PartitionBound;
+  readonly partition: QualifiedName;
+}
+
+/**
+ * `DETACH PARTITION partition [CONCURRENTLY | FINALIZE]` (ADR 0056 Decisions 5.2 and 5.6), alone in
+ * its statement. `mode` is present exactly when written.
+ */
+export interface AlterTableDetachPartition {
+  readonly _tag: "DetachPartition";
+  readonly mode?: "CONCURRENTLY" | "FINALIZE";
+  readonly partition: QualifiedName;
+}
+
+/**
  * `OF type_name` (ADR 0056 Decision 11.1): the table becomes a typed table. Replay refuses it:
  * composite types are not modelled yet.
  */
@@ -348,8 +369,10 @@ export type AlterTableStatementAction =
   | AlterTableAddConstraint
   | AlterTableAddConstraintUsingIndex
   | AlterTableAlterConstraint
+  | AlterTableAttachPartition
   | AlterTableColumnAction
   | AlterTableConstraintInheritance
+  | AlterTableDetachPartition
   | AlterTableDropColumn
   | AlterTableDropConstraint
   | AlterTableInherit
@@ -370,7 +393,7 @@ export type AlterTableStatementAction =
  * 0036, ADR 0056 Decision 7). `ifExists` and `only` are present exactly when written, so
  * formatting keeps them; `*` and the parentheses of `ONLY (name)` are not kept. `actions` holds at
  * least one action, in written order; each is wrapped in an `AlterTableAction` source node. A
- * rename is the only action of its statement.
+ * rename, `ATTACH PARTITION` and `DETACH PARTITION` are the only action of their statement.
  */
 export interface AlterTable {
   readonly _tag: "AlterTable";
@@ -390,6 +413,8 @@ export interface AlterTableRules {
   /** `GENERATED { ALWAYS | BY DEFAULT } AS IDENTITY [(option …)]`. */
   readonly identity: Codec<IdentityColumnConstraint>;
   readonly names: PostgresNames;
+  /** The bound of `ATTACH PARTITION`, as in `CREATE TABLE … PARTITION OF`. */
+  readonly partitionBound: Codec<PartitionBound>;
   /** The full expression (`a_expr`) of `SET DEFAULT`, without subqueries. */
   readonly setDefaultExpression: Codec<Expression>;
   /** A table constraint with its optional `CONSTRAINT name`. */
@@ -407,18 +432,22 @@ const words = {
   alter: keyword("ALTER"),
   always: keyword("ALWAYS"),
   as: keyword("AS"),
+  attachPartition: phrase("ATTACH PARTITION"),
   byDefault: phrase("BY DEFAULT"),
   clusterOn: phrase("CLUSTER ON"),
   collate: keyword("COLLATE"),
   column: keyword("COLUMN"),
   compression: keyword("COMPRESSION"),
+  concurrently: keyword("CONCURRENTLY"),
   constraint: keyword("CONSTRAINT"),
   data: keyword("DATA"),
   default: keyword("DEFAULT"),
+  detachPartition: phrase("DETACH PARTITION"),
   disable: keyword("DISABLE"),
   drop: keyword("DROP"),
   enable: keyword("ENABLE"),
   expression: keyword("EXPRESSION"),
+  finalize: keyword("FINALIZE"),
   force: keyword("FORCE"),
   full: keyword("FULL"),
   generated: keyword("GENERATED"),
@@ -598,11 +627,20 @@ const propertyActionTag = ([first, second, third]: readonly (string | undefined)
   | "SetRule"
   | "SetSchema"
   | "SetTriggerState"
+  | "AttachPartition"
+  | "DetachPartition"
   | "Inherit"
   | "NoInherit"
   | "NotOf"
   | "Of"
   | undefined => {
+  if (first === "ATTACH" || first === "DETACH") {
+    return second === "PARTITION"
+      ? first === "ATTACH"
+        ? "AttachPartition"
+        : "DetachPartition"
+      : undefined;
+  }
   if (first === "OF") {
     return "Of";
   }
@@ -698,6 +736,8 @@ const rejectAction = (names: PostgresNames, state: Reader): Effect.Effect<never,
   });
 
 const actionTags: ReadonlySet<string> = new Set<AlterTableStatementAction["_tag"]>([
+  "AttachPartition",
+  "DetachPartition",
   "AddColumn",
   "AddConstraint",
   "AddConstraintUsingIndex",
@@ -763,6 +803,7 @@ export const alterTableRule = ({
   generatedExpression,
   identity,
   names,
+  partitionBound,
   setDefaultExpression,
   tableConstraint,
   typeName,
@@ -932,6 +973,8 @@ export const alterTableRule = ({
     state: Reader,
     tag:
       | AlterTablePropertyAction["_tag"]
+      | "AttachPartition"
+      | "DetachPartition"
       | "Inherit"
       | "NoInherit"
       | "NotOf"
@@ -941,6 +984,22 @@ export const alterTableRule = ({
       | "SetTriggerState",
   ) =>
     Effect.gen(function* () {
+      if (tag === "AttachPartition") {
+        yield* need(state, words.attachPartition);
+        const partition = yield* decodeQualifiedName(names, state);
+        return { _tag: tag, bound: yield* need(state, partitionBound), partition };
+      }
+      if (tag === "DetachPartition") {
+        yield* need(state, words.detachPartition);
+        const partition = yield* decodeQualifiedName(names, state);
+        const mode =
+          (yield* take(state, words.concurrently)) !== undefined
+            ? ("CONCURRENTLY" as const)
+            : (yield* take(state, words.finalize)) !== undefined
+              ? ("FINALIZE" as const)
+              : undefined;
+        return { _tag: tag, ...(mode === undefined ? {} : { mode }), partition };
+      }
       if (tag === "Of") {
         yield* need(state, words.of);
         return { _tag: tag, type: yield* decodeQualifiedName(names, state) };
@@ -1219,6 +1278,18 @@ export const alterTableRule = ({
         case "Inherit":
         case "NoInherit":
           return `${action._tag === "Inherit" ? "" : "NO "}INHERIT ${yield* encodeQualifiedName(names, action.parent)}`;
+        case "AttachPartition":
+          return `ATTACH PARTITION ${yield* encodeQualifiedName(names, action.partition)} ${yield* partitionBound.encode(action.bound)}`;
+        case "DetachPartition": {
+          if (
+            action.mode !== undefined &&
+            action.mode !== "CONCURRENTLY" &&
+            action.mode !== "FINALIZE"
+          ) {
+            return yield* encodeError(`Unknown detach mode ${String(action.mode)}`);
+          }
+          return `DETACH PARTITION ${yield* encodeQualifiedName(names, action.partition)}${action.mode === undefined ? "" : ` ${action.mode}`}`;
+        }
         case "Of":
           return `OF ${yield* encodeQualifiedName(names, action.type)}`;
         case "NotOf":
@@ -1309,6 +1380,8 @@ export const alterTableRule = ({
                 (action === undefined ||
                   !isKeyword(action) ||
                   action === "RENAME" ||
+                  propertyAction === "AttachPartition" ||
+                  propertyAction === "DetachPartition" ||
                   propertyAction === "SetSchema")
               ) {
                 return yield* rejectAt(state.cursor, "an ALTER TABLE action");
@@ -1487,7 +1560,11 @@ export const alterTableRule = ({
           const actions: AlterTableStatementAction[] = [yield* readAction(false)];
           for (;;) {
             const last = actions[actions.length - 1]!;
-            const rename = last._tag.startsWith("Rename") || last._tag === "SetSchema";
+            const rename =
+              last._tag.startsWith("Rename") ||
+              last._tag === "SetSchema" ||
+              last._tag === "AttachPartition" ||
+              last._tag === "DetachPartition";
             if (!(yield* peek(state, comma))) {
               break;
             }

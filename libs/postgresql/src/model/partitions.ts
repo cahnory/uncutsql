@@ -8,11 +8,12 @@ import { isRecord } from "@uncutsql/core/utils";
 import type { PartitionBound, PartitionDatum } from "../codecs/create-table/types.ts";
 import type { Expression } from "../codecs/expression/types.ts";
 import { grammar } from "../grammar.ts";
+import { checkName, namedConstraints } from "../migration/names.ts";
 import { trivia } from "../tokens.ts";
-import { inheritedKind, isLeadingKind } from "./constraints.ts";
+import { inheritedKind, isLeadingKind, tableConstraintModel } from "./constraints.ts";
 import { dataTypeLabel } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
-import { mergedWithParents } from "./inheritance.ts";
+import { attachedToParent, detachedFromParent, mergedWithParents } from "./inheritance.ts";
 import type { ParentName } from "./inheritance.ts";
 import { partitionProblem } from "./partitioning.ts";
 import type { PartitionProblem } from "./partitioning.ts";
@@ -643,6 +644,24 @@ const notLocalCheck = (item: Constraint): Constraint => {
 };
 
 /**
+ * `column` as a partition holds it: no `local` on its `Inherited` entry or on a merged `CHECK`, and, with
+ * `notNull`, none on its `NOT NULL` (after `ATTACH`; `PARTITION OF` keeps the one a partition declares).
+ */
+const partitionColumn = (column: DatabaseColumn, notNull: boolean): DatabaseColumn => ({
+  ...column,
+  constraints: column.constraints.map((item) => {
+    if (
+      item.kind === inheritedKind ||
+      (notNull && item.kind === "NotNull" && typeof item.properties["inherited"] === "number")
+    ) {
+      const { local: _local, ...rest } = item.properties;
+      return { ...item, properties: rest };
+    }
+    return notLocalCheck(item);
+  }),
+});
+
+/**
  * The model of a new partition `own` (its own columns and constraints, from the element list) with
  * the columns of `parent`, in the parent's order: the marks of PostgreSQL 18, which sets
  * `attislocal` false on every column of a partition and `conislocal` false on a merged `CHECK`.
@@ -659,20 +678,10 @@ export const mergedWithPartitionParent = (
     return merged;
   }
   const { [inheritsOption]: _parents, ...options } = merged.table.options ?? {};
-  const mark = (column: DatabaseColumn): DatabaseColumn => ({
-    ...column,
-    constraints: column.constraints.map((item) => {
-      if (item.kind === inheritedKind) {
-        const { local: _local, ...rest } = item.properties;
-        return { ...item, properties: rest };
-      }
-      return notLocalCheck(item);
-    }),
-  });
   return {
     table: {
       ...merged.table,
-      columns: merged.table.columns.map(mark),
+      columns: merged.table.columns.map((column) => partitionColumn(column, false)),
       constraints: merged.table.constraints.map(notLocalCheck),
       options: {
         ...options,
@@ -793,3 +802,266 @@ export const partitionOfSyntax = (
     }
     return yield* bad();
   });
+
+// ATTACH and DETACH (ADR 0056 Decisions 5.2 and 5.6, PGT-08-4).
+
+/** Why PostgreSQL refuses an `ATTACH` or `DETACH`, as the other refusals of this file. */
+type Problem = { readonly code: string; readonly column?: string; readonly reason: string };
+
+/**
+ * `table`, an existing table, after `ATTACH PARTITION` to `parent` with `link`, in the order
+ * PostgreSQL checks it (`ATExecAttachPartition`, checked natively): an identity column, a column
+ * the parent lacks, then the merge of `CreateInheritance` (the parent's columns and constraints
+ * must be there as they are). The marks are those of a partition: every column `Inherited` with
+ * count 1 and none local, the parent's `CHECK` and `NOT NULL` with `inherited: 1`. `bound` checks the
+ * bound and gives what the table holds of it, between the two.
+ */
+export const attachedAsPartition = (
+  table: DatabaseTable,
+  parent: DatabaseTable,
+  parentName: ParentName,
+  bound: () => { readonly value: SchemaValue } | { readonly problem: PartitionProblem },
+): { readonly table: DatabaseTable } | { readonly problem: Problem } => {
+  const refuse = (reason: string, column?: string) => ({
+    problem: { code: "IncompatibleChange", ...(column === undefined ? {} : { column }), reason },
+  });
+  const identity = table.columns.find((column) =>
+    column.constraints.some((item) => item.kind === "Identity"),
+  );
+  if (identity !== undefined) {
+    return refuse(
+      `table ${JSON.stringify(table.name)} being attached contains an identity column ${JSON.stringify(identity.name)}`,
+      identity.name,
+    );
+  }
+  const extra = table.columns.find(
+    (column) => !parent.columns.some((item) => item.name === column.name),
+  );
+  if (extra !== undefined) {
+    return refuse(
+      `table ${JSON.stringify(table.name)} contains column ${JSON.stringify(extra.name)} not found in parent ${JSON.stringify(parent.name)}`,
+      extra.name,
+    );
+  }
+  const found = bound();
+  if ("problem" in found) {
+    return found;
+  }
+  const link: PartitionLink = { bound: found.value, parent: parentName };
+  const own = new Set(
+    namedConstraints(table).flatMap((item) =>
+      item.kind === "Check" && item.constraint?.properties["noInherit"] === true ? [item.name] : [],
+    ),
+  );
+  const clash = namedConstraints(parent).find(
+    (item) =>
+      item.kind === "Check" &&
+      item.constraint?.properties["noInherit"] !== true &&
+      own.has(item.name),
+  );
+  const attached = attachedToParent(table, parent);
+  if ("problem" in attached) {
+    // A `NO INHERIT` check of the parent's name is found before the parent's checks are compared.
+    return clash !== undefined && attached.problem.reason.startsWith("child table")
+      ? {
+          problem: {
+            code: "IncompatibleChange",
+            reason: `constraint ${JSON.stringify(clash.name)} conflicts with non-inherited constraint on child table ${JSON.stringify(table.name)}`,
+          },
+        }
+      : attached;
+  }
+  if (clash !== undefined) {
+    return {
+      problem: {
+        code: "IncompatibleChange",
+        reason: `constraint ${JSON.stringify(clash.name)} conflicts with non-inherited constraint on child table ${JSON.stringify(table.name)}`,
+      },
+    };
+  }
+  const { [inheritsOption]: _parents, ...options } = attached.table.options ?? {};
+  return {
+    table: {
+      ...attached.table,
+      columns: attached.table.columns.map((column) => partitionColumn(column, true)),
+      constraints: attached.table.constraints.map(notLocalCheck),
+      options: {
+        ...options,
+        [partitionOfOption]: {
+          bound: link.bound,
+          name: link.parent.name,
+          schema: link.parent.schema,
+        },
+      },
+    },
+  };
+};
+
+/**
+ * `table` after `DETACH PARTITION`: the columns and constraints that the parent gave become the
+ * table's own, as `NO INHERIT` does, and the link is gone.
+ */
+export const detachedPartition = (table: DatabaseTable, parent: DatabaseTable): DatabaseTable => {
+  const detached = detachedFromParent(table, parent);
+  const { [partitionOfOption]: _link, ...options } = detached.options ?? {};
+  return { ...detached, options };
+};
+
+// The `CHECK` of a concurrent detach.
+
+/** A datum of a stored bound as an expression text: the constant PostgreSQL prints for the key's type. */
+const constantText = (stored: string, type: DataType | undefined): string =>
+  stored.startsWith("'") && type !== undefined && type.schema === undefined
+    ? `${stored}::${type.name}`
+    : stored;
+
+/** An array element as `array_out` writes it. */
+const arrayElement = (text: string): string =>
+  text === "" || /^null$/i.test(text) || /[\s{}",\\]/.test(text)
+    ? `"${text.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`
+    : text;
+
+/** The conjuncts of the partition constraint of one level: the table's own bound over its parent's key. */
+const levelQual = (parent: DatabaseTable, bound: SchemaValue): readonly string[] => {
+  const key = partitionKeyTypes(parent);
+  const terms = (parent.options?.[partitionByOption] as { key?: unknown } | undefined)?.key;
+  if (key === undefined || !Array.isArray(terms) || bound === "default" || !isRecord(bound)) {
+    return [];
+  }
+  const keys = terms.map((term) => {
+    const expression = isRecord(term) ? (term["expression"] as Expression) : undefined;
+    return expression === undefined ? "NULL" : `(${printedExpression(expression)})`;
+  });
+  const types = key.types;
+  const constant = (at: number, stored: string) => constantText(stored, types[at]);
+  if (Array.isArray(bound["in"])) {
+    const stored = bound["in"] as readonly string[];
+    const hasNull = stored.includes("NULL");
+    const values = stored.filter((item) => item !== "NULL");
+    const type = types[0];
+    const test =
+      values.length === 0
+        ? undefined
+        : values.length === 1
+          ? kindOf(type) === "bool"
+            ? values[0] === "true"
+              ? keys[0]!
+              : `NOT ${keys[0]!}`
+            : `${keys[0]!} = ${constant(0, values[0]!)}`
+          : `${keys[0]!} = ANY ('{${values
+              .map((item) => arrayElement(unquoted(item) ?? item))
+              .join(",")
+              .replaceAll("'", "''")}}'::${type === undefined ? "text" : type.name}[])`;
+    return test === undefined
+      ? [`${keys[0]!} IS NULL`]
+      : hasNull
+        ? [`((${keys[0]!} IS NULL) OR (${test}))`]
+        : [`${keys[0]!} IS NOT NULL`, `(${test})`];
+  }
+  if (Array.isArray(bound["from"]) && Array.isArray(bound["to"])) {
+    const lower = bound["from"] as readonly string[];
+    const upper = bound["to"] as readonly string[];
+    const atoms = keys.map((item) => `${item} IS NOT NULL`);
+    let at = 0;
+    while (
+      at < lower.length &&
+      lower[at] === upper[at] &&
+      lower[at] !== "MINVALUE" &&
+      lower[at] !== "MAXVALUE"
+    ) {
+      atoms.push(`${keys[at]!} = ${constant(at, lower[at]!)}`);
+      at += 1;
+    }
+    /** The arms of one side: each compares one column after the equal ones before it. */
+    const arms = (datums: readonly string[], lowerSide: boolean) => {
+      const found: string[][] = [];
+      for (let column = at; column < datums.length; column += 1) {
+        const datum = datums[column]!;
+        if (datum === "MINVALUE" || datum === "MAXVALUE") {
+          break;
+        }
+        const next = datums[column + 1];
+        const inclusive = lowerSide
+          ? column === datums.length - 1 || next === "MINVALUE"
+          : next === "MAXVALUE";
+        const prefix = Array.from(
+          { length: column - at },
+          (_, offset) => `${keys[at + offset]!} = ${constant(at + offset, datums[at + offset]!)}`,
+        );
+        found.push([
+          ...prefix,
+          `${keys[column]!} ${lowerSide ? (inclusive ? ">=" : ">") : inclusive ? "<=" : "<"} ${constant(column, datum)}`,
+        ]);
+      }
+      return found;
+    };
+    for (const side of [arms(lower, true), arms(upper, false)]) {
+      if (side.length === 1) {
+        atoms.push(...side[0]!);
+      } else if (side.length > 1) {
+        atoms.push(`(${side.map((arm) => `(${arm.join(" AND ")})`).join(" OR ")})`);
+      }
+    }
+    return atoms;
+  }
+  return [];
+};
+
+/** The partition constraint of `table`: the quals of its ancestors, then its own. */
+const partitionQual = (
+  relations: ReadonlyMap<string, DatabaseTable>,
+  table: DatabaseTable,
+): readonly string[] => {
+  const link = partitionLinkOf(table);
+  const parent = link === undefined ? undefined : relations.get(tableKey(link.parent));
+  return link === undefined || parent === undefined
+    ? []
+    : [...partitionQual(relations, parent), ...levelQual(parent, link.bound)];
+};
+
+/**
+ * `table` with the `CHECK` that `DETACH PARTITION … CONCURRENTLY` (and `FINALIZE`) leaves on it:
+ * the partition constraint of the partition, named as PostgreSQL names it (`ChooseConstraintName`),
+ * as checked natively. A hash partition, which `satisfies_hash_partition` constrains, gets none.
+ */
+export const withDetachedCheck = (
+  relations: ReadonlyMap<string, DatabaseTable>,
+  table: DatabaseTable,
+): DatabaseTable => {
+  const atoms = partitionQual(relations, table);
+  if (atoms.length === 0) {
+    return table;
+  }
+  const parsed = Effect.runSync(
+    Effect.result(document(grammar.expression, trivia).decode(atoms.join(" AND "))),
+  );
+  if (parsed._tag !== "Success") {
+    return table;
+  }
+  const check = tableConstraintModel({ _tag: "Check", expression: parsed.success });
+  // PostgreSQL adds nothing when the table's constraints imply the partition constraint; the model
+  // knows the equal one only (a left-over of an earlier detach).
+  const wanted = JSON.stringify(check.properties["expression"]);
+  if (
+    namedConstraints(table).some(
+      (item) =>
+        item.kind === "Check" &&
+        JSON.stringify(item.constraint?.properties["expression"]) === wanted,
+    )
+  ) {
+    return table;
+  }
+  const base = checkName(table.name, check.properties["expression"]);
+  const taken = new Set(namedConstraints(table).map((item) => item.name));
+  let name = base;
+  for (let counter = 1; taken.has(name); counter += 1) {
+    name = `${base}${counter}`;
+  }
+  return {
+    ...table,
+    constraints: [
+      ...table.constraints,
+      name === base ? check : { ...check, properties: { ...check.properties, name } },
+    ],
+  };
+};
