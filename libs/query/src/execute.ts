@@ -2,7 +2,7 @@
 // their position before they reach the database, results decoded from the JSON they come back as.
 import { Context, Data, Effect, Exit, Semaphore } from "effect";
 
-import type { CreateRow, GraphIssue, Mutation } from "./ast.ts";
+import type { Create, CreateRow, GraphIssue, Mutation } from "./ast.ts";
 import { Checker } from "./check.ts";
 import type { ParamType, Scope } from "./check.ts";
 import { Compiler, quote, shapeOf } from "./compile.ts";
@@ -808,6 +808,10 @@ const write = (
         const rows = Array.isArray(mutation.values)
           ? mutation.values
           : [mutation.values as CreateRow];
+        if (batches(mutation, rows)) {
+          const count = yield* insertBatches(executor, checked, checker, mutation, rows, params);
+          return { count, returned: [], rows: [] };
+        }
         const returned: (Row | undefined)[] = [];
         for (const row of rows) {
           const scope = checker.creatingScope(mutation.table, null, "");
@@ -868,6 +872,96 @@ const write = (
         };
       }
     }
+  });
+
+/** The placeholders a statement may hold: SQLite's default limit, under PostgreSQL's. */
+const MAX_SLOTS = 32_766;
+/** The rows of one `INSERT ... VALUES`, as SQLite once limited a compound select. */
+const MAX_ROWS = 500;
+
+/**
+ * Whether a create writes its rows several at a time (`INSERT ... VALUES (...), (...)`): rows that
+ * have no nested rows, and no select. Nothing says in which order a multi-row `RETURNING` gives its
+ * rows, so a select would not know which written row is which; nor can `DO UPDATE` meet the same
+ * key twice in one statement, which one row at a time does.
+ */
+const batches = (mutation: Create, rows: readonly CreateRow[]): boolean =>
+  mutation.select === undefined &&
+  rows.length > 1 &&
+  (mutation.onConflict === undefined || mutation.onConflict.set === "nothing") &&
+  rows.every((row) => Object.keys(row.children).length === 0);
+
+/**
+ * Creates rows several at a time: consecutive rows that write the same columns share one
+ * `INSERT ... VALUES`, cut to the placeholders and rows a statement may hold. A row that writes no
+ * column is created alone (`DEFAULT VALUES`). Gives the number of rows created.
+ */
+const insertBatches = (
+  executor: GraphExecutor,
+  checked: CheckedMutation,
+  checker: Checker,
+  mutation: Create,
+  rows: readonly CreateRow[],
+  params: Readonly<Record<string, unknown>>,
+): Effect.Effect<number, GraphExecutionError> =>
+  Effect.gen(function* () {
+    const compiler = () => new Compiler(checker, executor.dialect, checked.params, checked.targets);
+    const conflict =
+      mutation.onConflict === undefined
+        ? ""
+        : ` ON CONFLICT (${mutation.onConflict.on.map(quote).join(", ")}) DO NOTHING`;
+    let count = 0;
+    let c = compiler();
+    let names: readonly string[] | undefined;
+    let tuples: string[] = [];
+    const flush = function* () {
+      if (names === undefined || tuples.length === 0) {
+        return;
+      }
+      const sql =
+        names.length === 0
+          ? `INSERT INTO ${c.table(mutation.table)} DEFAULT VALUES`
+          : `INSERT INTO ${c.table(mutation.table)} (${names.map(quote).join(", ")}) VALUES ${tuples.join(", ")}`;
+      const created = yield* runStatement(
+        executor,
+        c.finish(`${sql}${conflict} RETURNING 1 AS one`),
+        params,
+        checked.params,
+      );
+      count += created.length;
+      c = compiler();
+      tuples = [];
+    };
+    for (const row of rows) {
+      const columns = Object.keys(row.columns);
+      const same =
+        names !== undefined &&
+        names.length > 0 &&
+        names.length === columns.length &&
+        names.every((name, index) => columns[index] === name);
+      if (!same || tuples.length >= MAX_ROWS) {
+        yield* flush();
+        names = columns;
+      }
+      const scope = checker.creatingScope(mutation.table, null, "");
+      const before = c.slotCount;
+      const values = Object.values(row.columns).map((expr) => c.expr(expr, scope, new Map()));
+      if (c.slotCount > MAX_SLOTS && tuples.length > 0) {
+        // This row's placeholders go past the limit: the rows before it go first, it starts the next.
+        c.dropSlots(before);
+        yield* flush();
+        names = columns;
+        tuples.push(
+          `(${Object.values(row.columns)
+            .map((expr) => c.expr(expr, scope, new Map()))
+            .join(", ")})`,
+        );
+        continue;
+      }
+      tuples.push(`(${values.join(", ")})`);
+    }
+    yield* flush();
+    return count;
   });
 
 /**

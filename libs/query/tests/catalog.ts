@@ -84,6 +84,33 @@ export const catalogScenario = async (executor: GraphExecutor, schema: GraphSche
   // No read back: one statement per row written, besides the transaction's own.
   const writes = statements.filter((sql) => /^(INSERT|UPDATE|SELECT)/.test(sql));
   assert.equal(writes.length, 3, writes.join("\n"));
+  // Without select, rows that write the same columns share one INSERT.
+  statements.length = 0;
+  assert.equal(
+    await write(
+      counted,
+      schema,
+      {
+        create: "events",
+        values: [
+          { amount: 3, name: { param: "name" } },
+          { amount: 4, name: { param: "name" } },
+          { amount: 5, name: { value: "d" } },
+        ],
+      },
+      { name: "c" },
+    ),
+    3,
+  );
+  assert.equal(statements.filter((sql) => sql.startsWith("INSERT")).length, 1);
+  assert.equal(
+    await write(executor, schema, {
+      delete: "events",
+      where: { in: ["name", [{ value: "c" }, { value: "d" }]] },
+    }),
+    3,
+  );
+
   assert.deepEqual(
     checkMutation(schema, {
       create: "events",

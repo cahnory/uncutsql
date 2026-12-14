@@ -183,6 +183,16 @@ export class Compiler {
     return `t${this.aliases}`;
   }
 
+  /** The placeholders compiled so far. */
+  get slotCount(): number {
+    return this.slots.length;
+  }
+
+  /** Forgets the placeholders compiled after the first `count` (a statement that will not be sent). */
+  dropSlots(count: number): void {
+    this.slots.length = count;
+  }
+
   slot(slot: Slot, cast?: string): string {
     this.slots.push(slot);
     const placeholder = marker(this.slots.length - 1);

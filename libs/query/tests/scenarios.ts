@@ -468,6 +468,21 @@ export const scenario = async (executor: GraphExecutor, schema: GraphSchema): Pr
     ),
     [{ email: "cy@example.com" }],
   );
+  // Without select, the rows share one INSERT: DO NOTHING skips the existing row and the repeated one.
+  assert.equal(
+    success(
+      await write(executor, schema, {
+        create: "users",
+        onConflict: { on: ["email"], set: "nothing" },
+        values: [
+          { email: { value: "bob@example.com" }, first_name: { value: "Robert" } },
+          { email: { value: "eve@example.com" }, first_name: { value: "Eve" } },
+          { email: { value: "eve@example.com" }, first_name: { value: "Eva" } },
+        ],
+      }),
+    ),
+    1,
+  );
 
   // Update: `likes` in set is the value before; select reads the row after.
   assert.deepEqual(
