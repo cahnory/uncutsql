@@ -59,6 +59,7 @@ import { alterIndexTests } from "./native/alter-index.ts";
 import { alterTableActionsTests } from "./native/alter-table-actions.ts";
 import { alterTableIndexPropertiesTests } from "./native/alter-table-index-properties.ts";
 import { arbiterTests } from "./native/arbiters.ts";
+import { builtinCatalogTests } from "./native/builtin-catalog.ts";
 import { catalogSnapshot } from "./native/catalog.ts";
 import { collationTests } from "./native/collations.ts";
 import { columnPropertiesTests } from "./native/column-properties.ts";
@@ -1072,7 +1073,7 @@ native("builtin-functions.ts equals the distinct proname of pg_catalog", async (
   );
   const native = rows.map((row) => row.proname).toSorted();
   assert.equal(native.length, 2788);
-  assert.deepEqual([...builtinFunctionNames].toSorted(), native);
+  assert.deepEqual([...builtinFunctionNames()].toSorted(), native);
 });
 
 // ADR 0028 Decision 1: `builtin-type-names.ts` equals the types of `pg_catalog`.
@@ -1128,7 +1129,7 @@ native("the built-in trigger functions and aggregates equal those of pg_proc", a
       await names("prorettype = 'trigger'::regtype AND pronargs = 0"),
       [...builtinTriggerFunctions, ...internalTriggerFunctions].toSorted(),
     );
-    assert.deepEqual(await names("prokind = 'a'"), [...builtinAggregateNames].toSorted());
+    assert.deepEqual(await names("prokind = 'a'"), [...builtinAggregateNames()].toSorted());
   });
 });
 
@@ -1982,6 +1983,7 @@ indexPropertiesTests(native, server);
 setSchemaTests(native, server);
 viewWriteTests(native, server);
 arbiterTests(native, server);
+builtinCatalogTests(native, server);
 windowTests(native, server);
 queryTailTests(native, server);
 fromScopeTests(native, server);

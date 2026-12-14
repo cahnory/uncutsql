@@ -1471,7 +1471,7 @@ const walk = (
       report("comment", [call.name]);
     } else if (
       call.schema !== "pg_catalog" &&
-      !(call.schema === undefined && builtinFunctionNames.has(called))
+      !(call.schema === undefined && builtinFunctionNames().has(called))
     ) {
       const providers = extensionFunctions(called).map(({ extension }) => extension.name);
       const provider =

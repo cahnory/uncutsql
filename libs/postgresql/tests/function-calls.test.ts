@@ -37,11 +37,11 @@ const srf = (name: string) =>
   `CREATE FUNCTION ${name}() RETURNS SETOF integer LANGUAGE sql IMMUTABLE AS 'SELECT 1';`;
 
 test("the built-in list holds the names of pg_catalog", () => {
-  assert.equal(builtinFunctionNames.size, 2788);
+  assert.equal(builtinFunctionNames().size, 2788);
   for (const name of ["now", "lower", "count", "row_number", "generate_series", "nextval"]) {
-    assert.ok(builtinFunctionNames.has(name), name);
+    assert.ok(builtinFunctionNames().has(name), name);
   }
-  assert.ok(!builtinFunctionNames.has("uuid_generate_v4"));
+  assert.ok(!builtinFunctionNames().has("uuid_generate_v4"));
 });
 
 /** The call a default holds in the model of a one-column table. */

@@ -192,7 +192,7 @@ export const functionResultColumns =
   (call: FunctionCall): ResultColumns => {
     const { name, schema } = call;
     const count = call.arguments === "*" ? undefined : call.arguments.length;
-    if (schema === "pg_catalog" || (schema === undefined && builtinFunctionNames.has(name))) {
+    if (schema === "pg_catalog" || (schema === undefined && builtinFunctionNames().has(name))) {
       return name === "unnest" && count !== 1 ? undefined : builtinResultColumns.get(name);
     }
     const [first, ...others] = candidates(functions(), schema ?? defaultNamespace, name, count).map(
@@ -311,7 +311,7 @@ export const resolveCalls = <T>(
     const written = call["schema"] as string | undefined;
     const count = argumentCount(call);
     const text = `${written === undefined ? "" : `${written}.`}${name} with ${plural(count)}`;
-    const builtin = builtinFunctionNames.has(name);
+    const builtin = builtinFunctionNames().has(name);
     const declaredInPublic = (scope.declared.get(callName(defaultNamespace, name)) ?? 0) > 0;
     if (written === "pg_catalog") {
       if (!builtin) {
@@ -410,7 +410,7 @@ export const resolveTriggerFunction = (
   scope: CallScope,
 ): ResolvedTriggerFunction => {
   const { name } = written;
-  const builtin = builtinFunctionNames.has(name);
+  const builtin = builtinFunctionNames().has(name);
   const declaredInPublic = (scope.declared.get(callName(defaultNamespace, name)) ?? 0) > 0;
   const resolved = (schema: string, ...problems: CallProblem[]): ResolvedTriggerFunction => ({
     function: { name, schema },
@@ -506,7 +506,7 @@ export const qualifyBuiltinCalls = <T>(node: T, declaredInPublic: ReadonlySet<st
     return value["_tag"] === "FunctionCall" &&
       value["schema"] === undefined &&
       typeof value["name"] === "string" &&
-      builtinFunctionNames.has(value["name"]) &&
+      builtinFunctionNames().has(value["name"]) &&
       declaredInPublic.has(value["name"])
       ? { ...mapped, schema: "pg_catalog" }
       : mapped;

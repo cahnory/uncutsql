@@ -1,0 +1,78 @@
+// The queries that read PostgreSQL 18.7's `pg_catalog` into the rows of the generated module
+// `src/model/builtin-catalog.ts`, shared by the generator and the native test that asserts the
+// module equals the catalog. Every row is text fields, in the order the module documents; a field
+// that holds a list joins it with a space (or a comma for argument names), and an absent type is
+// the empty string.
+import type pg from "pg";
+
+/** The `typname` of an oid, empty for 0. */
+const typeName = (column: string): string =>
+  `COALESCE((SELECT inner_type.typname::text FROM pg_type inner_type WHERE inner_type.oid = ${column}), '')`;
+
+/** The `typname`s of an oid array, joined with a space. */
+const typeNames = (column: string): string =>
+  `COALESCE((SELECT string_agg(typname::text, ' ' ORDER BY ord) FROM unnest(${column}::oid[])
+    WITH ORDINALITY u(o, ord) JOIN pg_type ON pg_type.oid = u.o), '')`;
+
+const queries = {
+  casts: `
+    SELECT ${typeName("castsource")} AS source, ${typeName("casttarget")} AS target,
+      castcontext::text AS context, castmethod::text AS method
+    FROM pg_cast`,
+  functions: `
+    SELECT proname::text AS name, prokind::text AS kind,
+      ${typeNames("proargtypes")} AS "argTypes",
+      ${typeNames("proallargtypes")} AS "allArgTypes",
+      COALESCE(array_to_string(proargmodes, ''), '') AS modes,
+      COALESCE(array_to_string(proargnames, ','), '') AS "argNames",
+      ${typeName("provariadic")} AS variadic,
+      pronargdefaults::text AS defaults, ${typeName("prorettype")} AS result,
+      CASE WHEN proretset THEN '1' ELSE '0' END AS "setReturning", provolatile::text AS volatility
+    FROM pg_proc WHERE pronamespace = 'pg_catalog'::regnamespace`,
+  operators: `
+    SELECT oprname::text AS name, ${typeName("oprleft")} AS "left",
+      ${typeName("oprright")} AS "right", ${typeName("oprresult")} AS result
+    FROM pg_operator WHERE oprnamespace = 'pg_catalog'::regnamespace`,
+  types: `
+    SELECT typname::text AS name, typcategory::text AS category,
+      CASE WHEN typispreferred THEN '1' ELSE '0' END AS preferred,
+      ${typeName("pg_type.typelem")} AS element, ${typeName("pg_type.typarray")} AS "array",
+      typtype::text AS "typtype", CASE WHEN typcollation <> 0 THEN '1' ELSE '0' END AS collatable
+    FROM pg_type WHERE typnamespace = 'pg_catalog'::regnamespace`,
+} as const;
+
+export type CatalogTable = keyof typeof queries;
+
+export const catalogTables = Object.keys(queries) as readonly CatalogTable[];
+
+/** Where a table's rows are sorted, so the module is deterministic. */
+const compare = (left: string, right: string): number => (left < right ? -1 : left > right ? 1 : 0);
+
+/** The rows of a table as tab-separated lines, sorted by code point. */
+export const readCatalogRows = async (
+  client: pg.Client,
+  table: CatalogTable,
+): Promise<readonly string[]> => {
+  const { rows } = await client.query<Record<string, string>>(queries[table]);
+  return rows.map((row) => Object.values(row).join("\t")).toSorted(compare);
+};
+
+const header = `/*
+ * Generated from PostgreSQL 18.7's \`pg_catalog\`: do not edit. Regenerate as DEVELOPMENT.md says.
+ * One string array per table, a row per line, tab-separated fields; \`builtin-catalog.ts\` documents
+ * their order and decodes them lazily. A native test asserts that the rows equal \`pg_proc\`,
+ * \`pg_operator\`, \`pg_cast\` and \`pg_type\`.
+ */
+`;
+
+/** The text of `src/model/builtin-catalog-data.ts`, from the catalog `client` is connected to. */
+export const renderCatalogModule = async (client: pg.Client): Promise<string> => {
+  const parts: string[] = [header];
+  for (const table of catalogTables) {
+    const lines = (await readCatalogRows(client, table))
+      .map((row) => `  ${JSON.stringify(row)},`)
+      .join("\n");
+    parts.push(`export const ${table}Rows: readonly string[] = [\n${lines}\n];\n`);
+  }
+  return parts.join("\n");
+};

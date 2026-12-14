@@ -826,7 +826,7 @@ const grouped = (core: SelectCore) =>
   core.groupBy !== undefined ||
   core.having !== undefined ||
   taggedNodes(core.columns, "FunctionCall").some((call) =>
-    builtinAggregateNames.has(call["name"] as string),
+    builtinAggregateNames().has(call["name"] as string),
   );
 
 /**

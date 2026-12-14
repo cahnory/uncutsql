@@ -93,7 +93,7 @@ const notUpdatable = (state: Structure, query: Query): string | undefined => {
   }
   const outputs = [core?.columns, query.orderBy];
   const builtin = (schema?: string) => schema === undefined || schema === "pg_catalog";
-  if (calls(outputs, (name, schema) => builtin(schema) && builtinAggregateNames.has(name))) {
+  if (calls(outputs, (name, schema) => builtin(schema) && builtinAggregateNames().has(name))) {
     return why("that return aggregate functions");
   }
   const declared = [...state.functions.values(), ...state.declaredExternalFunctions];

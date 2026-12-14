@@ -3710,6 +3710,24 @@ final commit, on one machine in one session. Each of the four measures may be at
 final commit (ratio at most 1.25), using only the fixtures that both commits have. Above budget, PGE-11
 does not close until the parser or replay is brought back within it.
 
+## Built-in catalog (ADR 0057 Decision 2.3, PGE-05-1)
+
+`model/builtin-catalog-data.ts` is generated from PostgreSQL 18.7's `pg_catalog`; `model/builtin-catalog.ts` decodes it on first use (`builtinFunctions()`, `builtinOperators()`, `builtinCasts()`, `builtinTypes()`, `builtinFunctionNames()`, `builtinAggregateNames()`), so loading the dialect and `toDatabaseSchema` pay nothing for the 266 KB of rows. It holds, with `pg_type.typname` type names:
+
+- functions, aggregates, window functions and procedures (`pg_proc`, `pg_catalog` only): name, kind, input and all argument types, argument modes and names, variadic element type, number of defaults, result, set-returning, volatility;
+- operators: name, left, right, result;
+- casts: source, target, context (`implicit`, `assignment`, `explicit`), method;
+- types: name, category, preferred, element, array type, `typtype`, collatable (`typcollation <> 0`).
+
+`model/builtin-functions.ts` no longer lists names; it keeps `builtinResultColumns`, the set-returning and trigger lists, and re-exports the name sets from the catalog. `migration/casts.ts` is still its own table (it becomes a view of the catalog at PGE-05-3).
+
+**Regenerate** (embedded server; rows come from `scripts/builtin-catalog-query.ts`):
+`UNCUTSQL_WRITE_BUILTIN_CATALOG=1 node --test --test-name-pattern="writes the built-in" libs/postgresql/tests/native.test.ts`, then `pnpm exec oxfmt libs/postgresql/src/model/builtin-catalog-data.ts`. Without the variable, `tests/native/builtin-catalog.ts` asserts that each table equals the catalog (`pg_proc`, `pg_operator`, `pg_cast`, `pg_type`); `tests/builtin-catalog.test.ts` checks the decoder. Rows are sorted by code point, so the file is deterministic.
+
+**Speed (PGE-05-1).** `pnpm bench:dialects`, PostgreSQL synthetic (25 tables), `toDatabaseSchema` median 4.737 ms against the PGE-01 baseline of 4.506 ms (ratio 1.05, budget 1.25); the other runs differ by noise.
+
+**Breaking changes:** `builtinFunctionNames` and `builtinAggregateNames` are functions returning the set, not sets.
+
 ## Roadmap
 
 See [docs/roadmaps/dialects.md](../../docs/roadmaps/dialects.md), section DIA-04, for the status of the

@@ -123,7 +123,7 @@ const aggregates = (node: unknown): boolean => {
   return (
     (node["_tag"] === "FunctionCall" &&
       (node["schema"] === undefined || node["schema"] === "pg_catalog") &&
-      builtinAggregateNames.has(node["name"] as string)) ||
+      builtinAggregateNames().has(node["name"] as string)) ||
     Object.values(node).some(aggregates)
   );
 };
