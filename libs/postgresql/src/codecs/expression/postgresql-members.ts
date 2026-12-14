@@ -48,8 +48,14 @@ import type {
   InfixContinuation,
   InfixMember,
 } from "./members.ts";
-import { binaryPrecedence, leftOperand, logicalPrecedence, precedence } from "./precedence.ts";
-import type { BinaryOperator, LogicalOperator } from "./precedence.ts";
+import {
+  binaryPrecedence,
+  leftOperand,
+  logicalPrecedence,
+  precedence,
+  prefixPrecedence,
+} from "./precedence.ts";
+import type { BinaryOperator, LogicalOperator, UnaryOperator } from "./precedence.ts";
 import { conditionalFunctions, sqlValueFunctions, subqueryTags } from "./types.ts";
 import type {
   ArrayExpression,
@@ -1247,15 +1253,24 @@ export const postgresqlExpressionMembers = (
     ...refusalOf(words.cast),
   };
 
-  const signOf = (text: "+" | "-"): Codec<"+" | "-"> =>
+  const signOf = (text: UnaryOperator): Codec<UnaryOperator> =>
     transform(operator(text), { decode: () => text, encode: () => undefined });
-  const sign = alternatives(signOf("-"), signOf("+"));
+  const sign = alternatives(
+    signOf("-"),
+    signOf("+"),
+    ...(Object.keys(prefixPrecedence) as (keyof typeof prefixPrecedence)[]).map(signOf),
+  );
+  const isPrefix = (text: UnaryOperator): text is keyof typeof prefixPrecedence =>
+    Object.hasOwn(prefixPrecedence, text);
+  /** A sign takes a tight operand; the other prefix operators one above the `other` level. */
+  const unaryOperand = (text: UnaryOperator): Codec<Expression> =>
+    isPrefix(text) ? operandAt(prefixPrecedence[text] + 1) : atUnary;
   const UnaryExpression: ExpressionMember<UnaryExpression, Expression> = {
     bExpr: true,
     decode: (cursor) =>
       Effect.gen(function* () {
         const found = yield* sign.decode(cursor);
-        const operand = yield* expect(atUnary, found.next);
+        const operand = yield* expect(unaryOperand(found.value), found.next);
         return built(
           "UnaryExpression",
           { _tag: "UnaryExpression", operand: operand.value, operator: found.value },
@@ -1266,16 +1281,17 @@ export const postgresqlExpressionMembers = (
       }),
     encode: (value) =>
       Effect.gen(function* () {
-        if (value.operator !== "+" && value.operator !== "-") {
+        if (value.operator !== "+" && value.operator !== "-" && !isPrefix(value.operator)) {
           return yield* encodeError(`Unknown unary operator: ${String(value.operator)}`);
         }
-        const operand = yield* atUnary.encode(value.operand);
+        const operand = yield* unaryOperand(value.operator).encode(value.operand);
         // `- -1` must not become the comment `--1`, nor `-+1` one operator token.
         return /^[+\-*/<>=~!@#%^&|`?]/.test(operand)
           ? `${value.operator} ${operand}`
           : `${value.operator}${operand}`;
       }),
-    precedence: precedence.unary,
+    precedence: (value) =>
+      isPrefix(value.operator) ? prefixPrecedence[value.operator] : precedence.unary,
     ...refusalOf(sign),
   };
 

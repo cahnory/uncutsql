@@ -83,7 +83,7 @@ test("equal names are refused", () => {
 
 test("a column of a type that cannot be inferred is not modelled yet", () => {
   assert.deepEqual(
-    diagnostics(`${source}CREATE TABLE public.t AS SELECT stddev(a) AS x FROM public.s`),
+    diagnostics(`${source}CREATE TABLE public.t AS SELECT current_user AS x FROM public.s`),
     [
       "NotModelledYet: CREATE TABLE public.t AS column x has a type UncutSQL cannot infer (add a cast, such as x::text); this is not supported yet",
     ],

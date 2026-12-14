@@ -1425,7 +1425,8 @@ const check = (
       case "NumericLiteral":
         return number(node.value.replaceAll("_", ""));
       case "UnaryExpression":
-        return node.operand._tag === "NumericLiteral"
+        return (node.operator === "+" || node.operator === "-") &&
+          node.operand._tag === "NumericLiteral"
           ? number(`${node.operator === "-" ? "-" : ""}${node.operand.value.replaceAll("_", "")}`)
           : undefined;
       case "BooleanLiteral":

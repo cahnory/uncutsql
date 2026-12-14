@@ -6,7 +6,8 @@
  *
  * From highest to lowest: primary forms (17), `.` (16), `::` (15), `[ ]` (14), unary `+` `-`
  * (13), `COLLATE` (12), `AT` (11), `^` (10), `* / %` (9), binary `+` `-` (8), other operators
- * including `||`, the JSON operators `-> ->> #> @> ?`, the regular expression operators
+ * including `||`, the bitwise operators `& | # << >>`, the prefix operators `|/ ||/ @ ~`, the JSON
+ * operators `-> ->> #> @> ?`, the regular expression operators
  * `~ ~* !~ !~*` and the operator spellings of `LIKE` and `ILIKE`, `~~ ~~* !~~ !~~*`, which
  * `pg_get_*def` writes (7), `BETWEEN IN LIKE ILIKE SIMILAR` (6), `< > = <= >= <>` (5),
  * `IS` (4), `NOT` (3), `AND` (2) and `OR` (1).
@@ -44,16 +45,21 @@ export const binaryPrecedence = Object.freeze({
   "@>": precedence.other,
   "*": precedence.multiplicative,
   "/": precedence.multiplicative,
+  "&": precedence.other,
+  "#": precedence.other,
   "#>": precedence.other,
   "%": precedence.multiplicative,
   "^": precedence.exponent,
   "+": precedence.additive,
   "<": precedence.comparison,
+  "<<": precedence.other,
   "<=": precedence.comparison,
   "<>": precedence.comparison,
   "=": precedence.comparison,
   ">": precedence.comparison,
   ">=": precedence.comparison,
+  ">>": precedence.other,
+  "|": precedence.other,
   "||": precedence.other,
   "~": precedence.other,
   "~*": precedence.other,
@@ -61,6 +67,19 @@ export const binaryPrecedence = Object.freeze({
   "~~*": precedence.other,
 } as const);
 export type BinaryOperator = keyof typeof binaryPrecedence;
+
+/**
+ * The prefix operators other than the signs: square root, cube root, absolute value and bitwise
+ * NOT. As in `gram.y` (`qual_Op a_expr %prec Op`), the operand is read above the level of the
+ * other operators, so `|/ 4 + 5` is `|/ (4 + 5)`; the signs bind tighter (`precedence.unary`).
+ */
+export const prefixPrecedence = Object.freeze({
+  "@": precedence.other,
+  "|/": precedence.other,
+  "||/": precedence.other,
+  "~": precedence.other,
+} as const);
+export type UnaryOperator = "+" | "-" | keyof typeof prefixPrecedence;
 
 export const logicalPrecedence = Object.freeze({ AND: precedence.and, OR: precedence.or } as const);
 export type LogicalOperator = keyof typeof logicalPrecedence;

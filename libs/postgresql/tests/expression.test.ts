@@ -191,6 +191,33 @@ test("casts, unary operators, COLLATE, CASE, ARRAY and parentheses", () => {
   });
 });
 
+test("the mathematical operators: bitwise, shifts and the prefix operators", () => {
+  roundTrip("a & b | c # d << e >> f");
+  roundTrip("|/a", "|/a");
+  roundTrip("|/ a", "|/a");
+  roundTrip("||/ a", "||/a");
+  roundTrip("@ a", "@a");
+  roundTrip("~ a", "~a");
+  roundTrip("@ -a");
+  roundTrip("~ ~ a", "~(~a)");
+  // A prefix operator reads the operand above the level of the other operators: `|/ a + b` is
+  // `|/ (a + b)`, and `|/ a || b` is `(|/ a) || b`; the signs bind tighter.
+  assert.deepEqual(decode("|/ a + b"), {
+    _tag: "UnaryExpression",
+    operand: binary("+", column("a"), column("b")),
+    operator: "|/",
+  });
+  assert.deepEqual(
+    decode("|/ a || b"),
+    binary("||", { _tag: "UnaryExpression", operand: column("a"), operator: "|/" }, column("b")),
+  );
+  roundTrip("|/ (a || b)", "|/(a || b)");
+  roundTrip("|/ a + b", "|/a + b");
+  roundTrip("(|/ a) + b", "(|/a) + b");
+  roundTrip("-a & b");
+  roundTrip("a & b = c");
+});
+
 test("binary operators and predicates", () => {
   roundTrip("a ^ b * c / d % e + f - g || h");
   roundTrip("a = b");

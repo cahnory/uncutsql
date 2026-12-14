@@ -1,6 +1,6 @@
 import type { Query } from "../query/types.ts";
 import type { CastTypeName, TypeName } from "../type-name.ts";
-import type { BinaryOperator, LogicalOperator } from "./precedence.ts";
+import type { BinaryOperator, LogicalOperator, UnaryOperator } from "./precedence.ts";
 
 /**
  * The expression AST of ADR 0003 Decision 4. Optional fields are omitted when absent, never
@@ -142,11 +142,11 @@ export interface CastExpression {
   readonly type: CastTypeName;
 }
 
-/** Unary `+` or `-`. */
+/** A prefix operator: the signs `+` and `-`, or `|/`, `||/`, `@` and `~`. */
 export interface UnaryExpression {
   readonly _tag: "UnaryExpression";
   readonly operand: Expression;
-  readonly operator: "+" | "-";
+  readonly operator: UnaryOperator;
 }
 
 export interface NotExpression {

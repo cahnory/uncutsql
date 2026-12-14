@@ -14,20 +14,21 @@ import type { IntoClause, Query, QueryBody, QueryOperand } from "../codecs/query
 import type { Insert, QueryStatement } from "../codecs/session-data.ts";
 import { isRegclass, typeNames } from "../codecs/type-name.ts";
 import type { CastTypeName } from "../codecs/type-name.ts";
-import {
-  dataTypeLabel,
-  isCompositeDataType,
-  isEnumDataType,
-  isUserDataType,
-  toDataType,
-} from "./data-type.ts";
+import { isCompositeDataType, isEnumDataType, isUserDataType, toDataType } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
 import { columnType, modelRelation, outputColumns } from "./enum-literals.ts";
 import type { Columns, Environment, OutputRules, Record_ } from "./enum-literals.ts";
 import { extensionFunctions, extensionType } from "./extensions/catalog.ts";
-import { acceptsExtensionCall } from "./extensions/functions.ts";
 import { argumentsOf, isProperties } from "./functions.ts";
 import { defaultNamespace, relationIdentity } from "./identity.ts";
+import {
+  commonType,
+  functionResult,
+  literal,
+  nullifResult,
+  operatorResult,
+} from "./type-resolution.ts";
+import type { CallCandidate, Typed } from "./type-resolution.ts";
 import { attributesOf } from "./types.ts";
 import { resolveQuery } from "./views.ts";
 
@@ -40,15 +41,7 @@ export interface QueryResultColumn {
   readonly type: QueryResultType;
 }
 
-/**
- * The type of a bare string literal or `NULL`, until a context resolves it: the other operands of
- * a union, or `text`. Compared by identity.
- */
-const literal: DataType = Object.freeze({ name: "text" as const });
 const text: DataType = { name: "text" };
-
-/** A type, `literal`, or `undefined` for one the dialect cannot give. */
-type Typed = DataType | undefined;
 
 const resolved = (type: Typed): Typed => (type === literal ? text : type);
 
@@ -65,70 +58,11 @@ const plain = (type: Typed, names: readonly string[]): boolean =>
 
 const numerics = ["smallint", "integer", "bigint", "numeric", "real", "double precision"];
 const strings = ["text", "character varying", "character"];
-const integers = numerics.slice(0, 3);
 const dateTimes = ["date", "timestamp without time zone", "timestamp with time zone"];
 const families: readonly (readonly string[])[] = [
   dateTimes,
   ["time without time zone", "time with time zone"],
 ];
-/** Groups whose members have a cross-type `=` operator, so `NULLIF` keeps its left type. */
-const crossEqual: readonly (readonly string[])[] = [
-  integers,
-  ["real", "double precision"],
-  dateTimes,
-];
-
-const same = (left: DataType, right: DataType): boolean =>
-  dataTypeLabel(bare(left)) === dataTypeLabel(bare(right));
-
-/**
- * The type PostgreSQL's union resolution (`select_common_type`) keeps of two: the same base type,
- * the wider of two numbers or two date and time types, or the first of two strings (they convert
- * both ways); `undefined` where it fails.
- */
-const pairType = (first: DataType, second: DataType): Typed => {
-  if (same(first, second)) {
-    return first;
-  }
-  if (plain(first, numerics) && plain(second, numerics)) {
-    return numerics.indexOf(second.name) > numerics.indexOf(first.name) ? second : first;
-  }
-  if (plain(first, strings) && plain(second, strings)) {
-    return first;
-  }
-  const family = families.find((names) => plain(first, names) && plain(second, names));
-  return family === undefined
-    ? undefined
-    : family.indexOf(second.name) > family.indexOf(first.name)
-      ? second
-      : first;
-};
-
-/**
- * `CASE`, `GREATEST`, `LEAST`, set operations and `VALUES` columns: one type for all the inputs.
- * Unknown inputs take the other type; the modifiers stay only when every input has the same type
- * and modifiers; `undefined` where PostgreSQL fails or an input is not typed.
- */
-const union = (inputs: readonly Typed[]): Typed => {
-  if (inputs.includes(undefined)) {
-    return undefined;
-  }
-  const known = inputs.filter((input) => input !== literal) as DataType[];
-  const [first, ...others] = known;
-  if (first === undefined) {
-    return literal;
-  }
-  let chosen: Typed = first;
-  for (const next of others) {
-    chosen = chosen && pairType(chosen, next);
-  }
-  if (chosen === undefined) {
-    return undefined;
-  }
-  const exact = inputs.every((input) => dataTypeLabel(input!) === dataTypeLabel(chosen));
-  // A bare `character` is `bpchar`, which a model type cannot write.
-  return exact ? chosen : chosen.name === "character" ? undefined : bare(chosen);
-};
 
 /** The built-in type, with no modifier. */
 const named = (name: string): DataType => ({ name }) as DataType;
@@ -151,31 +85,6 @@ const numericLiteral = (written: string, negative: boolean): DataType => {
     }
   }
   return named("numeric");
-};
-
-/** The number `left op right` is: the wider integer, `numeric`, `real` or `double precision`. */
-const arithmetic = (operator: string, left: Typed, right: Typed): Typed => {
-  const [one, other] =
-    left === literal ? [right, right] : right === literal ? [left, left] : [left, right];
-  if (!plain(one, numerics) || !plain(other, numerics)) {
-    return undefined;
-  }
-  const ranks = [one!, other!].map((type) => numerics.indexOf(type.name));
-  const widest = Math.max(...ranks);
-  const lowest = Math.min(...ranks);
-  if (operator === "^") {
-    return widest === 3 && ranks.every((rank) => rank <= 3)
-      ? named("numeric")
-      : named("double precision");
-  }
-  if (widest <= 3) {
-    return named(numerics[widest]!);
-  }
-  // `real` with `real` stays `real`; with an integer or `double precision` it is `double precision`.
-  if (widest === 5 || lowest === 4) {
-    return named(lowest === 4 && widest === 4 ? "real" : "double precision");
-  }
-  return lowest === 3 ? undefined : named("double precision");
 };
 
 const comparisons: ReadonlySet<string> = new Set([
@@ -336,12 +245,6 @@ const declaredResult = (fn: DatabaseFunction): Typed => {
   return known && typed.name !== "character" ? bare(typed) : undefined;
 };
 
-/** The one type all of `types` are, or `undefined`. */
-const agreed = (types: readonly Typed[]): Typed =>
-  types.length > 0 && types.every((type) => type !== undefined && same(type, types[0]!))
-    ? types[0]
-    : undefined;
-
 /** What PostgreSQL refuses in an expression when it types it (ADR 0057 Settled question 2). */
 export interface ExpressionProblem {
   readonly code: "IncompatibleChange" | "UndeclaredColumn";
@@ -366,6 +269,19 @@ const withoutDimensions = (type: DataType): DataType => {
   return rest as DataType;
 };
 
+/** A type of an extension function as `format_type` writes it, or `undefined` when not modelled. */
+const extensionTypeOf = (written: string, schema: string): DataType | undefined => {
+  const array = written.endsWith("[]");
+  const base = array ? written.slice(0, -2) : written;
+  const type: DataType | undefined =
+    (typeNames as readonly string[]).includes(base) && base !== "float"
+      ? ({ name: base } as DataType)
+      : extensionType(base) === undefined
+        ? undefined
+        : { name: base, schema };
+  return type && (array ? { ...type, dimensions: 1 } : type);
+};
+
 const resultRules = (
   structure: DatabaseSchema,
   problems: Map<string, ExpressionProblem>,
@@ -379,50 +295,59 @@ const resultRules = (
     extensionObjects(structure).map((extension) => [extension.name, extension]),
   );
 
+  /** The model's functions named `name` that a call can reach, as candidates of its resolution. */
   const callResult = (
     call: Extract<Expression, { _tag: "FunctionCall" }>,
     env: Environment,
   ): Typed => {
     const { name, schema } = call;
+    if (call.arguments === "*" && name !== "count") {
+      return undefined;
+    }
     const args = call.arguments === "*" ? [] : call.arguments;
-    const count = call.arguments === "*" ? undefined : args.length;
-    const types = () => args.map((argument) => typeOf(argument, env));
-    const catalog = schema === undefined || schema === "pg_catalog";
-    const declared = functions.filter(
-      (fn) =>
-        fn.name === name &&
-        fn.identity.schema === (schema ?? defaultNamespace) &&
-        count !== undefined &&
-        argumentsOf(fn).filter((argument) => argument["mode"] !== "out").length >= count &&
-        argumentsOf(fn).filter(
-          (argument) => argument["mode"] !== "out" && argument["default"] === undefined,
-        ).length <= count,
-    );
-    const builtinResult = catalog ? builtinCall(name, call, types) : undefined;
-    if (builtinResult !== undefined || (catalog && builtinNames.has(name))) {
-      // A function of the same name in `public` could be the one called.
-      return declared.length === 0 ? builtinResult : undefined;
-    }
-    if (declared.length > 0) {
-      return agreed(declared.map(declaredResult));
-    }
+    const where = schema ?? defaultNamespace;
+    const declared = functions
+      .filter((fn) => fn.name === name && fn.identity.schema === where)
+      .map((fn): CallCandidate<unknown> => {
+        const inputs = argumentsOf(fn).filter(
+          (argument) => argument["mode"] !== "out" && argument["mode"] !== "table",
+        );
+        return {
+          defaults: inputs.filter((argument) => argument["default"] !== undefined).length,
+          parameters: inputs.map((argument) => {
+            const type = argument["type"];
+            return argument["mode"] === "variadic" ||
+              !isRecord(type) ||
+              typeof type["name"] !== "string"
+              ? "any"
+              : (type as unknown as DataType);
+          }),
+          result: declaredResult(fn),
+          value: fn,
+          variadic: inputs.some((argument) => argument["mode"] === "variadic"),
+        };
+      });
     const provided = extensionFunctions(name).flatMap(({ extension, value }) => {
       const found = declaredExtensions.get(extension.name);
-      return found !== undefined &&
-        (found.schema ?? defaultNamespace) === (schema ?? defaultNamespace) &&
-        acceptsExtensionCall(value, count)
-        ? [{ schema: found.schema ?? defaultNamespace, value }]
+      return found !== undefined && (found.schema ?? defaultNamespace) === where
+        ? [
+            {
+              defaults: value.defaults ?? 0,
+              parameters: value.arguments.map((argument) => extensionTypeOf(argument, where)),
+              result: extensionTypeOf(value.result, where),
+              value,
+              variadic: value.variadic === true,
+            } satisfies CallCandidate<unknown>,
+          ]
         : [];
     });
-    return agreed(
-      provided.map(({ schema: where, value }): Typed => {
-        if ((typeNames as readonly string[]).includes(value.result) && value.result !== "float") {
-          return named(value.result);
-        }
-        return extensionType(value.result) === undefined
-          ? undefined
-          : { name: value.result, schema: where };
-      }),
+    return functionResult(
+      {
+        catalog: schema === undefined || schema === "pg_catalog",
+        declared: [...declared, ...provided],
+        name,
+      },
+      args.map((argument) => typeOf(argument, env)),
     );
   };
 
@@ -501,11 +426,13 @@ const resultRules = (
       }
       case "UnaryExpression": {
         const { operand } = expression;
-        if (operand._tag === "NumericLiteral") {
+        if (
+          operand._tag === "NumericLiteral" &&
+          (expression.operator === "+" || expression.operator === "-")
+        ) {
           return numericLiteral(operand.value, expression.operator === "-");
         }
-        const type = typeOf(operand, env);
-        return plain(type, numerics) ? bare(type!) : undefined;
+        return operatorResult(expression.operator, "none", typeOf(operand, env));
       }
       case "BinaryExpression": {
         const { operator } = expression;
@@ -514,81 +441,32 @@ const resultRules = (
         }
         const left = typeOf(expression.left, env);
         const right = typeOf(expression.right, env);
-        if (operator === "||") {
-          // An unknown literal takes the type of a bytea or jsonb operand: the exact operator.
-          if (left === literal && plain(right, ["bytea", "jsonb"])) {
-            return right;
-          }
-          if (right === literal && plain(left, ["bytea", "jsonb"])) {
-            return left;
-          }
-          const both = [left, right];
-          if (
-            both.every(
-              (type) => type === literal || plain(type, ["text", "character varying", "character"]),
-            )
-          ) {
-            return text;
-          }
-          if (
-            both.every((type) => plain(type, ["bytea"])) ||
-            both.every((type) => plain(type, ["jsonb"]))
-          ) {
-            return left;
-          }
-          // `text || anynonarray` and `anynonarray || text` are text too.
-          const scalar = (type: Typed) =>
-            type !== undefined && type !== literal && type.dimensions === undefined;
-          return (plain(left, strings) && scalar(right)) || (scalar(left) && plain(right, strings))
-            ? text
-            : undefined;
-        }
-        if (operator === "->" || operator === "#>") {
-          return plain(left, ["json", "jsonb"]) ? left : undefined;
-        }
-        if (operator === "->>") {
-          return plain(left, ["json", "jsonb"]) ? text : undefined;
-        }
-        return arithmetic(operator, left, right);
+        return operatorResult(operator, left, right);
       }
       case "ConditionalExpression": {
         const types = expression.arguments.map((argument) => typeOf(argument, env));
         if (expression.function === "NULLIF") {
-          const [left, right] = types;
-          if (left === undefined || right === undefined || left === literal) {
-            return left === literal && right === literal ? literal : undefined;
-          }
-          if (crossEqual.some((names) => plain(left, names) && plain(right, names))) {
-            return left;
-          }
-          const common = right === literal ? left : pairType(left, right);
-          if (common === undefined) {
-            return undefined;
-          }
-          if (plain(left, strings)) {
-            return left.name === "character" ? undefined : text;
-          }
-          return same(common, left) ? left : bare(common);
+          return nullifResult(types[0], types[1]);
         }
         if (expression.function === "COALESCE") {
           // A `NULL` argument is dropped before the types are resolved.
-          return union(
+          return commonType(
             expression.arguments.flatMap((argument, at) =>
               argument._tag === "NullLiteral" ? [] : [types[at]],
             ),
           );
         }
-        return union(types);
+        return commonType(types);
       }
       case "CaseExpression": {
         // PostgreSQL resolves the `ELSE` (an implicit `NULL`) first, then the branches in order.
-        return union([
+        return commonType([
           expression.else === undefined ? literal : typeOf(expression.else, env),
           ...expression.branches.map((branch) => typeOf(branch.result, env)),
         ]);
       }
       case "ArrayExpression": {
-        const element = union(expression.elements.map((item) => typeOf(item, env)));
+        const element = commonType(expression.elements.map((item) => typeOf(item, env)));
         const type = resolved(element);
         return type && arrayOf(type);
       }
@@ -620,115 +498,6 @@ const resultRules = (
     }
   };
 
-  /** The functions of the dialect's function table, aggregates and clock values. */
-  const builtinCall = (
-    name: string,
-    call: Extract<Expression, { _tag: "FunctionCall" }>,
-    types: () => readonly Typed[],
-  ): Typed => {
-    if (call.arguments === "*") {
-      return name === "count" ? named("bigint") : undefined;
-    }
-    if (name === "now") {
-      return call.arguments.length === 0 ? named("timestamp with time zone") : undefined;
-    }
-    if (name === "count") {
-      return call.arguments.length === 1 ? named("bigint") : undefined;
-    }
-    const [first, second] = types();
-    const isText = (type: Typed) => type === literal || plain(type, strings);
-    switch (name) {
-      case "lower":
-      case "upper":
-      case "btrim":
-      case "ltrim":
-      case "rtrim":
-      case "substr":
-      case "substring": {
-        return isText(first) ? text : undefined;
-      }
-      case "length":
-      case "char_length": {
-        return isText(first) || (name === "length" && plain(first, ["bytea"]))
-          ? integer
-          : undefined;
-      }
-      case "sum": {
-        return first === undefined || !builtin(first) || first.dimensions !== undefined
-          ? undefined
-          : first.name === "smallint" || first.name === "integer"
-            ? named("bigint")
-            : first.name === "bigint" || first.name === "numeric"
-              ? named("numeric")
-              : plain(first, ["real", "double precision", "interval"])
-                ? bare(first)
-                : undefined;
-      }
-      case "avg": {
-        return plain(first, integers)
-          ? named("numeric")
-          : plain(first, ["real", "double precision"])
-            ? named("double precision")
-            : plain(first, ["numeric", "interval"])
-              ? bare(first!)
-              : undefined;
-      }
-      case "min":
-      case "max": {
-        return plain(first, strings.slice(0, 2))
-          ? text
-          : plain(first, [...numerics, "interval", ...families.flat()])
-            ? bare(first!)
-            : first !== undefined && isEnumDataType(first) && first.dimensions === undefined
-              ? first
-              : undefined;
-      }
-      case "bool_and":
-      case "bool_or":
-      case "every": {
-        return plain(first, ["boolean"]) ? boolean : undefined;
-      }
-      case "string_agg": {
-        return isText(first) && isText(second)
-          ? text
-          : plain(first, ["bytea"]) && plain(second, ["bytea"])
-            ? first
-            : undefined;
-      }
-      case "array_agg": {
-        const type = resolved(first);
-        return type !== undefined && (builtin(type) || isEnumDataType(type))
-          ? arrayOf(bare(type))
-          : undefined;
-      }
-      default: {
-        return undefined;
-      }
-    }
-  };
-  const builtinNames: ReadonlySet<string> = new Set([
-    "array_agg",
-    "avg",
-    "bool_and",
-    "bool_or",
-    "btrim",
-    "char_length",
-    "count",
-    "every",
-    "length",
-    "lower",
-    "ltrim",
-    "max",
-    "min",
-    "now",
-    "rtrim",
-    "string_agg",
-    "substr",
-    "substring",
-    "sum",
-    "upper",
-  ]);
-
   const operandColumns = (operand: Record_, env: Environment): Columns | undefined =>
     outputColumns(operand["_tag"] === "Query" ? operand : { _tag: "Query", body: operand }, env);
 
@@ -739,13 +508,13 @@ const resultRules = (
         const right = operandColumns(body["right"] as Record_, env);
         return left === undefined || right === undefined || left.length !== right.length
           ? undefined
-          : left.map(([name, type], at) => [name, union([type, right[at]![1]])]);
+          : left.map(([name, type], at) => [name, commonType([type, right[at]![1]])]);
       }
       if (body["_tag"] === "ValuesBody") {
         const rows = body["rows"] as readonly (readonly Expression[])[];
         return rows[0]!.map((_, at) => [
           `column${at + 1}`,
-          resolved(union(rows.map((row) => typeOf(row[at]!, env)))),
+          resolved(commonType(rows.map((row) => typeOf(row[at]!, env)))),
         ]);
       }
       return undefined;

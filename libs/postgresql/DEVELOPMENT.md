@@ -1875,7 +1875,7 @@ target with the updated and inserted columns; `overwrites` are the updated ones.
 
 `queryResultTypes(query, structure)` (`model/query-result-types.ts`) gives each result column of a
 query its name and its type (`DataType`) or `untyped`, over the structure at the statement. It is
-the one typing helper; view columns may use it later. `CREATE TABLE … AS` calls it (below); tests also call it
+the one typing helper; view columns may use it later (PGE-05-4). `CREATE TABLE … AS` calls it (below); tests also call it
 (`tests/query-result-types.test.ts`, and `tests/native/query-result-types.ts`, which compares each
 case with `pg_attribute` after `CREATE TABLE … AS` on PostgreSQL 18; the cases are
 `tests/fixtures/query-result-cases.ts`). The result is `undefined` when the columns themselves are
@@ -1895,30 +1895,38 @@ literals) as a parameter; `enumRules` keep the enum walk as it was, and views go
   integer literal is `integer` within int4, `bigint` within int8, else `numeric` (a `-` before it is
   part of it), a decimal or exponent is `numeric`, a string or `NULL` is `text` once nothing else
   resolves it; comparisons, `IS`, `IN`, `LIKE`, `BETWEEN`, `EXISTS` and logical operators are
-  `boolean`; `||` is `text`, or the `bytea` or `jsonb` type when both operands are that type or one is
-  an unknown literal (PostgreSQL resolves the literal to the other side's exact operator), `->`, `#>` and `->>` follow `json` and `jsonb`;
-  arithmetic is the wider integer, `numeric`, `real` or `double precision` without modifiers.
-  Date and time arithmetic, other operators and unknown functions are untyped.
-- Functions: the function table of [Data flow lowering](#data-flow-lowering-adr-0048)
-  (`lower`, `upper`, `btrim`, `ltrim`, `rtrim`, `substr`, `substring` give `text`, `length` and
-  `char_length` `integer`), `now()` and the clock values, declared functions (their `RETURNS`
-  without modifiers, as PostgreSQL gives the call; `SETOF`, `TABLE`, `OUT` parameters and
-  polymorphic results are untyped) and the catalog functions of declared extensions (the result when
-  every overload that accepts the arity agrees). A declared function that shares a name with a
-  known one is not guessed. Aggregates: `count`, `sum`, `avg`, `min`, `max`, `bool_and`, `bool_or`,
-  `every`, `string_agg` and `array_agg` over the supported argument types, as `pg_aggregate`; others
-  are untyped (window calls do not parse).
-- Union resolution (`CASE`, `COALESCE`, `NULLIF`, `GREATEST`, `LEAST`, set operations, `VALUES`,
-  `ARRAY[…]`): one type gives that type; unknowns take the other type; two numbers give the wider
-  (`smallint`, `integer`, `bigint`, `numeric`, `real`, `double precision`), two date and time types
-  the wider (`date`, `timestamp`, `timestamptz`; `time`, `timetz`), two strings the first one, as
-  `select_common_type` (the `ELSE` of a `CASE` comes first); any other mix is untyped, where
-  PostgreSQL fails or the dialect does not model the cast. Modifiers stay only when every input has
-  the same type and modifiers, a `NULL` argument of `COALESCE` being dropped first; a bare
-  `character` (PostgreSQL's `bpchar`) is untyped. `NULLIF` has the type of its first argument after
-  the operator's conversion (`text` for strings); when both are integers, both `real`/`double
-  precision`, or both `date`, `timestamp` or `timestamptz`, PostgreSQL's cross-type
-  `=` keeps the left type with its modifiers.
+  `boolean`.
+- Resolution (PGE-05-2, `model/type-resolution.ts`; the Type Conversion rules of PostgreSQL's
+  documentation, sections 10.2 to 10.6): the one place that resolves an operator or a function call,
+  over the generated built-in catalog (`pg_operator`, `pg_proc`, `pg_cast`, `pg_type`), the declared
+  functions of the structure and the catalog functions of declared extensions. An exact match wins
+  (an unknown literal operand of a binary operator is first taken to be of the other operand's type);
+  else the candidates that convert implicitly (`pg_cast`, array types element by element); then most
+  exact matches, most preferred types in the category of the argument, the category an unknown
+  literal takes (the string category if a candidate accepts it, else the one category all share, the
+  preferred type of it), and the one type of the known arguments. Polymorphic parameters
+  (`anyelement`, `anyarray`, `anynonarray`, `anyenum`, `anycompatible*`) must agree and fix the
+  result; a variadic function takes at least one argument for its variadic parameter, a default
+  covers trailing ones. An argument the dialect cannot type matches anything, and the call is typed
+  only when every candidate that accepts it gives the same concrete result. A result the dialect
+  has no model type for (a range, `bpchar`, a pseudo-type) and a call that does not resolve are
+  `untyped`; refusing them is PGE-05-3. A declared function with the signature of a catalog one is
+  behind it (`pg_catalog` comes first in the search path). Operators: `+ - * / % ^`, `||`, the JSON
+  operators and the bitwise and prefix operators (`& | # ~ << >> |/ ||/ @`) all come from the
+  catalog; comparison operators are `boolean` (every one of them returns it). Aggregates and
+  window functions are catalog functions. `NULLIF` is the type its `=` takes the first argument
+  to (modifiers kept when it is the argument's own type).
+- Mathematical operators: `& | # << >>` bind as the other operators (`precedence.other`), `|/ ||/ @ ~` are
+  prefix operators whose operand is read above that level (`|/ a + b` is `|/ (a + b)`, `|/ a || b`
+  is `(|/ a) || b`); `UnaryExpression.operator` holds any of them and the signs. In data flows they
+  are `Opaque`: only the signs of a number literal reduce to a constant, and every consumer of
+  `UnaryExpression` that reads a number checks for the signs.
+- Union resolution (`CASE`, `COALESCE`, `GREATEST`, `LEAST`, set operations, `VALUES`, `ARRAY[…]`):
+  `select_common_type` over the same catalog: unknowns take the other type, the first non-unknown
+  type is kept unless a later one in the same category is preferred or the earlier one converts to it
+  and not the reverse; a different category is untyped where PostgreSQL fails (the `ELSE` of a `CASE`
+  comes first). Modifiers stay only when every input has the same type and modifiers, a `NULL`
+  argument of `COALESCE` being dropped first; a bare `character` (PostgreSQL's `bpchar`) is untyped.
 - Known limits: the `SEARCH` and `CYCLE` columns of a recursive CTE, and columns of table functions
   and `USING` joins of different types, are untyped; a lateral item does not see the items before it.
 

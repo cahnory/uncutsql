@@ -176,7 +176,9 @@ const isPrimary = (node: Expression): boolean => {
     case "CastExpression":
       return node.syntax === "CAST";
     case "UnaryExpression":
-      return node.operand._tag === "NumericLiteral";
+      return (
+        (node.operator === "+" || node.operator === "-") && node.operand._tag === "NumericLiteral"
+      );
     default:
       return false;
   }
