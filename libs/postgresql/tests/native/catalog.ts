@@ -34,7 +34,8 @@ const queries = {
     LEFT JOIN pg_collation co ON co.oid = a.attcollation
     LEFT JOIN pg_namespace cn ON cn.oid = co.collnamespace
     LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
-    WHERE a.attnum > 0 AND NOT a.attisdropped AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+    -- Composite types (relkind c) keep their attributes in pg_attribute too (ADR 0057 Decision 5).
+    WHERE a.attnum > 0 AND NOT a.attisdropped AND c.relkind IN ('r', 'p', 'v', 'm', 'f', 'c')
       AND ${userSchema("n.nspname")}
     ORDER BY 1, 2, 3`,
   constraints: `
@@ -304,6 +305,17 @@ const queries = {
     JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE NOT t.tgisinternal AND ${userSchema("n.nspname")}
     ORDER BY 1, 2, 3`,
+  // Composite types and shell types (ADR 0057 Decision 5): the kind, whether the type is complete and
+  // its storage. The attributes of a composite type are rows of `columns`.
+  types: `
+    SELECT n.nspname AS schema, t.typname AS name, t.typtype AS kind, t.typisdefined AS defined,
+      t.typstorage AS storage
+    FROM pg_type t
+    JOIN pg_namespace n ON n.oid = t.typnamespace
+    WHERE (NOT t.typisdefined OR EXISTS (SELECT 1 FROM pg_class c
+        WHERE c.oid = t.typrelid AND c.relkind = 'c'))
+      AND ${userSchema("n.nspname")}
+    ORDER BY 1, 2`,
   views: `
     SELECT n.nspname AS schema, c.relname AS name, pg_get_viewdef(c.oid) AS definition
     FROM pg_class c

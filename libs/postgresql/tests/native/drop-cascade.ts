@@ -17,7 +17,7 @@ import type { NativeServer } from "./server.ts";
 const schemaDocument = document(schema, trivia);
 
 /** The statements of the model that replaying `sql` gives. */
-const fromModel = (sql: string): string =>
+export const fromModel = (sql: string): string =>
   Effect.runSync(
     Effect.gen(function* () {
       const model = yield* toDatabaseSchema(yield* schemaDocument.decode(sql));

@@ -8,7 +8,6 @@ export {
   columnDefinition,
   commentOn,
   commit,
-  createEnumType,
   createExtension,
   createFunction,
   createIndex,
@@ -18,6 +17,7 @@ export {
   createTableAs,
   createTemporaryTable,
   createTrigger,
+  createType,
   createView,
   declareExternalExtension,
   declareExternalFunction,
@@ -238,7 +238,11 @@ export type {
   AlterTypeAddValue,
   AlterTypeRename,
   AlterTypeRenameValue,
+  CompositeAttribute,
+  CreateCompositeType,
   CreateEnumType,
+  CreateShellType,
+  CreateType,
 } from "./codecs/create-type.ts";
 export type {
   CreateFunction,

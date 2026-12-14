@@ -45,8 +45,8 @@ import type {
 } from "./codecs/create-table/types.ts";
 import { createTriggerRule } from "./codecs/create-trigger.ts";
 import type { CreateTrigger } from "./codecs/create-trigger.ts";
-import { alterTypeRule, createEnumTypeRule } from "./codecs/create-type.ts";
-import type { AlterType, CreateEnumType } from "./codecs/create-type.ts";
+import { alterTypeRule, createTypeRule } from "./codecs/create-type.ts";
+import type { AlterType, CreateType } from "./codecs/create-type.ts";
 import { createViewRule } from "./codecs/create-view.ts";
 import type { CreateView } from "./codecs/create-view.ts";
 import { deleteRule, returningRule, truncateRule, updateRule } from "./codecs/data-statements.ts";
@@ -145,8 +145,6 @@ export interface PostgresqlGrammar {
   readonly commentOn: Codec<CommentOn>;
   /** `COMMIT`. */
   readonly commit: Codec<Commit>;
-  /** `CREATE TYPE [schema.]name AS ENUM ( [ 'label' [, …] ] )`. */
-  readonly createEnumType: Codec<CreateEnumType>;
   /** `CREATE EXTENSION [IF NOT EXISTS] name [WITH] [SCHEMA schema] [VERSION version]`. */
   readonly createExtension: Codec<CreateExtension>;
   /**
@@ -171,6 +169,8 @@ export interface PostgresqlGrammar {
   readonly createTemporaryTable: Codec<CreateTemporaryTable>;
   /** `CREATE [OR REPLACE] [CONSTRAINT] TRIGGER name …`: the syntax of ADR 0027 Decision 1. */
   readonly createTrigger: Codec<CreateTrigger>;
+  /** `CREATE TYPE [schema.]name AS ENUM ( [ 'label' [, …] ] )`. */
+  readonly createType: Codec<CreateType>;
   /** `CREATE VIEW [schema.]name [(column [, …])] AS query`. */
   readonly createView: Codec<CreateView>;
   /** `DECLARE EXTERNAL EXTENSION name [WITH] SCHEMA schema [VERSION version]`. */
@@ -435,7 +435,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const declareExternalFunction = declareExternalFunctionRule({ names, typeName: type });
   const declareExternalTable = declareExternalTableRule({ names, typeName: type });
   const declareExternalType = declareExternalTypeRule(names);
-  const createEnumType = createEnumTypeRule(names);
+  const createType = createTypeRule({ names, typeName: type });
   const alterType = alterTypeRule(names);
   const commentOn = commentOnRule({ names, typeName: type });
   const statements = Object.freeze(
@@ -449,7 +449,6 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       begin,
       commentOn,
       commit,
-      createEnumType,
       createExtension,
       createFunction,
       createIndex,
@@ -459,6 +458,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       createTableAs,
       createTemporaryTable,
       createTrigger,
+      createType,
       createView,
       declareExternalExtension,
       declareExternalFunction,
@@ -496,7 +496,6 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     columnDefinition,
     commentOn,
     commit,
-    createEnumType,
     createExtension,
     createFunction,
     createIndex,
@@ -506,6 +505,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     createTableAs,
     createTemporaryTable,
     createTrigger,
+    createType,
     createView,
     declareExternalExtension,
     declareExternalFunction,
@@ -609,7 +609,7 @@ export const alterType: Codec<AlterType> = grammar.alterType;
 export const commentOn: Codec<CommentOn> = grammar.commentOn;
 
 /** `CREATE TYPE … AS ENUM` of the default grammar. */
-export const createEnumType: Codec<CreateEnumType> = grammar.createEnumType;
+export const createType: Codec<CreateType> = grammar.createType;
 
 /** `DECLARE EXTERNAL TYPE` of the default grammar. */
 export const declareExternalType: Codec<DeclareExternalType> = grammar.declareExternalType;

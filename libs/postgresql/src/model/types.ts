@@ -1,0 +1,238 @@
+// Shell and composite types (ADR 0057 Decision 5): their model, the checks of a declaration and
+// the statements that write them back. The definition of a composite type holds its attributes in
+// order; a shell type has none.
+import { Effect, Result } from "effect";
+
+import { EncodeError } from "@uncutsql/codec";
+import { tableKey } from "@uncutsql/core";
+import type { DatabaseSchema, DatabaseType, SchemaValue, TableIdentity } from "@uncutsql/core";
+import { compareCodePoints, isRecord } from "@uncutsql/core/utils";
+
+import type {
+  CompositeAttribute,
+  CreateCompositeType,
+  CreateShellType,
+} from "../codecs/create-type.ts";
+import { isUserTypeName } from "../codecs/type-name.ts";
+import { columnTypeMessage, fromDataType, toDataType } from "./data-type.ts";
+import type { DataType } from "./data-type.ts";
+import { relationIdentity } from "./identity.ts";
+
+/** A problem of a type declaration; `code` is the diagnostic code. */
+export interface TypeProblem {
+  readonly code: string;
+  readonly column?: string;
+  readonly identity: TableIdentity;
+  readonly message: string;
+}
+
+/** The key of the attribute list in the definition of a composite type. */
+export const attributesKey = "postgresql:attributes";
+
+/** One attribute of a composite type: the collation is absent at the default one. */
+export interface TypeAttribute {
+  readonly collation?: string;
+  readonly name: string;
+  readonly type: DataType;
+}
+
+/** The name of the collation that every type has by default. */
+const defaultCollation = "default";
+
+const label = ({ name, schema }: TableIdentity): string => `${schema}.${name}`;
+
+/** The attributes of a composite type, or none for another kind. */
+export const attributesOf = (type: DatabaseType): readonly TypeAttribute[] => {
+  const attributes: unknown = type.definition[attributesKey];
+  return Array.isArray(attributes) ? (attributes as readonly TypeAttribute[]) : [];
+};
+
+/** The model of `CREATE TYPE name`. */
+export const shellModel = (statement: CreateShellType): DatabaseType => {
+  const identity = relationIdentity(statement.schema, statement.name);
+  return { definition: {}, identity, kind: "shell", name: identity.name };
+};
+
+/** The model of `CREATE TYPE name AS (…)` and its problems. */
+export const compositeModel = (
+  statement: CreateCompositeType,
+): { readonly problems: readonly TypeProblem[]; readonly type: DatabaseType } => {
+  const identity = relationIdentity(statement.schema, statement.name);
+  const problems: TypeProblem[] = [];
+  const attributes: TypeAttribute[] = [];
+  for (const attribute of statement.attributes) {
+    const type = toDataType(attribute.type);
+    if (Result.isFailure(type)) {
+      problems.push({
+        code: "InvalidDataType",
+        column: attribute.name,
+        identity,
+        message: columnTypeMessage(attribute.name, type.failure),
+      });
+      continue;
+    }
+    if (attributes.some((item) => item.name === attribute.name)) {
+      problems.push({
+        code: "DuplicateColumn",
+        column: attribute.name,
+        identity,
+        message: `CREATE TYPE ${label(identity)}: column ${JSON.stringify(attribute.name)} specified more than once`,
+      });
+      continue;
+    }
+    attributes.push({
+      name: attribute.name,
+      type: type.success,
+      ...(attribute.collation === undefined || attribute.collation === defaultCollation
+        ? {}
+        : { collation: attribute.collation }),
+    });
+  }
+  return {
+    problems,
+    type: {
+      definition: { [attributesKey]: attributes as unknown as SchemaValue },
+      identity,
+      kind: "composite",
+      name: identity.name,
+    },
+  };
+};
+
+/** `types` in canonical order, by key. */
+export const orderTypes = (types: readonly DatabaseType[]): readonly DatabaseType[] =>
+  types.toSorted((left, right) =>
+    compareCodePoints(tableKey(left.identity), tableKey(right.identity)),
+  );
+
+const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
+
+/** The statement of an attribute: its type is written back as a type name. */
+const attributeSyntax = (
+  type: DatabaseType,
+  attribute: unknown,
+): Effect.Effect<CompositeAttribute, EncodeError> => {
+  const label_ = `${type.identity.schema}.${type.name}`;
+  if (
+    !isRecord(attribute) ||
+    typeof attribute["name"] !== "string" ||
+    Object.keys(attribute).some((key) => !["collation", "name", "type"].includes(key)) ||
+    (attribute["collation"] !== undefined &&
+      (typeof attribute["collation"] !== "string" || attribute["collation"] === ""))
+  ) {
+    return refuse(`Type ${label_} has a malformed attribute`);
+  }
+  const written = fromDataType(attribute["type"]);
+  if (Result.isFailure(written)) {
+    return refuse(`Type ${label_}: ${written.failure.message}`);
+  }
+  return Effect.succeed({
+    name: attribute["name"],
+    type: written.success,
+    ...(attribute["collation"] === undefined ? {} : { collation: attribute["collation"] }),
+  });
+};
+
+/** The `CREATE TYPE` statements of the shell and composite types of a model, ordered by key. */
+export const createTypeStatements = (
+  model: DatabaseSchema,
+  declared: ReadonlySet<string>,
+): Effect.Effect<readonly (CreateCompositeType | CreateShellType)[], EncodeError> =>
+  Effect.gen(function* () {
+    const types: unknown = model.types ?? [];
+    if (!Array.isArray(types) || !types.every(isRecord)) {
+      return yield* refuse("Database model contains malformed types");
+    }
+    const statements: (CreateCompositeType | CreateShellType)[] = [];
+    for (const item of orderTypes(model.types ?? [])) {
+      const identity: unknown = item.identity;
+      if (
+        !isRecord(identity) ||
+        identity["catalog"] !== undefined ||
+        typeof identity["schema"] !== "string" ||
+        typeof item.name !== "string" ||
+        identity["name"] !== item.name ||
+        !isRecord(item.definition)
+      ) {
+        return yield* refuse(
+          "Database model contains a type identity unsupported by PostgreSQL: no catalog, a schema and a name equal to the type name",
+        );
+      }
+      if (!declared.has(identity["schema"])) {
+        return yield* refuse(
+          `Type ${identity["schema"]}.${item.name} is in an undeclared namespace ${identity["schema"]}`,
+        );
+      }
+      const target = { name: item.name, schema: identity["schema"] };
+      if (item.kind === "shell") {
+        if (Object.keys(item.definition).length > 0) {
+          return yield* refuse(`Shell type ${label(item.identity)} has a definition`);
+        }
+        statements.push({ _tag: "CreateShellType", ...target });
+      } else if (item.kind === "composite") {
+        const attributes = item.definition[attributesKey];
+        if (!Array.isArray(attributes) || Object.keys(item.definition).length !== 1) {
+          return yield* refuse(`Composite type ${label(item.identity)} has a malformed definition`);
+        }
+        statements.push({
+          _tag: "CreateCompositeType",
+          attributes: yield* Effect.forEach(attributes, (attribute) =>
+            attributeSyntax(item, attribute),
+          ),
+          ...target,
+        });
+      } else {
+        return yield* refuse(
+          `Type ${label(item.identity)} is a ${String(item.kind)} type, which is not written yet`,
+        );
+      }
+    }
+    // A composite type is written after the composite types its attributes use.
+    const own = new Set(
+      statements.map((item) => tableKey(relationIdentity(item.schema, item.name))),
+    );
+    const needs = (item: CreateCompositeType | CreateShellType): readonly string[] =>
+      item._tag === "CreateCompositeType"
+        ? item.attributes.flatMap(({ type }) =>
+            isUserTypeName(type) ? [tableKey(relationIdentity(type.schema, type.name))] : [],
+          )
+        : [];
+    const ordered: (CreateCompositeType | CreateShellType)[] = [];
+    const placed = new Set<string>();
+    let pending = statements;
+    while (pending.length > 0) {
+      const ready = pending.filter((item) =>
+        needs(item).every((key) => placed.has(key) || !own.has(key)),
+      );
+      if (ready.length === 0) {
+        return yield* refuse("Database model contains composite types that use each other");
+      }
+      for (const item of ready) {
+        placed.add(tableKey(relationIdentity(item.schema, item.name)));
+        ordered.push(item);
+      }
+      pending = pending.filter((item) => !ready.includes(item));
+    }
+    return ordered;
+  });
+
+/**
+ * `DuplicateType` for each composite type named like a relation: a composite type is a relation
+ * (PostgreSQL's 42P07). `holder` tells what holds a relation name, if anything.
+ */
+export const typeCollisions = (
+  types: readonly DatabaseType[],
+  holder: (key: string) => string | undefined,
+): readonly TypeProblem[] =>
+  types.flatMap(({ identity, kind }) => {
+    const other = kind === "composite" ? holder(tableKey(identity)) : undefined;
+    return other === undefined
+      ? []
+      : [
+          {
+            code: "DuplicateType",
+            identity,
+            message: `Type ${label(identity)} has the name of ${other}: relation ${JSON.stringify(identity.name)} already exists`,
+          },
+        ];
+  });

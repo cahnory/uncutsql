@@ -163,6 +163,7 @@ const parsesButInvalid = new Set([
   "rejected/out-of-scope/nextval-check.sql",
   "rejected/out-of-scope/currval-default.sql",
   "rejected/out-of-scope/nextval-not-a-sequence.sql",
+  "rejected/out-of-scope/of-type.sql",
 ]);
 
 const table = `CREATE TABLE IF NOT EXISTS app.t (id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY, a text NOT NULL DEFAULT 'x', CONSTRAINT ck CHECK (a <> ''))`;
@@ -177,8 +178,13 @@ const alterType = {
   rejected: ["ALTER TYPE t DROP VALUE 'a'", "ALTER TYPE t SET SCHEMA s", "CREATE TABLE t ()"],
 };
 const dropType = {
-  accepted: ["DROP TYPE t", `drop type s."T"`],
-  rejected: ["DROP TYPE", "DROP TYPE IF EXISTS t", "DROP TYPE t CASCADE", "DROP VIEW v"],
+  accepted: [
+    "DROP TYPE t",
+    `drop type s."T"`,
+    "DROP TYPE IF EXISTS a, s.b CASCADE",
+    "DROP TYPE t RESTRICT",
+  ],
+  rejected: ["DROP TYPE", "DROP TYPE a,", "DROP TYPE IF t", "DROP VIEW v"],
 };
 const dropSchema = {
   accepted: ["DROP SCHEMA s", `drop schema "S"`],
@@ -396,9 +402,20 @@ const commentOn = {
   ],
   rejected: ["COMMENT ON TABLE t IS ''", "COMMENT ON RULE r ON t IS 'x'", "CREATE TABLE t ()"],
 };
-const createEnumType = {
-  accepted: ["CREATE TYPE s.t AS ENUM ('a', 'b')", "create type t as enum ()"],
-  rejected: ["CREATE TYPE t", "CREATE TYPE t AS ENUM ('a', 'a')", "CREATE TABLE t ()"],
+const createType = {
+  accepted: [
+    "CREATE TYPE s.t AS ENUM ('a', 'b')",
+    "create type t as enum ()",
+    "CREATE TYPE t",
+    "CREATE TYPE s.t AS ()",
+    'CREATE TYPE t AS (a integer, "B" text COLLATE "C")',
+  ],
+  rejected: [
+    "CREATE TYPE t AS ENUM ('a', 'a')",
+    "CREATE TABLE t ()",
+    "CREATE TYPE t AS (a)",
+    "CREATE TYPE t AS (a integer,)",
+  ],
 };
 const declareExternalType = {
   accepted: ["DECLARE EXTERNAL TYPE s.t AS ENUM ('a')"],
@@ -633,7 +650,6 @@ const postgresqlCorpus: RuleCorpus = {
   },
   commentOn,
   commit,
-  createEnumType,
   createExtension: {
     accepted: [
       "CREATE EXTENSION citext",
@@ -776,6 +792,7 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE TABLE t ()",
     ],
   },
+  createType,
   createView: {
     accepted: [
       "CREATE VIEW v AS SELECT 1",
@@ -1045,7 +1062,7 @@ const postgresqlCorpus: RuleCorpus = {
     accepted: ["CREATE CONSTRAINT TRIGGER t AFTER INSERT ON a FOR EACH ROW EXECUTE FUNCTION f()"],
     rejected: ["CREATE TABLE t ()", "CREATE TRIGGER t BEFORE INSERT ON a EXECUTE f()"],
   },
-  "statements.TYPE.codec": createEnumType,
+  "statements.TYPE.codec": createType,
   "statements.VIEW.codec": {
     accepted: ["CREATE VIEW v AS SELECT 1", "CREATE VIEW s.v (a) AS SELECT a FROM t ORDER BY a"],
     rejected: ["CREATE TABLE t ()", "CREATE VIEW v AS SELECT a FROM t WITH CHECK OPTION"],

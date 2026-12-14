@@ -282,7 +282,7 @@ const encodeOperation = (operation: MigrationOperation): Effect.Effect<string, E
       case "DropExtension":
         return `DROP EXTENSION ${yield* name(operation.name)}`;
       case "CreateType":
-        return yield* grammar.createEnumType.encode(operation.definition);
+        return yield* grammar.createType.encode(operation.definition);
       case "DropType":
         return `DROP TYPE ${yield* qualified(operation.type)}`;
       case "RenameType":

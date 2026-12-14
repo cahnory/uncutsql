@@ -662,7 +662,9 @@ const assignment = (
       case "AlterExtensionUpdate":
       case "DropExtension":
         return category("1-extensions");
+      case "CreateCompositeType":
       case "CreateEnumType":
+      case "CreateShellType":
       case "AlterTypeAddValue":
       case "AlterTypeRename":
       case "AlterTypeRenameValue":

@@ -193,6 +193,8 @@ export interface ExtensionTypeName {
  */
 export interface UserTypeName {
   readonly dimensions?: readonly ArrayDimension[];
+  /** Set where the name was resolved to a composite type; the model value is then `composite`. */
+  readonly kind?: "composite";
   readonly modifiers?: never;
   readonly name: string;
   readonly schema?: string;

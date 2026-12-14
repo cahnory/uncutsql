@@ -3,7 +3,7 @@ import type { Constraint } from "@uncutsql/core";
 import type { StorageParameter } from "../codecs/create-table/types.ts";
 import { isCatalogRowType } from "../codecs/type-name.ts";
 import { compressionKind, optionsKind, statisticsKind, storageKind } from "./constraints.ts";
-import { isEnumDataType } from "./data-type.ts";
+import { isCompositeDataType, isEnumDataType } from "./data-type.ts";
 import type { DataType, DataTypeName } from "./data-type.ts";
 import { extensionType } from "./extensions/catalog.ts";
 import { defaultNamespace } from "./identity.ts";
@@ -108,7 +108,7 @@ const builtinStorage: Readonly<Record<DataTypeName, Storage>> = {
 
 /**
  * The default storage of a column of `type` (`typstorage`): every array is `EXTENDED`, an enum is
- * `PLAIN`, an extension type has the storage of its catalog entry. `undefined` for a type the
+ * `PLAIN`, a composite type `EXTENDED`, an extension type has the storage of its catalog entry. `undefined` for a type the
  * model does not know, whose written storage is recorded as is.
  */
 export const typeStorage = (type: DataType): Storage | undefined => {
@@ -117,6 +117,9 @@ export const typeStorage = (type: DataType): Storage | undefined => {
   }
   if (isEnumDataType(type)) {
     return "PLAIN";
+  }
+  if (isCompositeDataType(type)) {
+    return "EXTENDED";
   }
   if (type.schema !== undefined) {
     return extensionType(type.name)?.value.storage;

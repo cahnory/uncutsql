@@ -44,6 +44,7 @@ import {
   recheckTriggerKey,
 } from "../model/trigger-states.ts";
 import { triggerStatements } from "../model/triggers.ts";
+import { createTypeStatements, orderTypes } from "../model/types.ts";
 import { isMaterialized, materializedOption, viewSyntax } from "../model/views.ts";
 import {
   checkName,
@@ -955,6 +956,14 @@ export const canonicalDatabaseSchema = (
     yield* Effect.forEach(model.namespaces, namespaceStatement);
     // Checks the shape of every enum before it is read.
     yield* createEnumStatements(model, declared);
+    yield* createTypeStatements(model, declared);
+    const types = orderTypes(model.types ?? []).map((item) => ({
+      definition: item.definition,
+      identity: { name: item.name, schema: item.identity.schema! },
+      kind: item.kind,
+      name: item.name,
+      ...commentOf(item),
+    }));
     const enums = orderEnums(model.enums ?? []).map((item) => ({
       identity: { name: item.name, schema: item.identity.schema! },
       name: item.name,
@@ -1016,6 +1025,7 @@ export const canonicalDatabaseSchema = (
       namespaces,
       ...(extensions.length ? { extensions } : {}),
       ...(enums.length ? { enums } : {}),
+      ...(types.length ? { types } : {}),
       ...(functions.length ? { functions } : {}),
       ...(sequences.length ? { sequences } : {}),
       tables: canonicalTables,

@@ -24,6 +24,7 @@ import type {
   DatabaseSequence,
   DatabaseTable,
   DatabaseTrigger,
+  DatabaseType,
   DatabaseView,
   DataStatementUse,
   DiffDiagnostic,
@@ -74,7 +75,9 @@ import type {
   AlterTypeAddValue,
   AlterTypeRename,
   AlterTypeRenameValue,
+  CreateCompositeType,
   CreateEnumType,
+  CreateShellType,
 } from "./codecs/create-type.ts";
 import type { CreateView } from "./codecs/create-view.ts";
 import { assignedColumns } from "./codecs/data-statements.ts";
@@ -218,6 +221,7 @@ import {
   orderEnums,
   resolveUserTypes,
   shadowedTypeName,
+  spellingProblems,
 } from "./model/enums.ts";
 import type { EnumProblem } from "./model/enums.ts";
 import { excludeAsIndex, excludeProblems } from "./model/exclusions.ts";
@@ -393,8 +397,15 @@ import type { Temporaries } from "./model/temporary-tables.ts";
 import { stateStatements } from "./model/trigger-state-statements.ts";
 import { withTriggerState } from "./model/trigger-states.ts";
 import { orderTriggers, triggerModel, triggerStatements } from "./model/triggers.ts";
-import { dropType, renameType, renameValue } from "./model/type-changes.ts";
+import { dropTypes, renameType, renameValue } from "./model/type-changes.ts";
 import type { TypeStructure } from "./model/type-changes.ts";
+import {
+  compositeModel,
+  createTypeStatements,
+  orderTypes,
+  shellModel,
+  typeCollisions,
+} from "./model/types.ts";
 import {
   isMaterialized,
   queryRelations,
@@ -1390,6 +1401,8 @@ const statementIdentity = (statement: Statement): TableIdentity => {
         : relationIdentity(statement.schema ?? temporarySchema, statement.name);
     case "DropSequence":
       return relationIdentity(statement.sequences[0]!.schema, statement.sequences[0]!.name);
+    case "DropType":
+      return relationIdentity(statement.types[0]!.schema, statement.types[0]!.name);
     case "DropFunction":
       return relationIdentity(statement.functions[0]!.schema, statement.functions[0]!.name);
     case "CreateIndex":
@@ -4813,8 +4826,10 @@ const replay = (
     };
     // Managed enums resolve once declared, external ones in any order (ADR 0028 Decision 3).
     const enums = new Map<string, DatabaseEnum>();
+    // Composite and shell types (ADR 0057 Decision 5), which share the type name space.
+    const types = new Map<string, DatabaseType>();
     const externalEnums: DatabaseEnum[] = [];
-    const scope = enumScope(statements, enums);
+    const scope = enumScope(statements, enums, types);
     const externalTypes = new Map(scope.external);
     const enumTypes = { ...scope, external: externalTypes };
     const reportEnum = ({ code, column, identity, message }: EnumProblem) =>
@@ -4843,15 +4858,132 @@ const replay = (
         );
         return;
       }
+      if (types.has(key)) {
+        report(
+          item.identity,
+          "DuplicateType",
+          `CREATE TYPE ${label}: type ${JSON.stringify(item.name)} already exists`,
+        );
+        return;
+      }
       enums.set(key, item);
       enumTypes.removed.delete(key);
     };
+    /** `CREATE TYPE name` and `CREATE TYPE name AS (…)`. */
+    const createType = (statement: CreateCompositeType | CreateShellType) => {
+      const composite = statement._tag === "CreateCompositeType";
+      const { problems, type: item } = composite
+        ? compositeModel(statement)
+        : { problems: [], type: shellModel(statement) };
+      const { identity } = item;
+      problems.forEach(reportEnum);
+      spellingProblems(
+        identity,
+        [
+          statement.schema,
+          statement.name,
+          ...(composite ? statement.attributes.map((attribute) => attribute.name) : []),
+        ],
+        [],
+      ).forEach(reportEnum);
+      const shadowed = shadowedTypeName(statement);
+      if (shadowed !== undefined) {
+        reportEnum(shadowed);
+      }
+      const label = `${identity.schema}.${item.name}`;
+      if (!namespaces.has(identity.schema!)) {
+        report(
+          identity,
+          "UndeclaredNamespace",
+          `Type ${label} is in schema ${identity.schema}, which no earlier CREATE SCHEMA declares; ${externalHint}`,
+        );
+      }
+      const key = tableKey(identity);
+      // PostgreSQL's 42710: a type, or the row type of a relation, holds the name. A composite type
+      // is a relation itself (42P07) for a sequence or an index that exists already; a relation that
+      // comes after it is checked once every statement is read.
+      const holder =
+        enums.has(key) || types.has(key)
+          ? "a type"
+          : relations.has(key)
+            ? "the row type of a table"
+            : views.has(key)
+              ? "the row type of a view"
+              : externalTables.some((table) => tableKey(table.identity) === key)
+                ? "the row type of an external table"
+                : undefined;
+      const relation = composite && (sequences.has(key) || indexes.has(key));
+      if (holder !== undefined || relation) {
+        report(
+          identity,
+          "DuplicateType",
+          relation
+            ? `CREATE TYPE ${label}: relation ${JSON.stringify(item.name)} already exists`
+            : `CREATE TYPE ${label}: type ${JSON.stringify(item.name)} already exists${holder === "a type" ? "" : ` (the name is held by ${holder})`}`,
+        );
+        return;
+      }
+      types.set(key, item);
+      enumTypes.removed.delete(key);
+    };
+    /** `DROP TYPE` of enums, composite and shell types, in a list. */
+    const dropTypeStatement = (statement: DropType) => {
+      const present: TableIdentity[] = [];
+      for (const item of statement.types) {
+        const identity = relationIdentity(item.schema, item.name);
+        const key = tableKey(identity);
+        if (types.has(key)) {
+          present.push(identity);
+          continue;
+        }
+        const found = managedEnum(
+          identity,
+          `DROP TYPE ${identity.schema}.${identity.name}`,
+          "change its DECLARE EXTERNAL TYPE",
+          enumTypes,
+        );
+        if ("problem" in found) {
+          // `IF EXISTS` skips a type that does not exist, not one that another tool owns.
+          if (
+            statement.ifExists === true &&
+            found.problem.code === "UndeclaredType" &&
+            !enumTypes.external.has(key)
+          ) {
+            continue;
+          }
+          reportEnum(found.problem);
+          return;
+        }
+        present.push(identity);
+      }
+      const verb = `DROP TYPE ${present.map((item) => `${item.schema}.${item.name}`).join(", ")}`;
+      const refusal = dropTypes(structure, present, statement.cascade === true);
+      if (refusal !== undefined) {
+        refused(present[0]!, verb, refusal);
+        return;
+      }
+      for (const identity of present) {
+        enumTypes.removed.add(tableKey(identity));
+      }
+    };
     /** `DROP TYPE`, `ALTER TYPE … RENAME TO` and `RENAME VALUE`. */
     const changeType = (statement: AlterTypeRename | AlterTypeRenameValue | DropType) => {
+      if (statement._tag === "DropType") {
+        dropTypeStatement(statement);
+        return;
+      }
       const identity = relationIdentity(statement.schema, statement.name);
       const key = tableKey(identity);
       const name = `${identity.schema}.${identity.name}`;
-      const subject = `${statement._tag === "DropType" ? "DROP" : "ALTER"} TYPE ${name}`;
+      const subject = `ALTER TYPE ${name}`;
+      if (statement._tag === "AlterTypeRename" && types.has(key)) {
+        report(
+          identity,
+          NotModelledYet,
+          `${subject} RENAME TO: renaming a composite or shell type is not supported yet`,
+        );
+        return;
+      }
       const found = managedEnum(identity, subject, "change its DECLARE EXTERNAL TYPE", enumTypes);
       if ("problem" in found) {
         reportEnum(found.problem);
@@ -4865,20 +4997,13 @@ const replay = (
         }
         return;
       }
-      const refusal =
-        statement._tag === "DropType"
-          ? dropType(structure, identity)
-          : renameType(structure, identity, statement.target);
+      const refusal = renameType(structure, identity, statement.target);
       if (refusal !== undefined) {
-        const verb =
-          statement._tag === "DropType" ? subject : `${subject} RENAME TO ${statement.target}`;
-        refused(identity, verb, refusal);
+        refused(identity, `${subject} RENAME TO ${statement.target}`, refusal);
         return;
       }
       enumTypes.removed.add(key);
-      if (statement._tag === "AlterTypeRename") {
-        enumTypes.removed.delete(tableKey({ ...identity, name: statement.target }));
-      }
+      enumTypes.removed.delete(tableKey({ ...identity, name: statement.target }));
     };
     const alterType = (statement: AlterTypeAddValue) => {
       const { enum: item, problems } = addEnumValue(statement, enumTypes);
@@ -4910,6 +5035,7 @@ const replay = (
       sequences,
       tables: relations,
       triggers,
+      types,
       views,
     });
     const commentOn = (statement: CommentOn) => {
@@ -5182,6 +5308,7 @@ const replay = (
         return items === undefined ? table : { ...table, indexes: items };
       }),
       ...(enums.size ? { enums: [...enums.values()] } : {}),
+      ...(types.size ? { types: [...types.values()] } : {}),
       ...(sequences.size ? { sequences: [...sequences.values()] } : {}),
       ...(functions.size ? { functions: [...functions.values()] } : {}),
       ...(views.size ? { views: [...views.values()] } : {}),
@@ -5403,6 +5530,7 @@ const replay = (
       sequences,
       tableIndexes,
       triggers,
+      types,
       views,
     };
     const uses = externalUses(
@@ -5631,6 +5759,10 @@ const replay = (
         case "CreateEnumType":
           createEnumType(statement);
           break;
+        case "CreateCompositeType":
+        case "CreateShellType":
+          createType(statement);
+          break;
         case "DeclareExternalType":
           declareExternalType(statement);
           break;
@@ -5707,6 +5839,11 @@ const replay = (
         const key = tableKey(statementIdentity(statement));
         if (!origin.has(key)) {
           origin.set(key, position);
+        }
+        // A relation with a row type completes a shell type of its name (PostgreSQL 18, checked
+        // natively): the row type is that type, so the shell is no object of its own.
+        if (types.get(key)?.kind === "shell" && (relations.has(key) || views.has(key))) {
+          types.delete(key);
         }
       }
       if (
@@ -5871,6 +6008,21 @@ const replay = (
               : undefined,
       [...extensions, ...externalExtensions],
     ).forEach(reportEnum);
+    typeCollisions([...types.values()], (key) =>
+      relations.has(key)
+        ? "a table"
+        : views.has(key)
+          ? isMaterialized(views.get(key)!)
+            ? "a materialized view"
+            : "a view"
+          : sequences.has(key)
+            ? "a sequence"
+            : indexes.has(key)
+              ? "an index"
+              : external.has(key)
+                ? "an external table"
+                : undefined,
+    ).forEach(reportEnum);
     // Casts keep their type names while the statements are read; the model holds enum values.
     const declarations = declaredSchema();
     const database = modelUserTypes<DatabaseSchema>(applyComments(declarations, comments));
@@ -5995,11 +6147,14 @@ const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => 
   // Extensions are written by requirement and name.
   const extensionsOf = (list: readonly DatabaseExtension[] | undefined) =>
     orderExtensions(list ?? []) as unknown as SchemaValue;
-  // Enums are written by key.
+  // Enums and types are written by key.
   const enumsOf = (database: DatabaseSchema) =>
     orderEnums(database.enums ?? []) as unknown as SchemaValue;
+  const typesOf = (database: DatabaseSchema) =>
+    orderTypes(database.types ?? []) as unknown as SchemaValue;
   return (
     schemaValueEqual(enumsOf(model), enumsOf(restored)) &&
+    schemaValueEqual(typesOf(model), typesOf(restored)) &&
     schemaValueEqual(
       externals.enums as unknown as SchemaValue,
       restoredExternals.enums as unknown as SchemaValue,
@@ -6118,6 +6273,7 @@ export const fromDatabaseSchema = (
       commentStatements(comment, () => ({ kind: "SCHEMA", name }));
     const extensions = yield* extensionStatements(model);
     const enums = yield* createEnumStatements(model, declared);
+    const typeStatements = yield* createTypeStatements(model, declared);
     const externals = yield* externalStatements(model);
     const standalone = (model.sequences ?? []).filter(
       (item) => !serials.sequences.has(tableKey(item.identity)),
@@ -6250,6 +6406,15 @@ export const fromDatabaseSchema = (
         statement,
         ...commentStatements(
           model.enums!.find(
+            (item) => item.name === statement.name && item.identity.schema === statement.schema,
+          )!.comment,
+          () => ({ kind: "TYPE", name: statement.name, schema: statement.schema! }),
+        ),
+      ]),
+      ...typeStatements.flatMap((statement) => [
+        statement,
+        ...commentStatements(
+          model.types!.find(
             (item) => item.name === statement.name && item.identity.schema === statement.schema,
           )!.comment,
           () => ({ kind: "TYPE", name: statement.name, schema: statement.schema! }),

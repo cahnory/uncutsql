@@ -12,6 +12,7 @@ import type {
   DatabaseSequence,
   DatabaseTable,
   DatabaseTrigger,
+  DatabaseType,
   DatabaseView,
   TableIdentity,
 } from "@uncutsql/core";
@@ -47,6 +48,8 @@ export interface CommentState {
   readonly tables: ReadonlyMap<string, DatabaseTable>;
   /** By `JSON.stringify([target table key, name])`. */
   readonly triggers: ReadonlyMap<string, DatabaseTrigger>;
+  /** The composite and shell types, by table key. */
+  readonly types: ReadonlyMap<string, DatabaseType>;
   readonly views: ReadonlyMap<string, DatabaseView>;
 }
 
@@ -203,6 +206,9 @@ export const resolveComment = (target: CommentTarget, state: CommentState): Comm
       }
       if (state.enums.has(key)) {
         return found("enum", key);
+      }
+      if (state.types.has(key)) {
+        return found("type", key);
       }
       if (state.externalEnums.has(key)) {
         return external(`type ${label} is external`);
@@ -474,6 +480,7 @@ export const applyComments = (
     namespaces: database.namespaces!.map((item) => set(item, "namespace", item.name)),
     tables: database.tables.map(table),
     ...(database.enums ? { enums: identified("enum", database.enums) } : {}),
+    ...(database.types ? { types: identified("type", database.types) } : {}),
     ...(database.sequences ? { sequences: identified("sequence", database.sequences) } : {}),
     ...(database.functions
       ? { functions: database.functions.map((item) => set(item, "function", functionKey(item))) }

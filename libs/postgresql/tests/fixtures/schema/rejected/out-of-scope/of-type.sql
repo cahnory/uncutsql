@@ -1,3 +1,3 @@
--- CREATE TYPE ... AS is out of scope, so the file is rejected there; CREATE TABLE ... OF parses (tests/typed-tables.test.ts) and replay refuses it.
+-- CREATE TYPE ... AS and CREATE TABLE ... OF parse (tests/typed-tables.test.ts); replay refuses the typed table until it is modelled.
 CREATE TYPE pair AS (a integer, b integer);
 CREATE TABLE pairs OF pair;

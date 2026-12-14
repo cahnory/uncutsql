@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **41.3%**. Of 1856 forms, 752 are covered, 36 partial and 1068 missing; 1449 of 3989 probes parse.
+Coverage: **41.5%**. Of 1856 forms, 756 are covered, 35 partial and 1065 missing; 1460 of 3989 probes parse.
 
-Modelled: **35.7%**. Of 3989 probes, 1287 are modelled, 0 refused by design, 0 not modelled yet, 162 blocked by setup and 0 defects; 2540 do not parse.
+Modelled: **35.9%**. Of 3989 probes, 1299 are modelled, 0 refused by design, 12 not modelled yet, 149 blocked by setup and 0 defects; 2529 do not parse.
 
 Rejection probes: the dialect refuses 74 of 74.
 
@@ -16,7 +16,7 @@ Model defects: none.
 
 | Section | Coverage | Forms | Covered | Partial | Missing | Probes parsed | Modelled | Probes modelled | Refused by design | Not modelled yet | Blocked by setup | Defects |
 | ------- | -------- | ----- | ------- | ------- | ------- | ------------- | -------- | --------------- | ----------------- | ---------------- | ---------------- | ------- |
-| [CREATE TABLE](#create-table) | 100.0% | 43 | 43 | 0 | 0 | 91 / 91 | 93.0% | 82 / 91 | 0 | 0 | 9 | 0 |
+| [CREATE TABLE](#create-table) | 100.0% | 43 | 43 | 0 | 0 | 91 / 91 | 93.0% | 82 / 91 | 0 | 9 | 0 | 0 |
 | [CREATE TABLE: column constraints](#create-table-column-constraints) | 100.0% | 24 | 24 | 0 | 0 | 59 / 59 | 100.0% | 59 / 59 | 0 | 0 | 0 | 0 |
 | [CREATE TABLE: table constraints](#create-table-table-constraints) | 100.0% | 33 | 33 | 0 | 0 | 73 / 73 | 100.0% | 73 / 73 | 0 | 0 | 0 | 0 |
 | [CREATE TABLE AS](#create-table-as) | 100.0% | 13 | 13 | 0 | 0 | 27 / 27 | 92.3% | 25 / 27 | 0 | 0 | 2 | 0 |
@@ -24,7 +24,7 @@ Model defects: none.
 | [ALTER TABLE: columns](#alter-table-columns) | 100.0% | 28 | 28 | 0 | 0 | 76 / 76 | 100.0% | 76 / 76 | 0 | 0 | 0 | 0 |
 | [ALTER TABLE: constraints](#alter-table-constraints) | 100.0% | 11 | 11 | 0 | 0 | 34 / 34 | 100.0% | 34 / 34 | 0 | 0 | 0 | 0 |
 | [ALTER TABLE: triggers, rules and row security](#alter-table-triggers-rules-and-row-security) | 100.0% | 10 | 10 | 0 | 0 | 16 / 16 | 60.0% | 12 / 16 | 0 | 0 | 4 | 0 |
-| [ALTER TABLE: storage and ownership](#alter-table-storage-and-ownership) | 100.0% | 17 | 17 | 0 | 0 | 34 / 34 | 76.5% | 24 / 34 | 0 | 0 | 10 | 0 |
+| [ALTER TABLE: storage and ownership](#alter-table-storage-and-ownership) | 100.0% | 17 | 17 | 0 | 0 | 34 / 34 | 76.5% | 24 / 34 | 0 | 1 | 9 | 0 |
 | [ALTER TABLE: partitions](#alter-table-partitions) | 100.0% | 5 | 5 | 0 | 0 | 9 / 9 | 80.0% | 8 / 9 | 0 | 0 | 1 | 0 |
 | [DROP TABLE](#drop-table) | 100.0% | 3 | 3 | 0 | 0 | 7 / 7 | 100.0% | 7 / 7 | 0 | 0 | 0 | 0 |
 | [CREATE INDEX](#create-index) | 100.0% | 18 | 18 | 0 | 0 | 41 / 41 | 100.0% | 41 / 41 | 0 | 0 | 0 | 0 |
@@ -33,8 +33,8 @@ Model defects: none.
 | [Materialized views](#materialized-views) | 15.4% | 27 | 4 | 1 | 22 | 8 / 57 | 15.4% | 8 / 57 | 0 | 0 | 0 | 0 |
 | [Sequences](#sequences) | 73.8% | 28 | 19 | 4 | 5 | 41 / 61 | 73.8% | 41 / 61 | 0 | 0 | 0 | 0 |
 | [Schemas](#schemas) | 10.1% | 14 | 1 | 2 | 11 | 3 / 30 | 8.3% | 2 / 30 | 0 | 0 | 1 | 0 |
-| [CREATE TYPE](#create-type) | 3.3% | 30 | 1 | 0 | 29 | 3 / 39 | 3.3% | 3 / 39 | 0 | 0 | 0 | 0 |
-| [ALTER TYPE and DROP TYPE](#alter-type-and-drop-type) | 23.1% | 12 | 2 | 2 | 8 | 7 / 44 | 13.3% | 4 / 44 | 0 | 0 | 3 | 0 |
+| [CREATE TYPE](#create-type) | 13.3% | 30 | 4 | 0 | 26 | 9 / 39 | 13.3% | 9 / 39 | 0 | 0 | 0 | 0 |
+| [ALTER TYPE and DROP TYPE](#alter-type-and-drop-type) | 30.0% | 12 | 3 | 1 | 8 | 12 / 44 | 21.7% | 10 / 44 | 0 | 2 | 0 | 0 |
 | [Domains](#domains) | 0.0% | 20 | 0 | 0 | 20 | 0 / 41 | 0.0% | 0 / 41 | 0 | 0 | 0 | 0 |
 | [CREATE FUNCTION](#create-function) | 69.6% | 27 | 18 | 1 | 8 | 37 / 53 | 69.6% | 37 / 53 | 0 | 0 | 0 | 0 |
 | [CREATE PROCEDURE](#create-procedure) | 0.0% | 10 | 0 | 0 | 10 | 0 / 24 | 0.0% | 0 / 24 | 0 | 0 | 0 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 7.9% | 19 | 1 | 1 | 17 | 2 / 42 | 5.3% | 1 / 42 | 0 | 0 | 1 | 0 |
 | [SQL/JSON](#sqljson) | 0.0% | 37 | 0 | 0 | 37 | 0 / 139 | 0.0% | 0 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 100.0% | 122 | 122 | 0 | 0 | 160 / 160 | 100.0% | 160 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 41.3% | 1856 | 752 | 36 | 1068 | 1449 / 3989 | 35.7% | 1287 / 3989 | 0 | 0 | 162 | 0 |
+| **All** | 41.5% | 1856 | 756 | 35 | 1065 | 1460 / 3989 | 35.9% | 1299 / 3989 | 0 | 12 | 149 | 0 |
 
 ## CREATE TABLE
 
@@ -164,17 +164,17 @@ Model defects: none.
 | [CREATE TABLE … PARTITION OF … ( column WITH OPTIONS … )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARTITION) | covered | 3 / 3 | modelled | 3 / 3 |
 | [CREATE TABLE … PARTITION OF … with trailing clauses](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARTITION) | covered | 4 / 4 | modelled | 4 / 4 |
 
-<details><summary>Probes blocked by setup</summary>
+<details><summary>Probes not modelled yet</summary>
 
-- CREATE TABLE … OF type_name: `CREATE TABLE rel_t OF rel_ty` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:23, found "(a integer, b te"
-- CREATE TABLE … OF type_name: `CREATE TABLE rel_t OF public.rel_ty` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:23, found "(a integer, b te"
-- CREATE TABLE … OF type_name ( column WITH OPTIONS … ): `CREATE TABLE rel_t OF rel_ty (a WITH OPTIONS NOT NULL)` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:23, found "(a integer, b te"
-- CREATE TABLE … OF type_name ( column WITH OPTIONS … ): `CREATE TABLE rel_t OF rel_ty (a NOT NULL, b DEFAULT 'x')` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:23, found "(a integer, b te"
-- CREATE TABLE … OF type_name ( column WITH OPTIONS … ): `CREATE TABLE rel_t OF rel_ty (a WITH OPTIONS)` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:23, found "(a integer, b te"
-- CREATE TABLE … OF type_name ( column WITH OPTIONS … ): `CREATE TABLE rel_t OF rel_ty (PRIMARY KEY (a))` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:23, found "(a integer, b te"
-- CREATE TABLE … OF type_name ( column WITH OPTIONS … ): `CREATE TABLE rel_t OF rel_ty (a WITH OPTIONS PRIMARY KEY, CHECK (b <> ''))` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:23, found "(a integer, b te"
-- CREATE TABLE … OF type_name … with trailing clauses: `CREATE TABLE rel_t OF rel_ty PARTITION BY LIST (a)` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:23, found "(a integer, b te"
-- CREATE TABLE … OF type_name … with trailing clauses: `CREATE TEMP TABLE rel_t OF rel_ty USING heap WITH (fillfactor = 70) ON COMMIT DROP TABLESPACE pg_default` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:23, found "(a integer, b te"
+- CREATE TABLE … OF type_name: `CREATE TABLE rel_t OF rel_ty` — NotModelledYet: CREATE TABLE public.rel_t OF rel_ty: typed tables are not modelled yet (composite types are a form of the types and expressions roadmap)
+- CREATE TABLE … OF type_name: `CREATE TABLE rel_t OF public.rel_ty` — NotModelledYet: CREATE TABLE public.rel_t OF rel_ty: typed tables are not modelled yet (composite types are a form of the types and expressions roadmap)
+- CREATE TABLE … OF type_name ( column WITH OPTIONS … ): `CREATE TABLE rel_t OF rel_ty (a WITH OPTIONS NOT NULL)` — NotModelledYet: CREATE TABLE public.rel_t OF rel_ty: typed tables are not modelled yet (composite types are a form of the types and expressions roadmap)
+- CREATE TABLE … OF type_name ( column WITH OPTIONS … ): `CREATE TABLE rel_t OF rel_ty (a NOT NULL, b DEFAULT 'x')` — NotModelledYet: CREATE TABLE public.rel_t OF rel_ty: typed tables are not modelled yet (composite types are a form of the types and expressions roadmap)
+- CREATE TABLE … OF type_name ( column WITH OPTIONS … ): `CREATE TABLE rel_t OF rel_ty (a WITH OPTIONS)` — NotModelledYet: CREATE TABLE public.rel_t OF rel_ty: typed tables are not modelled yet (composite types are a form of the types and expressions roadmap)
+- CREATE TABLE … OF type_name ( column WITH OPTIONS … ): `CREATE TABLE rel_t OF rel_ty (PRIMARY KEY (a))` — NotModelledYet: CREATE TABLE public.rel_t OF rel_ty: typed tables are not modelled yet (composite types are a form of the types and expressions roadmap)
+- CREATE TABLE … OF type_name ( column WITH OPTIONS … ): `CREATE TABLE rel_t OF rel_ty (a WITH OPTIONS PRIMARY KEY, CHECK (b <> ''))` — NotModelledYet: CREATE TABLE public.rel_t OF rel_ty: typed tables are not modelled yet (composite types are a form of the types and expressions roadmap)
+- CREATE TABLE … OF type_name … with trailing clauses: `CREATE TABLE rel_t OF rel_ty PARTITION BY LIST (a)` — NotModelledYet: CREATE TABLE public.rel_t OF rel_ty: typed tables are not modelled yet (composite types are a form of the types and expressions roadmap)
+- CREATE TABLE … OF type_name … with trailing clauses: `CREATE TEMP TABLE rel_t OF rel_ty USING heap WITH (fillfactor = 70) ON COMMIT DROP TABLESPACE pg_default` — NotModelledYet: CREATE TABLE pg_temp.rel_t OF rel_ty: typed tables are not modelled yet (composite types are a form of the types and expressions roadmap)
 
 </details>
 
@@ -375,10 +375,15 @@ Model defects: none.
 | [ALTER TABLE … SET SCHEMA](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-SCHEMA) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER TABLE ALL IN TABLESPACE … SET TABLESPACE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-TABLESPACE) | covered | 4 / 4 | not modelled | 0 / 4 |
 
+<details><summary>Probes not modelled yet</summary>
+
+- ALTER TABLE … OF type_name: `ALTER TABLE rel_t OF rel_ty` — NotModelledYet: ALTER TABLE public.rel_t OF rel_ty: typed tables are not modelled yet (composite types are a form of the types and expressions roadmap)
+
+</details>
+
 <details><summary>Probes blocked by setup</summary>
 
-- ALTER TABLE … OF type_name: `ALTER TABLE rel_t OF rel_ty` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:23, found "(a integer, b te"
-- ALTER TABLE … NOT OF: `ALTER TABLE rel_t NOT OF` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:23, found "(a integer, b te"
+- ALTER TABLE … NOT OF: `ALTER TABLE rel_t NOT OF` — setup statement 2: CREATE TABLE public.rel_t OF rel_ty: typed tables are not modelled yet (composite types are a form of the types and expressions roadmap)
 - ALTER TABLE … OWNER TO: `ALTER TABLE rel_t OWNER TO cov_rel_owner` — Expected EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
 - ALTER TABLE … OWNER TO: `ALTER TABLE rel_t OWNER TO CURRENT_ROLE` — Expected EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
 - ALTER TABLE … OWNER TO: `ALTER TABLE rel_t OWNER TO CURRENT_USER` — Expected EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
@@ -736,9 +741,9 @@ Model defects: none.
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [CREATE TYPE name (shell type)](https://www.postgresql.org/docs/18/sql-createtype.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE TYPE … AS ( composite )](https://www.postgresql.org/docs/18/sql-createtype.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [CREATE TYPE … AS ( attribute … COLLATE )](https://www.postgresql.org/docs/18/sql-createtype.html) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [CREATE TYPE name (shell type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE TYPE … AS ( composite )](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [CREATE TYPE … AS ( attribute … COLLATE )](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE TYPE … AS ENUM](https://www.postgresql.org/docs/18/sql-createtype.html#SQL-CREATETYPE-ENUM) | covered | 3 / 3 | modelled | 3 / 3 |
 | [CREATE TYPE … AS RANGE ( SUBTYPE )](https://www.postgresql.org/docs/18/sql-createtype.html#SQL-CREATETYPE-RANGE) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [CREATE TYPE … AS RANGE ( SUBTYPE_OPCLASS )](https://www.postgresql.org/docs/18/sql-createtype.html#SQL-CREATETYPE-RANGE) | missing | 0 / 1 | not modelled | 0 / 1 |
@@ -769,12 +774,6 @@ Model defects: none.
 
 <details><summary>Probes not parsed yet</summary>
 
-- CREATE TYPE name (shell type): `CREATE TYPE rel_shell`
-- CREATE TYPE name (shell type): `CREATE TYPE public.rel_shell`
-- CREATE TYPE … AS ( composite ): `CREATE TYPE rel_ty AS (a integer, b text)`
-- CREATE TYPE … AS ( composite ): `CREATE TYPE public.rel_ty AS (a integer)`
-- CREATE TYPE … AS ( composite ): `CREATE TYPE rel_ty AS ()`
-- CREATE TYPE … AS ( attribute … COLLATE ): `CREATE TYPE rel_ty AS (a integer, b text COLLATE "C")`
 - CREATE TYPE … AS RANGE ( SUBTYPE ): `CREATE TYPE rel_rng AS RANGE (SUBTYPE = float8)`
 - CREATE TYPE … AS RANGE ( SUBTYPE_OPCLASS ): `CREATE TYPE rel_rng AS RANGE (SUBTYPE = text, SUBTYPE_OPCLASS = text_pattern_ops)`
 - CREATE TYPE … AS RANGE ( COLLATION ): `CREATE TYPE rel_rng AS RANGE (SUBTYPE = text, COLLATION = "C")`
@@ -823,7 +822,7 @@ Model defects: none.
 | [ALTER TYPE … ADD VALUE](https://www.postgresql.org/docs/18/sql-altertype.html) | partial | 3 / 5 | partial | 3 / 5 |
 | [ALTER TYPE … RENAME VALUE](https://www.postgresql.org/docs/18/sql-altertype.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER TYPE … SET ( property = value )](https://www.postgresql.org/docs/18/sql-altertype.html) | missing | 0 / 8 | not modelled | 0 / 8 |
-| [DROP TYPE](https://www.postgresql.org/docs/18/sql-droptype.html) | partial | 1 / 6 | not modelled | 0 / 6 |
+| [DROP TYPE](https://www.postgresql.org/docs/18/sql-droptype.html) | covered | 6 / 6 | modelled | 6 / 6 |
 
 <details><summary>Probes not parsed yet</summary>
 
@@ -859,19 +858,13 @@ Model defects: none.
 - ALTER TYPE … SET ( property = value ): `ALTER TYPE rel_base SET (SUBSCRIPT = rel_base_subscript)`
 - ALTER TYPE … SET ( property = value ): `ALTER TYPE rel_base SET (STORAGE = extended)`
 - ALTER TYPE … SET ( property = value ): `ALTER TYPE rel_base SET (RECEIVE = NONE, SEND = NONE)`
-- DROP TYPE: `DROP TYPE public.rel_ty, rel_en`
-- DROP TYPE: `DROP TYPE IF EXISTS rel_ty`
-- DROP TYPE: `DROP TYPE IF EXISTS rel_missing_ty, rel_ty`
-- DROP TYPE: `DROP TYPE rel_ty CASCADE`
-- DROP TYPE: `DROP TYPE rel_ty RESTRICT`
 
 </details>
 
-<details><summary>Probes blocked by setup</summary>
+<details><summary>Probes not modelled yet</summary>
 
-- ALTER TYPE … RENAME TO: `ALTER TYPE rel_ty RENAME TO rel_ty2` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:23, found "(a integer, b te"
-- ALTER TYPE … RENAME TO: `ALTER TYPE public.rel_ty RENAME TO rel_ty3` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:23, found "(a integer, b te"
-- DROP TYPE: `DROP TYPE rel_ty` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:23, found "(a integer, b te"
+- ALTER TYPE … RENAME TO: `ALTER TYPE rel_ty RENAME TO rel_ty2` — NotModelledYet: ALTER TYPE public.rel_ty RENAME TO: renaming a composite or shell type is not supported yet
+- ALTER TYPE … RENAME TO: `ALTER TYPE public.rel_ty RENAME TO rel_ty3` — NotModelledYet: ALTER TYPE public.rel_ty RENAME TO: renaming a composite or shell type is not supported yet
 
 </details>
 
@@ -3427,8 +3420,8 @@ Model defects: none.
 
 <details><summary>Probes blocked by setup</summary>
 
-- INSERT column with subfield or subscript: `INSERT INTO st_c (arr[1]) VALUES (5);` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:24, found "(x integer, y in"
-- INSERT column with subfield or subscript: `INSERT INTO st_c (p.x, p.y) VALUES (1, 2);` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:24, found "(x integer, y in"
+- INSERT column with subfield or subscript: `INSERT INTO st_c (arr[1]) VALUES (5);` — Expected supported syntax (a row constructor is not supported) at 3:36, found "ROW(1, 2));"
+- INSERT column with subfield or subscript: `INSERT INTO st_c (p.x, p.y) VALUES (1, 2);` — Expected supported syntax (a row constructor is not supported) at 3:36, found "ROW(1, 2));"
 
 </details>
 
@@ -3454,8 +3447,8 @@ Model defects: none.
 
 <details><summary>Probes blocked by setup</summary>
 
-- UPDATE … SET column with subfield or subscript: `UPDATE st_c SET arr[1] = 5;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:24, found "(x integer, y in"
-- UPDATE … SET column with subfield or subscript: `UPDATE st_c SET p.x = 3;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:24, found "(x integer, y in"
+- UPDATE … SET column with subfield or subscript: `UPDATE st_c SET arr[1] = 5;` — Expected supported syntax (a row constructor is not supported) at 3:36, found "ROW(1, 2));"
+- UPDATE … SET column with subfield or subscript: `UPDATE st_c SET p.x = 3;` — Expected supported syntax (a row constructor is not supported) at 3:36, found "ROW(1, 2));"
 - UPDATE … WHERE CURRENT OF cursor_name: `UPDATE st_t SET b = 'z' WHERE CURRENT OF st_cur;` — Expected EXTERNAL (other DECLARE statements are not supported) at 1:172, found "st_cur CURSOR FO"
 
 </details>
@@ -4553,31 +4546,31 @@ Model defects: none.
 
 <details><summary>Probes blocked by setup</summary>
 
-- Column reference: `CREATE VIEW ex_v AS SELECT i AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- Table-qualified column reference: `CREATE VIEW ex_v AS SELECT ex_s.k AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- Schema-qualified column reference: `CREATE VIEW ex_v AS SELECT public.ex_s.n AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- Whole-row reference table.*: `CREATE VIEW ex_v AS SELECT ex_s.* FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- Whole-row reference by table name: `CREATE VIEW ex_v AS SELECT ex_s IS NULL AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- Field selection in functional notation: `CREATE VIEW ex_v AS SELECT a(c) AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- Function call: `CREATE VIEW ex_v AS SELECT ex_f(1) AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- Function call: `CREATE VIEW ex_v AS SELECT ex_f(1, 2) AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- Function call: `CREATE VIEW ex_v AS SELECT now() AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- VARIADIC argument: `CREATE VIEW ex_v AS SELECT ex_fv(1, 2, 3) AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- Aggregate call: `CREATE VIEW ex_v AS SELECT sum(i) AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- Aggregate call with DISTINCT: `CREATE VIEW ex_v AS SELECT count(DISTINCT i) AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- Aggregate call with *: `CREATE VIEW ex_v AS SELECT count(*) AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- Type cast CAST(… AS type): `CREATE VIEW ex_v AS SELECT CAST(i AS text) AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- Type cast CAST(… AS type): `CREATE VIEW ex_v AS SELECT CAST(t AS varchar(10)[]) AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- Type cast ::: `CREATE VIEW ex_v AS SELECT i::text AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- Type cast ::: `CREATE VIEW ex_v AS SELECT t::numeric(5,2) AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- Type cast ::: `CREATE VIEW ex_v AS SELECT i::int8::text AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- Type cast in function-like syntax: `CREATE VIEW ex_v AS SELECT float8(i) AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- Type cast in function-like syntax: `CREATE VIEW ex_v AS SELECT "text"(i) AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- COLLATE: `CREATE VIEW ex_v AS SELECT t COLLATE "C" AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- COLLATE: `CREATE VIEW ex_v AS SELECT t COLLATE pg_catalog."default" AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- COLLATE: `CREATE VIEW ex_v AS SELECT t < u COLLATE "C" AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- Correlated scalar subquery: `CREATE VIEW ex_v AS SELECT (SELECT max(o.i) FROM ex_s o WHERE o.k = ex_s.k) AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- Expression evaluation guarded by CASE: `CREATE VIEW ex_v AS SELECT CASE WHEN i > 0 THEN k / i ELSE 0 END AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
+- Column reference: `CREATE VIEW ex_v AS SELECT i AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- Table-qualified column reference: `CREATE VIEW ex_v AS SELECT ex_s.k AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- Schema-qualified column reference: `CREATE VIEW ex_v AS SELECT public.ex_s.n AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- Whole-row reference table.*: `CREATE VIEW ex_v AS SELECT ex_s.* FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- Whole-row reference by table name: `CREATE VIEW ex_v AS SELECT ex_s IS NULL AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- Field selection in functional notation: `CREATE VIEW ex_v AS SELECT a(c) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- Function call: `CREATE VIEW ex_v AS SELECT ex_f(1) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- Function call: `CREATE VIEW ex_v AS SELECT ex_f(1, 2) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- Function call: `CREATE VIEW ex_v AS SELECT now() AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- VARIADIC argument: `CREATE VIEW ex_v AS SELECT ex_fv(1, 2, 3) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- Aggregate call: `CREATE VIEW ex_v AS SELECT sum(i) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- Aggregate call with DISTINCT: `CREATE VIEW ex_v AS SELECT count(DISTINCT i) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- Aggregate call with *: `CREATE VIEW ex_v AS SELECT count(*) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- Type cast CAST(… AS type): `CREATE VIEW ex_v AS SELECT CAST(i AS text) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- Type cast CAST(… AS type): `CREATE VIEW ex_v AS SELECT CAST(t AS varchar(10)[]) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- Type cast ::: `CREATE VIEW ex_v AS SELECT i::text AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- Type cast ::: `CREATE VIEW ex_v AS SELECT t::numeric(5,2) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- Type cast ::: `CREATE VIEW ex_v AS SELECT i::int8::text AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- Type cast in function-like syntax: `CREATE VIEW ex_v AS SELECT float8(i) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- Type cast in function-like syntax: `CREATE VIEW ex_v AS SELECT "text"(i) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- COLLATE: `CREATE VIEW ex_v AS SELECT t COLLATE "C" AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- COLLATE: `CREATE VIEW ex_v AS SELECT t COLLATE pg_catalog."default" AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- COLLATE: `CREATE VIEW ex_v AS SELECT t < u COLLATE "C" AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- Correlated scalar subquery: `CREATE VIEW ex_v AS SELECT (SELECT max(o.i) FROM ex_s o WHERE o.k = ex_s.k) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- Expression evaluation guarded by CASE: `CREATE VIEW ex_v AS SELECT CASE WHEN i > 0 THEN k / i ELSE 0 END AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
 
 </details>
 
@@ -4628,19 +4621,19 @@ Model defects: none.
 
 <details><summary>Probes blocked by setup</summary>
 
-- AND: `CREATE VIEW ex_v AS SELECT b AND i > 0 AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- OR: `CREATE VIEW ex_v AS SELECT b OR i > 0 AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- NOT: `CREATE VIEW ex_v AS SELECT NOT b AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- BETWEEN: `CREATE VIEW ex_v AS SELECT i BETWEEN 1 AND 10 AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- NOT BETWEEN: `CREATE VIEW ex_v AS SELECT i NOT BETWEEN 1 AND 10 AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- IS DISTINCT FROM: `CREATE VIEW ex_v AS SELECT i IS DISTINCT FROM k AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- IS NOT DISTINCT FROM: `CREATE VIEW ex_v AS SELECT i IS NOT DISTINCT FROM k AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- IS NULL: `CREATE VIEW ex_v AS SELECT i IS NULL AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- IS NOT NULL: `CREATE VIEW ex_v AS SELECT i IS NOT NULL AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- IS TRUE: `CREATE VIEW ex_v AS SELECT b IS TRUE AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- IS NOT TRUE: `CREATE VIEW ex_v AS SELECT b IS NOT TRUE AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- IS FALSE: `CREATE VIEW ex_v AS SELECT b IS FALSE AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- IS NOT FALSE: `CREATE VIEW ex_v AS SELECT b IS NOT FALSE AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
+- AND: `CREATE VIEW ex_v AS SELECT b AND i > 0 AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- OR: `CREATE VIEW ex_v AS SELECT b OR i > 0 AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- NOT: `CREATE VIEW ex_v AS SELECT NOT b AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- BETWEEN: `CREATE VIEW ex_v AS SELECT i BETWEEN 1 AND 10 AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- NOT BETWEEN: `CREATE VIEW ex_v AS SELECT i NOT BETWEEN 1 AND 10 AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- IS DISTINCT FROM: `CREATE VIEW ex_v AS SELECT i IS DISTINCT FROM k AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- IS NOT DISTINCT FROM: `CREATE VIEW ex_v AS SELECT i IS NOT DISTINCT FROM k AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- IS NULL: `CREATE VIEW ex_v AS SELECT i IS NULL AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- IS NOT NULL: `CREATE VIEW ex_v AS SELECT i IS NOT NULL AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- IS TRUE: `CREATE VIEW ex_v AS SELECT b IS TRUE AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- IS NOT TRUE: `CREATE VIEW ex_v AS SELECT b IS NOT TRUE AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- IS FALSE: `CREATE VIEW ex_v AS SELECT b IS FALSE AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- IS NOT FALSE: `CREATE VIEW ex_v AS SELECT b IS NOT FALSE AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
 
 </details>
 
@@ -4733,27 +4726,27 @@ Model defects: none.
 
 <details><summary>Probes blocked by setup</summary>
 
-- text \|\| text: `CREATE VIEW ex_v AS SELECT t \|\| u AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- text \|\| anynonarray: `CREATE VIEW ex_v AS SELECT t \|\| i AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- text \|\| anynonarray: `CREATE VIEW ex_v AS SELECT i \|\| t AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- bytea \|\| bytea: `CREATE VIEW ex_v AS SELECT bs \|\| bs AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- LIKE: `CREATE VIEW ex_v AS SELECT t LIKE 'a%' AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- NOT LIKE: `CREATE VIEW ex_v AS SELECT t NOT LIKE 'a%' AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- LIKE … ESCAPE: `CREATE VIEW ex_v AS SELECT t LIKE 'a!%' ESCAPE '!' AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- LIKE … ESCAPE: `CREATE VIEW ex_v AS SELECT t NOT LIKE 'a!%' ESCAPE '!' AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- LIKE … ESCAPE: `CREATE VIEW ex_v AS SELECT t LIKE 'a\%' ESCAPE '' AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- ILIKE: `CREATE VIEW ex_v AS SELECT t ILIKE 'a%' AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- NOT ILIKE: `CREATE VIEW ex_v AS SELECT t NOT ILIKE 'a%' AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- ILIKE … ESCAPE: `CREATE VIEW ex_v AS SELECT t ILIKE 'a#_' ESCAPE '#' AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- ILIKE … ESCAPE: `CREATE VIEW ex_v AS SELECT t NOT ILIKE 'a#_' ESCAPE '#' AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- ~~ (LIKE): `CREATE VIEW ex_v AS SELECT t ~~ 'a%' AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- ~~* (ILIKE): `CREATE VIEW ex_v AS SELECT t ~~* 'a%' AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- !~~ (NOT LIKE): `CREATE VIEW ex_v AS SELECT t !~~ 'a%' AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- !~~* (NOT ILIKE): `CREATE VIEW ex_v AS SELECT t !~~* 'a%' AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- ~ (regex match): `CREATE VIEW ex_v AS SELECT t ~ '^a' AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- ~* (case-insensitive regex match): `CREATE VIEW ex_v AS SELECT t ~* '^a' AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- !~ (regex non-match): `CREATE VIEW ex_v AS SELECT t !~ '^a' AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- !~* (case-insensitive regex non-match): `CREATE VIEW ex_v AS SELECT t !~* '^a' AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
+- text \|\| text: `CREATE VIEW ex_v AS SELECT t \|\| u AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- text \|\| anynonarray: `CREATE VIEW ex_v AS SELECT t \|\| i AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- text \|\| anynonarray: `CREATE VIEW ex_v AS SELECT i \|\| t AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- bytea \|\| bytea: `CREATE VIEW ex_v AS SELECT bs \|\| bs AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- LIKE: `CREATE VIEW ex_v AS SELECT t LIKE 'a%' AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- NOT LIKE: `CREATE VIEW ex_v AS SELECT t NOT LIKE 'a%' AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- LIKE … ESCAPE: `CREATE VIEW ex_v AS SELECT t LIKE 'a!%' ESCAPE '!' AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- LIKE … ESCAPE: `CREATE VIEW ex_v AS SELECT t NOT LIKE 'a!%' ESCAPE '!' AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- LIKE … ESCAPE: `CREATE VIEW ex_v AS SELECT t LIKE 'a\%' ESCAPE '' AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- ILIKE: `CREATE VIEW ex_v AS SELECT t ILIKE 'a%' AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- NOT ILIKE: `CREATE VIEW ex_v AS SELECT t NOT ILIKE 'a%' AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- ILIKE … ESCAPE: `CREATE VIEW ex_v AS SELECT t ILIKE 'a#_' ESCAPE '#' AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- ILIKE … ESCAPE: `CREATE VIEW ex_v AS SELECT t NOT ILIKE 'a#_' ESCAPE '#' AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- ~~ (LIKE): `CREATE VIEW ex_v AS SELECT t ~~ 'a%' AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- ~~* (ILIKE): `CREATE VIEW ex_v AS SELECT t ~~* 'a%' AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- !~~ (NOT LIKE): `CREATE VIEW ex_v AS SELECT t !~~ 'a%' AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- !~~* (NOT ILIKE): `CREATE VIEW ex_v AS SELECT t !~~* 'a%' AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- ~ (regex match): `CREATE VIEW ex_v AS SELECT t ~ '^a' AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- ~* (case-insensitive regex match): `CREATE VIEW ex_v AS SELECT t ~* '^a' AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- !~ (regex non-match): `CREATE VIEW ex_v AS SELECT t !~ '^a' AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- !~* (case-insensitive regex non-match): `CREATE VIEW ex_v AS SELECT t !~* '^a' AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
 
 </details>
 
@@ -4860,17 +4853,17 @@ Model defects: none.
 
 <details><summary>Probes blocked by setup</summary>
 
-- Simple CASE: `CREATE VIEW ex_v AS SELECT CASE i WHEN 1 THEN 'one' WHEN 2 THEN 'two' ELSE 'other' END AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- Simple CASE: `CREATE VIEW ex_v AS SELECT CASE i WHEN 1 THEN 'one' END AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- Searched CASE: `CREATE VIEW ex_v AS SELECT CASE WHEN i = 1 THEN 'one' WHEN i = 2 THEN 'two' ELSE 'other' END AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- Searched CASE: `CREATE VIEW ex_v AS SELECT CASE WHEN b THEN 1 END AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- COALESCE: `CREATE VIEW ex_v AS SELECT COALESCE(i, k, 0) AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- COALESCE: `CREATE VIEW ex_v AS SELECT coalesce(t) AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- NULLIF: `CREATE VIEW ex_v AS SELECT NULLIF(i, 0) AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- GREATEST: `CREATE VIEW ex_v AS SELECT GREATEST(i, k, 0) AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- GREATEST: `CREATE VIEW ex_v AS SELECT greatest(i) AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- LEAST: `CREATE VIEW ex_v AS SELECT LEAST(i, k, 0) AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- LEAST: `CREATE VIEW ex_v AS SELECT least(i) AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
+- Simple CASE: `CREATE VIEW ex_v AS SELECT CASE i WHEN 1 THEN 'one' WHEN 2 THEN 'two' ELSE 'other' END AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- Simple CASE: `CREATE VIEW ex_v AS SELECT CASE i WHEN 1 THEN 'one' END AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- Searched CASE: `CREATE VIEW ex_v AS SELECT CASE WHEN i = 1 THEN 'one' WHEN i = 2 THEN 'two' ELSE 'other' END AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- Searched CASE: `CREATE VIEW ex_v AS SELECT CASE WHEN b THEN 1 END AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- COALESCE: `CREATE VIEW ex_v AS SELECT COALESCE(i, k, 0) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- COALESCE: `CREATE VIEW ex_v AS SELECT coalesce(t) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- NULLIF: `CREATE VIEW ex_v AS SELECT NULLIF(i, 0) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- GREATEST: `CREATE VIEW ex_v AS SELECT GREATEST(i, k, 0) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- GREATEST: `CREATE VIEW ex_v AS SELECT greatest(i) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- LEAST: `CREATE VIEW ex_v AS SELECT LEAST(i, k, 0) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- LEAST: `CREATE VIEW ex_v AS SELECT least(i) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
 
 </details>
 
@@ -4935,22 +4928,22 @@ Model defects: none.
 
 <details><summary>Probes blocked by setup</summary>
 
-- IN (subquery): `CREATE VIEW ex_v AS SELECT i IN (SELECT k FROM ex_s) AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- NOT IN (subquery): `CREATE VIEW ex_v AS SELECT i NOT IN (SELECT k FROM ex_s) AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- ANY/SOME (subquery): `CREATE VIEW ex_v AS SELECT i = ANY (SELECT 1) AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- ANY/SOME (subquery): `CREATE VIEW ex_v AS SELECT i < SOME (SELECT 1) AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- ALL (subquery): `CREATE VIEW ex_v AS SELECT i > ALL (SELECT 1) AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- ALL (subquery): `CREATE VIEW ex_v AS SELECT i <> ALL (SELECT 2) AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- IN (value list): `CREATE VIEW ex_v AS SELECT i IN (1, 2, 3) AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- IN (value list): `CREATE VIEW ex_v AS SELECT i IN (k) AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- NOT IN (value list): `CREATE VIEW ex_v AS SELECT i NOT IN (1, 2, 3) AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- ANY/SOME (array): `CREATE VIEW ex_v AS SELECT i = ANY (a) AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- ANY/SOME (array): `CREATE VIEW ex_v AS SELECT i < SOME (a) AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- ANY/SOME (array): `CREATE VIEW ex_v AS SELECT i <> ANY (ARRAY[1, 2]) AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- ALL (array): `CREATE VIEW ex_v AS SELECT i = ALL (a) AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- ALL (array): `CREATE VIEW ex_v AS SELECT i >= ALL (ARRAY[1, 2]) AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- Composite type comparison: `CREATE VIEW ex_v AS SELECT c = c AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- Composite type comparison: `CREATE VIEW ex_v AS SELECT c IS DISTINCT FROM c AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
+- IN (subquery): `CREATE VIEW ex_v AS SELECT i IN (SELECT k FROM ex_s) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- NOT IN (subquery): `CREATE VIEW ex_v AS SELECT i NOT IN (SELECT k FROM ex_s) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- ANY/SOME (subquery): `CREATE VIEW ex_v AS SELECT i = ANY (SELECT 1) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- ANY/SOME (subquery): `CREATE VIEW ex_v AS SELECT i < SOME (SELECT 1) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- ALL (subquery): `CREATE VIEW ex_v AS SELECT i > ALL (SELECT 1) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- ALL (subquery): `CREATE VIEW ex_v AS SELECT i <> ALL (SELECT 2) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- IN (value list): `CREATE VIEW ex_v AS SELECT i IN (1, 2, 3) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- IN (value list): `CREATE VIEW ex_v AS SELECT i IN (k) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- NOT IN (value list): `CREATE VIEW ex_v AS SELECT i NOT IN (1, 2, 3) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- ANY/SOME (array): `CREATE VIEW ex_v AS SELECT i = ANY (a) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- ANY/SOME (array): `CREATE VIEW ex_v AS SELECT i < SOME (a) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- ANY/SOME (array): `CREATE VIEW ex_v AS SELECT i <> ANY (ARRAY[1, 2]) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- ALL (array): `CREATE VIEW ex_v AS SELECT i = ALL (a) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- ALL (array): `CREATE VIEW ex_v AS SELECT i >= ALL (ARRAY[1, 2]) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- Composite type comparison: `CREATE VIEW ex_v AS SELECT c = c AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- Composite type comparison: `CREATE VIEW ex_v AS SELECT c IS DISTINCT FROM c AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
 
 </details>
 
@@ -4979,7 +4972,7 @@ Model defects: none.
 
 <details><summary>Probes blocked by setup</summary>
 
-- bit \|\| bit: `CREATE VIEW ex_v AS SELECT bt \|\| vb AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
+- bit \|\| bit: `CREATE VIEW ex_v AS SELECT bt \|\| vb AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
 
 </details>
 
@@ -5051,11 +5044,11 @@ Model defects: none.
 
 <details><summary>Probes blocked by setup</summary>
 
-- geometric + point (translation): `CREATE VIEW ex_v AS SELECT bx + p AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- geometric - point (translation): `CREATE VIEW ex_v AS SELECT bx - p AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- geometric * point (scaling/rotation): `CREATE VIEW ex_v AS SELECT p * p AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- geometric / point (scaling/rotation): `CREATE VIEW ex_v AS SELECT bx / p AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- @> (contains): `CREATE VIEW ex_v AS SELECT ci @> p AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
+- geometric + point (translation): `CREATE VIEW ex_v AS SELECT bx + p AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- geometric - point (translation): `CREATE VIEW ex_v AS SELECT bx - p AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- geometric * point (scaling/rotation): `CREATE VIEW ex_v AS SELECT p * p AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- geometric / point (scaling/rotation): `CREATE VIEW ex_v AS SELECT bx / p AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- @> (contains): `CREATE VIEW ex_v AS SELECT ci @> p AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
 
 </details>
 
@@ -5090,10 +5083,10 @@ Model defects: none.
 
 <details><summary>Probes blocked by setup</summary>
 
-- inet + bigint: `CREATE VIEW ex_v AS SELECT ip + 25 AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- inet + bigint: `CREATE VIEW ex_v AS SELECT 25 + ip AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- inet - bigint: `CREATE VIEW ex_v AS SELECT ip - 25 AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- inet - inet: `CREATE VIEW ex_v AS SELECT ip - ip AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
+- inet + bigint: `CREATE VIEW ex_v AS SELECT ip + 25 AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- inet + bigint: `CREATE VIEW ex_v AS SELECT 25 + ip AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- inet - bigint: `CREATE VIEW ex_v AS SELECT ip - 25 AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- inet - inet: `CREATE VIEW ex_v AS SELECT ip - ip AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
 
 </details>
 
@@ -5126,9 +5119,9 @@ Model defects: none.
 
 <details><summary>Probes blocked by setup</summary>
 
-- tsvector \|\| tsvector: `CREATE VIEW ex_v AS SELECT tv \|\| tv AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- tsquery \|\| tsquery: `CREATE VIEW ex_v AS SELECT tq \|\| tq AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- tsquery @> tsquery: `CREATE VIEW ex_v AS SELECT tq @> tq AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
+- tsvector \|\| tsvector: `CREATE VIEW ex_v AS SELECT tv \|\| tv AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- tsquery \|\| tsquery: `CREATE VIEW ex_v AS SELECT tq \|\| tq AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- tsquery @> tsquery: `CREATE VIEW ex_v AS SELECT tq @> tq AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
 
 </details>
 
@@ -5165,18 +5158,18 @@ Model defects: none.
 
 <details><summary>Probes blocked by setup</summary>
 
-- -> (element or field): `CREATE VIEW ex_v AS SELECT js -> 0 AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- -> (element or field): `CREATE VIEW ex_v AS SELECT js -> 'a' AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- -> (element or field): `CREATE VIEW ex_v AS SELECT j -> 'a' -> 'b' AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- ->> (element or field as text): `CREATE VIEW ex_v AS SELECT js ->> 1 AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- ->> (element or field as text): `CREATE VIEW ex_v AS SELECT j ->> 'a' AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- #> (at path): `CREATE VIEW ex_v AS SELECT js #> '{a,b}' AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- jsonb @> jsonb: `CREATE VIEW ex_v AS SELECT j @> '{"a":1}' AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- jsonb ? text: `CREATE VIEW ex_v AS SELECT j ? 'a' AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- jsonb \|\| jsonb: `CREATE VIEW ex_v AS SELECT j \|\| j AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- jsonb - key or index: `CREATE VIEW ex_v AS SELECT j - 'a' AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- jsonb - key or index: `CREATE VIEW ex_v AS SELECT j - 1 AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- jsonb - key or index: `CREATE VIEW ex_v AS SELECT j - '{a,b}'::text[] AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
+- -> (element or field): `CREATE VIEW ex_v AS SELECT js -> 0 AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- -> (element or field): `CREATE VIEW ex_v AS SELECT js -> 'a' AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- -> (element or field): `CREATE VIEW ex_v AS SELECT j -> 'a' -> 'b' AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- ->> (element or field as text): `CREATE VIEW ex_v AS SELECT js ->> 1 AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- ->> (element or field as text): `CREATE VIEW ex_v AS SELECT j ->> 'a' AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- #> (at path): `CREATE VIEW ex_v AS SELECT js #> '{a,b}' AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- jsonb @> jsonb: `CREATE VIEW ex_v AS SELECT j @> '{"a":1}' AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- jsonb ? text: `CREATE VIEW ex_v AS SELECT j ? 'a' AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- jsonb \|\| jsonb: `CREATE VIEW ex_v AS SELECT j \|\| j AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- jsonb - key or index: `CREATE VIEW ex_v AS SELECT j - 'a' AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- jsonb - key or index: `CREATE VIEW ex_v AS SELECT j - 1 AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- jsonb - key or index: `CREATE VIEW ex_v AS SELECT j - '{a,b}'::text[] AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
 
 </details>
 
@@ -5221,18 +5214,18 @@ Model defects: none.
 
 <details><summary>Probes blocked by setup</summary>
 
-- anyarray @> anyarray: `CREATE VIEW ex_v AS SELECT a @> ARRAY[1] AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- anyarray \|\| anyarray: `CREATE VIEW ex_v AS SELECT a \|\| a AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- anyarray \|\| anyarray: `CREATE VIEW ex_v AS SELECT a \|\| m AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- anyelement \|\| anyarray: `CREATE VIEW ex_v AS SELECT 1 \|\| a AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- anyarray \|\| anyelement: `CREATE VIEW ex_v AS SELECT a \|\| 1 AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- range @> range or element: `CREATE VIEW ex_v AS SELECT r @> r AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- range @> range or element: `CREATE VIEW ex_v AS SELECT r @> 4 AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- range @> range or element: `CREATE VIEW ex_v AS SELECT mr @> r AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- range + range: `CREATE VIEW ex_v AS SELECT r + r AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- range + range: `CREATE VIEW ex_v AS SELECT mr + mr AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- range * range: `CREATE VIEW ex_v AS SELECT r * r AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
-- range - range: `CREATE VIEW ex_v AS SELECT r - r AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
+- anyarray @> anyarray: `CREATE VIEW ex_v AS SELECT a @> ARRAY[1] AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- anyarray \|\| anyarray: `CREATE VIEW ex_v AS SELECT a \|\| a AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- anyarray \|\| anyarray: `CREATE VIEW ex_v AS SELECT a \|\| m AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- anyelement \|\| anyarray: `CREATE VIEW ex_v AS SELECT 1 \|\| a AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- anyarray \|\| anyelement: `CREATE VIEW ex_v AS SELECT a \|\| 1 AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- range @> range or element: `CREATE VIEW ex_v AS SELECT r @> r AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- range @> range or element: `CREATE VIEW ex_v AS SELECT r @> 4 AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- range @> range or element: `CREATE VIEW ex_v AS SELECT mr @> r AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- range + range: `CREATE VIEW ex_v AS SELECT r + r AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- range + range: `CREATE VIEW ex_v AS SELECT mr + mr AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- range * range: `CREATE VIEW ex_v AS SELECT r * r AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- range - range: `CREATE VIEW ex_v AS SELECT r - r AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
 
 </details>
 
@@ -5307,7 +5300,7 @@ Model defects: none.
 
 <details><summary>Probes blocked by setup</summary>
 
-- XMLAGG: `CREATE VIEW ex_v AS SELECT xmlagg(x) AS x FROM ex_s;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:21, found "(a int, b text);"
+- XMLAGG: `CREATE VIEW ex_v AS SELECT xmlagg(x) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
 
 </details>
 

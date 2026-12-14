@@ -20,7 +20,7 @@ import type { TypeName } from "../codecs/type-name.ts";
 import { stringConstant } from "../lexer/strings.ts";
 import type { FunctionBody } from "../lexer/strings.ts";
 import type { ResultColumns } from "./builtin-functions.ts";
-import { fromDataType, isEnumDataType, toDataType } from "./data-type.ts";
+import { fromDataType, isUserDataType, toDataType } from "./data-type.ts";
 import { relationIdentity } from "./identity.ts";
 
 /*
@@ -150,7 +150,7 @@ const specialTypes: readonly string[] = ["record", "trigger", "void"];
 
 /** Whether `type` is `record`, `trigger` or `void`, and not an enum of such a name. */
 export const isSpecialType = (type: { readonly name: string }): boolean =>
-  specialTypes.includes(type.name) && !isUserTypeName(type) && !isEnumDataType(type);
+  specialTypes.includes(type.name) && !isUserTypeName(type) && !isUserDataType(type);
 
 const costDefault = "100";
 const rowsDefault = "1000";
@@ -236,7 +236,7 @@ const typeValue = (
   }
   // PostgreSQL discards modifiers and array sizes: `varchar(10)[3][]` is `character varying[]`.
   return {
-    ...(isEnumDataType(data.success) ? { kind: data.success.kind } : {}),
+    ...(isUserDataType(data.success) ? { kind: data.success.kind } : {}),
     name: data.success.name,
     ...(data.success.schema === undefined ? {} : { schema: data.success.schema }),
     ...(data.success.dimensions === undefined ? {} : { dimensions: 1 }),

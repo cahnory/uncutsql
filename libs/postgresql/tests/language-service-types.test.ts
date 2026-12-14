@@ -192,3 +192,27 @@ test("a type position is not a completion site", () => {
   const sql = "CREATE TYPE status AS ENUM ('a');\nCREATE TABLE t (a sta";
   assert.equal(languageService.complete!(sql, sql.length), undefined);
 });
+
+test("composite and shell types are declarations, and a DROP TYPE list references each type", () => {
+  const sql = [
+    "CREATE TYPE pair AS (a integer, b text);",
+    "CREATE TYPE pending;",
+    "CREATE TYPE wide AS (p pair, q pair[]);",
+    "CREATE TABLE t (x pair, y wide, z integer);",
+    "DROP TYPE IF EXISTS wide, pair CASCADE;",
+  ].join("\n");
+  const found = analyze(sql);
+  assert.deepEqual(found.diagnostics, []);
+  // A dropped type is a new instance of its key after the drop.
+  const spelled = (key: string) =>
+    found.references.filter((item) => item.key.startsWith(key)).map((item) => text(sql, item));
+  assert.deepEqual(spelled('["pg_type","public","pair"]'), ["pair", "pair", "pair", "pair"]);
+  assert.deepEqual(spelled('["pg_type","public","wide"]'), ["wide", "wide"]);
+  const declared = sql.slice(0, sql.lastIndexOf("DROP TYPE"));
+  assert.deepEqual(
+    analyze(declared)
+      .declarations.filter((item) => item.kind === "type")
+      .map((item) => text(declared, item.selection)),
+    ["pair", "pending", "wide"],
+  );
+});

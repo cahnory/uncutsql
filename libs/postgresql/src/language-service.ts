@@ -63,11 +63,13 @@ const parsedOf = (source: string) => {
 const precedingOf = ({ documents }: SchemaContext) => followingScript(documents, parsedOf);
 
 const kinds: Readonly<Record<string, SchemaSymbolKind>> = {
+  CreateCompositeType: "type",
   CreateEnumType: "type",
   CreateExtension: "extension",
   CreateFunction: "function",
   CreateIndex: "index",
   CreateSchema: "namespace",
+  CreateShellType: "type",
   CreateTable: "table",
   CreateView: "view",
   DeclareExternalExtension: "extension",
@@ -86,8 +88,10 @@ const externalDetails: Readonly<Record<string, string>> = {
 
 /** The statements that declare what their `QualifiedName` names. */
 const qualifiedDeclarations: ReadonlySet<string> = new Set([
+  "CreateCompositeType",
   "CreateEnumType",
   "CreateFunction",
+  "CreateShellType",
   "CreateTable",
   "CreateView",
   "DeclareExternalFunction",
@@ -1061,6 +1065,22 @@ const walk = (
   const other = (outer: SourceNode, value: Statement, statement: number): boolean => {
     const node = outer.children.find((child) => child.kind === outer.kind) ?? outer;
     const applies = !failed.has(statement);
+    /** The use of the type that `target` names, with the live declaration of its name. */
+    const useType = (target: SourceNode) => {
+      const { name, schema } = qualified(target);
+      const namespace = schema ?? defaultNamespace;
+      const base = typeKeyOf(namespace, nameOf(name));
+      const known = names.types.at(base, statement);
+      typeUses.push({
+        ...(known === undefined ? {} : { bound: names.namedKey(names.types, base, statement) }),
+        context: "type",
+        name,
+        schema,
+        span: target,
+        statement,
+      });
+      return { found: names.types.live(base), namespace };
+    };
     switch (value._tag) {
       case "QueryStatement": {
         // A query declares and outlines nothing. Its FROM tables are references and completion
@@ -1142,26 +1162,23 @@ const walk = (
         }
         return true;
       }
+      case "DropType": {
+        for (const target of node.children.filter((child) => child.kind === "QualifiedName")) {
+          const { found } = useType(target);
+          if (applies && found !== undefined) {
+            names.end(found, statement);
+          }
+        }
+        return true;
+      }
       case "AlterTypeAddValue":
       case "AlterTypeRename":
-      case "AlterTypeRenameValue":
-      case "DropType": {
+      case "AlterTypeRenameValue": {
         // Labels are data.
-        const target = node.children.find((child) => child.kind === "QualifiedName")!;
-        const { name, schema } = qualified(target);
-        const namespace = schema ?? defaultNamespace;
-        const base = typeKeyOf(namespace, nameOf(name));
-        const known = names.types.at(base, statement);
-        typeUses.push({
-          ...(known === undefined ? {} : { bound: names.namedKey(names.types, base, statement) }),
-          context: "type",
-          name,
-          schema,
-          span: target,
-          statement,
-        });
-        const found = names.types.live(base);
-        if (!applies || (value._tag !== "AlterTypeRename" && value._tag !== "DropType")) {
+        const { found, namespace } = useType(
+          node.children.find((child) => child.kind === "QualifiedName")!,
+        );
+        if (!applies || value._tag !== "AlterTypeRename") {
           return true;
         }
         if (found !== undefined) {
@@ -1262,7 +1279,11 @@ const walk = (
     const detail =
       external === undefined
         ? kind === "type"
-          ? "enum"
+          ? outer.kind === "CreateCompositeType"
+            ? "composite type"
+            : outer.kind === "CreateShellType"
+              ? "shell type"
+              : "enum"
           : written
         : written === undefined
           ? external

@@ -33,12 +33,14 @@ import type {
   CommentOn,
   Commit,
   CompoundSelect,
+  CreateCompositeType,
   CreateEnumType,
   CreateExtension,
   CreateFunction,
   CreateIndex,
   CreateSchema,
   CreateSequence,
+  CreateShellType,
   CreateTable,
   CreateTableAs,
   CreateTemporaryTable,
@@ -130,7 +132,9 @@ assertType<
     | CommentOn
     | SequencePositionCopy
     | Merge
+    | CreateCompositeType
     | CreateEnumType
+    | CreateShellType
     | CreateExtension
     | CreateFunction
     | CreateIndex

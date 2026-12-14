@@ -58,7 +58,19 @@ export type EnumDataType = {
   readonly schema: string;
 };
 
-export type DataType = BuiltinDataType | EnumDataType | ExtensionDataType;
+/**
+ * A reference to a composite type of the schema (ADR 0057 Decision 5), with its resolved schema, as
+ * `EnumDataType` refers to an enum. Its value domain is `anything`.
+ */
+export type CompositeDataType = {
+  readonly dimensions?: number;
+  readonly kind: "composite";
+  readonly modifiers?: never;
+  readonly name: string;
+  readonly schema: string;
+};
+
+export type DataType = BuiltinDataType | CompositeDataType | EnumDataType | ExtensionDataType;
 
 export class DataTypeError extends Data.TaggedError("DataTypeError")<{
   readonly message: string;
@@ -78,6 +90,14 @@ export const columnTypeMessage = (column: string, failure: DataTypeError): strin
 /** Whether `type` refers to an enum. */
 export const isEnumDataType = (type: object): type is EnumDataType =>
   (type as { readonly kind?: unknown }).kind === "enum";
+
+/** Whether `type` refers to a composite type. */
+export const isCompositeDataType = (type: object): type is CompositeDataType =>
+  (type as { readonly kind?: unknown }).kind === "composite";
+
+/** Whether `type` refers to a type of the schema: an enum or a composite type. */
+export const isUserDataType = (type: object): type is CompositeDataType | EnumDataType =>
+  isEnumDataType(type) || isCompositeDataType(type);
 
 /**
  * A type as messages write it: modifiers, then `[]` per dimension, with an extension type or an
@@ -260,7 +280,7 @@ export const fromDataType = (value: unknown): Result.Result<TypeName, DataTypeEr
         message: `unsupported column data type ${JSON.stringify(value)}`,
       }),
     );
-  if (isRecord(value) && value["kind"] === "enum") {
+  if (isRecord(value) && (value["kind"] === "enum" || value["kind"] === "composite")) {
     const { dimensions, name, schema } = value;
     return Object.keys(value).every((key) =>
       ["dimensions", "kind", "name", "schema"].includes(key),
@@ -315,21 +335,21 @@ export const fromDataType = (value: unknown): Result.Result<TypeName, DataTypeEr
 
 /**
  * Maps a type-name AST to its canonical model value, or fails when a modifier is out of range. A
- * user type name is an enum reference, whose declaration `toDatabaseSchema` checks. An enum
- * reference, as a cast in a model expression holds it, is its own value.
+ * user type name is an enum reference, or a composite one where replay resolved it so, whose
+ * declaration `toDatabaseSchema` checks. An enum or composite reference, as a cast in a model expression holds it, is its own value.
  */
 export const toDataType = (type: TypeName): Result.Result<DataType, DataTypeError> => {
-  if (isEnumDataType(type)) {
-    return Result.succeed(type);
-  }
   if (isUserTypeName(type)) {
     const count = type.dimensions?.length ?? 0;
     return Result.succeed({
-      kind: "enum",
+      kind: type.kind ?? "enum",
       name: type.name,
       schema: type.schema ?? defaultNamespace,
       ...(count === 0 ? {} : { dimensions: count }),
     });
+  }
+  if (isUserDataType(type)) {
+    return Result.succeed(type);
   }
   if (isPseudoTypeName(type)) {
     // ADR 0057 Decision 4.2: a pseudo-type is a cast target and a signature type, not a column type.

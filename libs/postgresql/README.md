@@ -131,7 +131,7 @@ To apply those migrations, also install
   temporary table, or a view (its result columns). A missing source, an index or sequence, a column
   written twice and a second primary key are refused as PostgreSQL refuses them. The source's
   collation is not kept for a view column.
-- **Typed tables** (`CREATE TABLE … OF type`, `ALTER TABLE … OF`, `NOT OF`) parse and are refused with `NotModelledYet` until composite types exist; `OF … PARTITION BY` parses.
+- **Typed tables** (`CREATE TABLE … OF type`, `ALTER TABLE … OF`, `NOT OF`) parse and are refused with `NotModelledYet` until typed tables are modelled; `OF … PARTITION BY` parses.
 - **Column `STORAGE` and `COMPRESSION`** in `CREATE TABLE` and `ADD COLUMN`, and
   `ALTER COLUMN … SET STORAGE | SET COMPRESSION | SET STATISTICS | SET (n_distinct …) | RESET (…)`.
   They are part of the column in the model and are checked as PostgreSQL checks them (a storage the
@@ -502,6 +502,16 @@ before the statements that use it (external ones in any order). Migrations are d
 named like a table or view of its schema, or like a type of an extension in it), `ShadowedTypeName`
 (an unqualified enum named like a `pg_catalog` type), `DuplicateEnumValue`, `InvalidEnumValue` (a
 label over 63 bytes) and `UnknownEnumValue`.
+
+**Composite and shell types.** `CREATE TYPE name AS (attribute type [COLLATE c], …)` (the empty list
+included) and `CREATE TYPE name` (a shell type) are read and replayed. A composite type can be the
+type of a column, an attribute, a cast or a function signature, alone or as an array; a type must be
+declared before the statements that use it, and a shell type is not a complete type
+(`UndeclaredType`: `type "s" is only a shell`). `DROP TYPE [IF EXISTS] a, b [CASCADE | RESTRICT]`
+drops enums, composite and shell types; a column, a composite type's attribute or a function that
+uses the type is `DependentObject`, and `CASCADE` drops the columns, functions and attributes that do.
+A name that a type, a table or a view already holds is `DuplicateType`, with PostgreSQL's message.
+`generate` does not write these types yet, and `COLLATE` names are not resolved yet.
 
 `UnknownEnumValue` reports a string that PostgreSQL would read as a label and refuse: after `BEFORE`
 or `AFTER`; in a column default; in a cast to the enum or its array (`'a'::status`,

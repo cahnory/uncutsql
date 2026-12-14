@@ -117,6 +117,7 @@ import { nextvalDefault } from "./sequences.ts";
 import { externalTable, temporaryOf, temporarySchema } from "./temporary-tables.ts";
 import type { Temporaries } from "./temporary-tables.ts";
 import { firesOnlyOutsideOrigin } from "./trigger-states.ts";
+import { columnsUsingTypes } from "./type-changes.ts";
 import type { TypeStructure } from "./type-changes.ts";
 import { rewriteReferences } from "./views.ts";
 
@@ -603,8 +604,26 @@ const structureSteps = (
       return () => steps;
     }
     case "DropType": {
-      const type = relationIdentity(statement.schema, statement.name);
-      return () => [{ _tag: "TypeDropped", type }];
+      // The columns that `CASCADE` drops are those of the structure before the statement.
+      const keys = statement.types.map((item) =>
+        tableKey(relationIdentity(item.schema, item.name)),
+      );
+      const present = keys.filter(
+        (key) => state.structure.enums.has(key) || state.structure.types.has(key),
+      );
+      const columns =
+        statement.cascade === true
+          ? columnsUsingTypes(state.structure, present).map(({ column, table }): StructureStep => ({
+              _tag: "ColumnDropped",
+              column,
+              table,
+            }))
+          : [];
+      const dropped = [...new Set(present)].map((key): StructureStep => ({
+        _tag: "TypeDropped",
+        type: (state.structure.types.get(key) ?? state.structure.enums.get(key)!).identity,
+      }));
+      return () => [...columns, ...dropped];
     }
     case "AlterTable": {
       return alterSteps(statement, written as AlterTable, state);

@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 
-import { encodeError, located, make, parseError } from "@uncutsql/codec";
+import { encodeError, make, parseError } from "@uncutsql/codec";
 import type { Codec, EncodeError, ParseError } from "@uncutsql/codec";
 
 import {
@@ -18,8 +18,9 @@ import {
 } from "./create-table/clauses.ts";
 import type { Reader } from "./create-table/clauses.ts";
 import { rejectAt, tokenStart } from "./expression/members.ts";
-import { keyword, punctuation, stringValue } from "./lexical.ts";
+import { keyword, stringValue } from "./lexical.ts";
 import type { PostgresNames } from "./lexical.ts";
+import type { TypeName } from "./type-name.ts";
 
 /** `CREATE TYPE [schema.]name AS ENUM ( [ 'label' [, …] ] )` (ADR 0028 Decision 1). */
 export interface CreateEnumType {
@@ -28,6 +29,31 @@ export interface CreateEnumType {
   readonly name: string;
   readonly schema?: string;
 }
+
+/** `CREATE TYPE [schema.]name`: a shell type, which a later `CREATE TYPE` can complete. */
+export interface CreateShellType {
+  readonly _tag: "CreateShellType";
+  readonly name: string;
+  readonly schema?: string;
+}
+
+/** One attribute of a composite type: `name type [COLLATE collation]`, the name kept as written. */
+export interface CompositeAttribute {
+  readonly collation?: string;
+  readonly name: string;
+  readonly type: TypeName;
+}
+
+/** `CREATE TYPE [schema.]name AS ( [ attribute type [COLLATE collation] [, …] ] )`. */
+export interface CreateCompositeType {
+  readonly _tag: "CreateCompositeType";
+  readonly attributes: readonly CompositeAttribute[];
+  readonly name: string;
+  readonly schema?: string;
+}
+
+/** The `CREATE TYPE` statements that are read. */
+export type CreateType = CreateCompositeType | CreateEnumType | CreateShellType;
 
 /** `ALTER TYPE [schema.]name ADD VALUE 'label' [ {BEFORE | AFTER} 'label' ]`. */
 export interface AlterTypeAddValue {
@@ -67,6 +93,7 @@ const words = {
   alter: keyword("ALTER"),
   as: keyword("AS"),
   before: keyword("BEFORE"),
+  collate: keyword("COLLATE"),
   create: keyword("CREATE"),
   dropValue: phrase("DROP VALUE"),
   enum: keyword("ENUM"),
@@ -77,8 +104,6 @@ const words = {
   type: keyword("TYPE"),
   value: keyword("VALUE"),
 };
-
-const semicolon = punctuation(";");
 
 const notYet = (what: string): string => `supported syntax (${what} is not supported yet)`;
 
@@ -120,29 +145,9 @@ const encodeLabel = (label: string): Effect.Effect<string, EncodeError> =>
       : (stringValue.encode(label) as Effect.Effect<string, EncodeError>);
   });
 
-/**
- * `AS ENUM ( [ 'label' [, …] ] )` after the name of a type; the other forms of `CREATE TYPE` are
- * rejected by name.
- */
-export const readEnumDefinition = (state: Reader): Effect.Effect<readonly string[], ParseError> =>
+/** The labels of an enum, after `AS ENUM (`. */
+const readLabels = (state: Reader): Effect.Effect<readonly string[], ParseError> =>
   Effect.gen(function* () {
-    if ((yield* take(state, words.as)) === undefined) {
-      if (yield* peek(state, openParen)) {
-        return yield* rejectAt(state.cursor, notYet("a base type, CREATE TYPE … (INPUT = …),"));
-      }
-      const next = yield* tokenStart(state.cursor);
-      return yield* next.offset === next.source.length || (yield* peek(state, semicolon))
-        ? rejectAt(next, notYet("a shell type, CREATE TYPE name,"))
-        : rejectAt(next, "AS ENUM");
-    }
-    if (yield* peek(state, openParen)) {
-      return yield* rejectAt(state.cursor, notYet("a composite type, CREATE TYPE … AS (…),"));
-    }
-    if (yield* peek(state, words.range)) {
-      return yield* rejectAt(state.cursor, notYet("a range type, CREATE TYPE … AS RANGE,"));
-    }
-    yield* need(state, words.enum);
-    yield* need(state, openParen);
     const labels: string[] = [];
     if ((yield* take(state, closeParen)) === undefined) {
       do {
@@ -156,6 +161,15 @@ export const readEnumDefinition = (state: Reader): Effect.Effect<readonly string
       yield* need(state, closeParen);
     }
     return labels;
+  });
+
+/** `AS ENUM ( [ 'label' [, …] ] )` after the name of a type. */
+export const readEnumDefinition = (state: Reader): Effect.Effect<readonly string[], ParseError> =>
+  Effect.gen(function* () {
+    yield* need(state, words.as);
+    yield* need(state, words.enum);
+    yield* need(state, openParen);
+    return yield* readLabels(state);
   });
 
 export const encodeEnumDefinition = (
@@ -175,42 +189,121 @@ export const encodeEnumDefinition = (
     return `AS ENUM (${written.join(", ")})`;
   });
 
-/** Builds `CREATE TYPE … AS ENUM`. */
-export const createEnumTypeRule = (names: PostgresNames): Codec<CreateEnumType> =>
-  located(
-    "CreateEnumType",
-    make<CreateEnumType>({
-      decode: (cursor) =>
-        Effect.gen(function* () {
-          const state = reader(cursor);
-          if ((yield* take(state, words.create)) === undefined) {
-            return yield* Effect.fail(parseError(cursor, "CREATE TYPE"));
+/** The attributes of a composite type, in order. */
+const readAttributes = (
+  names: PostgresNames,
+  typeName: Codec<TypeName>,
+  state: Reader,
+): Effect.Effect<readonly CompositeAttribute[], ParseError> =>
+  Effect.gen(function* () {
+    const attributes: CompositeAttribute[] = [];
+    if ((yield* take(state, closeParen)) !== undefined) {
+      return attributes;
+    }
+    do {
+      const name = yield* need(state, names.columnId);
+      const type = yield* need(state, typeName);
+      const collation =
+        (yield* take(state, words.collate)) === undefined
+          ? undefined
+          : yield* need(state, names.columnId);
+      attributes.push({ name, type, ...(collation === undefined ? {} : { collation }) });
+    } while ((yield* take(state, comma)) !== undefined);
+    yield* need(state, closeParen);
+    return attributes;
+  });
+
+const encodeAttributes = (
+  names: PostgresNames,
+  typeName: Codec<TypeName>,
+  attributes: readonly CompositeAttribute[],
+): Effect.Effect<string, EncodeError> =>
+  Effect.gen(function* () {
+    if (!Array.isArray(attributes)) {
+      return yield* encodeError("A composite type needs an attribute list");
+    }
+    const written: string[] = [];
+    for (const attribute of attributes) {
+      const parts = [
+        yield* names.columnId.encode(attribute.name),
+        yield* typeName.encode(attribute.type),
+      ];
+      if (attribute.collation !== undefined) {
+        parts.push(`COLLATE ${yield* names.columnId.encode(attribute.collation)}`);
+      }
+      written.push(parts.join(" "));
+    }
+    return `AS (${written.join(", ")})`;
+  });
+
+/** The rules `CREATE TYPE` is built from. */
+export interface CreateTypeRules {
+  readonly names: PostgresNames;
+  readonly typeName: Codec<TypeName>;
+}
+
+/**
+ * Builds `CREATE TYPE`: a shell type, a composite type or an enum. A range or base type is
+ * rejected by name.
+ */
+export const createTypeRule = ({ names, typeName }: CreateTypeRules): Codec<CreateType> =>
+  make<CreateType>({
+    // `located` with a kind that depends on the value.
+    decode: (cursor) =>
+      Effect.gen(function* () {
+        const state = reader(cursor);
+        if ((yield* take(state, words.create)) === undefined) {
+          return yield* Effect.fail(parseError(cursor, "CREATE TYPE"));
+        }
+        if ((yield* take(state, words.type)) === undefined) {
+          return yield* rejectAt(state.cursor, "TYPE (CREATE TYPE takes no modifiers)");
+        }
+        if (yield* peek(state, words.ifNotExists)) {
+          return yield* rejectAt(
+            state.cursor,
+            "type name (PostgreSQL has no CREATE TYPE IF NOT EXISTS)",
+          );
+        }
+        const { name, schema } = yield* decodeQualifiedName(names, state);
+        const target = { name, ...(schema === undefined ? {} : { schema }) };
+        let value: CreateType;
+        if ((yield* take(state, words.as)) === undefined) {
+          if (yield* peek(state, openParen)) {
+            return yield* rejectAt(state.cursor, notYet("a base type, CREATE TYPE … (INPUT = …),"));
           }
-          if ((yield* take(state, words.type)) === undefined) {
-            return yield* rejectAt(state.cursor, "TYPE (CREATE TYPE takes no modifiers)");
-          }
-          if (yield* peek(state, words.ifNotExists)) {
-            return yield* rejectAt(
-              state.cursor,
-              "type name (PostgreSQL has no CREATE TYPE IF NOT EXISTS)",
-            );
-          }
-          const { name, schema } = yield* decodeQualifiedName(names, state);
-          const labels = yield* readEnumDefinition(state);
-          return finish(state, {
-            _tag: "CreateEnumType" as const,
-            labels,
-            name,
-            ...(schema === undefined ? {} : { schema }),
-          });
-        }),
-      encode: (value) =>
-        Effect.gen(function* () {
-          const target = yield* encodeQualifiedName(names, value);
-          return `CREATE TYPE ${target} ${yield* encodeEnumDefinition(value.labels)}`;
-        }),
-    }),
-  );
+          value = { _tag: "CreateShellType" as const, ...target };
+        } else if ((yield* take(state, openParen)) !== undefined) {
+          const attributes = yield* readAttributes(names, typeName, state);
+          value = { _tag: "CreateCompositeType" as const, attributes, ...target };
+        } else if (yield* peek(state, words.range)) {
+          return yield* rejectAt(state.cursor, notYet("a range type, CREATE TYPE … AS RANGE,"));
+        } else {
+          yield* need(state, words.enum);
+          yield* need(state, openParen);
+          const labels = yield* readLabels(state);
+          value = { _tag: "CreateEnumType" as const, labels, ...target };
+        }
+        const done = finish(state, value);
+        return {
+          ...done,
+          nodes: [
+            { children: done.nodes, end: done.next.offset, kind: value._tag, start: cursor.offset },
+          ],
+        };
+      }),
+    encode: (value) =>
+      Effect.gen(function* () {
+        const target = yield* encodeQualifiedName(names, value);
+        switch (value._tag) {
+          case "CreateShellType":
+            return `CREATE TYPE ${target}`;
+          case "CreateCompositeType":
+            return `CREATE TYPE ${target} ${yield* encodeAttributes(names, typeName, value.attributes)}`;
+          default:
+            return `CREATE TYPE ${target} ${yield* encodeEnumDefinition(value.labels)}`;
+        }
+      }),
+  });
 
 interface TypeName_ {
   readonly name: string;

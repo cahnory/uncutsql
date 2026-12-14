@@ -147,11 +147,6 @@ const rejections: readonly (readonly [string, string, string])[] = [
   ],
   ["ALTER TYPE t DROP VALUE 'a'", "DROP", "ADD VALUE (PostgreSQL cannot drop an enum value)"],
   [
-    "CREATE TYPE t AS (a int)",
-    "(",
-    "supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet)",
-  ],
-  [
     "CREATE TYPE t AS RANGE (subtype = int4)",
     "RANGE",
     "supported syntax (a range type, CREATE TYPE … AS RANGE, is not supported yet)",
@@ -160,11 +155,6 @@ const rejections: readonly (readonly [string, string, string])[] = [
     "CREATE TYPE t (INPUT = f, OUTPUT = g)",
     "(",
     "supported syntax (a base type, CREATE TYPE … (INPUT = …), is not supported yet)",
-  ],
-  [
-    "CREATE TYPE t;",
-    ";",
-    "supported syntax (a shell type, CREATE TYPE name, is not supported yet)",
   ],
   [
     "CREATE TYPE IF NOT EXISTS t AS ENUM ()",
@@ -188,11 +178,7 @@ const rejections: readonly (readonly [string, string, string])[] = [
     "t AS",
     "a schema-qualified name (an external type must be qualified)",
   ],
-  [
-    "DECLARE EXTERNAL TYPE s.t AS (a int)",
-    "(",
-    "supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet)",
-  ],
+  ["DECLARE EXTERNAL TYPE s.t AS (a int)", "(", "ENUM"],
   ["CREATE TABLE t (a status(3))", "(3)", "type name (user type names take no modifiers)"],
   [
     "CREATE TABLE t (a pg_catalog.nothing)",

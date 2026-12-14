@@ -19,7 +19,7 @@ import type { CreateSequence } from "./create-sequence.ts";
 import type { CreateTable, CreateTableAs, CreateTemporaryTable } from "./create-table/types.ts";
 import { rejectAlterTrigger } from "./create-trigger.ts";
 import type { CreateTrigger } from "./create-trigger.ts";
-import type { AlterType, CreateEnumType } from "./create-type.ts";
+import type { AlterType, CreateType } from "./create-type.ts";
 import { createViewModifiers } from "./create-view.ts";
 import type { CreateView } from "./create-view.ts";
 import { doRefusal } from "./data-statements.ts";
@@ -85,7 +85,7 @@ export type Statement =
   | Begin
   | CommentOn
   | Commit
-  | CreateEnumType
+  | CreateType
   | CreateExtension
   | CreateFunction
   | CreateIndex
@@ -189,7 +189,7 @@ export interface PostgresqlStatementMembers {
   /** `CREATE TABLE`, `CREATE TEMPORARY TABLE` and `CREATE TABLE … AS`. */
   readonly TABLE: StatementMember<CreateTable | CreateTableAs | CreateTemporaryTable>;
   readonly TRIGGER: StatementMember<CreateTrigger>;
-  readonly TYPE: StatementMember<CreateEnumType>;
+  readonly TYPE: StatementMember<CreateType>;
   readonly VIEW: StatementMember<CreateView>;
 }
 
@@ -288,7 +288,6 @@ export const postgresqlStatementMembers = (codecs: {
   readonly begin: Codec<Begin>;
   readonly commentOn: Codec<CommentOn>;
   readonly commit: Codec<Commit>;
-  readonly createEnumType: Codec<CreateEnumType>;
   readonly createExtension: Codec<CreateExtension>;
   readonly createFunction: Codec<CreateFunction>;
   readonly createIndex: Codec<CreateIndex>;
@@ -298,6 +297,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly createTableAs: Codec<CreateTableAs>;
   readonly createTemporaryTable: Codec<CreateTemporaryTable>;
   readonly createTrigger: Codec<CreateTrigger>;
+  readonly createType: Codec<CreateType>;
   readonly createView: Codec<CreateView>;
   readonly declareExternalExtension: Codec<DeclareExternalExtension>;
   readonly declareExternalFunction: Codec<DeclareExternalFunction>;
@@ -431,7 +431,11 @@ export const postgresqlStatementMembers = (codecs: {
     modifiers: ["constraint", "or", "replace"],
     tags: { CreateTrigger: true },
   },
-  TYPE: { codec: codecs.createEnumType, modifiers: [], tags: { CreateEnumType: true } },
+  TYPE: {
+    codec: codecs.createType,
+    modifiers: [],
+    tags: { CreateCompositeType: true, CreateEnumType: true, CreateShellType: true },
+  },
   VIEW: {
     codec: codecs.createView,
     // Rejected by the CREATE VIEW codec with a message naming them.

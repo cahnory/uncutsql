@@ -221,8 +221,8 @@ const enumDomain = (type: EnumDataType, enums: readonly DatabaseEnum[]): Semanti
 };
 
 /**
- * Arrays, of enums too (ADR 0028 Decision 6), and extension types (ADR 0026 Decision 4) are
- * opaque.
+ * Arrays, of enums too (ADR 0028 Decision 6), composite types (ADR 0057 Decision 5.7) and
+ * extension types (ADR 0026 Decision 4) are opaque: their columns hold `anything`.
  */
 const domainOf = (type: DataType, enums: readonly DatabaseEnum[]): SemanticValueDomain => {
   if (type.dimensions !== undefined) {

@@ -46,14 +46,7 @@ test("DROP TYPE and the ALTER TYPE renames round-trip", () => {
 });
 
 test("forms that are not read end with 'is not supported yet'", () => {
-  for (const source of [
-    "DROP TYPE IF EXISTS s",
-    "DROP TYPE s, t",
-    "DROP TYPE s CASCADE",
-    "DROP TYPE s RESTRICT",
-    "ALTER TYPE s SET SCHEMA app",
-    "ALTER TYPE s RENAME ATTRIBUTE a TO b",
-  ]) {
+  for (const source of ["ALTER TYPE s SET SCHEMA app", "ALTER TYPE s RENAME ATTRIBUTE a TO b"]) {
     const result = Effect.runSync(Effect.result(dialect.parse(source)));
     assert.ok(Result.isFailure(result), source);
     assert.match(String(result.failure), /is not supported yet/, source);
