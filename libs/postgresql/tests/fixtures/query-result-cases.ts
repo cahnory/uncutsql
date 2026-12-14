@@ -22,10 +22,13 @@ CREATE TABLE u (a integer, z varchar(9));
 CREATE TYPE pair AS (x integer, y text);
 CREATE TABLE sp (p pair, pt point, n integer);
 CREATE TABLE rg (r int4range, mr int4multirange);
+CREATE TABLE vec (bx box, ls lseg, ln line, nm name, v2 int2vector, ov oidvector);
 CREATE VIEW sv (x, y) AS SELECT a, v FROM s;
 CREATE FUNCTION two() RETURNS integer LANGUAGE sql AS 'SELECT 2';
 CREATE FUNCTION wide(integer) RETURNS numeric(10, 2) LANGUAGE sql AS 'SELECT 1.5';
-CREATE FUNCTION rows() RETURNS SETOF integer LANGUAGE sql AS 'SELECT 1';`;
+CREATE FUNCTION rows() RETURNS SETOF integer LANGUAGE sql AS 'SELECT 1';
+CREATE FUNCTION named(a integer, b integer DEFAULT 1) RETURNS bigint LANGUAGE sql AS 'SELECT 1';
+CREATE FUNCTION vsum(VARIADIC v integer[]) RETURNS integer LANGUAGE sql AS 'SELECT 1';`;
 
 /** `name:type` of each result column, `type` as `format_type` writes it, or `untyped`. */
 export interface QueryResultCase {
@@ -566,6 +569,59 @@ export const viewColumnCases: readonly QueryResultCase[] = [
     ["SELECT r.x FROM json_to_record('{\"x\": 1}') AS r (x integer, y text)", "x:integer"],
     ["SELECT r.o FROM ROWS FROM (generate_series(1, 3)) WITH ORDINALITY AS r (n, o)", "o:bigint"],
     ["SELECT g FROM s, LATERAL generate_series(1, s.i) AS g", "g:integer"],
+  ]),
+  ...group("value expressions: whole rows, subscripts, fields, calls, TREAT, rows and arrays", [
+    ["SELECT count(sp.*) AS c FROM sp", "c:bigint"],
+    ["SELECT to_json(sp.*) AS j, to_json(ROW(sp.*, 1)) AS r FROM sp", "j:json", "r:json"],
+    [
+      "SELECT bx[0] AS a, ls[1] AS b, ln[2] AS c, nm[0] AS d, v2[0] AS e, ov[0] AS f FROM vec",
+      "a:point",
+      "b:point",
+      "c:double precision",
+      'd:"char"',
+      "e:smallint",
+      "f:oid",
+    ],
+    [
+      "SELECT (SELECT ARRAY[1, 2])[1] AS x, (SELECT ia FROM s LIMIT 1)[1:2] AS y, (SELECT p FROM sp LIMIT 1).y AS z",
+      "x:integer",
+      "y:integer[]",
+      "z:text",
+    ],
+    [
+      "SELECT ARRAY[[1, 2], [3, 4]] AS m, ARRAY[[1.5]] AS n, (ARRAY[[1, 2], [3, 4]])[1][2] AS e",
+      "m:integer[]",
+      "n:numeric[]",
+      "e:integer",
+    ],
+    ["SELECT (p).* FROM sp", "x:integer", "y:text"],
+    ["SELECT (sp).n AS n, x(p) AS fx, y(p) FROM sp", "n:integer", "fx:integer", "y:text"],
+    [
+      "SELECT named(a => 1, b => 2) AS x1, named(b => 2, a => 1) AS x2, named(1, b => 2) AS x3, named(a := 3) AS x4",
+      ...[1, 2, 3, 4].map((at) => `x${at}:bigint`),
+    ],
+    [
+      "SELECT make_date(year => 2020, month => 1, day => 1) AS d, make_interval(days => 2) AS i, make_interval(1, secs => 1.5) AS j",
+      "d:date",
+      "i:interval",
+      "j:interval",
+    ],
+    [
+      "SELECT vsum(VARIADIC ARRAY[1, 2]) AS a, vsum(VARIADIC v => ARRAY[3]) AS b, vsum(1, 2) AS c, concat_ws(',', VARIADIC ARRAY['a', 'b']) AS d, jsonb_build_object(VARIADIC ARRAY['a', 'b']) AS e",
+      "a:integer",
+      "b:integer",
+      "c:integer",
+      "d:text",
+      "e:jsonb",
+    ],
+    [
+      "SELECT TREAT(i AS bigint), TREAT(t AS text) AS tt, TREAT(a AS numeric(10, 2)) AS n FROM s",
+      "int8:bigint",
+      "tt:text",
+      "n:numeric(10,2)",
+    ],
+    ["SELECT (1, 'a')::pair AS c, ROW(i, t)::pair FROM s", "c:pair", "row:pair"],
+    ["SELECT (i, t)::pair FROM s", "row:pair"],
   ]),
   ...group("USING joins and subscripts of jsonb and ranges", [
     ["SELECT j.a FROM (u AS u1 JOIN u AS u2 USING (a)) AS j", "a:integer"],

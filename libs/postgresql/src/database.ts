@@ -1615,6 +1615,14 @@ const replay = (
       declared: declaredFunctions,
       earlier: () => [...functions.values(), ...externalFunctions],
       extensions: extensionScope,
+      fieldNamed: (name) =>
+        [...types.values()].some(
+          (type) =>
+            type.kind === "composite" && attributesOf(type).some((item) => item.name === name),
+        ) ||
+        [...relations.values()].some((table) =>
+          table.columns.some((column) => column.name === name),
+        ),
       used: (fn) => uses.function(fn),
     };
     const excludeProblemsOf: TableHooks["excludeProblems"] = (item, columnTypes) => [

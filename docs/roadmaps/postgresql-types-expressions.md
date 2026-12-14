@@ -63,19 +63,19 @@ Decided 2026-12-12 (Claude, under the user's delegation for the PostgreSQL roadm
 
 ## Milestones
 
-| ID     | Owner             | Depends on     | Deliverable                                                                         | Relative effort | Status     |
-| ------ | ----------------- | -------------- | ----------------------------------------------------------------------------------- | --------------- | ---------- |
-| PGE-01 | Docs              | —              | ADR 0057 accepted, speed budget, tables roadmap hand-over checked                   | Low             | ✅ Done    |
-| PGE-02 | PostgreSQL        | PGE-01         | Type names and built-in column types                                                | Medium          | ✅ Done    |
-| PGE-03 | Core / PostgreSQL | PGE-02         | Type objects in core; composite and shell types; typed tables; setup function forms | High            | ✅ Done    |
-| PGE-04 | PostgreSQL        | PGE-01         | Lexical structure and literals                                                      | Medium          | ✅ Done    |
-| PGE-05 | PostgreSQL        | PGE-02, PGE-04 | Built-in catalog and the typing helper                                              | High            | ✅ Done    |
-| PGE-06 | PostgreSQL        | PGE-03, PGE-05 | Value expressions, operators and special-syntax functions                           | High            | ⏳ Pending |
-| PGE-07 | PostgreSQL        | PGE-06         | SQL/JSON and XML                                                                    | Medium–high     | ⏳ Pending |
-| PGE-08 | Core / PostgreSQL | PGE-03, PGE-05 | Enum, range and base types; `ALTER TYPE` and `DROP TYPE`                            | High            | ⏳ Pending |
-| PGE-09 | Core / PostgreSQL | PGE-03, PGE-05 | Domains                                                                             | High            | ⏳ Pending |
-| PGE-10 | PostgreSQL        | PGE-03         | Collations                                                                          | Medium          | ⏳ Pending |
-| PGE-11 | Harness / all     | PGE-02..10     | Rejection probes, 100%, documentation, release                                      | Medium          | ⏳ Pending |
+| ID     | Owner             | Depends on     | Deliverable                                                                         | Relative effort | Status         |
+| ------ | ----------------- | -------------- | ----------------------------------------------------------------------------------- | --------------- | -------------- |
+| PGE-01 | Docs              | —              | ADR 0057 accepted, speed budget, tables roadmap hand-over checked                   | Low             | ✅ Done        |
+| PGE-02 | PostgreSQL        | PGE-01         | Type names and built-in column types                                                | Medium          | ✅ Done        |
+| PGE-03 | Core / PostgreSQL | PGE-02         | Type objects in core; composite and shell types; typed tables; setup function forms | High            | ✅ Done        |
+| PGE-04 | PostgreSQL        | PGE-01         | Lexical structure and literals                                                      | Medium          | ✅ Done        |
+| PGE-05 | PostgreSQL        | PGE-02, PGE-04 | Built-in catalog and the typing helper                                              | High            | ✅ Done        |
+| PGE-06 | PostgreSQL        | PGE-03, PGE-05 | Value expressions, operators and special-syntax functions                           | High            | 🔄 In progress |
+| PGE-07 | PostgreSQL        | PGE-06         | SQL/JSON and XML                                                                    | Medium–high     | ⏳ Pending     |
+| PGE-08 | Core / PostgreSQL | PGE-03, PGE-05 | Enum, range and base types; `ALTER TYPE` and `DROP TYPE`                            | High            | ⏳ Pending     |
+| PGE-09 | Core / PostgreSQL | PGE-03, PGE-05 | Domains                                                                             | High            | ⏳ Pending     |
+| PGE-10 | PostgreSQL        | PGE-03         | Collations                                                                          | Medium          | ⏳ Pending     |
+| PGE-11 | Harness / all     | PGE-02..10     | Rejection probes, 100%, documentation, release                                      | Medium          | ⏳ Pending     |
 
 ```mermaid
 flowchart TD
@@ -92,6 +92,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class E1,E2,E3,E4,E5 done
+    class E6 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -188,10 +189,12 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 ### PGE-06 — Value expressions, operators and special-syntax functions
 
 - [ ] Value expressions: database-qualified and whole-row references, array subscripts and slices, subscripts on any expression, `jsonb` subscripts, field selection and expansion, `OPERATOR(schema.op)`, named and mixed notation, `VARIADIC` arguments, aggregates with `ALL`, `DISTINCT`, `ORDER BY`, `FILTER` and `WITHIN GROUP`, window calls with every frame form and `EXCLUDE`, `TREAT`, `ROW` and implicit row constructors, multidimensional `ARRAY`.
+      **Status (PGE-06-1):** every form but the aggregate and window calls and `OPERATOR(schema.op)` is covered and modelled (Value expressions: references, subscripts, fields, rows, arrays, TREAT, call notations in `libs/postgresql/DEVELOPMENT.md`; breaking: `(a, b)`, `t.*` arguments, `name => v`, `VARIADIC`, `TREAT` and `ARRAY[[…]]` now parse).
 - [ ] Every operator of the operator sections (logical and comparison, string and pattern matching with `SIMILAR TO` and regex, bit string, geometric, network, text search, JSON, array and range), each resolved by the catalog.
 - [ ] Special-syntax functions: `POSITION`, every `SUBSTRING`, `TRIM` and `OVERLAY` form, `COLLATION FOR`, `EXTRACT`, `AT TIME ZONE`, `AT LOCAL`, `OVERLAPS`, the SQL value functions with precision, `USER`, `CURRENT_ROLE`, `CURRENT_CATALOG`, `SYSTEM_USER`, `GROUPING`.
 - [ ] Subquery and row comparisons: `IN`, `ANY`, `SOME`, `ALL` over subqueries and arrays, single-row subquery comparison, row constructor comparisons, `IS [NOT] DISTINCT FROM`, `IS [NOT] NULL` on rows, composite comparisons and the `*=` family.
 - [ ] Data flow: values `Opaque`, conditions `OpaqueCondition`, window rows `opaque`, except where they reduce exactly to the existing vocabulary (Decision 3). Fit tests for a window call, a regex condition and a subscripted assignment.
+      **Status (PGE-06-1):** the subscripted-assignment fit test is in `tests/value-expressions.test.ts`; the window and regex tests remain.
 
 **Acceptance:** the coverage report shows `Value expressions`, the eleven operator sections, `Special-syntax functions` and `Subquery and row/array comparisons` covered and modelled.
 **Depends on:** PGE-03, PGE-05

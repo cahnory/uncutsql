@@ -13,7 +13,7 @@ import { querySyntax } from "./compound.ts";
 import { fromItemRule, tableReferenceRule } from "./from.ts";
 import { groupingElementRule } from "./grouping.ts";
 import { orderTermRule } from "./order-limit.ts";
-import { bareLabelRule, resultColumnRule } from "./result-columns.ts";
+import { bareLabelRule, selectColumnRule } from "./result-columns.ts";
 import { selectCoreRule } from "./select-core.ts";
 import type { CteWrite, Query } from "./types.ts";
 import { windowListRule } from "./window.ts";
@@ -43,7 +43,7 @@ export const queryRule = ({
   typeName,
   write,
 }: QueryRules): Codec<Query> => {
-  const resultColumn = resultColumnRule({
+  const resultColumn = selectColumnRule({
     bareLabel: bareLabelRule(lexicon),
     expression,
     names,

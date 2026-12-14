@@ -6,7 +6,7 @@ import { isRecord } from "@uncutsql/core/utils";
 
 import { subqueryTags } from "../codecs/expression/types.ts";
 import type { Expression } from "../codecs/expression/types.ts";
-import type { Query, ResultColumn, TableReference } from "../codecs/query/types.ts";
+import type { Query, ResultColumn, SelectColumn, TableReference } from "../codecs/query/types.ts";
 import { viewColumnRefusal, viewMergeRefusal, viewRefusal } from "./alterations.ts";
 import type { Refusal, Structure } from "./alterations.ts";
 import { builtinAggregateNames, builtinSetReturningNames } from "./builtin-functions.ts";
@@ -76,6 +76,10 @@ const notUpdatable = (state: Structure, query: Query): string | undefined => {
   if (core?.distinct) {
     return why("containing DISTINCT");
   }
+  // The columns of `(c).*` are the fields of a type: the outputs are not the ones written.
+  if (core?.columns.some((item) => item._tag === "FieldExpansion") === true) {
+    return why("containing a field expansion");
+  }
   if (core?.groupBy !== undefined) {
     return why("containing GROUP BY");
   }
@@ -125,6 +129,10 @@ const baseOf = (
   const key = tableKey(base);
   return { base, table: state.relations.get(key) ?? externalTable(state, key) };
 };
+
+/** The columns of a view that is not refused for a field expansion. */
+const plainColumns = (columns: readonly SelectColumn[]): readonly ResultColumn[] =>
+  columns.filter((item): item is ResultColumn => item._tag !== "FieldExpansion");
 
 /** The result columns of an updatable view over `from`, whose relation has `table` if a table. */
 const outputsOf = (
@@ -202,7 +210,9 @@ const viewNames = (
         : table.columns.map((column) => column.name);
     if (below !== undefined) {
       const names = renamed(below, from.columnAliases);
-      return outputsOf(view, core!.columns, from, names, table).map((output) => output.name);
+      return outputsOf(view, plainColumns(core!.columns), from, names, table).map(
+        (output) => output.name,
+      );
     }
   }
   return columnsOf(identity.schema!, identity.name);
@@ -259,7 +269,7 @@ export const viewPath = (
     table?.columns.map((column) => column.name) ?? viewNames(state, columnsOf, base) ?? [],
     from.columnAliases,
   );
-  const outputs = outputsOf(view, core.columns, from, names, table);
+  const outputs = outputsOf(view, plainColumns(core.columns), from, names, table);
   const positions: number[] = [];
   for (const column of written) {
     const found = outputs.find((output) => output.name === column);

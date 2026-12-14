@@ -191,6 +191,8 @@ export interface OutputRules {
     item: Record_,
     environment: Environment,
   ) => readonly [name: string, type: DataType | undefined] | undefined;
+  /** The columns of a field expansion `(expr).*`; `undefined`: the columns are not known. */
+  readonly expansion?: (item: Record_, environment: Environment) => Columns | undefined;
   /** The columns of a query that a relation, a CTE or a derived table reads, once complete. */
   readonly settle?: (columns: Columns) => Columns;
   /** The columns a function in `FROM` returns, before its column aliases; `undefined`: not known. */
@@ -491,6 +493,14 @@ export const outputColumns = (query: Record_, environment: Environment): Columns
         return undefined;
       }
       columns.push(...entries.flatMap((entry) => entry.columns!));
+      continue;
+    }
+    if (item["_tag"] === "FieldExpansion") {
+      const expanded = rules.expansion?.(item, inner);
+      if (expanded === undefined) {
+        return undefined;
+      }
+      columns.push(...expanded);
       continue;
     }
     const column = rules.column(item, inner);
@@ -894,7 +904,7 @@ export const visitInsertEnumLiterals = (
   const items =
     isRecord(body) && body["_tag"] === "SelectCore" ? (body["columns"] as readonly Record_[]) : [];
   // A `*` shifts the positions: only a list of expressions maps onto the target columns.
-  if (!items.some((item) => item["_tag"] === "AllColumns")) {
+  if (!items.some((item) => item["_tag"] === "AllColumns" || item["_tag"] === "FieldExpansion")) {
     for (const [at, item] of items.entries()) {
       const type = scalarEnum(target[at]?.dataType);
       if (type !== undefined && isRecord(item["expression"])) {

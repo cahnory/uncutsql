@@ -498,6 +498,9 @@ const outputList = (query: Record_, scope: Scope, columnsOf: ColumnsOf): Columns
       names.push(...entries.flatMap((entry) => entry.columns!));
       continue;
     }
+    if (item["_tag"] === "FieldExpansion") {
+      return undefined;
+    }
     names.push((item["label"] as string | undefined) ?? namingColumn(item["expression"]));
   }
   return names;

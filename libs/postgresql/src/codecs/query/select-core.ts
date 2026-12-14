@@ -26,7 +26,7 @@ import type {
   GroupingElement,
   IntoClause,
   NamedWindow,
-  ResultColumn,
+  SelectColumn,
   SelectCore,
 } from "./types.ts";
 
@@ -36,7 +36,7 @@ export interface SelectCoreRules {
   readonly from: Codec<FromItem>;
   readonly grouping: Codec<GroupingElement>;
   readonly names: PostgresNames;
-  readonly resultColumn: Codec<ResultColumn>;
+  readonly resultColumn: Codec<SelectColumn>;
   readonly windows: Codec<readonly NamedWindow[]>;
 }
 
@@ -98,7 +98,7 @@ export const selectCoreRule = ({
           if (!distinct) {
             yield* take(state, words.all);
           }
-          const columns: ResultColumn[] = [];
+          const columns: SelectColumn[] = [];
           // The list may be empty, except after DISTINCT.
           const first = distinct
             ? yield* need(state, resultColumn)

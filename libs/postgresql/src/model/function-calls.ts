@@ -65,6 +65,11 @@ export interface CallScope {
   readonly earlier: () => Iterable<DatabaseFunction>;
   /** The extensions, whose catalog functions calls reach too (ADR 0026 Decision 3). */
   readonly extensions: ExtensionScope;
+  /**
+   * Whether a declared composite type or table has a field of that name: `name(value)` may then be
+   * the field selection `(value).name`, which PostgreSQL tries before any function.
+   */
+  readonly fieldNamed?: (name: string) => boolean;
   /** Told each declared function that a call resolves to. */
   readonly used?: (fn: DatabaseFunction) => void;
 }
@@ -349,6 +354,16 @@ export const resolveCalls = <T>(
     const found = [...declared.map(declaredCandidate), ...accepted.map(extensionCandidate(schema))];
     if (found.length === 0) {
       const same = earlier.filter((fn) => fn.identity.schema === schema && fn.name === name);
+      // `a(c)` of one argument is `(c).a` when the argument has a field `a`; its typing decides.
+      if (
+        written === undefined &&
+        count === 1 &&
+        same.length === 0 &&
+        provided.length === 0 &&
+        scope.fieldNamed?.(name) === true
+      ) {
+        return call;
+      }
       const total = scope.declared.get(callName(schema, name)) ?? 0;
       const overloads = [
         ...same.map(label),

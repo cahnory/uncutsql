@@ -50,12 +50,27 @@ test("ROW(…) and ROW() round-trip as typed nodes", () => {
   assert.equal((cast.expression as RowExpression).elements.length, 2);
 });
 
-test("the implicit row (a, b) stays rejected", () => {
-  assert.ok(
-    Result.isFailure(
-      Effect.runSync(Effect.result(dialect.parse("CREATE VIEW v AS SELECT (1, 2)"))),
-    ),
-  );
+test("the implicit row (a, b) is a row with the implicit mark, typed record", () => {
+  const view = roundTrip("CREATE VIEW v AS SELECT (1, 'a'), (1, 2)::pt AS p") as unknown as {
+    query: { body: { columns: { expression: CastExpression | RowExpression }[] } };
+  };
+  const [row, cast] = view.query.body.columns.map((column) => column.expression);
+  assert.deepEqual(row, {
+    _tag: "RowExpression",
+    elements: [
+      { _tag: "NumericLiteral", value: "1" },
+      { _tag: "StringLiteral", value: "a" },
+    ],
+    implicit: true,
+  });
+  assert.equal((cast as CastExpression).expression._tag, "RowExpression");
+  const model = modelOf(setup);
+  assert.deepEqual(resultLabels("SELECT (1, 2) AS r, (1, 2)::pt AS p", model), [
+    "r:record",
+    "p:pt",
+  ]);
+  // `(a)` is a parenthesized expression, and `ROW(a)` stays explicit.
+  assert.deepEqual(resultLabels("SELECT (1) AS a, ROW(1) AS b", model), ["a:integer", "b:record"]);
 });
 
 test("ROW(…) is typed record and its composite cast is typed as the composite", () => {

@@ -557,7 +557,6 @@ test("encoding a subquery needs a query", () => {
 
 test("out-of-scope syntax is rejected", () => {
   const cases: readonly (readonly [string, RegExp])[] = [
-    ["(1, 2)", /row constructor/],
     ["ARRAY[1][1]", /end of input|;/],
     ["ANY(b)", /ANY, ALL and SOME outside/],
     ["a LIKE ANY (b)", /ANY, ALL and SOME outside/],
@@ -587,7 +586,7 @@ test("out-of-scope syntax is rejected", () => {
     ["a BETWEEN SYMMETRIC 1 AND 2", /BETWEEN SYMMETRIC/],
     ["a IS UNKNOWN", /DISTINCT FROM after IS/],
     ["nullif(a)", /two arguments/],
-    ["a.b.c.d", /at most schema.table.column/],
+    ["a.b.c.d.e", /at most database.schema.table.column/],
     ["int[] '{}'", /array type/],
   ];
   for (const [source, message] of cases) {

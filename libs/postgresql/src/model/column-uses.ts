@@ -103,7 +103,10 @@ const outputsOf = (core: Record_, scope: Scope): Outputs => {
       continue;
     }
     const expression = item["expression"] as Record_;
-    const name = (item["label"] as string | undefined) ?? namingColumn(expression);
+    const name =
+      item["_tag"] === "FieldExpansion"
+        ? undefined
+        : ((item["label"] as string | undefined) ?? namingColumn(expression));
     if (name === undefined) {
       complete = false;
       continue;
@@ -294,7 +297,9 @@ export const unresolvedNames = (
         }
         return;
       }
-      case "AllColumns": {
+      // `t.*` as an argument reads the whole row, as the star of a result column does.
+      case "AllColumns":
+      case "WholeRowReference": {
         const { entries, problem } = starItems(value, scope);
         const table = value["table"] as string | undefined;
         if (problem !== undefined) {
@@ -610,6 +615,19 @@ export const rewriteRelation = <T>(
     switch (value["_tag"]) {
       case "ColumnReference":
         return columnReference(value, scope);
+      case "WholeRowReference": {
+        // A rename of the table changes the name; a column's change leaves the row reference as is.
+        const hit = starItems(value, scope)
+          .entries.flatMap(starSides)
+          .find((entry) => reaches(rowOrigins(entry)));
+        return column === undefined &&
+          hit !== undefined &&
+          hit.schema !== undefined &&
+          hit.relation === relation &&
+          table !== undefined
+          ? { ...value, table }
+          : value;
+      }
       case "TableReference":
         return (table !== undefined || change.schema !== undefined) &&
           value["schema"] !== undefined &&
@@ -646,7 +664,9 @@ export const rewriteRelation = <T>(
             }
             const written = walk(entry, inner) as Record_;
             const before = namingColumn(entry["expression"]);
-            return entry["label"] === undefined && before !== namingColumn(written["expression"])
+            return entry["_tag"] === "ExpressionColumn" &&
+              entry["label"] === undefined &&
+              before !== namingColumn(written["expression"])
               ? [{ ...written, label: before }]
               : [written];
           });

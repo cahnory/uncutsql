@@ -1,5 +1,7 @@
-import { exactToken, keywordToken, lexemeOf, located } from "@uncutsql/codec";
-import type { Codec } from "@uncutsql/codec";
+import { Effect } from "effect";
+
+import { attempt, exactToken, keywordToken, lexemeOf, located, read } from "@uncutsql/codec";
+import type { Codec, Cursor, ParseError, Read, SourceNode } from "@uncutsql/codec";
 import { uppercaseAscii } from "@uncutsql/core/utils";
 
 import { identifierPart } from "../lexer/characters.ts";
@@ -121,3 +123,34 @@ const defaultNames = postgresNames(postgresLexicon);
 
 /** An object or column name (`ColId`) under PostgreSQL 18's key words. */
 export const identifier: Codec<string> = defaultNames.columnId;
+
+/**
+ * `a.b.*` with at most `limit` names before the star (`[[database.]schema.]table.*`), read
+ * without committing: the names and their tokens, or `undefined` when the text is not that. The
+ * first name is a `ColId`, the others labels.
+ */
+export const decodeQualifiedStar = (
+  names: PostgresNames,
+  cursor: Cursor,
+  limit: number,
+): Effect.Effect<Read<readonly string[]> | undefined, ParseError> =>
+  Effect.gen(function* () {
+    const parts: string[] = [];
+    const tokens: SourceNode[] = [];
+    let next = cursor;
+    while (parts.length < limit) {
+      const part = yield* attempt(parts.length === 0 ? names.columnId : names.columnLabel, next);
+      const separator = part && (yield* attempt(punctuation("."), part.next));
+      if (part === undefined || separator === undefined) {
+        return undefined;
+      }
+      parts.push(part.value);
+      tokens.push(...part.nodes);
+      const found = yield* attempt(operator("*"), separator.next);
+      if (found !== undefined) {
+        return read(parts, found.next, tokens);
+      }
+      next = separator.next;
+    }
+    return undefined;
+  });

@@ -11,6 +11,7 @@ import type {
   FromItem,
   Query,
   ResultColumn,
+  SelectColumn,
   SelectCore,
   TableReference,
   ValuesBody,
@@ -246,7 +247,9 @@ export const placedSource = (source: Source, namesOf: NamesOf): Placed | undefin
       if (item._tag === "ExpressionColumn") {
         return [[item.label ?? namingColumn(item.expression), qualified(item.expression)]];
       }
-      return names && (item.table === undefined || item.table === qualifier)
+      return item._tag === "AllColumns" &&
+        names &&
+        (item.table === undefined || item.table === qualifier)
         ? names.map((column) => [column, { _tag: "ColumnReference", column, table: qualifier! }])
         : undefined;
     });
@@ -302,7 +305,7 @@ export const placedQuery = (query: Query, namesOf: NamesOf): Query | undefined =
   if (!placed || query.with || groups(body)) {
     return undefined;
   }
-  const own = (item: ResultColumn) =>
+  const own = (item: SelectColumn) =>
     item._tag === "AllColumns" && (item.table === undefined || item.table === alias);
   const whole = body.columns.length === 1 && own(body.columns[0]!) && body.where === undefined;
   if (placed._tag === "Values") {
@@ -325,6 +328,9 @@ export const placedQuery = (query: Query, namesOf: NamesOf): Query | undefined =
     ...(name === undefined || name === namingColumn(expression) ? {} : { label: name }),
   });
   const columns = body.columns.flatMap((item): readonly (ResultColumn | undefined)[] => {
+    if (item._tag === "FieldExpansion") {
+      return [undefined];
+    }
     if (item._tag === "AllColumns") {
       return own(item) ? exposed.map(([name, expression]) => named(name, expression)) : [undefined];
     }

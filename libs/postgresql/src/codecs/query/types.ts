@@ -23,8 +23,20 @@ export interface ExpressionColumn {
   readonly label?: string;
 }
 
+/**
+ * `(expression).*`: the fields of a composite value, each a result column. The columns are the
+ * fields of the expression's type, which only typing knows.
+ */
+export interface FieldExpansion {
+  readonly _tag: "FieldExpansion";
+  readonly expression: Expression;
+}
+
 /** One result column of a SELECT core. */
 export type ResultColumn = AllColumns | ExpressionColumn;
+
+/** One result column of a `SELECT`: `RETURNING` has no field expansion. */
+export type SelectColumn = FieldExpansion | ResultColumn;
 
 /** `method (argument [, …]) [REPEATABLE (seed)]` after `TABLESAMPLE`; at least one argument. */
 export interface TableSample {
@@ -193,7 +205,7 @@ export interface IntoClause {
  */
 export interface SelectCore {
   readonly _tag: "SelectCore";
-  readonly columns: readonly ResultColumn[];
+  readonly columns: readonly SelectColumn[];
   readonly distinct: boolean;
   /** At least one expression when present, and then `distinct` is true. */
   readonly distinctOn?: readonly Expression[];

@@ -6,13 +6,13 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **44.7%**. Of 1856 forms, 814 are covered, 36 partial and 1006 missing; 1566 of 3989 probes parse.
+Coverage: **45.5%**. Of 1856 forms, 834 are covered, 25 partial and 997 missing; 1595 of 3989 probes parse.
 
-Modelled: **43.9%**. Of 3989 probes, 1543 are modelled, 0 refused by design, 4 not modelled yet, 18 blocked by setup and 1 defects; 2423 do not parse.
+Modelled: **44.8%**. Of 3989 probes, 1573 are modelled, 0 refused by design, 4 not modelled yet, 18 blocked by setup and 0 defects; 2394 do not parse.
 
 Rejection probes: the dialect refuses 74 of 74.
 
-Model defects: **1**, in [Value expressions](#value-expressions).
+Model defects: none.
 
 | Section | Coverage | Forms | Covered | Partial | Missing | Probes parsed | Modelled | Probes modelled | Refused by design | Not modelled yet | Blocked by setup | Defects |
 | ------- | -------- | ----- | ------- | ------- | ------- | ------------- | -------- | --------------- | ----------------- | ---------------- | ---------------- | ------- |
@@ -99,12 +99,12 @@ Model defects: **1**, in [Value expressions](#value-expressions).
 | [EXPLAIN](#explain) | 0.0% | 16 | 0 | 0 | 16 | 0 / 49 | 0.0% | 0 / 49 | 0 | 0 | 0 | 0 |
 | [LOCK and REFRESH MATERIALIZED VIEW](#lock-and-refresh-materialized-view) | 1.6% | 8 | 0 | 1 | 7 | 1 / 24 | 1.6% | 1 / 24 | 0 | 0 | 0 | 0 |
 | [Lexical structure](#lexical-structure) | 100.0% | 46 | 46 | 0 | 0 | 131 / 131 | 100.0% | 131 / 131 | 0 | 0 | 0 | 0 |
-| [Value expressions](#value-expressions) | 54.4% | 64 | 33 | 4 | 27 | 57 / 128 | 52.9% | 56 / 128 | 0 | 0 | 0 | 1 |
+| [Value expressions](#value-expressions) | 71.9% | 64 | 46 | 0 | 18 | 75 / 128 | 71.9% | 75 / 128 | 0 | 0 | 0 | 0 |
 | [Logical and comparison operators](#logical-and-comparison-operators) | 74.1% | 27 | 20 | 0 | 7 | 20 / 28 | 74.1% | 20 / 28 | 0 | 0 | 0 | 0 |
 | [Mathematical operators](#mathematical-operators) | 100.0% | 17 | 17 | 0 | 0 | 17 / 17 | 100.0% | 17 / 17 | 0 | 0 | 0 | 0 |
 | [String and pattern-matching operators](#string-and-pattern-matching-operators) | 70.8% | 24 | 17 | 0 | 7 | 21 / 38 | 70.8% | 21 / 38 | 0 | 0 | 0 | 0 |
 | [Special-syntax functions](#special-syntax-functions) | 35.3% | 34 | 10 | 4 | 20 | 20 / 77 | 35.3% | 20 / 77 | 0 | 0 | 0 | 0 |
-| [Subquery and row/array comparisons](#subquery-and-rowarray-comparisons) | 44.0% | 20 | 4 | 10 | 6 | 23 / 47 | 44.0% | 23 / 47 | 0 | 0 | 0 | 0 |
+| [Subquery and row/array comparisons](#subquery-and-rowarray-comparisons) | 63.4% | 20 | 11 | 3 | 6 | 34 / 47 | 63.4% | 34 / 47 | 0 | 0 | 0 | 0 |
 | [Bit string operators](#bit-string-operators) | 100.0% | 7 | 7 | 0 | 0 | 7 / 7 | 100.0% | 7 / 7 | 0 | 0 | 0 | 0 |
 | [Geometric operators](#geometric-operators) | 27.6% | 29 | 8 | 0 | 21 | 9 / 32 | 27.6% | 9 / 32 | 0 | 0 | 0 | 0 |
 | [Network address operators](#network-address-operators) | 72.7% | 11 | 8 | 0 | 3 | 9 / 12 | 72.7% | 9 / 12 | 0 | 0 | 0 | 0 |
@@ -114,7 +114,7 @@ Model defects: **1**, in [Value expressions](#value-expressions).
 | [XML functions and predicates](#xml-functions-and-predicates) | 7.9% | 19 | 1 | 1 | 17 | 2 / 42 | 7.9% | 2 / 42 | 0 | 0 | 0 | 0 |
 | [SQL/JSON](#sqljson) | 0.0% | 37 | 0 | 0 | 37 | 0 / 139 | 0.0% | 0 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 100.0% | 122 | 122 | 0 | 0 | 160 / 160 | 100.0% | 160 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 44.7% | 1856 | 814 | 36 | 1006 | 1566 / 3989 | 43.9% | 1543 / 3989 | 0 | 4 | 18 | 1 |
+| **All** | 45.5% | 1856 | 834 | 25 | 997 | 1595 / 3989 | 44.8% | 1573 / 3989 | 0 | 4 | 18 | 0 |
 
 ## CREATE TABLE
 
@@ -4296,8 +4296,8 @@ Model defects: **1**, in [Value expressions](#value-expressions).
 | [Column reference](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-EXPRESSIONS-COLUMN-REFS) | covered | 1 / 1 | modelled | 1 / 1 |
 | [Table-qualified column reference](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-EXPRESSIONS-COLUMN-REFS) | covered | 1 / 1 | modelled | 1 / 1 |
 | [Schema-qualified column reference](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-EXPRESSIONS-COLUMN-REFS) | covered | 1 / 1 | modelled | 1 / 1 |
-| [Database-qualified column reference](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-EXPRESSIONS-COLUMN-REFS) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [Whole-row reference table.*](https://www.postgresql.org/docs/18/sql-expressions.html#FIELD-SELECTION) | partial | 1 / 2 | partial | 1 / 2 |
+| [Database-qualified column reference](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-EXPRESSIONS-COLUMN-REFS) | covered | 1 / 1 | modelled | 1 / 1 |
+| [Whole-row reference table.*](https://www.postgresql.org/docs/18/sql-expressions.html#FIELD-SELECTION) | covered | 2 / 2 | modelled | 2 / 2 |
 | [Whole-row reference by table name](https://www.postgresql.org/docs/18/rowtypes.html#ROWTYPES-USAGE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [Array subscript](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-EXPRESSIONS-SUBSCRIPTS) | covered | 2 / 2 | modelled | 2 / 2 |
 | [Multidimensional array subscript](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-EXPRESSIONS-SUBSCRIPTS) | covered | 1 / 1 | modelled | 1 / 1 |
@@ -4309,20 +4309,20 @@ Model defects: **1**, in [Value expressions](#value-expressions).
 | [jsonb subscript](https://www.postgresql.org/docs/18/datatype-json.html#JSONB-SUBSCRIPTING) | covered | 3 / 3 | modelled | 3 / 3 |
 | [Field selection (composite).field](https://www.postgresql.org/docs/18/sql-expressions.html#FIELD-SELECTION) | covered | 2 / 2 | modelled | 2 / 2 |
 | [Field selection on a function result](https://www.postgresql.org/docs/18/sql-expressions.html#FIELD-SELECTION) | covered | 1 / 1 | modelled | 1 / 1 |
-| [Field expansion (composite).*](https://www.postgresql.org/docs/18/sql-expressions.html#FIELD-SELECTION) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [Field selection in functional notation](https://www.postgresql.org/docs/18/rowtypes.html#ROWTYPES-USAGE) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [Field expansion (composite).*](https://www.postgresql.org/docs/18/sql-expressions.html#FIELD-SELECTION) | covered | 2 / 2 | modelled | 2 / 2 |
+| [Field selection in functional notation](https://www.postgresql.org/docs/18/rowtypes.html#ROWTYPES-USAGE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [Binary operator invocation](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-EXPRESSIONS-OPERATOR-CALLS) | covered | 1 / 1 | modelled | 1 / 1 |
 | [Prefix operator invocation](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-EXPRESSIONS-OPERATOR-CALLS) | covered | 1 / 1 | modelled | 1 / 1 |
 | [OPERATOR(schema.op)](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-EXPRESSIONS-OPERATOR-CALLS) | missing | 0 / 3 | not modelled | 0 / 3 |
 | [Function call](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-EXPRESSIONS-FUNCTION-CALLS) | covered | 3 / 3 | modelled | 3 / 3 |
 | [Schema-qualified function call](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-EXPRESSIONS-FUNCTION-CALLS) | covered | 1 / 1 | modelled | 1 / 1 |
-| [Function call in named notation =>](https://www.postgresql.org/docs/18/sql-syntax-calling-funcs.html#SQL-SYNTAX-CALLING-FUNCS-NAMED) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [Function call in named notation :=](https://www.postgresql.org/docs/18/sql-syntax-calling-funcs.html#SQL-SYNTAX-CALLING-FUNCS-NAMED) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [Function call in mixed notation](https://www.postgresql.org/docs/18/sql-syntax-calling-funcs.html#SQL-SYNTAX-CALLING-FUNCS-MIXED) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [VARIADIC argument](https://www.postgresql.org/docs/18/xfunc-sql.html#XFUNC-SQL-VARIADIC-FUNCTIONS) | partial | 1 / 3 | partial | 1 / 3 |
+| [Function call in named notation =>](https://www.postgresql.org/docs/18/sql-syntax-calling-funcs.html#SQL-SYNTAX-CALLING-FUNCS-NAMED) | covered | 2 / 2 | modelled | 2 / 2 |
+| [Function call in named notation :=](https://www.postgresql.org/docs/18/sql-syntax-calling-funcs.html#SQL-SYNTAX-CALLING-FUNCS-NAMED) | covered | 1 / 1 | modelled | 1 / 1 |
+| [Function call in mixed notation](https://www.postgresql.org/docs/18/sql-syntax-calling-funcs.html#SQL-SYNTAX-CALLING-FUNCS-MIXED) | covered | 1 / 1 | modelled | 1 / 1 |
+| [VARIADIC argument](https://www.postgresql.org/docs/18/xfunc-sql.html#XFUNC-SQL-VARIADIC-FUNCTIONS) | covered | 3 / 3 | modelled | 3 / 3 |
 | [Aggregate call](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-AGGREGATES) | covered | 1 / 1 | modelled | 1 / 1 |
 | [Aggregate call with ALL](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-AGGREGATES) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [Aggregate call with DISTINCT](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-AGGREGATES) | partial | 1 / 2 | partial | 1 / 2 |
+| [Aggregate call with DISTINCT](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-AGGREGATES) | covered | 2 / 2 | modelled | 2 / 2 |
 | [Aggregate call with *](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-AGGREGATES) | covered | 1 / 1 | modelled | 1 / 1 |
 | [Aggregate call with ORDER BY](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-AGGREGATES) | missing | 0 / 5 | not modelled | 0 / 5 |
 | [Aggregate call with FILTER (WHERE …)](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-AGGREGATES) | missing | 0 / 2 | not modelled | 0 / 2 |
@@ -4343,38 +4343,27 @@ Model defects: **1**, in [Value expressions](#value-expressions).
 | [Type cast CAST(… AS type)](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-SYNTAX-TYPE-CASTS) | covered | 2 / 2 | modelled | 2 / 2 |
 | [Type cast ::](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-SYNTAX-TYPE-CASTS) | covered | 3 / 3 | modelled | 3 / 3 |
 | [Type cast in function-like syntax](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-SYNTAX-TYPE-CASTS) | covered | 2 / 2 | modelled | 2 / 2 |
-| [TREAT(… AS type)](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-SYNTAX-TYPE-CASTS) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [TREAT(… AS type)](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-SYNTAX-TYPE-CASTS) | covered | 2 / 2 | modelled | 2 / 2 |
 | [COLLATE](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-SYNTAX-COLLATE-EXPRS) | covered | 3 / 3 | modelled | 3 / 3 |
 | [Scalar subquery](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-SYNTAX-SCALAR-SUBQUERIES) | covered | 1 / 1 | modelled | 1 / 1 |
 | [Correlated scalar subquery](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-SYNTAX-SCALAR-SUBQUERIES) | covered | 1 / 1 | modelled | 1 / 1 |
-| [Subscript on a subquery](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-EXPRESSIONS-SUBSCRIPTS) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [Subscript on a subquery](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-EXPRESSIONS-SUBSCRIPTS) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ARRAY[…] constructor](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-SYNTAX-ARRAY-CONSTRUCTORS) | covered | 2 / 2 | modelled | 2 / 2 |
-| [Multidimensional ARRAY[…] constructor](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-SYNTAX-ARRAY-CONSTRUCTORS) | partial | 1 / 2 | partial | 1 / 2 |
+| [Multidimensional ARRAY[…] constructor](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-SYNTAX-ARRAY-CONSTRUCTORS) | covered | 2 / 2 | modelled | 2 / 2 |
 | [Empty ARRAY[] with a cast](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-SYNTAX-ARRAY-CONSTRUCTORS) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ARRAY(subquery) constructor](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-SYNTAX-ARRAY-CONSTRUCTORS) | covered | 1 / 1 | modelled | 1 / 1 |
 | [Array constant '{…}'](https://www.postgresql.org/docs/18/arrays.html#ARRAYS-INPUT) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ROW(…) constructor](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-SYNTAX-ROW-CONSTRUCTORS) | covered | 4 / 4 | modelled | 4 / 4 |
-| [ROW(table.*) constructor](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-SYNTAX-ROW-CONSTRUCTORS) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [Implicit row constructor (…, …)](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-SYNTAX-ROW-CONSTRUCTORS) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [ROW(table.*) constructor](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-SYNTAX-ROW-CONSTRUCTORS) | covered | 1 / 1 | modelled | 1 / 1 |
+| [Implicit row constructor (…, …)](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-SYNTAX-ROW-CONSTRUCTORS) | covered | 2 / 2 | modelled | 2 / 2 |
 | [Expression evaluation guarded by CASE](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-EXPRESS-EVAL) | covered | 1 / 1 | modelled | 1 / 1 |
 
 <details><summary>Probes not parsed yet</summary>
 
-- Database-qualified column reference: `CREATE VIEW ex_v AS SELECT uncutsql_syntax_probe.public.ex_s.f AS x FROM ex_s;`
-- Whole-row reference table.*: `CREATE VIEW ex_v AS SELECT count(ex_s.*) AS x FROM ex_s;`
-- Field expansion (composite).*: `CREATE VIEW ex_v AS SELECT (c).* FROM ex_s;`
-- Field expansion (composite).*: `CREATE VIEW ex_v AS SELECT (ex_fc()).*;`
 - OPERATOR(schema.op): `CREATE VIEW ex_v AS SELECT 3 OPERATOR(pg_catalog.+) 4 AS x;`
 - OPERATOR(schema.op): `CREATE VIEW ex_v AS SELECT OPERATOR(pg_catalog.-) 4 AS x;`
 - OPERATOR(schema.op): `CREATE VIEW ex_v AS SELECT 3 OPERATOR(*) 5 AS x;`
-- Function call in named notation =>: `CREATE VIEW ex_v AS SELECT ex_f(a => 1, b => 2) AS x FROM ex_s;`
-- Function call in named notation =>: `CREATE VIEW ex_v AS SELECT ex_f(b => 2, a => 1) AS x FROM ex_s;`
-- Function call in named notation :=: `CREATE VIEW ex_v AS SELECT ex_f(a := 3) AS x FROM ex_s;`
-- Function call in mixed notation: `CREATE VIEW ex_v AS SELECT ex_f(4, b => 5) AS x FROM ex_s;`
-- VARIADIC argument: `CREATE VIEW ex_v AS SELECT ex_fv(VARIADIC ARRAY[1, 2]) AS x FROM ex_s;`
-- VARIADIC argument: `CREATE VIEW ex_v AS SELECT ex_fv(VARIADIC v => ARRAY[3]) AS x FROM ex_s;`
 - Aggregate call with ALL: `CREATE VIEW ex_v AS SELECT sum(ALL i) AS x FROM ex_s;`
-- Aggregate call with DISTINCT: `CREATE VIEW ex_v AS SELECT count(DISTINCT (i, k)) AS x FROM ex_s;`
 - Aggregate call with ORDER BY: `CREATE VIEW ex_v AS SELECT string_agg(t, ',' ORDER BY t) AS x FROM ex_s;`
 - Aggregate call with ORDER BY: `CREATE VIEW ex_v AS SELECT array_agg(i ORDER BY k DESC, i ASC) AS x FROM ex_s;`
 - Aggregate call with ORDER BY: `CREATE VIEW ex_v AS SELECT array_agg(i ORDER BY i NULLS FIRST) AS x FROM ex_s;`
@@ -4424,19 +4413,6 @@ Model defects: **1**, in [Value expressions](#value-expressions).
 - Window frame EXCLUDE TIES: `CREATE VIEW ex_v AS SELECT sum(i) OVER (ORDER BY i GROUPS UNBOUNDED PRECEDING EXCLUDE TIES) AS x FROM ex_s;`
 - Window frame EXCLUDE NO OTHERS: `CREATE VIEW ex_v AS SELECT sum(i) OVER (ORDER BY i ROWS UNBOUNDED PRECEDING EXCLUDE NO OTHERS) AS x FROM ex_s;`
 - Window call with FILTER: `CREATE VIEW ex_v AS SELECT count(*) FILTER (WHERE i > 0) OVER (PARTITION BY k) AS x FROM ex_s;`
-- TREAT(… AS type): `CREATE VIEW ex_v AS SELECT TREAT(i AS bigint) AS x FROM ex_s;`
-- TREAT(… AS type): `CREATE VIEW ex_v AS SELECT treat(t AS text) AS x FROM ex_s;`
-- Subscript on a subquery: `CREATE VIEW ex_v AS SELECT (SELECT ARRAY[1, 2])[1] AS x;`
-- Multidimensional ARRAY[…] constructor: `CREATE VIEW ex_v AS SELECT ARRAY[[1, 2], [3, 4]] AS x;`
-- ROW(table.*) constructor: `CREATE VIEW ex_v AS SELECT to_json(ROW(ex_s.*, 1)) AS x FROM ex_s;`
-- Implicit row constructor (…, …): `CREATE VIEW ex_v AS SELECT to_json((i, t)) AS x FROM ex_s;`
-- Implicit row constructor (…, …): `CREATE VIEW ex_v AS SELECT (2, 'b')::ex_c AS x FROM ex_s;`
-
-</details>
-
-<details><summary>Model defects</summary>
-
-- Field selection in functional notation: `CREATE VIEW ex_v AS SELECT a(c) AS x FROM ex_s;` — UndeclaredFunction: Call to a with 1 argument in view public.ex_v: no earlier CREATE FUNCTION declares public.a with that arity; a is not a built-in function either
 
 </details>
 
@@ -4664,18 +4640,18 @@ Model defects: **1**, in [Value expressions](#value-expressions).
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
 | [EXISTS (subquery)](https://www.postgresql.org/docs/18/functions-subquery.html#FUNCTIONS-SUBQUERY-EXISTS) | covered | 2 / 2 | modelled | 2 / 2 |
-| [IN (subquery)](https://www.postgresql.org/docs/18/functions-subquery.html#FUNCTIONS-SUBQUERY-IN) | partial | 1 / 2 | partial | 1 / 2 |
-| [NOT IN (subquery)](https://www.postgresql.org/docs/18/functions-subquery.html#FUNCTIONS-SUBQUERY-NOTIN) | partial | 1 / 2 | partial | 1 / 2 |
-| [ANY/SOME (subquery)](https://www.postgresql.org/docs/18/functions-subquery.html#FUNCTIONS-SUBQUERY-ANY-SOME) | partial | 2 / 4 | partial | 2 / 4 |
-| [ALL (subquery)](https://www.postgresql.org/docs/18/functions-subquery.html#FUNCTIONS-SUBQUERY-ALL) | partial | 2 / 3 | partial | 2 / 3 |
-| [Single-row subquery comparison](https://www.postgresql.org/docs/18/functions-subquery.html#FUNCTIONS-SUBQUERY-SINGLE-ROW-COMP) | partial | 1 / 2 | partial | 1 / 2 |
+| [IN (subquery)](https://www.postgresql.org/docs/18/functions-subquery.html#FUNCTIONS-SUBQUERY-IN) | covered | 2 / 2 | modelled | 2 / 2 |
+| [NOT IN (subquery)](https://www.postgresql.org/docs/18/functions-subquery.html#FUNCTIONS-SUBQUERY-NOTIN) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ANY/SOME (subquery)](https://www.postgresql.org/docs/18/functions-subquery.html#FUNCTIONS-SUBQUERY-ANY-SOME) | partial | 3 / 4 | partial | 3 / 4 |
+| [ALL (subquery)](https://www.postgresql.org/docs/18/functions-subquery.html#FUNCTIONS-SUBQUERY-ALL) | covered | 3 / 3 | modelled | 3 / 3 |
+| [Single-row subquery comparison](https://www.postgresql.org/docs/18/functions-subquery.html#FUNCTIONS-SUBQUERY-SINGLE-ROW-COMP) | covered | 2 / 2 | modelled | 2 / 2 |
 | [IN (value list)](https://www.postgresql.org/docs/18/functions-comparisons.html#FUNCTIONS-COMPARISONS-IN-SCALAR) | covered | 2 / 2 | modelled | 2 / 2 |
 | [NOT IN (value list)](https://www.postgresql.org/docs/18/functions-comparisons.html#FUNCTIONS-COMPARISONS-NOT-IN) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ANY/SOME (array)](https://www.postgresql.org/docs/18/functions-comparisons.html#FUNCTIONS-COMPARISONS-ANY-SOME) | partial | 3 / 7 | partial | 3 / 7 |
 | [ALL (array)](https://www.postgresql.org/docs/18/functions-comparisons.html#FUNCTIONS-COMPARISONS-ALL) | partial | 2 / 4 | partial | 2 / 4 |
-| [Row constructor comparison](https://www.postgresql.org/docs/18/functions-comparisons.html#ROW-WISE-COMPARISON) | partial | 1 / 5 | partial | 1 / 5 |
-| [Row constructor IS [NOT] DISTINCT FROM](https://www.postgresql.org/docs/18/functions-comparisons.html#ROW-WISE-COMPARISON) | partial | 1 / 2 | partial | 1 / 2 |
-| [Row constructor IS [NOT] NULL](https://www.postgresql.org/docs/18/functions-comparisons.html#ROW-WISE-COMPARISON) | partial | 1 / 2 | partial | 1 / 2 |
+| [Row constructor comparison](https://www.postgresql.org/docs/18/functions-comparisons.html#ROW-WISE-COMPARISON) | covered | 5 / 5 | modelled | 5 / 5 |
+| [Row constructor IS [NOT] DISTINCT FROM](https://www.postgresql.org/docs/18/functions-comparisons.html#ROW-WISE-COMPARISON) | covered | 2 / 2 | modelled | 2 / 2 |
+| [Row constructor IS [NOT] NULL](https://www.postgresql.org/docs/18/functions-comparisons.html#ROW-WISE-COMPARISON) | covered | 2 / 2 | modelled | 2 / 2 |
 | [Composite type comparison](https://www.postgresql.org/docs/18/functions-comparisons.html#COMPOSITE-TYPE-COMPARISON) | covered | 3 / 3 | modelled | 3 / 3 |
 | [*= (composite binary equality)](https://www.postgresql.org/docs/18/functions-comparisons.html#COMPOSITE-TYPE-COMPARISON) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [*<> (composite binary inequality)](https://www.postgresql.org/docs/18/functions-comparisons.html#COMPOSITE-TYPE-COMPARISON) | missing | 0 / 1 | not modelled | 0 / 1 |
@@ -4686,24 +4662,13 @@ Model defects: **1**, in [Value expressions](#value-expressions).
 
 <details><summary>Probes not parsed yet</summary>
 
-- IN (subquery): `CREATE VIEW ex_v AS SELECT (i, k) IN (SELECT 1, 2) AS x FROM ex_s;`
-- NOT IN (subquery): `CREATE VIEW ex_v AS SELECT (i, k) NOT IN (SELECT 1, 2) AS x FROM ex_s;`
-- ANY/SOME (subquery): `CREATE VIEW ex_v AS SELECT (i, k) = ANY (SELECT 1, 2) AS x FROM ex_s;`
 - ANY/SOME (subquery): `CREATE VIEW ex_v AS SELECT t LIKE ANY (SELECT 'a%') AS x FROM ex_s;`
-- ALL (subquery): `CREATE VIEW ex_v AS SELECT (i, k) <> ALL (SELECT 1, 2) AS x FROM ex_s;`
-- Single-row subquery comparison: `CREATE VIEW ex_v AS SELECT (i, k) = (SELECT 1, 2) AS x FROM ex_s;`
 - ANY/SOME (array): `CREATE VIEW ex_v AS SELECT t LIKE ANY (ARRAY['a%', 'b%']) AS x FROM ex_s;`
 - ANY/SOME (array): `CREATE VIEW ex_v AS SELECT t NOT ILIKE ANY (ARRAY['a%']) AS x FROM ex_s;`
 - ANY/SOME (array): `CREATE VIEW ex_v AS SELECT t ~ ANY (ARRAY['^a']) AS x FROM ex_s;`
 - ANY/SOME (array): `CREATE VIEW ex_v AS SELECT i OPERATOR(pg_catalog.=) ANY (a) AS x FROM ex_s;`
 - ALL (array): `CREATE VIEW ex_v AS SELECT t NOT LIKE ALL (ARRAY['a%']) AS x FROM ex_s;`
 - ALL (array): `CREATE VIEW ex_v AS SELECT t ILIKE ALL (ARRAY['%a%']) AS x FROM ex_s;`
-- Row constructor comparison: `CREATE VIEW ex_v AS SELECT (i, k) = (1, 2) AS x FROM ex_s;`
-- Row constructor comparison: `CREATE VIEW ex_v AS SELECT (i, k) < (1, 2) AS x FROM ex_s;`
-- Row constructor comparison: `CREATE VIEW ex_v AS SELECT (i, k) >= (1, 2) AS x FROM ex_s;`
-- Row constructor comparison: `CREATE VIEW ex_v AS SELECT (i, t, k) <= (1, 'a', 2) AS x FROM ex_s;`
-- Row constructor IS [NOT] DISTINCT FROM: `CREATE VIEW ex_v AS SELECT (i, k) IS DISTINCT FROM (1, 2) AS x FROM ex_s;`
-- Row constructor IS [NOT] NULL: `CREATE VIEW ex_v AS SELECT (i, k) IS NOT NULL AS x FROM ex_s;`
 - *= (composite binary equality): `CREATE VIEW ex_v AS SELECT c *= c AS x FROM ex_s;`
 - *<> (composite binary inequality): `CREATE VIEW ex_v AS SELECT c *<> c AS x FROM ex_s;`
 - *< (composite binary less than): `CREATE VIEW ex_v AS SELECT c *< c AS x FROM ex_s;`

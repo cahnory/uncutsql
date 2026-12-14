@@ -20,7 +20,13 @@ import type {
 import type { Insert, QueryStatement } from "../codecs/session-data.ts";
 import { isRegclass, typeNames } from "../codecs/type-name.ts";
 import type { CastTypeName } from "../codecs/type-name.ts";
-import { isCompositeDataType, isEnumDataType, isUserDataType, toDataType } from "./data-type.ts";
+import {
+  dataTypeLabel,
+  isCompositeDataType,
+  isEnumDataType,
+  isUserDataType,
+  toDataType,
+} from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
 import { columnType, modelRelation, outputColumns } from "./enum-literals.ts";
 import type { Columns, Environment, OutputRules, Record_ } from "./enum-literals.ts";
@@ -37,7 +43,7 @@ import {
   operatorResult,
   typeNamed,
 } from "./type-resolution.ts";
-import type { CallCandidate, Typed } from "./type-resolution.ts";
+import type { ArgumentLabel, CallCandidate, Typed } from "./type-resolution.ts";
 import { attributesOf } from "./types.ts";
 import { resolveQuery } from "./views.ts";
 
@@ -190,6 +196,10 @@ export const figure = (
     case "SubscriptExpression": {
       return figure(expression.expression);
     }
+    case "TreatExpression": {
+      // `TREAT(x AS type)` is a call of the function named after the type.
+      return [typeColumnName(expression.type), 2];
+    }
     case "FieldSelection": {
       return [expression.field, 2];
     }
@@ -212,7 +222,7 @@ export const figure = (
       return ["array", 1];
     }
     case "RowExpression": {
-      return ["row", 1];
+      return ["row", 2];
     }
     case "ExistsExpression": {
       return ["exists", 1];
@@ -268,6 +278,17 @@ export interface ExpressionProblem {
 }
 
 /** The built-in types without a subscript handler: `cannot subscript type …` (42804). */
+/** The element types of the types that subscript without being arrays (`typsubscript`). */
+const subscripted: Readonly<Record<string, DataType>> = {
+  box: named("point"),
+  int2vector: named("smallint"),
+  line: named("double precision"),
+  lseg: named("point"),
+  name: named('"char"'),
+  oidvector: named("oid"),
+  point: named("double precision"),
+};
+
 const unsubscriptable: readonly string[] = [
   ...numerics,
   ...strings,
@@ -311,6 +332,32 @@ const resultRules = (
     extensionObjects(structure).map((extension) => [extension.name, extension]),
   );
 
+  /**
+   * The type of `field` of a composite type: `null` when the type has no such field, `undefined`
+   * when `base` is not composite or its fields are not known.
+   */
+  const fieldOf = (
+    base: DataType,
+    field: string,
+    env: Environment,
+  ): { readonly type: Typed } | null | undefined => {
+    const fields = fieldsOf(base, env);
+    const found = fields?.find(([name]) => name === field);
+    return fields === undefined ? undefined : found === undefined ? null : { type: found[1] };
+  };
+
+  /** The fields of a composite type, a table's or a view's row type included. */
+  const fieldsOf = (base: DataType, env: Environment): Columns | undefined => {
+    if (!isCompositeDataType(base) || base.dimensions !== undefined) {
+      return undefined;
+    }
+    const declared = types.get(tableKey(relationIdentity(base.schema, base.name)));
+    if (declared !== undefined) {
+      return attributesOf(declared).map((item) => [item.name, item.type] as const);
+    }
+    return base.schema === undefined ? undefined : env.relation(base.schema, base.name);
+  };
+
   /** The model's functions named `name` that a call can reach, as candidates of its resolution. */
   const callResult = (
     call: Extract<Expression, { _tag: "FunctionCall" }>,
@@ -320,7 +367,19 @@ const resultRules = (
     if (call.arguments === "*" && name !== "count") {
       return undefined;
     }
-    const args = call.arguments === "*" ? [] : call.arguments;
+    const written = call.arguments === "*" ? [] : call.arguments;
+    // `name => value` and `VARIADIC value` label their argument; the value is what is typed.
+    const labels = written.map((argument): ArgumentLabel =>
+      argument._tag === "CallArgument"
+        ? {
+            ...(argument.name === undefined ? {} : { name: argument.name }),
+            ...(argument.variadic === true ? { variadic: true } : {}),
+          }
+        : {},
+    );
+    const args = written.map((argument) =>
+      argument._tag === "CallArgument" ? argument.value : argument,
+    );
     const where = schema ?? defaultNamespace;
     const declared = functions
       .filter((fn) => fn.name === name && fn.identity.schema === where)
@@ -334,6 +393,9 @@ const resultRules = (
         ).filter((argument) => argument["mode"] !== "out" && argument["mode"] !== "table");
         return {
           defaults: inputs.filter((argument) => argument["default"] !== undefined).length,
+          names: inputs.map((argument) =>
+            typeof argument["name"] === "string" ? argument["name"] : undefined,
+          ),
           parameters: inputs.map((argument) => {
             const type = argument["type"];
             return argument["mode"] === "variadic" ||
@@ -361,6 +423,12 @@ const resultRules = (
           ]
         : [];
     });
+    // A single argument of composite type selects the field of that name first (`a(c)` is `(c).a`).
+    const first = args.length === 1 && schema === undefined ? typeOf(args[0]!, env) : undefined;
+    const field = first === undefined ? undefined : fieldOf(resolved(first)!, name, env);
+    if (field !== undefined && field !== null && written[0]!._tag !== "CallArgument") {
+      return field.type;
+    }
     const types = args.map((argument) => typeOf(argument, env));
     const result = functionResult(
       {
@@ -372,11 +440,14 @@ const resultRules = (
       },
       types,
       problem,
+      labels,
     );
     // `type(value)`, when no function of that name matches, casts.
     return (
       result ??
-      (args.length === 1 && (schema === undefined || schema === "pg_catalog")
+      (args.length === 1 &&
+      written[0]!._tag !== "CallArgument" &&
+      (schema === undefined || schema === "pg_catalog")
         ? typeNamed(name)
         : undefined)
     );
@@ -434,8 +505,9 @@ const resultRules = (
           // A slice keeps the array type; an element is its element type, whatever the depth.
           return slice ? base : withoutDimensions(base);
         }
-        if (plain(base, ["point"])) {
-          return slice ? undefined : named("double precision");
+        const element = Object.keys(subscripted).find((name) => plain(base, [name]));
+        if (element !== undefined) {
+          return slice ? undefined : subscripted[element];
         }
         if (plain(base, ["jsonb"])) {
           return slice ? undefined : base;
@@ -462,22 +534,52 @@ const resultRules = (
           }
         }
         const base = resolved(typeOf(expression.expression, env));
-        if (base === undefined || !isCompositeDataType(base) || base.dimensions !== undefined) {
-          return undefined;
-        }
-        const declared = types.get(tableKey(relationIdentity(base.schema, base.name)));
-        if (declared === undefined) {
-          return undefined;
-        }
-        const attribute = attributesOf(declared).find((item) => item.name === expression.field);
-        if (attribute === undefined) {
+        const found = base === undefined ? undefined : fieldOf(base, expression.field, env);
+        if (found === null) {
           problem({
             code: "UndeclaredColumn",
-            message: `column ${JSON.stringify(expression.field)} not found in data type ${base.name}`,
+            message: `column ${JSON.stringify(expression.field)} not found in data type ${base!.name}`,
           });
           return undefined;
         }
-        return attribute.type;
+        return found?.type;
+      }
+      case "WholeRowReference": {
+        // The row type of the table the name stands for in the innermost level that has it.
+        for (const level of env.levels ?? []) {
+          const entries = level.filter(
+            (entry) =>
+              entry.name === expression.table &&
+              (expression.schema === undefined || entry.schema === expression.schema),
+          );
+          if (entries.length > 0) {
+            return entries.length === 1 ? entries[0]!.row : undefined;
+          }
+        }
+        return undefined;
+      }
+      case "TreatExpression": {
+        // A call of the function named after the type, which has no modifiers or dimensions: it
+        // resolves as the explicit cast does.
+        const type =
+          isRegclass(expression.type) || expression.type.dimensions !== undefined
+            ? undefined
+            : toDataType(expression.type);
+        if (type === undefined || !Result.isSuccess(type)) {
+          return undefined;
+        }
+        const target = bare(type.success);
+        const from = typeOf(expression.expression, env);
+        const refusal = castRefusal(from, target);
+        if (refusal !== undefined) {
+          problem(refusal);
+        }
+        // An operand of the type itself is returned as it is, modifiers included.
+        return from !== undefined &&
+          from !== literal &&
+          dataTypeLabel(bare(from)) === dataTypeLabel(target)
+          ? from
+          : target;
       }
       case "CollateExpression": {
         return resolved(typeOf(expression.expression, env));
@@ -644,6 +746,11 @@ const resultRules = (
         (item["label"] as string | undefined) ?? figure(expression)[0] ?? "?column?",
         typeOf(expression, env),
       ];
+    },
+    expansion: (item, env) => {
+      const base = resolved(typeOf(item["expression"] as Expression, env));
+      const fields = base === undefined ? undefined : fieldsOf(base, env);
+      return fields?.map(([name, type]) => [name, type]);
     },
     settle: (columns) => columns.map(([name, type]) => [name, resolved(type)]),
     tableFunction: (item, env) => {

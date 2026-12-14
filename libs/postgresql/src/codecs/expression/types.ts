@@ -47,12 +47,29 @@ export interface TypedLiteral {
   readonly value: string;
 }
 
-/** `column`, `table.column` or `schema.table.column`. `schema` requires `table`. */
+/**
+ * `column`, `table.column`, `schema.table.column` or `database.schema.table.column`. `schema`
+ * requires `table`, and `database` requires `schema`. The database is recorded as written and not
+ * checked (ADR 0057 planning decision D9).
+ */
 export interface ColumnReference {
   readonly _tag: "ColumnReference";
   readonly column: string;
+  readonly database?: string;
   readonly schema?: string;
   readonly table?: string;
+}
+
+/**
+ * `table.*`, `schema.table.*` or `database.schema.table.*` as an argument of a function call or an
+ * element of a row constructor: the whole row of the table, typed as its row type. In a result
+ * column the same text is `AllColumns`.
+ */
+export interface WholeRowReference {
+  readonly _tag: "WholeRowReference";
+  readonly database?: string;
+  readonly schema?: string;
+  readonly table: string;
 }
 
 /** `$n`: a positional parameter, read in a SQL-standard function body and in `PREPARE`. */
@@ -84,6 +101,20 @@ export interface FieldSelection {
   readonly _tag: "FieldSelection";
   readonly expression: Expression;
   readonly field: string;
+}
+
+/**
+ * An argument written `name => value` (`name := value` reads the same), `VARIADIC value` or
+ * `VARIADIC name => value`. A plain argument is its expression, not this node; only the arguments
+ * of a call hold it.
+ */
+export interface CallArgument {
+  readonly _tag: "CallArgument";
+  /** The parameter the argument names; absent for `VARIADIC value`. */
+  readonly name?: string;
+  readonly value: Expression;
+  /** `VARIADIC`: the value is the array of the variadic parameter. */
+  readonly variadic?: true;
 }
 
 /** `[schema.]name(args)`, `name(*)` or `name(DISTINCT args)`. */
@@ -234,19 +265,33 @@ export interface CollateExpression {
   readonly schema?: string;
 }
 
-/** `ARRAY[…]`. */
+/**
+ * `ARRAY[…]`. A multidimensional constructor nests arrays written without the key word:
+ * `ARRAY[[1, 2], [3, 4]]` holds two `nested` arrays, and all the elements are nested or none is.
+ */
 export interface ArrayExpression {
   readonly _tag: "ArrayExpression";
   readonly elements: readonly Expression[];
+  /** An element array of a multidimensional constructor, written `[…]`. */
+  readonly nested?: true;
+}
+
+/** `TREAT(expression AS type)`: a call of the function that PostgreSQL names after the type. */
+export interface TreatExpression {
+  readonly _tag: "TreatExpression";
+  readonly expression: Expression;
+  readonly type: CastTypeName;
 }
 
 /**
- * `ROW(expression, …)` and `ROW()`: the explicit row constructor (ADR 0057 planning decision D1).
- * The implicit `(a, b)` form is not this node.
+ * `ROW(expression, …)` and `ROW()`: the explicit row constructor (ADR 0057 planning decision D1),
+ * and the implicit `(a, b)` form, which has at least two elements.
  */
 export interface RowExpression {
   readonly _tag: "RowExpression";
   readonly elements: readonly Expression[];
+  /** Written `(a, b)` without `ROW`. */
+  readonly implicit?: true;
 }
 
 /** `(query)`: a scalar subquery. */
@@ -319,6 +364,7 @@ export type Expression =
   | BinaryExpression
   | BitStringLiteral
   | BooleanLiteral
+  | CallArgument
   | CaseExpression
   | CastExpression
   | CollateExpression
@@ -345,5 +391,7 @@ export type Expression =
   | SqlValueFunction
   | StringLiteral
   | SubscriptExpression
+  | TreatExpression
   | TypedLiteral
-  | UnaryExpression;
+  | UnaryExpression
+  | WholeRowReference;

@@ -692,7 +692,8 @@ const comparesAsKey = (
       );
     }
     // The result has the written type, whatever the operand reads.
-    case "CastExpression": {
+    case "CastExpression":
+    case "TreatExpression": {
       return (
         typed(dataTypeOf(node.type)) && comparesAsKey(node.expression, key, matched, scope, true)
       );
@@ -714,7 +715,8 @@ const comparesAsKey = (
       return false;
     }
     // A record compares field by field: it is not a key value, whatever its fields read.
-    case "RowExpression": {
+    case "RowExpression":
+    case "WholeRowReference": {
       return false;
     }
     // A selected element or field is not the operand's value, and a parameter is no row's.

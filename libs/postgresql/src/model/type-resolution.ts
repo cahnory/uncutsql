@@ -684,12 +684,72 @@ export const nullifResult = (left: Typed, right: Typed): Typed => {
 /** A function the model holds, as a candidate of a call. */
 export interface CallCandidate<Value> {
   readonly defaults: number;
+  /** The names of the input parameters, `undefined` for one without a name. */
+  readonly names?: readonly (string | undefined)[];
   /** The input parameter types as `DataType`s; `undefined` for one the model cannot give. */
   readonly parameters: readonly (DataType | "any" | undefined)[];
   readonly result: DataType | undefined;
   readonly value: Value;
   readonly variadic?: boolean;
 }
+
+/** How an argument of a call is written when it is not a plain positional one. */
+export interface ArgumentLabel {
+  /** `name => value`. */
+  readonly name?: string;
+  /** `VARIADIC value`. */
+  readonly variadic?: boolean;
+}
+
+/**
+ * The parameter types of a function in the order of a call written with names or `VARIADIC`
+ * (`MatchNamedCall`): leading arguments are positional, the rest name their parameter, each
+ * parameter is given once, and a parameter left out has a default. `VARIADIC` binds the last
+ * parameter, which only a variadic function has. `undefined` when the function does not match.
+ */
+const aligned = (
+  params: readonly string[],
+  names: readonly (string | undefined)[],
+  defaults: number,
+  variadic: boolean,
+  labels: readonly ArgumentLabel[],
+): readonly string[] | undefined => {
+  if (labels.length > params.length) {
+    return undefined;
+  }
+  const bound = new Set<number>();
+  const order: number[] = [];
+  let named = false;
+  for (const [at, label] of labels.entries()) {
+    let index = at;
+    if (label.name !== undefined) {
+      named = true;
+      index = names.indexOf(label.name);
+    } else if (named) {
+      return undefined;
+    }
+    if (index < 0 || bound.has(index)) {
+      return undefined;
+    }
+    bound.add(index);
+    order.push(index);
+  }
+  if (params.some((_, at) => !bound.has(at) && at < params.length - defaults)) {
+    return undefined;
+  }
+  const marked = labels.some((label) => label.variadic === true);
+  if (marked && (!variadic || order.at(-1) !== params.length - 1)) {
+    return undefined;
+  }
+  return order.map((index) => params[index]!);
+};
+
+/** The names of the input parameters of a catalog function, in order. */
+const inputNames = (fn: BuiltinFunction): readonly (string | undefined)[] =>
+  fn.allArgumentTypes.flatMap((_, at) => {
+    const mode = fn.argumentModes[at] ?? "in";
+    return mode === "out" || mode === "table" ? [] : [fn.argumentNames[at] || undefined];
+  });
 
 const expand = (
   params: readonly string[],
@@ -765,11 +825,29 @@ export const functionResult = (
   extras: Extras,
   args: readonly Typed[],
   refuse?: (refusal: Refusal) => void,
+  labels?: readonly ArgumentLabel[],
 ): Typed => {
   const count = args.length;
+  // A call with names or `VARIADIC` takes no variadic expansion and binds by name.
+  const labeled = labels?.some((label) => label.name !== undefined || label.variadic === true);
   const catalog = extras.catalog
     ? builtinFunctions().flatMap((fn) => {
-        const candidate = fn.name === extras.name ? catalogCall(fn, count) : undefined;
+        if (fn.name !== extras.name) {
+          return [];
+        }
+        if (labeled === true) {
+          const params = aligned(
+            fn.argumentTypes,
+            inputNames(fn),
+            fn.defaults,
+            fn.variadic !== undefined,
+            labels!,
+          );
+          return params === undefined || fn.kind === "procedure"
+            ? []
+            : [{ params, result: fn.result, value: fn } as Candidate<unknown>];
+        }
+        const candidate = catalogCall(fn, count);
         return candidate ? [candidate as Candidate<unknown>] : [];
       })
     : [];
@@ -777,7 +855,10 @@ export const functionResult = (
     const params = fn.parameters.map((parameter) =>
       parameter === undefined ? "any" : parameter === "any" ? "any" : tyOf(parameter),
     );
-    const expanded = expand(params, fn.defaults, fn.variadic ? "any" : undefined, count);
+    const expanded =
+      labeled === true
+        ? aligned(params, fn.names ?? [], fn.defaults, fn.variadic === true, labels!)
+        : expand(params, fn.defaults, fn.variadic ? "any" : undefined, count);
     return expanded === undefined
       ? []
       : [
@@ -805,7 +886,8 @@ export const functionResult = (
   );
   const named =
     (extras.catalog && builtinFunctions().some((fn) => fn.name === extras.name)) ||
-    declared.length > 0;
+    // The arity of an unlabeled call is checked before, with its own message.
+    (labeled === true ? extras.declared.length : declared.length) > 0;
   // A declared parameter of a type the dialect does not know may accept more than it says.
   const known = extras.declared.every((fn) =>
     fn.parameters.every(
@@ -825,7 +907,13 @@ export const functionResult = (
       [...catalog, ...shadowed],
       tys,
       "function",
-      `${extras.schema === undefined ? "" : `${extras.schema}.`}${extras.name}(${tys.map((ty) => (ty === "?" ? ty : showTy(ty))).join(", ")})`,
+      `${extras.schema === undefined ? "" : `${extras.schema}.`}${extras.name}(${tys
+        .map((ty, at) => {
+          const label = labels?.[at];
+          const shown = ty === "?" ? ty : showTy(ty);
+          return `${label?.variadic === true ? "VARIADIC " : ""}${label?.name === undefined ? "" : `${label.name} => `}${shown}`;
+        })
+        .join(", ")})`,
     );
     if (refusal !== undefined) {
       refuse(refusal);
