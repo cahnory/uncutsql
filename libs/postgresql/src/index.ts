@@ -224,6 +224,8 @@ export type {
   Commit,
   Insert,
   LockTable,
+  Preparable,
+  Prepare,
   QueryStatement,
   SequencePositionCopy,
 } from "./codecs/session-data.ts";
@@ -340,6 +342,7 @@ export type {
   ExistsExpression,
   Expression,
   ExpressionNode,
+  FieldSelection,
   FunctionCall,
   InExpression,
   InSubquery,
@@ -349,6 +352,7 @@ export type {
   NotExpression,
   NullLiteral,
   NumericLiteral,
+  ParameterReference,
   PatternExpression,
   QuantifiedComparison,
   QuantifiedOperator,
@@ -358,6 +362,8 @@ export type {
   ScalarSubquery,
   SqlValueFunction,
   StringLiteral,
+  Subscript,
+  SubscriptExpression,
   TypedLiteral,
   UnaryExpression,
 } from "./codecs/expression/types.ts";

@@ -197,6 +197,8 @@ export interface Environment {
   readonly ctes: ReadonlyMap<string, Columns | undefined>;
   /** The relations in scope, innermost first; absent where comparisons are not typed. */
   readonly levels?: readonly (readonly Entry[])[];
+  /** The types of `$1`, `$2`, …; a parameter past the list, or `undefined` in it, is untyped. */
+  readonly parameters?: readonly (DataType | undefined)[];
   /** The columns of a table or view of the model, by schema and name. */
   readonly relation: (schema: string, name: string) => Columns | undefined;
   /** Absent: {@link enumRules}. */

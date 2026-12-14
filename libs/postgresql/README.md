@@ -336,6 +336,12 @@ To apply those migrations, also install
   `generate` and `rebase` refuse an authored write whose value can never fit its column, such as a
   string longer than its `varchar(n)`, or may be altered without an error, such as a `varchar(255)`
   written into a `varchar(50)`; write the conversion with `CAST` to accept it.
+  `PREPARE name [(type, …)] AS statement` (a query or an `INSERT`, `UPDATE`, `DELETE` or
+  `MERGE`) checks the names of its statement and has no other effect; `$n` is read only there and
+  in a SQL-standard function body, and is refused elsewhere with PostgreSQL's `there is no parameter $n`.
+  Array subscripts and slices (`a[1]`, `a[1:2]`, `m[1][2]`) and composite field selection
+  (`(expr).field`) are read and typed; a subscript of a type that has none or a field the composite
+  type lacks is refused with PostgreSQL's message. `PREPARE` is not run by the migration runner.
 
 - **Queries** (`SELECT`, with or without a select list or `FROM`; `VALUES`; `TABLE [ONLY] t`; set
   operations and parenthesized queries), in the forms of view queries below. They change nothing: the

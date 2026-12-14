@@ -187,7 +187,7 @@ test("a sequence cannot have triggers, and long names are refused", () => {
   );
 });
 
-test("a subquery in WHEN is refused, and a parameter does not parse", () => {
+test("a subquery in WHEN is refused, and so is a parameter", () => {
   const statements = parse(
     `${table} CREATE TRIGGER x BEFORE INSERT ON t FOR ROW WHEN (new.a > 0) EXECUTE FUNCTION f();`,
   );
@@ -202,15 +202,12 @@ test("a subquery in WHEN is refused, and a parameter does not parse", () => {
     ]).map((item) => item.message),
     ["Trigger x on public.t: a subquery cannot be used in WHEN"],
   );
-  const parsed = run(
-    Effect.result(
-      documents.decode(
-        "CREATE TRIGGER x BEFORE INSERT ON t FOR ROW WHEN ($1) EXECUTE FUNCTION f();",
-      ),
-    ),
+  assert.deepEqual(
+    diagnostics(
+      parse(`${table} CREATE TRIGGER x BEFORE INSERT ON t FOR ROW WHEN ($1) EXECUTE FUNCTION f();`),
+    ).map((item) => item.message),
+    ["there is no parameter $1"],
   );
-  assert.ok(Result.isFailure(parsed));
-  assert.match(parsed.failure.message, /positional parameters/);
 });
 
 test("DuplicateTrigger accepts an identical OR REPLACE; two tables can share a name", () => {

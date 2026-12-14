@@ -25,6 +25,7 @@ import {
   numberValue,
   operator,
   operatorOf,
+  parameterValue,
   punctuation,
   stringValue,
 } from "../lexical.ts";
@@ -66,6 +67,7 @@ import type {
   DistinctExpression,
   ExistsExpression,
   Expression,
+  FieldSelection,
   FunctionCall,
   InExpression,
   InSubquery,
@@ -75,6 +77,7 @@ import type {
   NotExpression,
   NullLiteral,
   NumericLiteral,
+  ParameterReference,
   PatternExpression,
   QuantifiedComparison,
   QuantifiedOperator,
@@ -84,6 +87,8 @@ import type {
   ScalarSubquery,
   SqlValueFunction,
   StringLiteral,
+  Subscript,
+  SubscriptExpression,
   TypedLiteral,
   UnaryExpression,
 } from "./types.ts";
@@ -111,6 +116,7 @@ export interface PostgresqlExpressionMembers {
   readonly ColumnReference: ExpressionMember<ColumnReference, Expression>;
   readonly ConditionalExpression: ExpressionMember<ConditionalExpression, Expression>;
   readonly DistinctExpression: InfixMember<DistinctExpression, Expression>;
+  readonly FieldSelection: ExpressionMember<FieldSelection, Expression>;
   readonly FunctionCall: ExpressionMember<FunctionCall, Expression>;
   readonly InExpression: InfixMember<InExpression, Expression>;
   readonly IsExpression: InfixMember<IsExpression, Expression>;
@@ -119,11 +125,13 @@ export interface PostgresqlExpressionMembers {
   readonly NotExpression: ExpressionMember<NotExpression, Expression>;
   readonly NullLiteral: ExpressionMember<NullLiteral, Expression>;
   readonly NumericLiteral: ExpressionMember<NumericLiteral, Expression>;
+  readonly ParameterReference: ExpressionMember<ParameterReference, Expression>;
   readonly ParenthesizedExpression: ExpressionForm<Expression>;
   readonly PatternExpression: InfixMember<PatternExpression, Expression>;
   readonly RowExpression: ExpressionMember<RowExpression, Expression>;
   readonly SqlValueFunction: ExpressionMember<SqlValueFunction, Expression>;
   readonly StringLiteral: ExpressionMember<StringLiteral, Expression>;
+  readonly SubscriptExpression: ExpressionMember<SubscriptExpression, Expression>;
   readonly TypedLiteral: ExpressionMember<TypedLiteral, Expression>;
   readonly UnaryExpression: ExpressionMember<UnaryExpression, Expression>;
 }
@@ -632,6 +640,183 @@ export const postgresqlExpressionMembers = (
     operands.set(level + 1, at(level + 1));
   }
   const operandAt = (level: number): Codec<Expression> => operands.get(level) ?? expression;
+  const colon = punctuation(":");
+
+  /** One `[…]` after its bracket: an element, or a slice with either bound left out. */
+  const subscriptBody = (cursor: Cursor): Effect.Effect<Read<Subscript>, ParseError> =>
+    Effect.gen(function* () {
+      const nodes: SourceNode[] = [];
+      let next = cursor;
+      let lower: Expression | undefined;
+      if ((yield* attempt(colon, next)) === undefined) {
+        const bound = yield* expect(expression, next);
+        lower = bound.value;
+        nodes.push(...bound.nodes);
+        next = bound.next;
+      }
+      const separator = yield* attempt(colon, next);
+      if (separator === undefined) {
+        return read({ index: lower!, kind: "index" as const }, next, nodes);
+      }
+      next = separator.next;
+      let upper: Expression | undefined;
+      if ((yield* attempt(closeBracket, next)) === undefined) {
+        const bound = yield* expect(expression, next);
+        upper = bound.value;
+        nodes.push(...bound.nodes);
+        next = bound.next;
+      }
+      return read(
+        {
+          kind: "slice" as const,
+          ...(lower === undefined ? {} : { lower }),
+          ...(upper === undefined ? {} : { upper }),
+        },
+        next,
+        nodes,
+      );
+    });
+
+  /**
+   * The subscripts and field selections that follow a column, a parameter or a parenthesized
+   * expression (PostgreSQL's `opt_indirection`); `.*` is left unread. A run of `[…]` is one node,
+   * and one slice makes every subscript of the run a slice.
+   */
+  const indirection = (
+    start: Cursor,
+    first: Read<Expression>,
+  ): Effect.Effect<Read<Expression>, ParseError> =>
+    Effect.gen(function* () {
+      let left = first;
+      while (true) {
+        if ((yield* attempt(openBracket, left.next)) !== undefined) {
+          const subscripts: Subscript[] = [];
+          const nodes: SourceNode[] = [...left.nodes];
+          let next = left.next;
+          while (true) {
+            const open = yield* attempt(openBracket, next);
+            if (open === undefined) {
+              break;
+            }
+            const body = yield* subscriptBody(open.next);
+            const close = yield* expect(closeBracket, body.next);
+            subscripts.push(body.value);
+            nodes.push(...body.nodes);
+            next = close.next;
+          }
+          const sliced = subscripts.some((item) => item.kind === "slice");
+          left = built(
+            "SubscriptExpression",
+            {
+              _tag: "SubscriptExpression",
+              expression: left.value,
+              subscripts: sliced
+                ? subscripts.map((item): Subscript =>
+                    item.kind === "slice"
+                      ? item
+                      : { kind: "slice", lower: item.index, upper: item.index },
+                  )
+                : subscripts,
+            },
+            start,
+            next,
+            nodes,
+          );
+          continue;
+        }
+        const separator = yield* attempt(dot, left.next);
+        if (separator === undefined || (yield* attempt(star, separator.next)) !== undefined) {
+          return left;
+        }
+        const field = yield* expect(names.columnLabel, separator.next);
+        left = built(
+          "FieldSelection",
+          { _tag: "FieldSelection", expression: left.value, field: field.value },
+          start,
+          field.next,
+          [...left.nodes, ...field.nodes],
+        );
+      }
+    });
+
+  /** The operand of an indirection as written: parenthesized unless it reads back as itself. */
+  const indirected = (
+    value: Expression,
+    bare: readonly string[],
+  ): Effect.Effect<string, EncodeError> =>
+    Effect.map(expression.encode(value), (sql) => (bare.includes(value._tag) ? sql : `(${sql})`));
+
+  const ParameterReference: ExpressionMember<ParameterReference, Expression> = {
+    bExpr: true,
+    decode: (cursor) =>
+      Effect.gen(function* () {
+        const parameter = yield* parameterValue.decode(cursor);
+        return yield* indirection(
+          cursor,
+          built(
+            "ParameterReference",
+            { _tag: "ParameterReference", index: parameter.value },
+            cursor,
+            parameter.next,
+            [],
+          ),
+        );
+      }),
+    encode: (value) => parameterValue.encode(value.index),
+    precedence: precedence.primary,
+    ...refusalOf(parameterValue),
+  };
+
+  // A chain is written bare after a column, a parameter or another field; a slice chain after a
+  // slice chain would read as one chain, so it is parenthesized.
+  const SubscriptExpression: ExpressionMember<SubscriptExpression, Expression> = {
+    bExpr: true,
+    decode: undefined,
+    encode: (value) =>
+      Effect.gen(function* () {
+        if (!Array.isArray(value.subscripts) || value.subscripts.length === 0) {
+          return yield* encodeError("A subscript needs at least one index");
+        }
+        const sliced = value.subscripts.some((item) => item.kind === "slice");
+        if (sliced && value.subscripts.some((item) => item.kind !== "slice")) {
+          return yield* encodeError("A subscript chain with a slice has only slices");
+        }
+        const operand = yield* indirected(value.expression, [
+          "ColumnReference",
+          "FieldSelection",
+          "ParameterReference",
+        ]);
+        const parts: string[] = [];
+        for (const item of value.subscripts) {
+          if (item.kind === "index") {
+            parts.push(`[${yield* expression.encode(item.index)}]`);
+          } else if (item.kind === "slice") {
+            const lower = item.lower === undefined ? "" : yield* expression.encode(item.lower);
+            const upper = item.upper === undefined ? "" : yield* expression.encode(item.upper);
+            parts.push(`[${lower}:${upper}]`);
+          } else {
+            return yield* encodeError("Unknown subscript kind");
+          }
+        }
+        return `${operand}${parts.join("")}`;
+      }),
+    precedence: precedence.primary,
+  };
+
+  // `a.b` is a column of table `a`, so a column is parenthesized to select a field.
+  const FieldSelection: ExpressionMember<FieldSelection, Expression> = {
+    bExpr: true,
+    decode: undefined,
+    encode: (value) =>
+      Effect.gen(function* () {
+        const operand = yield* indirected(value.expression, [
+          "FieldSelection",
+          "SubscriptExpression",
+        ]);
+        return `${operand}.${yield* names.columnLabel.encode(value.field)}`;
+      }),
+    precedence: precedence.primary,
+  };
 
   const NumericLiteral: ExpressionMember<NumericLiteral, Expression> = {
     bExpr: true,
@@ -1657,17 +1842,20 @@ export const postgresqlExpressionMembers = (
           next = part.next;
         }
         const [column, table, schema] = parts.reverse() as [string, string?, string?];
-        return built(
-          "ColumnReference",
-          {
-            _tag: "ColumnReference",
-            column,
-            ...(schema === undefined ? {} : { schema }),
-            ...(table === undefined ? {} : { table }),
-          },
+        return yield* indirection(
           cursor,
-          next,
-          tokens,
+          built(
+            "ColumnReference",
+            {
+              _tag: "ColumnReference",
+              column,
+              ...(schema === undefined ? {} : { schema }),
+              ...(table === undefined ? {} : { table }),
+            },
+            cursor,
+            next,
+            tokens,
+          ),
         );
       }),
     encode: (value) =>
@@ -1698,7 +1886,7 @@ export const postgresqlExpressionMembers = (
           return yield* rejectAt(inner.next, unsupported("a row constructor"));
         }
         const close = yield* expect(closeParen, inner.next);
-        return read(inner.value, close.next, inner.nodes);
+        return yield* indirection(cursor, read(inner.value, close.next, inner.nodes));
       }),
     encode: absurd,
     precedence: precedence.primary,
@@ -1785,6 +1973,7 @@ export const postgresqlExpressionMembers = (
     BooleanLiteral,
     NullLiteral,
     NumericLiteral,
+    ParameterReference,
     StringLiteral,
 
     // Before the function call, the special syntax and the column reference that its type word
@@ -1813,10 +2002,13 @@ export const postgresqlExpressionMembers = (
     ColumnReference,
     ParenthesizedExpression,
 
+    // Written only: a column, a parameter or a parenthesized expression reads its indirection.
+    FieldSelection,
+    SubscriptExpression,
+
     // Infix continuations; `CastExpression` (`::`) is matched with the group above.
     AtTimeZone: rejection(atTimeZone, unsupported("AT TIME ZONE")),
     CollateExpression,
-    Subscript: rejection(openBracket, unsupported("an array subscript")),
 
     // `IS [NOT] NULL | TRUE | FALSE` gives way to DISTINCT FROM, which rejects any other word.
     IsExpression,

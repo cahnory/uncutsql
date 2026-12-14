@@ -63,19 +63,19 @@ Decided 2026-12-12 (Claude, under the user's delegation for the PostgreSQL roadm
 
 ## Milestones
 
-| ID     | Owner             | Depends on     | Deliverable                                                                         | Relative effort | Status         |
-| ------ | ----------------- | -------------- | ----------------------------------------------------------------------------------- | --------------- | -------------- |
-| PGE-01 | Docs              | —              | ADR 0057 accepted, speed budget, tables roadmap hand-over checked                   | Low             | ✅ Done        |
-| PGE-02 | PostgreSQL        | PGE-01         | Type names and built-in column types                                                | Medium          | ✅ Done        |
-| PGE-03 | Core / PostgreSQL | PGE-02         | Type objects in core; composite and shell types; typed tables; setup function forms | High            | ✅ Done        |
-| PGE-04 | PostgreSQL        | PGE-01         | Lexical structure and literals                                                      | Medium          | 🔄 In progress |
-| PGE-05 | PostgreSQL        | PGE-02, PGE-04 | Built-in catalog and the typing helper                                              | High            | ⏳ Pending     |
-| PGE-06 | PostgreSQL        | PGE-03, PGE-05 | Value expressions, operators and special-syntax functions                           | High            | ⏳ Pending     |
-| PGE-07 | PostgreSQL        | PGE-06         | SQL/JSON and XML                                                                    | Medium–high     | ⏳ Pending     |
-| PGE-08 | Core / PostgreSQL | PGE-03, PGE-05 | Enum, range and base types; `ALTER TYPE` and `DROP TYPE`                            | High            | ⏳ Pending     |
-| PGE-09 | Core / PostgreSQL | PGE-03, PGE-05 | Domains                                                                             | High            | ⏳ Pending     |
-| PGE-10 | PostgreSQL        | PGE-03         | Collations                                                                          | Medium          | ⏳ Pending     |
-| PGE-11 | Harness / all     | PGE-02..10     | Rejection probes, 100%, documentation, release                                      | Medium          | ⏳ Pending     |
+| ID     | Owner             | Depends on     | Deliverable                                                                         | Relative effort | Status     |
+| ------ | ----------------- | -------------- | ----------------------------------------------------------------------------------- | --------------- | ---------- |
+| PGE-01 | Docs              | —              | ADR 0057 accepted, speed budget, tables roadmap hand-over checked                   | Low             | ✅ Done    |
+| PGE-02 | PostgreSQL        | PGE-01         | Type names and built-in column types                                                | Medium          | ✅ Done    |
+| PGE-03 | Core / PostgreSQL | PGE-02         | Type objects in core; composite and shell types; typed tables; setup function forms | High            | ✅ Done    |
+| PGE-04 | PostgreSQL        | PGE-01         | Lexical structure and literals                                                      | Medium          | ✅ Done    |
+| PGE-05 | PostgreSQL        | PGE-02, PGE-04 | Built-in catalog and the typing helper                                              | High            | ⏳ Pending |
+| PGE-06 | PostgreSQL        | PGE-03, PGE-05 | Value expressions, operators and special-syntax functions                           | High            | ⏳ Pending |
+| PGE-07 | PostgreSQL        | PGE-06         | SQL/JSON and XML                                                                    | Medium–high     | ⏳ Pending |
+| PGE-08 | Core / PostgreSQL | PGE-03, PGE-05 | Enum, range and base types; `ALTER TYPE` and `DROP TYPE`                            | High            | ⏳ Pending |
+| PGE-09 | Core / PostgreSQL | PGE-03, PGE-05 | Domains                                                                             | High            | ⏳ Pending |
+| PGE-10 | PostgreSQL        | PGE-03         | Collations                                                                          | Medium          | ⏳ Pending |
+| PGE-11 | Harness / all     | PGE-02..10     | Rejection probes, 100%, documentation, release                                      | Medium          | ⏳ Pending |
 
 ```mermaid
 flowchart TD
@@ -91,8 +91,7 @@ flowchart TD
     E7 & E8 & E9 & E10 --> E11[PGE-11 Rejection probes, 100%, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class E1,E2,E3 done
-    class E4 active
+    class E1,E2,E3,E4 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -149,12 +148,15 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 ### PGE-04 — Lexical structure and literals
 
-- [ ] `U&"…"` identifiers and `U&'…'` strings with `UESCAPE`; dollar-quoted strings in every position; `B'…'` and `X'…'` bit strings; `0x`, `0o`, `0b` integers and `_` separators; adjacent string constants across a newline, escape strings included; keywords as bare column labels; typed constants `type 'string'` for every type name of PGE-02, intervals with fields. Each decodes to its value and encodes back canonically (the canonical spelling is recorded in `libs/postgresql/DEVELOPMENT.md`).
+**Status (2026-12-14):** done. The report reads `Lexical structure` covered and modelled (46 forms, 131 probes); `CREATE TABLE … AS EXECUTE` now replays to `NotModelledYet`.
+
+- [x] `U&"…"` identifiers and `U&'…'` strings with `UESCAPE`; dollar-quoted strings in every position; `B'…'` and `X'…'` bit strings; `0x`, `0o`, `0b` integers and `_` separators; adjacent string constants across a newline, escape strings included; keywords as bare column labels; typed constants `type 'string'` for every type name of PGE-02, intervals with fields. Each decodes to its value and encodes back canonically (the canonical spelling is recorded in `libs/postgresql/DEVELOPMENT.md`).
       **Status (PGE-04-1):** all but typed constants done (Lexical forms in DEVELOPMENT.md); the report reads every other lexical form covered and modelled.
-- [ ] Positional parameters `$n`, with subscripts and field selection, where PostgreSQL accepts them: SQL-standard function bodies and `PREPARE`, as ADR 0057 settled question 2 settles (proposed: `PREPARE name [(type, …)] AS statement` as an operational statement, names checked, `$n` typed by the declared types, no structural effect, the driver keeps refusing it). Elsewhere `$n` is refused with PostgreSQL's message.
+- [x] Positional parameters `$n`, with subscripts and field selection, where PostgreSQL accepts them: SQL-standard function bodies and `PREPARE`, as ADR 0057 settled question 2 settles (proposed: `PREPARE name [(type, …)] AS statement` as an operational statement, names checked, `$n` typed by the declared types, no structural effect, the driver keeps refusing it). Elsewhere `$n` is refused with PostgreSQL's message.
+      **Status (PGE-04-3):** `$n`, `PREPARE`, subscripts, slices and field selection done, checked natively (Positional parameters, `PREPARE`, subscripts and field selection in `libs/postgresql/DEVELOPMENT.md`); `jsonb` and other subscript typing and `(expr).*` are PGE-06.
 - [x] Literal typing: each literal form gets its type as PostgreSQL resolves it (a bit string `bit`, a typed constant its type, an unknown string `unknown` until context resolves it); in data flows, `Literal` with or without `domain` per Decision 3.4.
       **Status (PGE-04-1):** new literals typed (`bit`, integers by magnitude, strings unknown), checked on the engine; typed constants remain. **(PGE-04-2):** typed constants (interval fields included) typed and checked natively; data flows follow Decision 3.4 (Typed constants in DEVELOPMENT.md).
-- [ ] The language service highlights, completes and formats each new form; the token stream (`./tokens`) gains the new token kinds.
+- [x] The language service highlights, completes and formats each new form; the token stream (`./tokens`) gains the new token kinds.
       **Status (PGE-04-1):** `./tokens` exports `bitStringValue`; the forms format by round trip; there is no highlighter in the language service (the editor's SQL grammar highlights).
 
 **Acceptance:** the coverage report shows `Lexical structure` covered and modelled. Round-trip and native acceptance tests for each lexical form.

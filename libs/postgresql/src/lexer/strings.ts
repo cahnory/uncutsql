@@ -3,17 +3,44 @@ import { Effect } from "effect";
 import { EncodeError, guarded, make, ParseError, parseError, read } from "@uncutsql/codec";
 import type { Codec, Cursor } from "@uncutsql/codec";
 
-import { identifierPart, isDigit } from "./characters.ts";
+import { identifierPart, identifierStart, isDigit } from "./characters.ts";
 import { skipPostgresTrivia } from "./trivia.ts";
 
-const parameterMessage = "positional parameters ($n) are not supported";
+/** The largest parameter number PostgreSQL's scanner reads (`PG_INT32_MAX`). */
+const maxParameter = 2147483647;
 
 /**
- * The reason a token starting at `offset` is out of scope, or `undefined`. Every lexeme checks
- * this after its trivia, so `$n` fails with a committed, precise error in any position.
+ * A positional parameter, `$n`: its number. PostgreSQL's scanner reads `$` and digits, refuses a
+ * number past int4 ("parameter number too large") and a word right after it ("trailing junk after
+ * parameter"). `$0` is a token; the parse analysis refuses it.
  */
-export const unsupportedTokenStart = (source: string, offset: number): string | undefined =>
-  source[offset] === "$" && isDigit(source[offset + 1]) ? parameterMessage : undefined;
+export const parameterConstant: Codec<number> = guarded(
+  (cursor) =>
+    cursor.source[cursor.offset] === "$" && isDigit(cursor.source[cursor.offset + 1])
+      ? undefined
+      : parseError(cursor, "positional parameter"),
+  make<number>({
+    decode: (cursor) => {
+      const { source } = cursor;
+      let end = cursor.offset + 1;
+      while (isDigit(source[end])) {
+        end++;
+      }
+      const value = Number(source.slice(cursor.offset + 1, end));
+      if (value > maxParameter) {
+        return Effect.fail(fail(cursor, cursor.offset, "parameter number too large"));
+      }
+      if (identifierStart.test(source[end] ?? " ")) {
+        return Effect.fail(fail(cursor, end, "trailing junk after parameter"));
+      }
+      return Effect.succeed(read(value, { ...cursor, offset: end }));
+    },
+    encode: (value) =>
+      Number.isInteger(value) && value >= 0 && value <= maxParameter
+        ? Effect.succeed(`$${value}`)
+        : Effect.fail(new EncodeError({ message: "A parameter number is an int4" })),
+  }),
+);
 
 /** Whether `E'` or `e'` opens an escape string at `offset`. */
 const opensEscapeString = (source: string, offset: number): boolean =>
@@ -566,9 +593,7 @@ export const functionBodyConstant: Codec<FunctionBody> = make<FunctionBody>({
     if (source[start] === "$") {
       const opening = dollarOpeningAt(source, start);
       if (opening === undefined) {
-        return Effect.fail(
-          fail(cursor, start, isDigit(source[start + 1]) ? parameterMessage : "$tag$"),
-        );
+        return Effect.fail(fail(cursor, start, "$tag$"));
       }
       const close = source.indexOf(opening, start + opening.length);
       if (close < 0) {

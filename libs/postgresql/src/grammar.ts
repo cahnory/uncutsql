@@ -102,13 +102,19 @@ import { bareLabelRule, resultColumnRule } from "./codecs/query/result-columns.t
 import type { CteWrite, Query, TableExpression } from "./codecs/query/types.ts";
 import { placed } from "./codecs/query/with-placement.ts";
 import { withRule } from "./codecs/query/with.ts";
-import { postgresqlStatementMembers, schemaRule, statementRule } from "./codecs/schema.ts";
+import {
+  postgresqlStatementMembers,
+  preparableRule,
+  schemaRule,
+  statementRule,
+} from "./codecs/schema.ts";
 import type { PostgresqlStatementMembers, Statement } from "./codecs/schema.ts";
 import {
   beginRule,
   commitRule,
   insertRule,
   lockTableRule,
+  prepareRule,
   queryStatementRule,
   sequencePositionCopyRule,
 } from "./codecs/session-data.ts";
@@ -117,6 +123,7 @@ import type {
   Commit,
   Insert,
   LockTable,
+  Prepare,
   SequencePositionCopy,
 } from "./codecs/session-data.ts";
 import { typeName as typeNameRule } from "./codecs/type-name.ts";
@@ -219,6 +226,7 @@ export interface PostgresqlGrammar {
   /** `MERGE INTO target USING source ON condition when … [RETURNING …]`. */
   readonly merge: Codec<Merge>;
   readonly names: PostgresNames;
+  readonly prepare: Codec<Prepare>;
   /**
    * The query of ADR 0003 Decision 4, used by views and statements: SELECT cores, `VALUES`,
    * `TABLE`, joins, set operators, then `ORDER BY`, `LIMIT` and `OFFSET`. It reads expressions, whose subqueries read it back.
@@ -395,6 +403,18 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const lockTable = lockTableRule(names);
   const sequencePositionCopy = sequencePositionCopyRule({ expression, names });
   const queryStatement = placed(queryStatementRule(query));
+  const prepare = prepareRule({
+    names,
+    statement: preparableRule({
+      delete: deleteStatement,
+      insert,
+      merge,
+      queryStatement,
+      update: updateStatement,
+      withClause,
+    }),
+    typeName: type,
+  });
   const createFunction = createFunctionRule({
     bodyExpression: expression,
     defaultExpression,
@@ -482,6 +502,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       insert,
       lockTable,
       merge,
+      prepare,
       queryStatement,
       sequencePositionCopy,
       truncate,
@@ -533,6 +554,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     lockTable,
     merge,
     names,
+    prepare,
     query,
     schema: schemaRule(statement),
     sequencePositionCopy,
@@ -582,6 +604,7 @@ export const sequencePositionCopy: Codec<SequencePositionCopy> = grammar.sequenc
 
 /** `LOCK TABLE` of the default grammar. */
 export const lockTable: Codec<LockTable> = grammar.lockTable;
+export const prepare: Codec<Prepare> = grammar.prepare;
 
 /** `ALTER SEQUENCE` of the default grammar. */
 export const alterSequence: Codec<AlterSequence> = grammar.alterSequence;

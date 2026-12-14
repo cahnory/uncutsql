@@ -380,3 +380,16 @@ test("a temporary table does not end the table it shadows", () => {
     ['["public","t"]', '["public","t","a"]'],
   );
 });
+
+test("PREPARE reads its statement's tables as references and declares nothing", () => {
+  const source = "CREATE TABLE t (a int); PREPARE p (int) AS SELECT a FROM t WHERE a = $1;";
+  assert.deepEqual(failures(source), []);
+  assert.deepEqual(goesTo(source, source.indexOf("FROM t") + 5), [
+    source.indexOf("CREATE TABLE t") + "CREATE TABLE ".length,
+  ]);
+  // Nothing is declared by the statement: the table and its column are the only declarations.
+  assert.deepEqual(
+    analyze(source).declarations.map((item) => item.kind),
+    analyze("CREATE TABLE t (a int);").declarations.map((item) => item.kind),
+  );
+});

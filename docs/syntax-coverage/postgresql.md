@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **42.6%**. Of 1856 forms, 775 are covered, 36 partial and 1045 missing; 1508 of 3989 probes parse.
+Coverage: **43.3%**. Of 1856 forms, 789 are covered, 36 partial and 1031 missing; 1540 of 3989 probes parse.
 
-Modelled: **41.8%**. Of 3989 probes, 1485 are modelled, 0 refused by design, 2 not modelled yet, 20 blocked by setup and 1 defects; 2481 do not parse.
+Modelled: **42.6%**. Of 3989 probes, 1517 are modelled, 0 refused by design, 4 not modelled yet, 18 blocked by setup and 1 defects; 2449 do not parse.
 
 Rejection probes: the dialect refuses 74 of 74.
 
@@ -19,7 +19,7 @@ Model defects: **1**, in [Value expressions](#value-expressions).
 | [CREATE TABLE](#create-table) | 100.0% | 43 | 43 | 0 | 0 | 91 / 91 | 100.0% | 91 / 91 | 0 | 0 | 0 | 0 |
 | [CREATE TABLE: column constraints](#create-table-column-constraints) | 100.0% | 24 | 24 | 0 | 0 | 59 / 59 | 100.0% | 59 / 59 | 0 | 0 | 0 | 0 |
 | [CREATE TABLE: table constraints](#create-table-table-constraints) | 100.0% | 33 | 33 | 0 | 0 | 73 / 73 | 100.0% | 73 / 73 | 0 | 0 | 0 | 0 |
-| [CREATE TABLE AS](#create-table-as) | 100.0% | 13 | 13 | 0 | 0 | 27 / 27 | 92.3% | 25 / 27 | 0 | 0 | 2 | 0 |
+| [CREATE TABLE AS](#create-table-as) | 100.0% | 13 | 13 | 0 | 0 | 27 / 27 | 92.3% | 25 / 27 | 0 | 2 | 0 | 0 |
 | [ALTER TABLE: forms](#alter-table-forms) | 100.0% | 5 | 5 | 0 | 0 | 11 / 11 | 100.0% | 11 / 11 | 0 | 0 | 0 | 0 |
 | [ALTER TABLE: columns](#alter-table-columns) | 100.0% | 28 | 28 | 0 | 0 | 76 / 76 | 100.0% | 76 / 76 | 0 | 0 | 0 | 0 |
 | [ALTER TABLE: constraints](#alter-table-constraints) | 100.0% | 11 | 11 | 0 | 0 | 34 / 34 | 100.0% | 34 / 34 | 0 | 0 | 0 | 0 |
@@ -91,15 +91,15 @@ Model defects: **1**, in [Value expressions](#value-expressions).
 | [Transactions](#transactions) | 2.8% | 24 | 0 | 2 | 22 | 2 / 71 | 2.8% | 2 / 71 | 0 | 0 | 0 | 0 |
 | [Session: SET, RESET, SHOW](#session-set-reset-show) | 0.0% | 23 | 0 | 0 | 23 | 0 / 61 | 0.0% | 0 / 61 | 0 | 0 | 0 | 0 |
 | [Session: DISCARD, LOAD, notifications](#session-discard-load-notifications) | 0.0% | 5 | 0 | 0 | 5 | 0 / 13 | 0.0% | 0 / 13 | 0 | 0 | 0 | 0 |
-| [Prepared statements](#prepared-statements) | 0.0% | 4 | 0 | 0 | 4 | 0 / 16 | 0.0% | 0 / 16 | 0 | 0 | 0 | 0 |
+| [Prepared statements](#prepared-statements) | 50.0% | 4 | 2 | 0 | 2 | 10 / 16 | 50.0% | 10 / 16 | 0 | 0 | 0 | 0 |
 | [Cursors](#cursors) | 0.0% | 22 | 0 | 0 | 22 | 0 / 58 | 0.0% | 0 / 58 | 0 | 0 | 0 | 0 |
 | [DO and CALL](#do-and-call) | 0.0% | 4 | 0 | 0 | 4 | 0 / 9 | 0.0% | 0 / 9 | 0 | 0 | 0 | 0 |
 | [Maintenance: VACUUM and ANALYZE](#maintenance-vacuum-and-analyze) | 0.0% | 26 | 0 | 0 | 26 | 0 / 74 | 0.0% | 0 / 74 | 0 | 0 | 0 | 0 |
 | [Maintenance: CLUSTER, REINDEX, CHECKPOINT](#maintenance-cluster-reindex-checkpoint) | 0.0% | 16 | 0 | 0 | 16 | 0 / 33 | 0.0% | 0 / 33 | 0 | 0 | 0 | 0 |
 | [EXPLAIN](#explain) | 0.0% | 16 | 0 | 0 | 16 | 0 / 49 | 0.0% | 0 / 49 | 0 | 0 | 0 | 0 |
 | [LOCK and REFRESH MATERIALIZED VIEW](#lock-and-refresh-materialized-view) | 1.6% | 8 | 0 | 1 | 7 | 1 / 24 | 1.6% | 1 / 24 | 0 | 0 | 0 | 0 |
-| [Lexical structure](#lexical-structure) | 95.7% | 46 | 44 | 0 | 2 | 126 / 131 | 95.7% | 126 / 131 | 0 | 0 | 0 | 0 |
-| [Value expressions](#value-expressions) | 38.8% | 64 | 23 | 4 | 37 | 40 / 128 | 37.2% | 39 / 128 | 0 | 0 | 0 | 1 |
+| [Lexical structure](#lexical-structure) | 100.0% | 46 | 46 | 0 | 0 | 131 / 131 | 100.0% | 131 / 131 | 0 | 0 | 0 | 0 |
+| [Value expressions](#value-expressions) | 54.4% | 64 | 33 | 4 | 27 | 57 / 128 | 52.9% | 56 / 128 | 0 | 0 | 0 | 1 |
 | [Logical and comparison operators](#logical-and-comparison-operators) | 74.1% | 27 | 20 | 0 | 7 | 20 / 28 | 74.1% | 20 / 28 | 0 | 0 | 0 | 0 |
 | [Mathematical operators](#mathematical-operators) | 47.1% | 17 | 8 | 0 | 9 | 8 / 17 | 47.1% | 8 / 17 | 0 | 0 | 0 | 0 |
 | [String and pattern-matching operators](#string-and-pattern-matching-operators) | 70.8% | 24 | 17 | 0 | 7 | 21 / 38 | 70.8% | 21 / 38 | 0 | 0 | 0 | 0 |
@@ -114,7 +114,7 @@ Model defects: **1**, in [Value expressions](#value-expressions).
 | [XML functions and predicates](#xml-functions-and-predicates) | 7.9% | 19 | 1 | 1 | 17 | 2 / 42 | 7.9% | 2 / 42 | 0 | 0 | 0 | 0 |
 | [SQL/JSON](#sqljson) | 0.0% | 37 | 0 | 0 | 37 | 0 / 139 | 0.0% | 0 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 100.0% | 122 | 122 | 0 | 0 | 160 / 160 | 100.0% | 160 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 42.6% | 1856 | 775 | 36 | 1045 | 1508 / 3989 | 41.8% | 1485 / 3989 | 0 | 2 | 20 | 1 |
+| **All** | 43.3% | 1856 | 789 | 36 | 1031 | 1540 / 3989 | 42.6% | 1517 / 3989 | 0 | 4 | 18 | 1 |
 
 ## CREATE TABLE
 
@@ -249,10 +249,10 @@ Model defects: **1**, in [Value expressions](#value-expressions).
 | [CREATE TABLE … AS … WITH [ NO ] DATA](https://www.postgresql.org/docs/18/sql-createtableas.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [CREATE TABLE … AS with every option](https://www.postgresql.org/docs/18/sql-createtableas.html) | covered | 1 / 1 | modelled | 1 / 1 |
 
-<details><summary>Probes blocked by setup</summary>
+<details><summary>Probes not modelled yet</summary>
 
-- CREATE TABLE … AS EXECUTE: `CREATE TABLE rel_t AS EXECUTE rel_q` — The PREPARE statement at 1:1 is not supported yet
-- CREATE TABLE … AS EXECUTE: `CREATE TABLE rel_t AS EXECUTE rel_qp (1)` — The PREPARE statement at 1:1 is not supported yet
+- CREATE TABLE … AS EXECUTE: `CREATE TABLE rel_t AS EXECUTE rel_q` — NotModelledYet: CREATE TABLE public.rel_t AS EXECUTE: prepared statements are not supported yet
+- CREATE TABLE … AS EXECUTE: `CREATE TABLE rel_t AS EXECUTE rel_qp (1)` — NotModelledYet: CREATE TABLE public.rel_t AS EXECUTE: prepared statements are not supported yet
 
 </details>
 
@@ -3824,23 +3824,13 @@ Model defects: **1**, in [Value expressions](#value-expressions).
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [PREPARE name AS statement](https://www.postgresql.org/docs/18/sql-prepare.html) | missing | 0 / 8 | not modelled | 0 / 8 |
-| [PREPARE name ( data_type [, ...] ) AS statement](https://www.postgresql.org/docs/18/sql-prepare.html) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [PREPARE name AS statement](https://www.postgresql.org/docs/18/sql-prepare.html) | covered | 8 / 8 | modelled | 8 / 8 |
+| [PREPARE name ( data_type [, ...] ) AS statement](https://www.postgresql.org/docs/18/sql-prepare.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [EXECUTE name [ ( parameter [, ...] ) ]](https://www.postgresql.org/docs/18/sql-execute.html) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [DEALLOCATE [ PREPARE ] { name \| ALL }](https://www.postgresql.org/docs/18/sql-deallocate.html) | missing | 0 / 4 | not modelled | 0 / 4 |
 
 <details><summary>Probes not parsed yet</summary>
 
-- PREPARE name AS statement: `PREPARE st_q AS SELECT a FROM st_t;`
-- PREPARE name AS statement: `PREPARE st_q AS VALUES (1);`
-- PREPARE name AS statement: `PREPARE st_q AS INSERT INTO st_t VALUES ($1, $2);`
-- PREPARE name AS statement: `PREPARE st_q AS UPDATE st_t SET b = $1;`
-- PREPARE name AS statement: `PREPARE st_q AS DELETE FROM st_t WHERE a = $1;`
-- PREPARE name AS statement: `PREPARE st_q AS MERGE INTO st_t USING st_u ON st_t.a = st_u.a WHEN MATCHED THEN DELETE;`
-- PREPARE name AS statement: `PREPARE st_q AS WITH w AS (SELECT a FROM st_t) SELECT a FROM w;`
-- PREPARE name AS statement: `PREPARE st_q AS TABLE st_t;`
-- PREPARE name ( data_type [, ...] ) AS statement: `PREPARE st_q (integer) AS SELECT a FROM st_t WHERE a = $1;`
-- PREPARE name ( data_type [, ...] ) AS statement: `PREPARE st_q (integer, text) AS INSERT INTO st_t VALUES ($1, $2);`
 - EXECUTE name [ ( parameter [, ...] ) ]: `EXECUTE st_q0;`
 - EXECUTE name [ ( parameter [, ...] ) ]: `EXECUTE st_q2 (1, 'x');`
 - DEALLOCATE [ PREPARE ] { name \| ALL }: `DEALLOCATE st_q0;`
@@ -4292,22 +4282,12 @@ Model defects: **1**, in [Value expressions](#value-expressions).
 | [Line comment --](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-COMMENTS) | covered | 2 / 2 | modelled | 2 / 2 |
 | [Block comment /* */](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-COMMENTS) | covered | 2 / 2 | modelled | 2 / 2 |
 | [Nested block comment](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-COMMENTS) | covered | 1 / 1 | modelled | 1 / 1 |
-| [Positional parameter $n](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-EXPRESSIONS-PARAMETERS-POSITIONAL) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [Positional parameter with subscript or field selection](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-EXPRESSIONS-PARAMETERS-POSITIONAL) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [Positional parameter $n](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-EXPRESSIONS-PARAMETERS-POSITIONAL) | covered | 3 / 3 | modelled | 3 / 3 |
+| [Positional parameter with subscript or field selection](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-EXPRESSIONS-PARAMETERS-POSITIONAL) | covered | 2 / 2 | modelled | 2 / 2 |
 | [Parenthesized expression](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-PRECEDENCE) | covered | 2 / 2 | modelled | 2 / 2 |
 | [Operator precedence](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-PRECEDENCE-TABLE) | covered | 4 / 4 | modelled | 4 / 4 |
 | [Operator tokens without whitespace](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-OPERATORS) | covered | 4 / 4 | modelled | 4 / 4 |
 | [Case-insensitive keywords](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-IDENTIFIERS) | covered | 2 / 2 | modelled | 2 / 2 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- Positional parameter $n: `PREPARE ex_p (int) AS SELECT $1 AS x;`
-- Positional parameter $n: `PREPARE ex_p (int, text) AS SELECT $2 AS x WHERE $1 > 0;`
-- Positional parameter $n: `CREATE FUNCTION ex_fp(int) RETURNS int LANGUAGE sql RETURN $1;`
-- Positional parameter with subscript or field selection: `PREPARE ex_p (int[]) AS SELECT $1[1] AS x;`
-- Positional parameter with subscript or field selection: `PREPARE ex_p (point) AS SELECT ($1)[0] AS x;`
-
-</details>
 
 ## Value expressions
 
@@ -4319,16 +4299,16 @@ Model defects: **1**, in [Value expressions](#value-expressions).
 | [Database-qualified column reference](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-EXPRESSIONS-COLUMN-REFS) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [Whole-row reference table.*](https://www.postgresql.org/docs/18/sql-expressions.html#FIELD-SELECTION) | partial | 1 / 2 | partial | 1 / 2 |
 | [Whole-row reference by table name](https://www.postgresql.org/docs/18/rowtypes.html#ROWTYPES-USAGE) | covered | 1 / 1 | modelled | 1 / 1 |
-| [Array subscript](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-EXPRESSIONS-SUBSCRIPTS) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [Multidimensional array subscript](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-EXPRESSIONS-SUBSCRIPTS) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [Array slice [lower:upper]](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-EXPRESSIONS-SUBSCRIPTS) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [Array slice [:upper]](https://www.postgresql.org/docs/18/arrays.html#ARRAYS-ACCESSING) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [Array slice [lower:]](https://www.postgresql.org/docs/18/arrays.html#ARRAYS-ACCESSING) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [Array slice [:]](https://www.postgresql.org/docs/18/arrays.html#ARRAYS-ACCESSING) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [Subscript on a parenthesized expression](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-EXPRESSIONS-SUBSCRIPTS) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [jsonb subscript](https://www.postgresql.org/docs/18/datatype-json.html#JSONB-SUBSCRIPTING) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [Field selection (composite).field](https://www.postgresql.org/docs/18/sql-expressions.html#FIELD-SELECTION) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [Field selection on a function result](https://www.postgresql.org/docs/18/sql-expressions.html#FIELD-SELECTION) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [Array subscript](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-EXPRESSIONS-SUBSCRIPTS) | covered | 2 / 2 | modelled | 2 / 2 |
+| [Multidimensional array subscript](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-EXPRESSIONS-SUBSCRIPTS) | covered | 1 / 1 | modelled | 1 / 1 |
+| [Array slice [lower:upper]](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-EXPRESSIONS-SUBSCRIPTS) | covered | 3 / 3 | modelled | 3 / 3 |
+| [Array slice [:upper]](https://www.postgresql.org/docs/18/arrays.html#ARRAYS-ACCESSING) | covered | 1 / 1 | modelled | 1 / 1 |
+| [Array slice [lower:]](https://www.postgresql.org/docs/18/arrays.html#ARRAYS-ACCESSING) | covered | 1 / 1 | modelled | 1 / 1 |
+| [Array slice [:]](https://www.postgresql.org/docs/18/arrays.html#ARRAYS-ACCESSING) | covered | 1 / 1 | modelled | 1 / 1 |
+| [Subscript on a parenthesized expression](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-EXPRESSIONS-SUBSCRIPTS) | covered | 2 / 2 | modelled | 2 / 2 |
+| [jsonb subscript](https://www.postgresql.org/docs/18/datatype-json.html#JSONB-SUBSCRIPTING) | covered | 3 / 3 | modelled | 3 / 3 |
+| [Field selection (composite).field](https://www.postgresql.org/docs/18/sql-expressions.html#FIELD-SELECTION) | covered | 2 / 2 | modelled | 2 / 2 |
+| [Field selection on a function result](https://www.postgresql.org/docs/18/sql-expressions.html#FIELD-SELECTION) | covered | 1 / 1 | modelled | 1 / 1 |
 | [Field expansion (composite).*](https://www.postgresql.org/docs/18/sql-expressions.html#FIELD-SELECTION) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [Field selection in functional notation](https://www.postgresql.org/docs/18/rowtypes.html#ROWTYPES-USAGE) | covered | 1 / 1 | not modelled | 0 / 1 |
 | [Binary operator invocation](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-EXPRESSIONS-OPERATOR-CALLS) | covered | 1 / 1 | modelled | 1 / 1 |
@@ -4382,23 +4362,6 @@ Model defects: **1**, in [Value expressions](#value-expressions).
 
 - Database-qualified column reference: `CREATE VIEW ex_v AS SELECT uncutsql_syntax_probe.public.ex_s.f AS x FROM ex_s;`
 - Whole-row reference table.*: `CREATE VIEW ex_v AS SELECT count(ex_s.*) AS x FROM ex_s;`
-- Array subscript: `CREATE VIEW ex_v AS SELECT a[1] AS x FROM ex_s;`
-- Array subscript: `CREATE VIEW ex_v AS SELECT a[i + 1] AS x FROM ex_s;`
-- Multidimensional array subscript: `CREATE VIEW ex_v AS SELECT m[1][2] AS x FROM ex_s;`
-- Array slice [lower:upper]: `CREATE VIEW ex_v AS SELECT a[1:2] AS x FROM ex_s;`
-- Array slice [lower:upper]: `CREATE VIEW ex_v AS SELECT m[1:2][1:1] AS x FROM ex_s;`
-- Array slice [lower:upper]: `CREATE VIEW ex_v AS SELECT m[1][1:2] AS x FROM ex_s;`
-- Array slice [:upper]: `CREATE VIEW ex_v AS SELECT a[:2] AS x FROM ex_s;`
-- Array slice [lower:]: `CREATE VIEW ex_v AS SELECT a[2:] AS x FROM ex_s;`
-- Array slice [:]: `CREATE VIEW ex_v AS SELECT a[:] AS x FROM ex_s;`
-- Subscript on a parenthesized expression: `CREATE VIEW ex_v AS SELECT (ARRAY[i, k])[1] AS x FROM ex_s;`
-- Subscript on a parenthesized expression: `CREATE VIEW ex_v AS SELECT (string_to_array(t, ','))[2] AS x FROM ex_s;`
-- jsonb subscript: `CREATE VIEW ex_v AS SELECT j['a'] AS x FROM ex_s;`
-- jsonb subscript: `CREATE VIEW ex_v AS SELECT j['a']['b'] AS x FROM ex_s;`
-- jsonb subscript: `CREATE VIEW ex_v AS SELECT j[0] AS x FROM ex_s;`
-- Field selection (composite).field: `CREATE VIEW ex_v AS SELECT (c).a AS x FROM ex_s;`
-- Field selection (composite).field: `CREATE VIEW ex_v AS SELECT (ex_s.c).b AS x FROM ex_s;`
-- Field selection on a function result: `CREATE VIEW ex_v AS SELECT (pg_catalog.pg_control_system()).pg_control_version AS x;`
 - Field expansion (composite).*: `CREATE VIEW ex_v AS SELECT (c).* FROM ex_s;`
 - Field expansion (composite).*: `CREATE VIEW ex_v AS SELECT (ex_fc()).*;`
 - OPERATOR(schema.op): `CREATE VIEW ex_v AS SELECT 3 OPERATOR(pg_catalog.+) 4 AS x;`

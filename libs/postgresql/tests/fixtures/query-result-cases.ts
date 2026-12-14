@@ -19,6 +19,8 @@ CREATE TABLE s (
   dp double precision, ok boolean, j jsonb, ia integer[]
 );
 CREATE TABLE u (a integer, z varchar(9));
+CREATE TYPE pair AS (x integer, y text);
+CREATE TABLE sp (p pair, pt point, n integer);
 CREATE VIEW sv (x, y) AS SELECT a, v FROM s;
 CREATE FUNCTION two() RETURNS integer LANGUAGE sql AS 'SELECT 2';
 CREATE FUNCTION wide(integer) RETURNS numeric(10, 2) LANGUAGE sql AS 'SELECT 1.5';
@@ -35,6 +37,24 @@ const group = (rule: string, entries: readonly (readonly [string, ...string[]])[
   entries.map(([sql, ...expected]): QueryResultCase => ({ expected, rule, sql }));
 
 export const queryResultCases: readonly QueryResultCase[] = [
+  ...group("subscripts, slices and field selection", [
+    [
+      "SELECT ia[1], ia[1][2] AS deep, (ia)[1] AS paren FROM s",
+      "ia:integer",
+      "deep:integer",
+      "paren:integer",
+    ],
+    [
+      "SELECT ia[1:2], ia[:2] AS a, ia[2:] AS b, ia[:] AS c FROM s",
+      "ia:integer[]",
+      "a:integer[]",
+      "b:integer[]",
+      "c:integer[]",
+    ],
+    ["SELECT (ARRAY[1, 2])[1], (ARRAY['a'])[1:1] AS s FROM s", "array:integer", "s:text[]"],
+    ["SELECT (p).x, (sp.p).y AS why FROM sp", "x:integer", "why:text"],
+    ["SELECT pt[0], pt[1] AS second FROM sp", "pt:double precision", "second:double precision"],
+  ]),
   ...group("column names", [
     [
       "SELECT a, b AS bee, a + 1 AS plus FROM s",

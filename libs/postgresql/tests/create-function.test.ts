@@ -53,9 +53,9 @@ test("dollar-quoted bodies keep their tag and raw text", () => {
 test("a body token follows its own quoting rules", () => {
   assert.deepEqual(bodyOf("'it''s'"), { quoting: "standard", text: "it''s" });
   assert.deepEqual(bodyOf("E'a\\'b\\\\'"), { quoting: "escape", text: "a\\'b\\\\" });
-  assert.match(bodyFailure("$1"), /positional parameters/);
+  assert.match(bodyFailure("$1"), /\$tag\$/);
   assert.match(bodyFailure("$a"), /\$tag\$/);
-  assert.match(bodyFailure("$1a$ x $1a$"), /positional parameters/);
+  assert.match(bodyFailure("$1a$ x $1a$"), /\$tag\$/);
   assert.match(bodyFailure("$a$ x $b$"), /closing \$a\$/);
   assert.match(bodyFailure("'open"), /closing '/);
   assert.match(bodyFailure("x"), /function body/);

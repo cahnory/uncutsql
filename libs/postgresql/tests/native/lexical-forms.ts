@@ -7,7 +7,7 @@ import { Effect, Result } from "effect";
 
 import { document } from "@uncutsql/codec";
 
-import { expression, query } from "../../src/index.ts";
+import { dialect, expression, query } from "../../src/index.ts";
 import type { Expression } from "../../src/index.ts";
 import { asLabelOnlyKeywords } from "../../src/lexer/keywords.ts";
 import type { Native } from "./expand-contract.ts";
@@ -102,7 +102,131 @@ const labels: readonly string[] = [
 /** Key words the engine refuses as a bare label. */
 const asLabelOnly: readonly string[] = ["array", "day", "from", "order", "over", "window"];
 
+/** The diagnostics of replaying `sql`: code and message. */
+const replayed = (sql: string): readonly string[] => {
+  const result = Effect.runSync(
+    Effect.result(Effect.flatMap(dialect.parse(sql), (ast) => dialect.toDatabaseSchema(ast))),
+  );
+  return Result.isSuccess(result)
+    ? []
+    : (
+        result.failure as { diagnostics: readonly { code: string; message: string }[] }
+      ).diagnostics.map(({ code, message }) => `${code}: ${message}`);
+};
+
+/** What the engine's `error.code` and message say about a statement it refuses. */
+const refusedWith = async (
+  client: { query: (sql: string) => Promise<unknown> },
+  sql: string,
+  code: string,
+  message: RegExp,
+) =>
+  assert.rejects(client.query(sql), (error: { code?: string; message: string }) => {
+    assert.equal(error.code, code, sql);
+    assert.match(error.message, message, sql);
+    return true;
+  });
+
 export const lexicalFormsTests = (native: Native, server: NativeServer): void => {
+  native("$n is accepted in function bodies and PREPARE and refused elsewhere", () =>
+    server.withDatabase(async (client) => {
+      const setup = "CREATE TABLE pt (a integer, b integer[]);";
+      await client.query(setup);
+      // Where the engine gives a parameter a value, we do too.
+      for (const sql of [
+        "PREPARE ex_p (int) AS SELECT $1 AS x",
+        "PREPARE ex_p (int, text) AS SELECT $2 AS x WHERE $1 > 0",
+        "PREPARE ex_p (int[]) AS SELECT $1[1] AS x",
+        "PREPARE ex_p (point) AS SELECT ($1)[0] AS x",
+        "PREPARE ex_p (int) AS INSERT INTO pt (a) VALUES ($1)",
+        "PREPARE ex_p (int) AS UPDATE pt SET a = $1",
+        "PREPARE ex_p (int) AS DELETE FROM pt WHERE a = $1",
+        "PREPARE ex_p AS SELECT $1::int",
+        "CREATE FUNCTION ex_fp(int) RETURNS int LANGUAGE sql RETURN $1",
+      ]) {
+        await client.query(sql);
+        await client.query("DEALLOCATE ALL");
+        assert.deepEqual(replayed(`${setup} ${sql};`), [], sql);
+      }
+      await client.query(
+        "CREATE FUNCTION ex_fq(int, OUT int, int) RETURNS int LANGUAGE sql RETURN $2",
+      );
+      assert.deepEqual(
+        replayed("CREATE FUNCTION ex_fq(int, OUT int, int) RETURNS int LANGUAGE sql RETURN $2;"),
+        [],
+      );
+      // Elsewhere, or past the last parameter, PostgreSQL has no such parameter (42P02).
+      for (const sql of [
+        "SELECT $1",
+        "CREATE TABLE ex_d (a integer DEFAULT $1)",
+        "CREATE VIEW ex_v AS SELECT $1 AS x",
+        "INSERT INTO pt (a) VALUES ($1)",
+        "CREATE FUNCTION ex_fr(int) RETURNS int LANGUAGE sql RETURN $2",
+        "CREATE FUNCTION ex_fs(int DEFAULT $1) RETURNS int LANGUAGE sql RETURN 1",
+      ]) {
+        await refusedWith(client, sql, "42P02", /there is no parameter \$[12]/);
+        const found = replayed(`${setup} ${sql};`);
+        assert.equal(found.length, 1, sql);
+        assert.match(found[0]!, /^IncompatibleChange: .*there is no parameter \$[12]$/, sql);
+      }
+    }),
+  );
+
+  native("subscripts and field selection are refused as the engine refuses them", () =>
+    server.withDatabase(async (client) => {
+      await client.query("CREATE TYPE ex_pair AS (x integer, y text)");
+      await client.query(
+        "CREATE TABLE ex_sp (p ex_pair, n integer, t text, ia integer[], pt point)",
+      );
+      await client.query("INSERT INTO ex_sp VALUES (ROW(1, 'a'), 1, 'a', '{1,2}', point(1, 2))");
+      const setup =
+        "CREATE TYPE ex_pair AS (x integer, y text); CREATE TABLE ex_sp (p ex_pair, n integer, t text, ia integer[], pt point);";
+      for (const [column, type] of [
+        ["n", "integer"],
+        ["t", "text"],
+      ] as const) {
+        await refusedWith(
+          client,
+          `SELECT ${column}[1] FROM ex_sp`,
+          "42804",
+          new RegExp(`cannot subscript type ${type} because it does not support subscripting`),
+        );
+        assert.deepEqual(
+          replayed(`${setup} CREATE TABLE ex_r AS SELECT ${column}[1] AS v FROM ex_sp;`),
+          [
+            `IncompatibleChange: CREATE TABLE public.ex_r AS cannot subscript type ${type} because it does not support subscripting`,
+          ],
+        );
+      }
+      await refusedWith(
+        client,
+        "SELECT (p).z FROM ex_sp",
+        "42703",
+        /column "z" not found in data type ex_pair/,
+      );
+      assert.deepEqual(replayed(`${setup} CREATE TABLE ex_r AS SELECT (p).z AS v FROM ex_sp;`), [
+        'UndeclaredColumn: CREATE TABLE public.ex_r AS column "z" not found in data type ex_pair',
+      ]);
+      // What the engine accepts is accepted here and typed as it types it.
+      for (const [sql, type] of [
+        ["ia[1]", "integer"],
+        ["ia[1:2]", "integer[]"],
+        ["pt[0]", "double precision"],
+        ["(p).y", "text"],
+      ] as const) {
+        const { rows } = await client.query<{ ty: string }>(
+          `SELECT pg_typeof(${sql})::text AS ty FROM ex_sp`,
+        );
+        assert.equal(rows[0]?.ty, type, sql);
+        assert.deepEqual(
+          replayed(`${setup} CREATE TABLE ex_r AS SELECT ${sql} AS v FROM ex_sp;`),
+          [],
+          sql,
+        );
+      }
+    }),
+  );
+
   native("lexical forms decode to the value the engine reads", () =>
     server.withDatabase(async (client) => {
       for (const sql of accepted) {

@@ -48,6 +48,8 @@ import type {
   Commit,
   Insert,
   LockTable,
+  Preparable,
+  Prepare,
   QueryStatement,
   SequencePositionCopy,
 } from "./session-data.ts";
@@ -113,6 +115,7 @@ export type Statement =
   | Insert
   | LockTable
   | Merge
+  | Prepare
   | QueryStatement
   | SequencePositionCopy
   | Truncate
@@ -179,6 +182,7 @@ export interface PostgresqlStatementMembers {
   readonly STATEMENT_INSERT: StatementMember<Insert>;
   readonly STATEMENT_LOCK: StatementMember<LockTable>;
   readonly STATEMENT_MERGE: StatementMember<Merge>;
+  readonly STATEMENT_PREPARE: StatementMember<Prepare>;
   /**
    * Queries, also read under the leading words `VALUES`, `TABLE`, `WITH` and `(`, and the identity
    * position copy.
@@ -277,6 +281,45 @@ const selectRule = (
   });
 };
 
+/**
+ * The statement of PostgreSQL's `PreparableStmt`: a query or a data statement, read from the word
+ * that starts it (after a `WITH` clause, from the word that follows it).
+ */
+export const preparableRule = (codecs: {
+  readonly delete: Codec<Delete>;
+  readonly insert: Codec<Insert>;
+  readonly merge: Codec<Merge>;
+  readonly queryStatement: Codec<QueryStatement>;
+  readonly update: Codec<Update>;
+  readonly withClause: Codec<WithClause>;
+}): Codec<Preparable> => {
+  // Each write codec reads and writes its own statement kind: the tag of a value picks it.
+  const writes = {
+    delete: codecs.delete,
+    insert: codecs.insert,
+    merge: codecs.merge,
+    update: codecs.update,
+  } as unknown as Readonly<Record<string, Codec<Preparable>>>;
+  return make<Preparable>({
+    decode: (cursor) =>
+      Effect.gen(function* () {
+        const start = (yield* trivia.decode(cursor)).next;
+        const first = word(start)?.word;
+        const after =
+          first === "with"
+            ? word((yield* trivia.decode((yield* codecs.withClause.decode(start)).next)).next)?.word
+            : first;
+        const write =
+          after !== undefined && Object.hasOwn(writes, after) ? writes[after] : undefined;
+        return yield* (write ?? codecs.queryStatement).decode(start);
+      }),
+    encode: (value) =>
+      value._tag === "QueryStatement"
+        ? codecs.queryStatement.encode(value)
+        : writes[value._tag.toLowerCase()]!.encode(value),
+  });
+};
+
 /** Builds the statement kinds of the subset. Keys are tried in record order. */
 export const postgresqlStatementMembers = (codecs: {
   readonly alterExtension: Codec<AlterExtensionUpdate>;
@@ -316,6 +359,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly insert: Codec<Insert>;
   readonly lockTable: Codec<LockTable>;
   readonly merge: Codec<Merge>;
+  readonly prepare: Codec<Prepare>;
   readonly queryStatement: Codec<QueryStatement>;
   readonly sequencePositionCopy: Codec<SequencePositionCopy>;
   readonly truncate: Codec<Truncate>;
@@ -409,6 +453,7 @@ export const postgresqlStatementMembers = (codecs: {
   STATEMENT_INSERT: { codec: codecs.insert, modifiers: [], tags: { Insert: true } },
   STATEMENT_LOCK: { codec: codecs.lockTable, modifiers: [], tags: { LockTable: true } },
   STATEMENT_MERGE: { codec: codecs.merge, modifiers: [], tags: { Merge: true } },
+  STATEMENT_PREPARE: { codec: codecs.prepare, modifiers: [], tags: { Prepare: true } },
   STATEMENT_SELECT: {
     codec: selectRule(codecs.sequencePositionCopy, codecs.queryStatement, codecs.withClause, {
       delete: codecs.deleteStatement,

@@ -204,7 +204,7 @@ test("lexer rejections and malformed statements", () => {
   const cases: readonly (readonly [string, RegExp])[] = [
     ["COMMENT ON TABLE t IS 'a' 'b'", /end of input|;/],
     ["COMMENT ON TABLE t IS U&'\\00'", /invalid Unicode escape/],
-    ["COMMENT ON TABLE t IS $1", /positional parameters/],
+    ["COMMENT ON TABLE t IS $1", /string constant/],
     ["COMMENT ON TABLE t IS $$a", /closing \$\$/],
     ["COMMENT ON TABLE t IS x", /string/i],
     ["COMMENT ON TABLE a.b.c IS 'x'", /three-part name/],

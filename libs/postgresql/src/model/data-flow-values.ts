@@ -717,6 +717,12 @@ const comparesAsKey = (
     case "RowExpression": {
       return false;
     }
+    // A selected element or field is not the operand's value, and a parameter is no row's.
+    case "FieldSelection":
+    case "ParameterReference":
+    case "SubscriptExpression": {
+      return false;
+    }
     default: {
       // Only an expression node has a tag to refuse.
       return !subqueryTags.has(node._tag) && within(converted);

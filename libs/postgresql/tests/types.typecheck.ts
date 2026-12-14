@@ -72,6 +72,7 @@ import type {
   PostgresqlColumnConstraintMembers,
   PostgresqlStatementMembers,
   PostgresqlTableConstraintMembers,
+  Prepare,
   Query,
   QueryBody,
   QueryStatement,
@@ -164,6 +165,7 @@ assertType<
     | Delete
     | Insert
     | LockTable
+    | Prepare
     | QueryStatement
     | Truncate
     | Update

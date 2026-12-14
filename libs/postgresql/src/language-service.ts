@@ -1082,9 +1082,11 @@ const walk = (
       return { found: names.types.live(base), namespace };
     };
     switch (value._tag) {
+      case "Prepare":
       case "QueryStatement": {
-        // A query declares and outlines nothing. Its FROM tables are references and completion
-        // sites; its other names stay unresolved, so rename refuses them.
+        // A query declares and outlines nothing, and neither does `PREPARE` (the prepared name is
+        // no schema object). Its FROM tables are references and completion sites; its other names
+        // stay unresolved, so rename refuses them.
         addRelations(node, value, statement, true);
         addCalls(node, statement);
         if (!completing) {

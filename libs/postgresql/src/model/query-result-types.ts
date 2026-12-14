@@ -4,7 +4,7 @@
 // with these output rules in place of its own.
 import { Result } from "effect";
 
-import { extensionObjects } from "@uncutsql/core";
+import { extensionObjects, tableKey } from "@uncutsql/core";
 import type { DatabaseFunction, DatabaseSchema } from "@uncutsql/core";
 import { isRecord } from "@uncutsql/core/utils";
 
@@ -14,14 +14,21 @@ import type { IntoClause, Query, QueryBody, QueryOperand } from "../codecs/query
 import type { Insert, QueryStatement } from "../codecs/session-data.ts";
 import { isRegclass, typeNames } from "../codecs/type-name.ts";
 import type { CastTypeName } from "../codecs/type-name.ts";
-import { dataTypeLabel, isEnumDataType, toDataType } from "./data-type.ts";
+import {
+  dataTypeLabel,
+  isCompositeDataType,
+  isEnumDataType,
+  isUserDataType,
+  toDataType,
+} from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
 import { columnType, modelRelation, outputColumns } from "./enum-literals.ts";
 import type { Columns, Environment, OutputRules, Record_ } from "./enum-literals.ts";
 import { extensionFunctions, extensionType } from "./extensions/catalog.ts";
 import { acceptsExtensionCall } from "./extensions/functions.ts";
 import { argumentsOf, isProperties } from "./functions.ts";
-import { defaultNamespace } from "./identity.ts";
+import { defaultNamespace, relationIdentity } from "./identity.ts";
+import { attributesOf } from "./types.ts";
 import { resolveQuery } from "./views.ts";
 
 /** A result column's type, or `untyped` when the dialect cannot give it as PostgreSQL does. */
@@ -258,8 +265,12 @@ export const figure = (
     case "MergeActionCall": {
       return ["merge_action", 2];
     }
-    case "CollateExpression": {
+    case "CollateExpression":
+    case "SubscriptExpression": {
       return figure(expression.expression);
+    }
+    case "FieldSelection": {
+      return [expression.field, 2];
     }
     case "CastExpression": {
       const inner = figure(expression.expression);
@@ -331,7 +342,38 @@ const agreed = (types: readonly Typed[]): Typed =>
     ? types[0]
     : undefined;
 
-const resultRules = (structure: DatabaseSchema): OutputRules => {
+/** What PostgreSQL refuses in an expression when it types it (ADR 0057 Settled question 2). */
+export interface ExpressionProblem {
+  readonly code: "IncompatibleChange" | "UndeclaredColumn";
+  readonly message: string;
+}
+
+/** The built-in types without a subscript handler: `cannot subscript type …` (42804). */
+const unsubscriptable: readonly string[] = [
+  ...numerics,
+  ...strings,
+  ...dateTimes,
+  ...families.flat(),
+  "boolean",
+  "bytea",
+  "interval",
+  "json",
+  "uuid",
+];
+
+const withoutDimensions = (type: DataType): DataType => {
+  const { dimensions: _dimensions, ...rest } = type as DataType & { dimensions?: number };
+  return rest as DataType;
+};
+
+const resultRules = (
+  structure: DatabaseSchema,
+  problems: Map<string, ExpressionProblem>,
+): OutputRules => {
+  const types = new Map((structure.types ?? []).map((type) => [tableKey(type.identity), type]));
+  const problem = (found: ExpressionProblem) => {
+    problems.set(found.message, found);
+  };
   const functions = [...(structure.externals?.functions ?? []), ...(structure.functions ?? [])];
   const declaredExtensions = new Map(
     extensionObjects(structure).map((extension) => [extension.name, extension]),
@@ -410,6 +452,49 @@ const resultRules = (structure: DatabaseSchema): OutputRules => {
       }
       case "ColumnReference": {
         return resolved(columnType(expression, env));
+      }
+      case "ParameterReference": {
+        return env.parameters?.[expression.index - 1];
+      }
+      case "SubscriptExpression": {
+        const base = resolved(typeOf(expression.expression, env));
+        if (base === undefined) {
+          return undefined;
+        }
+        const slice = expression.subscripts.some((item) => item.kind === "slice");
+        if (base.dimensions !== undefined) {
+          // A slice keeps the array type; an element is its element type, whatever the depth.
+          return slice ? base : withoutDimensions(base);
+        }
+        if (plain(base, ["point"])) {
+          return slice ? undefined : named("double precision");
+        }
+        if (plain(base, unsubscriptable) || isUserDataType(base)) {
+          problem({
+            code: "IncompatibleChange",
+            message: `cannot subscript type ${base.name} because it does not support subscripting`,
+          });
+        }
+        return undefined;
+      }
+      case "FieldSelection": {
+        const base = resolved(typeOf(expression.expression, env));
+        if (base === undefined || !isCompositeDataType(base) || base.dimensions !== undefined) {
+          return undefined;
+        }
+        const declared = types.get(tableKey(relationIdentity(base.schema, base.name)));
+        if (declared === undefined) {
+          return undefined;
+        }
+        const attribute = attributesOf(declared).find((item) => item.name === expression.field);
+        if (attribute === undefined) {
+          problem({
+            code: "UndeclaredColumn",
+            message: `column ${JSON.stringify(expression.field)} not found in data type ${base.name}`,
+          });
+          return undefined;
+        }
+        return attribute.type;
       }
       case "CollateExpression": {
         return resolved(typeOf(expression.expression, env));
@@ -686,14 +771,33 @@ const resultRules = (structure: DatabaseSchema): OutputRules => {
 export const queryResultTypes = (
   query: Query,
   structure: DatabaseSchema,
-): readonly QueryResultColumn[] | undefined => {
-  const rules = resultRules(structure);
+  parameters?: readonly (DataType | undefined)[],
+): readonly QueryResultColumn[] | undefined => analyseQuery(query, structure, parameters).columns;
+
+/**
+ * {@link queryResultTypes} with what PostgreSQL refuses in the expressions it types: a subscript
+ * of a type that has none, a field a composite type lacks. `parameters` types `$1`, `$2`, ….
+ */
+export const analyseQuery = (
+  query: Query,
+  structure: DatabaseSchema,
+  parameters?: readonly (DataType | undefined)[],
+): {
+  readonly columns: readonly QueryResultColumn[] | undefined;
+  readonly problems: readonly ExpressionProblem[];
+} => {
+  const problems = new Map<string, ExpressionProblem>();
+  const rules = resultRules(structure, problems);
   const columns = outputColumns(resolveQuery(query) as unknown as Record_, {
     ctes: new Map(),
+    ...(parameters === undefined ? {} : { parameters }),
     relation: modelRelation(structure, rules),
     rules,
   });
-  return columns?.map(([name, type]) => ({ name, type: resolved(type) ?? "untyped" }));
+  return {
+    columns: columns?.map(([name, type]) => ({ name, type: resolved(type) ?? "untyped" })),
+    problems: [...problems.values()],
+  };
 };
 
 /**

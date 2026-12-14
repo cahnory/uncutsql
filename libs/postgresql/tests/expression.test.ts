@@ -531,8 +531,7 @@ test("encoding a subquery needs a query", () => {
 test("out-of-scope syntax is rejected", () => {
   const cases: readonly (readonly [string, RegExp])[] = [
     ["(1, 2)", /row constructor/],
-    ["a[1]", /array subscript/],
-    ["ARRAY[1][1]", /array subscript/],
+    ["ARRAY[1][1]", /end of input|;/],
     ["ANY(b)", /ANY, ALL and SOME outside/],
     ["a LIKE ANY (b)", /ANY, ALL and SOME outside/],
     ["a + ALL (b)", /ANY, ALL and SOME outside/],
@@ -558,7 +557,6 @@ test("out-of-scope syntax is rejected", () => {
     ["sum(a) OVER ()", /window function/],
     ["percentile_cont(0.5) WITHIN GROUP (ORDER BY a)", /WITHIN GROUP/],
     ["string_agg(a, ',' ORDER BY a)", /aggregate ORDER BY/],
-    ["$1", /positional parameters/],
     ["a BETWEEN SYMMETRIC 1 AND 2", /BETWEEN SYMMETRIC/],
     ["a IS UNKNOWN", /DISTINCT FROM after IS/],
     ["nullif(a)", /two arguments/],

@@ -22,6 +22,7 @@ import {
   numberValue,
   operator,
   operatorOf,
+  parameterValue,
   postgresLexicon,
   postgresNames,
   punctuation,
@@ -339,10 +340,13 @@ test("a $ at the start of a token opens a dollar-quoted string or nothing", () =
   assert.equal(encode(stringValue, "it's"), "'it''s'");
 });
 
-test("$n parameters are rejected", () => {
-  const error = failure(identifier, "$1");
-  assert.equal(error.committed, true);
-  assert.match(error.expected.join(), /parameters/);
+test("$n is a parameter token, and a name does not start with it", () => {
+  assert.equal(failure(identifier, "$1").committed, false);
+  assert.equal(value(parameterValue, " $12"), 12);
+  assert.equal(encode(parameterValue, 3), "$3");
+  assert.match(failure(parameterValue, "$99999999999").expected.join(), /too large/);
+  assert.match(failure(parameterValue, "$1a").expected.join(), /trailing junk after parameter/);
+  assert.equal(failure(parameterValue, "$a").committed, false);
 });
 
 test("$ inside an identifier is an ordinary character", () => {

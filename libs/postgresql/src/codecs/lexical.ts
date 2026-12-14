@@ -16,17 +16,14 @@ import {
 import {
   bitStringConstant,
   functionBodyConstant,
+  parameterConstant,
   stringConstant,
-  unsupportedTokenStart,
 } from "../lexer/strings.ts";
 import type { FunctionBody } from "../lexer/strings.ts";
 import { triviaStep } from "../lexer/trivia.ts";
 
-/**
- * Skips leading trivia, then rejects out-of-scope token starts (`$n`) with a committed error
- * before running `codec`. Spans stay on the token itself.
- */
-export const lexeme = lexemeOf(triviaStep, unsupportedTokenStart);
+/** Skips leading trivia, then runs `codec` at the token, so spans stay on the token itself. */
+export const lexeme = lexemeOf(triviaStep);
 
 /** One key word, matched case-insensitively and written in upper case. */
 export const keyword = (text: string): Codec<void> => {
@@ -67,6 +64,9 @@ export const stringValue: Codec<string> = lexeme(located("String", stringConstan
 
 /** A bit-string constant, `B'…'` or `X'…'`, as its binary digits, written as `B'…'`. */
 export const bitStringValue: Codec<string> = lexeme(located("BitString", bitStringConstant));
+
+/** A positional parameter, `$n`: its number. */
+export const parameterValue: Codec<number> = lexeme(located("Parameter", parameterConstant));
 
 /**
  * A function body: `$tag$…$tag$`, `'…'`, `E'…'` or `U&'…'`, kept raw with its quoting where it has

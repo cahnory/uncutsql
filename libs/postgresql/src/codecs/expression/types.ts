@@ -55,6 +55,37 @@ export interface ColumnReference {
   readonly table?: string;
 }
 
+/** `$n`: a positional parameter, read in a SQL-standard function body and in `PREPARE`. */
+export interface ParameterReference {
+  readonly _tag: "ParameterReference";
+  /** The parameter number, from 0 to int4's maximum (replay refuses what no parameter has). */
+  readonly index: number;
+}
+
+/** One `[…]` of a subscript: an element, or a slice with either bound left out. */
+export type Subscript =
+  | { readonly index: Expression; readonly kind: "index" }
+  | { readonly kind: "slice"; readonly lower?: Expression; readonly upper?: Expression };
+
+/**
+ * `operand[i]`, `operand[lower:upper]` and chains of them (`m[1][2]`), on a column, a parameter or
+ * a parenthesized expression. As in PostgreSQL, one slice makes every subscript of the chain a
+ * slice (`a[1:2][3]` reads as `a[1:2][1:3]`).
+ */
+export interface SubscriptExpression {
+  readonly _tag: "SubscriptExpression";
+  readonly expression: Expression;
+  /** At least one. */
+  readonly subscripts: readonly Subscript[];
+}
+
+/** `(expression).field`: a field of a composite value. `(expression).*` is not this node. */
+export interface FieldSelection {
+  readonly _tag: "FieldSelection";
+  readonly expression: Expression;
+  readonly field: string;
+}
+
 /** `[schema.]name(args)`, `name(*)` or `name(DISTINCT args)`. */
 export interface FunctionCall {
   readonly _tag: "FunctionCall";
@@ -295,6 +326,7 @@ export type Expression =
   | ConditionalExpression
   | DistinctExpression
   | ExistsExpression
+  | FieldSelection
   | FunctionCall
   | InExpression
   | InSubquery
@@ -304,6 +336,7 @@ export type Expression =
   | NotExpression
   | NullLiteral
   | NumericLiteral
+  | ParameterReference
   | PatternExpression
   | QuantifiedComparison
   | QuantifiedSubquery
@@ -311,5 +344,6 @@ export type Expression =
   | ScalarSubquery
   | SqlValueFunction
   | StringLiteral
+  | SubscriptExpression
   | TypedLiteral
   | UnaryExpression;

@@ -668,6 +668,7 @@ const assignment = (
       case "Insert":
       case "LockTable":
       case "Merge":
+      case "Prepare":
       case "QueryStatement":
       case "SequencePositionCopy":
       case "Update":

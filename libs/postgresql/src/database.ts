@@ -34,7 +34,7 @@ import type {
   StatementFlow,
   TableIdentity,
 } from "@uncutsql/core";
-import { compareCodePoints, taggedNodes } from "@uncutsql/core/utils";
+import { compareCodePoints, isRecord, taggedNodes } from "@uncutsql/core/utils";
 
 import type { AlterIndexAction, AlterIndexStatement } from "./codecs/alter-index.ts";
 import type { AlterSequence } from "./codecs/alter-sequence.ts";
@@ -105,7 +105,12 @@ import { isCteWrite } from "./codecs/query/types.ts";
 import type { Query, WithClause } from "./codecs/query/types.ts";
 import type { Statement } from "./codecs/schema.ts";
 import { positionCopyQuery } from "./codecs/session-data.ts";
-import type { Insert, QueryStatement, SequencePositionCopy } from "./codecs/session-data.ts";
+import type {
+  Insert,
+  Prepare,
+  QueryStatement,
+  SequencePositionCopy,
+} from "./codecs/session-data.ts";
 import { serialSpelling, serialTypes } from "./codecs/type-name.ts";
 import type { TypeName } from "./codecs/type-name.ts";
 import { statementLocation } from "./documents.ts";
@@ -349,11 +354,7 @@ import {
 } from "./model/partitions.ts";
 import type { Sibling } from "./model/partitions.ts";
 import { cteQuery } from "./model/query-nodes.ts";
-import {
-  createTableInsert,
-  queryResultTypes,
-  selectIntoTable,
-} from "./model/query-result-types.ts";
+import { analyseQuery, createTableInsert, selectIntoTable } from "./model/query-result-types.ts";
 import { seedExternals } from "./model/seeded-externals.ts";
 import {
   alteredSequenceModel,
@@ -1348,6 +1349,21 @@ const visitDataLabels = (
 };
 
 /**
+ * The first positional parameter a statement holds where PostgreSQL gives it no value: everywhere
+ * but a SQL-standard function body and `PREPARE`.
+ */
+const strayParameter = (statement: Statement): number | undefined => {
+  if (statement._tag === "Prepare") {
+    return undefined;
+  }
+  const held =
+    statement._tag === "CreateFunction"
+      ? { ...statement, options: statement.options.filter((option) => option._tag !== "Return") }
+      : statement;
+  return taggedNodes(held, "ParameterReference")[0]?.["index"] as number | undefined;
+};
+
+/**
  * The refusal message when a data statement calls `set_config` on `search_path`, or on a setting
  * name that cannot be known statically (ADR 0053 Decision 4.3).
  */
@@ -1428,6 +1444,8 @@ const statementIdentity = (statement: Statement): TableIdentity => {
     case "DeclareExternalExtension":
     case "DropExtension":
     case "DropSchema":
+    // A prepared statement is no relation; the statement it holds names its own objects.
+    case "Prepare":
       return { name: statement.name };
     default:
       return relationIdentity(statement.schema, statement.name);
@@ -2036,7 +2054,24 @@ const replay = (
           name: parametersIdentity.name,
           options: {},
         };
-        const typed = resultTypes(
+        // `$n` is the n-th input argument, named or not.
+        const positional = argumentsOf(modelled.function)
+          .filter((argument) => argument["mode"] !== "out")
+          .map((argument) =>
+            isRecord(argument["type"]) ? (argument["type"] as unknown as DataType) : undefined,
+          );
+        for (const index of new Set(
+          taggedNodes(body.expression, "ParameterReference").map((node) => node["index"] as number),
+        )) {
+          if (index < 1 || index > positional.length) {
+            report(
+              identity,
+              "IncompatibleChange",
+              `Function ${label}: there is no parameter $${index}`,
+            );
+          }
+        }
+        const analysis = analysed(
           {
             _tag: "Query",
             body: {
@@ -2055,7 +2090,12 @@ const replay = (
             },
           },
           parameters,
-        )?.[0]?.type;
+          positional,
+        );
+        for (const found of analysis.problems) {
+          report(identity, found.code, `Function ${label}: ${found.message}`);
+        }
+        const typed = analysis.columns?.[0]?.type;
         if (typed !== undefined && typed !== "untyped") {
           const { modifiers: _modifiers, ...bare } = typed as typeof typed & {
             modifiers?: unknown;
@@ -2363,28 +2403,38 @@ const replay = (
       return found;
     };
     /** The result columns of a query over what the replay holds now, and the temporary tables. */
-    const resultTypes = (source: Query, parameters?: DatabaseTable) => {
+    const analysed = (
+      source: Query,
+      parameters?: DatabaseTable,
+      positional?: readonly (DataType | undefined)[],
+    ) => {
       const schema = modelUserTypes<DatabaseSchema>(declaredSchema());
-      return queryResultTypes(source, {
-        ...schema,
-        externals: {
-          ...schema.externals,
+      return analyseQuery(
+        source,
+        {
+          ...schema,
+          externals: {
+            ...schema.externals,
+            tables: [
+              ...new Map(
+                [...externalTables, ...structure.externalTables].map((item) => [
+                  tableKey(item.identity),
+                  item,
+                ]),
+              ).values(),
+            ],
+          },
           tables: [
-            ...new Map(
-              [...externalTables, ...structure.externalTables].map((item) => [
-                tableKey(item.identity),
-                item,
-              ]),
-            ).values(),
+            ...schema.tables,
+            ...[...temporaries.values()].map(({ table }) => table),
+            ...(parameters === undefined ? [] : [parameters]),
           ],
         },
-        tables: [
-          ...schema.tables,
-          ...[...temporaries.values()].map(({ table }) => table),
-          ...(parameters === undefined ? [] : [parameters]),
-        ],
-      });
+        positional,
+      );
     };
+    const resultTypes = (source: Query, parameters?: DatabaseTable) =>
+      analysed(source, parameters).columns;
     /** Whether a relation of the schema has the name: any relation, constraint index or identity sequence. */
     const relationNameTaken = (schema: string | undefined, name: string) => {
       const key = tableKey(relationIdentity(schema, name));
@@ -5509,6 +5559,32 @@ const replay = (
       }
       dataFacts.push({ facts, position, statement: statements[position]! });
     };
+    /**
+     * `PREPARE` (ADR 0053 Decision 5): the names of the statement are checked as at its own run,
+     * and nothing else happens, so it has no structural effect and no data flow. `$n` is typed by
+     * the declared types and untyped past them.
+     */
+    const prepared = (statement: Prepare) => {
+      const identity = statementIdentity(statement);
+      const inner = statement.statement;
+      relate(inner);
+      const { refusals } = resolveDataStatement(structure, temporaries, inner, (relation) =>
+        uses.relation(relation),
+      );
+      for (const { identity: where, refusal, verb } of refusals) {
+        refused(where, verb, refusal);
+      }
+      if (inner._tag !== "QueryStatement") {
+        return;
+      }
+      const declared = (statement.types ?? []).map((type) => {
+        const found = toDataType(type as TypeName);
+        return Result.isSuccess(found) ? found.success : undefined;
+      });
+      for (const found of analysed(inner.query, undefined, declared).problems) {
+        report(identity, found.code, `PREPARE ${statement.name}: ${found.message}`);
+      }
+    };
     /** The identity position copy (ADR 0047 Decision 6 (j)): it reads, and changes no structure. */
     const copyPosition = (statement: SequencePositionCopy, position: number) => {
       const owners = new Map<string, TableIdentity>();
@@ -5634,7 +5710,14 @@ const replay = (
       }
       // The query runs before the table exists: it is qualified before the table is registered.
       const source = qualified(query, temporaries);
-      const result = resultTypes(source);
+      const analysis = analysed(source);
+      for (const found of analysis.problems) {
+        report(identity, found.code, `${label} ${found.message}`);
+      }
+      if (analysis.problems.length > 0) {
+        return;
+      }
+      const result = analysis.columns;
       if (result === undefined) {
         report(
           identity,
@@ -5923,6 +6006,17 @@ const replay = (
       // `SELECT … INTO` is the structural `CREATE TABLE … AS` (ADR 0054 Decision 6).
       const statement = read._tag === "QueryStatement" ? (selectIntoTable(read) ?? read) : read;
       transactionRules(statement, position);
+      // `$n` has a value only in a SQL-standard function body and in PREPARE.
+      const stray = strayParameter(statement);
+      if (stray !== undefined) {
+        report(
+          statementIdentity(statement),
+          "IncompatibleChange",
+          `there is no parameter $${stray}`,
+        );
+        locate(before, position);
+        continue;
+      }
       const searchPath =
         statement._tag === "QueryStatement" ||
         statement._tag === "Insert" ||
@@ -5966,6 +6060,9 @@ const replay = (
         case "Delete":
         case "Truncate":
           data(statement, position);
+          break;
+        case "Prepare":
+          prepared(statement);
           break;
         case "SequencePositionCopy":
           copyPosition(statement, position);

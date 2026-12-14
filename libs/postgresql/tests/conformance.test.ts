@@ -385,6 +385,24 @@ const lockTable = {
     "LOCK TABLE t IN ACCESS EXCLUSIVE MODE NOWAIT",
   ],
 };
+const prepare = {
+  accepted: [
+    "PREPARE p AS SELECT 1",
+    "prepare p (int, text) as select $1, $2",
+    "PREPARE p (int[]) AS SELECT $1[1]",
+    "PREPARE p (int) AS INSERT INTO t (a) VALUES ($1)",
+    "PREPARE p (int) AS DELETE FROM t WHERE a = $1",
+    "PREPARE p (int) AS WITH c AS (SELECT $1 AS n) SELECT n FROM c",
+  ],
+  rejected: [
+    "PREPARE AS SELECT 1",
+    "PREPARE p () AS SELECT 1",
+    "PREPARE p SELECT 1",
+    "PREPARE p AS",
+    "PREPARE p AS CREATE TABLE t (a int)",
+    "PREPARE p (int,) AS SELECT 1",
+  ],
+};
 const sequencePositionCopy = {
   accepted: [
     "SELECT setval('t_c_seq', last_value, is_called) FROM old",
@@ -890,6 +908,7 @@ const postgresqlCorpus: RuleCorpus = {
     accepted: ["a", "left", `"Quoted"`],
     rejected: ["select", "1a", "between"],
   },
+  prepare,
   query: {
     accepted: [
       "SELECT 1",
@@ -1044,6 +1063,7 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.STATEMENT_INSERT.codec": insert,
   "statements.STATEMENT_LOCK.codec": lockTable,
   "statements.STATEMENT_MERGE.codec": merge,
+  "statements.STATEMENT_PREPARE.codec": prepare,
   "statements.STATEMENT_SELECT.codec": {
     accepted: [
       ...sequencePositionCopy.accepted,

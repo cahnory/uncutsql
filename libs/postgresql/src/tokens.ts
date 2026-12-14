@@ -8,6 +8,7 @@ export {
   numberValue,
   operator,
   operatorOf,
+  parameterValue,
   postgresNames,
   punctuation,
   stringValue,
