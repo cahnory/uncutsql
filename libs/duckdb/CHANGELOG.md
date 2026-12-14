@@ -1,5 +1,13 @@
 # @uncutsql/duckdb
 
+## 0.5.8
+
+### Patch Changes
+
+- eaa656e: `generate` refuses a table rename to another schema with `UnsupportedNamespaceChange`, because DuckDB cannot move a table between schemas.
+- Updated dependencies [ae6483c]
+  - @uncutsql/core@0.15.0
+
 ## 0.5.7
 
 ### Patch Changes
