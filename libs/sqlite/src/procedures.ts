@@ -59,12 +59,16 @@ export const resolveProcedures = (
       if ("namespace" in procedure || procedure._tag === "AlterNamespace") {
         continue;
       }
-      // Refused by `lowerMigration` before procedures are resolved.
+      // Refused by `lowerMigration` before procedures are resolved. Models with types, domains or
+      // collations never reach here: `fromDatabaseSchema` refuses them.
       if (
         procedure._tag === "SetComment" ||
         "sequence" in procedure ||
         "enum" in procedure ||
         "function" in procedure ||
+        "type" in procedure ||
+        "domain" in procedure ||
+        "collation" in procedure ||
         "extension" in procedure ||
         ("after" in procedure && !("changes" in procedure))
       ) {

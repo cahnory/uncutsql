@@ -63,19 +63,19 @@ Decided 2026-12-12 (Claude, under the user's delegation for the PostgreSQL roadm
 
 ## Milestones
 
-| ID     | Owner             | Depends on     | Deliverable                                                                         | Relative effort | Status     |
-| ------ | ----------------- | -------------- | ----------------------------------------------------------------------------------- | --------------- | ---------- |
-| PGE-01 | Docs              | —              | ADR 0057 accepted, speed budget, tables roadmap hand-over checked                   | Low             | ✅ Done    |
-| PGE-02 | PostgreSQL        | PGE-01         | Type names and built-in column types                                                | Medium          | ✅ Done    |
-| PGE-03 | Core / PostgreSQL | PGE-02         | Type objects in core; composite and shell types; typed tables; setup function forms | High            | ⏳ Pending |
-| PGE-04 | PostgreSQL        | PGE-01         | Lexical structure and literals                                                      | Medium          | ⏳ Pending |
-| PGE-05 | PostgreSQL        | PGE-02, PGE-04 | Built-in catalog and the typing helper                                              | High            | ⏳ Pending |
-| PGE-06 | PostgreSQL        | PGE-03, PGE-05 | Value expressions, operators and special-syntax functions                           | High            | ⏳ Pending |
-| PGE-07 | PostgreSQL        | PGE-06         | SQL/JSON and XML                                                                    | Medium–high     | ⏳ Pending |
-| PGE-08 | Core / PostgreSQL | PGE-03, PGE-05 | Enum, range and base types; `ALTER TYPE` and `DROP TYPE`                            | High            | ⏳ Pending |
-| PGE-09 | Core / PostgreSQL | PGE-03, PGE-05 | Domains                                                                             | High            | ⏳ Pending |
-| PGE-10 | PostgreSQL        | PGE-03         | Collations                                                                          | Medium          | ⏳ Pending |
-| PGE-11 | Harness / all     | PGE-02..10     | Rejection probes, 100%, documentation, release                                      | Medium          | ⏳ Pending |
+| ID     | Owner             | Depends on     | Deliverable                                                                         | Relative effort | Status         |
+| ------ | ----------------- | -------------- | ----------------------------------------------------------------------------------- | --------------- | -------------- |
+| PGE-01 | Docs              | —              | ADR 0057 accepted, speed budget, tables roadmap hand-over checked                   | Low             | ✅ Done        |
+| PGE-02 | PostgreSQL        | PGE-01         | Type names and built-in column types                                                | Medium          | ✅ Done        |
+| PGE-03 | Core / PostgreSQL | PGE-02         | Type objects in core; composite and shell types; typed tables; setup function forms | High            | 🔄 In progress |
+| PGE-04 | PostgreSQL        | PGE-01         | Lexical structure and literals                                                      | Medium          | ⏳ Pending     |
+| PGE-05 | PostgreSQL        | PGE-02, PGE-04 | Built-in catalog and the typing helper                                              | High            | ⏳ Pending     |
+| PGE-06 | PostgreSQL        | PGE-03, PGE-05 | Value expressions, operators and special-syntax functions                           | High            | ⏳ Pending     |
+| PGE-07 | PostgreSQL        | PGE-06         | SQL/JSON and XML                                                                    | Medium–high     | ⏳ Pending     |
+| PGE-08 | Core / PostgreSQL | PGE-03, PGE-05 | Enum, range and base types; `ALTER TYPE` and `DROP TYPE`                            | High            | ⏳ Pending     |
+| PGE-09 | Core / PostgreSQL | PGE-03, PGE-05 | Domains                                                                             | High            | ⏳ Pending     |
+| PGE-10 | PostgreSQL        | PGE-03         | Collations                                                                          | Medium          | ⏳ Pending     |
+| PGE-11 | Harness / all     | PGE-02..10     | Rejection probes, 100%, documentation, release                                      | Medium          | ⏳ Pending     |
 
 ```mermaid
 flowchart TD
@@ -92,6 +92,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class E1,E2 done
+    class E3 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -132,7 +133,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 ### PGE-03 — Type objects in core; composite and shell types; typed tables; setup function forms
 
-- [ ] Core: `DatabaseSchema` gains `types`, `domains` and `collations` (absent when empty); `diffDatabases` compares them (added, removed, renamed, changed) as it compares enums; decoding, canonical comparison and extract cover them. SQLite refuses a model that holds any of them, as it refuses namespace models. Domains and collations get their PostgreSQL content at PGE-09 and PGE-10.
+- [x] Core: `DatabaseSchema` gains `types`, `domains` and `collations` (absent when empty); `diffDatabases` compares them (added, removed, renamed, changed) as it compares enums; decoding, canonical comparison and extract cover them. SQLite refuses a model that holds any of them, as it refuses namespace models. Domains and collations get their PostgreSQL content at PGE-09 and PGE-10. Done: `DatabaseType`, `DatabaseDomain`, `DatabaseCollation`, `diffTypeObjects`/`diffDomains`/`diffCollations`, decoding and the SQLite refusal; see libs/core/DEVELOPMENT.md, Types, domains and collations.
 - [ ] `CREATE TYPE name` (shell) and `CREATE TYPE … AS (attribute type [COLLATE c], …)`, empty included: replay, the shared type and relation name space (`DuplicateType`), `fromDatabaseSchema`, the native catalog snapshot (`pg_type`, `pg_attribute`) (Decisions 5.1 to 5.4).
 - [ ] Columns, casts and function signatures of a composite type: a new `DataType` variant, as `EnumDataType` is; value domain `anything` (Decision 5.7).
 - [ ] Typed tables: `CREATE TABLE … OF type_name` with `column WITH OPTIONS`, table constraints and trailing clauses, `ALTER TABLE … OF`, `NOT OF`, modelled; `NotModelledYet` of ADR 0056 Decision 11.1 removed (Decision 5.8).

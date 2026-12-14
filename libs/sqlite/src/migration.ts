@@ -97,6 +97,7 @@ export interface MigrationDiagnostic {
     | "RetainedForeignKey"
     | "ForeignKeyCycle"
     | "UnsupportedNamespace"
+    | "UnsupportedTypeObject"
     | "UnsupportedSequence"
     | "UnsupportedFunction"
     | "UnsupportedComment"
@@ -419,6 +420,38 @@ const lowerMigrationOf = (
     );
     if (namespaceDiagnostics.length) {
       return yield* Effect.fail(new MigrationPlanError({ diagnostics: namespaceDiagnostics }));
+    }
+    // Types, domains and collations are refused by name, never ignored.
+    const typeObjectDiagnostics = procedures.procedures.flatMap(
+      (procedure): MigrationDiagnostic[] => {
+        const object =
+          procedure._tag === "CreateType" || procedure._tag === "DropType"
+            ? procedure.type
+            : procedure._tag === "CreateDomain" || procedure._tag === "DropDomain"
+              ? procedure.domain
+              : procedure._tag === "CreateCollation" || procedure._tag === "DropCollation"
+                ? procedure.collation
+                : procedure._tag === "AlterType" ||
+                    procedure._tag === "RenameType" ||
+                    procedure._tag === "AlterDomain" ||
+                    procedure._tag === "RenameDomain" ||
+                    procedure._tag === "AlterCollation" ||
+                    procedure._tag === "RenameCollation"
+                  ? procedure.after
+                  : undefined;
+        return object === undefined
+          ? []
+          : [
+              {
+                code: "UnsupportedTypeObject",
+                message: `${procedure._tag} is not supported by SQLite`,
+                table: { name: object.identity.name, schema: object.identity.catalog ?? "" },
+              },
+            ];
+      },
+    );
+    if (typeObjectDiagnostics.length) {
+      return yield* Effect.fail(new MigrationPlanError({ diagnostics: typeObjectDiagnostics }));
     }
     // ADR 0022: sequences are refused by name, never dropped silently.
     const sequenceDiagnostics = procedures.procedures.flatMap(
@@ -965,6 +998,9 @@ const lowerMigrationOf = (
         procedure._tag === "AlterEnum" ||
         "function" in procedure ||
         procedure._tag === "ReplaceFunction" ||
+        "type" in procedure ||
+        "domain" in procedure ||
+        "collation" in procedure ||
         "extension" in procedure ||
         procedure._tag === "UpdateExtension" ||
         procedure._tag === "MoveExtension"

@@ -11,7 +11,9 @@ import type {
 import { tableKey } from "./model.ts";
 import type {
   CommentTarget,
+  DatabaseCollation,
   DatabaseColumn,
+  DatabaseDomain,
   DatabaseEnum,
   DatabaseExtension,
   DatabaseFunction,
@@ -20,6 +22,7 @@ import type {
   DatabaseSequence,
   DatabaseTable,
   DatabaseTrigger,
+  DatabaseType,
   DatabaseView,
   TableIdentity,
 } from "./model.ts";
@@ -44,6 +47,24 @@ export type MigrationProcedure =
       readonly before: DatabaseEnum;
       /** Labels to rename; other label differences are additions, removals or order. */
       readonly values: readonly EnumValueRename[];
+    }
+  | { readonly _tag: "CreateType" | "DropType"; readonly type: DatabaseType }
+  | {
+      readonly _tag: "AlterType" | "RenameType";
+      readonly after: DatabaseType;
+      readonly before: DatabaseType;
+    }
+  | { readonly _tag: "CreateDomain" | "DropDomain"; readonly domain: DatabaseDomain }
+  | {
+      readonly _tag: "AlterDomain" | "RenameDomain";
+      readonly after: DatabaseDomain;
+      readonly before: DatabaseDomain;
+    }
+  | { readonly _tag: "CreateCollation" | "DropCollation"; readonly collation: DatabaseCollation }
+  | {
+      readonly _tag: "AlterCollation" | "RenameCollation";
+      readonly after: DatabaseCollation;
+      readonly before: DatabaseCollation;
     }
   | { readonly _tag: "CreateExtension" | "DropExtension"; readonly extension: DatabaseExtension }
   | {
@@ -132,6 +153,42 @@ export const planDatabaseMigration = (diff: DatabaseDiff): DatabaseMigration => 
           after: change.after,
           before: change.before,
           values: change.values,
+        };
+      case "TypeAdded":
+      case "TypeRemoved":
+        return { _tag: change._tag === "TypeAdded" ? "CreateType" : "DropType", type: change.type };
+      case "TypeChanged":
+      case "TypeRenamed":
+        return {
+          _tag: change._tag === "TypeRenamed" ? "RenameType" : "AlterType",
+          after: change.after,
+          before: change.before,
+        };
+      case "DomainAdded":
+      case "DomainRemoved":
+        return {
+          _tag: change._tag === "DomainAdded" ? "CreateDomain" : "DropDomain",
+          domain: change.domain,
+        };
+      case "DomainChanged":
+      case "DomainRenamed":
+        return {
+          _tag: change._tag === "DomainRenamed" ? "RenameDomain" : "AlterDomain",
+          after: change.after,
+          before: change.before,
+        };
+      case "CollationAdded":
+      case "CollationRemoved":
+        return {
+          _tag: change._tag === "CollationAdded" ? "CreateCollation" : "DropCollation",
+          collation: change.collation,
+        };
+      case "CollationChanged":
+      case "CollationRenamed":
+        return {
+          _tag: change._tag === "CollationRenamed" ? "RenameCollation" : "AlterCollation",
+          after: change.after,
+          before: change.before,
         };
       case "ExtensionAdded":
       case "ExtensionRemoved":

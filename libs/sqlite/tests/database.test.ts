@@ -143,6 +143,37 @@ test("SQLite rejects namespace models and namespace procedures with typed errors
   }
 });
 
+test("SQLite refuses models and procedures that hold types, domains or collations", () => {
+  const model = convert("CREATE TABLE t (id)");
+  const base = { definition: {}, identity: { name: "x", schema: "public" }, name: "x" };
+  const type = { ...base, kind: "composite" as const };
+  for (const extra of [{ types: [type] }, { domains: [base] }, { collations: [base] }]) {
+    const encoded = Effect.runSync(Effect.result(fromDatabaseSchema({ ...model, ...extra })));
+    assert.ok(Result.isFailure(encoded));
+    assert.equal(encoded.failure._tag, "EncodeError");
+  }
+  for (const empty of [{ types: [] }, { domains: [] }, { collations: [] }]) {
+    assert.ok(
+      Result.isSuccess(Effect.runSync(Effect.result(fromDatabaseSchema({ ...model, ...empty })))),
+    );
+  }
+  for (const procedure of [
+    { _tag: "CreateType" as const, type },
+    { _tag: "RenameType" as const, after: type, before: type },
+    { _tag: "DropDomain" as const, domain: base },
+    { _tag: "AlterCollation" as const, after: base, before: base },
+  ]) {
+    const result = Effect.runSync(
+      Effect.result(lowerMigration({ procedures: [procedure] }, model, model)),
+    );
+    assert.ok(Result.isFailure(result));
+    assert.equal(result.failure._tag, "MigrationPlanError");
+    if (result.failure._tag === "MigrationPlanError") {
+      assert.equal(result.failure.diagnostics[0]!.code, "UnsupportedTypeObject");
+    }
+  }
+});
+
 test("SQLite lowering rejects procedures absent from the supplied model context", () => {
   const model = convert("CREATE TABLE t (id)");
   const procedures = { procedures: [{ _tag: "DropTable" as const, table: model.tables[0]! }] };

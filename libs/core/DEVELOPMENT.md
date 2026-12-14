@@ -153,6 +153,25 @@ keeps `formatVersion: 2`.
 - Language service: `SchemaSymbolKind` has `extension` (ADR 0026 Decision 8), a language service
   contract change, not semantic contract data. Breaking for exhaustive consumers of the union.
 
+### Types, domains and collations
+
+`DatabaseSchema.types`, `.domains` and `.collations`
+([ADR 0057](../../docs/adr/0057-postgresql-types-and-expressions.md) Decision 5.1) hold
+`DatabaseType { comment?, definition, identity, kind: "base" | "composite" | "range" | "shell", name }`,
+`DatabaseDomain` and `DatabaseCollation` (the same without `kind`). `definition` is dialect-normalized,
+compared with `schemaValueEqual` and never interpreted by core, as `DatabaseSequence.definition`.
+The key is `tableKey(identity)`. Absent and `[]` are the same value; writers omit empty lists.
+
+- Decoding refuses unknown fields, a `kind` outside the four, and a non-record `definition`.
+- Diff: `diffTypeObjects`, `diffDomains` and `diffCollations` (`TypeObjectChange`, `DomainChange`,
+  `CollationChange`) pair by key: `*Added`, `*Removed`, `*Changed` (definition, `kind` or comment
+  differ) and, only from the matching map of `ObjectRenames` (before key to after identity),
+  `*Renamed`, which also covers changes. Procedures: `Create`, `Drop`, `Alter` and `Rename` of
+  `Type`, `Domain` and `Collation`. Comments are carried by the change, not by `CommentTarget`.
+- Not checked by core yet: duplicate names and the shared name space (dialect, PGE-03 onwards).
+- SQLite refuses a model that holds any of them (`EncodeError`) and their procedures
+  (`UnsupportedTypeObject`); no other dialect in the repository refuses namespaces.
+
 ### Enums
 
 `DatabaseSchema.enums` and `DatabaseExternals.enums`
