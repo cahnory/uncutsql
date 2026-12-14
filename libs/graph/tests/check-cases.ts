@@ -11,6 +11,33 @@ export const queryCases: readonly (readonly [unknown, readonly (readonly [string
     ],
   ],
   [
+    {
+      p: {
+        from: "posts",
+        select: {
+          a: { concat: [{ value: "x" }, 1.5] },
+          b: { concat: [{ div: ["likes", 2.5] }, { value: "" }] },
+          c: { concat: [{ max: "comments/id" }, { coalesce: ["likes", 0.5] }] },
+          d: { concat: [{ div: ["likes", 2] }, { sum: "comments/id" }] },
+        },
+      },
+    },
+    [
+      [
+        "p.select.a.concat.1",
+        "✗ concat takes no real or decimal number: each dialect writes it its own way",
+      ],
+      [
+        "p.select.b.concat.0",
+        "✗ concat takes no real or decimal number: each dialect writes it its own way",
+      ],
+      [
+        "p.select.c.concat.1",
+        "✗ concat takes no real or decimal number: each dialect writes it its own way",
+      ],
+    ],
+  ],
+  [
     { p: { from: "posts", select: { x: "author" } } },
     [["p.select.x", "✗ 'author': got a row, expected a value, a set of values or a node"]],
   ],

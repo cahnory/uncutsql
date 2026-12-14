@@ -32,6 +32,8 @@ export interface ValueType {
   readonly nullable: boolean;
   /** The representation of the column the value comes from, when a profile gives one. */
   readonly read?: GraphRead;
+  /** A number that may not be whole (real, decimal): each dialect writes it its own way as text. */
+  readonly real?: true;
   /** `null` for the literal null: it has no type of its own. */
   readonly scalar: Scalar | null;
   /** An integer that may go beyond 2^53 (a wide column, its sum): it travels as text. */
@@ -206,6 +208,11 @@ const mismatch = (result: Result, expectation: Expectation) =>
   `got ${describe(result)}, expected ${expected[expectation]}`;
 
 const single = (type: ValueType): Value => ({ kind: "value", many: false, type });
+/** Each dialect writes a real or a decimal its own way (`1.0` or `1`): format it in the application. */
+const REAL_IN_TEXT = "concat takes no real or decimal number: each dialect writes it its own way";
+
+const isReal = (result: Result): boolean => result.kind === "value" && result.type.real === true;
+
 const boolean = (nullable: boolean): Value => single({ nullable, scalar: "boolean" });
 const fail = (message: string, hint?: Fail["hint"]): Fail =>
   hint === undefined ? { kind: "fail", message } : { hint, kind: "fail", message };
@@ -448,6 +455,9 @@ export class Checker {
               column: column.type,
               nullable: column.nullable || nullable,
               scalar: scalarOf(column.type),
+              ...(column.type === "real" || column.type === "decimal"
+                ? { real: true as const }
+                : {}),
               ...(column.wide === true ? { wide: true as const } : {}),
               ...(column.read === undefined ? {} : { read: column.read }),
             },
@@ -619,6 +629,9 @@ export class Checker {
       case "value":
         return single({
           nullable: expr.value === null,
+          ...(typeof expr.value === "number" && !Number.isInteger(expr.value)
+            ? { real: true as const }
+            : {}),
           scalar:
             expr.value === null
               ? null
@@ -674,7 +687,12 @@ export class Checker {
         if (expr.fn === "sum") {
           // A sum of integers may go beyond what each one holds.
           const integers = arg.kind === "value" && arg.type.column === "integer";
-          return single({ nullable: true, scalar: "number", ...(integers ? { wide: true } : {}) });
+          return single({
+            nullable: true,
+            scalar: "number",
+            ...(integers ? { wide: true } : {}),
+            ...(isReal(arg) ? { real: true } : {}),
+          });
         }
         return arg.kind === "value"
           ? single({ ...arg.type, nullable: true })
@@ -697,6 +715,10 @@ export class Checker {
       }
     }
     return undefined;
+  }
+
+  private anyReal(args: readonly Expr[], scope: Scope, trail: readonly string[]) {
+    return args.some((arg) => isReal(this.typeOf(arg, scope, trail)));
   }
 
   private anyNull(args: readonly Expr[], scope: Scope, trail: readonly string[]) {
@@ -735,7 +757,11 @@ export class Checker {
     if (isIn(arithmetics, fn)) {
       // A division by zero gives NULL: a divisor other than a literal may be zero.
       const byZero = fn === "div" && args.slice(1).some((arg) => !isNonZero(arg));
-      return single({ nullable: byZero || this.anyNull(args, scope, trail), scalar: "number" });
+      return single({
+        nullable: byZero || this.anyNull(args, scope, trail),
+        ...(this.anyReal(args, scope, trail) ? { real: true } : {}),
+        scalar: "number",
+      });
     }
     const types = args.map((arg) => this.typeOf(arg, scope, trail));
     const first = types.find(
@@ -757,6 +783,7 @@ export class Checker {
       nullable: types.every(
         (result) => result.kind !== "value" || result.type.nullable || result.type.scalar === null,
       ),
+      ...(types.some(isReal) ? { real: true as const } : {}),
       scalar: first?.type.scalar ?? "unknown",
     });
   }
@@ -1007,12 +1034,16 @@ export class Checker {
         }
         return this.validate(args[0]!, scope, "value", trail, [...own, 0]);
       case "concat":
-        return args.forEach((arg, index) =>
+        return args.forEach((arg, index) => {
+          const before = this.issues.length;
           this.validate(arg, scope, "value", trail, [...own, index], {
             nullable: false,
             scalar: "string",
-          }),
-        );
+          });
+          if (this.issues.length === before && isReal(this.typeOf(arg, scope, trail))) {
+            this.issue([...own, index], REAL_IN_TEXT);
+          }
+        });
       case "add":
       case "sub":
       case "mul":

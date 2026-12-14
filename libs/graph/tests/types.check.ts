@@ -277,6 +277,18 @@ assertType<
   >
 >();
 
+// A text takes whole numbers; a real or a decimal reads differently on each dialect.
+db.query({
+  p: {
+    from: "posts",
+    select: {
+      label: { concat: [{ div: ["likes", 2] }, { count: "comments" }, { sum: "comments/id" }] },
+    },
+  },
+});
+// @ts-expect-error a real number in a text
+db.query({ p: { from: "posts", select: { label: { concat: [{ value: "x" }, 0.5] } } } });
+
 // `run` takes the params of the definition and gives its result.
 declare const executor: GraphExecutor<"sqlite">;
 const liked = run(executor, like, { postId: 1 });

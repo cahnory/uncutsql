@@ -53,7 +53,8 @@ SQLite and PostgreSQL.
 - Operators: comparisons `eq neq lt lte gt gte`, NULL-safe `isDistinct isNotDistinct`, logic
   `isNull and or not`, values `concat add sub mul div coalesce required` (`div` gives NULL by
   zero, so it is nullable unless every divisor is a number other than zero; integers divide
-  whole; a boolean reads `true`/`false` in a `concat`), aggregates
+  whole; a boolean reads `true`/`false` in a `concat`, which refuses reals and decimals),
+  aggregates
   `count sum min max`, `exists` (rows: compiled `EXISTS`, never unknown), membership `in`, text
   tests `startsWith endsWith contains`.
 - `in: [value, set]`: the set is a list (`[1, { param: "a" }]`, empty is false, `null` refused as in
@@ -210,6 +211,11 @@ collation, as a database created with a locale has):
 - the order of rows without an orderBy, and of ties: the key comes last (on every target);
 - a division by zero: NULL on both (PostgreSQL fails the statement), typed nullable;
 - a boolean in a `concat`: `true`/`false` (SQLite writes 1/0);
+- a real or a decimal in a `concat` is refused, on every target: each engine writes it its own way
+  (`1.0` and `1`, `0.33333333333333332` and `0.3333333333333333`, `1.0e+20` and `1e+20`), and SQL
+  has no portable way to format it. The application formats it. Values carry whether they may not
+  be whole: a `real` or `decimal` column, a number literal with a fraction, and what is computed
+  from them (arithmetic, `sum`, `min`/`max`, `coalesce`); integers and their division stay whole;
 - text order: sorts, ranges (`lt lte gt gte`), `min`/`max` and value sets follow each database's
   collation. Across several targets they use the bytes (`COLLATE BINARY`, `COLLATE "C"`): the same
   order everywhere, but a PostgreSQL index of the column's collation no longer serves them.
@@ -221,8 +227,6 @@ Agreed as they are: integer division (truncated on both), text tests, `in`, `coa
 
 What is left to make it hold:
 
-- a real or a decimal in a `concat`: each engine writes it its own way (`1.0` and `1`,
-  `0.33333333333333332` and `0.3333333333333333`, `1.0e+20` and `1e+20`);
 - the schema: it is replayed from one dialect, and a column can differ between dialects (an SQLite
   `INTEGER` is 64-bit, and a product beyond PostgreSQL's `integer` fails there). SQLite also gives
   `BOOLEAN`, `TIMESTAMP`, `DATE` and `NUMERIC` columns a number type (their affinity), where

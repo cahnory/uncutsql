@@ -38,8 +38,9 @@ export type TsOf<S> = S extends "number"
           : unknown;
 
 /**
- * A value: its scalar, nullability, cardinality, the param it is, and `T`, the TypeScript type of
- * the column it comes from when a profile gives one (`unknown`: the scalar's type).
+ * A value: its scalar, nullability, cardinality, the param it is, `T`, the TypeScript type of the
+ * column it comes from when a profile gives one (`unknown`: the scalar's type), and `R`, whether it
+ * is a number that may not be whole (real, decimal: `true`; `boolean` when nothing says).
  */
 export type Value<
   S extends Scalar,
@@ -47,14 +48,26 @@ export type Value<
   M extends boolean,
   P = never,
   T = unknown,
+  R extends boolean = boolean,
 > = {
   kind: "value";
   many: M;
   nullable: N;
   param: P;
+  real: R;
   scalar: S;
   ts: T;
 };
+
+/** A real or a decimal (see `real` in check.ts): each dialect writes it its own way as text. */
+type RealOf<R> = R extends Value<Scalar, boolean, boolean, unknown, unknown, true> ? true : false;
+
+/** A number literal that is not whole: written with a fraction or a negative exponent. */
+type RealLiteral<V> = V extends number
+  ? `${V}` extends `${string}.${string}` | `${string}e-${string}`
+    ? true
+    : false
+  : false;
 
 /** The TypeScript type a profile gives a column (see GraphRead), `unknown` without one. */
 export type ColumnTs<C> = C extends { read: infer R } ? ReadTs<R> : unknown;
@@ -392,7 +405,8 @@ type WalkSchema<
               Or<Table["columns"][Name]["nullable"], Nullable>,
               Many,
               never,
-              ColumnTs<Table["columns"][Name]>
+              ColumnTs<Table["columns"][Name]>,
+              Table["columns"][Name]["type"] extends "decimal" | "real" ? true : false
             >
         : Fail<`'${P}': '${Name}' is a column, the path cannot go further`>
       : Name extends StringKey<Table["relations"]>
@@ -462,8 +476,8 @@ type WalkAlias<
               : never
             : Rest extends []
               ? TypeOf<Field, S> extends infer R
-                ? R extends Value<infer V, infer N, false, unknown, infer Ts>
-                  ? Value<V, Or<N, Nullable>, Many, never, Ts>
+                ? R extends Value<infer V, infer N, false, unknown, infer Ts, infer Real>
+                  ? Value<V, Or<N, Nullable>, Many, never, Ts, Real>
                   : R extends Fail<infer Message, unknown>
                     ? Fail<`'${P}' → ${Message}`, Hint<Prefix, S>>
                     : Fail<`'${P}': '$${Alias}' is not a single value`>
@@ -602,6 +616,12 @@ type KnownScalar<A, S extends Scope> = A extends readonly [infer Head, ...infer 
     : KnownScalar<Rest, S>
   : never;
 
+type AnyReal<A, S extends Scope> = A extends readonly [infer Head, ...infer Rest]
+  ? RealOf<TypeOf<Head, S>> extends true
+    ? true
+    : AnyReal<Rest, S>
+  : false;
+
 type AllNull<A, S extends Scope> = A extends readonly [infer Head, ...infer Rest]
   ? TypeOf<Head, S> extends Value<Scalar, true, boolean, unknown>
     ? AllNull<Rest, S>
@@ -613,9 +633,23 @@ export type TypeOf<X, S extends Scope> = X extends string
   : X extends readonly unknown[]
     ? ListOf<X, S>
     : X extends boolean | null | number
-      ? Value<ScalarOfLiteral<X>, X extends null ? true : false, false>
+      ? Value<
+          ScalarOfLiteral<X>,
+          X extends null ? true : false,
+          false,
+          never,
+          unknown,
+          RealLiteral<X>
+        >
       : X extends { value: infer V }
-        ? Value<ScalarOfLiteral<V>, V extends null ? true : false, false>
+        ? Value<
+            ScalarOfLiteral<V>,
+            V extends null ? true : false,
+            false,
+            never,
+            unknown,
+            RealLiteral<V>
+          >
         : X extends { param: infer N }
           ? Value<"unknown", false, false, N>
           : X extends { from: string }
@@ -625,11 +659,14 @@ export type TypeOf<X, S extends Scope> = X extends string
               : X extends { count: infer A }
                 ? Then<TypeOf<A, S>, Value<"number", false, false>>
                 : X extends { sum: infer A }
-                  ? Then<TypeOf<A, S>, Value<"number", true, false>>
+                  ? Then<
+                      TypeOf<A, S>,
+                      Value<"number", true, false, never, unknown, RealOf<TypeOf<A, S>>>
+                    >
                   : X extends { min: infer A } | { max: infer A }
                     ? TypeOf<A, S> extends infer R
-                      ? R extends Value<infer V, boolean, boolean, unknown, infer Ts>
-                        ? Value<V, true, false, never, Ts>
+                      ? R extends Value<infer V, boolean, boolean, unknown, infer Ts, infer Real>
+                        ? Value<V, true, false, never, Ts, Real>
                         : Then<R, Fail<"min/max takes a set of values">>
                       : never
                     : TypeOfCall<X, S>;
@@ -669,19 +706,32 @@ type TypeOfCall<X, S extends Scope> = keyof X extends infer Op extends Operator
               ? Value<
                   "number",
                   Op extends "div" ? Or<ByZero<A>, HasNull<A, S>> : HasNull<A, S>,
-                  false
+                  false,
+                  never,
+                  unknown,
+                  AnyReal<A, S>
                 >
               : Op extends "required"
                 ? A extends readonly [infer Only]
-                  ? TypeOf<Only, S> extends Value<infer V, boolean, false, unknown, infer Ts>
-                    ? Value<V, false, false, never, Ts>
+                  ? TypeOf<Only, S> extends Value<
+                      infer V,
+                      boolean,
+                      false,
+                      unknown,
+                      infer Ts,
+                      infer Real
+                    >
+                    ? Value<V, false, false, never, Ts, Real>
                     : Fail<"required takes one value">
                   : Fail<"required takes one value">
                 : // coalesce: NULL only when every operand may be NULL.
                   Value<
                     [KnownScalar<A, S>] extends [never] ? "unknown" : KnownScalar<A, S>,
                     AllNull<A, S>,
-                    false
+                    false,
+                    never,
+                    unknown,
+                    AnyReal<A, S>
                   >
     : never
   : Fail<"unknown expression">;
@@ -1158,7 +1208,7 @@ type ValidateArgs<
               ? Check
               : Each<A, S, "value", T>
             : Op extends "concat"
-              ? Each<A, S, "value", T, { nullable: false; scalar: "string" }>
+              ? ValidateConcat<A, S, T>
               : Op extends Arithmetic
                 ? A extends readonly [unknown, unknown, ...unknown[]]
                   ? Each<A, S, "number", T>
@@ -1176,6 +1226,23 @@ type ValidateArgs<
                   : A extends readonly [unknown, unknown, ...unknown[]]
                     ? ValidateCoalesce<A, S, T, Pos>
                     : `✗ coalesce takes at least two operands`;
+
+/** A real or a decimal is refused once the operand is otherwise right (see REAL_IN_TEXT). */
+type ValidateConcat<A extends readonly unknown[], S extends Scope, T extends string[]> = {
+  [I in keyof A]: Validate<
+    A[I],
+    S,
+    "value",
+    T,
+    { nullable: false; scalar: "string" }
+  > extends infer V
+    ? [V] extends [A[I]]
+      ? RealOf<TypeOf<A[I], S>> extends true
+        ? "✗ concat takes no real or decimal number: each dialect writes it its own way"
+        : V
+      : V
+    : never;
+};
 
 type ValidateCoalesce<A extends readonly unknown[], S extends Scope, T extends string[], Pos> = {
   [I in keyof A]: TypeOf<A[I], S> extends Value<infer V, boolean, boolean, never>
