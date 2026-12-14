@@ -316,6 +316,9 @@ export class Compiler {
     if (node.where !== undefined && inner.kind === "rows") {
       conds.push(this.expr(node.where, inner.scope, innerEnv));
     }
+    if (node.after !== undefined && inner.kind === "rows") {
+      conds.push(this.after(node, node.after, inner.scope, innerEnv));
+    }
     // A literal sorts nothing, and a bare integer in ORDER BY would name an output column. The key
     // of the rows comes last: rows the orderBy leaves equal, or all of them without one, come in
     // the same order on every database (a key-less table keeps the engine's order).
@@ -348,6 +351,52 @@ export class Compiler {
       ];
     };
     return { alias: source.alias, conds, env: innerEnv, items: source.items, order };
+  }
+
+  /**
+   * The rows after the cursor in the node's order: a row comes after it when its sort keys equal the
+   * cursor's up to one key that comes after the cursor's. NULL sorts last in both directions: a
+   * cursor on NULL has nothing after it on that key, and NULL comes after any value.
+   */
+  private after(node: NodeExpr, after: readonly Expr[], scope: Scope, env: Env): string {
+    const keys = (node.orderBy ?? []).flatMap((item, index) => {
+      const cursor = after[index];
+      if (item.expr.kind === "value" || cursor === undefined) {
+        return []; // A literal sorts nothing.
+      }
+      const type = this.checker.typeOf(item.expr, scope, []);
+      const nullable = type.kind === "value" && type.type.nullable;
+      return [{ cursor, direction: item.direction, expr: item.expr, nullable }];
+    });
+    const value = (cursor: Expr, cast: boolean) =>
+      cursor.kind === "param"
+        ? this.slot(
+            { kind: "param", name: cursor.name },
+            cast ? (this.castOf(cursor.name) ?? "text") : undefined,
+          )
+        : this.expr(cursor, scope, env);
+    const equal = ({ cursor, expr, nullable }: (typeof keys)[number]) => {
+      const sql = this.expr(expr, scope, env);
+      if (!nullable) {
+        return `${sql} = ${value(cursor, false)}`;
+      }
+      return this.dialect === "sqlite"
+        ? `${sql} IS ${value(cursor, false)}`
+        : `${sql} IS NOT DISTINCT FROM ${value(cursor, false)}`;
+    };
+    const beyond = ({ cursor, direction, expr, nullable }: (typeof keys)[number]) => {
+      const sql = this.ordered(this.expr(expr, scope, env), this.isText(expr, scope));
+      const compared = `${sql} ${direction === "asc" ? ">" : "<"} ${value(cursor, false)}`;
+      return nullable
+        ? `(${value(cursor, true)} IS NOT NULL AND (${compared} OR ${this.expr(expr, scope, env)} IS NULL))`
+        : compared;
+    };
+    const branches = keys.map((key, index) =>
+      [...keys.slice(0, index).map(equal), beyond(key)].join(" AND "),
+    );
+    return branches.length === 0
+      ? "TRUE"
+      : `(${branches.map((branch) => `(${branch})`).join(" OR ")})`;
   }
 
   private bound(bound: Bound): string {

@@ -80,6 +80,21 @@ db.query({
 });
 ```
 
+A page can start after the last row read instead of an `offset`: `after` takes its sort keys, one
+per `orderBy` item, and NULL keeps sorting last.
+
+```ts
+db.query({
+  users: {
+    from: "users",
+    orderBy: [{ asc: "nickname" }, { asc: "id" }],
+    after: [{ param: "nickname" }, { param: "id" }], // nickname: string | null, id: number
+    limit: 20,
+    select: { id: "id", nickname: "nickname" },
+  },
+});
+```
+
 Rows come in key order unless an orderBy says otherwise, and the key breaks its ties. A division
 by zero gives `null`. There is no `like`: its case folding and escapes differ between SQLite and
 PostgreSQL. A result is

@@ -63,6 +63,11 @@ export interface Lock {
 }
 
 export interface NodeExpr {
+  /**
+   * The sort keys of the last row read, one per `orderBy` item: the node's rows are those after it
+   * in that order (keyset pagination).
+   */
+  readonly after?: readonly Expr[];
   readonly from: string;
   readonly kind: "node";
   readonly limit?: Bound;

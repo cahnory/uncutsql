@@ -233,7 +233,7 @@ export const queryCases: readonly (readonly [unknown, readonly (readonly [string
     [
       [
         "p.order",
-        "✗ a node holds from, select, where, orderBy, limit, offset, lock and onLocked, not 'order'",
+        "✗ a node holds from, select, where, orderBy, after, limit, offset, lock and onLocked, not 'order'",
       ],
     ],
   ],
@@ -403,6 +403,38 @@ export const queryCases: readonly (readonly [unknown, readonly (readonly [string
         "p.select.x.countDistinct",
         "✗ 'comments': got a set of rows, expected a set of values that compare (json cannot)",
       ],
+    ],
+  ],
+  [
+    {
+      a: {
+        after: [1],
+        from: "users",
+        offset: 1,
+        orderBy: [{ asc: "id" }],
+        select: { id: "id" },
+      },
+      b: {
+        after: [{ param: "n" }],
+        from: "users",
+        orderBy: [{ asc: "nickname" }],
+        select: { id: "id" },
+      },
+      c: { after: [1, 2], from: "users", orderBy: [{ asc: "id" }], select: { id: "id" } },
+      d: { after: [{ value: "x" }], from: "users", orderBy: [{ asc: "id" }], select: { id: "id" } },
+      e: { after: [null], from: "users", orderBy: [{ asc: "id" }], select: { id: "id" } },
+      f: { after: ["id"], from: "users", orderBy: [{ asc: "id" }], select: { id: "id" } },
+    },
+    [
+      ["a.after", "✗ after and offset both skip rows: write one of them"],
+      [
+        "b.after",
+        '✗ after needs an orderBy that covers a key of \'users\' ("id" | "email"): a row that ties with the cursor would be skipped or read twice',
+      ],
+      ["c.after", "✗ after takes one value per orderBy item (1), got 2"],
+      ["d.after.0", "✗ cannot compare number with string"],
+      ["e.after.0", "✗ the sort key is never NULL: its after value cannot be null"],
+      ["f.after.0", "✗ an after item is a literal or a param: the sort key of the last row read"],
     ],
   ],
 ];

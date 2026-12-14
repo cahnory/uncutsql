@@ -166,6 +166,7 @@ interface SugarOperandObject {
 
 /** A node: rows from a path, their fields, filter, order and page. */
 interface SugarNode {
+  readonly after?: readonly SugarValue[] | SugarValue;
   readonly from: SugarValue;
   readonly limit?: SugarValue;
   // `string & {}`: the strengths are offered, a wrong string gets the message of the types.

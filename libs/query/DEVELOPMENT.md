@@ -26,7 +26,7 @@ SQLite and PostgreSQL.
 - **A string is always a path.** Literals are numbers, booleans, `null` and `{ value: "..." }`; a
   value given at run time is `{ param: "name" }`.
 - **An object holds one operator key**, except a node
-  (`{ from, select, where, orderBy, limit, offset, lock, onLocked }`).
+  (`{ from, select, where, orderBy, after, limit, offset, lock, onLocked }`).
 - A query is an object of fields read from the root: nodes, or single values
   (`nbPosts: { count: "posts" }`).
 - A field may be a set of values: a path across a `many` relation (`"comments/id"`) is an array,
@@ -60,6 +60,14 @@ SQLite and PostgreSQL.
   between pages (on PostgreSQL the order of ties follows the plan; SQLite's rowid order hides it in
   tests). `limit` alone needs nothing: "the first N by this order", ties included, or one row, any
   row, are legitimate reads.
+- **Pages by cursor.** `after` lists the sort keys of the last row read, one per `orderBy` item, each
+  a literal or a param typed by its item (nullable when the item is): the node's rows are those that
+  come after it in that order (keyset pagination), with the same `orderBy` covering a key as
+  `offset` needs, so no row ties with the cursor. It compiles to `(k1 > c1) OR (k1 = c1 AND k2 > c2)
+  ...` (`<` for `desc`), where a nullable key follows NULLS LAST: nothing comes after a NULL
+  cursor on that key, NULL comes after any value, and its equality is NULL-safe. A literal item of
+  the orderBy sorts nothing and is skipped. `after` replaces `offset` (both are refused together).
+  To page backwards, reverse the orderBy and the page.
 - Path segments: `name` (column or relation), `$alias` (a field of the selection), `.` (current
   row, optional), `..` (parent row, only at the start), leading `/` (the root: tables), `~new` (the
   row proposed to an upsert, only in `onConflict.set` and `onConflict.where`). `..` and a `one` relation give one value,

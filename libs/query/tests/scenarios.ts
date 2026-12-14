@@ -186,6 +186,36 @@ export const scenario = async (executor: GraphExecutor, schema: GraphSchema): Pr
     ],
     users: [{ id: 2 }, { id: 1 }],
   });
+  // after: the rows after the last one read, in the node's order. The nickname may be NULL, which
+  // sorts last: Bob ('bob'), then Ada (NULL).
+  const next = {
+    users: {
+      after: [{ param: "nickname" }, { param: "id" }],
+      from: "users",
+      limit: 1,
+      orderBy: [{ asc: "nickname" }, { asc: "id" }],
+      select: { id: "id" },
+    },
+  };
+  assert.deepEqual(await read(executor, schema, next, { id: 2, nickname: "bob" }), {
+    users: [{ id: 1 }],
+  });
+  assert.deepEqual(await read(executor, schema, next, { id: 1, nickname: null }), { users: [] });
+  assert.deepEqual(await read(executor, schema, next, { id: 0, nickname: null }), {
+    users: [{ id: 1 }],
+  });
+  assert.deepEqual(
+    await read(executor, schema, {
+      comments: {
+        after: [3],
+        from: "comments",
+        orderBy: [{ desc: "id" }],
+        select: { id: "id" },
+      },
+    }),
+    { comments: [{ id: 2 }, { id: 1 }] },
+  );
+
   // A negative count means no limit to SQLite and an error to PostgreSQL: it is refused first.
   const negative = await Effect.runPromise(
     Effect.result(runQuery(executor, checkQuery(schema, ordered), { pageSize: 2, skip: -1 })),

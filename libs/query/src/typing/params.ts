@@ -8,6 +8,7 @@ import type {
   ConflictScope,
   CreatingScope,
   NodeScope,
+  OrderExprAt,
   Position,
   QueryScope,
   Rows,
@@ -126,9 +127,19 @@ type CollectNode<X extends { from: string }, S extends Scope, Id extends string>
     ?
         | (X extends { where: infer W } ? Collect<W, Inner, Boolean> : never)
         | (X extends { select: infer Sel } ? CollectFields<Sel, Inner> : never)
+        | (X extends { after: infer A extends readonly unknown[] }
+            ? CollectAfter<A, X extends { orderBy: infer O } ? O : [], Inner>
+            : never)
         | (X extends { limit: { param: infer N } } ? Entry<N, Count> : never)
         | (X extends { offset: { param: infer N } } ? Entry<N, Count> : never)
     : never;
+
+/** A param of `after` takes the type of its orderBy item; NULL when that one may be NULL. */
+type CollectAfter<A extends readonly unknown[], O, S extends Scope> = {
+  [I in keyof A]: A[I] extends { param: infer N }
+    ? Entry<N, Other<"isNotDistinct", TypeOf<OrderExprAt<O, I>, S>>>
+    : never;
+}[number];
 
 type Columns<DB extends GraphSchema, T extends string> = DB["tables"][T]["columns"];
 

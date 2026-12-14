@@ -273,6 +273,18 @@ const commenters = db.query({
 });
 assertType<Equal<ResultOf<typeof commenters>, { p: { n: number }[] }>>();
 
+// after: a param takes the type of its orderBy item, NULL when that one may be NULL.
+const nextUsers = db.query({
+  users: {
+    after: [{ param: "nickname" }, { param: "id" }],
+    from: "users",
+    limit: 10,
+    orderBy: [{ asc: "nickname" }, { asc: "id" }],
+    select: { id: "id" },
+  },
+});
+assertType<Equal<ParamsOf<typeof nextUsers>, { id: number; nickname: string | null }>>();
+
 // The where fixes the key: one row or null.
 assertType<Equal<ResultOf<typeof like>, { likes: number } | null>>();
 const likeAll = db.mutation({

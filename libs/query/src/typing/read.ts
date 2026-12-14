@@ -1020,7 +1020,9 @@ type ValidateNode<
                             ? ValidateLock<X[K], E>
                             : K extends "onLocked"
                               ? ValidateOnLocked<X>
-                              : `✗ a node holds from, select, where, orderBy, limit, offset, lock and onLocked, not '${K & string}'`;
+                              : K extends "after"
+                                ? ValidateAfter<X, Inner>
+                                : `✗ a node holds from, select, where, orderBy, after, limit, offset, lock and onLocked, not '${K & string}'`;
             }
         : {
             [K in keyof X]: K extends "from" ? ValidatePath<X["from"], S, "rows", NodeTrail> : X[K];
@@ -1087,6 +1089,50 @@ type ValidateOffset<X, S extends Scope> =
         : `✗ offset needs an orderBy that covers a key of '${S["table"] & string}' (${KeysText<Keys>}): rows with equal sort keys would move between pages`
     : ValidateBound<X["offset" & keyof X], "offset">;
 
+type OrderOf<X> = X extends { orderBy: infer O extends readonly unknown[] } ? O : [];
+
+/** The expression of the orderBy item at `I`. */
+export type OrderExprAt<O, I> = I extends keyof O
+  ? O[I] extends { asc: infer E } | { desc: infer E }
+    ? E
+    : never
+  : never;
+
+// The sort keys of the last row read, one per orderBy item (see checkAfter in check.ts).
+type ValidateAfter<X, S extends Scope> = X extends { offset: unknown }
+  ? "✗ after and offset both skip rows: write one of them"
+  : TableOf<S> extends { keys: infer Keys extends readonly (readonly string[])[] }
+    ? Keys extends readonly []
+      ? `✗ '${S["table"] & string}' has no key: after needs one to page in a stable order`
+      : true extends CoversKey<Keys, OrderColumns<OrderOf<X>>>[number]
+        ? AfterItems<X["after" & keyof X], OrderOf<X>, S>
+        : `✗ after needs an orderBy that covers a key of '${S["table"] & string}' (${KeysText<Keys>}): a row that ties with the cursor would be skipped or read twice`
+    : AfterItems<X["after" & keyof X], OrderOf<X>, S>;
+
+type AfterItems<A, O extends readonly unknown[], S extends Scope> = A extends readonly unknown[]
+  ? A["length"] extends O["length"]
+    ? { [I in keyof A]: AfterItem<A[I], OrderExprAt<O, I>, S> }
+    : `✗ after takes one value per orderBy item (${O["length"]}), got ${A["length"]}`
+  : "✗ after lists the sort keys of the last row read";
+
+type AfterItem<V, E, S extends Scope> = V extends { param: string }
+  ? V
+  : TypeOf<E, S> extends Value<infer Key, infer N, boolean, unknown>
+    ? V extends null | { value: null }
+      ? N extends true
+        ? V
+        : "✗ the sort key is never NULL: its after value cannot be null"
+      : V extends number | boolean | { value: unknown }
+        ? TypeOf<V, S> extends Value<infer Given, boolean, boolean, unknown>
+          ? [Key] extends ["unknown" | "null"]
+            ? V
+            : [Given] extends [Key]
+              ? V
+              : `✗ cannot compare ${Key} with ${Given}`
+          : V
+        : "✗ an after item is a literal or a param: the sort key of the last row read"
+    : V;
+
 type ValidateOrderBy<O, S extends Scope, T extends string[]> = O extends readonly unknown[]
   ? { [I in keyof O]: ValidateOrderItem<O[I], S, T> }
   : "✗ orderBy is a list of { asc: ... } or { desc: ... }";
@@ -1124,6 +1170,7 @@ type Each<A, S extends Scope, E extends Expectation, T extends string[], Pos = n
 // keys (or is a missing key for `{}`) and the keys of the grammar are offered beside it.
 
 type NodeHints = {
+  after?: unknown;
   from?: unknown;
   limit?: unknown;
   lock?: unknown;

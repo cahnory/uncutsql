@@ -48,8 +48,18 @@ const isWrapper = (value: unknown): value is Readonly<Record<string, unknown>> =
 const LOCK_STRENGTHS = 'lock is "update", "noKeyUpdate", "share" or "keyShare"';
 const LOCK_WAITS = 'onLocked is "wait", "skip" or "fail"';
 
-const nodeKeys = ["from", "limit", "lock", "offset", "onLocked", "orderBy", "select", "where"];
-const nodeKeysText = "from, select, where, orderBy, limit, offset, lock and onLocked";
+const nodeKeys = [
+  "after",
+  "from",
+  "limit",
+  "lock",
+  "offset",
+  "onLocked",
+  "orderBy",
+  "select",
+  "where",
+];
+const nodeKeysText = "from, select, where, orderBy, after, limit, offset, lock and onLocked";
 
 class Normalizer {
   readonly issues: GraphIssue[] = [];
@@ -146,7 +156,14 @@ class Normalizer {
       value["orderBy"] === undefined
         ? undefined
         : this.orderBy(value["orderBy"], [...at, "orderBy"]);
+    const after = value["after"];
+    if (after !== undefined && !Array.isArray(after)) {
+      this.fail([...at, "after"], "after lists the sort keys of the last row read");
+    }
     return {
+      ...(Array.isArray(after)
+        ? { after: after.map((item: unknown, index) => this.expr(item, [...at, "after", index])) }
+        : {}),
       from,
       kind: "node",
       select:

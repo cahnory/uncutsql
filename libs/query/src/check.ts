@@ -983,6 +983,94 @@ export class Checker {
     if (node.offset !== undefined) {
       this.checkOffset(node, rows.scope, [...at, "offset"]);
     }
+    if (node.after !== undefined) {
+      this.checkAfter(node, node.after, rows.scope, nodeTrail, [...at, "after"]);
+    }
+  }
+
+  /**
+   * `after`: the sort keys of the last row read, one per orderBy item, a literal or a param typed
+   * by its item. The order must cover a key: a row that ties with the cursor would be skipped or
+   * read twice.
+   */
+  private checkAfter(
+    node: NodeExpr,
+    after: readonly Expr[],
+    scope: Scope,
+    trail: readonly string[],
+    at: Location,
+  ) {
+    if (node.offset !== undefined) {
+      this.issue(at, AFTER_OFFSET);
+      return;
+    }
+    const table = this.table(scope.table);
+    if (table !== undefined && !this.coversKey(node, table)) {
+      this.issue(
+        at,
+        table.keys.length === 0
+          ? `'${scope.table}' has no key: after needs one to page in a stable order`
+          : `after needs an orderBy that covers a key of '${scope.table}' (${quoteKeys(table.keys)}): a row that ties with the cursor would be skipped or read twice`,
+      );
+      return;
+    }
+    const items = node.orderBy ?? [];
+    if (after.length !== items.length) {
+      this.issue(
+        at,
+        `after takes one value per orderBy item (${items.length}), got ${after.length}`,
+      );
+      return;
+    }
+    after.forEach((value, index) => {
+      const key = this.typeOf(items[index]!.expr, scope, trail);
+      if (key.kind !== "value") {
+        return;
+      }
+      const location = [...at, index];
+      if (value.kind === "param") {
+        this.param(
+          value.name,
+          {
+            ...(key.type.column === undefined ? {} : { column: key.type.column }),
+            ...(key.type.read === undefined ? {} : { read: key.type.read }),
+            nullable: key.type.nullable,
+            scalar: key.type.scalar ?? "unknown",
+          },
+          [...location, "param"],
+        );
+        return;
+      }
+      if (value.kind !== "value") {
+        this.issue(location, AFTER_ITEM);
+        return;
+      }
+      if (value.value === null) {
+        if (!key.type.nullable) {
+          this.issue(location, AFTER_NULL);
+        }
+        return;
+      }
+      const given = this.typeOf(value, scope, trail);
+      if (
+        given.kind === "value" &&
+        key.type.scalar !== null &&
+        key.type.scalar !== "unknown" &&
+        given.type.scalar !== key.type.scalar
+      ) {
+        this.issue(location, `cannot compare ${key.type.scalar} with ${given.type.scalar}`);
+      }
+    });
+  }
+
+  /** Whether the orderBy sorts on every column of a key, written as columns (`"id"`, `"./id"`). */
+  private coversKey(node: NodeExpr, table: GraphTable): boolean {
+    const columns = new Set(
+      (node.orderBy ?? []).flatMap(({ expr }) =>
+        expr.kind === "ref" ? [expr.path.replace(/^\.\//, "")] : [],
+      ),
+    );
+    return table.keys.some((key) => key.every((name) => columns.has(name)));
   }
 
   // Rows with equal sort keys have no order between them: a page boundary could split them anywhere.
@@ -996,12 +1084,7 @@ export class Checker {
       return;
     }
     // Only the columns sorted on directly count: `"id"` or `"./id"`, not an expression or an alias.
-    const columns = new Set(
-      (node.orderBy ?? []).flatMap(({ expr }) =>
-        expr.kind === "ref" ? [expr.path.replace(/^\.\//, "")] : [],
-      ),
-    );
-    if (!table.keys.some((key) => key.every((name) => columns.has(name)))) {
+    if (!this.coversKey(node, table)) {
       this.issue(
         at,
         `offset needs an orderBy that covers a key of '${scope.table}' (${quoteKeys(table.keys)}): rows with equal sort keys would move between pages`,
@@ -1696,6 +1779,10 @@ export class Checker {
     );
   }
 }
+
+const AFTER_OFFSET = "after and offset both skip rows: write one of them";
+const AFTER_ITEM = "an after item is a literal or a param: the sort key of the last row read";
+const AFTER_NULL = "the sort key is never NULL: its after value cannot be null";
 
 /** A `one` relation given a value: it takes its foreign key's columns, or the row to create. */
 const oneRelation = (name: string, relation: GraphRelation) =>
