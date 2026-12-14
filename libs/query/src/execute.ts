@@ -729,13 +729,19 @@ export const runMutation = (
     const mutation = checked.mutation!;
     const table = checked.schema.tables[mutation.table]!;
     const key = table.keys[0] ?? [];
+    const checker = new Checker(checked.schema);
     // An update or a delete whose where fixes a key writes at most one row: that row, or null.
     const single =
       mutation.kind !== "create" &&
       mutation.where !== undefined &&
-      new Checker(checked.schema).fixesKey(mutation.where, mutation.table);
+      checker.fixesKey(mutation.where, mutation.table);
+    // A select of the written row's columns comes back with the write (RETURNING), not read back.
+    const direct =
+      mutation.kind !== "delete" &&
+      mutation.select !== undefined &&
+      checker.readsWrittenRow(mutation.select, mutation.table);
     const body = Effect.gen(function* () {
-      const written = yield* write(executor, checked, mutation, params);
+      const written = yield* write(executor, checked, mutation, params, direct);
       if (mutation.select === undefined) {
         return written.count;
       }
@@ -743,7 +749,20 @@ export const runMutation = (
         return single ? (written.rows[0] ?? null) : written.rows;
       }
       const rows: unknown[] = [];
-      for (const row of written.returned) {
+      if (direct) {
+        const fields = shapeOf(checker, mutation.select, checker.selectScope(mutation));
+        const returned = written.returned;
+        rows.push(
+          ...(yield* decoded((problems) =>
+            returned.map((row, index) =>
+              row === undefined
+                ? null
+                : decodeObject(row[SELECTED], fields, problems, String(index)),
+            ),
+          )),
+        );
+      }
+      for (const row of direct ? [] : written.returned) {
         rows.push(
           row === undefined ? null : yield* readBack(executor, checked, mutation, key, row),
         );
@@ -764,17 +783,26 @@ interface Written {
   readonly rows: readonly unknown[];
 }
 
+/** The column `RETURNING` gives a write's select in, next to the row (`*`). */
+const SELECTED = "~select";
+
 const write = (
   executor: GraphExecutor,
   checked: CheckedMutation,
   mutation: Mutation,
   params: Readonly<Record<string, unknown>>,
+  direct: boolean,
 ): Effect.Effect<Written, GraphDecodeError | GraphExecutionError> =>
   Effect.gen(function* () {
     const checker = new Checker(checked.schema);
     const compiler = () => new Compiler(checker, executor.dialect, checked.params, checked.targets);
     const target = quote(mutation.table);
     const run = (statement: Statement) => runStatement(executor, statement, params, checked.params);
+    // The select of the written row, compiled into the write's RETURNING (see runMutation).
+    const selected = (c: Compiler) =>
+      direct && mutation.select !== undefined
+        ? `, ${c.object(mutation.select, checker.selectScope(mutation), new Map([["", { alias: target }]]))} AS ${quote(SELECTED)}`
+        : "";
     switch (mutation.kind) {
       case "create": {
         const rows = Array.isArray(mutation.values)
@@ -795,7 +823,7 @@ const write = (
               new Map(),
               [],
               params,
-              true,
+              selected,
             ),
           );
         }
@@ -810,7 +838,7 @@ const write = (
         );
         const where = c.expr(mutation.where!, checker.rowScope(mutation.table, null, "read"), env);
         const statement = c.finish(
-          `UPDATE ${c.table(mutation.table)} SET ${set.join(", ")} WHERE ${where} RETURNING *`,
+          `UPDATE ${c.table(mutation.table)} SET ${set.join(", ")} WHERE ${where} RETURNING *${selected(c)}`,
         );
         const returned = yield* run(statement);
         return { count: returned.length, returned, rows: [] };
@@ -857,7 +885,8 @@ const createRow = (
   env: Env,
   filled: readonly (readonly [string, unknown])[],
   params: Readonly<Record<string, unknown>>,
-  root: boolean,
+  /** The root row: what its RETURNING also gives (see `write`); a nested row is `undefined`. */
+  root: ((c: Compiler) => string) | undefined,
 ): Effect.Effect<Row | undefined, GraphExecutionError> =>
   Effect.gen(function* () {
     const c = new Compiler(checker, executor.dialect, checked.params, checked.targets);
@@ -871,7 +900,7 @@ const createRow = (
       names.length === 0
         ? `INSERT INTO ${target} DEFAULT VALUES`
         : `INSERT INTO ${target} (${names.map(quote).join(", ")}) VALUES (${values.join(", ")})`;
-    const conflict = root ? mutation.onConflict : undefined;
+    const conflict = root === undefined ? undefined : mutation.onConflict;
     if (conflict !== undefined) {
       const on = conflict.on.map(quote).join(", ");
       if (conflict.set === "nothing") {
@@ -888,7 +917,7 @@ const createRow = (
         }
       }
     }
-    const statement = c.finish(`${sql} RETURNING *`);
+    const statement = c.finish(`${sql} RETURNING *${root?.(c) ?? ""}`);
     const [created] = yield* runStatement(executor, statement, params, checked.params);
     if (created === undefined) {
       return undefined;
@@ -913,7 +942,7 @@ const createRow = (
           childEnv,
           childFilled,
           params,
-          false,
+          undefined,
         );
       }
     }

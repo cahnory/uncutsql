@@ -45,7 +45,8 @@ export interface ValueType {
  * A scope is a row the paths start from: a node of a query, a row being written, the root.
  * - `creating`: the row being created; its own columns cannot be read in its values.
  * - `write`: what a path may reach: everything (`read`), the columns of the current and parent rows
- *   only (`values`, `set`), or the columns of the deleted row (`returning`).
+ *   only (`values`, `set`), the columns of the deleted row (`returning`), or of the row written to
+ *   a table without a key, which cannot be read back (`written`).
  */
 export interface Scope {
   readonly creating?: true;
@@ -56,7 +57,7 @@ export interface Scope {
   readonly root: Scope | null;
   readonly select: Readonly<Record<string, Expr>> | null;
   readonly table: string | null;
-  readonly write: "read" | "returning" | "set" | "values";
+  readonly write: "read" | "returning" | "set" | "values" | "written";
 }
 
 export type Hop =
@@ -518,6 +519,8 @@ export class Checker {
         return "values cannot read other rows in v1, pass it as a param";
       case "set":
         return "set cannot read other rows in v1, pass it as a param";
+      case "written":
+        return `'${scope.table ?? ""}' has no key: the select of a create or an update reads the columns of the written row only`;
       default:
         return "the select of a delete reads the columns of the deleted row only";
     }
@@ -1385,27 +1388,37 @@ export class Checker {
       case "update":
         return this.checkUpdate(mutation, table);
       case "delete":
-        return this.checkDelete(mutation, table);
+        return this.checkDelete(mutation);
     }
   }
 
-  private checkSelectAfterWrite(mutation: Mutation, table: GraphTable) {
-    if (mutation.select === undefined) {
-      return;
-    }
-    if (mutation.kind !== "delete" && table.keys.length === 0) {
-      this.issue(["select"], `'${mutation.table}' has no key: reading the written rows needs one`);
-      return;
-    }
-    this.validateFields(
-      mutation.select,
-      this.rowScope(
-        mutation.table,
-        mutation.select,
-        mutation.kind === "delete" ? "returning" : "read",
-      ),
-      ["select"],
+  /**
+   * The scope the `select` of a write reads: the deleted row's columns, the written row's columns
+   * when the table has no key to read it back by, or the whole read grammar.
+   */
+  selectScope(mutation: Mutation): Scope {
+    const keyless = (this.schema.tables[mutation.table]?.keys.length ?? 0) === 0;
+    return this.rowScope(
+      mutation.table,
+      mutation.select ?? {},
+      mutation.kind === "delete" ? "returning" : keyless ? "written" : "read",
     );
+  }
+
+  /**
+   * Whether a `select` reads only the columns of the written row: `RETURNING` gives it then, without
+   * reading the row back.
+   */
+  readsWrittenRow(select: Readonly<Record<string, Expr>>, table: string): boolean {
+    const checker = new Checker(this.schema);
+    checker.validateFields(select, checker.rowScope(table, select, "written"), []);
+    return checker.issues.length === 0;
+  }
+
+  private checkSelectAfterWrite(mutation: Mutation) {
+    if (mutation.select !== undefined) {
+      this.validateFields(mutation.select, this.selectScope(mutation), ["select"]);
+    }
   }
 
   /** A value written into a column: its type, its nullability, a param typed by the column. */
@@ -1492,7 +1505,7 @@ export class Checker {
         }
       }
     }
-    this.checkSelectAfterWrite(mutation, table);
+    this.checkSelectAfterWrite(mutation);
   }
 
   private checkRow(
@@ -1595,12 +1608,12 @@ export class Checker {
       this.issue(["set"], "an update writes at least one column");
     }
     this.checkWhere(mutation);
-    this.checkSelectAfterWrite(mutation, table);
+    this.checkSelectAfterWrite(mutation);
   }
 
-  private checkDelete(mutation: Delete, table: GraphTable) {
+  private checkDelete(mutation: Delete) {
     this.checkWhere(mutation);
-    this.checkSelectAfterWrite(mutation, table);
+    this.checkSelectAfterWrite(mutation);
   }
 
   private checkWhere(mutation: Delete | Update) {

@@ -7,6 +7,7 @@ import { Effect, Result } from "effect";
 import { dialect as sqlite } from "@uncutsql/sqlite";
 
 import { graphSchemaFromSql, renderGraphSchemaModule } from "../src/index.ts";
+import { catalogSql } from "./catalog.ts";
 import { graphOf, postgresqlSql, sqliteSql } from "./fixtures.ts";
 
 for (const [dialect, sql] of [
@@ -93,6 +94,14 @@ test("two foreign keys to the same table name their reverse sides apart", () => 
 test("the generated schema module of the tests is up to date", () => {
   const expected = renderGraphSchemaModule(graphOf("sqlite", sqliteSql), "../../src/index.ts");
   assert.equal(readFileSync(new URL("generated/schema.ts", import.meta.url), "utf8"), expected);
+});
+
+test("the generated catalog module of the tests is up to date", () => {
+  const expected = renderGraphSchemaModule(
+    graphOf("sqlite", catalogSql.sqlite),
+    "../../src/index.ts",
+  );
+  assert.equal(readFileSync(new URL("generated/catalog.ts", import.meta.url), "utf8"), expected);
 });
 
 test("a dialect the graph does not compile for is refused", () => {

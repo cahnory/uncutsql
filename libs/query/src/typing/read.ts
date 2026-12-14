@@ -117,7 +117,7 @@ export type Scope = {
   root: Scope | null;
   select: unknown;
   table: string | null;
-  write: "read" | "returning" | "set" | "values";
+  write: "read" | "returning" | "set" | "values" | "written";
 };
 
 export type QueryScope<DB extends GraphSchema, Q> = {
@@ -186,7 +186,9 @@ type NoRead<S extends Scope> = S["write"] extends "values"
   ? "values cannot read other rows in v1, pass it as a param"
   : S["write"] extends "set"
     ? "set cannot read other rows in v1, pass it as a param"
-    : "the select of a delete reads the columns of the deleted row only";
+    : S["write"] extends "written"
+      ? `'${S["table"] & string}' has no key: the select of a create or an update reads the columns of the written row only`
+      : "the select of a delete reads the columns of the deleted row only";
 
 export type AliasId<S extends { id: string }, Alias extends string> = `${S["id"]}/$${Alias}`;
 

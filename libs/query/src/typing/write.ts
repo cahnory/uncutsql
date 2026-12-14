@@ -179,7 +179,7 @@ type ValidateSelect<
 > = W extends "returning"
   ? ValidateFields<Sel, RowScope<DB, TName, Sel, W>>
   : DB["tables"][TName]["keys"] extends readonly []
-    ? `✗ '${TName}' has no key: reading the written rows needs one`
+    ? ValidateFields<Sel, RowScope<DB, TName, Sel, "written">>
     : ValidateFields<Sel, RowScope<DB, TName, Sel, W>>;
 
 // `where` in the keys, optional or not: while a definition is completed, M is the constraint, whose

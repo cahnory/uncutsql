@@ -5,6 +5,7 @@ import type { Brand } from "@uncutsql/typescript";
 
 import { advisoryLock, connect, connectEffect, database, run } from "../src/index.ts";
 import type { GraphExecutor, ParamsOf, ResultOf } from "../src/index.ts";
+import { schema as catalogSchema } from "./generated/catalog.ts";
 import { schema as bigintSchema } from "./generated/schema-bigint.ts";
 import { schema } from "./generated/schema.ts";
 
@@ -287,6 +288,23 @@ const removeOne = db.mutation({
   where: { and: [{ eq: ["id", { param: "id" }] }, { eq: ["user_id", { param: "userId" }] }] },
 });
 assertType<Equal<ResultOf<typeof removeOne>, { id: number } | null>>();
+
+// A table without a key: the select reads the written row's columns, which RETURNING gives.
+const catalog = database(catalogSchema);
+const logged = catalog.mutation({
+  create: "events",
+  select: { name: "name", twice: { mul: ["amount", 2] } },
+  values: { amount: 1, name: { value: "a" } },
+});
+assertType<Equal<ResultOf<typeof logged>, { name: string; twice: number }>>();
+catalog.mutation({
+  create: "events",
+  select: {
+    // @ts-expect-error no key to read the written row back by: no other row
+    n: { count: "/events" },
+  },
+  values: { amount: 1, name: { value: "a" } },
+});
 
 const purge = db.mutation({ delete: "comments", where: { eq: ["post_id", { param: "postId" }] } });
 assertType<Equal<ResultOf<typeof purge>, number>>();

@@ -89,7 +89,8 @@ SQLite and PostgreSQL.
   `onConflict.set` and `onConflict.where` also read `~new`. A path that crosses a relation there is
   refused. `where`
   (update, delete) and the `select` of a write use the whole read grammar; a delete's `select`
-  reads the deleted row's columns only.
+  reads the deleted row's columns only, and so does the `select` of a create or an update of a
+  table without a key.
 - `update` and `delete` need a `where`; `where: true` writes every row on purpose.
 - A param's type comes from its position (the column written, the other operand of a comparison,
   an arithmetic or logical operand). Two params face to face are refused; a param used with two
@@ -198,8 +199,13 @@ failure aborts the transaction, even through `safeRun`. A create writes one row 
 nested rows get their foreign key from the returned row, and `..` reads it. Upserts are
 `ON CONFLICT ... DO UPDATE / DO NOTHING`; `onConflict.where` is the `WHERE` of `DO UPDATE` (both
 dialects have it): the existing row is updated, and returned, only when it holds, so a create of one
-row gives `Row | null` with it, as with `"nothing"`, which it refuses (nothing to decide). Update and delete use `RETURNING`; the `select` of a
-create or an update reads the written rows back by their first key, with the read grammar.
+row gives `Row | null` with it, as with `"nothing"`, which it refuses (nothing to decide). Update and delete use `RETURNING`. The `select` of
+a create or an update that reads only the written row's columns (columns, literals, params and what
+is computed from them: no relation, alias, aggregate or node) comes back with the write, compiled
+into its `RETURNING`: one statement per row written. Any other reads the written rows back by their
+first key, with the read grammar, after the write (and after the nested rows of a create): a
+`RETURNING` subquery would see the database as it was before the statement. A table without a key
+has nothing to read back by: its `select` reads the written row's columns only.
 
 ## Read strategies: measured
 
@@ -290,6 +296,9 @@ for runs the same way.
 - `api.test.ts`: `database(schema)`, `run` and `connectEffect`, typed and dynamic; the targets.
 - `transactions.ts`, `locks.ts`, `promises.ts`: transactions, locks, and `connect`'s Promises (from
   `sqlite.test.ts` and `postgresql.native.test.ts`).
+- `catalog.ts`, `catalog.test.ts`: a second schema for what the first one does not hold (a table
+  without a key, ...), its scenario on both databases; its generated module is
+  `tests/generated/catalog.ts`.
 
 ## To optimize
 
