@@ -224,7 +224,7 @@ const procedureDiagnostics = (procedure: MigrationProcedure): readonly Migration
       const diagnostics: MigrationDiagnostic[] = [];
       if (
         procedure._tag === "RenameTable" &&
-        procedure.before.identity.schema !== procedure.after.identity.schema
+        identityOf(procedure.before.identity).schema !== identityOf(procedure.after.identity).schema
       ) {
         const { after, before } = procedure;
         diagnostics.push(
