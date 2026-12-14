@@ -56,7 +56,13 @@ const parameters: Row = {
   start: "1",
   type: "integer",
 };
-const identitySequence: Row = { ...parameters, column: "c", schema: "s", table: "t" };
+const identitySequence: Row = {
+  ...parameters,
+  column: "c",
+  name: "t_c_seq",
+  schema: "s",
+  table: "t",
+};
 const sequence: Row = {
   ...parameters,
   name: "q",
@@ -173,8 +179,8 @@ const cases: readonly Case[] = [
   },
   {
     changed: {
-      line: "start 2 instead of 1; cycle true instead of false",
-      row: { ...identitySequence, cycle: true, start: "2" },
+      line: "name n instead of t_c_seq; start 2 instead of 1; cycle true instead of false",
+      row: { ...identitySequence, cycle: true, name: "n", start: "2" },
     },
     entry: "identitySequences",
     object: "identity sequence of column s.t.c",

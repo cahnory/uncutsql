@@ -3,7 +3,7 @@
 
 import type { DatabaseColumn, DatabaseTable, TableIdentity } from "@uncutsql/core";
 
-import { collateKind } from "../model/constraints.ts";
+import { isLeadingKind } from "../model/constraints.ts";
 import type { MigrationWarning } from "./plan.ts";
 
 /**
@@ -28,7 +28,8 @@ export const tailNames = (
 export const copyColumn = (column: DatabaseColumn, old: string): DatabaseColumn => ({
   ...column,
   constraints: [
-    ...column.constraints.filter((item) => item.kind === collateKind),
+    // The collation, storage and compression are written inline; statistics and options are not.
+    ...column.constraints.filter((item) => isLeadingKind(item.kind)),
     {
       kind: "Generated",
       properties: { expression: { _tag: "ColumnReference", column: old }, storage: "STORED" },

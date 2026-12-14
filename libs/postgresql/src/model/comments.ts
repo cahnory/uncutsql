@@ -21,6 +21,7 @@ import type { CommentOn, CommentTarget } from "../codecs/comment.ts";
 import { isCatalogTypeName, typeNames } from "../codecs/type-name.ts";
 import type { TypeName } from "../codecs/type-name.ts";
 import { identitySequenceOf, namedConstraints } from "../migration/names.ts";
+import { hasOwnIndex } from "./constraints.ts";
 import { dataTypeLabel } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
 import { extensionByName, extensionFunctions, extensionType } from "./extensions/catalog.ts";
@@ -58,7 +59,8 @@ export type CommentResolution =
 export const isUndeclared = (resolution: CommentResolution): boolean =>
   "code" in resolution && resolution.code.startsWith("Undeclared");
 
-const slotOf = (...parts: readonly string[]): string => JSON.stringify(parts);
+/** The comment slot of an object: its kind, then its key and, for a member, its name. */
+export const slotOf = (...parts: readonly string[]): string => JSON.stringify(parts);
 
 /** Names PostgreSQL also reads as built-in types, beyond the catalog and canonical spellings. */
 const typeAliases: readonly string[] = ["char", "decimal", "int", "varchar"];
@@ -69,9 +71,7 @@ const isBuiltinType = (name: string): boolean =>
   typeAliases.includes(name);
 
 const primaryOrUnique = (table: DatabaseTable, name: string) =>
-  namedConstraints(table).some(
-    (item) => item.name === name && (item.kind === "PrimaryKey" || item.kind === "Unique"),
-  );
+  namedConstraints(table).some((item) => item.name === name && hasOwnIndex(item.kind));
 
 type RelationKind =
   | "a materialized view"

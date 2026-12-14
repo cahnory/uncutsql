@@ -12,11 +12,12 @@ import type {
 } from "@uncutsql/core";
 
 import type { Expression } from "../codecs/expression/types.ts";
+import { hasOwnIndex } from "../model/constraints.ts";
 import { accessMethodExtension, extensionOperatorClass } from "../model/extensions/catalog.ts";
 import { defaultNamespace } from "../model/identity.ts";
 import { concurrentlyOption, methodOption, termColumn } from "../model/indexes.ts";
 import { physicalConstraints } from "./canonical.ts";
-import { identitySequenceName, namedConstraints, resolvedTableKey } from "./names.ts";
+import { identitySequenceNameOf, namedConstraints, resolvedTableKey } from "./names.ts";
 import type { MigrationOperation, MigrationPlanError, MigrationWarning } from "./plan.ts";
 
 type CreateOperation = Extract<MigrationOperation, { readonly _tag: "CreateIndex" }>;
@@ -105,13 +106,13 @@ const transactionRelations = (
       }
     }
     for (const { kind, name } of namedConstraints(table)) {
-      if (kind === "PrimaryKey" || kind === "Unique") {
+      if (hasOwnIndex(kind)) {
         add(table.identity, name);
       }
     }
     for (const column of table.columns) {
       if (column.constraints.some((item) => item.kind === "Identity")) {
-        add(table.identity, identitySequenceName(table.name, column.name));
+        add(table.identity, identitySequenceNameOf(table, column.name));
       }
     }
   }

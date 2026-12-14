@@ -399,8 +399,8 @@ alterations (`alter.ts`), encoder (`encode.ts`) and canonical model (`canonical.
   table's indexes with it. Views affected by a dropped or replaced view or a dropped table are
   dropped readers first and created again, dependencies first, if the after model keeps them.
   Unqualified view references resolve in the view's schema, then in `main` (P12).
-- **Diagnostics.** `UnsupportedNamespace`, `PredefinedNamespace`, `UnsupportedNamespaceChange`,
-  `UnsupportedTableOption`, `UnsupportedTrigger` and `ReservedName` (a schema, table, column,
+- **Diagnostics.** `UnsupportedNamespace`, `PredefinedNamespace`, `UnsupportedNamespaceChange`
+  (also a `RenameTable` whose schemas differ), `UnsupportedTableOption`, `UnsupportedTrigger` and `ReservedName` (a schema, table, column,
   index or view whose folded name starts with `__uncutsql_`) run first. `RetainedForeignKey`,
   `ForeignKeyCycle`, `ViewReferencesMissingRelation` and `ViewCycle` run on the after model
   before `fromDatabaseSchema`, which would refuse those models with a less precise `EncodeError`.

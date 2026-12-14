@@ -118,6 +118,30 @@ native(
   },
 );
 
+native("a temporary table is created, filled and dropped inside a migration", async () => {
+  await server.withDatabase(async (client) => {
+    const target = (await server.cluster()).url(client.database!);
+    const result = await run(target, [
+      migration(
+        "CREATE TEMP TABLE scratch (a int);",
+        "INSERT INTO scratch VALUES (1);",
+        "DROP TABLE scratch;",
+      ),
+    ]);
+    assert.deepEqual(result, { appliedIds: [1], lastAppliedId: 1 });
+  });
+});
+
+native("a migration that leaves a temporary table behind is refused", async () => {
+  await server.withDatabase(async (client) => {
+    const target = (await server.cluster()).url(client.database!);
+    await assert.rejects(
+      run(target, [migration("CREATE TEMP TABLE scratch (a int);")]),
+      /Migration left temporary schema objects behind/,
+    );
+  });
+});
+
 native("a data statement after COMMIT is refused", async () => {
   await server.withDatabase(async (client) => {
     const target = (await server.cluster()).url(client.database!);

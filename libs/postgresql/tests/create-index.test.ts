@@ -196,12 +196,24 @@ test("CONCURRENTLY is written after INDEX and before IF NOT EXISTS", () => {
   );
 });
 
-test("REINDEX, ALTER INDEX and materialized view indexes stay rejected by name", () => {
+test("ON ONLY is kept exactly when written", () => {
+  assert.equal(
+    roundTrip("create unique index i on only s.t (a)", "CREATE UNIQUE INDEX i ON ONLY s.t (a)")
+      .only,
+    true,
+  );
+  assert.ok(
+    !Object.hasOwn(roundTrip("CREATE INDEX i ON t (a)", "CREATE INDEX i ON t (a)"), "only"),
+  );
+  assert.equal(
+    roundTrip("CREATE INDEX ON ONLY t (a)", "CREATE INDEX ON ONLY t (a)").name,
+    undefined,
+  );
+});
+
+test("REINDEX and materialized view indexes stay rejected by name", () => {
   const statements = document(schema, trivia);
-  for (const [source, name] of [
-    ["REINDEX INDEX CONCURRENTLY i", "REINDEX"],
-    ["ALTER INDEX i RENAME TO j", "INDEX"],
-  ] as const) {
+  for (const [source, name] of [["REINDEX INDEX CONCURRENTLY i", "REINDEX"]] as const) {
     const result = run(Effect.result(statements.decode(source)));
     assert.ok(Result.isFailure(result), source);
     assert.match(String(result.failure), new RegExp(name), source);
@@ -263,9 +275,6 @@ test("the model holds the CONCURRENTLY opt-in, which canonical models leave out"
 });
 
 test("out-of-scope forms are committed errors naming the form", () => {
-  unsupported("CREATE INDEX ON t (a)", "an unnamed index");
-  unsupported("CREATE UNIQUE INDEX IF NOT EXISTS ON t (a)", "an unnamed index");
-  unsupported("CREATE INDEX i ON ONLY t (a)", "ONLY");
   unsupported("CREATE INDEX i ON t USING rum (a)", "index access method rum");
   unsupported(`CREATE INDEX i ON t USING "GIN" (a)`, "index access method GIN");
   unsupported("CREATE INDEX i ON t USING heap (a)", "index access method heap");
@@ -275,19 +284,216 @@ test("out-of-scope forms are committed errors naming the form", () => {
     "CREATE INDEX i ON t (a public.text_pattern_ops)",
     "operator class public.text_pattern_ops",
   );
-  unsupported("CREATE INDEX i ON t (a text_ops(siglen = 8))", "an operator class with parameters");
-  unsupported("CREATE UNIQUE INDEX i ON t (a) NULLS NOT DISTINCT", "NULLS NOT DISTINCT");
-  unsupported(
-    "CREATE UNIQUE INDEX i ON t (a) INCLUDE (b) NULLS NOT DISTINCT",
-    "NULLS NOT DISTINCT",
+});
+
+test("WITH, TABLESPACE and operator class parameters round-trip in PostgreSQL's order", () => {
+  const written =
+    "CREATE UNIQUE INDEX i ON t USING btree (a int4_ops DESC, b) INCLUDE (c) NULLS NOT DISTINCT WITH (fillfactor = 70, deduplicate_items) TABLESPACE fast WHERE a > 0";
+  const statement = roundTrip(written, written);
+  assert.equal(statement.parameters?.length, 2);
+  assert.equal(statement.tablespace, "fast");
+  const parameters = roundTrip(
+    "CREATE INDEX i ON t USING brin (a int4_bloom_ops(n_distinct_per_range = 16, false_positive_rate = 0.05))",
+    "CREATE INDEX i ON t USING brin (a int4_bloom_ops(n_distinct_per_range = 16, false_positive_rate = 0.05))",
   );
-  unsupported(
-    "CREATE INDEX i ON t (a) INCLUDE (b) WITH (fillfactor = 70)",
-    "WITH (…) storage parameters",
+  assert.equal(parameters.terms[0]!.opclassParameters?.length, 2);
+  assert.equal(
+    roundTrip(
+      "CREATE INDEX i ON t (a) WITH (a.b = 'x')",
+      "CREATE INDEX i ON t (a) WITH (a.b = 'x')",
+    ).terms.length,
+    1,
   );
-  unsupported("CREATE UNIQUE INDEX i ON t (a) NULLS DISTINCT", "NULLS DISTINCT");
-  unsupported("CREATE INDEX i ON t (a) WITH (fillfactor = 70)", "WITH (…) storage parameters");
-  unsupported("CREATE INDEX i ON t (a) TABLESPACE x", "TABLESPACE");
+  failure("CREATE INDEX i ON t (a) TABLESPACE x WITH (fillfactor = 70)");
+});
+
+test("index storage parameters and tablespace are the postgresql:parameters and postgresql:tablespace options", () => {
+  const options = (clause: string) =>
+    modelOfDocument(`CREATE TABLE t (a integer, b text); CREATE INDEX i ON t (a) ${clause};`)
+      .tables[0]!.indexes![0]!.options;
+  assert.deepEqual(options("WITH (fillfactor = '70', deduplicate_items)"), {
+    "postgresql:parameters": ["deduplicate_items=true", "fillfactor=70"],
+  });
+  assert.deepEqual(options("TABLESPACE fast"), { "postgresql:tablespace": "fast" });
+  // `pg_default` is the default and is absent.
+  assert.equal(options("TABLESPACE pg_default"), undefined);
+  const model = modelOfDocument(
+    "CREATE TABLE t (a integer); CREATE INDEX i ON t USING brin (a int4_minmax_multi_ops(values_per_range = 0100)) WITH (pages_per_range = 8) TABLESPACE fast;",
+  );
+  assert.deepEqual(model.tables[0]!.indexes![0]!.terms, [
+    {
+      expression: { _tag: "ColumnReference", column: "a" },
+      opclass: "int4_minmax_multi_ops",
+      opclassParameters: ["values_per_range=100"],
+    },
+  ]);
+  const written = run(
+    Effect.flatMap(
+      fromDatabaseSchema(JSON.parse(JSON.stringify(model))),
+      document(schema, trivia).encode,
+    ),
+  );
+  assert.match(
+    written,
+    /CREATE INDEX i ON public\.t USING brin \(a int4_minmax_multi_ops\(values_per_range = '100'\)\) WITH \(pages_per_range = '8'\) TABLESPACE fast/,
+  );
+  const stored = model.tables[0]!.indexes![0]!;
+  for (const options of [
+    { "postgresql:parameters": [] },
+    { "postgresql:parameters": ["nope"] },
+    { "postgresql:tablespace": "pg_default" },
+    { "postgresql:tablespace": "" },
+  ]) {
+    const result = run(
+      Effect.result(
+        fromDatabaseSchema({
+          ...model,
+          tables: [{ ...model.tables[0]!, indexes: [{ ...stored, options }] }],
+        }),
+      ),
+    );
+    assert.ok(Result.isFailure(result), JSON.stringify(options));
+  }
+});
+
+test("index storage parameters are checked as PostgreSQL checks them", () => {
+  const refusal = (clause: string, method = "btree") => {
+    const error = run(
+      Effect.flip(
+        Effect.flatMap(
+          document(schema, trivia).decode(
+            `CREATE TABLE t (a integer); CREATE INDEX i ON t USING ${method} (a) WITH (${clause});`,
+          ),
+          (items) => toDatabaseSchema(items),
+        ),
+      ),
+    ) as unknown as { diagnostics: readonly { code: string; message: string }[] };
+    assert.equal(error.diagnostics[0]!.code, "IncompatibleChange");
+    return error.diagnostics[0]!.message;
+  };
+  // The parameters of an extension access method are recorded as written, sorted.
+  const extension = modelOfDocument(
+    "CREATE EXTENSION vector; CREATE TABLE t (v vector(3)); CREATE INDEX i ON t USING hnsw (v vector_l2_ops) WITH (m = 16, ef_construction = 64);",
+  );
+  assert.deepEqual(extension.tables[0]!.indexes![0]!.options, {
+    "postgresql:method": "hnsw",
+    "postgresql:parameters": ["ef_construction=64", "m=16"],
+  });
+  assert.equal(refusal("nope = 1"), 'CREATE INDEX public.i: unrecognized parameter "nope"');
+  assert.equal(
+    refusal("fillfactor = 9"),
+    'CREATE INDEX public.i: value 9 out of bounds for option "fillfactor"',
+  );
+  assert.equal(
+    refusal("fillfactor = 101", "hash"),
+    'CREATE INDEX public.i: value 101 out of bounds for option "fillfactor"',
+  );
+  assert.equal(
+    refusal("pages_per_range = 0", "brin"),
+    'CREATE INDEX public.i: value 0 out of bounds for option "pages_per_range"',
+  );
+  assert.equal(
+    refusal("deduplicate_items = 'x'"),
+    'CREATE INDEX public.i: invalid value for boolean option "deduplicate_items": x',
+  );
+  assert.equal(
+    refusal("toast.fillfactor = 1"),
+    'CREATE INDEX public.i: unrecognized parameter namespace "toast"',
+  );
+  assert.equal(
+    refusal("fastupdate = on"),
+    'CREATE INDEX public.i: unrecognized parameter "fastupdate"',
+  );
+});
+
+test("an index without a name, and NULLS [NOT] DISTINCT, round-trip", () => {
+  const unnamed = roundTrip("create index on t (a)", "CREATE INDEX ON t (a)");
+  assert.equal("name" in unnamed, false);
+  roundTrip(
+    "CREATE UNIQUE INDEX CONCURRENTLY ON s.t USING btree (a)",
+    "CREATE UNIQUE INDEX CONCURRENTLY ON s.t USING btree (a)",
+  );
+  assert.equal(
+    roundTrip(
+      "CREATE UNIQUE INDEX i ON t (a) INCLUDE (b) NULLS NOT DISTINCT WHERE a > 0",
+      "CREATE UNIQUE INDEX i ON t (a) INCLUDE (b) NULLS NOT DISTINCT WHERE a > 0",
+    ).nulls,
+    "NOT DISTINCT",
+  );
+  assert.equal(
+    roundTrip("CREATE INDEX i ON t (a) NULLS DISTINCT", "CREATE INDEX i ON t (a) NULLS DISTINCT")
+      .nulls,
+    "DISTINCT",
+  );
+  // PostgreSQL requires a name after IF NOT EXISTS.
+  assert.match(failure("CREATE INDEX IF NOT EXISTS ON t (a)"), /identifier|name/i);
+  assert.match(failure("CREATE INDEX i ON t (a) NULLS"), /./);
+});
+
+test("an unnamed index takes the name PostgreSQL derives, with a suffix on a collision", () => {
+  const names = (source: string) =>
+    modelOfDocument(source).tables.flatMap((table) =>
+      (table.indexes ?? []).map((index) => index.name),
+    );
+  assert.deepEqual(
+    names("CREATE TABLE t (a integer, b text); CREATE INDEX ON t (a); CREATE INDEX ON t (a, b);"),
+    ["t_a_idx", "t_a_b_idx"],
+  );
+  assert.deepEqual(
+    names(
+      "CREATE TABLE t (a integer); CREATE INDEX ON t (a); CREATE INDEX ON t (a); CREATE INDEX ON t (a);",
+    ),
+    ["t_a_idx", "t_a_idx1", "t_a_idx2"],
+  );
+  assert.deepEqual(
+    names("CREATE TABLE t (a text); CREATE INDEX ON t (lower(a), (a || a), a, a) INCLUDE (a);"),
+    ["t_lower_expr_a_a1_a2_idx"],
+  );
+  assert.deepEqual(
+    names(
+      "CREATE TABLE t (a integer, b integer, CONSTRAINT t_a_idx UNIQUE (b)); CREATE INDEX ON t (a);",
+    ),
+    ["t_a_idx1"],
+  );
+  assert.deepEqual(
+    names(
+      "CREATE TABLE t (a integer); CREATE VIEW t_a_idx AS SELECT a FROM t; CREATE INDEX ON t (a);",
+    ),
+    ["t_a_idx1"],
+  );
+});
+
+test("NULLS NOT DISTINCT is the postgresql:nullsNotDistinct option, absent by default", () => {
+  const options = (clause: string) =>
+    modelOfDocument(`CREATE TABLE t (a integer); CREATE UNIQUE INDEX i ON t (a) ${clause};`)
+      .tables[0]!.indexes![0]!.options;
+  assert.deepEqual(options("NULLS NOT DISTINCT"), { "postgresql:nullsNotDistinct": true });
+  assert.equal(options("NULLS DISTINCT"), undefined);
+  assert.equal(options(""), undefined);
+  const model = modelOfDocument(
+    "CREATE TABLE t (a integer); CREATE INDEX i ON t (a) NULLS NOT DISTINCT;",
+  );
+  const written = run(
+    Effect.flatMap(
+      fromDatabaseSchema(JSON.parse(JSON.stringify(model))),
+      document(schema, trivia).encode,
+    ),
+  );
+  assert.match(written, /CREATE INDEX i ON public.t \(a\) NULLS NOT DISTINCT/);
+  const invalid = {
+    ...model,
+    tables: [
+      {
+        ...model.tables[0]!,
+        indexes: [
+          { ...model.tables[0]!.indexes![0]!, options: { "postgresql:nullsNotDistinct": false } },
+        ],
+      },
+    ],
+  };
+  const result = run(Effect.result(fromDatabaseSchema(invalid)));
+  assert.ok(Result.isFailure(result));
+  assert.match(result.failure.message, /whose only value is true/);
 });
 
 test("invalid indexes are rejected", () => {

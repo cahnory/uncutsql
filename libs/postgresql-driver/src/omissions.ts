@@ -144,13 +144,23 @@ export const unitAddresses = (): string => {
   return addresses.join("\n    UNION ALL ");
 };
 
+// A child table or partition depends on its parent (`pg_inherits`, not `pg_depend`), and an
+// attached index on its parent index (ADR 0056 Decision 5.11).
 const dependencyQuery = (): string => `
     WITH address AS (${unitAddresses()})
-    SELECT DISTINCT a.unit AS dependent, b.unit AS referenced
-    FROM pg_depend d
-    JOIN address a ON a.classid = d.classid AND a.objid = d.objid
-    JOIN address b ON b.classid = d.refclassid AND b.objid = d.refobjid
-    WHERE d.deptype IN ('n', 'a') AND a.unit <> b.unit
+    SELECT DISTINCT dependent, referenced FROM (
+      SELECT a.unit AS dependent, b.unit AS referenced
+      FROM pg_depend d
+      JOIN address a ON a.classid = d.classid AND a.objid = d.objid
+      JOIN address b ON b.classid = d.refclassid AND b.objid = d.refobjid
+      WHERE d.deptype IN ('n', 'a') AND a.unit <> b.unit
+      UNION ALL
+      SELECT a.unit, b.unit
+      FROM pg_inherits h
+      JOIN address a ON a.classid = 'pg_class'::regclass AND a.objid = h.inhrelid
+      JOIN address b ON b.classid = 'pg_class'::regclass AND b.objid = h.inhparent
+      WHERE a.unit <> b.unit
+    ) found
     ORDER BY 1, 2`;
 
 /** The dependencies between units, read from `pg_depend`. */

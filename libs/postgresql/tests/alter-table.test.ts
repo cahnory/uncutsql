@@ -7,7 +7,7 @@ import { Effect, Result } from "effect";
 
 import { document } from "@uncutsql/codec";
 
-import { alterTable, schema } from "../src/index.ts";
+import { alterTable, dialect, schema } from "../src/index.ts";
 import type { AlterTable } from "../src/index.ts";
 import { trivia } from "../src/tokens.ts";
 
@@ -47,10 +47,12 @@ test("ALTER TABLE … ADD CONSTRAINT keeps ONLY, qualification and the constrain
     ),
     {
       _tag: "AlterTable",
-      action: {
-        _tag: "AddConstraint",
-        constraint: { _tag: "PrimaryKey", columns: ["id"], name: "t_pkey" },
-      },
+      actions: [
+        {
+          _tag: "AddConstraint",
+          constraint: { _tag: "PrimaryKey", columns: ["id"], name: "t_pkey" },
+        },
+      ],
       only: true,
       schema: "public",
       table: "t",
@@ -58,7 +60,7 @@ test("ALTER TABLE … ADD CONSTRAINT keeps ONLY, qualification and the constrain
   );
   assert.deepEqual(roundTrip("ALTER TABLE T ADD UNIQUE (a)", "ALTER TABLE t ADD UNIQUE (a)"), {
     _tag: "AlterTable",
-    action: { _tag: "AddConstraint", constraint: { _tag: "Unique", columns: ["a"] } },
+    actions: [{ _tag: "AddConstraint", constraint: { _tag: "Unique", columns: ["a"] } }],
     table: "t",
   });
   roundTrip(
@@ -89,14 +91,16 @@ test("ALTER COLUMN … SET DEFAULT keeps ONLY and the COLUMN word, and reads a f
     "alter table only public.t alter column c set default 0",
     "ALTER TABLE ONLY public.t ALTER COLUMN c SET DEFAULT 0",
   );
-  assert.equal(withKeyword.action._tag, "SetDefault");
+  const [withAction] = withKeyword.actions;
+  assert.equal(withAction?._tag, "SetDefault");
   assert.equal(withKeyword.only, true);
-  assert.equal(withKeyword.action._tag === "SetDefault" && withKeyword.action.columnKeyword, true);
+  assert.equal(withAction?._tag === "SetDefault" && withAction.columnKeyword, true);
   const without = roundTrip(
     "ALTER TABLE t ALTER c SET DEFAULT now()",
     "ALTER TABLE t ALTER c SET DEFAULT now()",
   );
-  assert.equal(without.action._tag === "SetDefault" && without.action.columnKeyword, undefined);
+  const [withoutAction] = without.actions;
+  assert.equal(withoutAction?._tag === "SetDefault" && withoutAction.columnKeyword, undefined);
   roundTrip("ALTER TABLE t ALTER c SET DEFAULT a = b", "ALTER TABLE t ALTER c SET DEFAULT a = b");
   roundTrip(
     "ALTER TABLE t ALTER c SET DEFAULT a AND b IS NULL",
@@ -111,12 +115,72 @@ test("ALTER COLUMN … SET DEFAULT keeps ONLY and the COLUMN word, and reads a f
 test("SET DEFAULT rejects subqueries, a second action and a missing expression", () => {
   const message = failure(statements, "ALTER TABLE t ALTER c SET DEFAULT (SELECT 1)");
   assert.ok(message.includes("DEFAULT expressions"), message);
-  unsupported(
-    "ALTER TABLE t ALTER c SET DEFAULT 1, ADD UNIQUE (a)",
-    "multiple ALTER TABLE actions",
-  );
-  unsupported("ALTER TABLE IF EXISTS t ALTER c SET DEFAULT 1", "ALTER TABLE IF EXISTS");
   failure(statements, "ALTER TABLE t ALTER c SET DEFAULT");
+});
+
+test("several actions keep their written order, each in its own source node", () => {
+  const value = roundTrip(
+    "alter table t add column c int,  drop b ,alter c set default 1, add unique (c)",
+    "ALTER TABLE t ADD COLUMN c INTEGER, DROP b, ALTER c SET DEFAULT 1, ADD UNIQUE (c)",
+  );
+  assert.deepEqual(
+    value.actions.map((action) => action._tag),
+    ["AddColumn", "DropColumn", "SetDefault", "AddConstraint"],
+  );
+});
+
+test("a rename is a statement of its own: no comma before or after it, none trailing", () => {
+  for (const source of [
+    "ALTER TABLE t RENAME a TO b, DROP c",
+    "ALTER TABLE t RENAME TO u, DROP c",
+    "ALTER TABLE t RENAME CONSTRAINT k TO j, ADD UNIQUE (a)",
+    "ALTER TABLE t DROP c, RENAME a TO b",
+    "ALTER TABLE t DROP c, RENAME TO u",
+    "ALTER TABLE t DROP c, RENAME CONSTRAINT k TO j",
+    "ALTER TABLE t DROP c,",
+    "ALTER TABLE t DROP c, , DROP d",
+    "ALTER TABLE t RENAME a TO b,",
+  ]) {
+    failure(statements, source);
+    failure(documents as unknown as typeof statements, source);
+  }
+});
+
+test("an unsupported action inside a list is named as when alone", () => {
+  unsupported(
+    "ALTER TABLE t DROP c, MERGE PARTITIONS (a, b) INTO c",
+    "ALTER TABLE … MERGE PARTITIONS",
+  );
+  unsupported(
+    "ALTER TABLE t ADD UNIQUE (a), SPLIT PARTITION a INTO (PARTITION b DEFAULT)",
+    "ALTER TABLE … SPLIT PARTITION",
+  );
+});
+
+test("the head reads IF EXISTS, ONLY, ONLY (name) and name *, also for the renames", () => {
+  const value = roundTrip(
+    "ALTER TABLE IF EXISTS ONLY s.t DROP c",
+    "ALTER TABLE IF EXISTS ONLY s.t DROP c",
+  );
+  assert.equal(value.ifExists, true);
+  assert.equal(value.only, true);
+  const star = roundTrip("ALTER TABLE t * DROP c", "ALTER TABLE t DROP c");
+  assert.equal(star.only, undefined);
+  assert.equal(star.ifExists, undefined);
+  const parenthesized = roundTrip("ALTER TABLE ONLY (s.t) DROP c", "ALTER TABLE ONLY s.t DROP c");
+  assert.equal(parenthesized.only, true);
+  roundTrip("ALTER TABLE IF EXISTS t * RENAME b TO c", "ALTER TABLE IF EXISTS t RENAME b TO c");
+  roundTrip(
+    "ALTER TABLE IF EXISTS ONLY t RENAME COLUMN b TO c",
+    "ALTER TABLE IF EXISTS ONLY t RENAME COLUMN b TO c",
+  );
+  roundTrip("ALTER TABLE t * RENAME CONSTRAINT k TO j", "ALTER TABLE t RENAME CONSTRAINT k TO j");
+  roundTrip(
+    "ALTER TABLE IF EXISTS ONLY (t) RENAME TO u",
+    "ALTER TABLE IF EXISTS ONLY t RENAME TO u",
+  );
+  failure(statements, "ALTER TABLE ONLY t * DROP c");
+  failure(statements, "ALTER TABLE ONLY (t DROP c");
 });
 
 test("a schema document dispatches ALTER TABLE and keeps statement order", () => {
@@ -136,42 +200,20 @@ test("a schema document dispatches ALTER TABLE and keeps statement order", () =>
 
 test("every other action, form and statement is a committed error that names it", () => {
   const cases: readonly (readonly [string, string])[] = [
-    ["ALTER TABLE t ADD EXCLUDE USING gist (a WITH =)", "ALTER TABLE … ADD EXCLUDE"],
-    ["ALTER TABLE ONLY s.t ALTER COLUMN a RESTART", "ALTER TABLE … ALTER COLUMN … RESTART"],
-    [
-      "ALTER TABLE t ALTER COLUMN a SET DATA TYPE text",
-      "ALTER TABLE … ALTER COLUMN … SET DATA TYPE",
-    ],
-    [
-      "ALTER TABLE t ALTER COLUMN a SET STATISTICS 100",
-      "ALTER TABLE … ALTER COLUMN … SET STATISTICS",
-    ],
-    ["ALTER TABLE t SET SCHEMA s", "ALTER TABLE … SET SCHEMA"],
-    ["ALTER TABLE t SET (fillfactor = 70)", "ALTER TABLE … SET"],
-    ["ALTER TABLE t ATTACH PARTITION p FOR VALUES IN (1)", "ALTER TABLE … ATTACH PARTITION"],
-    ["ALTER TABLE t ENABLE ROW LEVEL SECURITY", "ALTER TABLE … ENABLE ROW"],
-    ["ALTER TABLE t OWNER TO someone", "ALTER TABLE … OWNER TO"],
-    ["ALTER TABLE IF EXISTS t ADD PRIMARY KEY (a)", "ALTER TABLE IF EXISTS"],
-    ["ALTER TABLE t * ADD PRIMARY KEY (a)", "ALTER TABLE … *"],
-    ["ALTER TABLE ONLY t * ADD PRIMARY KEY (a)", "ALTER TABLE … *"],
-    ["ALTER TABLE t ADD PRIMARY KEY (a), ADD UNIQUE (b)", "multiple ALTER TABLE actions"],
-    ["ALTER TABLE t ADD UNIQUE (a), DROP COLUMN b", "multiple ALTER TABLE actions"],
-    ["ALTER TABLE t ADD CONSTRAINT c UNIQUE USING INDEX i", "USING INDEX"],
-    ["ALTER TABLE t ADD PRIMARY KEY USING INDEX i", "USING INDEX"],
-    ["ALTER TABLE t ADD CONSTRAINT c CHECK (a > 0) NOT VALID", "NOT VALID"],
-    ["ALTER TABLE t ADD FOREIGN KEY (a) REFERENCES u NOT VALID", "NOT VALID"],
-    ["ALTER TABLE t ADD CONSTRAINT c FOREIGN KEY (a) REFERENCES u (b) NOT VALID", "NOT VALID"],
-    ["ALTER TABLE t ADD UNIQUE (a) NOT VALID", "NOT VALID"],
+    ["ALTER TABLE t MERGE PARTITIONS (a, b) INTO c", "ALTER TABLE … MERGE PARTITIONS"],
   ];
   for (const [source, what] of cases) {
     unsupported(source, what);
   }
+  // PostgreSQL refuses `NOT VALID` on a unique key.
+  assert.match(
+    failure(statements as unknown as typeof statements, "ALTER TABLE t ADD UNIQUE (a) NOT VALID"),
+    /a UNIQUE constraint without NOT VALID/,
+  );
 });
 
 test("other ALTER and leading verbs keep their generic messages", () => {
   for (const source of [
-    "ALTER INDEX i OWNED BY t.c",
-    "ALTER INDEX i RENAME TO j",
     "ALTER VIEW v RENAME TO w",
     "ALTER FOREIGN TABLE t ADD CONSTRAINT c CHECK (a > 0)",
     "ALTER DOMAIN x DROP NOT NULL",
@@ -201,6 +243,223 @@ test("other ALTER and leading verbs keep their generic messages", () => {
 });
 
 test("an AlterTable without a supported action fails to encode", () => {
-  const bad = { _tag: "AlterTable", action: { _tag: "SetStatistics" }, table: "t" };
+  const bad = { _tag: "AlterTable", actions: [{ _tag: "SetStatistics" }], table: "t" };
   assert.ok(Result.isFailure(run(Effect.result(statements.encode(bad as unknown as AlterTable)))));
+  for (const actions of [[], undefined, { _tag: "DropColumn", column: "a" }]) {
+    const empty = { _tag: "AlterTable", actions, table: "t" };
+    assert.ok(
+      Result.isFailure(run(Effect.result(statements.encode(empty as unknown as AlterTable)))),
+    );
+  }
+});
+
+test("the actions of an AlterTable are one wrapped source node each, in written order", () => {
+  const { sourceMap, value } = run(
+    statements.decodeWithSourceMap("ALTER TABLE ONLY t ADD CONSTRAINT c UNIQUE (a)"),
+  );
+  assert.equal(value.actions.length, 1);
+  const [statement] = sourceMap;
+  assert.equal(statement?.kind, "AlterTable");
+  const wrapped = statement!.children.filter((child) => child.kind === "AlterTableAction");
+  assert.equal(wrapped.length, 1);
+  assert.ok(wrapped[0]!.children.some((child) => child.kind === "TableConstraint"));
+  assert.ok(wrapped[0]!.start > statement!.children[0]!.start);
+  // Several actions are written joined by commas, in the order of the list.
+  const joined = run(
+    statements.encode({
+      _tag: "AlterTable",
+      actions: [
+        { _tag: "AddConstraint", constraint: { _tag: "Unique", columns: ["a"] } },
+        { _tag: "DropColumn", column: "b" },
+      ],
+      table: "t",
+    } as AlterTable),
+  );
+  assert.equal(joined, "ALTER TABLE t ADD UNIQUE (a), DROP b");
+});
+
+const replayModel = (sql: string) =>
+  Effect.runSync(Effect.result(dialect.toDatabaseSchema(Effect.runSync(dialect.parse(sql)))));
+
+const columnsOf = (sql: string, table = "t") => {
+  const result = replayModel(sql);
+  assert.ok(Result.isSuccess(result), sql);
+  return result.success.tables
+    .find((item) => item.identity.name === table)
+    ?.columns.map((column) => column.name);
+};
+
+const codes = (sql: string) => {
+  const result = replayModel(sql);
+  assert.ok(Result.isFailure(result), sql);
+  return (
+    result.failure as { readonly diagnostics: readonly { readonly code: string }[] }
+  ).diagnostics.map((item) => item.code);
+};
+
+test("several actions apply in PostgreSQL's pass order, all or none", () => {
+  const base = "CREATE TABLE t (a integer, b integer);";
+  assert.deepEqual(columnsOf(`${base} ALTER TABLE t DROP COLUMN b, ADD COLUMN b text`), ["a", "b"]);
+  assert.deepEqual(columnsOf(`${base} ALTER TABLE t ADD COLUMN c text, DROP COLUMN a`), ["b", "c"]);
+});
+
+test("a refused action leaves the structure as the statement found it", () => {
+  const base = "CREATE TABLE t (a integer, b integer);";
+  // The drop runs first and refuses the added column; nothing of the statement applies.
+  assert.deepEqual(codes(`${base} ALTER TABLE t ADD COLUMN c integer, DROP COLUMN c`), [
+    "UndeclaredColumn",
+  ]);
+  assert.deepEqual(codes(`${base} ALTER TABLE t DROP COLUMN b, ADD COLUMN a integer`), [
+    "DuplicateColumn",
+  ]);
+  assert.deepEqual(
+    codes(
+      `${base} ALTER TABLE t DROP COLUMN b, ADD COLUMN c integer, DROP COLUMN zz; SELECT 1 FROM t WHERE b = 1`,
+    ).slice(0, 1),
+    ["UndeclaredColumn"],
+  );
+  const kept = codes(
+    `${base} ALTER TABLE t ADD COLUMN c integer, DROP COLUMN zz; ALTER TABLE t ADD COLUMN c integer`,
+  );
+  assert.ok(!kept.includes("DuplicateColumn"), String(kept));
+});
+
+test("IF EXISTS on a missing table has no effect; another kind of relation is still refused", () => {
+  assert.deepEqual(
+    columnsOf("CREATE TABLE t (a integer); ALTER TABLE IF EXISTS u ADD COLUMN b integer"),
+    ["a"],
+  );
+  assert.deepEqual(codes("CREATE TABLE t (a integer); ALTER TABLE u ADD COLUMN b integer"), [
+    "UndeclaredTable",
+  ]);
+  assert.deepEqual(
+    codes(
+      "CREATE TABLE t (a integer); CREATE VIEW v AS SELECT a FROM t; ALTER TABLE IF EXISTS v ADD COLUMN b integer",
+    ),
+    ["AlterTableTargetNotTable"],
+  );
+  assert.deepEqual(
+    columnsOf("CREATE TABLE t (a integer); ALTER TABLE IF EXISTS t * RENAME a TO b"),
+    ["b"],
+  );
+});
+
+test("ALTER TABLE IF EXISTS refuses an external table as it does without IF EXISTS", () => {
+  const external = "DECLARE EXTERNAL TABLE ext.t (a integer); ";
+  const withoutIfExists = codes(`${external}ALTER TABLE ext.t DROP COLUMN a`);
+  assert.deepEqual(codes(`${external}ALTER TABLE IF EXISTS ext.t DROP COLUMN a`), withoutIfExists);
+  assert.equal(withoutIfExists.length, 1);
+});
+
+test("ADD COLUMN IF NOT EXISTS after a DROP COLUMN of the same name adds the column", () => {
+  assert.deepEqual(
+    columnsOf(
+      "CREATE TABLE t (a integer, b integer); ALTER TABLE t DROP COLUMN b, ADD COLUMN IF NOT EXISTS b text",
+    ),
+    ["a", "b"],
+  );
+});
+
+test("ONLY, ONLY (name) and name * name the table", () => {
+  for (const head of ["ONLY t", "ONLY (t)", "t *", "IF EXISTS t *"]) {
+    assert.deepEqual(
+      columnsOf(`CREATE TABLE t (a integer); ALTER TABLE ${head} ADD COLUMN b integer`),
+      ["a", "b"],
+      head,
+    );
+  }
+  assert.deepEqual(columnsOf("CREATE TABLE t (a integer); ALTER TABLE t * RENAME a TO c"), ["c"]);
+});
+
+test("IF [NOT] EXISTS on actions, SET DATA TYPE and RESTRICT round-trip", () => {
+  roundTrip(
+    "ALTER TABLE t ADD IF NOT EXISTS b integer",
+    "ALTER TABLE t ADD IF NOT EXISTS b INTEGER",
+  );
+  const added = roundTrip(
+    "ALTER TABLE t ADD COLUMN IF NOT EXISTS b integer",
+    "ALTER TABLE t ADD COLUMN IF NOT EXISTS b INTEGER",
+  ).actions[0];
+  assert.equal(added?._tag, "AddColumn");
+  assert.equal((added as { ifNotExists?: true }).ifNotExists, true);
+  roundTrip("ALTER TABLE t DROP COLUMN IF EXISTS b", "ALTER TABLE t DROP COLUMN IF EXISTS b");
+  roundTrip("ALTER TABLE t DROP IF EXISTS b", "ALTER TABLE t DROP IF EXISTS b");
+  roundTrip(
+    "ALTER TABLE t DROP CONSTRAINT IF EXISTS c",
+    "ALTER TABLE t DROP CONSTRAINT IF EXISTS c",
+  );
+  roundTrip(
+    "ALTER TABLE t ALTER COLUMN a DROP EXPRESSION IF EXISTS, ALTER a DROP IDENTITY IF EXISTS",
+    "ALTER TABLE t ALTER COLUMN a DROP EXPRESSION IF EXISTS, ALTER a DROP IDENTITY IF EXISTS",
+  );
+  // RESTRICT is the default: accepted and not kept.
+  roundTrip("ALTER TABLE t DROP COLUMN b RESTRICT", "ALTER TABLE t DROP COLUMN b");
+  roundTrip(
+    "ALTER TABLE t DROP CONSTRAINT IF EXISTS c RESTRICT, DROP b",
+    "ALTER TABLE t DROP CONSTRAINT IF EXISTS c, DROP b",
+  );
+  // SET DATA TYPE is another spelling of TYPE.
+  roundTrip(
+    'ALTER TABLE t ALTER COLUMN a SET DATA TYPE text COLLATE "C" USING a::text',
+    'ALTER TABLE t ALTER COLUMN a TYPE TEXT COLLATE "C" USING a::TEXT',
+  );
+  roundTrip("ALTER TABLE t DROP COLUMN b CASCADE", "ALTER TABLE t DROP COLUMN b CASCADE");
+  roundTrip("ALTER TABLE t DROP CONSTRAINT c CASCADE", "ALTER TABLE t DROP CONSTRAINT c CASCADE");
+});
+
+test("IF EXISTS skips of columns and constraints have no effect and no diagnostic", () => {
+  const base = "CREATE TABLE t (a integer, b integer);";
+  assert.deepEqual(columnsOf(`${base} ALTER TABLE t DROP COLUMN IF EXISTS zz`), ["a", "b"]);
+  assert.deepEqual(columnsOf(`${base} ALTER TABLE t DROP COLUMN IF EXISTS b`), ["a"]);
+  assert.deepEqual(columnsOf(`${base} ALTER TABLE t DROP CONSTRAINT IF EXISTS zz`), ["a", "b"]);
+  assert.deepEqual(
+    columnsOf(
+      `${base} ALTER TABLE t DROP CONSTRAINT IF EXISTS zz RESTRICT, DROP COLUMN IF EXISTS zz, DROP COLUMN b`,
+    ),
+    ["a"],
+  );
+  assert.deepEqual(
+    columnsOf(
+      `${base} ALTER TABLE t ALTER b DROP EXPRESSION IF EXISTS, ALTER b DROP IDENTITY IF EXISTS`,
+    ),
+    ["a", "b"],
+  );
+  // A missing column or a virtual generated column is still refused.
+  assert.deepEqual(codes(`${base} ALTER TABLE t ALTER zz DROP IDENTITY IF EXISTS`), [
+    "UndeclaredColumn",
+  ]);
+  assert.deepEqual(codes(`${base} ALTER TABLE t DROP CONSTRAINT zz`), ["UndeclaredConstraint"]);
+  // All or none: the skipped action is a no-op, the others still apply or refuse together.
+  assert.deepEqual(codes(`${base} ALTER TABLE t DROP COLUMN IF EXISTS zz, DROP COLUMN yy`), [
+    "UndeclaredColumn",
+  ]);
+});
+
+test("ADD COLUMN IF NOT EXISTS: an equal column has no effect, a different one is IgnoredIfNotExists", () => {
+  const base = "CREATE TABLE t (a integer, b text NOT NULL DEFAULT 'x');";
+  assert.deepEqual(
+    columnsOf(`${base} ALTER TABLE t ADD COLUMN IF NOT EXISTS b text NOT NULL DEFAULT 'x'`),
+    ["a", "b"],
+  );
+  assert.deepEqual(columnsOf(`${base} ALTER TABLE t ADD COLUMN IF NOT EXISTS c integer`), [
+    "a",
+    "b",
+    "c",
+  ]);
+  assert.deepEqual(codes(`${base} ALTER TABLE t ADD COLUMN IF NOT EXISTS b integer`), [
+    "IgnoredIfNotExists",
+  ]);
+  const result = replayModel(`${base} ALTER TABLE t ADD COLUMN IF NOT EXISTS a text`);
+  assert.ok(Result.isFailure(result));
+  assert.match(
+    JSON.stringify(result.failure),
+    /ALTER TABLE public\.t ADD COLUMN IF NOT EXISTS a differs from the existing column and would be skipped/,
+  );
+  // All or none: the other action does not apply either.
+  assert.deepEqual(
+    codes(
+      `${base} ALTER TABLE t ADD COLUMN d integer, ADD COLUMN IF NOT EXISTS a text; ALTER TABLE t ADD COLUMN d integer`,
+    ).includes("DuplicateColumn"),
+    false,
+  );
 });

@@ -3,6 +3,7 @@ import { Effect } from "effect";
 import { EncodeError } from "@uncutsql/codec";
 import { tableKey } from "@uncutsql/core";
 import type {
+  Constraint,
   DatabaseSchema,
   DatabaseTable,
   DatabaseTrigger,
@@ -24,7 +25,20 @@ import { builtinAggregateNames, builtinTriggerFunctions } from "./builtin-functi
 import { resolveCalls, resolveTriggerFunction } from "./function-calls.ts";
 import type { CallProblem, CallScope } from "./function-calls.ts";
 import { defaultNamespace, maxNameBytes, nameTooLong, relationIdentity } from "./identity.ts";
+import { foreignKeySides, foreignKeysOf } from "./partition-foreign-keys.ts";
+import { isTriggerClone } from "./partition-trigger-clones.ts";
 import { valuesColumns } from "./query-nodes.ts";
+import {
+  actionTriggersKey,
+  checkTriggersKey,
+  hasRecheckTrigger,
+  isForeignKeyConstraint,
+  isTriggerState,
+  mapTableConstraints,
+  recheckTriggerKey,
+  withConstraintState,
+} from "./trigger-states.ts";
+import type { TriggerState } from "./trigger-states.ts";
 
 /*
  * Triggers of ADR 0027 Decisions 2 and 3. A trigger's name is unique on its target, so the model
@@ -343,6 +357,7 @@ const definitionKeys = new Set([
   "arguments",
   "columns",
   "constraint",
+  "enabled",
   "events",
   "function",
   "level",
@@ -356,7 +371,8 @@ const isTextList = (value: unknown): value is readonly string[] =>
   Array.isArray(value) && value.every((item) => typeof item === "string");
 
 /**
- * The `CREATE TRIGGER` statement of a trigger in pg_dump's shape. `declaredInPublic` holds the
+ * The `CREATE TRIGGER` statement of a trigger in pg_dump's shape; its `enabled` state is written
+ * by an `ALTER TABLE` statement of its own (`stateStatements`). `declaredInPublic` holds the
  * function names `public` declares: a built-in function of such a name is written
  * `pg_catalog.f`. The caller checks that the written statements map back to the model.
  */
@@ -408,6 +424,7 @@ const triggerSyntax = (
       !events.every((event) => (eventOrder as readonly string[]).includes(event)) ||
       (columns !== undefined && (!isTextList(columns) || !events.includes("update"))) ||
       (level !== undefined && level !== "row") ||
+      (definition["enabled"] !== undefined && !isTriggerState(definition["enabled"])) ||
       !isTextList(args) ||
       transitions.some(([, name]) => typeof name !== "string") ||
       (definition["when"] !== undefined && !isRecord(definition["when"])) ||
@@ -510,7 +527,147 @@ export const triggerStatements = (
         .filter((fn) => fn.identity?.schema === defaultNamespace)
         .map((fn) => fn.name),
     );
-    return yield* Effect.forEach(orderTriggers(model), (trigger) =>
-      triggerSyntax(trigger, declaredInPublic),
+    // A clone on a partition is never written: the parent's trigger gives it (ADR 0056 Decision 5.8).
+    return yield* Effect.forEach(
+      orderTriggers(model).filter((trigger) => !isTriggerClone(trigger)),
+      (trigger) => triggerSyntax(trigger, declaredInPublic),
     );
   });
+
+// Trigger states (ADR 0056 Decision 8.4).
+
+/** What names an internal constraint trigger in a message. */
+export interface InternalSlot {
+  readonly label: string;
+  readonly state: TriggerState | undefined;
+}
+
+/**
+ * The message of `UnreproducibleTriggerState` for the internal triggers of `table`: static SQL
+ * reproduces one mode for all of them (`DISABLE TRIGGER ALL`), and no mode but `disabled`.
+ */
+export const unreproducibleStatesMessage = (
+  table: TableIdentity,
+  slots: readonly { readonly label: string; readonly state: string | undefined }[],
+): string =>
+  `Table ${table.schema}.${table.name} has internal constraint triggers that static SQL cannot reproduce (${slots
+    .map(({ label, state }) => `${label}: ${state ?? "enabled"}`)
+    .join(
+      ", ",
+    )}); PostgreSQL's ENABLE TRIGGER ALL and DISABLE TRIGGER ALL give them one mode, and ENABLE REPLICA and ENABLE ALWAYS take a trigger name. Write the ENABLE and DISABLE TRIGGER statements in a hand-written migration`;
+
+const constraintLabel = (item: Constraint, kind: string): string => {
+  const { columns, name } = item.properties as { columns?: unknown; name?: unknown };
+  return typeof name === "string"
+    ? `${kind} ${name}`
+    : `${kind} on ${isTextList(columns) ? columns.join(", ") : "a column"}`;
+};
+
+/** The internal trigger states of each table, by table key: check, action and recheck sides. */
+export const internalSlots = (
+  model: DatabaseSchema,
+): ReadonlyMap<string, readonly InternalSlot[]> => {
+  const slots = new Map<string, InternalSlot[]>();
+  const add = (key: string, label: string, value: unknown) => {
+    const list = slots.get(key) ?? [];
+    slots.set(key, list);
+    list.push({ label, state: isTriggerState(value) ? value : undefined });
+  };
+  const relations = new Map(
+    model.tables.map((table) => [tableKey(table.identity), table] as const),
+  );
+  for (const table of model.tables) {
+    const key = tableKey(table.identity);
+    const entries = foreignKeysOf(table);
+    const each = (item: Constraint, column?: string) => {
+      const { properties } = item;
+      if (isForeignKeyConstraint(item)) {
+        // A clone has one side of the triggers: the check side on a partition, the action side
+        // on the referenced partition (ADR 0056 Decision 5.8).
+        const entry = entries.find((candidate) => candidate.constraint === item);
+        const sides =
+          entry === undefined
+            ? { action: true, check: true }
+            : foreignKeySides(relations, table, entry);
+        const label = constraintLabel(
+          {
+            ...item,
+            properties: { ...properties, ...(column === undefined ? {} : { columns: [column] }) },
+          },
+          "foreign key",
+        );
+        if (sides.check) {
+          add(key, `${label} (check)`, properties[checkTriggersKey]);
+        }
+        if (sides.action) {
+          add(
+            tableKey({
+              name: properties["table"] as string,
+              schema: properties["schema"] as string,
+            }),
+            `${label} of ${table.identity.schema}.${table.name} (action)`,
+            properties[actionTriggersKey],
+          );
+        }
+      } else if (hasRecheckTrigger(item)) {
+        add(
+          key,
+          constraintLabel(
+            {
+              ...item,
+              properties: { ...properties, ...(column === undefined ? {} : { columns: [column] }) },
+            },
+            item.kind === "PrimaryKey" ? "primary key" : "unique constraint",
+          ),
+          properties[recheckTriggerKey],
+        );
+      }
+    };
+    table.columns.forEach((column) =>
+      column.constraints.forEach((item) => each(item, column.name)),
+    );
+    table.constraints.forEach((item) => each(item));
+  }
+  return slots;
+};
+
+/** Whether static SQL gives these internal triggers their states: one mode, `origin` or `disabled`. */
+export const reproducible = (slots: readonly InternalSlot[]): boolean => {
+  const states = new Set(slots.map(({ state }) => state));
+  const [uniform] = [...states];
+  return !(states.size > 1 || (uniform !== undefined && uniform !== "disabled"));
+};
+
+/**
+ * The model without the internal trigger states of the tables whose states static SQL cannot
+ * write. A migration refuses them only when it must write them (`UnreproducibleTriggerState`).
+ */
+export const withoutUnreproducibleStates = (model: DatabaseSchema): DatabaseSchema => {
+  const refused = new Set(
+    [...internalSlots(model)].filter(([, slots]) => !reproducible(slots)).map(([key]) => key),
+  );
+  if (refused.size === 0) {
+    return model;
+  }
+  return {
+    ...model,
+    tables: model.tables.map((table) => {
+      const own = refused.has(tableKey(table.identity));
+      return mapTableConstraints(table, (item) => {
+        if (isForeignKeyConstraint(item)) {
+          const checked = own ? withConstraintState(item, checkTriggersKey, undefined) : item;
+          const target = tableKey({
+            name: item.properties["table"] as string,
+            schema: item.properties["schema"] as string,
+          });
+          return refused.has(target)
+            ? withConstraintState(checked, actionTriggersKey, undefined)
+            : checked;
+        }
+        return own && hasRecheckTrigger(item)
+          ? withConstraintState(item, recheckTriggerKey, undefined)
+          : item;
+      });
+    }),
+  };
+};

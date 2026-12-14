@@ -238,6 +238,35 @@ test("owners are compared after the column renames the reviewer decided", () => 
   );
 });
 
+test("owned sequences of a table that moves schema pair as renames", () => {
+  const inSchema = (schema: string, name: string): DatabaseTable => ({
+    ...table(name),
+    identity: { name, schema },
+  });
+  const ownedBy = (schema: string, name: string, table: string): DatabaseSequence =>
+    sequence(name, { owner: { column: "id", table: { name: table, schema } }, schema });
+  const before = model([ownedBy("a", "t_id_seq", "t")], inSchema("a", "t"));
+  // (a) same name, another schema.
+  const moved = model([ownedBy("b", "t_id_seq", "t")], inSchema("b", "t"));
+  assert.deepEqual(
+    renameAll(before, moved).changes.map((change) => change._tag),
+    ["TableRenamed", "SequenceRenamed"],
+  );
+  // (b) a name change too.
+  const renamed = model([ownedBy("b", "u_id_seq", "u")], inSchema("b", "u"));
+  assert.deepEqual(
+    renameAll(before, renamed).changes.map((change) => change._tag),
+    ["TableRenamed", "SequenceRenamed"],
+  );
+  // (c) an unowned sequence that changes schema stays a removal and an addition.
+  const unownedBefore = model([sequence("s", { schema: "a" })], inSchema("a", "t"));
+  const unownedAfter = model([sequence("s", { schema: "b" })], inSchema("b", "t"));
+  assert.deepEqual(
+    renameAll(unownedBefore, unownedAfter).changes.map((change) => change._tag),
+    ["TableRenamed", "SequenceRemoved", "SequenceAdded"],
+  );
+});
+
 test("a down migration reverses sequence procedures", () => {
   const a = sequence("a", { owner: owner("t") });
   const b = sequence("b", { owner: owner("t") });

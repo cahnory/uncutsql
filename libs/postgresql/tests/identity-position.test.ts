@@ -97,8 +97,8 @@ test("setval in a default stays refused", () => {
   ]);
 });
 
-test("a schema file refuses the rename, and reads the copy as a query", () => {
-  assert.deepEqual(codes(`${parent}\n${rename}`), ["UndeclaredSequence"]);
+test("a schema file accepts the rename, and reads the copy as a query", () => {
+  assert.ok(schemaOf(`${parent}\n${rename}`));
   const copy = "SELECT setval('t_c_seq', last_value, is_called) FROM t_c_seq";
   assert.ok(schemaOf(`${parent}\n${copy};`));
   assert.deepEqual(codes(copy), ["UndeclaredTable"]);
@@ -110,32 +110,54 @@ test("the tail re-creation of an identity column replays to the parent schema", 
   assert.deepEqual(normal(parent, migration(`${expand}\n${contract}`)), normal(parent));
 });
 
-test("a renamed identity sequence left at the end of a migration is refused", () => {
-  const [found, ...rest] = diagnostics(
+const sequenceNameOf = (schema: ReturnType<typeof schemaOf>, table: string) =>
+  schema?.tables
+    .find((item) => item.name === table)
+    ?.columns.flatMap((column) => column.constraints)
+    .find((item) => item.kind === "Identity")?.properties["sequenceName"];
+
+test("a renamed identity sequence is schema state, in any document, any number of times", () => {
+  assert.equal(sequenceNameOf(schemaOf(parent, migration(rename)), "t"), "__uncutsql_old_t_c_seq");
+  assert.equal(sequenceNameOf(schemaOf(parent, rename), "t"), "__uncutsql_old_t_c_seq");
+  assert.equal(
+    sequenceNameOf(
+      schemaOf(parent, rename, "ALTER SEQUENCE __uncutsql_old_t_c_seq RENAME TO s;"),
+      "t",
+    ),
+    "s",
+  );
+  // The record follows the column and the table, and ends when the name is the derived one again.
+  const renamed = schemaOf(
     parent,
-    migration(rename),
-    migration("LOCK TABLE t IN ACCESS EXCLUSIVE MODE;"),
+    `${rename}
+    ALTER TABLE t RENAME COLUMN c TO d;
+    ALTER TABLE t RENAME TO u;
+    ALTER TABLE u ALTER COLUMN d SET INCREMENT BY 2;`,
   );
-  assert.deepEqual(rest, []);
-  assert.equal(found?.code, "RenamedIdentitySequence");
-  assert.equal(found?.document, 1);
-  assert.match(
-    found?.message ?? "",
-    /public\.__uncutsql_old_t_c_seq .* column c of table public\.t/,
+  assert.equal(sequenceNameOf(renamed, "u"), "__uncutsql_old_t_c_seq");
+  assert.equal(
+    sequenceNameOf(
+      schemaOf(
+        parent,
+        "ALTER SEQUENCE t_c_seq RENAME TO u_d_seq;\nALTER TABLE t RENAME COLUMN c TO d;\nALTER TABLE t RENAME TO u;",
+      ),
+      "u",
+    ),
+    undefined,
   );
-  const renamed = diagnostics(
-    parent,
-    migration(`${rename}
-      ALTER TABLE t RENAME COLUMN c TO d;
-      ALTER TABLE t RENAME TO u;
-      ALTER TABLE u ALTER COLUMN d SET INCREMENT BY 2;`),
+  assert.equal(
+    sequenceNameOf(
+      schemaOf(parent, rename, "ALTER SEQUENCE __uncutsql_old_t_c_seq RENAME TO t_c_seq;"),
+      "t",
+    ),
+    undefined,
   );
-  assert.match(renamed[0]?.message ?? "", /column d of table public\.u/);
 });
 
 test("the record ends with the identity or the table", () => {
-  schemaOf(parent, migration(`${rename}\nALTER TABLE t ALTER COLUMN c DROP IDENTITY;`));
-  schemaOf(parent, migration(`${rename}\nDROP TABLE t;`));
+  const dropped = schemaOf(parent, `${rename}\nALTER TABLE t ALTER COLUMN c DROP IDENTITY;`);
+  assert.equal(sequenceNameOf(dropped, "t"), undefined);
+  assert.deepEqual(schemaOf(parent, `${rename}\nDROP TABLE t;`)?.tables, []);
 });
 
 test("the renamed sequence takes its name, and the implicit one is free", () => {
@@ -160,13 +182,6 @@ test("the renamed sequence takes its name, and the implicit one is free", () => 
   assert.deepEqual(codes(parent, migration("ALTER SEQUENCE t_c_seq RENAME TO t_c_seq;")), [
     "RelationNameCollision",
   ]);
-  // Only the implicit name can be renamed.
-  assert.ok(
-    codes(
-      parent,
-      migration(`${rename}\nALTER SEQUENCE __uncutsql_old_t_c_seq RENAME TO other;`),
-    ).includes("UndeclaredSequence"),
-  );
 });
 
 test("an unknown sequence of the copy is undeclared and reads every table", () => {

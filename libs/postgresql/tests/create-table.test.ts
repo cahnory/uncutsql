@@ -35,7 +35,12 @@ const constraintsOf = (constraints: string): readonly ColumnConstraint[] => {
 
 const tableConstraintOf = (source: string): TableConstraint => {
   const [constraint] = decode(`CREATE TABLE t (${source})`).elements;
-  assert.ok(constraint !== undefined && constraint._tag !== "ColumnDefinition");
+  assert.ok(
+    constraint !== undefined &&
+      constraint._tag !== "ColumnDefinition" &&
+      constraint._tag !== "ColumnOptions" &&
+      constraint._tag !== "Like",
+  );
   return constraint;
 };
 
@@ -355,57 +360,11 @@ test("DEFAULT reads a b_expr: it stops before NOT NULL and other predicates", ()
 
 test("each out-of-scope form of CREATE SCHEMA and CREATE TABLE is a parse error naming it", () => {
   const cases: readonly (readonly [string, string])[] = [
-    ["CREATE TEMPORARY TABLE t (a int)", "TEMPORARY"],
-    ["CREATE TEMP TABLE t (a int)", "TEMPORARY"],
-    ["CREATE GLOBAL TEMPORARY TABLE t (a int)", "TEMPORARY"],
-    ["CREATE UNLOGGED TABLE t (a int)", "UNLOGGED"],
-    ["CREATE TABLE b (LIKE a)", "LIKE"],
-    ["CREATE TABLE c (b int) INHERITS (p)", "INHERITS"],
-    ["CREATE TABLE p (a int) PARTITION BY RANGE (a)", "PARTITION BY"],
-    ["CREATE TABLE c PARTITION OF p FOR VALUES IN (1)", "PARTITION OF"],
-    ["CREATE TABLE t OF pair", "OF type"],
-    ["CREATE TABLE t (a int) USING heap", "USING method"],
-    ["CREATE TABLE t (a int) WITH (fillfactor = 70)", "WITH (…) storage parameters"],
-    ["CREATE TABLE t (a int) WITHOUT OIDS", "WITHOUT OIDS"],
-    ["CREATE TABLE t (a int) ON COMMIT DROP", "ON COMMIT"],
-    ["CREATE TABLE t (a int) TABLESPACE pg_default", "TABLESPACE"],
     ["CREATE TABLE db.s.t (a int)", "a three-part name"],
     ["CREATE TABLE t (a int REFERENCES db.s.p)", "a three-part name"],
-    ["CREATE TABLE t (a int CHECK (a > 0) NO INHERIT)", "NO INHERIT"],
-    ["CREATE TABLE t (a int NOT NULL NO INHERIT)", "NO INHERIT"],
-    ["CREATE TABLE t (a int, CHECK (a > 0) NO INHERIT)", "NO INHERIT"],
-    ["CREATE TABLE t (a int, CHECK (a > 0) NOT VALID)", "NOT VALID"],
-    ["CREATE TABLE t (a int, FOREIGN KEY (a) REFERENCES p NOT VALID)", "NOT VALID"],
-    ["CREATE TABLE t (a int CHECK (a > 0) NOT ENFORCED)", "NOT ENFORCED"],
-    ["CREATE TABLE t (a int REFERENCES p ENFORCED)", "ENFORCED"],
-    ["CREATE TABLE t (a int, FOREIGN KEY (a) REFERENCES p NOT ENFORCED)", "NOT ENFORCED"],
-    ["CREATE TABLE t (a int GENERATED ALWAYS AS IDENTITY (SEQUENCE NAME s))", "SEQUENCE NAME"],
     ["CREATE TABLE t (a int GENERATED ALWAYS AS IDENTITY (AS bigint))", "AS type"],
     ["CREATE TABLE t (a int GENERATED ALWAYS AS IDENTITY (OWNED BY t.a))", "OWNED BY"],
-    ["CREATE TABLE t (a int, b int, UNIQUE (a) INCLUDE (b))", "INCLUDE"],
-    ["CREATE TABLE t (a int PRIMARY KEY WITH (fillfactor = 70))", "WITH (…) index parameters"],
-    ["CREATE TABLE t (a int, PRIMARY KEY (a) WITH (fillfactor = 70))", "WITH (…) index parameters"],
-    ["CREATE TABLE t (a int UNIQUE USING INDEX TABLESPACE x)", "USING INDEX TABLESPACE"],
-    [
-      "CREATE TABLE t (a int, FOREIGN KEY (a) REFERENCES p ON DELETE SET NULL (a))",
-      "a column list after SET NULL",
-    ],
-    [
-      "CREATE TABLE t (a int REFERENCES p ON DELETE SET DEFAULT (a))",
-      "a column list after SET DEFAULT",
-    ],
     ["CREATE TABLE t (a int REFERENCES p MATCH PARTIAL)", "MATCH PARTIAL"],
-    ["CREATE TABLE t (a text STORAGE EXTERNAL)", "STORAGE"],
-    ["CREATE TABLE t (a text COMPRESSION pglz)", "COMPRESSION"],
-    ["CREATE TABLE t (a int, EXCLUDE USING gist (a WITH =))", "EXCLUDE"],
-    ["CREATE TABLE t (a int, EXCLUDE (a WITH =))", "EXCLUDE"],
-    ["CREATE TABLE t (a int, CONSTRAINT x EXCLUDE (a WITH =))", "EXCLUDE"],
-    ["CREATE TABLE t (a int, NOT NULL a)", "a table-level NOT NULL constraint"],
-    ["CREATE TABLE t (a int, CONSTRAINT nn NOT NULL a)", "a table-level NOT NULL constraint"],
-    ["CREATE TABLE t (a int, r int, PRIMARY KEY (a, r WITHOUT OVERLAPS))", "WITHOUT OVERLAPS"],
-    ["CREATE TABLE t (a int, r int, UNIQUE (a, r WITHOUT OVERLAPS))", "WITHOUT OVERLAPS"],
-    ["CREATE TABLE t (a int, r int, FOREIGN KEY (a, PERIOD r) REFERENCES p)", "PERIOD"],
-    ["CREATE TABLE t (a int, r int, FOREIGN KEY (a, r) REFERENCES p (a, PERIOD r))", "PERIOD"],
   ];
   for (const [source, what] of cases) {
     unsupported(createTable, source, what);
@@ -420,8 +379,6 @@ test("each out-of-scope form of CREATE SCHEMA and CREATE TABLE is a parse error 
       /INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW \(other statements are not supported\)/,
     );
   }
-  // The modifiers reach CREATE TABLE, which names them.
-  unsupported(schema, "CREATE LOCAL TEMPORARY TABLE t ()", "TEMPORARY");
 });
 
 test("the schema document splits statements on semicolons and dispatches by keyword", () => {

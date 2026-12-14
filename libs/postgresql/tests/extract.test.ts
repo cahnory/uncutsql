@@ -139,7 +139,7 @@ test("restoreDefinitions refuses each rejected text and drops its object", () =>
   const fn = canonicalOf(sql).functions!.find((item) => item.name === "f")!;
   const { model, refusals } = restore(sql, {
     checks: [
-      { name: "k", schema: "public", table: "bad_check", text: "CHECK ((a > 0)) NOT VALID" },
+      { name: "k", schema: "public", table: "bad_check", text: "CHECK ((a > 0)) DEFERRABLE" },
     ],
     columns: [
       {
@@ -155,7 +155,7 @@ test("restoreDefinitions refuses each rejected text and drops its object", () =>
       {
         name: "i",
         schema: "public",
-        text: "CREATE UNIQUE INDEX i ON public.t USING btree (a) NULLS NOT DISTINCT",
+        text: "CREATE UNIQUE INDEX i ON public.t USING rum (a)",
       },
     ],
     triggers: [{ name: "g", schema: "public", table: "t", text: "CREATE TRIGGER g" }],
@@ -183,8 +183,8 @@ test("restoreDefinitions refuses each rejected text and drops its object", () =>
   const lines = formatExtractOmissions(refusals);
   for (const line of [
     "unsupported view definition public.v (FILTER is not supported)",
-    "unsupported check constraint public.bad_check.k (NOT VALID is not supported)",
-    "unsupported index definition public.i (NULLS NOT DISTINCT is not supported)",
+    'unsupported check constraint public.bad_check.k (Expected a CHECK constraint without DEFERRABLE at 1:17, found "DEFERRABLE")',
+    "unsupported index definition public.i (index access method rum is not supported)",
     "unsupported generated column expression public.bad_generated.b (no definition was read)",
     "unsupported function argument default public.f (2 defaults were read for 1 arguments)",
   ]) {
@@ -333,6 +333,35 @@ test("schemaParts writes externals in their own part", () => {
     parts.map((part) => part.name),
     ["externals", "public.t"],
   );
+});
+
+test("a table that inherits is written in the part of the parent that loads last, parents first", () => {
+  // `m` inherits from `z` and `a`; `b` inherits from `m` and sorts before both; `other.c` is in
+  // a schema that loads before `public`, and goes with its parent `a`.
+  const sql = `CREATE SCHEMA other;
+    CREATE TABLE a (x integer);
+    CREATE TABLE z (y integer);
+    CREATE TABLE m (w integer) INHERITS (z, a);
+    COMMENT ON TABLE m IS 'merged';
+    CREATE TABLE b () INHERITS (m);
+    CREATE TABLE other.c () INHERITS (a);`;
+  const model = canonicalOf(sql);
+  const parts = partsOf(model);
+  assert.deepEqual(
+    parts.map((part) => [part.name, part.sql.match(/CREATE TABLE \S+/g)]),
+    [
+      ["schemas", null],
+      ["public.a", ["CREATE TABLE public.a", "CREATE TABLE other.c"]],
+      ["public.z", ["CREATE TABLE public.z", "CREATE TABLE public.m", "CREATE TABLE public.b"]],
+    ],
+  );
+  const home = parts.find((part) => part.name === "public.z")!;
+  assert.match(
+    home.sql,
+    /CREATE TABLE public\.m[^]*COMMENT ON TABLE public\.m IS .merged.[^]*CREATE TABLE public\.b/i,
+  );
+  // Loading the parts in name order declares each parent before its child.
+  assertReadsBack(parts.map((part) => part.sql).join("\n"), model);
 });
 
 test("schemaParts leaves out empty parts: an empty schema has none", () => {

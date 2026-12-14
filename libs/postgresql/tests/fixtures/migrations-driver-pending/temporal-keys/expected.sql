@@ -1,0 +1,10 @@
+BEGIN;
+CREATE EXTENSION btree_gist SCHEMA public;
+ALTER TABLE public.stay DROP CONSTRAINT stay_owner_site_fkey;
+ALTER TABLE public.booking DROP CONSTRAINT booking_room_key;
+ALTER TABLE public.stay ADD COLUMN room INTEGER;
+ALTER TABLE public.stay ADD COLUMN during INT4RANGE;
+ALTER TABLE public.booking ADD CONSTRAINT booking_room_during_key UNIQUE (room, during WITHOUT OVERLAPS);
+ALTER TABLE public.stay ADD CONSTRAINT stay_owner_site_fkey FOREIGN KEY (owner, site) REFERENCES public.owner (id, site) ON DELETE SET NULL (owner);
+ALTER TABLE public.stay ADD CONSTRAINT stay_room_during_fkey FOREIGN KEY (room, PERIOD during) REFERENCES public.booking (room, PERIOD during);
+COMMIT;

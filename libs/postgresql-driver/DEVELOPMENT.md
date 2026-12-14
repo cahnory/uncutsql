@@ -118,8 +118,10 @@ compares definitions as presence, a changed expression is written as the new one
 - Categories:
   - `unsupported`: the refusals, with the message suffix as `detail`; and the attributes only
     `inspectForExtract` reads, whose object is kept: `storage parameter <name>` (tables,
-    materialized views, indexes, `toast.` ones included), `column statistics target`,
-    `column storage`, `replica identity`, `tablespace <name>`, `clustered index` and
+    materialized views, indexes, `toast.` ones included), `column statistics target`
+    (materialized-view and index columns; table columns are read into the model), `column
+    storage` (materialized-view columns; table columns are read into the model),
+    `replica identity`, `tablespace <name>`, `clustered index` and
     `not-null constraint name` (name `schema.table.column`, `detail` the constraint name). The
     latter is reported when the name differs from `defaultNotNullName`: PostgreSQL's
     `<table>_<column>_not_null`, shortening the longer of table and column (the column when equal)
@@ -267,7 +269,7 @@ omission and per sequence that was called and whose `last_value + increment` pas
 written as the first migration of that model (`firstMigration`). No external object or
 `CONCURRENTLY` is written.
 
-- **Rows.** Every table `readData` digests, in name order; partitioned tables are omissions, so
+- **Rows.** Every table `readData` digests (`FROM ONLY`), in name order; a partitioned table holds no row, so
   none is read twice. One multi-row `INSERT` per table with rows, in the order of the row text
   (`COLLATE "C"`), over the columns that are neither dropped nor generated. A table without such a
   column gets one `INSERT … DEFAULT VALUES` per row.
@@ -375,7 +377,7 @@ the first index with any of them false, before other refusals: "index public.ord
 invalid (a failed or interrupted concurrent build or drop): drop it with DROP INDEX CONCURRENTLY, or
 rebuild it with REINDEX INDEX CONCURRENTLY". Its third argument,
 `{ exemptInvalidIndexes: [{ schema, name }] }`, skips the refusal for the targets of an unfinished
-step. Partitioned indexes are left to the partition refusal. The model and the fingerprint do not
+step. A partitioned index is never invalid: its completeness is derived (see "Partitions"). The model and the fingerprint do not
 change, and the external check keeps its own `indisvalid` test (`src/externals.ts`).
 
 ### Breaking changes
@@ -659,11 +661,19 @@ is named by its `pg_proc` namespace, whether or not that is managed.
 
 - Refused, each as `Unsupported live schema object …`: `disabled trigger s.t.x`,
   `replica trigger s.t.x`, `always-enabled trigger s.t.x` (`tgenabled` `D`, `R`, `A`),
-  `constraint trigger with FROM s.t.x`, `trigger on partition s.t.x` and
-  `trigger s.t.x calls function s.f owned by extension e`. Partitions are refused as relations
-  first, so the partition message has no native test.
+  `constraint trigger with FROM s.t.x` and
+  `trigger s.t.x calls function s.f owned by extension e`. A clone on a partition (`tgparentid`
+  set) is read with `inherited: true` and no longer refused (see "Partitions"); its state is
+  refused like any other.
 - Constraint introspection skips the `pg_constraint` rows of type `t`; the `constraints`
   fingerprint entry lists them.
+- A `CHECK` or foreign key with `convalidated` or `conenforced` false is read as `notValid` and
+  `notEnforced` (a not enforced one is never validated, so it carries both, as in the dialect's
+  model); on any other constraint kind it is refused. Period keys and `NO INHERIT` checks are
+  refused as `Unsupported live schema object constraint s.t.k`. A `NOT NULL` is read from its
+  `pg_constraint` row (`contype` `n`, joined once per column in the columns query):
+  `convalidated` false gives `notValid`, `connoinherit` gives `noInherit`; a plain one keeps
+  `properties: {}`.
 - The catalog fingerprint has a `triggers` entry: schema, table, name, `pg_get_triggerdef(oid)`
   (read under `search_path = pg_catalog`; no OIDs) and `tgenabled`. It covers the `WHEN` text,
   which the canonical model does not.
@@ -725,6 +735,46 @@ is named by its `pg_proc` namespace, whether or not that is managed.
   older history rows is reported as drift: declare it with `COMMENT ON` or remove it.
 - `inspectDatabase` returns comments, which it ignored, and refuses the comments listed above.
 
+## Inheritance (ADR 0056 Decision 4.6, PGT-07-6)
+
+`inspectDatabase` reads ordinary-table inheritance into the model replay builds (see `libs/postgresql/DEVELOPMENT.md`, "Inheritance"):
+
+- `postgresql:inherits`: the direct parents from `pg_inherits` in `inhseqno` order.
+- `Inherited` column entry: `count` is `attinhcount`, `local: true` when `attislocal`; none when `attinhcount` is 0.
+- `inherited` / `local` on `CHECK` constraints and `NotNull` entries: `coninhcount` and `conislocal`. A `NOT NULL` taken from a parent whose name is not `<table>_<column>_not_null` carries that `name`, as replay's does.
+- Tables come parents first (name order otherwise), as a script creates them; `sameModel` in the write-back compares order.
+- Still refused: any inheritance link to a relation that is not a table or an index (foreign tables), as before. Partitions are read since PGT-08-9 (see "Partitions").
+
+Rows: `readData` and the `INSERT` writer read `FROM ONLY`, so a parent never reads its children's rows. Native tests: `tests/inheritance.native.test.ts` (inspect equals replay for multiple and multi-level inheritance, merged columns, inherited `CHECK` and `NOT NULL`, after `INHERIT` and `NO INHERIT`; partitions refused; `ONLY` row counts).
+
+Layout: `extract` writes a table that inherits into the part of the parent that loads last, applied recursively (ADR 0031 Decision 5, amended in ADR 0056 Decision 4.8), and `checkReadBack` compares without the parent-given `NOT NULL` names. Native test: extract of a family of tables (multi-level, multiple parents) replays equal. `generate` writes inheritance since PGT-07-7 (the `inherits-*` migration fixtures run through the fixture tests); a baseline round trip with rows of a family has no test yet, and the catalog fingerprint does not read `pg_inherits`.
+
+## Partitions (ADR 0056 Decision 5.11, PGT-08-9)
+
+`inspectDatabase` reads partitions into the model replay builds (`libs/postgresql/DEVELOPMENT.md`, "Partitions"). The inspected model is canonical, so it equals `canonicalDatabaseSchema` of the replay of the same SQL:
+
+- **Tables.** Relkind `p` is a table. `postgresql:partitionBy` is `{ strategy, key }` with index-term shapes (`{ column }` or `{ expression: null }`, a `collation` the element does not have by itself, a non-default `opclass`), read from the elements of `pg_get_partkeydef` and the `pg_partitioned_table` arrays (`src/partitions.ts`; the collation and class are told from the text, as for an index). `postgresql:partitionOf` is `{ name, schema, bound }`, the bound read from `pg_get_expr(relpartbound, oid)` into the datum strings PostgreSQL prints. A partition has no `postgresql:inherits`. Tables come parents first, a partition after its parent.
+- **Marks.** Columns, `CHECK`, `NOT NULL`, and now `PRIMARY KEY`, `UNIQUE` and foreign key constraints carry `inherited` / `local` from `attinhcount`, `coninhcount` and `conislocal`. A clone keeps the name PostgreSQL gave it; the canonical model of the replay derives the same name. A foreign key per referenced partition is a foreign key of the referencing table.
+- **Indexes.** Relkind `I` is an index; `pg_get_indexdef` writes `ON ONLY` for it. An index attached to another holds `postgresql:attachedTo` `{ name, schema }`. The completeness of a partitioned index is derived, so it is never read.
+- **Triggers.** A clone (`tgparentid`) has `inherited: true` in its `definition`. A trigger state other than enabled (`tgenabled` `D`, `R`, `A`) is refused on a clone as on any trigger, and the states of internal foreign-key triggers are not read (as for any table).
+- **Still refused:** unlogged and temporary partitioned tables and partitions, foreign tables, a bound or key the reader cannot parse (`partition bound`, `partition key`), a key `EXCLUDE` (as everywhere), an operator class that is not built in.
+- **Rows** are read `FROM ONLY` as before: a partitioned table has none, each partition its own.
+- **Fingerprint.** `catalogFingerprint` does not read bounds, keys or `pg_inherits`; a change of bound or parent made by hand is not drift (known limit, as for inheritance). `pg_get_indexdef` is read, so `ON ONLY` changes are.
+- **Omissions.** `extract` omits a table whose parent is omitted: the dependency between a child (partition or inheritance child) and its parent, and between an attached index and its parent index, is read from `pg_inherits` (`src/omissions.ts`).
+
+**Extract** (`libs/postgresql/src/extract.ts`). A partition goes in the part of its parent, after it, recursively, as Decision 4.8 places children; the partitioned indexes are written as the write-back writes them (Decision 6.6). `ExtractDefinitions` gains `partitionKeys` (`pg_get_partkeydef`), which `restoreDefinitions` parses to put the expressions into the key. The clones a partition gets never reach the text: a key clone loses its name where it is the derived one, and the write-back compares the constraints of a partition without their order (they come in the order of the statements that made them). The self-check compares the inspected model without the marks of keys and foreign keys, which the canonical model leaves out.
+
+**Script.** Before any statement runs, `ALTER TABLE … DETACH PARTITION name CONCURRENTLY` and `… FINALIZE` are refused with the allowlist's refusal, "statement N is not allowed in a migration: …" (`detachesConcurrently`, `src/script.ts`: a token check on the key words after `DETACH PARTITION name`, which a quoted identifier cannot fool). The other `ATTACH` and `DETACH` forms pass.
+
+**Tests.** `tests/partitions.native.test.ts`: inspect equals replay for list, range (expression, collation, operator class) and hash trees with a sub-partition and a `DEFAULT`, partitioned indexes with derived and chosen names (`ON ONLY`, attached), cloned keys, foreign keys from and to partitioned tables, cloned row triggers beside statement and own triggers, an attached and a detached partition; the order of the tables; the refused clone state and unlogged partition; rows `FROM ONLY`; extract writes and replays a tree; the two refusals and a run of the other forms through `applyMigrations`. `tests/script.test.ts` covers the token check. Known limit: a bound datum of a key that is an expression is stored by PostgreSQL as the constant it computes, so it differs from the text as written (ADR 0056 Decision 5.7).
+
+### Breaking changes
+
+- `inspectDatabase` reads partitioned tables, partitions, partitioned indexes and their clones instead of refusing them (`partition`, `partitioned table`, `partitioned index`, `trigger on partition`); key and foreign key constraints of an inspected model can carry `inherited`.
+- `ExtractDefinitions` gains `partitionKeys`; `extract` places a partition in its parent's part; `extract` omits the children of an omitted table.
+- A migration with `DETACH PARTITION … CONCURRENTLY` or `… FINALIZE` is refused by the script check.
+- `canonicalDatabaseSchema` reduces the terms of `postgresql:partitionBy` as it does index terms (`{ expression: null }` for an expression).
+
 ## Targets
 
 The target is a `postgres://` or `postgresql://` URI, parsed by `pg`'s connection-string support:
@@ -766,16 +816,20 @@ which ends at the first statement that is exactly `COMMIT`, is recognized and ne
 driver owns the transaction. `parseScript` (`src/script.ts`) returns the body and the steps. Body
 statements must start with an allowed form
 (`CREATE SCHEMA|SEQUENCE|TABLE|VIEW|MATERIALIZED VIEW|[UNIQUE] INDEX|FUNCTION`,
+`CREATE [GLOBAL | LOCAL] TEMP|TEMPORARY TABLE`, `CREATE UNLOGGED TABLE` (ADR 0046 Decision 2.1),
 `CREATE OR REPLACE FUNCTION`,
-`DROP SCHEMA|SEQUENCE|TABLE|VIEW|MATERIALIZED VIEW|INDEX|FUNCTION`, `ALTER TABLE|SEQUENCE`,
+`DROP SCHEMA|SEQUENCE|TABLE|VIEW|MATERIALIZED VIEW|INDEX|FUNCTION`, `ALTER TABLE|SEQUENCE|INDEX`,
 `CREATE|ALTER|DROP EXTENSION`, `CREATE [CONSTRAINT] TRIGGER`, `DROP TRIGGER`, `LOCK TABLE`, the
 query and data statements (ADR 0046 Decision 2.1: every query and data statement form the dialect
 parses: `SELECT`, `VALUES`, `TABLE`, `(`, `WITH` including data-modifying CTEs, `SELECT … INTO`,
 `INSERT`, `UPDATE`, `DELETE` with `RETURNING`, `MERGE`, every `TRUNCATE` form; finalize's parse is
 the full check, the allowlist only checks the leading key words. Data statements after `COMMIT` stay
 refused; `DO` stays refused; tests in `tests/data-statements.native.test.ts`) and the
-drop-guard forms; not `CREATE OR REPLACE TRIGGER` or `ALTER TRIGGER`), never `CONCURRENTLY`, and
-must not name `__uncutsql_migrations` or another `__uncutsql_` identifier, except the temporary
+drop-guard forms; not `CREATE OR REPLACE TRIGGER` or `ALTER TRIGGER`). Never `CREATE [UNIQUE] INDEX
+CONCURRENTLY` or `DROP INDEX CONCURRENTLY`: PostgreSQL cannot run them in a transaction block, so the
+body refuses them, and the generated ones run after `COMMIT` as steps (ADR 0030); `ALTER TABLE …
+DETACH PARTITION … CONCURRENTLY | FINALIZE` is refused too (ADR 0056 Decision 5.11). The persistence
+prefixes are for tables only: `CREATE TEMPORARY SEQUENCE` stays refused. Body names must not name `__uncutsql_migrations` or another `__uncutsql_` identifier, except the temporary
 names `__uncutsql_old_…` (ADR 0047 Decision 3). This protocol targets trusted, generated migrations;
 it is not a sandbox.
 
@@ -807,6 +861,8 @@ available on this server", and run when `UNCUTSQL_POSTGRES_URL` points at a serv
 - DMG-03-3 (ADR 0046 Decision 2.1): the script protocol also accepts `UPDATE`, `DELETE FROM`,
   `INSERT INTO` and `TRUNCATE` in the body, never after `COMMIT`.
 - ADR 0054: the script protocol also accepts queries in the body, never after `COMMIT`.
+- PGT-10-2 (ADR 0046 Decision 2.1): the script protocol also accepts `CREATE [GLOBAL | LOCAL]
+  TEMP|TEMPORARY TABLE` and `CREATE UNLOGGED TABLE` in the body.
 
 ### Conformance
 

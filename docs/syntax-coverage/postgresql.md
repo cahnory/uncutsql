@@ -6,32 +6,32 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **29.5%**. Of 1856 forms, 520 are covered, 58 partial and 1278 missing; 1041 of 3989 probes parse.
+Coverage: **38.1%**. Of 1856 forms, 690 are covered, 39 partial and 1127 missing; 1369 of 3989 probes parse.
 
-Modelled: **23.9%**. Of 3989 probes, 881 are modelled, 0 refused by design, 0 not modelled yet, 160 blocked by setup and 0 defects; 2948 do not parse.
+Modelled: **32.5%**. Of 3989 probes, 1207 are modelled, 0 refused by design, 0 not modelled yet, 162 blocked by setup and 0 defects; 2620 do not parse.
 
-Rejection probes: the dialect refuses 49 of 49.
+Rejection probes: the dialect refuses 74 of 74.
 
 Model defects: none.
 
 | Section | Coverage | Forms | Covered | Partial | Missing | Probes parsed | Modelled | Probes modelled | Refused by design | Not modelled yet | Blocked by setup | Defects |
 | ------- | -------- | ----- | ------- | ------- | ------- | ------------- | -------- | --------------- | ----------------- | ---------------- | ---------------- | ------- |
-| [CREATE TABLE](#create-table) | 10.1% | 43 | 4 | 1 | 38 | 8 / 91 | 10.1% | 8 / 91 | 0 | 0 | 0 | 0 |
-| [CREATE TABLE: column constraints](#create-table-column-constraints) | 77.4% | 24 | 18 | 1 | 5 | 45 / 59 | 77.4% | 45 / 59 | 0 | 0 | 0 | 0 |
-| [CREATE TABLE: table constraints](#create-table-table-constraints) | 32.6% | 33 | 10 | 1 | 22 | 32 / 73 | 32.6% | 32 / 73 | 0 | 0 | 0 | 0 |
+| [CREATE TABLE](#create-table) | 100.0% | 43 | 43 | 0 | 0 | 91 / 91 | 93.0% | 82 / 91 | 0 | 0 | 9 | 0 |
+| [CREATE TABLE: column constraints](#create-table-column-constraints) | 100.0% | 24 | 24 | 0 | 0 | 59 / 59 | 100.0% | 59 / 59 | 0 | 0 | 0 | 0 |
+| [CREATE TABLE: table constraints](#create-table-table-constraints) | 100.0% | 33 | 33 | 0 | 0 | 73 / 73 | 100.0% | 73 / 73 | 0 | 0 | 0 | 0 |
 | [CREATE TABLE AS](#create-table-as) | 100.0% | 13 | 13 | 0 | 0 | 27 / 27 | 92.3% | 25 / 27 | 0 | 0 | 2 | 0 |
-| [ALTER TABLE: forms](#alter-table-forms) | 6.7% | 5 | 0 | 1 | 4 | 1 / 11 | 6.7% | 1 / 11 | 0 | 0 | 0 | 0 |
-| [ALTER TABLE: columns](#alter-table-columns) | 54.2% | 28 | 12 | 6 | 10 | 40 / 76 | 54.2% | 40 / 76 | 0 | 0 | 0 | 0 |
-| [ALTER TABLE: constraints](#alter-table-constraints) | 8.7% | 11 | 0 | 3 | 8 | 5 / 34 | 8.7% | 5 / 34 | 0 | 0 | 0 | 0 |
-| [ALTER TABLE: triggers, rules and row security](#alter-table-triggers-rules-and-row-security) | 0.0% | 10 | 0 | 0 | 10 | 0 / 16 | 0.0% | 0 / 16 | 0 | 0 | 0 | 0 |
-| [ALTER TABLE: storage and ownership](#alter-table-storage-and-ownership) | 2.9% | 17 | 0 | 1 | 16 | 1 / 34 | 2.9% | 1 / 34 | 0 | 0 | 0 | 0 |
-| [ALTER TABLE: partitions](#alter-table-partitions) | 0.0% | 5 | 0 | 0 | 5 | 0 / 9 | 0.0% | 0 / 9 | 0 | 0 | 0 | 0 |
-| [DROP TABLE](#drop-table) | 33.3% | 3 | 1 | 0 | 2 | 3 / 7 | 33.3% | 3 / 7 | 0 | 0 | 0 | 0 |
-| [CREATE INDEX](#create-index) | 60.6% | 18 | 9 | 3 | 6 | 27 / 41 | 55.1% | 21 / 41 | 0 | 0 | 6 | 0 |
-| [ALTER INDEX and DROP INDEX](#alter-index-and-drop-index) | 9.7% | 12 | 0 | 2 | 10 | 3 / 25 | 9.7% | 3 / 25 | 0 | 0 | 0 | 0 |
+| [ALTER TABLE: forms](#alter-table-forms) | 100.0% | 5 | 5 | 0 | 0 | 11 / 11 | 100.0% | 11 / 11 | 0 | 0 | 0 | 0 |
+| [ALTER TABLE: columns](#alter-table-columns) | 100.0% | 28 | 28 | 0 | 0 | 76 / 76 | 100.0% | 76 / 76 | 0 | 0 | 0 | 0 |
+| [ALTER TABLE: constraints](#alter-table-constraints) | 100.0% | 11 | 11 | 0 | 0 | 34 / 34 | 100.0% | 34 / 34 | 0 | 0 | 0 | 0 |
+| [ALTER TABLE: triggers, rules and row security](#alter-table-triggers-rules-and-row-security) | 100.0% | 10 | 10 | 0 | 0 | 16 / 16 | 60.0% | 12 / 16 | 0 | 0 | 4 | 0 |
+| [ALTER TABLE: storage and ownership](#alter-table-storage-and-ownership) | 100.0% | 17 | 17 | 0 | 0 | 34 / 34 | 76.5% | 24 / 34 | 0 | 0 | 10 | 0 |
+| [ALTER TABLE: partitions](#alter-table-partitions) | 100.0% | 5 | 5 | 0 | 0 | 9 / 9 | 80.0% | 8 / 9 | 0 | 0 | 1 | 0 |
+| [DROP TABLE](#drop-table) | 100.0% | 3 | 3 | 0 | 0 | 7 / 7 | 100.0% | 7 / 7 | 0 | 0 | 0 | 0 |
+| [CREATE INDEX](#create-index) | 100.0% | 18 | 18 | 0 | 0 | 41 / 41 | 100.0% | 41 / 41 | 0 | 0 | 0 | 0 |
+| [ALTER INDEX and DROP INDEX](#alter-index-and-drop-index) | 100.0% | 12 | 12 | 0 | 0 | 25 / 25 | 91.7% | 23 / 25 | 0 | 0 | 2 | 0 |
 | [Views](#views) | 12.0% | 18 | 2 | 1 | 15 | 5 / 47 | 12.0% | 5 / 47 | 0 | 0 | 0 | 0 |
 | [Materialized views](#materialized-views) | 15.4% | 27 | 4 | 1 | 22 | 8 / 57 | 15.4% | 8 / 57 | 0 | 0 | 0 | 0 |
-| [Sequences](#sequences) | 66.7% | 28 | 17 | 4 | 7 | 37 / 61 | 66.7% | 37 / 61 | 0 | 0 | 0 | 0 |
+| [Sequences](#sequences) | 73.8% | 28 | 19 | 4 | 5 | 41 / 61 | 73.8% | 41 / 61 | 0 | 0 | 0 | 0 |
 | [Schemas](#schemas) | 10.1% | 14 | 1 | 2 | 11 | 3 / 30 | 8.3% | 2 / 30 | 0 | 0 | 1 | 0 |
 | [CREATE TYPE](#create-type) | 3.3% | 30 | 1 | 0 | 29 | 3 / 39 | 3.3% | 3 / 39 | 0 | 0 | 0 | 0 |
 | [ALTER TYPE and DROP TYPE](#alter-type-and-drop-type) | 23.1% | 12 | 2 | 2 | 8 | 7 / 44 | 13.3% | 4 / 44 | 0 | 0 | 3 | 0 |
@@ -74,7 +74,7 @@ Model defects: none.
 | [OWNED, ALTER SYSTEM, LARGE OBJECT](#owned-alter-system-large-object) | 0.0% | 6 | 0 | 0 | 6 | 0 / 27 | 0.0% | 0 / 27 | 0 | 0 | 0 | 0 |
 | [Query statements](#query-statements) | 100.0% | 6 | 6 | 0 | 0 | 12 / 12 | 100.0% | 12 / 12 | 0 | 0 | 0 | 0 |
 | [Query: select list and DISTINCT](#query-select-list-and-distinct) | 100.0% | 8 | 8 | 0 | 0 | 14 / 14 | 100.0% | 14 / 14 | 0 | 0 | 0 | 0 |
-| [Query: FROM items](#query-from-items) | 100.0% | 26 | 26 | 0 | 0 | 41 / 41 | 88.5% | 38 / 41 | 0 | 0 | 3 | 0 |
+| [Query: FROM items](#query-from-items) | 100.0% | 26 | 26 | 0 | 0 | 41 / 41 | 100.0% | 41 / 41 | 0 | 0 | 0 | 0 |
 | [Query: joins](#query-joins) | 100.0% | 11 | 11 | 0 | 0 | 27 / 27 | 100.0% | 27 / 27 | 0 | 0 | 0 | 0 |
 | [Query: WHERE, GROUP BY, HAVING, WINDOW](#query-where-group-by-having-window) | 100.0% | 13 | 13 | 0 | 0 | 22 / 22 | 100.0% | 22 / 22 | 0 | 0 | 0 | 0 |
 | [Query: set operations](#query-set-operations) | 100.0% | 7 | 7 | 0 | 0 | 16 / 16 | 100.0% | 16 / 16 | 0 | 0 | 0 | 0 |
@@ -83,10 +83,10 @@ Model defects: none.
 | [Query: WITH](#query-with) | 100.0% | 17 | 17 | 0 | 0 | 21 / 21 | 100.0% | 21 / 21 | 0 | 0 | 0 | 0 |
 | [Query: VALUES, TABLE and SELECT INTO](#query-values-table-and-select-into) | 100.0% | 9 | 9 | 0 | 0 | 24 / 24 | 100.0% | 24 / 24 | 0 | 0 | 0 | 0 |
 | [INSERT](#insert) | 100.0% | 27 | 27 | 0 | 0 | 47 / 47 | 96.3% | 45 / 47 | 0 | 0 | 2 | 0 |
-| [UPDATE](#update) | 100.0% | 15 | 15 | 0 | 0 | 29 / 29 | 73.3% | 24 / 29 | 0 | 0 | 5 | 0 |
-| [DELETE](#delete) | 100.0% | 11 | 11 | 0 | 0 | 19 / 19 | 72.7% | 16 / 19 | 0 | 0 | 3 | 0 |
-| [MERGE](#merge) | 100.0% | 22 | 22 | 0 | 0 | 43 / 43 | 90.9% | 37 / 43 | 0 | 0 | 6 | 0 |
-| [TRUNCATE](#truncate) | 100.0% | 5 | 5 | 0 | 0 | 12 / 12 | 60.0% | 7 / 12 | 0 | 0 | 5 | 0 |
+| [UPDATE](#update) | 100.0% | 15 | 15 | 0 | 0 | 29 / 29 | 86.7% | 26 / 29 | 0 | 0 | 3 | 0 |
+| [DELETE](#delete) | 100.0% | 11 | 11 | 0 | 0 | 19 / 19 | 90.9% | 18 / 19 | 0 | 0 | 1 | 0 |
+| [MERGE](#merge) | 100.0% | 22 | 22 | 0 | 0 | 43 / 43 | 100.0% | 43 / 43 | 0 | 0 | 0 | 0 |
+| [TRUNCATE](#truncate) | 100.0% | 5 | 5 | 0 | 0 | 12 / 12 | 100.0% | 12 / 12 | 0 | 0 | 0 | 0 |
 | [COPY](#copy) | 0.0% | 33 | 0 | 0 | 33 | 0 / 73 | 0.0% | 0 / 73 | 0 | 0 | 0 | 0 |
 | [Transactions](#transactions) | 2.8% | 24 | 0 | 2 | 22 | 2 / 71 | 2.8% | 2 / 71 | 0 | 0 | 0 | 0 |
 | [Session: SET, RESET, SHOW](#session-set-reset-show) | 0.0% | 23 | 0 | 0 | 23 | 0 / 61 | 0.0% | 0 / 61 | 0 | 0 | 0 | 0 |
@@ -113,142 +113,68 @@ Model defects: none.
 | [Array and range operators](#array-and-range-operators) | 47.1% | 17 | 8 | 0 | 9 | 12 / 24 | 0.0% | 0 / 24 | 0 | 0 | 12 | 0 |
 | [XML functions and predicates](#xml-functions-and-predicates) | 7.9% | 19 | 1 | 1 | 17 | 2 / 42 | 5.3% | 1 / 42 | 0 | 0 | 1 | 0 |
 | [SQL/JSON](#sqljson) | 0.0% | 37 | 0 | 0 | 37 | 0 / 139 | 0.0% | 0 / 139 | 0 | 0 | 0 | 0 |
-| [Data types](#data-types) | 41.4% | 122 | 50 | 1 | 71 | 71 / 160 | 41.4% | 71 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 29.5% | 1856 | 520 | 58 | 1278 | 1041 / 3989 | 23.9% | 881 / 3989 | 0 | 0 | 160 | 0 |
+| [Data types](#data-types) | 52.0% | 122 | 63 | 1 | 58 | 84 / 160 | 52.0% | 84 / 160 | 0 | 0 | 0 | 0 |
+| **All** | 38.1% | 1856 | 690 | 39 | 1127 | 1369 / 3989 | 32.5% | 1207 / 3989 | 0 | 0 | 162 | 0 |
 
 ## CREATE TABLE
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
 | [CREATE TABLE](https://www.postgresql.org/docs/18/sql-createtable.html) | covered | 3 / 3 | modelled | 3 / 3 |
-| [CREATE TEMPORARY TABLE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-TEMPORARY) | partial | 2 / 6 | partial | 2 / 6 |
-| [CREATE UNLOGGED TABLE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-UNLOGGED) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [CREATE TEMPORARY TABLE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-TEMPORARY) | covered | 6 / 6 | modelled | 6 / 6 |
+| [CREATE UNLOGGED TABLE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-UNLOGGED) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE TABLE IF NOT EXISTS](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-IF-NOT-EXISTS) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE TABLE … column … COLLATE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-COLLATE) | covered | 1 / 1 | modelled | 1 / 1 |
-| [CREATE TABLE … column … STORAGE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-STORAGE) | missing | 0 / 5 | not modelled | 0 / 5 |
-| [CREATE TABLE … column … COMPRESSION](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-COMPRESSION) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE TABLE … column … STORAGE … COMPRESSION … COLLATE … constraint](https://www.postgresql.org/docs/18/sql-createtable.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE TABLE … LIKE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-LIKE) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } COMMENTS](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-LIKE-OPT-COMMENTS) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } COMPRESSION](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-LIKE-OPT-COMPRESSION) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } CONSTRAINTS](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-LIKE-OPT-CONSTRAINTS) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } DEFAULTS](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-LIKE-OPT-DEFAULTS) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } GENERATED](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-LIKE-OPT-GENERATED) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } IDENTITY](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-LIKE-OPT-IDENTITY) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } INDEXES](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-LIKE-OPT-INDEXES) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } STATISTICS](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-LIKE-OPT-STATISTICS) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } STORAGE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-LIKE-OPT-STORAGE) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } ALL](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-LIKE-OPT-ALL) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE TABLE … INHERITS](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-INHERITS) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [CREATE TABLE … PARTITION BY RANGE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-PARTITION-BY) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE TABLE … PARTITION BY LIST](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-PARTITION-BY) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE TABLE … PARTITION BY HASH](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-PARTITION-BY) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE TABLE … PARTITION BY … ( expression )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-PARTITION-BY) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE TABLE … PARTITION BY … COLLATE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-PARTITION-BY) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE TABLE … PARTITION BY … opclass](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-PARTITION-BY) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE TABLE … USING method](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-METHOD) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE TABLE … WITH ( storage_parameter )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-WITH) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [CREATE TABLE … WITHOUT OIDS](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-WITHOUT-OIDS) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE TABLE … ON COMMIT PRESERVE ROWS](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-ON-COMMIT-PRESERVE-ROWS) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE TABLE … ON COMMIT DELETE ROWS](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-ON-COMMIT-DELETE-ROWS) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [CREATE TABLE … column … STORAGE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-STORAGE) | covered | 5 / 5 | modelled | 5 / 5 |
+| [CREATE TABLE … column … COMPRESSION](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-COMPRESSION) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE TABLE … column … STORAGE … COMPRESSION … COLLATE … constraint](https://www.postgresql.org/docs/18/sql-createtable.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE TABLE … LIKE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-LIKE) | covered | 3 / 3 | modelled | 3 / 3 |
+| [CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } COMMENTS](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-LIKE-OPT-COMMENTS) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } COMPRESSION](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-LIKE-OPT-COMPRESSION) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } CONSTRAINTS](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-LIKE-OPT-CONSTRAINTS) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } DEFAULTS](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-LIKE-OPT-DEFAULTS) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } GENERATED](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-LIKE-OPT-GENERATED) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } IDENTITY](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-LIKE-OPT-IDENTITY) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } INDEXES](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-LIKE-OPT-INDEXES) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } STATISTICS](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-LIKE-OPT-STATISTICS) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } STORAGE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-LIKE-OPT-STORAGE) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } ALL](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-LIKE-OPT-ALL) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE TABLE … INHERITS](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-INHERITS) | covered | 3 / 3 | modelled | 3 / 3 |
+| [CREATE TABLE … PARTITION BY RANGE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-PARTITION-BY) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE TABLE … PARTITION BY LIST](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-PARTITION-BY) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE TABLE … PARTITION BY HASH](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-PARTITION-BY) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE TABLE … PARTITION BY … ( expression )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-PARTITION-BY) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE TABLE … PARTITION BY … COLLATE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-PARTITION-BY) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE TABLE … PARTITION BY … opclass](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-PARTITION-BY) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE TABLE … USING method](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-METHOD) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE TABLE … WITH ( storage_parameter )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-WITH) | covered | 4 / 4 | modelled | 4 / 4 |
+| [CREATE TABLE … WITHOUT OIDS](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-WITHOUT-OIDS) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE TABLE … ON COMMIT PRESERVE ROWS](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-ON-COMMIT-PRESERVE-ROWS) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE TABLE … ON COMMIT DELETE ROWS](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-ON-COMMIT-DELETE-ROWS) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE TABLE … ON COMMIT DROP](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-ON-COMMIT-DROP) | covered | 1 / 1 | modelled | 1 / 1 |
-| [CREATE TABLE … TABLESPACE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-TABLESPACE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE TABLE … with every trailing clause](https://www.postgresql.org/docs/18/sql-createtable.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE TABLE … OF type_name](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-TYPE-NAME) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE TABLE … OF type_name ( column WITH OPTIONS … )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-TYPE-NAME) | missing | 0 / 5 | not modelled | 0 / 5 |
-| [CREATE TABLE … OF type_name … with trailing clauses](https://www.postgresql.org/docs/18/sql-createtable.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE TABLE … PARTITION OF … FOR VALUES IN](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARTITION) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [CREATE TABLE … PARTITION OF … FOR VALUES FROM … TO](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARTITION) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [CREATE TABLE … PARTITION OF … FOR VALUES WITH ( MODULUS … REMAINDER … )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARTITION) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE TABLE … PARTITION OF … DEFAULT](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARTITION) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE TABLE … PARTITION OF … ( column WITH OPTIONS … )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARTITION) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [CREATE TABLE … PARTITION OF … with trailing clauses](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARTITION) | missing | 0 / 4 | not modelled | 0 / 4 |
+| [CREATE TABLE … TABLESPACE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-TABLESPACE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE TABLE … with every trailing clause](https://www.postgresql.org/docs/18/sql-createtable.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE TABLE … OF type_name](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-TYPE-NAME) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [CREATE TABLE … OF type_name ( column WITH OPTIONS … )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-TYPE-NAME) | covered | 5 / 5 | not modelled | 0 / 5 |
+| [CREATE TABLE … OF type_name … with trailing clauses](https://www.postgresql.org/docs/18/sql-createtable.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [CREATE TABLE … PARTITION OF … FOR VALUES IN](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARTITION) | covered | 3 / 3 | modelled | 3 / 3 |
+| [CREATE TABLE … PARTITION OF … FOR VALUES FROM … TO](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARTITION) | covered | 3 / 3 | modelled | 3 / 3 |
+| [CREATE TABLE … PARTITION OF … FOR VALUES WITH ( MODULUS … REMAINDER … )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARTITION) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE TABLE … PARTITION OF … DEFAULT](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARTITION) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE TABLE … PARTITION OF … ( column WITH OPTIONS … )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARTITION) | covered | 3 / 3 | modelled | 3 / 3 |
+| [CREATE TABLE … PARTITION OF … with trailing clauses](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARTITION) | covered | 4 / 4 | modelled | 4 / 4 |
 
-<details><summary>Probes not parsed yet</summary>
+<details><summary>Probes blocked by setup</summary>
 
-- CREATE TEMPORARY TABLE: `CREATE GLOBAL TEMPORARY TABLE rel_t (a integer)`
-- CREATE TEMPORARY TABLE: `CREATE GLOBAL TEMP TABLE rel_t (a integer)`
-- CREATE TEMPORARY TABLE: `CREATE LOCAL TEMPORARY TABLE rel_t (a integer)`
-- CREATE TEMPORARY TABLE: `CREATE LOCAL TEMP TABLE rel_t (a integer)`
-- CREATE UNLOGGED TABLE: `CREATE UNLOGGED TABLE rel_t (a integer)`
-- CREATE TABLE … column … STORAGE: `CREATE TABLE rel_t (b text STORAGE PLAIN)`
-- CREATE TABLE … column … STORAGE: `CREATE TABLE rel_t (b text STORAGE EXTERNAL)`
-- CREATE TABLE … column … STORAGE: `CREATE TABLE rel_t (b text STORAGE EXTENDED)`
-- CREATE TABLE … column … STORAGE: `CREATE TABLE rel_t (b text STORAGE MAIN)`
-- CREATE TABLE … column … STORAGE: `CREATE TABLE rel_t (b text STORAGE DEFAULT)`
-- CREATE TABLE … column … COMPRESSION: `CREATE TABLE rel_t (b text COMPRESSION pglz)`
-- CREATE TABLE … column … COMPRESSION: `CREATE TABLE rel_t (b text COMPRESSION default)`
-- CREATE TABLE … column … STORAGE … COMPRESSION … COLLATE … constraint: `CREATE TABLE rel_t (b text STORAGE MAIN COMPRESSION pglz COLLATE "C" NOT NULL)`
-- CREATE TABLE … LIKE: `CREATE TABLE rel_t (LIKE rel_src)`
-- CREATE TABLE … LIKE: `CREATE TABLE rel_t (a integer, LIKE rel_src, c text)`
-- CREATE TABLE … LIKE: `CREATE TABLE rel_t (LIKE rel_src INCLUDING ALL EXCLUDING COMMENTS)`
-- CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } COMMENTS: `CREATE TABLE rel_t (LIKE rel_src INCLUDING COMMENTS)`
-- CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } COMMENTS: `CREATE TABLE rel_t (LIKE rel_src EXCLUDING COMMENTS)`
-- CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } COMPRESSION: `CREATE TABLE rel_t (LIKE rel_src INCLUDING COMPRESSION)`
-- CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } COMPRESSION: `CREATE TABLE rel_t (LIKE rel_src EXCLUDING COMPRESSION)`
-- CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } CONSTRAINTS: `CREATE TABLE rel_t (LIKE rel_src INCLUDING CONSTRAINTS)`
-- CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } CONSTRAINTS: `CREATE TABLE rel_t (LIKE rel_src EXCLUDING CONSTRAINTS)`
-- CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } DEFAULTS: `CREATE TABLE rel_t (LIKE rel_src INCLUDING DEFAULTS)`
-- CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } DEFAULTS: `CREATE TABLE rel_t (LIKE rel_src EXCLUDING DEFAULTS)`
-- CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } GENERATED: `CREATE TABLE rel_t (LIKE rel_src INCLUDING GENERATED)`
-- CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } GENERATED: `CREATE TABLE rel_t (LIKE rel_src EXCLUDING GENERATED)`
-- CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } IDENTITY: `CREATE TABLE rel_t (LIKE rel_src INCLUDING IDENTITY)`
-- CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } IDENTITY: `CREATE TABLE rel_t (LIKE rel_src EXCLUDING IDENTITY)`
-- CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } INDEXES: `CREATE TABLE rel_t (LIKE rel_src INCLUDING INDEXES)`
-- CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } INDEXES: `CREATE TABLE rel_t (LIKE rel_src EXCLUDING INDEXES)`
-- CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } STATISTICS: `CREATE TABLE rel_t (LIKE rel_src INCLUDING STATISTICS)`
-- CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } STATISTICS: `CREATE TABLE rel_t (LIKE rel_src EXCLUDING STATISTICS)`
-- CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } STORAGE: `CREATE TABLE rel_t (LIKE rel_src INCLUDING STORAGE)`
-- CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } STORAGE: `CREATE TABLE rel_t (LIKE rel_src EXCLUDING STORAGE)`
-- CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } ALL: `CREATE TABLE rel_t (LIKE rel_src INCLUDING ALL)`
-- CREATE TABLE … LIKE … { INCLUDING \| EXCLUDING } ALL: `CREATE TABLE rel_t (LIKE rel_src EXCLUDING ALL)`
-- CREATE TABLE … INHERITS: `CREATE TABLE rel_t (c integer) INHERITS (rel_parent)`
-- CREATE TABLE … INHERITS: `CREATE TABLE rel_t (c integer) INHERITS (rel_parent, rel_parent2)`
-- CREATE TABLE … INHERITS: `CREATE TABLE rel_t () INHERITS (rel_parent)`
-- CREATE TABLE … PARTITION BY RANGE: `CREATE TABLE rel_t (a integer) PARTITION BY RANGE (a)`
-- CREATE TABLE … PARTITION BY RANGE: `CREATE TABLE rel_t (a integer, b text) PARTITION BY RANGE (a, b)`
-- CREATE TABLE … PARTITION BY LIST: `CREATE TABLE rel_t (a integer) PARTITION BY LIST (a)`
-- CREATE TABLE … PARTITION BY HASH: `CREATE TABLE rel_t (a integer) PARTITION BY HASH (a)`
-- CREATE TABLE … PARTITION BY … ( expression ): `CREATE TABLE rel_t (a integer) PARTITION BY RANGE ((a + 1))`
-- CREATE TABLE … PARTITION BY … ( expression ): `CREATE TABLE rel_t (b text) PARTITION BY LIST (lower(b))`
-- CREATE TABLE … PARTITION BY … COLLATE: `CREATE TABLE rel_t (b text) PARTITION BY RANGE (b COLLATE "C")`
-- CREATE TABLE … PARTITION BY … opclass: `CREATE TABLE rel_t (b text) PARTITION BY LIST (b text_pattern_ops)`
-- CREATE TABLE … PARTITION BY … opclass: `CREATE TABLE rel_t (b text) PARTITION BY RANGE (b COLLATE "C" text_pattern_ops)`
-- CREATE TABLE … USING method: `CREATE TABLE rel_t (a integer) USING heap`
-- CREATE TABLE … WITH ( storage_parameter ): `CREATE TABLE rel_t (a integer) WITH (fillfactor = 70)`
-- CREATE TABLE … WITH ( storage_parameter ): `CREATE TABLE rel_t (a integer) WITH (fillfactor = 70, autovacuum_enabled = false)`
-- CREATE TABLE … WITH ( storage_parameter ): `CREATE TABLE rel_t (a integer) WITH (autovacuum_enabled)`
-- CREATE TABLE … WITH ( storage_parameter ): `CREATE TABLE rel_t (a integer) WITH (toast.autovacuum_enabled = false)`
-- CREATE TABLE … WITHOUT OIDS: `CREATE TABLE rel_t (a integer) WITHOUT OIDS`
-- CREATE TABLE … ON COMMIT PRESERVE ROWS: `CREATE TEMP TABLE rel_t (a integer) ON COMMIT PRESERVE ROWS`
-- CREATE TABLE … ON COMMIT DELETE ROWS: `CREATE TEMP TABLE rel_t (a integer) ON COMMIT DELETE ROWS`
-- CREATE TABLE … TABLESPACE: `CREATE TABLE rel_t (a integer) TABLESPACE pg_default`
-- CREATE TABLE … with every trailing clause: `CREATE TEMP TABLE rel_t (a integer) USING heap WITH (fillfactor = 70) ON COMMIT DELETE ROWS TABLESPACE pg_default`
-- CREATE TABLE … with every trailing clause: `CREATE TABLE rel_t (a integer) INHERITS (rel_parent) USING heap WITHOUT OIDS TABLESPACE pg_default`
-- CREATE TABLE … OF type_name: `CREATE TABLE rel_t OF rel_ty`
-- CREATE TABLE … OF type_name: `CREATE TABLE rel_t OF public.rel_ty`
-- CREATE TABLE … OF type_name ( column WITH OPTIONS … ): `CREATE TABLE rel_t OF rel_ty (a WITH OPTIONS NOT NULL)`
-- CREATE TABLE … OF type_name ( column WITH OPTIONS … ): `CREATE TABLE rel_t OF rel_ty (a NOT NULL, b DEFAULT 'x')`
-- CREATE TABLE … OF type_name ( column WITH OPTIONS … ): `CREATE TABLE rel_t OF rel_ty (a WITH OPTIONS)`
-- CREATE TABLE … OF type_name ( column WITH OPTIONS … ): `CREATE TABLE rel_t OF rel_ty (PRIMARY KEY (a))`
-- CREATE TABLE … OF type_name ( column WITH OPTIONS … ): `CREATE TABLE rel_t OF rel_ty (a WITH OPTIONS PRIMARY KEY, CHECK (b <> ''))`
-- CREATE TABLE … OF type_name … with trailing clauses: `CREATE TABLE rel_t OF rel_ty PARTITION BY LIST (a)`
-- CREATE TABLE … OF type_name … with trailing clauses: `CREATE TEMP TABLE rel_t OF rel_ty USING heap WITH (fillfactor = 70) ON COMMIT DROP TABLESPACE pg_default`
-- CREATE TABLE … PARTITION OF … FOR VALUES IN: `CREATE TABLE rel_t PARTITION OF rel_lp FOR VALUES IN (1)`
-- CREATE TABLE … PARTITION OF … FOR VALUES IN: `CREATE TABLE rel_t PARTITION OF rel_lp FOR VALUES IN (1, 2, 3)`
-- CREATE TABLE … PARTITION OF … FOR VALUES IN: `CREATE TABLE rel_t PARTITION OF rel_lp FOR VALUES IN (NULL)`
-- CREATE TABLE … PARTITION OF … FOR VALUES FROM … TO: `CREATE TABLE rel_t PARTITION OF rel_rp FOR VALUES FROM (1, 1) TO (10, 10)`
-- CREATE TABLE … PARTITION OF … FOR VALUES FROM … TO: `CREATE TABLE rel_t PARTITION OF rel_rp FOR VALUES FROM (MINVALUE, MINVALUE) TO (MAXVALUE, MAXVALUE)`
-- CREATE TABLE … PARTITION OF … FOR VALUES FROM … TO: `CREATE TABLE rel_t PARTITION OF rel_rp FOR VALUES FROM (1, MINVALUE) TO (1, MAXVALUE)`
-- CREATE TABLE … PARTITION OF … FOR VALUES WITH ( MODULUS … REMAINDER … ): `CREATE TABLE rel_t PARTITION OF rel_hp FOR VALUES WITH (MODULUS 2, REMAINDER 0)`
-- CREATE TABLE … PARTITION OF … DEFAULT: `CREATE TABLE rel_t PARTITION OF rel_lp DEFAULT`
-- CREATE TABLE … PARTITION OF … ( column WITH OPTIONS … ): `CREATE TABLE rel_t PARTITION OF rel_lp (a WITH OPTIONS NOT NULL) FOR VALUES IN (1)`
-- CREATE TABLE … PARTITION OF … ( column WITH OPTIONS … ): `CREATE TABLE rel_t PARTITION OF rel_lp (b DEFAULT 'x') FOR VALUES IN (2)`
-- CREATE TABLE … PARTITION OF … ( column WITH OPTIONS … ): `CREATE TABLE rel_t PARTITION OF rel_lp (CHECK (a > 0)) DEFAULT`
-- CREATE TABLE … PARTITION OF … with trailing clauses: `CREATE TABLE rel_t PARTITION OF rel_lp FOR VALUES IN (1) PARTITION BY LIST (b)`
-- CREATE TABLE … PARTITION OF … with trailing clauses: `CREATE TABLE rel_t PARTITION OF rel_lp DEFAULT USING heap WITH (fillfactor = 70) TABLESPACE pg_default`
-- CREATE TABLE … PARTITION OF … with trailing clauses: `CREATE TEMP TABLE rel_t PARTITION OF rel_tlp FOR VALUES IN (1) ON COMMIT PRESERVE ROWS`
-- CREATE TABLE … PARTITION OF … with trailing clauses: `CREATE TABLE IF NOT EXISTS rel_t PARTITION OF rel_lp DEFAULT WITHOUT OIDS`
+- CREATE TABLE … OF type_name: `CREATE TABLE rel_t OF rel_ty` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:23, found "(a integer, b te"
+- CREATE TABLE … OF type_name: `CREATE TABLE rel_t OF public.rel_ty` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:23, found "(a integer, b te"
+- CREATE TABLE … OF type_name ( column WITH OPTIONS … ): `CREATE TABLE rel_t OF rel_ty (a WITH OPTIONS NOT NULL)` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:23, found "(a integer, b te"
+- CREATE TABLE … OF type_name ( column WITH OPTIONS … ): `CREATE TABLE rel_t OF rel_ty (a NOT NULL, b DEFAULT 'x')` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:23, found "(a integer, b te"
+- CREATE TABLE … OF type_name ( column WITH OPTIONS … ): `CREATE TABLE rel_t OF rel_ty (a WITH OPTIONS)` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:23, found "(a integer, b te"
+- CREATE TABLE … OF type_name ( column WITH OPTIONS … ): `CREATE TABLE rel_t OF rel_ty (PRIMARY KEY (a))` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:23, found "(a integer, b te"
+- CREATE TABLE … OF type_name ( column WITH OPTIONS … ): `CREATE TABLE rel_t OF rel_ty (a WITH OPTIONS PRIMARY KEY, CHECK (b <> ''))` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:23, found "(a integer, b te"
+- CREATE TABLE … OF type_name … with trailing clauses: `CREATE TABLE rel_t OF rel_ty PARTITION BY LIST (a)` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:23, found "(a integer, b te"
+- CREATE TABLE … OF type_name … with trailing clauses: `CREATE TEMP TABLE rel_t OF rel_ty USING heap WITH (fillfactor = 70) ON COMMIT DROP TABLESPACE pg_default` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:23, found "(a integer, b te"
 
 </details>
 
@@ -258,18 +184,18 @@ Model defects: none.
 | ---- | ------ | ------ | ----- | -------- |
 | [column_constraint CONSTRAINT constraint_name](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-CONSTRAINT) | covered | 2 / 2 | modelled | 2 / 2 |
 | [column_constraint NOT NULL](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-NOT-NULL) | covered | 1 / 1 | modelled | 1 / 1 |
-| [column_constraint NOT NULL NO INHERIT](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-NOT-NULL) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [column_constraint NOT NULL NO INHERIT](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-NOT-NULL) | covered | 2 / 2 | modelled | 2 / 2 |
 | [column_constraint NULL](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-NULL) | covered | 1 / 1 | modelled | 1 / 1 |
 | [column_constraint CHECK](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-CHECK) | covered | 1 / 1 | modelled | 1 / 1 |
-| [column_constraint CHECK … NO INHERIT](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-CHECK) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [column_constraint CHECK … NO INHERIT](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-CHECK) | covered | 1 / 1 | modelled | 1 / 1 |
 | [column_constraint DEFAULT](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-DEFAULT) | covered | 2 / 2 | modelled | 2 / 2 |
 | [column_constraint GENERATED ALWAYS AS ( generation_expr )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-GENERATED-STORED) | covered | 3 / 3 | modelled | 3 / 3 |
 | [column_constraint GENERATED { ALWAYS \| BY DEFAULT } AS IDENTITY](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-GENERATED-IDENTITY) | covered | 2 / 2 | modelled | 2 / 2 |
-| [column_constraint GENERATED … AS IDENTITY ( sequence_options )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-GENERATED-IDENTITY) | partial | 4 / 7 | partial | 4 / 7 |
+| [column_constraint GENERATED … AS IDENTITY ( sequence_options )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-GENERATED-IDENTITY) | covered | 7 / 7 | modelled | 7 / 7 |
 | [column_constraint UNIQUE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-UNIQUE) | covered | 3 / 3 | modelled | 3 / 3 |
 | [column_constraint PRIMARY KEY](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-PRIMARY-KEY) | covered | 1 / 1 | modelled | 1 / 1 |
-| [column_constraint index_parameters WITH ( storage_parameter )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-UNIQUE) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [column_constraint index_parameters USING INDEX TABLESPACE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-USING-INDEX-TABLESPACE) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [column_constraint index_parameters WITH ( storage_parameter )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-UNIQUE) | covered | 2 / 2 | modelled | 2 / 2 |
+| [column_constraint index_parameters USING INDEX TABLESPACE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-USING-INDEX-TABLESPACE) | covered | 2 / 2 | modelled | 2 / 2 |
 | [column_constraint REFERENCES](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-REFERENCES) | covered | 3 / 3 | modelled | 3 / 3 |
 | [column_constraint REFERENCES … MATCH FULL](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-REFERENCES) | covered | 1 / 1 | modelled | 1 / 1 |
 | [column_constraint REFERENCES … MATCH SIMPLE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-REFERENCES) | covered | 1 / 1 | modelled | 1 / 1 |
@@ -278,27 +204,8 @@ Model defects: none.
 | [column_constraint REFERENCES … MATCH … ON DELETE … ON UPDATE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-REFERENCES) | covered | 2 / 2 | modelled | 2 / 2 |
 | [column_constraint DEFERRABLE \| NOT DEFERRABLE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-DEFERRABLE) | covered | 3 / 3 | modelled | 3 / 3 |
 | [column_constraint INITIALLY DEFERRED \| INITIALLY IMMEDIATE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-INITIALLY) | covered | 4 / 4 | modelled | 4 / 4 |
-| [column_constraint ENFORCED \| NOT ENFORCED](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-ENFORCED) | missing | 0 / 4 | not modelled | 0 / 4 |
+| [column_constraint ENFORCED \| NOT ENFORCED](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-ENFORCED) | covered | 4 / 4 | modelled | 4 / 4 |
 | [column_constraint [ ... ] (several constraints on one column)](https://www.postgresql.org/docs/18/sql-createtable.html) | covered | 1 / 1 | modelled | 1 / 1 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- column_constraint NOT NULL NO INHERIT: `CREATE TABLE rel_t (a integer NOT NULL NO INHERIT)`
-- column_constraint NOT NULL NO INHERIT: `CREATE TABLE rel_t (a integer CONSTRAINT rel_a_nn NOT NULL NO INHERIT)`
-- column_constraint CHECK … NO INHERIT: `CREATE TABLE rel_t (a integer CHECK (a > 0) NO INHERIT)`
-- column_constraint GENERATED … AS IDENTITY ( sequence_options ): `CREATE TABLE rel_t (a integer GENERATED ALWAYS AS IDENTITY (SEQUENCE NAME rel_t_seq))`
-- column_constraint GENERATED … AS IDENTITY ( sequence_options ): `CREATE TABLE rel_t (a integer GENERATED ALWAYS AS IDENTITY (LOGGED))`
-- column_constraint GENERATED … AS IDENTITY ( sequence_options ): `CREATE TABLE rel_t (a integer GENERATED ALWAYS AS IDENTITY (UNLOGGED))`
-- column_constraint index_parameters WITH ( storage_parameter ): `CREATE TABLE rel_t (a integer UNIQUE WITH (fillfactor = 70))`
-- column_constraint index_parameters WITH ( storage_parameter ): `CREATE TABLE rel_t (a integer PRIMARY KEY WITH (fillfactor = 70))`
-- column_constraint index_parameters USING INDEX TABLESPACE: `CREATE TABLE rel_t (a integer UNIQUE USING INDEX TABLESPACE pg_default)`
-- column_constraint index_parameters USING INDEX TABLESPACE: `CREATE TABLE rel_t (a integer PRIMARY KEY WITH (fillfactor = 70) USING INDEX TABLESPACE pg_default)`
-- column_constraint ENFORCED \| NOT ENFORCED: `CREATE TABLE rel_t (a integer CHECK (a > 0) ENFORCED)`
-- column_constraint ENFORCED \| NOT ENFORCED: `CREATE TABLE rel_t (a integer CHECK (a > 0) NOT ENFORCED)`
-- column_constraint ENFORCED \| NOT ENFORCED: `CREATE TABLE rel_t (a integer REFERENCES rel_ref NOT ENFORCED)`
-- column_constraint ENFORCED \| NOT ENFORCED: `CREATE TABLE rel_t (a integer REFERENCES rel_ref DEFERRABLE INITIALLY DEFERRED ENFORCED)`
-
-</details>
 
 ## CREATE TABLE: table constraints
 
@@ -306,83 +213,37 @@ Model defects: none.
 | ---- | ------ | ------ | ----- | -------- |
 | [table_constraint CONSTRAINT constraint_name](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-CONSTRAINT) | covered | 2 / 2 | modelled | 2 / 2 |
 | [table_constraint CHECK](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-CHECK) | covered | 1 / 1 | modelled | 1 / 1 |
-| [table_constraint CHECK … NO INHERIT](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-CHECK) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [table_constraint NOT NULL column_name](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-NOT-NULL) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [table_constraint NOT NULL column_name NO INHERIT](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-NOT-NULL) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [table_constraint CHECK … NO INHERIT](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-CHECK) | covered | 1 / 1 | modelled | 1 / 1 |
+| [table_constraint NOT NULL column_name](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-NOT-NULL) | covered | 2 / 2 | modelled | 2 / 2 |
+| [table_constraint NOT NULL column_name NO INHERIT](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-NOT-NULL) | covered | 1 / 1 | modelled | 1 / 1 |
 | [table_constraint UNIQUE ( column_name [, ...] )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-UNIQUE) | covered | 2 / 2 | modelled | 2 / 2 |
 | [table_constraint UNIQUE NULLS [ NOT ] DISTINCT](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-UNIQUE) | covered | 2 / 2 | modelled | 2 / 2 |
-| [table_constraint UNIQUE ( … column_name WITHOUT OVERLAPS )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-UNIQUE) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [table_constraint UNIQUE ( … column_name WITHOUT OVERLAPS )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-UNIQUE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [table_constraint PRIMARY KEY ( column_name [, ...] )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-PRIMARY-KEY) | covered | 2 / 2 | modelled | 2 / 2 |
-| [table_constraint PRIMARY KEY ( … column_name WITHOUT OVERLAPS )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-PRIMARY-KEY) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [index_parameters INCLUDE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-UNIQUE) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [index_parameters WITH ( storage_parameter )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-UNIQUE) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [index_parameters USING INDEX TABLESPACE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-USING-INDEX-TABLESPACE) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [table_constraint EXCLUDE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-EXCLUDE) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [table_constraint EXCLUDE USING index_method](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-EXCLUDE) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [exclude_element ( expression )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-EXCLUDE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [exclude_element COLLATE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-EXCLUDE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [exclude_element opclass](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-EXCLUDE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [exclude_element opclass ( opclass_parameter = value )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-EXCLUDE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [exclude_element ASC \| DESC](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-EXCLUDE) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [exclude_element NULLS { FIRST \| LAST }](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-EXCLUDE) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [table_constraint EXCLUDE … index_parameters](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-EXCLUDE) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [table_constraint EXCLUDE … WHERE ( predicate )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-EXCLUDE) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [table_constraint PRIMARY KEY ( … column_name WITHOUT OVERLAPS )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-PRIMARY-KEY) | covered | 1 / 1 | modelled | 1 / 1 |
+| [index_parameters INCLUDE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-UNIQUE) | covered | 2 / 2 | modelled | 2 / 2 |
+| [index_parameters WITH ( storage_parameter )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-UNIQUE) | covered | 2 / 2 | modelled | 2 / 2 |
+| [index_parameters USING INDEX TABLESPACE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-USING-INDEX-TABLESPACE) | covered | 2 / 2 | modelled | 2 / 2 |
+| [table_constraint EXCLUDE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-EXCLUDE) | covered | 3 / 3 | modelled | 3 / 3 |
+| [table_constraint EXCLUDE USING index_method](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-EXCLUDE) | covered | 2 / 2 | modelled | 2 / 2 |
+| [exclude_element ( expression )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-EXCLUDE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [exclude_element COLLATE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-EXCLUDE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [exclude_element opclass](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-EXCLUDE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [exclude_element opclass ( opclass_parameter = value )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-EXCLUDE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [exclude_element ASC \| DESC](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-EXCLUDE) | covered | 2 / 2 | modelled | 2 / 2 |
+| [exclude_element NULLS { FIRST \| LAST }](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-EXCLUDE) | covered | 2 / 2 | modelled | 2 / 2 |
+| [table_constraint EXCLUDE … index_parameters](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-EXCLUDE) | covered | 3 / 3 | modelled | 3 / 3 |
+| [table_constraint EXCLUDE … WHERE ( predicate )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-EXCLUDE) | covered | 2 / 2 | modelled | 2 / 2 |
 | [table_constraint FOREIGN KEY … REFERENCES](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-REFERENCES) | covered | 4 / 4 | modelled | 4 / 4 |
-| [table_constraint FOREIGN KEY ( …, PERIOD column_name ) REFERENCES … ( …, PERIOD refcolumn )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-REFERENCES) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [table_constraint FOREIGN KEY ( …, PERIOD column_name ) REFERENCES … ( …, PERIOD refcolumn )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-REFERENCES) | covered | 2 / 2 | modelled | 2 / 2 |
 | [table_constraint FOREIGN KEY … MATCH FULL \| MATCH SIMPLE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-REFERENCES) | covered | 2 / 2 | modelled | 2 / 2 |
 | [table_constraint FOREIGN KEY … ON DELETE referential_action](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-REFERENCES) | covered | 5 / 5 | modelled | 5 / 5 |
-| [referential_action SET NULL ( column_name [, ...] )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-REFERENCES-REFACT-SET-NULL) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [referential_action SET DEFAULT ( column_name [, ...] )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-REFERENCES-REFACT-SET-DEFAULT) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [referential_action SET NULL ( column_name [, ...] )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-REFERENCES-REFACT-SET-NULL) | covered | 2 / 2 | modelled | 2 / 2 |
+| [referential_action SET DEFAULT ( column_name [, ...] )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-REFERENCES-REFACT-SET-DEFAULT) | covered | 2 / 2 | modelled | 2 / 2 |
 | [table_constraint FOREIGN KEY … ON UPDATE referential_action](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-REFERENCES) | covered | 6 / 6 | modelled | 6 / 6 |
-| [table_constraint DEFERRABLE \| NOT DEFERRABLE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-DEFERRABLE) | partial | 3 / 4 | partial | 3 / 4 |
+| [table_constraint DEFERRABLE \| NOT DEFERRABLE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-DEFERRABLE) | covered | 4 / 4 | modelled | 4 / 4 |
 | [table_constraint INITIALLY DEFERRED \| INITIALLY IMMEDIATE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-INITIALLY) | covered | 3 / 3 | modelled | 3 / 3 |
-| [table_constraint ENFORCED \| NOT ENFORCED](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-ENFORCED) | missing | 0 / 4 | not modelled | 0 / 4 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- table_constraint CHECK … NO INHERIT: `CREATE TABLE rel_t (a integer, b integer, CHECK (a < b) NO INHERIT)`
-- table_constraint NOT NULL column_name: `CREATE TABLE rel_t (a integer, NOT NULL a)`
-- table_constraint NOT NULL column_name: `CREATE TABLE rel_t (a integer, CONSTRAINT rel_t_a_nn NOT NULL a)`
-- table_constraint NOT NULL column_name NO INHERIT: `CREATE TABLE rel_t (a integer, NOT NULL a NO INHERIT)`
-- table_constraint UNIQUE ( … column_name WITHOUT OVERLAPS ): `CREATE TABLE rel_t (id int4range, valid daterange, UNIQUE (id, valid WITHOUT OVERLAPS))`
-- table_constraint PRIMARY KEY ( … column_name WITHOUT OVERLAPS ): `CREATE TABLE rel_t (id int4range, valid daterange, PRIMARY KEY (id, valid WITHOUT OVERLAPS))`
-- index_parameters INCLUDE: `CREATE TABLE rel_t (a integer, b text, UNIQUE (a) INCLUDE (b))`
-- index_parameters INCLUDE: `CREATE TABLE rel_t (a integer, b text, c text, PRIMARY KEY (a) INCLUDE (b, c))`
-- index_parameters WITH ( storage_parameter ): `CREATE TABLE rel_t (a integer, b text, UNIQUE (a) WITH (fillfactor = 70))`
-- index_parameters WITH ( storage_parameter ): `CREATE TABLE rel_t (a integer, b text, PRIMARY KEY (a) WITH (fillfactor = 70, deduplicate_items = off))`
-- index_parameters USING INDEX TABLESPACE: `CREATE TABLE rel_t (a integer, b text, UNIQUE (a) USING INDEX TABLESPACE pg_default)`
-- index_parameters USING INDEX TABLESPACE: `CREATE TABLE rel_t (a integer, b text, PRIMARY KEY (a) INCLUDE (b) WITH (fillfactor = 70) USING INDEX TABLESPACE pg_default)`
-- table_constraint EXCLUDE: `CREATE TABLE rel_t (a integer, b text, EXCLUDE (a WITH =))`
-- table_constraint EXCLUDE: `CREATE TABLE rel_t (a integer, b text, EXCLUDE (a WITH =, b WITH =))`
-- table_constraint EXCLUDE: `CREATE TABLE rel_t (a integer, b text, CONSTRAINT rel_t_ex EXCLUDE (a WITH =))`
-- table_constraint EXCLUDE USING index_method: `CREATE TABLE rel_t (r int4range, EXCLUDE USING gist (r WITH &&))`
-- table_constraint EXCLUDE USING index_method: `CREATE TABLE rel_t (a integer, EXCLUDE USING hash (a WITH =))`
-- exclude_element ( expression ): `CREATE TABLE rel_t (a integer, b text, EXCLUDE ((a + 1) WITH =))`
-- exclude_element COLLATE: `CREATE TABLE rel_t (a integer, b text, EXCLUDE (b COLLATE "C" WITH =))`
-- exclude_element opclass: `CREATE TABLE rel_t (a integer, b text, EXCLUDE (b text_pattern_ops WITH =))`
-- exclude_element opclass ( opclass_parameter = value ): `CREATE TABLE rel_t (b text, EXCLUDE USING gist (b gist_trgm_ops (siglen = 32) WITH =))`
-- exclude_element ASC \| DESC: `CREATE TABLE rel_t (a integer, b text, EXCLUDE (a ASC WITH =))`
-- exclude_element ASC \| DESC: `CREATE TABLE rel_t (a integer, b text, EXCLUDE (a DESC WITH =))`
-- exclude_element NULLS { FIRST \| LAST }: `CREATE TABLE rel_t (a integer, b text, EXCLUDE (a NULLS FIRST WITH =))`
-- exclude_element NULLS { FIRST \| LAST }: `CREATE TABLE rel_t (a integer, b text, EXCLUDE (a DESC NULLS LAST WITH =))`
-- table_constraint EXCLUDE … index_parameters: `CREATE TABLE rel_t (a integer, b text, EXCLUDE (a WITH =) INCLUDE (b))`
-- table_constraint EXCLUDE … index_parameters: `CREATE TABLE rel_t (a integer, b text, EXCLUDE (a WITH =) WITH (fillfactor = 70))`
-- table_constraint EXCLUDE … index_parameters: `CREATE TABLE rel_t (a integer, b text, EXCLUDE (a WITH =) USING INDEX TABLESPACE pg_default)`
-- table_constraint EXCLUDE … WHERE ( predicate ): `CREATE TABLE rel_t (a integer, b text, EXCLUDE (a WITH =) WHERE (b <> ''))`
-- table_constraint EXCLUDE … WHERE ( predicate ): `CREATE TABLE rel_t (a integer, b text, EXCLUDE (a WITH =) INCLUDE (b) WHERE (a > 0))`
-- table_constraint FOREIGN KEY ( …, PERIOD column_name ) REFERENCES … ( …, PERIOD refcolumn ): `CREATE TABLE rel_t (id int4range, valid daterange, FOREIGN KEY (id, PERIOD valid) REFERENCES rel_pref (id, PERIOD valid))`
-- table_constraint FOREIGN KEY ( …, PERIOD column_name ) REFERENCES … ( …, PERIOD refcolumn ): `CREATE TABLE rel_t (id int4range, valid daterange, FOREIGN KEY (id, PERIOD valid) REFERENCES rel_pref)`
-- referential_action SET NULL ( column_name [, ...] ): `CREATE TABLE rel_t (a integer, b integer, FOREIGN KEY (a, b) REFERENCES rel_ref2 ON DELETE SET NULL (b))`
-- referential_action SET NULL ( column_name [, ...] ): `CREATE TABLE rel_t (a integer, b integer, FOREIGN KEY (a, b) REFERENCES rel_ref2 ON DELETE SET NULL (a, b))`
-- referential_action SET DEFAULT ( column_name [, ...] ): `CREATE TABLE rel_t (a integer, b integer DEFAULT 0, FOREIGN KEY (a, b) REFERENCES rel_ref2 ON DELETE SET DEFAULT (b))`
-- referential_action SET DEFAULT ( column_name [, ...] ): `CREATE TABLE rel_t (a integer DEFAULT 0, b integer DEFAULT 0, FOREIGN KEY (a, b) REFERENCES rel_ref2 ON DELETE SET DEFAULT (a, b))`
-- table_constraint DEFERRABLE \| NOT DEFERRABLE: `CREATE TABLE rel_t (a integer, EXCLUDE (a WITH =) DEFERRABLE)`
-- table_constraint ENFORCED \| NOT ENFORCED: `CREATE TABLE rel_t (a integer, CHECK (a > 0) NOT ENFORCED)`
-- table_constraint ENFORCED \| NOT ENFORCED: `CREATE TABLE rel_t (a integer, CHECK (a > 0) ENFORCED)`
-- table_constraint ENFORCED \| NOT ENFORCED: `CREATE TABLE rel_t (a integer, FOREIGN KEY (a) REFERENCES rel_ref NOT ENFORCED)`
-- table_constraint ENFORCED \| NOT ENFORCED: `CREATE TABLE rel_t (a integer, FOREIGN KEY (a) REFERENCES rel_ref NOT DEFERRABLE INITIALLY IMMEDIATE ENFORCED)`
-
-</details>
+| [table_constraint ENFORCED \| NOT ENFORCED](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-ENFORCED) | covered | 4 / 4 | modelled | 4 / 4 |
 
 ## CREATE TABLE AS
 
@@ -413,184 +274,82 @@ Model defects: none.
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [ALTER TABLE … action](https://www.postgresql.org/docs/18/sql-altertable.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER TABLE … action [, ...]](https://www.postgresql.org/docs/18/sql-altertable.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER TABLE IF EXISTS](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-PARMS-IF-EXISTS) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER TABLE ONLY](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-PARMS-NAME) | partial | 1 / 3 | partial | 1 / 3 |
-| [ALTER TABLE name *](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-PARMS-NAME) | missing | 0 / 2 | not modelled | 0 / 2 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- ALTER TABLE … action: `ALTER TABLE rel_t ALTER COLUMN b SET STATISTICS 10`
-- ALTER TABLE … action: `ALTER TABLE public.rel_t ALTER COLUMN b SET STATISTICS 20`
-- ALTER TABLE … action [, ...]: `ALTER TABLE rel_t ADD COLUMN c integer, DROP COLUMN b`
-- ALTER TABLE … action [, ...]: `ALTER TABLE rel_t ALTER COLUMN a SET NOT NULL, ALTER COLUMN b SET DEFAULT 'x', SET (fillfactor = 70)`
-- ALTER TABLE IF EXISTS: `ALTER TABLE IF EXISTS rel_t ADD COLUMN c integer`
-- ALTER TABLE IF EXISTS: `ALTER TABLE IF EXISTS rel_missing ADD COLUMN c integer`
-- ALTER TABLE ONLY: `ALTER TABLE ONLY (rel_t) ALTER COLUMN b SET DEFAULT 'y'`
-- ALTER TABLE ONLY: `ALTER TABLE IF EXISTS ONLY rel_t ALTER COLUMN b DROP DEFAULT`
-- ALTER TABLE name *: `ALTER TABLE rel_t * ALTER COLUMN b SET DEFAULT 'x'`
-- ALTER TABLE name *: `ALTER TABLE IF EXISTS rel_t * ALTER COLUMN b DROP DEFAULT`
-
-</details>
+| [ALTER TABLE … action](https://www.postgresql.org/docs/18/sql-altertable.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER TABLE … action [, ...]](https://www.postgresql.org/docs/18/sql-altertable.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER TABLE IF EXISTS](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-PARMS-IF-EXISTS) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER TABLE ONLY](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-PARMS-NAME) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ALTER TABLE name *](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-PARMS-NAME) | covered | 2 / 2 | modelled | 2 / 2 |
 
 ## ALTER TABLE: columns
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
 | [ALTER TABLE … ADD [ COLUMN ]](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ADD-COLUMN) | covered | 2 / 2 | modelled | 2 / 2 |
-| [ALTER TABLE … ADD [ COLUMN ] IF NOT EXISTS](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ADD-COLUMN) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [ALTER TABLE … ADD [ COLUMN ] IF NOT EXISTS](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ADD-COLUMN) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER TABLE … ADD [ COLUMN ] … COLLATE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ADD-COLUMN) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER TABLE … ADD [ COLUMN ] … column_constraint](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ADD-COLUMN) | covered | 5 / 5 | modelled | 5 / 5 |
 | [ALTER TABLE … DROP [ COLUMN ]](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DROP-COLUMN) | covered | 2 / 2 | modelled | 2 / 2 |
-| [ALTER TABLE … DROP [ COLUMN ] IF EXISTS](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DROP-COLUMN) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER TABLE … DROP [ COLUMN ] … RESTRICT \| CASCADE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DROP-COLUMN) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [ALTER TABLE … ALTER [ COLUMN ] … [ SET DATA ] TYPE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-DATA-TYPE) | partial | 2 / 4 | partial | 2 / 4 |
+| [ALTER TABLE … DROP [ COLUMN ] IF EXISTS](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DROP-COLUMN) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER TABLE … DROP [ COLUMN ] … RESTRICT \| CASCADE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DROP-COLUMN) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ALTER TABLE … ALTER [ COLUMN ] … [ SET DATA ] TYPE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-DATA-TYPE) | covered | 4 / 4 | modelled | 4 / 4 |
 | [ALTER TABLE … ALTER [ COLUMN ] … TYPE … COLLATE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-DATA-TYPE) | covered | 1 / 1 | modelled | 1 / 1 |
-| [ALTER TABLE … ALTER [ COLUMN ] … TYPE … USING](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-DATA-TYPE) | partial | 1 / 2 | partial | 1 / 2 |
+| [ALTER TABLE … ALTER [ COLUMN ] … TYPE … USING](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-DATA-TYPE) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER TABLE … ALTER [ COLUMN ] … SET DEFAULT](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-DROP-DEFAULT) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER TABLE … ALTER [ COLUMN ] … DROP DEFAULT](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-DROP-DEFAULT) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER TABLE … ALTER [ COLUMN ] … SET NOT NULL](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-DROP-NOT-NULL) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER TABLE … ALTER [ COLUMN ] … DROP NOT NULL](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-DROP-NOT-NULL) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER TABLE … ALTER [ COLUMN ] … SET EXPRESSION AS](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-EXPRESSION) | covered | 2 / 2 | modelled | 2 / 2 |
-| [ALTER TABLE … ALTER [ COLUMN ] … DROP EXPRESSION](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DROP-EXPRESSION) | partial | 2 / 4 | partial | 2 / 4 |
-| [ALTER TABLE … ALTER [ COLUMN ] … ADD GENERATED … AS IDENTITY](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-GENERATED-IDENTITY) | partial | 2 / 3 | partial | 2 / 3 |
+| [ALTER TABLE … ALTER [ COLUMN ] … DROP EXPRESSION](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DROP-EXPRESSION) | covered | 4 / 4 | modelled | 4 / 4 |
+| [ALTER TABLE … ALTER [ COLUMN ] … ADD GENERATED … AS IDENTITY](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-GENERATED-IDENTITY) | covered | 3 / 3 | modelled | 3 / 3 |
 | [ALTER TABLE … ALTER [ COLUMN ] … SET GENERATED { ALWAYS \| BY DEFAULT }](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-GENERATED-IDENTITY) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER TABLE … ALTER [ COLUMN ] … SET sequence_option](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-SEQUENCE-OPTION) | covered | 6 / 6 | modelled | 6 / 6 |
-| [ALTER TABLE … ALTER [ COLUMN ] … RESTART [ [ WITH ] restart ]](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-SEQUENCE-OPTION) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [ALTER TABLE … ALTER [ COLUMN ] … identity options [...]](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-SEQUENCE-OPTION) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER TABLE … ALTER [ COLUMN ] … DROP IDENTITY](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-GENERATED-IDENTITY) | partial | 2 / 4 | partial | 2 / 4 |
-| [ALTER TABLE … ALTER [ COLUMN ] … SET STATISTICS](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-STATISTICS) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [ALTER TABLE … ALTER [ COLUMN ] … SET ( attribute_option )](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-ATTRIBUTE-OPTION) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER TABLE … ALTER [ COLUMN ] … RESET ( attribute_option )](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-ATTRIBUTE-OPTION) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER TABLE … ALTER [ COLUMN ] … SET STORAGE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-STORAGE) | missing | 0 / 5 | not modelled | 0 / 5 |
-| [ALTER TABLE … ALTER [ COLUMN ] … SET COMPRESSION](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-COMPRESSION) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER TABLE … RENAME [ COLUMN ]](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-RENAME) | partial | 2 / 4 | partial | 2 / 4 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- ALTER TABLE … ADD [ COLUMN ] IF NOT EXISTS: `ALTER TABLE rel_t ADD COLUMN IF NOT EXISTS a integer`
-- ALTER TABLE … ADD [ COLUMN ] IF NOT EXISTS: `ALTER TABLE rel_t ADD IF NOT EXISTS c integer`
-- ALTER TABLE … DROP [ COLUMN ] IF EXISTS: `ALTER TABLE rel_t DROP COLUMN IF EXISTS c`
-- ALTER TABLE … DROP [ COLUMN ] IF EXISTS: `ALTER TABLE rel_t DROP IF EXISTS b`
-- ALTER TABLE … DROP [ COLUMN ] … RESTRICT \| CASCADE: `ALTER TABLE rel_t DROP COLUMN b RESTRICT`
-- ALTER TABLE … DROP [ COLUMN ] … RESTRICT \| CASCADE: `ALTER TABLE rel_t DROP COLUMN b CASCADE`
-- ALTER TABLE … DROP [ COLUMN ] … RESTRICT \| CASCADE: `ALTER TABLE rel_t DROP IF EXISTS b CASCADE`
-- ALTER TABLE … ALTER [ COLUMN ] … [ SET DATA ] TYPE: `ALTER TABLE rel_t ALTER COLUMN a SET DATA TYPE bigint`
-- ALTER TABLE … ALTER [ COLUMN ] … [ SET DATA ] TYPE: `ALTER TABLE rel_t ALTER a SET DATA TYPE bigint`
-- ALTER TABLE … ALTER [ COLUMN ] … TYPE … USING: `ALTER TABLE rel_t ALTER COLUMN b SET DATA TYPE varchar(10) COLLATE "C" USING substr(b, 1, 10)`
-- ALTER TABLE … ALTER [ COLUMN ] … DROP EXPRESSION: `ALTER TABLE rel_t ALTER COLUMN c DROP EXPRESSION IF EXISTS`
-- ALTER TABLE … ALTER [ COLUMN ] … DROP EXPRESSION: `ALTER TABLE rel_t ALTER COLUMN a DROP EXPRESSION IF EXISTS`
-- ALTER TABLE … ALTER [ COLUMN ] … ADD GENERATED … AS IDENTITY: `ALTER TABLE rel_t ALTER COLUMN a ADD GENERATED ALWAYS AS IDENTITY (START WITH 10 SEQUENCE NAME rel_t_a_seq)`
-- ALTER TABLE … ALTER [ COLUMN ] … RESTART [ [ WITH ] restart ]: `ALTER TABLE rel_t ALTER COLUMN a RESTART`
-- ALTER TABLE … ALTER [ COLUMN ] … RESTART [ [ WITH ] restart ]: `ALTER TABLE rel_t ALTER COLUMN a RESTART 5`
-- ALTER TABLE … ALTER [ COLUMN ] … RESTART [ [ WITH ] restart ]: `ALTER TABLE rel_t ALTER a RESTART WITH 5`
-- ALTER TABLE … ALTER [ COLUMN ] … identity options [...]: `ALTER TABLE rel_t ALTER COLUMN a SET GENERATED ALWAYS SET INCREMENT BY 2 RESTART`
-- ALTER TABLE … ALTER [ COLUMN ] … identity options [...]: `ALTER TABLE rel_t ALTER COLUMN a SET MAXVALUE 1000 SET NO CYCLE RESTART WITH 3`
-- ALTER TABLE … ALTER [ COLUMN ] … DROP IDENTITY: `ALTER TABLE rel_t ALTER COLUMN a DROP IDENTITY IF EXISTS`
-- ALTER TABLE … ALTER [ COLUMN ] … DROP IDENTITY: `ALTER TABLE rel_t ALTER COLUMN b DROP IDENTITY IF EXISTS`
-- ALTER TABLE … ALTER [ COLUMN ] … SET STATISTICS: `ALTER TABLE rel_t ALTER COLUMN a SET STATISTICS 100`
-- ALTER TABLE … ALTER [ COLUMN ] … SET STATISTICS: `ALTER TABLE rel_t ALTER a SET STATISTICS -1`
-- ALTER TABLE … ALTER [ COLUMN ] … SET STATISTICS: `ALTER TABLE rel_t ALTER COLUMN a SET STATISTICS DEFAULT`
-- ALTER TABLE … ALTER [ COLUMN ] … SET ( attribute_option ): `ALTER TABLE rel_t ALTER COLUMN a SET (n_distinct = 100)`
-- ALTER TABLE … ALTER [ COLUMN ] … SET ( attribute_option ): `ALTER TABLE rel_t ALTER a SET (n_distinct = -0.5, n_distinct_inherited = 10)`
-- ALTER TABLE … ALTER [ COLUMN ] … RESET ( attribute_option ): `ALTER TABLE rel_t ALTER COLUMN a RESET (n_distinct)`
-- ALTER TABLE … ALTER [ COLUMN ] … RESET ( attribute_option ): `ALTER TABLE rel_t ALTER a RESET (n_distinct, n_distinct_inherited)`
-- ALTER TABLE … ALTER [ COLUMN ] … SET STORAGE: `ALTER TABLE rel_t ALTER COLUMN b SET STORAGE PLAIN`
-- ALTER TABLE … ALTER [ COLUMN ] … SET STORAGE: `ALTER TABLE rel_t ALTER COLUMN b SET STORAGE EXTERNAL`
-- ALTER TABLE … ALTER [ COLUMN ] … SET STORAGE: `ALTER TABLE rel_t ALTER COLUMN b SET STORAGE EXTENDED`
-- ALTER TABLE … ALTER [ COLUMN ] … SET STORAGE: `ALTER TABLE rel_t ALTER COLUMN b SET STORAGE MAIN`
-- ALTER TABLE … ALTER [ COLUMN ] … SET STORAGE: `ALTER TABLE rel_t ALTER b SET STORAGE DEFAULT`
-- ALTER TABLE … ALTER [ COLUMN ] … SET COMPRESSION: `ALTER TABLE rel_t ALTER COLUMN b SET COMPRESSION pglz`
-- ALTER TABLE … ALTER [ COLUMN ] … SET COMPRESSION: `ALTER TABLE rel_t ALTER b SET COMPRESSION default`
-- ALTER TABLE … RENAME [ COLUMN ]: `ALTER TABLE IF EXISTS ONLY rel_t RENAME COLUMN b TO c`
-- ALTER TABLE … RENAME [ COLUMN ]: `ALTER TABLE rel_t * RENAME b TO c`
-
-</details>
+| [ALTER TABLE … ALTER [ COLUMN ] … RESTART [ [ WITH ] restart ]](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-SEQUENCE-OPTION) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ALTER TABLE … ALTER [ COLUMN ] … identity options [...]](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-SEQUENCE-OPTION) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER TABLE … ALTER [ COLUMN ] … DROP IDENTITY](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-GENERATED-IDENTITY) | covered | 4 / 4 | modelled | 4 / 4 |
+| [ALTER TABLE … ALTER [ COLUMN ] … SET STATISTICS](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-STATISTICS) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ALTER TABLE … ALTER [ COLUMN ] … SET ( attribute_option )](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-ATTRIBUTE-OPTION) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER TABLE … ALTER [ COLUMN ] … RESET ( attribute_option )](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-ATTRIBUTE-OPTION) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER TABLE … ALTER [ COLUMN ] … SET STORAGE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-STORAGE) | covered | 5 / 5 | modelled | 5 / 5 |
+| [ALTER TABLE … ALTER [ COLUMN ] … SET COMPRESSION](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-COMPRESSION) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER TABLE … RENAME [ COLUMN ]](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-RENAME) | covered | 4 / 4 | modelled | 4 / 4 |
 
 ## ALTER TABLE: constraints
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [ALTER TABLE … ADD table_constraint](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ADD-TABLE-CONSTRAINT) | partial | 3 / 7 | partial | 3 / 7 |
-| [ALTER TABLE … ADD table_constraint NOT VALID](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ADD-TABLE-CONSTRAINT) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [ALTER TABLE … ADD { UNIQUE \| PRIMARY KEY } USING INDEX](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ADD-TABLE-CONSTRAINT-USING-INDEX) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [ALTER TABLE … ADD … USING INDEX … DEFERRABLE \| INITIALLY](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ADD-TABLE-CONSTRAINT-USING-INDEX) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [ALTER TABLE … ALTER CONSTRAINT … DEFERRABLE \| NOT DEFERRABLE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ALTER-CONSTRAINT) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER TABLE … ALTER CONSTRAINT … INITIALLY DEFERRED \| INITIALLY IMMEDIATE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ALTER-CONSTRAINT) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER TABLE … ALTER CONSTRAINT … ENFORCED \| NOT ENFORCED](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ALTER-CONSTRAINT) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER TABLE … ALTER CONSTRAINT … INHERIT \| NO INHERIT](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ALTER-CONSTRAINT-INHERIT) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER TABLE … VALIDATE CONSTRAINT](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-VALIDATE-CONSTRAINT) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER TABLE … DROP CONSTRAINT](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DROP-CONSTRAINT) | partial | 1 / 5 | partial | 1 / 5 |
-| [ALTER TABLE … RENAME CONSTRAINT](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-RENAME) | partial | 1 / 3 | partial | 1 / 3 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- ALTER TABLE … ADD table_constraint: `ALTER TABLE rel_t ADD UNIQUE NULLS NOT DISTINCT (a, b) INCLUDE (c)`
-- ALTER TABLE … ADD table_constraint: `ALTER TABLE rel_t ADD CONSTRAINT rel_t_nn NOT NULL a`
-- ALTER TABLE … ADD table_constraint: `ALTER TABLE rel_t ADD EXCLUDE (a WITH =) WHERE (a > 0)`
-- ALTER TABLE … ADD table_constraint: `ALTER TABLE rel_t ADD FOREIGN KEY (a) REFERENCES rel_ref ON DELETE SET NULL (a)`
-- ALTER TABLE … ADD table_constraint NOT VALID: `ALTER TABLE rel_t ADD CHECK (a > 0) NOT VALID`
-- ALTER TABLE … ADD table_constraint NOT VALID: `ALTER TABLE rel_t ADD CONSTRAINT rel_t_fk FOREIGN KEY (a) REFERENCES rel_ref NOT VALID`
-- ALTER TABLE … ADD table_constraint NOT VALID: `ALTER TABLE rel_t ADD CONSTRAINT rel_t_nn NOT NULL a NOT VALID`
-- ALTER TABLE … ADD { UNIQUE \| PRIMARY KEY } USING INDEX: `ALTER TABLE rel_t ADD UNIQUE USING INDEX rel_t_ui`
-- ALTER TABLE … ADD { UNIQUE \| PRIMARY KEY } USING INDEX: `ALTER TABLE rel_t ADD PRIMARY KEY USING INDEX rel_t_ui`
-- ALTER TABLE … ADD { UNIQUE \| PRIMARY KEY } USING INDEX: `ALTER TABLE rel_t ADD CONSTRAINT rel_t_uq UNIQUE USING INDEX rel_t_ui`
-- ALTER TABLE … ADD … USING INDEX … DEFERRABLE \| INITIALLY: `ALTER TABLE rel_t ADD UNIQUE USING INDEX rel_t_ui DEFERRABLE`
-- ALTER TABLE … ADD … USING INDEX … DEFERRABLE \| INITIALLY: `ALTER TABLE rel_t ADD UNIQUE USING INDEX rel_t_ui NOT DEFERRABLE`
-- ALTER TABLE … ADD … USING INDEX … DEFERRABLE \| INITIALLY: `ALTER TABLE rel_t ADD PRIMARY KEY USING INDEX rel_t_ui DEFERRABLE INITIALLY DEFERRED`
-- ALTER TABLE … ADD … USING INDEX … DEFERRABLE \| INITIALLY: `ALTER TABLE rel_t ADD CONSTRAINT rel_t_pk PRIMARY KEY USING INDEX rel_t_ui INITIALLY IMMEDIATE`
-- ALTER TABLE … ALTER CONSTRAINT … DEFERRABLE \| NOT DEFERRABLE: `ALTER TABLE rel_t ALTER CONSTRAINT rel_t_fk DEFERRABLE`
-- ALTER TABLE … ALTER CONSTRAINT … DEFERRABLE \| NOT DEFERRABLE: `ALTER TABLE rel_t ALTER CONSTRAINT rel_t_fk NOT DEFERRABLE`
-- ALTER TABLE … ALTER CONSTRAINT … INITIALLY DEFERRED \| INITIALLY IMMEDIATE: `ALTER TABLE rel_t ALTER CONSTRAINT rel_t_fk DEFERRABLE INITIALLY DEFERRED`
-- ALTER TABLE … ALTER CONSTRAINT … INITIALLY DEFERRED \| INITIALLY IMMEDIATE: `ALTER TABLE rel_t ALTER CONSTRAINT rel_t_fk INITIALLY IMMEDIATE`
-- ALTER TABLE … ALTER CONSTRAINT … ENFORCED \| NOT ENFORCED: `ALTER TABLE rel_t ALTER CONSTRAINT rel_t_fk NOT ENFORCED`
-- ALTER TABLE … ALTER CONSTRAINT … ENFORCED \| NOT ENFORCED: `ALTER TABLE rel_t ALTER CONSTRAINT rel_t_fk ENFORCED`
-- ALTER TABLE … ALTER CONSTRAINT … INHERIT \| NO INHERIT: `ALTER TABLE rel_t ALTER CONSTRAINT rel_t_nn NO INHERIT`
-- ALTER TABLE … ALTER CONSTRAINT … INHERIT \| NO INHERIT: `ALTER TABLE rel_t ALTER CONSTRAINT rel_t_nn2 INHERIT`
-- ALTER TABLE … VALIDATE CONSTRAINT: `ALTER TABLE rel_t VALIDATE CONSTRAINT rel_t_ck`
-- ALTER TABLE … DROP CONSTRAINT: `ALTER TABLE rel_t DROP CONSTRAINT IF EXISTS rel_t_ck`
-- ALTER TABLE … DROP CONSTRAINT: `ALTER TABLE rel_t DROP CONSTRAINT IF EXISTS rel_t_missing`
-- ALTER TABLE … DROP CONSTRAINT: `ALTER TABLE rel_t DROP CONSTRAINT rel_t_ck RESTRICT`
-- ALTER TABLE … DROP CONSTRAINT: `ALTER TABLE rel_t DROP CONSTRAINT rel_t_ck CASCADE`
-- ALTER TABLE … RENAME CONSTRAINT: `ALTER TABLE IF EXISTS ONLY rel_t RENAME CONSTRAINT rel_t_ck TO rel_t_ck3`
-- ALTER TABLE … RENAME CONSTRAINT: `ALTER TABLE rel_t * RENAME CONSTRAINT rel_t_ck TO rel_t_ck4`
-
-</details>
+| [ALTER TABLE … ADD table_constraint](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ADD-TABLE-CONSTRAINT) | covered | 7 / 7 | modelled | 7 / 7 |
+| [ALTER TABLE … ADD table_constraint NOT VALID](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ADD-TABLE-CONSTRAINT) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ALTER TABLE … ADD { UNIQUE \| PRIMARY KEY } USING INDEX](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ADD-TABLE-CONSTRAINT-USING-INDEX) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ALTER TABLE … ADD … USING INDEX … DEFERRABLE \| INITIALLY](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ADD-TABLE-CONSTRAINT-USING-INDEX) | covered | 4 / 4 | modelled | 4 / 4 |
+| [ALTER TABLE … ALTER CONSTRAINT … DEFERRABLE \| NOT DEFERRABLE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ALTER-CONSTRAINT) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER TABLE … ALTER CONSTRAINT … INITIALLY DEFERRED \| INITIALLY IMMEDIATE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ALTER-CONSTRAINT) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER TABLE … ALTER CONSTRAINT … ENFORCED \| NOT ENFORCED](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ALTER-CONSTRAINT) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER TABLE … ALTER CONSTRAINT … INHERIT \| NO INHERIT](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-ALTER-CONSTRAINT-INHERIT) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER TABLE … VALIDATE CONSTRAINT](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-VALIDATE-CONSTRAINT) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER TABLE … DROP CONSTRAINT](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DROP-CONSTRAINT) | covered | 5 / 5 | modelled | 5 / 5 |
+| [ALTER TABLE … RENAME CONSTRAINT](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-RENAME) | covered | 3 / 3 | modelled | 3 / 3 |
 
 ## ALTER TABLE: triggers, rules and row security
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [ALTER TABLE … DISABLE TRIGGER](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DISABLE-ENABLE-TRIGGER) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [ALTER TABLE … ENABLE TRIGGER](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DISABLE-ENABLE-TRIGGER) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [ALTER TABLE … ENABLE REPLICA TRIGGER](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DISABLE-ENABLE-TRIGGER) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER TABLE … ENABLE ALWAYS TRIGGER](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DISABLE-ENABLE-TRIGGER) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER TABLE … DISABLE RULE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DISABLE-ENABLE-RULE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER TABLE … ENABLE RULE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DISABLE-ENABLE-RULE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER TABLE … ENABLE REPLICA RULE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DISABLE-ENABLE-RULE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER TABLE … ENABLE ALWAYS RULE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DISABLE-ENABLE-RULE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER TABLE … { DISABLE \| ENABLE } ROW LEVEL SECURITY](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DISABLE-ENABLE-ROW-LEVEL-SECURITY) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER TABLE … [ NO ] FORCE ROW LEVEL SECURITY](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-FORCE-ROW-LEVEL-SECURITY) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [ALTER TABLE … DISABLE TRIGGER](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DISABLE-ENABLE-TRIGGER) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ALTER TABLE … ENABLE TRIGGER](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DISABLE-ENABLE-TRIGGER) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ALTER TABLE … ENABLE REPLICA TRIGGER](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DISABLE-ENABLE-TRIGGER) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER TABLE … ENABLE ALWAYS TRIGGER](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DISABLE-ENABLE-TRIGGER) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER TABLE … DISABLE RULE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DISABLE-ENABLE-RULE) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER TABLE … ENABLE RULE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DISABLE-ENABLE-RULE) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER TABLE … ENABLE REPLICA RULE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DISABLE-ENABLE-RULE) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER TABLE … ENABLE ALWAYS RULE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DISABLE-ENABLE-RULE) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER TABLE … { DISABLE \| ENABLE } ROW LEVEL SECURITY](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DISABLE-ENABLE-ROW-LEVEL-SECURITY) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER TABLE … [ NO ] FORCE ROW LEVEL SECURITY](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-FORCE-ROW-LEVEL-SECURITY) | covered | 2 / 2 | modelled | 2 / 2 |
 
-<details><summary>Probes not parsed yet</summary>
+<details><summary>Probes blocked by setup</summary>
 
-- ALTER TABLE … DISABLE TRIGGER: `ALTER TABLE rel_t DISABLE TRIGGER rel_trg`
-- ALTER TABLE … DISABLE TRIGGER: `ALTER TABLE rel_t DISABLE TRIGGER ALL`
-- ALTER TABLE … DISABLE TRIGGER: `ALTER TABLE rel_t DISABLE TRIGGER USER`
-- ALTER TABLE … ENABLE TRIGGER: `ALTER TABLE rel_t ENABLE TRIGGER rel_trg`
-- ALTER TABLE … ENABLE TRIGGER: `ALTER TABLE rel_t ENABLE TRIGGER ALL`
-- ALTER TABLE … ENABLE TRIGGER: `ALTER TABLE rel_t ENABLE TRIGGER USER`
-- ALTER TABLE … ENABLE REPLICA TRIGGER: `ALTER TABLE rel_t ENABLE REPLICA TRIGGER rel_trg`
-- ALTER TABLE … ENABLE ALWAYS TRIGGER: `ALTER TABLE rel_t ENABLE ALWAYS TRIGGER rel_trg`
-- ALTER TABLE … DISABLE RULE: `ALTER TABLE rel_t DISABLE RULE rel_rule`
-- ALTER TABLE … ENABLE RULE: `ALTER TABLE rel_t ENABLE RULE rel_rule`
-- ALTER TABLE … ENABLE REPLICA RULE: `ALTER TABLE rel_t ENABLE REPLICA RULE rel_rule`
-- ALTER TABLE … ENABLE ALWAYS RULE: `ALTER TABLE rel_t ENABLE ALWAYS RULE rel_rule`
-- ALTER TABLE … { DISABLE \| ENABLE } ROW LEVEL SECURITY: `ALTER TABLE rel_t ENABLE ROW LEVEL SECURITY`
-- ALTER TABLE … { DISABLE \| ENABLE } ROW LEVEL SECURITY: `ALTER TABLE rel_t DISABLE ROW LEVEL SECURITY`
-- ALTER TABLE … [ NO ] FORCE ROW LEVEL SECURITY: `ALTER TABLE rel_t FORCE ROW LEVEL SECURITY`
-- ALTER TABLE … [ NO ] FORCE ROW LEVEL SECURITY: `ALTER TABLE rel_t NO FORCE ROW LEVEL SECURITY`
+- ALTER TABLE … DISABLE RULE: `ALTER TABLE rel_t DISABLE RULE rel_rule` — Expected EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:48, found "RULE rel_rule AS"
+- ALTER TABLE … ENABLE RULE: `ALTER TABLE rel_t ENABLE RULE rel_rule` — Expected EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:48, found "RULE rel_rule AS"
+- ALTER TABLE … ENABLE REPLICA RULE: `ALTER TABLE rel_t ENABLE REPLICA RULE rel_rule` — Expected EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:48, found "RULE rel_rule AS"
+- ALTER TABLE … ENABLE ALWAYS RULE: `ALTER TABLE rel_t ENABLE ALWAYS RULE rel_rule` — Expected EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:48, found "RULE rel_rule AS"
 
 </details>
 
@@ -598,59 +357,36 @@ Model defects: none.
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [ALTER TABLE … CLUSTER ON](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-CLUSTER-ON) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER TABLE … SET WITHOUT CLUSTER](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-WITHOUT-CLUSTER) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER TABLE … SET WITHOUT OIDS](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-WITHOUT-OIDS) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER TABLE … SET ACCESS METHOD](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-ACCESS-METHOD) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER TABLE … SET TABLESPACE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-TABLESPACE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER TABLE … SET { LOGGED \| UNLOGGED }](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-LOGGED-UNLOGGED) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER TABLE … SET ( storage_parameter )](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-STORAGE-PARAMETER) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [ALTER TABLE … RESET ( storage_parameter )](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-RESET-STORAGE-PARAMETER) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER TABLE … INHERIT](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-INHERIT) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER TABLE … NO INHERIT](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-NO-INHERIT) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER TABLE … OF type_name](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-OF) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER TABLE … NOT OF](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-NOT-OF) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER TABLE … OWNER TO](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-OWNER-TO) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [ALTER TABLE … REPLICA IDENTITY](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-REPLICA-IDENTITY) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [ALTER TABLE … RENAME TO](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-RENAME) | partial | 1 / 2 | partial | 1 / 2 |
-| [ALTER TABLE … SET SCHEMA](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-SCHEMA) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER TABLE ALL IN TABLESPACE … SET TABLESPACE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-TABLESPACE) | missing | 0 / 4 | not modelled | 0 / 4 |
+| [ALTER TABLE … CLUSTER ON](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-CLUSTER-ON) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER TABLE … SET WITHOUT CLUSTER](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-WITHOUT-CLUSTER) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER TABLE … SET WITHOUT OIDS](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-WITHOUT-OIDS) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER TABLE … SET ACCESS METHOD](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-ACCESS-METHOD) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER TABLE … SET TABLESPACE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-TABLESPACE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER TABLE … SET { LOGGED \| UNLOGGED }](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-LOGGED-UNLOGGED) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER TABLE … SET ( storage_parameter )](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-STORAGE-PARAMETER) | covered | 4 / 4 | modelled | 4 / 4 |
+| [ALTER TABLE … RESET ( storage_parameter )](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-RESET-STORAGE-PARAMETER) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER TABLE … INHERIT](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-INHERIT) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER TABLE … NO INHERIT](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-NO-INHERIT) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER TABLE … OF type_name](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-OF) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER TABLE … NOT OF](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-NOT-OF) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER TABLE … OWNER TO](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-OWNER-TO) | covered | 4 / 4 | not modelled | 0 / 4 |
+| [ALTER TABLE … REPLICA IDENTITY](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-REPLICA-IDENTITY) | covered | 4 / 4 | modelled | 4 / 4 |
+| [ALTER TABLE … RENAME TO](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-RENAME) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER TABLE … SET SCHEMA](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-SCHEMA) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER TABLE ALL IN TABLESPACE … SET TABLESPACE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-TABLESPACE) | covered | 4 / 4 | not modelled | 0 / 4 |
 
-<details><summary>Probes not parsed yet</summary>
+<details><summary>Probes blocked by setup</summary>
 
-- ALTER TABLE … CLUSTER ON: `ALTER TABLE rel_t CLUSTER ON rel_t_i`
-- ALTER TABLE … SET WITHOUT CLUSTER: `ALTER TABLE rel_t SET WITHOUT CLUSTER`
-- ALTER TABLE … SET WITHOUT OIDS: `ALTER TABLE rel_t SET WITHOUT OIDS`
-- ALTER TABLE … SET ACCESS METHOD: `ALTER TABLE rel_t SET ACCESS METHOD heap`
-- ALTER TABLE … SET ACCESS METHOD: `ALTER TABLE rel_t SET ACCESS METHOD DEFAULT`
-- ALTER TABLE … SET TABLESPACE: `ALTER TABLE rel_t SET TABLESPACE pg_default`
-- ALTER TABLE … SET { LOGGED \| UNLOGGED }: `ALTER TABLE rel_t SET UNLOGGED`
-- ALTER TABLE … SET { LOGGED \| UNLOGGED }: `ALTER TABLE rel_t SET LOGGED`
-- ALTER TABLE … SET ( storage_parameter ): `ALTER TABLE rel_t SET (fillfactor = 70)`
-- ALTER TABLE … SET ( storage_parameter ): `ALTER TABLE rel_t SET (fillfactor = 70, autovacuum_enabled = false)`
-- ALTER TABLE … SET ( storage_parameter ): `ALTER TABLE rel_t SET (autovacuum_enabled)`
-- ALTER TABLE … SET ( storage_parameter ): `ALTER TABLE rel_t SET (toast.autovacuum_enabled = false)`
-- ALTER TABLE … RESET ( storage_parameter ): `ALTER TABLE rel_t RESET (fillfactor)`
-- ALTER TABLE … RESET ( storage_parameter ): `ALTER TABLE rel_t RESET (fillfactor, toast.autovacuum_enabled)`
-- ALTER TABLE … INHERIT: `ALTER TABLE rel_t INHERIT rel_parent`
-- ALTER TABLE … NO INHERIT: `ALTER TABLE rel_t NO INHERIT rel_parent`
-- ALTER TABLE … OF type_name: `ALTER TABLE rel_t OF rel_ty`
-- ALTER TABLE … NOT OF: `ALTER TABLE rel_t NOT OF`
-- ALTER TABLE … OWNER TO: `ALTER TABLE rel_t OWNER TO cov_rel_owner`
-- ALTER TABLE … OWNER TO: `ALTER TABLE rel_t OWNER TO CURRENT_ROLE`
-- ALTER TABLE … OWNER TO: `ALTER TABLE rel_t OWNER TO CURRENT_USER`
-- ALTER TABLE … OWNER TO: `ALTER TABLE rel_t OWNER TO SESSION_USER`
-- ALTER TABLE … REPLICA IDENTITY: `ALTER TABLE rel_t REPLICA IDENTITY DEFAULT`
-- ALTER TABLE … REPLICA IDENTITY: `ALTER TABLE rel_t REPLICA IDENTITY USING INDEX rel_t_ui`
-- ALTER TABLE … REPLICA IDENTITY: `ALTER TABLE rel_t REPLICA IDENTITY FULL`
-- ALTER TABLE … REPLICA IDENTITY: `ALTER TABLE rel_t REPLICA IDENTITY NOTHING`
-- ALTER TABLE … RENAME TO: `ALTER TABLE IF EXISTS public.rel_t RENAME TO rel_t3`
-- ALTER TABLE … SET SCHEMA: `ALTER TABLE rel_t SET SCHEMA rel_s`
-- ALTER TABLE … SET SCHEMA: `ALTER TABLE IF EXISTS rel_t SET SCHEMA rel_s`
-- ALTER TABLE ALL IN TABLESPACE … SET TABLESPACE: `ALTER TABLE ALL IN TABLESPACE pg_default SET TABLESPACE pg_default`
-- ALTER TABLE ALL IN TABLESPACE … SET TABLESPACE: `ALTER TABLE ALL IN TABLESPACE pg_default SET TABLESPACE pg_default NOWAIT`
-- ALTER TABLE ALL IN TABLESPACE … SET TABLESPACE: `ALTER TABLE ALL IN TABLESPACE pg_default OWNED BY cov_rel_owner SET TABLESPACE pg_default`
-- ALTER TABLE ALL IN TABLESPACE … SET TABLESPACE: `ALTER TABLE ALL IN TABLESPACE pg_default OWNED BY cov_rel_owner, CURRENT_USER SET TABLESPACE pg_default NOWAIT`
+- ALTER TABLE … OF type_name: `ALTER TABLE rel_t OF rel_ty` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:23, found "(a integer, b te"
+- ALTER TABLE … NOT OF: `ALTER TABLE rel_t NOT OF` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:23, found "(a integer, b te"
+- ALTER TABLE … OWNER TO: `ALTER TABLE rel_t OWNER TO cov_rel_owner` — Expected EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER TABLE … OWNER TO: `ALTER TABLE rel_t OWNER TO CURRENT_ROLE` — Expected EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER TABLE … OWNER TO: `ALTER TABLE rel_t OWNER TO CURRENT_USER` — Expected EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER TABLE … OWNER TO: `ALTER TABLE rel_t OWNER TO SESSION_USER` — Expected EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER TABLE ALL IN TABLESPACE … SET TABLESPACE: `ALTER TABLE ALL IN TABLESPACE pg_default SET TABLESPACE pg_default` — Expected EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER TABLE ALL IN TABLESPACE … SET TABLESPACE: `ALTER TABLE ALL IN TABLESPACE pg_default SET TABLESPACE pg_default NOWAIT` — Expected EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER TABLE ALL IN TABLESPACE … SET TABLESPACE: `ALTER TABLE ALL IN TABLESPACE pg_default OWNED BY cov_rel_owner SET TABLESPACE pg_default` — Expected EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER TABLE ALL IN TABLESPACE … SET TABLESPACE: `ALTER TABLE ALL IN TABLESPACE pg_default OWNED BY cov_rel_owner, CURRENT_USER SET TABLESPACE pg_default NOWAIT` — Expected EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
 
 </details>
 
@@ -658,23 +394,15 @@ Model defects: none.
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [ALTER TABLE … ATTACH PARTITION … FOR VALUES](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-ATTACH-PARTITION) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [ALTER TABLE … ATTACH PARTITION … DEFAULT](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-ATTACH-PARTITION) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER TABLE … DETACH PARTITION](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DETACH-PARTITION) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER TABLE … DETACH PARTITION … CONCURRENTLY](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DETACH-PARTITION) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER TABLE … DETACH PARTITION … FINALIZE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DETACH-PARTITION) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [ALTER TABLE … ATTACH PARTITION … FOR VALUES](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-ATTACH-PARTITION) | covered | 4 / 4 | modelled | 4 / 4 |
+| [ALTER TABLE … ATTACH PARTITION … DEFAULT](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-ATTACH-PARTITION) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER TABLE … DETACH PARTITION](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DETACH-PARTITION) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER TABLE … DETACH PARTITION … CONCURRENTLY](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DETACH-PARTITION) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER TABLE … DETACH PARTITION … FINALIZE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DETACH-PARTITION) | covered | 1 / 1 | not modelled | 0 / 1 |
 
-<details><summary>Probes not parsed yet</summary>
+<details><summary>Probes blocked by setup</summary>
 
-- ALTER TABLE … ATTACH PARTITION … FOR VALUES: `ALTER TABLE rel_lp ATTACH PARTITION rel_t FOR VALUES IN (1, 2)`
-- ALTER TABLE … ATTACH PARTITION … FOR VALUES: `ALTER TABLE rel_rp ATTACH PARTITION rel_t2 FOR VALUES FROM (1, MINVALUE) TO (10, MAXVALUE)`
-- ALTER TABLE … ATTACH PARTITION … FOR VALUES: `ALTER TABLE rel_hp ATTACH PARTITION rel_t3 FOR VALUES WITH (MODULUS 4, REMAINDER 1)`
-- ALTER TABLE … ATTACH PARTITION … FOR VALUES: `ALTER TABLE IF EXISTS rel_lp ATTACH PARTITION rel_t FOR VALUES IN (3)`
-- ALTER TABLE … ATTACH PARTITION … DEFAULT: `ALTER TABLE rel_lp ATTACH PARTITION rel_t DEFAULT`
-- ALTER TABLE … DETACH PARTITION: `ALTER TABLE rel_lp DETACH PARTITION rel_t`
-- ALTER TABLE … DETACH PARTITION: `ALTER TABLE IF EXISTS rel_lp DETACH PARTITION rel_t`
-- ALTER TABLE … DETACH PARTITION … CONCURRENTLY: `ALTER TABLE rel_lp DETACH PARTITION rel_t CONCURRENTLY`
-- ALTER TABLE … DETACH PARTITION … FINALIZE: `ALTER TABLE rel_lp DETACH PARTITION rel_t FINALIZE`
+- ALTER TABLE … DETACH PARTITION … FINALIZE: `ALTER TABLE rel_lp DETACH PARTITION rel_t FINALIZE` — setup statement 3: UPDATE public.pg_inherits: table public.pg_inherits is not declared by an earlier statement
 
 </details>
 
@@ -683,112 +411,53 @@ Model defects: none.
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
 | [DROP TABLE](https://www.postgresql.org/docs/18/sql-droptable.html) | covered | 3 / 3 | modelled | 3 / 3 |
-| [DROP TABLE IF EXISTS](https://www.postgresql.org/docs/18/sql-droptable.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [DROP TABLE … CASCADE \| RESTRICT](https://www.postgresql.org/docs/18/sql-droptable.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- DROP TABLE IF EXISTS: `DROP TABLE IF EXISTS rel_t`
-- DROP TABLE IF EXISTS: `DROP TABLE IF EXISTS rel_missing, rel_t`
-- DROP TABLE … CASCADE \| RESTRICT: `DROP TABLE rel_t CASCADE`
-- DROP TABLE … CASCADE \| RESTRICT: `DROP TABLE rel_t RESTRICT`
-
-</details>
+| [DROP TABLE IF EXISTS](https://www.postgresql.org/docs/18/sql-droptable.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [DROP TABLE … CASCADE \| RESTRICT](https://www.postgresql.org/docs/18/sql-droptable.html) | covered | 2 / 2 | modelled | 2 / 2 |
 
 ## CREATE INDEX
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [CREATE INDEX](https://www.postgresql.org/docs/18/sql-createindex.html) | partial | 3 / 4 | partial | 3 / 4 |
-| [CREATE UNIQUE INDEX](https://www.postgresql.org/docs/18/sql-createindex.html) | partial | 1 / 2 | partial | 1 / 2 |
-| [CREATE INDEX CONCURRENTLY](https://www.postgresql.org/docs/18/sql-createindex.html#SQL-CREATEINDEX-CONCURRENTLY) | partial | 2 / 3 | partial | 2 / 3 |
+| [CREATE INDEX](https://www.postgresql.org/docs/18/sql-createindex.html) | covered | 4 / 4 | modelled | 4 / 4 |
+| [CREATE UNIQUE INDEX](https://www.postgresql.org/docs/18/sql-createindex.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE INDEX CONCURRENTLY](https://www.postgresql.org/docs/18/sql-createindex.html#SQL-CREATEINDEX-CONCURRENTLY) | covered | 3 / 3 | modelled | 3 / 3 |
 | [CREATE INDEX IF NOT EXISTS](https://www.postgresql.org/docs/18/sql-createindex.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [CREATE INDEX … ON ONLY](https://www.postgresql.org/docs/18/sql-createindex.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE INDEX … USING method](https://www.postgresql.org/docs/18/sql-createindex.html) | covered | 6 / 6 | not modelled | 0 / 6 |
+| [CREATE INDEX … ON ONLY](https://www.postgresql.org/docs/18/sql-createindex.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE INDEX … USING method](https://www.postgresql.org/docs/18/sql-createindex.html) | covered | 6 / 6 | modelled | 6 / 6 |
 | [CREATE INDEX … ( expression )](https://www.postgresql.org/docs/18/sql-createindex.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [CREATE INDEX … COLLATE](https://www.postgresql.org/docs/18/sql-createindex.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE INDEX … opclass](https://www.postgresql.org/docs/18/sql-createindex.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [CREATE INDEX … opclass ( opclass_parameter = value )](https://www.postgresql.org/docs/18/sql-createindex.html) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [CREATE INDEX … opclass ( opclass_parameter = value )](https://www.postgresql.org/docs/18/sql-createindex.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [CREATE INDEX … ASC \| DESC](https://www.postgresql.org/docs/18/sql-createindex.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [CREATE INDEX … NULLS { FIRST \| LAST }](https://www.postgresql.org/docs/18/sql-createindex.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [CREATE INDEX … INCLUDE](https://www.postgresql.org/docs/18/sql-createindex.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [CREATE INDEX … NULLS [ NOT ] DISTINCT](https://www.postgresql.org/docs/18/sql-createindex.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE INDEX … WITH ( storage_parameter )](https://www.postgresql.org/docs/18/sql-createindex.html#SQL-CREATEINDEX-STORAGE-PARAMETERS) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [CREATE INDEX … TABLESPACE](https://www.postgresql.org/docs/18/sql-createindex.html) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [CREATE INDEX … NULLS [ NOT ] DISTINCT](https://www.postgresql.org/docs/18/sql-createindex.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE INDEX … WITH ( storage_parameter )](https://www.postgresql.org/docs/18/sql-createindex.html#SQL-CREATEINDEX-STORAGE-PARAMETERS) | covered | 3 / 3 | modelled | 3 / 3 |
+| [CREATE INDEX … TABLESPACE](https://www.postgresql.org/docs/18/sql-createindex.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE INDEX … WHERE predicate](https://www.postgresql.org/docs/18/sql-createindex.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [CREATE INDEX with every clause](https://www.postgresql.org/docs/18/sql-createindex.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- CREATE INDEX: `CREATE INDEX ON rel_t (a)`
-- CREATE UNIQUE INDEX: `CREATE UNIQUE INDEX ON rel_t (b)`
-- CREATE INDEX CONCURRENTLY: `CREATE INDEX CONCURRENTLY ON rel_t (a)`
-- CREATE INDEX … ON ONLY: `CREATE INDEX rel_lp_i ON ONLY rel_lp (a)`
-- CREATE INDEX … ON ONLY: `CREATE INDEX ON ONLY rel_lp (b)`
-- CREATE INDEX … opclass ( opclass_parameter = value ): `CREATE INDEX rel_t_i ON rel_t USING brin (a int4_minmax_multi_ops (values_per_range = 16))`
-- CREATE INDEX … opclass ( opclass_parameter = value ): `CREATE INDEX rel_t_i ON rel_t USING gist (v tsvector_ops (siglen = 100))`
-- CREATE INDEX … NULLS [ NOT ] DISTINCT: `CREATE UNIQUE INDEX rel_t_i ON rel_t (a) NULLS DISTINCT`
-- CREATE INDEX … NULLS [ NOT ] DISTINCT: `CREATE UNIQUE INDEX rel_t_i ON rel_t (a) NULLS NOT DISTINCT`
-- CREATE INDEX … WITH ( storage_parameter ): `CREATE INDEX rel_t_i ON rel_t (a) WITH (fillfactor = 70)`
-- CREATE INDEX … WITH ( storage_parameter ): `CREATE INDEX rel_t_i ON rel_t (a) WITH (fillfactor = 70, deduplicate_items = off)`
-- CREATE INDEX … WITH ( storage_parameter ): `CREATE INDEX rel_t_i ON rel_t (a) WITH (deduplicate_items)`
-- CREATE INDEX … TABLESPACE: `CREATE INDEX rel_t_i ON rel_t (a) TABLESPACE pg_default`
-- CREATE INDEX with every clause: `CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS rel_t_i ON rel_t USING btree (a DESC NULLS LAST) INCLUDE (b) NULLS NOT DISTINCT WITH (fillfactor = 70) TABLESPACE pg_default WHERE a > 0`
-
-</details>
-
-<details><summary>Probes blocked by setup</summary>
-
-- CREATE INDEX … USING method: `CREATE INDEX rel_t_i ON rel_t USING btree (a)` — Expected built-in type name (type int4range is not supported yet) at 1:34, found "int4range, v int"
-- CREATE INDEX … USING method: `CREATE INDEX rel_t_i ON rel_t USING hash (a)` — Expected built-in type name (type int4range is not supported yet) at 1:34, found "int4range, v int"
-- CREATE INDEX … USING method: `CREATE INDEX rel_t_i ON rel_t USING brin (a)` — Expected built-in type name (type int4range is not supported yet) at 1:34, found "int4range, v int"
-- CREATE INDEX … USING method: `CREATE INDEX rel_t_i ON rel_t USING gist (r)` — Expected built-in type name (type int4range is not supported yet) at 1:34, found "int4range, v int"
-- CREATE INDEX … USING method: `CREATE INDEX rel_t_i ON rel_t USING spgist (r)` — Expected built-in type name (type int4range is not supported yet) at 1:34, found "int4range, v int"
-- CREATE INDEX … USING method: `CREATE INDEX rel_t_i ON rel_t USING gin (v)` — Expected built-in type name (type int4range is not supported yet) at 1:34, found "int4range, v int"
-
-</details>
+| [CREATE INDEX with every clause](https://www.postgresql.org/docs/18/sql-createindex.html) | covered | 1 / 1 | modelled | 1 / 1 |
 
 ## ALTER INDEX and DROP INDEX
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [ALTER INDEX … RENAME TO](https://www.postgresql.org/docs/18/sql-alterindex.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER INDEX … SET TABLESPACE](https://www.postgresql.org/docs/18/sql-alterindex.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER INDEX … ATTACH PARTITION](https://www.postgresql.org/docs/18/sql-alterindex.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER INDEX … [ NO ] DEPENDS ON EXTENSION](https://www.postgresql.org/docs/18/sql-alterindex.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER INDEX … SET ( storage_parameter )](https://www.postgresql.org/docs/18/sql-alterindex.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER INDEX … RESET ( storage_parameter )](https://www.postgresql.org/docs/18/sql-alterindex.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER INDEX … ALTER [ COLUMN ] … SET STATISTICS](https://www.postgresql.org/docs/18/sql-alterindex.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [ALTER INDEX ALL IN TABLESPACE … SET TABLESPACE](https://www.postgresql.org/docs/18/sql-alterindex.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [DROP INDEX](https://www.postgresql.org/docs/18/sql-dropindex.html) | partial | 2 / 3 | partial | 2 / 3 |
-| [DROP INDEX CONCURRENTLY](https://www.postgresql.org/docs/18/sql-dropindex.html) | partial | 1 / 2 | partial | 1 / 2 |
-| [DROP INDEX IF EXISTS](https://www.postgresql.org/docs/18/sql-dropindex.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [DROP INDEX … CASCADE \| RESTRICT](https://www.postgresql.org/docs/18/sql-dropindex.html) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [ALTER INDEX … RENAME TO](https://www.postgresql.org/docs/18/sql-alterindex.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER INDEX … SET TABLESPACE](https://www.postgresql.org/docs/18/sql-alterindex.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER INDEX … ATTACH PARTITION](https://www.postgresql.org/docs/18/sql-alterindex.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER INDEX … [ NO ] DEPENDS ON EXTENSION](https://www.postgresql.org/docs/18/sql-alterindex.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER INDEX … SET ( storage_parameter )](https://www.postgresql.org/docs/18/sql-alterindex.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER INDEX … RESET ( storage_parameter )](https://www.postgresql.org/docs/18/sql-alterindex.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER INDEX … ALTER [ COLUMN ] … SET STATISTICS](https://www.postgresql.org/docs/18/sql-alterindex.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ALTER INDEX ALL IN TABLESPACE … SET TABLESPACE](https://www.postgresql.org/docs/18/sql-alterindex.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [DROP INDEX](https://www.postgresql.org/docs/18/sql-dropindex.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [DROP INDEX CONCURRENTLY](https://www.postgresql.org/docs/18/sql-dropindex.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [DROP INDEX IF EXISTS](https://www.postgresql.org/docs/18/sql-dropindex.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [DROP INDEX … CASCADE \| RESTRICT](https://www.postgresql.org/docs/18/sql-dropindex.html) | covered | 2 / 2 | modelled | 2 / 2 |
 
-<details><summary>Probes not parsed yet</summary>
+<details><summary>Probes blocked by setup</summary>
 
-- ALTER INDEX … RENAME TO: `ALTER INDEX rel_t_i RENAME TO rel_t_i2`
-- ALTER INDEX … RENAME TO: `ALTER INDEX IF EXISTS public.rel_t_i RENAME TO rel_t_i3`
-- ALTER INDEX … SET TABLESPACE: `ALTER INDEX rel_t_i SET TABLESPACE pg_default`
-- ALTER INDEX … SET TABLESPACE: `ALTER INDEX IF EXISTS rel_t_i SET TABLESPACE pg_default`
-- ALTER INDEX … ATTACH PARTITION: `ALTER INDEX rel_lp_i ATTACH PARTITION rel_t_i`
-- ALTER INDEX … [ NO ] DEPENDS ON EXTENSION: `ALTER INDEX rel_t_i DEPENDS ON EXTENSION plpgsql`
-- ALTER INDEX … [ NO ] DEPENDS ON EXTENSION: `ALTER INDEX rel_t_i NO DEPENDS ON EXTENSION plpgsql`
-- ALTER INDEX … SET ( storage_parameter ): `ALTER INDEX rel_t_i SET (fillfactor = 70)`
-- ALTER INDEX … SET ( storage_parameter ): `ALTER INDEX IF EXISTS rel_t_i SET (fillfactor = 70, deduplicate_items = off)`
-- ALTER INDEX … RESET ( storage_parameter ): `ALTER INDEX rel_t_i RESET (fillfactor)`
-- ALTER INDEX … RESET ( storage_parameter ): `ALTER INDEX IF EXISTS rel_t_i RESET (fillfactor, deduplicate_items)`
-- ALTER INDEX … ALTER [ COLUMN ] … SET STATISTICS: `ALTER INDEX rel_t_i ALTER COLUMN 2 SET STATISTICS 100`
-- ALTER INDEX … ALTER [ COLUMN ] … SET STATISTICS: `ALTER INDEX rel_t_i ALTER 2 SET STATISTICS 50`
-- ALTER INDEX … ALTER [ COLUMN ] … SET STATISTICS: `ALTER INDEX IF EXISTS rel_t_i ALTER COLUMN 2 SET STATISTICS -1`
-- ALTER INDEX ALL IN TABLESPACE … SET TABLESPACE: `ALTER INDEX ALL IN TABLESPACE pg_default SET TABLESPACE pg_default`
-- ALTER INDEX ALL IN TABLESPACE … SET TABLESPACE: `ALTER INDEX ALL IN TABLESPACE pg_default OWNED BY cov_rel_owner SET TABLESPACE pg_default NOWAIT`
-- DROP INDEX: `DROP INDEX rel_t_i, rel_t_i2`
-- DROP INDEX CONCURRENTLY: `DROP INDEX CONCURRENTLY IF EXISTS rel_t_i`
-- DROP INDEX IF EXISTS: `DROP INDEX IF EXISTS rel_t_i`
-- DROP INDEX IF EXISTS: `DROP INDEX IF EXISTS rel_missing_i, rel_t_i`
-- DROP INDEX … CASCADE \| RESTRICT: `DROP INDEX rel_t_i CASCADE`
-- DROP INDEX … CASCADE \| RESTRICT: `DROP INDEX rel_t_i RESTRICT`
+- ALTER INDEX ALL IN TABLESPACE … SET TABLESPACE: `ALTER INDEX ALL IN TABLESPACE pg_default SET TABLESPACE pg_default` — Expected EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER INDEX ALL IN TABLESPACE … SET TABLESPACE: `ALTER INDEX ALL IN TABLESPACE pg_default OWNED BY cov_rel_owner SET TABLESPACE pg_default NOWAIT` — Expected EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
 
 </details>
 
@@ -975,10 +644,10 @@ Model defects: none.
 | [ALTER SEQUENCE … CACHE](https://www.postgresql.org/docs/18/sql-altersequence.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER SEQUENCE … OWNED BY](https://www.postgresql.org/docs/18/sql-altersequence.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER SEQUENCE with several options](https://www.postgresql.org/docs/18/sql-altersequence.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER SEQUENCE … SET { LOGGED \| UNLOGGED }](https://www.postgresql.org/docs/18/sql-altersequence.html) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [ALTER SEQUENCE … SET { LOGGED \| UNLOGGED }](https://www.postgresql.org/docs/18/sql-altersequence.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER SEQUENCE … OWNER TO](https://www.postgresql.org/docs/18/sql-altersequence.html) | missing | 0 / 4 | not modelled | 0 / 4 |
 | [ALTER SEQUENCE … RENAME TO](https://www.postgresql.org/docs/18/sql-altersequence.html) | partial | 1 / 2 | partial | 1 / 2 |
-| [ALTER SEQUENCE … SET SCHEMA](https://www.postgresql.org/docs/18/sql-altersequence.html) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [ALTER SEQUENCE … SET SCHEMA](https://www.postgresql.org/docs/18/sql-altersequence.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [DROP SEQUENCE](https://www.postgresql.org/docs/18/sql-dropsequence.html) | partial | 1 / 6 | partial | 1 / 6 |
 
 <details><summary>Probes not parsed yet</summary>
@@ -993,15 +662,11 @@ Model defects: none.
 - ALTER SEQUENCE … RESTART [ [ WITH ] restart ]: `ALTER SEQUENCE rel_seq RESTART WITH 5`
 - ALTER SEQUENCE with several options: `ALTER SEQUENCE IF EXISTS rel_seq AS bigint INCREMENT BY 2 NO MINVALUE MAXVALUE 1000 CYCLE START WITH 1 RESTART WITH 1 CACHE 1 OWNED BY NONE`
 - ALTER SEQUENCE with several options: `ALTER SEQUENCE IF EXISTS rel_missing_seq RESTART`
-- ALTER SEQUENCE … SET { LOGGED \| UNLOGGED }: `ALTER SEQUENCE rel_seq SET UNLOGGED`
-- ALTER SEQUENCE … SET { LOGGED \| UNLOGGED }: `ALTER SEQUENCE IF EXISTS rel_seq SET LOGGED`
 - ALTER SEQUENCE … OWNER TO: `ALTER SEQUENCE rel_seq OWNER TO cov_rel_owner`
 - ALTER SEQUENCE … OWNER TO: `ALTER SEQUENCE rel_seq OWNER TO CURRENT_ROLE`
 - ALTER SEQUENCE … OWNER TO: `ALTER SEQUENCE rel_seq OWNER TO CURRENT_USER`
 - ALTER SEQUENCE … OWNER TO: `ALTER SEQUENCE IF EXISTS rel_seq OWNER TO SESSION_USER`
 - ALTER SEQUENCE … RENAME TO: `ALTER SEQUENCE IF EXISTS rel_seq RENAME TO rel_seq3`
-- ALTER SEQUENCE … SET SCHEMA: `ALTER SEQUENCE rel_seq SET SCHEMA rel_s`
-- ALTER SEQUENCE … SET SCHEMA: `ALTER SEQUENCE IF EXISTS public.rel_seq SET SCHEMA rel_s`
 - DROP SEQUENCE: `DROP SEQUENCE rel_seq`
 - DROP SEQUENCE: `DROP SEQUENCE public.rel_seq, rel_seq2`
 - DROP SEQUENCE: `DROP SEQUENCE IF EXISTS rel_seq`
@@ -3591,9 +3256,9 @@ Model defects: none.
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
 | [FROM table_name](https://www.postgresql.org/docs/18/sql-select.html#SQL-FROM) | covered | 2 / 2 | modelled | 2 / 2 |
-| [FROM ONLY table_name](https://www.postgresql.org/docs/18/sql-select.html#SQL-FROM) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [FROM table_name *](https://www.postgresql.org/docs/18/sql-select.html#SQL-FROM) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [FROM ONLY ( table_name )](https://www.postgresql.org/docs/18/sql-select.html#SQL-FROM) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [FROM ONLY table_name](https://www.postgresql.org/docs/18/sql-select.html#SQL-FROM) | covered | 1 / 1 | modelled | 1 / 1 |
+| [FROM table_name *](https://www.postgresql.org/docs/18/sql-select.html#SQL-FROM) | covered | 1 / 1 | modelled | 1 / 1 |
+| [FROM ONLY ( table_name )](https://www.postgresql.org/docs/18/sql-select.html#SQL-FROM) | covered | 1 / 1 | modelled | 1 / 1 |
 | [FROM table_name [ AS ] alias](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-TABLE-ALIASES) | covered | 2 / 2 | modelled | 2 / 2 |
 | [FROM table_name [ AS ] alias ( column_alias [, ...] )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-TABLE-ALIASES) | covered | 2 / 2 | modelled | 2 / 2 |
 | [FROM … TABLESAMPLE SYSTEM ( argument )](https://www.postgresql.org/docs/18/sql-select.html#SQL-FROM) | covered | 2 / 2 | modelled | 2 / 2 |
@@ -3616,14 +3281,6 @@ Model defects: none.
 | [FROM ROWS FROM ( … ) WITH ORDINALITY](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-TABLEFUNCTIONS) | covered | 2 / 2 | modelled | 2 / 2 |
 | [FROM LATERAL ROWS FROM ( … )](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-LATERAL) | covered | 1 / 1 | modelled | 1 / 1 |
 | [FROM from_item, from_item (comma list)](https://www.postgresql.org/docs/18/queries-table-expressions.html#QUERIES-FROM) | covered | 2 / 2 | modelled | 2 / 2 |
-
-<details><summary>Probes blocked by setup</summary>
-
-- FROM ONLY table_name: `CREATE VIEW st_v AS SELECT a FROM ONLY st_t;` — Expected supported syntax (INHERITS is not supported) at 1:104, found "INHERITS (st_t);"
-- FROM table_name *: `CREATE VIEW st_v AS SELECT a FROM st_t *;` — Expected supported syntax (INHERITS is not supported) at 1:104, found "INHERITS (st_t);"
-- FROM ONLY ( table_name ): `CREATE VIEW st_v AS SELECT a FROM ONLY (st_t);` — Expected supported syntax (INHERITS is not supported) at 1:104, found "INHERITS (st_t);"
-
-</details>
 
 ## Query: joins
 
@@ -3785,8 +3442,8 @@ Model defects: none.
 | [UPDATE … SET ( column_name [, ...] ) = [ ROW ] ( … )](https://www.postgresql.org/docs/18/sql-update.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [UPDATE … SET ( column_name [, ...] ) = ( sub-SELECT )](https://www.postgresql.org/docs/18/sql-update.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [UPDATE … SET column with subfield or subscript](https://www.postgresql.org/docs/18/sql-update.html) | covered | 2 / 2 | not modelled | 0 / 2 |
-| [UPDATE ONLY table_name](https://www.postgresql.org/docs/18/sql-update.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [UPDATE table_name *](https://www.postgresql.org/docs/18/sql-update.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [UPDATE ONLY table_name](https://www.postgresql.org/docs/18/sql-update.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [UPDATE table_name *](https://www.postgresql.org/docs/18/sql-update.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [UPDATE table_name [ AS ] alias](https://www.postgresql.org/docs/18/sql-update.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [UPDATE … FROM from_item [, ...]](https://www.postgresql.org/docs/18/sql-update.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [UPDATE … WHERE condition](https://www.postgresql.org/docs/18/sql-update.html) | covered | 1 / 1 | modelled | 1 / 1 |
@@ -3800,8 +3457,6 @@ Model defects: none.
 
 - UPDATE … SET column with subfield or subscript: `UPDATE st_c SET arr[1] = 5;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:24, found "(x integer, y in"
 - UPDATE … SET column with subfield or subscript: `UPDATE st_c SET p.x = 3;` — Expected supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet) at 1:24, found "(x integer, y in"
-- UPDATE ONLY table_name: `UPDATE ONLY st_t SET b = 'z';` — Expected supported syntax (INHERITS is not supported) at 1:104, found "INHERITS (st_t);"
-- UPDATE table_name *: `UPDATE st_t * SET b = 'z';` — Expected supported syntax (INHERITS is not supported) at 1:104, found "INHERITS (st_t);"
 - UPDATE … WHERE CURRENT OF cursor_name: `UPDATE st_t SET b = 'z' WHERE CURRENT OF st_cur;` — Expected EXTERNAL (other DECLARE statements are not supported) at 1:172, found "st_cur CURSOR FO"
 
 </details>
@@ -3811,8 +3466,8 @@ Model defects: none.
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
 | [DELETE FROM table_name](https://www.postgresql.org/docs/18/sql-delete.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [DELETE FROM ONLY table_name](https://www.postgresql.org/docs/18/sql-delete.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [DELETE FROM table_name *](https://www.postgresql.org/docs/18/sql-delete.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [DELETE FROM ONLY table_name](https://www.postgresql.org/docs/18/sql-delete.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [DELETE FROM table_name *](https://www.postgresql.org/docs/18/sql-delete.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [DELETE FROM table_name [ AS ] alias](https://www.postgresql.org/docs/18/sql-delete.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [DELETE … USING from_item [, ...]](https://www.postgresql.org/docs/18/sql-delete.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [DELETE … WHERE condition](https://www.postgresql.org/docs/18/sql-delete.html) | covered | 1 / 1 | modelled | 1 / 1 |
@@ -3824,8 +3479,6 @@ Model defects: none.
 
 <details><summary>Probes blocked by setup</summary>
 
-- DELETE FROM ONLY table_name: `DELETE FROM ONLY st_t;` — Expected supported syntax (INHERITS is not supported) at 1:104, found "INHERITS (st_t);"
-- DELETE FROM table_name *: `DELETE FROM st_t *;` — Expected supported syntax (INHERITS is not supported) at 1:104, found "INHERITS (st_t);"
 - DELETE … WHERE CURRENT OF cursor_name: `DELETE FROM st_t WHERE CURRENT OF st_cur;` — Expected EXTERNAL (other DECLARE statements are not supported) at 1:172, found "st_cur CURSOR FO"
 
 </details>
@@ -3835,9 +3488,9 @@ Model defects: none.
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
 | [MERGE INTO target USING source ON join_condition](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [MERGE INTO [ ONLY ] target_table_name [ * ]](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [MERGE INTO [ ONLY ] target_table_name [ * ]](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [MERGE INTO target [ AS ] target_alias](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [MERGE … USING [ ONLY ] source_table_name [ * ] [ [ AS ] source_alias ]](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 4 / 4 | not modelled | 0 / 4 |
+| [MERGE … USING [ ONLY ] source_table_name [ * ] [ [ AS ] source_alias ]](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 4 / 4 | modelled | 4 / 4 |
 | [MERGE … USING ( source_query ) [ [ AS ] source_alias ]](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 4 / 4 | modelled | 4 / 4 |
 | [WHEN MATCHED [ AND condition ] THEN …](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [WHEN MATCHED THEN UPDATE SET column_name = { expression \| DEFAULT }](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 2 / 2 | modelled | 2 / 2 |
@@ -3857,36 +3510,15 @@ Model defects: none.
 | [MERGE … RETURNING WITH ( { OLD \| NEW } AS output_alias [, ...] )](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [WITH … MERGE](https://www.postgresql.org/docs/18/sql-merge.html) | covered | 1 / 1 | modelled | 1 / 1 |
 
-<details><summary>Probes blocked by setup</summary>
-
-- MERGE INTO [ ONLY ] target_table_name [ * ]: `MERGE INTO ONLY st_t USING st_u ON st_t.a = st_u.a WHEN MATCHED THEN DELETE;` — Expected supported syntax (INHERITS is not supported) at 1:104, found "INHERITS (st_t);"
-- MERGE INTO [ ONLY ] target_table_name [ * ]: `MERGE INTO st_t * USING st_u ON st_t.a = st_u.a WHEN MATCHED THEN DELETE;` — Expected supported syntax (INHERITS is not supported) at 1:104, found "INHERITS (st_t);"
-- MERGE … USING [ ONLY ] source_table_name [ * ] [ [ AS ] source_alias ]: `MERGE INTO st_u USING ONLY st_t ON st_u.a = st_t.a WHEN MATCHED THEN DELETE;` — Expected supported syntax (INHERITS is not supported) at 1:104, found "INHERITS (st_t);"
-- MERGE … USING [ ONLY ] source_table_name [ * ] [ [ AS ] source_alias ]: `MERGE INTO st_u USING st_t * ON st_u.a = st_t.a WHEN MATCHED THEN DELETE;` — Expected supported syntax (INHERITS is not supported) at 1:104, found "INHERITS (st_t);"
-- MERGE … USING [ ONLY ] source_table_name [ * ] [ [ AS ] source_alias ]: `MERGE INTO st_u USING st_t AS s ON st_u.a = s.a WHEN MATCHED THEN DELETE;` — Expected supported syntax (INHERITS is not supported) at 1:104, found "INHERITS (st_t);"
-- MERGE … USING [ ONLY ] source_table_name [ * ] [ [ AS ] source_alias ]: `MERGE INTO st_u USING st_t s ON st_u.a = s.a WHEN MATCHED THEN DELETE;` — Expected supported syntax (INHERITS is not supported) at 1:104, found "INHERITS (st_t);"
-
-</details>
-
 ## TRUNCATE
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
 | [TRUNCATE [ TABLE ] name](https://www.postgresql.org/docs/18/sql-truncate.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [TRUNCATE ONLY name / name *](https://www.postgresql.org/docs/18/sql-truncate.html) | covered | 3 / 3 | not modelled | 0 / 3 |
-| [TRUNCATE name [, ...]](https://www.postgresql.org/docs/18/sql-truncate.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [TRUNCATE ONLY name / name *](https://www.postgresql.org/docs/18/sql-truncate.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [TRUNCATE name [, ...]](https://www.postgresql.org/docs/18/sql-truncate.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [TRUNCATE … RESTART IDENTITY \| CONTINUE IDENTITY](https://www.postgresql.org/docs/18/sql-truncate.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [TRUNCATE … CASCADE \| RESTRICT](https://www.postgresql.org/docs/18/sql-truncate.html) | covered | 3 / 3 | modelled | 3 / 3 |
-
-<details><summary>Probes blocked by setup</summary>
-
-- TRUNCATE ONLY name / name *: `TRUNCATE ONLY st_t;` — Expected supported syntax (INHERITS is not supported) at 1:104, found "INHERITS (st_t);"
-- TRUNCATE ONLY name / name *: `TRUNCATE st_t *;` — Expected supported syntax (INHERITS is not supported) at 1:104, found "INHERITS (st_t);"
-- TRUNCATE ONLY name / name *: `TRUNCATE TABLE ONLY st_t;` — Expected supported syntax (INHERITS is not supported) at 1:104, found "INHERITS (st_t);"
-- TRUNCATE name [, ...]: `TRUNCATE st_t, st_u;` — Expected supported syntax (INHERITS is not supported) at 1:104, found "INHERITS (st_t);"
-- TRUNCATE name [, ...]: `TRUNCATE TABLE ONLY st_t, st_u *;` — Expected supported syntax (INHERITS is not supported) at 1:104, found "INHERITS (st_t);"
-
-</details>
 
 ## COPY
 
@@ -5950,7 +5582,7 @@ Model defects: none.
 | [bit](https://www.postgresql.org/docs/18/datatype-bit.html) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [bit varying](https://www.postgresql.org/docs/18/datatype-bit.html) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [varbit](https://www.postgresql.org/docs/18/datatype-bit.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [tsvector](https://www.postgresql.org/docs/18/datatype-textsearch.html#DATATYPE-TSVECTOR) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [tsvector](https://www.postgresql.org/docs/18/datatype-textsearch.html#DATATYPE-TSVECTOR) | covered | 1 / 1 | modelled | 1 / 1 |
 | [tsquery](https://www.postgresql.org/docs/18/datatype-textsearch.html#DATATYPE-TSQUERY) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [uuid](https://www.postgresql.org/docs/18/datatype-uuid.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [xml](https://www.postgresql.org/docs/18/datatype-xml.html) | missing | 0 / 1 | not modelled | 0 / 1 |
@@ -5962,18 +5594,18 @@ Model defects: none.
 | [type[][] (multidimensional)](https://www.postgresql.org/docs/18/arrays.html#ARRAYS-DECLARATION) | covered | 2 / 2 | modelled | 2 / 2 |
 | [type ARRAY](https://www.postgresql.org/docs/18/arrays.html#ARRAYS-DECLARATION) | covered | 2 / 2 | modelled | 2 / 2 |
 | [type ARRAY[n]](https://www.postgresql.org/docs/18/arrays.html#ARRAYS-DECLARATION) | covered | 1 / 1 | modelled | 1 / 1 |
-| [int4range](https://www.postgresql.org/docs/18/rangetypes.html#RANGETYPES-BUILTIN) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [int8range](https://www.postgresql.org/docs/18/rangetypes.html#RANGETYPES-BUILTIN) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [numrange](https://www.postgresql.org/docs/18/rangetypes.html#RANGETYPES-BUILTIN) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [tsrange](https://www.postgresql.org/docs/18/rangetypes.html#RANGETYPES-BUILTIN) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [tstzrange](https://www.postgresql.org/docs/18/rangetypes.html#RANGETYPES-BUILTIN) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [daterange](https://www.postgresql.org/docs/18/rangetypes.html#RANGETYPES-BUILTIN) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [int4multirange](https://www.postgresql.org/docs/18/rangetypes.html#RANGETYPES-BUILTIN) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [int8multirange](https://www.postgresql.org/docs/18/rangetypes.html#RANGETYPES-BUILTIN) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [nummultirange](https://www.postgresql.org/docs/18/rangetypes.html#RANGETYPES-BUILTIN) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [tsmultirange](https://www.postgresql.org/docs/18/rangetypes.html#RANGETYPES-BUILTIN) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [tstzmultirange](https://www.postgresql.org/docs/18/rangetypes.html#RANGETYPES-BUILTIN) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [datemultirange](https://www.postgresql.org/docs/18/rangetypes.html#RANGETYPES-BUILTIN) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [int4range](https://www.postgresql.org/docs/18/rangetypes.html#RANGETYPES-BUILTIN) | covered | 1 / 1 | modelled | 1 / 1 |
+| [int8range](https://www.postgresql.org/docs/18/rangetypes.html#RANGETYPES-BUILTIN) | covered | 1 / 1 | modelled | 1 / 1 |
+| [numrange](https://www.postgresql.org/docs/18/rangetypes.html#RANGETYPES-BUILTIN) | covered | 1 / 1 | modelled | 1 / 1 |
+| [tsrange](https://www.postgresql.org/docs/18/rangetypes.html#RANGETYPES-BUILTIN) | covered | 1 / 1 | modelled | 1 / 1 |
+| [tstzrange](https://www.postgresql.org/docs/18/rangetypes.html#RANGETYPES-BUILTIN) | covered | 1 / 1 | modelled | 1 / 1 |
+| [daterange](https://www.postgresql.org/docs/18/rangetypes.html#RANGETYPES-BUILTIN) | covered | 1 / 1 | modelled | 1 / 1 |
+| [int4multirange](https://www.postgresql.org/docs/18/rangetypes.html#RANGETYPES-BUILTIN) | covered | 1 / 1 | modelled | 1 / 1 |
+| [int8multirange](https://www.postgresql.org/docs/18/rangetypes.html#RANGETYPES-BUILTIN) | covered | 1 / 1 | modelled | 1 / 1 |
+| [nummultirange](https://www.postgresql.org/docs/18/rangetypes.html#RANGETYPES-BUILTIN) | covered | 1 / 1 | modelled | 1 / 1 |
+| [tsmultirange](https://www.postgresql.org/docs/18/rangetypes.html#RANGETYPES-BUILTIN) | covered | 1 / 1 | modelled | 1 / 1 |
+| [tstzmultirange](https://www.postgresql.org/docs/18/rangetypes.html#RANGETYPES-BUILTIN) | covered | 1 / 1 | modelled | 1 / 1 |
+| [datemultirange](https://www.postgresql.org/docs/18/rangetypes.html#RANGETYPES-BUILTIN) | covered | 1 / 1 | modelled | 1 / 1 |
 | [oid](https://www.postgresql.org/docs/18/datatype-oid.html) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [regclass](https://www.postgresql.org/docs/18/datatype-oid.html) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [regcollation](https://www.postgresql.org/docs/18/datatype-oid.html) | missing | 0 / 1 | not modelled | 0 / 1 |
@@ -6045,22 +5677,9 @@ Model defects: none.
 - bit varying: `CREATE TABLE ex_t (c bit varying(8));`
 - varbit: `CREATE TABLE ex_t (c varbit);`
 - varbit: `CREATE TABLE ex_t (c varbit(8));`
-- tsvector: `CREATE TABLE ex_t (c tsvector);`
 - tsquery: `CREATE TABLE ex_t (c tsquery);`
 - xml: `CREATE TABLE ex_t (c xml);`
 - jsonpath: `CREATE TABLE ex_t (c jsonpath);`
-- int4range: `CREATE TABLE ex_t (c int4range);`
-- int8range: `CREATE TABLE ex_t (c int8range);`
-- numrange: `CREATE TABLE ex_t (c numrange);`
-- tsrange: `CREATE TABLE ex_t (c tsrange);`
-- tstzrange: `CREATE TABLE ex_t (c tstzrange);`
-- daterange: `CREATE TABLE ex_t (c daterange);`
-- int4multirange: `CREATE TABLE ex_t (c int4multirange);`
-- int8multirange: `CREATE TABLE ex_t (c int8multirange);`
-- nummultirange: `CREATE TABLE ex_t (c nummultirange);`
-- tsmultirange: `CREATE TABLE ex_t (c tsmultirange);`
-- tstzmultirange: `CREATE TABLE ex_t (c tstzmultirange);`
-- datemultirange: `CREATE TABLE ex_t (c datemultirange);`
 - oid: `CREATE TABLE ex_t (c oid);`
 - regclass: `CREATE TABLE ex_t (c regclass);`
 - regcollation: `CREATE TABLE ex_t (c regcollation);`

@@ -8,6 +8,7 @@ import { Effect, Result } from "effect";
 import type { DatabaseSchema, MigrationDecision } from "@uncutsql/core";
 
 import { encodeMigration, lowerMigration, MigrationPlanError } from "../src/index.ts";
+import { mapTableConstraints, withConstraintState } from "../src/model/trigger-states.ts";
 import { downMigration, modelOf, upMigration } from "./workflow.ts";
 import type { Resolutions } from "./workflow.ts";
 
@@ -247,9 +248,11 @@ test("UnsupportedTrigger names a JSON-restored trigger outside the subset", () =
   const { scope: _scope, ...unscoped } = trigger;
   for (const [broken, message] of [
     [
-      { ...trigger, definition: { ...definition, enabled: false } },
-      /unsupported by PostgreSQL: enabled/,
+      { ...trigger, definition: { ...definition, disabled: true } },
+      /unsupported by PostgreSQL: disabled/,
     ],
+    // A state is `disabled`, `replica` or `always`.
+    [{ ...trigger, definition: { ...definition, enabled: false } }, /malformed definition/],
     [{ ...trigger, definition: { ...definition, level: "table" } }, /malformed definition/],
     [unscoped, /scope "target"/],
   ] as const) {
@@ -265,4 +268,219 @@ test("UnsupportedTrigger names a JSON-restored trigger outside the subset", () =
     );
     assert.match(result.failure.message, message);
   }
+});
+
+// Trigger states (ADR 0056 Decision 8.4).
+
+const keys = `${base} CREATE TABLE p (id integer PRIMARY KEY, code integer, UNIQUE (code) DEFERRABLE);
+  CREATE TABLE c (id integer PRIMARY KEY, p_id integer REFERENCES p (id));`;
+const stateLines = (lines: readonly string[]) => lines.filter((line) => /TRIGGER/.test(line));
+
+test("a state alone changes the trigger in place, never by drop and create", () => {
+  const lines = statementsOf(
+    `${base} ${on("x")} ${on("y", "AFTER INSERT ON t FOR EACH ROW")} ${on("z", "AFTER DELETE ON t FOR EACH ROW")}`,
+    `${base} ${on("x")} ${on("y", "AFTER INSERT ON t FOR EACH ROW")} ${on("z", "AFTER DELETE ON t FOR EACH ROW")}
+     ALTER TABLE t DISABLE TRIGGER x; ALTER TABLE t ENABLE REPLICA TRIGGER y; ALTER TABLE t ENABLE ALWAYS TRIGGER z;`,
+  );
+  assert.deepEqual(lines, [
+    "ALTER TABLE public.t DISABLE TRIGGER x;",
+    "ALTER TABLE public.t ENABLE REPLICA TRIGGER y;",
+    "ALTER TABLE public.t ENABLE ALWAYS TRIGGER z;",
+  ]);
+  // A state that returns to `origin` is written too.
+  assert.deepEqual(
+    statementsOf(`${base} ${on("x")} ALTER TABLE t DISABLE TRIGGER x;`, `${base} ${on("x")}`),
+    ["ALTER TABLE public.t ENABLE TRIGGER USER;"],
+  );
+});
+
+test("one state for every user trigger of a table is written as USER", () => {
+  const triggers = `${base} ${on("x")} ${on("y", "AFTER INSERT ON t FOR EACH ROW")}`;
+  assert.deepEqual(statementsOf(triggers, `${triggers} ALTER TABLE t DISABLE TRIGGER USER;`), [
+    "ALTER TABLE public.t DISABLE TRIGGER USER;",
+  ]);
+  assert.deepEqual(statementsOf(`${triggers} ALTER TABLE t DISABLE TRIGGER USER;`, triggers), [
+    "ALTER TABLE public.t ENABLE TRIGGER USER;",
+  ]);
+});
+
+test("a recreated or new trigger gets its state after its creation", () => {
+  const lines = statementsOf(
+    `${base} ${on("x")}`,
+    `${base} ${on("x", "BEFORE INSERT ON t FOR EACH ROW")} ${on("y", "AFTER INSERT ON t FOR EACH ROW")}
+     ALTER TABLE t DISABLE TRIGGER x; ALTER TABLE t ENABLE ALWAYS TRIGGER y;`,
+  );
+  assertOrder(lines, [
+    "DROP TRIGGER x",
+    "CREATE TRIGGER x",
+    "CREATE TRIGGER y",
+    "ALTER TABLE public.t DISABLE TRIGGER x",
+    "ALTER TABLE public.t ENABLE ALWAYS TRIGGER y",
+  ]);
+  // A recreated trigger starts in `origin` again, so the state it kept must be written again.
+  assert.deepEqual(
+    stateLines(
+      statementsOf(
+        `${base} ${on("x")} ALTER TABLE t DISABLE TRIGGER x;`,
+        `${base} ${on("x", "BEFORE INSERT ON t FOR EACH ROW")} ALTER TABLE t DISABLE TRIGGER x;`,
+      ),
+    ),
+    [
+      "DROP TRIGGER x ON public.t;",
+      "CREATE TRIGGER x BEFORE INSERT ON public.t FOR EACH ROW EXECUTE FUNCTION public.touch();",
+      "ALTER TABLE public.t DISABLE TRIGGER USER;",
+    ],
+  );
+});
+
+test("a constraint state alone never rebuilds the constraint", () => {
+  assert.deepEqual(
+    statementsOf(
+      keys,
+      `${keys} ALTER TABLE p DISABLE TRIGGER ALL; ALTER TABLE c DISABLE TRIGGER ALL;`,
+    ),
+    ["ALTER TABLE public.p DISABLE TRIGGER ALL;", "ALTER TABLE public.c DISABLE TRIGGER ALL;"],
+  );
+  assert.deepEqual(
+    statementsOf(
+      `${keys} ALTER TABLE p DISABLE TRIGGER ALL; ALTER TABLE c DISABLE TRIGGER ALL;`,
+      keys,
+    ),
+    ["ALTER TABLE public.p ENABLE TRIGGER ALL;", "ALTER TABLE public.c ENABLE TRIGGER ALL;"],
+  );
+});
+
+test("TRIGGER ALL follows the foreign key it covers, then the user triggers are restored", () => {
+  const states = "ALTER TABLE p DISABLE TRIGGER ALL; ALTER TABLE c DISABLE TRIGGER ALL;";
+  const lines = statementsOf(
+    `${base} CREATE TABLE p (id integer PRIMARY KEY); CREATE TABLE c (id integer, p_id integer); ${on("x", "BEFORE UPDATE ON c FOR EACH ROW")}`,
+    `${base} CREATE TABLE p (id integer PRIMARY KEY); CREATE TABLE c (id integer, p_id integer REFERENCES p (id)); ${on("x", "BEFORE UPDATE ON c FOR EACH ROW")}
+     ${states} ALTER TABLE c ENABLE TRIGGER x;`,
+  );
+  assert.deepEqual(stateLines(lines), [
+    "ALTER TABLE public.p DISABLE TRIGGER ALL;",
+    "ALTER TABLE public.c DISABLE TRIGGER ALL;",
+    "ALTER TABLE public.c ENABLE TRIGGER USER;",
+  ]);
+  assertOrder(lines, [
+    "ALTER TABLE public.c ADD CONSTRAINT",
+    "ALTER TABLE public.p DISABLE TRIGGER ALL",
+    "ALTER TABLE public.c DISABLE TRIGGER ALL",
+    "ALTER TABLE public.c ENABLE TRIGGER USER",
+  ]);
+});
+
+test("a retype that rebuilds a foreign key or a deferrable key writes the state again", () => {
+  const states = "ALTER TABLE p DISABLE TRIGGER ALL; ALTER TABLE c DISABLE TRIGGER ALL;";
+  const retyped = keys
+    .replace("id integer PRIMARY KEY, code", "id bigint PRIMARY KEY, code")
+    .replace("p_id integer", "p_id bigint");
+  const lines = statementsOf(`${keys} ${states}`, `${retyped} ${states}`);
+  assert.deepEqual(stateLines(lines), [
+    "ALTER TABLE public.p DISABLE TRIGGER ALL;",
+    "ALTER TABLE public.c DISABLE TRIGGER ALL;",
+  ]);
+  assertOrder(lines, [
+    "ALTER TABLE public.c ADD CONSTRAINT",
+    "ALTER TABLE public.p DISABLE TRIGGER ALL",
+  ]);
+  // A deferrable key whose column is retyped is rebuilt by PostgreSQL, so p is written alone.
+  const code = statementsOf(
+    `${keys} ALTER TABLE p DISABLE TRIGGER ALL;`,
+    `${keys.replace("code integer", "code bigint")} ALTER TABLE p DISABLE TRIGGER ALL;`,
+  );
+  assert.deepEqual(stateLines(code), ["ALTER TABLE public.p DISABLE TRIGGER ALL;"]);
+  // Other changes keep the states.
+  assert.deepEqual(
+    stateLines(
+      statementsOf(
+        `${keys} ${states}`,
+        `${keys.replace("code integer", "code integer, extra integer")} ${states}`,
+      ),
+    ),
+    [],
+  );
+});
+
+test("the states of a down migration are written by the same rules", () => {
+  const before = modelOf(
+    `${keys} ALTER TABLE p DISABLE TRIGGER ALL; ALTER TABLE c DISABLE TRIGGER ALL;`,
+  );
+  const after = modelOf(keys);
+  const down = downMigration(upMigration(after, before));
+  assert.ok(typeof down !== "string", String(down));
+  const lines = statements(
+    Effect.runSync(Effect.flatMap(lowerMigration(down, before, after), encodeMigration)),
+  );
+  assert.deepEqual(stateLines(lines), [
+    "ALTER TABLE public.p ENABLE TRIGGER ALL;",
+    "ALTER TABLE public.c ENABLE TRIGGER ALL;",
+  ]);
+});
+
+test("internal states that static SQL cannot write are UnreproducibleTriggerState", () => {
+  const before = modelOf(keys);
+  const plain = modelOf(keys);
+  const withState = (key: string, state: "disabled" | "replica") =>
+    ({
+      ...plain,
+      tables: plain.tables.map((table) =>
+        mapTableConstraints(table, (item) =>
+          item.kind === "ForeignKey" || item.kind === "References"
+            ? withConstraintState(item, key, state)
+            : item,
+        ),
+      ),
+    }) as DatabaseSchema;
+  for (const [after, message] of [
+    // Table p holds the action side and the recheck trigger of its deferrable key: two modes.
+    [
+      withState("actionTriggers", "disabled"),
+      /Table public\.p has internal .*unique constraint p_code_key: enabled.*\(action\): disabled/,
+    ],
+    [withState("checkTriggers", "replica"), /Table public\.c has .*\(check\): replica\)/],
+  ] as const) {
+    const result = Effect.runSync(
+      Effect.result(lowerMigration(upMigration(before, after), before, after)),
+    );
+    assert.ok(Result.isFailure(result));
+    assert.ok(result.failure instanceof MigrationPlanError);
+    assert.deepEqual(
+      result.failure.diagnostics.map((item) => item.code),
+      ["UnreproducibleTriggerState"],
+    );
+    assert.match(result.failure.message, message);
+    assert.match(result.failure.message, /hand-written migration/);
+  }
+  // The check side alone is the only internal trigger of c, so `ALL` writes it.
+  assert.deepEqual(stateLines(statementsOf(keys, `${keys} ALTER TABLE c DISABLE TRIGGER ALL;`)), [
+    "ALTER TABLE public.c DISABLE TRIGGER ALL;",
+  ]);
+  // The mode `replica` is never written for an internal trigger, even on every side.
+  const both = {
+    ...plain,
+    tables: plain.tables.map((table) =>
+      mapTableConstraints(table, (item) =>
+        item.kind === "ForeignKey" || item.kind === "References"
+          ? withConstraintState(
+              withConstraintState(item, "checkTriggers", "replica"),
+              "actionTriggers",
+              "replica",
+            )
+          : item,
+      ),
+    ),
+  } as DatabaseSchema;
+  const result = Effect.runSync(
+    Effect.result(lowerMigration(upMigration(before, both), before, both)),
+  );
+  assert.ok(Result.isFailure(result));
+  assert.match(result.failure.message, /replica/);
+  // Mixed states that the migration does not write are no refusal.
+  const mixed = withState("checkTriggers", "disabled");
+  assert.deepEqual(statementsOf(keys, keys), []);
+  assert.deepEqual(
+    Effect.runSync(lowerMigration(upMigration(mixed, mixed), mixed, mixed)).operations,
+    [],
+  );
 });

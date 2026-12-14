@@ -4,6 +4,7 @@ import { isRecord } from "@uncutsql/core/utils";
 
 import type { SerialSpelling } from "../codecs/type-name.ts";
 import { serialSequenceName } from "../migration/names.ts";
+import { unloggedOption } from "./table-options.ts";
 
 /*
  * The inverse of the serial expansion of ADR 0022 Decision 3: which columns of a model are exactly
@@ -83,7 +84,13 @@ export const serialColumns = (model: DatabaseSchema): SerialColumns => {
         sequence === undefined ||
         sequences.has(key) ||
         readers.get(key) !== 1 ||
-        !schemaValueEqual(sequence.definition, { dataType: type["name"] }) ||
+        // A serial sequence has the persistence of its table (ADR 0056 Decision 2.9).
+        !schemaValueEqual(
+          sequence.definition,
+          table.options?.[unloggedOption] === true
+            ? { dataType: type["name"], unlogged: true }
+            : { dataType: type["name"] },
+        ) ||
         !schemaValueEqual(
           sequence.owner as unknown as SchemaValue,
           {

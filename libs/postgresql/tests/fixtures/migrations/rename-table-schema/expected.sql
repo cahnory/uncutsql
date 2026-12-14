@@ -1,0 +1,11 @@
+BEGIN;
+DROP VIEW b.item_names;
+ALTER TABLE a.item SET SCHEMA b;
+ALTER TABLE b.item RENAME TO product;
+ALTER TABLE a.ticket SET SCHEMA b;
+ALTER SEQUENCE b.item_id_seq RENAME TO product_id_seq;
+ALTER TABLE b.product RENAME CONSTRAINT item_pkey TO product_pkey;
+ALTER TABLE b.product RENAME CONSTRAINT item_id_not_null TO product_id_not_null;
+ALTER TABLE b.product RENAME CONSTRAINT item_name_not_null TO product_name_not_null;
+CREATE VIEW b.item_names AS SELECT name FROM b.product;
+COMMIT;

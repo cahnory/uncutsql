@@ -220,16 +220,32 @@ const procedureDiagnostics = (procedure: MigrationProcedure): readonly Migration
           ]
         : [];
     case "AlterTable":
-    case "RenameTable":
-      return procedure.changes.some((change) => change._tag === "TableOptionsChanged")
-        ? [
-            diagnostic(
-              "UnsupportedTableOption",
-              identityOf(procedure.after.identity),
-              `Table ${procedure.after.name} changes options, which a DuckDB model does not have; remove the option`,
-            ),
-          ]
-        : [];
+    case "RenameTable": {
+      const diagnostics: MigrationDiagnostic[] = [];
+      if (
+        procedure._tag === "RenameTable" &&
+        identityOf(procedure.before.identity).schema !== identityOf(procedure.after.identity).schema
+      ) {
+        const { after, before } = procedure;
+        diagnostics.push(
+          diagnostic(
+            "UnsupportedNamespaceChange",
+            identityOf(after.identity),
+            `Table ${before.identity.schema}.${before.name} cannot move to schema ${after.identity.schema}: DuckDB cannot move a table between schemas; answer drop instead of rename`,
+          ),
+        );
+      }
+      if (procedure.changes.some((change) => change._tag === "TableOptionsChanged")) {
+        diagnostics.push(
+          diagnostic(
+            "UnsupportedTableOption",
+            identityOf(procedure.after.identity),
+            `Table ${procedure.after.name} changes options, which a DuckDB model does not have; remove the option`,
+          ),
+        );
+      }
+      return diagnostics;
+    }
     default:
       return [];
   }

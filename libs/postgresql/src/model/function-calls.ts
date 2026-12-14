@@ -39,6 +39,8 @@ export type CallPosition =
   | "generated"
   | "index expression"
   | "index predicate"
+  | "partition bound"
+  | "partition key"
   | "trigger condition"
   | "view"
   | "virtual";
@@ -221,6 +223,13 @@ const positionProblems = (
       code: "UserFunctionInVirtualColumn",
       message: `${call} in ${place} calls ${names(found)}: PostgreSQL does not accept a user-defined function in a virtual generated column`,
     });
+  } else if (position === "partition key") {
+    if (found.some((item) => !item.immutable)) {
+      problems.push({
+        code: "IncompatibleChange",
+        message: `${call} in ${place}: functions in partition key expression must be marked IMMUTABLE`,
+      });
+    }
   } else if (
     position === "generated" ||
     position === "index expression" ||

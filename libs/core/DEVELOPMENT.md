@@ -69,6 +69,13 @@ and an optional typed `owner { table, column }`.
   after renames) and `SequenceRenamed`. Core emits a rename without a decision when exactly one
   removed and one added sequence share a namespace and an owner after renames; the definition may
   change too. Unowned sequences and ambiguous groups stay a drop and a create.
+- Table rename candidates: a removed table's `candidates` are the added tables of its catalog, a bare name in its own schema and `schema.name` in another (`candidateName` in `decisions.ts`; a candidate is resolved by comparing strings with the added tables' candidate names, never split at a dot, and a string two added tables produce is left out). `TableRenamed` may then have different schemas in `before` and `after`; dialects must lower that (ADR 0056 amendment). Owned sequences of a table that moves schema pair as `SequenceRenamed` (`diffSequences` groups a removed sequence by its owner's new namespace).
+- `TableOptionsChanged` (`before` and `after` option maps, `diff.ts`) is lowered by the dialect, not by
+  core: PostgreSQL lowers each property key to `ALTER TABLE` actions (`propertyChanges` in
+  `migration/table-properties.ts`) and refuses a key a PostgreSQL table does not have with
+  `UnsupportedTableOption` ("Table t has option k, which a PostgreSQL table does not have; remove the
+  option or use a table property (…)", `optionDiagnostics` in `migration/lower.ts`), for created and
+  changed tables alike. MySQL and DuckDB keep refusing every table option by name.
 - Table and column renames exist only after `resolveMigrationDecisions`. `diffDatabases` therefore
   compares owners without renames, and `resolveMigrationDecisions` recomputes the sequence changes
   with `diffSequences(before, after, sequenceRenames(changes))`.
@@ -337,7 +344,7 @@ Decided by [ADR 0055](../../docs/adr/0055-model-coverage.md) Decision 2.
   with `toDatabaseSchema` then `toDataFlow`, as the CLI chain does. It returns a `ProbeReplay`:
   `SetupUnparsed`, `ProbeUnparsed`, `SetupFailed` (diagnostics of a setup statement) or `Replayed`
   (the other diagnostics, or the probe's flows). Diagnostics are in replay order.
-- `replayProbe(dialect, setup, probe, { oneDocument: true })` is for a setup that leaves a transaction open ([Decision 2.2](../../docs/adr/0055-model-coverage.md)): it replays the setup alone (`SetupFailed` on a diagnostic), then setup and probe as one document, whose diagnostics are all the probe's and whose flows are those of statements the setup alone does not produce.
+- `replayProbe(dialect, setup, probe, { oneDocument: true })` is for a setup that leaves a transaction open ([Decision 2.2](../../docs/adr/0055-model-coverage.md)): it replays the setup alone (`SetupFailed` on a diagnostic), then setup and probe as one document, whose diagnostics are all the probe's and whose flows are those with a statement index at or after the setup's statement count (the last statement index of the setup's own flows plus one; every statement has a flow). Flows carry document 1 in normal mode and the single document 0 in this mode (`ProbeReplay.flows`).
 - Used by `apps/syntax-coverage`. It adds no dialect behaviour and does not change the CLI.
 
 ### Compact result

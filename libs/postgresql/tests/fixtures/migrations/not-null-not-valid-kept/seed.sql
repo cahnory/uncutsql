@@ -1,0 +1,2 @@
+INSERT INTO t (id, b) VALUES (1, NULL);
+INSERT INTO t (id, b) VALUES (2, 5);

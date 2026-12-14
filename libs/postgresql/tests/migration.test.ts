@@ -32,7 +32,14 @@ import type { MigrationDiagnosticCode, MigrationPlan } from "../src/index.ts";
 import { castable, casts, lossless } from "../src/migration/casts.ts";
 import { viewReferences } from "../src/migration/lower.ts";
 import { typeConversion } from "../src/migration/type-change.ts";
-import { caseModel, caseResolutions, modelOf, script, upMigration } from "./workflow.ts";
+import {
+  caseModel,
+  caseResolutions,
+  downMigration,
+  modelOf,
+  script,
+  upMigration,
+} from "./workflow.ts";
 import type { Resolutions } from "./workflow.ts";
 
 const unsupported = new URL("./fixtures/migrations/unsupported/", import.meta.url);
@@ -123,6 +130,7 @@ const diagnosticCodes: { readonly [Code in MigrationDiagnosticCode]: true } = {
   SequenceOwnerSchema: true,
   TemporaryNameCollision: true,
   TemporaryNameTooLong: true,
+  UnreproducibleTriggerState: true,
   UnresolvedReference: true,
   UnresolvedTypeChange: true,
   UnsatisfiableOrder: true,
@@ -151,6 +159,9 @@ const directCodes: readonly MigrationDiagnosticCode[] = [
   "SequenceOwnerNotTable",
   "TemporaryNameCollision",
   "TemporaryNameTooLong",
+  // Diff refuses states that static SQL cannot reproduce (PGT-04-7); `fromDatabaseSchema`
+  // refuses them with its message (`trigger-state.test.ts`).
+  "UnreproducibleTriggerState",
   "UnresolvedTypeChange",
   "UnsatisfiableOrder",
 ];
@@ -2069,4 +2080,594 @@ test("the published codecs are the grammar's own", () => {
   assert.equal(columnDefinition, grammar.columnDefinition);
   assert.equal(tableConstraint, grammar.tableConstraint);
   assert.equal(typeName, grammar.typeName);
+});
+
+// ---------------------------------------------------------------------------
+// Table properties (ADR 0056 Decision 2.4).
+
+const propertyStatements = (beforeSql: string, afterSql: string): readonly string[] =>
+  statements(sqlOf(beforeSql, afterSql));
+
+test("a new table writes its storage clauses in CREATE TABLE and its owner after its indexes", () => {
+  const text = sqlOf(
+    "",
+    `CREATE UNLOGGED TABLE t (a integer NOT NULL) USING columnar WITH (fillfactor = 70) TABLESPACE fast;
+     CREATE UNIQUE INDEX t_a ON t (a);
+     ALTER TABLE t OWNER TO alice;
+     ALTER TABLE t REPLICA IDENTITY USING INDEX t_a;
+     ALTER TABLE t CLUSTER ON t_a`,
+  );
+  const lines = statements(text);
+  assert.match(lines[0]!, /^CREATE UNLOGGED TABLE public\.t \(/);
+  assert.match(lines[0]!, /\) USING columnar WITH \(fillfactor = 70\) TABLESPACE fast;$/);
+  assertOrder(text, [
+    "CREATE UNIQUE INDEX t_a",
+    "ALTER TABLE public.t OWNER TO alice",
+    "ALTER TABLE public.t CLUSTER ON t_a",
+    "ALTER TABLE public.t REPLICA IDENTITY USING INDEX t_a",
+  ]);
+});
+
+test("a changed table lowers each property to its action, and a removed one to the default", () => {
+  const before = `CREATE UNLOGGED TABLE t (a integer) USING columnar WITH (fillfactor = 70, toast.autovacuum_enabled = false) TABLESPACE fast;
+     ALTER TABLE t OWNER TO alice`;
+  assert.deepEqual(propertyStatements("CREATE TABLE t (a integer)", before), [
+    "ALTER TABLE public.t SET UNLOGGED;",
+    "ALTER TABLE public.t SET ACCESS METHOD columnar;",
+    "ALTER TABLE public.t SET (fillfactor = 70, toast.autovacuum_enabled = false);",
+    "ALTER TABLE public.t SET TABLESPACE fast;",
+    "ALTER TABLE public.t OWNER TO alice;",
+  ]);
+  assert.deepEqual(propertyStatements(before, "CREATE TABLE t (a integer)"), [
+    "ALTER TABLE public.t SET LOGGED;",
+    "ALTER TABLE public.t SET ACCESS METHOD DEFAULT;",
+    "ALTER TABLE public.t RESET (fillfactor, toast.autovacuum_enabled);",
+    "ALTER TABLE public.t SET TABLESPACE pg_default;",
+    "ALTER TABLE public.t OWNER TO CURRENT_USER;",
+  ]);
+});
+
+test("parameters added and removed together are one SET and one RESET", () => {
+  assert.deepEqual(
+    propertyStatements(
+      "CREATE TABLE t (a integer) WITH (fillfactor = 70, autovacuum_enabled = false)",
+      "CREATE TABLE t (a integer) WITH (fillfactor = 80, toast_tuple_target = 4096)",
+    ),
+    [
+      "ALTER TABLE public.t SET (fillfactor = 80, toast_tuple_target = 4096);",
+      "ALTER TABLE public.t RESET (autovacuum_enabled);",
+    ],
+  );
+});
+
+test("a foreign key from a table that becomes logged waits for the table it references", () => {
+  const unlogged = `CREATE UNLOGGED TABLE p (id integer PRIMARY KEY);
+     CREATE UNLOGGED TABLE c (id integer PRIMARY KEY, p integer REFERENCES p)`;
+  const logged = `CREATE TABLE p (id integer PRIMARY KEY);
+     CREATE TABLE c (id integer PRIMARY KEY, p integer REFERENCES p)`;
+  assert.deepEqual(propertyStatements(unlogged, logged), [
+    "ALTER TABLE public.p SET LOGGED;",
+    "ALTER TABLE public.c SET LOGGED;",
+  ]);
+  assert.deepEqual(propertyStatements(logged, unlogged), [
+    "ALTER TABLE public.c SET UNLOGGED;",
+    "ALTER TABLE public.p SET UNLOGGED;",
+  ]);
+});
+
+test("an index rebuilt under its name is followed by the properties that name it, options unchanged", () => {
+  const before = `CREATE TABLE t (a int NOT NULL, b int NOT NULL);
+     CREATE UNIQUE INDEX t_k ON t (a);
+     CREATE INDEX t_c ON t (a);
+     ALTER TABLE t REPLICA IDENTITY USING INDEX t_k;
+     ALTER TABLE t CLUSTER ON t_c`;
+  const after = before.replaceAll("(a)", "(b)");
+  const text = sqlOf(before, after);
+  assertOrder(text, [
+    "CREATE UNIQUE INDEX t_k",
+    "CREATE INDEX t_c",
+    "ALTER TABLE public.t REPLICA IDENTITY USING INDEX t_k",
+    "ALTER TABLE public.t CLUSTER ON t_c",
+  ]);
+});
+
+test("an unchanged replica identity index is not written again when another property changes", () => {
+  const before = `CREATE TABLE t (a int NOT NULL, b int NOT NULL) WITH (fillfactor = 70);
+     CREATE UNIQUE INDEX t_k ON t (a);
+     ALTER TABLE t REPLICA IDENTITY USING INDEX t_k`;
+  const after = before.replace("fillfactor = 70", "fillfactor = 80");
+  assert.deepEqual(propertyStatements(before, after), [
+    "ALTER TABLE public.t SET (fillfactor = 80);",
+  ]);
+});
+
+test("an unknown table option is refused with its key", () => {
+  const before = modelOf("CREATE TABLE t (a integer)");
+  const after = {
+    ...before,
+    tables: before.tables.map((table) => ({ ...table, options: { "postgresql:engine": "x" } })),
+  };
+  const result = lower(upMigration(before, after), before, after);
+  assert.ok(Result.isFailure(result) && result.failure instanceof MigrationPlanError);
+  assert.deepEqual(
+    result.failure.diagnostics.map((item) => item.code),
+    ["UnsupportedTableOption"],
+  );
+  assert.match(result.failure.diagnostics[0]!.message, /option postgresql:engine, which a /);
+});
+
+test("a new column writes storage and compression inline and the rest as ALTER COLUMN", () => {
+  assert.deepEqual(
+    propertyStatements(
+      "CREATE TABLE t (a integer)",
+      `CREATE TABLE t (a integer, b text STORAGE EXTERNAL COMPRESSION pglz, c integer);
+       ALTER TABLE t ALTER b SET STATISTICS 500;
+       ALTER TABLE t ALTER c SET (n_distinct = 5)`,
+    ),
+    [
+      "ALTER TABLE public.t ADD COLUMN b TEXT STORAGE EXTERNAL COMPRESSION pglz;",
+      "ALTER TABLE public.t ADD COLUMN c INTEGER;",
+      "ALTER TABLE public.t ALTER COLUMN b SET STATISTICS 500;",
+      "ALTER TABLE public.t ALTER COLUMN c SET (n_distinct = 5);",
+    ],
+  );
+  const created = propertyStatements(
+    "",
+    "CREATE TABLE t (b text STORAGE MAIN); ALTER TABLE t ALTER b SET STATISTICS 7",
+  );
+  assert.match(created[0]!, /b TEXT STORAGE MAIN/);
+  assert.equal(created[1], "ALTER TABLE public.t ALTER COLUMN b SET STATISTICS 7;");
+});
+
+test("changed column properties are ALTER COLUMN actions, DEFAULT when removed", () => {
+  const set = `CREATE TABLE t (a text STORAGE EXTERNAL COMPRESSION pglz);
+     ALTER TABLE t ALTER a SET STATISTICS 100;
+     ALTER TABLE t ALTER a SET (n_distinct = 5)`;
+  const none = "CREATE TABLE t (a text)";
+  assert.deepEqual(propertyStatements(none, set), [
+    "ALTER TABLE public.t ALTER COLUMN a SET STORAGE EXTERNAL;",
+    "ALTER TABLE public.t ALTER COLUMN a SET COMPRESSION pglz;",
+    "ALTER TABLE public.t ALTER COLUMN a SET STATISTICS 100;",
+    "ALTER TABLE public.t ALTER COLUMN a SET (n_distinct = 5);",
+  ]);
+  assert.deepEqual(propertyStatements(set, none), [
+    "ALTER TABLE public.t ALTER COLUMN a SET STORAGE DEFAULT;",
+    "ALTER TABLE public.t ALTER COLUMN a SET COMPRESSION DEFAULT;",
+    "ALTER TABLE public.t ALTER COLUMN a SET STATISTICS DEFAULT;",
+    "ALTER TABLE public.t ALTER COLUMN a RESET (n_distinct);",
+  ]);
+  assert.deepEqual(
+    propertyStatements(
+      set,
+      `CREATE TABLE t (a text STORAGE MAIN COMPRESSION pglz);
+       ALTER TABLE t ALTER a SET STATISTICS 100;
+       ALTER TABLE t ALTER a SET (n_distinct_inherited = 6)`,
+    ),
+    [
+      "ALTER TABLE public.t ALTER COLUMN a SET STORAGE MAIN;",
+      "ALTER TABLE public.t ALTER COLUMN a SET (n_distinct_inherited = 6);",
+      "ALTER TABLE public.t ALTER COLUMN a RESET (n_distinct);",
+    ],
+  );
+});
+
+test("a retype writes the storage and compression again, but not the statistics", () => {
+  const lines = propertyStatements(
+    `CREATE TABLE t (a varchar(40) STORAGE EXTERNAL COMPRESSION pglz, b varchar(9) STORAGE MAIN);
+     ALTER TABLE t ALTER a SET STATISTICS 100`,
+    `CREATE TABLE t (a text STORAGE EXTERNAL COMPRESSION pglz, b text);
+     ALTER TABLE t ALTER a SET STATISTICS 100`,
+  );
+  assert.deepEqual(lines.slice(2), [
+    "ALTER TABLE public.t ALTER COLUMN a SET STORAGE EXTERNAL;",
+    "ALTER TABLE public.t ALTER COLUMN a SET COMPRESSION pglz;",
+  ]);
+  assert.match(lines[0]!, /ALTER COLUMN a TYPE TEXT/);
+});
+
+test("a column copied by a down's tail re-creation keeps its storage and compression", () => {
+  const withC = modelOf(
+    `CREATE TABLE t (a integer, c integer, b text STORAGE EXTERNAL COMPRESSION pglz);
+     ALTER TABLE t ALTER b SET (n_distinct = 3)`,
+  );
+  const without = modelOf(
+    `CREATE TABLE t (a integer, b text STORAGE EXTERNAL COMPRESSION pglz);
+     ALTER TABLE t ALTER b SET (n_distinct = 3)`,
+  );
+  const down = downMigration(upMigration(withC, without, { "public.t.c": { action: "migrate" } }));
+  assert.ok(typeof down !== "string", String(down));
+  const text = Effect.runSync(script(down, without, withC));
+  assert.match(text, /ADD COLUMN b TEXT STORAGE EXTERNAL COMPRESSION pglz/);
+  assert.match(text, /-- Contract\nALTER TABLE public.t ALTER COLUMN b SET \(n_distinct = 3\);/);
+});
+
+// ADR 0056 Decision 2.4: changed index properties are written with `ALTER INDEX`, never a rebuild.
+
+test("a change besides the index properties still rebuilds the index", () => {
+  const text = sqlOf(
+    `CREATE TABLE t (a integer, b integer); CREATE INDEX i ON t (a) WITH (fillfactor = 70)`,
+    `CREATE TABLE t (a integer, b integer); CREATE INDEX i ON t (b) WITH (fillfactor = 90)`,
+  );
+  assert.match(text, /DROP INDEX public.i;/);
+  assert.match(text, /CREATE INDEX i ON public.t \(b\) WITH \(fillfactor = '90'\);/);
+  assert.doesNotMatch(text, /ALTER INDEX/);
+});
+
+test("the statistics and dependencies of a new table's indexes and keys follow them", () => {
+  const text = sqlOf(
+    `CREATE EXTENSION pg_trgm`,
+    `CREATE EXTENSION pg_trgm;
+     CREATE TABLE t (a integer, b text, CONSTRAINT t_a_key UNIQUE (a));
+     CREATE INDEX i ON t (a, lower(b));
+     ALTER INDEX i ALTER COLUMN 2 SET STATISTICS 90;
+     ALTER INDEX i DEPENDS ON EXTENSION pg_trgm;
+     ALTER INDEX t_a_key DEPENDS ON EXTENSION pg_trgm`,
+  );
+  assertOrder(text, [
+    "CREATE INDEX i ",
+    "ALTER INDEX public.i ALTER COLUMN 2 SET STATISTICS 90",
+    "ALTER INDEX public.i DEPENDS ON EXTENSION pg_trgm",
+  ]);
+  assert.match(text, /ALTER INDEX public.t_a_key DEPENDS ON EXTENSION pg_trgm;/);
+});
+
+test("a dependency is removed before its extension is dropped", () => {
+  const text = sqlOf(
+    `CREATE EXTENSION pg_trgm; CREATE TABLE t (a text); CREATE INDEX i ON t (a);
+     ALTER INDEX i DEPENDS ON EXTENSION pg_trgm`,
+    `CREATE TABLE t (a text); CREATE INDEX i ON t (a)`,
+  );
+  assertOrder(text, ["ALTER INDEX public.i NO DEPENDS ON EXTENSION pg_trgm", "DROP EXTENSION"]);
+});
+
+test("a rebuilt index gets its statistics and dependencies again", () => {
+  const text = sqlOf(
+    `CREATE EXTENSION pg_trgm; CREATE TABLE t (a text, b text); CREATE INDEX i ON t (lower(a))`,
+    `CREATE EXTENSION pg_trgm; CREATE TABLE t (a text, b text); CREATE INDEX i ON t (lower(b));
+     ALTER INDEX i ALTER COLUMN 1 SET STATISTICS 70; ALTER INDEX i DEPENDS ON EXTENSION pg_trgm`,
+  );
+  assertOrder(text, [
+    "DROP INDEX public.i",
+    "CREATE INDEX i ",
+    "ALTER INDEX public.i ALTER COLUMN 1 SET STATISTICS 70",
+    "ALTER INDEX public.i DEPENDS ON EXTENSION pg_trgm",
+  ]);
+});
+
+const retypeSetup = (type: string, statistics: number, extra = "") =>
+  `CREATE EXTENSION pg_trgm; CREATE TABLE t (a ${type}, b text${extra});
+   CREATE INDEX i ON t (a, lower(b)); ALTER INDEX i ALTER COLUMN 2 SET STATISTICS ${statistics};
+   ALTER INDEX i DEPENDS ON EXTENSION pg_trgm;`;
+
+test("a retype writes the statistics and dependencies of the rebuilt index again, once", () => {
+  const text = sqlOf(retypeSetup("integer", 90), retypeSetup("bigint", 90));
+  assertOrder(text, [
+    "ALTER TABLE public.t ALTER COLUMN a TYPE BIGINT",
+    "ALTER INDEX public.i ALTER COLUMN 2 SET STATISTICS 90",
+    "ALTER INDEX public.i DEPENDS ON EXTENSION pg_trgm",
+  ]);
+  assert.equal(text.split("SET STATISTICS").length, 2);
+  assert.equal(text.split("DEPENDS ON EXTENSION").length, 2);
+});
+
+test("a retype and a changed statistics target write one SET STATISTICS", () => {
+  const text = sqlOf(retypeSetup("integer", 90), retypeSetup("bigint", 120));
+  assert.equal(text.split("SET STATISTICS 120").length, 2);
+  assert.equal(text.split("SET STATISTICS").length, 2);
+  assert.equal(text.split("DEPENDS ON EXTENSION").length, 2);
+});
+
+test("a retype writes the dependency of a kept key again", () => {
+  const key = (type: string) =>
+    `CREATE EXTENSION pg_trgm; CREATE TABLE t (a ${type}, CONSTRAINT t_a_key UNIQUE (a));
+     ALTER INDEX t_a_key DEPENDS ON EXTENSION pg_trgm`;
+  const text = sqlOf(key("integer"), key("bigint"));
+  assertOrder(text, [
+    "ALTER TABLE public.t ALTER COLUMN a TYPE BIGINT",
+    "ALTER INDEX public.t_a_key DEPENDS ON EXTENSION pg_trgm",
+  ]);
+});
+
+test("a retype of a column the index does not use writes no ALTER INDEX", () => {
+  const text = sqlOf(
+    retypeSetup("integer", 90, ", c integer"),
+    retypeSetup("integer", 90, ", c bigint"),
+  );
+  assert.match(text, /ALTER COLUMN c TYPE BIGINT/);
+  assert.doesNotMatch(text, /ALTER INDEX/);
+});
+
+test("a changed tablespace of an index or a key is SET TABLESPACE, and removing it is pg_default", () => {
+  const text = sqlOf(
+    `CREATE TABLE t (a integer, CONSTRAINT t_a_key UNIQUE (a) USING INDEX TABLESPACE ts1);
+     CREATE INDEX i ON t (a) TABLESPACE ts1`,
+    `CREATE TABLE t (a integer, CONSTRAINT t_a_key UNIQUE (a) USING INDEX TABLESPACE ts2);
+     CREATE INDEX i ON t (a)`,
+  );
+  assert.deepEqual(statements(text), [
+    "ALTER INDEX public.t_a_key SET TABLESPACE ts2;",
+    "ALTER INDEX public.i SET TABLESPACE pg_default;",
+  ]);
+});
+
+test("validity, enforcement, deferrability and NO INHERIT change in place; a valid constraint becomes not valid by drop and add", () => {
+  const parent = "CREATE TABLE p (id integer PRIMARY KEY); ";
+  const child = "CREATE TABLE c (a integer, n integer); ";
+  const fk = (clause: string) =>
+    `ALTER TABLE c ADD CONSTRAINT c_a_fkey FOREIGN KEY (a) REFERENCES p (id) ${clause};`;
+  assert.deepEqual(statements(sqlOf(parent + child + fk("NOT VALID"), parent + child + fk(""))), [
+    "ALTER TABLE public.c VALIDATE CONSTRAINT c_a_fkey;",
+  ]);
+  assert.deepEqual(statements(sqlOf(parent + child + fk(""), parent + child + fk("NOT VALID"))), [
+    "ALTER TABLE public.c DROP CONSTRAINT c_a_fkey;",
+    "ALTER TABLE public.c ADD CONSTRAINT c_a_fkey FOREIGN KEY (a) REFERENCES public.p (id) NOT VALID;",
+  ]);
+  assert.deepEqual(
+    statements(sqlOf(parent + child + fk("NOT ENFORCED"), parent + child + fk("DEFERRABLE"))),
+    ["ALTER TABLE public.c ALTER CONSTRAINT c_a_fkey DEFERRABLE INITIALLY IMMEDIATE ENFORCED;"],
+  );
+  // A CHECK cannot change its enforcement in place.
+  const check = (clause: string) =>
+    `ALTER TABLE c ADD CONSTRAINT c_n_check CHECK (n > 0) ${clause};`;
+  assert.deepEqual(
+    statements(sqlOf(parent + child + check("NOT ENFORCED"), parent + child + check(""))),
+    [
+      "ALTER TABLE public.c DROP CONSTRAINT c_n_check;",
+      "ALTER TABLE public.c ADD CONSTRAINT c_n_check CHECK (n > 0);",
+    ],
+  );
+});
+
+test("an added NOT NULL with NOT VALID or NO INHERIT is ADD CONSTRAINT and warns only when it is validated", () => {
+  const before = "CREATE TABLE t (id integer, b integer);";
+  const notValid = `${before} ALTER TABLE t ADD CONSTRAINT t_b_not_null NOT NULL b NOT VALID;`;
+  const kept = sqlOf(before, notValid);
+  assert.deepEqual(statements(kept), ["ALTER TABLE public.t ADD NOT NULL b NOT VALID;"]);
+  assert.doesNotMatch(kept, /WARNING/);
+  const plain = sqlOf(before, "CREATE TABLE t (id integer, b integer NOT NULL);");
+  assert.deepEqual(statements(plain), ["ALTER TABLE public.t ALTER COLUMN b SET NOT NULL;"]);
+  assert.match(plain, /WARNING/);
+  assert.deepEqual(
+    statements(sqlOf(before, "CREATE TABLE t (id integer, b integer NOT NULL NO INHERIT);")),
+    ["ALTER TABLE public.t ADD NOT NULL b NO INHERIT;"],
+  );
+  assert.deepEqual(
+    statements(
+      sqlOf(
+        "CREATE TABLE t (id integer);",
+        "CREATE TABLE t (id integer, c integer); ALTER TABLE t ADD CONSTRAINT t_c_not_null NOT NULL c NOT VALID;",
+      ),
+    ),
+    [
+      "ALTER TABLE public.t ADD COLUMN c INTEGER;",
+      "ALTER TABLE public.t ADD NOT NULL c NOT VALID;",
+    ],
+  );
+});
+
+test("sequences: an unlogged created sequence is CREATE SEQUENCE then SET UNLOGGED", () => {
+  assert.deepEqual(statements(sqlOf("", "CREATE SEQUENCE s; ALTER SEQUENCE s SET UNLOGGED")), [
+    "CREATE SEQUENCE public.s AS BIGINT;",
+    "ALTER SEQUENCE public.s SET UNLOGGED;",
+  ]);
+});
+
+test("sequences: a standalone sequence changes persistence in place, up and down", () => {
+  const [logged, unlogged] = [
+    "CREATE SEQUENCE s",
+    "CREATE SEQUENCE s; ALTER SEQUENCE s SET UNLOGGED",
+  ];
+  assert.deepEqual(statements(sqlOf(logged, unlogged)), ["ALTER SEQUENCE public.s SET UNLOGGED;"]);
+  assert.deepEqual(statements(sqlOf(unlogged, logged)), ["ALTER SEQUENCE public.s SET LOGGED;"]);
+});
+
+test("sequences: a sequence that moves schema keeps its persistence as drop and create", () => {
+  const schemas = "CREATE SCHEMA a; CREATE SCHEMA b;";
+  const [beforeSql, afterSql] = [
+    `${schemas} CREATE SEQUENCE a.s`,
+    `${schemas} CREATE SEQUENCE b.s; ALTER SEQUENCE b.s SET UNLOGGED`,
+  ];
+  assert.deepEqual(statements(sqlOf(beforeSql, afterSql)), [
+    "DROP SEQUENCE a.s RESTRICT;",
+    "CREATE SEQUENCE b.s AS BIGINT;",
+    "ALTER SEQUENCE b.s SET UNLOGGED;",
+  ]);
+  assert.ok(planOf(beforeSql, afterSql).warnings.some((item) => item.code === "SequenceDataLoss"));
+});
+
+test("identity: a persistence the table statement gives is not written again", () => {
+  const identity = (table: string, option = "") =>
+    `${table} t (id integer GENERATED ALWAYS AS IDENTITY${option})`;
+  // The table becomes unlogged and takes its identity along: nothing more to write.
+  assert.deepEqual(statements(sqlOf(identity("CREATE TABLE"), identity("CREATE UNLOGGED TABLE"))), [
+    "ALTER TABLE public.t SET UNLOGGED;",
+  ]);
+  // The identity stays logged while its table becomes unlogged.
+  assert.deepEqual(
+    statements(sqlOf(identity("CREATE TABLE"), identity("CREATE UNLOGGED TABLE", " (LOGGED)"))),
+    ["ALTER TABLE public.t SET UNLOGGED;", "ALTER SEQUENCE public.t_id_seq SET LOGGED;"],
+  );
+  // An identity changes in place; the table is untouched.
+  assert.deepEqual(
+    statements(sqlOf(identity("CREATE TABLE"), identity("CREATE TABLE", " (UNLOGGED)"))),
+    ["ALTER SEQUENCE public.t_id_seq SET UNLOGGED;"],
+  );
+  assert.deepEqual(
+    statements(sqlOf(identity("CREATE TABLE", " (UNLOGGED)"), identity("CREATE TABLE"))),
+    ["ALTER SEQUENCE public.t_id_seq SET LOGGED;"],
+  );
+  // A table that becomes logged with an identity that stays unlogged.
+  assert.deepEqual(
+    statements(sqlOf(identity("CREATE UNLOGGED TABLE"), identity("CREATE TABLE", " (UNLOGGED)"))),
+    ["ALTER TABLE public.t SET LOGGED;", "ALTER SEQUENCE public.t_id_seq SET UNLOGGED;"],
+  );
+});
+
+test("identity: an added identity writes its persistence in its options", () => {
+  assert.deepEqual(
+    statements(
+      sqlOf(
+        "CREATE TABLE t (a integer)",
+        "CREATE TABLE t (a integer, id integer GENERATED ALWAYS AS IDENTITY (UNLOGGED))",
+      ),
+    ),
+    [
+      "ALTER TABLE public.t ADD COLUMN id INTEGER GENERATED ALWAYS AS IDENTITY (UNLOGGED) CONSTRAINT t_id_not_null NOT NULL;",
+    ],
+  );
+  // The column is added before the table changes, so its sequence follows the table afterwards.
+  assert.deepEqual(
+    statements(
+      sqlOf(
+        "CREATE TABLE t (a integer)",
+        "CREATE UNLOGGED TABLE t (a integer, id integer GENERATED ALWAYS AS IDENTITY (LOGGED))",
+      ),
+    ),
+    [
+      "ALTER TABLE public.t ADD COLUMN id INTEGER GENERATED ALWAYS AS IDENTITY (LOGGED) CONSTRAINT t_id_not_null NOT NULL;",
+      "ALTER TABLE public.t SET UNLOGGED;",
+      "ALTER SEQUENCE public.t_id_seq SET LOGGED;",
+    ],
+  );
+});
+
+test("sequences: a serial column follows its table's persistence", () => {
+  const serial = (table: string) => `${table} t (id serial)`;
+  assert.deepEqual(statements(sqlOf(serial("CREATE TABLE"), serial("CREATE UNLOGGED TABLE"))), [
+    "ALTER TABLE public.t SET UNLOGGED;",
+  ]);
+  // The sequence stays unlogged when its table becomes logged.
+  assert.deepEqual(
+    statements(
+      sqlOf(
+        serial("CREATE UNLOGGED TABLE"),
+        `${serial("CREATE TABLE")}; ALTER SEQUENCE t_id_seq SET UNLOGGED`,
+      ),
+    ),
+    ["ALTER TABLE public.t SET LOGGED;", "ALTER SEQUENCE public.t_id_seq SET UNLOGGED;"],
+  );
+});
+
+// ---------------------------------------------------------------------------
+// Inheritance (ADR 0056 Decisions 6.5 and 6.7).
+
+const refusalsOf = (beforeSql: string, afterSql: string) => {
+  const before = modelOf(beforeSql);
+  const after = modelOf(afterSql);
+  const result = lower(upMigration(before, after), before, after);
+  assert.ok(Result.isFailure(result) && result.failure instanceof MigrationPlanError);
+  return result.failure.diagnostics;
+};
+
+test("an inherited change is written on the parent only, a child's own additions first", () => {
+  const before = "CREATE TABLE p (a integer); CREATE TABLE c () INHERITS (p)";
+  // The parent's new column reaches the child: one statement.
+  assert.deepEqual(
+    statements(
+      sqlOf(before, "CREATE TABLE p (a integer, x integer); CREATE TABLE c () INHERITS (p)"),
+    ),
+    ["ALTER TABLE public.p ADD COLUMN x INTEGER;"],
+  );
+  // A child that declares the column too adds it before the parent does, so that PostgreSQL merges.
+  assert.deepEqual(
+    statements(
+      sqlOf(
+        before,
+        "CREATE TABLE p (a integer, x integer); CREATE TABLE c (x integer) INHERITS (p)",
+      ),
+    ),
+    ["ALTER TABLE public.c ADD COLUMN x INTEGER;", "ALTER TABLE public.p ADD COLUMN x INTEGER;"],
+  );
+});
+
+test("a created child is written after its parent, up and down", () => {
+  const schema = "CREATE TABLE c (a integer); CREATE TABLE p (a integer); ALTER TABLE c INHERIT p";
+  const text = sqlOf("", schema);
+  assert.ok(text.indexOf("CREATE TABLE public.p") < text.indexOf("CREATE TABLE public.c"), text);
+  assert.match(text, /CREATE TABLE public\.c \([\s\S]*\) INHERITS \(public\.p\);/);
+  // The down of dropping the whole schema re-creates it, so it goes through the same lowering.
+  const drop = upMigration(modelOf(schema), modelOf(""), {
+    "public.c": { action: "migrate" },
+    "public.p": { action: "migrate" },
+  });
+  const down = downMigration(drop);
+  assert.ok(typeof down !== "string", String(down));
+  const downText = Effect.runSync(script(down, modelOf(""), modelOf(schema)));
+  assert.ok(
+    downText.indexOf("CREATE TABLE public.p") < downText.indexOf("CREATE TABLE public.c"),
+    downText,
+  );
+});
+
+test("NO INHERIT and INHERIT start at the first parent that differs, the child's columns first", () => {
+  const parents =
+    "CREATE TABLE p (a integer); CREATE TABLE q (a integer); CREATE TABLE r (a integer);";
+  const child = (list: string) => `${parents} CREATE TABLE c (a integer) INHERITS (${list})`;
+  assert.deepEqual(statements(sqlOf(child("p, q"), child("p, r"))), [
+    "ALTER TABLE public.c NO INHERIT public.q;",
+    "ALTER TABLE public.c INHERIT public.r;",
+  ]);
+  assert.deepEqual(statements(sqlOf(child("p, q"), child("q, p"))), [
+    "ALTER TABLE public.c NO INHERIT public.p;",
+    "ALTER TABLE public.c NO INHERIT public.q;",
+    "ALTER TABLE public.c INHERIT public.q;",
+    "ALTER TABLE public.c INHERIT public.p;",
+  ]);
+  assert.deepEqual(
+    statements(
+      sqlOf(
+        "CREATE TABLE p (a integer, b integer); CREATE TABLE c (a integer)",
+        "CREATE TABLE p (a integer, b integer); CREATE TABLE c (a integer, b integer) INHERITS (p)",
+      ),
+    ),
+    ["ALTER TABLE public.c ADD COLUMN b INTEGER;", "ALTER TABLE public.c INHERIT public.p;"],
+  );
+});
+
+test("marks that NO INHERIT and INHERIT cannot reach are refused with the table, the column and the property", () => {
+  const table = { name: "c", schema: "public" };
+  // A local column never becomes inherited only again.
+  const local = refusalsOf(
+    "CREATE TABLE p (a integer); CREATE TABLE c (a integer) INHERITS (p)",
+    "CREATE TABLE p (a integer); CREATE TABLE c () INHERITS (p)",
+  );
+  assert.deepEqual(
+    local.map(({ code, column, table }) => ({ code, column, table })),
+    [{ code: "UnsupportedTableOption", column: "a", table }],
+  );
+  assert.match(
+    local[0]!.message,
+    /Table public\.c: column a is inherited only .*\(property local\)/,
+  );
+  // A column that INHERIT needs is added local, so the target cannot mark it inherited only.
+  const required = refusalsOf(
+    "CREATE TABLE p (a integer); CREATE TABLE c (a integer)",
+    "CREATE TABLE p (a integer); CREATE TABLE c () INHERITS (p)",
+  );
+  assert.deepEqual(
+    required.map(({ code, column }) => [code, column]),
+    [["UnsupportedTableOption", "a"]],
+  );
+  // A constraint is named too.
+  const check = refusalsOf(
+    "CREATE TABLE p (a integer, CONSTRAINT ok CHECK (a > 0)); CREATE TABLE c (a integer, CONSTRAINT ok CHECK (a > 0)) INHERITS (p)",
+    "CREATE TABLE p (a integer, CONSTRAINT ok CHECK (a > 0)); CREATE TABLE c (a integer) INHERITS (p)",
+  );
+  assert.ok(
+    check.some(
+      ({ code, message }) =>
+        code === "UnsupportedTableOption" && message.includes("check constraint ok"),
+    ),
+  );
+});
+
+test("a parent's column added before the child's own columns is refused as a position", () => {
+  const diagnostics = refusalsOf(
+    "CREATE TABLE p (a integer); CREATE TABLE c (z integer) INHERITS (p)",
+    "CREATE TABLE p (a integer, x integer); CREATE TABLE c (z integer) INHERITS (p)",
+  );
+  assert.deepEqual(
+    diagnostics.map(({ code }) => code),
+    ["UnsupportedColumnPosition"],
+  );
 });

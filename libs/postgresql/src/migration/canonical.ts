@@ -18,7 +18,7 @@ import type {
 } from "@uncutsql/core";
 import { compareCodePoints, isRecord, stringList } from "@uncutsql/core/utils";
 
-import { collateKind } from "../model/constraints.ts";
+import { collateKind, columnPropertyEntries } from "../model/constraints.ts";
 import { renameEnums } from "../model/enum-renames.ts";
 import type { EnumRenameMaps } from "../model/enum-renames.ts";
 import { createEnumStatements, orderEnums } from "../model/enums.ts";
@@ -26,7 +26,7 @@ import { extensionStatements, orderExtensions } from "../model/extensions/declar
 import { externalStatements } from "../model/externals.ts";
 import { functionSyntax } from "../model/functions.ts";
 import { defaultNamespace } from "../model/identity.ts";
-import { concurrentlyOption, includeOption } from "../model/indexes.ts";
+import { attachedToOption, concurrentlyOption, includeOption } from "../model/indexes.ts";
 import { namespaceStatement } from "../model/namespaces.ts";
 import {
   alterSequenceSyntax,
@@ -35,15 +35,28 @@ import {
   integerLimits,
   sequenceSyntax,
 } from "../model/sequences.ts";
+import { canonicalTableOptions, partitionByOption } from "../model/table-options.ts";
 import { tableStatements } from "../model/tables.ts";
+import {
+  actionTriggersKey,
+  checkTriggersKey,
+  internalStateKeys,
+  recheckTriggerKey,
+} from "../model/trigger-states.ts";
 import { triggerStatements } from "../model/triggers.ts";
 import { isMaterialized, materializedOption, viewSyntax } from "../model/views.ts";
 import {
   checkName,
+  excludeElements,
+  excludeName,
   foreignKeyName,
+  identitySequenceName,
+  identitySequenceNameOf,
   primaryKeyColumns,
   primaryKeyName,
   resolvedTableKey,
+  retarget,
+  sequenceNameProperty,
   uniqueName,
 } from "./names.ts";
 import { MigrationPlanError } from "./plan.ts";
@@ -57,7 +70,13 @@ const pick = (properties: Readonly<Properties>, keys: readonly string[]): Proper
   );
 
 const deferrabilityKeys = ["deferrable", "initially"];
-const actionKeys = ["match", "onDelete", "onUpdate"];
+/** The index clauses of a key: `INCLUDE` columns (renamed with the table), parameters and tablespace. */
+const keyIndexKeys = ["dependsOn", "include", "parameters", "tablespace"];
+/** Validity, enforcement and inheritability (ADR 0056 Decision 2.4). */
+const validityKeys = ["noInherit", "notEnforced", "notValid"];
+/** What a constraint has from its parents (ADR 0056 Decision 4.6). */
+const inheritanceKeys = ["inherited", "local"];
+const actionKeys = ["match", "onDelete", "onDeleteColumns", "onUpdate", "period"];
 
 const byIdentity = (left: TableIdentity, right: TableIdentity): number =>
   compareCodePoints(left.schema ?? defaultNamespace, right.schema ?? defaultNamespace) ||
@@ -135,7 +154,13 @@ const physicalSet = (
         referencedColumns: [...referencedColumns],
         schema: target.schema,
         table: target.name,
-        ...pick(properties, [...actionKeys, ...deferrabilityKeys]),
+        ...pick(properties, [
+          ...actionKeys,
+          ...deferrabilityKeys,
+          ...validityKeys,
+          checkTriggersKey,
+          actionTriggersKey,
+        ]),
       },
     };
   };
@@ -149,6 +174,8 @@ const physicalSet = (
           properties: {
             ...own(item, () => checkName(name, properties["expression"])),
             expression: properties["expression"]!,
+            ...pick(properties, validityKeys),
+            ...pick(properties, inheritanceKeys),
           },
         };
       case "PrimaryKey":
@@ -157,16 +184,48 @@ const physicalSet = (
           properties: {
             ...own(item, () => primaryKeyName(name)),
             columns: [...columns],
-            ...pick(properties, deferrabilityKeys),
+            ...pick(properties, [
+              "withoutOverlaps",
+              ...keyIndexKeys,
+              ...deferrabilityKeys,
+              recheckTriggerKey,
+            ]),
           },
         };
       case "Unique":
         return {
           kind: "Unique",
           properties: {
-            ...own(item, () => uniqueName(name, columns)),
+            ...own(item, () =>
+              uniqueName(name, [...columns, ...stringList(properties["include"])]),
+            ),
             columns: [...columns],
-            ...pick(properties, ["nulls", ...deferrabilityKeys]),
+            ...pick(properties, [
+              "nulls",
+              "withoutOverlaps",
+              ...keyIndexKeys,
+              ...deferrabilityKeys,
+              recheckTriggerKey,
+            ]),
+          },
+        };
+      case "Exclude":
+        return {
+          kind: "Exclude",
+          properties: {
+            ...own(item, () =>
+              excludeName(name, excludeElements(item), stringList(properties["include"]), (taken) =>
+                set.some((other) => other.properties["name"] === taken),
+              ),
+            ),
+            elements: properties["elements"]!,
+            ...pick(properties, [
+              "method",
+              "where",
+              ...keyIndexKeys,
+              ...deferrabilityKeys,
+              recheckTriggerKey,
+            ]),
           },
         };
       default:
@@ -220,8 +279,10 @@ export interface Renames extends EnumRenameMaps {
   readonly columns?: ReadonlyMap<string, ReadonlyMap<string, string>>;
   /** `tableKey` of the before sequence identity (with its schema) → after name, in the same schema. */
   readonly sequences?: ReadonlyMap<string, string>;
-  /** `tableKey` of the before identity (with its schema) → after name, in the same schema. */
-  readonly tables?: ReadonlyMap<string, string>;
+  /** `tableKey` of the sequence → the schema it moves to with its owner table (set by `applyRenames`). */
+  readonly sequenceSchemas?: ReadonlyMap<string, string>;
+  /** `tableKey` of the before identity (with its schema) → the identity after the rename. */
+  readonly tables?: ReadonlyMap<string, TableIdentity>;
 }
 
 /** A `nextval` default's sequence reference, renamed with the migration's sequence renames. */
@@ -237,12 +298,19 @@ const renameNextValue = (
   ) {
     return record;
   }
-  const target = renames.sequences?.get(
-    resolvedTableKey({ name: sequence["name"], schema: sequence["schema"] }),
-  );
-  return target === undefined
+  const key = resolvedTableKey({ name: sequence["name"], schema: sequence["schema"] });
+  const target = renames.sequences?.get(key);
+  const schema = renames.sequenceSchemas?.get(key);
+  return target === undefined && schema === undefined
     ? record
-    : { ...record, sequence: { ...(sequence as Properties), name: target } };
+    : {
+        ...record,
+        sequence: {
+          ...(sequence as Properties),
+          ...(target === undefined ? {} : { name: target }),
+          ...(schema === undefined ? {} : { schema }),
+        },
+      };
 };
 
 const noColumns: ReadonlyMap<string, string> = new Map();
@@ -284,7 +352,12 @@ export const renameExpression = (
       return {
         ...record,
         column: columns.get(record["column"]) ?? record["column"],
-        ...(qualifier === undefined || target === undefined ? {} : { table: target }),
+        ...(qualifier === undefined || target === undefined
+          ? {}
+          : {
+              table: target.name,
+              ...(record["schema"] === undefined ? {} : { schema: retarget(table, target).schema }),
+            }),
       };
     }
     return Object.fromEntries(Object.entries(record).map(([name, item]) => [name, visit(item)]));
@@ -301,18 +374,28 @@ const renameColumns = (
 const renameConstraint = (item: Constraint, table: TableIdentity, renames: Renames): Constraint => {
   const columns = renames.columns?.get(resolvedTableKey(table)) ?? noColumns;
   const properties: Properties = { ...item.properties };
-  for (const key of ["expression"]) {
+  for (const key of ["elements", "expression", "where"]) {
     if (properties[key] !== undefined) {
       properties[key] = renameExpression(properties[key], table, renames);
     }
   }
-  if (properties["columns"] !== undefined) {
-    properties["columns"] = renameColumns(properties["columns"], columns);
+  for (const listed of ["columns", "include", "onDeleteColumns"]) {
+    if (properties[listed] !== undefined) {
+      properties[listed] = renameColumns(properties[listed], columns);
+    }
+  }
+  if (typeof properties["withoutOverlaps"] === "string") {
+    properties["withoutOverlaps"] =
+      columns.get(properties["withoutOverlaps"]) ?? properties["withoutOverlaps"];
   }
   if (typeof properties["table"] === "string" && typeof properties["schema"] === "string") {
     const target = resolvedTableKey({ name: properties["table"], schema: properties["schema"] });
     const targetColumns = renames.columns?.get(target) ?? noColumns;
-    properties["table"] = renames.tables?.get(target) ?? properties["table"];
+    const moved = renames.tables?.get(target);
+    if (moved !== undefined) {
+      properties["table"] = moved.name;
+      properties["schema"] = moved.schema ?? defaultNamespace;
+    }
     if (typeof properties["column"] === "string") {
       properties["column"] = targetColumns.get(properties["column"]) ?? properties["column"];
     }
@@ -362,7 +445,7 @@ const renameIndex = (index: DatabaseIndex, table: TableIdentity, renames: Rename
 const renameTrigger = (trigger: DatabaseTrigger, renames: Renames): DatabaseTrigger => {
   const key = resolvedTableKey(trigger.target);
   const columns = renames.columns?.get(key) ?? noColumns;
-  const name = renames.tables?.get(key) ?? trigger.target.name;
+  const moved = renames.tables?.get(key);
   const visit = (node: SchemaValue): SchemaValue => {
     if (Array.isArray(node)) {
       return node.map(visit);
@@ -390,7 +473,7 @@ const renameTrigger = (trigger: DatabaseTrigger, renames: Renames): DatabaseTrig
         : { columns: renameColumns(definition["columns"], columns) }),
       ...(definition["when"] === undefined ? {} : { when: visit(definition["when"]) }),
     },
-    target: { ...trigger.target, name },
+    target: moved === undefined ? trigger.target : retarget(trigger.target, moved),
   };
 };
 
@@ -406,8 +489,23 @@ const renameTrigger = (trigger: DatabaseTrigger, renames: Renames): DatabaseTrig
  */
 export const applyRenames = (database: DatabaseSchema, renames: Renames): DatabaseSchema => {
   const model = renameEnums(database, renames);
-  return renameRelations(model, renames);
+  return renameRelations(model, { ...renames, sequenceSchemas: movedSequences(model, renames) });
 };
+
+/** The schema each sequence owned by a table that moves schema follows it to (AlterSequenceNamespaces). */
+const movedSequences = (model: DatabaseSchema, renames: Renames): ReadonlyMap<string, string> =>
+  new Map(
+    (model.sequences ?? []).flatMap((sequence) => {
+      const moved =
+        sequence.owner === undefined
+          ? undefined
+          : renames.tables?.get(resolvedTableKey(sequence.owner.table));
+      const schema = moved === undefined ? undefined : (moved.schema ?? defaultNamespace);
+      return schema === undefined || schema === (sequence.identity.schema ?? defaultNamespace)
+        ? []
+        : [[resolvedTableKey(sequence.identity), schema] as const];
+    }),
+  );
 
 const renameRelations = (model: DatabaseSchema, renames: Renames): DatabaseSchema => ({
   ...model,
@@ -418,21 +516,32 @@ const renameRelations = (model: DatabaseSchema, renames: Renames): DatabaseSchem
     ? {}
     : {
         sequences: model.sequences.map((sequence): DatabaseSequence => {
-          const name = renames.sequences?.get(resolvedTableKey(sequence.identity));
+          const sequenceKey = resolvedTableKey(sequence.identity);
+          const name = renames.sequences?.get(sequenceKey);
+          const schema = renames.sequenceSchemas?.get(sequenceKey);
           const owner = sequence.owner;
           const ownerKey = owner === undefined ? undefined : resolvedTableKey(owner.table);
           return {
             ...sequence,
-            ...(name === undefined ? {} : { identity: { ...sequence.identity, name }, name }),
+            ...(name === undefined && schema === undefined
+              ? {}
+              : {
+                  identity: {
+                    ...sequence.identity,
+                    ...(name === undefined ? {} : { name }),
+                    ...(schema === undefined ? {} : { schema }),
+                  },
+                  ...(name === undefined ? {} : { name }),
+                }),
             ...(owner === undefined || ownerKey === undefined
               ? {}
               : {
                   owner: {
                     column: renames.columns?.get(ownerKey)?.get(owner.column) ?? owner.column,
-                    table: {
-                      ...owner.table,
-                      name: renames.tables?.get(ownerKey) ?? owner.table.name,
-                    },
+                    table: (() => {
+                      const moved = renames.tables?.get(ownerKey);
+                      return moved === undefined ? owner.table : retarget(owner.table, moved);
+                    })(),
                   },
                 }),
           };
@@ -441,19 +550,39 @@ const renameRelations = (model: DatabaseSchema, renames: Renames): DatabaseSchem
   tables: model.tables.map((table): DatabaseTable => {
     const key = resolvedTableKey(table.identity);
     const columns = renames.columns?.get(key) ?? noColumns;
-    const name = renames.tables?.get(key) ?? table.name;
+    const moved = renames.tables?.get(key);
+    const identity = moved === undefined ? table.identity : retarget(table.identity, moved);
+    const name = identity.name;
     return {
       ...table,
-      columns: table.columns.map((column): DatabaseColumn => ({
-        ...column,
-        constraints: column.constraints.map((item) =>
-          renameConstraint(item, table.identity, renames),
-        ),
-        key: columns.get(column.key) ?? column.key,
-        name: columns.get(column.name) ?? column.name,
-      })),
+      columns: table.columns.map((column): DatabaseColumn => {
+        const columnName = columns.get(column.name) ?? column.name;
+        // PostgreSQL keeps the name of an identity's sequence under a new table or column name.
+        const kept = column.constraints.some((item) => item.kind === "Identity")
+          ? identitySequenceNameOf(table, column.name)
+          : undefined;
+        return {
+          ...column,
+          constraints: column.constraints.map((item) => {
+            const renamedItem = renameConstraint(item, table.identity, renames);
+            if (kept === undefined || item.kind !== "Identity") {
+              return renamedItem;
+            }
+            const { [sequenceNameProperty]: _record, ...rest } = renamedItem.properties;
+            return {
+              ...renamedItem,
+              properties:
+                kept === identitySequenceName(name, columnName)
+                  ? rest
+                  : { ...rest, [sequenceNameProperty]: kept },
+            };
+          }),
+          key: columns.get(column.key) ?? column.key,
+          name: columnName,
+        };
+      }),
       constraints: table.constraints.map((item) => renameConstraint(item, table.identity, renames)),
-      identity: { ...table.identity, name },
+      identity,
       ...(table.indexes === undefined
         ? {}
         : { indexes: table.indexes.map((index) => renameIndex(index, table.identity, renames)) }),
@@ -467,9 +596,23 @@ const withoutName = (item: Constraint): SchemaValue => {
   return { kind: item.kind, properties };
 };
 
-/** Whether two physical constraints have the same definition, whatever their names. */
+/** A constraint without its name and its trigger states, which `ENABLE | DISABLE TRIGGER` set. */
+const withoutStates = (item: Constraint): SchemaValue => {
+  const { properties } = withoutName(item) as { properties: Record<string, SchemaValue> };
+  return {
+    kind: item.kind,
+    properties: Object.fromEntries(
+      Object.entries(properties).filter(([key]) => !internalStateKeys.includes(key)),
+    ),
+  };
+};
+
+/**
+ * Whether two physical constraints have the same definition, whatever their names and trigger
+ * states: a state alone never rebuilds a constraint (ADR 0056 Decision 8.4).
+ */
 export const sameDefinition = (left: Constraint, right: Constraint): boolean =>
-  schemaValueEqual(withoutName(left), withoutName(right));
+  schemaValueEqual(withoutStates(left), withoutStates(right));
 
 /** The options of an index that are live state: all but the `CONCURRENTLY` opt-in (ADR 0030). */
 const liveOptions = (index: DatabaseIndex): NonNullable<DatabaseIndex["options"]> => {
@@ -484,9 +627,20 @@ const liveOptions = (index: DatabaseIndex): NonNullable<DatabaseIndex["options"]
  */
 export const sameIndexDefinition = (left: DatabaseIndex, right: DatabaseIndex): boolean =>
   schemaValueEqual(
-    { options: liveOptions(left), terms: left.terms, unique: left.unique, where: left.where },
-    { options: liveOptions(right), terms: right.terms, unique: right.unique, where: right.where },
+    { options: definitionOptions(left), terms: left.terms, unique: left.unique, where: left.where },
+    {
+      options: definitionOptions(right),
+      terms: right.terms,
+      unique: right.unique,
+      where: right.where,
+    },
   );
+
+/** The live options without the attachment to a parent index, which is not part of the definition. */
+const definitionOptions = (index: DatabaseIndex): NonNullable<DatabaseIndex["options"]> => {
+  const { [attachedToOption]: _attached, ...options } = liveOptions(index);
+  return options;
+};
 
 // ---------------------------------------------------------------------------
 // Canonical model (ADR 0004 Decision 5, "Live introspection", item 1).
@@ -507,6 +661,8 @@ const canonicalIdentity = (properties: Readonly<Properties>, dataType: SchemaVal
       "maxValue",
       "cache",
       "cycle",
+      "sequenceName",
+      "sequencePersistence",
     ]),
     isRecord(dataType) ? String(dataType["name"]) : "",
   );
@@ -564,7 +720,20 @@ const canonicalColumn = (column: DatabaseColumn, keyColumns: ReadonlySet<string>
     ...(collation === undefined || collation === "default"
       ? []
       : [{ kind: collateKind, properties: { collation } }]),
-    ...(notNull ? [{ kind: "NotNull", properties: {} }] : []),
+    ...columnPropertyEntries(constraints),
+    ...(notNull
+      ? [
+          {
+            kind: "NotNull",
+            properties: pick(find("NotNull")?.properties ?? {}, [
+              "inherited",
+              "local",
+              "noInherit",
+              "notValid",
+            ]),
+          },
+        ]
+      : []),
     ...(find("Default") === undefined ? [] : [{ kind: "Default", properties: {} }]),
     ...(identity === undefined
       ? []
@@ -627,6 +796,20 @@ const canonicalIndex = (index: DatabaseIndex): DatabaseIndex => ({
   where: index.where === null ? null : true,
 });
 
+/**
+ * The table options with each term of the partition key reduced as an index term is: the catalog
+ * deparses an expression in its own spelling (ADR 0056 Decision 5.11).
+ */
+const canonicalOptions = (
+  options: DatabaseTable["options"],
+): NonNullable<DatabaseTable["options"]> => {
+  const kept = canonicalTableOptions(options);
+  const key = kept[partitionByOption];
+  return isRecord(key) && Array.isArray(key["key"])
+    ? { ...kept, [partitionByOption]: { ...key, key: key["key"].map(canonicalTerm) } }
+    : kept;
+};
+
 const canonicalTable = (
   table: DatabaseTable,
   tables: ReadonlyMap<string, DatabaseTable>,
@@ -642,13 +825,21 @@ const canonicalTable = (
     columns: (table.columns ?? []).map((column) => canonicalColumn(column, keyColumns)),
     constraints: physicalSet(table, tables, diagnostics).map((item) =>
       item.kind === "Check"
-        ? { ...commentOf(item), kind: "Check", properties: { name: item.properties["name"]! } }
+        ? {
+            ...commentOf(item),
+            kind: "Check",
+            properties: {
+              name: item.properties["name"]!,
+              ...pick(item.properties, validityKeys),
+              ...pick(item.properties, inheritanceKeys),
+            },
+          }
         : item,
     ),
     identity,
     ...(indexes.length ? { indexes } : {}),
     name: table.name,
-    options: {},
+    options: canonicalOptions(table.options),
   };
 };
 
@@ -719,7 +910,7 @@ const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
  *   primary key or identity), `Default` (presence only), `Identity` (generation and options,
  *   without the type's defaults) and `Generated` (storage only);
  * - the physical constraint set as table constraints sorted by resolved name, with `Check`
- *   reduced to its name;
+ *   reduced to its name and validity keys;
  * - indexes sorted by name, each term reduced to its column or `{ expression: null }` with its
  *   order, nulls, collation and non-default operator class, `where` reduced to `true` or `null`,
  *   and non-empty options (the
@@ -790,7 +981,7 @@ export const canonicalDatabaseSchema = (
     );
     const sequences = (yield* Effect.forEach(model.sequences ?? [], (sequence) =>
       Effect.gen(function* () {
-        yield* sequenceSyntax(sequence, declared);
+        yield* sequenceSyntax(sequence, declared, true);
         const owner = yield* alterSequenceSyntax(sequence);
         return {
           ...commentOf(sequence),

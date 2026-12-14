@@ -83,7 +83,7 @@ Limits:
 - No names inside expressions (`CHECK`, `DEFAULT`, `WHERE`, index expressions), views or triggers.
 - No keywords, types or functions.
 - A closed file that has a syntax error or a statement that cannot apply suggests nothing.
-- PostgreSQL: no suggestions for `ALTER TABLE IF EXISTS ▮` or `ALTER SEQUENCE … OWNED BY ▮`.
+- PostgreSQL: no suggestions for `ALTER SEQUENCE … OWNED BY ▮`.
 - Dialects without completion support in their language service, such as a custom one, get none.
   The editor's own word suggestions may still appear.
 

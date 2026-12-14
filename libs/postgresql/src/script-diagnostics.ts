@@ -14,7 +14,7 @@ import { defaultNamespace } from "./model/identity.ts";
  * model, which the CLI reports.
  */
 const preconditions =
-  /^(?:Undeclared\w+|Duplicate\w+|RelationNameCollision|IgnoredIfNotExists|AlterTableTargetNotTable|WrongObjectKind|DependentObject|IncompatibleChange|UnknownEnumValue|MissingReferencedKey|PredefinedNamespace|NotASequence|SequenceOwner\w+|InvalidColumnDefault)$/;
+  /^(?:Undeclared\w+|Duplicate\w+|RelationNameCollision|IgnoredIfNotExists|AlterTableTargetNotTable|WrongObjectKind|DependentObject|IncompatibleChange|UnknownEnumValue|MissingReferencedKey|PredefinedNamespace|NotASequence|SequenceOwner\w+|InvalidColumnDefault|UnreproducibleTriggerState)$/;
 
 /**
  * The statement outcomes of ADR 0053 (Decision 3.3). The language service shows them at their
@@ -48,7 +48,10 @@ export const declaredNames = (statements: readonly Statement[]) => {
       case "CreateTable":
       case "CreateView":
       case "DeclareExternalTable": {
-        relation(statement.schema, statement.name);
+        // An unnamed index has the name its replay derives.
+        if (statement.name !== undefined) {
+          relation(statement.schema, statement.name);
+        }
         break;
       }
       case "CreateTemporaryTable": {
@@ -64,13 +67,21 @@ export const declaredNames = (statements: readonly Statement[]) => {
         break;
       }
       case "AlterTable": {
-        if (statement.action._tag === "RenameTable") {
-          relation(statement.schema, statement.action.target);
+        for (const action of statement.actions) {
+          if (action._tag === "RenameTable") {
+            relation(statement.schema, action.target);
+          } else if (action._tag === "SetSchema") {
+            relation(action.schema, statement.table);
+          }
         }
         break;
       }
       case "AlterSequenceRename": {
         relation(statement.schema, statement.target);
+        break;
+      }
+      case "AlterSequenceSetSchema": {
+        relation(statement.target, statement.name);
         break;
       }
       case "CreateEnumType":
@@ -126,8 +137,19 @@ const external = (statements: readonly Statement[]) => {
       // A requirement of a declared extension names the one that is missing.
       return statement._tag === "CreateExtension" || !names.extensions.has(table.name);
     }
-    if (statement._tag === "DropTrigger" && code === "UndeclaredTrigger") {
-      if (!names.triggers.has(statement.name)) {
+    if (code === "UndeclaredTrigger") {
+      // The trigger may be declared by another document.
+      const named =
+        statement._tag === "DropTrigger"
+          ? [statement.name]
+          : statement._tag === "AlterTable"
+            ? statement.actions.flatMap((action) =>
+                action._tag === "SetTriggerState" && typeof action.trigger === "object"
+                  ? [action.trigger.name]
+                  : [],
+              )
+            : [];
+      if (named.some((name) => !names.triggers.has(name))) {
         return true;
       }
     }

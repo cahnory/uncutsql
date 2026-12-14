@@ -11,15 +11,16 @@ const words = (text: string): readonly string[] => Object.freeze(text.trim().spl
 export const supportedBuiltinTypes: readonly string[] = words(`
   bool bpchar bytea date float4 float8 int2 int4 int8 interval json jsonb numeric text time
   timestamp timestamptz timetz uuid varchar
+  int4range int8range numrange tsrange tstzrange daterange int4multirange int8multirange nummultirange tsmultirange tstzmultirange datemultirange tsvector
 `);
 
 /** The other `pg_catalog` types: pseudo-types and system catalog row types included. */
 export const unsupportedBuiltinTypes: readonly string[] = words(`
   aclitem any anyarray anycompatible anycompatiblearray anycompatiblemultirange
   anycompatiblenonarray anycompatiblerange anyelement anyenum anymultirange anynonarray anyrange
-  bit box char cid cidr circle cstring datemultirange daterange event_trigger fdw_handler
-  gtsvector index_am_handler inet int2vector int4multirange int4range int8multirange int8range
-  internal jsonpath language_handler line lseg macaddr macaddr8 money name nummultirange numrange
+  bit box char cid cidr circle cstring   event_trigger fdw_handler
+  gtsvector index_am_handler inet int2vector
+  internal jsonpath language_handler line lseg macaddr macaddr8 money name
   oid oidvector path pg_aggregate pg_aios pg_am pg_amop pg_amproc pg_attrdef pg_attribute
   pg_auth_members pg_authid pg_available_extension_versions pg_available_extensions
   pg_backend_memory_contexts pg_brin_bloom_summary pg_brin_minmax_multi_summary pg_cast pg_class
@@ -50,6 +51,6 @@ export const unsupportedBuiltinTypes: readonly string[] = words(`
   pg_trigger pg_ts_config pg_ts_config_map pg_ts_dict pg_ts_parser pg_ts_template pg_type pg_user
   pg_user_mapping pg_user_mappings pg_views pg_wait_events point polygon record refcursor regclass
   regcollation regconfig regdictionary regnamespace regoper regoperator regproc regprocedure
-  regrole regtype table_am_handler tid trigger tsm_handler tsmultirange tsquery tsrange
-  tstzmultirange tstzrange tsvector txid_snapshot unknown varbit void xid xid8 xml
+  regrole regtype table_am_handler tid trigger tsm_handler  tsquery 
+     txid_snapshot unknown varbit void xid xid8 xml
 `);

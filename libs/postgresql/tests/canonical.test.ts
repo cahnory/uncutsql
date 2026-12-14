@@ -276,8 +276,8 @@ const renames = {
     ],
   ]),
   tables: new Map([
-    [tableKey({ name: "p", schema: "public" }), "q"],
-    [tableKey({ name: "t", schema: "public" }), "u"],
+    [tableKey({ name: "p", schema: "public" }), { name: "q", schema: "public" }],
+    [tableKey({ name: "t", schema: "public" }), { name: "u", schema: "public" }],
   ]),
 };
 
@@ -412,7 +412,7 @@ test("applyRenames renames sequences, their nextval readers and their owners", (
   const renamed = applyRenames(before, {
     columns: new Map([[tableKey({ name: "t", schema: "public" }), new Map([["id", "k"]])]]),
     sequences: new Map([[tableKey({ name: "t_id_seq", schema: "public" }), "u_k_seq"]]),
-    tables: new Map([[tableKey({ name: "t", schema: "public" }), "u"]]),
+    tables: new Map([[tableKey({ name: "t", schema: "public" }), { name: "u", schema: "public" }]]),
   });
   assert.deepEqual(renamed.sequences, [
     {
@@ -428,4 +428,35 @@ test("applyRenames renames sequences, their nextval readers and their owners", (
       { _tag: "NextValue", sequence: { name: "u_k_seq", schema: "public" } },
     );
   }
+});
+
+test("applyRenames moves a table, its references, trigger and owned sequence to another schema", () => {
+  const before = convert(`CREATE SCHEMA a;
+    CREATE SCHEMA b;
+    CREATE FUNCTION a.f() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$;
+    CREATE SEQUENCE a.t_id_seq AS integer;
+    CREATE TABLE a.t (id integer NOT NULL DEFAULT nextval('a.t_id_seq'), n integer,
+      PRIMARY KEY (id), CHECK (a.t.n > 0));
+    ALTER SEQUENCE a.t_id_seq OWNED BY a.t.id;
+    CREATE INDEX t_n ON a.t ((a.t.n + 1));
+    CREATE TABLE a.r (t integer REFERENCES a.t (id));
+    CREATE TRIGGER g BEFORE INSERT ON a.t FOR EACH ROW EXECUTE FUNCTION a.f()`);
+  const key = tableKey({ name: "t", schema: "a" });
+  const renamed = applyRenames(before, {
+    tables: new Map([[key, { name: "t", schema: "b" }]]),
+  });
+  const moved = renamed.tables.find((table) => table.name === "t")!;
+  assert.deepEqual(moved.identity, { name: "t", schema: "b" });
+  const other = renamed.tables.find((table) => table.name === "r")!;
+  const reference =
+    other.columns[0]!.constraints.find((item) => item.kind === "References") ??
+    other.columns[0]!.constraints[0]!;
+  assert.equal(reference.properties["table"], "t");
+  assert.equal(reference.properties["schema"], "b");
+  assert.deepEqual(renamed.triggers![0]!.target, { name: "t", schema: "b" });
+  assert.deepEqual(renamed.sequences![0]!.identity, { name: "t_id_seq", schema: "b" });
+  assert.deepEqual(renamed.sequences![0]!.owner!.table, { name: "t", schema: "b" });
+  const text = JSON.stringify(moved);
+  assert.ok(!text.includes('"schema":"a"'), text);
+  assert.ok(text.includes('"sequence":{"name":"t_id_seq","schema":"b"}'), text);
 });

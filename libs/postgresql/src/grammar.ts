@@ -1,9 +1,10 @@
 import { lazy, taggedUnion } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
+import { alterIndexRule } from "./codecs/alter-index.ts";
 import { alterSequenceRule } from "./codecs/alter-sequence.ts";
 import type { AlterSequence } from "./codecs/alter-sequence.ts";
-import { alterTableRule } from "./codecs/alter-table.ts";
+import { alterTableMoveAllRule, alterTableRule } from "./codecs/alter-table.ts";
 import type { AlterTable } from "./codecs/alter-table.ts";
 import { commentOnRule } from "./codecs/comment.ts";
 import type { CommentOn } from "./codecs/comment.ts";
@@ -28,6 +29,7 @@ import {
   createTableRule,
   temporaryTableRule,
 } from "./codecs/create-table/create-table.ts";
+import { partitionBoundRule } from "./codecs/create-table/partition-bound.ts";
 import {
   postgresqlTableConstraintMembers,
   tableConstraintRule,
@@ -283,10 +285,14 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   // forbids subqueries outside views, so every DDL position reads a guarded expression.
   const checkExpression = withoutSubqueries(expression, "CHECK constraints");
   const defaultExpression = withoutSubqueries(family.defaultExpression, "DEFAULT expressions");
+  const indexExpression = withoutSubqueries(expression, "index expressions");
+  const indexPredicate = withoutSubqueries(expression, "index predicates");
   const constraintLexical = {
     checkExpression,
     defaultExpression,
     generatedExpression: withoutSubqueries(expression, "generated column expressions"),
+    indexPredicate,
+    indexTerm: indexTermRule({ expression: indexExpression, names }),
     names,
   };
   const columnConstraints = Object.freeze(postgresqlColumnConstraintMembers(constraintLexical));
@@ -296,15 +302,29 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const columnDefinition = columnDefinitionRule({ columnConstraint, names, typeName: type });
   const createSchema = createSchemaRule(names);
   const createSequence = createSequenceRule({ names, typeName: type });
-  const createTable = createTableRule({ columnDefinition, names, tableConstraint });
+  const partitionBound = partitionBoundRule(withoutSubqueries(expression, "partition bounds"));
+  const createTable = createTableRule({
+    columnConstraint,
+    columnDefinition,
+    indexTerm: constraintLexical.indexTerm,
+    names,
+    partitionBound,
+    tableConstraint,
+  });
   const createTableAs = placed(createTableAsRule({ expression, names, query }));
   const createTemporaryTable = temporaryTableRule(
-    { columnDefinition, names, tableConstraint },
+    {
+      columnConstraint,
+      columnDefinition,
+      indexTerm: constraintLexical.indexTerm,
+      names,
+      partitionBound,
+      tableConstraint,
+    },
     createTable,
   );
   const begin = beginRule();
   const commit = commitRule();
-  const indexExpression = withoutSubqueries(expression, "index expressions");
   const bareLabel = bareLabelRule(lexicon);
   const returning = returningRule({
     names,
@@ -379,7 +399,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const createIndex = createIndexRule({
     expression: indexExpression,
     names,
-    predicate: withoutSubqueries(expression, "index predicates"),
+    predicate: indexPredicate,
   });
   const createTrigger = createTriggerRule({
     names,
@@ -401,11 +421,14 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     generatedExpression: constraintLexical.generatedExpression,
     identity: columnConstraints.Identity,
     names,
+    partitionBound,
     setDefaultExpression: withoutSubqueries(expression, "DEFAULT expressions"),
     tableConstraint,
     typeName: type,
     usingExpression: withoutSubqueries(expression, "USING expressions"),
   });
+  const alterTableMoveAll = alterTableMoveAllRule(names);
+  const alterIndex = alterIndexRule(names);
   const alterSequence = alterSequenceRule(names, type);
   const createExtension = createExtensionRule(names);
   const declareExternalExtension = declareExternalExtensionRule(names);
@@ -418,8 +441,10 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const statements = Object.freeze(
     postgresqlStatementMembers({
       alterExtension,
+      alterIndex,
       alterSequence,
       alterTable,
+      alterTableMoveAll,
       alterType,
       begin,
       commentOn,

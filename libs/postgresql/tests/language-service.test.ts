@@ -616,13 +616,13 @@ test("an out-of-line foreign key references its target table and columns; ALTER 
     "CREATE TABLE orders (account integer, code text);\n" +
     "ALTER TABLE ONLY orders ADD CONSTRAINT fk FOREIGN KEY (account, code) REFERENCES app.accounts (id, Code) ON DELETE CASCADE;\n" +
     "ALTER TABLE orders ADD PRIMARY KEY (account);\n" +
-    "ALTER TABLE orders OWNER TO someone;";
+    "ALTER TABLE orders MERGE PARTITIONS (a, b) INTO c;";
   const analysis = analyze(source);
   assert.deepEqual(
     analysis.diagnostics.map((item) => item.start),
-    [source.indexOf("OWNER TO")],
+    [source.indexOf("MERGE")],
   );
-  const valid = source.slice(0, source.indexOf("\nALTER TABLE orders OWNER TO"));
+  const valid = source.slice(0, source.indexOf("\nALTER TABLE orders MERGE"));
   const result = analyze(valid);
   assert.deepEqual(result.diagnostics, []);
   assert.deepEqual(
@@ -875,6 +875,9 @@ test("completes table sites, qualifying tables outside public", () => {
   assertTableSite("CREATE UNIQUE INDEX IF NOT EXISTS i ON us▮", "us");
   assertTableSite("ALTER TABLE ▮");
   assertTableSite("ALTER TABLE ONLY ▮");
+  assertTableSite("ALTER TABLE IF EXISTS ▮");
+  assertTableSite("ALTER TABLE IF EXISTS ONLY ▮");
+  assertTableSite("ALTER TABLE users DROP COLUMN id, ADD FOREIGN KEY (id) REFERENCES ▮");
   assertTableSite('ALTER TABLE "Us▮', '"Us');
   assertTableSite('CREATE INDEX i ON "▮', '"');
 });
@@ -1025,8 +1028,8 @@ test("offers no completion outside the listed sites", () => {
     "CREATE INDEX i ON users (lower(▮",
     "CREATE INDEX i ON users ((▮",
     "CREATE INDEX i ON users (id) WHERE ▮",
-    "ALTER TABLE IF EXISTS ▮",
     "ALTER TABLE users ADD CHECK (▮",
+    "ALTER TABLE users DROP COLUMN id, ▮",
     "ALTER TABLE users ALTER id SET DEFAULT ▮",
     "ALTER SEQUENCE s OWNED BY ▮",
     "ALTER SEQUENCE s OWNED BY users.▮",
@@ -1042,4 +1045,23 @@ test("offers no completion outside the listed sites", () => {
     assert.equal(completeAt(sql), undefined, sql);
   }
   assert.equal(languageService.complete!("", 1), undefined);
+});
+
+test("several ALTER TABLE actions: each reports its own names and declares its column", () => {
+  const source =
+    "CREATE TABLE t (a int, b int, d int);\n" +
+    "ALTER TABLE IF EXISTS ONLY t DROP COLUMN b, ADD COLUMN c int, ADD CONSTRAINT u UNIQUE (a), ALTER D SET DEFAULT 1;";
+  assert.deepEqual(
+    (analyze(source).occurrences ?? []).map((site) => text(source, site)),
+    ["t", "b", "a", "D"],
+  );
+  const { declarations, symbols } = analyze(source);
+  assert.deepEqual(
+    declarations.flatMap(({ subject }) =>
+      subject && "column" in subject ? [subject.column.key] : [],
+    ),
+    ["a", "d", "c"],
+  );
+  // The table is outlined once; the actions outline nothing.
+  assert.equal(symbols.length, 1);
 });

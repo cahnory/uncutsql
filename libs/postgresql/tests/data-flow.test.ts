@@ -459,11 +459,104 @@ test("foreign-key actions report the child tables", () => {
   assert.deepEqual(sideWrites(`${child("ON DELETE RESTRICT ON UPDATE NO ACTION")} ${remove}`), []);
 });
 
+test("ON DELETE SET NULL (columns) writes only the listed columns of the child", () => {
+  const keyed = "CREATE TABLE q (a integer, b integer, PRIMARY KEY (a, b));";
+  const on = (columns: string, trigger: string) => `${keyed}
+CREATE TABLE d (a integer, b integer, FOREIGN KEY (a, b) REFERENCES q ON DELETE SET NULL${columns});
+CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$;
+CREATE TRIGGER log AFTER UPDATE OF ${trigger} ON d FOR EACH ROW EXECUTE FUNCTION f();
+DELETE FROM q;`;
+  // The listed column is written, so its trigger fires; a trigger on the other column does not.
+  assert.equal(sideWrites(on(" (b)", "b")), "every table");
+  assert.deepEqual(sideWrites(on(" (b)", "a")), [onP("d")]);
+  // Without a list the action sets every column of the key.
+  assert.equal(sideWrites(on("", "a")), "every table");
+  assert.equal(sideWrites(on(" (a, b)", "a")), "every table");
+  // SET DEFAULT with a list writes the same columns.
+  assert.deepEqual(sideWrites(on(" (b)", "a").replace("SET NULL", "SET DEFAULT")), [onP("d")]);
+});
+
+test("a key WITHOUT OVERLAPS is not a unique key on its columns", () => {
+  const schema = `CREATE EXTENSION btree_gist;
+CREATE TABLE k (a integer, r int4range, PRIMARY KEY (a, r WITHOUT OVERLAPS));
+CREATE TABLE m (a integer, r int4range, UNIQUE (a, r WITHOUT OVERLAPS));
+CREATE TABLE u (a integer, r int4range, PRIMARY KEY (a, r));
+CREATE TABLE t (a integer, r int4range, v text);`;
+  const shape = (source: string) =>
+    data(
+      flows(
+        `${schema}\nUPDATE t SET v = 'z' FROM ${source} WHERE ${source}.a = t.a AND ${source}.r = t.r`,
+      ),
+    ).at(-1)!.rows.shape._tag;
+  // A plain key matches each updated row at most once: the update is filtered, not opaque.
+  assert.equal(shape("u"), "Filtered");
+  // The same columns as a key WITHOUT OVERLAPS (equal ranges aside, rows may overlap): not a key.
+  assert.notEqual(shape("k"), "Filtered");
+  assert.notEqual(shape("m"), "Filtered");
+});
+
 test("what an action writes fires further ones", () => {
   const chain = `${child("ON DELETE CASCADE")}
 CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN OLD; END $$;
 CREATE TRIGGER log AFTER DELETE ON c EXECUTE FUNCTION f();`;
   assert.equal(sideWrites(`${chain} DELETE FROM p;`), "every table");
+});
+
+test("a disabled or replica trigger does not fire, an always or origin one does (D8.4)", () => {
+  const written = (action: string) =>
+    `${log("UPDATE")} ALTER TABLE p ${action}; UPDATE p SET a = b;`;
+  const costs = (sql: string) =>
+    data(flows(sql))
+      .at(-1)!
+      .costs?.flatMap((item) => (item._tag === "TriggersFire" ? [item] : []));
+  for (const [action, fires] of [
+    ["DISABLE TRIGGER log", false],
+    ["ENABLE REPLICA TRIGGER log", false],
+    ["DISABLE TRIGGER USER", false],
+    ["DISABLE TRIGGER ALL", false],
+    ["ENABLE ALWAYS TRIGGER log", true],
+    ["ENABLE TRIGGER log", true],
+    ["DISABLE TRIGGER ALL, ENABLE TRIGGER USER", true],
+    ["DISABLE TRIGGER log, ENABLE TRIGGER log", true],
+  ] as const) {
+    assert.deepEqual(sideWrites(written(action)), fires ? "every table" : [], action);
+    // `TriggersFire` lists the triggers that fire, none when none does.
+    assert.deepEqual(
+      costs(written(action))?.map(({ triggers }) => triggers) ?? [],
+      fires ? [["log"]] : [],
+      action,
+    );
+  }
+  // Only the table's own triggers: `ALL` on another table leaves `log` firing.
+  assert.equal(
+    sideWrites(`${log("UPDATE")} ALTER TABLE audit DISABLE TRIGGER ALL; UPDATE p SET a = b;`),
+    "every table",
+  );
+});
+
+test("DISABLE TRIGGER ALL on the referenced table removes the cascade side write (D8.4)", () => {
+  const remove = "DELETE FROM p;";
+  const cascade = child("ON DELETE CASCADE");
+  assert.deepEqual(sideWrites(`${cascade} ${remove}`), [onP("c")]);
+  assert.deepEqual(sideWrites(`${cascade} ALTER TABLE p DISABLE TRIGGER ALL; ${remove}`), []);
+  assert.deepEqual(sideWrites(`${cascade} ALTER TABLE p ENABLE TRIGGER ALL; ${remove}`), [
+    onP("c"),
+  ]);
+  // The check side lives on the referencing table: `ALL` there leaves the action running.
+  assert.deepEqual(sideWrites(`${cascade} ALTER TABLE c DISABLE TRIGGER ALL; ${remove}`), [
+    onP("c"),
+  ]);
+  // `USER` does not reach the internal triggers.
+  assert.deepEqual(sideWrites(`${cascade} ALTER TABLE p DISABLE TRIGGER USER; ${remove}`), [
+    onP("c"),
+  ]);
+  // A foreign key created again is enabled.
+  assert.deepEqual(
+    sideWrites(
+      `${cascade} ALTER TABLE p DISABLE TRIGGER ALL; ALTER TABLE c ADD FOREIGN KEY (p) REFERENCES p (id) ON DELETE CASCADE; ${remove}`,
+    ),
+    [onP("c")],
+  );
 });
 
 test("no trigger and no action gives no side write", () => {
@@ -510,6 +603,15 @@ ALTER TABLE t DROP COLUMN __uncutsql_old_c;`),
   assert.deepEqual(dropped, { _tag: "ColumnDropped", ...old });
 });
 
+test("ADD COLUMN IF NOT EXISTS of a column the statement drops first adds it after the drop", () => {
+  const [, dropped, added] = steps(
+    flows(`CREATE TABLE t (a integer, b integer);
+ALTER TABLE t DROP COLUMN b, ADD COLUMN IF NOT EXISTS b text;`),
+  );
+  assert.deepEqual(dropped, { _tag: "ColumnDropped", ...column("b") });
+  assert.ok(added?._tag === "ColumnAdded" && added.column === "b", JSON.stringify(added));
+});
+
 test("any other generation stays unknown, a copy across types too", () => {
   const [, ...added] = steps(
     flows(`CREATE TABLE t (n numeric);
@@ -536,4 +638,71 @@ CREATE TABLE t (a integer, g integer GENERATED ALWAYS AS (k(a)) STORED)`;
     result.sql,
   );
   assert.deepEqual(result.classes, []);
+});
+
+test("COMMIT empties the ON COMMIT DELETE ROWS temporary tables and keeps the others", () => {
+  const temporary = (clause: string) =>
+    `CREATE TEMP TABLE x (a integer) ${clause}; INSERT INTO x (a) VALUES (1); COMMIT;`;
+  const at = (sql: string) => {
+    const found = flows(sql).filter(
+      (flow) => flow._tag === "DataFlow" && flow.write === "truncate",
+    );
+    return found.map((flow) => (flow as DataFlow).target);
+  };
+  assert.deepEqual(at(temporary("ON COMMIT DELETE ROWS")), [{ name: "x", schema: "pg_temp" }]);
+  assert.deepEqual(at(temporary("ON COMMIT PRESERVE ROWS")), []);
+  assert.deepEqual(at(temporary("")), []);
+  assert.deepEqual(at(temporary("ON COMMIT DROP")), []);
+  assert.deepEqual(at("CREATE TEMP TABLE y ON COMMIT DELETE ROWS AS SELECT 1 AS a; COMMIT;"), [
+    { name: "y", schema: "pg_temp" },
+  ]);
+});
+
+test("a NOT ENFORCED foreign key adds no side write; a NOT VALID one still does (D8)", () => {
+  const remove = "DELETE FROM p;";
+  const keyed = (state: string) => child(`ON DELETE CASCADE ${state}`);
+  assert.deepEqual(sideWrites(`${keyed("")} ${remove}`), [onP("c")]);
+  assert.deepEqual(sideWrites(`${keyed("NOT ENFORCED")} ${remove}`), []);
+  assert.deepEqual(
+    sideWrites(
+      `${child("")} ALTER TABLE c ADD FOREIGN KEY (p) REFERENCES p (id) ON DELETE CASCADE NOT VALID; ${remove}`,
+    ),
+    [onP("c")],
+  );
+  assert.deepEqual(
+    sideWrites(`${keyed("")} ALTER TABLE c ALTER CONSTRAINT c_p_fkey NOT ENFORCED; ${remove}`),
+    [],
+  );
+});
+
+test("NOT VALID and NOT ENFORCED scan nothing; VALIDATE and ENFORCED scan (D8.5)", () => {
+  const reasons = (sql: string) => {
+    const last = flows(
+      `CREATE TABLE p (id integer PRIMARY KEY); CREATE TABLE t (a integer, p integer); ${sql}`,
+    ).at(-1)!;
+    return (last._tag === "StructureFlow" ? (last.costs ?? []) : []).flatMap((item) =>
+      item._tag === "Scan" ? [item.reason] : [],
+    );
+  };
+  const add = "ALTER TABLE t ADD CONSTRAINT k FOREIGN KEY (p) REFERENCES p (id)";
+  assert.deepEqual(reasons(`${add};`), ["foreign key"]);
+  assert.deepEqual(reasons(`${add} NOT VALID;`), []);
+  assert.deepEqual(reasons(`${add} NOT ENFORCED;`), []);
+  assert.deepEqual(reasons(`${add} NOT VALID; ALTER TABLE t VALIDATE CONSTRAINT k;`), [
+    "foreign key",
+  ]);
+  assert.deepEqual(reasons(`${add} NOT ENFORCED; ALTER TABLE t ALTER CONSTRAINT k ENFORCED;`), [
+    "foreign key",
+  ]);
+  const check = "ALTER TABLE t ADD CONSTRAINT c CHECK (a > 0)";
+  assert.deepEqual(reasons(`${check} NOT VALID;`), []);
+  assert.deepEqual(reasons(`${check} NOT VALID; ALTER TABLE t VALIDATE CONSTRAINT c;`), ["check"]);
+  assert.deepEqual(
+    reasons(
+      `ALTER TABLE t ADD CONSTRAINT n NOT NULL a NOT VALID; ALTER TABLE t VALIDATE CONSTRAINT n;`,
+    ),
+    ["not null"],
+  );
+  // A valid constraint validates without a scan.
+  assert.deepEqual(reasons(`${check}; ALTER TABLE t VALIDATE CONSTRAINT c;`), []);
 });

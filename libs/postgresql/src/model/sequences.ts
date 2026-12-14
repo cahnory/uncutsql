@@ -4,13 +4,17 @@ import { EncodeError } from "@uncutsql/codec";
 import type { DatabaseSequence, SchemaValue } from "@uncutsql/core";
 import { isRecord, lowercaseAscii } from "@uncutsql/core/utils";
 
-import type { AlterSequenceOptions, AlterSequenceOwner } from "../codecs/alter-sequence.ts";
+import type {
+  AlterSequenceOptions,
+  AlterSequenceOwner,
+  AlterSequenceSetPersistence,
+} from "../codecs/alter-sequence.ts";
 import type {
   CreateSequence,
   CreateSequenceOption,
   SequenceOwnerName,
 } from "../codecs/create-sequence.ts";
-import type { SequenceOption } from "../codecs/create-table/types.ts";
+import type { IdentityOption, SequenceOption } from "../codecs/create-table/types.ts";
 import type { Expression } from "../codecs/expression/types.ts";
 import { isUserTypeName, regclassName } from "../codecs/type-name.ts";
 import { defaultNamespace } from "./identity.ts";
@@ -52,7 +56,7 @@ const integer = (text: string): string => {
 };
 
 /** The sequence options by name as properties, with canonical integers. */
-export const sequenceProperties = (options: readonly SequenceOption[] = []): Properties => {
+export const sequenceProperties = (options: readonly IdentityOption[] = []): Properties => {
   const properties: Properties = {};
   for (const option of options) {
     switch (option._tag) {
@@ -75,6 +79,12 @@ export const sequenceProperties = (options: readonly SequenceOption[] = []): Pro
         if (option.cycle) {
           properties["cycle"] = true;
         }
+        break;
+      case "SequenceName":
+        properties["sequenceName"] = option.name;
+        break;
+      case "Persistence":
+        properties["sequencePersistence"] = option.unlogged ? "unlogged" : "logged";
         break;
       case "NoMinValue":
       case "NoMaxValue":
@@ -249,12 +259,16 @@ export const alteredSequenceModel = (
   if (cycle?.cycle ?? definition["cycle"] === true) {
     options.push({ _tag: "Cycle", cycle: true });
   }
-  return sequenceModel({
+  const altered = sequenceModel({
     _tag: "CreateSequence",
     ifNotExists: false,
     name: statement.name,
     options: [as ?? { _tag: "As", type: { name: oldType as "bigint" } }, ...options],
   });
+  // The persistence is no option of `ALTER SEQUENCE … option`: it stays.
+  return definition["unlogged"] === true
+    ? { ...altered, definition: { ...altered.definition, unlogged: true } }
+    : altered;
 };
 
 /** The `OWNED BY` target of a `CREATE SEQUENCE`, or `undefined` when absent or `NONE`. */
@@ -459,15 +473,19 @@ const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
 
 const sequenceKeys: readonly string[] = ["dataType", ...valueKeys];
 
+/** The key of a sequence's `definition` that holds an unlogged persistence (ADR 0056 2.9). */
+const unloggedKey = "unlogged";
+
 /**
  * The `CREATE SEQUENCE` of a sequence model, with a qualified name and `AS`, and without
- * `OWNED BY` (see `alterSequenceSyntax`). A catalog, an undeclared namespace or a definition the
- * subset cannot write fail with
- * `EncodeError`.
+ * `OWNED BY` (see `alterSequenceSyntax`) or persistence (see `sequencePersistenceSyntax`). A
+ * catalog, an undeclared namespace or a definition the subset cannot write fail with
+ * `EncodeError`; so does an unlogged sequence unless `persistence` says the caller writes it.
  */
 export const sequenceSyntax = (
   sequence: DatabaseSequence,
   declared: ReadonlySet<string>,
+  persistence = false,
 ): Effect.Effect<CreateSequence, EncodeError> =>
   Effect.gen(function* () {
     const identity = isRecord(sequence.identity) ? sequence.identity : undefined;
@@ -490,7 +508,12 @@ export const sequenceSyntax = (
     if (!isRecord(definition)) {
       return yield* refuse(`Sequence ${label} has a malformed definition`);
     }
-    const unknown = Object.keys(definition).filter((key) => !sequenceKeys.includes(key));
+    const unknown = Object.keys(definition).filter(
+      (key) => !sequenceKeys.includes(key) && !(persistence && key === unloggedKey),
+    );
+    if (persistence && definition[unloggedKey] !== undefined && definition[unloggedKey] !== true) {
+      return yield* refuse(`Sequence ${label} has an unlogged value other than true`);
+    }
     if (unknown.length) {
       return yield* refuse(
         `Sequence ${label} has definition properties unsupported by PostgreSQL: ${unknown.join(", ")}`,
@@ -531,6 +554,23 @@ export const sequenceSyntax = (
       schema: identity["schema"],
     };
   });
+
+/**
+ * The `ALTER SEQUENCE … SET UNLOGGED` of an unlogged sequence model, written after its
+ * `CREATE SEQUENCE`; `undefined` for a logged one.
+ */
+export const sequencePersistenceSyntax = (
+  sequence: DatabaseSequence,
+): AlterSequenceSetPersistence | undefined =>
+  (sequence.definition as { readonly unlogged?: unknown })[unloggedKey] === true
+    ? {
+        _tag: "AlterSequenceSetPersistence",
+        ifExists: false,
+        name: sequence.name,
+        schema: sequence.identity.schema!,
+        unlogged: true,
+      }
+    : undefined;
 
 /**
  * The `ALTER SEQUENCE … OWNED BY` of an owned sequence model, with qualified names; `undefined` for

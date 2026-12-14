@@ -703,7 +703,7 @@ test("fromDatabaseSchema refuses model values PostgreSQL cannot write", () => {
     ["table without schema", withTable({ identity: { name: "t" } })],
     ["undeclared namespace", withTable({ identity: { name: "t", schema: "other" } })],
     ["identity name", withTable({ identity: { name: "T", schema: "app" } })],
-    ["table option", withTable({ options: { "postgresql:unlogged": true } })],
+    ["table option", withTable({ options: { "other:option": true } })],
     ["string index term", withTable({ indexes: [{ ...index, terms: ["id"] }] })],
     ["index key", withTable({ indexes: [{ ...index, key: "I" }] })],
     ["index unique flag", withTable({ indexes: [{ ...index, unique: null as never }] })],

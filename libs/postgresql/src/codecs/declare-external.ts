@@ -27,7 +27,6 @@ import {
   peek,
   phrase,
   reader,
-  rejectedAttributes,
   take,
 } from "./create-table/clauses.ts";
 import type { QualifiedName, Reader } from "./create-table/clauses.ts";
@@ -167,7 +166,10 @@ const rejectedClauses: Forms = [
   [keyword("COMPRESSION"), "COMPRESSION"],
   [phrase("USING INDEX TABLESPACE"), "USING INDEX TABLESPACE"],
   [keyword("WITH"), "WITH (…) storage parameters"],
-  ...rejectedAttributes,
+  [phrase("NOT VALID"), "NOT VALID"],
+  [phrase("NO INHERIT"), "NO INHERIT"],
+  [keyword("ENFORCED"), "ENFORCED"],
+  [phrase("NOT ENFORCED"), "NOT ENFORCED"],
 ];
 
 /** Clauses after a column's key, where the grammar allows nothing more. */

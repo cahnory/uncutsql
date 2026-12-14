@@ -86,6 +86,10 @@ const definitionQueries = (scope: readonly string[]) => {
         c.relname AS name, pg_get_indexdef(c.oid) AS text
       FROM pg_index x ${relation("x.indexrelid")}
       WHERE ${managed}`,
+    partitionKeys: `SELECT ${unitAddress("pg_class", "c.oid")} AS unit, n.nspname AS schema,
+        c.relname AS name, pg_get_partkeydef(c.oid) AS text
+      FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE c.relkind = 'p' AND ${managed}`,
     triggers: `SELECT ${unitAddress("pg_trigger", "t.oid")} AS unit, n.nspname AS schema,
         c.relname AS "table", t.tgname AS name, pg_get_triggerdef(t.oid) AS text
       FROM pg_trigger t ${relation("t.tgrelid")}
@@ -126,6 +130,7 @@ const readDefinitions = (
       columns: yield* read<Items<"columns">>("columns"),
       functions,
       indexes: yield* read<Items<"indexes">>("indexes"),
+      partitionKeys: yield* read<Items<"partitionKeys">>("partitionKeys"),
       triggers: yield* read<Items<"triggers">>("triggers"),
       views: yield* read<Items<"views">>("views"),
     } satisfies ExtractDefinitions;
@@ -176,6 +181,35 @@ const entriesOf = (
 };
 
 /**
+ * `model` without the names of the `NOT NULL` constraints taken from a parent and without the
+ * marks of the keys and foreign keys a partition gets from its parent: the inspected model carries
+ * them, which the canonical model leaves out.
+ */
+const unnamedInherited = (model: DatabaseSchema): DatabaseSchema => ({
+  ...model,
+  tables: model.tables.map((table) => ({
+    ...table,
+    columns: table.columns.map((column) => ({
+      ...column,
+      constraints: column.constraints.map((item) => {
+        if (item.kind !== "NotNull" || item.properties["inherited"] === undefined) {
+          return item;
+        }
+        const { name: _name, ...properties } = item.properties;
+        return { ...item, properties };
+      }),
+    })),
+    constraints: table.constraints.map((item) => {
+      if (item.kind === "Check" || item.properties["inherited"] === undefined) {
+        return item;
+      }
+      const { inherited: _inherited, local: _local, ...properties } = item.properties;
+      return { ...item, properties };
+    }),
+  })),
+});
+
+/**
  * Checks that `parts` read back as `expected`, the inspected model without the omitted units,
  * whose definitions are presence only, and as `externals`.
  */
@@ -195,7 +229,7 @@ export const checkReadBack = (
     ),
     Effect.mapError((error) => new PostgresExecutionError({ message: differs(error.message) })),
     Effect.flatMap((actual) => {
-      const wanted = entriesOf(expected, externals);
+      const wanted = entriesOf(unnamedInherited(expected), externals);
       const entries = [...new Set([...wanted.keys(), ...actual.keys()])]
         .filter((key) => !isDeepStrictEqual(actual.get(key)?.object, wanted.get(key)?.object))
         .map((key) => (wanted.get(key) ?? actual.get(key))!.label)

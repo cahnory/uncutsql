@@ -1,0 +1,5 @@
+BEGIN;
+ALTER TABLE public.grandchild SET UNLOGGED;
+ALTER TABLE public.child SET UNLOGGED;
+ALTER TABLE public.parent SET UNLOGGED;
+COMMIT;

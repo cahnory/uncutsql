@@ -431,7 +431,7 @@ native("point 5: what each trigger suppression requires", async () => {
   const disableAll = "ALTER TABLE public.tree DISABLE TRIGGER ALL";
 
   assert.equal(await accepted(replica), false);
-  assert.equal(await parses(`${disableUser};`), false);
+  assert.equal(await parses(`${disableUser};`), true);
 
   await server.withDatabase(async (client) => {
     await run(client, `CREATE ROLE ${role}`);

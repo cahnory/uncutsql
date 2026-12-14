@@ -2,11 +2,17 @@ import { Effect } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
 import { tableKey } from "@uncutsql/core";
-import type { DatabaseIndex, DatabaseTable, SchemaValue, TableIdentity } from "@uncutsql/core";
+import type { DatabaseIndex, SchemaValue, TableIdentity } from "@uncutsql/core";
 import { compareCodePoints, isRecord } from "@uncutsql/core/utils";
 
 import { indexMethods, isIndexMethod } from "../codecs/create-index.ts";
-import type { CreateIndex, IndexMethod, IndexTerm } from "../codecs/create-index.ts";
+import type {
+  CreateIndex,
+  IndexMethod,
+  IndexTerm,
+  NamedCreateIndex,
+} from "../codecs/create-index.ts";
+import type { StorageParameter } from "../codecs/create-table/types.ts";
 import type { Expression } from "../codecs/expression/types.ts";
 import { unresolvedNames } from "./column-uses.ts";
 import { dataTypeLabel, isEnumDataType } from "./data-type.ts";
@@ -19,6 +25,12 @@ import {
   operatorClassNames,
 } from "./operator-classes.ts";
 import { systemColumns } from "./scopes.ts";
+import {
+  indexStorageParameters,
+  opclassParameterTexts,
+  textParameters,
+} from "./storage-parameters.ts";
+import { defaultTablespace, parametersOption, tablespaceOption } from "./table-options.ts";
 
 /*
  * Indexes of ADR 0003 Decision 5. `key` is the index name, already folded by the decoder; terms
@@ -51,7 +63,8 @@ export const termColumn = (expression: Expression): string | undefined => {
  * the model omits it (ADR 0020 Decision 3). A column of unknown type keeps its class.
  */
 const defaultClass = (method: string, term: IndexTerm, columnTypes: ColumnTypes): boolean => {
-  if (term.opclass === undefined) {
+  // A class with parameters stays, so that the parameters can be written back.
+  if (term.opclass === undefined || term.opclassParameters !== undefined) {
     return false;
   }
   const column = termColumn(term.expression);
@@ -70,7 +83,11 @@ const isStoredSchema = (schema: string | undefined): boolean =>
   schema !== undefined && schema !== "pg_catalog" && schema !== defaultNamespace;
 
 /** The semantic value of one index term of an index of `method`. */
-const termModel = (method: string, term: IndexTerm, columnTypes: ColumnTypes): SchemaValue => {
+export const indexTermModel = (
+  method: string,
+  term: IndexTerm,
+  columnTypes: ColumnTypes,
+): SchemaValue => {
   const descending = term.order === "DESC";
   const nulls = term.nulls ?? (descending ? "FIRST" : "LAST");
   const properties: Properties = {
@@ -83,6 +100,10 @@ const termModel = (method: string, term: IndexTerm, columnTypes: ColumnTypes): S
           opclass: term.opclass.name,
           ...(isStoredSchema(term.opclass.schema) ? { opclassSchema: term.opclass.schema } : {}),
         }),
+    // Texts as `pg_attribute.attoptions` stores them, as written and not checked (ADR 0056 Decision 3.3).
+    ...(term.opclassParameters === undefined
+      ? {}
+      : { opclassParameters: [...opclassParameterTexts(term.opclassParameters)] }),
     ...(descending ? { order: "DESC" } : {}),
   };
   return properties;
@@ -93,6 +114,46 @@ export const methodOption = "postgresql:method";
 
 /** The index option that holds the `INCLUDE` columns in written order (ADR 0020 Decision 4). */
 export const includeOption = "postgresql:include";
+
+/**
+ * The index option of `NULLS NOT DISTINCT` (ADR 0056 Decision 2): `true`, absent for the default
+ * `NULLS DISTINCT`.
+ */
+export const nullsNotDistinctOption = "postgresql:nullsNotDistinct";
+
+/**
+ * The index option of the statistics targets of expression columns (ADR 0056 Decision 2): a list
+ * of `{ column, target }` sorted by column number, absent when none is set. `ALTER INDEX` sets it;
+ * `fromDatabaseSchema` writes it with `ALTER INDEX`, after the index.
+ */
+export const statisticsOption = "postgresql:statistics";
+
+/**
+ * The index option of the extensions the index depends on (`ALTER INDEX … DEPENDS ON EXTENSION`):
+ * sorted names, absent when none. A key's index holds them as the constraint's `dependsOn`.
+ */
+export const dependsOnOption = "postgresql:dependsOn";
+
+/**
+ * The index option of a partition's index that is attached to an index of the partitioned parent
+ * (ADR 0056 Decision 5.7): `{ name, schema }` of the parent index, absent when not attached. The
+ * parent's completeness (`indisvalid`) is derived from it, never stored.
+ */
+export const attachedToOption = "postgresql:attachedTo";
+
+/** The index without the options that `ALTER INDEX` sets: statistics targets and dependencies. */
+export const withoutAlterOptions = (index: DatabaseIndex): DatabaseIndex => {
+  const options = index?.options;
+  if (
+    !isRecord(options) ||
+    (options[statisticsOption] === undefined && options[dependsOnOption] === undefined)
+  ) {
+    return index;
+  }
+  const { [dependsOnOption]: _depends, [statisticsOption]: _statistics, ...rest } = options;
+  const { options: _options, ...bare } = index;
+  return Object.keys(rest).length === 0 ? bare : { ...bare, options: rest };
+};
 
 /**
  * The index option of the `CONCURRENTLY` opt-in, whose only value is `true` (ADR 0030 Decision 1).
@@ -181,9 +242,8 @@ export const methodViolations = (
 export const undeclaredIndexColumns = (
   statement: CreateIndex,
   target: TableIdentity,
-  table: DatabaseTable,
+  columns: readonly string[] | undefined,
 ): readonly string[] => {
-  const columns = table.columns?.map((column) => column.name);
   if (columns === undefined) {
     return [];
   }
@@ -207,7 +267,16 @@ export const undeclaredIndexColumns = (
  * class that PostgreSQL would pick anyway is omitted; `columnTypes` gives the types of the
  * table's columns for that rule. `INCLUDE` columns are kept in written order as `includeOption`.
  */
-export const indexModel = (statement: CreateIndex, columnTypes: ColumnTypes): DatabaseIndex => {
+export const indexModel = (
+  statement: NamedCreateIndex,
+  columnTypes: ColumnTypes,
+): DatabaseIndex => {
+  // The caller refuses a bad list (`indexParameterRefusal`) before modelling the index.
+  const checked =
+    statement.parameters === undefined
+      ? { parameters: [] }
+      : indexStorageParameters(statement.method ?? "btree", statement.parameters);
+  const parameters = "parameters" in checked ? checked.parameters : [];
   const options: Properties = {
     ...(statement.concurrently === true ? { [concurrentlyOption]: true } : {}),
     ...(statement.include === undefined || statement.include.length === 0
@@ -216,20 +285,49 @@ export const indexModel = (statement: CreateIndex, columnTypes: ColumnTypes): Da
     ...(statement.method === undefined || statement.method === "btree"
       ? {}
       : { [methodOption]: statement.method }),
+    // `NULLS DISTINCT` is the default and is never stored.
+    ...(statement.nulls === "NOT DISTINCT" ? { [nullsNotDistinctOption]: true } : {}),
+    ...(parameters.length === 0 ? {} : { [parametersOption]: [...parameters] }),
+    // `pg_default` is the default and is never stored (ADR 0056 Decision 3.2).
+    ...(statement.tablespace === undefined || statement.tablespace === defaultTablespace
+      ? {}
+      : { [tablespaceOption]: statement.tablespace }),
   };
   return {
     key: statement.name,
     name: statement.name,
     ...(Object.keys(options).length === 0 ? {} : { options }),
-    terms: statement.terms.map((term) => termModel(statement.method ?? "btree", term, columnTypes)),
+    terms: statement.terms.map((term) =>
+      indexTermModel(statement.method ?? "btree", term, columnTypes),
+    ),
     unique: statement.unique,
     where: statement.where === undefined ? null : value(statement.where),
   };
 };
 
+/**
+ * PostgreSQL's refusal of the `WITH (…)` list of `statement`, or `undefined` when it holds
+ * (SQLSTATE 22023). A list of an extension access method is not checked.
+ */
+export const indexParameterRefusal = (statement: CreateIndex): string | undefined => {
+  const checked =
+    statement.parameters === undefined
+      ? undefined
+      : indexStorageParameters(statement.method ?? "btree", statement.parameters);
+  return checked !== undefined && "refusal" in checked ? checked.refusal : undefined;
+};
+
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
 
-const termKeys = new Set(["collation", "expression", "nulls", "opclass", "opclassSchema", "order"]);
+const termKeys = new Set([
+  "collation",
+  "expression",
+  "nulls",
+  "opclass",
+  "opclassParameters",
+  "opclassSchema",
+  "order",
+]);
 
 /** Whether a model class (`opclass`, `opclassSchema`) is one an index of `method` can hold. */
 const isModelClass = (method: string, name: unknown, schema: unknown): boolean => {
@@ -247,7 +345,7 @@ const isModelClass = (method: string, name: unknown, schema: unknown): boolean =
         extensionOperatorClass(method, name) !== undefined;
 };
 
-const termSyntax = (
+export const indexTermSyntax = (
   label: string,
   method: string,
   term: SchemaValue,
@@ -259,10 +357,13 @@ const termSyntax = (
     (term["collation"] !== undefined && typeof term["collation"] !== "string") ||
     (term["order"] !== undefined && term["order"] !== "DESC") ||
     (term["nulls"] !== undefined && term["nulls"] !== "FIRST" && term["nulls"] !== "LAST") ||
-    !isModelClass(method, term["opclass"], term["opclassSchema"])
+    !isModelClass(method, term["opclass"], term["opclassSchema"]) ||
+    (term["opclassParameters"] !== undefined &&
+      (term["opclass"] === undefined || textParameters(term["opclassParameters"]) === undefined))
   ) {
     return refuse(`${label} has an index term unsupported by PostgreSQL`);
   }
+  const opclassParameters = textParameters(term["opclassParameters"]);
   return Effect.succeed({
     ...(term["collation"] === undefined ? {} : { collation: term["collation"] as string }),
     expression: term["expression"] as unknown as Expression,
@@ -277,6 +378,7 @@ const termSyntax = (
               : { schema: term["opclassSchema"] as string }),
           },
         }),
+    ...(opclassParameters === undefined ? {} : { opclassParameters }),
     ...(term["order"] === undefined ? {} : { order: "DESC" as const }),
   });
 };
@@ -289,7 +391,7 @@ export const indexSyntax = (
   index: DatabaseIndex,
   schema: string,
   table: string,
-): Effect.Effect<CreateIndex, EncodeError> =>
+): Effect.Effect<NamedCreateIndex, EncodeError> =>
   Effect.gen(function* () {
     const label = `Index ${schema}.${String(index?.name)}`;
     if (
@@ -308,13 +410,24 @@ export const indexSyntax = (
     let method: string | undefined;
     let include: readonly string[] | undefined;
     let concurrently = false;
+    let nulls: "NOT DISTINCT" | undefined;
+    let parameters: readonly StorageParameter[] | undefined;
+    let tablespace: string | undefined;
     if (options !== undefined) {
       if (!isRecord(options)) {
         return yield* refuse(`Index ${index.name} of ${schema}.${table} has malformed options`);
       }
       const [option] = Object.keys(options)
         .filter(
-          (key) => key !== methodOption && key !== includeOption && key !== concurrentlyOption,
+          (key) =>
+            // The attachment is how a statement builds the indexes, written by the caller.
+            key !== attachedToOption &&
+            key !== methodOption &&
+            key !== includeOption &&
+            key !== concurrentlyOption &&
+            key !== nullsNotDistinctOption &&
+            key !== parametersOption &&
+            key !== tablespaceOption,
         )
         .sort(compareCodePoints);
       if (option !== undefined) {
@@ -331,6 +444,35 @@ export const indexSyntax = (
           );
         }
         concurrently = true;
+      }
+      const notDistinct = options[nullsNotDistinctOption];
+      if (notDistinct !== undefined) {
+        // An absent key means NULLS DISTINCT, so `false` is never stored.
+        if (notDistinct !== true) {
+          return yield* refuse(
+            `Index ${index.name} of ${schema}.${table} has ${nullsNotDistinctOption} ${JSON.stringify(notDistinct)}, whose only value is true`,
+          );
+        }
+        nulls = "NOT DISTINCT";
+      }
+      const stored = options[parametersOption];
+      if (stored !== undefined) {
+        parameters = textParameters(stored);
+        if (parameters === undefined) {
+          return yield* refuse(
+            `Index ${index.name} of ${schema}.${table} has ${parametersOption} ${JSON.stringify(stored)}, which is not a non-empty list of name=value texts`,
+          );
+        }
+      }
+      const space = options[tablespaceOption];
+      if (space !== undefined) {
+        // `pg_default` is never stored, so that equal indexes have equal models.
+        if (typeof space !== "string" || space === "" || space === defaultTablespace) {
+          return yield* refuse(
+            `Index ${index.name} of ${schema}.${table} has ${tablespaceOption} ${JSON.stringify(space)}, which is not the name of a tablespace other than ${defaultTablespace}`,
+          );
+        }
+        tablespace = space;
       }
       const written = options[methodOption];
       if (written !== undefined) {
@@ -362,7 +504,7 @@ export const indexSyntax = (
       }
     }
     const terms = yield* Effect.forEach(index.terms, (term) =>
-      termSyntax(label, method ?? "btree", term),
+      indexTermSyntax(label, method ?? "btree", term),
     );
     return {
       _tag: "CreateIndex" as const,
@@ -371,8 +513,11 @@ export const indexSyntax = (
       ...(include === undefined ? {} : { include }),
       ...(method === undefined ? {} : { method }),
       name: index.name,
+      ...(nulls === undefined ? {} : { nulls }),
+      ...(parameters === undefined ? {} : { parameters }),
       schema,
       table,
+      ...(tablespace === undefined ? {} : { tablespace }),
       terms,
       unique: index.unique,
       ...(index.where === null ? {} : { where: index.where as unknown as Expression }),

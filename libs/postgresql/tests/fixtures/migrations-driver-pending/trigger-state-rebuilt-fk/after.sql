@@ -1,0 +1,4 @@
+CREATE TABLE parent (id bigint PRIMARY KEY);
+CREATE TABLE child (id integer PRIMARY KEY, parent_id bigint REFERENCES parent (id));
+ALTER TABLE parent DISABLE TRIGGER ALL;
+ALTER TABLE child DISABLE TRIGGER ALL;

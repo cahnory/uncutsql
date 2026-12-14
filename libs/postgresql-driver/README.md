@@ -103,9 +103,14 @@ for a Unix socket, or libpq `options`. Error messages never show the password.
 - **Triggers.** Triggers on tables and views of managed schemas are migrated and checked for drift,
   `WHEN` conditions and arguments included. Their function may live in an unmanaged schema, which
   is not touched. A live database is refused, with the trigger named, when a trigger is disabled
-  (`DISABLE TRIGGER`), set to `ENABLE REPLICA` or `ENABLE ALWAYS`, is a constraint trigger with
-  `FROM`, is cloned on a partition, or calls a function owned by an extension (such as
+  (`DISABLE TRIGGER`), set to `ENABLE REPLICA` or `ENABLE ALWAYS` (a clone on a partition
+  included), is a constraint trigger with `FROM`, or calls a function owned by an extension (such as
   `moddatetime`).
+- **Partitions.** Partitioned tables, their partitions and partitioned indexes are migrated and
+  checked for drift, with the keys, foreign keys and row triggers that partitions get from their
+  parent. A migration with `ALTER TABLE … DETACH PARTITION … CONCURRENTLY` or `… FINALIZE` is
+  refused before any statement runs, with the statement named: PostgreSQL cannot run them in a
+  transaction. Detach with plain `DETACH PARTITION`. Unlogged and temporary partitions are refused.
 - **One run at a time.** Concurrent runs on the same database wait for each other through an
   advisory lock. `apply` and `down` wait until it is released, without a time limit, then
   continue: a second `apply` finds the first one's migrations applied. A waiting run says once, on
@@ -178,7 +183,7 @@ layout. To keep using the source database, generate the first migration from the
   the database lacks is an error. The other schemas are named after the success message ("Not
   extracted (not in managedSchemas): auth, storage").
 - **Extracted.** Schemas, extensions, enum types, `sql` and `plpgsql` functions, sequences,
-  tables with their columns, constraints and indexes, views, materialized views, triggers and
+  tables (also those that inherit, `INHERITS`, and partitioned tables with their partitions) with their columns, constraints and indexes, views, materialized views, triggers and
   comments, as far as the [dialect](../postgresql/README.md) supports them.
 - **External objects.** Objects of other schemas that yours depend on are written as
   `DECLARE EXTERNAL` statements: referenced tables with the columns and keys used, functions, enum
@@ -187,12 +192,14 @@ layout. To keep using the source database, generate the first migration from the
   `INOUT` or `VARIADIC` arguments or unsupported types, cannot be declared yet.
 - **Ignored.** Roles, grants and ownership, the objects that extensions own, and rows.
 - **Reported.** An object that cannot be written is listed as `unsupported` (for example a
-  partitioned table, a domain, or an expression the dialect does not accept yet), and so is every
+  unlogged table, a domain, or an expression the dialect does not accept yet), and so is every
   object that depends on it (`dependent`). A table is written whole or not at all. Storage
-  parameters, column statistics targets and storage, replica identity, tablespaces and clustering
-  are listed, and their object is written without them. Row-level security, policies and rules are
-  `unmanaged`: the table is written, but `apply` refuses a database that has them. Nothing is
-  written unless you pass `--allow-omissions`.
+  parameters, replica identity, tablespaces and clustering are listed, and their object is written
+  without them. Table columns' `STORAGE`, `COMPRESSION` and statistics targets are extracted;
+  statistics targets of index and materialized-view columns, and `STORAGE` of materialized-view
+  columns, are listed the same way. Row-level
+  security, policies and rules are `unmanaged`: the table is written, but `apply` refuses a database
+  that has them. Nothing is written unless you pass `--allow-omissions`.
 - **Limits.**
   - Function bodies are copied as they are. What only a body uses is neither declared nor
     reported.

@@ -1,7 +1,7 @@
 import { Effect, Result } from "effect";
 
 import { NotModelledYet, OpaqueStatement, replayProbe } from "@uncutsql/core";
-import type { ProbeReplay } from "@uncutsql/core";
+import type { Dialect, ProbeReplay } from "@uncutsql/core";
 import { dialect as postgresql } from "@uncutsql/postgresql";
 import { dialect as sqlite } from "@uncutsql/sqlite";
 
@@ -63,10 +63,80 @@ type Replay = (
   options?: { readonly oneDocument?: boolean },
 ) => Effect.Effect<ProbeReplay, Error>;
 
+/**
+ * `dialect` with its setup work memoised for the probes of one form: `replayProbe` parses the
+ * setup, combines it alone and replays that for every probe. Results are the same, computed once.
+ */
+const withSetupCache = <Ast, Plan, E extends Error, R>(
+  dialect: Dialect<Ast, Plan, E, R>,
+): Dialect<Ast, Plan, E, R> => {
+  const parsed = new Map<string, Result.Result<Ast, E>>();
+  const fromResult = <A, F>(result: Result.Result<A, F>) =>
+    Result.isSuccess(result) ? Effect.succeed(result.success) : Effect.fail(result.failure);
+  const combined = new WeakMap<object, Ast>();
+  const structure = new WeakMap<object, Result.Result<unknown, unknown>>();
+  const flows = new WeakMap<object, Result.Result<unknown, unknown>>();
+  const cached = <A, F>(
+    memo: WeakMap<object, Result.Result<unknown, unknown>>,
+    ast: Ast,
+    run: () => Effect.Effect<A, F, R>,
+  ): Effect.Effect<A, F, R> => {
+    if (typeof ast !== "object" || ast === null) {
+      return run();
+    }
+    const hit = memo.get(ast);
+    if (hit) {
+      return fromResult(hit as Result.Result<A, F>) as Effect.Effect<A, F, R>;
+    }
+    return Effect.flatMap(Effect.result(run()), (result) => {
+      memo.set(ast, result);
+      return fromResult(result);
+    });
+  };
+  return {
+    ...dialect,
+    combineSchemas: (parts) => {
+      const part = parts[0];
+      if (parts.length !== 1 || typeof part !== "object" || part === null) {
+        return dialect.combineSchemas!(parts);
+      }
+      if (!combined.has(part)) {
+        combined.set(part, dialect.combineSchemas!(parts));
+      }
+      return combined.get(part)!;
+    },
+    parse: (source) => {
+      const hit = parsed.get(source);
+      if (hit) {
+        return fromResult(hit);
+      }
+      return Effect.flatMap(Effect.result(dialect.parse(source)), (result) => {
+        parsed.set(source, result);
+        return fromResult(result);
+      });
+    },
+    toDatabaseSchema: (ast, side, options) =>
+      cached(structure, ast, () => dialect.toDatabaseSchema(ast, side, options)),
+    ...(dialect.toDataFlow
+      ? {
+          toDataFlow: (ast: Ast, options?: Parameters<NonNullable<typeof dialect.toDataFlow>>[1]) =>
+            cached(flows, ast, () => dialect.toDataFlow!(ast, options)),
+        }
+      : {}),
+  };
+};
+
+/** A replay for the probes of one form: its setup work is done once. */
 const replayers = {
-  postgresql: (setup, probe, options) => replayProbe(postgresql, setup, probe, options),
-  sqlite: (setup, probe, options) => replayProbe(sqlite, setup, probe, options),
-} satisfies Record<Catalog["dialect"], Replay>;
+  postgresql: () => {
+    const cached = withSetupCache(postgresql);
+    return (setup, probe, options) => replayProbe(cached, setup, probe, options);
+  },
+  sqlite: () => {
+    const cached = withSetupCache(sqlite);
+    return (setup, probe, options) => replayProbe(cached, setup, probe, options);
+  },
+} satisfies Record<Catalog["dialect"], () => Replay>;
 
 const failureOf = (error: unknown): ProbeModel => {
   const tag = (error as { _tag?: unknown } | null)?._tag;
@@ -127,7 +197,12 @@ const replayOutcome = (replay: Replay, item: Item, probe: string): ProbeModel =>
 };
 
 /** Model outcomes of the probes of one form; a setup that does not replay blocks all of them. */
-const modelOf = (item: Item, parsed: readonly boolean[], replay: Replay): readonly ProbeModel[] => {
+const modelOf = (
+  item: Item,
+  parsed: readonly boolean[],
+  newReplay: () => Replay,
+): readonly ProbeModel[] => {
+  const replay = newReplay();
   let blocked: ProbeModel | undefined;
   return item.probes.map((probe, index) => {
     if (!parsed[index]) {
@@ -150,14 +225,14 @@ export const statusOf = (parsed: readonly boolean[]): Status =>
 /** Parses and replays every probe of `catalog` with its dialect. */
 export const analyzeCatalog = (catalog: Catalog): SectionResult[] => {
   const parse = parsers[catalog.dialect];
-  const replay = replayers[catalog.dialect];
+  const newReplay = replayers[catalog.dialect];
   return catalog.sections.map((section) => ({
     items: section.items.map((item) => {
       const parsed = item.probes.map((probe) => parses(parse, probe));
       const refused = (item.rejects ?? []).map((reject) => !parses(parse, reject));
       return {
         item,
-        model: modelOf(item, parsed, replay),
+        model: modelOf(item, parsed, newReplay),
         parsed,
         refused,
         status: statusOf(parsed),

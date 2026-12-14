@@ -1,0 +1,4 @@
+{
+  "a.item": { "action": "rename", "target": "b.product" },
+  "a.ticket": { "action": "rename", "target": "b.ticket" }
+}

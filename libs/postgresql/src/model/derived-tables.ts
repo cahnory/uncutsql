@@ -30,6 +30,9 @@ import { namingColumn } from "./scopes.ts";
 /** The column names of the table a reference reads; `undefined` when not known. */
 export type NamesOf = (reference: TableReference) => readonly string[] | undefined;
 
+/** Whether a table reference has inheritance descendants, which it reads without `ONLY`. */
+export type Descends = (reference: TableReference) => boolean;
+
 /** What another query reads by name: a derived table, or a CTE. */
 export interface Source {
   readonly alias?: string;
@@ -342,24 +345,30 @@ export const placedQuery = (query: Query, namesOf: NamesOf): Query | undefined =
  * `LATERAL` (a scalar subquery is an expression, not a `FROM` item), or a derived table whose
  * query does not lower.
  */
-export const opaqueSource = (item: FromItem | undefined, namesOf: NamesOf): boolean => {
+export const opaqueSource = (
+  item: FromItem | undefined,
+  namesOf: NamesOf,
+  descends: Descends = () => false,
+): boolean => {
   switch (item?._tag) {
     case "TableReference": {
-      return item.sample !== undefined;
+      return item.sample !== undefined || (item.only !== true && descends(item));
     }
     case "TableFunction": {
       return true;
     }
     case "Join": {
-      return opaqueSource(item.left, namesOf) || opaqueSource(item.right, namesOf);
+      return (
+        opaqueSource(item.left, namesOf, descends) || opaqueSource(item.right, namesOf, descends)
+      );
     }
     case "FromList": {
-      return item.items.some((element) => opaqueSource(element, namesOf));
+      return item.items.some((element) => opaqueSource(element, namesOf, descends));
     }
     case "DerivedTable": {
       const query = item.lateral ? undefined : placedQuery(item.query, namesOf);
       const core = query && plainCore(query);
-      return !core || reshapesRows(query, core) || opaqueSource(core.from, namesOf);
+      return !core || reshapesRows(query, core) || opaqueSource(core.from, namesOf, descends);
     }
     default: {
       return false;

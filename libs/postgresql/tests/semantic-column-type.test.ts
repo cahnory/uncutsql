@@ -120,10 +120,38 @@ const intervalSources = [
   ["interval(3)", 3],
 ] as const;
 
+const opaqueSources = [
+  "int4range",
+  "int8range",
+  "numrange",
+  "tsrange",
+  "tstzrange",
+  "daterange",
+  "int4multirange",
+  "int8multirange",
+  "nummultirange",
+  "tsmultirange",
+  "tstzmultirange",
+  "datemultirange",
+  "tsvector",
+] as const;
+
+test("range, multirange and tsvector columns are labelled text of any content", () => {
+  for (const source of opaqueSources) {
+    const domain = { class: `postgresql:${source}`, kind: "text" } as const;
+    assert.deepEqual(
+      resolveColumnType(restored(model(source))),
+      expectedResolution(domain),
+      source,
+    );
+  }
+});
+
 test("the table covers every DataTypeName except float", () => {
   const covered = new Set([
     ...cases.map(([source]) => model(source).name),
     ...intervalSources.map(([source]) => model(source).name),
+    ...opaqueSources.map((source) => model(source).name),
   ]);
   const names: readonly DataTypeName[] = typeNames.filter(
     (name): name is DataTypeName => name !== "float",

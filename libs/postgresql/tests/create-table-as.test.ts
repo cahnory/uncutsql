@@ -117,7 +117,7 @@ test("IF NOT EXISTS skips an existing table, a repeat without it is a collision"
   );
 });
 
-test("options without structural effect are kept out of the model", () => {
+test("table properties and WITHOUT OIDS leave the columns alone", () => {
   assert.deepEqual(
     columnsOf(
       `${source}CREATE UNLOGGED TABLE public.t USING heap WITH (fillfactor = 70) TABLESPACE pg_default AS SELECT a FROM public.s WITH NO DATA`,

@@ -35,23 +35,34 @@ import type {
 } from "@uncutsql/core";
 import { compareCodePoints, taggedNodes } from "@uncutsql/core/utils";
 
+import type { AlterIndexAction, AlterIndexStatement } from "./codecs/alter-index.ts";
 import type { AlterSequence } from "./codecs/alter-sequence.ts";
 import type {
   AlterTable,
   AlterTableAddColumn,
   AlterTableColumnAction,
+  AlterTableMoveAll,
+  AlterTablePropertyAction,
+  AlterTableStatementAction,
 } from "./codecs/alter-table.ts";
 import type { CommentOn } from "./codecs/comment.ts";
 import type { CreateExtension } from "./codecs/create-extension.ts";
 import type { AlterExtensionUpdate } from "./codecs/create-extension.ts";
 import type { CreateFunction } from "./codecs/create-function.ts";
-import type { CreateIndex } from "./codecs/create-index.ts";
+import type { CreateIndex, NamedCreateIndex } from "./codecs/create-index.ts";
 import type { CreateSchema } from "./codecs/create-schema.ts";
 import type { CreateSequence, SequenceOwnerName } from "./codecs/create-sequence.ts";
 import type {
+  ColumnDefinition,
   CreateTable,
   CreateTableAs,
   CreateTemporaryTable,
+  ExcludeTableConstraint,
+  NotNullTableConstraint,
+  PrimaryKeyTableConstraint,
+  TableElement,
+  TableLike,
+  UniqueTableConstraint,
 } from "./codecs/create-table/types.ts";
 import type { CreateTrigger } from "./codecs/create-trigger.ts";
 import type {
@@ -83,7 +94,7 @@ import type { DropTable } from "./codecs/drop-table.ts";
 import type { Expression } from "./codecs/expression/types.ts";
 import type { Merge } from "./codecs/merge.ts";
 import { isCteWrite } from "./codecs/query/types.ts";
-import type { WithClause } from "./codecs/query/types.ts";
+import type { Query, WithClause } from "./codecs/query/types.ts";
 import type { Statement } from "./codecs/schema.ts";
 import { positionCopyQuery } from "./codecs/session-data.ts";
 import type { Insert, QueryStatement, SequencePositionCopy } from "./codecs/session-data.ts";
@@ -92,30 +103,62 @@ import type { TypeName } from "./codecs/type-name.ts";
 import { statementLocation } from "./documents.ts";
 import { grammar, schema } from "./grammar.ts";
 import { trivia } from "./lexer/trivia.ts";
-import { identitySequenceOf, serialSequenceName, tableConstraintNames } from "./migration/names.ts";
+import {
+  derivedIndexName,
+  identitySequenceOf,
+  identitySequences,
+  namedConstraints,
+  primaryKeyColumns,
+  serialSequenceName,
+  tableConstraintNames,
+} from "./migration/names.ts";
+import {
+  alterIndex,
+  attachPartitionIndex,
+  dependIndex,
+  moveAllIndexes,
+  renameIndex,
+  resetRebuiltIndexes,
+} from "./model/alter-index.ts";
+import { applicationOrder, reachedTables } from "./model/alter-order.ts";
 import {
   addedConstraintProblem,
+  addKeyUsingIndex,
+  addNotNull,
   alterColumn,
+  alterConstraint,
   columnsOf,
+  createdNotNull,
   dropColumn,
   dropConstraint,
   dropFunctions,
-  dropIndex,
+  dropIndexes,
   dropSequences,
   dropTables,
   dropTrigger,
   dropView,
+  holderOfName,
+  identitiesAfterPersistence,
+  identityInTable,
+  identityNameProblem,
   missingColumn,
   missingConstraint,
+  moveSequence,
+  moveTable,
+  ownedSequencesAfterPersistence,
   relationKindOf,
   renameColumn,
   renameConstraint,
   renameIdentitySequence,
   renameSequence,
   renameTable,
-  takeRenamedSequences,
+  setConstraintInheritance,
+  setSequencePersistence,
+  setTriggerState,
+  validateConstraint,
 } from "./model/alterations.ts";
 import type { ColumnAlteration, Refusal } from "./model/alterations.ts";
+import { definedEntries } from "./model/column-properties.ts";
 import { unresolvedNames } from "./model/column-uses.ts";
 import {
   applyComments,
@@ -124,6 +167,7 @@ import {
   functionComments,
   isUndeclared,
   resolveComment,
+  slotOf,
   tableComments,
   viewComments,
   withoutDefaultComments,
@@ -132,8 +176,12 @@ import type { CommentState } from "./model/comments.ts";
 import {
   collateKind,
   columnConstraintModel,
+  constraintIndexRefusal,
   constraintNames,
+  createdValid,
   foreignKeyReferences,
+  hasOwnIndex,
+  isLeadingKind,
   tableConstraintModel,
 } from "./model/constraints.ts";
 import { flowLowering } from "./model/data-flow.ts";
@@ -167,6 +215,7 @@ import {
   shadowedTypeName,
 } from "./model/enums.ts";
 import type { EnumProblem } from "./model/enums.ts";
+import { excludeAsIndex, excludeProblems } from "./model/exclusions.ts";
 import { dropExtension, updateExtension } from "./model/extension-changes.ts";
 import {
   extensionModel,
@@ -204,9 +253,88 @@ import {
   relationIdentity,
   reservedNamespaceName,
 } from "./model/identity.ts";
-import { indexModel, methodViolations, undeclaredIndexColumns } from "./model/indexes.ts";
+import { clusterOn, replicaIdentityIndex } from "./model/index-properties.ts";
+import {
+  indexModel,
+  indexParameterRefusal,
+  methodViolations,
+  undeclaredIndexColumns,
+} from "./model/indexes.ts";
+import type { ColumnTypes } from "./model/indexes.ts";
+import {
+  attachedToParent,
+  checkGiven,
+  checksOf,
+  childKeys,
+  columnGiven,
+  columnParents,
+  columnTaken,
+  constraintParents,
+  constraintRemoved,
+  constraintsGiven,
+  constraintTaken,
+  descendantKeys,
+  detachedFromParent,
+  inheritsDown,
+  markedConstraint,
+  markedNotNull,
+  mergedWithParents,
+  notNullGiven,
+  notNullKept,
+  parentKey,
+  parentsFirst,
+  parentsOf,
+  precedingTables,
+  treeChildKeys,
+  treeDescendantKeys,
+} from "./model/inheritance.ts";
+import type { ParentName } from "./model/inheritance.ts";
+import { likeChecks, likeColumns, likeFlags, likeIndexes } from "./model/like.ts";
+import type { LikeCopy, LikeResult } from "./model/like.ts";
 import { dropNamespace } from "./model/namespace-changes.ts";
 import { namespaceStatement } from "./model/namespaces.ts";
+import {
+  detachForeignKeys,
+  foreignKeyNameClash,
+  reconcileForeignKeys,
+} from "./model/partition-foreign-keys.ts";
+import {
+  cloneIndexToPartitions,
+  cloneKeysToPartitions,
+  detachIndexes,
+  inheritIndexesAndKeys,
+} from "./model/partition-index-clones.ts";
+import { indexWritings, writingKey } from "./model/partition-index-writing.ts";
+import { keyConstraintsOf } from "./model/partition-indexes.ts";
+import {
+  addTriggerClones,
+  pruneTriggerClones,
+  rowTriggersOf,
+  triggerClonePlan,
+  triggerClonesOf,
+} from "./model/partition-trigger-clones.ts";
+import {
+  isPartitioned,
+  keyColumnProblem,
+  keyedConstraintProblem,
+  noInheritProblem,
+  partitionedProperties,
+  partitionedSetProblem,
+  partitionKeyModel,
+  partitionProblem,
+} from "./model/partitioning.ts";
+import type { PartitionProblem } from "./model/partitioning.ts";
+import {
+  attachedAsPartition,
+  detachedPartition,
+  mergedWithPartitionParent,
+  partitionBoundModel,
+  partitionKeys,
+  partitionLinkOf,
+  siblingsOf,
+  withDetachedCheck,
+} from "./model/partitions.ts";
+import type { Sibling } from "./model/partitions.ts";
 import { cteQuery } from "./model/query-nodes.ts";
 import {
   createTableInsert,
@@ -221,17 +349,44 @@ import {
   ownedByOf,
   sequenceFunctionCalls,
   sequenceModel,
+  sequencePersistenceSyntax,
   sequenceSyntax,
 } from "./model/sequences.ts";
 import { serialColumns } from "./model/serial.ts";
-import { tableStatements } from "./model/tables.ts";
+import {
+  accessMethodOf,
+  alteredTableOptions,
+  clusterOnOption,
+  movedByAll,
+  partitionByOption,
+  partitionOfOption,
+  replicaIdentityOption,
+  tableOptionsOf,
+  unloggedOption,
+} from "./model/table-options.ts";
+import {
+  indexPropertyStatements,
+  tableAdditions,
+  tablePropertyStatements,
+  tableStatements,
+} from "./model/tables.ts";
+import {
+  periodActionProblem,
+  periodReferenceProblem,
+  temporalKeyProblems,
+} from "./model/temporal-keys.ts";
 import {
   endTransaction,
+  externalTable,
+  onCommitOf,
   temporaryOf,
   temporarySchema,
   temporaryTarget,
+  undeclared,
 } from "./model/temporary-tables.ts";
 import type { Temporaries } from "./model/temporary-tables.ts";
+import { stateStatements } from "./model/trigger-state-statements.ts";
+import { withTriggerState } from "./model/trigger-states.ts";
 import { orderTriggers, triggerModel, triggerStatements } from "./model/triggers.ts";
 import { dropType, renameType, renameValue } from "./model/type-changes.ts";
 import type { TypeStructure } from "./model/type-changes.ts";
@@ -252,10 +407,29 @@ const externalHint = "declare objects that another tool owns with DECLARE EXTERN
 interface TableHooks {
   /** The expression with its function calls resolved (ADR 0023 Decision 5). */
   readonly calls: <T>(position: CallPosition, place: string, node: T, column?: string) => T;
+  /** What the access method of an `EXCLUDE` refuses, with the codes of its diagnostics. */
+  readonly excludeProblems: (
+    item: ExcludeTableConstraint,
+    columnTypes: ColumnTypes,
+  ) => readonly { readonly code: string; readonly column?: string; readonly message: string }[];
+  /**
+   * The column of the parent that a partition's `name [WITH OPTIONS] …` element names: present
+   * exactly when the table is a partition, whose elements take their types from its parent.
+   */
+  readonly inheritedColumn?: (name: string) => DatabaseColumn | undefined;
+  /** What a `LIKE` element copies, or none after its source has been refused. */
+  readonly like?: (element: TableLike) => LikeCopy | undefined;
   /** The `Default` constraint with its `nextval` call resolved to a sequence. */
   readonly resolveDefault: (model: Constraint, column: string) => Constraint;
   /** Reports the sequence functions called in `node`, which stands in `place`. */
   readonly scan: (place: string, node: unknown, column?: string) => void;
+  /** Whether a relation of the table's schema has the name, which an index copied by `LIKE` cannot take. */
+  readonly taken?: (name: string) => boolean;
+  /** What PostgreSQL refuses in a key `WITHOUT OVERLAPS`, with the codes of its diagnostics. */
+  readonly temporalKeyProblems: (
+    item: PrimaryKeyTableConstraint | UniqueTableConstraint,
+    columnTypes: ColumnTypes,
+  ) => readonly { readonly code: string; readonly column?: string; readonly message: string }[];
 }
 
 /** A serial column of a table and the integer type its sequence has. */
@@ -272,6 +446,33 @@ const serialConflicts: Readonly<Record<string, string>> = {
   Null: "NULL",
 };
 
+/**
+ * What PostgreSQL refuses in the column list of `ON DELETE SET NULL | SET DEFAULT (…)`: a column
+ * the table does not declare, then one that is not a column of the foreign key.
+ */
+const deleteColumnsProblem = (
+  listed: readonly string[] | undefined,
+  own: readonly string[],
+  declared: readonly string[],
+): { readonly code: string; readonly column: string; readonly message: string } | undefined => {
+  const unknown = (listed ?? []).find((column) => !declared.includes(column));
+  if (unknown !== undefined) {
+    return {
+      code: "UndeclaredColumn",
+      column: unknown,
+      message: `column "${unknown}" referenced in foreign key constraint does not exist`,
+    };
+  }
+  const outside = (listed ?? []).find((column) => !own.includes(column));
+  return outside === undefined
+    ? undefined
+    : {
+        code: "IncompatibleChange",
+        column: outside,
+        message: `column "${outside}" referenced in ON DELETE SET action must be part of foreign key`,
+      };
+};
+
 /** The model of a table and its serial columns, with the diagnostics of its names and types. */
 const tableModel = (
   statement: CreateTable,
@@ -279,6 +480,7 @@ const tableModel = (
   report: (code: string, message: string, column?: string) => void,
   hooks: TableHooks,
 ): {
+  readonly likes: readonly LikeResult[];
   readonly serials: readonly SerialColumn[];
   readonly table: DatabaseTable;
 } => {
@@ -296,9 +498,103 @@ const tableModel = (
   };
   const label = `table ${identity.schema}.${identity.name}`;
   names(label, [...(statement.schema === undefined ? [] : [statement.schema]), statement.name]);
+  /**
+   * The elements, where a partition's `name [WITH OPTIONS] …` is a column definition of the parent's
+   * type (PostgreSQL refuses a name the parent lacks, a name twice and an identity).
+   */
+  const inherited = new Map<ColumnDefinition, DatabaseColumn>();
+  const elements = statement.elements.flatMap((item): readonly TableElement[] => {
+    if (item._tag !== "ColumnOptions" || hooks.inheritedColumn === undefined) {
+      return [item];
+    }
+    const parentColumn = hooks.inheritedColumn(item.name);
+    if (parentColumn === undefined) {
+      report("UndeclaredColumn", `${label}: column "${item.name}" does not exist`, item.name);
+      return [];
+    }
+    if (
+      statement.elements.findIndex(
+        (other) => other._tag === "ColumnOptions" && other.name === item.name,
+      ) !== statement.elements.indexOf(item)
+    ) {
+      report(
+        "DuplicateColumn",
+        `${label}: column "${item.name}" specified more than once`,
+        item.name,
+      );
+      return [];
+    }
+    if (item.constraints.some((constraint) => constraint._tag === "Identity")) {
+      report(
+        "IncompatibleChange",
+        `${label}: identity columns are not supported on partitions`,
+        item.name,
+      );
+      return [];
+    }
+    const definition: ColumnDefinition = {
+      _tag: "ColumnDefinition",
+      constraints: item.constraints,
+      name: item.name,
+      type: { name: "integer" } as TypeName,
+    };
+    inherited.set(definition, parentColumn);
+    return [definition];
+  });
+  /** What each `LIKE` element copies, read before the elements so that its columns are declared. */
+  const copies = new Map<TableLike, LikeCopy | undefined>();
+  for (const element of elements) {
+    if (element._tag === "Like") {
+      copies.set(element, hooks.like?.(element));
+    }
+  }
+  const copiedColumns = [...copies.values()].flatMap((copy) => copy?.columns ?? []);
+  /** The names of the columns the table declares, written or copied. */
+  const declaredNames = [
+    ...elements.flatMap((item) => (item._tag === "ColumnDefinition" ? [item.name] : [])),
+    ...copiedColumns.map((column) => column.name),
+  ];
+  /** The type of a declared column, for the operator classes of an `EXCLUDE`. */
+  const declaredTypes: ColumnTypes = (name) => {
+    const column = elements.find(
+      (element) => element._tag === "ColumnDefinition" && element.name === name,
+    ) as ColumnDefinition | undefined;
+    if (column === undefined) {
+      return copiedColumns.find((item) => item.name === name)?.dataType as DataType | undefined;
+    }
+    const fromParent = inherited.get(column);
+    if (fromParent !== undefined) {
+      return fromParent.dataType as unknown as DataType;
+    }
+    const spelling = serialSpelling(column.type);
+    if (spelling !== undefined) {
+      return { name: serialTypes[spelling] } as DataType;
+    }
+    const made = toDataType(column.type as TypeName);
+    return Result.isSuccess(made) ? made.success : undefined;
+  };
   const columns: DatabaseColumn[] = [];
   const constraints: Constraint[] = [];
-  for (const element of statement.elements) {
+  /** The table-level NOT NULL constraints: they join their column's own once all are known. */
+  const notNulls: NotNullTableConstraint[] = [];
+  for (const element of elements) {
+    if (element._tag === "Like") {
+      const copy = copies.get(element);
+      if (copy !== undefined) {
+        columns.push(...copy.columns);
+        constraints.push(...copy.checks);
+      }
+      continue;
+    }
+    if (element._tag === "ColumnOptions") {
+      // A typed table is refused before its elements are read, and a partition's are definitions.
+      continue;
+    }
+    if (element._tag === "NotNull") {
+      notNulls.push(element);
+      names(label, [element.column, ...(element.name === undefined ? [] : [element.name])]);
+      continue;
+    }
     if (element._tag !== "ColumnDefinition") {
       const written =
         element._tag === "Check"
@@ -310,18 +606,78 @@ const tableModel = (
                 element.expression,
               ),
             }
-          : element;
-      const model = tableConstraintModel(written);
+          : element._tag === "Exclude"
+            ? {
+                ...element,
+                elements: element.elements.map((item) => ({
+                  ...item,
+                  expression: hooks.calls(
+                    "index expression",
+                    `an EXCLUDE constraint of ${label}`,
+                    item.expression,
+                  ),
+                })),
+                ...(element.where === undefined
+                  ? {}
+                  : {
+                      where: hooks.calls(
+                        "index predicate",
+                        `the predicate of an EXCLUDE constraint of ${label}`,
+                        element.where,
+                      ),
+                    }),
+              }
+            : element;
+      const refusedIndex = constraintIndexRefusal(element);
+      if (refusedIndex !== undefined) {
+        report("IncompatibleChange", `${label}: ${refusedIndex}`);
+      }
+      if (element._tag === "Exclude") {
+        for (const column of undeclaredIndexColumns(
+          excludeAsIndex(element),
+          identity,
+          declaredNames,
+        )) {
+          report(
+            "UndeclaredColumn",
+            `${label}: an EXCLUDE constraint reads column ${column}, which the table does not declare`,
+            column,
+          );
+        }
+        for (const problem of hooks.excludeProblems(element, declaredTypes)) {
+          report(problem.code, `${label}: ${problem.message}`, problem.column);
+        }
+      }
+      if (element._tag === "Unique" || element._tag === "PrimaryKey") {
+        for (const problem of hooks.temporalKeyProblems(element, declaredTypes)) {
+          report(problem.code, `${label}: ${problem.message}`, problem.column);
+        }
+      }
+      if (element._tag === "ForeignKey") {
+        const problem = deleteColumnsProblem(
+          element.onDeleteColumns,
+          element.columns,
+          declaredNames,
+        );
+        if (problem !== undefined) {
+          report(problem.code, `${label}: ${problem.message}`, problem.column);
+        }
+      }
+      // PostgreSQL marks the constraints of a new table valid, even when NOT VALID is written.
+      const model = createdValid(tableConstraintModel(written, declaredTypes));
       hooks.scan(label, element);
       names(label, constraintNames(model));
       constraints.push(model);
       continue;
     }
-    const spelling = serialSpelling(element.type);
+    const parentColumn = inherited.get(element);
+    const spelling = parentColumn === undefined ? serialSpelling(element.type) : undefined;
     const dataType =
-      spelling === undefined
-        ? toDataType(element.type as TypeName)
-        : Result.succeed<DataType>({ name: serialTypes[spelling] });
+      parentColumn !== undefined
+        ? Result.succeed(parentColumn.dataType as unknown as DataType)
+        : spelling === undefined
+          ? toDataType(element.type as TypeName)
+          : Result.succeed<DataType>({ name: serialTypes[spelling] });
     if (Result.isFailure(dataType)) {
       report(
         "InvalidDataType",
@@ -329,10 +685,17 @@ const tableModel = (
         element.name,
       );
     }
+    const defined = definedEntries(Result.isSuccess(dataType) ? dataType.success : null, element);
+    if ("refusal" in defined) {
+      report("IncompatibleChange", `Column ${element.name}: ${defined.refusal}`, element.name);
+    }
     const columnConstraints: Constraint[] = [
-      ...(element.collation === undefined
-        ? []
-        : [{ kind: collateKind, properties: { collation: element.collation } }]),
+      ...(parentColumn !== undefined
+        ? parentColumn.constraints.filter((item) => item.kind === collateKind)
+        : element.collation === undefined
+          ? []
+          : [{ kind: collateKind, properties: { collation: element.collation } }]),
+      ...("entries" in defined ? defined.entries : []),
       ...element.constraints.map((original) => {
         const constraint =
           original._tag === "Check" || original._tag === "Default" || original._tag === "Generated"
@@ -358,6 +721,36 @@ const tableModel = (
                 ),
               }
             : original;
+        const refusedIndex = constraintIndexRefusal(constraint);
+        if (refusedIndex !== undefined) {
+          report("IncompatibleChange", `Column ${element.name}: ${refusedIndex}`, element.name);
+        }
+        if (constraint._tag === "References") {
+          const problem = deleteColumnsProblem(
+            constraint.onDeleteColumns,
+            [element.name],
+            declaredNames,
+          );
+          if (problem !== undefined) {
+            report(problem.code, `Column ${element.name}: ${problem.message}`, problem.column);
+          }
+        }
+        if (constraint._tag === "Identity") {
+          // PostgreSQL looks the table up in the schema of a qualified sequence name.
+          const other = constraint.options?.find(
+            (option) =>
+              option._tag === "SequenceName" &&
+              option.schema !== undefined &&
+              option.schema !== identity.schema,
+          );
+          if (other?._tag === "SequenceName") {
+            report(
+              "SequenceOwnerSchema",
+              `Column ${element.name}: relation "${other.schema}.${identity.name}" does not exist: SEQUENCE NAME ${other.schema}.${other.name} is in another schema than table ${identity.schema}.${identity.name}, and an identity sequence is in its table's schema`,
+              element.name,
+            );
+          }
+        }
         const model = columnConstraintModel(constraint);
         if (constraint._tag === "Default") {
           return hooks.resolveDefault(model, element.name);
@@ -384,8 +777,9 @@ const tableModel = (
       if (valid) {
         const sequence = serialSequenceName(identity.name, element.name);
         const notNull = columnConstraints.some((item) => item.kind === "NotNull");
+        const leading = columnConstraints.findIndex((item) => !isLeadingKind(item.kind));
         columnConstraints.splice(
-          columnConstraints.length === 0 || columnConstraints[0]!.kind !== collateKind ? 0 : 1,
+          leading < 0 ? columnConstraints.length : leading,
           0,
           ...(notNull ? [] : [{ kind: "NotNull", properties: {} }]),
         );
@@ -402,40 +796,181 @@ const tableModel = (
       }
     }
     columns.push({
-      constraints: columnConstraints,
+      constraints: columnConstraints.map((item) =>
+        identityInTable(item, identity.name, element.name, statement.unlogged === true),
+      ),
       dataType: Result.isSuccess(dataType) ? dataType.success : null,
       key: element.name,
       name: element.name,
     });
   }
+  for (const element of notNulls) {
+    let at = columns.findIndex((column) => column.name === element.column);
+    const fromParent = at < 0 ? hooks.inheritedColumn?.(element.column) : undefined;
+    if (fromParent !== undefined) {
+      columns.push({
+        constraints: fromParent.constraints.filter((item) => item.kind === collateKind),
+        dataType: fromParent.dataType,
+        key: element.column,
+        name: element.column,
+      });
+      at = columns.length - 1;
+    }
+    if (at < 0) {
+      report(
+        "UndeclaredColumn",
+        `column ${JSON.stringify(element.column)} of relation ${JSON.stringify(identity.name)} does not exist`,
+        element.column,
+      );
+      continue;
+    }
+    const merged = createdNotNull(columns[at]!, tableConstraintModel(element));
+    if (typeof merged === "string") {
+      report("IncompatibleChange", `Column ${element.column}: ${merged}`, element.column);
+    } else {
+      columns[at] = merged;
+    }
+  }
+  const likes: LikeResult[] = [];
+  if (copies.size > 0) {
+    // PostgreSQL expands each LIKE into column definitions, so a name written twice is refused.
+    const seen = new Set<string>();
+    for (let at = 0; at < columns.length; at++) {
+      const name = columns[at]!.name;
+      if (seen.has(name)) {
+        report("DuplicateColumn", `column "${name}" specified more than once`, name);
+        columns.splice(at--, 1);
+      }
+      seen.add(name);
+    }
+    const current = (): DatabaseTable => ({
+      columns,
+      constraints,
+      identity,
+      name: identity.name,
+      options: {},
+    });
+    for (const copy of copies.values()) {
+      if (copy === undefined) {
+        continue;
+      }
+      if (!copy.flags.indexes) {
+        likes.push({ copy, indexes: [] });
+        continue;
+      }
+      // The table's own indexes and sequences exist first; each copy then takes the names left.
+      const own = new Set([
+        identity.name,
+        ...namedConstraints(current()).flatMap((item) =>
+          hasOwnIndex(item.kind) ? [item.name] : [],
+        ),
+        ...identitySequences([current()]).map((item) => item.name),
+        ...serials.map((item) => serialSequenceName(identity.name, item.column)),
+      ]);
+      const named = likeIndexes(
+        copy.source,
+        copy.indexes,
+        identity.name,
+        (name) => own.has(name) || hooks.taken?.(name) === true,
+      );
+      const hasKey = primaryKeyColumns(current()) !== undefined;
+      for (const item of named.constraints) {
+        if (item.kind === "PrimaryKey" && hasKey) {
+          report(
+            "IncompatibleChange",
+            `multiple primary keys for table "${identity.name}" are not allowed`,
+          );
+        } else {
+          constraints.push(item);
+        }
+      }
+      likes.push({ copy, indexes: named.indexes });
+    }
+    const resolved = namedConstraints(current());
+    const repeated = resolved.find(
+      (item, at) =>
+        resolved.findIndex((other) => other.name === item.name) !== at &&
+        (!item.derived || resolved.some((other) => other.name === item.name && !other.derived)),
+    );
+    if (repeated !== undefined) {
+      report(
+        "IncompatibleChange",
+        `constraint "${repeated.name}" for relation "${identity.name}" already exists`,
+        repeated.column,
+      );
+    }
+  }
+  // PostgreSQL refuses a NO INHERIT NOT NULL constraint on a column of the primary key.
+  const keyed = primaryKeyColumns({ columns, constraints } as unknown as DatabaseTable) ?? [];
+  for (const column of columns.filter((item) => keyed.includes(item.name))) {
+    if (
+      column.constraints.some(
+        (item) => item.kind === "NotNull" && item.properties["noInherit"] === true,
+      )
+    ) {
+      report(
+        "IncompatibleChange",
+        `Column ${column.name}: conflicting NO INHERIT declaration${column.constraints.some((item) => item.kind === "PrimaryKey") ? "s" : ""} for not-null constraint${column.constraints.some((item) => item.kind === "PrimaryKey") ? "s" : ""} on column "${column.name}"`,
+        column.name,
+      );
+    }
+  }
   return {
+    likes,
     serials,
     table: { columns, constraints, identity, name: identity.name, options: {} },
   };
 };
 
 /** An `ALTER TABLE` action as messages write it, without definitions. */
-const actionText = (action: AlterTable["action"]): string => {
+const actionText = (action: AlterTableStatementAction): string => {
   switch (action._tag) {
     case "AddColumn":
       return `ADD COLUMN ${action.column.name}`;
     case "AddConstraint": {
       const { _tag: kind, name } = action.constraint;
-      const words = { Check: "CHECK", ForeignKey: "FOREIGN KEY", PrimaryKey: "PRIMARY KEY" };
+      const words = {
+        Check: "CHECK",
+        Exclude: "EXCLUDE",
+        ForeignKey: "FOREIGN KEY",
+        NotNull: "NOT NULL",
+        PrimaryKey: "PRIMARY KEY",
+      };
       return name === undefined
         ? `ADD ${kind === "Unique" ? "UNIQUE" : words[kind]}`
         : `ADD CONSTRAINT ${name}`;
     }
+    case "AddConstraintUsingIndex":
+      return `ADD ${action.name === undefined ? "" : `CONSTRAINT ${action.name} `}${action.key === "Unique" ? "UNIQUE" : "PRIMARY KEY"} USING INDEX ${action.index}`;
     case "DropColumn":
       return `DROP COLUMN ${action.column}`;
     case "DropConstraint":
       return `DROP CONSTRAINT ${action.name}`;
+    case "ValidateConstraint":
+      return `VALIDATE CONSTRAINT ${action.name}`;
+    case "AlterConstraint":
+      return `ALTER CONSTRAINT ${action.name}`;
+    case "SetConstraintInheritance":
+      return `ALTER CONSTRAINT ${action.name} ${action.inherit ? "" : "NO "}INHERIT`;
+    case "Inherit":
+    case "NoInherit":
+      return `${action._tag === "Inherit" ? "" : "NO "}INHERIT ${action.parent.name}`;
+    case "AttachPartition":
+      return `ATTACH PARTITION ${action.partition.name}`;
+    case "DetachPartition":
+      return `DETACH PARTITION ${action.partition.name}${action.mode === undefined ? "" : ` ${action.mode}`}`;
+    case "Of":
+      return `OF ${action.type.name}`;
+    case "NotOf":
+      return "NOT OF";
     case "RenameColumn":
       return `RENAME COLUMN ${action.column} TO ${action.target}`;
     case "RenameConstraint":
       return `RENAME CONSTRAINT ${action.name} TO ${action.target}`;
     case "RenameTable":
       return `RENAME TO ${action.target}`;
+    case "SetSchema":
+      return `SET SCHEMA ${action.schema}`;
     case "SetDefault":
       return `ALTER COLUMN ${action.column} SET DEFAULT`;
     case "DropDefault":
@@ -455,8 +990,93 @@ const actionText = (action: AlterTable["action"]): string => {
     case "AddIdentity":
       return `ALTER COLUMN ${action.column} ADD GENERATED`;
     case "SetIdentity":
-      return `ALTER COLUMN ${action.column} SET ${action.changes[0]?._tag === "Generation" ? "GENERATED" : "identity options"}`;
+      return `ALTER COLUMN ${action.column} ${action.changes[0]?._tag === "Restart" ? "RESTART" : `SET ${action.changes[0]?._tag === "Generation" ? "GENERATED" : "identity options"}`}`;
+    case "SetStorage":
+      return `ALTER COLUMN ${action.column} SET STORAGE`;
+    case "SetCompression":
+      return `ALTER COLUMN ${action.column} SET COMPRESSION`;
+    case "SetStatistics":
+      return `ALTER COLUMN ${action.column} SET STATISTICS`;
+    case "SetColumnOptions":
+      return `ALTER COLUMN ${action.column} SET (…)`;
+    case "ResetColumnOptions":
+      return `ALTER COLUMN ${action.column} RESET (…)`;
+    case "SetPersistence":
+      return `SET ${action.persistence}`;
+    case "SetAccessMethod":
+      return `SET ACCESS METHOD ${action.method ?? "DEFAULT"}`;
+    case "SetTablespace":
+      return `SET TABLESPACE ${action.tablespace}`;
+    case "SetParameters":
+      return "SET (…)";
+    case "ResetParameters":
+      return "RESET (…)";
+    case "SetWithoutOids":
+      return "SET WITHOUT OIDS";
+    case "OwnerTo":
+      return `OWNER TO ${action.role}`;
+    case "ClusterOn":
+      return `CLUSTER ON ${action.index}`;
+    case "SetWithoutCluster":
+      return "SET WITHOUT CLUSTER";
+    case "SetRowSecurity":
+      return `${action.enabled ? "ENABLE" : "DISABLE"} ROW LEVEL SECURITY`;
+    case "SetForceRowSecurity":
+      return `${action.forced ? "" : "NO "}FORCE ROW LEVEL SECURITY`;
+    case "SetTriggerState": {
+      const word = {
+        ALWAYS: "ENABLE ALWAYS",
+        DISABLED: "DISABLE",
+        ORIGIN: "ENABLE",
+        REPLICA: "ENABLE REPLICA",
+      };
+      return `${word[action.mode]} TRIGGER ${typeof action.trigger === "string" ? action.trigger : action.trigger.name}`;
+    }
+    case "SetRule":
+      return `${action.mode === "DISABLE" ? "DISABLE" : "ENABLE"}${action.mode === "REPLICA" || action.mode === "ALWAYS" ? ` ${action.mode}` : ""} RULE ${action.name}`;
+    case "ReplicaIdentity":
+      return typeof action.identity === "object"
+        ? `REPLICA IDENTITY USING INDEX ${action.identity.index}`
+        : `REPLICA IDENTITY ${action.identity}`;
   }
+};
+
+/** An `ALTER INDEX` action as messages write it. */
+const indexActionText = (action: AlterIndexAction): string => {
+  switch (action._tag) {
+    case "SetTablespace":
+      return `SET TABLESPACE ${action.tablespace}`;
+    case "SetParameters":
+      return "SET (…)";
+    case "ResetParameters":
+      return "RESET (…)";
+    case "SetStatistics":
+      return `ALTER COLUMN ${action.column} SET STATISTICS ${action.target ?? "DEFAULT"}`;
+  }
+};
+
+const propertyActionTags: ReadonlySet<string> = new Set<AlterTablePropertyAction["_tag"]>([
+  "ClusterOn",
+  "OwnerTo",
+  "ReplicaIdentity",
+  "SetWithoutCluster",
+  "ResetParameters",
+  "SetAccessMethod",
+  "SetForceRowSecurity",
+  "SetParameters",
+  "SetPersistence",
+  "SetRowSecurity",
+  "SetTablespace",
+  "SetWithoutOids",
+]);
+
+const isPropertyAction = (action: AlterTableStatementAction): action is AlterTablePropertyAction =>
+  propertyActionTags.has(action._tag);
+
+/** Replaces the entries of `map` with those of `saved`. */
+const restoreMap = <K, V>(map: Map<K, V>, saved: ReadonlyMap<K, V>): void => {
+  map.clear();
+  saved.forEach((value, key) => map.set(key, value));
 };
 
 /** The `ALTER COLUMN` actions that change a column in place; `SET DEFAULT` is read apart. */
@@ -469,12 +1089,17 @@ const columnChangeTags: ReadonlySet<string> = new Set<ColumnChangeAction["_tag"]
   "DropExpression",
   "DropIdentity",
   "DropNotNull",
+  "ResetColumnOptions",
+  "SetColumnOptions",
+  "SetCompression",
   "SetExpression",
   "SetIdentity",
   "SetNotNull",
+  "SetStatistics",
+  "SetStorage",
 ]);
 
-const isColumnChange = (action: AlterTable["action"]): action is ColumnChangeAction =>
+const isColumnChange = (action: AlterTableStatementAction): action is ColumnChangeAction =>
   columnChangeTags.has(action._tag);
 
 /** The object a `COMMENT ON` is reported on. */
@@ -736,15 +1361,24 @@ const statementIdentity = (statement: Statement): TableIdentity => {
     case "CreateTrigger":
     case "DropTrigger":
       return relationIdentity(statement.schema, statement.table);
+    case "DropIndex":
+      return relationIdentity(statement.indexes[0]!.schema, statement.indexes[0]!.name);
     case "DropTable":
       return relationIdentity(statement.tables[0]!.schema, statement.tables[0]!.name);
     case "Truncate":
       return relationIdentity(statement.tables[0]!.schema, statement.tables[0]!.name);
     case "SequencePositionCopy":
       return relationIdentity(statement.target.schema, statement.target.name);
+    case "AlterIndex":
+    case "AlterIndexAttach":
+    case "AlterIndexDependsOn":
+    case "AlterIndexRename":
+      return relationIdentity(statement.schema, statement.name);
     case "Begin":
     case "Commit":
     case "QueryStatement":
+    case "AlterIndexMoveAll":
+    case "AlterTableMoveAll":
       // Names no object.
       return { name: "" };
     case "CreateTemporaryTable":
@@ -758,9 +1392,10 @@ const statementIdentity = (statement: Statement): TableIdentity => {
     case "DropFunction":
       return relationIdentity(statement.functions[0]!.schema, statement.functions[0]!.name);
     case "CreateIndex":
+      // An unnamed index is reported on its table: its name is derived when it is replayed.
       return relationIdentity(
         relationIdentity(statement.schema, statement.table).schema,
-        statement.name,
+        statement.name ?? statement.table,
       );
     case "AlterExtensionUpdate":
     case "CreateExtension":
@@ -873,7 +1508,10 @@ const replay = (
         case "CreateSequence":
         case "CreateTable":
         case "CreateView":
-          declaredRelations.add(tableKey(relationIdentity(statement.schema, statement.name)));
+          // An unnamed index has the name its replay derives.
+          if (statement.name !== undefined) {
+            declaredRelations.add(tableKey(relationIdentity(statement.schema, statement.name)));
+          }
           break;
         case "CreateTableAs":
           if (statement.persistence === undefined || statement.persistence === "UNLOGGED") {
@@ -887,7 +1525,7 @@ const replay = (
       indexes.has(key) ||
       views.has(key) ||
       sequences.has(key) ||
-      identitySequenceOf(relations.values(), key)?.renamed === true;
+      identitySequenceOf(relations.values(), key)?.explicit === true;
     const scan = (identity: TableIdentity, place: string, node: unknown, column?: string) => {
       for (const name of sequenceFunctionCalls(node)) {
         report(
@@ -931,6 +1569,21 @@ const replay = (
       extensions: extensionScope,
       used: (fn) => uses.function(fn),
     };
+    const excludeProblemsOf: TableHooks["excludeProblems"] = (item, columnTypes) => [
+      ...excludeProblems(item, columnTypes).map((message) => ({
+        code: "UnsupportedIndexMethodOption",
+        message,
+      })),
+      ...indexExtensionProblems(excludeAsIndex(item), extensionScope, columnTypes).map(
+        ({ code, column, message }) => ({
+          code,
+          ...(column === undefined ? {} : { column }),
+          message,
+        }),
+      ),
+    ];
+    const temporalKeyProblemsOf: TableHooks["temporalKeyProblems"] = (item, columnTypes) =>
+      temporalKeyProblems(item, columnTypes, extensionScope);
     const calls = <T>(
       identity: TableIdentity,
       position: CallPosition,
@@ -1029,15 +1682,17 @@ const replay = (
       }
       return undefined;
     };
-    // The statement that gave each renamed identity sequence its name.
-    const renamedAt = new Map<string, number>();
-    const alterSequence = (statement: AlterSequence, position: number) => {
+    const alterSequence = (statement: AlterSequence) => {
       const identity = relationIdentity(statement.schema, statement.name);
       const key = tableKey(identity);
       const label = `${identity.schema}.${identity.name}`;
       let verb = `ALTER SEQUENCE ${label}`;
       if (statement._tag === "AlterSequenceRename") {
         verb += ` RENAME TO ${statement.target}`;
+      } else if (statement._tag === "AlterSequenceSetPersistence") {
+        verb += ` SET ${statement.unlogged ? "UNLOGGED" : "LOGGED"}`;
+      } else if (statement._tag === "AlterSequenceSetSchema") {
+        verb += ` SET SCHEMA ${statement.target}`;
       } else if (statement._tag === "AlterSequence") {
         const { owner } = statement;
         verb +=
@@ -1057,18 +1712,29 @@ const replay = (
       const sequence = sequences.get(key);
       if (sequence === undefined) {
         const other = relationKindOf(structure, key);
-        // In a migration, an identity's implicit sequence can be renamed (ADR 0047, 6 (j)).
-        const owned =
-          statement._tag === "AlterSequenceRename" && other === undefined && inMigration(position)
-            ? identitySequenceOf(relations.values(), key)
-            : undefined;
-        if (statement._tag === "AlterSequenceRename" && owned?.renamed === false) {
+        // An identity's sequence can be renamed in any document (ADR 0056 Decision 2.9).
+        const owned = other === undefined ? identitySequenceOf(relations.values(), key) : undefined;
+        if (statement._tag === "AlterSequenceRename" && owned !== undefined) {
           const refusal = renameIdentitySequence(structure, owned, statement.target);
           if (refusal !== undefined) {
             refused(identity, verb, refusal);
-            return;
           }
-          renamedAt.set(tableKey({ ...identity, name: statement.target }), position);
+          return;
+        }
+        if (owned !== undefined && statement._tag === "AlterSequenceSetPersistence") {
+          setSequencePersistence(structure, key, statement.unlogged);
+          return;
+        }
+        if (owned !== undefined && statement._tag === "AlterSequenceSetSchema") {
+          // PostgreSQL refuses an owned sequence before it looks the schema up.
+          const refusal = moveSequence(structure, key, statement.target);
+          if (refusal !== undefined) {
+            refused(identity, verb, refusal);
+          }
+          return;
+        }
+        // `IF EXISTS` on a missing relation has no effect, as for `ALTER TABLE IF EXISTS`.
+        if (other === undefined && "ifExists" in statement && statement.ifExists) {
           return;
         }
         refused(
@@ -1086,6 +1752,24 @@ const replay = (
       }
       if (statement._tag === "AlterSequenceRename") {
         const refusal = renameSequence(structure, key, statement.target);
+        if (refusal !== undefined) {
+          refused(identity, verb, refusal);
+        }
+        return;
+      }
+      if (statement._tag === "AlterSequenceSetPersistence") {
+        setSequencePersistence(structure, key, statement.unlogged);
+        return;
+      }
+      if (statement._tag === "AlterSequenceSetSchema") {
+        if (sequence.owner === undefined && !namespaces.has(statement.target)) {
+          refused(identity, verb, {
+            code: "UndeclaredNamespace",
+            reason: `schema ${statement.target} is not declared by an earlier CREATE SCHEMA; ${externalHint}`,
+          });
+          return;
+        }
+        const refusal = moveSequence(structure, key, statement.target);
         if (refusal !== undefined) {
           refused(identity, verb, refusal);
         }
@@ -1403,7 +2087,12 @@ const replay = (
       seed.shadowFunction(fn);
     };
     /** The sequences of the serial columns of a table, which must have free derived names. */
-    const addSerialSequences = (identity: TableIdentity, serials: readonly SerialColumn[]) => {
+    /** `unlogged`: the persistence of the table, which its serial sequences take (ADR 0056 2.9). */
+    const addSerialSequences = (
+      identity: TableIdentity,
+      serials: readonly SerialColumn[],
+      unlogged: boolean,
+    ) => {
       for (const { column, dataType } of serials) {
         const name = serialSequenceName(identity.name, column);
         const sequenceIdentity = relationIdentity(identity.schema, name);
@@ -1418,7 +2107,7 @@ const replay = (
           continue;
         }
         sequences.set(sequenceKey, {
-          definition: { dataType },
+          definition: unlogged ? { dataType, unlogged: true } : { dataType },
           identity: sequenceIdentity,
           name,
           owner: { column, table: identity },
@@ -1441,18 +2130,418 @@ const replay = (
         }
       }
     };
+    /**
+     * The tables `INHERITS` or `INHERIT` names, or none after reporting why one cannot be a parent
+     * (ADR 0056 Decisions 4.1 and 4.7). `NO INHERIT` takes any relation: PostgreSQL asks whether it
+     * is a parent, not what it is.
+     */
+    const parentTables = (
+      identity: TableIdentity,
+      verb: string,
+      parents: readonly { readonly name: string; readonly schema?: string }[],
+      detaching = false,
+    ): readonly DatabaseTable[] | undefined => {
+      const found: DatabaseTable[] = [];
+      for (const written of parents) {
+        const parent = relationIdentity(written.schema, written.name);
+        const key = tableKey(parent);
+        const name = JSON.stringify(parent.name);
+        if (!detaching && temporaryOf(temporaries, written.schema, written.name) !== undefined) {
+          refused(identity, verb, {
+            code: "IncompatibleChange",
+            reason: `cannot inherit from temporary relation ${name}`,
+          });
+          return undefined;
+        }
+        const table = relations.get(key) ?? externalTable(structure, key);
+        if (table === undefined) {
+          const refusal = undeclared(structure, key, `${parent.schema}.${parent.name}`);
+          refused(
+            identity,
+            verb,
+            refusal.code === "UndeclaredTable"
+              ? refusal
+              : {
+                  code: detaching ? "IncompatibleChange" : "WrongObjectKind",
+                  reason: detaching
+                    ? `relation ${name} is not a parent of relation ${JSON.stringify(identity.name)}`
+                    : verb.startsWith("ALTER")
+                      ? `ALTER action INHERIT cannot be performed on relation ${name}`
+                      : `inherited relation ${name} is not a table or foreign table`,
+                },
+          );
+          return undefined;
+        }
+        if (!detaching && isPartitioned(table)) {
+          refused(identity, verb, {
+            code: "IncompatibleChange",
+            reason: `cannot inherit from partitioned table ${name}`,
+          });
+          return undefined;
+        }
+        uses.relation(parent);
+        found.push(table);
+      }
+      return found;
+    };
+    /** The result columns of a query over what the replay holds now, and the temporary tables. */
+    const resultTypes = (source: Query) => {
+      const schema = modelUserTypes<DatabaseSchema>(declaredSchema());
+      return queryResultTypes(source, {
+        ...schema,
+        externals: {
+          ...schema.externals,
+          tables: [
+            ...new Map(
+              [...externalTables, ...structure.externalTables].map((item) => [
+                tableKey(item.identity),
+                item,
+              ]),
+            ).values(),
+          ],
+        },
+        tables: [...schema.tables, ...[...temporaries.values()].map(({ table }) => table)],
+      });
+    };
+    /** Whether a relation of the schema has the name: any relation, constraint index or identity sequence. */
+    const relationNameTaken = (schema: string | undefined, name: string) => {
+      const key = tableKey(relationIdentity(schema, name));
+      return (
+        taken(key) ||
+        [...relations.values()].some(
+          (table) =>
+            (table.identity.schema ?? defaultNamespace) === schema &&
+            (tableConstraintNames(table).some(
+              (item) =>
+                (item.kind === "PrimaryKey" || item.kind === "Unique") && item.name === name,
+            ) ||
+              identitySequences([table]).some((item) => item.name === name)),
+        )
+      );
+    };
+    /**
+     * What a `LIKE` element copies (ADR 0056 Decision 10.1): the columns of a table, an external
+     * table, a temporary table, or the result columns of a view, as `CREATE TABLE … AS` types
+     * them. A source that is missing or not a table or view is refused as PostgreSQL refuses it.
+     */
+    const likeCopy = (
+      element: TableLike,
+      target: TableIdentity,
+      verb: string,
+    ): LikeCopy | undefined => {
+      const source = relationIdentity(element.source.schema, element.source.name);
+      const key = tableKey(source);
+      const flags = likeFlags(element.options);
+      const found = (
+        table: DatabaseTable,
+        sourceIndexes: readonly DatabaseIndex[],
+        view?: true,
+      ): LikeCopy => ({
+        checks: flags.constraints ? likeChecks(table, target.name) : [],
+        columns: likeColumns(table, flags, target.name),
+        flags,
+        indexes: flags.indexes ? sourceIndexes : [],
+        key,
+        source: table,
+        ...(view === undefined ? {} : { view }),
+      });
+      const temporary = temporaryOf(temporaries, element.source.schema, element.source.name);
+      if (temporary !== undefined) {
+        return found(temporary.table, temporary.table.indexes ?? []);
+      }
+      const table = relations.get(key) ?? externalTable(structure, key);
+      if (table !== undefined) {
+        return found(table, tableIndexes.get(key) ?? []);
+      }
+      const view = views.get(key);
+      if (view === undefined) {
+        const other =
+          holderOfName(structure, source) ??
+          (identitySequenceOf(relations.values(), key) === undefined
+            ? undefined
+            : "an identity sequence");
+        const written =
+          element.source.schema === undefined
+            ? element.source.name
+            : `${element.source.schema}.${element.source.name}`;
+        refused(
+          target,
+          verb,
+          other === undefined
+            ? {
+                code: "UndeclaredTable",
+                missing: key,
+                reason: `relation ${JSON.stringify(written)} does not exist`,
+              }
+            : {
+                code: "WrongObjectKind",
+                reason: `relation ${JSON.stringify(element.source.name)} is invalid in LIKE clause`,
+              },
+        );
+        return undefined;
+      }
+      const result = resultTypes(view.query as unknown as Query);
+      const untyped = result?.find((item) => item.type === "untyped");
+      if (result === undefined || untyped !== undefined) {
+        report(
+          target,
+          NotModelledYet,
+          `${verb} LIKE ${element.source.name}: the columns of the view are not known to UncutSQL; this is not supported yet`,
+        );
+        return undefined;
+      }
+      const written = view.columns ?? [];
+      const columns = result.map(({ name, type }, at) => ({
+        constraints: [],
+        dataType: type as DataType,
+        key: written[at] ?? name,
+        name: written[at] ?? name,
+      }));
+      return found(
+        { columns, constraints: [], identity: source, name: source.name, options: {} },
+        [],
+        true,
+      );
+    };
+    /** The comments a `LIKE … INCLUDING COMMENTS` copies: those of the objects it copied, as they are now. */
+    const copyComments = (target: TableIdentity, likes: readonly LikeResult[]) => {
+      const key = tableKey(target);
+      const copyTo = (from: readonly string[], to: readonly string[]) => {
+        const text = comments.get(slotOf(...from));
+        if (text !== undefined) {
+          comments.set(slotOf(...to), text);
+        }
+      };
+      for (const { copy, indexes: named } of likes) {
+        if (!copy.flags.comments) {
+          continue;
+        }
+        for (const column of copy.columns) {
+          copyTo(
+            [copy.view === true ? "viewColumn" : "column", copy.key, column.name],
+            ["column", key, column.name],
+          );
+        }
+        for (const item of namedConstraints(copy.source)) {
+          if (item.kind === "Check" && copy.flags.constraints) {
+            copyTo(["constraint", copy.key, item.name], ["constraint", key, item.name]);
+          }
+        }
+        for (const { from, index } of named) {
+          copyTo(
+            ["index", tableKey(relationIdentity(copy.source.identity.schema, from))],
+            ["index", tableKey(relationIdentity(target.schema, index.name))],
+          );
+        }
+      }
+    };
+    /** The hooks of a table's model: the replay's checks on the table `identity`, and what `LIKE` needs. */
+    const tableHooks = (
+      identity: TableIdentity,
+      like: Pick<TableHooks, "inheritedColumn" | "like" | "taken"> = {},
+    ): TableHooks => ({
+      calls: (position, place, node, column) => calls(identity, position, place, node, column),
+      excludeProblems: excludeProblemsOf,
+      resolveDefault: (model, column) => resolveDefault(identity, model, column),
+      scan: (place, node, column) => scan(identity, place, node, column),
+      temporalKeyProblems: temporalKeyProblemsOf,
+      ...like,
+    });
+    /** A typed table needs a composite type, which is not modelled: the statement is refused whole. */
+    const refuseTypedTable = (
+      statement: CreateTable,
+      identity: { readonly name: string; readonly schema?: string },
+      label: string,
+    ) => {
+      if (statement.ofType === undefined) {
+        return false;
+      }
+      report(
+        identity,
+        NotModelledYet,
+        `CREATE TABLE ${label} OF ${statement.ofType.name}: typed tables are not modelled yet (composite types are a form of the types and expressions roadmap)`,
+      );
+      return true;
+    };
+    /**
+     * The options of a new table: its properties and, when it is partitioned, its key, after the
+     * checks of PostgreSQL on both (ADR 0056 Decisions 5.1 and 5.9). A refusal is reported and gives
+     * `undefined`.
+     */
+    const newTableOptions = (
+      statement: CreateTable,
+      identity: TableIdentity,
+      label: string,
+      table: DatabaseTable,
+      copied: readonly DatabaseIndex[],
+    ): DatabaseTable["options"] | undefined => {
+      const refuse = (reason: string, code = "IncompatibleChange", column?: string) => {
+        report(identity, code, `CREATE TABLE ${label}: ${reason}`, column);
+        return undefined;
+      };
+      const { partitionBy } = statement;
+      if (partitionBy !== undefined && statement.inherits !== undefined) {
+        return refuse("cannot create partitioned table as inheritance child");
+      }
+      const wanted =
+        partitionBy === undefined ? { properties: statement } : partitionedProperties(statement);
+      if ("refusal" in wanted) {
+        return refuse(wanted.refusal.reason, wanted.refusal.code);
+      }
+      const properties = tableOptionsOf(wanted.properties);
+      if ("refusal" in properties) {
+        return refuse(properties.refusal);
+      }
+      if (partitionBy === undefined) {
+        return properties.options;
+      }
+      const key = partitionKeyModel(partitionBy, table, (expression) =>
+        calls(identity, "partition key", `the partition key of table ${label}`, expression),
+      );
+      if ("problem" in key) {
+        return refuse(key.problem.reason, key.problem.code, key.problem.column);
+      }
+      const options = { ...properties.options, [partitionByOption]: key.value };
+      const refused =
+        noInheritProblem({ ...table, options }) ??
+        keyedConstraintProblem({ ...table, options }, copied);
+      return refused === undefined ? options : refuse(refused.reason, refused.code, refused.column);
+    };
+    /**
+     * The partitioned parent `PARTITION OF` names, or none after reporting why it cannot be one:
+     * it must exist, be partitioned and be as temporary as the partition (ADR 0056 Decisions 5.2
+     * and 5.10, checked natively).
+     */
+    const partitionParent = (
+      identity: TableIdentity,
+      verb: string,
+      written: { readonly name: string; readonly schema?: string },
+      temporary: boolean,
+    ): { readonly name: ParentName; readonly table: DatabaseTable } | undefined => {
+      const parent = relationIdentity(written.schema, written.name);
+      const key = tableKey(parent);
+      const name = JSON.stringify(parent.name);
+      const kept = temporaryOf(temporaries, written.schema, written.name);
+      const stored = kept?.table ?? relations.get(key) ?? externalTable(structure, key);
+      if (stored === undefined) {
+        const refusal = undeclared(structure, key, `${parent.schema}.${parent.name}`);
+        refused(
+          identity,
+          verb,
+          refusal.code === "UndeclaredTable"
+            ? refusal
+            : {
+                code: "WrongObjectKind",
+                reason: `inherited relation ${name} is not a table or foreign table`,
+              },
+        );
+        return undefined;
+      }
+      if (temporary !== (kept !== undefined)) {
+        refused(identity, verb, {
+          code: "IncompatibleChange",
+          reason: temporary
+            ? `cannot create a temporary relation as partition of permanent relation ${name}`
+            : `cannot create a permanent relation as partition of temporary relation ${name}`,
+        });
+        return undefined;
+      }
+      if (!isPartitioned(stored)) {
+        refused(identity, verb, { code: "WrongObjectKind", reason: `${name} is not partitioned` });
+        return undefined;
+      }
+      if (!temporary) {
+        uses.relation(parent);
+      }
+      return {
+        name: { name: parent.name, schema: temporary ? temporarySchema : parent.schema! },
+        table: stored,
+      };
+    };
+    /**
+     * `table`, a new partition, with its bound checked against `siblings` and its columns and
+     * constraints merged with the parent's, or none after reporting why PostgreSQL refuses it.
+     */
+    const partitionedFrom = (
+      identity: TableIdentity,
+      verb: string,
+      partitionOf: NonNullable<CreateTable["partitionOf"]>,
+      table: DatabaseTable,
+      parent: { readonly name: ParentName; readonly table: DatabaseTable },
+      siblings: readonly Sibling[],
+    ): DatabaseTable | undefined => {
+      const bound = partitionBoundModel(
+        parent.table,
+        partitionOf.bound,
+        identity.name,
+        siblings,
+        (expression) =>
+          calls(identity, "partition bound", `a partition bound of ${identity.name}`, expression),
+      );
+      if ("problem" in bound) {
+        report(
+          identity,
+          bound.problem.code,
+          `${verb}: ${bound.problem.reason}`,
+          bound.problem.column,
+        );
+        return undefined;
+      }
+      const merged = mergedWithPartitionParent(table, parent.table, {
+        bound: bound.value,
+        parent: parent.name,
+      });
+      if ("problem" in merged) {
+        refused(identity, verb, merged.problem);
+        return undefined;
+      }
+      return merged.table;
+    };
+    /** The hook that gives a partition's elements the columns of its parent. */
+    const parentColumns = (
+      parent: { readonly table: DatabaseTable } | undefined,
+    ): Pick<TableHooks, "inheritedColumn"> =>
+      parent === undefined
+        ? {}
+        : {
+            inheritedColumn: (name) => parent.table.columns.find((column) => column.name === name),
+          };
+    /** The `postgresql:partitionOf` entry of a merged partition, to put in its options. */
+    const partitionOfEntry = (table: DatabaseTable) =>
+      table.options?.[partitionOfOption] === undefined
+        ? {}
+        : { [partitionOfOption]: table.options[partitionOfOption] };
     const createTable = (statement: CreateTable) => {
       const identity = relationIdentity(statement.schema, statement.name);
-      const { serials, table } = tableModel(
+      if (refuseTypedTable(statement, identity, `${identity.schema}.${identity.name}`)) {
+        return;
+      }
+      const { partitionOf } = statement;
+      const parent =
+        partitionOf === undefined
+          ? undefined
+          : partitionParent(
+              identity,
+              `CREATE TABLE ${identity.schema}.${identity.name}`,
+              partitionOf.parent,
+              false,
+            );
+      if (partitionOf !== undefined && parent === undefined) {
+        return;
+      }
+      const modelled = tableModel(
         statement,
         identity,
         (code, message, column) => report(identity, code, message, column),
-        {
-          calls: (position, place, node, column) => calls(identity, position, place, node, column),
-          resolveDefault: (model, column) => resolveDefault(identity, model, column),
-          scan: (place, node, column) => scan(identity, place, node, column),
-        },
+        tableHooks(identity, {
+          ...parentColumns(parent),
+          like: (element) =>
+            likeCopy(element, identity, `CREATE TABLE ${identity.schema}.${identity.name}`),
+          taken: (name) => relationNameTaken(identity.schema, name),
+        }),
       );
+      const { serials } = modelled;
+      let { table } = modelled;
       uses.foreignKeys(table);
       if (!namespaces.has(identity.schema!)) {
         report(
@@ -1461,11 +2550,123 @@ const replay = (
           `Table ${identity.schema}.${identity.name} is in schema ${identity.schema}, which no earlier CREATE SCHEMA declares; ${externalHint}`,
         );
       }
+      if (statement.onCommit !== undefined) {
+        report(
+          identity,
+          "InvalidTemporaryTable",
+          `CREATE TABLE ${identity.schema}.${identity.name}: ON COMMIT can only be used on temporary tables`,
+        );
+        return;
+      }
+      if (partitionOf !== undefined && parent !== undefined) {
+        // The partition has the columns of its parent, which its own key and constraints read.
+        // IF NOT EXISTS leaves an existing table alone: its bound is not checked against itself.
+        const placed = partitionedFrom(
+          identity,
+          `CREATE TABLE ${identity.schema}.${identity.name}`,
+          partitionOf,
+          table,
+          parent,
+          taken(tableKey(identity)) ? [] : siblingsOf(relations.values(), parent.name),
+        );
+        if (placed === undefined) {
+          return;
+        }
+        table = placed;
+      }
+      const options = newTableOptions(
+        statement,
+        identity,
+        `${identity.schema}.${identity.name}`,
+        table,
+        modelled.likes.flatMap((item) => item.indexes.map(({ index }) => index)),
+      );
+      if (options === undefined) {
+        return;
+      }
+      table = { ...table, options: { ...options, ...partitionOfEntry(table) } };
+      if (statement.inherits !== undefined) {
+        const verb = `CREATE TABLE ${identity.schema}.${identity.name}`;
+        const parents = parentTables(identity, verb, statement.inherits);
+        if (parents === undefined) {
+          return;
+        }
+        const repeated = parents.find((item, at) => parents.indexOf(item) !== at);
+        if (repeated !== undefined) {
+          refused(identity, verb, {
+            code: "IncompatibleChange",
+            reason: `relation ${JSON.stringify(repeated.name)} would be inherited from more than once`,
+          });
+          return;
+        }
+        const merged = mergedWithParents(table, parents);
+        if ("problem" in merged) {
+          refused(identity, verb, merged.problem);
+          return;
+        }
+        table = merged.table;
+      }
       const key = tableKey(identity);
       const existing = relations.get(key);
       if (!taken(key)) {
-        relations.set(key, table);
-        addSerialSequences(identity, serials);
+        const collision = identityNameProblem(
+          structure,
+          table,
+          table.columns.map((column) => column.name),
+        );
+        if (collision !== undefined) {
+          report(
+            identity,
+            collision.code,
+            `CREATE TABLE ${identity.schema}.${identity.name}: ${collision.reason}`,
+            collision.column,
+          );
+        }
+        if (parent === undefined) {
+          relations.set(key, table);
+        } else {
+          // The partition gets an index and a key clone for each one of its parent.
+          const parentKey = tableKey(parent.name);
+          // The foreign keys of the parent are cloned first: a constraint of the partition with the
+          // name of one fails (PostgreSQL 18, checked natively).
+          const clash = foreignKeyNameClash(relations, parentKey, table);
+          if (clash !== undefined) {
+            report(
+              identity,
+              "DuplicateConstraintName",
+              `CREATE TABLE ${identity.schema}.${identity.name}: constraint ${JSON.stringify(clash)} for relation ${JSON.stringify(identity.name)} already exists`,
+            );
+            return;
+          }
+          const failure = inheritIndexesAndKeys(structure, parentKey, key, () =>
+            relations.set(key, table),
+          );
+          if (failure !== undefined) {
+            refused(identity, `CREATE TABLE ${identity.schema}.${identity.name}`, failure);
+            return;
+          }
+          const plan = triggerClonePlan(
+            structure,
+            parentKey,
+            rowTriggersOf(structure, parentKey),
+            key,
+          );
+          if ("clones" in plan) {
+            addTriggerClones(structure, plan.clones);
+          }
+        }
+        addSerialSequences(identity, serials, statement.unlogged === true);
+        const copied = modelled.likes.flatMap((item) => item.indexes.map(({ index }) => index));
+        if (copied.length > 0) {
+          tableIndexes.set(key, copied);
+          for (const index of copied) {
+            indexes.set(tableKey(relationIdentity(identity.schema, index.name)), {
+              index,
+              table: key,
+            });
+          }
+        }
+        copyComments(identity, modelled.likes);
       } else if (
         !statement.ifNotExists ||
         existing === undefined ||
@@ -1481,8 +2682,16 @@ const replay = (
         );
       }
     };
-    const createIndex = (statement: CreateIndex) => {
-      const target = relationIdentity(statement.schema, statement.table);
+    const createIndex = (written: CreateIndex) => {
+      const target = relationIdentity(written.schema, written.table);
+      // An unnamed index gets the name PostgreSQL derives from the relations that exist now
+      // (ADR 0056 Decision 10.2): any relation of the schema, constraint indexes and sequences too.
+      const inSchema = (name: string) => relationNameTaken(target.schema, name);
+      const statement = {
+        ...written,
+        name:
+          written.name ?? derivedIndexName(written.table, written.terms, written.include, inSchema),
+      };
       // The index lives in its table's schema; PostgreSQL forbids qualifying its name.
       const identity = relationIdentity(target.schema, statement.name);
       for (const name of [statement.schema, statement.table, statement.name]) {
@@ -1516,7 +2725,20 @@ const replay = (
         );
         return;
       }
-      const undeclared = undeclaredIndexColumns(statement, target, relations.get(owner)!);
+      if (written.concurrently === true && isPartitioned(relations.get(owner))) {
+        // PostgreSQL refuses it also with ONLY (checked natively).
+        report(
+          identity,
+          "IncompatibleChange",
+          `CREATE INDEX ${identity.schema}.${identity.name}: cannot create index on partitioned table ${JSON.stringify(target.name)} concurrently`,
+        );
+        return;
+      }
+      const undeclared = undeclaredIndexColumns(
+        statement,
+        target,
+        relations.get(owner)!.columns?.map((column) => column.name),
+      );
       for (const column of undeclared) {
         report(
           identity,
@@ -1529,7 +2751,16 @@ const replay = (
       if (undeclared.length) {
         return;
       }
-      const resolved: CreateIndex = {
+      const refusedParameters = indexParameterRefusal(statement);
+      if (refusedParameters !== undefined) {
+        report(
+          identity,
+          "IncompatibleChange",
+          `CREATE INDEX ${identity.schema}.${identity.name}: ${refusedParameters}`,
+        );
+        return;
+      }
+      const resolved: NamedCreateIndex = {
         ...statement,
         terms: statement.terms.map((term) => ({
           ...term,
@@ -1568,8 +2799,21 @@ const replay = (
       const key = tableKey(identity);
       const existing = indexes.get(key);
       if (!taken(key)) {
-        indexes.set(key, { index, table: owner });
-        tableIndexes.set(owner, [...(tableIndexes.get(owner) ?? []), index]);
+        const place = () => {
+          indexes.set(key, { index, table: owner });
+          tableIndexes.set(owner, [...(tableIndexes.get(owner) ?? []), index]);
+        };
+        // On a partitioned table, every partition gets an index attached to this one, unless ONLY.
+        const failure = cloneIndexToPartitions(
+          structure,
+          owner,
+          index,
+          written.only === true,
+          place,
+        );
+        if (failure !== undefined) {
+          refused(identity, `CREATE INDEX ${identity.schema}.${identity.name}`, failure);
+        }
       } else if (
         !statement.ifNotExists ||
         existing === undefined ||
@@ -1630,6 +2874,8 @@ const replay = (
     // The missing objects that a failed statement names: nothing more is reported on them
     // (ADR 0036 Decision 3).
     const failed = new Set<string>();
+    /** The partitions the statement attached: their equal foreign keys become clones. */
+    const adopting = new Set<string>();
     const refused = (identity: TableIdentity, verb: string, refusal: Refusal) => {
       if (refusal.missing !== undefined && failed.has(refusal.missing)) {
         return;
@@ -1669,8 +2915,22 @@ const replay = (
       return table;
     };
     const dropTable = (statement: DropTable) => {
-      const targets = statement.tables.map((item) => relationIdentity(item.schema, item.name));
-      const verb = `DROP TABLE ${targets.map((item) => `${item.schema}.${item.name}`).join(", ")}`;
+      const named = statement.tables.map((item) => relationIdentity(item.schema, item.name));
+      const verb = `DROP TABLE ${named.map((item) => `${item.schema}.${item.name}`).join(", ")}`;
+      // IF EXISTS skips the names that nothing has; another kind of relation, or an external
+      // table, still refuses.
+      const targets =
+        statement.ifExists === true
+          ? named.filter(
+              (item) =>
+                relations.has(tableKey(item)) ||
+                relationKindOf(structure, tableKey(item)) !== undefined ||
+                externalTable(structure, tableKey(item)) !== undefined,
+            )
+          : named;
+      if (targets.length === 0) {
+        return;
+      }
       for (const target of targets) {
         const key = tableKey(target);
         const label = `${target.schema}.${target.name}`;
@@ -1691,12 +2951,24 @@ const replay = (
         }
       }
       const keys = [...new Set(targets.map(tableKey))];
-      const refusal = dropTables(structure, keys);
+      const readers = [...views.keys()];
+      const descendants = [
+        ...(statement.cascade === true
+          ? keys.flatMap((key) => descendantKeys(relations, key))
+          : []),
+        ...keys.flatMap((key) => partitionKeys(relations, key)),
+      ];
+      const refusal = dropTables(structure, keys, statement.cascade === true);
       if (refusal !== undefined) {
         refused(targets[0]!, verb, refusal);
         return;
       }
-      keys.forEach((key) => origin.delete(key));
+      [...keys, ...descendants].forEach((key) => origin.delete(key));
+      forgetViews(readers);
+    };
+    /** The origin of the views of `before` that a `CASCADE` dropped is gone. */
+    const forgetViews = (before: readonly string[]) => {
+      before.filter((key) => !views.has(key)).forEach((key) => origin.delete(key));
     };
     const dropObject = (statement: DropIndex | DropTrigger | DropView) => {
       const identity = statementIdentity(statement);
@@ -1704,10 +2976,29 @@ const replay = (
       let refusal: Refusal | undefined;
       let verb: string;
       switch (statement._tag) {
-        case "DropIndex":
-          verb = `DROP INDEX ${label}`;
-          refusal = dropIndex(structure, identity);
+        case "DropIndex": {
+          const named = statement.indexes.map((item) => relationIdentity(item.schema, item.name));
+          verb = `DROP INDEX ${named.map((item) => `${item.schema}.${item.name}`).join(", ")}`;
+          // PostgreSQL: RemoveRelations in tablecmds.c (SQLSTATE 0A000).
+          refusal =
+            statement.concurrently === true && statement.indexes.length > 1
+              ? {
+                  code: "IncompatibleChange",
+                  reason: "DROP INDEX CONCURRENTLY does not support dropping multiple objects",
+                }
+              : statement.concurrently === true && statement.cascade === true
+                ? {
+                    code: "IncompatibleChange",
+                    reason: "DROP INDEX CONCURRENTLY does not support CASCADE",
+                  }
+                : dropIndexes(
+                    structure,
+                    named,
+                    statement.ifExists === true,
+                    statement.cascade === true,
+                  );
           break;
+        }
         case "DropTrigger":
           verb = `DROP TRIGGER ${statement.name} ON ${label}`;
           refusal = dropTrigger(structure, identity, statement.name);
@@ -1733,12 +3024,41 @@ const replay = (
       const target = relationIdentity(statement.schema, statement.table);
       const key = tableKey(target);
       const name = action.column.name;
+      /** The column as a one-column `CREATE TABLE` models it. */
+      const build = (unlogged: boolean) =>
+        tableModel(
+          {
+            _tag: "CreateTable",
+            elements: [action.column],
+            ifNotExists: false,
+            name: statement.table,
+            ...(unlogged ? { unlogged: true } : {}),
+            ...(statement.schema === undefined ? {} : { schema: statement.schema }),
+          },
+          target,
+          (code, message, column) => report(target, code, message, column),
+          tableHooks(target),
+        );
       const apply = () => {
         const table = alteredTable(target, verb);
         if (table === undefined) {
           return;
         }
-        if (table.columns.some((column) => column.name === name)) {
+        const existing = table.columns.find((column) => column.name === name);
+        if (existing !== undefined && action.ifNotExists === true) {
+          const label = `${target.schema}.${target.name}`;
+          const { table: added } = build(table.options?.[unloggedOption] === true);
+          if (!sameDeclaration(existing, added.columns[0])) {
+            report(
+              target,
+              "IgnoredIfNotExists",
+              `ALTER TABLE ${label} ADD COLUMN IF NOT EXISTS ${name} differs from the existing column and would be skipped`,
+              name,
+            );
+          }
+          return;
+        }
+        if (existing !== undefined) {
           refused(target, verb, {
             code: "DuplicateColumn",
             column: name,
@@ -1746,22 +3066,7 @@ const replay = (
           });
           return;
         }
-        const { serials, table: added } = tableModel(
-          {
-            _tag: "CreateTable",
-            elements: [action.column],
-            ifNotExists: false,
-            name: statement.table,
-            ...(statement.schema === undefined ? {} : { schema: statement.schema }),
-          },
-          target,
-          (code, message, column) => report(target, code, message, column),
-          {
-            calls: (position, place, node, column) => calls(target, position, place, node, column),
-            resolveDefault: (model, column) => resolveDefault(target, model, column),
-            scan: (place, node, column) => scan(target, place, node, column),
-          },
-        );
+        const { serials, table: added } = build(table.options?.[unloggedOption] === true);
         uses.foreignKeys(added);
         const column = added.columns[0]!;
         const next = { ...table, columns: [...table.columns, column] };
@@ -1775,10 +3080,15 @@ const replay = (
           refused(target, verb, problem);
           return;
         }
+        const collision = identityNameProblem(structure, next, [name]);
+        if (collision !== undefined) {
+          refused(target, verb, collision);
+          return;
+        }
         // Problems of the type or of an expression are reported above.
         if (diagnostics.length === before) {
           relations.set(key, next);
-          addSerialSequences(target, serials);
+          addSerialSequences(target, serials, table.options?.[unloggedOption] === true);
         }
       };
       apply();
@@ -1842,7 +3152,22 @@ const replay = (
           };
           break;
         }
-        case "AddIdentity":
+        case "AddIdentity": {
+          const other = action.options?.find(
+            (option) =>
+              option._tag === "SequenceName" &&
+              option.schema !== undefined &&
+              option.schema !== target.schema,
+          );
+          if (other?._tag === "SequenceName") {
+            report(
+              target,
+              "SequenceOwnerSchema",
+              `Column ${name}: relation "${other.schema}.${target.name}" does not exist: SEQUENCE NAME ${other.schema}.${other.name} is in another schema than table ${target.schema}.${target.name}, and an identity sequence is in its table's schema`,
+              name,
+            );
+            return;
+          }
           change = {
             _tag: action._tag,
             constraint: columnConstraintModel({
@@ -1852,11 +3177,33 @@ const replay = (
             }),
           };
           break;
+        }
         case "SetIdentity":
           change = { _tag: action._tag, changes: action.changes };
           break;
+        case "SetStorage":
+          change = { _tag: action._tag, storage: action.storage };
+          break;
+        case "SetCompression":
+          change = { _tag: action._tag, compression: action.compression };
+          break;
+        case "SetStatistics":
+          change = {
+            _tag: action._tag,
+            ...(action.target === undefined ? {} : { target: action.target }),
+          };
+          break;
+        case "SetColumnOptions":
+        case "ResetColumnOptions":
+          change = { _tag: action._tag, parameters: action.parameters };
+          break;
         default:
-          change = { _tag: action._tag };
+          change = {
+            _tag: action._tag,
+            ...("ifExists" in action && action.ifExists === true
+              ? { ifExists: true as const }
+              : {}),
+          };
       }
       // Problems of the type or of an expression are reported above.
       if (diagnostics.length > before) {
@@ -1865,14 +3212,24 @@ const replay = (
       const refusal = alterColumn(structure, key, name, change);
       if (refusal !== undefined) {
         refused(target, verb, refusal);
+      } else if (action._tag === "AlterColumnType") {
+        resetRebuiltIndexes(structure, key, name);
       }
     };
     /** The actions that only rewrite the structure as it is. */
     const rewriteTableAction = (
       statement: AlterTable,
       action: Exclude<
-        AlterTable["action"],
-        AlterTableColumnAction | { readonly _tag: "AddColumn" | "AddConstraint" }
+        AlterTableStatementAction,
+        | AlterTableColumnAction
+        | AlterTablePropertyAction
+        | {
+            readonly _tag:
+              | "AddColumn"
+              | "AddConstraint"
+              | "AddConstraintUsingIndex"
+              | "SetTriggerState";
+          }
       >,
       verb: string,
     ) => {
@@ -1899,11 +3256,35 @@ const replay = (
       const table = alteredTable(target, verb);
       if (table !== undefined) {
         switch (action._tag) {
-          case "DropColumn":
-            refusal = dropColumn(structure, key, action.column);
+          case "DropColumn": {
+            const readers = [...views.keys()];
+            refusal = dropColumn(
+              structure,
+              key,
+              action.column,
+              action.ifExists === true,
+              action.cascade === true,
+            );
+            forgetViews(readers);
             break;
+          }
           case "DropConstraint":
-            refusal = dropConstraint(structure, key, action.name);
+            refusal = dropConstraint(
+              structure,
+              key,
+              action.name,
+              action.ifExists === true,
+              action.cascade === true,
+            );
+            break;
+          case "ValidateConstraint":
+            refusal = validateConstraint(structure, key, action.name);
+            break;
+          case "AlterConstraint":
+            refusal = alterConstraint(structure, key, action);
+            break;
+          case "SetConstraintInheritance":
+            refusal = setConstraintInheritance(structure, key, action.name, action.inherit);
             break;
           case "RenameColumn":
             refusal = renameColumn(structure, key, action.column, action.target);
@@ -1920,6 +3301,22 @@ const replay = (
             }
             break;
           }
+          case "SetSchema": {
+            if (!namespaces.has(action.schema)) {
+              refusal = {
+                code: "UndeclaredNamespace",
+                reason: `schema ${action.schema} is not declared by an earlier CREATE SCHEMA; ${externalHint}`,
+              };
+              break;
+            }
+            refusal = moveTable(structure, key, action.schema);
+            const at = origin.get(key);
+            if (refusal === undefined && at !== undefined) {
+              origin.delete(key);
+              origin.set(tableKey({ ...target, schema: action.schema }), at);
+            }
+            break;
+          }
         }
         if (refusal !== undefined) {
           refused(target, verb, refusal);
@@ -1929,14 +3326,1012 @@ const replay = (
         failed.add(renamedTo);
       }
     };
-    const alterTable = (statement: AlterTable, before: number) => {
+    /**
+     * What PostgreSQL's `ATPrepCmd` refuses before it runs any action of the statement, read in
+     * written order on the table as it is before the statement: a second `SET TABLESPACE`, a
+     * second `SET ACCESS METHOD` or persistence change after one that changes the table, and a
+     * persistence change that breaks the rule that permanent tables reference only permanent
+     * ones. Returns whether it refused.
+     */
+    const refusedBeforeApplying = (statement: AlterTable): boolean => {
+      const target = relationIdentity(statement.schema, statement.table);
+      const key = tableKey(target);
+      const table = relations.get(key);
+      if (table === undefined) {
+        return false;
+      }
+      const label = `${target.schema}.${target.name}`;
+      let changesMethod = false;
+      let changesPersistence = false;
+      let changesTablespace = false;
+      for (const action of statement.actions) {
+        const refuse = (reason: string) => {
+          refused(target, `ALTER TABLE ${label} ${actionText(action)}`, {
+            code: "IncompatibleChange",
+            reason,
+          });
+          return true;
+        };
+        if (action._tag === "SetTablespace") {
+          if (changesTablespace) {
+            return refuse("cannot have multiple SET TABLESPACE subcommands");
+          }
+          changesTablespace = true;
+        } else if (action._tag === "SetAccessMethod") {
+          if (changesMethod) {
+            return refuse("cannot have multiple SET ACCESS METHOD subcommands");
+          }
+          changesMethod = (action.method ?? "heap") !== accessMethodOf(table.options);
+        } else if (action._tag === "SetPersistence") {
+          if (changesPersistence) {
+            return refuse("cannot change persistence setting twice");
+          }
+          const unlogged = action.persistence === "UNLOGGED";
+          if (unlogged === (table.options?.[unloggedOption] === true)) {
+            continue;
+          }
+          // Self-references are ignored, as PostgreSQL does.
+          const others = [...relations.values()].filter((item) => tableKey(item.identity) !== key);
+          const conflict = unlogged
+            ? others.find(
+                (item) =>
+                  item.options?.[unloggedOption] !== true &&
+                  foreignKeyReferences(item).some(({ target: to }) => tableKey(to) === key),
+              )
+            : foreignKeyReferences(table)
+                .map(({ target: to }) => relations.get(tableKey(to)))
+                .find((item) => item?.options?.[unloggedOption] === true && item !== table);
+          if (conflict !== undefined) {
+            return refuse(
+              unlogged
+                ? `could not change table "${target.name}" to unlogged because it references logged table "${conflict.identity.name}"`
+                : `could not change table "${target.name}" to logged because it references unlogged table "${conflict.identity.name}"`,
+            );
+          }
+          changesPersistence = true;
+        }
+      }
+      return false;
+    };
+    /** `SET LOGGED | UNLOGGED`, `SET ACCESS METHOD`, `SET TABLESPACE`, `SET (…)`, `RESET (…)`, `SET WITHOUT OIDS`. */
+    const propertyAction = (
+      statement: AlterTable,
+      action: AlterTablePropertyAction,
+      verb: string,
+    ) => {
+      const target = relationIdentity(statement.schema, statement.table);
+      const table = alteredTable(target, verb);
+      if (table === undefined) {
+        return;
+      }
+      if (action._tag === "ClusterOn" || action._tag === "ReplicaIdentity") {
+        const using = action._tag === "ClusterOn" ? action.index : action.identity;
+        const problem =
+          typeof using !== "string"
+            ? replicaIdentityIndex(structure, table, using.index)
+            : action._tag === "ClusterOn"
+              ? clusterOn(structure, table, using)
+              : undefined;
+        if (problem !== undefined) {
+          refused(target, verb, problem);
+          return;
+        }
+        const options = { ...table.options };
+        if (action._tag === "ClusterOn") {
+          options[clusterOnOption] = action.index;
+        } else if (action.identity === "DEFAULT") {
+          delete options[replicaIdentityOption];
+        } else {
+          options[replicaIdentityOption] =
+            typeof action.identity === "object"
+              ? { index: action.identity.index }
+              : action.identity === "FULL"
+                ? "full"
+                : "nothing";
+        }
+        relations.set(tableKey(target), { ...table, options });
+        return;
+      }
+      if (
+        isPartitioned(table) &&
+        (action._tag === "SetParameters" || action._tag === "ResetParameters")
+      ) {
+        // A table without a toast table keeps no `toast.` parameter: PostgreSQL accepts them and stores nothing.
+        const refusal =
+          action._tag === "SetParameters"
+            ? partitionedSetProblem(action.parameters)
+            : action.parameters.some((item) => item.value !== undefined)
+              ? partitionProblem("RESET must not include values for parameters")
+              : undefined;
+        if (refusal !== undefined) {
+          refused(target, verb, refusal);
+        }
+        return;
+      }
+      const next = alteredTableOptions(table.options, action);
+      if ("refusal" in next) {
+        refused(target, verb, { code: "IncompatibleChange", reason: next.refusal });
+        return;
+      }
+      // A change of persistence gives the sequences the table owns its new one (ADR 0056 2.9).
+      const unlogged = action._tag === "SetPersistence" && action.persistence === "UNLOGGED";
+      const changesPersistence =
+        action._tag === "SetPersistence" && unlogged !== (table.options?.[unloggedOption] === true);
+      const created = new Set(
+        changesPersistence
+          ? statement.actions.flatMap((item) =>
+              item._tag === "AddColumn" ? [item.column.name] : [],
+            )
+          : [],
+      );
+      relations.set(
+        tableKey(target),
+        changesPersistence
+          ? identitiesAfterPersistence({ ...table, options: next.options }, created, unlogged)
+          : { ...table, options: next.options },
+      );
+      if (changesPersistence) {
+        for (const [name, sequence] of ownedSequencesAfterPersistence(
+          sequences,
+          tableKey(target),
+          unlogged,
+          created,
+        )) {
+          sequences.set(name, sequence);
+        }
+      }
+    };
+    /** `ALTER TABLE ALL IN TABLESPACE … SET TABLESPACE …`: the matching tables move. */
+    const moveAllTables = (statement: AlterTableMoveAll) => {
+      for (const [key, table] of relations) {
+        if (movedByAll(table.options, statement)) {
+          const moved = alteredTableOptions(table.options, {
+            _tag: "SetTablespace",
+            tablespace: statement.target,
+          });
+          if ("options" in moved) {
+            relations.set(key, { ...table, options: moved.options });
+          }
+        }
+      }
+    };
+    /** `ALTER INDEX`: the properties of one index, or the name of one. */
+    const alterIndexStatement = (
+      statement: Exclude<AlterIndexStatement, { readonly _tag: "AlterIndexMoveAll" }>,
+    ) => {
+      const identity = statementIdentity(statement);
+      const head = `ALTER INDEX ${identity.schema}.${identity.name}`;
+      let refusal: Refusal | undefined;
+      let verb: string;
+      switch (statement._tag) {
+        case "AlterIndex":
+          verb = `${head} ${statement.actions.map(indexActionText).join(", ")}`;
+          refusal = alterIndex(structure, statement);
+          break;
+        case "AlterIndexRename":
+          verb = `${head} RENAME TO ${statement.target}`;
+          refusal = renameIndex(structure, statement);
+          break;
+        case "AlterIndexAttach":
+          verb = `${head} ATTACH PARTITION ${statement.partition.name}`;
+          refusal = attachPartitionIndex(structure, statement);
+          break;
+        case "AlterIndexDependsOn":
+          verb = `${head} ${statement.depends ? "" : "NO "}DEPENDS ON EXTENSION ${statement.extension}`;
+          refusal = dependIndex(
+            structure,
+            statement,
+            (name) =>
+              name === "plpgsql" ||
+              extensions.some((item) => item.name === name) ||
+              externalExtensions.some((item) => item.name === name),
+          );
+          break;
+      }
+      if (refusal !== undefined) {
+        refused(identity, verb, refusal);
+      }
+    };
+    /** `INHERIT parent` and `NO INHERIT parent` (ADR 0056 Decision 4.1). */
+    const inheritanceAction = (
+      target: TableIdentity,
+      action: Extract<AlterTableStatementAction, { readonly _tag: "Inherit" | "NoInherit" }>,
+      verb: string,
+    ) => {
+      const key = tableKey(target);
+      const table = alteredTable(target, verb);
+      if (table === undefined) {
+        return;
+      }
+      // PostgreSQL refuses before it looks at the parent: `INHERIT` on a partitioned table, either
+      // direction on a partition (ATPrepAddInherit, ATExecDropInherit).
+      const inheritRefusal =
+        action._tag === "Inherit" && isPartitioned(table)
+          ? "cannot change inheritance of partitioned table"
+          : partitionLinkOf(table) !== undefined
+            ? "cannot change inheritance of a partition"
+            : undefined;
+      if (inheritRefusal !== undefined) {
+        refused(target, verb, { code: "IncompatibleChange", reason: inheritRefusal });
+        return;
+      }
+      const found = parentTables(target, verb, [action.parent], action._tag === "NoInherit");
+      if (found === undefined) {
+        return;
+      }
+      const parent = found[0]!;
+      const parentLabel = JSON.stringify(parent.name);
+      const listed = parentsOf(table).some((item) => parentKey(item) === tableKey(parent.identity));
+      const refuse = (reason: string) =>
+        refused(target, verb, { code: "IncompatibleChange", reason });
+      if (action._tag === "NoInherit") {
+        if (listed) {
+          relations.set(key, detachedFromParent(table, parent));
+        } else {
+          refuse(
+            isPartitioned(parent)
+              ? `relation ${JSON.stringify(target.name)} is not a partition of relation ${parentLabel}`
+              : `relation ${parentLabel} is not a parent of relation ${JSON.stringify(target.name)}`,
+          );
+        }
+        return;
+      }
+      const parentKeyOf = tableKey(parent.identity);
+      if (parentKeyOf === key || descendantKeys(relations, key).includes(parentKeyOf)) {
+        refuse("circular inheritance not allowed");
+      } else if (listed) {
+        refuse(`relation ${parentLabel} would be inherited from more than once`);
+      } else {
+        const attached = attachedToParent(table, parent);
+        if ("problem" in attached) {
+          refused(target, verb, attached.problem);
+        } else {
+          relations.set(key, attached.table);
+        }
+      }
+    };
+    /** `ATTACH PARTITION` and `DETACH PARTITION` (ADR 0056 Decisions 5.2 and 5.6, checked natively). */
+    const partitionAction = (
+      target: TableIdentity,
+      action: Extract<
+        AlterTableStatementAction,
+        { readonly _tag: "AttachPartition" | "DetachPartition" }
+      >,
+      verb: string,
+    ) => {
+      const key = tableKey(target);
+      const parent = alteredTable(target, verb);
+      if (parent === undefined) {
+        return;
+      }
+      const attaching = action._tag === "AttachPartition";
+      const refuse = (reason: string, code = "IncompatibleChange") =>
+        refused(target, verb, { code, reason });
+      if (!isPartitioned(parent)) {
+        refuse(
+          `ALTER action ${attaching ? "ATTACH" : "DETACH"} PARTITION cannot be performed on relation ${JSON.stringify(parent.name)}`,
+          "WrongObjectKind",
+        );
+        return;
+      }
+      const parentName = { name: parent.name, schema: target.schema! };
+      // PostgreSQL looks for the default partition before it opens the partition.
+      if (
+        action._tag === "DetachPartition" &&
+        action.mode === "CONCURRENTLY" &&
+        siblingsOf(relations.values(), parentName).some((item) => item.bound === "default")
+      ) {
+        refuse("cannot detach partitions concurrently when a default partition exists");
+        return;
+      }
+      const written = relationIdentity(action.partition.schema, action.partition.name);
+      const partitionKey = tableKey(written);
+      const quoted = JSON.stringify(written.name);
+      const parentLabel = JSON.stringify(parent.name);
+      if (temporaryOf(temporaries, action.partition.schema, action.partition.name) !== undefined) {
+        refuse(
+          attaching
+            ? `cannot attach a temporary relation as partition of permanent relation ${parentLabel}`
+            : `relation ${quoted} is not a partition of relation ${parentLabel}`,
+        );
+        return;
+      }
+      const partition = relations.get(partitionKey);
+      if (partition === undefined) {
+        refused(
+          target,
+          verb,
+          undeclared(structure, partitionKey, `${written.schema}.${written.name}`),
+        );
+        return;
+      }
+      uses.relation(written);
+      const link = partitionLinkOf(partition);
+      if (!attaching) {
+        if (link === undefined || tableKey(link.parent) !== key) {
+          refuse(`relation ${quoted} is not a partition of relation ${parentLabel}`);
+          return;
+        }
+        // The partition constraint a concurrent detach leaves on the table, read with the link.
+        // Its foreign key clones become its own while it still has its link.
+        detachForeignKeys(structure, partitionKey);
+        const detaching = relations.get(partitionKey)!;
+        const kept =
+          action.mode === undefined ? detaching : withDetachedCheck(relations, detaching);
+        relations.set(partitionKey, detachedPartition(kept, parent));
+        detachIndexes(structure, partitionKey, key);
+        return;
+      }
+      if (link !== undefined) {
+        refuse(`${quoted} is already a partition`);
+      } else if (parentsOf(partition).length > 0) {
+        refuse("cannot attach inheritance child as partition");
+      } else if (childKeys(relations, partitionKey).length > 0) {
+        refuse("cannot attach inheritance parent as partition");
+      } else if (partitionKey === key || partitionKeys(relations, partitionKey).includes(key)) {
+        refuse("circular inheritance not allowed");
+      } else {
+        const placed = attachedAsPartition(partition, parent, parentName, () => {
+          const bound = partitionBoundModel(
+            parent,
+            action.bound,
+            written.name,
+            siblingsOf(relations.values(), parentName),
+            (expression) =>
+              calls(written, "partition bound", `a partition bound of ${written.name}`, expression),
+          );
+          return bound;
+        });
+        if ("problem" in placed) {
+          refused(target, verb, placed.problem);
+        } else {
+          // The row triggers of the parent are cloned: a trigger of the same name refuses.
+          const plan = triggerClonePlan(
+            structure,
+            key,
+            rowTriggersOf(structure, key),
+            partitionKey,
+          );
+          if ("refusal" in plan) {
+            refused(target, verb, plan.refusal);
+            return;
+          }
+          const failure = inheritIndexesAndKeys(structure, key, partitionKey, () =>
+            relations.set(partitionKey, placed.table),
+          );
+          if (failure !== undefined) {
+            refused(target, verb, failure);
+            return;
+          }
+          addTriggerClones(structure, plan.clones);
+          // An equal foreign key of the table is adopted when the statement is done.
+          adopting.add(partitionKey);
+        }
+      }
+    };
+    /**
+     * What PostgreSQL refuses on a partitioned table (ADR 0056 Decisions 5.1 and 5.9): properties and
+     * constraints it cannot have, and a change to a column of the key. Reports it and returns whether it did.
+     */
+    const refusedByPartitioning = (statement: AlterTable, action: AlterTableStatementAction) => {
+      const target = relationIdentity(statement.schema, statement.table);
+      const table = relations.get(tableKey(target));
+      if (table === undefined || !isPartitioned(table)) {
+        return false;
+      }
+      const quoted = JSON.stringify(table.name);
+      const refusal = ((): PartitionProblem | undefined => {
+        switch (action._tag) {
+          case "SetPersistence":
+            return partitionProblem(
+              `ALTER action SET ${action.persistence} cannot be performed on relation ${quoted}`,
+              "WrongObjectKind",
+            );
+          case "ClusterOn":
+          case "SetWithoutCluster":
+            return partitionProblem("cannot mark index clustered in partitioned table");
+          case "AddConstraintUsingIndex":
+            return partitionProblem(
+              "ALTER TABLE / ADD CONSTRAINT USING INDEX is not supported on partitioned tables",
+            );
+          case "DropColumn":
+            return keyColumnProblem(table, action.column, "drop");
+          case "AlterColumnType":
+            return keyColumnProblem(table, action.column, "alter");
+          case "AddColumn": {
+            const added = {
+              constraints: action.column.constraints.map(columnConstraintModel),
+              dataType: {} as DatabaseColumn["dataType"],
+              key: action.column.name,
+              name: action.column.name,
+            };
+            const next = { ...table, columns: [...table.columns, added] };
+            return noInheritProblem(next) ?? keyedConstraintProblem(next);
+          }
+          case "AddConstraint": {
+            const next = {
+              ...table,
+              constraints: [...(table.constraints ?? []), tableConstraintModel(action.constraint)],
+            };
+            return noInheritProblem(next) ?? keyedConstraintProblem(next);
+          }
+          default:
+            return undefined;
+        }
+      })();
+      if (refusal === undefined) {
+        return false;
+      }
+      refused(target, `ALTER TABLE ${target.schema}.${target.name} ${actionText(action)}`, refusal);
+      return true;
+    };
+    /**
+     * What PostgreSQL refuses on the named table of an `ALTER TABLE` because of inheritance (ADR 0056
+     * Decisions 4.2 and 7.3): `ONLY` where it recurses, and a change to what a parent gives. Reports
+     * the refusal and returns whether it did.
+     */
+    const refusedByInheritance = (statement: AlterTable, action: AlterTableStatementAction) => {
+      const target = relationIdentity(statement.schema, statement.table);
+      const key = tableKey(target);
+      const table = relations.get(key);
+      if (table === undefined) {
+        return false;
+      }
+      const children = treeChildKeys(relations, key).length > 0;
+      if (!children && precedingTables(table).length === 0) {
+        return false;
+      }
+      const partitioned = isPartitioned(table);
+      const link = partitionLinkOf(table);
+      const only = statement.only === true;
+      const has = (column: string) => table.columns.some((item) => item.name === column);
+      const quoted = (name: string) => JSON.stringify(name);
+      const reason = ((): { readonly column?: string; readonly reason: string } | undefined => {
+        switch (action._tag) {
+          case "AddColumn": {
+            const { name } = action.column;
+            if (link !== undefined) {
+              return { column: name, reason: "cannot add column to a partition" };
+            }
+            if (!children || has(name)) {
+              return undefined;
+            }
+            if (only) {
+              return { column: name, reason: "column must be added to child tables too" };
+            }
+            return action.column.constraints.some((item) => item._tag === "Identity")
+              ? {
+                  column: name,
+                  reason: "cannot recursively add identity column to table that has child tables",
+                }
+              : undefined;
+          }
+          case "DropColumn": {
+            if (columnParents(table, action.column) === 0) {
+              return only && partitioned && children && has(action.column)
+                ? {
+                    column: action.column,
+                    reason:
+                      "cannot drop column from only the partitioned table when partitions exist",
+                  }
+                : undefined;
+            }
+            return {
+              column: action.column,
+              reason: `cannot drop inherited column ${quoted(action.column)}`,
+            };
+          }
+          case "DropConstraint":
+          case "DropNotNull": {
+            const parent = link === undefined ? undefined : relations.get(tableKey(link.parent));
+            if (
+              action._tag === "DropNotNull" &&
+              parent !== undefined &&
+              markedNotNull(parent, action.column) !== undefined
+            ) {
+              return {
+                column: action.column,
+                reason: `column ${quoted(action.column)} is marked NOT NULL in parent table`,
+              };
+            }
+            const item =
+              action._tag === "DropConstraint"
+                ? markedConstraint(table, action.name)
+                : markedNotNull(table, action.column);
+            return item !== undefined && constraintParents(item) > 0
+              ? {
+                  reason: `cannot drop inherited constraint ${quoted(item.name)} of relation ${quoted(table.name)}`,
+                }
+              : undefined;
+          }
+          case "SetNotNull": {
+            // A parent that is not partitioned takes `ONLY` (its constraint is then `NO INHERIT`).
+            return only &&
+              partitioned &&
+              children &&
+              has(action.column) &&
+              markedNotNull(table, action.column) === undefined
+              ? { column: action.column, reason: "constraint must be added to child tables too" }
+              : undefined;
+          }
+          case "AddConstraint": {
+            const added = action.constraint;
+            if (!children || !only) {
+              return undefined;
+            }
+            if ((added._tag === "Check" || added._tag === "NotNull") && added.noInherit !== true) {
+              return { reason: "constraint must be added to child tables too" };
+            }
+            if (added._tag === "PrimaryKey") {
+              for (const childKey of treeDescendantKeys(relations, key)) {
+                const child = relations.get(childKey)!;
+                const missing = added.columns.find(
+                  (column) => markedNotNull(child, column) === undefined,
+                );
+                if (missing !== undefined) {
+                  return {
+                    column: missing,
+                    reason: `column ${quoted(missing)} of table ${quoted(child.name)} is not marked NOT NULL`,
+                  };
+                }
+              }
+            }
+            return undefined;
+          }
+          case "RenameConstraint": {
+            const item = markedConstraint(table, action.name);
+            if (item === undefined) {
+              return undefined;
+            }
+            if (constraintParents(item) > 0) {
+              return { reason: `cannot rename inherited constraint ${quoted(item.name)}` };
+            }
+            return only && children && inheritsDown(item)
+              ? {
+                  reason: `inherited constraint ${quoted(item.name)} must be renamed in child tables too`,
+                }
+              : undefined;
+          }
+          case "RenameColumn": {
+            if (!has(action.column)) {
+              return undefined;
+            }
+            if (columnParents(table, action.column) > 0) {
+              return {
+                column: action.column,
+                reason: `cannot rename inherited column ${quoted(action.column)}`,
+              };
+            }
+            return only && children
+              ? {
+                  column: action.column,
+                  reason: `inherited column ${quoted(action.column)} must be renamed in child tables too`,
+                }
+              : undefined;
+          }
+          case "AlterColumnType": {
+            if (!has(action.column)) {
+              return undefined;
+            }
+            if (columnParents(table, action.column) > 0) {
+              return {
+                column: action.column,
+                reason: `cannot alter inherited column ${quoted(action.column)}`,
+              };
+            }
+            return only && children
+              ? {
+                  column: action.column,
+                  reason: `type of inherited column ${quoted(action.column)} must be changed in child tables too`,
+                }
+              : undefined;
+          }
+          case "DropExpression": {
+            if (columnParents(table, action.column) > 0) {
+              return {
+                column: action.column,
+                reason: "cannot drop generation expression from inherited column",
+              };
+            }
+            return only && children && has(action.column)
+              ? {
+                  column: action.column,
+                  reason: "ALTER TABLE / DROP EXPRESSION must be applied to child tables too",
+                }
+              : undefined;
+          }
+          case "ValidateConstraint": {
+            const item = markedConstraint(table, action.name);
+            return only &&
+              children &&
+              item?.kind === "Check" &&
+              inheritsDown(item) &&
+              item.entry?.properties["notValid"] === true
+              ? { reason: "constraint must be validated on child tables too" }
+              : undefined;
+          }
+          case "SetConstraintInheritance": {
+            const item = markedConstraint(table, action.name);
+            if (partitioned && item?.kind === "NotNull" && !action.inherit) {
+              return {
+                reason: `not-null constraint ${quoted(item.name)} on partitioned table ${quoted(table.name)} cannot be NO INHERIT`,
+              };
+            }
+            return item !== undefined && constraintParents(item) > 0
+              ? {
+                  reason: `cannot alter inherited constraint ${quoted(item.name)} on relation ${quoted(table.name)}`,
+                }
+              : undefined;
+          }
+          default: {
+            return undefined;
+          }
+        }
+      })();
+      if (reason === undefined) {
+        return false;
+      }
+      refused(target, `ALTER TABLE ${target.schema}.${target.name} ${actionText(action)}`, {
+        code: "IncompatibleChange",
+        ...reason,
+      });
+      return true;
+    };
+    /**
+     * What an action of `ALTER TABLE` on a parent does to its descendants, after it applied to the
+     * named table (`pre`, the table before it): PostgreSQL's recursion, action by action (ADR 0056
+     * Decision 4.2). A refusal on any of them refuses the statement.
+     */
+    const descend = (
+      statement: AlterTable,
+      action: AlterTableStatementAction,
+      pre: DatabaseTable | undefined,
+      before: number,
+    ) => {
+      const target = relationIdentity(statement.schema, statement.table);
+      const key = tableKey(target);
+      const post = relations.get(key);
+      if (pre === undefined || post === undefined || treeChildKeys(relations, key).length === 0) {
+        return;
+      }
+      const only = statement.only === true;
+      const verb = `ALTER TABLE ${target.schema}.${target.name} ${actionText(action)}`;
+      const fail = (child: DatabaseTable, reason: string, column?: string) =>
+        refused(child.identity as TableIdentity, verb, {
+          code: "IncompatibleChange",
+          ...(column === undefined ? {} : { column }),
+          reason,
+        });
+      /** Goes down one level at a time; `step` says whether to go on below a child, or refuses. */
+      const edges = (
+        from: string,
+        step: (
+          parent: DatabaseTable,
+          childKey: string,
+          child: DatabaseTable,
+        ) => boolean | undefined,
+      ): boolean => {
+        for (const childKey of treeChildKeys(relations, from)) {
+          const parent = relations.get(from);
+          const child = relations.get(childKey);
+          if (parent === undefined || child === undefined) {
+            continue;
+          }
+          const goOn = step(parent, childKey, child);
+          if (goOn === undefined || (goOn && !edges(childKey, step))) {
+            return false;
+          }
+        }
+        return true;
+      };
+      const giveNotNull = (column: string) =>
+        edges(key, (parent, childKey, child) => {
+          const given = notNullGiven(child, column, markedNotNull(parent, column)!.name);
+          if ("problem" in given) {
+            fail(child, given.problem.reason, column);
+            return undefined;
+          }
+          relations.set(childKey, given.table);
+          return given.created;
+        });
+      /** The keys the action added to a partitioned table are cloned onto its partitions. */
+      const cloneNewKeys = () => {
+        if (!isPartitioned(post)) {
+          return;
+        }
+        const known = new Set(keyConstraintsOf(pre).map((item) => item.name));
+        const added = keyConstraintsOf(post).filter((item) => !known.has(item.name));
+        if (added.length > 0) {
+          const failure = cloneKeysToPartitions(
+            structure,
+            key,
+            new Set(added.map((item) => item.name)),
+          );
+          if (failure !== undefined) {
+            refused(target, verb, failure);
+          }
+        }
+      };
+      const takeConstraint = (item: ReturnType<typeof markedConstraint>, alone: boolean) =>
+        edges(key, (_parent, childKey, child) => {
+          const taken = constraintTaken(child, item!, alone);
+          if ("drop" in taken) {
+            relations.set(childKey, constraintRemoved(child, item!));
+            return true;
+          }
+          relations.set(childKey, taken.table);
+          return false;
+        });
+      switch (action._tag) {
+        case "AddColumn": {
+          const column = post.columns.find((item) => item.name === action.column.name);
+          if (
+            only ||
+            column === undefined ||
+            pre.columns.some((item) => item.name === column.name)
+          ) {
+            return;
+          }
+          const known = new Set(checksOf(pre).map((item) => item.name));
+          const fresh = new Set(
+            checksOf(post).flatMap((item) => (known.has(item.name) ? [] : [item.name])),
+          );
+          // A child that lacks the column gets it, and its own children may lack it; one that has
+          // it counts a parent more and passes on only the constraints it lacked.
+          const give = (from: string, withColumn: boolean): boolean => {
+            for (const childKey of treeChildKeys(relations, from)) {
+              const parent = relations.get(from)!;
+              const child = relations.get(childKey)!;
+              const notNull = markedNotNull(parent, column.name)?.name;
+              const checks = checksOf(parent).filter((item) => fresh.has(item.name));
+              const given = withColumn
+                ? columnGiven(
+                    child,
+                    parent.columns.find((item) => item.name === column.name)!,
+                    notNull,
+                    checks,
+                  )
+                : constraintsGiven(child, column.name, notNull, checks);
+              if ("problem" in given) {
+                fail(child, given.problem.reason, column.name);
+                return false;
+              }
+              relations.set(childKey, given.table);
+              if (
+                given.created &&
+                !give(
+                  childKey,
+                  withColumn && !child.columns.some((item) => item.name === column.name),
+                )
+              ) {
+                return false;
+              }
+            }
+            return true;
+          };
+          give(key, true);
+          return;
+        }
+        case "DropColumn": {
+          if (!pre.columns.some((item) => item.name === action.column)) {
+            return;
+          }
+          edges(key, (_parent, childKey, child) => {
+            const taken = columnTaken(child, action.column, only);
+            if (!("drop" in taken)) {
+              relations.set(childKey, taken.table);
+              return false;
+            }
+            const readers = [...views.keys()];
+            const refusal = dropColumn(
+              structure,
+              childKey,
+              action.column,
+              false,
+              action.cascade === true,
+            );
+            forgetViews(readers);
+            if (refusal !== undefined) {
+              refused(child.identity as TableIdentity, verb, refusal);
+              return undefined;
+            }
+            return true;
+          });
+          return;
+        }
+        case "DropConstraint":
+        case "DropNotNull": {
+          const item =
+            action._tag === "DropConstraint"
+              ? markedConstraint(pre, action.name)
+              : markedNotNull(pre, action.column);
+          if (item !== undefined && inheritsDown(item)) {
+            takeConstraint(item, only);
+          }
+          return;
+        }
+        case "SetNotNull": {
+          if (markedNotNull(pre, action.column) !== undefined) {
+            return;
+          }
+          if (only) {
+            relations.set(key, notNullKept(post, action.column));
+          } else if (markedNotNull(post, action.column) !== undefined) {
+            giveNotNull(action.column);
+          }
+          return;
+        }
+        case "AddConstraint":
+        case "AddConstraintUsingIndex": {
+          const added = action._tag === "AddConstraint" ? action.constraint : undefined;
+          if (added?._tag === "Check") {
+            if (only || added.noInherit === true) {
+              return;
+            }
+            const known = new Set(checksOf(pre).map((item) => item.name));
+            for (const check of checksOf(post).filter((item) => !known.has(item.name))) {
+              edges(key, (_parent, childKey, child) => {
+                const given = checkGiven(child, check);
+                if ("problem" in given) {
+                  fail(child, given.problem.reason);
+                  return undefined;
+                }
+                relations.set(childKey, given.table);
+                return given.created;
+              });
+            }
+          } else if (added?._tag === "NotNull") {
+            if (
+              !only &&
+              added.noInherit !== true &&
+              markedNotNull(pre, added.column) === undefined
+            ) {
+              giveNotNull(added.column);
+            }
+          } else if (added?._tag === "PrimaryKey" || action._tag === "AddConstraintUsingIndex") {
+            // A key makes its columns NOT NULL in the children too, `ONLY` or not.
+            for (const column of primaryKeyColumns(post) ?? []) {
+              if (
+                markedNotNull(pre, column) === undefined &&
+                markedNotNull(post, column) !== undefined
+              ) {
+                giveNotNull(column);
+              }
+            }
+          }
+          if (!only) {
+            cloneNewKeys();
+          }
+          return;
+        }
+        case "ValidateConstraint":
+        case "RenameConstraint": {
+          const item = markedConstraint(pre, action.name);
+          if (only || item === undefined || !inheritsDown(item)) {
+            return;
+          }
+          for (const childKey of treeDescendantKeys(relations, key)) {
+            const child = relations.get(childKey)!;
+            const found =
+              item.kind === "NotNull"
+                ? markedNotNull(child, item.column!)
+                : markedConstraint(child, item.name);
+            const refusal =
+              found === undefined
+                ? undefined
+                : action._tag === "ValidateConstraint"
+                  ? validateConstraint(structure, childKey, found.name)
+                  : renameConstraint(structure, childKey, found.name, action.target);
+            if (refusal !== undefined) {
+              refused(child.identity as TableIdentity, verb, refusal);
+              return;
+            }
+          }
+          return;
+        }
+        case "SetConstraintInheritance": {
+          const item = markedConstraint(pre, action.name);
+          if (item?.kind !== "NotNull" || inheritsDown(item) !== !action.inherit) {
+            return;
+          }
+          if (action.inherit) {
+            giveNotNull(item.column!);
+          } else {
+            for (const childKey of treeChildKeys(relations, key)) {
+              const taken = constraintTaken(relations.get(childKey)!, item, true);
+              if (!("drop" in taken)) {
+                relations.set(childKey, taken.table);
+              }
+            }
+          }
+          return;
+        }
+        case "AlterColumnType":
+        case "DropDefault":
+        case "DropExpression":
+        case "RenameColumn":
+        case "SetDefault":
+        case "SetExpression":
+        case "SetStatistics":
+        case "SetStorage": {
+          for (const childKey of reachedTables(relations, key, statement, action)) {
+            const child = relations.get(childKey)!;
+            const mark = diagnostics.length;
+            alterAction(
+              {
+                ...statement,
+                only: true,
+                schema: child.identity.schema!,
+                table: child.name,
+              },
+              action,
+              before,
+            );
+            if (diagnostics.slice(mark).some((item) => item.code !== "NameTooLong")) {
+              return;
+            }
+          }
+          return;
+        }
+        default: {
+          return;
+        }
+      }
+    };
+    const alterAction = (
+      statement: AlterTable,
+      action: AlterTableStatementAction,
+      before: number,
+    ) => {
       const target = relationIdentity(statement.schema, statement.table);
       const key = tableKey(target);
       const label = `${target.schema}.${target.name}`;
-      const action = statement.action;
       const verb = `ALTER TABLE ${label} ${actionText(action)}`;
       if (action._tag === "AddColumn") {
         addColumn(statement, action, verb, before);
+        return;
+      }
+      if (action._tag === "Inherit" || action._tag === "NoInherit") {
+        inheritanceAction(target, action, verb);
+        return;
+      }
+      if (action._tag === "AttachPartition" || action._tag === "DetachPartition") {
+        partitionAction(target, action, verb);
+        return;
+      }
+      if (isPropertyAction(action)) {
+        propertyAction(statement, action, verb);
+        return;
+      }
+      if (action._tag === "SetTriggerState") {
+        if (alteredTable(target, verb) !== undefined) {
+          const refusal = setTriggerState(
+            structure,
+            target,
+            action.trigger,
+            action.mode,
+            statement.only === true,
+          );
+          if (refusal !== undefined) {
+            refused(target, verb, refusal);
+          }
+        }
+        return;
+      }
+      if (action._tag === "AddConstraintUsingIndex") {
+        if (action.name !== undefined && nameTooLong(action.name)) {
+          report(
+            target,
+            "NameTooLong",
+            `Name ${JSON.stringify(action.name)} in table ${label} is longer than ${maxNameBytes} bytes; PostgreSQL would truncate it`,
+          );
+        }
+        if (alteredTable(target, verb) !== undefined) {
+          const problem = addKeyUsingIndex(structure, key, action);
+          if (problem !== undefined) {
+            refused(target, verb, problem);
+          }
+        }
         return;
       }
       if (isColumnChange(action)) {
@@ -1945,6 +4340,34 @@ const replay = (
       }
       if (action._tag !== "AddConstraint" && action._tag !== "SetDefault") {
         rewriteTableAction(statement, action, verb);
+        return;
+      }
+      if (action._tag === "AddConstraint" && action.constraint._tag === "NotNull") {
+        const { column, name } = action.constraint;
+        const model = tableConstraintModel(action.constraint);
+        for (const written of [
+          ...(statement.schema === undefined ? [] : [statement.schema]),
+          statement.table,
+          column,
+          ...constraintNames(model),
+        ]) {
+          if (nameTooLong(written)) {
+            report(
+              target,
+              "NameTooLong",
+              `Name ${JSON.stringify(written)} in table ${label} is longer than ${maxNameBytes} bytes; PostgreSQL would truncate it`,
+            );
+          }
+        }
+        if (alteredTable(target, verb) !== undefined) {
+          const problem = addNotNull(structure, key, column, model);
+          if (problem !== undefined) {
+            refused(target, verb, problem);
+            if (name !== undefined) {
+              failed.add(missingConstraint(key, name));
+            }
+          }
+        }
         return;
       }
       const written =
@@ -1958,12 +4381,39 @@ const replay = (
                 action.constraint.expression,
               ),
             }
-          : action._tag === "AddConstraint"
-            ? action.constraint
-            : undefined;
+          : action._tag === "AddConstraint" && action.constraint._tag === "Exclude"
+            ? {
+                ...action.constraint,
+                elements: action.constraint.elements.map((item) => ({
+                  ...item,
+                  expression: calls(
+                    target,
+                    "index expression",
+                    `an EXCLUDE constraint of table ${label}`,
+                    item.expression,
+                  ),
+                })),
+                ...(action.constraint.where === undefined
+                  ? {}
+                  : {
+                      where: calls(
+                        target,
+                        "index predicate",
+                        `the predicate of an EXCLUDE constraint of table ${label}`,
+                        action.constraint.where,
+                      ),
+                    }),
+              }
+            : action._tag === "AddConstraint"
+              ? action.constraint
+              : undefined;
+      const addedTypes: ColumnTypes = (column) =>
+        relations.get(key)?.columns.find((item) => item.name === column)?.dataType as unknown as
+          | DataType
+          | undefined;
       const model =
         action._tag === "AddConstraint"
-          ? tableConstraintModel(written!)
+          ? tableConstraintModel(written!, addedTypes)
           : columnConstraintModel({
               _tag: "Default",
               expression: calls(
@@ -2042,6 +4492,25 @@ const replay = (
         });
         return;
       }
+      const refusedIndex =
+        action._tag === "AddConstraint" ? constraintIndexRefusal(action.constraint) : undefined;
+      if (refusedIndex !== undefined) {
+        report(target, "IncompatibleChange", `ALTER TABLE ${label}: ${refusedIndex}`);
+        return;
+      }
+      const added = action._tag === "AddConstraint" ? action.constraint : undefined;
+      const problems =
+        added?._tag === "Exclude"
+          ? excludeProblemsOf(added, addedTypes)
+          : added?._tag === "Unique" || added?._tag === "PrimaryKey"
+            ? temporalKeyProblemsOf(added, addedTypes)
+            : [];
+      for (const problem of problems) {
+        report(target, problem.code, `ALTER TABLE ${label}: ${problem.message}`, problem.column);
+      }
+      if (problems.length > 0) {
+        return;
+      }
       const name = model.properties.name;
       const declared = [
         ...(table.constraints ?? []),
@@ -2065,6 +4534,90 @@ const replay = (
         return;
       }
       relations.set(key, next);
+    };
+    /**
+     * One `ALTER TABLE`, all or none (ADR 0056 Decision 7): the actions apply in PostgreSQL's pass
+     * order, and at the first refusal the structure returns to what the statement found, so that
+     * only that refusal is reported.
+     */
+    const alterTable = (statement: AlterTable, before: number) => {
+      const key = tableKey(relationIdentity(statement.schema, statement.table));
+      if (
+        statement.ifExists === true &&
+        relationKindOf(structure, key) === undefined &&
+        externalTable(structure, key) === undefined
+      ) {
+        return;
+      }
+      // Rules are not modelled: the whole statement is refused, whatever its other actions are.
+      const rule = statement.actions.find((action) => action._tag === "SetRule");
+      if (rule !== undefined) {
+        const target = relationIdentity(statement.schema, statement.table);
+        report(
+          target,
+          NotModelledYet,
+          `ALTER TABLE ${target.schema}.${target.name} ${actionText(rule)}: rules are not modelled yet (CREATE RULE is a form of the schema objects roadmap)`,
+        );
+        return;
+      }
+      // Typed tables need composite types, which are not modelled: refused as a whole too.
+      const typed = statement.actions.find(
+        (action) => action._tag === "Of" || action._tag === "NotOf",
+      );
+      if (typed !== undefined) {
+        const target = relationIdentity(statement.schema, statement.table);
+        report(
+          target,
+          NotModelledYet,
+          `ALTER TABLE ${target.schema}.${target.name} ${actionText(typed)}: typed tables are not modelled yet (composite types are a form of the types and expressions roadmap)`,
+        );
+        return;
+      }
+      if (refusedBeforeApplying(statement)) {
+        return;
+      }
+      const start = diagnostics.length;
+      const saved = {
+        comments: new Map(comments),
+        failed: new Set(failed),
+        indexes: new Map(indexes),
+        origin: new Map(origin),
+        relations: new Map(relations),
+        sequences: new Map(sequences),
+        tableIndexes: new Map([...tableIndexes].map(([name, list]) => [name, [...list]])),
+        triggers: new Map(triggers),
+        views: new Map(views),
+      };
+      for (const { action } of applicationOrder(statement)) {
+        const mark = diagnostics.length;
+        const known = new Set(failed);
+        const pre = relations.get(key);
+        if (!refusedByPartitioning(statement, action) && !refusedByInheritance(statement, action)) {
+          alterAction(statement, action, before);
+          if (diagnostics.slice(mark).every((item) => item.code === "NameTooLong")) {
+            descend(statement, action, pre, before);
+          }
+        }
+        // A too-long name is reported and the action still applies; any other report refuses it.
+        if (diagnostics.slice(mark).every((item) => item.code === "NameTooLong")) {
+          continue;
+        }
+        const refusal = diagnostics.slice(mark);
+        const added = [...failed].filter((item) => !known.has(item));
+        diagnostics.length = start;
+        diagnostics.push(...refusal);
+        restoreMap(comments, saved.comments);
+        restoreMap(indexes, saved.indexes);
+        restoreMap(origin, saved.origin);
+        restoreMap(relations, saved.relations);
+        restoreMap(sequences, saved.sequences);
+        restoreMap(tableIndexes, saved.tableIndexes);
+        restoreMap(triggers, saved.triggers);
+        restoreMap(views, saved.views);
+        failed.clear();
+        [...saved.failed, ...added].forEach((item) => failed.add(item));
+        return;
+      }
     };
     // Triggers by target and name, which together identify one (ADR 0027 Decision 2).
     const triggers = new Map<string, DatabaseTrigger>();
@@ -2123,11 +4676,55 @@ const replay = (
       for (const problem of problems) {
         report(target, problem.code, problem.message, problem.column);
       }
+      const transitions = trigger.definition as {
+        readonly level?: string;
+        readonly newTable?: string;
+        readonly oldTable?: string;
+      };
+      if (
+        isPartitioned(table) &&
+        transitions.level === "row" &&
+        (transitions.newTable !== undefined || transitions.oldTable !== undefined)
+      ) {
+        // PostgreSQL 18 (checked natively): its message names the table, with the detail that
+        // ROW triggers with transition tables are not supported on partitioned tables.
+        report(
+          target,
+          "InvalidTrigger",
+          `${label}: ${JSON.stringify(target.name)} is a partitioned table; ROW triggers with transition tables are not supported on partitioned tables`,
+        );
+        return;
+      }
       const identity = JSON.stringify([key, statement.name]);
       const existing = triggers.get(identity);
-      if (existing === undefined) {
+      const replaced =
+        existing !== undefined &&
+        statement.orReplace &&
+        sameDeclaration(withTriggerState(existing, undefined), trigger);
+      if (existing === undefined || replaced) {
+        // A row trigger of a partitioned table is cloned to its partitions, which refuse a trigger
+        // of the same name (ADR 0056 Decision 5.8); a replaced one gives new clones.
+        const plan = isPartitioned(table)
+          ? triggerClonePlan(structure, key, [trigger])
+          : { clones: [] };
+        if ("refusal" in plan && !replaced) {
+          report(target, plan.refusal.code, `${label}: ${plan.refusal.reason}`);
+          return;
+        }
+        if (replaced) {
+          for (const clone of triggerClonesOf(structure, key, statement.name)) {
+            triggers.delete(JSON.stringify([tableKey(clone.target), clone.name]));
+          }
+        }
+        // PostgreSQL replaces the row of the trigger, which is enabled in `origin` mode again.
         triggers.set(identity, trigger);
-      } else if (!statement.orReplace || !sameDeclaration(existing, trigger)) {
+        const again = isPartitioned(table)
+          ? triggerClonePlan(structure, key, [trigger])
+          : { clones: [] };
+        if ("clones" in again) {
+          addTriggerClones(structure, again.clones);
+        }
+      } else {
         // As for functions, only an identical OR REPLACE leaves the trigger unchanged.
         report(
           target,
@@ -2297,6 +4894,9 @@ const replay = (
       const definition = statement.table;
       const identity = relationIdentity(definition.schema ?? temporarySchema, definition.name);
       const label = `${temporarySchema}.${definition.name}`;
+      if (refuseTypedTable(definition, identity, label)) {
+        return;
+      }
       if (identity.schema !== temporarySchema) {
         report(
           identity,
@@ -2304,16 +4904,83 @@ const replay = (
           `Temporary table ${identity.schema}.${identity.name} cannot be in schema ${identity.schema}; PostgreSQL creates it in ${temporarySchema}`,
         );
       }
-      const { table } = tableModel(
+      const { partitionOf } = definition;
+      const parent =
+        partitionOf === undefined
+          ? undefined
+          : partitionParent(identity, `CREATE TABLE ${label}`, partitionOf.parent, true);
+      if (partitionOf !== undefined && parent === undefined) {
+        return;
+      }
+      const modelled = tableModel(
         definition,
         { name: definition.name, schema: temporarySchema },
         (code, message, column) => report(identity, code, message, column),
-        {
-          calls: (position, place, node, column) => calls(identity, position, place, node, column),
-          resolveDefault: (model, column) => resolveDefault(identity, model, column),
-          scan: (place, node, column) => scan(identity, place, node, column),
-        },
+        tableHooks(identity, {
+          ...parentColumns(parent),
+          like: (element) =>
+            likeCopy(
+              element,
+              { name: definition.name, schema: temporarySchema },
+              `CREATE TABLE ${label}`,
+            ),
+          taken: (name) => temporaries.has(name),
+        }),
       );
+      for (const element of definition.elements) {
+        if (
+          element._tag === "ColumnDefinition" &&
+          element.constraints.some(
+            (item) =>
+              item._tag === "Identity" &&
+              item.options?.some((option) => option._tag === "Persistence"),
+          )
+        ) {
+          report(
+            identity,
+            "InvalidTemporaryTable",
+            `Column ${element.name}: cannot set logged status of a temporary sequence`,
+            element.name,
+          );
+        }
+      }
+      const copied = modelled.likes.flatMap((item) => item.indexes.map(({ index }) => index));
+      let named = modelled.table;
+      if (partitionOf !== undefined && parent !== undefined) {
+        const placed = partitionedFrom(
+          identity,
+          `CREATE TABLE ${label}`,
+          partitionOf,
+          named,
+          parent,
+          temporaries.has(definition.name)
+            ? []
+            : siblingsOf(
+                [...temporaries.values()].map((item) => item.table),
+                parent.name,
+              ),
+        );
+        if (placed === undefined) {
+          return;
+        }
+        named = placed;
+      }
+      const options = newTableOptions(definition, identity, label, named, copied);
+      if (options === undefined) {
+        return;
+      }
+      if (definition.inherits !== undefined) {
+        report(
+          identity,
+          "UnsupportedTemporaryTable",
+          `Temporary table ${label}: INHERITS of a temporary table is not supported yet`,
+        );
+      }
+      const table: DatabaseTable = {
+        ...named,
+        ...(copied.length === 0 ? {} : { indexes: copied }),
+        options: { ...options, ...partitionOfEntry(named) },
+      };
       if (foreignKeyReferences(table).length) {
         report(
           identity,
@@ -2332,7 +4999,7 @@ const replay = (
         report(identity, "RelationNameCollision", `Temporary table ${label} is declared twice`);
         return;
       }
-      temporaries.set(definition.name, { onCommitDrop: statement.onCommitDrop === true, table });
+      temporaries.set(definition.name, { ...onCommitOf(statement.onCommit), table });
     };
     /** `DROP TABLE`, whose names read `pg_temp` first. */
     const dropAnyTable = (statement: DropTable) => {
@@ -2345,7 +5012,18 @@ const replay = (
         dropTable({ ...statement, tables: rest });
       }
       if (diagnostics.length === reported) {
-        temporary.forEach((item) => temporaries.delete(item.name));
+        // A partitioned table takes its partitions with it, without CASCADE.
+        const tables = new Map(
+          [...temporaries.values()].map(
+            (item) => [tableKey(item.table.identity), item.table] as const,
+          ),
+        );
+        for (const item of temporary) {
+          partitionKeys(tables, tableKey(relationIdentity(temporarySchema, item.name))).forEach(
+            (key) => temporaries.delete(tables.get(key)!.name),
+          );
+          temporaries.delete(item.name);
+        }
       }
     };
     /** What the data statements read and write, told at the end of the replay. */
@@ -2523,24 +5201,9 @@ const replay = (
       if (diagnostics.length > reported) {
         return;
       }
-      const schema = modelUserTypes<DatabaseSchema>(declaredSchema());
       // The query runs before the table exists: it is qualified before the table is registered.
       const source = qualified(query, temporaries);
-      const result = queryResultTypes(source, {
-        ...schema,
-        externals: {
-          ...schema.externals,
-          tables: [
-            ...new Map(
-              [...externalTables, ...structure.externalTables].map((item) => [
-                tableKey(item.identity),
-                item,
-              ]),
-            ).values(),
-          ],
-        },
-        tables: [...schema.tables, ...[...temporaries.values()].map(({ table }) => table)],
-      });
+      const result = resultTypes(source);
       if (result === undefined) {
         report(
           identity,
@@ -2577,6 +5240,20 @@ const replay = (
         );
         return;
       }
+      const properties = tableOptionsOf({
+        parameters: statement.parameters,
+        tablespace: statement.tablespace,
+        unlogged: statement.persistence === "UNLOGGED",
+        using: statement.using,
+      });
+      if ("refusal" in properties) {
+        report(
+          identity,
+          "IncompatibleChange",
+          `CREATE TABLE ${identity.schema}.${identity.name}: ${properties.refusal}`,
+        );
+        return;
+      }
       const table: DatabaseTable = {
         columns: columns.map(({ type, written }) => ({
           constraints: [],
@@ -2587,7 +5264,7 @@ const replay = (
         constraints: [],
         identity,
         name: identity.name,
-        options: {},
+        options: properties.options,
       };
       if (temporary) {
         const existing = temporaries.get(identity.name);
@@ -2604,7 +5281,7 @@ const replay = (
           );
           return;
         }
-        temporaries.set(identity.name, { onCommitDrop: statement.onCommit === "DROP", table });
+        temporaries.set(identity.name, { ...onCommitOf(statement.onCommit), table });
       } else {
         const key = tableKey(identity);
         if (taken(key)) {
@@ -2631,22 +5308,6 @@ const replay = (
           createTableInsert({ name: identity.name, schema: identity.schema! }, source),
           position,
         );
-      }
-    };
-    /** At the end of a document: the schema holds no renamed identity sequence. */
-    const refuseRenamedSequences = () => {
-      for (const { column, name, table } of takeRenamedSequences(structure)) {
-        const before = diagnostics.length;
-        report(
-          table,
-          "RenamedIdentitySequence",
-          `Sequence ${table.schema}.${name} is still the identity sequence of column ${column} of table ${table.schema}.${table.name} at the end of the migration: an identity keeps its default sequence name, so drop the column or its identity before the end`,
-          column,
-        );
-        const at = renamedAt.get(tableKey({ name, schema: table.schema }));
-        if (at !== undefined) {
-          locate(before, at);
-        }
       }
     };
     // The statement that declares each table and view, for the checks made on the whole document.
@@ -2802,9 +5463,6 @@ const replay = (
     };
     for (const [position, written] of statements.entries()) {
       seed.sync();
-      if (position > 0 && documentOf(position) !== documentOf(position - 1)) {
-        refuseRenamedSequences();
-      }
       const before = diagnostics.length;
       // What a declaration of an external names is not a use of it.
       uses.at(written._tag.startsWith("DeclareExternal") ? undefined : position);
@@ -2918,10 +5576,24 @@ const replay = (
         case "AlterSequence":
         case "AlterSequenceOptions":
         case "AlterSequenceRename":
-          alterSequence(statement, position);
+        case "AlterSequenceSetPersistence":
+        case "AlterSequenceSetSchema":
+          alterSequence(statement);
           break;
         case "AlterTable":
           alterTable(statement, before);
+          break;
+        case "AlterTableMoveAll":
+          moveAllTables(statement);
+          break;
+        case "AlterIndex":
+        case "AlterIndexAttach":
+        case "AlterIndexDependsOn":
+        case "AlterIndexRename":
+          alterIndexStatement(statement);
+          break;
+        case "AlterIndexMoveAll":
+          moveAllIndexes(structure, statement);
           break;
         case "DropTable":
           dropAnyTable(statement);
@@ -2976,11 +5648,23 @@ const replay = (
           origin.set(key, position);
         }
       }
+      if (
+        statement._tag === "CreateTable" ||
+        statement._tag === "AlterTable" ||
+        statement._tag === "AlterTableMoveAll" ||
+        statement._tag === "DropTable" ||
+        statement._tag === "DropTrigger"
+      ) {
+        // What partitions and referenced partitions get from foreign keys and triggers follows the
+        // statement (ADR 0056 Decision 5.8).
+        reconcileForeignKeys(structure, adopting);
+        pruneTriggerClones(structure);
+        adopting.clear();
+      }
       applied?.();
       locate(before, position);
     }
     seed.sync();
-    refuseRenamedSequences();
     // Requirements resolve against every declared extension, managed or external.
     for (const problem of requirementProblems([...extensions, ...externalExtensions])) {
       // A seeded external causes no diagnostic by existing.
@@ -3002,9 +5686,29 @@ const replay = (
       );
       for (const table of relations.values()) {
         const label = `Table ${table.identity.schema}.${table.name}`;
-        for (const { column, referenced, target } of foreignKeyReferences(table)) {
+        for (const {
+          column,
+          onDelete,
+          onUpdate,
+          period,
+          referenced,
+          target,
+        } of foreignKeyReferences(table)) {
           const name = `${target.schema}.${target.name}`;
           const found = targets.get(tableKey(target));
+          if (
+            found !== undefined &&
+            table.options?.[unloggedOption] !== true &&
+            relations.get(tableKey(target))?.options?.[unloggedOption] === true
+          ) {
+            report(
+              table.identity,
+              "IncompatibleChange",
+              `${label} references unlogged table ${name}: constraints on permanent tables may reference only permanent tables`,
+              column,
+              { table: target },
+            );
+          }
           if (found === undefined) {
             report(
               table.identity,
@@ -3015,8 +5719,10 @@ const replay = (
             );
             continue;
           }
+          let absent = false;
           for (const item of referenced) {
             if (!(found.columns ?? []).some((candidate) => candidate.name === item)) {
+              absent = true;
               report(
                 table.identity,
                 "UndeclaredColumn",
@@ -3025,6 +5731,25 @@ const replay = (
                 { column: item, table: target },
               );
             }
+          }
+          // The `PERIOD` rules of PostgreSQL 18: a key WITHOUT OVERLAPS is referenced with PERIOD only.
+          const periodProblem = absent
+            ? undefined
+            : (periodReferenceProblem(
+                found,
+                target.name,
+                referenced,
+                period === true,
+                primaryKeyColumns(found) !== undefined,
+              ) ?? (period === true ? periodActionProblem(onDelete, onUpdate) : undefined));
+          if (periodProblem !== undefined) {
+            report(
+              table.identity,
+              periodProblem.code,
+              `${label}: ${periodProblem.message}`,
+              column,
+              { table: target },
+            );
           }
         }
       }
@@ -3144,6 +5869,9 @@ const replay = (
 
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
 
+const byTable = (left: DatabaseTable, right: DatabaseTable): number =>
+  compareCodePoints(tableKey(left.identity), tableKey(right.identity));
+
 const bySequence = (left: DatabaseSequence, right: DatabaseSequence): number =>
   compareCodePoints(tableKey(left.identity), tableKey(right.identity));
 
@@ -3170,11 +5898,28 @@ const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => 
     }) as unknown as SchemaValue;
   // ADR 0020: an absent index options map and `{}` are the same value.
   const comparable = (table: DatabaseTable) => {
-    const { indexes, ...rest } = table;
-    return (indexes?.length
+    const { constraints, indexes, ...kept } = table;
+    // The clones of a partition come after its own constraints in the order of the statements that
+    // made them, which text cannot give back (ADR 0056 Decision 5.11).
+    const rest = {
+      ...kept,
+      constraints:
+        partitionLinkOf(table) === undefined
+          ? constraints
+          : constraints.toSorted((left, right) =>
+              compareCodePoints(JSON.stringify(left), JSON.stringify(right)),
+            ),
+    };
+    // In a partition tree the write-back builds the indexes of the partitions in its own order
+    // (ADR 0056 Decision 6.6); the order of a table's indexes is not a property of PostgreSQL's.
+    const ordered =
+      indexes !== undefined && (isPartitioned(table) || partitionLinkOf(table) !== undefined)
+        ? indexes.toSorted((left, right) => compareCodePoints(left.name, right.name))
+        : indexes;
+    return (ordered?.length
       ? {
           ...rest,
-          indexes: indexes.map(({ options, ...index }) =>
+          indexes: ordered.map(({ options, ...index }) =>
             options === undefined || Object.keys(options).length === 0
               ? index
               : { ...index, options },
@@ -3225,7 +5970,11 @@ const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => 
       [...(model.functions ?? [])].sort(byFunction) as unknown as SchemaValue,
       [...(restored.functions ?? [])].sort(byFunction) as unknown as SchemaValue,
     ) &&
-    schemaValueEqual(model.tables.map(comparable), restored.tables.map(comparable)) &&
+    // A child is written after its parents, so the order of tables can differ.
+    schemaValueEqual(
+      [...model.tables].sort(byTable).map(comparable),
+      [...restored.tables].sort(byTable).map(comparable),
+    ) &&
     // Triggers are written by target and name.
     schemaValueEqual(
       [...(model.triggers ?? [])].sort(byTrigger) as unknown as SchemaValue,
@@ -3274,7 +6023,9 @@ export const fromDatabaseSchema = (
         .filter((item) => item.identity?.schema === defaultNamespace)
         .map((item) => item.name),
     );
-    const tables = publicNames.size ? qualifyBuiltinCalls(model.tables, publicNames) : model.tables;
+    const tables = parentsFirst(
+      publicNames.size ? qualifyBuiltinCalls(model.tables, publicNames) : model.tables,
+    );
     const views = publicNames.size
       ? qualifyBuiltinCalls(model.views ?? [], publicNames)
       : (model.views ?? []);
@@ -3313,7 +6064,14 @@ export const fromDatabaseSchema = (
     const sequenceComment = ({ comment, identity, name }: DatabaseSequence) =>
       commentStatements(comment, () => ({ kind: "SEQUENCE", name, schema: identity.schema! }));
     const sequences = yield* Effect.forEach(standalone, (item) =>
-      Effect.map(sequenceSyntax(item, declared), (created) => [created, ...sequenceComment(item)]),
+      Effect.map(sequenceSyntax(item, declared, true), (created) => {
+        const persistence = sequencePersistenceSyntax(item);
+        return [
+          created,
+          ...(persistence === undefined ? [] : [persistence]),
+          ...sequenceComment(item),
+        ];
+      }),
     );
     const functions = yield* Effect.forEach(
       publicNames.size ? qualifyBuiltinCalls(orderedFunctions, publicNames) : orderedFunctions,
@@ -3323,30 +6081,82 @@ export const fromDatabaseSchema = (
           ...functionComments(item),
         ]),
     );
+    const tablesByKey = new Map(tables.map((table) => [tableKey(table.identity), table] as const));
+    // How the indexes of partitioned tables are written (ADR 0056 Decision 6.6).
+    const writings = yield* indexWritings(tables);
+    const writingOf = (table: DatabaseTable, index: DatabaseIndex) =>
+      writings.get(writingKey(table, index)) ?? { mode: "plain" as const };
+    // The indexes of partitioned tables, and the attachments, go after every table has been created.
+    const lateIndexes: Statement[] = [];
     const tableGroups = yield* Effect.forEach(tables, (table) =>
-      Effect.map(tableStatements(table, declared, serials), ([created, ...indexes]) => [
-        created!,
-        ...tableComments(table),
-        // The sequence of a serial column is declared by its table.
-        ...(model.sequences ?? [])
-          .filter(
-            (item) =>
-              serials.sequences.has(tableKey(item.identity)) &&
-              tableKey(item.owner!.table) === tableKey(table.identity),
-          )
-          .flatMap(sequenceComment),
-        ...indexes.flatMap((statement, at) => {
+      Effect.gen(function* () {
+        const [[created, ...indexes], properties, additions, indexProperties] = yield* Effect.all([
+          tableStatements(table, declared, serials, tablesByKey),
+          tablePropertyStatements(table),
+          tableAdditions(table),
+          indexPropertyStatements({
+            ...table,
+            indexes: (table.indexes ?? []).filter(
+              (index) => writingOf(table, index).mode === "plain",
+            ),
+          }),
+        ]);
+        const written: Statement[] = [];
+        for (const [at, statement] of indexes.entries()) {
           const index = table.indexes![at]!;
-          return [
-            statement,
+          const writing = writingOf(table, index);
+          if (writing.mode === "derived") {
+            continue;
+          }
+          const full = [
+            writing.mode === "only" ? { ...statement, only: true as const } : statement,
             ...commentStatements(index.comment, () => ({
               kind: "INDEX",
               name: index.name,
               schema: table.identity.schema!,
             })),
           ];
-        }),
-      ]),
+          const attach: Statement[] =
+            writing.attach === undefined
+              ? []
+              : [
+                  {
+                    _tag: "AlterIndexAttach",
+                    name: writing.attach.name,
+                    partition: { name: index.name, schema: table.identity.schema! },
+                    schema: writing.attach.schema,
+                  },
+                ];
+          if (writing.mode === "plain") {
+            written.push(...full);
+            lateIndexes.push(...attach);
+          } else {
+            lateIndexes.push(
+              ...full,
+              ...(yield* indexPropertyStatements({ ...table, constraints: [], indexes: [index] })),
+              ...attach,
+            );
+          }
+        }
+        return [
+          created!,
+          // A constraint that is not valid follows the table, before the comments that may name it.
+          ...additions!,
+          ...tableComments(table),
+          // The sequence of a serial column is declared by its table.
+          ...(model.sequences ?? [])
+            .filter(
+              (item) =>
+                serials.sequences.has(tableKey(item.identity)) &&
+                tableKey(item.owner!.table) === tableKey(table.identity),
+            )
+            .flatMap(sequenceComment),
+          ...written,
+          // After the indexes and constraints they may name.
+          ...properties,
+          ...indexProperties,
+        ];
+      }),
     );
     const owners = (yield* Effect.forEach(standalone, alterSequenceSyntax)).filter(
       (item) => item !== undefined,
@@ -3355,6 +6165,8 @@ export const fromDatabaseSchema = (
       Effect.map(viewSyntax(view, declared), (created) => [created, ...viewComments(view)]),
     );
     const orderedTriggers = orderTriggers(model);
+    // The trigger states come last: they name the triggers and constraints written before.
+    const triggerStates = yield* stateStatements(model);
     // ADR 0029 Decision 1, "Canonical output": each comment follows the declaration of its object.
     const statements: Statement[] = [
       // `public` has no CREATE SCHEMA.
@@ -3386,6 +6198,7 @@ export const fromDatabaseSchema = (
       ...sequences.flat(),
       ...functions.flat(),
       ...tableGroups.flat(),
+      ...lateIndexes,
       ...owners,
       ...viewGroups.flat(),
       ...triggers.flatMap((statement, at) => {
@@ -3400,6 +6213,7 @@ export const fromDatabaseSchema = (
           })),
         ];
       }),
+      ...triggerStates,
     ];
     const diagnostics = validateDatabase(model, "after");
     if (diagnostics.length) {

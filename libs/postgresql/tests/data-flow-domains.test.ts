@@ -300,6 +300,18 @@ test("fractional seconds, time zones, jsonb and uuid are distinguished", () => {
   assert.equal(pair("uuid", "text"), "Fits");
 });
 
+test("range, multirange and tsvector values are text of any content under their own label", () => {
+  for (const type of ["int4range", "tstzrange", "int8multirange", "tsvector"]) {
+    assert.equal(pair(type, type), "Fits", type);
+    assert.equal(pair("text", type), "MayNotFit", type);
+    assert.equal(pair(type, "text"), "Fits", type);
+  }
+  assert.equal(pair("int4range", "int8range"), "MayNotFit");
+  assert.equal(pair("int4range", "int4multirange"), "MayNotFit");
+  assert.equal(pair("tsvector", "int4range"), "MayNotFit");
+  assert.equal(pair("uuid", "tsvector"), "MayNotFit");
+});
+
 test("time, timestamp and uuid literals state their class and digits", () => {
   const literal = (type: string, written: string) => {
     const statement = lastFlow(`CREATE TABLE u (v ${type}); UPDATE u SET v = '${written}';`);
@@ -481,4 +493,26 @@ test("a written nextval default is a sequence value too", () => {
     top(found.assignments.find((item) => item.column === "n")!.value),
     "implicit bigint integer",
   );
+});
+
+test("a NOT VALID NOT NULL is not assumed of existing rows but checks new ones (D8)", () => {
+  const nullable = (sql: string) => {
+    const found = lastFlow(`CREATE TABLE v (a integer); ${sql} UPDATE v SET a = a + 1;`);
+    return [
+      found.domains?.reads.find((item) => item.column.column === "a")?.holds.null,
+      found.domains?.targets.find((item) => item.column === "a")?.accepts.nullable,
+    ];
+  };
+  assert.deepEqual(nullable("ALTER TABLE v ADD CONSTRAINT n NOT NULL a;"), ["never", false]);
+  assert.deepEqual(nullable("ALTER TABLE v ADD CONSTRAINT n NOT NULL a NOT VALID;"), [
+    "maybe",
+    false,
+  ]);
+  assert.deepEqual(
+    nullable(
+      "ALTER TABLE v ADD CONSTRAINT n NOT NULL a NOT VALID; ALTER TABLE v VALIDATE CONSTRAINT n;",
+    ),
+    ["never", false],
+  );
+  assert.deepEqual(nullable(""), ["maybe", true]);
 });

@@ -21,7 +21,7 @@ import type {
 } from "@uncutsql/core";
 import { followingDiagnostics, followingScript } from "@uncutsql/core";
 
-import type { AlterTable } from "./codecs/alter-table.ts";
+import type { AlterTable, AlterTableStatementAction } from "./codecs/alter-table.ts";
 import type { CommentOn } from "./codecs/comment.ts";
 import { isIndexMethod } from "./codecs/create-index.ts";
 import type { CreateIndex } from "./codecs/create-index.ts";
@@ -163,10 +163,14 @@ const constraintContexts: Partial<Record<string, SchemaNameContext>> = {
   Generated: "generated",
 };
 
-/** The column definition and table constraint nodes of a `CreateTable`, in element order. */
+/** The column definition, table constraint and `LIKE` nodes of a `CreateTable`, in element order. */
 function* elementNodes(node: SourceNode): Generator<SourceNode> {
   for (const child of node.children) {
-    if (child.kind === "ColumnDefinition" || child.kind === "TableConstraint") {
+    if (
+      child.kind === "ColumnDefinition" ||
+      child.kind === "TableConstraint" ||
+      child.kind === "TableLike"
+    ) {
       yield child;
     } else {
       yield* elementNodes(child);
@@ -210,7 +214,8 @@ const declaration = (item: Declared, key: string): SchemaDeclaration => ({
 const changes = (statement: Statement) =>
   statement._tag.startsWith("Drop") ||
   statement._tag.endsWith("Rename") ||
-  (statement._tag === "AlterTable" && /^(?:Drop|Rename)/.test(statement.action._tag));
+  (statement._tag === "AlterTable" &&
+    statement.actions.some((action) => /^(?:Drop|Rename)/.test(action._tag)));
 
 /**
  * The names of the relations that have no declaration here (views, indexes, sequences and the
@@ -231,6 +236,12 @@ const otherRelations = (statements: readonly Statement[]) =>
       case "AlterSequenceRename": {
         return found(statement.schema, [statement.target]);
       }
+      case "AlterSequenceSetSchema": {
+        return found(statement.target, [statement.name]);
+      }
+      case "AlterIndexRename": {
+        return found(statement.schema, [statement.target]);
+      }
       case "CreateTable": {
         return found(
           statement.schema,
@@ -240,11 +251,12 @@ const otherRelations = (statements: readonly Statement[]) =>
         );
       }
       case "AlterTable": {
-        const { action } = statement;
-        return action._tag === "AddConstraint" &&
+        return statement.actions.flatMap((action) =>
+          action._tag === "AddConstraint" &&
           (action.constraint._tag === "PrimaryKey" || action.constraint._tag === "Unique")
-          ? found(statement.schema, [action.constraint.name])
-          : [];
+            ? found(statement.schema, [action.constraint.name])
+            : [],
+        );
       }
       default: {
         return [];
@@ -569,8 +581,8 @@ const walk = (
     const method = value.method ?? "btree";
     const provider = isIndexMethod(method) ? undefined : accessMethodExtension(method)?.name;
     if (provider !== undefined) {
-      // The index name and the method are the first two direct identifiers.
-      const written = identifiers(node)[1]!;
+      // The index name, when written, and the method are the first direct identifiers.
+      const written = identifiers(node)[value.name === undefined ? 0 : 1]!;
       addExtensionUse(references, provider, statement, written);
       used.push(written);
     }
@@ -841,82 +853,166 @@ const walk = (
     const target = node.children.find((child) => child.kind === "QualifiedName")!;
     const { name, namespace } = addTarget(occurrences, target, statement);
     const table = [namespace, name] as const;
-    const { action } = value;
     const applies = !failed.has(statement) && !temporary(value.schema, value.table);
-    const direct = identifiers(node);
-    switch (action._tag) {
-      case "RenameTable": {
-        const found = applies ? changed(namespace, name) : undefined;
-        if (found !== undefined && !names.tables.live(keyOf(namespace, action.target))) {
-          declareTable(names.rename(found, action.target, statement), span(direct.at(-1)!));
-        }
-        return;
-      }
-      case "AddColumn": {
-        const found = applies ? changed(namespace, name) : undefined;
-        const definition = node.children.find((child) => child.kind === "ColumnDefinition")!;
-        if (found !== undefined && !found.table.columns.live(action.column.name)) {
-          declareColumn(found.table, statement, definition);
-        }
-        reportConstraints(columnConstraints(definition, action.column));
-        addReferences(node, statement);
-        return;
-      }
-      case "DropColumn":
-      case "RenameColumn": {
-        const column = direct[0]!;
-        addColumnUse(occurrences, column, statement, table, false);
-        const found = applies ? changed(namespace, name) : undefined;
-        if (found === undefined) {
+    const actionNodes = node.children.filter((child) => child.kind === "AlterTableAction");
+    /** One action, read from its own `AlterTableAction` node: its identifiers are its own. */
+    const alterAction = (actionNode: SourceNode, action: AlterTableStatementAction) => {
+      const direct = identifiers(actionNode);
+      switch (action._tag) {
+        case "RenameTable": {
+          const found = applies ? changed(namespace, name) : undefined;
+          if (found !== undefined && !names.tables.live(keyOf(namespace, action.target))) {
+            declareTable(names.rename(found, action.target, statement), span(direct.at(-1)!));
+          }
           return;
         }
-        const lifetime = found.table.columns.live(nameOf(column));
-        if (action._tag === "RenameColumn" && found.table.columns.live(action.target)) {
+        case "AddColumn": {
+          const found = applies ? changed(namespace, name) : undefined;
+          const definition = actionNode.children.find(
+            (child) => child.kind === "ColumnDefinition",
+          )!;
+          if (found !== undefined && !found.table.columns.live(action.column.name)) {
+            declareColumn(found.table, statement, definition);
+          }
+          reportConstraints(columnConstraints(definition, action.column));
+          addReferences(actionNode, statement);
           return;
         }
-        if (lifetime !== undefined) {
-          names.end(lifetime, statement);
+        case "DropColumn":
+        case "RenameColumn": {
+          const column = direct[0]!;
+          addColumnUse(occurrences, column, statement, table, false);
+          const found = applies ? changed(namespace, name) : undefined;
+          if (found === undefined) {
+            return;
+          }
+          const lifetime = found.table.columns.live(nameOf(column));
+          if (action._tag === "RenameColumn" && found.table.columns.live(action.target)) {
+            return;
+          }
+          if (lifetime !== undefined) {
+            names.end(lifetime, statement);
+          }
+          if (action._tag === "RenameColumn") {
+            declareColumnName(found.table, statement, action.target, span(direct[1]!));
+          }
+          return;
         }
-        if (action._tag === "RenameColumn") {
-          declareColumnName(found.table, statement, action.target, span(direct[1]!));
+        case "AttachPartition":
+        case "DetachPartition":
+        case "Inherit":
+        case "NoInherit": {
+          const parent = actionNode.children.find((child) => child.kind === "QualifiedName");
+          if (parent !== undefined) {
+            addTarget(references, parent, statement);
+          }
+          return;
         }
-        return;
-      }
-      case "DropConstraint":
-      case "RenameConstraint": {
-        return;
-      }
-      case "AddConstraint": {
-        const constraint = node.children.find((child) => child.kind === "TableConstraint")!;
-        reportConstraints([{ node: constraint, value: action.constraint }]);
-        for (const list of descendants(constraint, "ConstraintColumns")) {
-          for (const column of identifiers(list)) {
-            addColumnUse(occurrences, column, statement, table);
+        case "SetTriggerState": {
+          // A named trigger is a use of that trigger; `ALL` and `USER` name nothing.
+          if (typeof action.trigger === "object") {
+            addTriggerUse(occurrences, direct[0]!, statement, table);
+          }
+          return;
+        }
+        case "AlterConstraint":
+        case "DropConstraint":
+        case "RenameConstraint":
+        case "SetConstraintInheritance":
+        case "ValidateConstraint":
+        // The index it adopts is a relation of the schema, not a column or a constraint.
+        case "AddConstraintUsingIndex":
+        // The table properties name no column, constraint or table of the document.
+        case "ClusterOn":
+        case "OwnerTo":
+        case "ReplicaIdentity":
+        case "ResetParameters":
+        case "SetAccessMethod":
+        case "SetWithoutCluster":
+        case "SetParameters":
+        case "SetForceRowSecurity":
+        case "SetPersistence":
+        case "SetRowSecurity":
+        case "SetRule":
+        // A composite type is not a document object yet.
+        case "Of":
+        case "NotOf":
+        case "SetTablespace":
+        case "SetWithoutOids": {
+          return;
+        }
+        case "AddConstraint": {
+          const constraint = actionNode.children.find((child) => child.kind === "TableConstraint")!;
+          reportConstraints([{ node: constraint, value: action.constraint }]);
+          for (const list of descendants(constraint, "ConstraintColumns")) {
+            for (const column of identifiers(list)) {
+              addColumnUse(occurrences, column, statement, table);
+            }
+          }
+          addReferences(actionNode, statement);
+          return;
+        }
+        default: {
+          // `ALTER COLUMN column …`: the column is the first direct identifier.
+          const column = direct[0]!;
+          const completes = action._tag === "SetDefault";
+          addColumnUse(occurrences, column, statement, table, completes);
+          const context =
+            action._tag === "SetExpression"
+              ? "generated"
+              : action._tag === "SetDefault" || action._tag === "AlterColumnType"
+                ? "default"
+                : undefined;
+          if (context !== undefined) {
+            report(context, identifiersIn(actionNode, new Set([target, column])));
           }
         }
-        addReferences(node, statement);
-        return;
       }
-      default: {
-        // `ALTER COLUMN column …`: the column is the first direct identifier.
-        const column = direct[0]!;
-        const completes = action._tag === "SetDefault";
-        addColumnUse(occurrences, column, statement, table, completes);
-        const context =
-          action._tag === "SetExpression"
-            ? "generated"
-            : action._tag === "SetDefault" || action._tag === "AlterColumnType"
-              ? "default"
-              : undefined;
-        if (context !== undefined) {
-          report(context, identifiersIn(node, new Set([target, column])));
+    };
+    for (const [order, action] of value.actions.entries()) {
+      alterAction(actionNodes[order]!, action);
+    }
+  };
+
+  /**
+   * The views that `CASCADE` takes with the relations `dropped`: the earlier views that read them,
+   * and recursively those that read these. Views are read as written, schema by default namespace.
+   */
+  const cascadedViews = (dropped: ReadonlySet<string>, statement: number) => {
+    const reading = new Set(dropped);
+    const taken: (readonly [string, string])[] = [];
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const [at, item] of statements.entries()) {
+        if (at >= statement || item._tag !== "CreateView" || failed.has(at)) {
+          continue;
+        }
+        const view = keyOf(item.schema ?? defaultNamespace, item.name);
+        let reads = false;
+        rewriteReferences(item.query, (reference, cte) => {
+          if (
+            !cte &&
+            reading.has(
+              keyOf(String(reference["schema"] ?? defaultNamespace), String(reference["table"])),
+            )
+          ) {
+            reads = true;
+          }
+          return reference;
+        });
+        if (reads && !reading.has(view)) {
+          reading.add(view);
+          taken.push([item.schema ?? defaultNamespace, item.name]);
+          grew = true;
         }
       }
     }
+    return taken;
   };
 
   const dropTables = (node: SourceNode, value: DropTable, statement: number) => {
     const targets = node.children.filter((child) => child.kind === "QualifiedName");
+    const dropped = new Set<string>();
     for (const [order, item] of value.tables.entries()) {
       if (temporary(item.schema, item.name)) {
         if (!failed.has(statement)) {
@@ -928,6 +1024,12 @@ const walk = (
       const found = failed.has(statement) ? undefined : changed(namespace, name);
       if (found !== undefined) {
         names.drop(found, statement);
+      }
+      dropped.add(keyOf(namespace, name));
+    }
+    if (value.cascade === true && !failed.has(statement)) {
+      for (const [namespace, name] of cascadedViews(dropped, statement)) {
+        names.dropHolder(namespace, name, statement);
       }
     }
   };
@@ -987,7 +1089,7 @@ const walk = (
       }
       case "CreateTemporaryTable": {
         if (applies) {
-          temporaries.set(value.table.name, value.onCommitDrop === true);
+          temporaries.set(value.table.name, value.onCommit === "DROP");
         }
         return true;
       }
@@ -1141,9 +1243,14 @@ const walk = (
     // The document wraps each statement (with its `;`) around the statement's own node.
     const node = outer.children.find((child) => child.kind === outer.kind) ?? outer;
     const target = node.children.find((child) => child.kind === "QualifiedName");
-    const nameNode = qualifiedDeclarations.has(outer.kind)
-      ? qualified(target!).name
-      : identifiers(node)[0]!;
+    // An index written without a name declares nothing: replay derives its name.
+    const unnamed =
+      outer.kind === "CreateIndex" && (statementValue as CreateIndex).name === undefined;
+    const nameNode = unnamed
+      ? undefined
+      : qualifiedDeclarations.has(outer.kind)
+        ? qualified(target!).name
+        : identifiers(node)[0]!;
     const external = externalDetails[outer.kind];
     // An extension's schema is a clause, and `DECLARE EXTERNAL EXTENSION` always writes it.
     const written =
@@ -1163,12 +1270,14 @@ const walk = (
     const symbol: MutableSymbol = {
       children: [],
       kind,
-      name: nameOf(nameNode),
+      name: nameNode === undefined ? "" : nameOf(nameNode),
       range: span(outer),
-      selection: span(nameNode),
+      selection: span(nameNode ?? target!),
       ...(detail === undefined ? {} : { detail }),
     };
-    symbols.push(symbol);
+    if (nameNode !== undefined) {
+      symbols.push(symbol);
+    }
     if (kind === "extension") {
       // No `nameKey` (the server fixes the name) and no completion `kind`.
       declareNamed(names.extensions, extensionKeyOf(symbol.name), position, {
@@ -1229,7 +1338,13 @@ const walk = (
       // Everything but the index name, the target and the bare column terms: expressions and WHERE.
       const bare = [...descendants(node, "IndexColumn")];
       const used = addIndexUses(node, statementValue as CreateIndex, position);
-      report("index", identifiersIn(node, new Set([target!, nameNode, ...bare, ...used])));
+      report(
+        "index",
+        identifiersIn(
+          node,
+          new Set([target!, ...(nameNode === undefined ? [] : [nameNode]), ...bare, ...used]),
+        ),
+      );
       for (const term of bare) {
         addColumnUse(occurrences, identifiers(term)[0]!, position, [namespace, name]);
       }
@@ -1280,15 +1395,36 @@ const walk = (
     reportConstraints(
       [...elementNodes(node)].flatMap((element, order) => {
         const value = created.elements[order];
-        return element.kind === "TableConstraint"
-          ? [{ node: element, value }]
-          : columnConstraints(element, value);
+        return element.kind === "TableLike"
+          ? []
+          : element.kind === "TableConstraint"
+            ? [{ node: element, value }]
+            : columnConstraints(element, value);
       }),
     );
     for (const list of descendants(node, "ConstraintColumns")) {
       addKeyColumns(list);
     }
     addReferences(node, position);
+    // The bare columns of a partition key are columns of the table being created; the rest of the
+    // key (expressions, operator classes) is reported as an index's is.
+    for (const key of descendants(node, "PartitionBy")) {
+      const bare = [...descendants(key, "IndexColumn")];
+      bare.forEach(addKeyColumns);
+      report("index", identifiersIn(key, new Set(bare)));
+    }
+    // The parents of INHERITS follow the table's own name.
+    for (const parent of node.children.filter((child) => child.kind === "QualifiedName").slice(1)) {
+      addTarget(references, parent, position);
+    }
+    // The source of a LIKE element is a table the statement reads.
+    for (const like of descendants(node, "TableLike")) {
+      addTarget(
+        references,
+        like.children.find((child) => child.kind === "QualifiedName")!,
+        position,
+      );
+    }
   }
   // A view column has no declaration, so it is only a rename site. A relation that no view of the
   // document names is read as a table, which another document may declare.
@@ -1396,8 +1532,14 @@ const closers = [")", "));", ");", ";"];
 /** Tried after `(` or `,`: `FOREIGN KEY (` in `CREATE TABLE`, then in `ALTER TABLE ADD`. */
 const listTails = [...closers, ") REFERENCES uncutsql_target);", ") REFERENCES uncutsql_target;"];
 const setDefaultTail = " SET DEFAULT 0;";
-/** Tried after a word or `.`: `CREATE INDEX … ON`, `ALTER TABLE` and `ALTER TABLE t ALTER`. */
-const wordTails = [...closers, " (uncutsql_target);", " ADD CHECK (true);", setDefaultTail];
+/** Tried after a word or `.`: `CREATE INDEX … ON`, `ALTER TABLE`, `ALTER TABLE t ALTER` and `PARTITION OF`. */
+const wordTails = [
+  ...closers,
+  " (uncutsql_target);",
+  " ADD CHECK (true);",
+  setDefaultTail,
+  " DEFAULT;",
+];
 /** Tried too in a `MERGE`, which is not complete before its first `WHEN` action. */
 const mergeTails = [
   " USING uncutsql_target ON TRUE WHEN MATCHED THEN DELETE;",

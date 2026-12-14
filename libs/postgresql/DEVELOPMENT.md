@@ -55,10 +55,9 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       table constraints `CHECK`, `UNIQUE`, `PRIMARY KEY` and `FOREIGN KEY`. A missing generated
       keyword decodes as `VIRTUAL`, and the formatter always writes it. `schema` reads statements
       separated by `;`, with empty statements, and dispatches by key word with no fallback.
-      Every out-of-scope form (`TEMPORARY`, `LIKE`, `INHERITS`, partitions, `OF`, `USING`,
-      `WITH`, `ON COMMIT`, `TABLESPACE`, three-part names, `NO INHERIT`, `NOT VALID`,
-      `[NOT] ENFORCED`, `SEQUENCE NAME`/`AS`/`OWNED BY`, index parameters, `SET NULL (…)`,
-      `MATCH PARTIAL`, `STORAGE`, `COMPRESSION`, `EXCLUDE`, table-level `NOT NULL`,
+      Every out-of-scope form (`TEMPORARY`, `LIKE`, `PARTITION OF`, `OF`,
+      `ON COMMIT`, three-part names, `SEQUENCE NAME`/`AS`/`OWNED BY`, index parameters, `SET NULL (…)`,
+      `MATCH PARTIAL`, `STORAGE`, `COMPRESSION`,
       `WITHOUT OVERLAPS`, `PERIOD`, `AUTHORIZATION` and schema elements) is a parse error that
       names it. The fixtures under `tests/fixtures/schema/` drive the conformance harness.
 - [x] 7. Native harness against a pinned PostgreSQL 18.7: version check, acceptance oracle over
@@ -146,6 +145,12 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       column as references and does not outline the statement. Fixtures: `valid/alter-sequence.sql`
       (with `pg_dump`'s spelling of a serial column), two `rejected/invalid` and three
       `rejected/out-of-scope`.
+- [x] 9f. Cross-schema table renames (PGT-03-6-d): phase 8 writes `SetTableSchema`
+      (`ALTER TABLE a.t SET SCHEMA b`) first, then `RenameTable` on `b.t` when the name changes
+      too; `takenNames` counts `b.t` between the two. The owned sequences of the table move with
+      `SET SCHEMA` and pair as `SequenceRenamed`: nothing is written when only their schema
+      differs, otherwise one `ALTER SEQUENCE b.old RENAME TO new` after the table statements. They
+      are never dropped and created. Native: pair case `rename-table-schema`, up and down.
 - [x] 9e. Sequence migrations (PGA-03-7, ADR 0022 Decision 5): `lowerMigration` adds phase 6a
       (`DROP DEFAULT` of defaults reading a removed sequence, `OWNED BY NONE` of surviving
       sequences whose owner is dropped or changes, `DROP IDENTITY`), phase 7b (`DROP SEQUENCE …
@@ -180,7 +185,7 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
     supported)`, replacing `(an operator class is not supported)`. The model term stores
       `opclass` unqualified, except a class PostgreSQL would pick anyway: for a column term, the
       default for its type and the method (`defaultOperatorClass`: `anyarray` for arrays, `text`
-      for `character varying`); for an expression term, any default class outside
+      for `character varying`, `anyrange` and `anymultirange` for the range types); for an expression term, any default class outside
       `ambiguousDefaults` (`bpchar_ops`, `oid_ops` and their BRIN minmax forms, which PostgreSQL
       also accepts on `text` or `integer` and then writes). The native suite checks both rules
       against `pg_get_indexdef` for every supported type. A class of another method is an
@@ -570,7 +575,10 @@ Other kinds (sequences, types, functions, schemas, extensions), targets in anoth
   - `oldTable`, `newTable`: the transition table names;
   - `function`: `{ schema, name }`; `pg_catalog` for a built-in;
   - `arguments`: the stored texts (an integer up to 2147483647 is reprinted, so `0042` is `'42'`);
-  - `constraint`: present for a constraint trigger, `{ deferrable?: true, initiallyDeferred?: true }`.
+  - `constraint`: present for a constraint trigger, `{ deferrable?: true, initiallyDeferred?: true }`;
+  - `enabled`: `disabled`, `replica` or `always`; omitted when enabled in `origin` mode. It is written by
+    `ALTER TABLE … ENABLE | DISABLE TRIGGER` after the triggers, not by `CREATE TRIGGER` (see
+    [Trigger states](#trigger-states-adr-0056-decision-84-pgt-04)).
 - Diagnostics are reported on the target (`column` for column problems): `UndeclaredTable`,
   `ExternalTriggerTarget`, `UndeclaredColumn`, `InvalidTrigger` (PostgreSQL's creation rules, also
   a `NEW` generated column in a `BEFORE` trigger's `WHEN`, and `WHEN` references other than
@@ -589,7 +597,7 @@ Other kinds (sequences, types, functions, schemas, extensions), targets in anoth
   `SetReturningFunctionCall`, and `InvalidTrigger` for aggregates.
 - `functionDependents` adds `{ kind: "trigger", identity: target, trigger: name }` for the executed
   function and the `WHEN` calls.
-- `fromDatabaseSchema` writes triggers last, ordered by target (tables, then views, in model order)
+- `fromDatabaseSchema` writes triggers, then their states, last, ordered by target (tables, then views, in model order)
   and name bytes, in `pg_get_triggerdef`'s shape. A built-in function is unqualified, or
   `pg_catalog.f` when `public` declares or declares externally an `f`.
 - `applyRenames` renames targets, `UPDATE OF` columns and `OLD.`/`NEW.` columns.
@@ -811,7 +819,7 @@ Puts deparsed texts, read under `search_path = pg_catalog`, into a canonical mod
 
 Runs `fromDatabaseSchema` and assigns each statement to the part of the Decision 5 table. Each
 part is `{ name, path, sql }`, formatted by `dialect.format`; empty parts are absent. Parts are in
-load order, table parts in code-point order of `path`. Constraints are inline, foreign keys
+load order, table parts in code-point order of `path`. A table that inherits is in the part of the parent that loads last (recursively), after its parents. Constraints are inline, foreign keys
 included, so the files are declarations and PostgreSQL may not run them in file order. The model
 holds no `NOT NULL` constraint names, so PostgreSQL names those constraints itself.
 
@@ -1291,7 +1299,8 @@ unchanged: a dollar-quoted body is one token whatever it contains (`;`, an inner
 Lowering writes `CREATE SEQUENCE s.x AS type …` without `OWNED BY`, `DROP SEQUENCE a, b, …
 RESTRICT`, and `ALTER SEQUENCE` with exactly one of `RENAME TO`, `OWNED BY t.c | NONE` or the
 changed parameters (`AS`, `INCREMENT BY`, `[NO] MINVALUE`, `[NO] MAXVALUE`, `START WITH`,
-`CACHE`, `[NO] CYCLE`, in that order), never `RESTART`. `nextval` defaults are written
+`CACHE`, `[NO] CYCLE`, in that order), or `SET LOGGED | UNLOGGED` (`SetPersistence`, never an option of
+`SetOptions`), never `RESTART`. `nextval` defaults are written
 `nextval('name'::regclass)`, schema-qualified outside `public`.
 
 `CONCURRENTLY` is refused in the body, and no statement may name `__uncutsql_migrations` or another
@@ -1634,16 +1643,18 @@ union of `AlterSequenceOwner` (tag `AlterSequence`, whose `owner` can be `"NONE"
 table or column changes code as above. `ALTER SEQUENCE … RENAME TO`, options and `OWNED BY NONE`
 are no longer rejected.
 
-### Identity sequence rename and position copy (ADR 0047 Decision 6 (j))
+### Identity sequence rename and position copy (ADR 0047 Decision 6 (j), ADR 0056 Decision 2.9)
 
-Two forms of a generated down, accepted in migration documents (those with a `BEGIN … COMMIT`
-envelope) only. Tests: `tests/identity-position.test.ts`.
+Two forms of a generated down. The position copy is read in any document since PGT-04-4 reads the
+rename the same way. Tests: `tests/identity-position.test.ts`, `tests/identity-options.test.ts`.
 
-- `ALTER SEQUENCE s RENAME TO n`, `s` being the implicit sequence of an identity column:
-  `renameIdentitySequence` records `n` on the `Identity` constraint (`renamedSequenceProperty`), so
-  the record follows the column and ends with it or its identity. `identitySequences`
-  (`migration/names.ts`) gives each identity's current sequence name. A record left at the end of a
-  document is `RenamedIdentitySequence`, and no replayed schema holds one.
+- `ALTER SEQUENCE s RENAME TO n`, `s` being the sequence of an identity column, in any document and
+  any number of times: `renameIdentitySequence` records `n` as the `sequenceName` of the `Identity`
+  constraint (`sequenceNameProperty`; no record when `n` is the derived name), so the name follows
+  the column and ends with it or its identity. It is schema state (see "Identity options" below), no
+  longer a record that a document must clear. `identitySequences` and `identitySequenceOf`
+  (`migration/names.ts`) give each identity's actual sequence name; `identitySequenceName` is only the
+  derived one.
 - `SELECT setval('[schema.]sequence', last_value, is_called) FROM [schema.]sequence`
   (`SequencePositionCopy`, `codecs/session-data.ts`; any other `SELECT` is a query). In a
   migration, both names must be a declared or identity sequence (`UndeclaredSequence`), it changes
@@ -1689,7 +1700,7 @@ be empty), `ValuesBody` (columns `column1`, …), `TableBody` (`SELECT * FROM na
 `model/query-nodes.ts` gives walks that core, and a column rename that reaches its `*` rewrites it
 to one) and compounds. A query is a data statement of kind `query` without target: it writes and
 overwrites nothing, except as below (a query that calls a declared function that may write writes
-every table; see Data flow lowering), changes no structure in any document, and `ONLY` and `*` read the named table.
+every table; see Data flow lowering), changes no structure in any document, and without `ONLY` a table reads its inheritance descendants too (see Inheritance).
 Its refusals are reported on the missing relation. After `COMMIT` it is `DataStatementAfterCommit`.
 A data statement calling `set_config` (unqualified or `pg_catalog`) with the setting `search_path`,
 or with a non-literal setting name, is `NotModelledYet` (ADR 0053 Decision 4.3); other settings are
@@ -1748,8 +1759,8 @@ also when the replay fails; `print` is `grammar.statement` and `condition` is `g
   to one of them, recursively. Without `CASCADE` such a table outside the list is `DependentObject`,
   in PostgreSQL's message, detail and hint; a self-reference does not refuse. A view is
   `WrongObjectKind`.
-- Not modeled: writes by triggers and by foreign-key actions, inheritance (`ONLY` is ignored) and
-  partitions.
+- Not modeled: writes by triggers and by foreign-key actions, the writes of inheritance
+  (`ONLY` is ignored by writes until PGT-07-5 and PGT-07-6) and partitions.
 - DMG-02-3's `NewEnumValueUsed` now covers the label uses of `INSERT … VALUES`, `ON CONFLICT`, `UPDATE`
   and `DELETE` (`visitDataEnumLiterals` in `model/enum-literals.ts`), and `DataStatementAfterCommit` every
   data form.
@@ -1932,13 +1943,15 @@ literals) as a parameter; `enumRules` keep the enum walk as it was, and views go
   specified`), `NotModelledYet` (`AS EXECUTE`; a column of an untyped type, with the cast hint; columns
   the helper cannot know), `InvalidTemporaryTable` (`ON COMMIT` on a table that is not temporary; a
   temporary table in another schema). `ON COMMIT DROP` is as for `CREATE TEMPORARY TABLE`;
-  `DELETE ROWS` and `PRESERVE ROWS`, `USING`, `WITH (…)`, `WITHOUT OIDS` and `TABLESPACE` have no
-  structural effect. `IF NOT EXISTS` over an equal table skips the statement.
+  `DELETE ROWS` and `PRESERVE ROWS` have no structural effect. `UNLOGGED`, `USING`, `WITH (…)` and
+  `TABLESPACE` are table properties as for `CREATE TABLE` (ADR 0056 Decision 2.6; section "Table
+  properties"), `WITHOUT OIDS` changes nothing. `IF NOT EXISTS` over an equal table, options
+  included, skips the statement.
 - Flows (`flowLowering`): a `StructureFlow` with `TableCreated` (every column `Null`), then, unless
   `WITH NO DATA` or the table existed, the flows of `createTableInsert` (`INSERT INTO t SELECT …`,
   the query's `WITH` lifted as in `WITH … INSERT`), lowered once the table exists; all carry the
   statement's location. The data facts are those of that insert (`query` with `WITH NO DATA`).
-- A model from `CREATE TABLE AS` equals the model of the equivalent `CREATE TABLE`, so code generation
+- A model from `CREATE TABLE AS` equals the model of the equivalent `CREATE TABLE` with the same properties, so code generation
   and diffs see the same table. Tests: `tests/create-table-as-parse.test.ts`,
   `tests/create-table-as.test.ts`.
 
@@ -2035,7 +2048,7 @@ left's, then the right's), the items qualified names reach (`named`), the FROM i
 cannot reference (`hidden`) and the items a LATERAL reference may not use (`blocked`). An `Entry`
 is a relation, a CTE, a derived table, a join (`join`) or one of them under an alias column list
 (`renames`); `originsOf` maps its columns to the relation columns they read, for read sets and
-renames. `ONLY` and `*` read the table. `outputNames` and `queryColumns` read derived tables, CTEs
+renames. `ONLY` reads the table; without it the entry has `descends`, and the reads list every descendant (ADR 0056 Decision 4.3). `outputNames` and `queryColumns` read derived tables, CTEs
 and `*` over joins through the same levels. `fromLevel` also returns each item's `sources` (its
 derived query, function arguments or relation reference), which `NameReads.lazyFrom` walks for
 `readsOf` only when the node reads a column of the item.
@@ -2148,8 +2161,8 @@ item (`unsupported`).
 - Recursion refusals are PostgreSQL's words under `IncompatibleChange` (`src/model/recursion.ts`);
   `WITH RECURSIVE` before `MERGE` is a parse error. A data statement checks its CTEs first, as a
   query of their own.
-- `FROM` items (ADR 0054 Decision 3.3): `ONLY`, `*`, alias column lists, `USING … AS` and aliased
-  joins lower as the table or join they name; a comma list or `NATURAL` join is a join
+- `FROM` items (ADR 0054 Decision 3.3): alias column lists, `USING … AS` and aliased
+  joins lower as the table or join they name; a table with descendants read without `ONLY` (or with `*`) is a `UNION ALL` of itself and each descendant, rows `Opaque`, sources every table (`fromSources`, `descendsIn`); `ONLY` and a table without descendants lower as before; a comma list or `NATURAL` join is a join
   (`MayMultiply`). `TABLESAMPLE`, table function, `ROWS FROM` and `LATERAL` rows are `Opaque` (a scalar subquery is an
   expression, not a `FROM` item, and does not count).
 - The reads of one value or condition (`DataResolution.readsOf`, decision 2026-12-11, PGQ-04-3). A
@@ -2481,7 +2494,7 @@ results.
 | `ELSE (v::text \|\| 'x')::integer`                        | `22P02` `invalid input syntax for type integer: "12abcx"`         | no (shows the value) | applies                | accepts       |
 | `ELSE (v::text \|\| ' does not fit public.t.v')::integer` | `22P02`, the concatenated text                                    | yes, in that text    | applies                | accepts       |
 | `ELSE 'x'::integer`, `('x'::text)::integer`, `1 / 0`      | `22P02`, `22P02`, `22012`                                         | no                   | fails, empty table too | not probed    |
-| `CHECK … NOT VALID`, `VALIDATE`, then the conversion      | `23514` `check constraint "<name>" of relation "t" is violated …` | yes, in the name     | applies                | refuses       |
+| `CHECK … NOT VALID`, `VALIDATE`, then the conversion      | `23514` `check constraint "<name>" of relation "t" is violated …` | yes, in the name     | applies                | accepts       |
 
 - Every error aborts the transaction (`25P02` until `ROLLBACK`), which restores rows and structure.
   No candidate leaves anything in the final schema; the `CHECK` is dropped before the conversion.
@@ -2489,7 +2502,7 @@ results.
 - A `NULL` value raises nothing: `NULL || 'x'` is `NULL`, which is written, and a `CHECK` passes.
 - A generation expression must be immutable: `timestamptz::text` is refused (`42P17`).
 - `VALIDATE` is a scan of its own, besides the conversion's.
-- Static replay refuses the `CHECK` form: the parser reads neither `NOT VALID` nor
+- Static replay accepts the `CHECK` form since PGT-05-2: the parser reads `NOT VALID` and
   `VALIDATE CONSTRAINT`.
 
 ## Expand, fill and contract layout (ADR 0047)
@@ -2595,6 +2608,900 @@ triggers and comments are dropped and created again), with these differences:
 Tests: `tests/tail-recreation.test.ts`, `tests/native/expand-fill-contract.ts` (cases in
 `tests/fixtures/tail-cases.ts`).
 
+## ALTER TABLE statements (ADR 0056 Decision 7, PGT-02)
+
+`ALTER TABLE [IF EXISTS] { [ONLY] name [*] | ONLY (name) } action [, action …]`. The head is read with
+`decodeRelationExpr`; `*` and the parentheses are not kept, `ifExists` and `only` are. A rename
+(`RENAME [COLUMN]`, `RENAME CONSTRAINT`, `RENAME TO`) is a statement of its own, as in PostgreSQL's
+grammar: a comma before or after it, or a trailing comma, is a parse error. An unsupported action
+in a list is refused under the name it has alone.
+
+**Atomicity.** `alterTable` in `database.ts` snapshots the `Structure` maps and the replay-local
+`origin` and `failed`, applies the actions, and at the first one that reports anything but
+`NameTooLong` (which does not stop an action) restores the snapshot and keeps only that action's
+diagnostics. `IF EXISTS` on a name that denotes nothing has no effect and no diagnostic; another
+kind of relation is still `AlterTableTargetNotTable`, and an external table is not skipped (it refuses as without `IF EXISTS`). Temporary tables keep `UnsupportedTemporaryTable`.
+
+**Pass order.** Actions apply in the pass of PostgreSQL 18's `AlterTablePass` (`tablecmds.c`, from
+`ATPrepCmd` and `ATParseTransformCmd`), written order within a pass; `model/alter-order.ts` holds the
+table, shared by replay, steps and costs.
+
+| Pass            | Actions                                                                                                                                                                                                |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| DROP            | `DROP COLUMN`, `DROP CONSTRAINT`, `DROP DEFAULT`, `DROP NOT NULL`, `DROP IDENTITY`, `DROP EXPRESSION`, `SET WITHOUT OIDS`                                                                              |
+| ALTER_TYPE      | `ALTER COLUMN … TYPE`                                                                                                                                                                                  |
+| ADD_COL         | `ADD COLUMN` (its column constraints apply with it; PostgreSQL moves a column `PRIMARY KEY` or `UNIQUE` to the index pass)                                                                             |
+| SET_EXPRESSION  | `SET EXPRESSION AS`                                                                                                                                                                                    |
+| COL_ATTRS       | `SET NOT NULL`                                                                                                                                                                                         |
+| ADD_INDEX       | `ADD PRIMARY KEY`, `ADD UNIQUE`                                                                                                                                                                        |
+| ADD_OTHERCONSTR | `ADD CHECK`, `ADD FOREIGN KEY`, `SET DEFAULT`, `ADD GENERATED … AS IDENTITY`                                                                                                                           |
+| MISC            | `SET GENERATED`, `SET <sequence option>`, `SET LOGGED \| UNLOGGED`, `SET ACCESS METHOD`, `SET TABLESPACE`, `SET (…)`, `RESET (…)`, `OWNER TO`, `CLUSTER ON`, `SET WITHOUT CLUSTER`, `REPLICA IDENTITY` |
+
+Native checks (`tests/native/alter-table-actions.ts`): `ADD COLUMN c, DROP COLUMN c` and
+`ALTER b SET DEFAULT 1, DROP COLUMN b` are refused (drop first); `DROP COLUMN b, ADD COLUMN b text`
+and a `CHECK` on the new type beside `ALTER … TYPE` are accepted; a refused statement changes
+nothing.
+
+**Data flow.** `alterSteps` gives each action's steps in application order, on the structure before
+the statement; a skipped `IF EXISTS` statement gives none. `alterCosts` takes the union of the
+actions' costs: locks merge as `locks` does, a table has at most one `Rewrite`, the `Scan` items of
+a rewritten table are dropped (PostgreSQL combines the rewrites and scans of one statement in
+`ATRewriteTables`), other equal items appear once.
+
+**Action-level `IF [NOT] EXISTS`, `SET DATA TYPE`, `RESTRICT`.** `SET DATA TYPE` is another spelling
+of `TYPE` and `RESTRICT` after `DROP COLUMN` or `DROP CONSTRAINT` is the default; neither is kept,
+and `CASCADE` stays "not supported yet" until PGT-02-5. Without `IF NOT EXISTS`, `ADD COLUMN` over
+an existing column is `DuplicateColumn`. With it, an equal column (the model the action would add,
+compared as `sameDeclaration` does) has no effect and a different one is `IgnoredIfNotExists`,
+refusing the whole statement. `DROP COLUMN IF EXISTS` of a missing column, `DROP CONSTRAINT IF
+EXISTS` of a missing constraint, `DROP EXPRESSION IF EXISTS` on a column that is not generated and
+`DROP IDENTITY IF EXISTS` on a column that is not an identity column have no effect and no
+diagnostic (PostgreSQL gives a notice); a missing column under `ALTER COLUMN` is still
+`UndeclaredColumn`, a constraint trigger name is still `WrongObjectKind`, and a virtual generated
+column still refuses `DROP EXPRESSION`. A skipped action gives no step and no cost (`skippedAction`,
+read on the table before the statement, except that `ADD COLUMN IF NOT EXISTS` after a same-name `DROP COLUMN` in the pass order is not skipped) and does not end a column's name lifetime in the language service; the other actions apply. Native checks: `tests/native/alter-table-actions.ts`.
+
+**Breaking changes:** `AlterTable.action` is replaced by `actions`, a non-empty list in written order; each action is an `AlterTableAction` source node. `AlterTable` gains `ifExists`; several actions replay in PostgreSQL's pass order. `AddColumn` gains `ifNotExists`; `DropColumn`, `DropConstraint`, `DropExpression` and `DropIdentity` gain `ifExists`.
+
+## Drops: IF EXISTS, lists, RESTRICT and CASCADE (ADR 0056 Decision 9, PGT-02)
+
+`DROP TABLE [IF EXISTS] name [, …] [CASCADE | RESTRICT]`, `DROP INDEX [CONCURRENTLY] [IF EXISTS] name
+[, …] [CASCADE | RESTRICT]`, and `ALTER TABLE … DROP COLUMN` / `DROP CONSTRAINT` with `CASCADE` or
+`RESTRICT`. `RESTRICT` is the default behavior: it is read and not kept; `cascade?: true` is kept (the
+`Truncate` precedent). `CASCADE` of the other DROP statements stays "not supported yet"
+(`rejectIfExists`, `rejectTail`).
+
+**Replay.** A list is checked together, all or none; dependents inside the list do not hold the drop
+back (`dropTables`, `dropIndexes` in `model/alterations.ts`; a foreign key still needs a key that no
+index of the list removes). With `IF EXISTS` a name that nothing has is skipped and the rest are
+dropped; another kind of relation is still `WrongObjectKind`, and the index of a constraint is still
+`DependentObject`, also with `CASCADE` (PostgreSQL's internal dependency). Temporary tables go through
+`dropAnyTable`. `DROP INDEX CONCURRENTLY` of several indexes is `IncompatibleChange` with PostgreSQL's
+message (`RemoveRelations`, SQLSTATE 0A000), also with `IF EXISTS`; with `CASCADE` it is
+`IncompatibleChange` with `DROP INDEX CONCURRENTLY does not support CASCADE`; `CONCURRENTLY IF EXISTS`
+of one index replays as `DROP INDEX CONCURRENTLY`. The driver allowlist is unchanged until PGT-10.
+Native checks: `tests/native/drops.ts`, `tests/native/drop-cascade.ts`.
+
+**CASCADE rules.** Without `CASCADE` (or with `RESTRICT`) the first dependent refuses with
+`DependentObject`, as before. With it every dependent the check names goes instead, recursively, the
+statement all or none:
+
+| Dropped                                                          | Dependent                                                                           | Goes with it                                                                                                         |
+| ---------------------------------------------------------------- | ----------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| table, column                                                    | view or materialized view that reads it                                             | the view, its triggers and comments, and recursively the views that read it (`removeViews`, shared with `DROP VIEW`) |
+| table, column, unique index, `UNIQUE` / `PRIMARY KEY` constraint | foreign key that references or needs it, of another table or of the same            | the constraint and its comment only, never its table (`removeForeignKeys`)                                           |
+| column                                                           | generated column that uses it                                                       | the column, with its own dependents (recursion)                                                                      |
+| column                                                           | trigger whose column list or `WHEN` uses it                                         | the trigger and its comment                                                                                          |
+| table, column                                                    | default that uses a sequence the table or column owns; view that reads the sequence | the default only; the view with its readers (`releaseSequence`)                                                      |
+
+Inheritance children go with `DROP TABLE … CASCADE` (below); partitions and partition indexes come at PGT-08. The language service
+ends the trigger holders of the views that `DROP TABLE … CASCADE` takes, read from the earlier
+`CREATE VIEW` statements that read the tables; `DROP COLUMN … CASCADE` ends none, because the service
+does not resolve the columns a view reads.
+
+**Data flow.** `TableDropped` for each table dropped, nothing for a skipped name; a dependent view or
+foreign key adds nothing, and `CASCADE` drops the descendants of an inheritance parent too, each with its own `TableDropped` (PGT-07-2). Costs: an `ACCESS EXCLUSIVE`
+lock per table of the dropped indexes, none with `CONCURRENTLY`; with `CASCADE` also one on each other
+table whose foreign key goes (`RemoveConstraintById` opens it with that lock), read before the statement
+applies (`columnForeignKeys`, `constraintForeignKeys`, `foreignKeysNeeding`). Diagnostics of a
+`DROP INDEX` list are reported on its first index.
+
+**Breaking changes:** `DropIndex.name`/`schema` are replaced by `indexes`; `DropIndex` and `DropTable` gain `ifExists`.
+`DropTable`, `DropIndex`, `DropColumn` and `DropConstraint` gain `cascade`.
+
+## Table properties (ADR 0056 Decisions 2 and 3, PGT-03)
+
+| Key                           | Value                                                                                                                     | Absent when                                                       | Set by                                               |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- | ---------------------------------------------------- |
+| `postgresql:unlogged`         | `true`                                                                                                                    | logged                                                            | `UNLOGGED`, `SET UNLOGGED` (`SET LOGGED` removes it) |
+| `postgresql:accessMethod`     | method name, folded                                                                                                       | `heap`, `DEFAULT`                                                 | `USING`, `SET ACCESS METHOD`                         |
+| `postgresql:parameters`       | list of `name=value` texts as `pg_class.reloptions` stores them; TOAST parameters prefixed `toast.`; sorted by code point | no parameter                                                      | `WITH (…)`, `SET (…)`, `RESET (…)`                   |
+| `postgresql:tablespace`       | name, folded                                                                                                              | `pg_default`                                                      | `TABLESPACE`, `SET TABLESPACE`, `ALL IN TABLESPACE`  |
+| `postgresql:owner`            | role name, folded unless quoted                                                                                           | the creating role; `CURRENT_USER`, `CURRENT_ROLE`, `SESSION_USER` | `OWNER TO`                                           |
+| `postgresql:replicaIdentity`  | `"full"`, `"nothing"` or `{ "index": name }`                                                                              | `DEFAULT`                                                         | `REPLICA IDENTITY`                                   |
+| `postgresql:clusterOn`        | index name                                                                                                                | no clustering index                                               | `CLUSTER ON` (`SET WITHOUT CLUSTER` removes it)      |
+| `postgresql:rowSecurity`      | `true`                                                                                                                    | disabled                                                          | `ENABLE ROW LEVEL SECURITY` (`DISABLE` removes it)   |
+| `postgresql:forceRowSecurity` | `true`                                                                                                                    | not forced                                                        | `FORCE ROW LEVEL SECURITY` (`NO FORCE` removes it)   |
+
+**`CREATE [UNLOGGED] TABLE … [USING] [WITH | WITHOUT OIDS] [TABLESPACE]` (PGT-03-2).** `CreateTable` has
+`unlogged`, `using`, `parameters` (`StorageParameter[]`), `withoutOids` and `tablespace`, each present
+exactly when written; the codec reads them after the element list in PostgreSQL's order
+(`codecs/create-table/storage-clauses.ts`, shared with `CREATE TABLE … AS`; a parameter value may carry
+a sign). `ON COMMIT` stays refused (`INHERITS` is read since PGT-07-2, `PARTITION BY` since PGT-08-2), and the temporary form takes none of
+the new clauses until PGT-03-3. Replay builds `options` with `tableOptionsOf` (`model/table-options.ts`;
+`CREATE TABLE`, `CREATE TABLE … AS`, `SELECT … INTO`); `IF NOT EXISTS` compares options. The access
+method and tablespace names are recorded, not checked against a server. `fromDatabaseSchema` writes the
+clauses, and `canonicalDatabaseSchema` keeps the known keys; any other table option key is refused when
+writing SQL. `migration/lower.ts` lowers them (PGT-03-7, below).
+
+Storage parameters are checked in `model/storage-parameters.ts` against the heap and TOAST lists of
+PostgreSQL 18 (`reloptions.c`, confirmed on 18.7: names, bounds, `toast.` only for the TOAST-capable
+ones, `vacuum_index_cleanup` as an enum that also takes Boolean spellings). Refusals are
+`IncompatibleChange` `CREATE TABLE s.t: <PostgreSQL's 22023 message>`; `oids = true` is
+`tables declared WITH OIDS are not supported` and `oids = false` is dropped. Integer values read as
+`parse_int` does (hex and octal text, fractions rounded, 32-bit), Booleans as `parse_bool` (unique
+prefixes, `on`, `off`, `1`, `0`). The stored text is what `reloptions` holds: an integer constant in
+decimal, a float, string or word as written, a bare name as `true`; the list is sorted by code point.
+A TOAST parameter of a table with no TOAST table is recorded and invisible in the catalog.
+A foreign key from a logged table to an unlogged one is `IncompatibleChange` (`constraints on permanent
+tables may reference only permanent tables`), checked with the foreign key targets at the end of the
+document; `SET LOGGED` and `SET UNLOGGED` check it at their statement (PGT-03-4).
+Tests: `tests/create-table-properties.test.ts`, `tests/native/table-properties.ts` (catalog snapshot
+`tables`: persistence, access method, parameters with the TOAST ones prefixed, tablespace).
+
+**Breaking changes (PGT-03-2):** `CreateTable` gains `unlogged`, `using`, `parameters`, `withoutOids` and
+`tablespace`; `UNLOGGED`, `USING`, `WITH` and `TABLESPACE` of `CREATE TABLE … AS` are structural, no
+longer kept for formatting only; `CREATE UNLOGGED TABLE`, `USING`, `WITH`, `WITHOUT OIDS` and `TABLESPACE`
+of `CREATE TABLE` are accepted instead of refused.
+
+**Row security and rules (PGT-04-5).** `SetRowSecurity { enabled }` and `SetForceRowSecurity { forced }` are `AlterTablePropertyAction` tags; the two keys are independent, as `relrowsecurity` and `relforcerowsecurity` are, and absent when off (`unsupportedOptionKeys` accepts only `true`). They sit in pass 11 (`AT_PASS_MISC`, `ATPrepCmd`) and take ACCESS EXCLUSIVE (`AlterTableGetLockLevel`), so costs report the lock and no rewrite; they have no row flow. `propertyActionsOf` writes them after the replica identity for a new table (phase 12); `propertyChanges` writes a change in the storage slot, `ENABLE`/`DISABLE` then `FORCE`/`NO FORCE`. The native catalog snapshot `tables` rows gain `rowSecurity` and `forceRowSecurity` (null when off). `ENABLE [REPLICA | ALWAYS] RULE name` and `DISABLE RULE name` parse to `AlterTableSetRule { mode, name }` (not a property action); replay refuses the whole `ALTER TABLE` with `NotModelledYet` (ADR 0056 Decision 11.2) and generate never sees it. Tests: `tests/alter-table-properties.test.ts`, fixture `migrations-driver-pending/table-row-security` (the driver does not fingerprint table properties yet, as for PGT-03-7).
+
+**Breaking changes (PGT-04-5):** `AlterTablePropertyAction` gains `SetRowSecurity` and `SetForceRowSecurity`; `AlterTableStatementAction` gains `AlterTableSetRule`; `ENABLE | DISABLE ROW LEVEL SECURITY`, `[NO] FORCE ROW LEVEL SECURITY` and `ENABLE | DISABLE RULE` are accepted instead of rejected (the rule forms are refused at replay); the table option keys `postgresql:rowSecurity` and `postgresql:forceRowSecurity` are known; the native catalog `tables` rows gain `rowSecurity` and `forceRowSecurity`.
+
+**Temporary tables (PGT-03-3).** `CREATE [GLOBAL | LOCAL] {TEMPORARY | TEMP} TABLE` reads `GLOBAL` and `LOCAL` and does not keep them. It takes the trailing clauses in grammar order (`USING`, `WITH` / `WITHOUT OIDS`, `ON COMMIT`, `TABLESPACE`); the clauses are on `CreateTemporaryTable.table`, and `CreateTemporaryTable.onCommit` (`PRESERVE ROWS | DELETE ROWS | DROP`) is present when written. `CreateTable.onCommit` parses too, and replay refuses it with `InvalidTemporaryTable`. `CREATE TEMPORARY TABLE IF NOT EXISTS` stays rejected. The temporary entry (`TemporaryTable`) holds `onCommit?: "DELETE ROWS" | "DROP"` (`PRESERVE ROWS`, the default, is absent) and a table that carries the access method, parameter and tablespace keys, with storage parameters checked as for `CREATE TABLE`. `COMMIT` drops the `DROP` tables (`TableDropped`) and, for the `DELETE ROWS` ones, adds one `truncate` flow per table after the structure flow, read on the state before the `COMMIT`; this applies to `CREATE TEMP TABLE … AS` too. Temporary tables stay out of `diff` and `generate`. Tests: `tests/create-table-properties.test.ts`, `tests/data-flow.test.ts`; the native forms run through the syntax coverage probes (`pnpm coverage:syntax --native`).
+
+**Breaking changes (PGT-03-3):** `CreateTemporaryTable.onCommitDrop` and `TemporaryTable.onCommitDrop` are replaced by `onCommit`; `CreateTable` gains `onCommit`; `CREATE GLOBAL | LOCAL TEMPORARY TABLE` and the trailing clauses of a temporary table are accepted instead of refused; `CREATE TABLE … ON COMMIT` is no longer a parse error but a replay refusal. Several-subcommand and `RESET` value refusals raised by PostgreSQL after parsing (SQLSTATE 42601) parse and are refused in replay with `IncompatibleChange`.
+
+**Table actions of `ALTER TABLE` (PGT-03-4).** `AlterTablePropertyAction` (`codecs/alter-table.ts`) adds `SetPersistence`, `SetAccessMethod` (`method` absent for `DEFAULT`), `SetTablespace`, `SetParameters`, `ResetParameters` (a value parses, replay refuses it) and `SetWithoutOids`, in action lists; the parameter list is the one of `WITH (…)` (`storage-clauses.ts`). Replay (`alterAction`, `alteredTableOptions` in `model/table-options.ts`): `SET (…)` merges by name with the `CREATE TABLE` checks, except that `oids` is an unknown parameter (as in PostgreSQL); `RESET (…)` removes by name and validates none, as PostgreSQL does; a default (`heap`, `DEFAULT`, `pg_default`, the current persistence) leaves the key absent. The written-order refusals of `ATPrepCmd` run before any action applies, on the table as the statement finds it (`refusedBeforeApplying`): a second `SET TABLESPACE` (42601); a second `SET ACCESS METHOD` or persistence change after one that changes the table (0A000; a first action with no effect does not count); the foreign key rule (42P16): `SET LOGGED` of a table that references an unlogged one, `SET UNLOGGED` of a table that a logged one references (that message names the referencing table), self-references ignored. Passes are in the table above (`tablecmds.c`, `ATPrepCmd`). Costs: `SET LOGGED | UNLOGGED`, `SET ACCESS METHOD`, `SET TABLESPACE` and `SET WITHOUT OIDS` take ACCESS EXCLUSIVE, and the first three add a `Rewrite` only when the property changes. `SET` and `RESET (…)` take SHARE UPDATE EXCLUSIVE, which no cost reports, except `user_catalog_table`, ACCESS EXCLUSIVE (`reloptions.c`, confirmed with `pg_locks`); no rewrite. None has a row flow. A `toast.` parameter is validated and recorded even when the table has no TOAST table, where PostgreSQL ignores it. Tests: `tests/alter-table-properties.test.ts`, `tests/native/alter-table-actions.ts`.
+
+**Note for PGT-04:** PostgreSQL 15+ also changes the persistence of a table's owned sequences on `SET LOGGED | UNLOGGED`; ADR 0056 Decision 2.9 (corrected 2026-12-13) makes the model follow at PGT-04-9 and PGT-04-10.
+
+**Breaking changes (PGT-03-4):** `AlterTableStatementAction` gains `SetPersistence`, `SetAccessMethod`, `SetTablespace`, `SetParameters`, `ResetParameters` and `SetWithoutOids`; `ALTER TABLE … SET LOGGED | UNLOGGED | ACCESS METHOD | TABLESPACE | (…) | WITHOUT OIDS` and `RESET (…)` are accepted instead of rejected.
+
+**SET SCHEMA (PGT-03-6).** `AlterTableSetSchema` (`{ _tag: "SetSchema"; schema }`, `codecs/alter-table.ts`) is, like the renames, the only action of its statement: a comma before or after it is a parse error. Replay (`moveTable` in `model/alterations.ts`, reusing `carry` with `RelationChange.schema`): the table moves with its columns, constraints, indexes, triggers and comments; the sequences it owns (identity are derived from the table; `OWNED BY` ones are re-keyed by `relocateSequence`, with their `nextval` defaults, readers and comments); views, foreign keys and `nextval` defaults keep referencing it. The `origin` of the table follows. Checked on 18.7 (`tests/native/set-schema.ts`): a move to the schema the table is already in is accepted and has no effect; a relation of the name in the target (table, view, index of the table or of a constraint, identity or owned sequence) is `RelationNameCollision` with `relation "%s" already exists in schema "%s"`, a type of the table's name `DuplicateType` with `type "%s" already exists in schema "%s"`; a schema no `CREATE SCHEMA` declares is `UndeclaredNamespace` (the message is the model's, not PostgreSQL's); `IF EXISTS` on a missing table has no effect; external tables refuse as for every `ALTER TABLE`, temporary tables as the statement class does. Data flow: one `TableRenamed` step from the old identity to the same name in the new schema, none when the schema is the same; cost: ACCESS EXCLUSIVE, no rewrite. Core now pairs tables across schemas (`candidates` `schema.name`, ADR 0056 amendment). Not done: the `generate` lowering of a cross-schema `TableRenamed` (`SET SCHEMA` then `RENAME TO`; `applyRenames` and the `Renames.tables` maps carry names only; `diffSequences` does not pair owned sequences across namespaces), so `generate` still writes a moved table as a drop and an add unless the decision answers `rename`, which would then lower wrongly: PGT-03-6 follow-up. A rename of a table with an identity column, after or before the move, diverges from PostgreSQL in the name of the identity sequence, as `RENAME TO` does on its own (the engine keeps `t_id_seq`).
+
+**Owner, clustering, replica identity and `ALL IN TABLESPACE` (PGT-03-5).** `AlterTablePropertyAction` adds `OwnerTo` (`role`: a folded name, or one of `ownerWords`: `CURRENT_USER`, `CURRENT_ROLE`, `SESSION_USER`; a quoted role spelled like one of those words reads as the word), `ClusterOn`, `SetWithoutCluster` and `ReplicaIdentity` (`identity`: `DEFAULT`, `FULL`, `NOTHING` or `{ index }`); `AlterTableMoveAll` (`ALTER TABLE ALL IN TABLESPACE name [OWNED BY role, …] SET TABLESPACE name [NOWAIT]`) is a statement of its own, read by the `ALTER_TABLE` member of `codecs/schema.ts` when the words after `ALTER TABLE` are `ALL IN TABLESPACE`. Replay: an owner word leaves `postgresql:owner` absent, a named role is recorded and not checked (Decision 3.1). `ClusterOn` and `ReplicaIdentity USING INDEX` check the index in `model/index-properties.ts`, in the order of `check_index_is_clusterable` (`cluster.c`) and `ATExecReplicaIdentity` (`tablecmds.c`), checked on 18.7: a missing index is `UndeclaredIndex`; a table, view or sequence of that name is `"%s" is not an index` (`index_open`, before the table check, which Decision 2's table does not list); an index of another table is `"%s" is not an index for table "%s"`; then the access method (only `btree` and `gist` cluster; `hash`, `gin`, `spgist`, `brin` and the extension methods, `hnsw` and `ivfflat` among them, do not: their handlers leave `amclusterable` false), then a partial index; for the replica identity a non-unique, deferrable, expression or partial index and a nullable key column. The index is a plain index or the index of a primary key or unique constraint. The two properties name the index: `RENAME CONSTRAINT` of its constraint renames them, `ALTER COLUMN … TYPE`, a column or table rename keep them, and `DROP INDEX`, `DROP CONSTRAINT` and `DROP COLUMN` (`CASCADE` too) remove `clusterOn` and turn a replica identity on that index into `"nothing"` (`withSettledIndexProperties`). `ALTER COLUMN … DROP NOT NULL` of a key column of the replica identity index is refused (`column "%s" is in index used as replica identity`). `ALL IN TABLESPACE` moves each structure table (not external, not temporary) of the tablespace (`pg_default` matches absent) whose owner matches `OWNED BY` (a word matches an absent owner, a name the recorded one); a move to the same tablespace and `NOWAIT` have no effect; only tables move, as in PostgreSQL. Passes: all four actions are MISC (`ATPrepCmd`), so a `DROP COLUMN` of the same statement runs before them. Costs: `OWNER TO` and `REPLICA IDENTITY` take ACCESS EXCLUSIVE, `CLUSTER ON` and `SET WITHOUT CLUSTER` SHARE UPDATE EXCLUSIVE, which no cost reports (`AlterTableGetLockLevel`, confirmed with `pg_locks`); none rewrites. `ALL IN TABLESPACE` takes ACCESS EXCLUSIVE and a `Rewrite` per moved table; no action or statement has a row flow. `fromDatabaseSchema` writes one `ALTER TABLE` with `OWNER TO`, `CLUSTER ON` and `REPLICA IDENTITY` after the table's indexes (`tablePropertyStatements`); `canonicalDatabaseSchema` keeps the three keys. The native catalog snapshot (`tests/native/catalog.ts`, `tables`) reports `owner` (null for the running role), `replicaIdentity` (`full`, `nothing`, `index <name>`; an `i` with no `indisreplident` index reads as `nothing`) and `clusterOn`. Tests: `tests/alter-table-index-properties.test.ts`, `tests/native/alter-table-index-properties.ts` (the tablespace and role forms run natively; the coverage probes of `OWNER TO` and `ALL IN TABLESPACE` stay blocked by the `CREATE ROLE cov_rel_owner` setup, which the roles roadmap owns).
+
+**Generate (PGT-03-7).** A new table writes `UNLOGGED`, `USING`, `WITH (…)` and `TABLESPACE` in its `CREATE TABLE` (`tableSyntax`) and `OWNER TO`, `CLUSTER ON` and `REPLICA IDENTITY` as `ALTER TABLE` operations after its indexes (phase 12, `propertyActionsOf`). `TableOptionsChanged` lowers key by key in `migration/table-properties.ts` (`propertyChanges`), to the `AlterTablePropertyAction` nodes of the `ALTER TABLE` codec, which `AlterTableAction` now includes and `encode.ts` writes through `grammar.alterTable`. Slots: _released_ (before phase 4's index drops) holds a replica identity or clustering change whose old index the migration drops or that no longer names an index; _persistence_ and _storage_ (phase 9d, after the column work) hold the other keys; _indexed_ (after phase 12's index creation) holds `CLUSTER ON` and `REPLICA IDENTITY USING INDEX`. A property naming an index the migration drops and creates again is written again, since dropping the index forgets it. A property naming an index built after `COMMIT` (`CONCURRENTLY`) is `UnsatisfiableOrder`. Persistence order (`lower.ts`, "Phase 9d"): over the kept foreign keys between tables that change in the same direction, referencing tables first for `SET UNLOGGED`, referenced first for `SET LOGGED`; self-references are ignored; the foreign keys among tables left in a cycle are dropped (phase 5) and added again (phase 11). Foreign keys that are new, dropped or retyped need no order. `UnsupportedTableOption` now means an option key that is not one of the seven properties, or a value of another shape (`unsupportedOptionKeys`); its message names the key. Tests: `tests/migration.test.ts` (statements, order, the refusal), fixtures `table-properties-{create,add,remove,index-swap}` in `tests/fixtures/migrations`, and `table-properties-change`, `table-persistence-{linked,cycle}`, `table-unlogged-{create,change}` in `tests/fixtures/migrations-driver-pending` (read by `tests/native/migrations.ts` only: the driver refuses `CREATE UNLOGGED TABLE` and does not fingerprint table properties yet; move them when it does). Not done: an access method or tablespace is not checked, so `SET ACCESS METHOD` and `SET TABLESPACE` with a name the server lacks fail when applied; `owner` and the non-default tablespace and access method are tested by the statements of `tests/migration.test.ts` only, not natively.
+
+**Breaking changes (PGT-03-7):** `UnsupportedTableOption` is raised for an unknown option key or value shape only, with the key in its message (`CreateTable` options and `TableOptionsChanged` of known keys lower instead of being refused); `AlterTableAction` of the migration plan includes `AlterTablePropertyAction`.
+
+**Breaking changes (PGT-03-5):** `AlterTablePropertyAction` gains `OwnerTo`, `ClusterOn`, `SetWithoutCluster` and `ReplicaIdentity`; `Statement` gains `AlterTableMoveAll`; `ALTER TABLE … OWNER TO | CLUSTER ON | SET WITHOUT CLUSTER | REPLICA IDENTITY` and `ALTER TABLE ALL IN TABLESPACE` are accepted instead of rejected; the native catalog snapshot rows of `tables` gain `owner`, `replicaIdentity` and `clusterOn`.
+
+## Column properties (ADR 0056 Decision 2, PGT-04)
+
+PGT-04-2 covers column `STORAGE`, `COMPRESSION`, `SET STATISTICS` and the attribute options: parse,
+replay, model and write-back; PGT-04-3 lowers their changes in `generate` (below).
+
+| Entry (`kind`) | Properties                                                      | Absent when                                         | Set by                           |
+| -------------- | --------------------------------------------------------------- | --------------------------------------------------- | -------------------------------- |
+| `Storage`      | `storage`: `PLAIN`, `EXTERNAL`, `EXTENDED` or `MAIN`            | equal to the type's `typstorage`; `STORAGE DEFAULT` | `STORAGE`, `SET STORAGE`         |
+| `Compression`  | `method`: `pglz` or `lz4` (the folded name)                     | `COMPRESSION default`                               | `COMPRESSION`, `SET COMPRESSION` |
+| `Statistics`   | `target`: integer from 0 to 10000                               | -1 or `DEFAULT`                                     | `SET STATISTICS`                 |
+| `Options`      | `options`: `name=value` texts of `attoptions`, code point order | no option                                           | `SET (…)`, `RESET (…)`           |
+
+The entries (`storageKind`, `compressionKind`, `statisticsKind`, `optionsKind`, `model/constraints.ts`)
+come right after `Collate`, in this order, before every constraint; `withLeadingEntry` keeps the
+order, and `isLeadingKind` is what code that puts a constraint after the collation tests (a serial
+column's `NOT NULL`, `SET NOT NULL`, a dropped primary key). `canonicalDatabaseSchema` keeps them.
+
+**Parse.** `ColumnDefinition` has `storage` and `compression`, present exactly when written, between
+the type and `COLLATE` as in PostgreSQL 18 (`STORAGE` after `COLLATE` or a constraint is a syntax
+error). Each holds the folded name, or `default` for the `DEFAULT` keyword, because PostgreSQL treats
+`DEFAULT` and the quoted `"default"` alike; a reserved word is a syntax error and any other name
+parses, PostgreSQL checks it when it runs. `ALTER COLUMN` gains `SetStorage`, `SetCompression`,
+`SetStatistics` (`target` is the canonical decimal text of a 32-bit integer, absent for `DEFAULT`),
+`SetColumnOptions` and `ResetColumnOptions` (`parameters` as table `SET (…)`; a value parses in `RESET`
+and replay refuses it). Every action prints canonically (`STORAGE` words in capitals).
+
+**Checks** (`model/column-properties.ts`, `model/storage-parameters.ts`; all `IncompatibleChange`
+with PostgreSQL 18.7's text, confirmed natively by `tests/native/column-properties.ts`). A column
+definition reports `Column a: <message>`; an `ALTER COLUMN` action reports its own verb.
+
+| Case                                                                | SQLSTATE | Message                                                                                                                                 |
+| ------------------------------------------------------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| a storage other than `PLAIN` on a type whose `typstorage` is plain  | 0A000    | `column data type %s can only have storage PLAIN`                                                                                       |
+| an unknown storage (compared without case)                          | 22023    | `invalid storage type "%s"`                                                                                                             |
+| a method other than default on a type with plain storage            | 0A000    | `column data type %s does not support compression`                                                                                      |
+| an unknown method (case matters; `"DEFAULT"` quoted is unknown)     | 22023    | `invalid compression method "%s"`                                                                                                       |
+| a statistics target below -1                                        | 22023    | `statistics target %d is too low`                                                                                                       |
+| an attribute option other than `n_distinct`, `n_distinct_inherited` | 22023    | `unrecognized parameter "%s"`, `unrecognized parameter namespace "%s"`                                                                  |
+| an option below -1, not a number, given twice                       | 22023    | `value %s out of bounds for option "%s"`, `invalid value for floating point option "%s": %s`, `parameter "%s" specified more than once` |
+| `RESET` with a value                                                | 42601    | `RESET must not include values for parameters`                                                                                          |
+
+A target above 10000 is recorded as 10000 (PostgreSQL clamps with a warning). A bare option name is
+`true`, so `SET (n_distinct)` is refused as a non-number. `RESET` checks no name and a namespaced name
+removes nothing. The storage is checked before the compression, column by column. `lz4` is accepted: a
+server built without it refuses it when the migration runs.
+
+**The type's default storage** is `typeStorage` (`model/column-properties.ts`): arrays and the
+built-in types `text`, `bytea`, `json`, `jsonb`, `varchar` and `char` are `EXTENDED`, `numeric` is
+`MAIN`, the other built-in types and enums are `PLAIN`, an extension type has `storage` in its catalog
+entry (`ExtensionType.storage`; pgvector's three types are `EXTERNAL` from its SQL scripts, a
+hypothesis like the rest of that entry until a server has pgvector). `tests/native/column-properties.ts`
+asserts the built-in, array, enum and contrib types against `pg_type`, and the extension catalog test
+asserts every contrib entry. Known limit: a type the model cannot name (an invalid type, which is
+reported on its own) records a written storage as is, unchecked. Index columns copy the storage of
+their table column in PostgreSQL; the model holds no index column storage.
+
+**Replay.** `ALTER COLUMN … TYPE` does what PostgreSQL 18.7 does to `pg_attribute` (confirmed natively):
+`attstorage` and `attcompression` go back to the new type's defaults, even for the same type, while the
+statistics target and the options stay. `SET STORAGE`, `SET COMPRESSION`, `SET STATISTICS`, `SET (…)` and
+`RESET (…)` each replace or remove their entry (`alteredColumn`, `model/alterations.ts`). All four
+actions take the miscellaneous pass (`alter-order.ts`, after a type change and an added column).
+
+**Costs and data flow.** `SET STORAGE` and `SET COMPRESSION` take ACCESS EXCLUSIVE; `SET STATISTICS` and
+the options take SHARE UPDATE EXCLUSIVE, which no cost reports (`pg_locks`, confirmed natively). None
+rewrites, none has a step or a row flow.
+
+**Write-back.** `columnSyntax` writes `STORAGE` and `COMPRESSION` in the column definition, so a new
+table or column from `generate` carries them. `tablePropertyStatements` writes `SET STATISTICS` and
+`SET (…)` as `ALTER COLUMN` actions of one `ALTER TABLE` after the table and its indexes, with the table
+properties. The native catalog snapshot (`tests/native/catalog.ts`, `columns`) reports `storage`
+(when not the type's), `compression`, `statistics` and `options`; the server's own `pg_attver=` entry
+of `attoptions` is not an option and is left out.
+
+**Open for PGT-04-3:** `normal-form.ts` and `lower.ts` do not read the entries yet, so `diff` and
+`generate` ignore a change of them, and a new table's `Statistics` and `Options` are not written by
+`generate`; `tests/fixtures/schema/valid/column-properties.sql` holds only what generate writes today.
+
+**Breaking changes (PGT-04-2):** `ColumnDefinition` gains `storage` and `compression`;
+`AlterTableColumnAction` gains `SetStorage`, `SetCompression`, `SetStatistics`, `SetColumnOptions` and
+`ResetColumnOptions`; `ExtensionType` gains the required `storage`; a column's constraint list may hold
+`Storage`, `Compression`, `Statistics` and `Options` entries after `Collate`; the native catalog
+snapshot rows of `columns` gain `storage`, `compression`, `statistics` and `options`. `STORAGE`,
+`COMPRESSION` and the five `ALTER COLUMN` forms are accepted instead of refused, so the out-of-scope
+fixtures `storage.sql` and `compression.sql` are gone.
+
+## Identity options (ADR 0056 Decisions 2.5 and 2.9, PGT-04)
+
+PGT-04-4. `SEQUENCE NAME`, `RESTART` and several identity changes in one `ALTER COLUMN`. PGT-04-9
+adds the identity `LOGGED` and `UNLOGGED` options and a schema-qualified `SEQUENCE NAME`, as ADR 0056
+Decision 2.9 (corrected 2026-12-13) models them: `sequencePersistence` on the `Identity` entry,
+`unlogged` on other sequences, no identity sequence schema. In-place changes of a kept identity's
+persistence follow (PGT-04-11, PGT-04-12); PGT-04-10 adds `ALTER SEQUENCE … SET LOGGED | UNLOGGED | SET SCHEMA` and the persistence of serial and owned sequences.
+
+**Parse.** `IdentityOption` is a `SequenceOption`, `{ _tag: "SequenceName", name, schema? }` or
+`{ _tag: "Persistence", unlogged }` (`LOGGED | UNLOGGED`, one group, so both in one list is `conflicting
+or redundant options`); the options of
+`GENERATED … AS IDENTITY ( … )` in `CREATE TABLE`, `ADD COLUMN` and `ALTER COLUMN … ADD GENERATED` are
+`IdentityOption`s, at most one per group. `AlterIdentityChange` is `Generation`, an `IdentityOption` or
+`{ _tag: "Restart", value?, withKeyword? }` (the optional `WITH` is kept as written, as `columnKeyword`
+is). An `ALTER COLUMN` holds one or more changes in written order (`SET GENERATED …`, `SET <option>`,
+`RESTART [[WITH] n]`, including `RESTART` alone), each kind once as PostgreSQL's
+`alter_identity_column_option_list` requires. `SET RESTART` is a PostgreSQL error (`sequence option
+"restart" not supported here`) and stays a parse error here. `SET SEQUENCE NAME x` parses and replay
+refuses it with `IncompatibleChange` and PostgreSQL's text, `invalid sequence option SEQUENCE NAME`
+(42601). `SET LOGGED` and `SET UNLOGGED` of a column parse and are refused as `IncompatibleChange` with
+`option "logged" not recognized` (XX000).
+
+**Model.** `sequenceName` is a property of the `Identity` entry, absent when it is
+`<table>_<column>_seq` (`identityInTable`). `sequencePersistence` (`"logged"` or `"unlogged"`) is absent
+when it equals the table's persistence when the identity is created (`CREATE TABLE`, `ADD COLUMN`, `ADD
+GENERATED`). A qualified `SEQUENCE NAME` in the table's schema is the unqualified name; in another schema
+it is `SequenceOwnerSchema` with `relation "s.t" does not exist` (PostgreSQL looks the table up in the
+sequence's schema; it does not report 55000). On a temporary table both options are
+`InvalidTemporaryTable` (`cannot set logged status of a temporary sequence`, 42P16). `ALTER TABLE … SET
+LOGGED | UNLOGGED` that changes the table's persistence removes `sequencePersistence`
+(`identitiesAfterPersistence`), except for a column `ADD COLUMN` creates in the same statement, which keeps
+the persistence the table had (PostgreSQL links that sequence after the change); `ADD GENERATED` in the
+same statement follows the table. `SET LOGGED` of a logged table changes nothing. `RENAME TO` and `RENAME COLUMN` keep PostgreSQL's
+name: `keepSequenceNames` (`model/alterations.ts`, next to `keepNames`) records the name the sequence
+had when it no longer equals the derived one, and drops the record when it does again; `SET SCHEMA`
+moves the sequence under its name. `applyRenames` (`migration/canonical.ts`) applies the same rule to the
+renames of a diff, so `diff` sees a changed `sequenceName`. A `SEQUENCE NAME` that is a relation of the
+schema, the table itself, a constraint index of the table or another explicit name of the table is
+`RelationNameCollision` (`relation "x" already exists`, `identityNameProblem`); an explicit name also
+collides with the derived sequence of a table that exists. A derived name is only checked at `generate`
+(`ImplicitSequenceNameCollision`), since PostgreSQL picks another one. `RESTART` changes nothing in
+the model and gives no row flow; it is checked against the bounds the same statement leaves
+(`RESTART value (n) cannot be less than MINVALUE (m)`, `… greater than MAXVALUE (m)`, 22023). It takes
+ACCESS EXCLUSIVE on the table, as every identity change (`pg_locks`, confirmed natively with the
+sequence's RowExclusive and ShareRowExclusive locks, which no cost reports). `introspect` of the driver
+reads the name too (`inspect.ts`), and its fingerprint shows it.
+
+**Sequence persistence and schema (PGT-04-10).** `ALTER SEQUENCE [IF EXISTS] [s.]n SET LOGGED | UNLOGGED` parses to
+`AlterSequenceSetPersistence { ifExists, unlogged }` and `… SET SCHEMA s` to `AlterSequenceSetSchema { ifExists, target }`;
+`IF EXISTS` is taken before these two only, and any other action keeps `ALTER SEQUENCE IF EXISTS is not supported yet`.
+The persistence of a sequence of the model is the `unlogged: true` key of its `definition` (absent when logged);
+`ALTER SEQUENCE … option` keeps it. On an identity's sequence it sets that identity's `sequencePersistence`
+(absent when it equals the table's), in any document (`setSequencePersistence`). A serial column's sequence takes the
+persistence of its table in `CREATE TABLE` and `ADD COLUMN`; `ALTER TABLE … SET LOGGED | UNLOGGED` that changes the
+table's persistence sets it on every sequence the table owns, `OWNED BY` ones included, except those of serial columns
+`ADD COLUMN` creates in the same statement (`ownedSequencesAfterPersistence`); `OWNED BY` alone changes nothing. `serialColumns`
+expects `unlogged: true` exactly when the table is unlogged, so a serial that differs is written as a sequence of its own.
+`SET SCHEMA` of an identity's sequence or of one with an `owner` is `SequenceOwnerSchema` with PostgreSQL's
+`cannot move an owned sequence into another schema` (0A000), before the schema is looked up; an unowned sequence moves
+(`moveSequence`) with `UndeclaredNamespace` and `RelationNameCollision` (`relation "n" already exists in schema "s"`), and its `nextval`
+defaults, views and comments follow as in a rename. `IF EXISTS` on a missing sequence has no effect; a relation that is not a sequence
+is `NotASequence`. No row flow; locks and costs are those of the other `ALTER SEQUENCE` forms. `fromDatabaseSchema` writes
+`ALTER SEQUENCE … SET UNLOGGED` after the `CREATE SEQUENCE` of an unlogged sequence; `canonicalDatabaseSchema` keeps the key. `generate`
+still refuses an unlogged sequence (`sequenceSyntax` without `persistence`) until PGT-04-11. Checked natively in
+`tests/native/sequence-persistence.ts` against `pg_class.relpersistence` and `relnamespace`.
+
+**Generate.** A new identity writes `SEQUENCE NAME`, and `LOGGED` or `UNLOGGED` when `sequencePersistence`
+is present, in its options (`columnConstraintSyntax`; `fromDatabaseSchema` and the plan's `AddIdentity`).
+A changed persistence is `ALTER SEQUENCE [schema.]name SET LOGGED | UNLOGGED` (PGT-04-11),
+written in phase 9e after the table's `SET LOGGED | UNLOGGED` (phase 9d) and the sequence renames. For
+each kept identity (not a column the tail re-creation or a retype adds again) and each kept sequence,
+`lower.ts` computes the persistence the earlier statements leave: the table's new persistence when the
+table changes and owns it (an identity always; a sequence only if the owner is the same after renames, as
+phase 6a releases the others until phase 11b), else the persistence it had, or for a new identity its
+option or the table's before the change. It writes `SET` only where that differs from the target's:
+`sequencePersistence`, else the table's, for an identity; `unlogged` for another sequence. A created
+sequence with `unlogged: true` is `CREATE SEQUENCE` then `SET UNLOGGED` in phase 8b (no statement that
+creates a sequence gives it that persistence yet). A sequence no column owns that moves schema stays drop
+and create with `SequenceDataLoss`. Down migrations use the same rules. Fixtures `identity-unlogged-create`,
+`identity-unlogged-add`, `identity-persistence-change` (`migrations`) and `identity-unlogged-table`,
+`sequence-unlogged`, `serial-unlogged-table` (`migrations-driver-pending`: the driver reads neither
+unlogged tables nor unlogged sequences that are not identities'), applied natively up and down. The driver
+(PGT-04-12) reads `relpersistence` of each identity sequence into `sequencePersistence` (absent when logged,
+as the table is: unlogged tables are refused), so the fingerprint shows it; an unlogged sequence that no
+identity owns stays refused. Native round trip: `libs/postgresql-driver/tests/native.test.ts`. A changed
+`sequenceName` of a kept identity is `ALTER SEQUENCE [schema.]old RENAME TO new`, in phase 8 after the
+table, column and owned-sequence renames (`identityRenameOps` in `migration/lower.ts`), up and down.
+This changes the output of a table or column rename of an identity column on purpose: it renames the
+sequence to the name the target declares. ADR 0047's tail re-creation keeps its rule (the old sequence
+is renamed aside, the position copied) with the actual name of the old and of the new sequence.
+
+**Native checks** (`tests/native/identity-options.ts`, PostgreSQL 18.7): the sequence names of
+`pg_class` and `pg_depend` after `SEQUENCE NAME`, renames, `SET SCHEMA`, `ALTER SEQUENCE … RENAME TO`
+and `RESTART`, replayed and written back; `pg_class.relpersistence` of each identity sequence (snapshot
+`identitySequences` holds it) after `LOGGED`, `UNLOGGED`, `CREATE UNLOGGED TABLE`, `ADD COLUMN`, `ADD
+GENERATED` and `SET LOGGED | UNLOGGED`, alone and in one statement, replayed and written back; the
+refusals and their codes; the locks. Migration fixtures
+`identity-sequence-name` and `rename-table-identity`, applied up and down.
+
+**Breaking changes:** `RenamedIdentitySequence` and `takeRenamedSequences` are removed;
+`renamedSequenceProperty` is `sequenceNameProperty` and the `renamed` field of `identitySequences` is
+`explicit`; `IdentityColumnConstraint.options`, `AlterTableAddIdentity.options` and the plan's
+`AddIdentity.options` are `IdentityOption[]`; `AlterIdentityChange` gains `Restart` and
+`SequenceName`; `rejectedSequenceOptions` no longer lists `SEQUENCE NAME` and `RESTART` (the sequence
+statements keep their own lists); `sequenceOptions` is `identityOptions(names)`; the fingerprint of the
+driver gains the identity sequence `name`; `identitySequenceName` is exported. PGT-04-10: the `AlterSequence` union gains `AlterSequenceSetPersistence` and
+`AlterSequenceSetSchema`; the `definition` of a sequence gains `unlogged`, so the serial sequences of unlogged tables carry it;
+`sequenceSyntax` takes a `persistence` flag. PGT-04-9: `IdentityOption`
+gains `Persistence` and `SequenceName` gains `schema`; `withoutDerivedSequenceName` is `identityInTable`
+(with the table's persistence); the `Identity` entry gains `sequencePersistence`.
+
+**Changed messages:** `ALTER COLUMN … RESTART` is no longer refused; `LOGGED`, `UNLOGGED` and a qualified
+`SEQUENCE NAME` in identity options are accepted instead of `… is not supported yet`; `SET LOGGED` and
+`SET UNLOGGED` of a column are `IncompatibleChange` instead of a parse error. PGT-04-10: `ALTER SEQUENCE … SET LOGGED | UNLOGGED | SET SCHEMA` are
+accepted instead of `… is not supported yet`; `ALTER SEQUENCE IF EXISTS` with another action reports its message after the sequence name.
+
+## Trigger states (ADR 0056 Decision 8.4, PGT-04)
+
+PGT-04-6. `ENABLE | DISABLE [REPLICA | ALWAYS] TRIGGER name | ALL | USER`: parse, replay, model, write-back and data flow. PGT-04-7: the lowering in `generate` and the `UnreproducibleTriggerState` refusal.
+
+**Parse.** `AlterTableSetTriggerState { mode: "ORIGIN" | "REPLICA" | "ALWAYS" | "DISABLED", trigger: { name } | "ALL" | "USER" }`, an `AlterTableStatementAction` of its own, in action lists, pass 11 (`AT_PASS_MISC`). PostgreSQL's grammar takes `ALL` and `USER` only after a plain `ENABLE` or `DISABLE`; `ENABLE REPLICA | ALWAYS TRIGGER ALL` is a syntax error there and here (checked natively), so internal triggers can only be set to `origin` or `disabled` by a statement. There is no `SYSTEM` selector: `TRIGGER system` and a quoted `"ALL"` or `"USER"` are names.
+
+**Model.** The state is `disabled`, `replica` or `always`, absent for `origin` (`model/trigger-states.ts`). A user trigger holds it as the `enabled` key of its `definition`. A foreign key holds `checkTriggers` (its triggers on the referencing table) and `actionTriggers` (those on the referenced table), a deferrable `PRIMARY KEY` or `UNIQUE` constraint `recheckTrigger`, in the `properties` of the column or table constraint. `EXCLUDE` holds it too (PGT-05-5). `UnsupportedTrigger` accepts `enabled` and refuses any other value than the three states. `canonicalDatabaseSchema` keeps the keys.
+
+**Replay** (`setTriggerState`, `model/alterations.ts`). A name resolves to a user trigger of the table. A name that no user trigger has and that has the form of an internal name (`RI_ConstraintTrigger_a_<digits>`, `RI_ConstraintTrigger_c_<digits>`, `PK_ConstraintTrigger_<digits>`, `Unique_ConstraintTrigger_<digits>`, case-sensitive: PostgreSQL's names are mixed case, so it takes a quoted name) is `UnreproducibleTriggerState`, naming the table and the trigger; any other is `UndeclaredTrigger` with PostgreSQL's text, `trigger "x" for table "t" does not exist`. `ALL` sets the user triggers, the check side of the table's foreign keys, the action side of every foreign key that references it (its own included) and the recheck trigger of its deferrable keys; `USER` the user triggers only. A statement is all or none, like any `ALTER TABLE`. States follow what PostgreSQL does (`tests/native/trigger-state.ts`, PostgreSQL 18.7): a foreign key or deferrable key that is added, dropped and added again starts in `origin`; renaming a trigger's table, a constraint, a column or the table keeps the states; `CREATE OR REPLACE TRIGGER` enables the trigger in `origin` again; `ALTER COLUMN … TYPE` re-creates, hence resets to `origin`, every foreign key that has the column on its referencing or its referenced side and every deferrable key that has it, and nothing else, even for a type that changes nothing (`resetRebuiltStates`). The lock is SHARE ROW EXCLUSIVE on the named table only (`AlterTableGetLockLevel`, confirmed with `pg_locks`), with no rewrite, no scan and no row flow. `UnreproducibleTriggerState` is a precondition code of `script-diagnostics.ts` (shown by the language service) and a `MigrationDiagnosticCode` for PGT-04-7. The language service highlights a named trigger as a use of that trigger, so a rename of the trigger edits it; `UndeclaredTrigger` is shown only for a trigger the document declares, as `DROP TRIGGER`'s is.
+
+**Partition trees.** Without `ONLY`, a state set on a partitioned table or a partition follows the clones; see "Partitions: foreign keys and triggers".
+
+**Write back** (`stateStatements`, `model/triggers.ts`). After the triggers, per table in model order: `ALTER TABLE t DISABLE TRIGGER ALL` when its internal states (check sides of its foreign keys, action sides of those that reference it, recheck triggers) are all `disabled`; then, for the user triggers whose state differs from what `ALL` left, one `… TRIGGER USER` when they all share one state that `USER` can set, else `… TRIGGER name` in name order. Internal states in more than one mode, or one that `ALL` cannot give (`replica`, `always`), are an `EncodeError` with the message of `unreproducibleStatesMessage`, which names the table and its constraints; PGT-04-7 reuses it for the diff refusal. The written text is replayed and compared with the model, so a state on a constraint that has no such trigger is refused too.
+
+**Data flow** (`model/data-flow.ts`). `firedTriggers` skips `disabled` and `replica` triggers (replay runs in the origin role), so `TriggersFire` lists only the triggers that fire and `sideWrites` does not count them. A foreign key's action is dropped from the side writes when its `actionTriggers` is `disabled` or `replica` (`ForeignKeyReference.actionTriggers`). No other check reads a foreign key: the fit checks assume none holds (`uniqueKeys` already ignores deferrable keys, whose recheck trigger decides), so `checkTriggers` and `recheckTrigger` change no flow today.
+
+**Generate** (`migration/trigger-states.ts`, called by `lowerMigration` after the tail statements, so after every statement that creates a trigger). A state never rebuilds anything: `sameDefinition` ignores `checkTriggers`, `actionTriggers` and `recheckTrigger`, and phase 2c compares triggers without `enabled`. The migration then computes, per slot, the state the statements leave and the state the after model wants. Left: `origin` for a trigger the migration creates (phase 12a), a constraint it adds or adds again (`createdConstraints`, a created table), and a deferrable key whose column an `ALTER COLUMN … TYPE` rewrites; the before state otherwise (`keptConstraints`, the before triggers by after key). A table whose slots differ gets `ENABLE | DISABLE TRIGGER ALL`, which also gives its user triggers that state; then the user triggers that differ are written as one `… TRIGGER USER` when all of them differ to the same `origin` or `disabled`, else by name in name order. A slot that differs on a table whose wanted internal states are in more than one mode, or `replica` or `always`, is `UnreproducibleTriggerState` (`MigrationPlanError`, message of `unreproducibleStatesMessage`); the same states left as they are, or a model that only holds them, are not refused. `fromDatabaseSchema` of the lowering validation drops those tables' internal states first (`withoutUnreproducibleStates`), so the refusal is the diagnostic and not an `EncodeError`. Down migrations lower the reversed models with the same rules. Output for models without states is unchanged. Fixtures `trigger-state-user`, `trigger-state-all` and `trigger-state-rebuilt-fk` are in `fixtures/migrations-driver-pending/`: the driver does not read a disabled trigger or the internal triggers yet (`Unsupported live schema object disabled trigger`). They run natively up and down against `pg_trigger.tgenabled`; `tests/trigger-migrations.test.ts` covers the rules and the refusal.
+
+**Native checks** (`tests/native/trigger-state.ts`, PostgreSQL 18.7): 23 forms replayed against `pg_trigger` (`tgenabled` per user trigger, per foreign key side and per recheck trigger, the `internalTriggers` and `triggers.enabled` of the catalog snapshot) and written back; the sets of `ALL` and `USER`; the refusals and their messages; the internal names against the pattern; the locks and costs.
+
+**Breaking changes:** `AlterTableStatementAction` gains `AlterTableSetTriggerState`; `ENABLE | DISABLE [REPLICA | ALWAYS] TRIGGER` is accepted instead of rejected (the `rejected/out-of-scope` fixtures `trigger-enable` and `trigger-disable` are removed; a `valid/` fixture waits for the driver, because the native migration and extract checks run `generate` and `extract` over every valid fixture, which do not read states yet); the trigger `definition` key `enabled`, the constraint properties `checkTriggers`, `actionTriggers` and `recheckTrigger`, `UnreproducibleTriggerState` in `MigrationDiagnosticCode`; `ForeignKeyReference` gains `actionTriggers` and `checkTriggers`; the native catalog gains `internalTriggers` and `triggers.enabled`. `diff` reports a changed state as a changed trigger or constraint; `generate` writes it as `ENABLE | DISABLE TRIGGER`. `AlterTableAction` of the migration plan gains `AlterTableSetTriggerState`.
+
+## Indexes (ADR 0056 Decisions 2, 3 and 10.2, PGT-06)
+
+PGT-06-1: `CREATE INDEX` without a name and `NULLS [NOT] DISTINCT`.
+
+**Parse.** `CreateIndex.name` is absent when not written; PostgreSQL's grammar requires a name only after `IF NOT EXISTS`, and so does the codec. `CreateIndex.nulls` is `"DISTINCT" | "NOT DISTINCT"`, present exactly when written, after `INCLUDE` and before `WHERE`, on unique and non-unique indexes alike (PostgreSQL 18.7 accepts both and stores `indnullsnotdistinct` for both). `NamedCreateIndex` is a `CreateIndex` with its name: what `indexModel` takes and `indexSyntax` and the migration plan give.
+
+**Derived name** (`derivedIndexName`, `migration/names.ts`, beside the constraint names). `ChooseIndexColumnNames`: each term is named by its column, else by `FigureColname` of its expression (the function name, `case`, the type of a cast of a non-column, …), else `expr`; the `INCLUDE` columns follow (PostgreSQL 18.7 names them too: `(a) INCLUDE (b)` is `t_a_b_idx`). A name equal to an earlier one gets the counter appended without a separator (`a`, `a1`, `a2`; `expr`, `expr1`), clipped to 63 bytes. The index is `<table>_<columns>_idx` (`ChooseIndexNameAddition`, `makeObjectName`). When any relation of the schema has that name, the label becomes `idx1`, `idx2`, … (`ChooseRelationName`), the smallest free: tables, views, sequences, indexes, the indexes of primary key and unique constraints, and the sequences of identity columns, as they exist at that statement. Replay (`createIndex`, `database.ts`) derives the name, so everything after it, the model, `diff`, `generate` and `fromDatabaseSchema`, sees an explicit name: output for schemas without unnamed indexes is unchanged. Other readers of statements skip an unnamed index or use its derived name without collisions: the declared-relation sets (`declaredRelations`, `script-diagnostics.ts`), `extract.ts`, the cost items (`IndexBuild`) and the language service, which declares no symbol for it (it reports the table, the method and the columns as uses).
+
+**Model.** `NULLS NOT DISTINCT` is the index option `postgresql:nullsNotDistinct: true`; `NULLS DISTINCT`, the default, is absent. `indexSyntax` refuses any other value. `catalogSnapshot` gains `indnullsnotdistinct` per index.
+
+**Native checks** (`tests/native/index-names.ts`, PostgreSQL 18.7): 31 setups replayed against `pg_class` (duplicate and expression names, `INCLUDE`, long names, collisions with tables, views, sequences, indexes and constraint indexes, other schemas) and written back; `indnullsnotdistinct` for unique and non-unique indexes.
+
+**Breaking changes:** `CreateIndex.name` is optional and `CreateIndex` gains `nulls`; the "an unnamed index" and `NULLS [NOT] DISTINCT` rejections are removed; the index option `postgresql:nullsNotDistinct`; `makeObjectName` callers are unchanged; `figure` of `model/query-result-types.ts` is exported.
+
+PGT-06-2: `WITH (…)`, `TABLESPACE` and operator class parameters.
+
+**Parse.** After `NULLS`: `[WITH (name [= value], …)] [TABLESPACE name]`, then `WHERE`, PostgreSQL's order. `CreateIndex.parameters` and `CreateIndex.tablespace` are present exactly when written; `IndexTerm.opclassParameters` holds `opclass (name = value, …)`. All reuse `storageClauseCodecs` of `codecs/create-table/storage-clauses.ts`. The "operator class with parameters", `WITH` and `TABLESPACE` rejections are removed.
+
+**Model** (index options and term keys; absent when equal to the default):
+
+| Key                      | Value                                                                                                                                                                                                  |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `postgresql:parameters`  | sorted `name=value` reloptions texts, as the table key; `WITH (deduplicate_items)` is `deduplicate_items=true`                                                                                         |
+| `postgresql:tablespace`  | the name; `pg_default` is absent (Decision 3.2)                                                                                                                                                        |
+| term `opclassParameters` | `name=value` texts in written order, as `pg_attribute.attoptions` stores them; recorded, never checked (Decision 3.3). A term with parameters keeps its operator class even when it is the default one |
+
+**Checks** (`indexStorageParameters`, `model/storage-parameters.ts`, `reloptions.c` of PostgreSQL 18; replay reports `IncompatibleChange` as `CREATE INDEX schema.name: <PostgreSQL's 22023 message>`, before anything is modelled). Namespaces are refused first (`unrecognized parameter namespace "toast"`), then each name, repeat and value in written order, as for tables. Lists, verified against 18.7:
+
+| Method       | Parameters                                                                                                                    |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| btree        | `fillfactor` 10..100, `deduplicate_items` bool, `vacuum_cleanup_index_scale_factor` real 0..1e10 (deprecated, still accepted) |
+| hash, spgist | `fillfactor` 10..100                                                                                                          |
+| gist         | `fillfactor` 10..100, `buffering` enum `on`, `off`, `auto`                                                                    |
+| gin          | `fastupdate` bool, `gin_pending_list_limit` 64..INT_MAX                                                                       |
+| brin         | `pages_per_range` 1..131072, `autosummarize` bool                                                                             |
+
+Parameters of an extension access method (`hnsw`, `ivfflat`) are recorded as written (sorted), unchecked. Constraint indexes (PGT-05-4) call the same `indexStorageParameters`.
+
+**Generate.** `indexSyntax` writes the clauses of a new index (values as strings, which PostgreSQL reads for every type); `canonical` keeps the keys; a changed property is `ALTER INDEX` (PGT-06-4, below). `extract` takes the two options from the parsed `pg_get_indexdef`.
+
+**Native checks** (`tests/native/index-properties.ts`, PostgreSQL 18.7): each method's parameters, every clause together, operator class parameters and a real tablespace, replayed, written back and compared by `catalogSnapshot` (now with `reloptions`, tablespace and `attoptions` per index); 20 bound and name refusals compared with PostgreSQL's message; operator class parameters PostgreSQL refuses are recorded. Fixture `migrations-driver-pending/index-properties-create`: the driver refuses indexes with storage parameters, a tablespace or operator class parameters (`Unsupported live schema object index`); move it to `migrations` when it reads them.
+
+**Breaking changes:** `CreateIndex` gains `parameters` and `tablespace`, `IndexTerm` gains `opclassParameters`; the index options `postgresql:parameters` and `postgresql:tablespace` and the term key `opclassParameters`; `defaultTablespace` of `model/table-options.ts` is exported.
+
+## ALTER INDEX (ADR 0056 Decisions 2, 3 and 3.4, PGT-06-3)
+
+`ALTER INDEX` in `codecs/alter-index.ts` (statement key `ALTER_INDEX`, class structural): `AlterIndex` (`actions`: `SetTablespace`, `SetParameters`, `ResetParameters`, `SetStatistics`, as a comma list, which PostgreSQL's `alter_table_cmds` allows), `AlterIndexRename`, `AlterIndexDependsOn` (no `IF EXISTS`, as PostgreSQL has none) and `AlterIndexMoveAll`. `ATTACH PARTITION` is `AlterIndexAttach`, alone in its statement (PGT-08-6, "Partitions: indexes and keys"); any other table action is not read. The column of `SET STATISTICS` is a number only (`Iconst`, 32 bits); `DEFAULT` is the same as -1.
+
+**Model** (`model/alter-index.ts`). A plain index holds `postgresql:tablespace`, `postgresql:parameters` (sorted `name=value` texts), `postgresql:statistics` (`[{ column, target }]` sorted by column number, targets 0 to 10000; -1 and DEFAULT remove the entry, above 10000 is clamped) and `postgresql:dependsOn` (sorted names). The index of a `PRIMARY KEY` or `UNIQUE` constraint holds `tablespace`, `parameters` and `dependsOn` in the constraint's properties (the constraint has no statistics: its columns are never expressions). Each is absent when empty or default.
+
+**Replay.** All actions of a statement apply in order or none. Refusals, checked natively (`tests/native/alter-index.ts`), mirror PostgreSQL's texts: a missing index is `UndeclaredIndex` `relation "x" does not exist` (a missing schema is reported the same way); a table, view or sequence is `WrongObjectKind` `"x" is not an index`; the column number of `SET STATISTICS` is checked first against 1..32767, then the target (< -1 is too low), then the index (column out of range, included column, non-expression column); `SET (…)` ignores `toast.` items as PostgreSQL does for an index and refuses another namespace; `RESET` with a value, and two `SET TABLESPACE`, are refused; a missing extension is `UndeclaredExtension`, also for `NO DEPENDS`. `RENAME TO` of a key's index renames the constraint (`renameConstraint`); a name already taken by a relation, an index or a constraint index is `RelationNameCollision`; the clustering and replica identity properties and the index comment follow. **Known difference:** PostgreSQL also renames a table, view or sequence through `ALTER INDEX … RENAME TO`; replay refuses it. `ALL IN TABLESPACE` moves the plain and key indexes in the tablespace of the structure tables owned by one of the `OWNED BY` roles (`ownedByAny`, shared with `ALTER TABLE ALL IN TABLESPACE`); temporary and external tables are left alone.
+
+**Other statements.** `DROP EXTENSION` drops the plain indexes that depend on the extension (`dropIndexes`, so a foreign key that needs one refuses) and is refused (`DependentObject`) while a key's index depends on it, as PostgreSQL refuses without `CASCADE`. `ALTER COLUMN … TYPE` rebuilds the indexes that use the column, which loses `statistics` and `dependsOn` but keeps parameters and tablespace (`resetRebuiltIndexes`, checked natively).
+
+**Costs.** Locks are those of `pg_locks` (PostgreSQL 18.7), taken on the index and never on its table: `SET TABLESPACE` and `[NO] DEPENDS ON EXTENSION` take ACCESS EXCLUSIVE (a `Lock` item whose `table` is the index), `SET TABLESPACE` to another tablespace also a `Rewrite` item; `RENAME`, `SET`, `RESET` and `SET STATISTICS` take SHARE UPDATE EXCLUSIVE, which no item reports. `ALL IN TABLESPACE` locks and rewrites each moved index. There is no row flow.
+
+**Write back.** `indexPropertyStatements` (`model/tables.ts`) writes one `ALTER INDEX … SET STATISTICS` per index and one `DEPENDS ON EXTENSION` per extension, for plain and key indexes, after the table's indexes and property statements; `tableStatements` leaves the two options out of `CREATE INDEX`, `tableConstraintSyntax` leaves `dependsOn` out of the constraint. `indexSyntax` refuses them, so callers pass `withoutAlterOptions(index)` and write them as `ALTER INDEX` (PGT-06-4, below). `canonical` keeps the keys. `extract` puts the statements in the part of their table. The native catalog snapshot reports `statistics` (`attstattarget` per index column) and `dependsOn` (`pg_depend` type `x`) per index.
+
+**Native checks** (`tests/native/alter-index.ts`, PostgreSQL 18.7): 33 forms replayed, written back and compared by `catalogSnapshot`; 33 refusals with PostgreSQL's SQLSTATE and message; `DROP EXTENSION` of a dependent index and of a key's; the locks of nine forms against the cost items; `ALL IN TABLESPACE` with a real tablespace and a role. `tests/alter-index.test.ts` covers parse, print, replay, costs and write-back without a server. The coverage report shows the `ALL IN TABLESPACE` probes blocked by the role setup, as for `ALTER TABLE`.
+
+**Breaking changes:** the statements `AlterIndex`, `AlterIndexRename`, `AlterIndexDependsOn` and `AlterIndexMoveAll` (type `AlterIndexStatement`); the index options `postgresql:statistics` and `postgresql:dependsOn` and the constraint property `dependsOn`; the catalog snapshot rows of indexes gain `statistics` and `dependsOn`; `decodeMoveAll`, `encodeMoveAll`, `holderOfName`, `setIndexes`, `moveComments`, `slot`, `parameterKey` and `withoutAlterOptions` are exported.
+
+PGT-06-4: generate.
+
+**Generate** (`migration/index-properties.ts`, `lower.ts`). An `IndexChanged` that differs only in `postgresql:parameters`, `postgresql:tablespace`, `postgresql:statistics` or `postgresql:dependsOn` (`withoutIndexProperties` equal) is not dropped: `indexAlterations` gives one `ALTER INDEX` per change (`SET (…)` for new or changed parameter texts, `RESET (…)`, `SET TABLESPACE` with `pg_default` for a removed one, `ALTER COLUMN n SET STATISTICS` with `DEFAULT` for a removed target, `DEPENDS ON EXTENSION`, then `NO DEPENDS ON EXTENSION`). A key constraint matches its before constraint modulo `parameters`, `tablespace` and `dependsOn` (`withoutKeyIndexProperties`), so it is kept and altered on its name instead of dropped and added. A new, rebuilt or new-table index and key get their statistics and dependencies after creation (`CREATE INDEX` and `ADD CONSTRAINT` carry parameters and tablespace). The `AlterIndex` operations run after the indexes and the table properties that name them and before `DROP EXTENSION`, so a dependency is removed before its extension goes. An index that a later rule rebuilds (retyped column, recreated function) is written in full instead. A property of an index built after `COMMIT` with `CONCURRENTLY` is `UnsatisfiableOrder`, as for table properties. A retype (`ALTER COLUMN … TYPE`) rebuilds the indexes that use the column (`indexUsesColumn`, `keyUsesColumn`), which loses their statistics targets and extension dependencies, so `generate` writes them again after the type change (PGT-06-5; fixture `index-properties-retype`). Down migrations use the same rules. Fixtures (`tests/fixtures/migrations`, applied natively up and down): `index-properties-change`, `index-statistics`, `index-depends-extension`, `constraint-index-parameters-change`; the tablespace is covered by `tests/migration.test.ts` only, as the fixture server has none. `index-properties-change`, `index-depends-extension` and `constraint-index-parameters-change` are in `migrations-driver-pending` (the driver cannot read indexes with parameters or dependencies yet); the driver's script allowlist accepts `ALTER INDEX`.
+
+**Breaking changes:** `MigrationOperation` gains `AlterIndex`; `indexPropertyStatements` returns `AlterIndex | AlterIndexDependsOn`; `resetParameter` is exported from `migration/table-properties.ts`; `keyIndexProperties` and `plainIndexProperties` from `model/alter-index.ts`.
+
+## Constraint validity, enforcement and inheritability (ADR 0056 Decisions 2.4 and 8, PGT-05)
+
+PGT-05-2. `NOT VALID`, `[NOT] ENFORCED`, `NO INHERIT`, table-level `NOT NULL`, `VALIDATE CONSTRAINT` and `ALTER CONSTRAINT`: parse, replay, model, write-back. Data flow, fit and costs are PGT-05-3; lowering a change in place is PGT-05-8.
+
+**Parse.** `decodeAttributes` (`codecs/create-table/clauses.ts`) reads PostgreSQL's `ConstraintAttributeSpec` in any order and refuses, per kind, what PostgreSQL refuses (checked natively, `tests/native/constraint-validity.ts`). `CHECK`: `NO INHERIT`, `NOT VALID`, `[NOT] ENFORCED`; `FOREIGN KEY`: deferrability, `NOT VALID`, `[NOT] ENFORCED`; `NOT NULL col`: `NO INHERIT`, `NOT VALID`; `UNIQUE` and `PRIMARY KEY`: deferrability. A column constraint is narrower, as the grammar is: `NOT NULL [NO INHERIT]`, `CHECK (…) [NO INHERIT] [[NOT] ENFORCED]` (`NO INHERIT` only straight after the parenthesis), `REFERENCES … [deferrability] [[NOT] ENFORCED]`; `NOT VALID` is not a column attribute. `INITIALLY DEFERRED NOT DEFERRABLE` and `ENFORCED NOT ENFORCED` are refused; the refusals are parse errors worded `a <KIND> constraint without <WORD>`. AST: `enforced?: boolean` (written), `noInherit?: true`, `notValid?: true` on the nodes above; `NotNullTableConstraint { column, name?, noInherit?, notValid? }` joins `TableConstraint`, written `NOT NULL col [NO INHERIT] [NOT VALID]` after the `CONSTRAINT name`. `ALTER TABLE` gains `ValidateConstraint { name }`, `AlterConstraint { name, deferrable?, initially?, enforced? }` (at least one attribute; `NOT VALID` refused) and `SetConstraintInheritance { name, inherit }`, all in pass 11 (`AT_PASS_MISC`, checked: `VALIDATE` and `ALTER CONSTRAINT` run after an `ADD` of the same statement). `ADD CONSTRAINT … NOT NULL` is pass 8: after `SET NOT NULL` (pass 7) and before a key's pass 9 (so `ADD PRIMARY KEY (c), ADD CONSTRAINT n NOT NULL c` names the constraint `n`).
+
+**Model.** `Constraint.properties` keys `notValid`, `notEnforced` and `noInherit`, each `true` or absent. PostgreSQL stores `NOT ENFORCED` as not valid (`convalidated` false), so `notEnforced` always comes with `notValid`. A table-level `NOT NULL` is the column's own `NotNull` entry: named by `name` only when written, merged with the column's (an explicit name wins; two names, or `NO INHERIT` on one only, are `IncompatibleChange` with PostgreSQL's 42601 text). A `NOT NULL NO INHERIT` on a primary key column is refused in `CREATE TABLE`, as PostgreSQL refuses it. `canonicalDatabaseSchema` keeps the keys (and `noInherit`, `notValid` of a `NotNull` entry).
+
+**Replay** (`model/alterations.ts`). `CREATE TABLE` makes `NOT VALID` constraints valid (`createdValid`), but not `NOT ENFORCED` ones. `ADD … NOT VALID` records `notValid`; `ADD … NOT ENFORCED` records both. `VALIDATE CONSTRAINT` (`validateConstraint`) clears `notValid` on a `CHECK`, foreign key or `NOT NULL`; it refuses `NOT ENFORCED` (`cannot validate NOT ENFORCED constraint`) and any other kind (`cannot validate constraint "x" of relation "t"`). `ALTER CONSTRAINT` (`alterConstraint`): deferrability only on foreign keys (`… is not a foreign key constraint`), enforcement only on foreign keys (`cannot alter enforceability of constraint …`); a written deferral attribute sets both `deferrable` and `initially`, so `INITIALLY IMMEDIATE` alone makes the key not deferrable and `INITIALLY DEFERRED` alone makes it deferrable; `NOT ENFORCED` of an enforced key sets `notEnforced` and `notValid` and drops `checkTriggers` and `actionTriggers`; `ENFORCED` of a not enforced key clears both (it validates the data, which replay cannot know: PGT-05-3 treats the rows as unchecked), and of an enforced key changes nothing, `notValid` stays. `[NO] INHERIT` (`setConstraintInheritance`) is for `NOT NULL` only (`… is not a not-null constraint`). `ADD NOT NULL` (`addNotNull`) on a column that has one: no change when compatible; another name is `cannot create not-null constraint …`, another `NO INHERIT` is `cannot change NO INHERIT status of NOT NULL constraint …`, a `NOT VALID` one met by a valid `ADD` is `incompatible NOT VALID constraint …` (all 55000, `IncompatibleChange`). `SET NOT NULL` validates a `NOT VALID` one and is refused on a `NO INHERIT` one. A missing constraint of `VALIDATE` and `ALTER CONSTRAINT` is `UndeclaredConstraint` with PostgreSQL's text. A `NOT ENFORCED` foreign key has no internal triggers: `isForeignKeyConstraint` is false for it, so `ALL` and `USER` skip it and the trigger-state writer sees no slot; `ENFORCED` creates them in `origin` mode.
+
+**Data flow and costs** (PGT-05-3, `model/data-flow.ts`, `model/data-flow-costs.ts`). `notNull` takes `writing`: a read domain refuses `NULL` only for a NOT NULL that is neither `notValid` nor `notEnforced` (existing rows may hold `NULL`); the write domain (`targets`) still refuses it for a `notValid` one, as PostgreSQL checks new rows, and never for a `notEnforced` one. A `NOT ENFORCED` foreign key (`ForeignKeyReference.notEnforced`) adds no cascaded side write; a `NOT VALID` one still does. `CHECK` constraints are not used by domains or by `fit-guard.ts` (which judges types only), so they need no rule. Costs: `ADD … NOT VALID` and `NOT ENFORCED` scan nothing (`constraintCosts`); `VALIDATE CONSTRAINT` scans (`check`, `foreign key` or `not null`) only a constraint that is not valid and takes no reported lock (SHARE UPDATE EXCLUSIVE); `ALTER CONSTRAINT` takes SHARE ROW EXCLUSIVE (`AlterTableGetLockLevel`) and scans when it turns a `NOT ENFORCED` key to `ENFORCED`. Locks are from the PostgreSQL 18 source; the `pg_locks` check is left to the runner's native validation. Table-level `ADD … NOT NULL` still reports no scan, as before.
+
+**Write back.** `tableConstraintSyntax` and `columnConstraintSyntax` write the keys (`notEnforced` as `enforced: false`, a lone `notValid` as `NOT VALID`); a column constraint cannot say `NOT VALID` and is refused. A constraint that is not valid and enforced is written by `tableAdditions` (`model/tables.ts`): one `ALTER TABLE … ADD` per constraint after the `CREATE TABLE`, for the first such table constraint and every table constraint after it (so they read back in order), and for each `NOT NULL` that is not valid (`ADD CONSTRAINT n NOT NULL col NOT VALID`). `generate` appends them after a created table (`createTableOps`, `migration/lower.ts`, through `tableAdditionConstraints`), and writes an added constraint's keys through `tableConstraintSyntax`. Known limits: a `NOT NULL NO INHERIT` on a primary key column is replayed but cannot be written back (`EncodeError`; `CREATE TABLE` refuses it); a phased (expand and contract) migration writes the `NOT NULL` of a new table without its `NO INHERIT` or `NOT VALID` (PGT-05-8). The catalog snapshot (`tests/native/catalog.ts`) gains `valid`, `enforced` and `noInherit` per constraint; `NOT NULL` constraints were already rows.
+
+**Generate, in place** (PGT-05-8, `propertyChange`, `migration/lower.ts`). A kept CHECK or foreign key (same name, same definition but its validity, enforcement and, for a foreign key, deferrability keys) is matched in a third pass, after the exact ones, and changed by `AlterTableConstraintPropertyAction`s (`migration/plan.ts`, written by the `ALTER TABLE` codec) in phase 11 after the adds: `VALIDATE CONSTRAINT` for `notValid` to absent; `ALTER CONSTRAINT [NOT] DEFERRABLE [INITIALLY …] [[NOT] ENFORCED]` (one statement) on a foreign key, `ENFORCED` when `notEnforced` and `notValid` both go and `NOT ENFORCED` when both come. A key rebuilt for a type change or a persistence cycle drops its alters. `ENFORCED` marks the constraint created for the trigger states (its triggers are new); `ENFORCED` and `VALIDATE` carry a `RowsMayFail` warning. A kept NOT NULL (a column entry, not a physical constraint) is handled where the column is: `VALIDATE CONSTRAINT`, `ALTER CONSTRAINT … [NO] INHERIT`, or `DROP NOT NULL` then `ADD CONSTRAINT … NOT NULL … NOT VALID` for valid to not valid. Everything else drops and adds: valid to `NOT VALID`, a `CHECK`'s enforcement (PostgreSQL 18 alters it on foreign keys only), a not enforced key that stays not valid when enforced. Down migrations apply the same rules to the reversed models. Fixtures `constraint-validate`, `constraint-enforced`, `constraint-deferrable-change` and `not-null-no-inherit` apply up and down natively; the driver's `inspect` reads `notValid` and `notEnforced` on CHECK and foreign keys, so all four run through its fixture tests; `tests/migration.test.ts` covers the rest. PGT-05-9: an added NOT NULL with `NOT VALID` or `NO INHERIT`, on a kept or an added column, is written as `ADD CONSTRAINT … NOT NULL`, never as `SET NOT NULL` (a new column keeps a lone `NO INHERIT` inline), with no `RowsMayFail` for `NOT VALID`; fixtures `not-null-not-valid-kept`, `not-null-no-inherit-kept` and `not-null-not-valid-added`.
+
+**Native checks** (`tests/native/constraint-validity.ts`, PostgreSQL 18.7): 49 forms replayed against `pg_constraint` (`convalidated`, `conenforced`, `connoinherit`, with the foreign keys' internal triggers) and written back; 23 refusals with PostgreSQL's message and the replay code; 21 statements the grammar or the attribute checks refuse, which the parser refuses too. `tests/constraint-validity.test.ts` covers parse, print, model, replay, pass order and write-back without a server.
+
+**Breaking changes:** `rejectedAttributes` is removed; `decodeDeferrability` is `decodeAttributes` with the deferrable words only; the `NOT VALID`, `NO INHERIT`, `[NOT] ENFORCED` and table-level `NOT NULL` rejections are removed (fixtures `no-inherit`, `not-enforced`, `not-valid`, `table-not-null` of `rejected/out-of-scope`); `TableConstraint` gains `NotNullTableConstraint`, `CheckColumnConstraint`, `CheckTableConstraint`, `ReferencesColumnConstraint` and `ForeignKeyTableConstraint` gain `enforced`, `noInherit` and `notValid` as above; `AlterTableStatementAction` gains `ValidateConstraint`, `AlterConstraint` and `SetConstraintInheritance`; the constraint properties `notValid`, `notEnforced`, `noInherit`; `isForeignKeyConstraint` excludes `NOT ENFORCED` keys; `extract` reads a `NOT VALID` check text now, so its refusal test uses a text with `DEFERRABLE` (`unsupported check constraint … (Expected a CHECK constraint without DEFERRABLE …)`); the folded guard probe `CHECK NOT VALID then VALIDATE` replays. Changed messages: the `(NOT VALID is not supported)` and `(NO INHERIT is not supported)` family is gone; the refusals above are new.
+
+## Constraint index parameters (ADR 0056 Decision 2.1, PGT-05)
+
+PGT-05-4. `INCLUDE`, `WITH (…)` and `USING INDEX TABLESPACE` of `UNIQUE` and `PRIMARY KEY`, at column and table level, in `CREATE TABLE` and `ALTER TABLE … ADD`. `EXCLUDE` is PGT-05-5 (below); `USING INDEX` keys are a later item.
+
+**Parse.** PostgreSQL's order: column `UNIQUE [NULLS [NOT] DISTINCT] | PRIMARY KEY [WITH (…)] [USING INDEX TABLESPACE name]` (no `INCLUDE`), then the deferral attributes; table `UNIQUE [NULLS [NOT] DISTINCT] (cols) | PRIMARY KEY (cols) [INCLUDE (cols)] [WITH (…)] [USING INDEX TABLESPACE name]`, then the attributes. `constraintIndexParameters` (`codecs/create-table/column-constraints.ts`) reads and writes `WITH` and the tablespace; the list is a grammar `definition`, so `namespace.name` is a syntax error here (`readParameters(state, false)`), unlike an index's `reloption_list`. AST: `ConstraintIndexParameters { parameters?, tablespace? }` on the four key nodes, and `include?` on the table ones; each is present exactly when written.
+
+**Model.** `Constraint.properties` keys `include` (written order), `parameters` (the btree list checked and made canonical by `indexStorageParameters`, sorted `name=value` texts as `reloptions`) and `tablespace` (`pg_default` absent); each is absent when empty or default. A bad list is `IncompatibleChange` with PostgreSQL's text (22023): `Column a: …`, `table s.t: …` or `ALTER TABLE s.t: …` (`constraintIndexRefusal`). `columns` stays the key columns, so `uniqueKeys`, `index-properties.ts` (`CLUSTER ON`, replica identity: key columns only in PostgreSQL) and foreign key targets need no change. `include` columns are used like key columns by rename, `DROP COLUMN` (the constraint goes with it, checked natively), retype (a deferrable key's recheck trigger is recreated) and the undeclared-column check of `ADD`. An unnamed `UNIQUE` is named from its key columns followed by its `INCLUDE` columns (`t_a_b_key` for `UNIQUE (a) INCLUDE (b)`, checked natively); `PRIMARY KEY` is always `t_pkey`. `CREATE TABLE` does not check that key columns exist (existing gap, also for `include`).
+
+**Write back and generate.** `tableConstraintSyntax` and `columnConstraintSyntax` turn the texts back into parameters (as string values) and write the clauses inline, in `CREATE TABLE` and `ADD CONSTRAINT`. A changed parameter, include list or tablespace of an existing constraint is a different definition, so `generate` drops and adds it until PGT-06-4 lowers it to `ALTER INDEX`. `canonicalDatabaseSchema` keeps the keys and renames `include`. Costs are unchanged: the index build and the unique scan of an added key. Output for schemas without the keys is byte-identical.
+
+**Native checks** (`tests/native/constraint-index-parameters.ts`, PostgreSQL 18.7): 12 forms replayed, written back and compared with the whole catalog snapshot (which reports each index's definition, `reloptions` and tablespace, constraint indexes included), among them rename, retype, drop of an `INCLUDE` column, `CLUSTER ON` and `REPLICA IDENTITY USING INDEX`; 5 refusals of a `WITH` list with PostgreSQL's message; the statements the grammar refuses (42601); a real tablespace. Fixture `migrations-driver-pending/constraint-index-parameters-create` (up and down). `tests/constraint-index-parameters.test.ts` covers parse, print, model and write-back without a server.
+
+**Breaking changes:** `rejectedIndexParameters` is removed; `UniqueColumnConstraint`, `PrimaryKeyColumnConstraint`, `UniqueTableConstraint` and `PrimaryKeyTableConstraint` gain `parameters` and `tablespace`, the table ones `include`; the constraint properties `include`, `parameters`, `tablespace`; `textParameters` moved from `model/indexes.ts` to `model/storage-parameters.ts`; the out-of-scope fixtures `include`, `index-with` and `using-index-tablespace` are removed; the derived name of `UNIQUE (a) INCLUDE (b)` lists `b`.
+
+## EXCLUDE constraints (ADR 0056 Decision 3.3, PGT-05-5)
+
+PGT-05-5. `[CONSTRAINT name] EXCLUDE [USING method] (element WITH operator, …) [INCLUDE (…)] [WITH (…)] [USING INDEX TABLESPACE t] [WHERE (predicate)] [deferrability]`, in `CREATE TABLE` and `ALTER TABLE … ADD`. The default method is btree (`gram.y`, `access_method_clause`).
+
+**Parse.** `ExcludeTableConstraint` (`codecs/create-table/types.ts`) holds `elements` (an `IndexTerm` with `operator: SortOperator`), `method?`, `include?`, `parameters?`, `tablespace?`, `where?` and the deferrability. Terms are read by `indexTermRule` (`codecs/create-index.ts`), the method by `decodeIndexMethod`, the operator by `sortOperatorRule` (`codecs/query/order-limit.ts`): bare or `OPERATOR([schema.]op)`, not a bare `schema.op`. `EXCLUDE` is unreserved, so it starts a constraint only before `(` or `USING` (`excludeLead`; also after `ALTER TABLE … ADD`). `NOT VALID`, `NO INHERIT` and `[NOT] ENFORCED` are parse errors (PostgreSQL refuses them with 0A000 at run time). `ConstraintLexical` gains `indexTerm` and `indexPredicate`.
+
+**Model.** Kind `Exclude`, properties `method` (absent for btree), `elements` (the index term model of `indexTermModel` plus `operator` and `operatorSchema`, both as written, never checked), `include`, `parameters`, `tablespace` (as the keys), `where`, `deferrable` / `initially` and `recheckTrigger` (a deferrable one has the internal trigger, `hasRecheckTrigger`). It has no `columns`, so `uniqueKeys` and foreign key targets ignore it. The derived name is `<table>_<columns>_excl` (`excludeName`): the term names (`expr` for an expression) then the `INCLUDE` columns, with `excl1`, `excl2` against the names of the constraints before it in the table; a collision with another relation is not emulated, as for the other derived names. A default operator class is omitted as for an index (`columnTypes` of the table; `CREATE TABLE` takes the types of its column definitions).
+
+**Replay** (`database.ts`, `model/exclusions.ts`). The limits of the method are those of an index (`methodViolations`, `indexExtensionProblems`: `UnsupportedIndexMethodOption`, `UndeclaredOperatorClass`), then `access method "gin" does not support exclusion constraints` for `gin` and `brin` (0A000, PostgreSQL's text). A bad `WITH` list is `IncompatibleChange`. Columns of the terms, the predicate and `INCLUDE` must exist (`UndeclaredColumn`; `CREATE TABLE` checks them for `EXCLUDE` only, it does not for keys). Dependents: `DROP COLUMN` of any column it reads drops it, as for keys; a rename rewrites `elements`, `where` and `include`; `ALTER COLUMN TYPE` rebuilds it (the recheck trigger state resets); `hasOwnIndex` makes its index a relation name of the schema, so `ALTER INDEX`, `RENAME CONSTRAINT`, comments and name collisions treat it as a key's. `CLUSTER ON` it needs a btree or gist method and no predicate; `REPLICA IDENTITY USING INDEX` is refused (not unique); both give PostgreSQL's message (checked natively). `SET STATISTICS` of an expression column of its index is refused (the model does not record it). `ON CONFLICT ON CONSTRAINT` it is still refused, with the message of an index that is not an arbiter.
+
+**Costs.** Adding it gives `IndexBuild` and a `unique` scan, as `ADD UNIQUE` does.
+
+**Write back and generate.** `tableConstraintSyntax` writes it inline in `CREATE TABLE` and `ADD CONSTRAINT`. A change of the elements, method, predicate, `INCLUDE` or deferrability is a drop and an add; a change of `parameters`, `tablespace` or `dependsOn` alone is `ALTER INDEX` (`isKeyConstraint` is `hasOwnIndex`). A new deferrable one counts as creating an internal trigger for the trigger-state writer. The catalog snapshot (`tests/native/catalog.ts`) reports `operators` per constraint (`conexclop`); `contype x` and its index were already rows.
+
+**Known limits.** Operators are recorded as written (ADR 0056 Decision 3.3). PostgreSQL merges identical unnamed constraints written in one `CREATE TABLE`; the model keeps both, as it does for keys. The driver's `inspect` still refuses an existing `EXCLUDE` (`unsupported constraint`), so the fixture `migrations-driver-pending/exclude-constraint` (applied natively up and down) waits for it.
+
+**Native checks** (`tests/native/exclude.ts`, PostgreSQL 18.7): 17 forms replayed, written back and compared with the whole catalog snapshot; derived names with collisions; 4 refusals of a method or a `WITH` list with PostgreSQL's message and 2 limits of the method compared without the quotes; `CLUSTER ON` and `REPLICA IDENTITY` on a partial one; an undeclared column; a wrong operator that replay accepts and PostgreSQL refuses (42809); the grammar errors. `tests/exclude.test.ts` covers parse, print, model, dependents and lowering without a server.
+
+**Breaking changes:** `TableConstraint` gains `ExcludeTableConstraint`; `ConstraintLexical` gains `indexTerm` and `indexPredicate`; `undeclaredIndexColumns` takes the column names; `termModel` and `termSyntax` of `model/indexes.ts` are exported as `indexTermModel` and `indexTermSyntax`; the `EXCLUDE` out-of-scope fixture and the `ADD EXCLUDE` rejections are removed.
+
+## Temporal keys, PERIOD foreign keys and ON DELETE column lists (ADR 0056 Decision 2.1, PGT-05-6)
+
+PGT-05-6. `UNIQUE | PRIMARY KEY (…, col WITHOUT OVERLAPS)`, `FOREIGN KEY (…, PERIOD col) REFERENCES t [(…, PERIOD refcol)]` and `ON DELETE SET NULL | SET DEFAULT (cols)` (`gram.y`: `opt_without_overlaps`, `optionalPeriodName`, `opt_column_list` of `key_action`). Checked natively on PostgreSQL 18.7.
+
+**Parse.** `markedColumnList` (`codecs/create-table/clauses.ts`) reads a key's column list with its mark; `PERIOD` and `WITHOUT` stay unreserved (`PERIOD` marks a column only before another column name). The AST keeps every column in `columns` and flags the last one: `withoutOverlaps?: true` on `UniqueTableConstraint` and `PrimaryKeyTableConstraint`, `period?: true` on `ForeignKeyTableConstraint` (its `referencedColumns` end in the period column too). `PERIOD` on one list only, `ON UPDATE SET NULL (…)` and an empty list are parse errors. `ReferenceClause` gains `onDeleteColumns?` (also in a column `REFERENCES`).
+
+**Model.** Keys: `withoutOverlaps` is the temporal column (the last of `columns`, which hold all). Foreign keys: `period: true` (the last column of each list), `onDeleteColumns` (a list as written, duplicates kept). Derived names use every column, as PostgreSQL does (`t_a_r_key`, `c_a_r_fkey`). A temporal key's index is GiST, so `WITH (…)` and `ALTER INDEX … SET (…)` are checked for `gist` (`keyMethod`, `model/index-properties.ts`, `model/alter-index.ts`). A rename follows `withoutOverlaps` and `onDeleteColumns`; `canonical.ts` carries all three in the physical set, so a change is a drop and an add.
+
+**Replay** (`model/temporal-keys.ts`, `model/alterations.ts`, `database.ts`), each with PostgreSQL's message and `IncompatibleChange` unless named:
+
+- fewer than two columns (42601); a last column that is not a range or multirange (42804), checked before the operator classes;
+- a scalar column without a GiST operator class (42704, `UndeclaredOperatorClass`): the built-in classes, else `btree_gist` declared before it;
+- a `PERIOD` foreign key needs a `WITHOUT OVERLAPS` key on its referenced columns, the period column being the key's (42830, `MissingReferencedKey`); with the list omitted, a primary key that is not one gives 42704 ("could not identify an overlaps operator");
+- a foreign key without `PERIOD` that references a temporal primary key is refused (42830, two messages: list omitted or written);
+- a `PERIOD` foreign key accepts `NO ACTION` only: any other `ON DELETE` or `ON UPDATE` action is 0A000;
+- the `ON DELETE SET` list names declared columns (42703, `UndeclaredColumn`) among the foreign key's (42P10).
+  `CREATE TABLE` checks the foreign key rules in `resolveReferences`, `ALTER TABLE` in `addedConstraintProblem`. A deferrable temporal key has the recheck trigger (`hasRecheckTrigger`, checked natively).
+
+**Data flow.** `uniqueKeys` skips a key with `withoutOverlaps`: rows may share its scalar columns, so a join on them is not a one-to-one match. `sideWrites` updates `onDeleteColumns` only for a delete; an update, or no list, writes every foreign key column. A `PERIOD` key has no action, so no side write. Costs are those of any key.
+
+**Known limits.** The type of the foreign key columns is not compared with the referenced ones (as for plain foreign keys), so PostgreSQL's 42804 "cannot be implemented" is left to the run. A key column retyped to a type without a GiST class is not rechecked. A deferrable referenced key is not refused. `parameters` are kept in code point order, so `WITH (fillfactor = 70, buffering = on)` is written back as `buffering` first, as for every key.
+
+**Native checks** (`tests/native/temporal-keys.ts`): 17 forms replayed, written back and compared with the whole catalog snapshot, which now reports `conperiod` (`period`) and `confdelsetcols` (`deleteSetColumns`); 23 refusals with PostgreSQL's code and message; the grammar errors. `tests/temporal-keys.test.ts` and `tests/data-flow.test.ts` cover the rest without a server. Fixture `migrations-driver-pending/temporal-keys` (applied natively up and down) waits for the driver's `inspect`, as `exclude-constraint` does.
+
+**Breaking changes:** `ReferenceClause`, `UniqueTableConstraint`, `PrimaryKeyTableConstraint` and `ForeignKeyTableConstraint` gain the fields above; `columnList` no longer refuses `PERIOD` and `WITHOUT OVERLAPS` (the key codecs use `markedColumnList`); `ForeignKeyReference` gains `onDeleteColumns` and `period`; the `set-null-columns` out-of-scope fixture and the `PERIOD`, `WITHOUT OVERLAPS` and column-list rejections are removed.
+
+## ADD UNIQUE | PRIMARY KEY USING INDEX (ADR 0056 Decision 10.3, PGT-05-7)
+
+PGT-05-7. `ADD [CONSTRAINT name] { UNIQUE | PRIMARY KEY } USING INDEX index [deferrability]` (`gram.y`: `ExistingIndex`; `transformIndexConstraint`, `parse_utilcmd.c`). Checked natively on PostgreSQL 18.7.
+
+**Parse.** One action, `AlterTableAddConstraintUsingIndex` (`_tag: "AddConstraintUsingIndex"`, `key: "Unique" | "PrimaryKey"`, `name?`, `index`, `Deferrability`), read in `codecs/alter-table.ts`. The index name is unqualified. `NOT VALID`, `NO INHERIT`, `[NOT] ENFORCED`, `INCLUDE`, `WITH`, `NULLS NOT DISTINCT` and `NOT DEFERRABLE INITIALLY DEFERRED` are parse errors (PostgreSQL refuses them with 42601 or 0A000).
+
+**Replay** (`addKeyUsingIndex`, `model/alterations.ts`). The plain index leaves the model and the constraint takes its place, named after `name`, else after the index (no rename when they are equal). `include`, `parameters`, `tablespace`, `dependsOn` and `nulls` come from the index's options; deferrability is the action's (`INITIALLY DEFERRED` implies `DEFERRABLE`, and the key has the recheck trigger in origin mode like any deferrable key). `clusterOn` and `replicaIdentity` follow the rename. A `PRIMARY KEY` makes its columns NOT NULL as the model of any primary key does (no NOT NULL entry is added; one that exists is kept). Refusals, in PostgreSQL's order, with its message and `IncompatibleChange` unless named:
+
+- missing index (`UndeclaredIndex`, 42704); a relation that is not an index (42809);
+- an index of another table (55000, `index "i" does not belong to table "t"`); an index of a constraint, exclusion included (55000, already associated);
+- not unique, expressions, partial (42809); a column with a descending order, `NULLS FIRST`, an operator class that is not the default or a collation other than the column's (42809, "does not have default sorting behavior"); the default written out is accepted;
+- a constraint name that a relation has (42P07, `RelationNameCollision`); a second primary key (42P16);
+- a primary key over a `NOT VALID` or `NO INHERIT` NOT NULL (55000).
+  "Is not valid" and "is a deferrable index" cannot arise: the model holds no invalid index, and a deferrable index belongs to a constraint already. An index with a comment is refused (`index "i" has a comment, which the model cannot keep on the index of a constraint`): PostgreSQL keeps the comment on the index, which the model cannot hold for the index of a key (`COMMENT ON INDEX` of one is refused too). `ADD … USING INDEX` on a partitioned table is refused (PGT-08-2, [Partitions](#partitions-adr-0056-decisions-5-and-6-pgt-08)).
+
+**Costs** (`data-flow-costs.ts`). `ACCESS EXCLUSIVE` on the table; no index build and no uniqueness scan (the index exists); a `PRIMARY KEY` over a column that is not NOT NULL (valid) or identity scans for NOT NULL.
+
+**Generate.** Nothing is written for the form: the model holds an ordinary constraint (`CONSTRAINT k UNIQUE (a) …`), and a table that uses no key adoption generates what it did.
+
+**Native checks** (`tests/native/using-index.ts`): 18 forms replayed, written back and compared with the catalog snapshot (constraints, index names, NOT NULL, clustering, replica identity, tablespace); 17 refusals with PostgreSQL's SQLSTATE and message; the grammar errors. `tests/using-index.test.ts` covers the rest without a server.
+
+**Breaking changes:** `AlterTableStatementAction` gains `AddConstraintUsingIndex`; the `USING INDEX` rejection of `ADD UNIQUE | PRIMARY KEY` is removed.
+
+## Inheritance (ADR 0056 Decisions 4, 6 and 9, PGT-07)
+
+| Key or entry          | Where                                               | Value                                                  | Absent when                                 |
+| --------------------- | --------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------- |
+| `postgresql:inherits` | table option                                        | list of `{ name, schema }` in `INHERITS` order         | no parent                                   |
+| `Inherited`           | column entry, after `Options`                       | `count` (at least 1), `local: true` when also declared | local-only column                           |
+| `inherited`           | `Constraint.properties` of `CHECK`, `NotNull` entry | integer, at least 1                                    | declared by the table only                  |
+| `local`               | same                                                | `true`                                                 | not inherited, or not declared by the table |
+
+[ADR 0056](../../docs/adr/0056-postgresql-tables.md) Decisions 4.6, 4.7 and 6.7 define these keys. PGT-07-2 does parse, replay and write-back below, PGT-07-3 the recursion of `ALTER TABLE`; the other PGT-07 tasks record reads, writes, the driver and `generate` below.
+
+**Parse.** `CreateTable.inherits?` is a list of `QualifiedName`, present exactly when written, read right after the element list and before `PARTITION BY`, `USING`, `WITH`, `ON COMMIT` and `TABLESPACE` (`readInherits`, `codecs/create-table/create-table.ts`; the temporary form reads it too and replay refuses it). `ALTER TABLE` gains `Inherit { parent }` and `NoInherit { parent }`, pass 11 (`AT_PASS_MISC`, `model/alter-order.ts`). The language service resolves, highlights and completes the parents as other table references.
+
+**Replay** (`model/inheritance.ts`; `database.ts`, `model/alterations.ts`). `mergedWithParents` merges as `MergeAttributes` does (checked natively, `tests/native/inheritance.ts`). The child's columns are the parents' in `INHERITS` order merged by name, then its own that merged with none. Merging needs equal types (typmod included) and collations. `NOT NULL` is the union: an entry the child declares keeps its name and counts the parents' (`inherited`, `local: true`); otherwise the entry takes the name the parent has (`p_a_not_null`, also for a primary key or identity column of the parent). A `DEFAULT` the child declares wins; two parents' defaults must be equal. A generated parent column is the child's (the child may repeat it, not give it a default or an identity); a child generation on a plain column is refused. Identity is not inherited. `Storage` and `Compression` entries are the parent's (two parents must agree). `Statistics` and `Options` are not inherited. A `CHECK` keeps the parent's name; a same-named one of the child with the same expression merges, another expression is refused; the same expression under another name does not merge. `NO INHERIT` constraints, keys, indexes and foreign keys are not inherited; a `NOT ENFORCED` check stays so, a `NOT VALID` one is valid in the child. `attachedToParent` (`INHERIT`) requires each parent column (same type and collation, generated alike, `NOT NULL` where the parent has it) and each inheritable `CHECK` (same name and expression) and counts the parent; the child keeps its column order. `detachedFromParent` (`NO INHERIT`) lowers the counts; one that reaches 0 loses the `Inherited` entry or the `inherited` and `local` keys. PostgreSQL keeps the `inhseqno` of the parents that stay, so the native snapshot compares the rank. `INHERIT` is refused for a parent that is a view (`ALTER action INHERIT cannot be performed on relation`, `WrongObjectKind`), `NO INHERIT` of anything that is no parent says `relation "p" is not a parent of relation "c"`. A missing parent is `UndeclaredTable`, an external table may be a parent, and a temporary parent is refused as PostgreSQL does; `CREATE TEMPORARY TABLE … INHERITS` is `UnsupportedTemporaryTable`. `RENAME TO` and `SET SCHEMA` of a parent rewrite the entry of each child (`carry`); `IF NOT EXISTS` compares the whole model, parents included.
+
+**`ALTER TABLE` on a parent** (`database.ts` `refusedByInheritance` and `descend`, `model/inheritance.ts`, `reachedTables` in `model/alter-order.ts`). Each action applies to the named table first, then to the descendants as PostgreSQL 18 does (checked natively, one case per row). `ONLY` stops the recursion; `name *` is the default. A refusal on any table refuses the whole statement. Adding or dropping a column or constraint goes one level at a time, as `ATExecAddColumn`, `ATExecDropColumn` and `dropconstraint_internal` do: a child that lacks the column gets it (`count` 1) and its own children are visited; one that has it counts one parent more, keeps `local`, needs the parent's type and collation, and passes on only the constraints it lacked. A drop lowers the count; the child column or constraint goes at 0 when it is not local, and with `ONLY` it stays as the child's own (`count` − 1, `local: true`). A diamond counts each path. A dropped column leaves the inherited `CHECK` and `NOT NULL` of a child that keeps the column untouched, as PostgreSQL does. The actions that go to every descendant once (type, default, storage, statistics, expressions, renames) run as the same action `ONLY` on each descendant.
+
+| Action                                                                                                                                                                                                                                   | Without `ONLY`                                                        | With `ONLY`                                                                           | On a child, for what it inherits                                    |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| `ADD COLUMN`                                                                                                                                                                                                                             | each descendant gets it or merges (type, collation); identity refused | refused (`column must be added to child tables too`), unless `IF NOT EXISTS` finds it | allowed, goes down                                                  |
+| `DROP COLUMN`                                                                                                                                                                                                                            | child column goes at count 0 unless local                             | children's column becomes local                                                       | refused (`cannot drop inherited column`)                            |
+| `ADD CHECK`, `ADD NOT NULL`                                                                                                                                                                                                              | each descendant gets it or merges by name                             | refused unless `NO INHERIT`                                                           | allowed                                                             |
+| `ADD PRIMARY KEY`                                                                                                                                                                                                                        | children's key columns get `NOT NULL`                                 | same; refused when a child column is nullable                                         | allowed                                                             |
+| `DROP CONSTRAINT`, `DROP NOT NULL`                                                                                                                                                                                                       | goes at count 0 unless local                                          | children's constraint becomes local                                                   | refused (`cannot drop inherited constraint`)                        |
+| `SET NOT NULL`                                                                                                                                                                                                                           | each descendant gets it                                               | parent's constraint is `NO INHERIT` when it has children                              | allowed                                                             |
+| `ALTER COLUMN TYPE`                                                                                                                                                                                                                      | every descendant                                                      | refused (`type of inherited column … must be changed in child tables too`)            | refused (`cannot alter inherited column`)                           |
+| `SET` / `DROP DEFAULT`, `SET STORAGE`, `SET STATISTICS`, `SET EXPRESSION`                                                                                                                                                                | every descendant                                                      | named table only                                                                      | allowed, goes down                                                  |
+| `DROP EXPRESSION`                                                                                                                                                                                                                        | every descendant                                                      | refused (`ALTER TABLE / DROP EXPRESSION must be applied to child tables too`)         | refused (`cannot drop generation expression from inherited column`) |
+| `RENAME COLUMN`, `RENAME CONSTRAINT`                                                                                                                                                                                                     | every descendant                                                      | refused (`… must be renamed in child tables too`)                                     | refused (`cannot rename inherited …`)                               |
+| `VALIDATE CONSTRAINT`                                                                                                                                                                                                                    | every descendant                                                      | refused while the constraint is not valid                                             | allowed                                                             |
+| `ALTER CONSTRAINT … [NO] INHERIT` (`NOT NULL`)                                                                                                                                                                                           | children's constraint counts one parent less (local) or gets it       | same                                                                                  | refused (`cannot alter inherited constraint`)                       |
+| `SET COMPRESSION`, column `SET (…)`, identity actions, `SET` / `RESET (…)`, `SET LOGGED` / `UNLOGGED`, access method, tablespace, owner, row security, replica identity, `CLUSTER`, triggers, `UNIQUE`, `EXCLUDE`, foreign keys, indexes | named table only                                                      | named table only                                                                      | allowed                                                             |
+
+Data flow: an action that changes descendants gives its structure steps for each of them (`ColumnAdded` only where the column is new, `ColumnDropped` only where it goes, `ColumnConverted`, `ColumnRenamed`, `ColumnRecomputed`, `ColumnMaterialized`), and costs the lock and rewrite the same action takes on it (`reachedTables`, `structureSteps`, `structureCosts`). Tables without children behave as before.
+
+**Reads** (PGT-07-4, ADR 0056 Decision 4.3). A table reference without `ONLY` reads the table and every descendant, recursively, in queries, view queries, subqueries, `FROM` / `USING` and `MERGE … USING`; the visible columns are the parent's. `Entry.descends` (`model/scopes.ts`) marks it, `onTable` and `onColumn` (`model/data-resolution.ts`) add each descendant's table and the same-named columns to the reads, and a view read in a data statement reads its query's descendants. In the data flow the source is `Opaque` rows over the parent and each descendant (`fromSources`, `opaqueSource`'s `descends`), and its values are not lowered from the parent's columns. Unchanged: a view that reads a parent depends on the parent only, and foreign-key checks read the referenced table only. Writes are below.
+
+**Writes** (PGT-07-5, ADR 0056 Decision 4.4). `UPDATE`, `DELETE`, the matched `UPDATE` and `DELETE` actions of a `MERGE`, and `TRUNCATE` without `ONLY` write the table and every descendant, as PostgreSQL 18 does (checked natively, `tests/native/inheritance-writes.ts`: one case per write kind with rows in a parent, a child and a grandchild, comparing the rows each table holds with the flows). `INSERT`, `MERGE`'s `NOT MATCHED` insert and any statement with `ONLY` write the named table only. `dataFlow` (`model/data-flow.ts`) gives one flow per table on the statement's snapshot (`writingEach`): each takes its own target, the same columns by name, its `WHERE` filter and its own side writes; a read of the written row is retargeted to that table (the parent's too where the statement also reads the table as a whole: a subquery, `FROM`, `USING` or `MERGE` source). The same-rows rule does not apply between them. A `SET … = DEFAULT` keeps the named table's defaults, as PostgreSQL resolves them there. Row triggers and foreign-key actions fire per table; statement triggers fire for the named table only, except `TRUNCATE`, which fires them for each table it empties (`rowsOnly` in `sideWrites`). The use facts (`resolveDataStatement`) list each descendant among the tables and columns written, and the reads of the written table's columns are read in each descendant. `truncatedTables` adds the descendants of a listed table unless `ONLY`, then follows the foreign keys: `RESTRICT` refuses on a table that references a descendant, `CASCADE` empties the referencing table alone, not its own children. A data-modifying CTE on a parent has a flow per table and, read, an `Opaque` source (`carriedWrite` keeps `ONLY` on its target, so the read of the parent without `ONLY` is the `UNION ALL` of Decision 4.3). A write through an automatically updatable view takes `ONLY` from the view's own reference to its base relation (`onBase`), not from the statement. Locks and scans are per flow, so each written table has its own.
+
+**Drop** (`dropTables`). A parent with a child outside the list is `DependentObject` naming it (`table s.c depends on table s.p`, PostgreSQL's detail); a list that holds the parent and its children drops them together; `CASCADE` drops every descendant with its own views, foreign keys and owned sequences. Data flow: `TableDropped` for each dropped table, the descendants after the table (`structureSteps`); `CREATE TABLE … INHERITS` is `TableCreated` with the merged columns and their defaults.
+
+**Write back** (`declaredPart`, `parentsFirst`, `tableSyntax`). A child is written `CREATE TABLE c (<local columns and constraints>) INHERITS (…)` after its parents. A column with `Inherited` and `local` is written as a local column; an inherited-only column, `NOT NULL` or `CHECK` is not written. The round-trip check refuses a child whose column order only `INHERIT` or `NO INHERIT` can give (`EncodeError`), as PostgreSQL's `CREATE TABLE` cannot produce it.
+
+**Generate** (PGT-07-7, ADR 0056 Decisions 6.1, 6.3, 6.5 and 6.7; `migration/inheritance.ts`, called first by `lowerMigration`). Lowering reads each table's declared part (`declaredPart`, without the `postgresql:inherits` option for a kept table), so a column, `NOT NULL` or `CHECK` that the parents alone give produces no statement on the child, and the procedures' changes are filtered to match (`declaredChanges`: a child's type change follows its parent's and is not written). A new child keeps the option and is written `CREATE TABLE … INHERITS (…)` with its local part. For a kept table whose parents change, `planInheritance` compares the parent lists after the table renames and finds the first position k that differs, moved earlier to the first parent that gives a column or constraint the target marks local and the source marks inherited. It writes `NO INHERIT` for each source parent from k on before phase 4, so no change recurses to it and a dropped parent can go in phase 7, and `INHERIT` for each desired parent from k on after phase 11, when the child holds what the parents require (added as local columns and constraints) and a new parent exists. The marks that remain are computed (`detachedFromParent` of the source, then the columns and constraints that `INHERIT` requires, added local) and compared with the target's `local` per column, `CHECK` and `NOT NULL`; a difference is `UnsupportedTableOption` naming the table, the column or constraint and the property `local`. A column order that PostgreSQL cannot give (an inherited column added before a child's own) is `UnsupportedColumnPosition`. When a kept child's own additions and its parent's changes meet (`childFirst`), the tables are processed children first so that the child's column is added before the parent's and PostgreSQL merges them; otherwise parents come first, so that a parent's drop precedes the child's drop of the column that stays local. A schema without inheritance skips all of this (`planInheritance` returns nothing). Fixtures: `tests/fixtures/migrations/inherits-*` (new parent and child, parent `ADD COLUMN` and `CHECK` through two levels, `INHERIT` with the child's missing column added first, `NO INHERIT`, renamed parent, dropped parent with a kept child), applied natively up and down. Not covered: the catalog fingerprint of the driver does not read `pg_inherits`, so a change of parents alone does not show in it (the `inherits-detach` fixture also adds a column for the fingerprint test); removal and type-change questions that core asks of a child's inherited column are not filtered. `canonicalDatabaseSchema` keeps the keys.
+
+**Native checks** (`tests/native/inheritance.ts`, PostgreSQL 18.7): 39 forms, and 55 more for `ALTER TABLE` on a parent (the forms whose column order only `INHERIT` or `NO INHERIT` can give are not written back), replayed and compared with the `pg_inherits` rank, `attislocal`, `attinhcount`, `conislocal` and `coninhcount` of the catalog snapshot (`tests/native/catalog.ts`), and written back where the order allows; 40 refusals, and 26 more for `ALTER TABLE`, with PostgreSQL's message. `tests/inheritance.test.ts` covers the rest without a server, among them the language service, `generate` and the semantic columns of a child.
+
+**Breaking changes:** `CreateTable` gains `inherits` (and the temporary form); `AlterTableStatementAction` gains `Inherit` and `NoInherit`; `isLeadingKind` includes `Inherited`; `knownKeys` includes `postgresql:inherits`; `dropTables` takes the listed keys and expands them; the `INHERITS` rejection and the fixture `rejected/out-of-scope/inherits.sql` are removed; the native catalog snapshot gains `local` and `inheritCount` on columns and constraints and the `inherits` query.
+
+## Partitions (ADR 0056 Decisions 5 and 6, PGT-08)
+
+| Key or entry                                      | Where                           | Value                                                                                                  | Absent when     |
+| ------------------------------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------ | --------------- |
+| `postgresql:partitionBy`                          | table option                    | `{ strategy, key: [index-term shape] }`                                                                | not partitioned |
+| `postgresql:partitionOf`                          | table option                    | `{ name, schema, bound }`, bound `"default"` \| `{ in }` \| `{ from, to }` \| `{ modulus, remainder }` | not a partition |
+| `postgresql:attachedTo`                           | index option                    | `{ name, schema }` of the parent index                                                                 | not attached    |
+| `inherited` (constraints) / `Inherited` (columns) | as in Inheritance               | `count` / `inherited` 1, no `local` on a partition                                                     | —               |
+| `inherited: true`                                 | trigger `definition` of a clone | `true`                                                                                                 | not a clone     |
+
+[ADR 0056](../../docs/adr/0056-postgresql-tables.md) Decisions 5.7 to 5.11 define these keys; the PGT-08 tasks record parse, replay, data flow, driver and `generate` below.
+
+### Partitioned tables (PGT-08-2)
+
+**Parse.** `CreateTable.partitionBy?` is `{ strategy: "range" | "list" | "hash", key: PartitionKeyElement[] }`, present exactly when written. An element is a column, a function call or a parenthesized expression, then optional `COLLATE` and an operator class (`codecs/create-table/types.ts`; the elements are read by the index term rule, which refuses `ASC`, `DESC`, `NULLS` and class parameters, as PostgreSQL's `part_elem` does). The shared trailing-clause reader (`readTrailing`) reads it after `INHERITS` and before `USING`, `WITH`, `ON COMMIT` and `TABLESPACE`; the temporary and typed forms take it too. Printed `PARTITION BY RANGE (a, (b + 1), c COLLATE "C" text_pattern_ops)`. The `PartitionBy` node is what the language service reads: a bare column is a use of a column of the table being created (resolved, renamed and completed as a constraint's), the rest of the key is reported as an index's expressions are.
+
+**Replay** (`model/partitioning.ts`; `newTableOptions` in `database.ts`, for `CREATE TABLE` and the temporary form). `postgresql:partitionBy` is `{ strategy, key: [index term] }` (ADR 0056 Decision 5.7): each term is an `indexTermModel` with the method `btree` (`hash` for `HASH`); a `collation` equal to the column's own and an operator class that is the default are absent. It is the last of `knownKeys` in clause order. `RENAME COLUMN` rewrites the key (`rewriteTable`). Checked in this order, natively (`tests/native/partitioned-tables.ts`, cases in `tests/fixtures/partitioned-cases.ts`, which the unit test shares):
+
+| Refusal                                                                               | Message of PostgreSQL 18                                                                                                       | Code                 |
+| ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | -------------------- |
+| `INHERITS` with `PARTITION BY`                                                        | `cannot create partitioned table as inheritance child`                                                                         | `IncompatibleChange` |
+| `UNLOGGED`                                                                            | `partitioned tables cannot be unlogged`                                                                                        | `IncompatibleChange` |
+| `TABLESPACE pg_default`                                                               | `cannot specify default tablespace for partitioned relations`                                                                  | `IncompatibleChange` |
+| `WITH (…)` with a parameter that is not `toast.`                                      | `cannot specify storage parameters for a partitioned table`                                                                    | `IncompatibleChange` |
+| `LIST` with several elements                                                          | `cannot use "list" partition strategy with more than one column`                                                               | `IncompatibleChange` |
+| a missing column                                                                      | `column "c" named in partition key does not exist` (`column "c" does not exist` in an expression)                              | `UndeclaredColumn`   |
+| a system column                                                                       | `cannot use system column "xmin" in partition key`                                                                             | `IncompatibleChange` |
+| a generated column, also read by an expression                                        | `cannot use generated column in partition key`                                                                                 | `IncompatibleChange` |
+| an expression that reads no column                                                    | `cannot use constant expression as partition key`                                                                              | `IncompatibleChange` |
+| a function that is not `IMMUTABLE`                                                    | `functions in partition key expression must be marked IMMUTABLE`                                                               | `IncompatibleChange` |
+| a collation on a type that has none                                                   | `collations are not supported by type integer`                                                                                 | `IncompatibleChange` |
+| an operator class that the method or the type does not take                           | `operator class "x" does not exist for access method "btree"`, `… does not accept data type integer`                           | `IncompatibleChange` |
+| a type with no default class                                                          | `data type json has no default operator class for access method "hash"`                                                        | `IncompatibleChange` |
+| `PRIMARY KEY`, `UNIQUE`, `EXCLUDE` that lacks a key column, or with another collation | `unique constraint on partitioned table must include all partitioning columns`                                                 | `IncompatibleChange` |
+| the same, where the key has an expression before the missing column is found          | `unsupported UNIQUE constraint with partition key definition` (`PRIMARY KEY`, `EXCLUDE`)                                       | `IncompatibleChange` |
+| `EXCLUDE` on a key column with an operator other than `=`                             | `cannot match partition key to index on column "r" using non-equal operator "&&"`                                              | `IncompatibleChange` |
+| a `NO INHERIT` `CHECK` or `NOT NULL`                                                  | `cannot add NO INHERIT constraint to partitioned table "t"`, `not-null constraints on partitioned tables cannot be NO INHERIT` | `IncompatibleChange` |
+| `ADD … USING INDEX`                                                                   | `ALTER TABLE / ADD CONSTRAINT USING INDEX is not supported on partitioned tables`                                              | `IncompatibleChange` |
+| `DROP COLUMN`, `ALTER COLUMN TYPE` of a key column (also one an expression reads)     | `cannot drop column "a" because it is part of the partition key of relation "t"` (`alter`)                                     | `IncompatibleChange` |
+| `SET LOGGED`, `SET UNLOGGED`                                                          | `ALTER action SET LOGGED cannot be performed on relation "t"`                                                                  | `WrongObjectKind`    |
+| `SET (…)` with a parameter that is not `toast.`                                       | `cannot specify storage parameters for a partitioned table`                                                                    | `IncompatibleChange` |
+| `CLUSTER ON`, `SET WITHOUT CLUSTER`                                                   | `cannot mark index clustered in partitioned table`                                                                             | `IncompatibleChange` |
+| `INHERIT` of a partitioned table                                                      | `cannot change inheritance of partitioned table`                                                                               | `IncompatibleChange` |
+| `INHERITS`, `INHERIT` of a partitioned parent                                         | `cannot inherit from partitioned table "p"`                                                                                    | `IncompatibleChange` |
+| `NO INHERIT` of a partitioned parent                                                  | `relation "t" is not a partition of relation "p"`                                                                              | `IncompatibleChange` |
+
+Key constraints (`keyedConstraintProblem`) go through the key elements in order, as `DefineIndex` does: an element that is an expression refuses at once; a column must be an index column of the constraint with the key's collation (the column's own when none is written; an operator class does not count, as PostgreSQL accepts `text_pattern_ops` against `text_ops`). Constraints copied by `LIKE … INCLUDING INDEXES` into a partitioned table are checked as well. Accepted as PostgreSQL accepts them: `USING`, `SET ACCESS METHOD`, `SET TABLESPACE` of a tablespace other than `pg_default`, `REPLICA IDENTITY`, row security, deferrable keys, a key column that is an identity column, a temporary partitioned table. `toast.` parameters are validated in `CREATE TABLE` and have no effect on a table without a TOAST table, so they are not stored and `SET` or `RESET` of them changes nothing (`ALTER` does not validate their names, as PostgreSQL does not).
+
+Known limits. A declared function that is not `IMMUTABLE` is refused although PostgreSQL inlines and accepts a simple one (as for an index expression); the built-in functions that are not immutable are a list (`notImmutableBuiltins`). A collation is not checked against a server's. PostgreSQL stores `heap` as the access method of a partitioned table that names it and none for one that does not, which the model cannot tell apart (`heap` is absent, Decision 2.1): written back, a table that said `USING heap` loses it. An `EXCLUDE` that does not use `btree`, `hash` or `gist` is not checked for the access method rule.
+
+**Write-back and generate.** `tableSyntax` writes `PARTITION BY` after the columns and constraints (`partitionBySyntax`, which refuses a malformed option with `EncodeError`); a new partitioned table is written in `CREATE TABLE`, with its key, by `lowerMigration`. A kept table whose strategy or key changes, a table that becomes partitioned or stops being, is `UnsupportedTableOption`: `Table s.t changes its partition key (property postgresql:partitionBy), which PostgreSQL cannot do in place; re-create the table and migrate its data` (`partitionDiagnostics`, `migration/lower.ts`; the messages for the strategy, `becomes partitioned`, `stops being partitioned`). Fixture: `tests/fixtures/migrations-driver-pending/partitioned-new-table` (a range, a hash and a list-by-expression table), applied natively up and down; it is "driver-pending" because the driver's `inspect` does not read partitioned tables yet.
+
+**Native snapshot.** `tests/native/catalog.ts` reads `pg_partitioned_table` (`partitioned`: strategy, key columns, expressions, collations, operator classes); each form of the key is replayed, written back and compared with PostgreSQL's catalog.
+
+**Data flow.** `CREATE TABLE … PARTITION BY` is `TableCreated`; data statements on a partitioned table are unchanged until PGT-08-8.
+
+**Breaking changes:** `CreateTable` gains `partitionBy` (the temporary form too); `CreateTableRules` gains `indexTerm`; `knownKeys` includes `postgresql:partitionBy`; `CallPosition` gains `partition key`; the `PARTITION BY` rejection and the fixture `rejected/out-of-scope/partition-by.sql` are removed; `catalogSnapshot` gains `partitioned`.
+
+### Partitions: PARTITION OF (PGT-08-3)
+
+**Parse.** `CreateTable.partitionOf?` is `{ parent: { name, schema? }, bound: PartitionBound }`, present exactly when written, in `CREATE [TEMP | UNLOGGED] TABLE [IF NOT EXISTS] name PARTITION OF parent [( element, … )] bound [PARTITION BY …] [USING …] [WITH (…)] [ON COMMIT …] [TABLESPACE …]` (also `WITHOUT OIDS`). The elements are those of a typed table: table constraints and `ColumnOptions` (`name [WITH OPTIONS] constraint …`), never a column type or `LIKE`; the list is never empty. `INHERITS` is not read after a partition's bound, as PostgreSQL's grammar does not take it. `PartitionBound` (`codecs/create-table/partition-bound.ts`, one codec that `ATTACH PARTITION` reuses) is `In { values }`, `Range { from, to }` (a datum is an expression, `MinValue` or `MaxValue`), `Hash { modulus, remainder }` (read in either order, printed `MODULUS m, REMAINDER r`; unsigned, at most 2^31 − 1) or `Default`. A subquery in a bound does not parse. The parent is a table reference of the language service (resolved, highlighted, completed: `wordTails` repairs `PARTITION OF par`).
+
+**Replay** (`model/partitions.ts`; `partitionParent`, `partitionedFrom`, `createTable` and `createTemporaryTable` in `database.ts`, `tableModel` for the elements). In order, each refusal of PostgreSQL 18 with its message (checked natively, `tests/native/partitions.ts`, cases in `tests/fixtures/partition-of-cases.ts`, which the unit test shares; the rows are in ADR 0056's refusals table):
+
+1. The parent must exist (`UndeclaredTable`), be a table (`WrongObjectKind`) and be partitioned (`WrongObjectKind`, `"p" is not partitioned`), and be as temporary as the partition (`IncompatibleChange`, Decision 5.10). An external table is not partitioned.
+2. `tableModel` reads each `ColumnOptions` as a column of the parent's type and collation. A name the parent lacks is `UndeclaredColumn`, a name twice `DuplicateColumn`, an identity `IncompatibleChange`. A table-level `NOT NULL` on an inherited column adds the column.
+3. The bound is checked and the columns are merged (`mergedWithPartitionParent` over `mergedWithParents`, so the merge of inheritance is the one copy). The marks are PostgreSQL's: every column is `Inherited` with `count` 1 and no `local` (`attislocal` is false on a partition); the parent's `CHECK` and `NOT NULL` come with `inherited: 1`; a `NOT NULL` the partition declares over the parent's keeps `inherited: 1, local: true`; a `CHECK` of the parent's name and expression merges with `inherited: 1` and no `local` (unlike inheritance); a `NO INHERIT` one of that name is refused. A default, `NOT NULL` or `CHECK` of the elements is the partition's own; a generation of its own is accepted on a generated parent column and a default is not. The parent's keys and indexes are cloned ("Partitions: indexes and keys"); its foreign keys and triggers are not cloned (below).
+4. The key and the properties of a `PARTITION BY` clause are checked on the merged columns (Partitioned tables above), so a sub-partition keys on the parent's columns. `USING`, `WITH`, `TABLESPACE`, `UNLOGGED` and `WITHOUT OIDS` are the partition's own table properties, accepted as PostgreSQL accepts them on a table (`UNLOGGED` on a permanent parent too); `ON COMMIT` on a permanent partition is `InvalidTemporaryTable`.
+5. `IF NOT EXISTS` over an existing name compares the whole model and checks no bound.
+
+`postgresql:partitionOf` is `{ name, schema, bound }`. A partitioned partition holds it and `postgresql:partitionBy`. `RENAME TO` and `SET SCHEMA` of a parent rewrite the link of each partition (`withRenamedPartitionParent`, in `carry`).
+
+**Bound checks** (`partitionBoundModel`, in the order of `transformPartitionBound` and `check_new_partition_bound`). Strategy of the bound against the parent's; `DEFAULT` of a hash parent; for a range, the datum count (`FROM`, then `TO`), then `MINVALUE` / `MAXVALUE` order and `NULL` per side; for a hash bound, modulus above zero and remainder below it. A column in a datum is refused (`MINVALUE` in a list bound is read as a column). Then the stored text of each datum, as `pg_get_expr(relpartbound)` prints it:
+
+| Key column                                        | Literal                                                 | Stored                                                                                         | Refusal                                                                                                                                                                        |
+| ------------------------------------------------- | ------------------------------------------------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `integer`                                         | `5`, `'7'`, `' 8 '`, `2.5`, `1e2`                       | `5`, `7`, `8`, `3`, `100`; negative values quoted (`'-5'`); decimals round half away from zero | a string that is no integer, `integer out of range`, `value "x" is out of range for type integer`, a boolean (`specified value cannot be cast to type integer for column "a"`) |
+| `smallint`, `bigint`                              | as above                                                | always quoted (`'6'`)                                                                          | the same with the type's name                                                                                                                                                  |
+| `text`, `character varying(n)`                    | a string, a number, a boolean                           | `'x'`, `'5'`, `'true'`; quotes doubled                                                         | `value too long for type character varying(n)`                                                                                                                                 |
+| `boolean`                                         | `true`, `false`, a string PostgreSQL reads as a boolean | `true`, `false`                                                                                | `invalid input syntax for type boolean`, a number                                                                                                                              |
+| any other type, an expression key, a call, a cast |                                                         | the print of the expression as written                                                         | none                                                                                                                                                                           |
+
+A list keeps the first of equal values. Overlap is checked among the literals it can compare: list values by equality (`NULL` included), ranges as half-open tuples with `MINVALUE` below and `MAXVALUE` above every value (only integer and boolean columns order), hash bounds by modulus and remainder (the moduli must divide each other first), a second `DEFAULT`. A bound that is not a literal (a call, a cast, a type the model does not coerce, text in a range, numeric, date) is accepted without the checks that need its value, and stays as the print of its expression: PostgreSQL stores the constant it computes, so `inspect` shows another text (known limit, Decision 5.7). Rows that the new partition takes from a `DEFAULT` partition cannot be known and are not checked.
+
+**Temporary.** A temporary partition of a temporary parent is an entry of `temporaries` holding the link (`schema: "pg_temp"`) and the bound, checked against the temporary siblings; `DROP TABLE` of the parent removes the partitions, `ON COMMIT` is the entry's.
+
+**Drop** (`dropTables`, `partitionKeys`). `DROP TABLE` of a partitioned table drops its partitions, recursively and without `CASCADE`, as PostgreSQL does; a view or foreign key that depends on a partition is `DependentObject` without `CASCADE` and goes with `CASCADE`. `DROP TABLE` of a partition alone is allowed. Data flow: `CREATE TABLE … PARTITION OF` is `TableCreated` with the partition's columns and defaults, `DROP TABLE` is a `TableDropped` for the table and one for each partition (temporary ones too).
+
+**Write back** (`partitionDeclaredPart`, `partitionOfSyntax`, `parentsFirst`). A partition is written `CREATE TABLE p PARTITION OF parent [(own elements)] bound [PARTITION BY …] [properties]`, after its parent. The elements are `name WITH OPTIONS constraint …` for each column with something of its own (a default or generation that differs from the parent's, a `NOT NULL` or `CHECK` it declares, other column constraints) and its own table constraints; what the parent gives alone, and the column order, are not written. Datums are parsed back from their stored text. `generate` writes no partition: a model that holds `postgresql:partitionOf`, before or after, is refused with `UnsupportedTableOption` naming the table and the property, until PGT-08-10 (`partitionOfDiagnostics`, `migration/lower.ts`; tested).
+
+**Interim limits** (later tasks of PGT-08): `ALTER TABLE` does not reach partitions, so a column added to a parent is not added to its partitions (PGT-08-5); a data statement on a partitioned table does not read or write its partitions (PGT-08-8); `inspect` and the driver read partitions since PGT-08-9 (libs/postgresql-driver/DEVELOPMENT.md, "Partitions").
+
+**Native snapshot.** `tests/native/catalog.ts` reads `partitions` (`relispartition`, the parent from `pg_inherits`, `pg_get_expr(relpartbound, oid)`). 30 forms are replayed, compared with the catalog (the partitions, `attislocal`, `attinhcount`, `conislocal`, `coninhcount`), written back and applied to a second database; 8 drops are compared with the tables left; 2 temporary trees are accepted; each of the 63 refusals has PostgreSQL's message (`tests/native/partitions.ts`). `tests/partitions.test.ts` covers the rest without a server.
+
+**Breaking changes:** `CreateTable` gains `partitionOf` (the temporary form too); `CreateTableRules` gains `partitionBound`; `CallPosition` gains `partition bound`; `knownKeys` includes `postgresql:partitionOf`; `tableStatements` and `tableSyntax` take the tables by key; `mergedWithParents` refuses a `NO INHERIT` `CHECK` of an inherited name (`constraint "x" conflicts with inherited constraint on relation "c"`, as PostgreSQL does for inheritance too); `parentsFirst` orders a partition after its parent; the `PARTITION OF` rejection and the fixture `rejected/out-of-scope/partition-of.sql` are removed; `catalogSnapshot` gains `partitions`.
+
+### Partitions: ATTACH and DETACH (PGT-08-4)
+
+**Parse.** `ALTER TABLE [IF EXISTS] [ONLY] name ATTACH PARTITION partition bound` is `AttachPartition { partition, bound }` (`bound` is the `PartitionBound` of `PARTITION OF`, one codec) and `DETACH PARTITION partition [CONCURRENTLY | FINALIZE]` is `DetachPartition { partition, mode? }`, `mode` present exactly when written. PostgreSQL's grammar (`partition_cmd`) takes each alone: a comma after it, or one of them after another action, is a parse error (`ALTER TABLE p ADD COLUMN z int, ATTACH PARTITION …` fails at `ATTACH`, as in PostgreSQL). `ONLY` and `*` on the parent are accepted and change nothing, as in PostgreSQL. Pass 11 (`AT_PASS_MISC`, `model/alter-order.ts`). The language service reads `partition` as a table use (resolved, renamed, completed).
+
+**Replay** (`partitionAction` in `database.ts`; `attachedAsPartition`, `detachedPartition`, `withDetachedCheck` in `model/partitions.ts`). `IF EXISTS` on a missing parent has no effect; on a missing partition it still refuses (checked natively). Checks run in PostgreSQL's order (`ATExecAttachPartition`), each with its message (ADR 0056's refusals table, `tests/native/partitions.ts`, cases in `tests/fixtures/partition-attach-cases.ts`, shared with `tests/partition-attach.test.ts`):
+
+1. The parent must be partitioned (`WrongObjectKind`). For `DETACH CONCURRENTLY` a `DEFAULT` partition of the parent is refused first, before the partition is looked up.
+2. The partition must exist and be a table; a temporary one is refused for a permanent parent; `ATTACH` refuses a partition, an inheritance child, an inheritance parent (a partitioned table with partitions attaches), then an identity column, a column the parent lacks, the bound (`partitionBoundModel`, the checks of `PARTITION OF`: so a wrong bound is reported before a missing column or another type), a circular link, and last the merge `attachedToParent` does for `INHERIT`: missing column, type, collation, generated or not, `NOT NULL`, the parent's `CHECK` by name and expression, and a `NO INHERIT` `CHECK` of the parent's name (`constraint "pc" conflicts with non-inherited constraint on child table "c"`).
+3. `DETACH`: the table must be a partition of that parent.
+
+Effect of `ATTACH`: `postgresql:partitionOf` is set (`{ name, schema, bound }`); every column is `Inherited` with `count` 1 and no `local`; the parent's `CHECK` and `NOT NULL` get `inherited: 1` and no `local`, the table's own constraints stay as they are; the table keeps its column order, its constraint names (a `NOT NULL` keeps the table's own name, unlike `PARTITION OF`, which takes the parent's) and its defaults. Effect of `DETACH`: the link is removed; `detachedFromParent` (the `NO INHERIT` of inheritance) makes the columns and constraints local. `PARTITION OF` written back from an attached table is not the same table (column order, constraint names, defaults), which the write-back refuses with its usual "values that PostgreSQL does not represent as given" when it would differ; `generate` waits for PGT-08-10.
+
+`CONCURRENTLY` and `FINALIZE` leave a `CHECK` on the table, which PostgreSQL adds in the step that completes the detach (`DetachAddConstraintIfNeeded`, checked natively): the partition constraint, from the bound of the partition after the bounds of its ancestors (`partitionQual`). Name: the derived name of a `CHECK` (`<table>_<column>_check`, `<table>_check` over several columns), with a number when taken (`c_a_check1`); none when the table already has the same expression. A list gives `key IS NOT NULL AND key = v` (`= ANY (v::type[])` for several, `key IS NULL OR …` with `NULL`, `key` and `NOT key` for a boolean), a range gives `IS NOT NULL` of every key column, the equal leading datums, then the lower and upper arms as PostgreSQL builds them (`>=` after the last or before `MINVALUE`, `<=` before `MAXVALUE`); a hash partition gets none. `FINALIZE` detaches an attached partition, as ADR 0056 Decision 5.6 says (PostgreSQL refuses it without a pending detach, which replay does not hold), and gives the same `CHECK`. Known limits: a constant of a type the model does not coerce (anything but `smallint`, `integer`, `bigint`, `text`, `character varying`, `boolean`) is the stored bound text cast to the column's type, where PostgreSQL prints its computed constant (`1.50::numeric(5,2)`, a `timestamptz` in the session's zone); a `character varying` key is not cast to `text` as PostgreSQL does; a table whose constraints merely imply the partition constraint gets the `CHECK` here and not in PostgreSQL; the constraint is not copied to the partitions of a partitioned table that is detached (PGT-08-5).
+
+**Not checked** (cannot be known statically): that the rows of the attached table fit the bound (`partition constraint of relation "c" is violated by some row`), and the rows that move out of a `DEFAULT` partition. They are what the `Scan` below stands for.
+
+**Data flow.** `ATTACH` costs a `Scan` with reason `check` on the table and on the parent's `DEFAULT` partition when it has one (ADR 0056 Decision 5.11), and ACCESS EXCLUSIVE locks on both (`pg_locks`, PostgreSQL 18.7: the table, the default partition; the parent takes SHARE UPDATE EXCLUSIVE, below what a cost reports). `DETACH` scans nothing and locks the parent, the partition and the default partition ACCESS EXCLUSIVE; `CONCURRENTLY` takes SHARE UPDATE EXCLUSIVE on the parent (not reported) and ACCESS EXCLUSIVE on the partition when it completes (a second session holding ACCESS SHARE on the partition blocks it, checked natively), so it reports that lock only. No structure step: the tables keep their columns. The driver refuses `CONCURRENTLY` and `FINALIZE` in PGT-08-9, not here.
+
+The foreign keys and row triggers of the parent are cloned at `ATTACH` and dropped or made the table's own at `DETACH` (see "Partitions: foreign keys and triggers").
+
+**Native.** `tests/native/partitions.ts` replays 27 forms (every bound kind, `DEFAULT`, `IF EXISTS`, `ONLY` and `*`, the marks of `attislocal`, `attinhcount`, `conislocal`, `coninhcount`, the `CHECK` of each key shape), writes them back where the write-back can express them and compares the catalog, and checks 31 refusals against PostgreSQL's message. `FINALIZE` has no native form: PostgreSQL refuses it on an attached partition (`cannot complete detaching partition "c"`) and its probe in the coverage report stays blocked by its setup, which writes `pg_inherits` (ADR 0056 Settled question 2). `DETACH … CONCURRENTLY` and `FINALIZE` cannot run in a multi-statement query, so the native cases run statement by statement.
+
+**Breaking changes:** `AlterTableStatementAction` gains `AttachPartition` and `DetachPartition`; `AlterTableRules` gains `partitionBound`; the coverage probes of `ALTER TABLE: partitions` are parsed and modelled (`FINALIZE`: blocked by its setup).
+
+### Partitions: ALTER TABLE (PGT-08-5)
+
+A table's children are its inheritance children plus its partitions: `treeChildKeys` and `treeDescendantKeys` (`model/inheritance.ts`, over `precedingTables`, which also orders the write-back) feed `refusedByInheritance` and `descend` (`database.ts`) and `reachedTables` (`model/alter-order.ts`). The reads, writes and `DROP` keep `childKeys` and `descendantKeys` (inheritance only): partition reads and writes are a later PGT-08 task. A partition holds the same marks as an inheritance child (`attinhcount`, `conislocal`), so every row of the Inheritance table above holds for a partitioned table and its partitions, checked natively one case per row (`tests/native/partitions.ts`, `tests/fixtures/partition-alter-cases.ts`: a tree `p` > `c` > `d` and `p` > `e`). Only these rows differ:
+
+| Action                                       | On a partitioned table, without `ONLY`                               | On a partitioned table, with `ONLY`                                                     | On a partition                                                                                                       |
+| -------------------------------------------- | -------------------------------------------------------------------- | --------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `ADD COLUMN`                                 | as inheritance                                                       | refused (`column must be added to child tables too`)                                    | refused (`cannot add column to a partition`), also `IF NOT EXISTS`                                                   |
+| `DROP COLUMN`                                | as inheritance                                                       | refused (`cannot drop column from only the partitioned table when partitions exist`)    | refused (`cannot drop inherited column`)                                                                             |
+| `ADD CHECK`, `ADD NOT NULL`                  | as inheritance                                                       | refused, also `NO INHERIT` (`NO INHERIT` is refused on a partitioned table in any case) | own, `NO INHERIT` allowed                                                                                            |
+| `SET NOT NULL`                               | each partition gets it                                               | refused when the column is nullable (`constraint must be added to child tables too`)    | own                                                                                                                  |
+| `DROP NOT NULL`                              | as inheritance                                                       | allowed (the partitions' constraint becomes local)                                      | refused when the parent marks the column (`column "%s" is marked NOT NULL in parent table`), also its own `NOT NULL` |
+| `ALTER CONSTRAINT … NO INHERIT` (`NOT NULL`) | refused (`… on partitioned table … cannot be NO INHERIT`)            | same                                                                                    | refused as for inheritance                                                                                           |
+| `INHERIT`, `NO INHERIT`                      | `INHERIT` refused (`cannot change inheritance of partitioned table`) | same                                                                                    | both refused (`cannot change inheritance of a partition`)                                                            |
+| `SET DEFAULT`                                | every partition                                                      | named table only                                                                        | the partition's own, and its partitions'                                                                             |
+
+`VALIDATE CONSTRAINT` and `ALTER CONSTRAINT` recurse as for inheritance. Storage, tablespace, access method, replica identity, owner and row security apply to the named table only (`ENABLE | DISABLE TRIGGER` follows the clones, see "Partitions: foreign keys and triggers"), and the refusals of "Partitioned tables" (`SET UNLOGGED`, `CLUSTER`, storage parameters) apply to a partitioned table. The refusals are rows of ADR 0056's table (Decision 5.9), with PostgreSQL 18's message each.
+
+Data flow: the structure steps and the locks follow the tree as for inheritance. A partitioned table has no storage, and PostgreSQL's `ATRewriteTables` skips it (PostgreSQL 18 `tablecmds.c`; not run natively here, as the catalog shows no rewrite), so `structureCosts` drops a `Rewrite` or a `Scan` on it and keeps them on the leaf partitions; the lock stays on every table of the tree. The cost of `ATTACH` and `DETACH` is unchanged.
+
+**Known gap:** `ALTER TABLE p SET ACCESS METHOD heap` on a partitioned table stores `heap` in PostgreSQL but the model drops it as the default, so the write-back differs from the catalog; the form is not in the native cases.
+
+**Breaking changes:** `ALTER TABLE` on a partitioned table recurses to its partitions; `NO INHERIT` on a partition is refused with `cannot change inheritance of a partition` instead of `relation … is not a partition of relation …`; `ADD COLUMN` on a partition is refused; a `Rewrite` or `Scan` cost is no longer given for a partitioned table.
+
+### Partitions: indexes and keys (PGT-08-6)
+
+**Parse.** `CreateIndex.only` is `true` exactly when `ON ONLY` was written. `ALTER INDEX [schema.]name ATTACH PARTITION [schema.]index` is `AlterIndexAttach { name, schema?, partition }`, alone in its statement and without `IF EXISTS`, as PostgreSQL's grammar takes it (a `IF EXISTS`, a comma or another action is a parse error, checked natively). The language service has no resolution of index names (none of `DROP INDEX`, `ALTER INDEX` or `COMMENT ON INDEX` has one); it reads the new forms without reporting them.
+
+**Model** (`model/partition-indexes.ts`, pure helpers; `model/partition-index-clones.ts`, their effect on the structure). `postgresql:attachedTo` is the index option `{ name, schema }` of the parent index (the `indexes.ts` option `attachedToOption`). A partitioned index is a plain index of a partitioned table; `ON ONLY` is not stored. Completeness (`indisvalid`) is derived, never stored: `indexIsComplete` is true when every partition has an index attached to it and the index of a partitioned partition is complete too (`keyIsComplete` for keys). The index of a `PRIMARY KEY`, `UNIQUE` or `EXCLUDE` constraint is its constraint; its clone on a partition is a table-level constraint with `inherited: 1` and no `local`, which holds the attachment (a key constraint with `inherited > 0` is always a clone, as the keys never inherit otherwise). A clone has no `name` where the name is the derived one, else the name PostgreSQL gives it after a collision (`derivedKeyName`, `migration/names.ts`, the `pkey`, `key` and `excl` labels with `1`, `2`, … until the name is free). A parent key is matched to its clone by kind and definition (`keyDefinition`: everything but names, storage parameters, tablespace and dependencies).
+
+**Replay.**
+
+- `CREATE INDEX` on a partitioned table, without `ONLY`, adds the index and then `ensureIndex` to each partition, recursively: an unattached index of the partition with the same definition (`sameIndexDefinition`: uniqueness, method, terms, predicate, `INCLUDE`, `NULLS NOT DISTINCT`) is adopted, else an index is built, with the parent's definition, parameters and tablespace (not its statistics or dependencies) and the name `derivedIndexName` gives (collisions with every relation of the schema take `idx1`, `idx2`, …). `ON ONLY` adds the index alone, also on a table that is not partitioned. `CONCURRENTLY` on a partitioned table is refused, `ON ONLY` or not.
+- A partition created (`PARTITION OF`) or attached (`ATTACH`) later gets an index for each parent index, incomplete ones included, and a clone of each key, adopting equal ones (checked natively). `DETACH` keeps both: the indexes lose `postgresql:attachedTo`, the cloned keys lose `inherited` and `local` (the table's own).
+- `ADD PRIMARY KEY | UNIQUE | EXCLUDE` on a partitioned table (and the same in `CREATE TABLE`, once partitions exist) clones the new keys, recursively, unless `ONLY`; an `ONLY` key is cloned onto later partitions only (checked natively). `DROP CONSTRAINT` of a key drops its clones, `ONLY` or not; `DROP CONSTRAINT` of a clone is refused. A clone can be renamed through `ALTER INDEX … RENAME TO` or `RENAME CONSTRAINT`.
+- Every clone onto a partitioned partition is checked as a key of that table (`keyedConstraintProblem`): a key or unique index that lacks a partition column of a sub-partitioned partition refuses the statement, with its message, and leaves nothing (`guarded`).
+- `ALTER INDEX parent ATTACH PARTITION child` (`attachPartitionIndex`, `model/alter-index.ts`; PostgreSQL's `ATExecAttachPartitionIdx`, checked natively) refuses, in order: a parent that is not the index of a partitioned table (`WrongObjectKind`), a child that is missing (`UndeclaredIndex`) or not an index, a child that is no index of a partition of the parent's table, one attached to another index, a second index of the partition for the same parent, and a definition that differs; the message is `cannot attach index "c" as a partition of index "p"`. Attaching again is a no-op. The index of a constraint attaches to the index of a constraint, which makes the child's constraint a clone; a plain index never matches a key's index. Attaching the index of a constraint to a plain index, which PostgreSQL accepts, is refused with `NotModelledYet` (the model holds no such attachment).
+- `DROP INDEX` of an index that is attached to another is refused (`DependentObject`, also with `CASCADE`), unless the parent goes in the same statement; `DROP INDEX` of a parent drops what is attached to it, recursively, without `CASCADE`. `ALTER INDEX … SET (…)` and `RESET (…)` on the index of a partitioned table are refused (`WrongObjectKind`); `RENAME`, `SET TABLESPACE`, `DEPENDS ON EXTENSION` apply to the parent alone, and a rename or `SET SCHEMA` of a parent index moves the attachments with it.
+
+The new refusals are rows of ADR 0056's table. No new diagnostic code.
+
+**Data flow.** `CREATE INDEX` on a partitioned table costs an `IndexBuild` per leaf partition (with the derived name, and a `unique` `Scan` for a unique index) and a `SHARE` lock on every table of the tree; `ON ONLY` locks the parent alone and builds nothing. `ATTACH` and `PARTITION OF` keep the cost of ADR 0056 Decision 5.11 (no `IndexBuild` for the indexes they build). `ALTER INDEX … ATTACH PARTITION` has no row flow.
+
+**Write-back** (`model/partition-index-writing.ts`, `indexWritings`: the one module `generate` reuses in PGT-08-11). Each index of a partitioned tree is written one of two ways. When every partition has exactly one index attached to it, with the name PostgreSQL would derive (simulated in the order of the parent's indexes, against the names of everything that is not attached), the parent's definition, parameters and tablespace, no comment, and no unattached equal index it would adopt, then `CREATE INDEX name ON parent` is written after every table (so that PostgreSQL builds and attaches the partition indexes itself) and the attached indexes are not written. Otherwise the parent index is written `CREATE INDEX name ON ONLY parent`, after every table too (before, PostgreSQL would build an index on each partition that exists later), each partition index is written `CREATE INDEX` in its table's group, and `ALTER INDEX parent ATTACH PARTITION child` follows the parent's statement. The statements of an index that goes after the tables (its comment, statistics and dependencies) follow it. Cloned constraints are never written; the parent's are. The write-back checks that its text reads back as the model; the check compares the indexes of a partitioned table or a partition by name, as the order of a table's indexes is not a property of PostgreSQL's.
+
+**Native.** `tests/native/catalog.ts` reads `indexAttachments` (relkind `I`, `pg_inherits` on indexes, `indisvalid`) and `keyClones` (`conislocal`, `coninhcount`, `conparentid`). `tests/native/partitioned-indexes.ts` replays 33 forms, compares both with the model (completeness included), writes them back where the write-back can express them and applies the text to a second database, and checks 24 refusals against PostgreSQL's message (`tests/fixtures/partitioned-index-cases.ts`, shared with `tests/partitioned-indexes.test.ts`). The probes of `CREATE INDEX … ON ONLY` and `ALTER INDEX … ATTACH PARTITION` are parsed and modelled in the coverage report.
+
+**Known limits.** A detached clone keeps `connoinherit` false in PostgreSQL, which no table's own key has: the write-back of a detached clone differs in that column (not modelled). `ATTACH` of a table whose key constraints are equal but differ in deferrability builds a second key where PostgreSQL may adopt. A clone of a parent index with an unattached index of the same definition on a partition that is itself partitioned adopts it without recursing, as PostgreSQL does.
+
+**Breaking changes:** `CreateIndex` gains `only`; `AlterIndexStatement` gains `AlterIndexAttach`; the `ON ONLY` and `ATTACH PARTITION` rejections and the fixture `rejected/out-of-scope/index-only.sql` are removed; the index option `postgresql:attachedTo`; a key constraint of a partition can hold `inherited: 1`; `catalogSnapshot` gains `indexAttachments` and `keyClones`; `partitionChildren` is exported; `derivedKeyName` is new in `migration/names.ts`; the `ON ONLY` and `ATTACH PARTITION` forms of the coverage report are parsed and modelled.
+
+### Partitions: foreign keys and triggers (PGT-08-7)
+
+ADR 0056 Decisions 5.8 and 8.4, checked natively (`tests/native/partition-clones.ts`, cases in `tests/fixtures/partition-clone-cases.ts`, shared with `tests/partition-clones.test.ts`; PostgreSQL 18.7).
+
+**Model.** Nothing new is stored but the marks and states that exist: a clone is a table-level `ForeignKey` with `inherited: 1`, no `local`, and a `name` where it is not the one derived for its table; a cloned trigger holds `inherited: true` in its `definition`. Two kinds of foreign key clone exist, told apart by `foreignKeySides` (`model/partition-foreign-keys.ts`) from the structure, not by a key: a _referencing clone_ (a partition of the referencing table, from its parent's key: the same shape, i.e. columns, target, referenced columns, match, actions, deferrability and enforcement) has the check triggers only; a _constraint per referenced partition_ (the key's table, a partition of the referenced table, whose parent the key also references) has the action triggers only. A clone holds `checkTriggers` or `actionTriggers` for its side only. A key that cannot be told apart has both sides, the cautious reading. PostgreSQL makes no constraint when both tables are partitioned and the clone and the per-partition constraint would combine (checked natively).
+
+**Replay.** `reconcileForeignKeys` runs after every `CREATE TABLE`, `ALTER TABLE`, `DROP TABLE` and `DROP TRIGGER` that can change a tree, and is idempotent: it adds the clones that are missing (every trigger in `origin` mode), keeps the others with their names and states (`ALTER CONSTRAINT` on the key gives them its deferrability and enforcement), and drops those that no key or partition gives any more. A referencing clone has its parent's name, or `<name>_1`, `_2`, … (the first not taken in the schema) when the partition has a constraint of that name; a constraint per referenced partition is named from the referencing key and such a counter, partitions depth first. `PARTITION OF` refuses an own constraint named as a key it clones (`DuplicateConstraintName`); `ATTACH` adopts an equal foreign key under its own name (not a `NOT VALID` one when the parent's is valid), and a different one stays beside the clone. `DETACH` makes the clones its own (`detachForeignKeys`) with their check state and new action triggers in `origin` mode; the constraints per partition of the detached partition go. Row triggers (`model/partition-trigger-clones.ts`): `CREATE TRIGGER` on a partitioned table, `PARTITION OF` and `ATTACH` clone each row trigger (constraint triggers included, statement triggers never) with the parent's state, recursively; a partition with a trigger of that name refuses the statement (`DuplicateTrigger`, nothing is adopted); `CREATE OR REPLACE` replaces the clones; `DROP TRIGGER` of the parent and `DETACH` drop them (`pruneTriggerClones`). `DROP TRIGGER` of a clone is `DependentObject`, `DROP CONSTRAINT` of a clone `IncompatibleChange`; a clone's foreign key can be renamed on its own and the parent's rename does not reach it (checked natively). `DROP TABLE … CASCADE` of a referenced partition drops the key it comes from and all its clones (`cloneFamily`). A row trigger with a transition table on a partitioned table is `InvalidTrigger`.
+
+**Trigger states.** Without `ONLY`, `ENABLE | DISABLE TRIGGER` follows the link of each trigger it sets to its clones (`descendantTargets`, `model/partition-trigger-states.ts`): user triggers by name, the check triggers of referencing clones, the action triggers of the constraints per partition. A trigger a partition declares, the recheck trigger of a cloned deferrable key and a key of the partition that is not a clone are not reached; `ALL` on a partition sets the check side of its clones and the action side of the constraints that reference it, never its parent's. `ONLY` sets the named table. A clone created later (a partition, a referenced partition, a trigger of a new key) starts in `origin` mode, except a cloned user trigger, which holds its parent's state.
+
+**Data flow.** Side writes and cascades use the partition's own constraints: a delete on a referenced partition fires the cascade of its constraint per partition unless its action side is disabled or replica-only, and a referencing clone adds none (its key's action triggers belong to the key, `noActionSide` in `model/data-flow.ts`). A cloned trigger fires on writes to its partition by its own state.
+
+**Write-back.** Clones are never written (`withoutForeignKeyClones` in `splitTable`, `triggerStatements`, and the partition's declared part); the parent's keys and triggers are. `stateStatements` simulates its statements on a partition tree, a parent first, so that a table is written the states that the `ALL` and name statements on its parent, which reach the clones, left different. `internalSlots` counts a clone's side only. `ENABLE | DISABLE TRIGGER ALL` on a partition tree can write back a state that `UnreproducibleTriggerState` refuses on another table when it mixes modes.
+
+**Native.** `catalogSnapshot` gains `foreignKeyClones` (`conparentid`, `conislocal`, `coninhcount`) and `triggerLinks` (`tgparentid`, `tgenabled`, internal triggers as `table.constraint:check | action`), compared with the model for every form (CREATE, `PARTITION OF`, `ATTACH`, `DETACH`, `ADD CONSTRAINT`, `ENABLE | DISABLE TRIGGER` on parents, partitions, referenced partitions and with `ONLY`) and, where the write-back can express it, after the write-back. A table that was attached is not written as `PARTITION OF` (see "ATTACH and DETACH"), so those forms stay un-written (`false`).
+
+**Known limits.** A detached clone of a key keeps its own `connoinherit` (see "indexes and keys"). `VALIDATE CONSTRAINT` reaches the clones by the existing recursion by name, so a clone renamed on its own is not reached. `ALTER TRIGGER … RENAME` is not parsed, so the parent's rename reaching the clones is not modelled. The order of the partitions of a referenced table, for the counters of its constraints, is the order they were created in, where PostgreSQL's is the order of their bounds.
+
+**Breaking changes:** `ForeignKeyReference` gains `constraint`; `setTriggerState` takes `only` and follows clones; a foreign key of a partitioned table, or one that references a partitioned table, replays with clone constraints (`inherited: 1`) and a cloned row trigger has `definition.inherited: true`; `catalogSnapshot` gains `foreignKeyClones` and `triggerLinks`; `DROP TRIGGER` and `DROP CONSTRAINT` of a clone are refused; `stateStatements` orders the tables of a partition tree parent first.
+
+### Partitions: reads and writes (PGT-08-8)
+
+ADR 0056 Decisions 4.3, 4.4 and 5.4, on the machinery of "Inheritance" (Reads, Writes), checked natively (`tests/native/partition-writes.ts`: one case per write kind on a two-level tree, rows compared with the flows; `tests/partition-writes.test.ts` without a server; PostgreSQL 18.7).
+
+**Tree.** `treeDescendantKeys` (inheritance children and partitions) replaces `descendantKeys` for reads, writes and `TRUNCATE`; `model/partition-tree.ts` adds `writtenKeys` (a partitioned table holds no row: its leaves are written, itself never), `boundColumns` and `treeRelations`, which adds the temporary tables of a tree under `pg_temp` to the structure's relations (they are kept apart), so a temporary tree follows the same rules (Decision 5.10).
+
+**Reads.** A reference without `ONLY` lists every table of the tree among the reads (`onTable`, `onColumn`, `Entry.descends`), and the source of the flow is `Opaque` rows over the leaf partitions (`fromSources`, `leafSources`). `ONLY` on a partitioned table reads the table alone: no rows. A partition read directly is a plain read; a sub-partitioned one reads its leaves.
+
+**Writes.** `INSERT`, `UPDATE`, `DELETE`, the actions of `MERGE` and `TRUNCATE` on a partitioned table give one flow per leaf (`writingEach`, `insertingEach`), each with the leaf as target and the same columns by name. Its rows are `Filtered` by an `OpaqueCondition` that reads the partition key columns of each partitioned ancestor from the named table down (`bounded`), `And`-ed with the statement's own filter; a `Total` or `Filtered` shape only, an `Opaque` or `MayMultiply` one stays. An `UPDATE` (or `MERGE` update) that assigns a column of that key has rows `Opaque` on the flows it may move rows between. `UPDATE` and `DELETE` with `ONLY`, and a `MERGE … ONLY` matched action, write nothing: the flow has `write: "none"`. A `MERGE` insert is routed to the leaves whatever `ONLY` says. A partition named directly is a plain write (no bound); one named sub-partition gives a flow per leaf below it. Statement triggers fire on the named table only (a partitioned table has no row to fire, so `firedTriggers` skips its row triggers: the clones fire on the leaves), and for `TRUNCATE` on every table it empties; row triggers and foreign-key actions fire per leaf through its own clones. The use facts list every table of the tree among the tables written. `TRUNCATE … CASCADE` follows the constraints per referenced partition and the clones of the referencing side. Locks and scans are per flow, as for inheritance. A moved row is not a separate `insert` flow of the target leaf: its `update` flow has `Opaque` rows.
+
+**Refusal.** `TRUNCATE ONLY` of a partitioned table: `cannot truncate only a partitioned table. Do not specify the ONLY keyword, or use TRUNCATE ONLY on the partitions directly.` (`IncompatibleChange`, ADR 0056 Decision 5.9; `truncatedTables`).
+
+**Breaking changes:** a data statement on a partitioned table has flows for its leaf partitions and none for itself; a partitioned table's row triggers no longer fire on it; `TRUNCATE ONLY` of a partitioned table is refused; `keyColumnNames` is exported.
+
+### Partitions: driver (PGT-08-9)
+
+`canonicalDatabaseSchema` reduces the terms of `postgresql:partitionBy` as index terms (`{ column }` or `{ expression: null }`), so a model that `inspect` reads compares with a replayed one. `restoreDefinitions` takes `partitionKeys` (`pg_get_partkeydef`) and puts the expressions back into the key; `schemaParts` places a partition in the part of its parent; the write-back compares the constraints of a partition without their order, and `extract` gives a key clone no name where it is the derived one. The rest is in `libs/postgresql-driver/DEVELOPMENT.md`, "Partitions".
+
+**Breaking changes:** `ExtractDefinitions` gains `partitionKeys`; the canonical model reduces the partition key terms.
+
+### Partitions: generate (PGT-08-10)
+
+ADR 0056 Decisions 6.1, 6.2, 6.4 and 6.5. `planInheritance` (`migration/inheritance.ts`) also plans partitions; a model with none skips it.
+
+- **New partition.** Written `CREATE TABLE … PARTITION OF parent [(own columns and constraints)] bound [PARTITION BY …]` after its parent, with `partitionDeclaredPart` only: inherited columns, `CHECK` and `NOT NULL` and the clones of keys and foreign keys are never written. The lowering sees a created partition without its inherited marks, so derived names do not collide.
+- **Kept partition, same parent and bound.** Its columns are its parent's: `ownPartition` drops the link, the marks, the inherited-only constraints and the clones, and `withColumnsOf` puts it on the target's columns, so the parent's column additions, removals, renames and type changes are not written for it (`ColumnAdded`, `ColumnRemoved`, `ColumnRenamed` and `ColumnOrderChanged` are dropped). What it declares itself (a default, its own `CHECK`) is still written. The parent's change is written on the parent and PostgreSQL recurses.
+- **Changed bound or parent, regular table to partition, partition to regular table.** `DETACH PARTITION` from the old parent before phase 4 (with the `NO INHERIT` list, `InheritancePlan.detach`), the table's own changes as an ordinary table (types no longer follow the parent), then `ATTACH PARTITION … FOR VALUES …` after phase 11 (`InheritancePlan.attach`), so the table is aligned and a new parent exists; a dropped parent goes after the detach. The clones of keys and foreign keys are in neither side, so PostgreSQL's own attach adopts or builds them. A `RowsMayFail` warning names the partition, the parent and the bound. After `ATTACH` the table keeps its columns' order, so a target order that the kept and added columns cannot give is `UnsupportedColumnPosition` (the helper of `INHERIT`, `columnOrderDiagnostics`). A constraint name that differs after attach (a `NOT NULL` named for the parent) is renamed.
+- **Refusals.** A changed strategy or key and a table that becomes partitioned or the reverse stay `UnsupportedTableOption` (PGT-08-2). Trigger clones are not written by `fromDatabaseSchema`; dropping or changing a parent's row trigger on a tree is not covered by a fixture.
+- **Not covered.** The driver's fingerprint does not read bounds, so `partition-rebound` is in `migrations-driver-pending`. A new sub-partition repeats a `WITH OPTIONS DEFAULT` that equals its parent's (harmless).
+
+Tests: `tests/partition-migrations.test.ts`; fixtures `partition-{new-tree,new-partition,attach,detach,parent-add-column}` in `tests/fixtures/migrations` and `partition-rebound` in `migrations-driver-pending`, applied natively up and down.
+
+**Breaking changes:** `InheritancePlan` gains `warnings`; `AlterTableAction` gains `AttachPartition` and `DetachPartition`; `generate` no longer refuses a model with a partition (the `UnsupportedTableOption` of PGT-08-3 is gone); `inheritedOnly` (model/inheritance.ts) is exported and `withoutMarks` (model/partitions.ts) too.
+
+### Partitions: generate, indexes (PGT-08-11)
+
+ADR 0056 Decision 6.6. `lowerMigration` (`migration/lower.ts`) takes the shape of each index from `indexWritings` (`model/partition-index-writing.ts`), the module the write-back uses, run on the full after model; a schema with no partitioned table skips it. `migration/partition-indexes.ts` holds `attachOperation` (`ALTER INDEX … ATTACH PARTITION`, an `AlterIndex` operation) and `AttachedCreate`.
+
+- **New parent index.** `late` (every partition index has the derived name): one `CREATE INDEX … ON parent`; the attached indexes are not written (their `CreateIndex` is removed once the parent's is known). Otherwise `only`: `CREATE INDEX … ON ONLY parent`, a `CREATE INDEX` per partition index, then `ALTER INDEX parent ATTACH PARTITION child` (all `ALTER INDEX` statements come last, so every index exists). In a new tree the same applies in phase 12, parents first.
+- **Kept partition index that becomes attached.** `attachmentChange`: `sameIndexDefinition` no longer compares `postgresql:attachedTo` (it is not part of a definition), so the change is an `ATTACH PARTITION` alone. An index that stops being attached, or moves to another parent, is `UnsupportedTableOption` (PostgreSQL has no statement for it).
+- **Drops and rebuilds.** A `DROP INDEX` of an attached index is not written when its parent index is dropped in the same migration (PostgreSQL drops it); with the parent staying it is `UnsupportedTableOption`. A rebuilt parent index is dropped and created through the parent, its partition indexes included.
+- **New partition of an indexed parent.** PostgreSQL builds the clones with `PARTITION OF`; nothing is written when the index has the name PostgreSQL derives (`hasDerivedName`), else `UnsupportedTableOption`.
+- **Detach and attach.** A re-bound partition keeps its indexes: `detachedIndexes` (`migration/inheritance.ts`) takes `attachedTo` off both sides and drops from the target the attached indexes the table lacks, which `ATTACH` adopts or builds. The clones of keys stay unwritten; a primary key added to a partitioned table is one `ADD CONSTRAINT` on the parent.
+- **Properties.** Statistics targets and dependencies are written per index as for plain indexes; replay refuses `SET (…)` on a partitioned index (PGT-08-6), so a parameter change there is not generated.
+
+Tests: `tests/partition-migrations.test.ts`; fixtures `partition-index-{derived,only,new-tree}` and `partition-primary-key` in `tests/fixtures/migrations`, applied natively up and down. Known limit: a partition re-attached under a parent index whose partition index has a non-derived name gets the derived name from PostgreSQL, which `generate` does not rename.
+
+**Breaking changes:** `MigrationOperation` `AlterIndex` may hold `AlterIndexAttach`; `sameIndexDefinition` ignores `postgresql:attachedTo`; the interim `UnsupportedTableOption` for index clones is gone; `hasDerivedName` is new in `model/partition-index-writing.ts`.
+
+## LIKE (ADR 0056 Decision 10.1, PGT-09)
+
+PGT-09-1 parses and replays `CREATE TABLE … LIKE`; [typed tables](#typed-tables-adr-0056-decision-111-pgt-09) (PGT-09-2) parse and are refused.
+
+**Parse.** `TableLike` (`_tag: "Like"`) is a `TableElement`: `source` is `{ name, schema? }` and `options` the ordered list of `{ include, kind }`, printed `LIKE s INCLUDING ALL EXCLUDING COMMENTS`. The language service resolves and completes `source` as a table use (`TableLike` node).
+
+**Replay** (`model/like.ts`, `likeCopy` and `tableModel` in `database.ts`). `likeFlags` applies the options in order (`ALL` sets all; `STATISTICS` changes nothing the model holds). The columns are copied where the element stands, so a constraint of the new table may name them; a column name that appears twice is `DuplicateColumn`, `column "x" specified more than once`. Checked natively (`tests/native/create-table-like.ts`, PostgreSQL 18.7), and ADR 0056 Decision 10.1 corrected where it differed:
+
+| Copied                                               | When                     | Detail                                                                                                                                                                                                                                                                  |
+| ---------------------------------------------------- | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| names, types, collations                             | always                   |                                                                                                                                                                                                                                                                         |
+| `NOT NULL`                                           | always                   | an explicit `NotNull` entry with the source's constraint name (also for a key, identity or serial column), `noInherit` kept, valid                                                                                                                                      |
+| default                                              | `DEFAULTS`               | a serial default keeps the source's sequence                                                                                                                                                                                                                            |
+| generation expression                                | `GENERATED`              |                                                                                                                                                                                                                                                                         |
+| identity                                             | `IDENTITY`               | options kept; `sequenceName` and `sequencePersistence` dropped: the sequence is `<table>_<column>_seq`, persistence the table's                                                                                                                                         |
+| `CHECK`                                              | `CONSTRAINTS`            | table constraints with the source's names (the name is a property only when the new table would derive another), `NO INHERIT` and `NOT ENFORCED` kept, `NOT VALID` becomes valid                                                                                        |
+| `PRIMARY KEY`, `UNIQUE`, `EXCLUDE`, indexes          | `INDEXES`                | named as PostgreSQL derives them for the new table (`likeIndexes`), after the table's own keys, with its counters (`t_pkey1`); `dependsOn`, index statistics, the `CONCURRENTLY` opt-in and trigger states are not copied; a second primary key is `IncompatibleChange` |
+| `STORAGE`, `COMPRESSION`                             | `STORAGE`, `COMPRESSION` |                                                                                                                                                                                                                                                                         |
+| comments of columns, `CHECK` constraints and indexes | `COMMENTS`               | copied from the comment map as it is at the statement (`copyComments`); the comment of a key constraint is not copied by PostgreSQL                                                                                                                                     |
+
+Never copied: foreign keys, triggers, table properties, column statistics targets and attribute options (no option copies them, natively). The copy holds no `Inherited` entry and no `inherited` / `local` key, also from an inheritance child; with `INHERITS` the copied columns merge with the parents as local columns. A copied name equal to another explicit constraint name of the table is `IncompatibleChange` (`constraint "x" for relation "t" already exists`).
+
+**Sources.** A table, an external table, a temporary table (`pg_temp` first for an unqualified name) and a view or materialized view, whose columns are its result columns (`resultTypes`, as `CREATE TABLE … AS` types them: nullable, no collation, an untyped column is `NotModelledYet`). A name that is an index, sequence, constraint index or identity sequence is `WrongObjectKind` (`relation "i" is invalid in LIKE clause`); a missing one `UndeclaredTable` (`relation "x" does not exist`). A partitioned table is a source as a table is: its columns, `NOT NULL`, defaults, checks, keys and indexes copy by option, and the copy is a plain table with no `PARTITION BY` (checked natively, `tests/native/partitioned-tables.ts`); with its own `PARTITION BY` the copied keys must hold the key rule of Partitions. PostgreSQL also accepts a composite type and a foreign table, which the model does not hold yet (they are `UndeclaredTable` here until the objects exist).
+
+**Engine details left out of the model.** The sequence of an identity that `LIKE` creates is typed `bigint` with the source's limits as explicit `MINVALUE` / `MAXVALUE`; the model has no sequence type, so the native test compares the catalogs without `identitySequences.type`. `INCLUDING STATISTICS` copies extended statistics, which `CREATE STATISTICS` (not parsed) would create; the native test checks that fact without replay. PostgreSQL picks `t_a_seq1` when `t_a_seq` exists, and the replay refuses the collision as for any identity (`identityNameProblem`). Comments on `NOT NULL` constraints are not supported by the model, so none are copied.
+
+**Data flow.** `TableCreated` lists the copied columns with their defaults (the table after the statement). **Write-back** writes a plain table: the copied `NOT NULL` names, checks, keys, indexes and comments, with no `LIKE`.
+
+**Tests.** `tests/create-table-like.test.ts` (parse, print, replay, refusals, flows, write-back, language service) and `tests/native/create-table-like.ts` (every option and a mix of forms replayed, written back and compared with the catalog and the comments; each refusal with PostgreSQL's message).
+
+**Breaking changes:** `TableElement` gains `TableLike`; `CreateTable.elements` of a script with `LIKE` replays instead of being refused (`tests/fixtures/schema/rejected/out-of-scope/like.sql` is gone).
+
+## Typed tables (ADR 0056 Decision 11.1, PGT-09)
+
+**Parse.** `CreateTable.ofType` (`{ name, schema? }`) marks `CREATE [TEMP | UNLOGGED] TABLE [IF NOT EXISTS] name OF type [( … )]`. The list is optional and never empty: `elements` is empty when it is absent. Its elements are table constraints and `ColumnOptions` (`name [WITH OPTIONS] [constraint …]`, `withOptions` kept as written), never a column type or `LIKE`. The trailing clauses are the shared reader's, except `INHERITS`, which PostgreSQL does not take after `OF`. `ALTER TABLE` actions are `Of { type }` and `NotOf`. `PARTITION BY` is read by the shared reader (Partitions), so `OF t PARTITION BY …` parses; replay refuses the statement whole as above.
+
+**Replay.** The whole `CREATE TABLE`, or the whole `ALTER TABLE` that holds `OF` or `NOT OF`, is refused with `NotModelledYet` (composite types are the types and expressions roadmap's); nothing is applied, as for `ENABLE RULE`. The language service highlights and outlines the forms.
+
+**Tests.** `tests/typed-tables.test.ts`. `tests/fixtures/schema/rejected/out-of-scope/of-type.sql` stays rejected because its setup, `CREATE TYPE … AS`, does not parse.
+
+**Breaking changes:** `TableElement` gains `ColumnOptions`; `CREATE TABLE … OF` no longer fails to parse.
+
 ## Parser speed budget (PostgreSQL queries roadmap, ADR 0054)
 
 Baseline of the [PostgreSQL queries roadmap](../../docs/roadmaps/postgresql-queries.md), from
@@ -2644,7 +3551,68 @@ One `pnpm bench:dialects` run per commit, default parameters, in one session on 
 
 All three are within the budget (at most 1.25).
 
+## Parser speed budget (PostgreSQL tables roadmap, ADR 0056)
+
+Baseline of the [PostgreSQL tables roadmap](../../docs/roadmaps/postgresql-tables.md), from
+`pnpm bench:dialects` (default parameters), at PGT-01:
+
+- command: `pnpm bench:dialects --runs 30 --warmup 5 --tables 200 --synthetic-runs 3 --synthetic-warmup 0 --postgresql-tables 25`
+- commit: 235e9cdf (PGT-01 baseline; only documentation changes after it)
+- node: v24.22.3
+- os: darwin 25.6.0 arm64
+- cpu: Apple M1 Pro (10 logical cores)
+
+| Measure (ms, median)                                      | Baseline |
+| --------------------------------------------------------- | -------- |
+| PostgreSQL synthetic (25 tables), parse                   | 53.537   |
+| PostgreSQL synthetic (25 tables), languageService.analyze | 64.898   |
+| Sum of `parse` over the 28 fixtures                       | 43.066   |
+
+The fixtures are the 28 files of `tests/fixtures/schema/valid`, which stand for the demo files.
+Another run on the same commit gave 60.304 and 70.010 ms for the two synthetic rows, so only a
+comparison of two commits in one session is meaningful.
+
+Budget: at PGT-10, run `pnpm bench:dialects` with default parameters on the PGT-01 commit and on the
+final commit, on the same machine, in the same session. The PostgreSQL synthetic (25 tables) `parse`
+median, its `languageService.analyze` median and the sum of the fixtures' `parse` medians (the
+fixtures that both commits have) may each be at most 25% higher on the final commit (ratio at most
+1.25). Above budget, PGT-10 does not close until the parser is brought back within it.
+
+### Budget check at PGT-10 (2026-12-14)
+
+One `pnpm bench:dialects` run per commit, default parameters, in one session on one machine:
+
+- commits: 235e9cdf (PGT-01 baseline, from a temporary worktree, removed afterwards) and 748eec6d
+  (final, at the PGT-10 check; the fixtures added since PGT-01 are left out of the sum)
+- node: v24.22.3; os: darwin 25.6.0 arm64; cpu: Apple M1 Pro (10 logical cores)
+
+| Measure (ms, median)                                      | 235e9cdf | 748eec6d | Ratio |
+| --------------------------------------------------------- | -------- | -------- | ----- |
+| PostgreSQL synthetic (25 tables), parse                   | 52.403   | 48.411   | 0.92  |
+| PostgreSQL synthetic (25 tables), languageService.analyze | 64.878   | 62.953   | 0.97  |
+| Sum of `parse` over the 28 baseline fixtures              | 40.673   | 39.468   | 0.97  |
+
+All three are within the budget (at most 1.25).
+
 ## Roadmap
 
 See [docs/roadmaps/dialects.md](../../docs/roadmaps/dialects.md), section DIA-04, for the status of the
 PostgreSQL schema subset.
+
+**Generate (PGT-04-3).** `columnPropertyChanges` (`migration/column-properties.ts`) turns the entries of a
+column into `AlterTableColumnPropertyAction`s (`SetStorage`, `SetCompression`, `SetStatistics`,
+`SetColumnOptions`, `ResetColumnOptions` of the `ALTER TABLE` codec, written like the table properties).
+A new column, in a new or a kept table, writes `STORAGE` and `COMPRESSION` inline (`columnSyntax`) and
+its statistics and options as `ALTER COLUMN` right after it. A kept column writes only what changed, in
+the column work after the type, null and default changes: `SET STORAGE`, `SET COMPRESSION` and `SET
+STATISTICS` take `DEFAULT` for a removed entry, `SET (…)` the added or changed options and `RESET (…)`
+the removed ones; a column is never rebuilt for these entries. After `ALTER COLUMN … TYPE` (or a
+collation change) the wanted storage and compression are written again whether or not they changed,
+since PostgreSQL put them back to the new type's defaults, and an entry the retype leaves at the default
+is not written; statistics and options survive a retype and are compared as usual. A column that a tail
+re-creation or an enum rebuild adds again is a new column: `copyColumn` keeps its `STORAGE` and
+`COMPRESSION` and its statistics and options follow it (in a phased migration, in contract). A down
+migration lowers the reversed models with the same rules. Tests: `tests/migration.test.ts`; fixtures
+`column-properties-{create,retype}` in `tests/fixtures/migrations` and `column-properties-change` in
+`migrations-driver-pending` (the driver's fingerprint does not show a change of these attributes
+alone; move it when it does), applied up and down natively.

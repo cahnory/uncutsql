@@ -96,7 +96,7 @@ const tableInserts = (session: PostgresSession, schema: string, name: string) =>
     const rows = yield* catalogQuery(
       session,
       `rows of ${schema}.${name}`,
-      `SELECT ${values.join(", ")} FROM ${table} AS __uncutsql_row
+      `SELECT ${values.join(", ")} FROM ONLY ${table} AS __uncutsql_row
       ORDER BY __uncutsql_row::text COLLATE "C"`,
     );
     if (!rows.length) {
@@ -122,7 +122,7 @@ const tableInserts = (session: PostgresSession, schema: string, name: string) =>
  */
 const rowStatements = (session: PostgresSession, scope: readonly string[]) =>
   Effect.gen(function* () {
-    // A partitioned table is an omission, so no row is read through both a parent and a partition.
+    // A partitioned table holds no row, so no row is read through both a parent and a partition.
     const tables = yield* catalogQuery(
       session,
       "tables with rows",
@@ -343,7 +343,7 @@ export const readData = (
             `SELECT count(*)::text AS rows,
               md5(string_agg(__uncutsql_row::text, E'\\n'
                 ORDER BY __uncutsql_row::text COLLATE "C")) AS digest
-            FROM ${qualified(schema, name)} AS __uncutsql_row`,
+            FROM ONLY ${qualified(schema, name)} AS __uncutsql_row`,
           ),
           ([data]): TableData => ({
             digest: data!["digest"] === null ? null : String(data!["digest"]),

@@ -23,12 +23,14 @@ import {
   accessMethodExtension,
   extensionOperatorClass,
   extensionType,
+  identitySequenceName,
   isOperatorClassOf,
 } from "@uncutsql/postgresql";
 import type { DataType, DataTypeName, IndexMethod } from "@uncutsql/postgresql";
 
 import type { PostgresSession } from "./connection.ts";
 import { describeCause, PostgresExecutionError } from "./error.ts";
+import { afterKeyExpression, partitionBound, partitionKeyText } from "./partitions.ts";
 
 /**
  * The history table of ADR 0004 and the progress table of ADR 0030 Decision 5, excluded from
@@ -186,7 +188,10 @@ const queries = (scope: readonly string[]) => ({
       format_type(a.atttypid, a.atttypmod) AS type, a.attndims AS dimensions,
       ${extensionTypeOf("a.atttypid")} AS "extensionType",
       ${enumTypeOf("a.atttypid")} AS "enumType",
-      a.attnotnull AS "notNull", a.attidentity AS identity, a.attgenerated AS generated,
+      a.attnotnull AS "notNull", nn.convalidated AS "notNullValidated",
+      nn.connoinherit AS "notNullNoInherit", nn.coninhcount AS "notNullInherited",
+      nn.conislocal AS "notNullLocal", nn.conname AS "notNullName", a.attinhcount AS "inheritCount", a.attislocal AS "isLocal",
+      a.attidentity AS identity, a.attgenerated AS generated,
       d.oid IS NOT NULL AS "hasDefault", co.collname AS collation,
       CASE WHEN d.oid IS NULL THEN NULL ELSE pg_get_expr(d.adbin, d.adrelid) END AS "defaultText",
       -- ADR 0022 Decision 6: the sequences a default reads come from its pg_attrdef dependencies.
@@ -202,22 +207,37 @@ const queries = (scope: readonly string[]) => ({
           AND dep.refclassid = 'pg_class'::regclass AND dep.deptype = 'n' AND sc.relkind = 'S'
           AND pg_get_expr(d.adbin, d.adrelid)
             = format('nextval(%L::regclass)', sc.oid::regclass::text)) AS "nextval",
-      s.seqstart::text AS start, s.seqincrement::text AS increment, s.seqmin::text AS "minValue",
+      s."sequenceName", s."sequencePersistence", s.seqstart::text AS start, s.seqincrement::text AS increment,
+      s.seqmin::text AS "minValue",
       s.seqmax::text AS "maxValue", s.seqcache::text AS cache, s.seqcycle AS cycle,
+      CASE NULLIF(a.attstorage, ty.typstorage) WHEN 'p' THEN 'PLAIN' WHEN 'e' THEN 'EXTERNAL'
+        WHEN 'm' THEN 'MAIN' WHEN 'x' THEN 'EXTENDED' END AS "columnStorage",
+      CASE a.attcompression WHEN 'p' THEN 'pglz' WHEN 'l' THEN 'lz4' END AS compression,
+      a.attstattarget AS statistics,
+      NULLIF(ARRAY(SELECT o FROM unnest(a.attoptions) o WHERE o NOT LIKE 'pg\\_attver=%'
+        ORDER BY o COLLATE "C"), '{}') AS "columnOptions",
       ${description("pg_class", "c.oid", "a.attnum")} AS comment
     FROM pg_attribute a
     JOIN pg_class c ON c.oid = a.attrelid
+    JOIN pg_type ty ON ty.oid = a.atttypid
     JOIN pg_namespace n ON n.oid = c.relnamespace
     LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
     LEFT JOIN pg_collation co ON co.oid = a.attcollation
+    -- A column has at most one NOT NULL constraint (pg_constraint_conrelid_contypid_conname_index
+    -- and the one-per-column rule of PostgreSQL 18), so the join adds no row.
+    LEFT JOIN pg_constraint nn ON nn.conrelid = a.attrelid AND nn.contype = 'n'
+      AND nn.conkey[1] = a.attnum
     LEFT JOIN LATERAL (
-      SELECT seq.* FROM pg_depend dep JOIN pg_sequence seq ON seq.seqrelid = dep.objid
+      SELECT seq.*, sc.relname AS "sequenceName", sc.relpersistence AS "sequencePersistence"
+      FROM pg_depend dep
+      JOIN pg_sequence seq ON seq.seqrelid = dep.objid
+      JOIN pg_class sc ON sc.oid = seq.seqrelid
       WHERE a.attidentity <> '' AND dep.classid = 'pg_class'::regclass
         AND dep.refclassid = 'pg_class'::regclass AND dep.refobjid = a.attrelid
         AND dep.refobjsubid = a.attnum AND dep.deptype = 'i'
       LIMIT 1
     ) s ON true
-    WHERE a.attnum > 0 AND NOT a.attisdropped AND c.relkind = 'r'
+    WHERE a.attnum > 0 AND NOT a.attisdropped AND c.relkind IN ('r', 'p')
       AND ${managedNamespace("n", scope)} AND ${notHistory("n", "c")}
       AND ${notExtensionRelation("c")}
     ORDER BY n.nspname, c.relname, a.attnum`,
@@ -226,7 +246,8 @@ const queries = (scope: readonly string[]) => ({
       n.nspname AS schema, c.relname AS "table", con.conname AS name, con.contype AS type,
       con.condeferrable AS deferrable, con.condeferred AS deferred,
       con.convalidated AS validated, con.conenforced AS enforced, con.conperiod AS period,
-      con.connoinherit AS "noInherit", con.confmatchtype AS match,
+      con.connoinherit AS "noInherit", con.coninhcount AS "inheritCount",
+      con.conislocal AS "isLocal", con.confmatchtype AS match,
       con.confupdtype AS "onUpdate", con.confdeltype AS "onDelete",
       con.confdelsetcols IS NOT NULL AS "deleteSetColumns",
       ARRAY(SELECT a.attname::text FROM unnest(con.conkey) WITH ORDINALITY k(attnum, i)
@@ -237,13 +258,20 @@ const queries = (scope: readonly string[]) => ({
         JOIN pg_attribute a ON a.attrelid = con.confrelid AND a.attnum = k.attnum
         ORDER BY k.i) AS "referencedColumns",
       COALESCE(ix.indnullsnotdistinct, false) AS "nullsNotDistinct",
+      -- The index of a key: its INCLUDE columns, parameters and tablespace.
+      ARRAY(SELECT a.attname::text FROM generate_series(ix.indnkeyatts + 1, ix.indnatts) k(i)
+        JOIN pg_attribute a ON a.attrelid = ix.indrelid AND a.attnum = ix.indkey[k.i - 1]
+        ORDER BY k.i) AS include,
+      (SELECT array_agg(o ORDER BY o COLLATE "C") FROM unnest(ci.reloptions) o) AS parameters,
+      (SELECT s.spcname FROM pg_tablespace s WHERE s.oid = ci.reltablespace) AS tablespace,
       ${description("pg_constraint", "con.oid")} AS comment
     FROM pg_constraint con
     JOIN pg_class c ON c.oid = con.conrelid
     JOIN pg_namespace n ON n.oid = c.relnamespace
     LEFT JOIN pg_class rc ON rc.oid = con.confrelid
     LEFT JOIN pg_namespace rn ON rn.oid = rc.relnamespace
-    LEFT JOIN pg_index ix ON ix.indexrelid = con.conindid AND con.contype = 'u'
+    LEFT JOIN pg_index ix ON ix.indexrelid = con.conindid AND con.contype IN ('p', 'u')
+    LEFT JOIN pg_class ci ON ci.oid = ix.indexrelid
     -- 'n': NOT NULL is read from the column. 't': the row belongs to its constraint trigger.
     WHERE con.contype NOT IN ('n', 't') AND ${managedNamespace("n", scope)} AND ${notHistory("n", "c")}
       AND ${notExtensionRelation("c")}
@@ -308,9 +336,16 @@ const queries = (scope: readonly string[]) => ({
       x.indnullsnotdistinct AS "nullsNotDistinct", am.amname AS method,
       ${owningExtension("pg_am", "am.oid", "ex.extname")} AS "methodExtension",
       pg_get_indexdef(x.indexrelid) AS definition,
-      format('CREATE %sINDEX %I ON %I.%I USING %I (',
+      -- pg_get_indexdef writes ONLY for every partitioned index, attached or not.
+      format('CREATE %sINDEX %I ON %s%I.%I USING %I (',
         CASE WHEN x.indisunique THEN 'UNIQUE ' ELSE '' END,
-        i.relname, n.nspname, t.relname, am.amname) AS header,
+        i.relname, CASE WHEN i.relkind = 'I' THEN 'ONLY ' ELSE '' END,
+        n.nspname, t.relname, am.amname) AS header,
+      (SELECT json_build_object('schema', pn.nspname, 'name', pi.relname)
+        FROM pg_inherits h
+        JOIN pg_class pi ON pi.oid = h.inhparent
+        JOIN pg_namespace pn ON pn.oid = pi.relnamespace
+        WHERE h.inhrelid = i.oid) AS "attachedTo",
       CASE WHEN x.indpred IS NULL THEN NULL ELSE pg_get_expr(x.indpred, x.indrelid) END
         AS predicate,
       (SELECT json_agg(json_build_object(
@@ -351,7 +386,7 @@ const queries = (scope: readonly string[]) => ({
       AND NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid = x.indexrelid
         AND k.conrelid = x.indrelid AND k.contype IN ('p', 'u', 'x'))
     ORDER BY n.nspname, t.relname, i.relname`,
-  // ADR 0030 Decision 6: partitioned indexes are left to the partition refusal.
+  // ADR 0030 Decision 6. A partitioned index (`I`) is never invalid: completeness is derived.
   invalidIndexes: `
     SELECT ${unitAddress("pg_class", `COALESCE(${constraintIndexTable("i")}, i.oid)`)} AS unit,
       n.nspname AS schema, i.relname AS name
@@ -381,8 +416,49 @@ const queries = (scope: readonly string[]) => ({
       n.nspname AS schema, c.relname AS name, c.relkind AS kind,
       c.relpersistence AS persistence, c.relispartition AS partition,
       c.relrowsecurity OR c.relforcerowsecurity AS "rowSecurity",
-      EXISTS (SELECT 1 FROM pg_inherits h WHERE h.inhrelid = c.oid OR h.inhparent = c.oid)
-        AS inherits,
+      -- The direct parents in INHERITS order (ADR 0056 Decision 4.6); a partition's is below.
+      (SELECT json_agg(json_build_object('schema', pn.nspname, 'name', pc.relname)
+          ORDER BY h.inhseqno)
+        FROM pg_inherits h
+        JOIN pg_class pc ON pc.oid = h.inhparent
+        JOIN pg_namespace pn ON pn.oid = pc.relnamespace
+        WHERE h.inhrelid = c.oid AND NOT c.relispartition) AS parents,
+      -- ADR 0056 Decision 5.11: the parent and the bound of a partition, the key of a partitioned table.
+      (SELECT json_build_object('schema', pn.nspname, 'name', pc.relname)
+        FROM pg_inherits h
+        JOIN pg_class pc ON pc.oid = h.inhparent
+        JOIN pg_namespace pn ON pn.oid = pc.relnamespace
+        WHERE h.inhrelid = c.oid AND c.relispartition) AS "partitionParent",
+      CASE WHEN c.relispartition THEN pg_get_expr(c.relpartbound, c.oid) END AS "partitionBound",
+      (SELECT json_build_object('definition', pg_get_partkeydef(c.oid), 'terms',
+          (SELECT json_agg(json_build_object(
+              'column', a.attname,
+              'columnSql', quote_ident(a.attname),
+              'collation', co.collname,
+              'collationSql', quote_ident(co.collname),
+              'opclass', oc.opcname,
+              'opclassSql', quote_ident(oc.opcname),
+              'opclassSchema', ocn.nspname,
+              'opclassSchemaSql', quote_ident(ocn.nspname),
+              'opclassExtension', ${owningExtension("pg_opclass", "oc.oid", "ex.extname")},
+              'opclassExtensionSchema', ${owningExtension(
+                "pg_opclass",
+                "oc.oid",
+                "(SELECT en.nspname FROM pg_namespace en WHERE en.oid = ex.extnamespace)",
+              )},
+              'option', 0, 'text', '') ORDER BY k.i)
+            FROM generate_series(1, p.partnatts) k(i)
+            LEFT JOIN pg_attribute a ON p.partattrs[k.i - 1] <> 0 AND a.attrelid = p.partrelid
+              AND a.attnum = p.partattrs[k.i - 1]
+            LEFT JOIN pg_collation co ON co.oid = p.partcollation[k.i - 1]
+            LEFT JOIN pg_opclass oc ON oc.oid = p.partclass[k.i - 1]
+            LEFT JOIN pg_namespace ocn ON ocn.oid = oc.opcnamespace))
+        FROM pg_partitioned_table p WHERE p.partrelid = c.oid) AS "partitionKey",
+      -- An inheritance link to a relation that is not a table or an index (a foreign table).
+      EXISTS (SELECT 1 FROM pg_inherits h
+        JOIN pg_class o ON o.oid = CASE WHEN h.inhrelid = c.oid THEN h.inhparent ELSE h.inhrelid END
+        WHERE (h.inhrelid = c.oid OR h.inhparent = c.oid) AND o.relkind NOT IN ('r', 'p', 'i', 'I'))
+        AS "inheritsOther",
       c.relkind = 'S' AND ${identityOwned("c")} AS "identitySequence",
       ${description("pg_class", "c.oid")} AS comment
     FROM pg_class c
@@ -403,7 +479,8 @@ const queries = (scope: readonly string[]) => ({
   sequences: `
     SELECT ${unitAddress("pg_class", "c.oid")} AS unit,
       n.nspname AS schema, c.relname AS name, format_type(s.seqtypid, NULL) AS type,
-      s.seqstart::text AS start, s.seqincrement::text AS increment, s.seqmin::text AS "minValue",
+      s.seqstart::text AS start, s.seqincrement::text AS increment,
+      s.seqmin::text AS "minValue",
       s.seqmax::text AS "maxValue", s.seqcache::text AS cache, s.seqcycle AS cycle,
       o.schema AS "ownerSchema", o.name AS "ownerTable", o.kind AS "ownerKind",
       o."column" AS "ownerColumn", ${description("pg_class", "c.oid")} AS comment
@@ -517,7 +594,9 @@ const queries = (scope: readonly string[]) => ({
 
 /**
  * The attributes the model lacks (ADR 0031 Decision 3), one row per attribute and relation or
- * column. Only `inspectForExtract` reads them.
+ * column. Only `inspectForExtract` reads them. The storage and statistics target of a table
+ * column are read into the model by the column query, so they are listed here only for the
+ * columns of materialized views and indexes.
  */
 const attributeQuery = (scope: readonly string[]): string => {
   const relations = (kinds: string, relation = "c") =>
@@ -541,11 +620,11 @@ const attributeQuery = (scope: readonly string[]): string => {
     UNION ALL
     SELECT 'column statistics target', n.nspname, c.relname, a.attname
     ${columns} LEFT JOIN pg_index x ON x.indexrelid = c.oid LEFT JOIN pg_class t ON t.oid = x.indrelid
-    WHERE a.attstattarget >= 0 AND ${relations("'r', 'm', 'p', 'i', 'I'")} AND ${notHistoryIndex}
+    WHERE a.attstattarget >= 0 AND ${relations("'m', 'i', 'I'")} AND ${notHistoryIndex}
     UNION ALL
     SELECT 'column storage', n.nspname, c.relname, a.attname
     ${columns} JOIN pg_type ty ON ty.oid = a.atttypid
-    WHERE a.attstorage <> ty.typstorage AND ${relations("'r', 'm', 'p'")}
+    WHERE a.attstorage <> ty.typstorage AND ${relations("'m'")}
     UNION ALL
     SELECT 'replica identity', n.nspname, c.relname, NULL
     ${from} WHERE c.relreplident <> 'd' AND ${relations("'r', 'p'")}
@@ -561,12 +640,13 @@ const attributeQuery = (scope: readonly string[]): string => {
 
 /** The `NOT NULL` constraints of managed tables. Only `inspectForExtract` reads them. */
 const notNullQuery = (scope: readonly string[]): string => `
-  SELECT n.nspname AS schema, c.relname AS "table", a.attname AS "column", con.conname AS name
+  SELECT n.nspname AS schema, c.relname AS "table", a.attname AS "column", con.conname AS name,
+    (con.coninhcount > 0 AND NOT con.conislocal) AS "taken"
   FROM pg_constraint con
   JOIN pg_class c ON c.oid = con.conrelid
   JOIN pg_namespace n ON n.oid = c.relnamespace
   JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = con.conkey[1]
-  WHERE con.contype = 'n' AND c.relkind = 'r' AND ${managedNamespace("n", scope)}
+  WHERE con.contype = 'n' AND c.relkind IN ('r', 'p') AND ${managedNamespace("n", scope)}
     AND ${notHistory("n", "c")} AND ${notExtensionRelation("c")}
   ORDER BY 1, 2, 3`;
 
@@ -754,12 +834,20 @@ const typeNames: Readonly<Record<DataTypeName, true>> = {
   character: true,
   "character varying": true,
   date: true,
+  datemultirange: true,
+  daterange: true,
   "double precision": true,
+  int4multirange: true,
+  int4range: true,
+  int8multirange: true,
+  int8range: true,
   integer: true,
   interval: true,
   json: true,
   jsonb: true,
   numeric: true,
+  nummultirange: true,
+  numrange: true,
   real: true,
   smallint: true,
   text: true,
@@ -767,11 +855,16 @@ const typeNames: Readonly<Record<DataTypeName, true>> = {
   "timestamp with time zone": true,
   "time without time zone": true,
   "time with time zone": true,
+  tsmultirange: true,
+  tsrange: true,
+  tstzmultirange: true,
+  tstzrange: true,
+  tsvector: true,
   uuid: true,
 };
 
 const formattedType =
-  /^([a-z]+(?: [a-z]+)*?)(?:\((\d+)(?:,(\d+))?\))?((?: with| without) time zone)?$/;
+  /^([a-z][a-z0-9]*(?: [a-z]+)*?)(?:\((\d+)(?:,(\d+))?\))?((?: with| without) time zone)?$/;
 
 /**
  * The canonical data type of a `format_type` result and `attndims`, or `undefined` outside the
@@ -895,7 +988,16 @@ const sequenceValues = (
 
 /** The identity properties of the canonical model. */
 const identityProperties = (row: Row, type: DataType): Record<string, SchemaValue> =>
-  sequenceValues(row, type, { generation: row["identity"] === "a" ? "ALWAYS" : "BY DEFAULT" });
+  sequenceValues(row, type, {
+    generation: row["identity"] === "a" ? "ALWAYS" : "BY DEFAULT",
+    // ADR 0056 Decision 2.9: the sequence keeps its name under renames, so the name is state.
+    ...(row["sequenceName"] === identitySequenceName(text(row["table"]), text(row["name"]))
+      ? {}
+      : { sequenceName: text(row["sequenceName"]) }),
+    // ADR 0056 Decision 2.9: absent when it equals the table's persistence. A table that is not
+    // logged is refused, so the table's persistence is logged here.
+    ...(row["sequencePersistence"] === "u" ? { sequencePersistence: "unlogged" } : {}),
+  });
 
 const sequenceKey = (schema: unknown, name: unknown): string =>
   JSON.stringify([text(schema), text(name)]);
@@ -949,8 +1051,42 @@ const columnModel = (row: Row): Effect.Effect<DatabaseColumn, RefusalError> =>
     if (row["collation"] !== null && row["collation"] !== "default") {
       constraints.push({ kind: "Collate", properties: { collation: text(row["collation"]) } });
     }
+    if (typeof row["columnStorage"] === "string") {
+      constraints.push({ kind: "Storage", properties: { storage: row["columnStorage"] } });
+    }
+    if (typeof row["compression"] === "string") {
+      constraints.push({ kind: "Compression", properties: { method: row["compression"] } });
+    }
+    if (typeof row["statistics"] === "number") {
+      constraints.push({ kind: "Statistics", properties: { target: row["statistics"] } });
+    }
+    if (Array.isArray(row["columnOptions"])) {
+      constraints.push({ kind: "Options", properties: { options: row["columnOptions"] } });
+    }
+    if (typeof row["inheritCount"] === "number" && row["inheritCount"] > 0) {
+      constraints.push({
+        kind: "Inherited",
+        properties: {
+          count: row["inheritCount"],
+          ...(row["isLocal"] === true ? { local: true } : {}),
+        },
+      });
+    }
     if (row["notNull"] === true) {
-      constraints.push({ kind: "NotNull", properties: {} });
+      const inherited = typeof row["notNullInherited"] === "number" ? row["notNullInherited"] : 0;
+      const given = String(row["notNullName"]);
+      constraints.push({
+        kind: "NotNull",
+        properties: {
+          ...inheritance(inherited, row["notNullLocal"] === true),
+          // A constraint taken from a parent keeps the parent's name, as replay does.
+          ...(inherited > 0 && given !== defaultNotNullName(text(row["table"]), name)
+            ? { name: given }
+            : {}),
+          ...(row["notNullValidated"] === false ? { notValid: true } : {}),
+          ...(row["notNullNoInherit"] === true ? { noInherit: true } : {}),
+        },
+      });
     }
     if (row["hasDefault"] === true && row["generated"] === "") {
       constraints.push({ kind: "Default", properties: {} });
@@ -991,15 +1127,72 @@ const deferrability = (row: Row): Record<string, SchemaValue> => ({
   ...(row["deferred"] === true ? { initially: "DEFERRED" } : {}),
 });
 
+/** The `include`, `parameters` and `tablespace` of the index of a key. */
+const keyIndex = (row: Row): Record<string, SchemaValue> => ({
+  ...(strings(row["include"]).length === 0 ? {} : { include: strings(row["include"]) }),
+  ...(strings(row["parameters"]).length === 0 ? {} : { parameters: strings(row["parameters"]) }),
+  ...(typeof row["tablespace"] === "string" ? { tablespace: row["tablespace"] } : {}),
+});
+
+/** `notValid` and `notEnforced` as the dialect's model has them: a not enforced constraint is stored not valid. */
+const validity = (row: Row): Record<string, SchemaValue> => ({
+  ...(row["validated"] === true ? {} : { notValid: true }),
+  ...(row["enforced"] === true ? {} : { notEnforced: true }),
+});
+
+/** The `inherited` and `local` keys of a constraint (ADR 0056 Decision 4.6); none when not inherited. */
+const inheritance = (inherited: number, local: boolean): Record<string, SchemaValue> =>
+  inherited > 0 ? { inherited, ...(local ? { local: true } : {}) } : {};
+
+/** The `inherited` and `local` keys of the constraint row `row`. */
+const inheritanceOf = (row: Row): Record<string, SchemaValue> =>
+  inheritance(
+    typeof row["inheritCount"] === "number" ? row["inheritCount"] : 0,
+    row["isLocal"] === true,
+  );
+
+/** `tables` (in name order) with each parent before its children, as a script creates them. */
+const keyOf = (identity: { readonly name: string; readonly schema?: string }): string =>
+  JSON.stringify([identity.schema, identity.name]);
+
+const parentsFirst = (tables: readonly DatabaseTable[]): DatabaseTable[] => {
+  const byKey = new Map(tables.map((table) => [keyOf(table.identity), table]));
+  const ordered: DatabaseTable[] = [];
+  const seen = new Set<string>();
+  const visit = (table: DatabaseTable): void => {
+    const key = keyOf(table.identity);
+    if (seen.has(key)) {
+      return;
+    }
+    seen.add(key);
+    const inherits = table.options?.["postgresql:inherits"];
+    const partitionOf = table.options?.["postgresql:partitionOf"];
+    const parents = [
+      ...(Array.isArray(inherits) ? inherits : []),
+      ...(partitionOf === undefined ? [] : [partitionOf]),
+    ];
+    for (const parent of parents) {
+      const found = byKey.get(keyOf(parent as { name: string; schema: string }));
+      if (found !== undefined) {
+        visit(found);
+      }
+    }
+    ordered.push(table);
+  };
+  tables.forEach(visit);
+  return ordered;
+};
+
 const strings = (value: unknown): string[] => (Array.isArray(value) ? value.map(String) : []);
 
 const constraintModel = (row: Row): Effect.Effect<Constraint, RefusalError> =>
   Effect.gen(function* () {
     const name = text(row["name"]);
     const label = [row["schema"], row["table"], name] as const;
+    // Only a check or a foreign key can be not valid or not enforced (ADR 0056 Decision 8).
+    const checkable = row["type"] === "c" || row["type"] === "f";
     if (
-      row["validated"] !== true ||
-      row["enforced"] !== true ||
+      (!checkable && (row["validated"] !== true || row["enforced"] !== true)) ||
       row["period"] === true ||
       (row["noInherit"] === true && row["type"] === "c")
     ) {
@@ -1007,11 +1200,24 @@ const constraintModel = (row: Row): Effect.Effect<Constraint, RefusalError> =>
     }
     switch (row["type"]) {
       case "c":
-        return { kind: "Check", properties: { name } };
+        return {
+          kind: "Check",
+          properties: {
+            name,
+            ...validity(row),
+            ...inheritanceOf(row),
+          },
+        };
       case "p":
         return {
           kind: "PrimaryKey",
-          properties: { columns: strings(row["columns"]), name, ...deferrability(row) },
+          properties: {
+            columns: strings(row["columns"]),
+            name,
+            ...keyIndex(row),
+            ...deferrability(row),
+            ...inheritanceOf(row),
+          },
         };
       case "u":
         return {
@@ -1020,7 +1226,9 @@ const constraintModel = (row: Row): Effect.Effect<Constraint, RefusalError> =>
             columns: strings(row["columns"]),
             name,
             ...(row["nullsNotDistinct"] === true ? { nulls: "NOT DISTINCT" } : {}),
+            ...keyIndex(row),
             ...deferrability(row),
+            ...inheritanceOf(row),
           },
         };
       case "f": {
@@ -1046,6 +1254,8 @@ const constraintModel = (row: Row): Effect.Effect<Constraint, RefusalError> =>
             ...(onDelete === undefined ? {} : { onDelete }),
             ...(onUpdate === undefined ? {} : { onUpdate }),
             ...deferrability(row),
+            ...validity(row),
+            ...inheritanceOf(row),
           },
         };
       }
@@ -1062,6 +1272,8 @@ interface TermRow {
   /** The collation name as `pg_get_indexdef` writes it (`quote_ident`). */
   readonly collationSql: string | null;
   readonly column: string | null;
+  /** The column name as `pg_get_partkeydef` writes it (`quote_ident`); a partition key only. */
+  readonly columnSql?: string;
   readonly opclass: string;
   /** The extension that owns the operator class, and the namespace of that extension. */
   readonly opclassExtension: string | null;
@@ -1187,9 +1399,13 @@ const indexModel = (row: Row): Effect.Effect<DatabaseIndex, RefusalError> =>
     ) {
       return yield* refuse();
     }
+    const attachedTo = row["attachedTo"] as { name: string; schema: string } | null;
     const options = {
       ...(include.length === 0 ? {} : { "postgresql:include": include.map((item) => item.column) }),
       ...(method === "btree" ? {} : { "postgresql:method": method }),
+      ...(attachedTo === null
+        ? {}
+        : { "postgresql:attachedTo": { name: attachedTo.name, schema: attachedTo.schema } }),
     };
     return {
       key: name,
@@ -1201,14 +1417,78 @@ const indexModel = (row: Row): Effect.Effect<DatabaseIndex, RefusalError> =>
     };
   });
 
+/**
+ * The `postgresql:partitionBy` of a partitioned table in the shape of an index term of the model
+ * (ADR 0056 Decision 5.7): a column or an expression, with a collation that differs from the
+ * element's own and an operator class that is not the default, which `pg_get_partkeydef` writes
+ * as `pg_get_indexdef` does for an index.
+ */
+const partitionKeyModel = (row: Row): Effect.Effect<SchemaValue, RefusalError> =>
+  Effect.gen(function* () {
+    const refuse = () => unsupported("partition key", row["schema"], row["name"]);
+    const key = row["partitionKey"] as { definition: string; terms: readonly TermRow[] };
+    const parsed = partitionKeyText(key.definition);
+    if (parsed === undefined || parsed.elements.length !== key.terms.length) {
+      return yield* refuse();
+    }
+    const method = parsed.strategy === "hash" ? "hash" : "btree";
+    const terms: SchemaValue[] = [];
+    for (const [index, term] of key.terms.entries()) {
+      const rest = afterKeyExpression(
+        parsed.elements[index]!,
+        term.column === null ? null : (term.columnSql ?? term.column),
+      );
+      if (rest === undefined) {
+        return yield* refuse();
+      }
+      let position = 0;
+      const take = (part: string): boolean => {
+        if (rest.startsWith(part, position)) {
+          position += part.length;
+          return true;
+        }
+        return false;
+      };
+      const explicit =
+        term.collation !== null && take(` COLLATE ${term.collationSql}`)
+          ? term.collation
+          : undefined;
+      const written =
+        take(` ${term.opclassSchemaSql}.${term.opclassSql}`) || take(` ${term.opclassSql}`);
+      if (position !== rest.length || !isModelClass(method, term)) {
+        return yield* refuse();
+      }
+      const opclassSchema =
+        term.opclassSchema === "pg_catalog" || term.opclassSchema === "public"
+          ? undefined
+          : term.opclassSchema;
+      // As an index term of the canonical model: a column, or an expression that `extract`
+      // restores from `pg_get_partkeydef`.
+      terms.push({
+        ...(term.column === null ? { expression: null } : { column: term.column }),
+        ...(explicit === undefined ? {} : { collation: explicit }),
+        ...(written ? { opclass: term.opclass } : {}),
+        ...(written && opclassSchema !== undefined ? { opclassSchema } : {}),
+      });
+    }
+    return { key: terms, strategy: parsed.strategy };
+  });
+
+/** The `postgresql:partitionOf` of a partition: its parent and the bound PostgreSQL stores. */
+const partitionOfModel = (row: Row): Effect.Effect<SchemaValue, RefusalError> => {
+  const parent = row["partitionParent"] as { name: string; schema: string };
+  const bound = partitionBound(text(row["partitionBound"]));
+  return bound === undefined
+    ? Effect.fail(unsupported("partition bound", row["schema"], row["name"]))
+    : Effect.succeed({ bound, name: parent.name, schema: parent.schema });
+};
+
 // ---------------------------------------------------------------------------
 // Unsupported objects.
 
 const relationKinds: Readonly<Record<string, string>> = {
   c: "composite type",
   f: "foreign table",
-  I: "partitioned index",
-  p: "partitioned table",
   t: "TOAST table",
 };
 
@@ -1524,7 +1804,7 @@ const refuseUnsupported = (
         continue;
       }
       yield* attempt(collection, row, () => {
-        if (!["r", "v", "m", "i", "S"].includes(kind)) {
+        if (!["r", "p", "v", "m", "i", "I", "S"].includes(kind)) {
           return Effect.fail(
             unsupported(
               relationKinds[kind] ?? `relation of kind ${kind}`,
@@ -1543,10 +1823,7 @@ const refuseUnsupported = (
             ),
           );
         }
-        if (row["partition"] === true) {
-          return Effect.fail(unsupported("partition", row["schema"], row["name"]));
-        }
-        if (row["inherits"] === true) {
+        if (row["inheritsOther"] === true) {
           return Effect.fail(unsupported("inheritance", row["schema"], row["name"]));
         }
         return Effect.void;
@@ -1630,10 +1907,7 @@ const checkTrigger = (row: Row): Effect.Effect<void, RefusalError> => {
   if (row["hasFrom"] === true) {
     return Effect.fail(unsupported("constraint trigger with FROM", ...label));
   }
-  if (row["onPartition"] === true) {
-    return Effect.fail(unsupported("trigger on partition", ...label));
-  }
-  if (row["tableKind"] !== "r" && row["tableKind"] !== "v") {
+  if (!["p", "r", "v"].includes(text(row["tableKind"]))) {
     return Effect.fail(
       unsupported(`trigger on relation of kind ${text(row["tableKind"])}`, ...label),
     );
@@ -1696,6 +1970,8 @@ const triggerModel = (row: Row): DatabaseTrigger => {
             },
           }
         : {}),
+      // A clone from a partitioned table's trigger (ADR 0056 Decision 5.8).
+      ...(row["onPartition"] === true ? { inherited: true } : {}),
     },
     identity: { name, schema },
     name,
@@ -1736,7 +2012,6 @@ const namespaceModel = (name: string): DatabaseNamespace => ({
 const ownerKinds: Readonly<Record<string, string>> = {
   f: "a foreign table column",
   m: "a view column",
-  p: "a partitioned table column",
   v: "a view column",
 };
 
@@ -1747,7 +2022,7 @@ const sequenceModel = (row: Row): Effect.Effect<DatabaseSequence, RefusalError> 
   if (dataType === undefined || !Object.hasOwn(integerLimits, dataType.name)) {
     return Effect.fail(unsupported("sequence", schema, name));
   }
-  if (row["ownerColumn"] !== null && row["ownerKind"] !== "r") {
+  if (row["ownerColumn"] !== null && row["ownerKind"] !== "r" && row["ownerKind"] !== "p") {
     return Effect.fail(
       refused(
         "sequence",
@@ -1861,8 +2136,26 @@ const buildModel = (
       compareCodePoints(text(left["schema"]), text(right["schema"])) ||
       compareCodePoints(text(left["name"]), text(right["name"]));
     const relations = rows.relations.toSorted(byIdentity);
-    const tables = relations
-      .filter((row) => row["kind"] === "r" && !isOmitted(collection, row))
+    // ADR 0056 Decision 5.11: the key of a partitioned table and the link of a partition.
+    const partitioning = new Map<string, Record<string, SchemaValue>>();
+    for (const row of relations.filter((item) => item["kind"] === "p" || item["kind"] === "r")) {
+      const options: Record<string, SchemaValue> = {};
+      if (row["kind"] === "p") {
+        const key = yield* attempt(collection, row, () => partitionKeyModel(row));
+        if (key !== undefined) {
+          options["postgresql:partitionBy"] = key;
+        }
+      }
+      if (row["partitionParent"] !== null) {
+        const link = yield* attempt(collection, row, () => partitionOfModel(row));
+        if (link !== undefined) {
+          options["postgresql:partitionOf"] = link;
+        }
+      }
+      partitioning.set(tableKey(row, "name"), options);
+    }
+    const named = relations
+      .filter((row) => (row["kind"] === "r" || row["kind"] === "p") && !isOmitted(collection, row))
       .map((row): DatabaseTable => {
         const key = tableKey(row, "name");
         const name = text(row["name"]);
@@ -1878,10 +2171,21 @@ const buildModel = (
           identity: { name, schema: text(row["schema"]) },
           ...(tableIndexes.length ? { indexes: tableIndexes } : {}),
           name,
-          options: {},
+          options: {
+            ...(Array.isArray(row["parents"])
+              ? {
+                  "postgresql:inherits": row["parents"].map((parent) => ({
+                    name: text(parent.name),
+                    schema: text(parent.schema),
+                  })),
+                }
+              : {}),
+            ...partitioning.get(key),
+          },
         };
         return unitOf(collection, row, "table", table, row["schema"], name);
       });
+    const tables = parentsFirst(named);
     const viewColumnComments = yield* groupBy(rows.viewColumnComments, (row) =>
       Effect.succeed([text(row["name"]), text(row["comment"])] as const),
     );
@@ -2038,7 +2342,11 @@ export const inspectForExtract = (
         }
         for (const row of notNulls) {
           const name = text(row["name"]);
-          if (name !== defaultNotNullName(text(row["table"]), text(row["column"]))) {
+          // A constraint only taken from a parent has the name PostgreSQL derives from it.
+          if (
+            row["taken"] !== true &&
+            name !== defaultNotNullName(text(row["table"]), text(row["column"]))
+          ) {
             yield* attempt(collection, undefined, () =>
               Effect.fail(
                 refused(

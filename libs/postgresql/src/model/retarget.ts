@@ -184,7 +184,7 @@ const retargetRelation = (statement: Statement, rename: Rename): Statement => {
         );
       }
     }
-    for (const key of ["columns", "include"]) {
+    for (const key of ["columns", "include", "onDeleteColumns"]) {
       if (item[key] !== undefined) {
         next[key] = columnNames(own, item[key] as readonly string[]);
       }
@@ -207,18 +207,35 @@ const retargetRelation = (statement: Statement, rename: Rename): Statement => {
     case "AlterTable": {
       const { schema, table } = statement;
       const own = denotes(rename, schema, table);
-      const action = statement.action as unknown as Record_;
-      const next: Record<string, unknown> = { ...rewrite(action, of(schema, table)) };
-      if (typeof action["column"] === "string") {
-        next["column"] = columnName(own, action["column"]);
-      }
-      if (action["_tag"] === "AddColumn") {
-        next["column"] = columnDefinition(action["column"], schema, table);
-      }
-      if (action["_tag"] === "AddConstraint") {
-        next["constraint"] = constraint(action["constraint"] as Record_, schema, table);
-      }
-      return result({ action: next, table: relationName(schema, table) });
+      const actions = statement.actions.map((item) => {
+        const action = item as unknown as Record_;
+        const next: Record<string, unknown> = { ...rewrite(action, of(schema, table)) };
+        if (typeof action["column"] === "string") {
+          next["column"] = columnName(own, action["column"]);
+        }
+        if (action["_tag"] === "AddColumn") {
+          next["column"] = columnDefinition(action["column"], schema, table);
+        }
+        if (action["_tag"] === "AddConstraint") {
+          next["constraint"] = constraint(action["constraint"] as Record_, schema, table);
+        }
+        if (action["_tag"] === "Inherit" || action["_tag"] === "NoInherit") {
+          const parent = action["parent"] as { readonly name: string; readonly schema?: string };
+          next["parent"] = { ...parent, name: relationName(parent.schema, parent.name) };
+        }
+        if (action["_tag"] === "AttachPartition" || action["_tag"] === "DetachPartition") {
+          const partition = action["partition"] as {
+            readonly name: string;
+            readonly schema?: string;
+          };
+          next["partition"] = {
+            ...partition,
+            name: relationName(partition.schema, partition.name),
+          };
+        }
+        return next;
+      });
+      return result({ actions, table: relationName(schema, table) });
     }
     case "CommentOn": {
       const target = statement.target as unknown as Record_;
@@ -261,13 +278,27 @@ const retargetRelation = (statement: Statement, rename: Rename): Statement => {
       });
     }
     case "CreateTable": {
-      const { name, schema } = statement;
+      const { inherits, name, schema } = statement;
+      const likeSource = (source: { readonly name: string; readonly schema?: string }) => ({
+        ...source,
+        name: relationName(source.schema, source.name),
+      });
       return result({
         elements: (node["elements"] as readonly Record_[]).map((item) =>
-          "constraints" in item
-            ? columnDefinition(item, schema, name)
-            : constraint(item, schema, name),
+          item["_tag"] === "Like"
+            ? { ...item, source: likeSource(item["source"] as { name: string; schema?: string }) }
+            : "constraints" in item
+              ? columnDefinition(item, schema, name)
+              : constraint(item, schema, name),
         ),
+        ...(inherits === undefined
+          ? {}
+          : {
+              inherits: inherits.map((parent) => ({
+                ...parent,
+                name: relationName(parent.schema, parent.name),
+              })),
+            }),
       });
     }
     case "CreateTrigger": {
@@ -354,9 +385,15 @@ export const retargetStatement = (
         : retargetRelation(statement, { column, relation, table, to });
     }
     case "UndeclaredIndex":
-      return statement._tag === "DropIndex" &&
-        tableKey(relationIdentity(statement.schema, statement.name)) === relation
-        ? { ...statement, name: to }
+      return statement._tag === "DropIndex"
+        ? {
+            ...statement,
+            indexes: statement.indexes.map((item) =>
+              tableKey(relationIdentity(item.schema, item.name)) === relation
+                ? { ...item, name: to }
+                : item,
+            ),
+          }
         : statement;
     case "UndeclaredTrigger":
       // The diagnostic is on the table; `DROP TRIGGER` names one trigger.

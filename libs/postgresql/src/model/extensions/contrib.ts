@@ -102,12 +102,12 @@ export const contribExtensions: readonly ExtensionEntry[] = [
     requires: [],
     trusted: true,
     types: [
-      { arrays: true, modifier: "none", name: "gbtreekey16" },
-      { arrays: true, modifier: "none", name: "gbtreekey2" },
-      { arrays: true, modifier: "none", name: "gbtreekey32" },
-      { arrays: true, modifier: "none", name: "gbtreekey4" },
-      { arrays: true, modifier: "none", name: "gbtreekey8" },
-      { arrays: true, modifier: "none", name: "gbtreekey_var" },
+      { arrays: true, modifier: "none", name: "gbtreekey16", storage: "PLAIN" },
+      { arrays: true, modifier: "none", name: "gbtreekey2", storage: "PLAIN" },
+      { arrays: true, modifier: "none", name: "gbtreekey32", storage: "PLAIN" },
+      { arrays: true, modifier: "none", name: "gbtreekey4", storage: "PLAIN" },
+      { arrays: true, modifier: "none", name: "gbtreekey8", storage: "PLAIN" },
+      { arrays: true, modifier: "none", name: "gbtreekey_var", storage: "EXTENDED" },
     ],
   },
   {
@@ -166,7 +166,7 @@ export const contribExtensions: readonly ExtensionEntry[] = [
     ],
     requires: [],
     trusted: true,
-    types: [{ arrays: true, modifier: "none", name: "citext" }],
+    types: [{ arrays: true, modifier: "none", name: "citext", storage: "EXTENDED" }],
   },
   {
     accessMethods: [],
@@ -251,8 +251,8 @@ export const contribExtensions: readonly ExtensionEntry[] = [
     requires: [],
     trusted: true,
     types: [
-      { arrays: true, modifier: "none", name: "ghstore" },
-      { arrays: true, modifier: "none", name: "hstore" },
+      { arrays: true, modifier: "none", name: "ghstore", storage: "PLAIN" },
+      { arrays: true, modifier: "none", name: "hstore", storage: "EXTENDED" },
     ],
   },
   {
@@ -273,8 +273,8 @@ export const contribExtensions: readonly ExtensionEntry[] = [
     requires: [],
     trusted: false,
     types: [
-      { arrays: true, modifier: "none", name: "pg_stat_statements" },
-      { arrays: true, modifier: "none", name: "pg_stat_statements_info" },
+      { arrays: true, modifier: "none", name: "pg_stat_statements", storage: "EXTENDED" },
+      { arrays: true, modifier: "none", name: "pg_stat_statements_info", storage: "EXTENDED" },
     ],
   },
   {
@@ -305,7 +305,7 @@ export const contribExtensions: readonly ExtensionEntry[] = [
     ],
     requires: [],
     trusted: true,
-    types: [{ arrays: true, modifier: "none", name: "gtrgm" }],
+    types: [{ arrays: true, modifier: "none", name: "gtrgm", storage: "PLAIN" }],
   },
   {
     accessMethods: [],

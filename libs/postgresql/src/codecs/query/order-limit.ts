@@ -48,7 +48,7 @@ const fetchTails: readonly (readonly [Codec<void>, boolean])[] = [
 ];
 
 /** The operator after `USING`: bare, or `OPERATOR([schema.]operator)`. */
-const sortOperatorRule = (
+export const sortOperatorRule = (
   names: PostgresNames,
 ): {
   readonly decode: (state: Reader) => Effect.Effect<SortOperator, ParseError>;

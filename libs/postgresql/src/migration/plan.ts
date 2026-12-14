@@ -3,15 +3,32 @@ import { Data } from "effect";
 import { tableKey } from "@uncutsql/core";
 import type { TableIdentity } from "@uncutsql/core";
 
+import type { AlterIndex, AlterIndexAttach, AlterIndexDependsOn } from "../codecs/alter-index.ts";
+import type {
+  AlterTableAlterConstraint,
+  AlterTableAttachPartition,
+  AlterTableColumnOptions,
+  AlterTableConstraintInheritance,
+  AlterTableDetachPartition,
+  AlterTableInherit,
+  AlterTableNoInherit,
+  AlterTablePropertyAction,
+  AlterTableSetCompression,
+  AlterTableSetStatistics,
+  AlterTableSetStorage,
+  AlterTableSetTriggerState,
+  AlterTableValidateConstraint,
+} from "../codecs/alter-table.ts";
 import type { CommentTarget } from "../codecs/comment.ts";
 import type { CreateExtension } from "../codecs/create-extension.ts";
 import type { CreateFunction } from "../codecs/create-function.ts";
-import type { CreateIndex } from "../codecs/create-index.ts";
+import type { NamedCreateIndex } from "../codecs/create-index.ts";
 import type { CreateSequence } from "../codecs/create-sequence.ts";
 import type {
   ColumnDefinition,
   CreateTable,
   IdentityColumnConstraint,
+  IdentityOption,
   SequenceOption,
   TableConstraint,
 } from "../codecs/create-table/types.ts";
@@ -90,13 +107,20 @@ export type MigrationOperation =
   | { readonly _tag: "CreateTable"; readonly definition: CreateTable } // no foreign keys, all constraints named
   | { readonly _tag: "DropTables"; readonly tables: readonly TableIdentity[] }
   | { readonly _tag: "RenameTable"; readonly table: TableIdentity; readonly target: string }
+  /** `ALTER TABLE … SET SCHEMA`, which moves the owned sequences along. */
+  | { readonly _tag: "SetTableSchema"; readonly schema: string; readonly table: TableIdentity }
   | {
       readonly _tag: "AlterTable";
       readonly action: AlterTableAction;
       readonly table: TableIdentity;
     }
-  | { readonly _tag: "CreateIndex"; readonly definition: CreateIndex }
+  | { readonly _tag: "CreateIndex"; readonly definition: NamedCreateIndex }
   | { readonly _tag: "DropIndex"; readonly concurrently?: true; readonly index: TableIdentity }
+  /** A change of index properties (ADR 0056 Decision 2.4), written by the codec of `ALTER INDEX`. */
+  | {
+      readonly _tag: "AlterIndex";
+      readonly statement: AlterIndex | AlterIndexAttach | AlterIndexDependsOn;
+    }
   /** `CREATE [CONSTRAINT] TRIGGER`, never `OR REPLACE` (ADR 0027 Decision 4). */
   | { readonly _tag: "CreateTrigger"; readonly definition: CreateTrigger }
   /** Never `IF EXISTS` or `CASCADE`. */
@@ -142,7 +166,9 @@ export type AlterSequenceAction =
       /** `undefined` for `OWNED BY NONE`. */
       readonly owner?: { readonly column: string; readonly table: TableIdentity };
     }
-  | { readonly _tag: "Rename"; readonly target: string };
+  | { readonly _tag: "Rename"; readonly target: string }
+  /** `SET LOGGED | UNLOGGED` (ADR 0056 Decision 2.9): not an option of `SetOptions`. */
+  | { readonly _tag: "SetPersistence"; readonly unlogged: boolean };
 
 /** One `ALTER TABLE` action: one statement per action keeps errors attributable. */
 export type AlterTableAction =
@@ -171,7 +197,7 @@ export type AlterTableAction =
       readonly _tag: "AddIdentity";
       readonly column: string;
       readonly generation: Generation;
-      readonly options: readonly SequenceOption[];
+      readonly options: readonly IdentityOption[];
     }
   | {
       readonly _tag: "SetIdentity";
@@ -181,7 +207,32 @@ export type AlterTableAction =
     }
   | { readonly _tag: "AddConstraint"; readonly constraint: TableConstraint } // always named
   | { readonly _tag: "DropConstraint"; readonly name: string }
-  | { readonly _tag: "RenameConstraint"; readonly name: string; readonly target: string };
+  | { readonly _tag: "RenameConstraint"; readonly name: string; readonly target: string }
+  /** A table or column property (ADR 0056 Decision 2.4), written by the codec of `ALTER TABLE`. */
+  | AlterTableColumnPropertyAction
+  | AlterTablePropertyAction
+  | AlterTableConstraintPropertyAction
+  /** `INHERIT` and `NO INHERIT` of a table (ADR 0056 Decision 6.7), written by the codec of `ALTER TABLE`. */
+  | AlterTableInherit
+  | AlterTableNoInherit
+  /** `ATTACH PARTITION` and `DETACH PARTITION` (ADR 0056 Decision 6.2), written by the codec of `ALTER TABLE`. */
+  | AlterTableAttachPartition
+  | AlterTableDetachPartition
+  /** `ENABLE | DISABLE TRIGGER` (ADR 0056 Decision 8.4), written by the codec of `ALTER TABLE`. */
+  | AlterTableSetTriggerState;
+
+/** The in-place changes of a constraint (ADR 0056 Decision 2.4), written by the codec of `ALTER TABLE`. */
+export type AlterTableConstraintPropertyAction =
+  | AlterTableAlterConstraint
+  | AlterTableConstraintInheritance
+  | AlterTableValidateConstraint;
+
+/** The `ALTER COLUMN` actions of the column properties: storage, compression, statistics, options. */
+export type AlterTableColumnPropertyAction =
+  | AlterTableColumnOptions
+  | AlterTableSetCompression
+  | AlterTableSetStatistics
+  | AlterTableSetStorage;
 
 /** The diagnostic codes of ADR 0004 Decision 1. */
 export type MigrationDiagnosticCode =
@@ -196,6 +247,7 @@ export type MigrationDiagnosticCode =
   | "SequenceOwnerSchema"
   | "TemporaryNameCollision"
   | "TemporaryNameTooLong"
+  | "UnreproducibleTriggerState"
   | "UnresolvedReference"
   | "UnresolvedTypeChange"
   | "UnsatisfiableOrder"

@@ -30,6 +30,7 @@ import type {
   DataType,
   DataTypeName,
   ExtensionEntry,
+  ExtensionType,
   ExtensionVolatility,
   IndexMethod,
 } from "../src/index.ts";
@@ -53,20 +54,41 @@ import { resolveTableColumns } from "../src/semantic/columns.ts";
 import { trivia } from "../src/tokens.ts";
 import { commented, defaultComments, quotedComments } from "./fixtures/comment-cases.ts";
 import { rejectedTriggers, triggerSetup } from "./fixtures/trigger-cases.ts";
+import { alterIndexTests } from "./native/alter-index.ts";
+import { alterTableActionsTests } from "./native/alter-table-actions.ts";
+import { alterTableIndexPropertiesTests } from "./native/alter-table-index-properties.ts";
 import { arbiterTests } from "./native/arbiters.ts";
 import { catalogSnapshot } from "./native/catalog.ts";
 import { collationTests } from "./native/collations.ts";
+import { columnPropertiesTests } from "./native/column-properties.ts";
+import { constraintIndexParametersTests } from "./native/constraint-index-parameters.ts";
+import { constraintValidityTests } from "./native/constraint-validity.ts";
+import { createTableLikeTests } from "./native/create-table-like.ts";
+import { dropCascadeTests } from "./native/drop-cascade.ts";
+import { dropsTests } from "./native/drops.ts";
+import { excludeTests } from "./native/exclude.ts";
 import { expandContractTests } from "./native/expand-contract.ts";
 import { expandFillContractTests } from "./native/expand-fill-contract.ts";
 import { extractTests } from "./native/extract.ts";
 import { fitDifferentialTests } from "./native/fit-differential.ts";
 import { foldedGuardTests } from "./native/folded-guard.ts";
 import { fromScopeTests } from "./native/from-scopes.ts";
+import { identityOptionsTests } from "./native/identity-options.ts";
+import { indexNamesTests, nullTreatmentTests } from "./native/index-names.ts";
+import { indexPropertiesTests } from "./native/index-properties.ts";
+import { inheritanceWritesTests } from "./native/inheritance-writes.ts";
+import { inheritanceTests } from "./native/inheritance.ts";
 import { mergeTests } from "./native/merge.ts";
 import { migrationTests } from "./native/migrations.ts";
+import { partitionCloneTests } from "./native/partition-clones.ts";
+import { partitionWritesTests } from "./native/partition-writes.ts";
+import { partitionedIndexTests } from "./native/partitioned-indexes.ts";
+import { partitionedTableTests } from "./native/partitioned-tables.ts";
+import { partitionTests } from "./native/partitions.ts";
 import { queryResultTypesTests } from "./native/query-result-types.ts";
 import { queryTailTests } from "./native/query-tail.ts";
 import { returningTests } from "./native/returning.ts";
+import { sequencePersistenceTests } from "./native/sequence-persistence.ts";
 import {
   externalCluster,
   leftoverAction,
@@ -78,8 +100,13 @@ import {
   serverUnavailable,
   startEmbedded,
 } from "./native/server.ts";
+import { setSchemaTests } from "./native/set-schema.ts";
+import { tablePropertiesTests } from "./native/table-properties.ts";
 import { tailRecreationTests } from "./native/tail-recreation.ts";
+import { temporalKeyTests } from "./native/temporal-keys.ts";
+import { triggerStateTests } from "./native/trigger-state.ts";
 import { truncateTests } from "./native/truncate.ts";
+import { usingIndexTests } from "./native/using-index.ts";
 import { viewWriteTests } from "./native/view-writes.ts";
 import { windowTests } from "./native/windows.ts";
 import { withTests } from "./native/with.ts";
@@ -694,6 +721,7 @@ for (const file of valid) {
 
 const contypes = {
   Check: "c",
+  Exclude: "x",
   ForeignKey: "f",
   NotNull: "n",
   PrimaryKey: "p",
@@ -1212,8 +1240,11 @@ const liveExtension = async (
     arrays: boolean;
     modified: boolean;
     name: string;
+    storage: string;
   }>(
-    `SELECT typname AS name, typarray <> 0 AS arrays, typmodin::oid <> 0 AS modified
+    `SELECT typname AS name, typarray <> 0 AS arrays, typmodin::oid <> 0 AS modified,
+      CASE typstorage WHEN 'p' THEN 'PLAIN' WHEN 'e' THEN 'EXTERNAL' WHEN 'm' THEN 'MAIN'
+        ELSE 'EXTENDED' END AS storage
     FROM pg_type x WHERE ${member("pg_type")}
       AND NOT EXISTS (SELECT FROM pg_type b WHERE b.typarray = x.oid)`,
   );
@@ -1276,6 +1307,7 @@ const liveExtension = async (
         ? (known.types.find((found) => found.name === type.name)?.modifier ?? "none")
         : "none",
       name: type.name,
+      storage: type.storage as ExtensionType["storage"],
     })),
   };
 };
@@ -1890,6 +1922,33 @@ foldedGuardTests(native, server);
 collationTests(native, server);
 fitDifferentialTests(native, server);
 truncateTests(native, server);
+dropsTests(native, server);
+dropCascadeTests(native, server);
+tablePropertiesTests(native, server);
+inheritanceTests(native, server);
+createTableLikeTests(native, server);
+partitionedTableTests(native, server);
+partitionTests(native, server);
+partitionedIndexTests(native, server);
+partitionCloneTests(native, server);
+inheritanceWritesTests(native, server);
+partitionWritesTests(native, server);
+columnPropertiesTests(native, server);
+triggerStateTests(native, server);
+constraintValidityTests(native, server);
+constraintIndexParametersTests(native, server);
+usingIndexTests(native, server);
+excludeTests(native, server);
+temporalKeyTests(native, server);
+identityOptionsTests(native, server);
+sequencePersistenceTests(native, server);
+alterTableActionsTests(native, server);
+alterTableIndexPropertiesTests(native, server);
+alterIndexTests(native, server);
+indexNamesTests(native, server);
+nullTreatmentTests(native, server);
+indexPropertiesTests(native, server);
+setSchemaTests(native, server);
 viewWriteTests(native, server);
 arbiterTests(native, server);
 windowTests(native, server);

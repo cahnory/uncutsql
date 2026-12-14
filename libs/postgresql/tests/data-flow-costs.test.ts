@@ -81,6 +81,16 @@ test("a retype rewrites unless the stored values are kept", () => {
   );
 });
 
+test("ADD COLUMN IF NOT EXISTS after a DROP COLUMN of the same name costs the add", () => {
+  assert.deepEqual(
+    costs(
+      "CREATE TABLE t (a integer, b integer)",
+      "ALTER TABLE t DROP COLUMN b, ADD COLUMN IF NOT EXISTS b integer NOT NULL",
+    ),
+    [["lock ACCESS EXCLUSIVE t", "scan not null t"]],
+  );
+});
+
 test("an added column rewrites only when each row needs its own value", () => {
   const added = (definition: string) =>
     costs("CREATE TABLE t (a integer)", `ALTER TABLE t ADD COLUMN ${definition}`)[0]!.slice(1);
@@ -163,5 +173,54 @@ test("triggers of referencing tables fire through actions, but not for TRUNCATE"
     ["triggers wiped p", "triggers gone t"],
     [],
     [],
+  ]);
+});
+
+test("the actions of one statement share their costs: one rewrite, no scan of a rewritten table", () => {
+  const before = "CREATE TABLE t (a integer, b integer, c text)";
+  assert.deepEqual(
+    costs(
+      before,
+      `ALTER TABLE t ALTER a TYPE bigint USING a::bigint, ALTER b TYPE text USING b::text, ALTER c SET NOT NULL, ADD CHECK (a > 0)`,
+    ),
+    [[exclusive, "rewrite t"]],
+  );
+  assert.deepEqual(
+    costs(before, "ALTER TABLE t ALTER c SET NOT NULL, ADD CHECK (a > 0), ADD UNIQUE (b)"),
+    [[exclusive, "scan not null t", "index t_b_key t", "scan unique t", "scan check t"]],
+  );
+  assert.deepEqual(costs(before, "ALTER TABLE IF EXISTS missing ALTER c SET NOT NULL, DROP b"), [
+    [],
+  ]);
+});
+
+test("DROP INDEX locks the table of each index, and CONCURRENTLY none", () => {
+  const before =
+    "CREATE TABLE t (a integer, b integer); CREATE TABLE u (a integer); CREATE INDEX i ON t (a); CREATE INDEX j ON t (b); CREATE INDEX k ON u (a)";
+  assert.deepEqual(costs(before, "DROP INDEX i, j, k"), [[exclusive, "lock ACCESS EXCLUSIVE u"]]);
+  assert.deepEqual(costs(before, "DROP INDEX IF EXISTS nope, i"), [[exclusive]]);
+  assert.deepEqual(costs(before, "DROP INDEX CONCURRENTLY IF EXISTS i"), [[]]);
+});
+
+test("CASCADE also locks the tables whose foreign keys it drops", () => {
+  const before =
+    "CREATE TABLE p (id integer PRIMARY KEY, code integer); CREATE UNIQUE INDEX p_code ON p (code); CREATE TABLE c (p integer REFERENCES p (id), q integer REFERENCES p (code)); CREATE TABLE t (a integer)";
+  const locksOf = (sql: string) => costs(before, sql)[0]!.toSorted();
+  assert.deepEqual(locksOf("DROP TABLE p CASCADE"), [
+    "lock ACCESS EXCLUSIVE c",
+    "lock ACCESS EXCLUSIVE p",
+  ]);
+  assert.deepEqual(locksOf("DROP TABLE t CASCADE"), ["lock ACCESS EXCLUSIVE t"]);
+  assert.deepEqual(locksOf("DROP INDEX p_code CASCADE"), [
+    "lock ACCESS EXCLUSIVE c",
+    "lock ACCESS EXCLUSIVE p",
+  ]);
+  assert.deepEqual(locksOf("ALTER TABLE p DROP COLUMN code CASCADE"), [
+    "lock ACCESS EXCLUSIVE c",
+    "lock ACCESS EXCLUSIVE p",
+  ]);
+  assert.deepEqual(locksOf("ALTER TABLE p DROP CONSTRAINT p_pkey CASCADE"), [
+    "lock ACCESS EXCLUSIVE c",
+    "lock ACCESS EXCLUSIVE p",
   ]);
 });

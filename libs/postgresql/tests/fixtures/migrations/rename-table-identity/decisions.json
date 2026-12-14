@@ -1,0 +1,4 @@
+{
+  "public.item": { "action": "rename", "target": "product" },
+  "public.item.tag": { "action": "rename", "target": "mark" }
+}

@@ -1,0 +1,4 @@
+CREATE UNLOGGED TABLE ticket (
+  id integer GENERATED ALWAYS AS IDENTITY (LOGGED),
+  label text
+);

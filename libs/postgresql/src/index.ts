@@ -120,6 +120,7 @@ export type {
   IndexTerm,
   OperatorClassName,
 } from "./codecs/create-index.ts";
+export { identitySequenceName } from "./migration/names.ts";
 export { isOperatorClassOf, operatorClasses } from "./model/operator-classes.ts";
 export type { OperatorClass } from "./model/operator-classes.ts";
 export {
@@ -141,28 +142,52 @@ export type {
   ExtensionVolatility,
 } from "./model/extensions/entry.ts";
 export type {
+  AlterIndex,
+  AlterIndexAction,
+  AlterIndexAttach,
+  AlterIndexDependsOn,
+  AlterIndexMoveAll,
+  AlterIndexRename,
+  AlterIndexStatement,
+} from "./codecs/alter-index.ts";
+export type {
   AlterSequence,
   AlterSequenceOptions,
   AlterSequenceOwner,
   AlterSequenceRename,
+  AlterSequenceSetPersistence,
+  AlterSequenceSetSchema,
 } from "./codecs/alter-sequence.ts";
 export type {
   AlterIdentityChange,
   AlterTable,
   AlterTableAddColumn,
   AlterTableAddConstraint,
+  AlterTableAddConstraintUsingIndex,
   AlterTableAddIdentity,
+  AlterTableAttachPartition,
   AlterTableColumnAction,
+  AlterTableColumnOptions,
   AlterTableColumnSwitch,
   AlterTableColumnType,
+  AlterTableDetachPartition,
   AlterTableDropColumn,
   AlterTableDropConstraint,
+  AlterTableInherit,
+  AlterTableMoveAll,
+  AlterTableNoInherit,
+  AlterTableNotOf,
+  AlterTableOf,
+  AlterTablePropertyAction,
   AlterTableRenameColumn,
   AlterTableRenameConstraint,
   AlterTableRenameTable,
+  AlterTableSetCompression,
   AlterTableSetDefault,
   AlterTableSetExpression,
   AlterTableSetIdentity,
+  AlterTableSetStatistics,
+  AlterTableSetStorage,
   AlterTableStatementAction,
 } from "./codecs/alter-table.ts";
 export type {
@@ -170,6 +195,7 @@ export type {
   DropFunction,
   DropIndex,
   DroppedFunction,
+  DroppedIndex,
   DropSchema,
   DropSequence,
   DropTrigger,
@@ -260,6 +286,7 @@ export type {
   CheckTableConstraint,
   ColumnConstraint,
   ColumnDefinition,
+  ColumnOptions,
   ConstraintName,
   CreateTable,
   CreateTableAs,
@@ -270,9 +297,14 @@ export type {
   ForeignKeyTableConstraint,
   GeneratedColumnConstraint,
   IdentityColumnConstraint,
+  IdentityOption,
+  LikeOption,
+  LikeOptionKind,
   NotNullColumnConstraint,
   NullColumnConstraint,
   NullsTreatment,
+  PartitionBound,
+  PartitionDatum,
   PrimaryKeyColumnConstraint,
   PrimaryKeyTableConstraint,
   ReferenceClause,
@@ -281,6 +313,7 @@ export type {
   SequenceOption,
   TableConstraint,
   TableElement,
+  TableLike,
   UniqueColumnConstraint,
   UniqueTableConstraint,
 } from "./codecs/create-table/types.ts";

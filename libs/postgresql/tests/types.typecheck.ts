@@ -19,14 +19,17 @@ import type {
 import type {
   AllColumns,
   AlterExtensionUpdate,
+  AlterIndexStatement,
   AlterSequence,
   AlterTable,
+  AlterTableMoveAll,
   AlterTypeAddValue,
   AlterTypeRename,
   AlterTypeRenameValue,
   Begin,
   ColumnConstraint,
   ColumnDefinition,
+  ColumnOptions,
   CommentOn,
   Commit,
   CompoundSelect,
@@ -80,6 +83,7 @@ import type {
   TableElement,
   TableExpression,
   TableFunction,
+  TableLike,
   TableReference,
   Truncate,
   Update,
@@ -116,8 +120,10 @@ assertType<Equal<CreateView["query"], Query>>();
 assertType<
   Equal<
     Statement,
+    | AlterIndexStatement
     | AlterSequence
     | AlterTable
+    | AlterTableMoveAll
     | AlterTypeAddValue
     | AlterTypeRename
     | AlterTypeRenameValue
@@ -160,7 +166,7 @@ assertType<
   >
 >();
 assertType<Equal<typeof createSequence, Codec<CreateSequence>>>();
-assertType<Equal<TableElement, ColumnDefinition | TableConstraint>>();
+assertType<Equal<TableElement, ColumnDefinition | ColumnOptions | TableConstraint | TableLike>>();
 
 // The published query codec has the documented AST type.
 assertType<Equal<typeof query, Codec<Query>>>();

@@ -26,45 +26,204 @@ To apply those migrations, also install
   [Extensions](#extensions): their types and functions are usable, and migrations create, update
   and drop the managed ones.
 - **`CREATE TABLE`** with columns and the constraints `NOT NULL`, `CHECK`, `DEFAULT`,
-  `UNIQUE [NULLS [NOT] DISTINCT]`, `PRIMARY KEY`, `REFERENCES` / `FOREIGN KEY` (with
-  `MATCH FULL | SIMPLE`, actions and deferrability), `COLLATE`, identity columns
-  (`GENERATED ALWAYS | BY DEFAULT AS IDENTITY`, with sequence options) and generated columns
-  (`GENERATED ALWAYS AS (…) STORED | VIRTUAL`).
+  `UNIQUE [NULLS [NOT] DISTINCT]`, `PRIMARY KEY` (both with `INCLUDE (…)` at table level, `WITH (…)` and
+  `USING INDEX TABLESPACE`, which UncutSQL checks as PostgreSQL does, and `col WITHOUT OVERLAPS` as the
+  last column of a table-level key, which needs a range or multirange column and `btree_gist` for the
+  others), `REFERENCES` / `FOREIGN KEY` (with `MATCH FULL | SIMPLE`, actions, deferrability,
+  `ON DELETE SET NULL | SET DEFAULT (columns)` and `PERIOD col` as the last column of a table-level key
+  that references a `WITHOUT OVERLAPS` key, which takes no action but `NO ACTION`), table-level
+  `EXCLUDE [USING method] (element WITH operator, …)` with the index clauses, `WHERE (…)` and
+  deferrability (the operators are recorded as written and PostgreSQL checks them when the migration
+  runs; access methods without exclusion support are refused as PostgreSQL refuses them), `NO INHERIT` on `CHECK` and `NOT NULL`,
+  `[NOT] ENFORCED` on `CHECK` and foreign keys, table-level `NOT NULL column`, `COLLATE`, identity columns
+  (`GENERATED ALWAYS | BY DEFAULT AS IDENTITY`, with sequence options and an unqualified
+  `SEQUENCE NAME name`) and generated columns
+  (`GENERATED ALWAYS AS (…) STORED | VIRTUAL`), then `[USING method] [WITH (parameter [= value], …) |
+  WITHOUT OIDS] [TABLESPACE name]` and `CREATE UNLOGGED TABLE`. These properties are part of the
+  table in the model, with PostgreSQL's storage parameter names, bounds and messages; `WITH (oids =
+  true)` and a foreign key from a logged table to an unlogged one are refused as PostgreSQL refuses
+  them. `generate` writes them: a new table carries them in its `CREATE TABLE`, and a changed
+  table gets the `ALTER TABLE` actions below. Tablespaces, roles and access methods are recorded, not
+  checked against a server; `pg_default` and `heap` are the defaults, so a table that names them
+  has no such property. An owner of `CURRENT_USER`, `CURRENT_ROLE` or `SESSION_USER` is the
+  default owner too.
+- **Table inheritance**: `CREATE TABLE … INHERITS (parent, …)`, `ALTER TABLE … INHERIT parent` and
+  `NO INHERIT parent`. A child has its parents' columns first, merged with its own by PostgreSQL's
+  rules (same type and collation, `NOT NULL` and `DEFAULT` combined), and their `CHECK` and
+  `NOT NULL` constraints except the `NO INHERIT` ones; keys, indexes and foreign keys are not
+  inherited. PostgreSQL's refusals are mirrored with its messages. `ALTER TABLE` on a parent reaches
+  every descendant, action by action as PostgreSQL does, and `ONLY` stops at the named table. A
+  parent without `ONLY` in a query, a view or a data statement reads and writes its descendants:
+  `UPDATE`, `DELETE`, `MERGE` and `TRUNCATE` give one data flow per table, and `INSERT` writes the
+  named table only. `DROP TABLE` of a parent needs `CASCADE`, which drops its descendants. A
+  temporary table cannot inherit. `generate` writes a new child as `CREATE TABLE … INHERITS (…)`
+  after its parents with its own columns and constraints only, and a change of a parent's columns,
+  `NOT NULL` or `CHECK` on the parent only. A kept table whose parents change gets `NO INHERIT`
+  and `INHERIT` from the first parent that differs, after the columns and constraints that `INHERIT`
+  requires are added to it as its own. PostgreSQL never makes a column or constraint that a table
+  declares inherited only again, so a schema that asks for that is refused with
+  `UnsupportedTableOption`, naming the table, the column or constraint and the property `local`;
+  re-create the table and migrate its data. A column order that adding a column to a parent cannot
+  give is refused too.
+- **Partitioned tables**: `CREATE TABLE … PARTITION BY RANGE | LIST | HASH (key, …)`, also temporary,
+  where a key element is a column, an expression or a function call, with `COLLATE` and an operator
+  class. PostgreSQL's checks are mirrored with its messages: a key on a missing, generated or
+  system column, a constant or a non-immutable expression, a `PRIMARY KEY`, `UNIQUE` or `EXCLUDE`
+  constraint that lacks a key column (or whose key has an expression), `ADD … USING INDEX`,
+  `DROP COLUMN` or `ALTER COLUMN TYPE` of a key column, `INHERITS` with `PARTITION BY`, a
+  partitioned parent, and the properties a partitioned table cannot have (`UNLOGGED`,
+  `SET LOGGED`, storage parameters, `CLUSTER ON`, `NO INHERIT` constraints). `generate` writes a
+  new partitioned table with its key in `CREATE TABLE`; a changed strategy or key, or a table that
+  becomes partitioned or stops being, is refused with `UnsupportedTableOption`, naming the table
+  and the property `postgresql:partitionBy`.
+- **Partitions**: `CREATE [TEMP | UNLOGGED] TABLE name PARTITION OF parent [(column WITH OPTIONS …,
+  constraint, …)] FOR VALUES IN (…) | FROM (…) TO (…) | WITH (MODULUS m, REMAINDER r) | DEFAULT`,
+  with the trailing clauses and `PARTITION BY` for a sub-partition; a temporary partition needs a
+  temporary parent. A partition has its parent's columns, `NOT NULL` and `CHECK` constraints.
+  PostgreSQL's checks are mirrored with its messages: a parent that is missing or not partitioned,
+  a bound of another strategy, a datum that does not fit the key column, an empty or unordered
+  range, hash moduli that do not divide each other, a second `DEFAULT`, and a partition that
+  overlaps another (a bound that is not a literal, or a key of another type than integer, text or
+  boolean, is not compared). `DROP TABLE` of a partitioned table drops its partitions. `generate` writes partitions as
+  described in [Partitions](#partitions).
+- **`ALTER TABLE [IF EXISTS] [ONLY] parent ATTACH PARTITION table { FOR VALUES … | DEFAULT }`**
+  and **`DETACH PARTITION table [CONCURRENTLY | FINALIZE]`**, each alone in its statement. `ATTACH`
+  checks the table's columns and constraints against the parent's and the bound as PostgreSQL does,
+  with its messages, and costs a check scan of the table and of the `DEFAULT` partition. `DETACH`
+  makes the columns and constraints the table's own; `CONCURRENTLY` also leaves the partition
+  constraint as a `CHECK`. The rows are not checked against the bound. The driver refuses `CONCURRENTLY` and
+  `FINALIZE` before running, naming the statement.
+- **Partitioned indexes and keys**: `CREATE INDEX` on a partitioned table builds an index on every
+  partition, named as PostgreSQL names it, and attaches it; `CREATE INDEX … ON ONLY` builds the
+  parent index alone, and `ALTER INDEX parent ATTACH PARTITION index` attaches a partition's index
+  (the parent index is complete when every partition has one). A partition created or attached
+  later gets an index for each parent index, adopting an equal one it has. `PRIMARY KEY`,
+  `UNIQUE` and `EXCLUDE` constraints of a partitioned table are cloned onto its partitions the same
+  way; `DROP CONSTRAINT` of the parent drops the clones. `DETACH` keeps the indexes and
+  constraints, which become the table's own. PostgreSQL's refusals are mirrored with its messages:
+  `CREATE INDEX CONCURRENTLY` on a partitioned table, an `ATTACH PARTITION` of an index that does
+  not match or is attached already, `DROP INDEX` of an attached index, `SET (…)` on a partitioned
+  index, `DROP CONSTRAINT` of a clone. Attaching the index of a constraint to a plain index is
+  refused with `NotModelledYet`. `generate` writes them as described in [Partitions](#partitions).
+- **Foreign keys and triggers on partitions**: a foreign key of a partitioned table is cloned onto
+  each partition, with the parent's name, and a foreign key that references a partitioned table gets
+  one constraint per referenced partition, as PostgreSQL 18 creates them; an equal foreign key of an
+  attached table is adopted, a partition created or attached later gets them, and `DETACH` keeps
+  the clones as the table's own. A row-level trigger of a partitioned table, a constraint trigger
+  included, is cloned onto each partition with its state; a statement trigger is not. A delete on a
+  referenced partition runs the cascade of its constraint. `ENABLE | DISABLE TRIGGER` on a
+  partitioned table or a partition reaches the clones as PostgreSQL's does, unless `ONLY` is
+  written. Refused with PostgreSQL's messages: `DROP TRIGGER` of a cloned trigger, `DROP CONSTRAINT`
+  of a cloned foreign key, a trigger of the same name on a partition at `CREATE TRIGGER` or
+  `ATTACH`, a constraint of the name of a clone at `PARTITION OF`, and a row trigger with a
+  transition table on a partitioned table.
+- **Data statements on a partitioned table**: a query reads every partition (`ONLY` reads none),
+  and `INSERT`, `UPDATE`, `DELETE`, `MERGE` and `TRUNCATE` write each leaf partition, as one write
+  per leaf for the fit and cost checks. An `UPDATE` of a key column may move rows between
+  partitions, so its result is not assumed. `UPDATE` and `DELETE` with `ONLY` write nothing, and
+  `TRUNCATE ONLY` of a partitioned table is refused with PostgreSQL's message.
+- **`CREATE TABLE … LIKE source [{ INCLUDING | EXCLUDING } option …]`**, anywhere among the columns
+  and constraints, with every option (`COMMENTS`, `COMPRESSION`, `CONSTRAINTS`, `DEFAULTS`,
+  `GENERATED`, `IDENTITY`, `INDEXES`, `STATISTICS`, `STORAGE`, `ALL`). The copy is what PostgreSQL
+  gives: names, types, collations and `NOT NULL` always, the rest by option, a new identity sequence
+  and new index and key names for the new table. It is a plain table afterwards, with no link to
+  the source, and `generate` writes it as one. The source may be a table, an external or
+  temporary table, or a view (its result columns). A missing source, an index or sequence, a column
+  written twice and a second primary key are refused as PostgreSQL refuses them. The source's
+  collation is not kept for a view column.
+- **Typed tables** (`CREATE TABLE … OF type`, `ALTER TABLE … OF`, `NOT OF`) parse and are refused with `NotModelledYet` until composite types exist; `OF … PARTITION BY` parses.
+- **Column `STORAGE` and `COMPRESSION`** in `CREATE TABLE` and `ADD COLUMN`, and
+  `ALTER COLUMN … SET STORAGE | SET COMPRESSION | SET STATISTICS | SET (n_distinct …) | RESET (…)`.
+  They are part of the column in the model and are checked as PostgreSQL checks them (a storage the
+  type does not allow, an unknown method, a statistics target below -1, an unknown option). A value
+  equal to the default is no property. `generate` writes new and changed properties.
+- **Row-level security as table properties**: `ENABLE | DISABLE ROW LEVEL SECURITY` and
+  `[NO] FORCE ROW LEVEL SECURITY`, written by `generate` like the other table properties.
+  `ENABLE [REPLICA | ALWAYS] RULE` and `DISABLE RULE` parse and are refused as not supported yet.
+- **Trigger states**: `ALTER TABLE … ENABLE | DISABLE [REPLICA | ALWAYS] TRIGGER name` and
+  `ENABLE | DISABLE TRIGGER ALL | USER` (there is no `SYSTEM`). A foreign key keeps the state of
+  its two internal triggers (on the referencing and on the referenced table) and a deferrable
+  key the state of its recheck trigger, so `DISABLE TRIGGER ALL` is modelled; naming an internal
+  trigger (`RI_ConstraintTrigger_…`) is refused, as its name changes between databases. A trigger
+  that is disabled, or enabled only for replication, does not fire in checks of data changes.
+  `generate` changes a state in place and never rebuilds a trigger or key for it; after a
+  migration adds or rebuilds a foreign key or deferrable key, it writes `TRIGGER ALL` for the table,
+  then `USER` or the triggers by name. A table whose internal triggers need more than one mode, or
+  `REPLICA` or `ALWAYS`, cannot be written as static SQL: `generate` refuses it with
+  `UnreproducibleTriggerState`, naming the table and the constraints; write those statements in
+  a hand-written migration.
 - **`CREATE TABLE … AS query`** and **`SELECT … INTO [TEMPORARY | TEMP | UNLOGGED] [TABLE] name`**
   (also `IF NOT EXISTS`, a column list, `USING`, `WITH (…)`, `WITHOUT OIDS`, `ON COMMIT`,
   `TABLESPACE`, `WITH [NO] DATA`). The table has the query's columns, nullable, with no default or
   constraint. A column whose type UncutSQL cannot infer is reported as not supported yet: add a cast,
   such as `x::text`. `CREATE TABLE … AS EXECUTE` parses and is not supported yet.
 - **`ALTER TABLE [ONLY] table ADD [CONSTRAINT name] constraint`** for `PRIMARY KEY`, `UNIQUE`,
-  `FOREIGN KEY` and `CHECK`, as `pg_dump` writes them. It must follow the `CREATE TABLE` it targets
+  `FOREIGN KEY`, `CHECK` and `NOT NULL column`, as `pg_dump` writes them. `NOT VALID` on `CHECK`,
+  `FOREIGN KEY` and `NOT NULL` records a constraint that existing rows may break (`CREATE TABLE`
+  makes it valid, as PostgreSQL does); `VALIDATE CONSTRAINT name` makes it valid, `NOT ENFORCED`
+  constraints are stored as not valid and cannot be validated, and `ALTER CONSTRAINT name` changes
+  the deferrability and enforcement of a foreign key or the `INHERIT` of a `NOT NULL`, refused where
+  PostgreSQL refuses it. A `NOT ENFORCED` foreign key has no internal triggers, so
+  `DISABLE TRIGGER ALL` skips it; `generate` writes a constraint that is not valid as an `ALTER TABLE`
+  after its table, and changes a kept constraint in place where PostgreSQL allows it: `VALIDATE
+  CONSTRAINT` (with a `RowsMayFail` warning) when a `CHECK`, foreign key or `NOT NULL` becomes valid,
+  `ALTER CONSTRAINT … [NOT] DEFERRABLE | [NOT] ENFORCED` on a foreign key, and `ALTER CONSTRAINT …
+  [NO] INHERIT` on a `NOT NULL`. A valid constraint that becomes `NOT VALID`, and a `CHECK` whose
+  enforcement changes, are dropped and added again. It must follow the `CREATE TABLE` it targets
   and gives the same schema as writing the constraint inside the table; a constraint name already
   on the table is an error. `ALTER TABLE [ONLY] table ALTER [COLUMN] column SET DEFAULT expression`
   is accepted the same way: it sets or replaces the column default, and is an error on an identity
   or generated column.
-- **`ALTER TABLE [ONLY] table ALTER [COLUMN] column`** with `DROP DEFAULT`, `SET NOT NULL`,
-  `DROP NOT NULL`, `TYPE type [COLLATE collation] [USING expression]`,
-  `ADD GENERATED ALWAYS | BY DEFAULT AS IDENTITY [(…)]`, `SET GENERATED …` and `SET` identity
-  sequence options, `DROP IDENTITY`, `SET EXPRESSION AS (…)` or `DROP EXPRESSION`. They fail where
+- **`ALTER TABLE … ALTER [COLUMN] column`** (the table as in the next bullet) with `DROP DEFAULT`,
+  `SET NOT NULL`, `DROP NOT NULL`, `TYPE type [COLLATE collation] [USING expression]` (`SET DATA TYPE`
+  is the same),
+  `ADD GENERATED ALWAYS | BY DEFAULT AS IDENTITY [(…)]`, `SET GENERATED …`, `SET` identity
+  sequence options and `RESTART [[WITH] n]` (any number of them in one action, each kind once),
+  `DROP IDENTITY`, `SET EXPRESSION AS (…)` or `DROP EXPRESSION`. They fail where
   PostgreSQL refuses them: identity actions on the wrong kind of column (adding one also needs a
   `NOT NULL` integer column without a default), expression actions on a column that is not
   generated (`DROP EXPRESSION` needs a stored one), `DROP NOT NULL` on a primary key or identity
   column, and `TYPE` without `USING` when PostgreSQL has no cast (casts of extension types are not
   known yet) or while a view, generated column or trigger uses the column. Existing rows are not
-  checked. `SET DATA TYPE`, `RESTART`, `IF EXISTS` and other `ALTER COLUMN` actions are not
-  supported yet.
-- **`DROP TABLE a [, …]`** and **`ALTER TABLE [ONLY] table`** with `RENAME TO`,
-  `ADD [COLUMN]`, `DROP [COLUMN]`, `RENAME [COLUMN] a TO b`, `DROP CONSTRAINT` or
-  `RENAME CONSTRAINT a TO b`. They apply where they are written, to what the statements before them
-  declare, and fail at that statement when PostgreSQL would refuse them. `DROP TABLE` also removes
+  checked. `RESTART` changes the sequence's position, which is data: nothing in the schema changes.
+  `SET SEQUENCE NAME` fails as in PostgreSQL. The identity options also take `LOGGED` and `UNLOGGED`
+  (the sequence's persistence, the table's when omitted) and a `SEQUENCE NAME` qualified with the
+  table's schema (another schema fails as in PostgreSQL). A table or column rename keeps the identity
+  sequence's name, as PostgreSQL does, and a generated rename of either also renames the sequence
+  (`ALTER SEQUENCE … RENAME TO`) to the name the schema declares. Other `ALTER COLUMN` actions are
+  not supported yet. `DROP EXPRESSION IF
+  EXISTS` and `DROP IDENTITY IF EXISTS` have no effect when there is nothing to drop.
+- **`DROP TABLE [IF EXISTS] a [, …] [CASCADE | RESTRICT]`** and
+  **`ALTER TABLE [IF EXISTS] { [ONLY] name [*] | ONLY (name) } action [, …]`**, with `RENAME TO`,
+  `ADD [COLUMN] [IF NOT EXISTS]`, `DROP [COLUMN] [IF EXISTS] … [CASCADE | RESTRICT]`,
+  `RENAME [COLUMN] a TO b`, `DROP CONSTRAINT [IF EXISTS] … [CASCADE | RESTRICT]` or
+  `RENAME CONSTRAINT a TO b`, `SET LOGGED | UNLOGGED`, `SET ACCESS METHOD`, `SET TABLESPACE`,
+  `SET (parameter [= value], …)`, `RESET (parameter, …)`, `SET WITHOUT OIDS`, `OWNER TO`,
+  `CLUSTER ON index`, `SET WITHOUT CLUSTER` and `REPLICA IDENTITY`, which change the
+  properties above and are refused as PostgreSQL refuses them; `RESTRICT` is the default. A role of
+  `OWNER TO` is recorded, not checked; `CURRENT_USER`, `CURRENT_ROLE` and `SESSION_USER` mean the
+  role that creates the tables. The clustering and replica identity index follow its rename and go
+  with it when it is dropped. `SET SCHEMA name` (the table keeps its columns, indexes, constraints, triggers and owned sequences; a name already taken in the target is refused, as PostgreSQL does; `generate` writes a table that changes schema as `SET SCHEMA` when you answer `rename`) and **`ALTER TABLE ALL IN TABLESPACE a [OWNED BY role, …] SET TABLESPACE b
+  [NOWAIT]`** moves the tables declared in `a`. They apply where they are written, to what
+  the statements before them declare, and fail at that statement when PostgreSQL would refuse them.
+  Several actions apply all or none, in PostgreSQL's order: at the first refusal the statement
+  changes nothing. `IF EXISTS` skips a name that nothing declares; another kind of relation, or an
+  external table, is still refused. `ADD [COLUMN] IF NOT EXISTS` skips a column that exists, and
+  reports an `IgnoredIfNotExists` diagnostic only when the existing column differs from the one
+  added. `DROP TABLE` also removes
   the table's indexes, constraints, triggers, owned sequences and comments; a view reading it or
-  another table's foreign key refuses it (a list may drop both). `DROP COLUMN` removes every index
+  another table's foreign key refuses it (a list may drop both), unless the statement ends with
+  `CASCADE`: then the views that read it (and their readers) and the foreign keys of other tables go
+  with it, the tables of those keys stay. `DROP COLUMN` and `DROP CONSTRAINT` take `CASCADE` the
+  same way, also for generated columns, triggers and defaults that use what they drop.
+  `DROP COLUMN` removes every index
   and constraint that involves the column, and is refused while a view, a foreign key, a generated
   column, a trigger or another default uses it, or when it is the last column. A rename carries
   into foreign keys, views, indexes, triggers, sequences, checks and comments, and constraints keep
   their names. A column or constraint added by `ALTER TABLE` can only reference what is declared
-  before it. Every other `ALTER TABLE` action, several actions, `USING INDEX` and `NOT VALID` are
-  not supported yet, and rejected with a message naming them. `IF EXISTS`, `IF NOT EXISTS`,
-  `CASCADE` and `RESTRICT` on these statements are not supported yet either.
+  before it. `ADD UNIQUE | PRIMARY KEY USING INDEX index [deferrability]` turns an existing plain
+  index into the constraint, with PostgreSQL's refusals. Every other `ALTER TABLE` action is not
+  supported yet, and rejected with a message naming them.
 - **`DROP SCHEMA schema`**, **`ALTER EXTENSION name UPDATE TO version`** and
   **`DROP EXTENSION name`**, on what an earlier statement creates; external extensions cannot be
   changed. A dropped schema must be empty (`DependentObject`), and `public` cannot be dropped yet.
@@ -73,13 +232,36 @@ To apply those migrations, also install
   access method or operator class of the extension; uses of its operators and inside function
   bodies are not seen. `IF EXISTS`, `CASCADE`, `RESTRICT`, lists and other `ALTER EXTENSION`
   actions are not supported yet.
-- **`DROP INDEX [CONCURRENTLY] index`**, **`DROP [MATERIALIZED] VIEW view`** and
-  **`DROP TRIGGER name ON table`**, one object per statement. They apply where they are written and
-  fail at that statement when the object is not declared or is of another kind. A dropped view
-  takes its triggers and comments with it, and is refused while another view reads it. An index of
-  a `PRIMARY KEY` or `UNIQUE` constraint is dropped with its constraint only, and a unique index is
-  kept while a foreign key needs it. `IF EXISTS`, `CASCADE`, `RESTRICT` and lists of objects are
-  not supported yet.
+- **`ALTER INDEX [IF EXISTS] index`** with `RENAME TO name`, one or more of `SET TABLESPACE`,
+  `SET (parameter [= value], …)`, `RESET (parameter, …)` and `ALTER [COLUMN] n SET STATISTICS target`,
+  or `[NO] DEPENDS ON EXTENSION extension`; and **`ALTER INDEX ALL IN TABLESPACE a [OWNED BY role, …]
+  SET TABLESPACE b [NOWAIT]`**. They apply where they are written and fail at that statement, as
+  PostgreSQL does: an index that nothing declares (`IF EXISTS` skips it), another kind of relation,
+  a parameter the index method does not have, a statistics target below -1, a column that is not an
+  expression column (statistics need an expression, not a plain or included column), an extension
+  that is not declared (`plpgsql` always is). Several actions apply all or none. The index of a
+  `PRIMARY KEY` or `UNIQUE` constraint takes parameters, tablespace and an extension dependency;
+  renaming it renames the constraint. `DROP EXTENSION` drops the indexes that depend on it, and is
+  refused while a constraint's index does. `ALTER COLUMN … TYPE` rebuilds the indexes of the column:
+  their statistics targets and extension dependencies are gone, as in PostgreSQL. `generate` writes
+  statistics targets and extension dependencies with `ALTER INDEX` after the index, and a change of
+  an index's parameters, tablespace, statistics targets or extension dependencies (also those of a
+  `PRIMARY KEY` or `UNIQUE` constraint's index) with `ALTER INDEX SET`, `RESET`, `SET TABLESPACE`,
+  `ALTER COLUMN n SET STATISTICS` and `[NO] DEPENDS ON EXTENSION`, without rebuilding it; any other
+  change still rebuilds. A property of an index built after `COMMIT` with `CONCURRENTLY` is refused
+  (`UnsatisfiableOrder`): make the two changes in separate migrations.
+  `ALTER INDEX … ATTACH PARTITION` is described under **Partitioned indexes and keys**. Renaming a
+  table, view or sequence with `ALTER INDEX`, which PostgreSQL runs, is refused.
+- **`DROP INDEX [CONCURRENTLY] [IF EXISTS] index [, …] [CASCADE | RESTRICT]`**. It applies where it
+  is written and fails at that statement when an index is not declared or is of another kind; a list
+  is all or none, and `IF EXISTS` skips a name that nothing declares. An index of a `PRIMARY KEY` or
+  `UNIQUE` constraint is dropped with its constraint only, and a unique index is kept while a foreign
+  key needs it, unless the statement ends with `CASCADE`, which drops that foreign key.
+  `CONCURRENTLY` refuses a list and `CASCADE`, as PostgreSQL does.
+- **`DROP [MATERIALIZED] VIEW view`** and **`DROP TRIGGER name ON table`**, one object per statement.
+  They apply where they are written and fail at that statement when the object is not declared or is
+  of another kind. A dropped view takes its triggers and comments with it, and is refused while
+  another view reads it. `IF EXISTS`, `RESTRICT` and lists of objects are not supported yet.
 - **`DROP TYPE type`**, **`ALTER TYPE type RENAME TO name`** and
   **`ALTER TYPE type RENAME VALUE 'a' TO 'b'`**, on a type that an earlier `CREATE TYPE` declares.
   `DROP TYPE` is refused (`DependentObject`) while a column, constraint, index, view, trigger or
@@ -99,8 +281,12 @@ To apply those migrations, also install
   **`DROP SEQUENCE a [, …] RESTRICT`**. They apply where they are written. Options change the
   sequence as PostgreSQL does and are checked as in `CREATE SEQUENCE`; a renamed sequence is renamed
   in the defaults and views that use it. A drop is refused (`DependentObject`) while a default or a
-  view uses the sequence, and a list applies whole or not at all. `RESTART`, `SET SCHEMA`,
-  `OWNER TO`, `IF EXISTS`, several actions, `CASCADE` and `DROP SEQUENCE` without `RESTRICT` are
+  view uses the sequence, and a list applies whole or not at all. `ALTER SEQUENCE [IF EXISTS] …
+  SET LOGGED | UNLOGGED` and `SET SCHEMA` are accepted too; `SET SCHEMA` only for a sequence no
+  column owns (an identity or owned sequence stays in its table's schema, as PostgreSQL requires).
+  `generate` writes a persistence change in place (`ALTER SEQUENCE … SET LOGGED | UNLOGGED`), and
+  drops and re-creates an unowned sequence that moved schema, with the `SequenceDataLoss` warning.
+  `RESTART`, `OWNER TO`, several actions, `CASCADE` and `DROP SEQUENCE` without `RESTRICT` are
   not supported yet.
 - **`DROP FUNCTION f(type, …) [, …] RESTRICT`**, each function named by its input argument types.
   It is refused (`DependentObject`) while a trigger, default, check, generated column, index or view
@@ -109,8 +295,10 @@ To apply those migrations, also install
   argument types or `RESTRICT` are not supported yet.
 - **Session and data statements**, as generated migrations write them, are accepted with no effect
   on the schema: `BEGIN`, `COMMIT`, `LOCK TABLE table IN ACCESS EXCLUSIVE MODE`,
-  `CREATE TEMPORARY | TEMP TABLE … [ON COMMIT DROP]` (the table lasts until its `DROP TABLE`, the
-  `COMMIT` for `ON COMMIT DROP`, or the end of the schema, and is never part of the schema), and
+  `CREATE [GLOBAL | LOCAL] TEMPORARY | TEMP TABLE … [ON COMMIT PRESERVE ROWS | DELETE ROWS | DROP]`,
+  with the same `USING`, `WITH` and `TABLESPACE` clauses as `CREATE TABLE` (the table lasts until its
+  `DROP TABLE`, the `COMMIT` for `ON COMMIT DROP`, or the end of the schema, and is never part of the
+  schema; `ON COMMIT DELETE ROWS` empties it at each `COMMIT`), and
   these data statements:
   - `UPDATE [ONLY] t [*] [[AS] a] SET … [FROM item, …] [WHERE …]`;
   - `DELETE FROM [ONLY] t [*] [[AS] a] [USING item, …] [WHERE …]`;
@@ -155,15 +343,22 @@ To apply those migrations, also install
 - **Identity position copy**: generated downs that re-create an identity column
   rename its sequence (`ALTER SEQUENCE table_column_seq RENAME TO name`) and copy its position with
   `SELECT setval('sequence', last_value, is_called) FROM sequence`, between `BEGIN` and `COMMIT`.
-  In a migration, the renamed sequence must be gone, with its column or
-  identity, by the end of the migration.
+  `ALTER SEQUENCE … RENAME TO` of an identity sequence is accepted in any document.
 
 - **Not supported yet**: other statements on a temporary table, its foreign keys, other lock modes,
   other session statements (`SAVEPOINT`, `ROLLBACK`, `SET`, `BEGIN` or `COMMIT` with options),
   and `DO` blocks, refused with "DO blocks are not supported yet: their body is PL/pgSQL, so write the
   statements directly".
-- **`CREATE [UNIQUE] INDEX name ON table [USING method] (…) [INCLUDE (…)] [WHERE …]`** on columns or
-  expressions, with `COLLATE`, `ASC | DESC` and `NULLS FIRST | LAST`. The index name is required.
+- **`CREATE [UNIQUE] INDEX [CONCURRENTLY] [[IF NOT EXISTS] name] ON table [USING method] (…) [INCLUDE (…)] [NULLS [NOT] DISTINCT] [WITH (…)] [TABLESPACE name] [WHERE …]`**
+  on columns or expressions, with `COLLATE`, an operator class with parameters
+  (`(col opclass (param = value))`), `ASC | DESC` and `NULLS FIRST | LAST`. Without a name the
+  index takes the one PostgreSQL derives (`table_columns_idx`, with its counters and collision
+  suffixes), and it is written back named. `NULLS NOT DISTINCT` is kept and written back; `WITH (…)`
+  storage parameters are checked against the access method as PostgreSQL does (`fillfactor`,
+  `deduplicate_items`, `buffering`, `fastupdate`, `pages_per_range`, …) and those of an extension
+  method are recorded as written. A tablespace is recorded as written, never checked (`pg_default`
+  is the default and is not kept), and so are the parameters of an operator class. `ALTER INDEX`
+  forms are listed above.
   `method` is one of the built-in access methods `btree` (the default: `USING btree` and no
   `USING` are the same index), `hash`, `gin`, `gist`, `spgist` and `brin`, or `hnsw` and `ivfflat`
   with a declared `vector` extension (see [Extensions](#extensions)). A changed method
@@ -274,7 +469,7 @@ A trigger name is unique per table or view. Limits:
 
 - a `WHEN` condition changed in the database is found by `@uncutsql/postgresql-driver` through its
   catalog fingerprint, not by comparing it with the schema files;
-- there are no trigger renames, and `ALTER TRIGGER` and disabling a trigger are not supported yet;
+- there are no trigger renames, and `ALTER TRIGGER` is not supported yet;
 - function bodies are opaque: the tables a trigger function reads or writes are not tracked;
 - whole-row `OLD` and `NEW` in `WHEN` are not supported yet;
 - code generation ignores triggers: a required column that a trigger fills is still required on
@@ -282,8 +477,11 @@ A trigger name is unique per table or view. Limits:
 
 **Types.** The built-in types `smallint`, `integer`, `bigint`, `real`, `double precision`,
 `numeric`, `boolean`, `text`, `character varying`, `character`, `bytea`, `uuid`, `json`,
-`jsonb`, `date`, `time`, `timestamp` (with or without time zone) and `interval`, under their
-usual aliases (`int`, `int8`, `varchar`, `timestamptz`, …), and arrays of them. The types of a
+`jsonb`, `date`, `time`, `timestamp` (with or without time zone), `interval`, `tsvector`, the six
+range types (`int4range`, `int8range`, `numrange`, `tsrange`, `tstzrange`, `daterange`) and the six
+multirange types (`int4multirange`, …), under their usual aliases (`int`, `int8`, `varchar`,
+`timestamptz`, …), and arrays of them. Range, multirange and `tsvector` columns generate as
+`string`; their literals, operators and functions are not supported yet. The types of a
 declared extension, such as `citext`, `hstore` or `vector(1536)`, are described under
 [Extensions](#extensions).
 
@@ -313,15 +511,13 @@ Limits:
 
 **Not supported yet** (rejected with a message naming the form): domains, composite, range and table
 row types and other user-defined types,
-event triggers, indexes on materialized views, partitioned, inherited,
-unlogged tables, other forms of temporary tables (see **Session and data statements** above),
-`EXCLUDE` constraints, function languages other than `sql` and `plpgsql`,
+event triggers, indexes on materialized views,
+other forms of temporary tables (see **Session and data statements** above),
+function languages other than `sql` and `plpgsql`,
 `VARIADIC` and polymorphic arguments, row types in functions, `CREATE PROCEDURE`,
 `CREATE AGGREGATE`, SQL-standard function bodies (`BEGIN ATOMIC`, `RETURN`), `SET` of parameters
-other than `search_path` in a function, `INCLUDE` on `UNIQUE` and `PRIMARY KEY` constraints,
-index storage parameters `WITH (…)`, access methods and operator classes outside the built-in ones
-and the supported extensions (such as `rum`), user-defined operator classes and operator class
-parameters on indexes, and expression forms
+other than `search_path` in a function, access methods and operator classes outside the built-in
+ones and the supported extensions (such as `rum`), user-defined operator classes, and expression forms
 such as `ANY` / `ALL` after `LIKE` or other non-comparison operators, aggregate `FILTER`, and
 operators other than the arithmetic, comparison, `||`, `->`, `->>`, `#>`, `@>`, `?`, regular
 expression (`~`, `~*`, `!~`, `!~*`) and `LIKE` / `ILIKE` operator (`~~`, `~~*`, `!~~`, `!~~*`)
@@ -568,6 +764,17 @@ in drift detection. Migrations also refuse a view that reads a sequence.
 
 ## How migrations are generated
 
+Table properties are lowered one by one: `SET LOGGED | UNLOGGED`, `SET ACCESS METHOD m` (`DEFAULT`
+when removed), one `SET (…)` for added and changed storage parameters and one `RESET (…)` for
+removed ones, `SET TABLESPACE` (`pg_default` when removed), `OWNER TO` (`CURRENT_USER` when
+removed), `REPLICA IDENTITY` (`DEFAULT` when removed) and `CLUSTER ON` (`SET WITHOUT CLUSTER`
+when removed). A property that names an index is changed before the migration drops the index and
+after it creates the index; an index that is dropped and created again gets the property back.
+Tables that a foreign key links change persistence in the order PostgreSQL accepts (referencing
+tables become unlogged first, referenced tables become logged first); foreign keys in a cycle are
+dropped and added again around the change. A table option that PostgreSQL tables do not have is
+refused with `UnsupportedTableOption`, naming the key.
+
 Changes are applied in place with `ALTER TABLE` wherever PostgreSQL allows it: adding,
 dropping and renaming columns, changing a type when PostgreSQL has an implicit or assignment
 cast, setting or dropping `NOT NULL`, defaults, identity and generated expressions, and adding
@@ -632,7 +839,7 @@ Triggers are never altered in place: a changed one is dropped early in the scrip
 its end. A trigger that is only carried through a table or column rename stays. An unchanged one is
 also dropped and created when the migration changes the type of, or drops, a column its
 `UPDATE OF` or `WHEN` names, drops or recreates a function it executes or calls, or recreates its
-view. A recreated trigger loses comments and an enabled or disabled state set outside UncutSQL.
+view. A recreated trigger gets its declared state again after its creation.
 The triggers of a dropped table are dropped explicitly. A rebuilt table or a function changed in
 place leaves other triggers as they are.
 
@@ -718,6 +925,74 @@ keyword alone generates a migration with an empty transaction.
     drops or recreates, or an extension it drops;
   - a foreign key added by the migration could depend on the unique index being dropped;
   - the migration creates another table, view, index or constraint with the index's name.
+
+### Partitions
+
+A partitioned table is `PARTITION BY RANGE | LIST | HASH`; a partition is `CREATE TABLE … PARTITION OF`
+with its bound, or an existing table attached with `ALTER TABLE … ATTACH PARTITION` and released with
+`DETACH PARTITION` (see **What you can write**). A partition gets its columns, `NOT NULL` and `CHECK`
+constraints, indexes, keys, foreign keys and row triggers from its parent, as in PostgreSQL 18. A read
+of a partitioned table reads every partition, and a write goes to each leaf partition for the fit and
+cost checks.
+
+`generate` writes:
+
+- a new partitioned table with its key, and a new partition with `PARTITION OF` after its parent,
+  with only what it declares itself: what the parent gives is not repeated;
+- a change to the parent (a column, a `CHECK`, a key) on the parent only, where PostgreSQL carries
+  it to the partitions;
+- a changed bound or parent, a regular table that becomes a partition and the reverse, as `DETACH
+  PARTITION` then `ATTACH PARTITION … FOR VALUES …`, with a `RowsMayFail` warning: PostgreSQL scans
+  the table (and the parent's `DEFAULT` partition) and the migration fails if a row is outside the
+  bound;
+- a new index on a partitioned table as one `CREATE INDEX … ON parent` when every partition index has
+  the name PostgreSQL gives it; otherwise `CREATE INDEX … ON ONLY parent`, a `CREATE INDEX` for each
+  partition index and `ALTER INDEX parent ATTACH PARTITION index`. A kept partition index that
+  becomes attached is attached; a dropped or rebuilt parent index is dropped and built through the
+  parent, which takes its partition indexes with it. A key constraint of a partitioned table is
+  written on the parent, never on its partitions.
+
+`generate` refuses, with `UnsupportedTableOption`, a changed partition strategy or key (`postgresql:partitionBy`), a
+table that becomes partitioned or stops being, an attached index that the migration drops or detaches
+while its parent stays (PostgreSQL cannot), and an index on a new partition that is attached to a
+parent index under a name other than the one PostgreSQL gives. A column order that `ATTACH` cannot
+give is `UnsupportedColumnPosition`.
+
+Known limits: a partition bound that is not a literal (a function call or an expression) is kept as
+written and is not checked against other bounds, and the driver reads the constant PostgreSQL
+computed, so such a bound shows as changed after `inspect`; replay has no pending-detach
+state, so `DETACH … FINALIZE` is checked as a detach of an attached partition, and the driver refuses it and `CONCURRENTLY`.
+
+### Limits of tables, indexes and partitions
+
+What UncutSQL records but does not check, and what the driver reads from a live database. These
+are current limits.
+
+- **Recorded as written, not checked.** Tablespaces, roles (`OWNER TO`, `OWNED BY`) and table
+  access methods are kept as you write them; a misspelled or missing one fails only when the
+  migration runs. `pg_default` and `heap` are taken as the database defaults, so naming them is the
+  same as naming nothing, even where a database has other defaults. `EXCLUDE` operators are
+  recorded as written, and PostgreSQL checks them when the migration runs.
+- **Roles.** `CURRENT_USER`, `CURRENT_ROLE` and `SESSION_USER` mean the one role that runs the
+  migrations and creates the tables; a table owned by it has no owner property. Migrations run by
+  different roles are not modelled, and a named role that is the running role is still recorded as
+  a different owner.
+- **Partition bounds and keys.** A bound that is not a literal, or whose key has another type than
+  integer, text or boolean, is kept as written and not compared with other bounds, so an overlap is
+  found by PostgreSQL when the migration runs. PostgreSQL stores such a bound as the constant it
+  computes, so it differs from the text after `inspect`. A key that is an expression, a `DEFAULT`
+  partition and `DETACH … FINALIZE` follow [Partitions](#partitions).
+- **The driver, `drift` and `extract`.** `inspectDatabase` of `@uncutsql/postgresql-driver` refuses
+  unlogged and temporary tables, row-level security (enabled or forced), triggers that are disabled
+  or enabled only for replication, and constraints it cannot model: `EXCLUDE`, `PERIOD`, and a
+  `NO INHERIT` `CHECK`. It reads column `STORAGE`, `COMPRESSION` and statistics targets, and the
+  included columns, parameters and tablespace of a key's index, but not the storage parameters,
+  access method, tablespace, owner, replica identity or clustering index of a table. `extract` lists
+  the storage parameters, replica identity, tablespaces and clustering it finds as unsupported and
+  writes their object without them; it does not see a table's access method. `drift` and `apply` do
+  not see a change of these or of the access method. So `apply` cannot verify a migration that sets
+  one of these properties or that leaves a table the driver refuses. `DETACH PARTITION … CONCURRENTLY` and `FINALIZE` are refused by the
+  script check before anything runs, and `CREATE INDEX CONCURRENTLY` stays a step after `COMMIT`.
 
 ### Enum migrations
 

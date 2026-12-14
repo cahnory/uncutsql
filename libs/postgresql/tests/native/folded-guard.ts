@@ -125,8 +125,8 @@ export const foldedGuardTests = (native: Native, server: NativeServer): void => 
         });
         await applies(client, "('1'), ('2')", migration, [[1], [2]]);
         await applies(client, "(NULL)", migration, [[null]]);
-        // The parser reads neither `NOT VALID` nor `VALIDATE CONSTRAINT`.
-        assert.ok(!replays(migration), migration);
+        // The parser reads `NOT VALID` and `VALIDATE CONSTRAINT` (ADR 0056 Decision 8, PGT-05).
+        assert.ok(replays(migration), migration);
       }
       // `VALIDATE` is a scan of its own, besides the conversion's.
       await fill(client, "('1')");

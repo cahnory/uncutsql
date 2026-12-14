@@ -17,9 +17,19 @@ const queries = {
       a.attnotnull AS "notNull", a.attidentity AS identity, a.attgenerated AS generated,
       CASE WHEN a.attcollation = 0 THEN NULL
         ELSE quote_ident(cn.nspname) || '.' || quote_ident(co.collname) END AS collation,
-      pg_get_expr(d.adbin, d.adrelid) AS "default"
+      pg_get_expr(d.adbin, d.adrelid) AS "default",
+      -- The column properties (ADR 0056 Decision 2), null at their defaults: the storage of the
+      -- type, no compression, the default statistics target and no attribute options. The
+      -- server's own pg_attver option is not one.
+      NULLIF(a.attstorage, ty.typstorage) AS storage, NULLIF(a.attcompression, '') AS compression,
+      a.attstattarget AS statistics,
+      NULLIF(ARRAY(SELECT o FROM unnest(a.attoptions) o WHERE o NOT LIKE 'pg\\_attver=%'
+        ORDER BY o COLLATE "C"), '{}') AS options,
+      -- Inheritance (ADR 0056 Decision 4.6): declared by the table, and the parents that give it.
+      a.attislocal AS local, a.attinhcount AS "inheritCount"
     FROM pg_attribute a
     JOIN pg_class c ON c.oid = a.attrelid
+    JOIN pg_type ty ON ty.oid = a.atttypid
     JOIN pg_namespace n ON n.oid = c.relnamespace
     LEFT JOIN pg_collation co ON co.oid = a.attcollation
     LEFT JOIN pg_namespace cn ON cn.oid = co.collnamespace
@@ -28,8 +38,22 @@ const queries = {
       AND ${userSchema("n.nspname")}
     ORDER BY 1, 2, 3`,
   constraints: `
+    -- Validity, enforcement and inheritability (ADR 0056 Decisions 2.4 and 8): NOT NULL constraints
+    -- (type n) are rows too, with their names.
     SELECT n.nspname AS schema, c.relname AS "table", con.conname AS name, con.contype AS type,
-      pg_get_constraintdef(con.oid) AS definition
+      con.convalidated AS valid, con.conenforced AS enforced, con.connoinherit AS "noInherit",
+      -- Temporal keys and PERIOD foreign keys (conperiod), and the referencing columns that
+      -- ON DELETE SET NULL | SET DEFAULT (columns) writes (confdelsetcols), by column name.
+      con.conperiod AS period,
+      ARRAY(SELECT a.attname::text FROM unnest(con.confdelsetcols) WITH ORDINALITY u(n, i)
+        JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = u.n
+        ORDER BY u.i) AS "deleteSetColumns",
+      pg_get_constraintdef(con.oid) AS definition,
+      -- The operators of an exclusion constraint (type x), in element order.
+      ARRAY(SELECT o::regoperator::text FROM unnest(con.conexclop) WITH ORDINALITY u(o, i)
+        ORDER BY u.i) AS operators,
+      -- Inheritance (ADR 0056 Decision 4.6), for CHECK and NOT NULL constraints.
+      con.conislocal AS local, con.coninhcount AS "inheritCount"
     FROM pg_constraint con
     JOIN pg_class c ON c.oid = con.conrelid
     JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -44,6 +68,20 @@ const queries = {
     JOIN pg_namespace n ON n.oid = t.typnamespace
     WHERE t.typtype = 'e' AND ${userSchema("n.nspname")}
     ORDER BY 1, 2`,
+  // The clones of foreign keys (ADR 0056 Decision 5.8): every foreign key with its target, the
+  // marks and the parent constraint (`conparentid`), on the table that holds it.
+  foreignKeyClones: `
+    SELECT n.nspname AS schema, t.relname AS "table", con.conname AS name,
+      con.conislocal AS local, con.coninhcount AS "inheritCount", f.relname AS target,
+      (SELECT pc.conname FROM pg_constraint pc WHERE pc.oid = con.conparentid) AS parent,
+      (SELECT r.relname FROM pg_constraint pc JOIN pg_class r ON r.oid = pc.conrelid
+        WHERE pc.oid = con.conparentid) AS "parentTable"
+    FROM pg_constraint con
+    JOIN pg_class t ON t.oid = con.conrelid
+    JOIN pg_class f ON f.oid = con.confrelid
+    JOIN pg_namespace n ON n.oid = t.relnamespace
+    WHERE con.contype = 'f' AND ${userSchema("n.nspname")}
+    ORDER BY 1, 2, 3`,
   // Functions declared by CREATE FUNCTION. The body is `prosrc`, which PostgreSQL stores unchanged
   // (ADR 0023 Decision 4), and the arguments carry their names, modes and default expressions.
   functions: `
@@ -61,23 +99,118 @@ const queries = {
   identitySequences: `
     SELECT n.nspname AS schema, c.relname AS "table", a.attname AS "column",
       s.seqtypid::regtype::text AS type, s.seqstart AS start, s.seqincrement AS increment,
-      s.seqmin AS min, s.seqmax AS max, s.seqcache AS cache, s.seqcycle AS cycle
+      s.seqmin AS min, s.seqmax AS max, s.seqcache AS cache, s.seqcycle AS cycle,
+      sc.relpersistence AS persistence
     FROM pg_attribute a
     JOIN pg_class c ON c.oid = a.attrelid
     JOIN pg_namespace n ON n.oid = c.relnamespace
     JOIN pg_sequence s ON s.seqrelid =
       pg_get_serial_sequence(format('%I.%I', n.nspname, c.relname), a.attname)::regclass
+    JOIN pg_class sc ON sc.oid = s.seqrelid
     WHERE a.attidentity <> '' AND NOT a.attisdropped AND ${userSchema("n.nspname")}
     ORDER BY 1, 2, 3`,
-  indexes: `
-    SELECT n.nspname AS schema, t.relname AS "table", i.relname AS name,
-      pg_get_indexdef(i.oid) AS definition
+  // Partitioned indexes and their attachments (ADR 0056 Decision 5.7): every index with its relkind
+  // (`I` for the index of a partitioned table), `indisvalid` and the index it is attached to
+  // (`pg_inherits` on indexes).
+  indexAttachments: `
+    SELECT n.nspname AS schema, t.relname AS "table", i.relname AS name, i.relkind AS kind,
+      x.indisvalid AS valid,
+      (SELECT p.relname FROM pg_inherits h JOIN pg_class p ON p.oid = h.inhparent
+        WHERE h.inhrelid = i.oid) AS parent
     FROM pg_index x
     JOIN pg_class i ON i.oid = x.indexrelid
     JOIN pg_class t ON t.oid = x.indrelid
     JOIN pg_namespace n ON n.oid = t.relnamespace
     WHERE ${userSchema("n.nspname")}
     ORDER BY 1, 2, 3`,
+  indexes: `
+    SELECT n.nspname AS schema, t.relname AS "table", i.relname AS name,
+      pg_get_indexdef(i.oid) AS definition, x.indnullsnotdistinct AS "nullsNotDistinct",
+      (SELECT array_agg(o ORDER BY o) FROM unnest(i.reloptions) o) AS parameters,
+      (SELECT s.spcname FROM pg_tablespace s WHERE s.oid = i.reltablespace) AS tablespace,
+      (SELECT json_agg(json_build_object('column', a.attnum, 'options', a.attoptions) ORDER BY a.attnum)
+        FROM pg_attribute a WHERE a.attrelid = i.oid AND a.attoptions IS NOT NULL) AS "columnOptions",
+      -- The statistics target of each column that has one (ALTER INDEX … SET STATISTICS) and the
+      -- extensions the index depends on (ALTER INDEX … DEPENDS ON EXTENSION, pg_depend type x).
+      (SELECT json_agg(json_build_object('column', a.attnum, 'target', a.attstattarget) ORDER BY a.attnum)
+        FROM pg_attribute a WHERE a.attrelid = i.oid AND a.attstattarget IS NOT NULL) AS statistics,
+      (SELECT array_agg(e.extname::text ORDER BY e.extname) FROM pg_depend d
+        JOIN pg_extension e ON e.oid = d.refobjid AND d.refclassid = 'pg_extension'::regclass
+        WHERE d.classid = 'pg_class'::regclass AND d.objid = i.oid AND d.deptype = 'x') AS "dependsOn"
+    FROM pg_index x
+    JOIN pg_class i ON i.oid = x.indexrelid
+    JOIN pg_class t ON t.oid = x.indrelid
+    JOIN pg_namespace n ON n.oid = t.relnamespace
+    WHERE ${userSchema("n.nspname")}
+    ORDER BY 1, 2, 3`,
+  // The parents of each table in `INHERITS` order (`inhseqno`).
+  inherits: `
+    SELECT n.nspname AS schema, c.relname AS "table", pn.nspname AS "parentSchema",
+      p.relname AS parent,
+      -- The rank: PostgreSQL keeps the inhseqno of the parents that stay after a NO INHERIT.
+      row_number() OVER (PARTITION BY i.inhrelid ORDER BY i.inhseqno)::integer AS position
+    FROM pg_inherits i
+    JOIN pg_class c ON c.oid = i.inhrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    JOIN pg_class p ON p.oid = i.inhparent
+    JOIN pg_namespace pn ON pn.oid = p.relnamespace
+    WHERE ${userSchema("n.nspname")}
+    ORDER BY 1, 2, 5`,
+  // The internal triggers of constraints by the constraint (their names derive from an OID): a
+  // foreign key's check side on the referencing table and its action side on the referenced
+  // table, and the recheck trigger of a deferrable key.
+  internalTriggers: `
+    SELECT n.nspname AS schema, c.relname AS relation, k.conname AS "constraint",
+      CASE WHEN k.contype <> 'f' THEN 'recheck'
+        WHEN (SELECT proname FROM pg_proc WHERE oid = t.tgfoid) LIKE 'RI\\_FKey\\_check%' THEN 'check' ELSE 'action' END AS side,
+      string_agg(DISTINCT t.tgenabled::text, '') AS enabled
+    FROM pg_trigger t
+    JOIN pg_constraint k ON k.oid = t.tgconstraint
+    JOIN pg_class c ON c.oid = t.tgrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE t.tgisinternal AND ${userSchema("n.nspname")}
+    GROUP BY 1, 2, 3, 4
+    ORDER BY 1, 2, 3, 4`,
+  // The clones of the keys of a partitioned table (ADR 0056 Decision 5.8): the constraints that back
+  // an index, with `conislocal`, `coninhcount` and the parent constraint (`conparentid`).
+  keyClones: `
+    SELECT n.nspname AS schema, t.relname AS "table", con.conname AS name, con.contype AS type,
+      con.conislocal AS local, con.coninhcount AS "inheritCount",
+      (SELECT pc.conname FROM pg_constraint pc WHERE pc.oid = con.conparentid) AS parent
+    FROM pg_constraint con
+    JOIN pg_class t ON t.oid = con.conrelid
+    JOIN pg_namespace n ON n.oid = t.relnamespace
+    WHERE con.contype IN ('p', 'u', 'x') AND ${userSchema("n.nspname")}
+    ORDER BY 1, 2, 3`,
+  // The partition key of each partitioned table (ADR 0056 Decision 5.7): strategy, the column of
+  // each key element (null for an expression), the expressions as PostgreSQL deparses them, and the
+  // collation and operator class of each element.
+  partitioned: `
+    SELECT n.nspname AS schema, c.relname AS "table", p.partstrat AS strategy,
+      (SELECT array_agg(a.attname::text ORDER BY k.position) FROM unnest(p.partattrs::int2[])
+        WITH ORDINALITY k(attnum, position)
+        LEFT JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = k.attnum) AS columns,
+      pg_get_expr(p.partexprs, p.partrelid) AS expressions,
+      (SELECT array_agg(coalesce(o.collname::text, '-') ORDER BY k.position) FROM unnest(p.partcollation::oid[])
+        WITH ORDINALITY k(oid, position) LEFT JOIN pg_collation o ON o.oid = k.oid) AS collations,
+      (SELECT array_agg(o.opcname::text ORDER BY k.position) FROM unnest(p.partclass::oid[])
+        WITH ORDINALITY k(oid, position) JOIN pg_opclass o ON o.oid = k.oid) AS "operatorClasses"
+    FROM pg_partitioned_table p
+    JOIN pg_class c ON c.oid = p.partrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE ${userSchema("n.nspname")}
+    ORDER BY 1, 2`,
+  // The partitions: the parent and the bound as PostgreSQL deparses it (ADR 0056 Decision 5.7).
+  partitions: `
+    SELECT n.nspname AS schema, c.relname AS "table", pn.nspname AS "parentSchema",
+      p.relname AS parent, pg_get_expr(c.relpartbound, c.oid) AS bound
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    JOIN pg_inherits i ON i.inhrelid = c.oid
+    JOIN pg_class p ON p.oid = i.inhparent
+    JOIN pg_namespace pn ON pn.oid = p.relnamespace
+    WHERE c.relispartition AND c.relkind IN ('r', 'p') AND ${userSchema("n.nspname")}
+    ORDER BY 1, 2`,
   relations: `
     SELECT n.nspname AS schema, c.relname AS name, c.relkind AS kind,
       c.relpersistence AS persistence
@@ -108,9 +241,63 @@ const queries = {
         AND i.objid = s.seqrelid AND i.deptype = 'i')
       AND ${userSchema("n.nspname")}
     ORDER BY 1, 2`,
-  // Every trigger but those of constraints, as PostgreSQL deparses it.
+  // The structural properties of a table: persistence, access method, storage parameters (those of
+  // its TOAST table prefixed `toast.`, all sorted), tablespace (null for the database's default),
+  // owner (null for the role that runs the statements), the effective replica identity (null for
+  // the default; an `i` with no `indisreplident` index behaves as nothing) the clustered index, and the row security flags (null when off).
+  tables: `
+    SELECT n.nspname AS schema, c.relname AS name, c.relpersistence AS persistence,
+      CASE WHEN c.relowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
+        THEN NULL ELSE pg_get_userbyid(c.relowner) END AS owner,
+      CASE c.relreplident WHEN 'd' THEN NULL WHEN 'f' THEN 'full' WHEN 'n' THEN 'nothing'
+        ELSE coalesce((SELECT 'index ' || i.relname FROM pg_index x
+          JOIN pg_class i ON i.oid = x.indexrelid
+          WHERE x.indrelid = c.oid AND x.indisreplident), 'nothing') END AS "replicaIdentity",
+      (SELECT i.relname FROM pg_index x JOIN pg_class i ON i.oid = x.indexrelid
+        WHERE x.indrelid = c.oid AND x.indisclustered) AS "clusterOn",
+      CASE WHEN c.relrowsecurity THEN true END AS "rowSecurity",
+      CASE WHEN c.relforcerowsecurity THEN true END AS "forceRowSecurity",
+      am.amname AS "accessMethod",
+      ARRAY(SELECT o FROM unnest(
+        coalesce(c.reloptions, '{}') ||
+        ARRAY(SELECT 'toast.' || t FROM unnest(coalesce(r.reloptions, '{}')) t)) AS o
+        ORDER BY o COLLATE "C") AS parameters,
+      ts.spcname AS tablespace
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    LEFT JOIN pg_am am ON am.oid = c.relam
+    LEFT JOIN pg_class r ON r.oid = c.reltoastrelid AND c.reltoastrelid <> 0
+    LEFT JOIN pg_tablespace ts ON ts.oid = c.reltablespace
+    WHERE c.relkind IN ('r', 'p') AND ${userSchema("n.nspname")}
+    ORDER BY 1, 2`,
+  // The triggers with their link to the parent trigger (`tgparentid`) and their state, by table:
+  // user triggers by name, the foreign-key sides as `table.constraint:check | action` (their names
+  // derive from an OID).
+  triggerLinks: `
+    WITH named AS (
+      SELECT t.oid, t.tgrelid, t.tgenabled, t.tgparentid,
+        CASE WHEN NOT t.tgisinternal THEN t.tgname
+          WHEN k.contype = 'f' THEN (SELECT cc.relname FROM pg_class cc WHERE cc.oid = k.conrelid)
+            || '.' || k.conname || ':'
+            || CASE WHEN p.proname LIKE 'RI\\_FKey\\_check%' THEN 'check' ELSE 'action' END
+        END AS label
+      FROM pg_trigger t
+      LEFT JOIN pg_constraint k ON k.oid = t.tgconstraint
+      LEFT JOIN pg_proc p ON p.oid = t.tgfoid)
+    SELECT n.nspname AS schema, c.relname AS "table", x.label AS name,
+      string_agg(DISTINCT x.tgenabled::text, '') AS enabled, min(pl.label) AS parent,
+      min(pc.relname) AS "parentTable"
+    FROM named x
+    JOIN pg_class c ON c.oid = x.tgrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    LEFT JOIN named pl ON pl.oid = x.tgparentid
+    LEFT JOIN pg_class pc ON pc.oid = pl.tgrelid
+    WHERE x.label IS NOT NULL AND ${userSchema("n.nspname")}
+    GROUP BY 1, 2, 3
+    ORDER BY 1, 2, 3`,
+  // Every trigger but those of constraints, as PostgreSQL deparses it, with its `tgenabled` state.
   triggers: `
-    SELECT n.nspname AS schema, c.relname AS relation, t.tgname AS name,
+    SELECT n.nspname AS schema, c.relname AS relation, t.tgname AS name, t.tgenabled AS enabled,
       pg_get_triggerdef(t.oid) AS definition
     FROM pg_trigger t
     JOIN pg_class c ON c.oid = t.tgrelid

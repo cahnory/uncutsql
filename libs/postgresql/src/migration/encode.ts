@@ -3,6 +3,15 @@ import { Effect } from "effect";
 import { EncodeError } from "@uncutsql/codec";
 import type { TableIdentity } from "@uncutsql/core";
 
+import { alterIndexRule } from "../codecs/alter-index.ts";
+import type {
+  AlterTableAttachPartition,
+  AlterTableDetachPartition,
+  AlterTableInherit,
+  AlterTableNoInherit,
+  AlterTablePropertyAction,
+  AlterTableSetTriggerState,
+} from "../codecs/alter-table.ts";
 import { encodeExtensionVersion } from "../codecs/create-extension.ts";
 import type { SequenceOption } from "../codecs/create-table/types.ts";
 import type { TypeName } from "../codecs/type-name.ts";
@@ -12,6 +21,8 @@ import { fillPoint } from "./phases.ts";
 import type {
   AlterSequenceAction,
   AlterTableAction,
+  AlterTableColumnPropertyAction,
+  AlterTableConstraintPropertyAction,
   MigrationOperation,
   MigrationPlan,
 } from "./plan.ts";
@@ -27,6 +38,44 @@ import type { TypeChangeAction } from "./type-change.ts";
  */
 
 const { columnId } = grammar.names;
+const alterIndexCodec = alterIndexRule(grammar.names);
+
+const propertyTags: ReadonlySet<string> = new Set<
+  | AlterTableColumnPropertyAction["_tag"]
+  | AlterTablePropertyAction["_tag"]
+  | AlterTableSetTriggerState["_tag"]
+  | AlterTableConstraintPropertyAction["_tag"]
+  | AlterTableInherit["_tag"]
+  | AlterTableNoInherit["_tag"]
+  | AlterTableAttachPartition["_tag"]
+  | AlterTableDetachPartition["_tag"]
+>([
+  "AttachPartition",
+  "DetachPartition",
+  "Inherit",
+  "NoInherit",
+  "AlterConstraint",
+  "SetConstraintInheritance",
+  "ValidateConstraint",
+  "ClusterOn",
+  "OwnerTo",
+  "ReplicaIdentity",
+  "ResetParameters",
+  "SetAccessMethod",
+  "SetForceRowSecurity",
+  "SetParameters",
+  "SetPersistence",
+  "SetRowSecurity",
+  "SetTablespace",
+  "SetWithoutCluster",
+  "SetWithoutOids",
+  "ResetColumnOptions",
+  "SetColumnOptions",
+  "SetCompression",
+  "SetStatistics",
+  "SetStorage",
+  "SetTriggerState",
+]);
 
 const name = (value: string) => columnId.encode(value);
 
@@ -92,6 +141,8 @@ const encodeSequenceAction = (
     switch (action._tag) {
       case "Rename":
         return `RENAME TO ${yield* name(action.target)}`;
+      case "SetPersistence":
+        return action.unlogged ? "SET UNLOGGED" : "SET LOGGED";
       case "OwnedBy":
         return action.owner === undefined
           ? "OWNED BY NONE"
@@ -113,8 +164,33 @@ const encodeSequenceAction = (
     }
   });
 
+/** Whether an action is a table property, which the codec of `ALTER TABLE` writes. */
+const isPropertyAction = (
+  action: AlterTableAction,
+): action is
+  | AlterTableColumnPropertyAction
+  | AlterTablePropertyAction
+  | AlterTableConstraintPropertyAction
+  | AlterTableInherit
+  | AlterTableNoInherit
+  | AlterTableAttachPartition
+  | AlterTableDetachPartition
+  | AlterTableSetTriggerState => propertyTags.has(action._tag);
+
 /** The text after `ALTER TABLE s.t` of one action. */
-const encodeAction = (action: AlterTableAction): Effect.Effect<string, EncodeError> =>
+const encodeAction = (
+  action: Exclude<
+    AlterTableAction,
+    | AlterTableColumnPropertyAction
+    | AlterTablePropertyAction
+    | AlterTableConstraintPropertyAction
+    | AlterTableInherit
+    | AlterTableNoInherit
+    | AlterTableAttachPartition
+    | AlterTableDetachPartition
+    | AlterTableSetTriggerState
+  >,
+): Effect.Effect<string, EncodeError> =>
   Effect.gen(function* () {
     if (action._tag === "AddColumn") {
       return `ADD COLUMN ${yield* grammar.columnDefinition.encode(action.column)}`;
@@ -226,10 +302,22 @@ const encodeOperation = (operation: MigrationOperation): Effect.Effect<string, E
       }
       case "RenameTable":
         return `ALTER TABLE ${yield* qualified(operation.table)} RENAME TO ${yield* name(operation.target)}`;
+      case "SetTableSchema":
+        return `ALTER TABLE ${yield* qualified(operation.table)} SET SCHEMA ${yield* name(operation.schema)}`;
       case "AlterTable":
+        if (isPropertyAction(operation.action)) {
+          return yield* grammar.alterTable.encode({
+            _tag: "AlterTable",
+            actions: [operation.action],
+            schema: operation.table.schema ?? defaultNamespace,
+            table: operation.table.name,
+          });
+        }
         return `ALTER TABLE ${yield* qualified(operation.table)} ${yield* encodeAction(operation.action)}`;
       case "CreateIndex":
         return yield* grammar.createIndex.encode({ ...operation.definition, ifNotExists: false });
+      case "AlterIndex":
+        return yield* alterIndexCodec.encode(operation.statement);
       case "DropIndex":
         return `DROP INDEX ${operation.concurrently === true ? "CONCURRENTLY " : ""}${yield* qualified(operation.index)}`;
       case "CreateTrigger":

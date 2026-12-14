@@ -347,3 +347,58 @@ test("drop-column questions name the generated columns that read the column", ()
     ask(single).decisions,
   );
 });
+const inSchema = (schema: string, name: string): DatabaseSchema["tables"][number] => ({
+  columns: [{ constraints: [], dataType: "TEXT", key: "a", name: "a" }],
+  constraints: [],
+  identity: { name, schema },
+  name,
+  options: {},
+});
+test("a removed table offers added tables of other schemas, written schema.name", () => {
+  const from: DatabaseSchema = { tables: [inSchema("a", "t")] };
+  const to: DatabaseSchema = { tables: [inSchema("b", "t"), inSchema("a", "u")] };
+  const pending = Effect.runSync(prepareMigrationDecisions(from, to));
+  assert.deepEqual(pending.decisions[0]!.candidates, ["b.t", "u"]);
+  for (const [target, schema, name] of [
+    ["b.t", "b", "t"],
+    ["u", "a", "u"],
+  ] as const) {
+    const resolved = Effect.runSync(
+      resolveMigrationDecisions(from, to, {
+        ...pending,
+        decisions: pending.decisions.map((item) => ({
+          ...item,
+          resolution: { action: "rename", target },
+        })),
+      }),
+    );
+    const renamed = resolved.diff.changes.find((item) => item._tag === "TableRenamed");
+    assert.ok(renamed && renamed._tag === "TableRenamed");
+    assert.deepEqual(renamed.before.identity, { name: "t", schema: "a" });
+    assert.deepEqual(renamed.after.identity, { name, schema });
+  }
+});
+test("a same-schema table named with a dot resolves to itself", () => {
+  const from: DatabaseSchema = { tables: [inSchema("a", "t")] };
+  const to: DatabaseSchema = { tables: [inSchema("a", "c.d")] };
+  const pending = Effect.runSync(prepareMigrationDecisions(from, to));
+  assert.deepEqual(pending.decisions[0]!.candidates, ["c.d"]);
+  const resolved = Effect.runSync(
+    resolveMigrationDecisions(from, to, {
+      ...pending,
+      decisions: pending.decisions.map((item) => ({
+        ...item,
+        resolution: { action: "rename", target: "c.d" },
+      })),
+    }),
+  );
+  const renamed = resolved.diff.changes.find((item) => item._tag === "TableRenamed");
+  assert.ok(renamed && renamed._tag === "TableRenamed");
+  assert.deepEqual(renamed.after.identity, { name: "c.d", schema: "a" });
+});
+test("a candidate string produced by two added tables is not offered", () => {
+  const from: DatabaseSchema = { tables: [inSchema("a", "t")] };
+  const to: DatabaseSchema = { tables: [inSchema("a", "b.c"), inSchema("b", "c")] };
+  const pending = Effect.runSync(prepareMigrationDecisions(from, to));
+  assert.deepEqual(pending.decisions[0]!.candidates, []);
+});

@@ -54,20 +54,11 @@ test("every ALTER COLUMN action round-trips, keeping optional words and written 
 
 test("other ALTER COLUMN forms are not supported", () => {
   for (const action of [
-    "SET DATA TYPE text",
-    "SET STATISTICS 100",
-    "RESTART",
-    "SET CYCLE RESTART",
-    "DROP IDENTITY IF EXISTS",
-    "DROP EXPRESSION IF EXISTS",
-  ]) {
-    const source = `ALTER TABLE t ALTER COLUMN c ${action}`;
-    const result = Effect.runSync(Effect.result(dialect.parse(source)));
-    assert.ok(Result.isFailure(result), source);
-    assert.match(String(result.failure), /is not supported/, source);
-  }
-  for (const action of [
+    "SET RESTART",
     "SET CYCLE SET NO CYCLE",
+    "RESTART RESTART",
+    "RESTART WITH",
+    "RESTART WITH 1.5",
     "SET GENERATED ALWAYS SET GENERATED ALWAYS",
     "SET START",
     "DROP NOT",

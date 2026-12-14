@@ -5,8 +5,10 @@ import type { Codec, Cursor, Read, SourceNode } from "@uncutsql/codec";
 
 import { word } from "../lexer/identifier.ts";
 import { trivia } from "../lexer/trivia.ts";
+import type { AlterIndexStatement } from "./alter-index.ts";
 import type { AlterSequence } from "./alter-sequence.ts";
-import type { AlterTable } from "./alter-table.ts";
+import { startsMoveAll } from "./alter-table.ts";
+import type { AlterTable, AlterTableMoveAll } from "./alter-table.ts";
 import type { CommentOn } from "./comment.ts";
 import type { AlterExtensionUpdate, CreateExtension } from "./create-extension.ts";
 import type { CreateFunction } from "./create-function.ts";
@@ -75,8 +77,10 @@ class UnsupportedStatementError extends ParseError {
 /** A schema statement. */
 export type Statement =
   | AlterExtensionUpdate
+  | AlterIndexStatement
   | AlterSequence
   | AlterTable
+  | AlterTableMoveAll
   | AlterType
   | Begin
   | CommentOn
@@ -128,10 +132,12 @@ export interface StatementMember<A extends { readonly _tag: string }> {
 export interface PostgresqlStatementMembers {
   /** Under `ALTER_EXTENSION`, the key of the statements read after `ALTER EXTENSION`. */
   readonly ALTER_EXTENSION: StatementMember<AlterExtensionUpdate>;
+  /** Under `ALTER_INDEX`, the key of the statements read after `ALTER INDEX`. */
+  readonly ALTER_INDEX: StatementMember<AlterIndexStatement>;
   /** Under `ALTER_SEQUENCE`, the key of the statements read after `ALTER SEQUENCE`. */
   readonly ALTER_SEQUENCE: StatementMember<AlterSequence>;
   /** Under `ALTER_TABLE`, the key of the statements read after `ALTER TABLE`. */
-  readonly ALTER_TABLE: StatementMember<AlterTable>;
+  readonly ALTER_TABLE: StatementMember<AlterTable | AlterTableMoveAll>;
   /** Under `ALTER_TYPE`, the key of the statements read after `ALTER TYPE`. */
   readonly ALTER_TYPE: StatementMember<AlterType>;
   /** Under `COMMENT_ON`, the key of the statements that start with `COMMENT`. */
@@ -187,6 +193,23 @@ export interface PostgresqlStatementMembers {
   readonly VIEW: StatementMember<CreateView>;
 }
 
+/** `ALTER TABLE`: `ALL IN TABLESPACE` moves tables, any other head names the table. */
+const anyAlterTableRule = (
+  alterTable: Codec<AlterTable>,
+  moveAll: Codec<AlterTableMoveAll>,
+): Codec<AlterTable | AlterTableMoveAll> =>
+  make<AlterTable | AlterTableMoveAll>({
+    decode: (cursor) =>
+      Effect.gen(function* () {
+        const moves = yield* startsMoveAll(cursor);
+        return (yield* (moves ? moveAll : alterTable).decode(cursor)) as Read<
+          AlterTable | AlterTableMoveAll
+        >;
+      }),
+    encode: (value) =>
+      value._tag === "AlterTableMoveAll" ? moveAll.encode(value) : alterTable.encode(value),
+  });
+
 /** `CREATE TABLE`: `AS` when the head reads as one, else each form to its codec. */
 const anyTableRule = (
   createTable: Codec<CreateTable>,
@@ -204,9 +227,11 @@ const anyTableRule = (
         const create = word(cursor);
         const { next } = yield* trivia.decode(create?.next ?? cursor);
         const found = word(next)?.word;
-        return (yield* (found === "temp" || found === "temporary" ? temporary : createTable).decode(
-          cursor,
-        )) as Read<Created>;
+        return (yield* (
+          found === "temp" || found === "temporary" || found === "global" || found === "local"
+            ? temporary
+            : createTable
+        ).decode(cursor)) as Read<Created>;
       }),
     encode: (value) =>
       value._tag === "CreateTemporaryTable"
@@ -255,8 +280,10 @@ const selectRule = (
 /** Builds the statement kinds of the subset. Keys are tried in record order. */
 export const postgresqlStatementMembers = (codecs: {
   readonly alterExtension: Codec<AlterExtensionUpdate>;
+  readonly alterIndex: Codec<AlterIndexStatement>;
   readonly alterSequence: Codec<AlterSequence>;
   readonly alterTable: Codec<AlterTable>;
+  readonly alterTableMoveAll: Codec<AlterTableMoveAll>;
   readonly alterType: Codec<AlterType>;
   readonly begin: Codec<Begin>;
   readonly commentOn: Codec<CommentOn>;
@@ -300,12 +327,33 @@ export const postgresqlStatementMembers = (codecs: {
     modifiers: [],
     tags: { AlterExtensionUpdate: true },
   },
+  ALTER_INDEX: {
+    codec: codecs.alterIndex,
+    modifiers: [],
+    tags: {
+      AlterIndex: true,
+      AlterIndexAttach: true,
+      AlterIndexDependsOn: true,
+      AlterIndexMoveAll: true,
+      AlterIndexRename: true,
+    },
+  },
   ALTER_SEQUENCE: {
     codec: codecs.alterSequence,
     modifiers: [],
-    tags: { AlterSequence: true, AlterSequenceOptions: true, AlterSequenceRename: true },
+    tags: {
+      AlterSequence: true,
+      AlterSequenceOptions: true,
+      AlterSequenceRename: true,
+      AlterSequenceSetPersistence: true,
+      AlterSequenceSetSchema: true,
+    },
   },
-  ALTER_TABLE: { codec: codecs.alterTable, modifiers: [], tags: { AlterTable: true } },
+  ALTER_TABLE: {
+    codec: anyAlterTableRule(codecs.alterTable, codecs.alterTableMoveAll),
+    modifiers: [],
+    tags: { AlterTable: true, AlterTableMoveAll: true },
+  },
   ALTER_TYPE: {
     codec: codecs.alterType,
     modifiers: [],
@@ -375,7 +423,6 @@ export const postgresqlStatementMembers = (codecs: {
   STATEMENT_UPDATE: { codec: codecs.update, modifiers: [], tags: { Update: true } },
   TABLE: {
     codec: anyTableRule(codecs.createTable, codecs.createTableAs, codecs.createTemporaryTable),
-    // Those but TEMP and TEMPORARY are rejected by the CREATE TABLE codec, which names them.
     modifiers: ["global", "local", "temp", "temporary", "unlogged"],
     tags: { CreateTable: true, CreateTableAs: true, CreateTemporaryTable: true },
   },

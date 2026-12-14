@@ -17,35 +17,113 @@ import type {
 } from "@uncutsql/core";
 import { isRecord } from "@uncutsql/core/utils";
 
-import type { AlterIdentityChange } from "../codecs/alter-table.ts";
+import type {
+  AlterIdentityChange,
+  AlterTableSetTriggerState,
+  AlterTableStatementAction,
+} from "../codecs/alter-table.ts";
 import type { IndexTerm } from "../codecs/create-index.ts";
-import type { SequenceOption } from "../codecs/create-table/types.ts";
+import type { SequenceOption, StorageParameter } from "../codecs/create-table/types.ts";
 import type { ConflictTarget } from "../codecs/data-statements.ts";
 import type { Expression } from "../codecs/expression/types.ts";
 import { identitySequence } from "../migration/canonical.ts";
 import { retypableWithoutUsing } from "../migration/casts.ts";
 import {
+  excludeColumns,
   expressionColumns,
+  identitySequenceName,
+  identitySequenceNameOf,
   identitySequenceOf,
   identitySequences,
   namedConstraints,
+  notNullName,
   primaryKeyColumns,
-  renamedSequenceProperty,
+  sequenceNameProperty,
+  sequencePersistenceProperty,
   tableConstraintNames,
 } from "../migration/names.ts";
 import type { NamedConstraint } from "../migration/names.ts";
+import {
+  compressionEntry,
+  optionsEntry,
+  statisticsEntry,
+  storageEntry,
+} from "./column-properties.ts";
 import { queryColumns, rewriteRelation } from "./column-uses.ts";
 import type { RelationChange } from "./column-uses.ts";
-import { collateKind, foreignKeyReferences } from "./constraints.ts";
+import {
+  collateKind,
+  compressionKind,
+  deferrabilityProperties,
+  foreignKeyReferences,
+  hasOwnIndex,
+  isLeadingKind,
+  optionsKind,
+  statisticsKind,
+  storageKind,
+  withLeadingEntry,
+} from "./constraints.ts";
 import { dataTypeLabel } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
 import { functionDependents, functionResultColumns } from "./function-calls.ts";
 import type { FunctionDependent } from "./function-calls.ts";
 import { maxNameBytes, nameTooLong, relationIdentity } from "./identity.ts";
-import { includeOption, termColumn } from "./indexes.ts";
+import {
+  inReplicaIdentity,
+  withRenamedIndexProperties,
+  withSettledIndexProperties,
+} from "./index-properties.ts";
+import { dependsOnOption, includeOption, nullsNotDistinctOption, termColumn } from "./indexes.ts";
+import { childKeys, descendantKeys, treeDescendantKeys, withRenamedParent } from "./inheritance.ts";
 import { isDefaultOperatorClass } from "./operator-classes.ts";
+import {
+  cloneFamily,
+  foreignKeySides,
+  foreignKeysOf,
+  isForeignKeyClone,
+} from "./partition-foreign-keys.ts";
+import {
+  attachedChildren,
+  attachedClosure,
+  attachedToOf,
+  keyConstraintsOf,
+  keyDefinition,
+  keyParents,
+  referenceTo,
+  withAttachedTo,
+} from "./partition-indexes.ts";
+import { isTriggerClone } from "./partition-trigger-clones.ts";
+import { descendantTargets } from "./partition-trigger-states.ts";
+import type { ForeignKeyRef } from "./partition-trigger-states.ts";
+import { isPartitioned } from "./partitioning.ts";
+import {
+  partitionChildren,
+  partitionKeys,
+  partitionLinkOf,
+  withRenamedPartitionParent,
+} from "./partitions.ts";
 import type { ColumnsOf, Entry } from "./scopes.ts";
 import { canonicalSequenceValues, sequenceProperties } from "./sequences.ts";
+import {
+  parametersOption,
+  partitionByOption,
+  tablespaceOption,
+  unloggedOption,
+} from "./table-options.ts";
+import { isTemporalKey, periodActionProblem, periodReferenceProblem } from "./temporal-keys.ts";
+import {
+  actionTriggersKey,
+  checkTriggersKey,
+  hasRecheckTrigger,
+  internalStateKeys,
+  isInternalTriggerName,
+  mapTableConstraints,
+  recheckTriggerKey,
+  stateOfMode,
+  withConstraintState,
+  withTriggerState,
+} from "./trigger-states.ts";
+import type { TriggerMode } from "./trigger-states.ts";
 import { isMaterialized, queryRelations } from "./views.ts";
 
 /** The structure the statements read so far give, which a change rewrites in place. */
@@ -113,6 +191,12 @@ const referencedColumns = (item: Constraint): readonly string[] =>
 const ownColumns = (item: NamedConstraint): readonly string[] =>
   item.column === undefined ? strings(item.constraint?.properties["columns"]) : [item.column];
 
+/** The columns the index of a key holds: its key columns and its `INCLUDE` columns. */
+const indexedColumns = (item: NamedConstraint): readonly string[] => [
+  ...ownColumns(item),
+  ...strings(item.constraint?.properties["include"]),
+];
+
 const sameSet = (left: readonly string[], right: readonly string[]): boolean =>
   left.length === right.length && left.every((item) => right.includes(item));
 
@@ -129,7 +213,7 @@ export const relationKindOf = (state: Structure, key: string): string | undefine
           : undefined;
 
 /** What has the relation name `identity`, indexes of constraints included. */
-const holderOfName = (state: Structure, identity: TableIdentity): string | undefined => {
+export const holderOfName = (state: Structure, identity: TableIdentity): string | undefined => {
   const key = tableKey(identity);
   const kind = relationKindOf(state, key);
   if (kind !== undefined) {
@@ -138,15 +222,14 @@ const holderOfName = (state: Structure, identity: TableIdentity): string | undef
   if (state.externalTables.some((table) => tableKey(table.identity) === key)) {
     return "an external table";
   }
-  if (identitySequenceOf(state.relations.values(), key)?.renamed) {
+  if (identitySequenceOf(state.relations.values(), key)?.explicit === true) {
     return "an identity sequence";
   }
   const backed = [...state.relations.values()].some(
     (table) =>
       table.identity.schema === identity.schema &&
       tableConstraintNames(table).some(
-        (item) =>
-          item.name === identity.name && (item.kind === "PrimaryKey" || item.kind === "Unique"),
+        (item) => item.name === identity.name && hasOwnIndex(item.kind),
       ),
   );
   return backed ? "the index of a constraint" : undefined;
@@ -223,12 +306,36 @@ const referencing = (state: Structure, key: string) =>
     ),
   );
 
-/** A view that reads the relation `key`, other than the view `except`. */
-const readerOf = (state: Structure, key: string, except?: string): DatabaseView | undefined =>
-  [...state.views.values()].find(
+/** The views that read the relation `key`, other than the view `except`. */
+const readersOf = (state: Structure, key: string, except?: string): DatabaseView[] =>
+  [...state.views.values()].filter(
     (view) =>
       tableKey(view.identity) !== except &&
       queryRelations(view.query).some((relation) => tableKey(relation) === key),
+  );
+
+/** A view that reads the relation `key`, other than the view `except`. */
+const readerOf = (state: Structure, key: string, except?: string): DatabaseView | undefined =>
+  readersOf(state, key, except)[0];
+
+/** The column defaults outside `dropped` that use the sequence `key`. */
+const defaultsUsing = (
+  state: Structure,
+  key: string,
+  dropped: (table: string, column: string) => boolean,
+): { readonly column: string; readonly table: DatabaseTable }[] =>
+  [...state.relations].flatMap(([table, model]) =>
+    model.columns.flatMap((column) =>
+      !dropped(table, column.name) &&
+      column.constraints.some((item) => {
+        const expression = properties(item)["expression"] as
+          | { readonly _tag?: string; readonly sequence?: TableIdentity }
+          | undefined;
+        return expression?._tag === "NextValue" && tableKey(expression.sequence!) === key;
+      })
+        ? [{ column: column.name, table: model }]
+        : [],
+    ),
   );
 
 /** A column default outside `dropped` or a view that uses the sequence `key`. */
@@ -241,26 +348,101 @@ const sequenceUser = (
   if (view !== undefined) {
     return `view ${label(view.identity)}`;
   }
-  for (const [table, model] of state.relations) {
-    for (const column of model.columns) {
-      if (
-        !dropped(table, column.name) &&
-        column.constraints.some((item) => {
-          const expression = properties(item)["expression"] as
-            | { readonly _tag?: string; readonly sequence?: TableIdentity }
-            | undefined;
-          return expression?._tag === "NextValue" && tableKey(expression.sequence!) === key;
-        })
-      ) {
-        return `the default of column ${column.name} of table ${label(model.identity)}`;
-      }
+  const use = defaultsUsing(state, key, dropped)[0];
+  return use === undefined
+    ? undefined
+    : `the default of column ${use.column} of table ${label(use.table.identity)}`;
+};
+
+/**
+ * Removes the views `keys` and, recursively, the views that read them, with their triggers and
+ * comments (`CASCADE` drops a view with its readers, as `DROP VIEW` does).
+ */
+const removeViews = (state: Structure, keys: readonly string[]) => {
+  const gone = new Set<string>();
+  const queue = [...keys];
+  for (const key of queue) {
+    if (!gone.has(key)) {
+      gone.add(key);
+      queue.push(...readersOf(state, key).map((view) => tableKey(view.identity)));
     }
   }
-  return undefined;
+  gone.forEach((key) => state.views.delete(key));
+  for (const [id, trigger] of state.triggers) {
+    if (gone.has(tableKey(trigger.target))) {
+      state.triggers.delete(id);
+    }
+  }
+  moveComments(state, (kind, owner, name) =>
+    (kind === "view" || kind === "viewColumn" || kind === "trigger") && gone.has(owner)
+      ? undefined
+      : slot(kind, owner, name),
+  );
+};
+
+/** A foreign key with the table that declares it, as `referencing` lists them. */
+export interface ForeignKeyOf {
+  readonly constraint: Constraint;
+  readonly item: NamedConstraint;
+  readonly table: DatabaseTable;
+}
+
+/** Removes the foreign keys `found` from their tables, with their comments: the constraint only. */
+const removeForeignKeys = (state: Structure, found: readonly ForeignKeyOf[]) => {
+  const names = new Set(
+    found.map(({ item, table }) => JSON.stringify([tableKey(table.identity), item.name])),
+  );
+  for (const { constraint, table } of found) {
+    const key = tableKey(table.identity);
+    const current = state.relations.get(key)!;
+    state.relations.set(key, {
+      ...current,
+      columns: current.columns.map((column) => ({
+        ...column,
+        constraints: column.constraints.filter((item) => item !== constraint),
+      })),
+      constraints: current.constraints.filter((item) => item !== constraint),
+    });
+  }
+  moveComments(state, (kind, owner, name) =>
+    kind === "constraint" && names.has(JSON.stringify([owner, name]))
+      ? undefined
+      : slot(kind, owner, name),
+  );
+};
+
+/** What goes with a sequence that its table or column drops: views reading it, defaults using it. */
+const releaseSequence = (state: Structure, key: string) => {
+  removeViews(
+    state,
+    readersOf(state, key).map((view) => tableKey(view.identity)),
+  );
+  for (const { column, table } of defaultsUsing(state, key, () => false)) {
+    const tableName = tableKey(table.identity);
+    const current = state.relations.get(tableName)!;
+    state.relations.set(tableName, {
+      ...current,
+      columns: current.columns.map((item) =>
+        item.name === column
+          ? {
+              ...item,
+              constraints: item.constraints.filter((one) => {
+                const expression = properties(one)["expression"] as
+                  | { readonly _tag?: string; readonly sequence?: TableIdentity }
+                  | undefined;
+                return !(
+                  expression?._tag === "NextValue" && tableKey(expression.sequence!) === key
+                );
+              }),
+            }
+          : item,
+      ),
+    });
+  }
 };
 
 /** Removes or moves the comment of every slot: `move` returns the new slot, or none to remove. */
-const moveComments = (
+export const moveComments = (
   state: Structure,
   move: (kind: string, owner: string, name: string | undefined) => readonly string[] | undefined,
 ) => {
@@ -275,10 +457,10 @@ const moveComments = (
   }
 };
 
-const slot = (kind: string, owner: string, name: string | undefined): readonly string[] =>
+export const slot = (kind: string, owner: string, name: string | undefined): readonly string[] =>
   name === undefined ? [kind, owner] : [kind, owner, name];
 
-const setIndexes = (state: Structure, table: string, next: readonly DatabaseIndex[]) => {
+export const setIndexes = (state: Structure, table: string, next: readonly DatabaseIndex[]) => {
   const schema = state.relations.get(table)!.identity.schema;
   for (const index of state.tableIndexes.get(table) ?? []) {
     state.indexes.delete(tableKey(relationIdentity(schema, index.name)));
@@ -488,18 +670,36 @@ export const viewColumnRefusal = (
 };
 
 /**
- * What a `TRUNCATE` of `listed` empties (ADR 0054 Decision 5.4): each listed table once, then with
- * `CASCADE` the tables that reference one of them, recursively. Without it, such a table refuses
- * the statement on the table it references, in the words of PostgreSQL.
+ * What a `TRUNCATE` of `listed` empties (ADR 0054 Decision 5.4, amended by ADR 0056 Decision 4.4):
+ * each listed table once, with its inheritance descendants and partitions unless it is `only`, then with `CASCADE`
+ * the tables that reference one of them, recursively. Without it, such a table refuses the
+ * statement on the table it references, in the words of PostgreSQL.
  */
 export const truncatedTables = (
   state: Structure,
-  listed: readonly TableIdentity[],
+  listed: readonly { readonly identity: TableIdentity; readonly only?: boolean }[],
   cascade: boolean,
 ):
   | { readonly tables: readonly TableIdentity[] }
   | { readonly identity: TableIdentity; readonly refusal: Refusal } => {
-  const truncated = new Map(listed.map((identity) => [tableKey(identity), identity]));
+  const truncated = new Map<string, TableIdentity>();
+  for (const { identity, only } of listed) {
+    if (only === true && isPartitioned(state.relations.get(tableKey(identity)))) {
+      return {
+        identity,
+        refusal: refusal(
+          "IncompatibleChange",
+          "cannot truncate only a partitioned table. Do not specify the ONLY keyword, or use TRUNCATE ONLY on the partitions directly.",
+        ),
+      };
+    }
+    truncated.set(tableKey(identity), identity);
+    for (const key of only === true
+      ? []
+      : treeDescendantKeys(state.relations, tableKey(identity))) {
+      truncated.set(key, state.relations.get(key)!.identity);
+    }
+  }
   const children = [...state.relations.values(), ...state.externalTables];
   // The map grows while it is read, which follows the references recursively.
   for (const [key, identity] of truncated) {
@@ -529,28 +729,80 @@ export const truncatedTables = (
 
 /**
  * `DROP TABLE` of every key of `keys`, which are tables: all or none. Foreign keys among them do
- * not hold them back.
+ * not hold them back. With `cascade`, the views that read them (and their readers), the foreign
+ * keys of other tables that reference them and the defaults that use their owned sequences go too
+ * (ADR 0056 Decision 9.1); without it, each of these refuses.
  */
-export const dropTables = (state: Structure, keys: readonly string[]): Refusal | undefined => {
+export const dropTables = (
+  state: Structure,
+  listed: readonly string[],
+  cascade = false,
+): Refusal | undefined => {
+  // An inheritance child needs its parent to go with it (ADR 0056 Decision 4.5): without `CASCADE`
+  // each child must be listed; with it every descendant goes, with its own dependents.
+  // A partitioned table takes its partitions with it, without CASCADE (ADR 0056 Decision 9.2).
+  const withPartitions = (keys: readonly string[]) => [
+    ...new Set([...keys, ...keys.flatMap((key) => partitionKeys(state.relations, key))]),
+  ];
+  const named = new Set(withPartitions(listed));
+  for (const key of listed) {
+    const child = childKeys(state.relations, key).find((item) => !named.has(item));
+    if (child !== undefined && !cascade) {
+      return refusal(
+        "DependentObject",
+        `table ${label(state.relations.get(child)!.identity)} depends on table ${label(state.relations.get(key)!.identity)}`,
+      );
+    }
+  }
+  const keys = withPartitions(
+    cascade
+      ? [...new Set([...listed, ...listed.flatMap((key) => descendantKeys(state.relations, key))])]
+      : listed,
+  );
   const dropped = new Set(keys);
   const owned: string[] = [];
+  const readers: string[] = [];
+  const foreignKeys: ForeignKeyOf[] = [];
   for (const key of keys) {
     const table = state.relations.get(key)!;
     const depends = (what: string) =>
       refusal("DependentObject", `${what} depends on table ${label(table.identity)}`);
-    const view = readerOf(state, key);
-    if (view !== undefined) {
-      return depends(`view ${label(view.identity)}`);
+    const views = readersOf(state, key);
+    if (views.length && !cascade) {
+      return depends(`view ${label(views[0]!.identity)}`);
     }
-    const foreign = referencing(state, key).find(
+    readers.push(...views.map((view) => tableKey(view.identity)));
+    const foreign = referencing(state, key).filter(
       (item) => !dropped.has(tableKey(item.table.identity)),
     );
-    if (foreign !== undefined) {
-      return depends(`constraint ${foreign.item.name} of table ${label(foreign.table.identity)}`);
+    if (foreign.length && !cascade) {
+      return depends(
+        `constraint ${foreign[0]!.item.name} of table ${label(foreign[0]!.table.identity)}`,
+      );
     }
+    // A constraint per referenced partition takes the key it comes from and its clones with it.
+    for (const item of foreign) {
+      const own = foreignKeysOf(item.table).find((entry) => entry.constraint === item.constraint);
+      if (own !== undefined && isForeignKeyClone(item.constraint)) {
+        for (const member of cloneFamily(state, item.table, own)) {
+          const entry = namedConstraints(member.table).find(
+            (candidate) => candidate.constraint === member.entry.constraint,
+          );
+          if (
+            entry !== undefined &&
+            !foreign.some((have) => have.constraint === member.entry.constraint)
+          ) {
+            foreign.push({ constraint: member.entry.constraint, item: entry, table: member.table });
+          }
+        }
+      }
+    }
+    foreignKeys.push(...foreign);
     for (const [sequenceKey, sequence] of state.sequences) {
       if (sequence.owner !== undefined && tableKey(sequence.owner.table) === key) {
-        const user = sequenceUser(state, sequenceKey, (item) => dropped.has(item));
+        const user = cascade
+          ? undefined
+          : sequenceUser(state, sequenceKey, (item) => dropped.has(item));
         if (user !== undefined) {
           return refusal(
             "DependentObject",
@@ -560,6 +812,11 @@ export const dropTables = (state: Structure, keys: readonly string[]): Refusal |
         owned.push(sequenceKey);
       }
     }
+  }
+  if (cascade) {
+    removeViews(state, readers);
+    removeForeignKeys(state, foreignKeys);
+    owned.forEach((key) => releaseSequence(state, key));
   }
   const gone = new Set(owned);
   for (const key of dropped) {
@@ -649,9 +906,20 @@ export const renameSequence = (
   if (holder !== undefined) {
     return refusal("RelationNameCollision", `the name is taken by ${holder}`);
   }
+  return relocateSequence(state, key, identity, { relation: key, table: name });
+};
+
+/** The sequence `key` under `identity`, which `nextval` defaults, views and comments follow. */
+const relocateSequence = (
+  state: Structure,
+  key: string,
+  identity: DatabaseSequence["identity"],
+  change: RelationChange,
+): Refusal | undefined => {
+  const sequence = state.sequences.get(key)!;
   const read = columnsOf(state);
   const views = [...state.views].map(([viewKey, view]) => ({
-    result: rewriteRelation(view.query, { relation: key, table: name }, read),
+    result: rewriteRelation(view.query, change, read),
     view,
     viewKey,
   }));
@@ -671,7 +939,7 @@ export const renameSequence = (
       ? ({
           ...item,
           properties: { ...item.properties, expression: { ...expression, sequence: identity } },
-        } as Constraint)
+        } as unknown as Constraint)
       : item;
   };
   for (const [tableName, table] of state.relations) {
@@ -683,14 +951,14 @@ export const renameSequence = (
     }
   }
   state.sequences.delete(key);
-  state.sequences.set(next, { ...sequence, identity, name });
+  state.sequences.set(next, { ...sequence, identity, name: identity.name });
   moveComments(state, (kind, owner, item) =>
     slot(kind, kind === "sequence" && owner === key ? next : owner, item),
   );
   return undefined;
 };
 
-/** Writes or removes the recorded sequence name of the identity of column `column`. */
+/** Writes or removes the sequence name that the identity of column `column` records. */
 const recordSequenceName = (
   state: Structure,
   key: string,
@@ -708,11 +976,10 @@ const recordSequenceName = (
               if (constraint.kind !== "Identity") {
                 return constraint;
               }
-              const { [renamedSequenceProperty]: _record, ...rest } = constraint.properties;
+              const { [sequenceNameProperty]: _record, ...rest } = constraint.properties;
               return {
                 ...constraint,
-                properties:
-                  name === undefined ? rest : { ...rest, [renamedSequenceProperty]: name },
+                properties: name === undefined ? rest : { ...rest, [sequenceNameProperty]: name },
               };
             }),
           }
@@ -722,8 +989,9 @@ const recordSequenceName = (
 };
 
 /**
- * `ALTER SEQUENCE … RENAME TO` of an identity column's implicit sequence, in a migration (ADR 0047
- * Decision 6 (j)). The name is recorded on the identity, so it follows the column and ends with it.
+ * `ALTER SEQUENCE … RENAME TO` of an identity column's sequence (ADR 0056 Decision 2.9). The name
+ * is recorded on the identity, so it follows the column; it is not recorded when it is the derived
+ * name.
  */
 export const renameIdentitySequence = (
   state: Structure,
@@ -743,17 +1011,232 @@ export const renameIdentitySequence = (
   if (holder !== undefined) {
     return refusal("RelationNameCollision", `the name is taken by ${holder}`);
   }
-  recordSequenceName(state, tableKey(table), column, name);
+  recordSequenceName(
+    state,
+    tableKey(table),
+    column,
+    name === identitySequenceName(table.name, column) ? undefined : name,
+  );
   return undefined;
 };
 
-/** The identities that still have a recorded sequence name, which it removes from them. */
-export const takeRenamedSequences = (state: Structure) => {
-  const renamed = identitySequences(state.relations.values()).filter((item) => item.renamed);
-  for (const { column, table } of renamed) {
-    recordSequenceName(state, tableKey(table), column, undefined);
+/**
+ * The identity `constraint` of column `column` of `table` as the model holds it: without a
+ * sequence name that is derived, and without a sequence persistence that is the table's own
+ * (`unlogged`: the table's persistence when the identity is created, ADR 0056 Decision 2.9).
+ */
+export const identityInTable = (
+  constraint: Constraint,
+  table: string,
+  column: string,
+  unlogged: boolean,
+): Constraint => {
+  if (constraint.kind !== "Identity") {
+    return constraint;
   }
-  return renamed;
+  const {
+    [sequenceNameProperty]: name,
+    [sequencePersistenceProperty]: persistence,
+    ...rest
+  } = constraint.properties;
+  return {
+    ...constraint,
+    properties: {
+      ...rest,
+      ...(name === undefined || name === identitySequenceName(table, column)
+        ? {}
+        : { [sequenceNameProperty]: name }),
+      ...(persistence === undefined || persistence === (unlogged ? "unlogged" : "logged")
+        ? {}
+        : { [sequencePersistenceProperty]: persistence }),
+    },
+  };
+};
+
+/**
+ * The table after `ALTER TABLE … SET LOGGED | UNLOGGED` that changes its persistence to
+ * `unlogged`: every sequence the table owns takes it, so the identities lose their own. The
+ * identities of `created` columns (`ADD COLUMN` in the same statement, whose sequence PostgreSQL
+ * links after the change) keep the persistence the table had, checked natively.
+ */
+export const identitiesAfterPersistence = (
+  table: DatabaseTable,
+  created: ReadonlySet<string>,
+  unlogged: boolean,
+): DatabaseTable => ({
+  ...table,
+  columns: table.columns.map((column) => ({
+    ...column,
+    constraints: column.constraints.map((item) => {
+      if (item.kind !== "Identity") {
+        return item;
+      }
+      const { [sequencePersistenceProperty]: own, ...rest } = item.properties;
+      const kept = created.has(column.name)
+        ? (own ?? (unlogged ? "logged" : "unlogged"))
+        : undefined;
+      return {
+        ...item,
+        properties:
+          kept === undefined || kept === (unlogged ? "unlogged" : "logged")
+            ? rest
+            : { ...rest, [sequencePersistenceProperty]: kept },
+      };
+    }),
+  })),
+});
+
+/** The `definition` of a standalone sequence with its persistence set (ADR 0056 Decision 2.9). */
+const withSequencePersistence = (
+  definition: DatabaseSequence["definition"],
+  unlogged: boolean,
+): DatabaseSequence["definition"] => {
+  const { unlogged: _own, ...rest } = definition as { unlogged?: unknown };
+  return (unlogged ? { ...rest, unlogged: true } : rest) as DatabaseSequence["definition"];
+};
+
+/**
+ * `ALTER SEQUENCE … SET LOGGED | UNLOGGED` of the model's sequence `key`, or of an identity's
+ * sequence (which holds its persistence on the identity, absent when it is the table's own).
+ * `undefined` when `key` is neither.
+ */
+export const setSequencePersistence = (
+  state: Structure,
+  key: string,
+  unlogged: boolean,
+): true | undefined => {
+  const sequence = state.sequences.get(key);
+  if (sequence !== undefined) {
+    state.sequences.set(key, {
+      ...sequence,
+      definition: withSequencePersistence(sequence.definition, unlogged),
+    });
+    return true;
+  }
+  const owner = identitySequenceOf(state.relations.values(), key);
+  const tableKeyOf = owner === undefined ? undefined : tableKey(owner.table);
+  const table = tableKeyOf === undefined ? undefined : state.relations.get(tableKeyOf);
+  if (owner === undefined || tableKeyOf === undefined || table === undefined) {
+    return undefined;
+  }
+  const own = (table.options?.[unloggedOption] === true) === unlogged;
+  state.relations.set(tableKeyOf, {
+    ...table,
+    columns: table.columns.map((column) =>
+      column.name !== owner.column
+        ? column
+        : {
+            ...column,
+            constraints: column.constraints.map((item) => {
+              if (item.kind !== "Identity") {
+                return item;
+              }
+              const { [sequencePersistenceProperty]: _kept, ...rest } = item.properties;
+              return {
+                ...item,
+                properties: own
+                  ? rest
+                  : { ...rest, [sequencePersistenceProperty]: unlogged ? "unlogged" : "logged" },
+              };
+            }),
+          },
+    ),
+  });
+  return true;
+};
+
+/**
+ * The standalone sequences that `table` owns after `ALTER TABLE … SET LOGGED | UNLOGGED` changed
+ * its persistence to `unlogged`; those of the `skipped` columns keep theirs (ADR 0056 Decision 2.9).
+ */
+export const ownedSequencesAfterPersistence = (
+  sequences: ReadonlyMap<string, DatabaseSequence>,
+  table: string,
+  unlogged: boolean,
+  skipped: ReadonlySet<string>,
+): ReadonlyMap<string, DatabaseSequence> =>
+  new Map(
+    [...sequences].map(([key, sequence]) => [
+      key,
+      sequence.owner !== undefined &&
+      tableKey(sequence.owner.table) === table &&
+      !skipped.has(sequence.owner.column)
+        ? { ...sequence, definition: withSequencePersistence(sequence.definition, unlogged) }
+        : sequence,
+    ]),
+  );
+
+/**
+ * `ALTER SEQUENCE … SET SCHEMA` of the model's sequence `key`. PostgreSQL's `AlterTableNamespace`
+ * refuses a sequence a column owns (a serial column's, an `OWNED BY` one or an identity's); an
+ * unowned one moves with the checks of `ALTER TABLE … SET SCHEMA`, and its `nextval` defaults,
+ * views and comments follow.
+ */
+export const moveSequence = (
+  state: Structure,
+  key: string,
+  schema: string,
+): Refusal | undefined => {
+  const sequence = state.sequences.get(key);
+  if (
+    identitySequenceOf(state.relations.values(), key) !== undefined ||
+    sequence?.owner !== undefined
+  ) {
+    return refusal("SequenceOwnerSchema", "cannot move an owned sequence into another schema");
+  }
+  if (sequence === undefined || sequence.identity.schema === schema) {
+    return undefined;
+  }
+  const identity = { ...sequence.identity, schema };
+  if (
+    holderOfName(state, identity) !== undefined ||
+    identitySequences(state.relations.values()).some(
+      (item) => item.name === sequence.name && item.table.schema === schema,
+    )
+  ) {
+    return refusal(
+      "RelationNameCollision",
+      `relation "${sequence.name}" already exists in schema "${schema}"`,
+    );
+  }
+  return relocateSequence(state, key, identity, { relation: key, schema });
+};
+
+/**
+ * The refusal when the sequence name that identity column `columns` of `table` write is a
+ * relation already: `state` holds the table as it is before the change (ADR 0056 Decision 2.9).
+ */
+export const identityNameProblem = (
+  state: Structure,
+  table: DatabaseTable,
+  columns: readonly string[],
+): Refusal | undefined => {
+  const sequences = identitySequences([table]);
+  for (const { column, name } of sequences) {
+    if (!columns.includes(column)) {
+      continue;
+    }
+    const written = table.columns
+      .find((item) => item.name === column)
+      ?.constraints.find((item) => item.kind === "Identity")?.properties[sequenceNameProperty];
+    if (written === undefined) {
+      continue;
+    }
+    const taken =
+      name === table.name ||
+      sequences.some((item) => item.explicit && item.column !== column && item.name === name) ||
+      identitySequenceOf(state.relations.values(), tableKey({ ...table.identity, name })) !==
+        undefined ||
+      tableConstraintNames(table).some(
+        (item) => !item.derived && item.name === name && hasOwnIndex(item.kind),
+      ) ||
+      holderOfName(state, { ...table.identity, name }) !== undefined ||
+      state.enums.has(tableKey({ ...table.identity, name }));
+    if (taken) {
+      return refusal("RelationNameCollision", `relation "${name}" already exists`, { column });
+    }
+  }
+  return undefined;
 };
 
 /** What depends on a function, as messages write it. */
@@ -822,33 +1305,51 @@ export const dropFunctions = (
   return undefined;
 };
 
-/** The foreign key that needs a unique index over `columns` once `index` of `table` is gone. */
-const foreignKeyNeeding = (state: Structure, table: DatabaseTable, index: DatabaseIndex) => {
+/** The foreign keys that need a unique index over `columns` once the `dropped` indexes are gone. */
+export const foreignKeysNeeding = (
+  state: Structure,
+  table: DatabaseTable,
+  index: DatabaseIndex,
+  dropped: ReadonlySet<DatabaseIndex>,
+): readonly ForeignKeyOf[] => {
   const columns = indexKey(index);
   if (columns === undefined) {
-    return undefined;
+    return [];
   }
-  const served = keysOf(state, table, undefined, index).some((item) => sameSet(item, columns));
+  const served = keysOf(state, table, undefined, dropped).some((item) => sameSet(item, columns));
   return served
-    ? undefined
-    : referencing(state, tableKey(table.identity)).find(({ constraint }) =>
+    ? []
+    : referencing(state, tableKey(table.identity)).filter(({ constraint }) =>
         sameSet(referencedColumns(constraint), columns),
       );
 };
 
-/** `DROP INDEX` of an index that `CREATE INDEX` declares. */
-export const dropIndex = (state: Structure, identity: TableIdentity): Refusal | undefined => {
-  const key = tableKey(identity);
-  const found = state.indexes.get(key);
-  if (found === undefined) {
+/**
+ * `DROP INDEX` of the indexes `CREATE INDEX` declares: all or none. With `ifExists`, a missing
+ * name is skipped; another kind of relation still refuses. With `cascade`, the foreign keys that
+ * need a dropped unique index go with it; the index of a constraint still refuses, as in
+ * PostgreSQL.
+ */
+export const dropIndexes = (
+  state: Structure,
+  identities: readonly TableIdentity[],
+  ifExists: boolean,
+  cascade = false,
+): Refusal | undefined => {
+  const found = new Map<string, { identity: TableIdentity; index: DatabaseIndex; table: string }>();
+  for (const identity of identities) {
+    const key = tableKey(identity);
+    const index = state.indexes.get(key);
+    if (index !== undefined) {
+      found.set(key, { identity, index: index.index, table: index.table });
+      continue;
+    }
     // PostgreSQL drops the index of a constraint with its constraint only.
     for (const table of state.relations.values()) {
       const owner =
         table.identity.schema === identity.schema
           ? tableConstraintNames(table).find(
-              (item) =>
-                item.name === identity.name &&
-                (item.kind === "PrimaryKey" || item.kind === "Unique"),
+              (item) => item.name === identity.name && hasOwnIndex(item.kind),
             )
           : undefined;
       if (owner !== undefined) {
@@ -858,23 +1359,60 @@ export const dropIndex = (state: Structure, identity: TableIdentity): Refusal | 
         );
       }
     }
-    return notDroppable(state, identity, "index", "UndeclaredIndex");
+    if (!ifExists || holderOfName(state, identity) !== undefined) {
+      return notDroppable(state, identity, "index", "UndeclaredIndex");
+    }
   }
-  const table = state.relations.get(found.table)!;
-  const foreign = foreignKeyNeeding(state, table, found.index);
-  if (foreign !== undefined) {
-    return refusal(
-      "DependentObject",
-      `constraint ${foreign.item.name} of table ${label(foreign.table.identity)} depends on index ${label(identity)}`,
-    );
-  }
-  setIndexes(
+  // An index attached to a parent index goes only with it; the parent takes the indexes attached
+  // to it along, without CASCADE (ADR 0056 Decisions 5.8 and 9.2).
+  const listed = [...found.values()];
+  const closure = attachedClosure(
     state,
-    found.table,
-    state.tableIndexes.get(found.table)!.filter((item) => item !== found.index),
+    listed.map(({ index, table }) => referenceTo(state.relations.get(table)!, index)),
   );
+  for (const { identity, index } of listed) {
+    const parent = attachedToOf(index);
+    if (
+      parent !== undefined &&
+      !closure.some((item) => item.name === parent.name && item.schema === parent.schema)
+    ) {
+      return refusal(
+        "DependentObject",
+        `cannot drop index ${identity.name} because index ${parent.name} requires it`,
+      );
+    }
+  }
+  for (const item of closure) {
+    const identity = relationIdentity(item.schema, item.name);
+    const attached = state.indexes.get(tableKey(identity));
+    if (attached !== undefined && !found.has(tableKey(identity))) {
+      found.set(tableKey(identity), { identity, index: attached.index, table: attached.table });
+    }
+  }
+  const dropped = new Set([...found.values()].map((item) => item.index));
+  const needing: ForeignKeyOf[] = [];
+  for (const { identity, index, table } of found.values()) {
+    const owner = state.relations.get(table)!;
+    const foreign = foreignKeysNeeding(state, owner, index, dropped);
+    if (foreign.length && !cascade) {
+      return refusal(
+        "DependentObject",
+        `constraint ${foreign[0]!.item.name} of table ${label(foreign[0]!.table.identity)} depends on index ${label(identity)}`,
+      );
+    }
+    needing.push(...foreign);
+  }
+  removeForeignKeys(state, needing);
+  for (const table of new Set([...found.values()].map((item) => item.table))) {
+    setIndexes(
+      state,
+      table,
+      state.tableIndexes.get(table)!.filter((item) => !dropped.has(item)),
+    );
+    state.relations.set(table, withSettledIndexProperties(state, state.relations.get(table)!));
+  }
   moveComments(state, (kind, owner, name) =>
-    kind === "index" && owner === key ? undefined : slot(kind, owner, name),
+    kind === "index" && found.has(owner) ? undefined : slot(kind, owner, name),
   );
   return undefined;
 };
@@ -904,17 +1442,7 @@ export const dropView = (
       `view ${label(reading.identity)} depends on view ${label(identity)}`,
     );
   }
-  state.views.delete(key);
-  for (const [id, trigger] of state.triggers) {
-    if (tableKey(trigger.target) === key) {
-      state.triggers.delete(id);
-    }
-  }
-  moveComments(state, (kind, owner, name) =>
-    (kind === "view" || kind === "viewColumn" || kind === "trigger") && owner === key
-      ? undefined
-      : slot(kind, owner, name),
-  );
+  removeViews(state, [key]);
   return undefined;
 };
 
@@ -942,15 +1470,153 @@ export const dropTrigger = (
       : refusal("WrongObjectKind", `${label(target)} is ${holder}, not a table or a view`);
   }
   const id = JSON.stringify([key, name]);
-  if (!state.triggers.delete(id)) {
+  const dropped = state.triggers.get(id);
+  if (dropped === undefined) {
     return refusal("UndeclaredTrigger", `${label(target)} has no trigger ${name}`, {
       missing: JSON.stringify(["trigger", key, name]),
     });
   }
+  if (isTriggerClone(dropped)) {
+    const parent = partitionLinkOf(state.relations.get(key))?.parent.name;
+    return refusal(
+      "DependentObject",
+      `cannot drop trigger ${name} on table ${target.name} because trigger ${name} on table ${parent ?? target.name} requires it`,
+    );
+  }
+  state.triggers.delete(id);
   moveComments(state, (kind, owner, item) =>
     kind === "trigger" && owner === key && item === name ? undefined : slot(kind, owner, item),
   );
   return undefined;
+};
+
+/**
+ * `ENABLE | DISABLE [REPLICA | ALWAYS] TRIGGER name | ALL | USER` on the table `target` (ADR 0056
+ * Decision 8.4). A name resolves to a user trigger of the table. `ALL` also sets the check side of
+ * the table's foreign keys, the action side of every foreign key that references it and the
+ * recheck trigger of its deferrable keys; `USER` sets the user triggers only. Without `only`, the
+ * clones on the partitions follow (`descendantTargets`).
+ */
+export const setTriggerState = (
+  state: Structure,
+  target: TableIdentity,
+  selector: AlterTableSetTriggerState["trigger"],
+  mode: TriggerMode,
+  only = false,
+): Refusal | undefined => {
+  const key = tableKey(target);
+  const next = stateOfMode(mode);
+  let users: ForeignKeyRef[];
+  let checks: ForeignKeyRef[] = [];
+  let actions: ForeignKeyRef[] = [];
+  if (typeof selector === "object") {
+    if (!state.triggers.has(JSON.stringify([key, selector.name]))) {
+      return isInternalTriggerName(selector.name)
+        ? refusal(
+            "UnreproducibleTriggerState",
+            `trigger "${selector.name}" of table ${label(target)} is an internal constraint trigger; PostgreSQL derives its name from an OID, so no schema file can name it. Use ALL or USER, or write the statement in a hand-written migration`,
+          )
+        : refusal(
+            "UndeclaredTrigger",
+            `trigger "${selector.name}" for table "${target.name}" does not exist`,
+            { missing: JSON.stringify(["trigger", key, selector.name]) },
+          );
+    }
+    users = [{ name: selector.name, table: key }];
+  } else {
+    users = [...state.triggers.values()]
+      .filter((trigger) => tableKey(trigger.target) === key)
+      .map((trigger) => ({ name: trigger.name, table: key }));
+    if (selector === "ALL") {
+      for (const [name, table] of state.relations) {
+        for (const entry of foreignKeysOf(table)) {
+          const sides = foreignKeySides(state.relations, table, entry);
+          if (name === key && sides.check) {
+            checks.push({ name: entry.name, table: name });
+          }
+          if (targetOf(entry.constraint) === key && sides.action) {
+            actions.push({ name: entry.name, table: name });
+          }
+        }
+      }
+    }
+  }
+  const reached = only
+    ? { actions, checks, users }
+    : descendantTargets(state, key, { actions, checks, users });
+  for (const { name, table } of reached.users) {
+    const id = JSON.stringify([table, name]);
+    const found = state.triggers.get(id);
+    if (found !== undefined) {
+      state.triggers.set(id, withTriggerState(found, next));
+    }
+  }
+  if (selector === "ALL" || reached.checks.length > 0 || reached.actions.length > 0) {
+    const has = (list: readonly ForeignKeyRef[], table: string, name: string) =>
+      list.some((item) => item.table === table && item.name === name);
+    for (const [name, table] of state.relations) {
+      const own = name === key && selector === "ALL";
+      const names = new Map(foreignKeysOf(table).map((entry) => [entry.constraint, entry.name]));
+      state.relations.set(
+        name,
+        mapTableConstraints(table, (item) => {
+          if (isForeignKey(item)) {
+            // A NOT ENFORCED foreign key has no internal triggers (PostgreSQL 18, checked natively).
+            if (properties(item)["notEnforced"] === true) {
+              return item;
+            }
+            const itemName = names.get(item) ?? "";
+            const checked = has(reached.checks, name, itemName)
+              ? withConstraintState(item, checkTriggersKey, next)
+              : item;
+            return has(reached.actions, name, itemName)
+              ? withConstraintState(checked, actionTriggersKey, next)
+              : checked;
+          }
+          return own && hasRecheckTrigger(item)
+            ? withConstraintState(item, recheckTriggerKey, next)
+            : item;
+        }),
+      );
+    }
+  }
+  return undefined;
+};
+
+/**
+ * `ALTER COLUMN … TYPE` re-creates the foreign keys that use the column on either side and the
+ * deferrable keys on it, so their triggers are new and enabled in `origin` mode (PostgreSQL 18.7,
+ * checked natively). Other states stay.
+ */
+const resetRebuiltStates = (state: Structure, key: string, column: string) => {
+  const keyColumns = primaryKeyColumns(state.relations.get(key)!) ?? [];
+  for (const [name, table] of state.relations) {
+    const own = name === key;
+    state.relations.set(
+      name,
+      mapTableConstraints(table, (item, inColumn) => {
+        const columns =
+          inColumn === undefined
+            ? [
+                ...strings(properties(item)["columns"]),
+                ...strings(properties(item)["include"]),
+                ...excludeColumns(item),
+              ]
+            : [inColumn];
+        const listed = referencedColumns(item);
+        const rebuilt = isForeignKey(item)
+          ? (own && columns.includes(column)) ||
+            (targetOf(item) === key && (listed.length ? listed : keyColumns).includes(column))
+          : own && hasRecheckTrigger(item) && columns.includes(column);
+        return rebuilt
+          ? internalStateKeys.reduce(
+              (kept, stateKey) => withConstraintState(kept, stateKey, undefined),
+              item,
+            )
+          : item;
+      }),
+    );
+  }
 };
 
 /** `table` with `map` applied to each constraint; the same constraint when `map` returns it. */
@@ -965,6 +1631,8 @@ const mapConstraints = (
   })),
   constraints: table.constraints.map((item) => map(item)),
 });
+
+const deferrabilityKeys = ["deferrable", "initially"];
 
 const withName = (item: Constraint, name: string): Constraint => ({
   ...item,
@@ -1001,13 +1669,43 @@ const nameConstraint = (
 };
 
 /**
+ * `after`, which has the identities of `before` under a new table or column name, with the
+ * sequence name PostgreSQL keeps recorded when it is no longer the derived one, and the record
+ * dropped when it is (ADR 0056 Decision 2.9). Columns pair by position.
+ */
+const keepSequenceNames = (before: DatabaseTable, after: DatabaseTable): DatabaseTable => ({
+  ...after,
+  columns: after.columns.map((column, at) => {
+    const was = before.columns[at];
+    if (was === undefined || !was.constraints.some((item) => item.kind === "Identity")) {
+      return column;
+    }
+    const kept = identitySequenceNameOf(before, was.name);
+    const record = kept === identitySequenceName(after.name, column.name) ? undefined : kept;
+    return {
+      ...column,
+      constraints: column.constraints.map((item) => {
+        if (item.kind !== "Identity") {
+          return item;
+        }
+        const { [sequenceNameProperty]: _record, ...rest } = item.properties;
+        return {
+          ...item,
+          properties: record === undefined ? rest : { ...rest, [sequenceNameProperty]: record },
+        };
+      }),
+    };
+  }),
+});
+
+/**
  * `after`, which has the constraints of `before` under a new table or column name, with an
  * explicit name on each constraint whose derived name would change: PostgreSQL keeps the name it
  * gave.
  */
 const keepNames = (before: DatabaseTable, after: DatabaseTable): DatabaseTable => {
   const names = namedConstraints(before);
-  let result = after;
+  let result = keepSequenceNames(before, after);
   for (const [at, item] of names.entries()) {
     const next = namedConstraints(result)[at]!;
     if (item.derived && next.name !== item.name) {
@@ -1034,6 +1732,7 @@ const rewriteTable = (
       next = {
         ...next,
         ...(change.table === undefined ? {} : { table: change.table }),
+        ...(change.schema === undefined ? {} : { schema: change.schema }),
         ...(change.column === undefined || next[key] === undefined
           ? {}
           : {
@@ -1045,14 +1744,22 @@ const rewriteTable = (
       };
     }
     if (own) {
-      if (change.column !== undefined && next["columns"] !== undefined) {
-        next = { ...next, columns: rename(strings(next["columns"])) };
+      for (const listed of ["columns", "include", "onDeleteColumns"]) {
+        if (change.column !== undefined && next[listed] !== undefined) {
+          next = { ...next, [listed]: rename(strings(next[listed])) };
+        }
       }
-      if (next["expression"] !== undefined) {
-        const expression = rewriteRelation(next["expression"], change, columnsOf(state), [
-          tableEntry(changed),
-        ]).node;
-        next = { ...next, expression };
+      if (change.column !== undefined && next["withoutOverlaps"] !== undefined) {
+        next = { ...next, withoutOverlaps: rename(strings(next["withoutOverlaps"]))[0] };
+      }
+      for (const read of ["elements", "expression", "where"]) {
+        if (next[read] !== undefined) {
+          next = {
+            ...next,
+            [read]: rewriteRelation(next[read], change, columnsOf(state), [tableEntry(changed)])
+              .node,
+          };
+        }
       }
     }
     return next === item.properties
@@ -1062,16 +1769,35 @@ const rewriteTable = (
   if (!own) {
     return result;
   }
+  const key = result.options?.[partitionByOption];
   return {
     ...result,
+    // The partition key keeps its columns under their new names.
+    ...(key === undefined || change.column === undefined
+      ? {}
+      : {
+          options: {
+            ...result.options,
+            [partitionByOption]: rewriteRelation(key, change, columnsOf(state), [
+              tableEntry(changed),
+            ]).node,
+          },
+        }),
     columns: result.columns.map((column) =>
       column.name === change.column?.from
         ? { ...column, key: change.column.to, name: change.column.to }
         : column,
     ),
-    ...(change.table === undefined
+    ...(change.table === undefined && change.schema === undefined
       ? {}
-      : { identity: { ...table.identity, name: change.table }, name: change.table }),
+      : {
+          identity: {
+            ...table.identity,
+            ...(change.table === undefined ? {} : { name: change.table }),
+            ...(change.schema === undefined ? {} : { schema: change.schema }),
+          },
+          ...(change.table === undefined ? {} : { name: change.table }),
+        }),
   };
 };
 
@@ -1121,8 +1847,11 @@ const carry = (state: Structure, change: RelationChange): Refusal | undefined =>
       `view ${label(blocked.view.identity)} has ${blocked.result.unsupported}, which a rename cannot rewrite yet`,
     );
   }
-  const next =
-    change.table === undefined ? key : tableKey({ ...table.identity, name: change.table });
+  const next = tableKey({
+    ...table.identity,
+    ...(change.table === undefined ? {} : { name: change.table }),
+    ...(change.schema === undefined ? {} : { schema: change.schema }),
+  });
   const indexes = (state.tableIndexes.get(key) ?? []).map(
     (index) => rewriteIndex(state, table, index, change).index,
   );
@@ -1138,8 +1867,11 @@ const carry = (state: Structure, change: RelationChange): Refusal | undefined =>
     const columns = definition.columns?.map((name) =>
       name === change.column?.from ? change.column.to : name,
     );
-    const target =
-      change.table === undefined ? trigger.target : { ...trigger.target, name: change.table };
+    const target = {
+      ...trigger.target,
+      ...(change.table === undefined ? {} : { name: change.table }),
+      ...(change.schema === undefined ? {} : { schema: change.schema }),
+    };
     return [
       JSON.stringify([next, trigger.name]),
       {
@@ -1153,8 +1885,16 @@ const carry = (state: Structure, change: RelationChange): Refusal | undefined =>
       },
     ] as const;
   });
+  const parent = {
+    name: change.table ?? table.identity.name,
+    schema: change.schema ?? table.identity.schema!,
+  };
   const tables = [...state.relations].map(([tableName, item]) => {
-    const rewritten = rewriteTable(state, item, table, change);
+    const rewritten = withRenamedPartitionParent(
+      withRenamedParent(rewriteTable(state, item, table, change), key, parent),
+      key,
+      parent,
+    );
     return [
       tableName === key ? next : tableName,
       tableName === key ? keepNames(item, rewritten) : rewritten,
@@ -1165,6 +1905,22 @@ const carry = (state: Structure, change: RelationChange): Refusal | undefined =>
   state.relations.clear();
   tables.forEach(([name, item]) => state.relations.set(name, item));
   setIndexes(state, next, indexes);
+  // The indexes attached to an index of the table follow it into another schema.
+  const moved = state.relations.get(next);
+  if (change.schema !== undefined && change.schema !== table.identity.schema && moved) {
+    for (const index of indexes) {
+      const from = referenceTo(table, index);
+      for (const child of attachedChildren(state, from)) {
+        setIndexes(
+          state,
+          child.table,
+          (state.tableIndexes.get(child.table) ?? []).map((item) =>
+            item === child.index ? withAttachedTo(item, referenceTo(moved, index)) : item,
+          ),
+        );
+      }
+    }
+  }
   for (const { result, view, viewKey } of views) {
     if (result.node !== view.query) {
       state.views.set(viewKey, { ...view, query: result.node });
@@ -1211,6 +1967,72 @@ export const renameTable = (state: Structure, key: string, name: string): Refusa
   return carry(state, { relation: key, table: name });
 };
 
+/**
+ * `ALTER TABLE … SET SCHEMA`: PostgreSQL's `AlterTableNamespace` moves the table with its indexes,
+ * its constraints' indexes, its triggers, its comments and the sequences it owns, and every name
+ * must be free in the target schema. A move to the schema the table is in has no effect.
+ */
+export const moveTable = (state: Structure, key: string, schema: string): Refusal | undefined => {
+  const table = state.relations.get(key)!;
+  if (table.identity.schema === schema) {
+    return undefined;
+  }
+  const inTarget = (name: string) => ({ ...table.identity, name, schema });
+  const owned = [...state.sequences].filter(
+    ([, sequence]) => sequence.owner !== undefined && tableKey(sequence.owner.table) === key,
+  );
+  const implicit = [...state.relations.values()].flatMap((item) =>
+    identitySequences([item]).map((sequence) => ({
+      name: sequence.name,
+      schema: sequence.table.schema,
+    })),
+  );
+  const names = [
+    table.name,
+    ...(state.tableIndexes.get(key) ?? []).map((index) => index.name),
+    ...tableConstraintNames(table)
+      .filter((item) => hasOwnIndex(item.kind))
+      .map((item) => item.name),
+    ...identitySequences([table]).map((sequence) => sequence.name),
+    ...owned.map(([, sequence]) => sequence.name),
+  ];
+  for (const name of names) {
+    const taken =
+      holderOfName(state, inTarget(name)) ??
+      (implicit.some((item) => item.name === name && item.schema === schema)
+        ? "an identity sequence"
+        : undefined);
+    if (taken !== undefined) {
+      return refusal(
+        "RelationNameCollision",
+        `relation "${name}" already exists in schema "${schema}"`,
+      );
+    }
+    if (name === table.name && state.enums.has(tableKey(inTarget(name)))) {
+      return refusal("DuplicateType", `type "${name}" already exists in schema "${schema}"`);
+    }
+  }
+  const refused = carry(state, { relation: key, schema });
+  if (refused !== undefined) {
+    return refused;
+  }
+  for (const [sequenceKey, sequence] of owned) {
+    const moved = relocateSequence(
+      state,
+      sequenceKey,
+      { ...sequence.identity, schema },
+      {
+        relation: sequenceKey,
+        schema,
+      },
+    );
+    if (moved !== undefined) {
+      return moved;
+    }
+  }
+  return undefined;
+};
+
 const undeclaredColumn = (table: DatabaseTable, column: string): Refusal =>
   refusal("UndeclaredColumn", `table ${label(table.identity)} does not declare column ${column}`, {
     column,
@@ -1235,11 +2057,70 @@ export const renameColumn = (
   return carry(state, { column: { from, to }, relation: key });
 };
 
-export const dropColumn = (state: Structure, key: string, name: string): Refusal | undefined => {
-  const table = state.relations.get(key)!;
-  const column = table.columns.find((item) => item.name === name);
+/** What a change of the column `name` of `table` reaches: dependents `CASCADE` drops. */
+const columnDependents = (state: Structure, key: string, table: DatabaseTable, name: string) => {
+  const change: RelationChange = { column: { from: name, to: name }, relation: key };
+  const read = columnsOf(state);
+  const uses = (node: unknown) => rewriteRelation(node, change, read, [tableEntry(table)]).used;
+  return {
+    change,
+    foreign: columnForeignKeys(state, table, name),
+    generated: table.columns.filter(
+      (item) =>
+        item.name !== name &&
+        item.constraints.some(
+          (constraint) =>
+            constraint.kind === "Generated" && uses(properties(constraint)["expression"]),
+        ),
+    ),
+    read,
+    triggers: [...state.triggers].filter(([, item]) => {
+      const definition = triggerCondition(item);
+      return (
+        tableKey(item.target) === key &&
+        ((definition.columns?.includes(name) ?? false) ||
+          (definition.when !== undefined &&
+            rewriteRelation(definition.when, change, read, triggerEntries(table)).used))
+      );
+    }),
+    uses,
+    views: [...state.views.values()].filter(
+      (item) => rewriteRelation(item.query, change, read).used,
+    ),
+  };
+};
+
+/** The foreign keys that reference the column `name` of `table`: a column list or the key. */
+export const columnForeignKeys = (
+  state: Structure,
+  table: DatabaseTable,
+  name: string,
+): readonly ForeignKeyOf[] =>
+  referencing(state, tableKey(table.identity)).filter(({ constraint, item, table: owner }) => {
+    const listed = referencedColumns(constraint);
+    return (
+      (listed.length ? listed : (primaryKeyColumns(table) ?? [])).includes(name) &&
+      (tableKey(owner.identity) !== tableKey(table.identity) || !ownColumns(item).includes(name))
+    );
+  });
+
+/**
+ * `ALTER TABLE … DROP COLUMN`. With `cascade`, the views that read the column, the foreign keys
+ * that reference it, the generated columns that use it (with their own dependents), the triggers
+ * that name it and the defaults that use a sequence it owns go too (ADR 0056 Decision 9.1);
+ * without it, each of these refuses.
+ */
+export const dropColumn = (
+  state: Structure,
+  key: string,
+  name: string,
+  ifExists = false,
+  cascade = false,
+): Refusal | undefined => {
+  let table = state.relations.get(key)!;
+  let column = table.columns.find((item) => item.name === name);
   if (column === undefined) {
-    return undeclaredColumn(table, name);
+    return ifExists ? undefined : undeclaredColumn(table, name);
   }
   if (table.columns.length === 1) {
     return refusal(
@@ -1248,47 +2129,59 @@ export const dropColumn = (state: Structure, key: string, name: string): Refusal
       { column: name },
     );
   }
-  const change: RelationChange = { column: { from: name, to: name }, relation: key };
-  const read = columnsOf(state);
-  const uses = (node: unknown) => rewriteRelation(node, change, read, [tableEntry(table)]).used;
+  let found = columnDependents(state, key, table, name);
+  if (cascade) {
+    for (const item of found.generated) {
+      // An earlier one may have taken this one with it.
+      if (state.relations.get(key)!.columns.some((one) => one.name === item.name)) {
+        const refused = dropColumn(state, key, item.name, false, true);
+        if (refused !== undefined) {
+          return refused;
+        }
+      }
+    }
+    removeViews(
+      state,
+      found.views.map((view) => tableKey(view.identity)),
+    );
+    removeForeignKeys(state, found.foreign);
+    for (const [id, trigger] of found.triggers) {
+      state.triggers.delete(id);
+      moveComments(state, (kind, owner, item) =>
+        kind === "trigger" && owner === key && item === trigger.name
+          ? undefined
+          : slot(kind, owner, item),
+      );
+    }
+    for (const [sequenceKey, sequence] of state.sequences) {
+      if (
+        sequence.owner !== undefined &&
+        tableKey(sequence.owner.table) === key &&
+        sequence.owner.column === name
+      ) {
+        releaseSequence(state, sequenceKey);
+      }
+    }
+    table = state.relations.get(key)!;
+    column = table.columns.find((item) => item.name === name)!;
+    found = columnDependents(state, key, table, name);
+  }
+  const { change, uses } = found;
   const depends = (what: string) =>
     refusal("DependentObject", `${what} depends on column ${name}`, { column: name });
-  const view = [...state.views.values()].find(
-    (item) => rewriteRelation(item.query, change, read).used,
-  );
+  const view = found.views[0];
   if (view !== undefined) {
     return depends(`view ${label(view.identity)}`);
   }
-  const foreign = referencing(state, key).find(({ constraint, item, table: owner }) => {
-    const listed = referencedColumns(constraint);
-    return (
-      (listed.length ? listed : (primaryKeyColumns(table) ?? [])).includes(name) &&
-      (tableKey(owner.identity) !== key || !ownColumns(item).includes(name))
-    );
-  });
+  const foreign = found.foreign[0];
   if (foreign !== undefined) {
     return depends(`constraint ${foreign.item.name} of table ${label(foreign.table.identity)}`);
   }
-  const generated = table.columns.find(
-    (item) =>
-      item.name !== name &&
-      item.constraints.some(
-        (constraint) =>
-          constraint.kind === "Generated" && uses(properties(constraint)["expression"]),
-      ),
-  );
+  const generated = found.generated[0];
   if (generated !== undefined) {
     return depends(`generated column ${generated.name}`);
   }
-  const trigger = [...state.triggers.values()].find((item) => {
-    const definition = triggerCondition(item);
-    return (
-      tableKey(item.target) === key &&
-      ((definition.columns?.includes(name) ?? false) ||
-        (definition.when !== undefined &&
-          rewriteRelation(definition.when, change, read, triggerEntries(table)).used))
-    );
-  });
+  const trigger = found.triggers[0]?.[1];
   if (trigger !== undefined) {
     return depends(`trigger ${trigger.name}`);
   }
@@ -1311,6 +2204,10 @@ export const dropColumn = (state: Structure, key: string, name: string): Refusal
     }
   }
 
+  const excludeUses = (item: Constraint) =>
+    uses(properties(item)["elements"]) ||
+    uses(properties(item)["where"]) ||
+    strings(properties(item)["include"]).includes(name);
   // Every index and constraint of the table that involves the column goes with it (H5).
   const removed = new Set(
     namedConstraints(table).flatMap((item) => {
@@ -1321,14 +2218,21 @@ export const dropColumn = (state: Structure, key: string, name: string): Refusal
       const involved =
         constraint.kind === "Check"
           ? uses(properties(constraint)["expression"])
-          : ownColumns(item).includes(name);
+          : constraint.kind === "Exclude"
+            ? excludeUses(constraint)
+            : indexedColumns(item).includes(name);
       return involved ? [item.name] : [];
     }),
   );
   const keeps = (item: Constraint) =>
     item.kind === "Check"
       ? !uses(properties(item)["expression"])
-      : !strings(properties(item)["columns"]).includes(name);
+      : item.kind === "Exclude"
+        ? !excludeUses(item)
+        : ![
+            ...strings(properties(item)["columns"]),
+            ...strings(properties(item)["include"]),
+          ].includes(name);
   const dropsKey = primaryKeyColumns(table)?.includes(name) ?? false;
   const keyColumns = dropsKey ? primaryKeyColumns(table)! : [];
   const columns: DatabaseColumn[] = table.columns
@@ -1365,7 +2269,7 @@ export const dropColumn = (state: Structure, key: string, name: string): Refusal
       .map((index) => tableKey(relationIdentity(table.identity.schema, index.name))),
   ]);
   setIndexes(state, key, kept);
-  state.relations.set(key, next);
+  state.relations.set(key, withSettledIndexProperties(state, next));
   for (const sequenceKey of owned) {
     state.sequences.delete(sequenceKey);
   }
@@ -1382,7 +2286,11 @@ export const dropColumn = (state: Structure, key: string, name: string): Refusal
 /** An `ALTER COLUMN` action other than `SET DEFAULT`, with its types and expressions resolved. */
 export type ColumnAlteration =
   | { readonly _tag: "DropNotNull" }
-  | { readonly _tag: "DropDefault" | "DropExpression" | "DropIdentity" | "SetNotNull" }
+  | {
+      readonly _tag: "DropDefault" | "DropExpression" | "DropIdentity" | "SetNotNull";
+      /** `IF EXISTS` of `DROP EXPRESSION` and `DROP IDENTITY`: no effect when there is none. */
+      readonly ifExists?: true;
+    }
   | { readonly _tag: "SetExpression"; readonly expression: Expression }
   | {
       readonly _tag: "AlterColumnType";
@@ -1391,25 +2299,57 @@ export type ColumnAlteration =
       readonly using?: Expression;
     }
   | { readonly _tag: "AddIdentity"; readonly constraint: Constraint }
-  | { readonly _tag: "SetIdentity"; readonly changes: readonly AlterIdentityChange[] };
+  | { readonly _tag: "SetIdentity"; readonly changes: readonly AlterIdentityChange[] }
+  | { readonly _tag: "SetStorage"; readonly storage: string }
+  | { readonly _tag: "SetCompression"; readonly compression: string }
+  | { readonly _tag: "SetStatistics"; readonly target?: string }
+  | {
+      readonly _tag: "ResetColumnOptions" | "SetColumnOptions";
+      readonly parameters: readonly StorageParameter[];
+    };
 
 const integerTypes: readonly string[] = ["smallint", "integer", "bigint"];
 
 const isIntegerType = (type: DataType): boolean =>
   type.schema === undefined && type.dimensions === undefined && integerTypes.includes(type.name);
 
+/** The column with its NOT NULL entry `entry`, put after its collation if it had none. */
+const withNotNullEntry = (column: DatabaseColumn, entry: Constraint): DatabaseColumn =>
+  column.constraints.some((item) => item.kind === "NotNull")
+    ? {
+        ...column,
+        constraints: column.constraints.map((item) => (item.kind === "NotNull" ? entry : item)),
+      }
+    : {
+        ...column,
+        constraints: [
+          ...column.constraints.filter((item) => isLeadingKind(item.kind)),
+          entry,
+          ...column.constraints.filter((item) => !isLeadingKind(item.kind)),
+        ],
+      };
+
 /** The column with its NOT NULL constraint added, after its collation. */
 const withNotNull = (column: DatabaseColumn): DatabaseColumn =>
   column.constraints.some((item) => item.kind === "NotNull")
     ? column
-    : {
-        ...column,
-        constraints: [
-          ...column.constraints.filter((item) => item.kind === collateKind),
-          { kind: "NotNull", properties: {} },
-          ...column.constraints.filter((item) => item.kind !== collateKind),
-        ],
-      };
+    : withNotNullEntry(column, { kind: "NotNull", properties: {} });
+
+/** `item` without the property `keys`; the same constraint when it has none of them. */
+const withoutProperties = (item: Constraint, keys: readonly string[]): Constraint =>
+  keys.some((key) => key in item.properties)
+    ? {
+        ...item,
+        properties: Object.fromEntries(
+          Object.entries(item.properties).filter(([key]) => !keys.includes(key)),
+        ),
+      }
+    : item;
+
+/** The name PostgreSQL gives the NOT NULL constraint of a column: the entry's own or the derived one. */
+const notNullNameOf = (table: DatabaseTable, column: string, entry: Constraint | undefined) =>
+  (entry === undefined ? undefined : (properties(entry)["name"] as string | undefined)) ??
+  notNullName(table.name, column);
 
 const without = (column: DatabaseColumn, kind: string): DatabaseColumn => ({
   ...column,
@@ -1425,7 +2365,13 @@ const changedIdentity = (
   dataType: DatabaseColumn["dataType"],
   changes: readonly AlterIdentityChange[],
 ): Constraint => {
-  const { generation, name, [renamedSequenceProperty]: record, ...written } = properties(identity);
+  const {
+    generation,
+    name,
+    [sequenceNameProperty]: record,
+    [sequencePersistenceProperty]: persistence,
+    ...written
+  } = properties(identity);
   const resolved = identitySequence(written as Record<string, SchemaValue>, dataType);
   const values: Record<string, SchemaValue> =
     resolved === undefined
@@ -1445,6 +2391,13 @@ const changedIdentity = (
       nextGeneration = change.generation;
       continue;
     }
+    if (
+      change._tag === "Restart" ||
+      change._tag === "SequenceName" ||
+      change._tag === "Persistence"
+    ) {
+      continue;
+    }
     if (change._tag === "NoMinValue") {
       delete values["minValue"];
     } else if (change._tag === "NoMaxValue") {
@@ -1458,7 +2411,10 @@ const changedIdentity = (
     ...identity,
     properties: {
       ...(name === undefined ? {} : { name: name as SchemaValue }),
-      ...(record === undefined ? {} : { [renamedSequenceProperty]: record as SchemaValue }),
+      ...(record === undefined ? {} : { [sequenceNameProperty]: record as SchemaValue }),
+      ...(persistence === undefined
+        ? {}
+        : { [sequencePersistenceProperty]: persistence as SchemaValue }),
       generation: nextGeneration as SchemaValue,
       ...canonicalSequenceValues(
         { ...values, ...sequenceProperties(options) },
@@ -1474,37 +2430,16 @@ const retypeDependent = (
   table: DatabaseTable,
   name: string,
 ): string | undefined => {
-  const key = tableKey(table.identity);
-  const change: RelationChange = { column: { from: name, to: name }, relation: key };
-  const read = columnsOf(state);
-  const view = [...state.views.values()].find(
-    (item) => rewriteRelation(item.query, change, read).used,
-  );
+  const found = columnDependents(state, tableKey(table.identity), table, name);
+  const view = found.views[0];
   if (view !== undefined) {
     return `view ${label(view.identity)}`;
   }
-  const generated = table.columns.find(
-    (item) =>
-      item.name !== name &&
-      item.constraints.some(
-        (constraint) =>
-          constraint.kind === "Generated" &&
-          rewriteRelation(properties(constraint)["expression"], change, read, [tableEntry(table)])
-            .used,
-      ),
-  );
+  const generated = found.generated[0];
   if (generated !== undefined) {
     return `generated column ${generated.name}`;
   }
-  const trigger = [...state.triggers.values()].find((item) => {
-    const definition = triggerCondition(item);
-    return (
-      tableKey(item.target) === key &&
-      ((definition.columns?.includes(name) ?? false) ||
-        (definition.when !== undefined &&
-          rewriteRelation(definition.when, change, read, triggerEntries(table)).used))
-    );
-  });
+  const trigger = found.triggers[0]?.[1];
   return trigger === undefined ? undefined : `trigger ${trigger.name}`;
 };
 
@@ -1534,8 +2469,23 @@ const alteredColumn = (
         : generated !== undefined
           ? incompatible("is a generated column; DROP EXPRESSION removes its expression")
           : without(column, "Default");
-    case "SetNotNull":
-      return (primaryKeyColumns(table) ?? []).includes(name) ? column : withNotNull(column);
+    case "SetNotNull": {
+      if ((primaryKeyColumns(table) ?? []).includes(name)) {
+        return column;
+      }
+      const entry = find("NotNull");
+      if (entry !== undefined && properties(entry)["noInherit"] === true) {
+        return refusal(
+          "IncompatibleChange",
+          `cannot change NO INHERIT status of NOT NULL constraint "${notNullNameOf(table, name, entry)}" on relation "${table.name}"`,
+          { column: name },
+        );
+      }
+      // PostgreSQL validates a NOT VALID constraint that `SET NOT NULL` finds.
+      return entry !== undefined && properties(entry)["notValid"] === true
+        ? withNotNullEntry(column, withoutProperties(entry, ["notValid"]))
+        : withNotNull(column);
+    }
     case "DropIdentity":
       if (identity === undefined) {
         return incompatible("is not an identity column");
@@ -1590,19 +2540,103 @@ const alteredColumn = (
                 : type !== null && !isIntegerType(type)
                   ? "is not smallint, integer or bigint, as an identity column must be"
                   : undefined;
-      return reason === undefined
-        ? { ...column, constraints: [...column.constraints, change.constraint] }
-        : incompatible(reason);
+      if (reason !== undefined) {
+        return incompatible(reason);
+      }
+      const added = {
+        ...column,
+        constraints: [
+          ...column.constraints,
+          identityInTable(
+            change.constraint,
+            table.name,
+            name,
+            table.options?.[unloggedOption] === true,
+          ),
+        ],
+      };
+      return (
+        identityNameProblem(
+          state,
+          { ...table, columns: table.columns.map((item) => (item === column ? added : item)) },
+          [name],
+        ) ?? added
+      );
     }
     case "SetIdentity":
-      return identity === undefined
-        ? incompatible("is not an identity column")
-        : {
-            ...column,
-            constraints: column.constraints.map((item) =>
-              item === identity ? changedIdentity(item, column.dataType, change.changes) : item,
-            ),
-          };
+      // PostgreSQL's parser takes `SET SEQUENCE NAME`, `SET LOGGED` and `SET UNLOGGED`; the
+      // sequence code refuses them (42601 and XX000).
+      if (identity !== undefined) {
+        const refused = change.changes.find(
+          (item) => item._tag === "SequenceName" || item._tag === "Persistence",
+        );
+        if (refused !== undefined) {
+          return refusal(
+            "IncompatibleChange",
+            refused._tag === "SequenceName"
+              ? "invalid sequence option SEQUENCE NAME"
+              : `option "${refused.unlogged ? "unlogged" : "logged"}" not recognized`,
+            { column: name },
+          );
+        }
+      }
+      if (identity === undefined) {
+        return incompatible("is not an identity column");
+      }
+      {
+        const next = changedIdentity(identity, column.dataType, change.changes);
+        const restart = change.changes.find((item) => item._tag === "Restart")?.value;
+        const resolved = identitySequence(
+          next.properties as Record<string, SchemaValue>,
+          column.dataType,
+        );
+        if (restart !== undefined && resolved !== undefined) {
+          const value = BigInt(restart);
+          if (value < resolved.minValue) {
+            return refusal(
+              "IncompatibleChange",
+              `RESTART value (${value}) cannot be less than MINVALUE (${resolved.minValue})`,
+              { column: name },
+            );
+          }
+          if (value > resolved.maxValue) {
+            return refusal(
+              "IncompatibleChange",
+              `RESTART value (${value}) cannot be greater than MAXVALUE (${resolved.maxValue})`,
+              { column: name },
+            );
+          }
+        }
+        return {
+          ...column,
+          constraints: column.constraints.map((item) => (item === identity ? next : item)),
+        };
+      }
+    case "SetStorage":
+    case "SetCompression":
+    case "SetStatistics":
+    case "SetColumnOptions":
+    case "ResetColumnOptions": {
+      const type = column.dataType as unknown as DataType | null;
+      const [kind, checked] =
+        change._tag === "SetStorage"
+          ? [storageKind, storageEntry(type, change.storage)]
+          : change._tag === "SetCompression"
+            ? [compressionKind, compressionEntry(type, change.compression)]
+            : change._tag === "SetStatistics"
+              ? [statisticsKind, statisticsEntry(change.target)]
+              : [
+                  optionsKind,
+                  optionsEntry(
+                    find(optionsKind),
+                    change.parameters,
+                    change._tag === "ResetColumnOptions",
+                  ),
+                ];
+      return "refusal" in checked
+        ? refusal("IncompatibleChange", checked.refusal, { column: name })
+        : { ...column, constraints: withLeadingEntry(column.constraints, kind, checked.entry) };
+    }
     case "AlterColumnType": {
       const before = column.dataType as unknown as DataType | null;
       const after = change.dataType;
@@ -1628,18 +2662,73 @@ const alteredColumn = (
           column: name,
         });
       }
-      // Without COLLATE the column takes the collation of its new type.
+      // Without COLLATE the column takes the collation of its new type, and PostgreSQL gives it the
+      // storage and compression of its new type; the statistics target and the options stay.
       return {
         ...column,
         constraints: [
           ...(change.collation === undefined || change.collation === "default"
             ? []
             : [{ kind: collateKind, properties: { collation: change.collation } }]),
-          ...column.constraints.filter((item) => item.kind !== collateKind),
+          ...column.constraints.filter(
+            (item) =>
+              item.kind !== collateKind &&
+              item.kind !== storageKind &&
+              item.kind !== compressionKind,
+          ),
         ],
         dataType: after as unknown as DatabaseColumn["dataType"],
       };
     }
+  }
+};
+
+/**
+ * Whether `DROP EXPRESSION IF EXISTS` or `DROP IDENTITY IF EXISTS` finds nothing to drop on the
+ * column: PostgreSQL only gives a notice, so the action has no effect. A virtual generated column
+ * still refuses.
+ */
+export const skipsColumnDrop = (
+  column: DatabaseColumn,
+  change: { readonly _tag: string; readonly ifExists?: true },
+): boolean =>
+  change.ifExists === true &&
+  ((change._tag === "DropExpression" &&
+    !column.constraints.some((item) => item.kind === "Generated")) ||
+    (change._tag === "DropIdentity" &&
+      !column.constraints.some((item) => item.kind === "Identity")));
+
+/**
+ * Whether an `IF [NOT] EXISTS` action of a statement that applied found nothing to do on the table
+ * as it was before: it gives no step and no cost. `ADD COLUMN IF NOT EXISTS` over a column that the
+ * same statement drops earlier in PostgreSQL's pass order (`actions`) adds one: it is not skipped.
+ */
+export const skippedAction = (
+  table: DatabaseTable,
+  action: AlterTableStatementAction,
+  actions: readonly AlterTableStatementAction[],
+): boolean => {
+  switch (action._tag) {
+    case "AddColumn":
+      return (
+        action.ifNotExists === true &&
+        table.columns.some((item) => item.name === action.column.name) &&
+        !actions.some((item) => item._tag === "DropColumn" && item.column === action.column.name)
+      );
+    case "DropColumn":
+      return action.ifExists === true && !table.columns.some((item) => item.name === action.column);
+    case "DropConstraint":
+      return (
+        action.ifExists === true &&
+        !namedConstraints(table).some((item) => item.name === action.name)
+      );
+    case "DropExpression":
+    case "DropIdentity": {
+      const column = table.columns.find((item) => item.name === action.column);
+      return column !== undefined && skipsColumnDrop(column, action);
+    }
+    default:
+      return false;
   }
 };
 
@@ -1655,10 +2744,22 @@ export const alterColumn = (
     return undeclaredColumn(table, name);
   }
   if (change._tag === "DropNotNull") {
+    if (inReplicaIdentity(state, table, name)) {
+      return refusal(
+        "IncompatibleChange",
+        `column "${name}" is in index used as replica identity`,
+        {
+          column: name,
+        },
+      );
+    }
     const target = namedConstraints(table).find(
       (item) => item.kind === "NotNull" && item.column === name,
     );
     return target === undefined ? undefined : dropConstraint(state, key, target.name);
+  }
+  if (skipsColumnDrop(column, change)) {
+    return undefined;
   }
   const next = alteredColumn(state, table, column, change);
   if ("reason" in next) {
@@ -1668,6 +2769,9 @@ export const alterColumn = (
     ...table,
     columns: table.columns.map((item) => (item === column ? next : item)),
   });
+  if (change._tag === "AlterColumnType") {
+    resetRebuiltStates(state, key, name);
+  }
   return undefined;
 };
 
@@ -1686,16 +2790,18 @@ const keysOf = (
   state: Structure,
   table: DatabaseTable,
   without?: NamedConstraint,
-  withoutIndex?: DatabaseIndex,
+  withoutIndexes?: ReadonlySet<DatabaseIndex>,
 ) => [
   ...namedConstraints(table).flatMap((item) =>
     (item.kind === "PrimaryKey" || item.kind === "Unique") &&
-    item.constraint !== without?.constraint
+    item.constraint !== without?.constraint &&
+    // A key WITHOUT OVERLAPS is not unique on its columns: only a PERIOD foreign key uses it.
+    (item.constraint === undefined || !isTemporalKey(item.constraint))
       ? [ownColumns(item)]
       : [],
   ),
   ...(state.tableIndexes.get(tableKey(table.identity)) ?? []).flatMap((index) => {
-    const columns = index === withoutIndex ? undefined : indexKey(index);
+    const columns = withoutIndexes?.has(index) ? undefined : indexKey(index);
     return columns === undefined ? [] : [columns];
   }),
 ];
@@ -1721,29 +2827,109 @@ const constraintNamed = (
     : refusal("WrongObjectKind", `${name} is a constraint trigger`);
 };
 
+/** The foreign keys that need the unique or primary key constraint `target` of `table`. */
+export const constraintForeignKeys = (
+  state: Structure,
+  table: DatabaseTable,
+  target: NamedConstraint,
+): readonly ForeignKeyOf[] => {
+  if (target.kind !== "PrimaryKey" && target.kind !== "Unique") {
+    return [];
+  }
+  const columns = ownColumns(target);
+  const temporal = target.constraint !== undefined && isTemporalKey(target.constraint);
+  const served = keysOf(state, table, target).some((item) => sameSet(item, columns));
+  return referencing(state, tableKey(table.identity)).filter(({ constraint }) => {
+    if ((properties(constraint)["period"] === true) !== temporal) {
+      return false;
+    }
+    const listed = referencedColumns(constraint);
+    return listed.length ? !served && sameSet(listed, columns) : target.kind === "PrimaryKey";
+  });
+};
+
+/** Removes from the partitions of `key`, recursively, the clones of the key `kind` with `definition`. */
+const dropKeyClones = (state: Structure, key: string, kind: string, definition: string): void => {
+  for (const childKey of partitionChildren(state.relations, key)) {
+    const child = state.relations.get(childKey)!;
+    const clone = keyConstraintsOf(child).find(
+      (item) =>
+        item.kind === kind && keyParents(item.constraint) > 0 && keyDefinition(item) === definition,
+    );
+    if (clone !== undefined) {
+      state.relations.set(
+        childKey,
+        withSettledIndexProperties(state, {
+          ...child,
+          constraints: child.constraints.filter((item) => item !== clone.constraint),
+        }),
+      );
+      moveComments(state, (type, owner, item) =>
+        type === "constraint" && owner === childKey && item === clone.name
+          ? undefined
+          : slot(type, owner, item),
+      );
+    }
+    dropKeyClones(state, childKey, kind, definition);
+  }
+};
+
+/**
+ * `ALTER TABLE … DROP CONSTRAINT`. With `cascade`, the foreign keys that need a dropped unique or
+ * primary key go with it (the constraint only); without it they refuse.
+ */
 export const dropConstraint = (
   state: Structure,
   key: string,
   name: string,
+  ifExists = false,
+  cascade = false,
 ): Refusal | undefined => {
-  const table = state.relations.get(key)!;
+  let table = state.relations.get(key)!;
   const target = constraintNamed(state, table, name);
   if ("reason" in target) {
-    return target;
+    // A constraint trigger of that name is still `WrongObjectKind`.
+    return ifExists && target.code === "UndeclaredConstraint" ? undefined : target;
   }
-  if (target.kind === "PrimaryKey" || target.kind === "Unique") {
-    const columns = ownColumns(target);
-    const served = keysOf(state, table, target).some((item) => sameSet(item, columns));
-    const foreign = referencing(state, key).find(({ constraint }) => {
-      const listed = referencedColumns(constraint);
-      return listed.length ? !served && sameSet(listed, columns) : target.kind === "PrimaryKey";
-    });
-    if (foreign !== undefined) {
-      return refusal(
-        "DependentObject",
-        `constraint ${foreign.item.name} of table ${label(foreign.table.identity)} depends on constraint ${name}`,
-      );
+  if (
+    hasOwnIndex(target.kind) &&
+    target.constraint !== undefined &&
+    keyParents(target.constraint) > 0
+  ) {
+    return refusal(
+      "IncompatibleChange",
+      `cannot drop inherited constraint ${JSON.stringify(name)} of relation ${JSON.stringify(table.name)}`,
+    );
+  }
+  if (
+    target.constraint !== undefined &&
+    isForeignKey(target.constraint) &&
+    isForeignKeyClone(target.constraint)
+  ) {
+    // A clone on a partition, or a constraint per referenced partition (ADR 0056 Decision 5.8).
+    return refusal(
+      "IncompatibleChange",
+      `cannot drop inherited constraint ${JSON.stringify(name)} of relation ${JSON.stringify(table.name)}`,
+    );
+  }
+  const foreign = constraintForeignKeys(state, table, target);
+  if (foreign.length && !cascade) {
+    return refusal(
+      "DependentObject",
+      `constraint ${foreign[0]!.item.name} of table ${label(foreign[0]!.table.identity)} depends on constraint ${name}`,
+    );
+  }
+  if (hasOwnIndex(target.kind) && isPartitioned(table)) {
+    // The clones of a key go with it, `ONLY` or not (checked natively).
+    const wanted = keyConstraintsOf(table).find((item) => item.constraint === target.constraint);
+    if (wanted !== undefined) {
+      dropKeyClones(state, key, wanted.kind, keyDefinition(wanted));
     }
+  }
+  if (foreign.length) {
+    removeForeignKeys(state, foreign);
+    // A foreign key of this table may have been among them.
+    table = state.relations.get(key)!;
   }
   let next: DatabaseTable;
   if (target.kind === "NotNull") {
@@ -1782,9 +2968,9 @@ export const dropConstraint = (
           ? {
               ...column,
               constraints: [
-                ...constraints.filter((item) => item.kind === collateKind),
+                ...constraints.filter((item) => isLeadingKind(item.kind)),
                 { kind: "NotNull", properties: {} },
-                ...constraints.filter((item) => item.kind !== collateKind),
+                ...constraints.filter((item) => !isLeadingKind(item.kind)),
               ],
             }
           : { ...column, constraints };
@@ -1792,7 +2978,7 @@ export const dropConstraint = (
       constraints: table.constraints.filter((item) => item !== target.constraint),
     };
   }
-  state.relations.set(key, next);
+  state.relations.set(key, withSettledIndexProperties(state, next));
   moveComments(state, (kind, owner, item) =>
     kind === "constraint" && owner === key && item === name ? undefined : slot(kind, owner, item),
   );
@@ -1833,19 +3019,396 @@ export const renameConstraint = (
   if ("reason" in target) {
     return target;
   }
-  const taken = takenConstraintName(
-    state,
-    table,
-    to,
-    target.kind === "PrimaryKey" || target.kind === "Unique",
-  );
+  const taken = takenConstraintName(state, table, to, hasOwnIndex(target.kind));
   if (taken !== undefined) {
     return taken;
   }
-  state.relations.set(key, nameConstraint(table, target, to));
+  state.relations.set(
+    key,
+    hasOwnIndex(target.kind)
+      ? withRenamedIndexProperties(nameConstraint(table, target, to), name, to)
+      : nameConstraint(table, target, to),
+  );
   moveComments(state, (kind, owner, item) =>
     slot(kind, owner, kind === "constraint" && owner === key && item === name ? to : item),
   );
+  return undefined;
+};
+
+/**
+ * `ADD [CONSTRAINT name] { UNIQUE | PRIMARY KEY } USING INDEX index [deferrability]` (ADR 0056
+ * Decision 10.3), with the checks of `transformIndexConstraint` (`parse_utilcmd.c`) in its order,
+ * checked natively on PostgreSQL 18.7. The index becomes the constraint's own: it takes the
+ * constraint's name, and its `INCLUDE`, `WITH`, `TABLESPACE` and `NULLS NOT DISTINCT` become the
+ * constraint's properties. A `PRIMARY KEY` makes its columns NOT NULL, as the model of a key does.
+ */
+export const addKeyUsingIndex = (
+  state: Structure,
+  key: string,
+  action: Extract<AlterTableStatementAction, { readonly _tag: "AddConstraintUsingIndex" }>,
+): Refusal | undefined => {
+  const table = state.relations.get(key)!;
+  const schema = table.identity.schema;
+  const indexKey = tableKey(relationIdentity(schema, action.index));
+  const incompatible = (reason: string) => refusal("IncompatibleChange", reason);
+  const plain = state.indexes.get(indexKey);
+  const owner = [...state.relations.values()].find(
+    (other) =>
+      other.identity.schema === schema &&
+      namedConstraints(other).some((item) => item.name === action.index && hasOwnIndex(item.kind)),
+  );
+  if (plain === undefined && owner === undefined) {
+    return holderOfName(state, relationIdentity(schema, action.index)) === undefined
+      ? refusal("UndeclaredIndex", `index "${action.index}" does not exist`)
+      : incompatible(`"${action.index}" is not an index`);
+  }
+  if ((plain !== undefined && plain.table !== key) || (owner !== undefined && owner !== table)) {
+    return incompatible(`index "${action.index}" does not belong to table "${table.name}"`);
+  }
+  if (plain === undefined) {
+    return incompatible(`index "${action.index}" is already associated with a constraint`);
+  }
+  const index = plain.index;
+  if (!index.unique) {
+    return incompatible(`"${action.index}" is not a unique index`);
+  }
+  const terms = index.terms as readonly { readonly [key: string]: SchemaValue }[];
+  const columns = terms.map((term) => termColumn(term["expression"] as unknown as Expression));
+  if (columns.some((column) => column === undefined)) {
+    return incompatible(`index "${action.index}" contains expressions`);
+  }
+  if (index.where !== null) {
+    return incompatible(`"${action.index}" is a partial index`);
+  }
+  // PostgreSQL accepts the default sort order, null order, operator class and collation written out;
+  // the model omits the first three when they are the default.
+  const unordered = terms.findIndex((term, at) => {
+    const collation = table.columns
+      .find((column) => column.name === columns[at])
+      ?.constraints.find((item) => item.kind === collateKind)?.properties["collation"];
+    return (
+      (term["expression"] as unknown as Expression)._tag === "CollateExpression" ||
+      Object.keys(term).some(
+        (property) =>
+          !(
+            property === "expression" ||
+            (property === "collation" && term[property] === "default")
+          ) && !(property === "collation" && term[property] === collation),
+      )
+    );
+  });
+  if (unordered >= 0) {
+    return incompatible(
+      `index "${action.index}" column number ${unordered + 1} does not have default sorting behavior`,
+    );
+  }
+  const name = action.name ?? action.index;
+  if (name !== action.index) {
+    const holder = holderOfName(state, relationIdentity(schema, name));
+    if (holder !== undefined) {
+      return refusal("RelationNameCollision", `relation "${name}" already exists`);
+    }
+  }
+  if (action.key === "PrimaryKey") {
+    if (primaryKeyColumns(table) !== undefined) {
+      return incompatible(`multiple primary keys for table "${table.name}" are not allowed`);
+    }
+    for (const column of table.columns.filter((item) => columns.includes(item.name))) {
+      const entry = column.constraints.find((item) => item.kind === "NotNull");
+      if (entry !== undefined && properties(entry)["notValid"] === true) {
+        return incompatible(
+          `incompatible NOT VALID constraint "${notNullNameOf(table, column.name, entry)}" on relation "${table.name}"`,
+        );
+      }
+      if (entry !== undefined && properties(entry)["noInherit"] === true) {
+        return incompatible(
+          `cannot change NO INHERIT status of NOT NULL constraint "${notNullNameOf(table, column.name, entry)}" on relation "${table.name}"`,
+        );
+      }
+    }
+  }
+  if (state.comments.has(JSON.stringify(slot("index", indexKey, undefined)))) {
+    return incompatible(
+      `index "${action.index}" has a comment, which the model cannot keep on the index of a constraint`,
+    );
+  }
+  const taken = takenConstraintName(state, table, name, false);
+  if (taken !== undefined) {
+    return taken;
+  }
+  const options = (index.options ?? {}) as Readonly<Record<string, SchemaValue>>;
+  const constraint: Constraint = {
+    kind: action.key,
+    properties: {
+      columns: columns as string[],
+      name,
+      ...(options[nullsNotDistinctOption] === true ? { nulls: "NOT DISTINCT" } : {}),
+      ...(options[includeOption] === undefined ? {} : { include: options[includeOption] }),
+      ...(options[parametersOption] === undefined ? {} : { parameters: options[parametersOption] }),
+      ...(options[tablespaceOption] === undefined ? {} : { tablespace: options[tablespaceOption] }),
+      ...(options[dependsOnOption] === undefined ? {} : { dependsOn: options[dependsOnOption] }),
+      ...deferrabilityProperties(action),
+    },
+  };
+  setIndexes(
+    state,
+    key,
+    (state.tableIndexes.get(key) ?? []).filter((item) => item !== index),
+  );
+  state.relations.set(
+    key,
+    withSettledIndexProperties(
+      state,
+      withRenamedIndexProperties(
+        { ...table, constraints: [...table.constraints, constraint] },
+        action.index,
+        name,
+      ),
+    ),
+  );
+  return undefined;
+};
+
+/**
+ * `CREATE TABLE`: the column with the table-level `NOT NULL` `added` merged into its own, as
+ * PostgreSQL merges them (always valid in a new table), or why they conflict.
+ */
+export const createdNotNull = (
+  column: DatabaseColumn,
+  added: Constraint,
+): DatabaseColumn | string => {
+  const entry = column.constraints.find((item) => item.kind === "NotNull");
+  const { notValid: _valid, ...written } = properties(added);
+  if (entry === undefined) {
+    return withNotNullEntry(column, {
+      kind: "NotNull",
+      properties: written as Constraint["properties"],
+    });
+  }
+  const was = properties(entry)["name"];
+  const now = written["name"];
+  if (was !== undefined && now !== undefined && was !== now) {
+    return `conflicting not-null constraint names "${String(was)}" and "${String(now)}"`;
+  }
+  if ((properties(entry)["noInherit"] === true) !== (written["noInherit"] === true)) {
+    return `conflicting NO INHERIT declaration for not-null constraint on column "${column.name}"`;
+  }
+  return withNotNullEntry(column, {
+    kind: "NotNull",
+    properties: { ...entry.properties, ...(now === undefined ? {} : { name: now as string }) },
+  });
+};
+
+/**
+ * `ALTER TABLE … ADD [CONSTRAINT name] NOT NULL column [NO INHERIT] [NOT VALID]`. A column that
+ * has a NOT NULL constraint keeps it when the new one is compatible and is refused otherwise, as
+ * PostgreSQL 18 does (checked natively).
+ */
+export const addNotNull = (
+  state: Structure,
+  key: string,
+  columnName: string,
+  added: Constraint,
+): Refusal | undefined => {
+  const table = state.relations.get(key)!;
+  const column = table.columns.find((item) => item.name === columnName);
+  if (column === undefined) {
+    return undeclaredColumn(table, columnName);
+  }
+  const entry = column.constraints.find((item) => item.kind === "NotNull");
+  const implied =
+    entry === undefined &&
+    ((primaryKeyColumns(table) ?? []).includes(columnName) ||
+      column.constraints.some((item) => item.kind === "Identity"));
+  const name = properties(added)["name"] as string | undefined;
+  if (entry === undefined && !implied) {
+    const taken = name === undefined ? undefined : takenConstraintName(state, table, name, false);
+    if (taken !== undefined) {
+      return taken;
+    }
+    state.relations.set(key, {
+      ...table,
+      columns: table.columns.map((item) =>
+        item === column ? withNotNullEntry(column, added) : item,
+      ),
+    });
+    return undefined;
+  }
+  const existing = notNullNameOf(table, columnName, entry);
+  const incompatible = (reason: string) =>
+    refusal("IncompatibleChange", reason, { column: columnName });
+  if (name !== undefined && name !== existing) {
+    return incompatible(
+      `cannot create not-null constraint "${name}" on column "${columnName}" of table "${table.name}"`,
+    );
+  }
+  if (
+    (entry !== undefined && properties(entry)["noInherit"] === true) !==
+    (properties(added)["noInherit"] === true)
+  ) {
+    return incompatible(
+      `cannot change NO INHERIT status of NOT NULL constraint "${existing}" on relation "${table.name}"`,
+    );
+  }
+  return entry !== undefined &&
+    properties(entry)["notValid"] === true &&
+    properties(added)["notValid"] !== true
+    ? incompatible(`incompatible NOT VALID constraint "${existing}" on relation "${table.name}"`)
+    : undefined;
+};
+
+/** `constraintNamed`, with PostgreSQL's message for a missing constraint of these actions. */
+const constraintOf = (
+  state: Structure,
+  table: DatabaseTable,
+  name: string,
+): NamedConstraint | Refusal => {
+  const target = constraintNamed(state, table, name);
+  return "reason" in target && target.code === "UndeclaredConstraint"
+    ? {
+        ...target,
+        reason: `constraint "${name}" of relation "${table.name}" does not exist`,
+      }
+    : target;
+};
+
+/** The constraint `name` of a table as its model entry: a NOT NULL one is its column's entry. */
+const entryOf = (table: DatabaseTable, target: NamedConstraint): Constraint | undefined =>
+  target.kind === "NotNull"
+    ? table.columns
+        .find((item) => item.name === target.column)
+        ?.constraints.find((item) => item.kind === "NotNull")
+    : target.constraint;
+
+/**
+ * `ALTER TABLE … VALIDATE CONSTRAINT`: the `CHECK`, foreign key or NOT NULL constraint becomes
+ * valid; a `NOT ENFORCED` one cannot be (PostgreSQL 18, checked natively).
+ */
+export const validateConstraint = (
+  state: Structure,
+  key: string,
+  name: string,
+): Refusal | undefined => {
+  const table = state.relations.get(key)!;
+  const target = constraintOf(state, table, name);
+  if ("reason" in target) {
+    return target;
+  }
+  if (target.kind !== "Check" && target.kind !== "ForeignKey" && target.kind !== "NotNull") {
+    return refusal(
+      "IncompatibleChange",
+      `cannot validate constraint "${name}" of relation "${table.name}"`,
+    );
+  }
+  const entry = entryOf(table, target);
+  if (entry !== undefined && properties(entry)["notEnforced"] === true) {
+    return refusal("IncompatibleChange", "cannot validate NOT ENFORCED constraint");
+  }
+  if (entry !== undefined) {
+    state.relations.set(
+      key,
+      mapConstraints(table, (item) =>
+        item === entry ? withoutProperties(item, ["notValid"]) : item,
+      ),
+    );
+  }
+  return undefined;
+};
+
+/**
+ * `ALTER TABLE … ALTER CONSTRAINT name [[NOT] DEFERRABLE] [INITIALLY …] [[NOT] ENFORCED]`, which
+ * PostgreSQL 18 accepts on foreign keys only. Going from `NOT ENFORCED` to `ENFORCED` validates
+ * the constraint and creates its triggers, in `origin` mode; the other way drops the triggers.
+ */
+export const alterConstraint = (
+  state: Structure,
+  key: string,
+  change: {
+    readonly deferrable?: boolean;
+    readonly enforced?: boolean;
+    readonly initially?: "DEFERRED" | "IMMEDIATE";
+    readonly name: string;
+  },
+): Refusal | undefined => {
+  const table = state.relations.get(key)!;
+  const target = constraintOf(state, table, change.name);
+  if ("reason" in target) {
+    return target;
+  }
+  const deferral = change.deferrable !== undefined || change.initially !== undefined;
+  const where = `constraint "${change.name}" of relation "${table.name}"`;
+  if (deferral && target.kind !== "ForeignKey") {
+    return refusal("IncompatibleChange", `${where} is not a foreign key constraint`);
+  }
+  if (change.enforced !== undefined && target.kind !== "ForeignKey") {
+    return refusal("IncompatibleChange", `cannot alter enforceability of ${where}`);
+  }
+  const entry = target.constraint!;
+  let next = entry;
+  if (deferral) {
+    next = {
+      ...withoutProperties(next, deferrabilityKeys),
+      properties: {
+        ...withoutProperties(next, deferrabilityKeys).properties,
+        ...deferrabilityProperties(change),
+      },
+    };
+  }
+  const enforced = properties(next)["notEnforced"] !== true;
+  if (change.enforced === false && enforced) {
+    next = {
+      ...withoutProperties(next, [checkTriggersKey, actionTriggersKey]),
+      properties: {
+        ...withoutProperties(next, [checkTriggersKey, actionTriggersKey]).properties,
+        notEnforced: true,
+        notValid: true,
+      },
+    };
+  } else if (change.enforced === true && !enforced) {
+    next = withoutProperties(next, ["notEnforced", "notValid"]);
+  }
+  if (next !== entry) {
+    state.relations.set(
+      key,
+      mapConstraints(table, (item) => (item === entry ? next : item)),
+    );
+  }
+  return undefined;
+};
+
+/** `ALTER TABLE … ALTER CONSTRAINT name [NO] INHERIT`, which PostgreSQL 18 allows on NOT NULL constraints. */
+export const setConstraintInheritance = (
+  state: Structure,
+  key: string,
+  name: string,
+  inherit: boolean,
+): Refusal | undefined => {
+  const table = state.relations.get(key)!;
+  const target = constraintOf(state, table, name);
+  if ("reason" in target) {
+    return target;
+  }
+  if (target.kind !== "NotNull") {
+    return refusal(
+      "IncompatibleChange",
+      `constraint "${name}" of relation "${table.name}" is not a not-null constraint`,
+    );
+  }
+  const column = table.columns.find((item) => item.name === target.column)!;
+  const entry = entryOf(table, target);
+  if (entry === undefined && inherit) {
+    return undefined;
+  }
+  const next: Constraint = inherit
+    ? withoutProperties(entry!, ["noInherit"])
+    : {
+        kind: "NotNull",
+        properties: { ...entry?.properties, noInherit: true },
+      };
+  state.relations.set(key, {
+    ...table,
+    columns: table.columns.map((item) => (item === column ? withNotNullEntry(column, next) : item)),
+  });
   return undefined;
 };
 
@@ -1864,8 +3427,16 @@ export const addedConstraintProblem = (
   const names = new Set<string>();
   let hasKey = primaryKeyColumns(table) !== undefined;
   for (const { column, constraint } of added) {
-    const indexed = constraint.kind === "PrimaryKey" || constraint.kind === "Unique";
-    const listed = column === undefined ? strings(properties(constraint)["columns"]) : [column];
+    const indexed = hasOwnIndex(constraint.kind);
+    const listed =
+      column === undefined
+        ? [
+            ...strings(properties(constraint)["columns"]),
+            ...strings(properties(constraint)["include"]),
+            ...strings(properties(constraint)["onDeleteColumns"]),
+            ...excludeColumns(constraint),
+          ]
+        : [column];
     const read =
       properties(constraint)["expression"] === undefined
         ? []
@@ -1927,10 +3498,32 @@ export const addedConstraintProblem = (
         const { column: _, ...problem } = undeclaredColumn(parent, absent);
         return { ...problem, object: { column: absent, table: parent.identity } };
       }
-      const referenced = written.length ? written : primaryKeyColumns(parent);
+      const own = column === undefined ? strings(properties(constraint)["columns"]) : [column];
+      const unlisted = strings(properties(constraint)["onDeleteColumns"]).find(
+        (item) => !own.includes(item),
+      );
+      if (unlisted !== undefined) {
+        return refusal(
+          "IncompatibleChange",
+          `column "${unlisted}" referenced in ON DELETE SET action must be part of foreign key`,
+        );
+      }
+      const period = properties(constraint)["period"] === true;
+      const pkColumns = primaryKeyColumns(parent);
+      const periodProblem = periodReferenceProblem(
+        parent,
+        String(properties(constraint)["table"]),
+        written,
+        period,
+        pkColumns !== undefined,
+      );
+      if (periodProblem !== undefined) {
+        return refusal(periodProblem.code, periodProblem.message);
+      }
+      const referenced = written.length ? written : pkColumns;
       if (
         referenced === undefined ||
-        !keysOf(state, parent).some((item) => sameSet(item, referenced))
+        (!period && !keysOf(state, parent).some((item) => sameSet(item, referenced)))
       ) {
         return refusal(
           "MissingReferencedKey",
@@ -1938,6 +3531,15 @@ export const addedConstraintProblem = (
             ? `table ${parentName} has no primary key or unique constraint on (${written.join(", ")})`
             : `table ${parentName} has no primary key`,
         );
+      }
+      const forbidden = period
+        ? periodActionProblem(
+            properties(constraint)["onDelete"] as string | undefined,
+            properties(constraint)["onUpdate"] as string | undefined,
+          )
+        : undefined;
+      if (forbidden !== undefined) {
+        return refusal(forbidden.code, forbidden.message);
       }
     }
   }

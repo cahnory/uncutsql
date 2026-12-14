@@ -9,6 +9,7 @@ const dimensions = (name: string, max: number): ExtensionType => ({
   arrays: true,
   modifier: { kind: "positive integer", max, min: 1 },
   name,
+  storage: "EXTERNAL",
 });
 
 /** `name(type, type) -> double precision`, for each type. */

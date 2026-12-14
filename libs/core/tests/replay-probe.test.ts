@@ -202,6 +202,25 @@ test("oneDocument: the flows are those of the probe's statements", () => {
   });
 });
 
+test("oneDocument: a setup statement whose flow appears only with the probe is not a probe flow", () => {
+  // The setup (statements 0 to 2) has no flow for statement 1 alone; with the probe it has one,
+  // and it stays a setup statement.
+  const dialect = {
+    ...documentDialect({}),
+    toDataFlow: (ast: string) =>
+      Effect.succeed(
+        ast.endsWith("P")
+          ? [flow(0, 0), flow(0, 1), flow(0, 2), flow(0, 3)]
+          : [flow(0, 0), flow(0, 2)],
+      ),
+  } as unknown as Dialect<string, never, Error, never>;
+  assert.deepEqual(oneDocument(dialect, "S0\nS1\nS2", "P"), {
+    _tag: "Replayed",
+    diagnostics: [],
+    flows: [flow(0, 3)],
+  });
+});
+
 test("oneDocument: a setup that fails alone is SetupFailed", () => {
   const items = [diagnostic(1, 0, "b"), diagnostic(0, 0, "a")];
   assert.deepEqual(oneDocument(documentDialect({ alone: items })), {

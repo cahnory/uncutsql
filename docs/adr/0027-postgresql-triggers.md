@@ -237,7 +237,7 @@ Down migrations use the same rules on the reversed models.
 - **Refused by name** (invariant 2):
   - `disabled trigger`, `replica trigger` and `always-enabled trigger`, for `tgenabled` `D`, `R` and `A` (P7);
   - `constraint trigger with FROM`, for `tgconstrrelid <> 0` (P6 `c6`);
-  - `trigger on partition`, for `tgparentid <> 0`;
+  - `trigger on partition`, for `tgparentid <> 0` (amended: no longer refused; a clone is read with `inherited: true`, [ADR 0056](0056-postgresql-tables.md) Decision 5.11);
   - a trigger whose function is owned by an extension: "trigger public.t.x calls function public.moddatetime owned by extension moddatetime".
 
   Internal triggers, such as the `RI_ConstraintTrigger_*` rows of foreign keys (P7), stay excluded.
