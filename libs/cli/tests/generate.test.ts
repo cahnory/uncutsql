@@ -22,6 +22,7 @@ import type { DatabaseMigration, DatabaseSchema, Dialect, MigrationDecision } fr
 import { describeMigrated } from "../src/commands/generate.ts";
 import { migrationDecisionFile, readDecisions, writeDecisions } from "../src/decision-file.ts";
 import { generateMigration, prepareGeneratedDecisions, readBaseline } from "../src/generate.ts";
+import { parseJsonc } from "../src/json.ts";
 import type { Conversation } from "../src/prompts/conversation.ts";
 import { chooseResolution, promptDecisions } from "../src/prompts/generate.ts";
 
@@ -252,7 +253,9 @@ test("an enum rename is reviewed through a decision file and generated with its 
       return Effect.runPromise(generateMigration(dialect, next, migrations, reviewed));
     };
     const renamePending = (target: string) => {
-      const document = JSON.parse(readFileSync(path, "utf8"));
+      const document = Effect.runSync(parseJsonc(readFileSync(path, "utf8"))) as {
+        decisions: { resolution: { action: string; target?: string } }[];
+      };
       for (const item of document.decisions) {
         if (item.resolution.action === "pending") {
           item.resolution = { action: "rename", target };
@@ -267,10 +270,16 @@ test("an enum rename is reviewed through a decision file and generated with its 
     assert.match(written, /After choosing an enum rename, .* review its values/);
     assert.doesNotMatch(written, /table rename/);
     renamePending("state");
+    // A note written between sessions survives the merge that adds the value decisions.
+    writeFileSync(
+      path,
+      readFileSync(path, "utf8").replace('"decisions":[', '"decisions":[\n// renamed on purpose\n'),
+    );
     await assert.rejects(generate(), /Enum rename requires value decisions/);
     await Effect.runPromise(
       writeDecisions(fresh, path, "--merge-decisions", migrationDecisionFile(dialect.typeChange)),
     );
+    assert.match(readFileSync(path, "utf8"), /\/\/ renamed on purpose\n\{"candidates":\["state"\]/);
     renamePending("b");
     const result = await generate();
     const sql = readFileSync(result.migrationPath!, "utf8");

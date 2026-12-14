@@ -717,8 +717,8 @@ uncutsql diff before.sql after.sql     # explicit two-schema comparison
 ```
 
 Discovery checks the working directory: `package.json`'s `uncutsql` property first,
-then `.uncutsqlrc.json`, then `uncutsql.config` with extensions `.json`, `.js`,
-`.cjs`, `.mjs`, `.ts`, `.cts`, `.mts`, in that order. It does not search parent
+then `.uncutsqlrc.json` and `.uncutsqlrc.jsonc`, then `uncutsql.config` with extensions
+`.json`, `.jsonc`, `.js`, `.cjs`, `.mjs`, `.ts`, `.cts`, `.mts`, in that order. It does not search parent
 directories or guess schema paths. With no configured or explicit schema, a bare
 invocation returns a usage error. Migration output defaults to `./migrations`.
 
@@ -769,6 +769,28 @@ in an ancestor’s `node_modules`, falling back to the working directory’s
 command uses the working directory for its JSON output. Schema paths in config
 resolve relative to the JSON file; adjust the path for files in subdirectories. In this repository, the schemas live in
 [`schemas`](schemas).
+
+### JSONC
+
+Every JSON file a person may write that the CLI reads (configuration, `package.json`, plugin
+manifests, decision files, answers typed at a prompt) goes through [`src/json.ts`](src/json.ts):
+jsonc-parser parses it, comments and trailing commas are allowed, and the first parse error is
+refused with its line and column. Values are built like `JSON.parse` builds them (own
+`__proto__` properties, last duplicate key wins), and decision files keep the exact-number check.
+Files the CLI writes for itself (the lock, decisions lines in migrations, driver history) stay
+strict JSON.
+
+`init` edits a JSON configuration with jsonc-parser's `modify`, so comments and layout stay. A
+decision file rewritten by `--merge-decisions` keeps its comments through `keepComments`: the
+new document is rendered as usual, then laid over the previous text. Object members are matched
+by name and array entries by the decision file's identity (`id`; `file` and `key` for finalize),
+so a comment moves with its entry when entries are reordered. A comment on the line of a value
+belongs to that value, comments on the lines above an entry belong to that entry, and comments
+inside or attached to a removed entry go with it. New entries take the fresh rendering's layout.
+The result is parsed again and compared with the new document; if they differ, nothing is
+written. A file without comments is written exactly as before. `modify` is not used for decision
+files: removing an array element with it also removes the comments above the next one, and
+inserting one reformats its neighbour.
 
 The decisions schema covers snapshots and the resolutions for removal, rename and type-change
 questions. The CLI also checks snapshot freshness, decision identities, rename candidates, duplicate

@@ -18,6 +18,11 @@ const entryLine = ({ file, key, question, resolution }: Entry) =>
 
 /** `draft.decisions.json` (ADR 0045 Decision 5): `{ $schema, kind, version, decisions }`. */
 export const finalizeDecisionFile = {
+  /** A statement's question is identified by its file and key, like core matches answers. */
+  identity: (entry: unknown) => {
+    const { file, key } = (entry ?? {}) as { file?: unknown; key?: unknown };
+    return typeof key === "string" && file !== undefined ? JSON.stringify([file, key]) : undefined;
+  },
   kind: "finalize" as const,
   merge: (fresh: StatementDecisions, previous: unknown) =>
     Effect.sync(() => mergeStatementDecisions(fresh, previous)),

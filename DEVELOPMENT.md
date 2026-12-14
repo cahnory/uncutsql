@@ -415,9 +415,9 @@ invocation reports a usage error.
 
 Set `schema` and `migrations` to use project defaults for the input and output paths. See the [multipart schema example](libs/cli/DEVELOPMENT.md#keep-schema-paths-in-project-config).
 
-JSON config and decision files have [JSON schemas](libs/cli/DEVELOPMENT.md#json-schemas) for editor completion and validation.
+JSON config and decision files have [JSON schemas](libs/cli/DEVELOPMENT.md#json-schemas) for editor completion and validation, and may contain comments and trailing commas ([JSONC](libs/cli/DEVELOPMENT.md#jsonc)).
 
-Save this as `uncutsql.config.json` (or use `.uncutsqlrc.json`, a default-exported
+Save this as `uncutsql.config.json` (or use `.uncutsqlrc.json`, a `.jsonc` variant of either, a default-exported
 `uncutsql.config.{js,cjs,mjs,ts,cts,mts}`, or the `uncutsql` object in package.json).
 The package.json field takes precedence over discovered config files. An explicit
 `--config path` selects just that file. `--dialect module` and `--driver module`

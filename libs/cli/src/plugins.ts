@@ -10,6 +10,7 @@ import type { Dialect, LanguageService, MigrationExecutor } from "@uncutsql/core
 
 import { ConfigurationError } from "./config.ts";
 import type { PluginSelection } from "./config.ts";
+import { parseJsonc } from "./json.ts";
 
 export class PluginError extends Data.TaggedError("PluginError")<{ readonly message: string }> {}
 const record = (value: unknown): value is Record<string, unknown> =>
@@ -214,10 +215,7 @@ export const pluginPackage = (
       const manifest = join(directory, "package.json");
       const text = yield* Effect.promise(() => readFile(manifest, "utf8").catch(() => undefined));
       if (text !== undefined) {
-        const parsed: unknown = yield* Effect.try({
-          catch: failure,
-          try: () => JSON.parse(text),
-        });
+        const parsed: unknown = yield* parseJsonc(text).pipe(Effect.mapError(failure));
         if (record(parsed) && parsed.name === name) {
           if (typeof parsed.version !== "string") {
             return yield* failure(`${manifest} has no version`);

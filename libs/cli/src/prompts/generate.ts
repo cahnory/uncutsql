@@ -13,7 +13,7 @@ import type {
 } from "@uncutsql/core";
 
 import { describeExternalChange } from "../generate.ts";
-import { parseExactJson } from "../json.ts";
+import { parseExactJsonc } from "../json.ts";
 import { GenerationError } from "../lock.ts";
 import { style } from "../terminal.ts";
 import { PromptError, promptIO } from "./conversation.ts";
@@ -114,7 +114,7 @@ const chooseTypeChangeResolution = (
           ? yield* ui.line(`${message}: `)
           : yield* promptIO(() => text({ message, output: ui.output })),
       );
-      const parsed = yield* Effect.result(parseExactJson(input));
+      const parsed = yield* Effect.result(parseExactJsonc(input));
       if (Result.isFailure(parsed)) {
         ui.output.write(`Invalid JSON: ${parsed.failure.message}\n`);
         continue;
