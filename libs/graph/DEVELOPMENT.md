@@ -25,12 +25,25 @@ SQLite and PostgreSQL.
 - **A string is always a path.** Literals are numbers, booleans, `null` and `{ value: "..." }`; a
   value given at run time is `{ param: "name" }`.
 - **An object holds one operator key**, except a node
-  (`{ from, select, where, orderBy, limit, offset }`).
+  (`{ from, select, where, orderBy, limit, offset, lock, onLocked }`).
 - A query is an object of fields read from the root: nodes, or single values
   (`nbPosts: { count: "posts" }`).
 - A field may be a set of values: a path across a `many` relation (`"comments/id"`) is an array,
   in the order of the walk (the key of each row it goes through, first hop first; the value itself
   for rows without a key), so the same on both engines whatever their collations.
+- **Locks.** `lock: "update" | "noKeyUpdate" | "share" | "keyShare"` locks the rows of a node until
+  the transaction ends; `onLocked: "wait" | "skip" | "fail"` (default `wait`) says what to do with
+  a row another transaction holds. Only a node selected as a field locks: one only counted or
+  tested (`count`, `exists`) is refused, and a query that locks runs in a transaction (refused
+  outside one: the lock would end with the statement). PostgreSQL compiles it as
+  `FOR <strength> OF <alias> [SKIP LOCKED | NOWAIT]` on the node's own select: the node's table
+  only, not the tables its path walks through. SQLite has no row locks: before the query, a write
+  that touches no row (`DELETE FROM <table> WHERE 0`) takes the database's write lock, which holds
+  every row, stronger than any strength. `fail` sets the busy timeout to 0 while it takes it. On
+  SQLite, `skip` has nothing to skip: no one else can hold a row, and it waits as `wait` does. A
+  transaction that has read before it locks fails at once when another holds the write lock (SQLite
+  refuses to wait there, a deadlock could follow): lock first, or open with `mode: "immediate"`.
+  The rows a mutation writes are already locked; its `select` may lock the rows it reads back.
 - **Order and pages.** `orderBy` lists `{ asc: expr }` or `{ desc: expr }`: a single value of the
   node's row (a column, a `$alias`, an expression), never json. NULL sorts last in both directions
   on both databases (written `NULLS LAST`: SQLite puts it first by default). The key of the
@@ -162,7 +175,9 @@ executor (inherited by forked fibers). Each level has a semaphore: the statement
 its permit, and a nested transaction holds it until it commits or rolls back. The outermost
 transaction holds a session: the connection's permit for one connection, or a client lent by the
 pool, which has no permit outside transactions. A rollback that fails is ignored, and the body's
-failure is kept. A commit that fails fails the transaction. The options are typed by the
+failure is kept. A commit that fails fails the transaction. `advisoryLock(executor, key)` takes a
+PostgreSQL advisory lock for the transaction (`pg_[try_]advisory_xact_lock[_shared]`); only the
+transaction-scoped ones: a session lock would stay with a pool's client after the transaction. The options are typed by the
 executor's dialect (`TransactionOptions<D>`, the common ones for several), and checked again when
 the transaction opens: only known values reach the `BEGIN`. A create writes one row at a time (`INSERT ... RETURNING *`):
 nested rows get their foreign key from the returned row, and `..` reads it. Upserts are

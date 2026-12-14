@@ -3,7 +3,7 @@ import { Effect } from "effect";
 
 import type { Brand } from "@uncutsql/typescript";
 
-import { connect, graph, run } from "../src/index.ts";
+import { advisoryLock, connect, graph, run } from "../src/index.ts";
 import type { GraphExecutor, ParamsOf, ResultOf } from "../src/index.ts";
 import { schema as bigintSchema } from "./generated/schema-bigint.ts";
 import { schema } from "./generated/schema.ts";
@@ -351,6 +351,15 @@ postgresql.transaction(unit, { mode: "immediate" });
 both.transaction(unit, { mode: "immediate" });
 // @ts-expect-error an isolation of one target only
 both.transaction(unit, { isolation: "repeatable read" });
+
+// Locks leave the result as it is; advisory locks are PostgreSQL's.
+const locked = db.query({
+  p: { from: "posts", lock: "update", onLocked: "skip", select: { id: "id" } },
+});
+assertType<Equal<ResultOf<typeof locked>, { p: { id: number }[] }>>();
+advisoryLock(postgresql, 1n, { onLocked: "skip", shared: true });
+// @ts-expect-error SQLite has no advisory locks
+advisoryLock(executor, 1n);
 
 // Missing keys are reported where they are missing.
 // @ts-expect-error update without where

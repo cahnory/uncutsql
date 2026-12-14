@@ -166,7 +166,10 @@ interface SugarOperandObject {
 interface SugarNode {
   readonly from: SugarValue;
   readonly limit?: SugarValue;
+  // `string & {}`: the strengths are offered, a wrong string gets the message of the types.
+  readonly lock?: "keyShare" | "noKeyUpdate" | "share" | "update" | (string & {});
   readonly offset?: SugarValue;
+  readonly onLocked?: "fail" | "skip" | "wait" | (string & {});
   readonly orderBy?: readonly SugarOrder[] | SugarOrder | SugarScalar;
   readonly [key: string]: SugarValue | undefined;
   readonly select?: SugarFields;

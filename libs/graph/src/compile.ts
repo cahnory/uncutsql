@@ -2,7 +2,7 @@
 // path is a chain of joins from the row it starts at; a `$alias` that names a value is inlined
 // where it is defined. Literals are written in the SQL, params are placeholders.
 import { comparisons, isNonZero, textTests } from "./ast.ts";
-import type { arithmetics, Bound, Expr, NodeExpr, Query, ScalarFn } from "./ast.ts";
+import type { arithmetics, Bound, Expr, Lock, NodeExpr, Query, ScalarFn } from "./ast.ts";
 import { isCut } from "./check.ts";
 import type { Checker, Hop, ParamType, Resolution, Result, Scope, ValueType } from "./check.ts";
 import type { SqlDialect } from "./schema.ts";
@@ -13,9 +13,21 @@ export type Slot =
   | { readonly kind: "value"; readonly value: unknown };
 
 export interface Statement {
+  /**
+   * The tables of the nodes it locks. PostgreSQL locks them in the SQL (`FOR UPDATE OF`); SQLite
+   * has no row locks, it takes the database's write lock first (see runQuery).
+   */
+  readonly locks?: readonly { readonly onLocked: Lock["onLocked"]; readonly table: string }[];
   readonly slots: readonly Slot[];
   readonly sql: string;
 }
+
+const lockSql = {
+  keyShare: "KEY SHARE",
+  noKeyUpdate: "NO KEY UPDATE",
+  share: "SHARE",
+  update: "UPDATE",
+} as const;
 
 /** How a read value comes back from the JSON: what to decode it as. */
 export type Shape =
@@ -93,6 +105,7 @@ interface NodeRows extends Source {
 export class Compiler {
   private aliases = 0;
   private readonly slots: Slot[] = [];
+  private readonly locks: { onLocked: Lock["onLocked"]; table: string }[] = [];
 
   readonly checker: Checker;
   readonly dialect: SqlDialect;
@@ -149,7 +162,20 @@ export class Compiler {
       slots.push(this.slots[Number(index)]!);
       return this.dialect === "sqlite" ? "?" : `$${slots.length}`;
     });
-    return { slots, sql: text };
+    return { ...(this.locks.length === 0 ? {} : { locks: [...this.locks] }), slots, sql: text };
+  }
+
+  /** Locks the rows of a node, those of its own table (`OF`), not those its path walks through. */
+  private lock(node: NodeExpr, alias: string | undefined, table: string | null): string {
+    if (node.lock === undefined || alias === undefined || table === null) {
+      return "";
+    }
+    this.locks.push({ onLocked: node.lock.onLocked, table: this.table(table) });
+    if (this.dialect === "sqlite") {
+      return "";
+    }
+    const wait = { fail: " NOWAIT", skip: " SKIP LOCKED", wait: "" }[node.lock.onLocked];
+    return ` FOR ${lockSql[node.lock.strength]} OF ${alias}${wait}`;
   }
 
   private fresh() {
@@ -633,7 +659,8 @@ export class Compiler {
     const object = this.object(node.select, inner.scope, rows.env);
     if (!inner.many) {
       const cut = isCut(node) ? this.bounds(node) : inner.nullable ? " LIMIT 1" : "";
-      return `(SELECT ${object}${from(rows.items)}${where(rows.conds)}${cut === "" ? "" : orderBy(rows.order())}${cut})`;
+      const lock = this.lock(node, rows.alias, inner.scope.table);
+      return `(SELECT ${object}${from(rows.items)}${where(rows.conds)}${cut === "" ? "" : orderBy(rows.order())}${cut}${lock})`;
     }
     const keys = rows.order();
     // The sort keys are columns of the rows, read again by the aggregate: a JSON aggregate keeps no
@@ -642,7 +669,8 @@ export class Compiler {
     const named = keys.map((key, index) => ({ ...key, sql: `k${index + 1}` }));
     const columns = keys.map((key, index) => `, ${key.sql} AS k${index + 1}`).join("");
     const cut = isCut(node) ? `${orderBy(named)}${this.bounds(node)}` : "";
-    const rowsSql = `(SELECT ${object} AS o${columns}${from(rows.items)}${where(rows.conds)}${cut}) AS ${alias}`;
+    const lock = this.lock(node, rows.alias, inner.scope.table);
+    const rowsSql = `(SELECT ${object} AS o${columns}${from(rows.items)}${where(rows.conds)}${cut}${lock}) AS ${alias}`;
     const aggregateOrder = orderBy(named.map((key) => ({ ...key, sql: `${alias}.${key.sql}` })));
     return this.dialect === "sqlite"
       ? `(SELECT json_group_array(json(${alias}.o)${aggregateOrder}) FROM ${rowsSql})`
@@ -687,7 +715,8 @@ export class Compiler {
       const value = this.embed(this.expr(field, inner.scope, rows.env), field, inner.scope);
       return `${this.dialect === "postgresql" ? `to_json(${value})` : value} AS ${quote(name)}`;
     });
-    const sql = `SELECT ${columns.join(", ")}${from(rows.items)}${where(rows.conds)}${orderBy(rows.order())}${this.bounds(node)}`;
+    const lock = this.lock(node, rows.alias, inner.scope.table);
+    const sql = `SELECT ${columns.join(", ")}${from(rows.items)}${where(rows.conds)}${orderBy(rows.order())}${this.bounds(node)}${lock}`;
     return { ...this.finish(sql), rows: alias };
   }
 }

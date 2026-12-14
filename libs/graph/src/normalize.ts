@@ -1,6 +1,6 @@
 // Sugar form → canonical form. Only the shape is checked here (one operator per object, known
 // operators, arrays where arrays go); what the shape means is the checker's job.
-import { aggregateFns, scalarFns } from "./ast.ts";
+import { aggregateFns, lockStrengths, lockWaits, scalarFns } from "./ast.ts";
 import type {
   AggregateFn,
   Bound,
@@ -8,6 +8,7 @@ import type {
   Expr,
   GraphIssue,
   Location,
+  Lock,
   Mutation,
   NodeExpr,
   OrderItem,
@@ -18,11 +19,14 @@ import type {
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-const isIn = <T extends string>(list: readonly T[], key: string): key is T =>
-  (list as readonly string[]).includes(key);
+const isIn = <T extends string>(list: readonly T[], key: unknown): key is T =>
+  typeof key === "string" && (list as readonly string[]).includes(key);
 
-const nodeKeys = ["from", "limit", "offset", "orderBy", "select", "where"];
-const nodeKeysText = "from, select, where, orderBy, limit and offset";
+const LOCK_STRENGTHS = 'lock is "update", "noKeyUpdate", "share" or "keyShare"';
+const LOCK_WAITS = 'onLocked is "wait", "skip" or "fail"';
+
+const nodeKeys = ["from", "limit", "lock", "offset", "onLocked", "orderBy", "select", "where"];
+const nodeKeysText = "from, select, where, orderBy, limit, offset, lock and onLocked";
 
 class Normalizer {
   readonly issues: GraphIssue[] = [];
@@ -114,6 +118,7 @@ class Normalizer {
     }
     const limit = this.bound(value["limit"], [...at, "limit"]);
     const offset = this.bound(value["offset"], [...at, "offset"]);
+    const lock = this.lock(value, at);
     const orderBy =
       value["orderBy"] === undefined
         ? undefined
@@ -124,12 +129,32 @@ class Normalizer {
       select:
         value["select"] === undefined ? null : this.fields(value["select"], [...at, "select"]),
       ...(limit === undefined ? {} : { limit }),
+      ...(lock === undefined ? {} : { lock }),
       ...(offset === undefined ? {} : { offset }),
       ...(orderBy === undefined ? {} : { orderBy }),
       ...(value["where"] === undefined
         ? {}
         : { where: this.expr(value["where"], [...at, "where"]) }),
     };
+  }
+
+  /** `lock` and `onLocked` (`wait` when left out). */
+  private lock(value: Readonly<Record<string, unknown>>, at: Location): Lock | undefined {
+    const { lock, onLocked } = value;
+    if (onLocked !== undefined && !isIn(lockWaits, onLocked)) {
+      this.fail([...at, "onLocked"], LOCK_WAITS);
+    }
+    if (lock === undefined) {
+      if (onLocked !== undefined) {
+        this.fail([...at, "onLocked"], "onLocked needs a lock");
+      }
+      return undefined;
+    }
+    if (!isIn(lockStrengths, lock)) {
+      this.fail([...at, "lock"], LOCK_STRENGTHS);
+      return undefined;
+    }
+    return { onLocked: isIn(lockWaits, onLocked) ? onLocked : "wait", strength: lock };
   }
 
   /** `limit` and `offset`: a non-negative integer, or a param. */

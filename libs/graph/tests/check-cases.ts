@@ -11,6 +11,27 @@ export const queryCases: readonly (readonly [unknown, readonly (readonly [string
     ],
   ],
   [
+    {
+      a: { from: "posts", lock: "row", select: { id: "id" } },
+      b: { from: "posts", lock: "update", onLocked: "later", select: { id: "id" } },
+      c: { from: "posts", onLocked: "skip", select: { id: "id" } },
+    },
+    [
+      ["a.lock", '✗ lock is "update", "noKeyUpdate", "share" or "keyShare"'],
+      ["b.onLocked", '✗ onLocked is "wait", "skip" or "fail"'],
+      ["c.onLocked", "✗ onLocked needs a lock"],
+    ],
+  ],
+  [
+    { d: { count: { from: "comments", lock: "share" } } },
+    [
+      [
+        "d.count.lock",
+        "✗ lock takes the rows of a node selected as a field, not of one counted or tested",
+      ],
+    ],
+  ],
+  [
     { p: { from: "posts", select: { x: "author" } } },
     [["p.select.x", "✗ 'author': got a row, expected a value, a set of values or a node"]],
   ],
@@ -209,7 +230,12 @@ export const queryCases: readonly (readonly [unknown, readonly (readonly [string
   ],
   [
     { p: { from: "posts", order: [{ asc: "id" }], select: { id: "id" } } },
-    [["p.order", "✗ a node holds from, select, where, orderBy, limit and offset, not 'order'"]],
+    [
+      [
+        "p.order",
+        "✗ a node holds from, select, where, orderBy, limit, offset, lock and onLocked, not 'order'",
+      ],
+    ],
   ],
   [
     { p: { from: "posts", orderBy: { asc: "id" }, select: { id: "id" } } },

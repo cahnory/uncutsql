@@ -49,10 +49,22 @@ export interface OrderItem {
   readonly expr: Expr;
 }
 
+/** How strongly a node's rows are locked until the transaction ends: `FOR UPDATE`, ... */
+export const lockStrengths = ["update", "noKeyUpdate", "share", "keyShare"] as const;
+/** What a lock does with a row another transaction holds: wait, skip it, or fail. */
+export const lockWaits = ["wait", "skip", "fail"] as const;
+
+export interface Lock {
+  readonly onLocked: (typeof lockWaits)[number];
+  readonly strength: (typeof lockStrengths)[number];
+}
+
 export interface NodeExpr {
   readonly from: string;
   readonly kind: "node";
   readonly limit?: Bound;
+  /** Only on a node selected as a field, run in a transaction. */
+  readonly lock?: Lock;
   readonly offset?: Bound;
   readonly orderBy?: readonly OrderItem[];
   /** Null when the node has no `select`: its rows are only counted or walked through. */

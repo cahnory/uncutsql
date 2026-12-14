@@ -7,6 +7,7 @@ import { nativeServer } from "@uncutsql/postgresql/native-testing";
 
 import { postgresqlExecutor, postgresqlPoolExecutor } from "../src/index.ts";
 import { graphOf, postgresqlSql } from "./fixtures.ts";
+import { locks } from "./locks.ts";
 import { portability, portabilitySeed, portabilitySql } from "./portability.ts";
 import { scenario, seedSql } from "./scenarios.ts";
 import { transactions } from "./transactions.ts";
@@ -45,6 +46,21 @@ test("runs transactions on a PostgreSQL pool", { skip: server.skip }, () =>
     const pool = new pg.Pool({ ...cluster.connection(client.database!), max: 3 });
     try {
       await transactions(postgresqlPoolExecutor(pool), graphOf("postgresql", postgresqlSql), true);
+    } finally {
+      await pool.end();
+    }
+  }),
+);
+
+test("locks rows and keys on PostgreSQL, between two connections", { skip: server.skip }, () =>
+  server.withDatabase(async (client) => {
+    await client.query(postgresqlSql);
+    await client.query(seedSql);
+    const cluster = await server.cluster();
+    const pool = new pg.Pool({ ...cluster.connection(client.database!), max: 3 });
+    try {
+      const executor = postgresqlPoolExecutor(pool);
+      await locks(executor, executor, graphOf("postgresql", postgresqlSql));
     } finally {
       await pool.end();
     }

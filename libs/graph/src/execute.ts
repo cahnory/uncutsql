@@ -48,6 +48,8 @@ export interface GraphExecutor<D extends SqlDialect = SqlDialect> {
     params: readonly unknown[],
   ) => Effect.Effect<readonly Row[], GraphExecutionError>;
   readonly dialect: D;
+  /** Whether the current fiber is inside a transaction of this executor. */
+  readonly inTransaction: Effect.Effect<boolean>;
   /**
    * Runs `body` in a transaction: committed when it succeeds, rolled back when it fails or is
    * interrupted. What runs on this executor from the body's fibers takes part in it; inside another
@@ -223,7 +225,8 @@ const executorOf = <D extends SqlDialect>(
       };
       return nested ? taking(level.turn, open(level.statement)) : session(open);
     });
-  return { all, dialect, transaction } as GraphExecutor<D>;
+  const inTransaction = Effect.map(current, (level) => level.depth > 0);
+  return { all, dialect, inTransaction, transaction } as GraphExecutor<D>;
 };
 
 /**
@@ -571,6 +574,34 @@ const decodeObject = (
 // ---------------------------------------------------------------------------
 // Checked definitions
 
+/**
+ * SQLite has no row locks: a write that touches no row takes the database's write lock, which holds
+ * every row until the transaction ends. It waits as the connection's busy timeout says, or not at
+ * all when a node fails on a locked row (`onLocked: "fail"`).
+ */
+const sqliteLock = (
+  executor: GraphExecutor,
+  locks: NonNullable<Statement["locks"]>,
+): Effect.Effect<void, GraphExecutionError> => {
+  const take = executor.all(`DELETE FROM ${locks[0]!.table} WHERE 0`, []);
+  if (!locks.some(({ onLocked }) => onLocked === "fail")) {
+    return Effect.asVoid(take);
+  }
+  return Effect.flatMap(executor.all("PRAGMA busy_timeout", []), ([row]) => {
+    const timeout = Number(Object.values(row ?? {})[0] ?? 0);
+    return executor
+      .all("PRAGMA busy_timeout = 0", [])
+      .pipe(
+        Effect.andThen(take),
+        Effect.ensuring(Effect.ignore(executor.all(`PRAGMA busy_timeout = ${timeout}`, []))),
+        Effect.asVoid,
+      );
+  });
+};
+
+/** A lock ends with its transaction: outside one, it would end with the statement. */
+const LOCK_OUTSIDE = "✗ a query that locks rows runs in a transaction";
+
 const refuse = (issues: readonly GraphIssue[]) =>
   new GraphCheckError({
     issues,
@@ -635,6 +666,14 @@ export const runQuery = (
       checked.params,
       checked.targets,
     ).query(checked.query);
+    if (statement.locks !== undefined) {
+      if (!(yield* executor.inTransaction)) {
+        return yield* Effect.fail(refuse([{ location: [], message: LOCK_OUTSIDE }]));
+      }
+      if (executor.dialect === "sqlite") {
+        yield* sqliteLock(executor, statement.locks);
+      }
+    }
     const rows = yield* runStatement(executor, statement, params, checked.params);
     const shapes = shapeOf(checker, checked.query, checker.queryScope(checked.query));
     const root = statement.rows === undefined ? undefined : shapes[statement.rows];
@@ -871,4 +910,56 @@ const createRow = (
       }
     }
     return created;
+  });
+
+// ---------------------------------------------------------------------------
+// Advisory locks
+
+/** The key of an advisory lock: one 64-bit integer, or two 32-bit ones. */
+export type AdvisoryKey = bigint | number | readonly [number, number];
+
+export interface AdvisoryLockOptions {
+  /** What to do when another transaction holds it: wait (default), give `false`, or fail. */
+  readonly onLocked?: "fail" | "skip" | "wait";
+  /** Shared: held with other shared holders, never with an exclusive one. */
+  readonly shared?: boolean;
+}
+
+const ADVISORY_OUTSIDE = "✗ an advisory lock is held until its transaction ends: take it in one";
+
+/**
+ * Takes a PostgreSQL advisory lock until the transaction ends (`pg_advisory_xact_lock`): it locks a
+ * key of the application's, not rows. `true` when taken; `false` when skipped (`onLocked: "skip"`).
+ */
+export const advisoryLock = (
+  executor: GraphExecutor<"postgresql">,
+  key: AdvisoryKey,
+  options: AdvisoryLockOptions = {},
+): Effect.Effect<boolean, GraphCheckError | GraphExecutionError> =>
+  Effect.gen(function* () {
+    if (!(yield* executor.inTransaction)) {
+      return yield* Effect.fail(refuse([{ location: [], message: ADVISORY_OUTSIDE }]));
+    }
+    const keys = typeof key === "object" ? key : [key];
+    const ints = keys.length === 2 ? "integer" : "bigint";
+    const args = keys.map((_, index) => `$${index + 1}::${ints}`).join(", ");
+    const values = keys.map((part) => (typeof part === "bigint" ? String(part) : part));
+    const onLocked = options.onLocked ?? "wait";
+    const name = `pg_${onLocked === "wait" ? "" : "try_"}advisory_xact_lock${options.shared === true ? "_shared" : ""}`;
+    const sql = `SELECT ${name}(${args})${onLocked === "wait" ? "" : " AS taken"}`;
+    const [row] = yield* executor.all(sql, values);
+    if (onLocked === "wait") {
+      return true;
+    }
+    const taken = row?.["taken"] === true;
+    if (!taken && onLocked === "fail") {
+      return yield* Effect.fail(
+        new GraphExecutionError({
+          cause: undefined,
+          message: "the advisory lock is held by another transaction",
+          sql,
+        }),
+      );
+    }
+    return taken;
   });

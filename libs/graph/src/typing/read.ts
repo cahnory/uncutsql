@@ -998,7 +998,11 @@ type ValidateNode<
                         ? ValidateBound<X[K], K>
                         : K extends "from"
                           ? X[K]
-                          : `✗ a node holds from, select, where, orderBy, limit and offset, not '${K & string}'`;
+                          : K extends "lock"
+                            ? ValidateLock<X[K], E>
+                            : K extends "onLocked"
+                              ? ValidateOnLocked<X>
+                              : `✗ a node holds from, select, where, orderBy, limit, offset, lock and onLocked, not '${K & string}'`;
             }
         : {
             [K in keyof X]: K extends "from" ? ValidatePath<X["from"], S, "rows", NodeTrail> : X[K];
@@ -1006,6 +1010,22 @@ type ValidateNode<
       : never
     : never
   : `✗ got a node, expected ${Expected[E]}`;
+
+type LockStrength = "keyShare" | "noKeyUpdate" | "share" | "update";
+
+type ValidateLock<L, E extends Expectation> = L extends LockStrength
+  ? E extends "field"
+    ? L
+    : "✗ lock takes the rows of a node selected as a field, not of one counted or tested"
+  : '✗ lock is "update", "noKeyUpdate", "share" or "keyShare"';
+
+type ValidateOnLocked<X> = X extends { onLocked: infer W }
+  ? W extends "fail" | "skip" | "wait"
+    ? X extends { lock: unknown }
+      ? W
+      : "✗ onLocked needs a lock"
+    : '✗ onLocked is "wait", "skip" or "fail"'
+  : never;
 
 type ValidateBound<B, K extends string> = B extends number | { param: string }
   ? B
@@ -1088,7 +1108,9 @@ type Each<A, S extends Scope, E extends Expectation, T extends string[], Pos = n
 type NodeHints = {
   from?: unknown;
   limit?: unknown;
+  lock?: unknown;
   offset?: unknown;
+  onLocked?: unknown;
   orderBy?: unknown;
   select?: unknown;
   where?: unknown;

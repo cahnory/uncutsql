@@ -218,6 +218,9 @@ const REAL_IN_TEXT =
 
 const isReal = (result: Result): boolean => result.kind === "value" && result.type.real === true;
 
+/** A lock holds the rows a query reads back: a node only counted or tested gives none. */
+const NODE_LOCK = "lock takes the rows of a node selected as a field, not of one counted or tested";
+
 const boolean = (nullable: boolean): Value => single({ nullable, scalar: "boolean" });
 const fail = (message: string, hint?: Fail["hint"]): Fail =>
   hint === undefined ? { kind: "fail", message } : { hint, kind: "fail", message };
@@ -927,6 +930,9 @@ export class Checker {
     if (expectation !== "field" && expectation !== "rows" && expectation !== "set") {
       this.issue(at, `got a node, expected ${expected[expectation]}`);
       return;
+    }
+    if (node.lock !== undefined && expectation !== "field") {
+      this.issue([...at, "lock"], NODE_LOCK);
     }
     const nodeTrail = trail.includes(id) ? trail : [...trail, id];
     const rows = this.nodeScope(node, scope, id, nodeTrail);

@@ -175,4 +175,25 @@ fibers wait for its transaction to end, so they never read its writes before the
 own until it ends, and other fibers run beside it on other clients. `graphExecutor(dialect,
 statement)` adapts any other driver as one connection.
 
+A node locks the rows it reads until the transaction ends:
+
+```ts
+const nextJob = db.query({
+  job: {
+    from: "jobs",
+    limit: 1,
+    lock: "update", // or "noKeyUpdate", "share", "keyShare"
+    onLocked: "skip", // or "wait" (default), "fail"
+    orderBy: [{ asc: "id" }],
+    select: { id: "id", payload: "payload" },
+    where: { isNull: ["done_at"] },
+  },
+});
+```
+
+PostgreSQL locks the node's rows (`FOR UPDATE OF ... SKIP LOCKED`). SQLite has no row locks, so it
+takes the database's write lock, which covers every row. A query that locks runs in a
+transaction. On PostgreSQL, `advisoryLock(executor, key, { onLocked, shared })` locks a key of the
+application's until the transaction ends.
+
 See [DEVELOPMENT.md](DEVELOPMENT.md) for the grammar, its rules and what v1 leaves out.

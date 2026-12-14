@@ -15,6 +15,7 @@ export type {
 } from "./graph.ts";
 export { renderGraphSchemaModule } from "./schema-module.ts";
 export {
+  advisoryLock,
   checkParams,
   compileQuery,
   GraphCheckError,
@@ -30,6 +31,8 @@ export {
 } from "./execute.ts";
 export type { CheckedMutation, CheckedQuery } from "./define.ts";
 export type {
+  AdvisoryKey,
+  AdvisoryLockOptions,
   GraphExecutor,
   PostgresqlConnection,
   PostgresqlPool,
