@@ -423,6 +423,37 @@ export const scenario = async (executor: GraphExecutor, schema: GraphSchema): Pr
       name: "Ada L.",
     },
   );
+  // onConflict.where: the existing row is updated only when it holds, and returned only then.
+  const rename = {
+    create: "users",
+    onConflict: {
+      on: ["email"],
+      set: { first_name: "~new/first_name" },
+      where: { isNull: ["nickname"] },
+    },
+    select: { name: "first_name" },
+    values: { email: { param: "email" }, first_name: { param: "firstName" } },
+  };
+  assert.deepEqual(
+    success(
+      await write(executor, schema, rename, { email: "ada@example.com", firstName: "Ada K." }),
+    ),
+    { name: "Ada K." },
+  );
+  assert.equal(
+    success(await write(executor, schema, rename, { email: "bob@example.com", firstName: "Rob" })),
+    null,
+  );
+  assert.deepEqual(
+    await read(executor, schema, {
+      bob: {
+        from: "users",
+        select: { name: "first_name" },
+        where: { eq: ["email", { value: "bob@example.com" }] },
+      },
+    }),
+    { bob: { name: "Bob" } },
+  );
   assert.deepEqual(
     success(
       await write(executor, schema, {

@@ -163,7 +163,11 @@ type ValidateConflict<
           ? C[K] extends "nothing"
             ? C[K]
             : ValidateSet<DB, C[K], TName, ConflictScope<DB, TName>>
-          : `✗ onConflict takes on and set, not '${K & string}'`;
+          : K extends "where"
+            ? C extends { set: "nothing" }
+              ? '✗ onConflict.where decides whether the existing row is updated: it needs a set, not "nothing"'
+              : Validate<C[K], ConflictScope<DB, TName>, "boolean", []>
+            : `✗ onConflict takes on, set and where, not '${K & string}'`;
     }
   : never;
 
@@ -272,7 +276,7 @@ type RowsOrRow<DB extends GraphSchema, M, TName extends string, Row> = M extends
 
 /**
  * Without `select`: the number of rows written. A create of one row gives that row (or null when
- * `set: "nothing"` met a conflict), a list gives a list; update and delete give a list, or one row or
+ * `set: "nothing"` met a conflict, or `where` kept the existing row as it was), a list gives a list; update and delete give a list, or one row or
  * null when their `where` fixes a key.
  */
 export type MutationResult<DB extends GraphSchema, M> = M extends { select: unknown }
@@ -281,7 +285,9 @@ export type MutationResult<DB extends GraphSchema, M> = M extends { select: unkn
       ? RowResult<DB, M, TName, "read">[]
       :
           | RowResult<DB, M, TName, "read">
-          | (M extends { onConflict: { set: "nothing" } } ? null : never)
+          | (M extends { onConflict: { set: "nothing" } } | { onConflict: { where: unknown } }
+              ? null
+              : never)
     : M extends { update: infer TName extends string }
       ? RowsOrRow<DB, M, TName, RowResult<DB, M, TName, "read">>
       : M extends { delete: infer TName extends string }

@@ -62,7 +62,7 @@ SQLite and PostgreSQL.
   row, are legitimate reads.
 - Path segments: `name` (column or relation), `$alias` (a field of the selection), `.` (current
   row, optional), `..` (parent row, only at the start), leading `/` (the root: tables), `~new` (the
-  row proposed to an upsert, only in `onConflict.set`). `..` and a `one` relation give one value,
+  row proposed to an upsert, only in `onConflict.set` and `onConflict.where`). `..` and a `one` relation give one value,
   nullable if the relation is; a `many` relation or `/` give a set.
 - Operators: comparisons `eq neq lt lte gt gte`, NULL-safe `isDistinct isNotDistinct`, logic
   `isNull and or not`, values `concat add sub mul div coalesce required` (`div` gives NULL by
@@ -86,7 +86,8 @@ SQLite and PostgreSQL.
   the NOT NULL constraint fails the write. It compiles to nothing.
 - **No read feeds a write.** `values` reads literals, params and `..` (the parent row being
   created, as the database returned it); `set` also reads the columns of the row before the update;
-  `onConflict.set` also reads `~new`. A path that crosses a relation there is refused. `where`
+  `onConflict.set` and `onConflict.where` also read `~new`. A path that crosses a relation there is
+  refused. `where`
   (update, delete) and the `select` of a write use the whole read grammar; a delete's `select`
   reads the deleted row's columns only.
 - `update` and `delete` need a `where`; `where: true` writes every row on purpose.
@@ -102,7 +103,7 @@ it has a `where`; `count` a number; `sum`, `min`, `max` a nullable value. A `man
 column of the row (`"id"`, `"./id"`) and a fixed value (a literal, a param, a `../` path), alone or
 under `and`. `or` fixes nothing, nor does `isNotDistinct` (a unique key may hold several NULLs).
 Such a node is no longer a set: `count` refuses it. A create of one row gives
-`Row` (`Row | null` with `set: "nothing"`), of a list `Row[]`; update and delete give `Row[]`, or
+`Row` (`Row | null` with `set: "nothing"` or an `onConflict.where`), of a list `Row[]`; update and delete give `Row[]`, or
 `Row | null` when their `where` fixes a key by the same rule (`null`: no row matched, nothing was
 written); without `select`, every mutation gives the number of rows written.
 
@@ -195,7 +196,9 @@ resolves with the typed failure of the `Exit` (`Cause.findErrorOption`) and reje
 defect or an interruption. A query in a transaction has no savepoint of its own: on PostgreSQL its
 failure aborts the transaction, even through `safeRun`. A create writes one row at a time (`INSERT ... RETURNING *`):
 nested rows get their foreign key from the returned row, and `..` reads it. Upserts are
-`ON CONFLICT ... DO UPDATE / DO NOTHING`. Update and delete use `RETURNING`; the `select` of a
+`ON CONFLICT ... DO UPDATE / DO NOTHING`; `onConflict.where` is the `WHERE` of `DO UPDATE` (both
+dialects have it): the existing row is updated, and returned, only when it holds, so a create of one
+row gives `Row | null` with it, as with `"nothing"`, which it refuses (nothing to decide). Update and delete use `RETURNING`; the `select` of a
 create or an update reads the written rows back by their first key, with the read grammar.
 
 ## Read strategies: measured

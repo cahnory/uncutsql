@@ -181,6 +181,9 @@ type CollectMutation<DB extends GraphSchema, M> = M extends { create: infer T ex
             ? never
             : CollectSet<DB, Set, T, ConflictScope<DB, T>>
           : never)
+      | (M extends { onConflict: { where: infer W } }
+          ? Collect<W, ConflictScope<DB, T>, Boolean>
+          : never)
       | (M extends { select: infer Sel } ? CollectFields<Sel, RowScope<DB, T, Sel, "read">> : never)
   : M extends { update: infer T extends string }
     ?

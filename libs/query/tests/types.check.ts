@@ -248,6 +248,19 @@ assertType<
   Equal<ParamsOf<typeof ensureUser>, { email: string; firstName: string; nickname: string | null }>
 >();
 
+// onConflict.where: the existing row may be left as it was, and is then not returned.
+const rename = db.mutation({
+  create: "users",
+  onConflict: {
+    on: ["email"],
+    set: { first_name: "~new/first_name" },
+    where: { isNull: ["nickname"] },
+  },
+  select: { name: "first_name" },
+  values: { email: { param: "email" }, first_name: { param: "firstName" } },
+});
+assertType<Equal<ResultOf<typeof rename>, { name: string } | null>>();
+
 const like = db.mutation({
   select: { likes: "likes" },
   set: { likes: { add: ["likes", 1] } },

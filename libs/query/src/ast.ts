@@ -86,10 +86,14 @@ export interface CreateRow {
 
 export interface Create {
   readonly kind: "create";
-  /** `set: "nothing"` keeps the existing row and returns nothing for it. */
+  /**
+   * `set: "nothing"` keeps the existing row and returns nothing for it. `where` updates the existing
+   * row only when it holds (`DO UPDATE ... WHERE`), and returns nothing for it otherwise.
+   */
   readonly onConflict?: {
     readonly on: readonly string[];
     readonly set: Readonly<Record<string, Expr>> | "nothing";
+    readonly where?: Expr;
   };
   readonly select?: Readonly<Record<string, Expr>>;
   readonly table: string;

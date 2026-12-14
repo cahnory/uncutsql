@@ -530,7 +530,37 @@ export const mutationCases: readonly (readonly [
     [
       [
         "select.x",
-        "✗ '~new/email': '~new' is the row proposed to an upsert, it only starts a path in onConflict.set",
+        "✗ '~new/email': '~new' is the row proposed to an upsert, it only starts a path in onConflict (set, where)",
+      ],
+    ],
+  ],
+  [
+    {
+      create: "users",
+      onConflict: { on: ["email"], set: "nothing", where: { isNull: ["nickname"] } },
+      values: { email: { param: "e" }, first_name: { param: "f" } },
+    },
+    [
+      [
+        "onConflict.where",
+        '✗ onConflict.where decides whether the existing row is updated: it needs a set, not "nothing"',
+      ],
+    ],
+  ],
+  [
+    {
+      create: "posts",
+      onConflict: {
+        on: ["id"],
+        set: { likes: "~new/likes" },
+        where: { eq: ["author/first_name", { value: "Ada" }] },
+      },
+      values: { content: { param: "c" }, user_id: 1 },
+    },
+    [
+      [
+        "onConflict.where.eq.0",
+        "✗ 'author/first_name': set cannot read other rows in v1, pass it as a param",
       ],
     ],
   ],

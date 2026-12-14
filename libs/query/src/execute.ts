@@ -883,6 +883,9 @@ const createRow = (
           ([name, expr]) => `${quote(name)} = ${c.expr(expr, existing, conflictEnv)}`,
         );
         sql += ` ON CONFLICT (${on}) DO UPDATE SET ${set.join(", ")}`;
+        if (conflict.where !== undefined) {
+          sql += ` WHERE ${c.expr(conflict.where, existing, conflictEnv)}`;
+        }
       }
     }
     const statement = c.finish(`${sql} RETURNING *`);

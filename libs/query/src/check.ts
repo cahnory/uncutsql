@@ -333,7 +333,7 @@ export class Checker {
         if (position !== 0 || current.proposed === undefined) {
           return this.stop(
             anchor,
-            `'${path}': '~new' is the row proposed to an upsert, it only starts a path in onConflict.set`,
+            `'${path}': '~new' is the row proposed to an upsert, it only starts a path in onConflict (set, where)`,
           );
         }
         current = current.proposed;
@@ -1474,14 +1474,21 @@ export class Checker {
           `'${conflict.on.join(", ")}' is not a key of '${mutation.table}': on needs one (${quoteKeys(table.keys)})`,
         );
       }
+      const scope = this.conflictScope(mutation.table);
       if (conflict.set !== "nothing") {
-        const scope = this.conflictScope(mutation.table);
         for (const [name, expr] of Object.entries(conflict.set)) {
           this.checkSetColumn(name, expr, mutation.table, table, scope, [
             "onConflict",
             "set",
             name,
           ]);
+        }
+      }
+      if (conflict.where !== undefined) {
+        if (conflict.set === "nothing") {
+          this.issue(["onConflict", "where"], WHERE_NOTHING);
+        } else {
+          this.validate(conflict.where, scope, "boolean", [], ["onConflict", "where"]);
         }
       }
     }
@@ -1613,5 +1620,9 @@ export class Checker {
     );
   }
 }
+
+/** `where` decides whether the existing row is updated: with `"nothing"`, it never is. */
+const WHERE_NOTHING =
+  'onConflict.where decides whether the existing row is updated: it needs a set, not "nothing"';
 
 const literalHint = ' (a string is a path; a string literal is written { value: "..." })';

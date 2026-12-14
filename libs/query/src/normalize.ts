@@ -294,11 +294,24 @@ class Normalizer {
     if (!Array.isArray(on) || !on.every((item) => typeof item === "string")) {
       this.fail(["onConflict", "on"], "on lists the columns of a key");
     }
+    for (const key of Object.keys(value)) {
+      if (key !== "on" && key !== "set" && key !== "where") {
+        this.fail(["onConflict", key], `onConflict takes on, set and where, not '${key}'`);
+      }
+    }
     const set =
       value["set"] === "nothing"
         ? ("nothing" as const)
         : this.fields(value["set"], ["onConflict", "set"]);
-    return { onConflict: { on: Array.isArray(on) ? on.map(String) : [], set } };
+    return {
+      onConflict: {
+        on: Array.isArray(on) ? on.map(String) : [],
+        set,
+        ...(value["where"] === undefined
+          ? {}
+          : { where: this.expr(value["where"], ["onConflict", "where"]) }),
+      },
+    };
   }
 }
 

@@ -352,7 +352,7 @@ type Walk<
       : Head extends "~new"
         ? [Descended, S["proposed"]] extends [false, infer New extends Scope]
           ? Walk<P, Rest, New, Many, Nullable, `${Prefix}~new/`, true, false>
-          : Fail<`'${P}': '~new' is the row proposed to an upsert, it only starts a path in onConflict.set`>
+          : Fail<`'${P}': '~new' is the row proposed to an upsert, it only starts a path in onConflict (set, where)`>
         : Head extends `$${infer Alias}`
           ? S["write"] extends "read"
             ? WalkAlias<P, Alias, Rest, S, Many, Nullable, Prefix, Descended>

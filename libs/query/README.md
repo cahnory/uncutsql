@@ -150,6 +150,16 @@ db.mutation({
   onConflict: { on: ["email"], set: { first_name: "~new/first_name" } },
 });
 db.mutation({
+  create: "documents",
+  values: {/* ... */},
+  // Updates the existing row only when the proposed one is newer, else keeps it and returns null.
+  onConflict: {
+    on: ["id"],
+    set: { body: "~new/body" },
+    where: { gt: ["~new/version", "version"] },
+  },
+});
+db.mutation({
   update: "posts",
   set: { likes: { add: ["likes", 1] } },
   where: { eq: ["id", { param: "postId" }] },

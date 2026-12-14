@@ -188,7 +188,11 @@ interface SugarOrder {
 type SugarMutation =
   | {
       readonly create: string;
-      readonly onConflict?: { readonly on?: unknown; readonly set?: SugarExprs | SugarScalar };
+      readonly onConflict?: {
+        readonly on?: unknown;
+        readonly set?: SugarExprs | SugarScalar;
+        readonly where?: SugarBoolean;
+      };
       readonly select?: SugarFields;
       readonly values: unknown;
     }
