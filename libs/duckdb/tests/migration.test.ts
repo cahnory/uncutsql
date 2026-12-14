@@ -623,6 +623,32 @@ test("RenameTable: in place unless the table holds a foreign key", () => {
   );
 });
 
+test("RenameTable across schemas is refused before any SQL: DuckDB cannot move a table", () => {
+  const before = modelOf("CREATE TABLE t (a INTEGER)");
+  const after = modelOf("CREATE SCHEMA b; CREATE TABLE b.t (a INTEGER)");
+  const decisions: Resolutions = { "main.t": { action: "rename", target: "b.t" } };
+  const result = lower(upMigration(before, after, decisions), before, after);
+  assert.ok(Result.isFailure(result), "a cross-schema rename lowers");
+  assert.ok(result.failure instanceof MigrationPlanError, result.failure.message);
+  assert.deepEqual(
+    result.failure.diagnostics.map(({ code, table }) => ({ code, table })),
+    [{ code: "UnsupportedNamespaceChange", table: { name: "t", schema: "b" } }],
+  );
+  assert.match(result.failure.diagnostics[0]!.message, /cannot move to schema b/);
+  // Options that also change are reported too, after the namespace change.
+  const optioned = {
+    ...after,
+    tables: after.tables.map((table) => ({ ...table, options: { "duckdb:temporary": true } })),
+  };
+  const both = lower(upMigration(before, optioned, decisions), before, optioned);
+  assert.ok(Result.isFailure(both), "a cross-schema rename with options lowers");
+  assert.ok(both.failure instanceof MigrationPlanError, both.failure.message);
+  assert.deepEqual(
+    both.failure.diagnostics.map(({ code }) => code),
+    ["UnsupportedNamespaceChange", "UnsupportedTableOption"],
+  );
+});
+
 test("a referenced table takes light changes in place; heavy ones need the rebuild closure", () => {
   const parent = "CREATE TABLE c (p INTEGER REFERENCES p)";
   assert.deepEqual(

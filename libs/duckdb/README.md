@@ -232,7 +232,8 @@ from one schema to another.
   `drop_if_empty: <schema>.<table>[.<column>] contains data`, and nothing is applied. The check
   holds only while no other connection writes to the database during the migration.
 - **Refused changes** fail before any SQL is written, with a message naming the object and what
-  to do: triggers, schema options, a schema renamed or altered, a foreign-key or view cycle, a
+  to do: triggers, schema options, a schema renamed or altered, a table renamed into another
+  schema (DuckDB cannot move a table; answer drop instead), a foreign-key or view cycle, a
   view over a missing relation, a foreign key to a dropped table, a struct change that keeps no
   field, and names starting with `__uncutsql_`.
 - **No data statements.** Data statements in migrations are not supported yet: `finalize`
