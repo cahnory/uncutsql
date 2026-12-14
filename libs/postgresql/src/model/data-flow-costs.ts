@@ -26,6 +26,7 @@ import { foreignKeyReferences } from "./constraints.ts";
 import { constant } from "./data-flow-values.ts";
 import type { DataType } from "./data-type.ts";
 import { defaultNamespace, relationIdentity } from "./identity.ts";
+import { isPartitioned } from "./partitioning.ts";
 import { partitionLinkOf } from "./partitions.ts";
 import { parametersLockExclusively } from "./storage-parameters.ts";
 import { accessMethodOf, movedByAll, tablespaceOf, unloggedOption } from "./table-options.ts";
@@ -466,7 +467,18 @@ export const structureCosts = (
             );
         }),
       ]);
-      return (steps) => unionCosts(actionCosts.flatMap((costs) => costs(steps)));
+      // A partitioned table has no storage: PostgreSQL's ATRewriteTables skips it, so a rewrite or a scan
+      // is the leaf partitions' (ADR 0056 Decision 5.9). `ATTACH` and `DETACH` have their own costs.
+      const storage = (item: CostItem) =>
+        (item._tag !== "Rewrite" && item._tag !== "Scan") ||
+        !isPartitioned(structure.relations.get(tableKey(item.table)));
+      const attachment = statement.actions.some(
+        (action) => action._tag === "AttachPartition" || action._tag === "DetachPartition",
+      );
+      return (steps) =>
+        unionCosts(actionCosts.flatMap((costs) => costs(steps))).filter(
+          (item) => attachment || storage(item),
+        );
     }
     case "AlterIndex": {
       // `SET TABLESPACE` takes ACCESS EXCLUSIVE on the index and copies it; `SET (…)`,

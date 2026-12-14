@@ -283,6 +283,9 @@ import {
   parentKey,
   parentsFirst,
   parentsOf,
+  precedingTables,
+  treeChildKeys,
+  treeDescendantKeys,
 } from "./model/inheritance.ts";
 import type { ParentName } from "./model/inheritance.ts";
 import { likeChecks, likeColumns, likeFlags, likeIndexes } from "./model/like.ts";
@@ -3462,11 +3465,16 @@ const replay = (
       if (table === undefined) {
         return;
       }
-      if (action._tag === "Inherit" && isPartitioned(table)) {
-        refused(target, verb, {
-          code: "IncompatibleChange",
-          reason: "cannot change inheritance of partitioned table",
-        });
+      // PostgreSQL refuses before it looks at the parent: `INHERIT` on a partitioned table, either
+      // direction on a partition (ATPrepAddInherit, ATExecDropInherit).
+      const inheritRefusal =
+        action._tag === "Inherit" && isPartitioned(table)
+          ? "cannot change inheritance of partitioned table"
+          : partitionLinkOf(table) !== undefined
+            ? "cannot change inheritance of a partition"
+            : undefined;
+      if (inheritRefusal !== undefined) {
+        refused(target, verb, { code: "IncompatibleChange", reason: inheritRefusal });
         return;
       }
       const found = parentTables(target, verb, [action.parent], action._tag === "NoInherit");
@@ -3667,10 +3675,12 @@ const replay = (
       if (table === undefined) {
         return false;
       }
-      const children = childKeys(relations, key).length > 0;
-      if (!children && parentsOf(table).length === 0) {
+      const children = treeChildKeys(relations, key).length > 0;
+      if (!children && precedingTables(table).length === 0) {
         return false;
       }
+      const partitioned = isPartitioned(table);
+      const link = partitionLinkOf(table);
       const only = statement.only === true;
       const has = (column: string) => table.columns.some((item) => item.name === column);
       const quoted = (name: string) => JSON.stringify(name);
@@ -3678,6 +3688,9 @@ const replay = (
         switch (action._tag) {
           case "AddColumn": {
             const { name } = action.column;
+            if (link !== undefined) {
+              return { column: name, reason: "cannot add column to a partition" };
+            }
             if (!children || has(name)) {
               return undefined;
             }
@@ -3692,15 +3705,33 @@ const replay = (
               : undefined;
           }
           case "DropColumn": {
-            return columnParents(table, action.column) > 0
-              ? {
-                  column: action.column,
-                  reason: `cannot drop inherited column ${quoted(action.column)}`,
-                }
-              : undefined;
+            if (columnParents(table, action.column) === 0) {
+              return only && partitioned && children && has(action.column)
+                ? {
+                    column: action.column,
+                    reason:
+                      "cannot drop column from only the partitioned table when partitions exist",
+                  }
+                : undefined;
+            }
+            return {
+              column: action.column,
+              reason: `cannot drop inherited column ${quoted(action.column)}`,
+            };
           }
           case "DropConstraint":
           case "DropNotNull": {
+            const parent = link === undefined ? undefined : relations.get(tableKey(link.parent));
+            if (
+              action._tag === "DropNotNull" &&
+              parent !== undefined &&
+              markedNotNull(parent, action.column) !== undefined
+            ) {
+              return {
+                column: action.column,
+                reason: `column ${quoted(action.column)} is marked NOT NULL in parent table`,
+              };
+            }
             const item =
               action._tag === "DropConstraint"
                 ? markedConstraint(table, action.name)
@@ -3709,6 +3740,16 @@ const replay = (
               ? {
                   reason: `cannot drop inherited constraint ${quoted(item.name)} of relation ${quoted(table.name)}`,
                 }
+              : undefined;
+          }
+          case "SetNotNull": {
+            // A parent that is not partitioned takes `ONLY` (its constraint is then `NO INHERIT`).
+            return only &&
+              partitioned &&
+              children &&
+              has(action.column) &&
+              markedNotNull(table, action.column) === undefined
+              ? { column: action.column, reason: "constraint must be added to child tables too" }
               : undefined;
           }
           case "AddConstraint": {
@@ -3720,7 +3761,7 @@ const replay = (
               return { reason: "constraint must be added to child tables too" };
             }
             if (added._tag === "PrimaryKey") {
-              for (const childKey of descendantKeys(relations, key)) {
+              for (const childKey of treeDescendantKeys(relations, key)) {
                 const child = relations.get(childKey)!;
                 const missing = added.columns.find(
                   (column) => markedNotNull(child, column) === undefined,
@@ -3809,6 +3850,11 @@ const replay = (
           }
           case "SetConstraintInheritance": {
             const item = markedConstraint(table, action.name);
+            if (partitioned && item?.kind === "NotNull" && !action.inherit) {
+              return {
+                reason: `not-null constraint ${quoted(item.name)} on partitioned table ${quoted(table.name)} cannot be NO INHERIT`,
+              };
+            }
             return item !== undefined && constraintParents(item) > 0
               ? {
                   reason: `cannot alter inherited constraint ${quoted(item.name)} on relation ${quoted(table.name)}`,
@@ -3843,7 +3889,7 @@ const replay = (
       const target = relationIdentity(statement.schema, statement.table);
       const key = tableKey(target);
       const post = relations.get(key);
-      if (pre === undefined || post === undefined || childKeys(relations, key).length === 0) {
+      if (pre === undefined || post === undefined || treeChildKeys(relations, key).length === 0) {
         return;
       }
       const only = statement.only === true;
@@ -3863,7 +3909,7 @@ const replay = (
           child: DatabaseTable,
         ) => boolean | undefined,
       ): boolean => {
-        for (const childKey of childKeys(relations, from)) {
+        for (const childKey of treeChildKeys(relations, from)) {
           const parent = relations.get(from);
           const child = relations.get(childKey);
           if (parent === undefined || child === undefined) {
@@ -3913,7 +3959,7 @@ const replay = (
           // A child that lacks the column gets it, and its own children may lack it; one that has
           // it counts a parent more and passes on only the constraints it lacked.
           const give = (from: string, withColumn: boolean): boolean => {
-            for (const childKey of childKeys(relations, from)) {
+            for (const childKey of treeChildKeys(relations, from)) {
               const parent = relations.get(from)!;
               const child = relations.get(childKey)!;
               const notNull = markedNotNull(parent, column.name)?.name;
@@ -4041,7 +4087,7 @@ const replay = (
           if (only || item === undefined || !inheritsDown(item)) {
             return;
           }
-          for (const childKey of descendantKeys(relations, key)) {
+          for (const childKey of treeDescendantKeys(relations, key)) {
             const child = relations.get(childKey)!;
             const found =
               item.kind === "NotNull"
@@ -4068,7 +4114,7 @@ const replay = (
           if (action.inherit) {
             giveNotNull(item.column!);
           } else {
-            for (const childKey of childKeys(relations, key)) {
+            for (const childKey of treeChildKeys(relations, key)) {
               const taken = constraintTaken(relations.get(childKey)!, item, true);
               if (!("drop" in taken)) {
                 relations.set(childKey, taken.table);

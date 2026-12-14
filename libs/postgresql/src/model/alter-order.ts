@@ -2,14 +2,14 @@ import type { DatabaseTable } from "@uncutsql/core";
 
 import type { AlterTable, AlterTableStatementAction } from "../codecs/alter-table.ts";
 import {
-  childKeys,
   columnTaken,
   constraintTaken,
-  descendantKeys,
   inheritsDown,
   markedConstraint,
   markedNotNull,
   reachDown,
+  treeChildKeys,
+  treeDescendantKeys,
 } from "./inheritance.ts";
 
 /**
@@ -118,11 +118,11 @@ export const reachedTables = (
   action: AlterTableStatementAction,
 ): readonly string[] => {
   const table = relations.get(key);
-  if (table === undefined || childKeys(relations, key).length === 0) {
+  if (table === undefined || treeChildKeys(relations, key).length === 0) {
     return [];
   }
   const only = statement.only === true;
-  const all = () => (only ? [] : descendantKeys(relations, key));
+  const all = () => (only ? [] : treeDescendantKeys(relations, key));
   if (reachesAllDescendants.has(action._tag)) {
     return all();
   }
@@ -133,7 +133,7 @@ export const reachedTables = (
       // constraint it lacks, so the descendants are all listed.
       return only || table.columns.some((column) => column.name === name)
         ? []
-        : descendantKeys(relations, key);
+        : treeDescendantKeys(relations, key);
     }
     case "DropColumn": {
       return table.columns.some((column) => column.name === action.column)
@@ -158,13 +158,13 @@ export const reachedTables = (
     case "AddConstraint": {
       const added = action.constraint;
       return added._tag === "PrimaryKey"
-        ? descendantKeys(relations, key)
+        ? treeDescendantKeys(relations, key)
         : (added._tag === "Check" || added._tag === "NotNull") && added.noInherit !== true
           ? all()
           : [];
     }
     case "AddConstraintUsingIndex": {
-      return action.key === "PrimaryKey" ? descendantKeys(relations, key) : [];
+      return action.key === "PrimaryKey" ? treeDescendantKeys(relations, key) : [];
     }
     case "RenameConstraint":
     case "ValidateConstraint": {
@@ -172,7 +172,7 @@ export const reachedTables = (
       return item === undefined || !inheritsDown(item) ? [] : all();
     }
     case "SetConstraintInheritance": {
-      return childKeys(relations, key);
+      return treeChildKeys(relations, key);
     }
     default: {
       return [];

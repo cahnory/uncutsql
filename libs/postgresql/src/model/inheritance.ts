@@ -624,7 +624,7 @@ export const declaredPart = (table: DatabaseTable): DatabaseTable => {
 };
 
 /** The tables a table must follow in a script: its parents and, for a partition, its partitioned parent. */
-const precedingTables = (table: DatabaseTable): readonly ParentName[] => {
+export const precedingTables = (table: DatabaseTable): readonly ParentName[] => {
   const link = table.options?.[partitionOfOption];
   return isRecord(link) && typeof link["name"] === "string" && typeof link["schema"] === "string"
     ? [...parentsOf(table), { name: link["name"], schema: link["schema"] }]
@@ -689,6 +689,36 @@ export const childKeys = (
   [...relations]
     .filter(([, table]) => parentsOf(table).some((parent) => parentKey(parent) === key))
     .map(([childKey]) => childKey);
+
+/**
+ * The direct children of `key` in the table tree: its inheritance children and its partitions
+ * (ADR 0056 Decision 5.9, which has `ALTER TABLE` recurse to both).
+ */
+export const treeChildKeys = (
+  relations: ReadonlyMap<string, DatabaseTable>,
+  key: string,
+): readonly string[] =>
+  [...relations]
+    .filter(([, table]) => precedingTables(table).some((parent) => parentKey(parent) === key))
+    .map(([childKey]) => childKey);
+
+/** The table keys of every descendant of `key` in the table tree, nearest first. */
+export const treeDescendantKeys = (
+  relations: ReadonlyMap<string, DatabaseTable>,
+  key: string,
+): readonly string[] => {
+  const found: string[] = [];
+  const queue = [key];
+  while (queue.length > 0) {
+    for (const childKey of treeChildKeys(relations, queue.shift()!)) {
+      if (!found.includes(childKey)) {
+        found.push(childKey);
+        queue.push(childKey);
+      }
+    }
+  }
+  return found;
+};
 
 /** `table` with the parent entry of `from` rewritten to `to`, when it has one. */
 export const withRenamedParent = (
@@ -1128,7 +1158,7 @@ export const reachDown = (
 ): readonly string[] => {
   const reached: string[] = [];
   const visit = (from: string) => {
-    for (const childKey of childKeys(relations, from)) {
+    for (const childKey of treeChildKeys(relations, from)) {
       const child = relations.get(childKey);
       if (child === undefined) {
         continue;

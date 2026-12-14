@@ -8,6 +8,7 @@ import { Effect } from "effect";
 
 import type { DatabaseSchema, DatabaseTable, SchemaDiffError } from "@uncutsql/core";
 
+import * as alter from "../fixtures/partition-alter-cases.ts";
 import * as attach from "../fixtures/partition-attach-cases.ts";
 import { drops, forms, refusals } from "../fixtures/partition-of-cases.ts";
 import { catalogSnapshot } from "./catalog.ts";
@@ -78,6 +79,9 @@ export const partitionTests = (native: Native, server: NativeServer): void => {
   for (const [name, sql, writable] of [
     ...forms.map(([name, sql]) => [name, sql, true] as const),
     ...attach.forms.map(([name, sql, written]) => [name, sql, written !== false] as const),
+    ...alter.forms.map(
+      ([name, sql, written]) => [`alter: ${name}`, alter.tree + sql, written !== false] as const,
+    ),
   ]) {
     native(`partitions: ${name} replays as PostgreSQL's catalog and writes back`, () =>
       server.withDatabase(async (client) => {
@@ -142,7 +146,14 @@ export const partitionTests = (native: Native, server: NativeServer): void => {
     );
   }
 
-  for (const [name, sql, expected, sameMessage] of [...refusals, ...attach.refusals]) {
+  for (const [name, sql, expected, sameMessage] of [
+    ...refusals,
+    ...attach.refusals,
+    ...alter.refusals.map(
+      ([name, sql, expected, same]) =>
+        [`alter: ${name}`, alter.tree + sql, expected, same] as const,
+    ),
+  ]) {
     native(`partitions: ${name} is refused as PostgreSQL refuses it`, () =>
       server.withDatabase(async (client) => {
         const [, code, message] = /^(\w+): .*?\b(?:public|pg_temp)\.\w+[^:]*: (.*)$/.exec(
