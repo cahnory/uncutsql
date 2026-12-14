@@ -1034,7 +1034,7 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.STATEMENT_UPDATE.codec": update,
   "statements.TABLE.codec": {
     accepted: [table],
-    rejected: ["CREATE SCHEMA s", "CREATE TABLE c PARTITION OF p FOR VALUES IN (1)"],
+    rejected: ["CREATE SCHEMA s", "CREATE TABLE t (a integer) PARTITION OF p FOR VALUES IN (1)"],
   },
   "statements.TRIGGER.codec": {
     accepted: ["CREATE CONSTRAINT TRIGGER t AFTER INSERT ON a FOR EACH ROW EXECUTE FUNCTION f()"],

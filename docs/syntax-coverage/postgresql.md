@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **37.4%**. Of 1856 forms, 677 are covered, 39 partial and 1140 missing; 1342 of 3989 probes parse.
+Coverage: **37.7%**. Of 1856 forms, 683 are covered, 39 partial and 1134 missing; 1357 of 3989 probes parse.
 
-Modelled: **31.8%**. Of 3989 probes, 1181 are modelled, 0 refused by design, 0 not modelled yet, 161 blocked by setup and 0 defects; 2647 do not parse.
+Modelled: **32.2%**. Of 3989 probes, 1196 are modelled, 0 refused by design, 0 not modelled yet, 161 blocked by setup and 0 defects; 2632 do not parse.
 
 Rejection probes: the dialect refuses 49 of 49.
 
@@ -16,7 +16,7 @@ Model defects: none.
 
 | Section | Coverage | Forms | Covered | Partial | Missing | Probes parsed | Modelled | Probes modelled | Refused by design | Not modelled yet | Blocked by setup | Defects |
 | ------- | -------- | ----- | ------- | ------- | ------- | ------------- | -------- | --------------- | ----------------- | ---------------- | ---------------- | ------- |
-| [CREATE TABLE](#create-table) | 86.0% | 43 | 37 | 0 | 6 | 76 / 91 | 79.1% | 67 / 91 | 0 | 0 | 9 | 0 |
+| [CREATE TABLE](#create-table) | 100.0% | 43 | 43 | 0 | 0 | 91 / 91 | 93.0% | 82 / 91 | 0 | 0 | 9 | 0 |
 | [CREATE TABLE: column constraints](#create-table-column-constraints) | 100.0% | 24 | 24 | 0 | 0 | 59 / 59 | 100.0% | 59 / 59 | 0 | 0 | 0 | 0 |
 | [CREATE TABLE: table constraints](#create-table-table-constraints) | 100.0% | 33 | 33 | 0 | 0 | 73 / 73 | 100.0% | 73 / 73 | 0 | 0 | 0 | 0 |
 | [CREATE TABLE AS](#create-table-as) | 100.0% | 13 | 13 | 0 | 0 | 27 / 27 | 92.3% | 25 / 27 | 0 | 0 | 2 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 7.9% | 19 | 1 | 1 | 17 | 2 / 42 | 5.3% | 1 / 42 | 0 | 0 | 1 | 0 |
 | [SQL/JSON](#sqljson) | 0.0% | 37 | 0 | 0 | 37 | 0 / 139 | 0.0% | 0 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 52.0% | 122 | 63 | 1 | 58 | 84 / 160 | 52.0% | 84 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 37.4% | 1856 | 677 | 39 | 1140 | 1342 / 3989 | 31.8% | 1181 / 3989 | 0 | 0 | 161 | 0 |
+| **All** | 37.7% | 1856 | 683 | 39 | 1134 | 1357 / 3989 | 32.2% | 1196 / 3989 | 0 | 0 | 161 | 0 |
 
 ## CREATE TABLE
 
@@ -157,32 +157,12 @@ Model defects: none.
 | [CREATE TABLE … OF type_name](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-TYPE-NAME) | covered | 2 / 2 | not modelled | 0 / 2 |
 | [CREATE TABLE … OF type_name ( column WITH OPTIONS … )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-TYPE-NAME) | covered | 5 / 5 | not modelled | 0 / 5 |
 | [CREATE TABLE … OF type_name … with trailing clauses](https://www.postgresql.org/docs/18/sql-createtable.html) | covered | 2 / 2 | not modelled | 0 / 2 |
-| [CREATE TABLE … PARTITION OF … FOR VALUES IN](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARTITION) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [CREATE TABLE … PARTITION OF … FOR VALUES FROM … TO](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARTITION) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [CREATE TABLE … PARTITION OF … FOR VALUES WITH ( MODULUS … REMAINDER … )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARTITION) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE TABLE … PARTITION OF … DEFAULT](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARTITION) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE TABLE … PARTITION OF … ( column WITH OPTIONS … )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARTITION) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [CREATE TABLE … PARTITION OF … with trailing clauses](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARTITION) | missing | 0 / 4 | not modelled | 0 / 4 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- CREATE TABLE … PARTITION OF … FOR VALUES IN: `CREATE TABLE rel_t PARTITION OF rel_lp FOR VALUES IN (1)`
-- CREATE TABLE … PARTITION OF … FOR VALUES IN: `CREATE TABLE rel_t PARTITION OF rel_lp FOR VALUES IN (1, 2, 3)`
-- CREATE TABLE … PARTITION OF … FOR VALUES IN: `CREATE TABLE rel_t PARTITION OF rel_lp FOR VALUES IN (NULL)`
-- CREATE TABLE … PARTITION OF … FOR VALUES FROM … TO: `CREATE TABLE rel_t PARTITION OF rel_rp FOR VALUES FROM (1, 1) TO (10, 10)`
-- CREATE TABLE … PARTITION OF … FOR VALUES FROM … TO: `CREATE TABLE rel_t PARTITION OF rel_rp FOR VALUES FROM (MINVALUE, MINVALUE) TO (MAXVALUE, MAXVALUE)`
-- CREATE TABLE … PARTITION OF … FOR VALUES FROM … TO: `CREATE TABLE rel_t PARTITION OF rel_rp FOR VALUES FROM (1, MINVALUE) TO (1, MAXVALUE)`
-- CREATE TABLE … PARTITION OF … FOR VALUES WITH ( MODULUS … REMAINDER … ): `CREATE TABLE rel_t PARTITION OF rel_hp FOR VALUES WITH (MODULUS 2, REMAINDER 0)`
-- CREATE TABLE … PARTITION OF … DEFAULT: `CREATE TABLE rel_t PARTITION OF rel_lp DEFAULT`
-- CREATE TABLE … PARTITION OF … ( column WITH OPTIONS … ): `CREATE TABLE rel_t PARTITION OF rel_lp (a WITH OPTIONS NOT NULL) FOR VALUES IN (1)`
-- CREATE TABLE … PARTITION OF … ( column WITH OPTIONS … ): `CREATE TABLE rel_t PARTITION OF rel_lp (b DEFAULT 'x') FOR VALUES IN (2)`
-- CREATE TABLE … PARTITION OF … ( column WITH OPTIONS … ): `CREATE TABLE rel_t PARTITION OF rel_lp (CHECK (a > 0)) DEFAULT`
-- CREATE TABLE … PARTITION OF … with trailing clauses: `CREATE TABLE rel_t PARTITION OF rel_lp FOR VALUES IN (1) PARTITION BY LIST (b)`
-- CREATE TABLE … PARTITION OF … with trailing clauses: `CREATE TABLE rel_t PARTITION OF rel_lp DEFAULT USING heap WITH (fillfactor = 70) TABLESPACE pg_default`
-- CREATE TABLE … PARTITION OF … with trailing clauses: `CREATE TEMP TABLE rel_t PARTITION OF rel_tlp FOR VALUES IN (1) ON COMMIT PRESERVE ROWS`
-- CREATE TABLE … PARTITION OF … with trailing clauses: `CREATE TABLE IF NOT EXISTS rel_t PARTITION OF rel_lp DEFAULT WITHOUT OIDS`
-
-</details>
+| [CREATE TABLE … PARTITION OF … FOR VALUES IN](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARTITION) | covered | 3 / 3 | modelled | 3 / 3 |
+| [CREATE TABLE … PARTITION OF … FOR VALUES FROM … TO](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARTITION) | covered | 3 / 3 | modelled | 3 / 3 |
+| [CREATE TABLE … PARTITION OF … FOR VALUES WITH ( MODULUS … REMAINDER … )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARTITION) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE TABLE … PARTITION OF … DEFAULT](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARTITION) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE TABLE … PARTITION OF … ( column WITH OPTIONS … )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARTITION) | covered | 3 / 3 | modelled | 3 / 3 |
+| [CREATE TABLE … PARTITION OF … with trailing clauses](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARTITION) | covered | 4 / 4 | modelled | 4 / 4 |
 
 <details><summary>Probes blocked by setup</summary>
 

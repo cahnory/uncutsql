@@ -35,6 +35,7 @@ import type {
   CreateTemporaryTable,
   LikeOption,
   LikeOptionKind,
+  PartitionBound,
   PartitionBy,
   PartitionKeyElement,
   TableConstraint,
@@ -55,6 +56,7 @@ export interface CreateTableRules {
   readonly columnDefinition: Codec<ColumnDefinition>;
   readonly indexTerm: Codec<IndexTerm>;
   readonly names: PostgresNames;
+  readonly partitionBound: Codec<PartitionBound>;
   readonly tableConstraint: Codec<TableConstraint>;
 }
 
@@ -67,6 +69,7 @@ const words = {
   inherits: keyword("INHERITS"),
   local: keyword("LOCAL"),
   partitionBy: phrase("PARTITION BY"),
+  partitionOf: phrase("PARTITION OF"),
   storage: keyword("STORAGE"),
   table: keyword("TABLE"),
   temp: keyword("TEMP"),
@@ -154,11 +157,6 @@ export const columnDefinitionRule = ({
         }),
     }),
   );
-
-/** Forms between the name and the element list, outside the subset. */
-const rejectedHeads: readonly (readonly [Codec<void>, string])[] = [
-  [phrase("PARTITION OF"), "PARTITION OF"],
-];
 
 const typedWords = {
   of: keyword("OF"),
@@ -428,12 +426,23 @@ const readDefinition = (
   names: PostgresNames,
   element: Codec<TableElement>,
   typedElement: Codec<TableElement>,
+  partitionBound: Codec<PartitionBound>,
   state: Reader,
 ) =>
   Effect.gen(function* () {
     const target = yield* decodeQualifiedName(names, state);
-    yield* rejectForms(state, rejectedHeads);
     const elements: TableElement[] = [];
+    if ((yield* take(state, words.partitionOf)) !== undefined) {
+      const parent = yield* decodeQualifiedName(names, state);
+      if ((yield* take(state, openParen)) !== undefined) {
+        do {
+          elements.push(yield* need(state, typedElement));
+        } while ((yield* take(state, comma)) !== undefined);
+        yield* need(state, closeParen);
+      }
+      const bound = yield* need(state, partitionBound);
+      return { ...target, elements, ofType: undefined, partitionOf: { bound, parent } };
+    }
     if ((yield* take(state, typedWords.of)) !== undefined) {
       const ofType = yield* decodeQualifiedName(names, state);
       if ((yield* take(state, openParen)) !== undefined) {
@@ -442,7 +451,7 @@ const readDefinition = (
         } while ((yield* take(state, comma)) !== undefined);
         yield* need(state, closeParen);
       }
-      return { ...target, elements, ofType };
+      return { ...target, elements, ofType, partitionOf: undefined };
     }
     yield* need(state, openParen);
     if ((yield* take(state, closeParen)) === undefined) {
@@ -451,7 +460,7 @@ const readDefinition = (
       } while ((yield* take(state, comma)) !== undefined);
       yield* need(state, closeParen);
     }
-    return { ...target, elements, ofType: undefined };
+    return { ...target, elements, ofType: undefined, partitionOf: undefined };
   });
 
 /** `INHERITS ( [schema.]name [, …] )`, in PostgreSQL's clause order right after the elements. */
@@ -481,7 +490,7 @@ const readTrailing = (
   typed: boolean,
 ) =>
   Effect.gen(function* () {
-    // A typed table has no INHERITS clause: PostgreSQL's grammar does not take one after OF.
+    // A typed table and a partition have no INHERITS clause: PostgreSQL's grammar does not take one.
     const inherits = typed ? undefined : yield* readInherits(names, state);
     const partitionBy = (yield* take(state, partition))?.value;
     const clauses = yield* storage.read(state);
@@ -516,14 +525,21 @@ export const createTableRule = (rules: CreateTableRules): Codec<CreateTable> => 
             return yield* Effect.fail(parseError(cursor, "CREATE TABLE"));
           }
           const ifNotExists = (yield* take(state, words.ifNotExists)) !== undefined;
-          const { elements, name, ofType, schema } = yield* readDefinition(
+          const { elements, name, ofType, partitionOf, schema } = yield* readDefinition(
             names,
             element,
             typedElement,
+            rules.partitionBound,
             state,
           );
           const { inherits, onCommit, parameters, partitionBy, tablespace, using, withoutOids } =
-            yield* readTrailing(names, partition, storage, state, ofType !== undefined);
+            yield* readTrailing(
+              names,
+              partition,
+              storage,
+              state,
+              ofType !== undefined || partitionOf !== undefined,
+            );
           return finish(state, {
             _tag: "CreateTable" as const,
             elements,
@@ -534,6 +550,7 @@ export const createTableRule = (rules: CreateTableRules): Codec<CreateTable> => 
             ...(onCommit === undefined ? {} : { onCommit }),
             ...(parameters === undefined ? {} : { parameters }),
             ...(partitionBy === undefined ? {} : { partitionBy }),
+            ...(partitionOf === undefined ? {} : { partitionOf }),
             ...(schema === undefined ? {} : { schema }),
             ...(tablespace === undefined ? {} : { tablespace }),
             ...(unlogged ? { unlogged: true as const } : {}),
@@ -552,18 +569,24 @@ export const createTableRule = (rules: CreateTableRules): Codec<CreateTable> => 
               ? { name: value.name }
               : { name: value.name, schema: value.schema },
           );
-          const typed = value.ofType !== undefined;
+          const typed = value.ofType !== undefined || value.partitionOf !== undefined;
+          if (value.ofType !== undefined && value.partitionOf !== undefined) {
+            return yield* encodeError("A table is typed or a partition, not both");
+          }
           if (typed && value.inherits !== undefined) {
-            return yield* encodeError("A typed table takes no INHERITS");
+            return yield* encodeError("A typed table and a partition take no INHERITS");
           }
           const elements: string[] = [];
           for (const item of value.elements) {
             elements.push(`  ${yield* (typed ? typedElement : element).encode(item)}`);
           }
           const list = elements.length === 0 ? "()" : `(\n${elements.join(",\n")}\n)`;
-          const body = typed
-            ? `OF ${yield* encodeQualifiedName(names, value.ofType!)}${elements.length === 0 ? "" : ` ${list}`}`
-            : list;
+          const body =
+            value.partitionOf !== undefined
+              ? `PARTITION OF ${yield* encodeQualifiedName(names, value.partitionOf.parent)}${elements.length === 0 ? "" : ` ${list}`} ${yield* rules.partitionBound.encode(value.partitionOf.bound)}`
+              : value.ofType !== undefined
+                ? `OF ${yield* encodeQualifiedName(names, value.ofType)}${elements.length === 0 ? "" : ` ${list}`}`
+                : list;
           const parents: string[] = [];
           if (value.inherits !== undefined) {
             if (!Array.isArray(value.inherits) || value.inherits.length === 0) {
@@ -624,14 +647,21 @@ export const temporaryTableRule = (
             return yield* Effect.fail(parseError(cursor, "CREATE TEMPORARY TABLE"));
           }
           yield* rejectForms(state, rejectedTemporaryHeads);
-          const { elements, name, ofType, schema } = yield* readDefinition(
+          const { elements, name, ofType, partitionOf, schema } = yield* readDefinition(
             names,
             element,
             typedElement,
+            rules.partitionBound,
             state,
           );
           const { inherits, onCommit, parameters, partitionBy, tablespace, using, withoutOids } =
-            yield* readTrailing(names, partition, storage, state, ofType !== undefined);
+            yield* readTrailing(
+              names,
+              partition,
+              storage,
+              state,
+              ofType !== undefined || partitionOf !== undefined,
+            );
           return finish(state, {
             _tag: "CreateTemporaryTable" as const,
             ...(temp ? { keyword: "TEMP" as const } : {}),
@@ -645,6 +675,7 @@ export const temporaryTableRule = (
               ...(ofType === undefined ? {} : { ofType }),
               ...(parameters === undefined ? {} : { parameters }),
               ...(partitionBy === undefined ? {} : { partitionBy }),
+              ...(partitionOf === undefined ? {} : { partitionOf }),
               ...(schema === undefined ? {} : { schema }),
               ...(tablespace === undefined ? {} : { tablespace }),
               ...(using === undefined ? {} : { using }),

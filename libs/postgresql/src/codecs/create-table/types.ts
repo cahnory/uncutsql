@@ -311,6 +311,27 @@ export interface PartitionBy {
   readonly strategy: "hash" | "list" | "range";
 }
 
+/** A datum of a range bound: an expression, `MINVALUE` or `MAXVALUE`. */
+export type PartitionDatum =
+  | Expression
+  | { readonly _tag: "MaxValue" }
+  | { readonly _tag: "MinValue" };
+
+/**
+ * The bound of a partition (ADR 0056 Decision 5.2), shared by `CREATE TABLE … PARTITION OF` and
+ * `ATTACH PARTITION`: `FOR VALUES IN (…)`, `FROM (…) TO (…)`, `WITH (MODULUS m, REMAINDER r)` or
+ * `DEFAULT`. The lists hold at least one value.
+ */
+export type PartitionBound =
+  | { readonly _tag: "Default" }
+  | { readonly _tag: "Hash"; readonly modulus: number; readonly remainder: number }
+  | { readonly _tag: "In"; readonly values: readonly Expression[] }
+  | {
+      readonly _tag: "Range";
+      readonly from: readonly PartitionDatum[];
+      readonly to: readonly PartitionDatum[];
+    };
+
 /**
  * `CREATE [UNLOGGED] TABLE [IF NOT EXISTS] [schema.]name ( element [, …] ) [INHERITS (parent, …)]
  * [PARTITION BY …] [USING method] [WITH (parameter, …) | WITHOUT OIDS] [ON COMMIT …] [TABLESPACE name]`. Each
@@ -341,6 +362,15 @@ export interface CreateTable {
   readonly parameters?: readonly StorageParameter[];
   /** `PARTITION BY`, read after `INHERITS` and before `USING` (PostgreSQL's clause order). */
   readonly partitionBy?: PartitionBy;
+  /**
+   * `PARTITION OF parent [( element, … )] bound` (ADR 0056 Decision 5.2): `elements` are then
+   * column options and table constraints, as for a typed table, and the parenthesised list is
+   * written only when it is not empty.
+   */
+  readonly partitionOf?: {
+    readonly bound: PartitionBound;
+    readonly parent: { readonly name: string; readonly schema?: string };
+  };
   readonly schema?: string;
   readonly tablespace?: string;
   readonly unlogged?: true;

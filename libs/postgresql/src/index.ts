@@ -300,6 +300,8 @@ export type {
   NotNullColumnConstraint,
   NullColumnConstraint,
   NullsTreatment,
+  PartitionBound,
+  PartitionDatum,
   PrimaryKeyColumnConstraint,
   PrimaryKeyTableConstraint,
   ReferenceClause,

@@ -29,6 +29,7 @@ import {
   createTableRule,
   temporaryTableRule,
 } from "./codecs/create-table/create-table.ts";
+import { partitionBoundRule } from "./codecs/create-table/partition-bound.ts";
 import {
   postgresqlTableConstraintMembers,
   tableConstraintRule,
@@ -301,11 +302,13 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const columnDefinition = columnDefinitionRule({ columnConstraint, names, typeName: type });
   const createSchema = createSchemaRule(names);
   const createSequence = createSequenceRule({ names, typeName: type });
+  const partitionBound = partitionBoundRule(withoutSubqueries(expression, "partition bounds"));
   const createTable = createTableRule({
     columnConstraint,
     columnDefinition,
     indexTerm: constraintLexical.indexTerm,
     names,
+    partitionBound,
     tableConstraint,
   });
   const createTableAs = placed(createTableAsRule({ expression, names, query }));
@@ -315,6 +318,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       columnDefinition,
       indexTerm: constraintLexical.indexTerm,
       names,
+      partitionBound,
       tableConstraint,
     },
     createTable,

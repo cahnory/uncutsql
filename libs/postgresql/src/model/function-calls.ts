@@ -39,6 +39,7 @@ export type CallPosition =
   | "generated"
   | "index expression"
   | "index predicate"
+  | "partition bound"
   | "partition key"
   | "trigger condition"
   | "view"

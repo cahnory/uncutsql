@@ -24,6 +24,8 @@ export const forceRowSecurityOption = "postgresql:forceRowSecurity";
 export const inheritsOption = "postgresql:inherits";
 /** The strategy and key of a partitioned table (ADR 0056 Decision 5.7). */
 export const partitionByOption = "postgresql:partitionBy";
+/** The parent and bound of a partition (ADR 0056 Decision 5.7). */
+export const partitionOfOption = "postgresql:partitionOf";
 
 /** The access method and tablespace PostgreSQL uses when none is written. */
 const defaultAccessMethod = "heap";
@@ -78,6 +80,7 @@ export const knownKeys = [
   forceRowSecurityOption,
   inheritsOption,
   partitionByOption,
+  partitionOfOption,
 ] as const;
 
 /**
@@ -333,6 +336,46 @@ export const hasPartitionByShape = (value: SchemaValue | undefined): boolean =>
         (term["opclass"] !== undefined && nonEmpty(term["opclassSchema"] as SchemaValue))),
   );
 
+const isDatumList = (value: SchemaValue | undefined): boolean =>
+  Array.isArray(value) && value.length > 0 && value.every((item) => nonEmpty(item));
+
+/**
+ * Whether `value` has the shape of the `postgresql:partitionOf` option: the name and schema of the
+ * parent and a bound, `"default"`, `{ in }`, `{ from, to }` or `{ modulus, remainder }`.
+ */
+const hasPartitionOfShape = (value: SchemaValue | undefined): boolean => {
+  if (
+    !isRecord(value) ||
+    Object.keys(value).length !== 3 ||
+    !nonEmpty(value["name"] as SchemaValue) ||
+    !nonEmpty(value["schema"] as SchemaValue)
+  ) {
+    return false;
+  }
+  const bound = value["bound"];
+  if (bound === "default") {
+    return true;
+  }
+  if (!isRecord(bound)) {
+    return false;
+  }
+  const keys = Object.keys(bound);
+  return (
+    (keys.length === 1 && keys[0] === "in" && isDatumList(bound["in"])) ||
+    (keys.length === 2 &&
+      isDatumList(bound["from"]) &&
+      isDatumList(bound["to"]) &&
+      (bound["from"] as readonly unknown[]).length ===
+        (bound["to"] as readonly unknown[]).length) ||
+    (keys.length === 2 &&
+      Number.isInteger(bound["modulus"]) &&
+      (bound["modulus"] as number) > 0 &&
+      Number.isInteger(bound["remainder"]) &&
+      (bound["remainder"] as number) >= 0 &&
+      (bound["remainder"] as number) < (bound["modulus"] as number))
+  );
+};
+
 /** Whether `value` has the shape the table property `key` is written with. */
 const hasPropertyShape = (key: string, value: SchemaValue | undefined): boolean => {
   switch (key) {
@@ -359,6 +402,8 @@ const hasPropertyShape = (key: string, value: SchemaValue | undefined): boolean 
       );
     case partitionByOption:
       return hasPartitionByShape(value);
+    case partitionOfOption:
+      return hasPartitionOfShape(value);
     case ownerOption:
       return nonEmpty(value) && !isOwnerWord(value as string);
     case replicaIdentityOption:

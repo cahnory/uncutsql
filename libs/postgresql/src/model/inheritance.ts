@@ -16,7 +16,7 @@ import {
   isLeadingKind,
   storageKind,
 } from "./constraints.ts";
-import { inheritsOption } from "./table-options.ts";
+import { inheritsOption, partitionOfOption } from "./table-options.ts";
 
 /*
  * Table inheritance (ADR 0056 Decision 4): the merge of `CREATE TABLE … INHERITS`, `ALTER TABLE …
@@ -384,6 +384,10 @@ export const mergedWithParents = (
       added.push(checkEntry(name, check.expression, check.notEnforced, check.count));
     } else if (!same(match.constraint!.properties["expression"], check.expression)) {
       return refuse(`constraint ${JSON.stringify(name)} for relation ${label} already exists`);
+    } else if (match.constraint!.properties["noInherit"] === true) {
+      return refuse(
+        `constraint ${JSON.stringify(name)} conflicts with inherited constraint on relation ${label}`,
+      );
     } else {
       replaced.set(
         match.constraint!,
@@ -619,9 +623,20 @@ export const declaredPart = (table: DatabaseTable): DatabaseTable => {
   };
 };
 
-/** `tables` with each child after its parents, the other tables where they were. */
+/** The tables a table must follow in a script: its parents and, for a partition, its partitioned parent. */
+const precedingTables = (table: DatabaseTable): readonly ParentName[] => {
+  const link = table.options?.[partitionOfOption];
+  return isRecord(link) && typeof link["name"] === "string" && typeof link["schema"] === "string"
+    ? [...parentsOf(table), { name: link["name"], schema: link["schema"] }]
+    : parentsOf(table);
+};
+
+/**
+ * `tables` with each child and each partition after its parents, the other tables where they
+ * were.
+ */
 export const parentsFirst = (tables: readonly DatabaseTable[]): readonly DatabaseTable[] => {
-  if (!tables.some((table) => parentsOf(table).length > 0)) {
+  if (!tables.some((table) => precedingTables(table).length > 0)) {
     return tables;
   }
   const byKey = new Map(tables.map((table) => [tableKey(table.identity as TableIdentity), table]));
@@ -632,7 +647,7 @@ export const parentsFirst = (tables: readonly DatabaseTable[]): readonly Databas
       return;
     }
     seen.add(table);
-    for (const parent of parentsOf(table)) {
+    for (const parent of precedingTables(table)) {
       const found = byKey.get(parentKey(parent));
       if (found !== undefined) {
         place(found);

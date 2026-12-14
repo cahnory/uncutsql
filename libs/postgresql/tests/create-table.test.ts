@@ -360,7 +360,6 @@ test("DEFAULT reads a b_expr: it stops before NOT NULL and other predicates", ()
 
 test("each out-of-scope form of CREATE SCHEMA and CREATE TABLE is a parse error naming it", () => {
   const cases: readonly (readonly [string, string])[] = [
-    ["CREATE TABLE c PARTITION OF p FOR VALUES IN (1)", "PARTITION OF"],
     ["CREATE TABLE db.s.t (a int)", "a three-part name"],
     ["CREATE TABLE t (a int REFERENCES db.s.p)", "a three-part name"],
     ["CREATE TABLE t (a int GENERATED ALWAYS AS IDENTITY (AS bigint))", "AS type"],

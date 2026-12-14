@@ -76,6 +76,7 @@ import {
 import { dependsOnOption, includeOption, nullsNotDistinctOption, termColumn } from "./indexes.ts";
 import { childKeys, descendantKeys, withRenamedParent } from "./inheritance.ts";
 import { isDefaultOperatorClass } from "./operator-classes.ts";
+import { partitionKeys, withRenamedPartitionParent } from "./partitions.ts";
 import type { ColumnsOf, Entry } from "./scopes.ts";
 import { canonicalSequenceValues, sequenceProperties } from "./sequences.ts";
 import {
@@ -703,7 +704,11 @@ export const dropTables = (
 ): Refusal | undefined => {
   // An inheritance child needs its parent to go with it (ADR 0056 Decision 4.5): without `CASCADE`
   // each child must be listed; with it every descendant goes, with its own dependents.
-  const named = new Set(listed);
+  // A partitioned table takes its partitions with it, without CASCADE (ADR 0056 Decision 9.2).
+  const withPartitions = (keys: readonly string[]) => [
+    ...new Set([...keys, ...keys.flatMap((key) => partitionKeys(state.relations, key))]),
+  ];
+  const named = new Set(withPartitions(listed));
   for (const key of listed) {
     const child = childKeys(state.relations, key).find((item) => !named.has(item));
     if (child !== undefined && !cascade) {
@@ -713,9 +718,11 @@ export const dropTables = (
       );
     }
   }
-  const keys = cascade
-    ? [...new Set([...listed, ...listed.flatMap((key) => descendantKeys(state.relations, key))])]
-    : listed;
+  const keys = withPartitions(
+    cascade
+      ? [...new Set([...listed, ...listed.flatMap((key) => descendantKeys(state.relations, key))])]
+      : listed,
+  );
   const dropped = new Set(keys);
   const owned: string[] = [];
   const readers: string[] = [];
@@ -1765,7 +1772,11 @@ const carry = (state: Structure, change: RelationChange): Refusal | undefined =>
     schema: change.schema ?? table.identity.schema!,
   };
   const tables = [...state.relations].map(([tableName, item]) => {
-    const rewritten = withRenamedParent(rewriteTable(state, item, table, change), key, parent);
+    const rewritten = withRenamedPartitionParent(
+      withRenamedParent(rewriteTable(state, item, table, change), key, parent),
+      key,
+      parent,
+    );
     return [
       tableName === key ? next : tableName,
       tableName === key ? keepNames(item, rewritten) : rewritten,

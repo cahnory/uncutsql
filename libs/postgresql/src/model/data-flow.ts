@@ -106,6 +106,7 @@ import {
 import type { Descends, NamesOf } from "./derived-tables.ts";
 import { defaultNamespace, relationIdentity } from "./identity.ts";
 import { descendantKeys } from "./inheritance.ts";
+import { partitionKeys } from "./partitions.ts";
 import { partCtes } from "./query-nodes.ts";
 import { createTableInsert } from "./query-result-types.ts";
 import { nextvalDefault } from "./sequences.ts";
@@ -565,7 +566,20 @@ const structureSteps = (
     case "DropTable": {
       const steps = statement.tables.flatMap(({ name, schema }): StructureStep[] => {
         if (temporaryOf(temporaries, schema, name)) {
-          return [{ _tag: "TableDropped", table: { name, schema: temporarySchema } }];
+          // A temporary partitioned table takes its partitions with it.
+          const tables = new Map(
+            [...temporaries.values()].map(
+              (item) => [tableKey(item.table.identity), item.table] as const,
+            ),
+          );
+          const below = partitionKeys(
+            tables,
+            tableKey(relationIdentity(temporarySchema, name)),
+          ).map((item) => tables.get(item)!.name);
+          return [name, ...below].map((dropped): StructureStep => ({
+            _tag: "TableDropped",
+            table: { name: dropped, schema: temporarySchema },
+          }));
         }
         const key = tableKey(relationIdentity(schema, name));
         const table = structure.relations.get(key);
@@ -574,7 +588,11 @@ const structureSteps = (
         }
         // `CASCADE` drops the inheritance descendants too (ADR 0056 Decision 4.5).
         const gone = statement.cascade === true ? descendantKeys(structure.relations, key) : [];
-        return [table, ...gone.map((item) => structure.relations.get(item)!)].map(
+        // A partitioned table takes its partitions with it, without CASCADE (ADR 0056 Decision 9.2).
+        const dropped = [...new Set([key, ...gone])];
+        const partitions = dropped.flatMap((item) => partitionKeys(structure.relations, item));
+        const all = [...new Set([...gone, ...partitions])];
+        return [table, ...all.map((item) => structure.relations.get(item)!)].map(
           (item): StructureStep => ({ _tag: "TableDropped", table: item.identity }),
         );
       });

@@ -60,6 +60,7 @@ import type {
   ExcludeTableConstraint,
   NotNullTableConstraint,
   PrimaryKeyTableConstraint,
+  TableElement,
   TableLike,
   UniqueTableConstraint,
 } from "./codecs/create-table/types.ts";
@@ -283,6 +284,7 @@ import {
   parentsFirst,
   parentsOf,
 } from "./model/inheritance.ts";
+import type { ParentName } from "./model/inheritance.ts";
 import { likeChecks, likeColumns, likeFlags, likeIndexes } from "./model/like.ts";
 import type { LikeCopy, LikeResult } from "./model/like.ts";
 import { dropNamespace } from "./model/namespace-changes.ts";
@@ -298,6 +300,13 @@ import {
   partitionProblem,
 } from "./model/partitioning.ts";
 import type { PartitionProblem } from "./model/partitioning.ts";
+import {
+  mergedWithPartitionParent,
+  partitionBoundModel,
+  partitionKeys,
+  siblingsOf,
+} from "./model/partitions.ts";
+import type { Sibling } from "./model/partitions.ts";
 import { cteQuery } from "./model/query-nodes.ts";
 import {
   createTableInsert,
@@ -322,6 +331,7 @@ import {
   clusterOnOption,
   movedByAll,
   partitionByOption,
+  partitionOfOption,
   replicaIdentityOption,
   tableOptionsOf,
   unloggedOption,
@@ -378,6 +388,11 @@ interface TableHooks {
     item: ExcludeTableConstraint,
     columnTypes: ColumnTypes,
   ) => readonly { readonly code: string; readonly column?: string; readonly message: string }[];
+  /**
+   * The column of the parent that a partition's `name [WITH OPTIONS] …` element names: present
+   * exactly when the table is a partition, whose elements take their types from its parent.
+   */
+  readonly inheritedColumn?: (name: string) => DatabaseColumn | undefined;
   /** What a `LIKE` element copies, or none after its source has been refused. */
   readonly like?: (element: TableLike) => LikeCopy | undefined;
   /** The `Default` constraint with its `nextval` call resolved to a sequence. */
@@ -459,9 +474,52 @@ const tableModel = (
   };
   const label = `table ${identity.schema}.${identity.name}`;
   names(label, [...(statement.schema === undefined ? [] : [statement.schema]), statement.name]);
+  /**
+   * The elements, where a partition's `name [WITH OPTIONS] …` is a column definition of the parent's
+   * type (PostgreSQL refuses a name the parent lacks, a name twice and an identity).
+   */
+  const inherited = new Map<ColumnDefinition, DatabaseColumn>();
+  const elements = statement.elements.flatMap((item): readonly TableElement[] => {
+    if (item._tag !== "ColumnOptions" || hooks.inheritedColumn === undefined) {
+      return [item];
+    }
+    const parentColumn = hooks.inheritedColumn(item.name);
+    if (parentColumn === undefined) {
+      report("UndeclaredColumn", `${label}: column "${item.name}" does not exist`, item.name);
+      return [];
+    }
+    if (
+      statement.elements.findIndex(
+        (other) => other._tag === "ColumnOptions" && other.name === item.name,
+      ) !== statement.elements.indexOf(item)
+    ) {
+      report(
+        "DuplicateColumn",
+        `${label}: column "${item.name}" specified more than once`,
+        item.name,
+      );
+      return [];
+    }
+    if (item.constraints.some((constraint) => constraint._tag === "Identity")) {
+      report(
+        "IncompatibleChange",
+        `${label}: identity columns are not supported on partitions`,
+        item.name,
+      );
+      return [];
+    }
+    const definition: ColumnDefinition = {
+      _tag: "ColumnDefinition",
+      constraints: item.constraints,
+      name: item.name,
+      type: { name: "integer" } as TypeName,
+    };
+    inherited.set(definition, parentColumn);
+    return [definition];
+  });
   /** What each `LIKE` element copies, read before the elements so that its columns are declared. */
   const copies = new Map<TableLike, LikeCopy | undefined>();
-  for (const element of statement.elements) {
+  for (const element of elements) {
     if (element._tag === "Like") {
       copies.set(element, hooks.like?.(element));
     }
@@ -469,16 +527,20 @@ const tableModel = (
   const copiedColumns = [...copies.values()].flatMap((copy) => copy?.columns ?? []);
   /** The names of the columns the table declares, written or copied. */
   const declaredNames = [
-    ...statement.elements.flatMap((item) => (item._tag === "ColumnDefinition" ? [item.name] : [])),
+    ...elements.flatMap((item) => (item._tag === "ColumnDefinition" ? [item.name] : [])),
     ...copiedColumns.map((column) => column.name),
   ];
   /** The type of a declared column, for the operator classes of an `EXCLUDE`. */
   const declaredTypes: ColumnTypes = (name) => {
-    const column = statement.elements.find(
+    const column = elements.find(
       (element) => element._tag === "ColumnDefinition" && element.name === name,
     ) as ColumnDefinition | undefined;
     if (column === undefined) {
       return copiedColumns.find((item) => item.name === name)?.dataType as DataType | undefined;
+    }
+    const fromParent = inherited.get(column);
+    if (fromParent !== undefined) {
+      return fromParent.dataType as unknown as DataType;
     }
     const spelling = serialSpelling(column.type);
     if (spelling !== undefined) {
@@ -491,7 +553,7 @@ const tableModel = (
   const constraints: Constraint[] = [];
   /** The table-level NOT NULL constraints: they join their column's own once all are known. */
   const notNulls: NotNullTableConstraint[] = [];
-  for (const element of statement.elements) {
+  for (const element of elements) {
     if (element._tag === "Like") {
       const copy = copies.get(element);
       if (copy !== undefined) {
@@ -501,7 +563,7 @@ const tableModel = (
       continue;
     }
     if (element._tag === "ColumnOptions") {
-      // A typed table is refused before its elements are read.
+      // A typed table is refused before its elements are read, and a partition's are definitions.
       continue;
     }
     if (element._tag === "NotNull") {
@@ -584,11 +646,14 @@ const tableModel = (
       constraints.push(model);
       continue;
     }
-    const spelling = serialSpelling(element.type);
+    const parentColumn = inherited.get(element);
+    const spelling = parentColumn === undefined ? serialSpelling(element.type) : undefined;
     const dataType =
-      spelling === undefined
-        ? toDataType(element.type as TypeName)
-        : Result.succeed<DataType>({ name: serialTypes[spelling] });
+      parentColumn !== undefined
+        ? Result.succeed(parentColumn.dataType as unknown as DataType)
+        : spelling === undefined
+          ? toDataType(element.type as TypeName)
+          : Result.succeed<DataType>({ name: serialTypes[spelling] });
     if (Result.isFailure(dataType)) {
       report(
         "InvalidDataType",
@@ -601,9 +666,11 @@ const tableModel = (
       report("IncompatibleChange", `Column ${element.name}: ${defined.refusal}`, element.name);
     }
     const columnConstraints: Constraint[] = [
-      ...(element.collation === undefined
-        ? []
-        : [{ kind: collateKind, properties: { collation: element.collation } }]),
+      ...(parentColumn !== undefined
+        ? parentColumn.constraints.filter((item) => item.kind === collateKind)
+        : element.collation === undefined
+          ? []
+          : [{ kind: collateKind, properties: { collation: element.collation } }]),
       ...("entries" in defined ? defined.entries : []),
       ...element.constraints.map((original) => {
         const constraint =
@@ -714,7 +781,17 @@ const tableModel = (
     });
   }
   for (const element of notNulls) {
-    const at = columns.findIndex((column) => column.name === element.column);
+    let at = columns.findIndex((column) => column.name === element.column);
+    const fromParent = at < 0 ? hooks.inheritedColumn?.(element.column) : undefined;
+    if (fromParent !== undefined) {
+      columns.push({
+        constraints: fromParent.constraints.filter((item) => item.kind === collateKind),
+        dataType: fromParent.dataType,
+        key: element.column,
+        name: element.column,
+      });
+      at = columns.length - 1;
+    }
     if (at < 0) {
       report(
         "UndeclaredColumn",
@@ -2232,7 +2309,7 @@ const replay = (
     /** The hooks of a table's model: the replay's checks on the table `identity`, and what `LIKE` needs. */
     const tableHooks = (
       identity: TableIdentity,
-      like: Pick<TableHooks, "like" | "taken"> = {},
+      like: Pick<TableHooks, "inheritedColumn" | "like" | "taken"> = {},
     ): TableHooks => ({
       calls: (position, place, node, column) => calls(identity, position, place, node, column),
       excludeProblems: excludeProblemsOf,
@@ -2301,9 +2378,126 @@ const replay = (
         keyedConstraintProblem({ ...table, options }, copied);
       return refused === undefined ? options : refuse(refused.reason, refused.code, refused.column);
     };
+    /**
+     * The partitioned parent `PARTITION OF` names, or none after reporting why it cannot be one:
+     * it must exist, be partitioned and be as temporary as the partition (ADR 0056 Decisions 5.2
+     * and 5.10, checked natively).
+     */
+    const partitionParent = (
+      identity: TableIdentity,
+      verb: string,
+      written: { readonly name: string; readonly schema?: string },
+      temporary: boolean,
+    ): { readonly name: ParentName; readonly table: DatabaseTable } | undefined => {
+      const parent = relationIdentity(written.schema, written.name);
+      const key = tableKey(parent);
+      const name = JSON.stringify(parent.name);
+      const kept = temporaryOf(temporaries, written.schema, written.name);
+      const stored = kept?.table ?? relations.get(key) ?? externalTable(structure, key);
+      if (stored === undefined) {
+        const refusal = undeclared(structure, key, `${parent.schema}.${parent.name}`);
+        refused(
+          identity,
+          verb,
+          refusal.code === "UndeclaredTable"
+            ? refusal
+            : {
+                code: "WrongObjectKind",
+                reason: `inherited relation ${name} is not a table or foreign table`,
+              },
+        );
+        return undefined;
+      }
+      if (temporary !== (kept !== undefined)) {
+        refused(identity, verb, {
+          code: "IncompatibleChange",
+          reason: temporary
+            ? `cannot create a temporary relation as partition of permanent relation ${name}`
+            : `cannot create a permanent relation as partition of temporary relation ${name}`,
+        });
+        return undefined;
+      }
+      if (!isPartitioned(stored)) {
+        refused(identity, verb, { code: "WrongObjectKind", reason: `${name} is not partitioned` });
+        return undefined;
+      }
+      if (!temporary) {
+        uses.relation(parent);
+      }
+      return {
+        name: { name: parent.name, schema: temporary ? temporarySchema : parent.schema! },
+        table: stored,
+      };
+    };
+    /**
+     * `table`, a new partition, with its bound checked against `siblings` and its columns and
+     * constraints merged with the parent's, or none after reporting why PostgreSQL refuses it.
+     */
+    const partitionedFrom = (
+      identity: TableIdentity,
+      verb: string,
+      partitionOf: NonNullable<CreateTable["partitionOf"]>,
+      table: DatabaseTable,
+      parent: { readonly name: ParentName; readonly table: DatabaseTable },
+      siblings: readonly Sibling[],
+    ): DatabaseTable | undefined => {
+      const bound = partitionBoundModel(
+        parent.table,
+        partitionOf.bound,
+        identity.name,
+        siblings,
+        (expression) =>
+          calls(identity, "partition bound", `a partition bound of ${identity.name}`, expression),
+      );
+      if ("problem" in bound) {
+        report(
+          identity,
+          bound.problem.code,
+          `${verb}: ${bound.problem.reason}`,
+          bound.problem.column,
+        );
+        return undefined;
+      }
+      const merged = mergedWithPartitionParent(table, parent.table, {
+        bound: bound.value,
+        parent: parent.name,
+      });
+      if ("problem" in merged) {
+        refused(identity, verb, merged.problem);
+        return undefined;
+      }
+      return merged.table;
+    };
+    /** The hook that gives a partition's elements the columns of its parent. */
+    const parentColumns = (
+      parent: { readonly table: DatabaseTable } | undefined,
+    ): Pick<TableHooks, "inheritedColumn"> =>
+      parent === undefined
+        ? {}
+        : {
+            inheritedColumn: (name) => parent.table.columns.find((column) => column.name === name),
+          };
+    /** The `postgresql:partitionOf` entry of a merged partition, to put in its options. */
+    const partitionOfEntry = (table: DatabaseTable) =>
+      table.options?.[partitionOfOption] === undefined
+        ? {}
+        : { [partitionOfOption]: table.options[partitionOfOption] };
     const createTable = (statement: CreateTable) => {
       const identity = relationIdentity(statement.schema, statement.name);
       if (refuseTypedTable(statement, identity, `${identity.schema}.${identity.name}`)) {
+        return;
+      }
+      const { partitionOf } = statement;
+      const parent =
+        partitionOf === undefined
+          ? undefined
+          : partitionParent(
+              identity,
+              `CREATE TABLE ${identity.schema}.${identity.name}`,
+              partitionOf.parent,
+              false,
+            );
+      if (partitionOf !== undefined && parent === undefined) {
         return;
       }
       const modelled = tableModel(
@@ -2311,6 +2505,7 @@ const replay = (
         identity,
         (code, message, column) => report(identity, code, message, column),
         tableHooks(identity, {
+          ...parentColumns(parent),
           like: (element) =>
             likeCopy(element, identity, `CREATE TABLE ${identity.schema}.${identity.name}`),
           taken: (name) => relationNameTaken(identity.schema, name),
@@ -2334,6 +2529,22 @@ const replay = (
         );
         return;
       }
+      if (partitionOf !== undefined && parent !== undefined) {
+        // The partition has the columns of its parent, which its own key and constraints read.
+        // IF NOT EXISTS leaves an existing table alone: its bound is not checked against itself.
+        const placed = partitionedFrom(
+          identity,
+          `CREATE TABLE ${identity.schema}.${identity.name}`,
+          partitionOf,
+          table,
+          parent,
+          taken(tableKey(identity)) ? [] : siblingsOf(relations.values(), parent.name),
+        );
+        if (placed === undefined) {
+          return;
+        }
+        table = placed;
+      }
       const options = newTableOptions(
         statement,
         identity,
@@ -2344,7 +2555,7 @@ const replay = (
       if (options === undefined) {
         return;
       }
-      table = { ...table, options };
+      table = { ...table, options: { ...options, ...partitionOfEntry(table) } };
       if (statement.inherits !== undefined) {
         const verb = `CREATE TABLE ${identity.schema}.${identity.name}`;
         const parents = parentTables(identity, verb, statement.inherits);
@@ -2656,8 +2867,12 @@ const replay = (
       }
       const keys = [...new Set(targets.map(tableKey))];
       const readers = [...views.keys()];
-      const descendants =
-        statement.cascade === true ? keys.flatMap((key) => descendantKeys(relations, key)) : [];
+      const descendants = [
+        ...(statement.cascade === true
+          ? keys.flatMap((key) => descendantKeys(relations, key))
+          : []),
+        ...keys.flatMap((key) => partitionKeys(relations, key)),
+      ];
       const refusal = dropTables(structure, keys, statement.cascade === true);
       if (refusal !== undefined) {
         refused(targets[0]!, verb, refusal);
@@ -4369,11 +4584,20 @@ const replay = (
           `Temporary table ${identity.schema}.${identity.name} cannot be in schema ${identity.schema}; PostgreSQL creates it in ${temporarySchema}`,
         );
       }
+      const { partitionOf } = definition;
+      const parent =
+        partitionOf === undefined
+          ? undefined
+          : partitionParent(identity, `CREATE TABLE ${label}`, partitionOf.parent, true);
+      if (partitionOf !== undefined && parent === undefined) {
+        return;
+      }
       const modelled = tableModel(
         definition,
         { name: definition.name, schema: temporarySchema },
         (code, message, column) => report(identity, code, message, column),
         tableHooks(identity, {
+          ...parentColumns(parent),
           like: (element) =>
             likeCopy(
               element,
@@ -4401,7 +4625,27 @@ const replay = (
         }
       }
       const copied = modelled.likes.flatMap((item) => item.indexes.map(({ index }) => index));
-      const options = newTableOptions(definition, identity, label, modelled.table, copied);
+      let named = modelled.table;
+      if (partitionOf !== undefined && parent !== undefined) {
+        const placed = partitionedFrom(
+          identity,
+          `CREATE TABLE ${label}`,
+          partitionOf,
+          named,
+          parent,
+          temporaries.has(definition.name)
+            ? []
+            : siblingsOf(
+                [...temporaries.values()].map((item) => item.table),
+                parent.name,
+              ),
+        );
+        if (placed === undefined) {
+          return;
+        }
+        named = placed;
+      }
+      const options = newTableOptions(definition, identity, label, named, copied);
       if (options === undefined) {
         return;
       }
@@ -4412,10 +4656,10 @@ const replay = (
           `Temporary table ${label}: INHERITS of a temporary table is not supported yet`,
         );
       }
-      const table = {
-        ...modelled.table,
+      const table: DatabaseTable = {
+        ...named,
         ...(copied.length === 0 ? {} : { indexes: copied }),
-        options,
+        options: { ...options, ...partitionOfEntry(named) },
       };
       if (foreignKeyReferences(table).length) {
         report(
@@ -4448,7 +4692,18 @@ const replay = (
         dropTable({ ...statement, tables: rest });
       }
       if (diagnostics.length === reported) {
-        temporary.forEach((item) => temporaries.delete(item.name));
+        // A partitioned table takes its partitions with it, without CASCADE.
+        const tables = new Map(
+          [...temporaries.values()].map(
+            (item) => [tableKey(item.table.identity), item.table] as const,
+          ),
+        );
+        for (const item of temporary) {
+          partitionKeys(tables, tableKey(relationIdentity(temporarySchema, item.name))).forEach(
+            (key) => temporaries.delete(tables.get(key)!.name),
+          );
+          temporaries.delete(item.name);
+        }
       }
     };
     /** What the data statements read and write, told at the end of the replay. */
@@ -5475,10 +5730,11 @@ export const fromDatabaseSchema = (
           ...functionComments(item),
         ]),
     );
+    const tablesByKey = new Map(tables.map((table) => [tableKey(table.identity), table] as const));
     const tableGroups = yield* Effect.forEach(tables, (table) =>
       Effect.map(
         Effect.all([
-          tableStatements(table, declared, serials),
+          tableStatements(table, declared, serials, tablesByKey),
           tablePropertyStatements(table),
           tableAdditions(table),
           indexPropertyStatements(table),

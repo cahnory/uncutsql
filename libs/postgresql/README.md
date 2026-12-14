@@ -75,8 +75,21 @@ To apply those migrations, also install
   `SET LOGGED`, storage parameters, `CLUSTER ON`, `NO INHERIT` constraints). `generate` writes a
   new partitioned table with its key in `CREATE TABLE`; a changed strategy or key, or a table that
   becomes partitioned or stops being, is refused with `UnsupportedTableOption`, naming the table
-  and the property `postgresql:partitionBy`. Partitions (`PARTITION OF`, `ATTACH PARTITION`) and
-  the indexes of partitioned tables are not supported yet.
+  and the property `postgresql:partitionBy`. `ATTACH PARTITION` and the indexes of partitioned
+  tables are not supported yet.
+- **Partitions**: `CREATE [TEMP | UNLOGGED] TABLE name PARTITION OF parent [(column WITH OPTIONS …,
+  constraint, …)] FOR VALUES IN (…) | FROM (…) TO (…) | WITH (MODULUS m, REMAINDER r) | DEFAULT`,
+  with the trailing clauses and `PARTITION BY` for a sub-partition; a temporary partition needs a
+  temporary parent. A partition has its parent's columns, `NOT NULL` and `CHECK` constraints.
+  PostgreSQL's checks are mirrored with its messages: a parent that is missing or not partitioned,
+  a bound of another strategy, a datum that does not fit the key column, an empty or unordered
+  range, hash moduli that do not divide each other, a second `DEFAULT`, and a partition that
+  overlaps another (a bound that is not a literal, or a key of another type than integer, text or
+  boolean, is not compared). `DROP TABLE` of a partitioned table drops its partitions. For now the
+  indexes, keys, foreign keys and triggers that PostgreSQL copies from the parent are not modelled,
+  `ALTER TABLE` on a partitioned table does not reach its partitions, and `generate` refuses a
+  schema that holds a partition with `UnsupportedTableOption`, naming the property
+  `postgresql:partitionOf`.
 - **`CREATE TABLE … LIKE source [{ INCLUDING | EXCLUDING } option …]`**, anywhere among the columns
   and constraints, with every option (`COMMENTS`, `COMPRESSION`, `CONSTRAINTS`, `DEFAULTS`,
   `GENERATED`, `IDENTITY`, `INDEXES`, `STATISTICS`, `STORAGE`, `ALL`). The copy is what PostgreSQL

@@ -540,7 +540,7 @@ const writtenByGenerate = new Set([
 type Row = { readonly [key: string]: unknown };
 
 /** The inheritance rows that a replayed model implies, as the catalog snapshot reports them. */
-const expectedRows = (model: DatabaseSchema) => {
+export const expectedRows = (model: DatabaseSchema) => {
   const inherits: Row[] = [];
   const columns = new Map<string, Row>();
   const constraints = new Map<string, Row>();
@@ -586,7 +586,7 @@ const expectedRows = (model: DatabaseSchema) => {
 };
 
 /** The inheritance facts of the catalog snapshot, in the shape of `expectedRows`. */
-const facts = (snapshot: Awaited<ReturnType<typeof catalogSnapshot>>) => ({
+export const facts = (snapshot: Awaited<ReturnType<typeof catalogSnapshot>>) => ({
   columns: new Map(
     (snapshot.columns as readonly Row[]).map((row) => [
       `${row["schema"]}.${row["relation"]}.${row["name"]}`,

@@ -161,6 +161,17 @@ const queries = {
     JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE ${userSchema("n.nspname")}
     ORDER BY 1, 2`,
+  // The partitions: the parent and the bound as PostgreSQL deparses it (ADR 0056 Decision 5.7).
+  partitions: `
+    SELECT n.nspname AS schema, c.relname AS "table", pn.nspname AS "parentSchema",
+      p.relname AS parent, pg_get_expr(c.relpartbound, c.oid) AS bound
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    JOIN pg_inherits i ON i.inhrelid = c.oid
+    JOIN pg_class p ON p.oid = i.inhparent
+    JOIN pg_namespace pn ON pn.oid = p.relnamespace
+    WHERE c.relispartition AND c.relkind IN ('r', 'p') AND ${userSchema("n.nspname")}
+    ORDER BY 1, 2`,
   relations: `
     SELECT n.nspname AS schema, c.relname AS name, c.relkind AS kind,
       c.relpersistence AS persistence

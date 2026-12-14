@@ -10,8 +10,10 @@ import type { AlterTable, AlterTableStatementAction } from "../codecs/alter-tabl
 import type {
   ColumnConstraint,
   ColumnDefinition,
+  ColumnOptions,
   CreateTable,
   TableConstraint,
+  TableElement,
 } from "../codecs/create-table/types.ts";
 import type { Statement } from "../codecs/schema.ts";
 import type { SerialSpelling, SerialTypeName, TypeName } from "../codecs/type-name.ts";
@@ -31,11 +33,13 @@ import type { DataTypeError } from "./data-type.ts";
 import { dependsOnOption, indexSyntax, statisticsOption, withoutAlterOptions } from "./indexes.ts";
 import { declaredPart, parentsOf } from "./inheritance.ts";
 import { partitionBySyntax } from "./partitioning.ts";
+import { partitionDeclaredPart, partitionLinkOf, partitionOfSyntax } from "./partitions.ts";
 import { serialColumnKey } from "./serial.ts";
 import type { SerialColumns } from "./serial.ts";
 import {
   isTableOption,
   partitionByOption,
+  partitionOfOption,
   propertyActionsOf,
   storageParameterOf,
   tableClauses,
@@ -56,8 +60,11 @@ const needsAlter = (item: Constraint): boolean =>
  * constraint that is not valid, every table constraint (so that they read back in order), and the
  * NOT NULL constraints that are not valid.
  */
-const splitTable = (whole: DatabaseTable) => {
-  const table = declaredPart(whole);
+const splitTable = (whole: DatabaseTable, parent?: DatabaseTable) => {
+  const table =
+    partitionLinkOf(whole) === undefined
+      ? declaredPart(whole)
+      : partitionDeclaredPart(whole, parent);
   const constraints = Array.isArray(table.constraints) ? table.constraints : [];
   const first = constraints.findIndex(needsAlter);
   const columns = Array.isArray(table.columns) ? table.columns : [];
@@ -156,6 +163,7 @@ export const tableSyntax = (
   table: DatabaseTable,
   declared: ReadonlySet<string>,
   serials: SerialColumns | undefined = undefined,
+  byKey: ReadonlyMap<string, DatabaseTable> | undefined = undefined,
 ): Effect.Effect<CreateTable, EncodeError> =>
   Effect.gen(function* () {
     const identity = isRecord(table.identity) ? table.identity : undefined;
@@ -180,7 +188,11 @@ export const tableSyntax = (
         `Table ${identity.schema}.${identity.name} has options unsupported by PostgreSQL`,
       );
     }
-    const { now } = splitTable(table);
+    const link = partitionLinkOf(table);
+    const { now } = splitTable(
+      table,
+      link === undefined ? undefined : byKey?.get(tableKey(link.parent)),
+    );
     const keyed = primaryKeyColumns(table) ?? [];
     for (const column of now.columns ?? []) {
       // `CREATE TABLE` refuses it, and `ALTER CONSTRAINT … NO INHERIT` is not written yet.
@@ -195,9 +207,23 @@ export const tableSyntax = (
         );
       }
     }
-    const columns = yield* Effect.forEach(now.columns ?? [], (column) =>
+    const defined = yield* Effect.forEach(now.columns ?? [], (column) =>
       columnSyntax(column, serials?.columns.get(serialColumnKey(tableKey(identity), column.name))),
     );
+    // A partition has the columns of its parent: what it declares is written as column options.
+    const columns: readonly TableElement[] =
+      link === undefined
+        ? defined
+        : defined.map(({ constraints, name }): ColumnOptions => ({
+            _tag: "ColumnOptions",
+            constraints,
+            name,
+            withOptions: true,
+          }));
+    const partitionOf =
+      table.options[partitionOfOption] === undefined
+        ? undefined
+        : yield* partitionOfSyntax(`Table ${identity.schema}.${identity.name}`, link);
     const constraints: TableConstraint[] = yield* Effect.forEach(
       now.constraints ?? [],
       tableConstraintSyntax,
@@ -219,6 +245,7 @@ export const tableSyntax = (
       name: table.name,
       ...(parameters === undefined ? {} : { parameters: parameters.map(storageParameterOf) }),
       ...(partitionBy === undefined ? {} : { partitionBy }),
+      ...(partitionOf === undefined ? {} : { partitionOf }),
       schema: identity.schema,
       ...(tablespace === undefined ? {} : { tablespace }),
       ...(unlogged === undefined ? {} : { unlogged }),
@@ -345,9 +372,10 @@ export const tableStatements = (
   table: DatabaseTable,
   declared: ReadonlySet<string>,
   serials: SerialColumns | undefined = undefined,
+  byKey: ReadonlyMap<string, DatabaseTable> | undefined = undefined,
 ): Effect.Effect<readonly Statement[], EncodeError> =>
   Effect.gen(function* () {
-    const created = yield* tableSyntax(table, declared, serials);
+    const created = yield* tableSyntax(table, declared, serials, byKey);
     if (table.indexes !== undefined && !Array.isArray(table.indexes)) {
       return yield* refuse(`Table ${created.schema}.${created.name} has malformed indexes`);
     }

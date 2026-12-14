@@ -1530,8 +1530,14 @@ const closers = [")", "));", ");", ";"];
 /** Tried after `(` or `,`: `FOREIGN KEY (` in `CREATE TABLE`, then in `ALTER TABLE ADD`. */
 const listTails = [...closers, ") REFERENCES uncutsql_target);", ") REFERENCES uncutsql_target;"];
 const setDefaultTail = " SET DEFAULT 0;";
-/** Tried after a word or `.`: `CREATE INDEX … ON`, `ALTER TABLE` and `ALTER TABLE t ALTER`. */
-const wordTails = [...closers, " (uncutsql_target);", " ADD CHECK (true);", setDefaultTail];
+/** Tried after a word or `.`: `CREATE INDEX … ON`, `ALTER TABLE`, `ALTER TABLE t ALTER` and `PARTITION OF`. */
+const wordTails = [
+  ...closers,
+  " (uncutsql_target);",
+  " ADD CHECK (true);",
+  setDefaultTail,
+  " DEFAULT;",
+];
 /** Tried too in a `MERGE`, which is not complete before its first `WHEN` action. */
 const mergeTails = [
   " USING uncutsql_target ON TRUE WHEN MATCHED THEN DELETE;",
