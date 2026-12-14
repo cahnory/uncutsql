@@ -94,12 +94,82 @@ test("a change of strategy or key stays UnsupportedTableOption", () => {
   );
 });
 
-test("an index that PostgreSQL clones onto a new partition is refused until partitioned indexes", () => {
+// Partitioned indexes (ADR 0056 Decision 6.6, PGT-08-11). Native execution: the
+// `partition-index-*` and `partition-primary-key` fixtures of `tests/native.test.ts`.
+const two = `${parent}; ${child("c1", "1")}; ${child("c2", "2")}`;
+
+test("an index with derived partition index names is one CREATE INDEX on the parent", () => {
+  const { script } = succeeded(two, `${two}; CREATE INDEX p_b ON p (b)`);
+  assert.ok(script.includes("CREATE INDEX p_b ON public.p (b);"), script);
+  assert.ok(!script.includes("ONLY") && !script.includes("ATTACH"), script);
+});
+
+test("partition indexes with other names are ON ONLY, one CREATE INDEX each and ATTACH", () => {
+  const { script } = succeeded(
+    two,
+    `${two}; CREATE INDEX p_b ON ONLY p (b); CREATE INDEX x1 ON c1 (b); CREATE INDEX x2 ON c2 (b);
+     ALTER INDEX p_b ATTACH PARTITION x1; ALTER INDEX p_b ATTACH PARTITION x2`,
+  );
+  assert.ok(script.includes("CREATE INDEX p_b ON ONLY public.p (b);"), script);
+  assert.ok(script.includes("CREATE INDEX x1 ON public.c1 (b);"), script);
+  assert.ok(script.includes("ALTER INDEX public.p_b ATTACH PARTITION public.x2;"), script);
+  assert.ok(script.indexOf("CREATE INDEX x2") < script.indexOf("ATTACH PARTITION public.x1"));
+});
+
+test("a kept partition index that becomes attached is ATTACH PARTITION alone", () => {
+  const before = `${two}; CREATE INDEX p_b ON ONLY p (b); CREATE INDEX x1 ON c1 (b)`;
+  const { script } = succeeded(before, `${before}; ALTER INDEX p_b ATTACH PARTITION x1`);
+  assert.ok(script.includes("ALTER INDEX public.p_b ATTACH PARTITION public.x1;"), script);
+  assert.ok(!script.includes("CREATE INDEX") && !script.includes("DROP INDEX"), script);
+});
+
+test("a dropped parent index drops its partition indexes with one DROP INDEX", () => {
+  const { script } = succeeded(`${two}; CREATE INDEX p_b ON p (b)`, two);
+  assert.equal(script.match(/DROP INDEX/g)?.length, 1, script);
+  assert.ok(script.includes("DROP INDEX public.p_b;"), script);
+});
+
+test("a rebuilt parent index is rebuilt through the parent", () => {
+  const { script } = succeeded(
+    `${two}; CREATE INDEX p_b ON p (b)`,
+    `${two}; CREATE INDEX p_b ON p (b DESC)`,
+  );
+  assert.ok(script.includes("DROP INDEX public.p_b;"), script);
+  assert.ok(script.includes("CREATE INDEX p_b ON public.p (b DESC);"), script);
+  assert.equal(script.match(/CREATE INDEX/g)?.length, 1, script);
+});
+
+test("a new partition of an indexed parent is left to PARTITION OF", () => {
+  const indexed = `${two}; CREATE INDEX p_b ON p (b)`;
+  const { script } = succeeded(indexed, `${indexed}; ${child("c3", "3")}`);
+  assert.ok(script.includes("CREATE TABLE public.c3 PARTITION OF public.p"), script);
+  assert.ok(!script.includes("CREATE INDEX") && !script.includes("ATTACH"), script);
+});
+
+test("an attached index cannot be dropped or detached alone", () => {
+  const attached = `${two}; CREATE INDEX p_b ON ONLY p (b); CREATE INDEX x1 ON c1 (b); ALTER INDEX p_b ATTACH PARTITION x1`;
+  assert.deepEqual(codesOf(attached, `${two}; CREATE INDEX p_b ON ONLY p (b)`), [
+    "UnsupportedTableOption",
+  ]);
   assert.deepEqual(
-    codesOf(
-      `${parent}; CREATE INDEX p_b ON p (b); ${child("c1", "1")}`,
-      `${parent}; CREATE INDEX p_b ON p (b); ${child("c1", "1")}; ${child("c2", "2")}`,
-    ),
+    codesOf(attached, `${two}; CREATE INDEX p_b ON ONLY p (b); CREATE INDEX x1 ON c1 (b)`),
     ["UnsupportedTableOption"],
   );
+});
+
+test("a rebound partition keeps its indexes: DETACH and ATTACH only", () => {
+  const indexed = `${parent}; CREATE INDEX p_b ON p (b); `;
+  const { script } = succeeded(`${indexed}${child("c1", "1")}`, `${indexed}${child("c1", "1, 5")}`);
+  assert.ok(script.includes("DETACH PARTITION public.c1;"), script);
+  assert.ok(script.includes("ATTACH PARTITION public.c1 FOR VALUES IN (1, 5);"), script);
+  assert.ok(!script.includes("INDEX"), script);
+});
+
+test("a primary key added to a partitioned table is written on the parent only", () => {
+  const { script } = succeeded(
+    `${parent}; ${child("c1", "1")}`,
+    `${parent.replace("b text", "b text, PRIMARY KEY (a)")}; ${child("c1", "1")}`,
+  );
+  assert.ok(script.includes("ALTER TABLE public.p ADD CONSTRAINT p_pkey PRIMARY KEY (a)"), script);
+  assert.ok(!script.includes("c1_pkey"), script);
 });

@@ -4,6 +4,7 @@ import { schemaValueEqual } from "@uncutsql/core";
 import type {
   Constraint,
   DatabaseColumn,
+  DatabaseIndex,
   DatabaseSchema,
   DatabaseTable,
   MigrationProcedure,
@@ -24,7 +25,7 @@ import {
 } from "../model/inheritance.ts";
 import type { ParentName } from "../model/inheritance.ts";
 import { inheritedOnly } from "../model/inheritance.ts";
-import { attachedToOf } from "../model/partition-indexes.ts";
+import { attachedToOf, withAttachedTo } from "../model/partition-indexes.ts";
 import { partitionLinkOf, partitionOfSyntax, withoutMarks } from "../model/partitions.ts";
 import type { PartitionLink } from "../model/partitions.ts";
 import { inheritsOption, partitionOfOption } from "../model/table-options.ts";
@@ -67,13 +68,6 @@ const qualified = (identity: TableIdentity) => ({
 const label = (identity: TableIdentity): string => `${schemaOf(identity)}.${identity.name}`;
 
 const keyOf = (identity: TableIdentity): string => resolvedTableKey(identity);
-
-/** The interim refusal of an index that PostgreSQL clones onto a partition (PGT-08-11). */
-const indexCloneDiagnostic = (table: DatabaseTable): MigrationDiagnostic => ({
-  code: "UnsupportedTableOption",
-  message: `Table ${label(table.identity)}: the indexes that PostgreSQL clones onto partitions are not generated yet (partitioned indexes wait for a later task); write the migration with CREATE INDEX on the partitioned table`,
-  table: qualified(table.identity),
-});
 
 const withoutParents = (table: DatabaseTable): DatabaseTable => ({
   ...table,
@@ -314,6 +308,37 @@ const ownPartition = (table: DatabaseTable, inherited: boolean): DatabaseTable =
 };
 
 /**
+ * The indexes of a partition that is detached and attached again (ADR 0056 Decision 6.6): between
+ * the two statements they are the table's own, so none is attached. `ATTACH` adopts the ones that
+ * equal its parent's and builds the others itself, so an attached index that the table does not
+ * have is not written.
+ */
+const detachedIndexes = (
+  next: DatabaseTable,
+  old: DatabaseTable,
+): readonly [DatabaseTable, DatabaseTable] => {
+  const held = new Set((old.indexes ?? []).map((item) => item.name));
+  const own = (items: readonly DatabaseIndex[]) =>
+    items.map((item) => withAttachedTo(item, undefined));
+  return [
+    withIndexes(
+      next,
+      (next.indexes ?? []).filter(
+        (item) => attachedToOf(item) === undefined || held.has(item.name),
+      ),
+      own,
+    ),
+    withIndexes(old, old.indexes ?? [], own),
+  ];
+};
+
+const withIndexes = (
+  table: DatabaseTable,
+  indexes: readonly DatabaseIndex[],
+  map: (items: readonly DatabaseIndex[]) => readonly DatabaseIndex[],
+): DatabaseTable => (table.indexes === undefined ? table : { ...table, indexes: map(indexes) });
+
+/**
  * `source` on the columns of `target`: the columns of a partition are its parent's, so the
  * parent's additions, removals, renames and type changes are not the partition's changes. A
  * column keeps what the partition declares of it.
@@ -422,13 +447,6 @@ export const planInheritance = (
 
   for (const table of after.tables) {
     const key = keyOf(table.identity);
-    if (
-      created.has(key) &&
-      partitionLinkOf(table) !== undefined &&
-      (table.indexes ?? []).some((item) => attachedToOf(item) !== undefined)
-    ) {
-      diagnostics.push(indexCloneDiagnostic(table));
-    }
     if (inheritanceOf(table)) {
       targets.set(
         key,
@@ -466,21 +484,14 @@ export const planInheritance = (
         linkAfter !== undefined &&
         renamedKey(linkBefore.parent) === parentKey(linkAfter.parent) &&
         schemaValueEqual(linkBefore.bound, linkAfter.bound);
-      const attached = ownPartition(next, !same);
-      const own = ownPartition(table, !same);
+      const [attached, own] = same
+        ? [ownPartition(next, false), ownPartition(table, false)]
+        : detachedIndexes(ownPartition(next, true), ownPartition(table, true));
       const detached = same ? withColumnsOf(own, attached, procedures, next) : own;
       sources.set(key, detached);
       targets.set(keyOf(next.identity), attached);
       if (!same) {
         relinked.add(keyOf(next.identity));
-      }
-      if (
-        (table.indexes ?? [])
-          .concat(next.indexes ?? [])
-          .some((item) => attachedToOf(item) !== undefined) &&
-        !sameValue(table.indexes ?? [], next.indexes ?? [])
-      ) {
-        diagnostics.push(indexCloneDiagnostic(next));
       }
       if (same) {
         continue;

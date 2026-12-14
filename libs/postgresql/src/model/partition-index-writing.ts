@@ -45,6 +45,53 @@ const include = (index: DatabaseIndex): readonly string[] => {
   return Array.isArray(value) ? (value as readonly string[]) : [];
 };
 
+/** The names of what is not attached to an index: what is there before PostgreSQL derives one. */
+const standingNames = (tables: readonly DatabaseTable[]): ReadonlySet<string> =>
+  new Set(
+    tables.flatMap((table) => [
+      tableKey(table.identity),
+      ...(table.indexes ?? []).flatMap((index) =>
+        attachedToOf(index) === undefined
+          ? [tableKey(relationIdentity(table.identity.schema, index.name))]
+          : [],
+      ),
+      ...tableConstraintNames(table).map((item) =>
+        tableKey(relationIdentity(table.identity.schema, item.name)),
+      ),
+    ]),
+  );
+
+/**
+ * Whether `index` of the partition `child` has the name PostgreSQL gives the clone of its parent
+ * index when it creates or attaches the partition (`generate` leaves such an index to PostgreSQL).
+ */
+export const hasDerivedName = (
+  tables: readonly DatabaseTable[],
+  child: DatabaseTable,
+  index: DatabaseIndex,
+): boolean => {
+  const attached = attachedToOf(index);
+  const parent = tables
+    .flatMap((table) => (table.indexes ?? []).map((item) => ({ item, table })))
+    .find(
+      ({ item, table }) =>
+        item.name === attached?.name && table.identity.schema === attached.schema,
+    );
+  if (parent === undefined) {
+    return false;
+  }
+  const standing = standingNames(tables);
+  return (
+    index.name ===
+    derivedIndexName(
+      child.name,
+      parent.item.terms as unknown as readonly { readonly expression: Expression }[],
+      include(parent.item),
+      (taken) => standing.has(tableKey(relationIdentity(child.identity.schema, taken))),
+    )
+  );
+};
+
 /** The writing of every index of `tables`, by `writingKey`. */
 export const indexWritings = (
   tables: readonly DatabaseTable[],
@@ -65,20 +112,7 @@ export const indexWritings = (
         ),
       ),
     );
-    // The names of what is not attached to an index: what is there before PostgreSQL derives one.
-    const standing = new Set(
-      tables.flatMap((table) => [
-        tableKey(table.identity),
-        ...(table.indexes ?? []).flatMap((index) =>
-          attachedToOf(index) === undefined
-            ? [tableKey(relationIdentity(table.identity.schema, index.name))]
-            : [],
-        ),
-        ...tableConstraintNames(table).map((item) =>
-          tableKey(relationIdentity(table.identity.schema, item.name)),
-        ),
-      ]),
-    );
+    const standing = standingNames(tables);
     /** Whether `CREATE INDEX` on the partitioned table `key` builds `parent` and what is attached. */
     const buildsAll = (key: string, parent: DatabaseIndex): boolean => {
       const table = relations.get(key)!;

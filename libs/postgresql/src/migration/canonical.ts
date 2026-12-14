@@ -26,7 +26,7 @@ import { extensionStatements, orderExtensions } from "../model/extensions/declar
 import { externalStatements } from "../model/externals.ts";
 import { functionSyntax } from "../model/functions.ts";
 import { defaultNamespace } from "../model/identity.ts";
-import { concurrentlyOption, includeOption } from "../model/indexes.ts";
+import { attachedToOption, concurrentlyOption, includeOption } from "../model/indexes.ts";
 import { namespaceStatement } from "../model/namespaces.ts";
 import {
   alterSequenceSyntax,
@@ -627,9 +627,20 @@ const liveOptions = (index: DatabaseIndex): NonNullable<DatabaseIndex["options"]
  */
 export const sameIndexDefinition = (left: DatabaseIndex, right: DatabaseIndex): boolean =>
   schemaValueEqual(
-    { options: liveOptions(left), terms: left.terms, unique: left.unique, where: left.where },
-    { options: liveOptions(right), terms: right.terms, unique: right.unique, where: right.where },
+    { options: definitionOptions(left), terms: left.terms, unique: left.unique, where: left.where },
+    {
+      options: definitionOptions(right),
+      terms: right.terms,
+      unique: right.unique,
+      where: right.where,
+    },
   );
+
+/** The live options without the attachment to a parent index, which is not part of the definition. */
+const definitionOptions = (index: DatabaseIndex): NonNullable<DatabaseIndex["options"]> => {
+  const { [attachedToOption]: _attached, ...options } = liveOptions(index);
+  return options;
+};
 
 // ---------------------------------------------------------------------------
 // Canonical model (ADR 0004 Decision 5, "Live introspection", item 1).

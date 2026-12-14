@@ -84,16 +84,15 @@ To apply those migrations, also install
   a bound of another strategy, a datum that does not fit the key column, an empty or unordered
   range, hash moduli that do not divide each other, a second `DEFAULT`, and a partition that
   overlaps another (a bound that is not a literal, or a key of another type than integer, text or
-  boolean, is not compared). `DROP TABLE` of a partitioned table drops its partitions. For now
-  `generate` refuses a schema that holds a partition with `UnsupportedTableOption`, naming the
-  property `postgresql:partitionOf`.
+  boolean, is not compared). `DROP TABLE` of a partitioned table drops its partitions. `generate` writes partitions as
+  described in [Partitions](#partitions).
 - **`ALTER TABLE [IF EXISTS] [ONLY] parent ATTACH PARTITION table { FOR VALUES … | DEFAULT }`**
   and **`DETACH PARTITION table [CONCURRENTLY | FINALIZE]`**, each alone in its statement. `ATTACH`
   checks the table's columns and constraints against the parent's and the bound as PostgreSQL does,
   with its messages, and costs a check scan of the table and of the `DEFAULT` partition. `DETACH`
   makes the columns and constraints the table's own; `CONCURRENTLY` also leaves the partition
-  constraint as a `CHECK`. The rows are not checked against the bound. `generate` refuses a partition,
-  as above, and the driver refusal of `CONCURRENTLY` and `FINALIZE` comes with the driver support.
+  constraint as a `CHECK`. The rows are not checked against the bound. The driver refuses `CONCURRENTLY` and
+  `FINALIZE` before running, naming the statement.
 - **Partitioned indexes and keys**: `CREATE INDEX` on a partitioned table builds an index on every
   partition, named as PostgreSQL names it, and attaches it; `CREATE INDEX … ON ONLY` builds the
   parent index alone, and `ALTER INDEX parent ATTACH PARTITION index` attaches a partition's index
@@ -105,7 +104,7 @@ To apply those migrations, also install
   `CREATE INDEX CONCURRENTLY` on a partitioned table, an `ATTACH PARTITION` of an index that does
   not match or is attached already, `DROP INDEX` of an attached index, `SET (…)` on a partitioned
   index, `DROP CONSTRAINT` of a clone. Attaching the index of a constraint to a plain index is
-  refused with `NotModelledYet`. `generate` refuses a partition, as above.
+  refused with `NotModelledYet`. `generate` writes them as described in [Partitions](#partitions).
 - **Foreign keys and triggers on partitions**: a foreign key of a partitioned table is cloned onto
   each partition, with the parent's name, and a foreign key that references a partitioned table gets
   one constraint per referenced partition, as PostgreSQL 18 creates them; an equal foreign key of an
@@ -512,7 +511,7 @@ Limits:
 
 **Not supported yet** (rejected with a message naming the form): domains, composite, range and table
 row types and other user-defined types,
-event triggers, indexes on materialized views, partitions and the indexes of partitioned tables,
+event triggers, indexes on materialized views,
 unlogged tables, other forms of temporary tables (see **Session and data statements** above),
 function languages other than `sql` and `plpgsql`,
 `VARIADIC` and polymorphic arguments, row types in functions, `CREATE PROCEDURE`,
@@ -928,6 +927,43 @@ keyword alone generates a migration with an empty transaction.
     drops or recreates, or an extension it drops;
   - a foreign key added by the migration could depend on the unique index being dropped;
   - the migration creates another table, view, index or constraint with the index's name.
+
+### Partitions
+
+A partitioned table is `PARTITION BY RANGE | LIST | HASH`; a partition is `CREATE TABLE … PARTITION OF`
+with its bound, or an existing table attached with `ALTER TABLE … ATTACH PARTITION` and released with
+`DETACH PARTITION` (see **What you can write**). A partition gets its columns, `NOT NULL` and `CHECK`
+constraints, indexes, keys, foreign keys and row triggers from its parent, as in PostgreSQL 18. A read
+of a partitioned table reads every partition, and a write goes to each leaf partition for the fit and
+cost checks.
+
+`generate` writes:
+
+- a new partitioned table with its key, and a new partition with `PARTITION OF` after its parent,
+  with only what it declares itself: what the parent gives is not repeated;
+- a change to the parent (a column, a `CHECK`, a key) on the parent only, where PostgreSQL carries
+  it to the partitions;
+- a changed bound or parent, a regular table that becomes a partition and the reverse, as `DETACH
+  PARTITION` then `ATTACH PARTITION … FOR VALUES …`, with a `RowsMayFail` warning: PostgreSQL scans
+  the table (and the parent's `DEFAULT` partition) and the migration fails if a row is outside the
+  bound;
+- a new index on a partitioned table as one `CREATE INDEX … ON parent` when every partition index has
+  the name PostgreSQL gives it; otherwise `CREATE INDEX … ON ONLY parent`, a `CREATE INDEX` for each
+  partition index and `ALTER INDEX parent ATTACH PARTITION index`. A kept partition index that
+  becomes attached is attached; a dropped or rebuilt parent index is dropped and built through the
+  parent, which takes its partition indexes with it. A key constraint of a partitioned table is
+  written on the parent, never on its partitions.
+
+`generate` refuses, with `UnsupportedTableOption`, a changed partition strategy or key (`postgresql:partitionBy`), a
+table that becomes partitioned or stops being, an attached index that the migration drops or detaches
+while its parent stays (PostgreSQL cannot), and an index on a new partition that is attached to a
+parent index under a name other than the one PostgreSQL gives. A column order that `ATTACH` cannot
+give is `UnsupportedColumnPosition`.
+
+Known limits: a partition bound that is not a literal (a function call or an expression) is kept as
+written and is not checked against other bounds, and the driver reads the constant PostgreSQL
+computed, so such a bound shows as changed after `inspect`; replay has no pending-detach
+state, so `DETACH … FINALIZE` is checked as a detach of an attached partition, and the driver refuses it and `CONCURRENTLY`.
 
 ### Enum migrations
 

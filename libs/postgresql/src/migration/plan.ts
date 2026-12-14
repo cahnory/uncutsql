@@ -3,7 +3,7 @@ import { Data } from "effect";
 import { tableKey } from "@uncutsql/core";
 import type { TableIdentity } from "@uncutsql/core";
 
-import type { AlterIndex, AlterIndexDependsOn } from "../codecs/alter-index.ts";
+import type { AlterIndex, AlterIndexAttach, AlterIndexDependsOn } from "../codecs/alter-index.ts";
 import type {
   AlterTableAlterConstraint,
   AlterTableAttachPartition,
@@ -117,7 +117,10 @@ export type MigrationOperation =
   | { readonly _tag: "CreateIndex"; readonly definition: NamedCreateIndex }
   | { readonly _tag: "DropIndex"; readonly concurrently?: true; readonly index: TableIdentity }
   /** A change of index properties (ADR 0056 Decision 2.4), written by the codec of `ALTER INDEX`. */
-  | { readonly _tag: "AlterIndex"; readonly statement: AlterIndex | AlterIndexDependsOn }
+  | {
+      readonly _tag: "AlterIndex";
+      readonly statement: AlterIndex | AlterIndexAttach | AlterIndexDependsOn;
+    }
   /** `CREATE [CONSTRAINT] TRIGGER`, never `OR REPLACE` (ADR 0027 Decision 4). */
   | { readonly _tag: "CreateTrigger"; readonly definition: CreateTrigger }
   /** Never `IF EXISTS` or `CASCADE`. */

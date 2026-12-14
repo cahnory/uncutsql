@@ -53,9 +53,19 @@ import {
   typeSyntax,
 } from "../model/functions.ts";
 import { defaultNamespace, predefinedNamespaces, predefinedOption } from "../model/identity.ts";
-import { includeOption, indexSyntax, termColumn, withoutAlterOptions } from "../model/indexes.ts";
+import {
+  attachedToOption,
+  includeOption,
+  indexSyntax,
+  termColumn,
+  withoutAlterOptions,
+} from "../model/indexes.ts";
 import { parentsFirst } from "../model/inheritance.ts";
 import { functionText } from "../model/labels.ts";
+import { hasDerivedName, indexWritings, writingKey } from "../model/partition-index-writing.ts";
+import type { IndexWriting } from "../model/partition-index-writing.ts";
+import { attachedToOf } from "../model/partition-indexes.ts";
+import { isPartitioned } from "../model/partitioning.ts";
 import { defaultSyntax, integerLimits, sequenceSyntax } from "../model/sequences.ts";
 import {
   knownKeys,
@@ -130,6 +140,8 @@ import {
   tableConstraintNames,
   uniqueName,
 } from "./names.ts";
+import { attachOperation } from "./partition-indexes.ts";
+import type { AttachedCreate } from "./partition-indexes.ts";
 import {
   afterRenames,
   fillSubjects,
@@ -1263,6 +1275,15 @@ export const lowerMigration = (
       inheritance === undefined ? logical : { ...logical, procedures: inheritance.procedures };
     const original = inheritance?.before ?? originalModel;
     const after = inheritance?.after ?? afterModel;
+    // How the indexes of partitioned tables are written (ADR 0056 Decision 6.6).
+    const writings = afterModel.tables.some(isPartitioned)
+      ? yield* indexWritings(afterModel.tables)
+      : new Map<string, IndexWriting>();
+    const writingOf = (table: DatabaseTable, index: DatabaseIndex): IndexWriting =>
+      writings.get(writingKey(table, index)) ?? { mode: "plain" };
+    /** The new indexes (`schema.name`), and the new indexes that are attached to another one. */
+    const newIndexNames = new Set<string>();
+    const attachedCreates: AttachedCreate[] = [];
     // ADR 0047 Decision 2: a removal or a type change answered `migrate` splits the plan around a
     // fill, and so does a down that re-creates what up removed (Decision 6). Carried statements need
     // the fill too (ADR 0050 Decision 1).
@@ -2797,12 +2818,24 @@ export const lowerMigration = (
       const createIndex = (index: DatabaseIndex) =>
         Effect.gen(function* () {
           createdIndexes.add(indexSlot(newId, index.name));
+          newIndexNames.add(`${newId.schema}.${index.name}`);
+          const definition = yield* indexSyntax(
+            withoutAlterOptions(index),
+            newId.schema!,
+            newId.name,
+          );
           const operation = {
             _tag: "CreateIndex" as const,
-            definition: yield* indexSyntax(withoutAlterOptions(index), newId.schema!, newId.name),
+            definition:
+              writingOf(afterTable, index).mode === "only"
+                ? { ...definition, only: true as const }
+                : definition,
           };
           indexCreates.push(operation);
           createdIndexInfo.set(operation, { index, operation, table: newId });
+          if (attachedToOf(index) !== undefined) {
+            attachedCreates.push({ index, operation, schema: newId.schema!, table: afterTable });
+          }
           // Its statistics targets and dependencies follow, once it exists.
           for (const statement of indexAlterations(
             newId.schema!,
@@ -2813,6 +2846,21 @@ export const lowerMigration = (
             indexAlters.push({ _tag: "AlterIndex", statement });
           }
         });
+      /** A kept index that becomes attached is attached (PostgreSQL has no statement to detach one). */
+      const attachmentChange = (old: DatabaseIndex, next: DatabaseIndex) => {
+        const [was, will] = [attachedToOf(old), attachedToOf(next)];
+        if (was?.name === will?.name && was?.schema === will?.schema) {
+          return;
+        }
+        if (was !== undefined || will === undefined) {
+          report(
+            "UnsupportedTableOption",
+            `Index ${newId.schema}.${next.name} ${will === undefined ? "stops being" : "changes what it is"} attached to ${was?.schema}.${was?.name}, which PostgreSQL cannot do in place (property ${attachedToOption}); drop and create the index`,
+          );
+          return;
+        }
+        indexAlters.push(attachOperation(will, newId.schema!, next.name));
+      };
       /** Indexes that only `ALTER INDEX` changes, unless a later rebuild drops them. */
       const alteredIndexes: { readonly after: DatabaseIndex; readonly before: DatabaseIndex }[] =
         [];
@@ -2824,6 +2872,7 @@ export const lowerMigration = (
           if (current !== undefined && sameIndexDefinition(current, change.after)) {
             // A change of the opt-in alone has no statement, but the plan records it.
             optInChanged ||= optedIn(change.before) !== optedIn(change.after);
+            attachmentChange(change.before, change.after);
             continue;
           }
           if (
@@ -2835,6 +2884,7 @@ export const lowerMigration = (
           ) {
             // Only parameters, tablespace, statistics or dependencies differ: no rebuild.
             optInChanged ||= optedIn(change.before) !== optedIn(change.after);
+            attachmentChange(change.before, change.after);
             alteredIndexes.push({ after: change.after, before: current });
             continue;
           }
@@ -3658,6 +3708,42 @@ export const lowerMigration = (
         }
       }
     }
+    // ADR 0056 Decision 6.6: an index that PostgreSQL builds or drops with its parent is not written.
+    for (const { index, operation, schema, table } of attachedCreates) {
+      const parent = attachedToOf(index)!;
+      const derived =
+        newIndexNames.has(`${parent.schema}.${parent.name}`) &&
+        writingOf(table, index).mode === "derived";
+      if (derived) {
+        indexCreates.splice(indexCreates.indexOf(operation), 1);
+        createdIndexInfo.delete(operation);
+      } else {
+        indexAlters.push(attachOperation(parent, schema, index.name));
+      }
+    }
+    const droppedNames = new Set(
+      indexDrops.map((operation) =>
+        operation._tag === "DropIndex" ? `${operation.index.schema}.${operation.index.name}` : "",
+      ),
+    );
+    const keptDrops = indexDrops.filter((operation) => {
+      const info = droppedIndexInfo.get(operation);
+      const parent = info === undefined ? undefined : attachedToOf(info.index);
+      if (info === undefined || parent === undefined) {
+        return true;
+      }
+      if (droppedNames.has(`${parent.schema}.${parent.name}`)) {
+        droppedIndexInfo.delete(operation);
+        return false;
+      }
+      diagnostics.push({
+        code: "UnsupportedTableOption",
+        message: `Index ${info.table.schema}.${info.index.name} is attached to ${parent.schema}.${parent.name}, which stays: PostgreSQL cannot drop an index that is attached to another one; drop the parent index`,
+        table: info.table,
+      });
+      return true;
+    });
+    indexDrops.splice(0, indexDrops.length, ...keptDrops);
     // ADR 0030 Decision 3: which index steps of phases 4 and 12 run after COMMIT.
     const steps = yield* indexSteps({
       after,
@@ -4224,16 +4310,43 @@ export const lowerMigration = (
       const identity = qualified(table.identity);
       for (const index of table.indexes ?? []) {
         // A new table is empty and invisible until COMMIT: its indexes are built here.
+        const writing = writingOf(table, index);
+        const attached = attachedToOf(index);
+        if (attached !== undefined) {
+          const parentIsNew = newIndexNames.has(`${attached.schema}.${attached.name}`);
+          if (
+            parentIsNew
+              ? writing.mode === "derived"
+              : hasDerivedName(afterModel.tables, table, index)
+          ) {
+            // PostgreSQL builds it: with the parent index, or with `PARTITION OF`.
+            continue;
+          }
+          if (!parentIsNew) {
+            diagnostics.push({
+              code: "UnsupportedTableOption",
+              message: `Index ${identity.schema}.${index.name} is attached to ${attached.schema}.${attached.name}, but PostgreSQL names the index it builds on a new partition differently; name it as PostgreSQL does or write the migration by hand`,
+              table: identity,
+            });
+            continue;
+          }
+        }
+        const definition = yield* indexSyntax(
+          withoutAlterOptions(index),
+          identity.schema!,
+          identity.name,
+        );
+        newIndexNames.add(`${identity.schema}.${index.name}`);
         operations.push(
           inTransaction({
             _tag: "CreateIndex",
-            definition: yield* indexSyntax(
-              withoutAlterOptions(index),
-              identity.schema!,
-              identity.name,
-            ),
+            definition:
+              writing.mode === "only" ? { ...definition, only: true as const } : definition,
           }),
         );
+        if (attached !== undefined) {
+          indexAlters.push(attachOperation(attached, identity.schema!, index.name));
+        }
       }
       // The statistics targets and dependencies of its indexes and keys, once they exist.
       for (const statement of yield* indexPropertyStatements(table)) {
