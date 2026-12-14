@@ -3,7 +3,7 @@ import { Effect } from "effect";
 
 import type { Brand } from "@uncutsql/typescript";
 
-import { advisoryLock, connect, database, run } from "../src/index.ts";
+import { advisoryLock, connect, connectEffect, database, run } from "../src/index.ts";
 import type { GraphExecutor, ParamsOf, ResultOf } from "../src/index.ts";
 import { schema as bigintSchema } from "./generated/schema-bigint.ts";
 import { schema } from "./generated/schema.ts";
@@ -320,7 +320,7 @@ run(anyDialect, portableLike);
 database(schema, { targets: ["postgresql"] });
 
 // A database bound to an executor runs its definitions, and those of databases that target its dialect.
-const app = connect(db, executor);
+const app = connectEffect(db, executor);
 const connected = app.run(app.query({ u: { from: "users", select: { id: "id" } } }));
 assertType<Equal<Effect.Success<typeof connected>, { u: { id: number }[] }>>();
 app.run(like, { postId: 1 });
@@ -331,8 +331,8 @@ app.run(like, {});
 const inTransaction = app.transaction(app.run(like, { postId: 1 }));
 assertType<Equal<Effect.Success<typeof inTransaction>, { likes: number }[]>>();
 // @ts-expect-error an executor of a dialect the database does not target
-connect(db, postgresql);
-const both = connect(portable, anyDialect);
+connectEffect(db, postgresql);
+const both = connectEffect(portable, anyDialect);
 both.run(portableLike);
 // @ts-expect-error a definition that targets SQLite alone, on an executor that may be PostgreSQL
 both.run(like, { postId: 1 });
@@ -351,6 +351,30 @@ postgresql.transaction(unit, { mode: "immediate" });
 both.transaction(unit, { mode: "immediate" });
 // @ts-expect-error an isolation of one target only
 both.transaction(unit, { isolation: "repeatable read" });
+
+// `connect` gives Promises, with the same checks; a transaction is a callback given a handle.
+const promised = connect(db, executor);
+const ran = promised.run(promised.query({ u: { from: "users", select: { id: "id" } } }));
+assertType<Equal<typeof ran, Promise<{ u: { id: number }[] }>>>();
+// @ts-expect-error a missing param
+promised.run(like, {});
+const committed = promised.transaction(
+  async (tx) => {
+    const rows = await tx.run(like, { postId: 1 });
+    await tx.transaction(async (savepoint) => savepoint.run(like, { postId: 2 }));
+    // @ts-expect-error advisory locks are PostgreSQL's
+    tx.advisoryLock(1n);
+    return rows;
+  },
+  { mode: "immediate" },
+);
+assertType<Equal<typeof committed, Promise<{ likes: number }[]>>>();
+// @ts-expect-error an option of PostgreSQL, on SQLite
+promised.transaction(async () => 1, { readOnly: true });
+// @ts-expect-error an executor of a dialect the database does not target
+connect(db, postgresql);
+const pgDb = database({ ...schema, dialect: "postgresql" });
+connect(pgDb, postgresql).transaction(async (tx) => tx.advisoryLock([1, 2], { onLocked: "skip" }));
 
 // Locks leave the result as it is; advisory locks are PostgreSQL's.
 const locked = db.query({

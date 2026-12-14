@@ -2,9 +2,10 @@ export type { CreateRow, Expr, GraphIssue, Location, Mutation, NodeExpr, Query }
 export type { ParamType } from "./check.ts";
 export type { Shape, Statement } from "./compile.ts";
 export { checkMutation, checkQuery } from "./define.ts";
-export { connect, database, run } from "./database.ts";
+export { connect, connectEffect } from "./connect.ts";
+export type { Connected, ConnectedEffect, Transaction } from "./connect.ts";
+export { database, run } from "./database.ts";
 export type {
-  Connected,
   Database,
   DatabaseOptions,
   GraphMutation,

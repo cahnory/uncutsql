@@ -268,15 +268,15 @@ export const database = <const DB extends GraphSchema, Targets extends SqlDialec
 };
 
 // No params: the argument may be left out. A dynamic definition's params are only known at runtime.
-type ParamsArgument<P> = keyof P extends never
+export type ParamsArgument<P> = keyof P extends never
   ? [params?: P]
   : string extends keyof P
     ? [params?: P]
     : [params: P];
 
-type Definition = GraphMutation<unknown, unknown> | GraphQuery<unknown, unknown>;
+export type Definition = GraphMutation<unknown, unknown> | GraphQuery<unknown, unknown>;
 
-type RunError = GraphCheckError | GraphDecodeError | GraphExecutionError | GraphParamError;
+export type RunError = GraphCheckError | GraphDecodeError | GraphExecutionError | GraphParamError;
 
 /** Runs a query, or a mutation in one transaction, on an executor of a dialect it targets. */
 export const run = <D extends Definition>(
@@ -291,43 +291,3 @@ export const run = <D extends Definition>(
         definition.checked as CheckedMutation,
         (params ?? {}) as Readonly<Record<string, unknown>>,
       )) as Effect.Effect<ResultOf<D>, RunError>;
-
-// A definition of another database runs only if it targets every dialect the executor may be of.
-type RunsOn<D, Targets extends SqlDialect> = [Targets] extends [TargetsOf<D>]
-  ? unknown
-  : { readonly targets: `✗ the definition does not target ${Exclude<Targets, TargetsOf<D>>}` };
-
-// What `connect` needs of a database. Not `Database<...>`: checking a database against it is deep.
-type Bound = { readonly targets: readonly SqlDialect[] };
-
-/** A database bound to a connection: definitions are written and run from one handle. */
-export type Connected<G extends Bound> = G & {
-  readonly executor: GraphExecutor<G["targets"][number]>;
-  /** Runs a query, or a mutation in one transaction. */
-  readonly run: <D extends Definition>(
-    definition: D & RunsOn<D, G["targets"][number]>,
-    ...[params]: ParamsArgument<ParamsOf<D>>
-  ) => Effect.Effect<ResultOf<D>, RunError>;
-  /**
-   * Runs `body` in a transaction of the executor (see `GraphExecutor["transaction"]`), with the
-   * options of every dialect the database targets.
-   */
-  readonly transaction: GraphExecutor<G["targets"][number]>["transaction"];
-};
-
-/**
- * Binds a database to an executor of a dialect it targets. The definitions stay values: they run on
- * any other executor of their targets with `run`.
- */
-export const connect = <G extends Bound>(
-  db: G,
-  executor: GraphExecutor<G["targets"][number]>,
-): Connected<G> =>
-  ({
-    ...db,
-    executor,
-    // The result and params types are the definition's: `Connected["run"]` states them.
-    run: (definition: Definition, ...params: [never]) =>
-      run<Definition>(executor, definition, ...params),
-    transaction: executor.transaction,
-  }) as Connected<G>;

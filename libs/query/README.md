@@ -8,8 +8,6 @@ write them and that compile to one SQL statement per read (SQLite and PostgreSQL
 ```ts
 import { DatabaseSync } from "node:sqlite";
 
-import { Effect } from "effect";
-
 import { connect, database, sqliteExecutor } from "@uncutsql/query";
 
 import { schema } from "./graph-schema.ts"; // generated from the SQL, see below
@@ -40,7 +38,7 @@ const feed = db.query({
 // ParamsOf<typeof feed>: { minLikes: number; skip: number }
 
 const app = connect(db, sqliteExecutor(new DatabaseSync("app.db")));
-const result = await Effect.runPromise(app.run(feed, { minLikes: 10, skip: 0 }));
+const result = await app.run(feed, { minLikes: 10, skip: 0 });
 ```
 
 A mistake is reported where it is written, with what to write instead:
@@ -86,8 +84,14 @@ read instead of coming back wrong.
 ## Definitions, executors and dialects
 
 A definition is a value, bound to no connection: write it in a module, check it and compile it
-without a database. `run(executor, definition, params)` runs it on any executor;
-`connect(db, executor)` binds a database to one, for `app.run(definition, params)`.
+without a database. `connect(db, executor)` binds a database to an executor:
+`await app.run(definition, params)` resolves with the result, and a failure rejects with the
+library's error (`GraphCheckError`, `GraphParamError`, `GraphExecutionError`, `GraphDecodeError`).
+
+The library is written with [Effect](https://effect.website). `connectEffect(db, executor)` gives
+the same handle with Effects instead of Promises, to compose in an Effect program, and
+`run(executor, definition, params)` runs a definition on any executor as an Effect. The two names
+differ on purpose: awaiting an Effect gives the Effect back, without running anything.
 
 The schema records the dialect it is replayed from, and its definitions run only on an executor of
 that dialect: running a SQLite schema on PostgreSQL is refused by the types, and by `run`.
@@ -142,6 +146,23 @@ db.mutation({
 A mutation runs in one transaction. Several definitions share one with `transaction`:
 
 ```ts
+await app.transaction(async (tx) => {
+  await tx.run(unlike, { postId: from });
+  await tx.run(like, { postId: to });
+});
+```
+
+It commits when the body resolves and rolls back when it rejects, with its rejection. What runs
+through `tx` takes part in it; what runs through `app` does not, and on one connection it waits for
+the transaction to end, so inside the body, run through `tx`. The transaction ends once the body
+and what it started through `tx` have settled; a `tx` kept after that runs nothing.
+`tx.transaction(body)` is a savepoint: its rejection undoes only its own writes, and a mutation
+inside a transaction is one too.
+
+With Effect, the body is an Effect and the transaction follows its fiber, without a handle:
+
+```ts
+const app = connectEffect(db, executor);
 const move = app.transaction(
   Effect.gen(function* () {
     yield* app.run(unlike, { postId: from });
@@ -151,9 +172,8 @@ const move = app.transaction(
 ```
 
 It commits when the body succeeds and rolls back when it fails or is interrupted.
-`executor.transaction(body)` does the same without `connect`. What runs on the executor from the
-body's fibers takes part in it. A transaction inside another is a savepoint: its failure undoes
-only its own writes, and a mutation inside a transaction is one too.
+`executor.transaction(body)` does the same without `connectEffect`. What runs on the executor from
+the body's fibers takes part in it, and a transaction inside another is a savepoint.
 
 The options are those of the executor's dialect. On a portable database, only those every target has
 are offered:
@@ -169,10 +189,10 @@ PostgreSQL may then refuse the commit (`40001`): the application retries. Only t
 transaction takes options. Inside another, a transaction is a savepoint, and options there are
 refused.
 
-An executor is one connection (`sqliteExecutor`, `postgresqlExecutor` with a client). Other
-fibers wait for its transaction to end, so they never read its writes before the commit.
+An executor is one connection (`sqliteExecutor`, `postgresqlExecutor` with a client). What runs
+outside its transaction waits for it to end, so they never read its writes before the commit.
 `postgresqlPoolExecutor(pool)` takes a `pg` pool instead. Each transaction holds a client of its
-own until it ends, and other fibers run beside it on other clients. `graphExecutor(dialect,
+own until it ends, and what runs outside it runs beside it on other clients. `graphExecutor(dialect,
 statement)` adapts any other driver as one connection.
 
 A node locks the rows it reads until the transaction ends:
@@ -193,7 +213,7 @@ const nextJob = db.query({
 
 PostgreSQL locks the node's rows (`FOR UPDATE OF ... SKIP LOCKED`). SQLite has no row locks, so it
 takes the database's write lock, which covers every row. A query that locks runs in a
-transaction. On PostgreSQL, `advisoryLock(executor, key, { onLocked, shared })` locks a key of the
-application's until the transaction ends.
+transaction. On PostgreSQL, `tx.advisoryLock(key, { onLocked, shared })` locks a key of the
+application's until the transaction ends (`advisoryLock(executor, key, options)` with Effect).
 
 See [DEVELOPMENT.md](DEVELOPMENT.md) for the grammar, its rules and what v1 leaves out.

@@ -8,6 +8,7 @@ import { sqliteExecutor } from "../src/index.ts";
 import { graphOf, sqliteSql } from "./fixtures.ts";
 import { locks } from "./locks.ts";
 import { portability, portabilitySeed, portabilitySql } from "./portability.ts";
+import { promises } from "./promises.ts";
 import { scenario, seedSql } from "./scenarios.ts";
 import { transactions } from "./transactions.ts";
 
@@ -30,6 +31,13 @@ test("runs transactions on SQLite", async () => {
   database.exec(sqliteSql);
   database.exec(seedSql);
   await transactions(sqliteExecutor(database), graphOf("sqlite", sqliteSql));
+});
+
+test("runs and transactions as Promises on SQLite", async () => {
+  const database = new DatabaseSync(":memory:");
+  database.exec(sqliteSql);
+  database.exec(seedSql);
+  await promises(sqliteExecutor(database), graphOf("sqlite", sqliteSql));
 });
 
 test("locks on SQLite: the database's write lock, between two connections", async () => {

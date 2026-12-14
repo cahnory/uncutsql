@@ -4,7 +4,15 @@ import { test } from "node:test";
 
 import { Effect, Result } from "effect";
 
-import { connect, database, postgresqlExecutor, run, sqliteExecutor } from "../src/index.ts";
+import {
+  connect,
+  connectEffect,
+  database,
+  GraphCheckError,
+  postgresqlExecutor,
+  run,
+  sqliteExecutor,
+} from "../src/index.ts";
 import type { GraphExecutor } from "../src/index.ts";
 import { sqliteSql } from "./fixtures.ts";
 import { schema } from "./generated/schema.ts";
@@ -52,11 +60,21 @@ test("a dynamic definition is checked at runtime: issues come back, nothing is t
 });
 
 test("a database bound to an executor runs its definitions", async () => {
-  const app = connect(db, open());
+  const app = connectEffect(db, open());
   const users = app.query({
     u: { from: "users", limit: 1, orderBy: [{ asc: "id" }], select: { id: "id" } },
   });
   assert.deepEqual(await Effect.runPromise(app.run(users)), { u: [{ id: 1 }] });
+});
+
+test("connect gives Promises: a result, or the library's error itself", async () => {
+  const app = connect(db, open());
+  const users = app.query({
+    u: { from: "users", limit: 1, orderBy: [{ asc: "id" }], select: { id: "id" } },
+  });
+  assert.deepEqual(await app.run(users), { u: [{ id: 1 }] });
+  const query = app.dynamicQuery({ p: { from: "posts", select: { x: "nope" } } });
+  await assert.rejects(app.run(query), GraphCheckError);
 });
 
 test("a definition runs only on an executor of a dialect it targets", async () => {

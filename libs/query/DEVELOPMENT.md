@@ -19,6 +19,7 @@ SQLite and PostgreSQL.
 | `src/execute.ts`       | Executors, transactions, param checks, decoding, mutation runs.                                        |
 | `src/typing/*.ts`      | The types: `read.ts` (walk, typing, mirror, results), `write.ts` (mutations), `params.ts`.             |
 | `src/database.ts`      | `database(schema)` and `run`.                                                                          |
+| `src/connect.ts`       | `connect` (Promises) and `connectEffect` (Effects): a database bound to an executor.                   |
 
 ## Grammar
 
@@ -179,7 +180,15 @@ failure is kept. A commit that fails fails the transaction. `advisoryLock(execut
 PostgreSQL advisory lock for the transaction (`pg_[try_]advisory_xact_lock[_shared]`); only the
 transaction-scoped ones: a session lock would stay with a pool's client after the transaction. The options are typed by the
 executor's dialect (`TransactionOptions<D>`, the common ones for several), and checked again when
-the transaction opens: only known values reach the `BEGIN`. A create writes one row at a time (`INSERT ... RETURNING *`):
+the transaction opens: only known values reach the `BEGIN`.
+
+`connect` runs the same Effects and turns them into Promises: a failure rejects with the error
+itself (`Cause.squash`), not a wrapper. A Promise body has no fiber to carry the transaction across
+its awaits, so it gets a handle, `tx`, that holds the transaction's context, captured when the body
+starts: what runs through it is provided that context. The body is an `Effect.promise` (a rejection
+is a defect, which rolls back and comes out as the rejection). The transaction commits only once the
+runs started through `tx` have settled, awaited or not: none can reach a connection after its
+`COMMIT`, or a pool's client after it is released. After that, `tx` refuses to run. A create writes one row at a time (`INSERT ... RETURNING *`):
 nested rows get their foreign key from the returned row, and `..` reads it. Upserts are
 `ON CONFLICT ... DO UPDATE / DO NOTHING`. Update and delete use `RETURNING`; the `select` of a
 create or an update reads the written rows back by their first key, with the read grammar.
@@ -223,7 +232,7 @@ take one; none is counted here.
 The schema records the dialect it is replayed by (`GraphSchema.dialect`), and an executor its own
 (`GraphExecutor<"sqlite">`). A database's targets are the schema's dialect, or those named with
 `database(schema, { targets })`, which must include it. They travel in the type of each definition
-(`TargetsOf`) and in `checked.targets`: `run` and `connect` take only an executor of a target, in
+(`TargetsOf`) and in `checked.targets`: `run`, `connect` and `connectEffect` take only an executor of a target, in
 the types and at runtime. A definition stays a value, bound to no connection: the dialect is fixed
 when the schema is generated, the connection when the definition runs.
 
@@ -270,7 +279,9 @@ for runs the same way.
   the native test uses the shared embedded server (`UNCUTSQL_POSTGRES=off` skips it).
 - `portability.ts`: the parts of the grammar each database would run its own way give the same
   results on both (from `sqlite.test.ts` and `postgresql.native.test.ts`).
-- `api.test.ts`: `database(schema)`, `run` and `connect`, typed and dynamic; the targets.
+- `api.test.ts`: `database(schema)`, `run` and `connectEffect`, typed and dynamic; the targets.
+- `transactions.ts`, `locks.ts`, `promises.ts`: transactions, locks, and `connect`'s Promises (from
+  `sqlite.test.ts` and `postgresql.native.test.ts`).
 
 ## To optimize
 
@@ -282,8 +293,7 @@ for runs the same way.
 ## Left out of v1
 
 - Several steps in one mutation, a read that feeds a write (`INSERT ... SELECT`, `$step` targets).
-- `~old` in the `select` of an update (needs PostgreSQL 18 `RETURNING old.*`), locks, protection
-  against write skew.
+- `~old` in the `select` of an update (needs PostgreSQL 18 `RETURNING old.*`).
 - Nested writes in an update, creation through a `one` relation, `onConflict` on nested rows.
 - A node without `select` as a field.
 - `groupBy`, `having`, `distinct`: aggregates over relations cover the common needs; they wait for
