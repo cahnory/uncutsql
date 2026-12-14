@@ -335,9 +335,9 @@ assertType<
 catalog.mutation({
   create: "articles",
   values: {
-    author: { email: { param: "email" }, name: { param: "name" } },
     // @ts-expect-error filled from the row of 'author'
     account_id: 1,
+    author: { email: { param: "email" }, name: { param: "name" } },
     title: { param: "title" },
   },
 });
