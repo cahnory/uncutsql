@@ -63,19 +63,19 @@ Decided 2026-12-12 (Claude, under the user's delegation for the PostgreSQL roadm
 
 ## Milestones
 
-| ID     | Owner             | Depends on     | Deliverable                                                                         | Relative effort | Status         |
-| ------ | ----------------- | -------------- | ----------------------------------------------------------------------------------- | --------------- | -------------- |
-| PGE-01 | Docs              | —              | ADR 0057 accepted, speed budget, tables roadmap hand-over checked                   | Low             | ✅ Done        |
-| PGE-02 | PostgreSQL        | PGE-01         | Type names and built-in column types                                                | Medium          | 🔄 In progress |
-| PGE-03 | Core / PostgreSQL | PGE-02         | Type objects in core; composite and shell types; typed tables; setup function forms | High            | ⏳ Pending     |
-| PGE-04 | PostgreSQL        | PGE-01         | Lexical structure and literals                                                      | Medium          | ⏳ Pending     |
-| PGE-05 | PostgreSQL        | PGE-02, PGE-04 | Built-in catalog and the typing helper                                              | High            | ⏳ Pending     |
-| PGE-06 | PostgreSQL        | PGE-03, PGE-05 | Value expressions, operators and special-syntax functions                           | High            | ⏳ Pending     |
-| PGE-07 | PostgreSQL        | PGE-06         | SQL/JSON and XML                                                                    | Medium–high     | ⏳ Pending     |
-| PGE-08 | Core / PostgreSQL | PGE-03, PGE-05 | Enum, range and base types; `ALTER TYPE` and `DROP TYPE`                            | High            | ⏳ Pending     |
-| PGE-09 | Core / PostgreSQL | PGE-03, PGE-05 | Domains                                                                             | High            | ⏳ Pending     |
-| PGE-10 | PostgreSQL        | PGE-03         | Collations                                                                          | Medium          | ⏳ Pending     |
-| PGE-11 | Harness / all     | PGE-02..10     | Rejection probes, 100%, documentation, release                                      | Medium          | ⏳ Pending     |
+| ID     | Owner             | Depends on     | Deliverable                                                                         | Relative effort | Status     |
+| ------ | ----------------- | -------------- | ----------------------------------------------------------------------------------- | --------------- | ---------- |
+| PGE-01 | Docs              | —              | ADR 0057 accepted, speed budget, tables roadmap hand-over checked                   | Low             | ✅ Done    |
+| PGE-02 | PostgreSQL        | PGE-01         | Type names and built-in column types                                                | Medium          | ✅ Done    |
+| PGE-03 | Core / PostgreSQL | PGE-02         | Type objects in core; composite and shell types; typed tables; setup function forms | High            | ⏳ Pending |
+| PGE-04 | PostgreSQL        | PGE-01         | Lexical structure and literals                                                      | Medium          | ⏳ Pending |
+| PGE-05 | PostgreSQL        | PGE-02, PGE-04 | Built-in catalog and the typing helper                                              | High            | ⏳ Pending |
+| PGE-06 | PostgreSQL        | PGE-03, PGE-05 | Value expressions, operators and special-syntax functions                           | High            | ⏳ Pending |
+| PGE-07 | PostgreSQL        | PGE-06         | SQL/JSON and XML                                                                    | Medium–high     | ⏳ Pending |
+| PGE-08 | Core / PostgreSQL | PGE-03, PGE-05 | Enum, range and base types; `ALTER TYPE` and `DROP TYPE`                            | High            | ⏳ Pending |
+| PGE-09 | Core / PostgreSQL | PGE-03, PGE-05 | Domains                                                                             | High            | ⏳ Pending |
+| PGE-10 | PostgreSQL        | PGE-03         | Collations                                                                          | Medium          | ⏳ Pending |
+| PGE-11 | Harness / all     | PGE-02..10     | Rejection probes, 100%, documentation, release                                      | Medium          | ⏳ Pending |
 
 ```mermaid
 flowchart TD
@@ -91,8 +91,7 @@ flowchart TD
     E7 & E8 & E9 & E10 --> E11[PGE-11 Rejection probes, 100%, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class E1 done
-    class E2 active
+    class E1,E2 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -123,9 +122,9 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] Pseudo-types refused as column types with PostgreSQL's message (`InvalidDataType`); `%TYPE` read by the codec where PostgreSQL accepts it (Decision 4.3).
 - [x] Model values with `format_type` names (Decision 4.4); `fromDatabaseSchema`, `canonicalDatabaseSchema` and the native catalog snapshot cover each type.
 - [x] Value domains, and assignment and explicit cast failures, per type, recorded in `libs/postgresql/DEVELOPMENT.md` and checked natively (Decisions 3.5, 4.5). Codegen and the Zod generator map each type. Types `pg` returns as strings are labelled texts (`string`); `interval`, `oid`, `point` and `circle` stay `anything`. Table in `DEVELOPMENT.md`, Type names; `tests/native/value-failures.ts`.
-- [ ] `generate`: a column of a new type is created, retyped and dropped as other columns are; type-change guards use the cast table of PGE-05 when it lands, and refuse with `UnsupportedTypeChange` until then.
+- [x] `generate`: a column of a new type is created, retyped and dropped as other columns are; type-change guards use the cast table of PGE-05 when it lands, and refuse with `UnsupportedTypeChange` until then.
 
-**Status (2026-12-14):** type names, pseudo-type refusal, `%TYPE`, the model, value domains and cast failures done (PGE-02-2, PGE-02-3; see DEVELOPMENT.md, Type names); guards pending. Planning decisions D1 to D9 recorded in ADR 0057 (row constructor and function bodies at PGE-03, `$n` subscripts at PGE-04, one cast table, collations before ranges and domains).
+**Status (2026-12-14):** done. Type names, pseudo-type refusal, `%TYPE`, the model, value domains, cast failures and `generate` (eleven `types-*` migration fixtures, applied natively; unknown-cast retypes refused as `UnsupportedTypeChange` until PGE-05-3) are in place; see DEVELOPMENT.md, Type names. Planning decisions D1 to D9 recorded in ADR 0057 (row constructor and function bodies at PGE-03, `$n` subscripts at PGE-04, one cast table, collations before ranges and domains).
 
 **Acceptance:** the coverage report shows `Data types` covered and modelled. Migration fixtures with a column of each type family, up and down, applied natively.
 **Depends on:** PGE-01

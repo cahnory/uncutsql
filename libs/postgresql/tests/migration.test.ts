@@ -835,6 +835,29 @@ test("text to integer produces no migration SQL", () => {
   );
 });
 
+test("a retype involving a new type without a known cast is refused, naming column and types", () => {
+  // Interim rule until PGE-05-3 derives the cast table from the catalog.
+  for (const [source, target] of [
+    ["money", "numeric"],
+    ["integer", "xid8"],
+    ["inet", "text"],
+  ] as const) {
+    const before = modelOf(`CREATE TABLE t (v ${source});`);
+    const after = modelOf(`CREATE TABLE t (v ${target});`);
+    const result = Effect.runSync(Effect.result(script(upMigration(before, after), before, after)));
+    assert.ok(Result.isFailure(result), source);
+    assert.ok(result.failure instanceof MigrationPlanError);
+    assert.deepEqual(
+      result.failure.diagnostics.map(({ code }) => code),
+      ["UnsupportedTypeChange"],
+    );
+    assert.match(
+      result.failure.diagnostics[0]!.message,
+      new RegExp(`Column v of public\\.t: .*${source}.*${target}`),
+    );
+  }
+});
+
 for (const [base, fallback, invalid] of [
   [
     "vector",

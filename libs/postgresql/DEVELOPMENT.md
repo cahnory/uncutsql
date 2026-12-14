@@ -3678,3 +3678,5 @@ migration lowers the reversed models with the same rules. Tests: `tests/migratio
 `column-properties-{create,retype}` in `tests/fixtures/migrations` and `column-properties-change` in
 `migrations-driver-pending` (the driver's fingerprint does not show a change of these attributes
 alone; move it when it does), applied up and down natively.
+
+**Generate (PGE-02-4).** A column of a type of this section is created, retyped within one type (modifiers only) and dropped like any other column. A retype between different types is allowed only where `migration/casts.ts` has the cast; otherwise it is `UnsupportedTypeChange` naming the column and both types (`money` to `numeric`, `integer` to `xid8`). The table has no entries for the new types by hand; PGE-05-3 derives it from the catalog. Fixtures `types-{strings,money,numeric-scale,interval,geometric,network,tsquery,xml,jsonpath,oid,system-ids}` in `tests/fixtures/migrations`, applied up and down natively.
