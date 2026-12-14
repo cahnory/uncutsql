@@ -38,10 +38,10 @@ const names = (items: readonly { readonly name: string }[] | undefined) =>
 
 /** Test 3: every kind of omission that a table, an index or a comment can have. */
 const omissions = `
-  CREATE TABLE public.events (id integer PRIMARY KEY) PARTITION BY RANGE (id);
+  CREATE DOMAIN public.pos AS integer CHECK (VALUE > 0);
+  CREATE TABLE public.events (id integer PRIMARY KEY, mood public.pos);
   CREATE TABLE public.event_tags (event integer REFERENCES public.events);
   CREATE VIEW public.event_ids AS SELECT id FROM public.events;
-  CREATE DOMAIN public.pos AS integer CHECK (VALUE > 0);
   CREATE TABLE public.counts (id integer PRIMARY KEY, n public.pos);
   CREATE INDEX counts_id ON public.counts (id);
   CREATE FUNCTION public.same(a integer, b integer) RETURNS boolean LANGUAGE sql
@@ -62,15 +62,15 @@ native("test 3: refused units and their dependents are omitted", () =>
     assert.deepEqual(lines, [
       "unsupported operator public.===",
       "unsupported column type pos public.counts.n",
-      "unsupported partitioned table public.events",
+      "unsupported column type pos public.events.mood",
       "unsupported storage parameter fillfactor public.orders",
       "unsupported index public.orders_code (is invalid (a failed or interrupted concurrent build or drop): drop it with DROP INDEX CONCURRENTLY, or rebuild it with REINDEX INDEX CONCURRENTLY)",
       "unsupported comment on index public.orders_pkey (cannot be represented: it is the index of constraint orders_pkey; remove the comment, or comment on the constraint)",
       "unsupported domain public.pos",
       "dependent view public.compared (depends on operator public.===)",
       "dependent index public.counts_id (depends on column type pos public.counts.n)",
-      "dependent view public.event_ids (depends on partitioned table public.events)",
-      "dependent table public.event_tags (depends on partitioned table public.events)",
+      "dependent view public.event_ids (depends on column type pos public.events.mood)",
+      "dependent table public.event_tags (depends on column type pos public.events.mood)",
     ]);
     // Refused units are gone before the dependents are omitted.
     assert.deepEqual(names(inspection.model.tables), ["event_tags", "orders"]);

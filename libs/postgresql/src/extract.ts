@@ -26,7 +26,7 @@ import type { Statement } from "./codecs/schema.ts";
 import { fromDatabaseSchema } from "./database.ts";
 import { grammar, schema } from "./grammar.ts";
 import { trivia } from "./lexer/trivia.ts";
-import { namedConstraints } from "./migration/names.ts";
+import { derivedKeyName, namedConstraints } from "./migration/names.ts";
 import { hasOwnIndex } from "./model/constraints.ts";
 import type { DataType } from "./model/data-type.ts";
 import { modelUserTypes } from "./model/enums.ts";
@@ -35,9 +35,12 @@ import type { ExtensionScope } from "./model/extensions/types.ts";
 import { defaultNamespace, relationIdentity } from "./model/identity.ts";
 import { indexModel } from "./model/indexes.ts";
 import { parentsOf } from "./model/inheritance.ts";
+import { keyParents } from "./model/partition-indexes.ts";
+import { partitionKeyModel } from "./model/partitioning.ts";
+import { partitionLinkOf } from "./model/partitions.ts";
 import { nextvalDefault, sequenceFunctionCalls } from "./model/sequences.ts";
 import { serialColumns } from "./model/serial.ts";
-import { parametersOption, tablespaceOption } from "./model/table-options.ts";
+import { parametersOption, partitionByOption, tablespaceOption } from "./model/table-options.ts";
 import { isMaterialized, resolveQuery } from "./model/views.ts";
 
 // ---------------------------------------------------------------------------
@@ -76,6 +79,8 @@ export interface ExtractDefinitions {
   readonly functions?: readonly (DeparsedDefinition & { readonly key: string })[];
   /** `pg_get_indexdef` of each index, a whole statement; `name` is the index. */
   readonly indexes?: readonly (DeparsedDefinition & RelationName)[];
+  /** `pg_get_partkeydef` of each partitioned table, such as `RANGE (a, (b + 1))`; `name` is the table. */
+  readonly partitionKeys?: readonly (DeparsedDefinition & RelationName)[];
   /** `pg_get_triggerdef` of each trigger, a whole statement; `name` is the trigger. */
   readonly triggers?: readonly (DeparsedDefinition & MemberName)[];
   /** `pg_get_viewdef` of each view and materialized view. */
@@ -210,6 +215,9 @@ export const restoreDefinitions = (
       memberKey(item.schema, item.table, item.name),
     );
     const indexTexts = byName(definitions.indexes, (item) => relationKey(item.schema, item.name));
+    const partitionKeyTexts = byName(definitions.partitionKeys, (item) =>
+      relationKey(item.schema, item.name),
+    );
     const viewTexts = byName(definitions.views, (item) => relationKey(item.schema, item.name));
     const functionTexts = byName(definitions.functions, (item) => item.key);
     const triggerTexts = byName(definitions.triggers, (item) =>
@@ -324,8 +332,45 @@ export const restoreDefinitions = (
         };
       });
 
-    const restoreTable = (table: DatabaseTable): Effect.Effect<DatabaseTable | undefined> =>
+    /** The `postgresql:partitionBy` of a partitioned table, with its expressions (ADR 0056 Decision 5.11). */
+    const restorePartitionKey = (table: DatabaseTable): Effect.Effect<DatabaseTable | undefined> =>
       Effect.gen(function* () {
+        if (table.options?.[partitionByOption] === undefined) {
+          return table;
+        }
+        const schemaName = table.identity.schema!;
+        const names = [schemaName, table.name];
+        const definition = partitionKeyTexts.get(relationKey(schemaName, table.name));
+        const kind = "partition key";
+        // `pg_get_partkeydef` is the clause of `PARTITION BY`, read as such in a `CREATE TABLE`.
+        const statement = yield* read(
+          kind,
+          names,
+          definition && {
+            ...definition,
+            text: `CREATE TABLE t (x integer) PARTITION BY ${definition.text}`,
+          },
+          grammar.createTable,
+        );
+        if (statement === undefined) {
+          return undefined;
+        }
+        if (statement.partitionBy === undefined) {
+          return refuse(kind, names, "it is not a partition key", definition);
+        }
+        const key = partitionKeyModel(statement.partitionBy, table, (expression) => expression);
+        return "problem" in key
+          ? refuse(kind, names, key.problem.reason, definition)
+          : { ...table, options: { ...table.options, [partitionByOption]: key.value } };
+      });
+
+    const restoreTable = (original: DatabaseTable): Effect.Effect<DatabaseTable | undefined> =>
+      Effect.gen(function* () {
+        const keyed = yield* restorePartitionKey(original);
+        if (keyed === undefined) {
+          return undefined;
+        }
+        const table = keyed;
         let refused = false;
         const keep = (original: Constraint, restored: Constraint | undefined): Constraint => {
           refused ||= restored === undefined;
@@ -348,7 +393,7 @@ export const restoreDefinitions = (
             ? Effect.map(checkConstraint(table, constraint), (restored) =>
                 keep(constraint, restored),
               )
-            : Effect.succeed(constraint),
+            : Effect.succeed(withReplayedName(table, constraint)),
         );
         if (refused) {
           return undefined;
@@ -458,6 +503,24 @@ export const restoreDefinitions = (
     };
   });
 
+/**
+ * A key constraint that a partition got from its parent, without its name when it is the one
+ * replay derives (`cloneKeys`): the model of the text, which never writes a clone, holds no name
+ * there (ADR 0056 Decision 5.8).
+ */
+const withReplayedName = (table: DatabaseTable, constraint: Constraint): Constraint => {
+  if (
+    partitionLinkOf(table) === undefined ||
+    keyParents(constraint) === 0 ||
+    !hasOwnIndex(constraint.kind) ||
+    constraint.properties["name"] !== derivedKeyName(table.name, constraint, () => false)
+  ) {
+    return constraint;
+  }
+  const { name: _name, ...properties } = constraint.properties;
+  return { ...constraint, properties };
+};
+
 const present = <A>(items: readonly (A | undefined)[]): A[] =>
   items.filter((item): item is A => item !== undefined);
 
@@ -509,8 +572,9 @@ const assignment = (
   const declared = new Map(model.tables.map((item) => [tableKey(item.identity), item]));
   const homes = new Map<string, readonly string[]>();
   /**
-   * The part of a table: its own, or for a table that inherits the part of the parent that loads
-   * last, so that every parent is declared before its child (ADR 0031 Decision 5).
+   * The part of a table: its own, or for a table that inherits or is a partition the part of the
+   * parent that loads last, so that every parent is declared before its child (ADR 0031 Decision 5,
+   * ADR 0056 Decision 4.8).
    */
   const home = (name: string, schemaName: string | undefined): readonly string[] => {
     const id = key(name, schemaName);
@@ -519,7 +583,11 @@ const assignment = (
       return known;
     }
     const item = declared.get(id);
-    const parents = item === undefined ? [] : parentsOf(item);
+    const partitionParent = partitionLinkOf(item)?.parent;
+    const parents =
+      item === undefined
+        ? []
+        : [...parentsOf(item), ...(partitionParent === undefined ? [] : [partitionParent])];
     // A cycle is refused by replay; the guard keeps a malformed model from looping.
     homes.set(id, own(name, schemaName));
     const [first, ...rest] = parents.map((parent) => home(parent.name, parent.schema));

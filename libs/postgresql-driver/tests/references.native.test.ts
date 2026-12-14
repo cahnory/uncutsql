@@ -272,7 +272,7 @@ native("units that are already omitted reference nothing", () =>
     await client.query(`
       CREATE SCHEMA auth;
       CREATE TABLE auth.users (id integer PRIMARY KEY);
-      CREATE TABLE public.parted (id integer REFERENCES auth.users) PARTITION BY RANGE (id);
+      CREATE UNLOGGED TABLE public.parted (id integer REFERENCES auth.users);
       CREATE TABLE public.plain (id integer)`);
     const { externals, lines } = await extract(client);
     assert.deepEqual(lines, []);

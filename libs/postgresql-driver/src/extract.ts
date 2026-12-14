@@ -86,6 +86,10 @@ const definitionQueries = (scope: readonly string[]) => {
         c.relname AS name, pg_get_indexdef(c.oid) AS text
       FROM pg_index x ${relation("x.indexrelid")}
       WHERE ${managed}`,
+    partitionKeys: `SELECT ${unitAddress("pg_class", "c.oid")} AS unit, n.nspname AS schema,
+        c.relname AS name, pg_get_partkeydef(c.oid) AS text
+      FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE c.relkind = 'p' AND ${managed}`,
     triggers: `SELECT ${unitAddress("pg_trigger", "t.oid")} AS unit, n.nspname AS schema,
         c.relname AS "table", t.tgname AS name, pg_get_triggerdef(t.oid) AS text
       FROM pg_trigger t ${relation("t.tgrelid")}
@@ -126,6 +130,7 @@ const readDefinitions = (
       columns: yield* read<Items<"columns">>("columns"),
       functions,
       indexes: yield* read<Items<"indexes">>("indexes"),
+      partitionKeys: yield* read<Items<"partitionKeys">>("partitionKeys"),
       triggers: yield* read<Items<"triggers">>("triggers"),
       views: yield* read<Items<"views">>("views"),
     } satisfies ExtractDefinitions;
@@ -176,8 +181,9 @@ const entriesOf = (
 };
 
 /**
- * `model` without the names of the `NOT NULL` constraints taken from a parent: the inspected model
- * carries the parent's name, which the canonical model leaves out.
+ * `model` without the names of the `NOT NULL` constraints taken from a parent and without the
+ * marks of the keys and foreign keys a partition gets from its parent: the inspected model carries
+ * them, which the canonical model leaves out.
  */
 const unnamedInherited = (model: DatabaseSchema): DatabaseSchema => ({
   ...model,
@@ -193,6 +199,13 @@ const unnamedInherited = (model: DatabaseSchema): DatabaseSchema => ({
         return { ...item, properties };
       }),
     })),
+    constraints: table.constraints.map((item) => {
+      if (item.kind === "Check" || item.properties["inherited"] === undefined) {
+        return item;
+      }
+      const { inherited: _inherited, local: _local, ...properties } = item.properties;
+      return { ...item, properties };
+    }),
   })),
 });
 

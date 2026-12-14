@@ -122,7 +122,7 @@ const tableInserts = (session: PostgresSession, schema: string, name: string) =>
  */
 const rowStatements = (session: PostgresSession, scope: readonly string[]) =>
   Effect.gen(function* () {
-    // A partitioned table is an omission, so no row is read through both a parent and a partition.
+    // A partitioned table holds no row, so no row is read through both a parent and a partition.
     const tables = yield* catalogQuery(
       session,
       "tables with rows",

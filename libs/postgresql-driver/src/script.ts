@@ -267,7 +267,7 @@ const allowed = (tokens: readonly Token[]): boolean => {
         second === "extension" ||
         // ADR 0056 Decision 2.4: changed index properties.
         second === "index" ||
-        second === "table" ||
+        (second === "table" && !detachesConcurrently(tokens)) ||
         second === "sequence" ||
         second === "type"
       );
@@ -303,6 +303,27 @@ const allowed = (tokens: readonly Token[]): boolean => {
 
 const isIdentifier = (token: Token | undefined) =>
   token?.kind === "word" || token?.kind === "quoted";
+
+/**
+ * Whether the statement is `ALTER TABLE … DETACH PARTITION name CONCURRENTLY` or `… FINALIZE`
+ * (ADR 0056 Decisions 5.6 and 5.11): PostgreSQL cannot run them in a transaction block. A quoted
+ * identifier is never the keyword, and a partition named `finalize` is followed by no keyword.
+ */
+const detachesConcurrently = (tokens: readonly Token[]): boolean => {
+  for (const [index, token] of tokens.entries()) {
+    if (
+      token.kind === "word" &&
+      token.value === "detach" &&
+      wordAt(tokens, index + 1) === "partition" &&
+      isIdentifier(tokens[index + 2])
+    ) {
+      const next = isSymbol(tokens[index + 3], ".") ? index + 5 : index + 3;
+      const mode = wordAt(tokens, next);
+      return mode === "concurrently" || mode === "finalize";
+    }
+  }
+  return false;
+};
 
 /**
  * Whether the statement may follow `COMMIT` (ADR 0030 Decision 4): exactly `CREATE [UNIQUE] INDEX

@@ -514,3 +514,38 @@ test("INSERT … OVERRIDING … VALUE runs inside the migration transaction", ()
     );
   }
 });
+
+test("DETACH PARTITION … CONCURRENTLY and FINALIZE are refused before anything runs (ADR 0056 Decision 5.11)", () => {
+  for (const statement of [
+    "ALTER TABLE app.p DETACH PARTITION app.c CONCURRENTLY",
+    "ALTER TABLE IF EXISTS ONLY p DETACH PARTITION c CONCURRENTLY",
+    'ALTER TABLE p DETACH PARTITION "c" FINALIZE',
+    "ALTER TABLE p DETACH PARTITION finalize FINALIZE",
+    "ALTER TABLE p DETACH PARTITION a.concurrently CONCURRENTLY",
+  ]) {
+    assert.match(
+      failure(wrap("SELECT 1;", `${statement};`)),
+      new RegExp(
+        `statement 3 is not allowed in a migration: ${statement.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&")}`,
+      ),
+      statement,
+    );
+  }
+});
+
+test("the other ATTACH and DETACH forms pass the allowlist", () => {
+  for (const statement of [
+    "ALTER TABLE app.p DETACH PARTITION app.c",
+    "ALTER TABLE p DETACH PARTITION finalize",
+    'ALTER TABLE p DETACH PARTITION "concurrently"',
+    "ALTER TABLE p ATTACH PARTITION c FOR VALUES IN (1)",
+    "ALTER TABLE p ATTACH PARTITION c DEFAULT",
+    "ALTER TABLE detach ADD COLUMN partition integer",
+  ]) {
+    assert.deepEqual(
+      body(wrap(`${statement};`)).map(({ sql }) => sql),
+      [statement],
+      statement,
+    );
+  }
+});

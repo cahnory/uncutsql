@@ -1,6 +1,6 @@
 // Table inheritance in the driver (ADR 0056 Decisions 4.1 and 4.6, PGT-07-6): `inspectDatabase`
 // reads `pg_inherits`, `attislocal` / `attinhcount` and `conislocal` / `coninhcount` into the model
-// the replay of the same SQL builds; partitions stay refused; a baseline reads each table with
+// the replay of the same SQL builds (partitions: partitions.native.test.ts); a baseline reads each table with
 // `ONLY`. The environment variables of `native.test.ts` apply.
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -100,19 +100,6 @@ for (const [name, sql] of cases) {
     }),
   );
 }
-
-native("partitions and partitioned tables are still refused", () =>
-  server.withDatabase(async (client) => {
-    await client.query(`CREATE TABLE pt (a integer) PARTITION BY RANGE (a);
-      CREATE TABLE pc PARTITION OF pt FOR VALUES FROM (0) TO (10)`);
-    await client.query("BEGIN");
-    await Effect.runPromise(setUpTransaction(client));
-    const scope = await Effect.runPromise(listUserNamespaces(client));
-    const outcome = await Effect.runPromiseExit(inspectDatabase(client, scope));
-    await client.query("COMMIT");
-    assert.equal(outcome._tag, "Failure");
-  }),
-);
 
 native("row reads of a baseline use ONLY: a parent does not read its children's rows", () =>
   server.withDatabase(async (client) => {

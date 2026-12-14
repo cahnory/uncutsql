@@ -5898,7 +5898,18 @@ const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => 
     }) as unknown as SchemaValue;
   // ADR 0020: an absent index options map and `{}` are the same value.
   const comparable = (table: DatabaseTable) => {
-    const { indexes, ...rest } = table;
+    const { constraints, indexes, ...kept } = table;
+    // The clones of a partition come after its own constraints in the order of the statements that
+    // made them, which text cannot give back (ADR 0056 Decision 5.11).
+    const rest = {
+      ...kept,
+      constraints:
+        partitionLinkOf(table) === undefined
+          ? constraints
+          : constraints.toSorted((left, right) =>
+              compareCodePoints(JSON.stringify(left), JSON.stringify(right)),
+            ),
+    };
     // In a partition tree the write-back builds the indexes of the partitions in its own order
     // (ADR 0056 Decision 6.6); the order of a table's indexes is not a property of PostgreSQL's.
     const ordered =

@@ -3311,7 +3311,7 @@ A list keeps the first of equal values. Overlap is checked among the literals it
 
 **Write back** (`partitionDeclaredPart`, `partitionOfSyntax`, `parentsFirst`). A partition is written `CREATE TABLE p PARTITION OF parent [(own elements)] bound [PARTITION BY …] [properties]`, after its parent. The elements are `name WITH OPTIONS constraint …` for each column with something of its own (a default or generation that differs from the parent's, a `NOT NULL` or `CHECK` it declares, other column constraints) and its own table constraints; what the parent gives alone, and the column order, are not written. Datums are parsed back from their stored text. `generate` writes no partition: a model that holds `postgresql:partitionOf`, before or after, is refused with `UnsupportedTableOption` naming the table and the property, until PGT-08-10 (`partitionOfDiagnostics`, `migration/lower.ts`; tested).
 
-**Interim limits** (later tasks of PGT-08): `ALTER TABLE` does not reach partitions, so a column added to a parent is not added to its partitions (PGT-08-5); a data statement on a partitioned table does not read or write its partitions (PGT-08-8); `inspect` and the driver do not read partitions (PGT-08-9).
+**Interim limits** (later tasks of PGT-08): `ALTER TABLE` does not reach partitions, so a column added to a parent is not added to its partitions (PGT-08-5); a data statement on a partitioned table does not read or write its partitions (PGT-08-8); `inspect` and the driver read partitions since PGT-08-9 (libs/postgresql-driver/DEVELOPMENT.md, "Partitions").
 
 **Native snapshot.** `tests/native/catalog.ts` reads `partitions` (`relispartition`, the parent from `pg_inherits`, `pg_get_expr(relpartbound, oid)`). 30 forms are replayed, compared with the catalog (the partitions, `attislocal`, `attinhcount`, `conislocal`, `coninhcount`), written back and applied to a second database; 8 drops are compared with the tables left; 2 temporary trees are accepted; each of the 63 refusals has PostgreSQL's message (`tests/native/partitions.ts`). `tests/partitions.test.ts` covers the rest without a server.
 
@@ -3424,6 +3424,12 @@ ADR 0056 Decisions 4.3, 4.4 and 5.4, on the machinery of "Inheritance" (Reads, W
 **Refusal.** `TRUNCATE ONLY` of a partitioned table: `cannot truncate only a partitioned table. Do not specify the ONLY keyword, or use TRUNCATE ONLY on the partitions directly.` (`IncompatibleChange`, ADR 0056 Decision 5.9; `truncatedTables`).
 
 **Breaking changes:** a data statement on a partitioned table has flows for its leaf partitions and none for itself; a partitioned table's row triggers no longer fire on it; `TRUNCATE ONLY` of a partitioned table is refused; `keyColumnNames` is exported.
+
+### Partitions: driver (PGT-08-9)
+
+`canonicalDatabaseSchema` reduces the terms of `postgresql:partitionBy` as index terms (`{ column }` or `{ expression: null }`), so a model that `inspect` reads compares with a replayed one. `restoreDefinitions` takes `partitionKeys` (`pg_get_partkeydef`) and puts the expressions back into the key; `schemaParts` places a partition in the part of its parent; the write-back compares the constraints of a partition without their order, and `extract` gives a key clone no name where it is the derived one. The rest is in `libs/postgresql-driver/DEVELOPMENT.md`, "Partitions".
+
+**Breaking changes:** `ExtractDefinitions` gains `partitionKeys`; the canonical model reduces the partition key terms.
 
 ## LIKE (ADR 0056 Decision 10.1, PGT-09)
 

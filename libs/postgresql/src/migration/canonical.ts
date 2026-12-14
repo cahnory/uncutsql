@@ -35,7 +35,7 @@ import {
   integerLimits,
   sequenceSyntax,
 } from "../model/sequences.ts";
-import { canonicalTableOptions } from "../model/table-options.ts";
+import { canonicalTableOptions, partitionByOption } from "../model/table-options.ts";
 import { tableStatements } from "../model/tables.ts";
 import {
   actionTriggersKey,
@@ -785,6 +785,20 @@ const canonicalIndex = (index: DatabaseIndex): DatabaseIndex => ({
   where: index.where === null ? null : true,
 });
 
+/**
+ * The table options with each term of the partition key reduced as an index term is: the catalog
+ * deparses an expression in its own spelling (ADR 0056 Decision 5.11).
+ */
+const canonicalOptions = (
+  options: DatabaseTable["options"],
+): NonNullable<DatabaseTable["options"]> => {
+  const kept = canonicalTableOptions(options);
+  const key = kept[partitionByOption];
+  return isRecord(key) && Array.isArray(key["key"])
+    ? { ...kept, [partitionByOption]: { ...key, key: key["key"].map(canonicalTerm) } }
+    : kept;
+};
+
 const canonicalTable = (
   table: DatabaseTable,
   tables: ReadonlyMap<string, DatabaseTable>,
@@ -814,7 +828,7 @@ const canonicalTable = (
     identity,
     ...(indexes.length ? { indexes } : {}),
     name: table.name,
-    options: canonicalTableOptions(table.options),
+    options: canonicalOptions(table.options),
   };
 };
 

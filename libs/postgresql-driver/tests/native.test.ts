@@ -239,7 +239,6 @@ const unsupportedCases: readonly (readonly [string, string])[] = [
     "default reading a sequence public.t.a",
   ],
   ["CREATE TYPE pair AS (a integer, b integer)", "composite type public.pair"],
-  ["CREATE TABLE p (a integer) PARTITION BY RANGE (a)", "partitioned table public.p"],
   ["CREATE UNLOGGED TABLE u (a integer)", "unlogged table public.u"],
   [`${triggered} ALTER TABLE t DISABLE TRIGGER x`, "disabled trigger public.t.x"],
   [`${triggered} ALTER TABLE t ENABLE REPLICA TRIGGER x`, "replica trigger public.t.x"],

@@ -30,6 +30,7 @@ import type { DataType, DataTypeName, IndexMethod } from "@uncutsql/postgresql";
 
 import type { PostgresSession } from "./connection.ts";
 import { describeCause, PostgresExecutionError } from "./error.ts";
+import { afterKeyExpression, partitionBound, partitionKeyText } from "./partitions.ts";
 
 /**
  * The history table of ADR 0004 and the progress table of ADR 0030 Decision 5, excluded from
@@ -236,7 +237,7 @@ const queries = (scope: readonly string[]) => ({
         AND dep.refobjsubid = a.attnum AND dep.deptype = 'i'
       LIMIT 1
     ) s ON true
-    WHERE a.attnum > 0 AND NOT a.attisdropped AND c.relkind = 'r'
+    WHERE a.attnum > 0 AND NOT a.attisdropped AND c.relkind IN ('r', 'p')
       AND ${managedNamespace("n", scope)} AND ${notHistory("n", "c")}
       AND ${notExtensionRelation("c")}
     ORDER BY n.nspname, c.relname, a.attnum`,
@@ -335,9 +336,16 @@ const queries = (scope: readonly string[]) => ({
       x.indnullsnotdistinct AS "nullsNotDistinct", am.amname AS method,
       ${owningExtension("pg_am", "am.oid", "ex.extname")} AS "methodExtension",
       pg_get_indexdef(x.indexrelid) AS definition,
-      format('CREATE %sINDEX %I ON %I.%I USING %I (',
+      -- pg_get_indexdef writes ONLY for every partitioned index, attached or not.
+      format('CREATE %sINDEX %I ON %s%I.%I USING %I (',
         CASE WHEN x.indisunique THEN 'UNIQUE ' ELSE '' END,
-        i.relname, n.nspname, t.relname, am.amname) AS header,
+        i.relname, CASE WHEN i.relkind = 'I' THEN 'ONLY ' ELSE '' END,
+        n.nspname, t.relname, am.amname) AS header,
+      (SELECT json_build_object('schema', pn.nspname, 'name', pi.relname)
+        FROM pg_inherits h
+        JOIN pg_class pi ON pi.oid = h.inhparent
+        JOIN pg_namespace pn ON pn.oid = pi.relnamespace
+        WHERE h.inhrelid = i.oid) AS "attachedTo",
       CASE WHEN x.indpred IS NULL THEN NULL ELSE pg_get_expr(x.indpred, x.indrelid) END
         AS predicate,
       (SELECT json_agg(json_build_object(
@@ -378,7 +386,7 @@ const queries = (scope: readonly string[]) => ({
       AND NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid = x.indexrelid
         AND k.conrelid = x.indrelid AND k.contype IN ('p', 'u', 'x'))
     ORDER BY n.nspname, t.relname, i.relname`,
-  // ADR 0030 Decision 6: partitioned indexes are left to the partition refusal.
+  // ADR 0030 Decision 6. A partitioned index (`I`) is never invalid: completeness is derived.
   invalidIndexes: `
     SELECT ${unitAddress("pg_class", `COALESCE(${constraintIndexTable("i")}, i.oid)`)} AS unit,
       n.nspname AS schema, i.relname AS name
@@ -408,17 +416,48 @@ const queries = (scope: readonly string[]) => ({
       n.nspname AS schema, c.relname AS name, c.relkind AS kind,
       c.relpersistence AS persistence, c.relispartition AS partition,
       c.relrowsecurity OR c.relforcerowsecurity AS "rowSecurity",
-      -- The direct parents in INHERITS order (ADR 0056 Decision 4.6).
+      -- The direct parents in INHERITS order (ADR 0056 Decision 4.6); a partition's is below.
       (SELECT json_agg(json_build_object('schema', pn.nspname, 'name', pc.relname)
           ORDER BY h.inhseqno)
         FROM pg_inherits h
         JOIN pg_class pc ON pc.oid = h.inhparent
         JOIN pg_namespace pn ON pn.oid = pc.relnamespace
-        WHERE h.inhrelid = c.oid) AS parents,
-      -- An inheritance link to a relation that is not an ordinary table (a partition, a foreign table).
+        WHERE h.inhrelid = c.oid AND NOT c.relispartition) AS parents,
+      -- ADR 0056 Decision 5.11: the parent and the bound of a partition, the key of a partitioned table.
+      (SELECT json_build_object('schema', pn.nspname, 'name', pc.relname)
+        FROM pg_inherits h
+        JOIN pg_class pc ON pc.oid = h.inhparent
+        JOIN pg_namespace pn ON pn.oid = pc.relnamespace
+        WHERE h.inhrelid = c.oid AND c.relispartition) AS "partitionParent",
+      CASE WHEN c.relispartition THEN pg_get_expr(c.relpartbound, c.oid) END AS "partitionBound",
+      (SELECT json_build_object('definition', pg_get_partkeydef(c.oid), 'terms',
+          (SELECT json_agg(json_build_object(
+              'column', a.attname,
+              'columnSql', quote_ident(a.attname),
+              'collation', co.collname,
+              'collationSql', quote_ident(co.collname),
+              'opclass', oc.opcname,
+              'opclassSql', quote_ident(oc.opcname),
+              'opclassSchema', ocn.nspname,
+              'opclassSchemaSql', quote_ident(ocn.nspname),
+              'opclassExtension', ${owningExtension("pg_opclass", "oc.oid", "ex.extname")},
+              'opclassExtensionSchema', ${owningExtension(
+                "pg_opclass",
+                "oc.oid",
+                "(SELECT en.nspname FROM pg_namespace en WHERE en.oid = ex.extnamespace)",
+              )},
+              'option', 0, 'text', '') ORDER BY k.i)
+            FROM generate_series(1, p.partnatts) k(i)
+            LEFT JOIN pg_attribute a ON p.partattrs[k.i - 1] <> 0 AND a.attrelid = p.partrelid
+              AND a.attnum = p.partattrs[k.i - 1]
+            LEFT JOIN pg_collation co ON co.oid = p.partcollation[k.i - 1]
+            LEFT JOIN pg_opclass oc ON oc.oid = p.partclass[k.i - 1]
+            LEFT JOIN pg_namespace ocn ON ocn.oid = oc.opcnamespace))
+        FROM pg_partitioned_table p WHERE p.partrelid = c.oid) AS "partitionKey",
+      -- An inheritance link to a relation that is not a table or an index (a foreign table).
       EXISTS (SELECT 1 FROM pg_inherits h
         JOIN pg_class o ON o.oid = CASE WHEN h.inhrelid = c.oid THEN h.inhparent ELSE h.inhrelid END
-        WHERE (h.inhrelid = c.oid OR h.inhparent = c.oid) AND o.relkind <> 'r')
+        WHERE (h.inhrelid = c.oid OR h.inhparent = c.oid) AND o.relkind NOT IN ('r', 'p', 'i', 'I'))
         AS "inheritsOther",
       c.relkind = 'S' AND ${identityOwned("c")} AS "identitySequence",
       ${description("pg_class", "c.oid")} AS comment
@@ -605,7 +644,7 @@ const notNullQuery = (scope: readonly string[]): string => `
   JOIN pg_class c ON c.oid = con.conrelid
   JOIN pg_namespace n ON n.oid = c.relnamespace
   JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = con.conkey[1]
-  WHERE con.contype = 'n' AND c.relkind = 'r' AND ${managedNamespace("n", scope)}
+  WHERE con.contype = 'n' AND c.relkind IN ('r', 'p') AND ${managedNamespace("n", scope)}
     AND ${notHistory("n", "c")} AND ${notExtensionRelation("c")}
   ORDER BY 1, 2, 3`;
 
@@ -1103,6 +1142,13 @@ const validity = (row: Row): Record<string, SchemaValue> => ({
 const inheritance = (inherited: number, local: boolean): Record<string, SchemaValue> =>
   inherited > 0 ? { inherited, ...(local ? { local: true } : {}) } : {};
 
+/** The `inherited` and `local` keys of the constraint row `row`. */
+const inheritanceOf = (row: Row): Record<string, SchemaValue> =>
+  inheritance(
+    typeof row["inheritCount"] === "number" ? row["inheritCount"] : 0,
+    row["isLocal"] === true,
+  );
+
 /** `tables` (in name order) with each parent before its children, as a script creates them. */
 const keyOf = (identity: { readonly name: string; readonly schema?: string }): string =>
   JSON.stringify([identity.schema, identity.name]);
@@ -1117,8 +1163,13 @@ const parentsFirst = (tables: readonly DatabaseTable[]): DatabaseTable[] => {
       return;
     }
     seen.add(key);
-    const parents = table.options?.["postgresql:inherits"];
-    for (const parent of Array.isArray(parents) ? parents : []) {
+    const inherits = table.options?.["postgresql:inherits"];
+    const partitionOf = table.options?.["postgresql:partitionOf"];
+    const parents = [
+      ...(Array.isArray(inherits) ? inherits : []),
+      ...(partitionOf === undefined ? [] : [partitionOf]),
+    ];
+    for (const parent of parents) {
       const found = byKey.get(keyOf(parent as { name: string; schema: string }));
       if (found !== undefined) {
         visit(found);
@@ -1152,10 +1203,7 @@ const constraintModel = (row: Row): Effect.Effect<Constraint, RefusalError> =>
           properties: {
             name,
             ...validity(row),
-            ...inheritance(
-              typeof row["inheritCount"] === "number" ? row["inheritCount"] : 0,
-              row["isLocal"] === true,
-            ),
+            ...inheritanceOf(row),
           },
         };
       case "p":
@@ -1166,6 +1214,7 @@ const constraintModel = (row: Row): Effect.Effect<Constraint, RefusalError> =>
             name,
             ...keyIndex(row),
             ...deferrability(row),
+            ...inheritanceOf(row),
           },
         };
       case "u":
@@ -1177,6 +1226,7 @@ const constraintModel = (row: Row): Effect.Effect<Constraint, RefusalError> =>
             ...(row["nullsNotDistinct"] === true ? { nulls: "NOT DISTINCT" } : {}),
             ...keyIndex(row),
             ...deferrability(row),
+            ...inheritanceOf(row),
           },
         };
       case "f": {
@@ -1203,6 +1253,7 @@ const constraintModel = (row: Row): Effect.Effect<Constraint, RefusalError> =>
             ...(onUpdate === undefined ? {} : { onUpdate }),
             ...deferrability(row),
             ...validity(row),
+            ...inheritanceOf(row),
           },
         };
       }
@@ -1219,6 +1270,8 @@ interface TermRow {
   /** The collation name as `pg_get_indexdef` writes it (`quote_ident`). */
   readonly collationSql: string | null;
   readonly column: string | null;
+  /** The column name as `pg_get_partkeydef` writes it (`quote_ident`); a partition key only. */
+  readonly columnSql?: string;
   readonly opclass: string;
   /** The extension that owns the operator class, and the namespace of that extension. */
   readonly opclassExtension: string | null;
@@ -1344,9 +1397,13 @@ const indexModel = (row: Row): Effect.Effect<DatabaseIndex, RefusalError> =>
     ) {
       return yield* refuse();
     }
+    const attachedTo = row["attachedTo"] as { name: string; schema: string } | null;
     const options = {
       ...(include.length === 0 ? {} : { "postgresql:include": include.map((item) => item.column) }),
       ...(method === "btree" ? {} : { "postgresql:method": method }),
+      ...(attachedTo === null
+        ? {}
+        : { "postgresql:attachedTo": { name: attachedTo.name, schema: attachedTo.schema } }),
     };
     return {
       key: name,
@@ -1358,14 +1415,78 @@ const indexModel = (row: Row): Effect.Effect<DatabaseIndex, RefusalError> =>
     };
   });
 
+/**
+ * The `postgresql:partitionBy` of a partitioned table in the shape of an index term of the model
+ * (ADR 0056 Decision 5.7): a column or an expression, with a collation that differs from the
+ * element's own and an operator class that is not the default, which `pg_get_partkeydef` writes
+ * as `pg_get_indexdef` does for an index.
+ */
+const partitionKeyModel = (row: Row): Effect.Effect<SchemaValue, RefusalError> =>
+  Effect.gen(function* () {
+    const refuse = () => unsupported("partition key", row["schema"], row["name"]);
+    const key = row["partitionKey"] as { definition: string; terms: readonly TermRow[] };
+    const parsed = partitionKeyText(key.definition);
+    if (parsed === undefined || parsed.elements.length !== key.terms.length) {
+      return yield* refuse();
+    }
+    const method = parsed.strategy === "hash" ? "hash" : "btree";
+    const terms: SchemaValue[] = [];
+    for (const [index, term] of key.terms.entries()) {
+      const rest = afterKeyExpression(
+        parsed.elements[index]!,
+        term.column === null ? null : (term.columnSql ?? term.column),
+      );
+      if (rest === undefined) {
+        return yield* refuse();
+      }
+      let position = 0;
+      const take = (part: string): boolean => {
+        if (rest.startsWith(part, position)) {
+          position += part.length;
+          return true;
+        }
+        return false;
+      };
+      const explicit =
+        term.collation !== null && take(` COLLATE ${term.collationSql}`)
+          ? term.collation
+          : undefined;
+      const written =
+        take(` ${term.opclassSchemaSql}.${term.opclassSql}`) || take(` ${term.opclassSql}`);
+      if (position !== rest.length || !isModelClass(method, term)) {
+        return yield* refuse();
+      }
+      const opclassSchema =
+        term.opclassSchema === "pg_catalog" || term.opclassSchema === "public"
+          ? undefined
+          : term.opclassSchema;
+      // As an index term of the canonical model: a column, or an expression that `extract`
+      // restores from `pg_get_partkeydef`.
+      terms.push({
+        ...(term.column === null ? { expression: null } : { column: term.column }),
+        ...(explicit === undefined ? {} : { collation: explicit }),
+        ...(written ? { opclass: term.opclass } : {}),
+        ...(written && opclassSchema !== undefined ? { opclassSchema } : {}),
+      });
+    }
+    return { key: terms, strategy: parsed.strategy };
+  });
+
+/** The `postgresql:partitionOf` of a partition: its parent and the bound PostgreSQL stores. */
+const partitionOfModel = (row: Row): Effect.Effect<SchemaValue, RefusalError> => {
+  const parent = row["partitionParent"] as { name: string; schema: string };
+  const bound = partitionBound(text(row["partitionBound"]));
+  return bound === undefined
+    ? Effect.fail(unsupported("partition bound", row["schema"], row["name"]))
+    : Effect.succeed({ bound, name: parent.name, schema: parent.schema });
+};
+
 // ---------------------------------------------------------------------------
 // Unsupported objects.
 
 const relationKinds: Readonly<Record<string, string>> = {
   c: "composite type",
   f: "foreign table",
-  I: "partitioned index",
-  p: "partitioned table",
   t: "TOAST table",
 };
 
@@ -1681,7 +1802,7 @@ const refuseUnsupported = (
         continue;
       }
       yield* attempt(collection, row, () => {
-        if (!["r", "v", "m", "i", "S"].includes(kind)) {
+        if (!["r", "p", "v", "m", "i", "I", "S"].includes(kind)) {
           return Effect.fail(
             unsupported(
               relationKinds[kind] ?? `relation of kind ${kind}`,
@@ -1699,9 +1820,6 @@ const refuseUnsupported = (
               row["name"],
             ),
           );
-        }
-        if (row["partition"] === true) {
-          return Effect.fail(unsupported("partition", row["schema"], row["name"]));
         }
         if (row["inheritsOther"] === true) {
           return Effect.fail(unsupported("inheritance", row["schema"], row["name"]));
@@ -1787,10 +1905,7 @@ const checkTrigger = (row: Row): Effect.Effect<void, RefusalError> => {
   if (row["hasFrom"] === true) {
     return Effect.fail(unsupported("constraint trigger with FROM", ...label));
   }
-  if (row["onPartition"] === true) {
-    return Effect.fail(unsupported("trigger on partition", ...label));
-  }
-  if (row["tableKind"] !== "r" && row["tableKind"] !== "v") {
+  if (!["p", "r", "v"].includes(text(row["tableKind"]))) {
     return Effect.fail(
       unsupported(`trigger on relation of kind ${text(row["tableKind"])}`, ...label),
     );
@@ -1853,6 +1968,8 @@ const triggerModel = (row: Row): DatabaseTrigger => {
             },
           }
         : {}),
+      // A clone from a partitioned table's trigger (ADR 0056 Decision 5.8).
+      ...(row["onPartition"] === true ? { inherited: true } : {}),
     },
     identity: { name, schema },
     name,
@@ -1893,7 +2010,6 @@ const namespaceModel = (name: string): DatabaseNamespace => ({
 const ownerKinds: Readonly<Record<string, string>> = {
   f: "a foreign table column",
   m: "a view column",
-  p: "a partitioned table column",
   v: "a view column",
 };
 
@@ -1904,7 +2020,7 @@ const sequenceModel = (row: Row): Effect.Effect<DatabaseSequence, RefusalError> 
   if (dataType === undefined || !Object.hasOwn(integerLimits, dataType.name)) {
     return Effect.fail(unsupported("sequence", schema, name));
   }
-  if (row["ownerColumn"] !== null && row["ownerKind"] !== "r") {
+  if (row["ownerColumn"] !== null && row["ownerKind"] !== "r" && row["ownerKind"] !== "p") {
     return Effect.fail(
       refused(
         "sequence",
@@ -2018,8 +2134,26 @@ const buildModel = (
       compareCodePoints(text(left["schema"]), text(right["schema"])) ||
       compareCodePoints(text(left["name"]), text(right["name"]));
     const relations = rows.relations.toSorted(byIdentity);
+    // ADR 0056 Decision 5.11: the key of a partitioned table and the link of a partition.
+    const partitioning = new Map<string, Record<string, SchemaValue>>();
+    for (const row of relations.filter((item) => item["kind"] === "p" || item["kind"] === "r")) {
+      const options: Record<string, SchemaValue> = {};
+      if (row["kind"] === "p") {
+        const key = yield* attempt(collection, row, () => partitionKeyModel(row));
+        if (key !== undefined) {
+          options["postgresql:partitionBy"] = key;
+        }
+      }
+      if (row["partitionParent"] !== null) {
+        const link = yield* attempt(collection, row, () => partitionOfModel(row));
+        if (link !== undefined) {
+          options["postgresql:partitionOf"] = link;
+        }
+      }
+      partitioning.set(tableKey(row, "name"), options);
+    }
     const named = relations
-      .filter((row) => row["kind"] === "r" && !isOmitted(collection, row))
+      .filter((row) => (row["kind"] === "r" || row["kind"] === "p") && !isOmitted(collection, row))
       .map((row): DatabaseTable => {
         const key = tableKey(row, "name");
         const name = text(row["name"]);
@@ -2035,14 +2169,17 @@ const buildModel = (
           identity: { name, schema: text(row["schema"]) },
           ...(tableIndexes.length ? { indexes: tableIndexes } : {}),
           name,
-          options: Array.isArray(row["parents"])
-            ? {
-                "postgresql:inherits": row["parents"].map((parent) => ({
-                  name: text(parent.name),
-                  schema: text(parent.schema),
-                })),
-              }
-            : {},
+          options: {
+            ...(Array.isArray(row["parents"])
+              ? {
+                  "postgresql:inherits": row["parents"].map((parent) => ({
+                    name: text(parent.name),
+                    schema: text(parent.schema),
+                  })),
+                }
+              : {}),
+            ...partitioning.get(key),
+          },
         };
         return unitOf(collection, row, "table", table, row["schema"], name);
       });
