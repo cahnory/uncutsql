@@ -203,6 +203,15 @@ export interface ArrayExpression {
   readonly elements: readonly Expression[];
 }
 
+/**
+ * `ROW(expression, …)` and `ROW()`: the explicit row constructor (ADR 0057 planning decision D1).
+ * The implicit `(a, b)` form is not this node.
+ */
+export interface RowExpression {
+  readonly _tag: "RowExpression";
+  readonly elements: readonly Expression[];
+}
+
 /** `(query)`: a scalar subquery. */
 export interface ScalarSubquery {
   readonly _tag: "ScalarSubquery";
@@ -291,6 +300,7 @@ export type Expression =
   | PatternExpression
   | QuantifiedComparison
   | QuantifiedSubquery
+  | RowExpression
   | ScalarSubquery
   | SqlValueFunction
   | StringLiteral

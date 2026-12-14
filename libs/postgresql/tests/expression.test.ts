@@ -489,7 +489,6 @@ test("encoding a subquery needs a query", () => {
 test("out-of-scope syntax is rejected", () => {
   const cases: readonly (readonly [string, RegExp])[] = [
     ["(1, 2)", /row constructor/],
-    ["ROW(1, 2)", /row constructor/],
     ["a[1]", /array subscript/],
     ["ARRAY[1][1]", /array subscript/],
     ["ANY(b)", /ANY, ALL and SOME outside/],

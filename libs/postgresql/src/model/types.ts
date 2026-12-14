@@ -14,7 +14,7 @@ import type {
   CreateShellType,
 } from "../codecs/create-type.ts";
 import { isUserTypeName } from "../codecs/type-name.ts";
-import { columnTypeMessage, fromDataType, toDataType } from "./data-type.ts";
+import { columnTypeMessage, fromDataType, isCompositeDataType, toDataType } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
 import { relationIdentity } from "./identity.ts";
 
@@ -97,6 +97,49 @@ export const compositeModel = (
       name: identity.name,
     },
   };
+};
+
+/** `format_type_be` of a model type: its name without modifiers, `[]` for an array. */
+const typeLabel = (type: Record<string, unknown>): string =>
+  `${String(type["name"])}${"[]".repeat(typeof type["dimensions"] === "number" ? type["dimensions"] : 0)}`;
+
+/**
+ * What PostgreSQL refuses in a subfield target `column.field…` of a column of type `dataType`
+ * (`transformAssignmentIndirection`): a field of a type that is not composite (42809), or one the
+ * composite type lacks (42703). A subscript or slice ends the check, as the elements they reach
+ * are typed with the subscripts (PGE-04). None when the path is accepted or its type is unknown.
+ */
+export const subfieldProblem = (
+  types: ReadonlyMap<string, DatabaseType> | undefined,
+  column: string,
+  dataType: unknown,
+  path: readonly { readonly _tag: string; readonly field?: string }[],
+): { readonly code: string; readonly reason: string } | undefined => {
+  let current = dataType;
+  for (const step of path) {
+    if (step._tag !== "FieldSelector" || step.field === undefined || !isRecord(current)) {
+      return undefined;
+    }
+    if (!isCompositeDataType(current) || current.dimensions !== undefined) {
+      return {
+        code: "WrongObjectKind",
+        reason: `cannot assign to field "${step.field}" of column "${column}" because its type ${typeLabel(current)} is not a composite type`,
+      };
+    }
+    const type = types?.get(tableKey(relationIdentity(current.schema, current.name)));
+    if (type === undefined) {
+      return undefined;
+    }
+    const attribute = attributesOf(type).find((item) => item.name === step.field);
+    if (attribute === undefined) {
+      return {
+        code: "UndeclaredColumn",
+        reason: `cannot assign to field "${step.field}" of column "${column}" because there is no such column in data type ${current.name}`,
+      };
+    }
+    current = attribute.type;
+  }
+  return undefined;
 };
 
 /** `types` in canonical order, by key. */

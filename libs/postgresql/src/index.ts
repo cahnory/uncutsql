@@ -353,6 +353,7 @@ export type {
   QuantifiedOperator,
   QuantifiedSubquery,
   Quantifier,
+  RowExpression,
   ScalarSubquery,
   SqlValueFunction,
   StringLiteral,

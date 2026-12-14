@@ -10,6 +10,7 @@ import type {
   DatabaseSequence,
   DatabaseTable,
   DatabaseTrigger,
+  DatabaseType,
   DatabaseView,
   MissingObject,
   SchemaValue,
@@ -142,6 +143,8 @@ export interface Structure {
   readonly tableIndexes: Map<string, DatabaseIndex[]>;
   /** By `JSON.stringify([target table key, name])`. */
   readonly triggers: Map<string, DatabaseTrigger>;
+  /** The composite and shell types, where the statement reads them (`TypeStructure`). */
+  readonly types?: ReadonlyMap<string, DatabaseType>;
   readonly views: Map<string, DatabaseView>;
 }
 

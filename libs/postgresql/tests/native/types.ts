@@ -14,7 +14,7 @@ import { fromModel } from "./drop-cascade.ts";
 import type { Native } from "./expand-contract.ts";
 import type { NativeServer } from "./server.ts";
 
-const diagnosticsOf = (sql: string) =>
+export const diagnosticsOf = (sql: string) =>
   Effect.runPromise(
     Effect.flip(
       Effect.flatMap(dialect.parse(sql), (ast) => dialect.toDatabaseSchema(ast, "after")),
@@ -26,7 +26,7 @@ const modelOf = (sql: string) =>
     Effect.flatMap(dialect.parse(sql), (ast) => dialect.toDatabaseSchema(ast, "after")),
   );
 
-const refusalOf = (client: { query: (sql: string) => Promise<unknown> }, sql: string) =>
+export const refusalOf = (client: { query: (sql: string) => Promise<unknown> }, sql: string) =>
   client.query(sql).then(
     () => assert.fail(`${sql} was accepted`),
     (error: unknown) => error as { code: string; detail?: string; message: string },

@@ -3462,7 +3462,7 @@ Tests: `tests/partition-migrations.test.ts`; fixtures `partition-index-{derived,
 
 ## LIKE (ADR 0056 Decision 10.1, PGT-09)
 
-PGT-09-1 parses and replays `CREATE TABLE … LIKE`; [typed tables](#typed-tables-adr-0056-decision-111-pgt-09) (PGT-09-2) parse and are refused.
+PGT-09-1 parses and replays `CREATE TABLE … LIKE`; [typed tables](#typed-tables-adr-0057-decision-58-pge-03-3) (PGE-03-3) replay as tables of their type.
 
 **Parse.** `TableLike` (`_tag: "Like"`) is a `TableElement`: `source` is `{ name, schema? }` and `options` the ordered list of `{ include, kind }`, printed `LIKE s INCLUDING ALL EXCLUDING COMMENTS`. The language service resolves and completes `source` as a table use (`TableLike` node).
 
@@ -3492,15 +3492,31 @@ Never copied: foreign keys, triggers, table properties, column statistics target
 
 **Breaking changes:** `TableElement` gains `TableLike`; `CreateTable.elements` of a script with `LIKE` replays instead of being refused (`tests/fixtures/schema/rejected/out-of-scope/like.sql` is gone).
 
-## Typed tables (ADR 0056 Decision 11.1, PGT-09)
+## Typed tables (ADR 0057 Decision 5.8, PGE-03-3)
 
-**Parse.** `CreateTable.ofType` (`{ name, schema? }`) marks `CREATE [TEMP | UNLOGGED] TABLE [IF NOT EXISTS] name OF type [( … )]`. The list is optional and never empty: `elements` is empty when it is absent. Its elements are table constraints and `ColumnOptions` (`name [WITH OPTIONS] [constraint …]`, `withOptions` kept as written), never a column type or `LIKE`. The trailing clauses are the shared reader's, except `INHERITS`, which PostgreSQL does not take after `OF`. `ALTER TABLE` actions are `Of { type }` and `NotOf`. `PARTITION BY` is read by the shared reader (Partitions), so `OF t PARTITION BY …` parses; replay refuses the statement whole as above.
+**Parse.** `CreateTable.ofType` (`{ name, schema? }`) marks `CREATE [TEMP | UNLOGGED] TABLE [IF NOT EXISTS] name OF type [( … )]`. The list is optional and never empty: `elements` is empty when it is absent. Its elements are table constraints and `ColumnOptions` (`name [WITH OPTIONS] [constraint …]`, `withOptions` kept as written), never a column type or `LIKE`. The trailing clauses are the shared reader's, except `INHERITS`, which PostgreSQL does not take after `OF`; `PARTITION BY` is read as for any table. `ALTER TABLE` actions are `Of { type }` and `NotOf`.
 
-**Replay.** The whole `CREATE TABLE`, or the whole `ALTER TABLE` that holds `OF` or `NOT OF`, is refused with `NotModelledYet` (composite types are the types and expressions roadmap's); nothing is applied, as for `ENABLE RULE`. The language service highlights and outlines the forms.
+**Model.** The table records its type in the `postgresql:ofType` option (`{ name, schema }`, `ofTypeOption`, `model/typed-tables.ts`). Its columns are the type's attributes in order (type and collation from the attribute), with the defaults, `NOT NULL`s and `CHECK`s of its own `name WITH OPTIONS …` elements; `typedDefinition` turns the statement into an ordinary table definition over the attributes, so every table rule (keys, `PARTITION BY`, trailing clauses) applies unchanged. `fromDatabaseSchema` writes `OF type` with one `WITH OPTIONS` element per column that holds a constraint of its own.
 
-**Tests.** `tests/typed-tables.test.ts`. `tests/fixtures/schema/rejected/out-of-scope/of-type.sql` parses (its `CREATE TYPE … AS` is read since PGE-03-2) and replay refuses the typed table. The probes of these forms read covered and not modelled in the syntax coverage report until the types and expressions roadmap models typed tables (PGE-03-3).
+**Replay** (checked natively, `tests/native/typed-tables.ts`). The type must be a composite one: a missing type is `UndeclaredType` (`type "x" does not exist`), a shell one too (`type "s" is only a shell`), an enum is `WrongObjectKind` (`type e is not a composite type`) and a table or view row type too (`type r is the row type of another table`). An element naming no attribute is `UndeclaredColumn`, one named twice `DuplicateColumn`. A typed table takes no `ADD COLUMN`, `DROP COLUMN`, `ALTER COLUMN … TYPE`, `RENAME COLUMN`, `INHERIT` or `NO INHERIT` (`WrongObjectKind`, `cannot add column to typed table` and its kin). `ALTER TABLE … OF type` checks the columns as `ATExecAddOf` does and refuses with `IncompatibleChange` (42804): `table is missing column "b"`, `table has column "x" where type requires "b"`, `table "t" has different type for column "b"` (type, modifiers or collation) and `table has extra column "c"`; a table with an inheritance parent is `typed tables cannot inherit`. `NOT OF` clears the option, and a table that is not typed is `WrongObjectKind` (`"t" is not a typed table`). `DROP TYPE` treats a typed table as a dependent: `DependentObject` without `CASCADE`, and `CASCADE` drops the table with its own dependents (`dropTables`). The `NotModelledYet` of ADR 0056 Decision 11.1 is gone.
 
-**Breaking changes:** `TableElement` gains `ColumnOptions`; `CREATE TABLE … OF` no longer fails to parse.
+**Tests.** `tests/typed-tables.test.ts`, `tests/native/typed-tables.ts` (refusals, catalog round trips, `CASCADE`; the snapshot gains `typedTables`, `reloftype`). Introspection (`extract.ts`) does not read composite types yet, so no typed table is in the valid fixture corpus: `rejected/out-of-scope/of-type.sql` is gone and the unit tests cover the forms.
+
+**Left to later tasks.** `diff` and `generate` of typed tables are PGE-03-4; `ALTER TYPE` of a composite type with typed tables (`CASCADE`, `DependentObject`) is PGE-08.
+
+**Breaking changes:** `TableElement` gains `ColumnOptions`; `CREATE TABLE … OF` no longer fails to parse and no longer replays to `NotModelledYet`: `ALTER TABLE … OF` and `NOT OF` apply; the `postgresql:ofType` table option is a known key.
+
+## Row constructor and subfield targets (ADR 0057 planning decision D1, PGE-03-3)
+
+**Parse.** `RowExpression { elements }` is `ROW(expression, …)` and `ROW()`, a primary (`codecs/expression/postgresql-members.ts`, before the special syntax that refused the word); the implicit `(a, b)` form stays rejected (PGE-06).
+
+**Typing.** `queryResultTypes` types it `record` and names the column `row`; `ROW(…)::t` and `CAST(ROW(…) AS t)` with a composite `t` are typed `t` by the cast. A row of another width than `t` is `IncompatibleChange` with PostgreSQL's `cannot cast type record to t` (42846, `rowCastProblem` in `model/function-calls.ts`). In data flows it is `Opaque` over its reads (`lowered` has no case for it) and never a key value.
+
+**Subfield targets.** `INSERT INTO t (p.x)` and `UPDATE t SET p.x = …` resolve the path against the composite type of the column (`subfieldProblem`, `model/types.ts`, called from `model/data-resolution.ts`): a field the type lacks is `UndeclaredColumn` (`cannot assign to field "z" of column "p" because there is no such column in data type pt`), a field of a type that is not composite `WrongObjectKind` (`… because its type integer is not a composite type`). A subscript or slice ends the check. The data-flow rule for subfield writes is unchanged.
+
+**Tests.** `tests/row-constructor.test.ts`.
+
+**Breaking changes:** `Expression` gains `RowExpression`; `ROW(…)` no longer fails to parse; a subfield target of a column that is not composite, or of a missing field, is refused in replay; `Structure` gains an optional `types`.
 
 ## Type names (ADR 0057 Decision 4, PGE-02)
 
@@ -3548,7 +3564,7 @@ The driver reads a column collation only when it differs from the type's (`name`
 
 **Write-back.** `fromDatabaseSchema` writes the types after the enums and before the sequences, a composite type after the composite types its attributes use, with `COMMENT ON TYPE`; `sameModel` and `canonicalDatabaseSchema` compare and normalize `types`; `schemaParts` puts them in `2-types`. `diff` and `generate` are PGE-03-4.
 
-**Left to later tasks.** A `COLLATE` on a type that has no collation (PostgreSQL: 42804) is not checked, as for columns (PGE-10). Range and base types, `ALTER TYPE` of composite types and typed tables are PGE-03-3, PGE-08 and later.
+**Left to later tasks.** A `COLLATE` on a type that has no collation (PostgreSQL: 42804) is not checked, as for columns (PGE-10). Range and base types and `ALTER TYPE` of composite types are PGE-08 and later.
 
 **Tests.** `tests/composite-types.test.ts`, the language service cases of `tests/language-service-types.test.ts`, `tests/native/types.ts` (refusals with PostgreSQL's messages, the catalog snapshot of a composite column written back, `CASCADE`), and `tests/native/catalog.ts`, whose snapshot gains `types` and the attributes of composite types (`pg_type`, `pg_attribute`).
 

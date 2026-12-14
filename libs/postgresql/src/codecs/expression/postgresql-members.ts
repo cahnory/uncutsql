@@ -72,6 +72,7 @@ import type {
   QuantifiedOperator,
   QuantifiedSubquery,
   Quantifier,
+  RowExpression,
   ScalarSubquery,
   SqlValueFunction,
   StringLiteral,
@@ -111,6 +112,7 @@ export interface PostgresqlExpressionMembers {
   readonly NumericLiteral: ExpressionMember<NumericLiteral, Expression>;
   readonly ParenthesizedExpression: ExpressionForm<Expression>;
   readonly PatternExpression: InfixMember<PatternExpression, Expression>;
+  readonly RowExpression: ExpressionMember<RowExpression, Expression>;
   readonly SqlValueFunction: ExpressionMember<SqlValueFunction, Expression>;
   readonly StringLiteral: ExpressionMember<StringLiteral, Expression>;
   readonly TypedLiteral: ExpressionMember<TypedLiteral, Expression>;
@@ -157,6 +159,7 @@ const words = {
   or: keyword("OR"),
   order: keyword("ORDER"),
   over: keyword("OVER"),
+  row: keyword("ROW"),
   select: keyword("SELECT"),
   similar: keyword("SIMILAR"),
   some: keyword("SOME"),
@@ -1544,6 +1547,44 @@ export const postgresqlExpressionMembers = (
     ...refusalOf(words.array),
   };
 
+  /** `ROW(expression, …)` and `ROW()`: the explicit row constructor. */
+  const RowExpression: ExpressionMember<RowExpression, Expression> = {
+    bExpr: true,
+    decode: (cursor) =>
+      Effect.gen(function* () {
+        const row = yield* words.row.decode(cursor);
+        const open = yield* expect(openParen, row.next);
+        const empty = yield* attempt(closeParen, open.next);
+        if (empty !== undefined) {
+          return built(
+            "RowExpression",
+            { _tag: "RowExpression", elements: [] },
+            cursor,
+            empty.next,
+            [],
+          );
+        }
+        const list = yield* decodeList(expression, open.next);
+        const close = yield* expect(closeParen, list.next);
+        return built(
+          "RowExpression",
+          { _tag: "RowExpression", elements: list.value },
+          cursor,
+          close.next,
+          list.nodes,
+        );
+      }),
+    encode: (value) =>
+      Effect.map(
+        value.elements.length === 0
+          ? Effect.succeed("")
+          : encodeList(expression, value.elements, 1),
+        (list) => `ROW(${list})`,
+      ),
+    precedence: precedence.primary,
+    ...refusalOf(words.row),
+  };
+
   const ColumnReference: ExpressionMember<ColumnReference, Expression> = {
     bExpr: true,
     decode: (cursor) =>
@@ -1643,12 +1684,9 @@ export const postgresqlExpressionMembers = (
         if (open === undefined) {
           return yield* Effect.fail(parseError(cursor, "expression"));
         }
-        const what =
-          name === "row"
-            ? "a row constructor"
-            : ["all", "any", "some"].includes(name)
-              ? "ANY, ALL and SOME outside `expr op ANY | SOME | ALL (…)` with =, <>, <, <=, > or >="
-              : `the ${uppercaseAscii(name)}(…) syntax`;
+        const what = ["all", "any", "some"].includes(name)
+          ? "ANY, ALL and SOME outside `expr op ANY | SOME | ALL (…)` with =, <>, <, <=, > or >="
+          : `the ${uppercaseAscii(name)}(…) syntax`;
         const expected =
           name === "merge_action"
             ? "an expression (PostgreSQL: MERGE_ACTION() can only be used in the RETURNING list of a MERGE)"
@@ -1713,6 +1751,8 @@ export const postgresqlExpressionMembers = (
     ConditionalExpression,
     FunctionCall,
     NotExpression,
+    // Before the special syntax, which refuses the word `ROW`.
+    RowExpression,
     UnaryExpression,
 
     // After the function call: `current_schema()` is a call.

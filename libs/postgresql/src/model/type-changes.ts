@@ -11,13 +11,14 @@ import type {
 } from "@uncutsql/core";
 
 import { isUserTypeName } from "../codecs/type-name.ts";
-import { dropColumn, dropFunctions } from "./alterations.ts";
+import { dropColumn, dropFunctions, dropTables } from "./alterations.ts";
 import type { Refusal, Structure } from "./alterations.ts";
 import { isUserDataType } from "./data-type.ts";
 import { renameEnums } from "./enum-renames.ts";
 import type { EnumRenameMaps } from "./enum-renames.ts";
 import { modelUserTypes } from "./enums.ts";
 import { maxNameBytes, nameTooLong, relationIdentity } from "./identity.ts";
+import { ofTypeOf } from "./typed-tables.ts";
 import { attributesKey, attributesOf } from "./types.ts";
 
 /** `Structure` with what else can use a type. Externals are those declared so far. */
@@ -54,7 +55,8 @@ export type TypeUser =
       readonly table: string;
     }
   | { readonly attribute: string; readonly kind: "attribute"; readonly type: string }
-  | { readonly key: string; readonly kind: "function" };
+  | { readonly key: string; readonly kind: "function" }
+  | { readonly kind: "typedTable"; readonly table: string };
 
 /**
  * Each object that can use a type, as messages write it, with the part that would name it and, for
@@ -63,6 +65,10 @@ export type TypeUser =
 export function* typeUsers(state: TypeStructure): Generator<readonly [string, unknown, TypeUser?]> {
   for (const [key, table] of state.relations) {
     const of = `table ${label(table.identity)}`;
+    const typed = ofTypeOf(table);
+    if (typed !== undefined) {
+      yield [of, { kind: "composite", ...typed }, { kind: "typedTable", table: key }];
+    }
     for (const column of table.columns) {
       yield [
         `column ${column.name} of ${of}`,
@@ -133,6 +139,7 @@ export const dropTypes = (
   const columns: { readonly column: string; readonly table: string }[] = [];
   const functions = new Map<string, string>();
   const attributes: { readonly attribute: string; readonly type: string }[] = [];
+  const typedTables = new Set<string>();
   for (const key of keys) {
     for (const [user, value, owner] of typeUsers(state)) {
       if (!usesType(value, key) || (owner?.kind === "attribute" && dropped.has(owner.type))) {
@@ -149,6 +156,8 @@ export const dropTypes = (
         attributes.push(owner);
       } else if (owner?.kind === "function") {
         functions.set(owner.key, label(state.functions.get(owner.key)!.identity));
+      } else if (owner?.kind === "typedTable") {
+        typedTables.add(owner.table);
       } else {
         return {
           code: "DependentObject",
@@ -159,10 +168,19 @@ export const dropTypes = (
   }
   if (cascade) {
     for (const { column, table } of columns) {
+      // A typed table goes whole, with the columns it takes from the type.
+      if (typedTables.has(table) || !state.relations.has(table)) {
+        continue;
+      }
       const refused = dropColumn(state, table, column, true, true);
       if (refused !== undefined) {
         return refused;
       }
+    }
+    const droppedTables =
+      typedTables.size > 0 ? dropTables(state, [...typedTables], true) : undefined;
+    if (droppedTables !== undefined) {
+      return droppedTables;
     }
     const refused = functions.size > 0 ? dropFunctions(state, functions) : undefined;
     if (refused !== undefined) {

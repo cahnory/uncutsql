@@ -163,7 +163,6 @@ const parsesButInvalid = new Set([
   "rejected/out-of-scope/nextval-check.sql",
   "rejected/out-of-scope/currval-default.sql",
   "rejected/out-of-scope/nextval-not-a-sequence.sql",
-  "rejected/out-of-scope/of-type.sql",
 ]);
 
 const table = `CREATE TABLE IF NOT EXISTS app.t (id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY, a text NOT NULL DEFAULT 'x', CONSTRAINT ck CHECK (a <> ''))`;

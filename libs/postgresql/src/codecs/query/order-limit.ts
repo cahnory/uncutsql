@@ -166,6 +166,7 @@ const isPrimary = (node: Expression): boolean => {
     case "FunctionCall":
     case "NullLiteral":
     case "NumericLiteral":
+    case "RowExpression":
     case "ScalarSubquery":
     case "SqlValueFunction":
     case "StringLiteral":

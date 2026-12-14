@@ -56,6 +56,8 @@ export interface CallProblem {
  * declared before the call.
  */
 export interface CallScope {
+  /** How many attributes the composite type `schema.name` has, when it is declared. */
+  readonly compositeFields?: (schema: string, name: string) => number | undefined;
   /** How many functions the whole document declares, by `callName(schema, name)`. */
   readonly declared: ReadonlyMap<string, number>;
   /** The functions declared before the statement being read. */
@@ -67,6 +69,39 @@ export interface CallScope {
 }
 
 type Record_ = Readonly<Record<string, unknown>>;
+
+/**
+ * The problem of `ROW(…)::type` and `CAST(ROW(…) AS type)` when `type` is a composite type with
+ * another number of fields than the row (PostgreSQL's `coerce_record_to_complex`, 42846).
+ */
+const rowCastProblem = (
+  node: Record_,
+  scope: CallScope,
+  place: string,
+): CallProblem | undefined => {
+  const row = node["expression"];
+  const type = node["type"];
+  if (
+    node["_tag"] !== "CastExpression" ||
+    !isRecord(row) ||
+    row["_tag"] !== "RowExpression" ||
+    !Array.isArray(row["elements"]) ||
+    !isRecord(type) ||
+    type["kind"] !== "composite" ||
+    typeof type["name"] !== "string"
+  ) {
+    return undefined;
+  }
+  const schema = typeof type["schema"] === "string" ? type["schema"] : defaultNamespace;
+  const fields = scope.compositeFields?.(schema, type["name"]);
+  if (fields === undefined || fields === row["elements"].length) {
+    return undefined;
+  }
+  return {
+    code: "IncompatibleChange",
+    message: `Cast in ${place}: cannot cast type record to ${type["name"]}. Input has too ${row["elements"].length < fields ? "few" : "many"} columns.`,
+  };
+};
 
 /** The key of a function name in `CallScope.declared`. */
 export const callName = (schema: string, name: string): string => JSON.stringify([schema, name]);
@@ -341,6 +376,10 @@ export const resolveCalls = <T>(
     const mapped = Object.fromEntries(
       Object.entries(value).map(([key, item]) => [key, walk(item)]),
     );
+    const mismatch = rowCastProblem(value, scope, place);
+    if (mismatch !== undefined) {
+      problems.push(mismatch);
+    }
     return value["_tag"] === "FunctionCall" && typeof value["name"] === "string"
       ? resolve(mapped)
       : mapped;

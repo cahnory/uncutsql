@@ -679,6 +679,10 @@ const comparesAsKey = (
     case "SqlValueFunction": {
       return false;
     }
+    // A record compares field by field: it is not a key value, whatever its fields read.
+    case "RowExpression": {
+      return false;
+    }
     default: {
       // Only an expression node has a tag to refuse.
       return !subqueryTags.has(node._tag) && within(converted);

@@ -45,6 +45,7 @@ import {
   storageParameterOf,
   tableClauses,
 } from "./table-options.ts";
+import { ofTypeOf } from "./typed-tables.ts";
 
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
 
@@ -214,15 +215,19 @@ export const tableSyntax = (
       columnSyntax(column, serials?.columns.get(serialColumnKey(tableKey(identity), column.name))),
     );
     // A partition has the columns of its parent: what it declares is written as column options.
+    const typed = ofTypeOf(table);
+    // A typed table has the columns of its type: its own constraints are written as options.
     const columns: readonly TableElement[] =
-      link === undefined
+      link === undefined && typed === undefined
         ? defined
-        : defined.map(({ constraints, name }): ColumnOptions => ({
-            _tag: "ColumnOptions",
-            constraints,
-            name,
-            withOptions: true,
-          }));
+        : defined
+            .filter(({ constraints }) => typed === undefined || constraints.length > 0)
+            .map(({ constraints, name }): ColumnOptions => ({
+              _tag: "ColumnOptions",
+              constraints,
+              name,
+              withOptions: true,
+            }));
     const partitionOf =
       table.options[partitionOfOption] === undefined
         ? undefined
@@ -246,6 +251,7 @@ export const tableSyntax = (
         ? {}
         : { inherits: parents.map(({ name, schema }) => ({ name, schema })) }),
       name: table.name,
+      ...(typed === undefined ? {} : { ofType: { name: typed.name, schema: typed.schema } }),
       ...(parameters === undefined ? {} : { parameters: parameters.map(storageParameterOf) }),
       ...(partitionBy === undefined ? {} : { partitionBy }),
       ...(partitionOf === undefined ? {} : { partitionOf }),

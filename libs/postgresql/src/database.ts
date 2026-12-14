@@ -367,6 +367,7 @@ import {
   alteredTableOptions,
   clusterOnOption,
   movedByAll,
+  ofTypeOption,
   partitionByOption,
   partitionOfOption,
   replicaIdentityOption,
@@ -399,13 +400,16 @@ import { withTriggerState } from "./model/trigger-states.ts";
 import { orderTriggers, triggerModel, triggerStatements } from "./model/triggers.ts";
 import { dropTypes, renameType, renameValue } from "./model/type-changes.ts";
 import type { TypeStructure } from "./model/type-changes.ts";
+import { ofProblem, ofTypeEntry, ofTypeOf, typedDefinition } from "./model/typed-tables.ts";
 import {
+  attributesOf,
   compositeModel,
   createTypeStatements,
   orderTypes,
   shellModel,
   typeCollisions,
 } from "./model/types.ts";
+import type { TypeAttribute } from "./model/types.ts";
 import {
   isMaterialized,
   queryRelations,
@@ -1578,6 +1582,10 @@ const replay = (
       used: (extension) => uses.extension(extension),
     };
     const callScope: CallScope = {
+      compositeFields: (schema, name) => {
+        const found = types.get(tableKey(relationIdentity(schema, name)));
+        return found?.kind === "composite" ? attributesOf(found).length : undefined;
+      },
       declared: declaredFunctions,
       earlier: () => [...functions.values(), ...externalFunctions],
       extensions: extensionScope,
@@ -2421,21 +2429,75 @@ const replay = (
       temporalKeyProblems: temporalKeyProblemsOf,
       ...like,
     });
-    /** A typed table needs a composite type, which is not modelled: the statement is refused whole. */
-    const refuseTypedTable = (
-      statement: CreateTable,
-      identity: { readonly name: string; readonly schema?: string },
-      label: string,
-    ) => {
-      if (statement.ofType === undefined) {
-        return false;
+    /**
+     * The composite type a typed table or `ALTER TABLE … OF` names, or none after reporting why
+     * PostgreSQL refuses it (`typenameType`, then `check_of_type`).
+     */
+    const ofCompositeType = (
+      identity: TableIdentity,
+      written: { readonly name: string; readonly schema?: string },
+      verb: string,
+    ):
+      | { readonly attributes: readonly TypeAttribute[]; readonly key: TableIdentity }
+      | undefined => {
+      const typeIdentity = relationIdentity(written.schema, written.name);
+      const typeKey = tableKey(typeIdentity);
+      const found = types.get(typeKey);
+      const name = JSON.stringify(typeIdentity.name);
+      if (found?.kind === "composite") {
+        return { attributes: attributesOf(found), key: typeIdentity };
       }
-      report(
-        identity,
-        NotModelledYet,
-        `CREATE TABLE ${label} OF ${statement.ofType.name}: typed tables are not modelled yet (composite types are a form of the types and expressions roadmap)`,
+      if (found !== undefined) {
+        report(identity, "UndeclaredType", `${verb}: type ${name} is only a shell`);
+      } else if (relations.has(typeKey) || views.has(typeKey)) {
+        // PostgreSQL 18 (checked natively): a relation's row type is no stand-alone composite type.
+        report(
+          identity,
+          "WrongObjectKind",
+          `${verb}: type ${typeIdentity.name} is the row type of another table`,
+        );
+      } else if (enums.has(typeKey) || enumTypes.external.has(typeKey)) {
+        report(
+          identity,
+          "WrongObjectKind",
+          `${verb}: type ${typeIdentity.name} is not a composite type`,
+        );
+      } else {
+        report(identity, "UndeclaredType", `${verb}: type ${name} does not exist`);
+      }
+      return undefined;
+    };
+    /**
+     * The statement of a typed table with its columns taken from the type, and the option that
+     * records the type; none after the report when the type is refused.
+     */
+    const typedTable = (
+      statement: CreateTable,
+      identity: TableIdentity,
+      label: string,
+    ):
+      | {
+          readonly option: Readonly<Record<string, SchemaValue>>;
+          readonly statement: CreateTable;
+        }
+      | undefined => {
+      if (statement.ofType === undefined) {
+        return { option: {}, statement };
+      }
+      const verb = `CREATE TABLE ${label}`;
+      const type = ofCompositeType(identity, statement.ofType, verb);
+      if (type === undefined) {
+        return undefined;
+      }
+      const { problems, statement: plain } = typedDefinition(
+        statement,
+        `table ${label}`,
+        type.attributes,
       );
-      return true;
+      for (const problem of problems) {
+        report(identity, problem.code, problem.message, problem.column);
+      }
+      return { option: ofTypeEntry(type.key), statement: plain };
     };
     /**
      * The options of a new table: its properties and, when it is partitioned, its key, after the
@@ -2585,11 +2647,13 @@ const replay = (
       table.options?.[partitionOfOption] === undefined
         ? {}
         : { [partitionOfOption]: table.options[partitionOfOption] };
-    const createTable = (statement: CreateTable) => {
-      const identity = relationIdentity(statement.schema, statement.name);
-      if (refuseTypedTable(statement, identity, `${identity.schema}.${identity.name}`)) {
+    const createTable = (written: CreateTable) => {
+      const identity = relationIdentity(written.schema, written.name);
+      const typed = typedTable(written, identity, `${identity.schema}.${identity.name}`);
+      if (typed === undefined) {
         return;
       }
+      const { statement } = typed;
       const { partitionOf } = statement;
       const parent =
         partitionOf === undefined
@@ -2658,7 +2722,7 @@ const replay = (
       if (options === undefined) {
         return;
       }
-      table = { ...table, options: { ...options, ...partitionOfEntry(table) } };
+      table = { ...table, options: { ...options, ...partitionOfEntry(table), ...typed.option } };
       if (statement.inherits !== undefined) {
         const verb = `CREATE TABLE ${identity.schema}.${identity.name}`;
         const parents = parentTables(identity, verb, statement.inherits);
@@ -3665,6 +3729,86 @@ const replay = (
       }
     };
     /** `ATTACH PARTITION` and `DETACH PARTITION` (ADR 0056 Decisions 5.2 and 5.6, checked natively). */
+    /**
+     * `ALTER TABLE … OF type` and `NOT OF` (ADR 0057 Decision 5.8): the table must match the type's
+     * attributes as `ATExecAddOf` checks, and `NOT OF` clears the link.
+     */
+    const typeAction = (
+      target: TableIdentity,
+      action: Extract<AlterTableStatementAction, { readonly _tag: "NotOf" | "Of" }>,
+      verb: string,
+    ) => {
+      const table = alteredTable(target, verb);
+      if (table === undefined) {
+        return;
+      }
+      const key = tableKey(target);
+      if (action._tag === "NotOf") {
+        if (ofTypeOf(table) === undefined) {
+          refused(target, verb, {
+            code: "WrongObjectKind",
+            reason: `${JSON.stringify(table.name)} is not a typed table`,
+          });
+          return;
+        }
+        const { [ofTypeOption]: _type, ...options } = table.options ?? {};
+        relations.set(key, { ...table, options });
+        return;
+      }
+      const type = ofCompositeType(target, action.type, verb);
+      if (type === undefined) {
+        return;
+      }
+      const problem = ofProblem(table, table.name, type.attributes);
+      if (problem !== undefined) {
+        refused(target, verb, {
+          code: problem.code,
+          reason: problem.message,
+          ...(problem.column === undefined ? {} : { column: problem.column }),
+        });
+        return;
+      }
+      relations.set(key, {
+        ...table,
+        options: { ...table.options, ...ofTypeEntry(type.key) },
+      });
+    };
+    /**
+     * What PostgreSQL refuses on a typed table: its columns are its type's, and it is not part of an
+     * inheritance tree (`ATPrepAddColumn` and its kin, all 42809). Reports the refusal and returns
+     * whether it did.
+     */
+    const refusedByTypedTable = (statement: AlterTable, action: AlterTableStatementAction) => {
+      const target = relationIdentity(statement.schema, statement.table);
+      if (ofTypeOf(relations.get(tableKey(target))) === undefined) {
+        return false;
+      }
+      const reason = ((): { readonly column?: string; readonly reason: string } | undefined => {
+        switch (action._tag) {
+          case "AddColumn":
+            return { column: action.column.name, reason: "cannot add column to typed table" };
+          case "DropColumn":
+            return { column: action.column, reason: "cannot drop column from typed table" };
+          case "AlterColumnType":
+            return { column: action.column, reason: "cannot alter column type of typed table" };
+          case "RenameColumn":
+            return { column: action.column, reason: "cannot rename column of typed table" };
+          case "Inherit":
+          case "NoInherit":
+            return { reason: "cannot change inheritance of typed table" };
+          default:
+            return undefined;
+        }
+      })();
+      if (reason === undefined) {
+        return false;
+      }
+      refused(target, `ALTER TABLE ${target.schema}.${target.name} ${actionText(action)}`, {
+        code: "WrongObjectKind",
+        ...reason,
+      });
+      return true;
+    };
     const partitionAction = (
       target: TableIdentity,
       action: Extract<
@@ -4373,6 +4517,10 @@ const replay = (
         partitionAction(target, action, verb);
         return;
       }
+      if (action._tag === "Of" || action._tag === "NotOf") {
+        typeAction(target, action, verb);
+        return;
+      }
       if (isPropertyAction(action)) {
         propertyAction(statement, action, verb);
         return;
@@ -4634,19 +4782,6 @@ const replay = (
         );
         return;
       }
-      // Typed tables need composite types, which are not modelled: refused as a whole too.
-      const typed = statement.actions.find(
-        (action) => action._tag === "Of" || action._tag === "NotOf",
-      );
-      if (typed !== undefined) {
-        const target = relationIdentity(statement.schema, statement.table);
-        report(
-          target,
-          NotModelledYet,
-          `ALTER TABLE ${target.schema}.${target.name} ${actionText(typed)}: typed tables are not modelled yet (composite types are a form of the types and expressions roadmap)`,
-        );
-        return;
-      }
       if (refusedBeforeApplying(statement)) {
         return;
       }
@@ -4666,7 +4801,11 @@ const replay = (
         const mark = diagnostics.length;
         const known = new Set(failed);
         const pre = relations.get(key);
-        if (!refusedByPartitioning(statement, action) && !refusedByInheritance(statement, action)) {
+        if (
+          !refusedByTypedTable(statement, action) &&
+          !refusedByPartitioning(statement, action) &&
+          !refusedByInheritance(statement, action)
+        ) {
           alterAction(statement, action, before);
           if (diagnostics.slice(mark).every((item) => item.code === "NameTooLong")) {
             descend(statement, action, pre, before);
@@ -5078,12 +5217,16 @@ const replay = (
     // Temporary tables are never part of the resulting structure (ADR 0036 Decision 4).
     const temporaries: Temporaries = new Map();
     const createTemporaryTable = (statement: CreateTemporaryTable) => {
-      const definition = statement.table;
-      const identity = relationIdentity(definition.schema ?? temporarySchema, definition.name);
-      const label = `${temporarySchema}.${definition.name}`;
-      if (refuseTypedTable(definition, identity, label)) {
+      const identity = relationIdentity(
+        statement.table.schema ?? temporarySchema,
+        statement.table.name,
+      );
+      const label = `${temporarySchema}.${statement.table.name}`;
+      const typed = typedTable(statement.table, identity, label);
+      if (typed === undefined) {
         return;
       }
+      const definition = typed.statement;
       if (identity.schema !== temporarySchema) {
         report(
           identity,
@@ -5166,7 +5309,7 @@ const replay = (
       const table: DatabaseTable = {
         ...named,
         ...(copied.length === 0 ? {} : { indexes: copied }),
-        options: { ...options, ...partitionOfEntry(named) },
+        options: { ...options, ...partitionOfEntry(named), ...typed.option },
       };
       if (foreignKeyReferences(table).length) {
         report(

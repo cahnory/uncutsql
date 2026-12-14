@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **41.5%**. Of 1856 forms, 756 are covered, 35 partial and 1065 missing; 1460 of 3989 probes parse.
+Coverage: **41.7%**. Of 1856 forms, 758 are covered, 38 partial and 1060 missing; 1469 of 3989 probes parse.
 
-Modelled: **35.9%**. Of 3989 probes, 1299 are modelled, 0 refused by design, 12 not modelled yet, 149 blocked by setup and 0 defects; 2529 do not parse.
+Modelled: **36.3%**. Of 3989 probes, 1314 are modelled, 0 refused by design, 2 not modelled yet, 153 blocked by setup and 0 defects; 2520 do not parse.
 
 Rejection probes: the dialect refuses 74 of 74.
 
@@ -16,7 +16,7 @@ Model defects: none.
 
 | Section | Coverage | Forms | Covered | Partial | Missing | Probes parsed | Modelled | Probes modelled | Refused by design | Not modelled yet | Blocked by setup | Defects |
 | ------- | -------- | ----- | ------- | ------- | ------- | ------------- | -------- | --------------- | ----------------- | ---------------- | ---------------- | ------- |
-| [CREATE TABLE](#create-table) | 100.0% | 43 | 43 | 0 | 0 | 91 / 91 | 93.0% | 82 / 91 | 0 | 9 | 0 | 0 |
+| [CREATE TABLE](#create-table) | 100.0% | 43 | 43 | 0 | 0 | 91 / 91 | 100.0% | 91 / 91 | 0 | 0 | 0 | 0 |
 | [CREATE TABLE: column constraints](#create-table-column-constraints) | 100.0% | 24 | 24 | 0 | 0 | 59 / 59 | 100.0% | 59 / 59 | 0 | 0 | 0 | 0 |
 | [CREATE TABLE: table constraints](#create-table-table-constraints) | 100.0% | 33 | 33 | 0 | 0 | 73 / 73 | 100.0% | 73 / 73 | 0 | 0 | 0 | 0 |
 | [CREATE TABLE AS](#create-table-as) | 100.0% | 13 | 13 | 0 | 0 | 27 / 27 | 92.3% | 25 / 27 | 0 | 0 | 2 | 0 |
@@ -24,7 +24,7 @@ Model defects: none.
 | [ALTER TABLE: columns](#alter-table-columns) | 100.0% | 28 | 28 | 0 | 0 | 76 / 76 | 100.0% | 76 / 76 | 0 | 0 | 0 | 0 |
 | [ALTER TABLE: constraints](#alter-table-constraints) | 100.0% | 11 | 11 | 0 | 0 | 34 / 34 | 100.0% | 34 / 34 | 0 | 0 | 0 | 0 |
 | [ALTER TABLE: triggers, rules and row security](#alter-table-triggers-rules-and-row-security) | 100.0% | 10 | 10 | 0 | 0 | 16 / 16 | 60.0% | 12 / 16 | 0 | 0 | 4 | 0 |
-| [ALTER TABLE: storage and ownership](#alter-table-storage-and-ownership) | 100.0% | 17 | 17 | 0 | 0 | 34 / 34 | 76.5% | 24 / 34 | 0 | 1 | 9 | 0 |
+| [ALTER TABLE: storage and ownership](#alter-table-storage-and-ownership) | 100.0% | 17 | 17 | 0 | 0 | 34 / 34 | 88.2% | 26 / 34 | 0 | 0 | 8 | 0 |
 | [ALTER TABLE: partitions](#alter-table-partitions) | 100.0% | 5 | 5 | 0 | 0 | 9 / 9 | 80.0% | 8 / 9 | 0 | 0 | 1 | 0 |
 | [DROP TABLE](#drop-table) | 100.0% | 3 | 3 | 0 | 0 | 7 / 7 | 100.0% | 7 / 7 | 0 | 0 | 0 | 0 |
 | [CREATE INDEX](#create-index) | 100.0% | 18 | 18 | 0 | 0 | 41 / 41 | 100.0% | 41 / 41 | 0 | 0 | 0 | 0 |
@@ -82,8 +82,8 @@ Model defects: none.
 | [Query: locking clause](#query-locking-clause) | 100.0% | 9 | 9 | 0 | 0 | 13 / 13 | 100.0% | 13 / 13 | 0 | 0 | 0 | 0 |
 | [Query: WITH](#query-with) | 100.0% | 17 | 17 | 0 | 0 | 21 / 21 | 100.0% | 21 / 21 | 0 | 0 | 0 | 0 |
 | [Query: VALUES, TABLE and SELECT INTO](#query-values-table-and-select-into) | 100.0% | 9 | 9 | 0 | 0 | 24 / 24 | 100.0% | 24 / 24 | 0 | 0 | 0 | 0 |
-| [INSERT](#insert) | 100.0% | 27 | 27 | 0 | 0 | 47 / 47 | 96.3% | 45 / 47 | 0 | 0 | 2 | 0 |
-| [UPDATE](#update) | 100.0% | 15 | 15 | 0 | 0 | 29 / 29 | 86.7% | 26 / 29 | 0 | 0 | 3 | 0 |
+| [INSERT](#insert) | 100.0% | 27 | 27 | 0 | 0 | 47 / 47 | 100.0% | 47 / 47 | 0 | 0 | 0 | 0 |
+| [UPDATE](#update) | 100.0% | 15 | 15 | 0 | 0 | 29 / 29 | 93.3% | 28 / 29 | 0 | 0 | 1 | 0 |
 | [DELETE](#delete) | 100.0% | 11 | 11 | 0 | 0 | 19 / 19 | 90.9% | 18 / 19 | 0 | 0 | 1 | 0 |
 | [MERGE](#merge) | 100.0% | 22 | 22 | 0 | 0 | 43 / 43 | 100.0% | 43 / 43 | 0 | 0 | 0 | 0 |
 | [TRUNCATE](#truncate) | 100.0% | 5 | 5 | 0 | 0 | 12 / 12 | 100.0% | 12 / 12 | 0 | 0 | 0 | 0 |
@@ -99,12 +99,12 @@ Model defects: none.
 | [EXPLAIN](#explain) | 0.0% | 16 | 0 | 0 | 16 | 0 / 49 | 0.0% | 0 / 49 | 0 | 0 | 0 | 0 |
 | [LOCK and REFRESH MATERIALIZED VIEW](#lock-and-refresh-materialized-view) | 1.6% | 8 | 0 | 1 | 7 | 1 / 24 | 1.6% | 1 / 24 | 0 | 0 | 0 | 0 |
 | [Lexical structure](#lexical-structure) | 63.9% | 46 | 29 | 1 | 16 | 90 / 131 | 63.9% | 90 / 131 | 0 | 0 | 0 | 0 |
-| [Value expressions](#value-expressions) | 37.2% | 64 | 22 | 4 | 38 | 36 / 128 | 13.3% | 11 / 128 | 0 | 0 | 25 | 0 |
+| [Value expressions](#value-expressions) | 38.8% | 64 | 23 | 4 | 37 | 40 / 128 | 13.3% | 11 / 128 | 0 | 0 | 29 | 0 |
 | [Logical and comparison operators](#logical-and-comparison-operators) | 74.1% | 27 | 20 | 0 | 7 | 20 / 28 | 25.9% | 7 / 28 | 0 | 0 | 13 | 0 |
 | [Mathematical operators](#mathematical-operators) | 47.1% | 17 | 8 | 0 | 9 | 8 / 17 | 47.1% | 8 / 17 | 0 | 0 | 0 | 0 |
 | [String and pattern-matching operators](#string-and-pattern-matching-operators) | 70.8% | 24 | 17 | 0 | 7 | 21 / 38 | 0.0% | 0 / 38 | 0 | 0 | 21 | 0 |
 | [Special-syntax functions](#special-syntax-functions) | 35.3% | 34 | 10 | 4 | 20 | 20 / 77 | 17.6% | 9 / 77 | 0 | 0 | 11 | 0 |
-| [Subquery and row/array comparisons](#subquery-and-rowarray-comparisons) | 33.8% | 20 | 3 | 7 | 10 | 18 / 47 | 5.0% | 2 / 47 | 0 | 0 | 16 | 0 |
+| [Subquery and row/array comparisons](#subquery-and-rowarray-comparisons) | 44.0% | 20 | 4 | 10 | 6 | 23 / 47 | 5.0% | 2 / 47 | 0 | 0 | 21 | 0 |
 | [Bit string operators](#bit-string-operators) | 14.3% | 7 | 1 | 0 | 6 | 1 / 7 | 0.0% | 0 / 7 | 0 | 0 | 1 | 0 |
 | [Geometric operators](#geometric-operators) | 17.2% | 29 | 5 | 0 | 24 | 5 / 32 | 0.0% | 0 / 32 | 0 | 0 | 5 | 0 |
 | [Network address operators](#network-address-operators) | 27.3% | 11 | 3 | 0 | 8 | 4 / 12 | 0.0% | 0 / 12 | 0 | 0 | 4 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 7.9% | 19 | 1 | 1 | 17 | 2 / 42 | 5.3% | 1 / 42 | 0 | 0 | 1 | 0 |
 | [SQL/JSON](#sqljson) | 0.0% | 37 | 0 | 0 | 37 | 0 / 139 | 0.0% | 0 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 100.0% | 122 | 122 | 0 | 0 | 160 / 160 | 100.0% | 160 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 41.5% | 1856 | 756 | 35 | 1065 | 1460 / 3989 | 35.9% | 1299 / 3989 | 0 | 12 | 149 | 0 |
+| **All** | 41.7% | 1856 | 758 | 38 | 1060 | 1469 / 3989 | 36.3% | 1314 / 3989 | 0 | 2 | 153 | 0 |
 
 ## CREATE TABLE
 
@@ -154,29 +154,15 @@ Model defects: none.
 | [CREATE TABLE … ON COMMIT DROP](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-ON-COMMIT-DROP) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE TABLE … TABLESPACE](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-TABLESPACE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE TABLE … with every trailing clause](https://www.postgresql.org/docs/18/sql-createtable.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [CREATE TABLE … OF type_name](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-TYPE-NAME) | covered | 2 / 2 | not modelled | 0 / 2 |
-| [CREATE TABLE … OF type_name ( column WITH OPTIONS … )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-TYPE-NAME) | covered | 5 / 5 | not modelled | 0 / 5 |
-| [CREATE TABLE … OF type_name … with trailing clauses](https://www.postgresql.org/docs/18/sql-createtable.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [CREATE TABLE … OF type_name](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-TYPE-NAME) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE TABLE … OF type_name ( column WITH OPTIONS … )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARMS-TYPE-NAME) | covered | 5 / 5 | modelled | 5 / 5 |
+| [CREATE TABLE … OF type_name … with trailing clauses](https://www.postgresql.org/docs/18/sql-createtable.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [CREATE TABLE … PARTITION OF … FOR VALUES IN](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARTITION) | covered | 3 / 3 | modelled | 3 / 3 |
 | [CREATE TABLE … PARTITION OF … FOR VALUES FROM … TO](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARTITION) | covered | 3 / 3 | modelled | 3 / 3 |
 | [CREATE TABLE … PARTITION OF … FOR VALUES WITH ( MODULUS … REMAINDER … )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARTITION) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE TABLE … PARTITION OF … DEFAULT](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARTITION) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE TABLE … PARTITION OF … ( column WITH OPTIONS … )](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARTITION) | covered | 3 / 3 | modelled | 3 / 3 |
 | [CREATE TABLE … PARTITION OF … with trailing clauses](https://www.postgresql.org/docs/18/sql-createtable.html#SQL-CREATETABLE-PARTITION) | covered | 4 / 4 | modelled | 4 / 4 |
-
-<details><summary>Probes not modelled yet</summary>
-
-- CREATE TABLE … OF type_name: `CREATE TABLE rel_t OF rel_ty` — NotModelledYet: CREATE TABLE public.rel_t OF rel_ty: typed tables are not modelled yet (composite types are a form of the types and expressions roadmap)
-- CREATE TABLE … OF type_name: `CREATE TABLE rel_t OF public.rel_ty` — NotModelledYet: CREATE TABLE public.rel_t OF rel_ty: typed tables are not modelled yet (composite types are a form of the types and expressions roadmap)
-- CREATE TABLE … OF type_name ( column WITH OPTIONS … ): `CREATE TABLE rel_t OF rel_ty (a WITH OPTIONS NOT NULL)` — NotModelledYet: CREATE TABLE public.rel_t OF rel_ty: typed tables are not modelled yet (composite types are a form of the types and expressions roadmap)
-- CREATE TABLE … OF type_name ( column WITH OPTIONS … ): `CREATE TABLE rel_t OF rel_ty (a NOT NULL, b DEFAULT 'x')` — NotModelledYet: CREATE TABLE public.rel_t OF rel_ty: typed tables are not modelled yet (composite types are a form of the types and expressions roadmap)
-- CREATE TABLE … OF type_name ( column WITH OPTIONS … ): `CREATE TABLE rel_t OF rel_ty (a WITH OPTIONS)` — NotModelledYet: CREATE TABLE public.rel_t OF rel_ty: typed tables are not modelled yet (composite types are a form of the types and expressions roadmap)
-- CREATE TABLE … OF type_name ( column WITH OPTIONS … ): `CREATE TABLE rel_t OF rel_ty (PRIMARY KEY (a))` — NotModelledYet: CREATE TABLE public.rel_t OF rel_ty: typed tables are not modelled yet (composite types are a form of the types and expressions roadmap)
-- CREATE TABLE … OF type_name ( column WITH OPTIONS … ): `CREATE TABLE rel_t OF rel_ty (a WITH OPTIONS PRIMARY KEY, CHECK (b <> ''))` — NotModelledYet: CREATE TABLE public.rel_t OF rel_ty: typed tables are not modelled yet (composite types are a form of the types and expressions roadmap)
-- CREATE TABLE … OF type_name … with trailing clauses: `CREATE TABLE rel_t OF rel_ty PARTITION BY LIST (a)` — NotModelledYet: CREATE TABLE public.rel_t OF rel_ty: typed tables are not modelled yet (composite types are a form of the types and expressions roadmap)
-- CREATE TABLE … OF type_name … with trailing clauses: `CREATE TEMP TABLE rel_t OF rel_ty USING heap WITH (fillfactor = 70) ON COMMIT DROP TABLESPACE pg_default` — NotModelledYet: CREATE TABLE pg_temp.rel_t OF rel_ty: typed tables are not modelled yet (composite types are a form of the types and expressions roadmap)
-
-</details>
 
 ## CREATE TABLE: column constraints
 
@@ -367,23 +353,16 @@ Model defects: none.
 | [ALTER TABLE … RESET ( storage_parameter )](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-RESET-STORAGE-PARAMETER) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER TABLE … INHERIT](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-INHERIT) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER TABLE … NO INHERIT](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-NO-INHERIT) | covered | 1 / 1 | modelled | 1 / 1 |
-| [ALTER TABLE … OF type_name](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-OF) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [ALTER TABLE … NOT OF](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-NOT-OF) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER TABLE … OF type_name](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-OF) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER TABLE … NOT OF](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-NOT-OF) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER TABLE … OWNER TO](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-OWNER-TO) | covered | 4 / 4 | not modelled | 0 / 4 |
 | [ALTER TABLE … REPLICA IDENTITY](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-REPLICA-IDENTITY) | covered | 4 / 4 | modelled | 4 / 4 |
 | [ALTER TABLE … RENAME TO](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-RENAME) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER TABLE … SET SCHEMA](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-SCHEMA) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER TABLE ALL IN TABLESPACE … SET TABLESPACE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-SET-TABLESPACE) | covered | 4 / 4 | not modelled | 0 / 4 |
 
-<details><summary>Probes not modelled yet</summary>
-
-- ALTER TABLE … OF type_name: `ALTER TABLE rel_t OF rel_ty` — NotModelledYet: ALTER TABLE public.rel_t OF rel_ty: typed tables are not modelled yet (composite types are a form of the types and expressions roadmap)
-
-</details>
-
 <details><summary>Probes blocked by setup</summary>
 
-- ALTER TABLE … NOT OF: `ALTER TABLE rel_t NOT OF` — setup statement 2: CREATE TABLE public.rel_t OF rel_ty: typed tables are not modelled yet (composite types are a form of the types and expressions roadmap)
 - ALTER TABLE … OWNER TO: `ALTER TABLE rel_t OWNER TO cov_rel_owner` — Expected EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
 - ALTER TABLE … OWNER TO: `ALTER TABLE rel_t OWNER TO CURRENT_ROLE` — Expected EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
 - ALTER TABLE … OWNER TO: `ALTER TABLE rel_t OWNER TO CURRENT_USER` — Expected EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
@@ -3394,7 +3373,7 @@ Model defects: none.
 | [INSERT … VALUES ( … ), ( … )](https://www.postgresql.org/docs/18/sql-insert.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [INSERT INTO table_name ( column_name [, ...] )](https://www.postgresql.org/docs/18/sql-insert.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [INSERT INTO table_name AS alias](https://www.postgresql.org/docs/18/sql-insert.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [INSERT column with subfield or subscript](https://www.postgresql.org/docs/18/sql-insert.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [INSERT column with subfield or subscript](https://www.postgresql.org/docs/18/sql-insert.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [INSERT … VALUES ( DEFAULT )](https://www.postgresql.org/docs/18/sql-insert.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [INSERT … DEFAULT VALUES](https://www.postgresql.org/docs/18/sql-insert.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [INSERT … query](https://www.postgresql.org/docs/18/sql-insert.html) | covered | 5 / 5 | modelled | 5 / 5 |
@@ -3418,13 +3397,6 @@ Model defects: none.
 | [INSERT … RETURNING old / new references](https://www.postgresql.org/docs/18/sql-insert.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [INSERT … RETURNING WITH ( { OLD \| NEW } AS output_alias [, ...] )](https://www.postgresql.org/docs/18/sql-insert.html) | covered | 3 / 3 | modelled | 3 / 3 |
 
-<details><summary>Probes blocked by setup</summary>
-
-- INSERT column with subfield or subscript: `INSERT INTO st_c (arr[1]) VALUES (5);` — Expected supported syntax (a row constructor is not supported) at 3:36, found "ROW(1, 2));"
-- INSERT column with subfield or subscript: `INSERT INTO st_c (p.x, p.y) VALUES (1, 2);` — Expected supported syntax (a row constructor is not supported) at 3:36, found "ROW(1, 2));"
-
-</details>
-
 ## UPDATE
 
 | Form | Status | Parsed | Model | Modelled |
@@ -3433,7 +3405,7 @@ Model defects: none.
 | [UPDATE … SET column_name = DEFAULT](https://www.postgresql.org/docs/18/sql-update.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [UPDATE … SET ( column_name [, ...] ) = [ ROW ] ( … )](https://www.postgresql.org/docs/18/sql-update.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [UPDATE … SET ( column_name [, ...] ) = ( sub-SELECT )](https://www.postgresql.org/docs/18/sql-update.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [UPDATE … SET column with subfield or subscript](https://www.postgresql.org/docs/18/sql-update.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [UPDATE … SET column with subfield or subscript](https://www.postgresql.org/docs/18/sql-update.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [UPDATE ONLY table_name](https://www.postgresql.org/docs/18/sql-update.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [UPDATE table_name *](https://www.postgresql.org/docs/18/sql-update.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [UPDATE table_name [ AS ] alias](https://www.postgresql.org/docs/18/sql-update.html) | covered | 2 / 2 | modelled | 2 / 2 |
@@ -3447,8 +3419,6 @@ Model defects: none.
 
 <details><summary>Probes blocked by setup</summary>
 
-- UPDATE … SET column with subfield or subscript: `UPDATE st_c SET arr[1] = 5;` — Expected supported syntax (a row constructor is not supported) at 3:36, found "ROW(1, 2));"
-- UPDATE … SET column with subfield or subscript: `UPDATE st_c SET p.x = 3;` — Expected supported syntax (a row constructor is not supported) at 3:36, found "ROW(1, 2));"
 - UPDATE … WHERE CURRENT OF cursor_name: `UPDATE st_t SET b = 'z' WHERE CURRENT OF st_cur;` — Expected EXTERNAL (other DECLARE statements are not supported) at 1:172, found "st_cur CURSOR FO"
 
 </details>
@@ -4442,7 +4412,7 @@ Model defects: none.
 | [Empty ARRAY[] with a cast](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-SYNTAX-ARRAY-CONSTRUCTORS) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ARRAY(subquery) constructor](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-SYNTAX-ARRAY-CONSTRUCTORS) | covered | 1 / 1 | modelled | 1 / 1 |
 | [Array constant '{…}'](https://www.postgresql.org/docs/18/arrays.html#ARRAYS-INPUT) | covered | 2 / 2 | modelled | 2 / 2 |
-| [ROW(…) constructor](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-SYNTAX-ROW-CONSTRUCTORS) | missing | 0 / 4 | not modelled | 0 / 4 |
+| [ROW(…) constructor](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-SYNTAX-ROW-CONSTRUCTORS) | covered | 4 / 4 | not modelled | 0 / 4 |
 | [ROW(table.*) constructor](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-SYNTAX-ROW-CONSTRUCTORS) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [Implicit row constructor (…, …)](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-SYNTAX-ROW-CONSTRUCTORS) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [Expression evaluation guarded by CASE](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-EXPRESS-EVAL) | covered | 1 / 1 | not modelled | 0 / 1 |
@@ -4534,10 +4504,6 @@ Model defects: none.
 - TREAT(… AS type): `CREATE VIEW ex_v AS SELECT treat(t AS text) AS x FROM ex_s;`
 - Subscript on a subquery: `CREATE VIEW ex_v AS SELECT (SELECT ARRAY[1, 2])[1] AS x;`
 - Multidimensional ARRAY[…] constructor: `CREATE VIEW ex_v AS SELECT ARRAY[[1, 2], [3, 4]] AS x;`
-- ROW(…) constructor: `CREATE VIEW ex_v AS SELECT to_json(ROW(i, t)) AS x FROM ex_s;`
-- ROW(…) constructor: `CREATE VIEW ex_v AS SELECT to_json(ROW(i)) AS x FROM ex_s;`
-- ROW(…) constructor: `CREATE VIEW ex_v AS SELECT to_json(ROW()) AS x FROM ex_s;`
-- ROW(…) constructor: `CREATE VIEW ex_v AS SELECT ROW(1, 'a')::ex_c AS x FROM ex_s;`
 - ROW(table.*) constructor: `CREATE VIEW ex_v AS SELECT to_json(ROW(ex_s.*, 1)) AS x FROM ex_s;`
 - Implicit row constructor (…, …): `CREATE VIEW ex_v AS SELECT to_json((i, t)) AS x FROM ex_s;`
 - Implicit row constructor (…, …): `CREATE VIEW ex_v AS SELECT (2, 'b')::ex_c AS x FROM ex_s;`
@@ -4570,6 +4536,10 @@ Model defects: none.
 - COLLATE: `CREATE VIEW ex_v AS SELECT t COLLATE pg_catalog."default" AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
 - COLLATE: `CREATE VIEW ex_v AS SELECT t < u COLLATE "C" AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
 - Correlated scalar subquery: `CREATE VIEW ex_v AS SELECT (SELECT max(o.i) FROM ex_s o WHERE o.k = ex_s.k) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- ROW(…) constructor: `CREATE VIEW ex_v AS SELECT to_json(ROW(i, t)) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- ROW(…) constructor: `CREATE VIEW ex_v AS SELECT to_json(ROW(i)) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- ROW(…) constructor: `CREATE VIEW ex_v AS SELECT to_json(ROW()) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- ROW(…) constructor: `CREATE VIEW ex_v AS SELECT ROW(1, 'a')::ex_c AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
 - Expression evaluation guarded by CASE: `CREATE VIEW ex_v AS SELECT CASE WHEN i > 0 THEN k / i ELSE 0 END AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
 
 </details>
@@ -4876,15 +4846,15 @@ Model defects: none.
 | [NOT IN (subquery)](https://www.postgresql.org/docs/18/functions-subquery.html#FUNCTIONS-SUBQUERY-NOTIN) | partial | 1 / 2 | not modelled | 0 / 2 |
 | [ANY/SOME (subquery)](https://www.postgresql.org/docs/18/functions-subquery.html#FUNCTIONS-SUBQUERY-ANY-SOME) | partial | 2 / 4 | not modelled | 0 / 4 |
 | [ALL (subquery)](https://www.postgresql.org/docs/18/functions-subquery.html#FUNCTIONS-SUBQUERY-ALL) | partial | 2 / 3 | not modelled | 0 / 3 |
-| [Single-row subquery comparison](https://www.postgresql.org/docs/18/functions-subquery.html#FUNCTIONS-SUBQUERY-SINGLE-ROW-COMP) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [Single-row subquery comparison](https://www.postgresql.org/docs/18/functions-subquery.html#FUNCTIONS-SUBQUERY-SINGLE-ROW-COMP) | partial | 1 / 2 | not modelled | 0 / 2 |
 | [IN (value list)](https://www.postgresql.org/docs/18/functions-comparisons.html#FUNCTIONS-COMPARISONS-IN-SCALAR) | covered | 2 / 2 | not modelled | 0 / 2 |
 | [NOT IN (value list)](https://www.postgresql.org/docs/18/functions-comparisons.html#FUNCTIONS-COMPARISONS-NOT-IN) | covered | 1 / 1 | not modelled | 0 / 1 |
 | [ANY/SOME (array)](https://www.postgresql.org/docs/18/functions-comparisons.html#FUNCTIONS-COMPARISONS-ANY-SOME) | partial | 3 / 7 | not modelled | 0 / 7 |
 | [ALL (array)](https://www.postgresql.org/docs/18/functions-comparisons.html#FUNCTIONS-COMPARISONS-ALL) | partial | 2 / 4 | not modelled | 0 / 4 |
-| [Row constructor comparison](https://www.postgresql.org/docs/18/functions-comparisons.html#ROW-WISE-COMPARISON) | missing | 0 / 5 | not modelled | 0 / 5 |
-| [Row constructor IS [NOT] DISTINCT FROM](https://www.postgresql.org/docs/18/functions-comparisons.html#ROW-WISE-COMPARISON) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [Row constructor IS [NOT] NULL](https://www.postgresql.org/docs/18/functions-comparisons.html#ROW-WISE-COMPARISON) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [Composite type comparison](https://www.postgresql.org/docs/18/functions-comparisons.html#COMPOSITE-TYPE-COMPARISON) | partial | 2 / 3 | not modelled | 0 / 3 |
+| [Row constructor comparison](https://www.postgresql.org/docs/18/functions-comparisons.html#ROW-WISE-COMPARISON) | partial | 1 / 5 | not modelled | 0 / 5 |
+| [Row constructor IS [NOT] DISTINCT FROM](https://www.postgresql.org/docs/18/functions-comparisons.html#ROW-WISE-COMPARISON) | partial | 1 / 2 | not modelled | 0 / 2 |
+| [Row constructor IS [NOT] NULL](https://www.postgresql.org/docs/18/functions-comparisons.html#ROW-WISE-COMPARISON) | partial | 1 / 2 | not modelled | 0 / 2 |
+| [Composite type comparison](https://www.postgresql.org/docs/18/functions-comparisons.html#COMPOSITE-TYPE-COMPARISON) | covered | 3 / 3 | not modelled | 0 / 3 |
 | [*= (composite binary equality)](https://www.postgresql.org/docs/18/functions-comparisons.html#COMPOSITE-TYPE-COMPARISON) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [*<> (composite binary inequality)](https://www.postgresql.org/docs/18/functions-comparisons.html#COMPOSITE-TYPE-COMPARISON) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [*< (composite binary less than)](https://www.postgresql.org/docs/18/functions-comparisons.html#COMPOSITE-TYPE-COMPARISON) | missing | 0 / 1 | not modelled | 0 / 1 |
@@ -4900,7 +4870,6 @@ Model defects: none.
 - ANY/SOME (subquery): `CREATE VIEW ex_v AS SELECT t LIKE ANY (SELECT 'a%') AS x FROM ex_s;`
 - ALL (subquery): `CREATE VIEW ex_v AS SELECT (i, k) <> ALL (SELECT 1, 2) AS x FROM ex_s;`
 - Single-row subquery comparison: `CREATE VIEW ex_v AS SELECT (i, k) = (SELECT 1, 2) AS x FROM ex_s;`
-- Single-row subquery comparison: `CREATE VIEW ex_v AS SELECT ROW(i, k) < (SELECT 1, 2) AS x FROM ex_s;`
 - ANY/SOME (array): `CREATE VIEW ex_v AS SELECT t LIKE ANY (ARRAY['a%', 'b%']) AS x FROM ex_s;`
 - ANY/SOME (array): `CREATE VIEW ex_v AS SELECT t NOT ILIKE ANY (ARRAY['a%']) AS x FROM ex_s;`
 - ANY/SOME (array): `CREATE VIEW ex_v AS SELECT t ~ ANY (ARRAY['^a']) AS x FROM ex_s;`
@@ -4908,15 +4877,11 @@ Model defects: none.
 - ALL (array): `CREATE VIEW ex_v AS SELECT t NOT LIKE ALL (ARRAY['a%']) AS x FROM ex_s;`
 - ALL (array): `CREATE VIEW ex_v AS SELECT t ILIKE ALL (ARRAY['%a%']) AS x FROM ex_s;`
 - Row constructor comparison: `CREATE VIEW ex_v AS SELECT (i, k) = (1, 2) AS x FROM ex_s;`
-- Row constructor comparison: `CREATE VIEW ex_v AS SELECT ROW(i, k) <> ROW(1, 2) AS x FROM ex_s;`
 - Row constructor comparison: `CREATE VIEW ex_v AS SELECT (i, k) < (1, 2) AS x FROM ex_s;`
 - Row constructor comparison: `CREATE VIEW ex_v AS SELECT (i, k) >= (1, 2) AS x FROM ex_s;`
 - Row constructor comparison: `CREATE VIEW ex_v AS SELECT (i, t, k) <= (1, 'a', 2) AS x FROM ex_s;`
 - Row constructor IS [NOT] DISTINCT FROM: `CREATE VIEW ex_v AS SELECT (i, k) IS DISTINCT FROM (1, 2) AS x FROM ex_s;`
-- Row constructor IS [NOT] DISTINCT FROM: `CREATE VIEW ex_v AS SELECT ROW(i, k) IS NOT DISTINCT FROM ROW(1, 2) AS x FROM ex_s;`
-- Row constructor IS [NOT] NULL: `CREATE VIEW ex_v AS SELECT ROW(i, k) IS NULL AS x FROM ex_s;`
 - Row constructor IS [NOT] NULL: `CREATE VIEW ex_v AS SELECT (i, k) IS NOT NULL AS x FROM ex_s;`
-- Composite type comparison: `CREATE VIEW ex_v AS SELECT c < ROW(1, 'a')::ex_c AS x FROM ex_s;`
 - *= (composite binary equality): `CREATE VIEW ex_v AS SELECT c *= c AS x FROM ex_s;`
 - *<> (composite binary inequality): `CREATE VIEW ex_v AS SELECT c *<> c AS x FROM ex_s;`
 - *< (composite binary less than): `CREATE VIEW ex_v AS SELECT c *< c AS x FROM ex_s;`
@@ -4934,6 +4899,7 @@ Model defects: none.
 - ANY/SOME (subquery): `CREATE VIEW ex_v AS SELECT i < SOME (SELECT 1) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
 - ALL (subquery): `CREATE VIEW ex_v AS SELECT i > ALL (SELECT 1) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
 - ALL (subquery): `CREATE VIEW ex_v AS SELECT i <> ALL (SELECT 2) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- Single-row subquery comparison: `CREATE VIEW ex_v AS SELECT ROW(i, k) < (SELECT 1, 2) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
 - IN (value list): `CREATE VIEW ex_v AS SELECT i IN (1, 2, 3) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
 - IN (value list): `CREATE VIEW ex_v AS SELECT i IN (k) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
 - NOT IN (value list): `CREATE VIEW ex_v AS SELECT i NOT IN (1, 2, 3) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
@@ -4942,7 +4908,11 @@ Model defects: none.
 - ANY/SOME (array): `CREATE VIEW ex_v AS SELECT i <> ANY (ARRAY[1, 2]) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
 - ALL (array): `CREATE VIEW ex_v AS SELECT i = ALL (a) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
 - ALL (array): `CREATE VIEW ex_v AS SELECT i >= ALL (ARRAY[1, 2]) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- Row constructor comparison: `CREATE VIEW ex_v AS SELECT ROW(i, k) <> ROW(1, 2) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- Row constructor IS [NOT] DISTINCT FROM: `CREATE VIEW ex_v AS SELECT ROW(i, k) IS NOT DISTINCT FROM ROW(1, 2) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- Row constructor IS [NOT] NULL: `CREATE VIEW ex_v AS SELECT ROW(i, k) IS NULL AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
 - Composite type comparison: `CREATE VIEW ex_v AS SELECT c = c AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- Composite type comparison: `CREATE VIEW ex_v AS SELECT c < ROW(1, 'a')::ex_c AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
 - Composite type comparison: `CREATE VIEW ex_v AS SELECT c IS DISTINCT FROM c AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
 
 </details>

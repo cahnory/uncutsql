@@ -279,6 +279,9 @@ export const figure = (
     case "ArraySubquery": {
       return ["array", 1];
     }
+    case "RowExpression": {
+      return ["row", 1];
+    }
     case "ExistsExpression": {
       return ["exists", 1];
     }
@@ -499,6 +502,11 @@ const resultRules = (structure: DatabaseSchema): OutputRules => {
         const element = union(expression.elements.map((item) => typeOf(item, env)));
         const type = resolved(element);
         return type && arrayOf(type);
+      }
+      case "RowExpression": {
+        // The explicit row constructor is an anonymous record; its cast to a composite type is typed
+        // by the cast (ADR 0057 planning decision D1).
+        return named("record");
       }
       case "ArraySubquery": {
         const columns = outputColumns(expression.query as unknown as Record_, env);

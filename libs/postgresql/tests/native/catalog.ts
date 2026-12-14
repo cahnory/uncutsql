@@ -305,6 +305,13 @@ const queries = {
     JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE NOT t.tgisinternal AND ${userSchema("n.nspname")}
     ORDER BY 1, 2, 3`,
+  // The typed tables and the composite type each one is of (ADR 0057 Decision 5.8).
+  typedTables: `
+    SELECT n.nspname AS schema, c.relname AS name, c.reloftype::regtype::text AS type
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE c.reloftype <> 0 AND ${userSchema("n.nspname")}
+    ORDER BY 1, 2`,
   // Composite types and shell types (ADR 0057 Decision 5): the kind, whether the type is complete and
   // its storage. The attributes of a composite type are rows of `columns`.
   types: `
