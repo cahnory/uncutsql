@@ -196,13 +196,28 @@ const replayOutcome = (replay: Replay, item: Item, probe: string): ProbeModel =>
   }
 };
 
+/** Replays by setup text, so forms that share a setup (the expression setup) do its work once. */
+const replaysBySetup = new WeakMap<() => Replay, Map<string, Replay>>();
+
+const replayFor = (setup: string, newReplay: () => Replay): Replay => {
+  const bySetup = replaysBySetup.get(newReplay) ?? new Map<string, Replay>();
+  replaysBySetup.set(newReplay, bySetup);
+  const hit = bySetup.get(setup);
+  if (hit) {
+    return hit;
+  }
+  const created = newReplay();
+  bySetup.set(setup, created);
+  return created;
+};
+
 /** Model outcomes of the probes of one form; a setup that does not replay blocks all of them. */
 const modelOf = (
   item: Item,
   parsed: readonly boolean[],
   newReplay: () => Replay,
 ): readonly ProbeModel[] => {
-  const replay = newReplay();
+  const replay = replayFor(item.setup ?? "", newReplay);
   let blocked: ProbeModel | undefined;
   return item.probes.map((probe, index) => {
     if (!parsed[index]) {

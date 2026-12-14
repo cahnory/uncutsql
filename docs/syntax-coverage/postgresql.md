@@ -6,13 +6,13 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **41.7%**. Of 1856 forms, 758 are covered, 38 partial and 1060 missing; 1469 of 3989 probes parse.
+Coverage: **41.8%**. Of 1856 forms, 760 are covered, 37 partial and 1059 missing; 1472 of 3989 probes parse.
 
-Modelled: **36.3%**. Of 3989 probes, 1314 are modelled, 0 refused by design, 2 not modelled yet, 153 blocked by setup and 0 defects; 2520 do not parse.
+Modelled: **41.1%**. Of 3989 probes, 1449 are modelled, 0 refused by design, 2 not modelled yet, 20 blocked by setup and 1 defects; 2517 do not parse.
 
 Rejection probes: the dialect refuses 74 of 74.
 
-Model defects: none.
+Model defects: **1**, in [Value expressions](#value-expressions).
 
 | Section | Coverage | Forms | Covered | Partial | Missing | Probes parsed | Modelled | Probes modelled | Refused by design | Not modelled yet | Blocked by setup | Defects |
 | ------- | -------- | ----- | ------- | ------- | ------- | ------------- | -------- | --------------- | ----------------- | ---------------- | ---------------- | ------- |
@@ -36,7 +36,7 @@ Model defects: none.
 | [CREATE TYPE](#create-type) | 13.3% | 30 | 4 | 0 | 26 | 9 / 39 | 13.3% | 9 / 39 | 0 | 0 | 0 | 0 |
 | [ALTER TYPE and DROP TYPE](#alter-type-and-drop-type) | 30.0% | 12 | 3 | 1 | 8 | 12 / 44 | 21.7% | 10 / 44 | 0 | 2 | 0 | 0 |
 | [Domains](#domains) | 0.0% | 20 | 0 | 0 | 20 | 0 / 41 | 0.0% | 0 / 41 | 0 | 0 | 0 | 0 |
-| [CREATE FUNCTION](#create-function) | 69.6% | 27 | 18 | 1 | 8 | 37 / 53 | 69.6% | 37 / 53 | 0 | 0 | 0 | 0 |
+| [CREATE FUNCTION](#create-function) | 74.1% | 27 | 20 | 0 | 7 | 40 / 53 | 74.1% | 40 / 53 | 0 | 0 | 0 | 0 |
 | [CREATE PROCEDURE](#create-procedure) | 0.0% | 10 | 0 | 0 | 10 | 0 / 24 | 0.0% | 0 / 24 | 0 | 0 | 0 | 0 |
 | [ALTER FUNCTION](#alter-function) | 0.8% | 18 | 0 | 1 | 17 | 1 / 47 | 0.8% | 1 / 47 | 0 | 0 | 0 | 0 |
 | [ALTER PROCEDURE](#alter-procedure) | 0.0% | 11 | 0 | 0 | 11 | 0 / 24 | 0.0% | 0 / 24 | 0 | 0 | 0 | 0 |
@@ -99,22 +99,22 @@ Model defects: none.
 | [EXPLAIN](#explain) | 0.0% | 16 | 0 | 0 | 16 | 0 / 49 | 0.0% | 0 / 49 | 0 | 0 | 0 | 0 |
 | [LOCK and REFRESH MATERIALIZED VIEW](#lock-and-refresh-materialized-view) | 1.6% | 8 | 0 | 1 | 7 | 1 / 24 | 1.6% | 1 / 24 | 0 | 0 | 0 | 0 |
 | [Lexical structure](#lexical-structure) | 63.9% | 46 | 29 | 1 | 16 | 90 / 131 | 63.9% | 90 / 131 | 0 | 0 | 0 | 0 |
-| [Value expressions](#value-expressions) | 38.8% | 64 | 23 | 4 | 37 | 40 / 128 | 13.3% | 11 / 128 | 0 | 0 | 29 | 0 |
-| [Logical and comparison operators](#logical-and-comparison-operators) | 74.1% | 27 | 20 | 0 | 7 | 20 / 28 | 25.9% | 7 / 28 | 0 | 0 | 13 | 0 |
+| [Value expressions](#value-expressions) | 38.8% | 64 | 23 | 4 | 37 | 40 / 128 | 37.2% | 39 / 128 | 0 | 0 | 0 | 1 |
+| [Logical and comparison operators](#logical-and-comparison-operators) | 74.1% | 27 | 20 | 0 | 7 | 20 / 28 | 74.1% | 20 / 28 | 0 | 0 | 0 | 0 |
 | [Mathematical operators](#mathematical-operators) | 47.1% | 17 | 8 | 0 | 9 | 8 / 17 | 47.1% | 8 / 17 | 0 | 0 | 0 | 0 |
-| [String and pattern-matching operators](#string-and-pattern-matching-operators) | 70.8% | 24 | 17 | 0 | 7 | 21 / 38 | 0.0% | 0 / 38 | 0 | 0 | 21 | 0 |
-| [Special-syntax functions](#special-syntax-functions) | 35.3% | 34 | 10 | 4 | 20 | 20 / 77 | 17.6% | 9 / 77 | 0 | 0 | 11 | 0 |
-| [Subquery and row/array comparisons](#subquery-and-rowarray-comparisons) | 44.0% | 20 | 4 | 10 | 6 | 23 / 47 | 5.0% | 2 / 47 | 0 | 0 | 21 | 0 |
-| [Bit string operators](#bit-string-operators) | 14.3% | 7 | 1 | 0 | 6 | 1 / 7 | 0.0% | 0 / 7 | 0 | 0 | 1 | 0 |
-| [Geometric operators](#geometric-operators) | 17.2% | 29 | 5 | 0 | 24 | 5 / 32 | 0.0% | 0 / 32 | 0 | 0 | 5 | 0 |
-| [Network address operators](#network-address-operators) | 27.3% | 11 | 3 | 0 | 8 | 4 / 12 | 0.0% | 0 / 12 | 0 | 0 | 4 | 0 |
-| [Text search operators](#text-search-operators) | 33.3% | 9 | 3 | 0 | 6 | 3 / 11 | 0.0% | 0 / 11 | 0 | 0 | 3 | 0 |
-| [JSON operators](#json-operators) | 50.0% | 14 | 7 | 0 | 7 | 12 / 19 | 0.0% | 0 / 19 | 0 | 0 | 12 | 0 |
-| [Array and range operators](#array-and-range-operators) | 47.1% | 17 | 8 | 0 | 9 | 12 / 24 | 0.0% | 0 / 24 | 0 | 0 | 12 | 0 |
-| [XML functions and predicates](#xml-functions-and-predicates) | 7.9% | 19 | 1 | 1 | 17 | 2 / 42 | 5.3% | 1 / 42 | 0 | 0 | 1 | 0 |
+| [String and pattern-matching operators](#string-and-pattern-matching-operators) | 70.8% | 24 | 17 | 0 | 7 | 21 / 38 | 70.8% | 21 / 38 | 0 | 0 | 0 | 0 |
+| [Special-syntax functions](#special-syntax-functions) | 35.3% | 34 | 10 | 4 | 20 | 20 / 77 | 35.3% | 20 / 77 | 0 | 0 | 0 | 0 |
+| [Subquery and row/array comparisons](#subquery-and-rowarray-comparisons) | 44.0% | 20 | 4 | 10 | 6 | 23 / 47 | 44.0% | 23 / 47 | 0 | 0 | 0 | 0 |
+| [Bit string operators](#bit-string-operators) | 14.3% | 7 | 1 | 0 | 6 | 1 / 7 | 14.3% | 1 / 7 | 0 | 0 | 0 | 0 |
+| [Geometric operators](#geometric-operators) | 17.2% | 29 | 5 | 0 | 24 | 5 / 32 | 17.2% | 5 / 32 | 0 | 0 | 0 | 0 |
+| [Network address operators](#network-address-operators) | 27.3% | 11 | 3 | 0 | 8 | 4 / 12 | 27.3% | 4 / 12 | 0 | 0 | 0 | 0 |
+| [Text search operators](#text-search-operators) | 33.3% | 9 | 3 | 0 | 6 | 3 / 11 | 33.3% | 3 / 11 | 0 | 0 | 0 | 0 |
+| [JSON operators](#json-operators) | 50.0% | 14 | 7 | 0 | 7 | 12 / 19 | 50.0% | 12 / 19 | 0 | 0 | 0 | 0 |
+| [Array and range operators](#array-and-range-operators) | 47.1% | 17 | 8 | 0 | 9 | 12 / 24 | 47.1% | 12 / 24 | 0 | 0 | 0 | 0 |
+| [XML functions and predicates](#xml-functions-and-predicates) | 7.9% | 19 | 1 | 1 | 17 | 2 / 42 | 7.9% | 2 / 42 | 0 | 0 | 0 | 0 |
 | [SQL/JSON](#sqljson) | 0.0% | 37 | 0 | 0 | 37 | 0 / 139 | 0.0% | 0 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 100.0% | 122 | 122 | 0 | 0 | 160 / 160 | 100.0% | 160 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 41.7% | 1856 | 758 | 38 | 1060 | 1469 / 3989 | 36.3% | 1314 / 3989 | 0 | 2 | 153 | 0 |
+| **All** | 41.8% | 1856 | 760 | 37 | 1059 | 1472 / 3989 | 41.1% | 1449 / 3989 | 0 | 2 | 20 | 1 |
 
 ## CREATE TABLE
 
@@ -926,7 +926,7 @@ Model defects: none.
 | [CREATE OR REPLACE FUNCTION](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE FUNCTION … ( argtype [, ...] )](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [CREATE FUNCTION … ( argname argtype )](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [CREATE FUNCTION … ( argmode … )](https://www.postgresql.org/docs/18/sql-createfunction.html) | partial | 4 / 5 | partial | 4 / 5 |
+| [CREATE FUNCTION … ( argmode … )](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 5 / 5 | modelled | 5 / 5 |
 | [CREATE FUNCTION … ( argtype { DEFAULT \| = } default_expr )](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [CREATE FUNCTION … argtype / rettype table_name.column_name%TYPE](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE FUNCTION … RETURNS SETOF rettype](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 1 / 1 | modelled | 1 / 1 |
@@ -946,13 +946,12 @@ Model defects: none.
 | [CREATE FUNCTION … SET configuration_parameter { TO value \| = value \| FROM CURRENT }](https://www.postgresql.org/docs/18/sql-createfunction.html) | missing | 0 / 3 | not modelled | 0 / 3 |
 | [CREATE FUNCTION … AS 'definition'](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [CREATE FUNCTION … AS 'obj_file', 'link_symbol'](https://www.postgresql.org/docs/18/sql-createfunction.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE FUNCTION … sql_body RETURN expression](https://www.postgresql.org/docs/18/sql-createfunction.html) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [CREATE FUNCTION … sql_body RETURN expression](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [CREATE FUNCTION … sql_body BEGIN ATOMIC … END](https://www.postgresql.org/docs/18/sql-createfunction.html) | missing | 0 / 3 | not modelled | 0 / 3 |
 | [CREATE FUNCTION … options in any order](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 1 / 1 | modelled | 1 / 1 |
 
 <details><summary>Probes not parsed yet</summary>
 
-- CREATE FUNCTION … ( argmode … ): `CREATE FUNCTION obj_f(VARIADIC a int[]) RETURNS int LANGUAGE sql AS 'SELECT 1'`
 - CREATE FUNCTION … TRANSFORM { FOR TYPE type_name } [, ...]: `CREATE FUNCTION obj_f() RETURNS int LANGUAGE plpgsql TRANSFORM FOR TYPE int AS 'BEGIN RETURN 1; END'`
 - CREATE FUNCTION … TRANSFORM { FOR TYPE type_name } [, ...]: `CREATE FUNCTION obj_f() RETURNS int LANGUAGE plpgsql TRANSFORM FOR TYPE int, FOR TYPE bigint AS 'BEGIN RETURN 1; END'`
 - CREATE FUNCTION … WINDOW: `CREATE FUNCTION obj_f() RETURNS bigint LANGUAGE internal WINDOW AS 'window_row_number'`
@@ -963,8 +962,6 @@ Model defects: none.
 - CREATE FUNCTION … SET configuration_parameter { TO value \| = value \| FROM CURRENT }: `CREATE FUNCTION obj_f() RETURNS int LANGUAGE sql SET work_mem = '4MB' AS 'SELECT 1'`
 - CREATE FUNCTION … SET configuration_parameter { TO value \| = value \| FROM CURRENT }: `CREATE FUNCTION obj_f() RETURNS int LANGUAGE sql SET work_mem FROM CURRENT AS 'SELECT 1'`
 - CREATE FUNCTION … AS 'obj_file', 'link_symbol': `CREATE FUNCTION obj_f(text) RETURNS text LANGUAGE c STRICT AS '$libdir/dblink', 'dblink_connect'`
-- CREATE FUNCTION … sql_body RETURN expression: `CREATE FUNCTION obj_f(a int) RETURNS int LANGUAGE sql RETURN a + 1`
-- CREATE FUNCTION … sql_body RETURN expression: `CREATE FUNCTION obj_f(a int) RETURNS int RETURN a + 1`
 - CREATE FUNCTION … sql_body BEGIN ATOMIC … END: `CREATE FUNCTION obj_f() RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT 1; END`
 - CREATE FUNCTION … sql_body BEGIN ATOMIC … END: `CREATE FUNCTION obj_f() RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT 1; SELECT 2; END`
 - CREATE FUNCTION … sql_body BEGIN ATOMIC … END: `CREATE FUNCTION obj_f() RETURNS void LANGUAGE sql BEGIN ATOMIC END`
@@ -4352,12 +4349,12 @@ Model defects: none.
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [Column reference](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-EXPRESSIONS-COLUMN-REFS) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [Table-qualified column reference](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-EXPRESSIONS-COLUMN-REFS) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [Schema-qualified column reference](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-EXPRESSIONS-COLUMN-REFS) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [Column reference](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-EXPRESSIONS-COLUMN-REFS) | covered | 1 / 1 | modelled | 1 / 1 |
+| [Table-qualified column reference](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-EXPRESSIONS-COLUMN-REFS) | covered | 1 / 1 | modelled | 1 / 1 |
+| [Schema-qualified column reference](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-EXPRESSIONS-COLUMN-REFS) | covered | 1 / 1 | modelled | 1 / 1 |
 | [Database-qualified column reference](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-EXPRESSIONS-COLUMN-REFS) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [Whole-row reference table.*](https://www.postgresql.org/docs/18/sql-expressions.html#FIELD-SELECTION) | partial | 1 / 2 | not modelled | 0 / 2 |
-| [Whole-row reference by table name](https://www.postgresql.org/docs/18/rowtypes.html#ROWTYPES-USAGE) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [Whole-row reference table.*](https://www.postgresql.org/docs/18/sql-expressions.html#FIELD-SELECTION) | partial | 1 / 2 | partial | 1 / 2 |
+| [Whole-row reference by table name](https://www.postgresql.org/docs/18/rowtypes.html#ROWTYPES-USAGE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [Array subscript](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-EXPRESSIONS-SUBSCRIPTS) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [Multidimensional array subscript](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-EXPRESSIONS-SUBSCRIPTS) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [Array slice [lower:upper]](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-EXPRESSIONS-SUBSCRIPTS) | missing | 0 / 3 | not modelled | 0 / 3 |
@@ -4373,16 +4370,16 @@ Model defects: none.
 | [Binary operator invocation](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-EXPRESSIONS-OPERATOR-CALLS) | covered | 1 / 1 | modelled | 1 / 1 |
 | [Prefix operator invocation](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-EXPRESSIONS-OPERATOR-CALLS) | covered | 1 / 1 | modelled | 1 / 1 |
 | [OPERATOR(schema.op)](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-EXPRESSIONS-OPERATOR-CALLS) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [Function call](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-EXPRESSIONS-FUNCTION-CALLS) | covered | 3 / 3 | not modelled | 0 / 3 |
+| [Function call](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-EXPRESSIONS-FUNCTION-CALLS) | covered | 3 / 3 | modelled | 3 / 3 |
 | [Schema-qualified function call](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-EXPRESSIONS-FUNCTION-CALLS) | covered | 1 / 1 | modelled | 1 / 1 |
 | [Function call in named notation =>](https://www.postgresql.org/docs/18/sql-syntax-calling-funcs.html#SQL-SYNTAX-CALLING-FUNCS-NAMED) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [Function call in named notation :=](https://www.postgresql.org/docs/18/sql-syntax-calling-funcs.html#SQL-SYNTAX-CALLING-FUNCS-NAMED) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [Function call in mixed notation](https://www.postgresql.org/docs/18/sql-syntax-calling-funcs.html#SQL-SYNTAX-CALLING-FUNCS-MIXED) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [VARIADIC argument](https://www.postgresql.org/docs/18/xfunc-sql.html#XFUNC-SQL-VARIADIC-FUNCTIONS) | partial | 1 / 3 | not modelled | 0 / 3 |
-| [Aggregate call](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-AGGREGATES) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [VARIADIC argument](https://www.postgresql.org/docs/18/xfunc-sql.html#XFUNC-SQL-VARIADIC-FUNCTIONS) | partial | 1 / 3 | partial | 1 / 3 |
+| [Aggregate call](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-AGGREGATES) | covered | 1 / 1 | modelled | 1 / 1 |
 | [Aggregate call with ALL](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-AGGREGATES) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [Aggregate call with DISTINCT](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-AGGREGATES) | partial | 1 / 2 | not modelled | 0 / 2 |
-| [Aggregate call with *](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-AGGREGATES) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [Aggregate call with DISTINCT](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-AGGREGATES) | partial | 1 / 2 | partial | 1 / 2 |
+| [Aggregate call with *](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-AGGREGATES) | covered | 1 / 1 | modelled | 1 / 1 |
 | [Aggregate call with ORDER BY](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-AGGREGATES) | missing | 0 / 5 | not modelled | 0 / 5 |
 | [Aggregate call with FILTER (WHERE …)](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-AGGREGATES) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [Ordered-set aggregate WITHIN GROUP](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-AGGREGATES) | missing | 0 / 4 | not modelled | 0 / 4 |
@@ -4399,23 +4396,23 @@ Model defects: none.
 | [Window frame EXCLUDE TIES](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-WINDOW-FUNCTIONS) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [Window frame EXCLUDE NO OTHERS](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-WINDOW-FUNCTIONS) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [Window call with FILTER](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-WINDOW-FUNCTIONS) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [Type cast CAST(… AS type)](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-SYNTAX-TYPE-CASTS) | covered | 2 / 2 | not modelled | 0 / 2 |
-| [Type cast ::](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-SYNTAX-TYPE-CASTS) | covered | 3 / 3 | not modelled | 0 / 3 |
-| [Type cast in function-like syntax](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-SYNTAX-TYPE-CASTS) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [Type cast CAST(… AS type)](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-SYNTAX-TYPE-CASTS) | covered | 2 / 2 | modelled | 2 / 2 |
+| [Type cast ::](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-SYNTAX-TYPE-CASTS) | covered | 3 / 3 | modelled | 3 / 3 |
+| [Type cast in function-like syntax](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-SYNTAX-TYPE-CASTS) | covered | 2 / 2 | modelled | 2 / 2 |
 | [TREAT(… AS type)](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-SYNTAX-TYPE-CASTS) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [COLLATE](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-SYNTAX-COLLATE-EXPRS) | covered | 3 / 3 | not modelled | 0 / 3 |
+| [COLLATE](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-SYNTAX-COLLATE-EXPRS) | covered | 3 / 3 | modelled | 3 / 3 |
 | [Scalar subquery](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-SYNTAX-SCALAR-SUBQUERIES) | covered | 1 / 1 | modelled | 1 / 1 |
-| [Correlated scalar subquery](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-SYNTAX-SCALAR-SUBQUERIES) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [Correlated scalar subquery](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-SYNTAX-SCALAR-SUBQUERIES) | covered | 1 / 1 | modelled | 1 / 1 |
 | [Subscript on a subquery](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-EXPRESSIONS-SUBSCRIPTS) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [ARRAY[…] constructor](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-SYNTAX-ARRAY-CONSTRUCTORS) | covered | 2 / 2 | modelled | 2 / 2 |
 | [Multidimensional ARRAY[…] constructor](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-SYNTAX-ARRAY-CONSTRUCTORS) | partial | 1 / 2 | partial | 1 / 2 |
 | [Empty ARRAY[] with a cast](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-SYNTAX-ARRAY-CONSTRUCTORS) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ARRAY(subquery) constructor](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-SYNTAX-ARRAY-CONSTRUCTORS) | covered | 1 / 1 | modelled | 1 / 1 |
 | [Array constant '{…}'](https://www.postgresql.org/docs/18/arrays.html#ARRAYS-INPUT) | covered | 2 / 2 | modelled | 2 / 2 |
-| [ROW(…) constructor](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-SYNTAX-ROW-CONSTRUCTORS) | covered | 4 / 4 | not modelled | 0 / 4 |
+| [ROW(…) constructor](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-SYNTAX-ROW-CONSTRUCTORS) | covered | 4 / 4 | modelled | 4 / 4 |
 | [ROW(table.*) constructor](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-SYNTAX-ROW-CONSTRUCTORS) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [Implicit row constructor (…, …)](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-SYNTAX-ROW-CONSTRUCTORS) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [Expression evaluation guarded by CASE](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-EXPRESS-EVAL) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [Expression evaluation guarded by CASE](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-EXPRESS-EVAL) | covered | 1 / 1 | modelled | 1 / 1 |
 
 <details><summary>Probes not parsed yet</summary>
 
@@ -4510,37 +4507,9 @@ Model defects: none.
 
 </details>
 
-<details><summary>Probes blocked by setup</summary>
+<details><summary>Model defects</summary>
 
-- Column reference: `CREATE VIEW ex_v AS SELECT i AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- Table-qualified column reference: `CREATE VIEW ex_v AS SELECT ex_s.k AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- Schema-qualified column reference: `CREATE VIEW ex_v AS SELECT public.ex_s.n AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- Whole-row reference table.*: `CREATE VIEW ex_v AS SELECT ex_s.* FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- Whole-row reference by table name: `CREATE VIEW ex_v AS SELECT ex_s IS NULL AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- Field selection in functional notation: `CREATE VIEW ex_v AS SELECT a(c) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- Function call: `CREATE VIEW ex_v AS SELECT ex_f(1) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- Function call: `CREATE VIEW ex_v AS SELECT ex_f(1, 2) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- Function call: `CREATE VIEW ex_v AS SELECT now() AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- VARIADIC argument: `CREATE VIEW ex_v AS SELECT ex_fv(1, 2, 3) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- Aggregate call: `CREATE VIEW ex_v AS SELECT sum(i) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- Aggregate call with DISTINCT: `CREATE VIEW ex_v AS SELECT count(DISTINCT i) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- Aggregate call with *: `CREATE VIEW ex_v AS SELECT count(*) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- Type cast CAST(… AS type): `CREATE VIEW ex_v AS SELECT CAST(i AS text) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- Type cast CAST(… AS type): `CREATE VIEW ex_v AS SELECT CAST(t AS varchar(10)[]) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- Type cast ::: `CREATE VIEW ex_v AS SELECT i::text AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- Type cast ::: `CREATE VIEW ex_v AS SELECT t::numeric(5,2) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- Type cast ::: `CREATE VIEW ex_v AS SELECT i::int8::text AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- Type cast in function-like syntax: `CREATE VIEW ex_v AS SELECT float8(i) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- Type cast in function-like syntax: `CREATE VIEW ex_v AS SELECT "text"(i) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- COLLATE: `CREATE VIEW ex_v AS SELECT t COLLATE "C" AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- COLLATE: `CREATE VIEW ex_v AS SELECT t COLLATE pg_catalog."default" AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- COLLATE: `CREATE VIEW ex_v AS SELECT t < u COLLATE "C" AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- Correlated scalar subquery: `CREATE VIEW ex_v AS SELECT (SELECT max(o.i) FROM ex_s o WHERE o.k = ex_s.k) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- ROW(…) constructor: `CREATE VIEW ex_v AS SELECT to_json(ROW(i, t)) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- ROW(…) constructor: `CREATE VIEW ex_v AS SELECT to_json(ROW(i)) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- ROW(…) constructor: `CREATE VIEW ex_v AS SELECT to_json(ROW()) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- ROW(…) constructor: `CREATE VIEW ex_v AS SELECT ROW(1, 'a')::ex_c AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- Expression evaluation guarded by CASE: `CREATE VIEW ex_v AS SELECT CASE WHEN i > 0 THEN k / i ELSE 0 END AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
+- Field selection in functional notation: `CREATE VIEW ex_v AS SELECT a(c) AS x FROM ex_s;` — UndeclaredFunction: Call to a with 1 argument in view public.ex_v: no earlier CREATE FUNCTION declares public.a with that arity; a is not a built-in function either
 
 </details>
 
@@ -4548,9 +4517,9 @@ Model defects: none.
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [AND](https://www.postgresql.org/docs/18/functions-logical.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [OR](https://www.postgresql.org/docs/18/functions-logical.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [NOT](https://www.postgresql.org/docs/18/functions-logical.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [AND](https://www.postgresql.org/docs/18/functions-logical.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [OR](https://www.postgresql.org/docs/18/functions-logical.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [NOT](https://www.postgresql.org/docs/18/functions-logical.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [<](https://www.postgresql.org/docs/18/functions-comparison.html#FUNCTIONS-COMPARISON-OP-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [>](https://www.postgresql.org/docs/18/functions-comparison.html#FUNCTIONS-COMPARISON-OP-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [<=](https://www.postgresql.org/docs/18/functions-comparison.html#FUNCTIONS-COMPARISON-OP-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
@@ -4558,21 +4527,21 @@ Model defects: none.
 | [=](https://www.postgresql.org/docs/18/functions-comparison.html#FUNCTIONS-COMPARISON-OP-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [<>](https://www.postgresql.org/docs/18/functions-comparison.html#FUNCTIONS-COMPARISON-OP-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [!=](https://www.postgresql.org/docs/18/functions-comparison.html#FUNCTIONS-COMPARISON-OP-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
-| [BETWEEN](https://www.postgresql.org/docs/18/functions-comparison.html#FUNCTIONS-COMPARISON-PRED-TABLE) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [NOT BETWEEN](https://www.postgresql.org/docs/18/functions-comparison.html#FUNCTIONS-COMPARISON-PRED-TABLE) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [BETWEEN](https://www.postgresql.org/docs/18/functions-comparison.html#FUNCTIONS-COMPARISON-PRED-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [NOT BETWEEN](https://www.postgresql.org/docs/18/functions-comparison.html#FUNCTIONS-COMPARISON-PRED-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [BETWEEN SYMMETRIC](https://www.postgresql.org/docs/18/functions-comparison.html#FUNCTIONS-COMPARISON-PRED-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [NOT BETWEEN SYMMETRIC](https://www.postgresql.org/docs/18/functions-comparison.html#FUNCTIONS-COMPARISON-PRED-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [BETWEEN ASYMMETRIC](https://www.postgresql.org/docs/18/functions-comparison.html#FUNCTIONS-COMPARISON-PRED-TABLE) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [IS DISTINCT FROM](https://www.postgresql.org/docs/18/functions-comparison.html#FUNCTIONS-COMPARISON-PRED-TABLE) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [IS NOT DISTINCT FROM](https://www.postgresql.org/docs/18/functions-comparison.html#FUNCTIONS-COMPARISON-PRED-TABLE) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [IS NULL](https://www.postgresql.org/docs/18/functions-comparison.html#FUNCTIONS-COMPARISON-PRED-TABLE) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [IS NOT NULL](https://www.postgresql.org/docs/18/functions-comparison.html#FUNCTIONS-COMPARISON-PRED-TABLE) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [IS DISTINCT FROM](https://www.postgresql.org/docs/18/functions-comparison.html#FUNCTIONS-COMPARISON-PRED-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [IS NOT DISTINCT FROM](https://www.postgresql.org/docs/18/functions-comparison.html#FUNCTIONS-COMPARISON-PRED-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [IS NULL](https://www.postgresql.org/docs/18/functions-comparison.html#FUNCTIONS-COMPARISON-PRED-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [IS NOT NULL](https://www.postgresql.org/docs/18/functions-comparison.html#FUNCTIONS-COMPARISON-PRED-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ISNULL](https://www.postgresql.org/docs/18/functions-comparison.html#FUNCTIONS-COMPARISON-PRED-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [NOTNULL](https://www.postgresql.org/docs/18/functions-comparison.html#FUNCTIONS-COMPARISON-PRED-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [IS TRUE](https://www.postgresql.org/docs/18/functions-comparison.html#FUNCTIONS-COMPARISON-PRED-TABLE) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [IS NOT TRUE](https://www.postgresql.org/docs/18/functions-comparison.html#FUNCTIONS-COMPARISON-PRED-TABLE) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [IS FALSE](https://www.postgresql.org/docs/18/functions-comparison.html#FUNCTIONS-COMPARISON-PRED-TABLE) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [IS NOT FALSE](https://www.postgresql.org/docs/18/functions-comparison.html#FUNCTIONS-COMPARISON-PRED-TABLE) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [IS TRUE](https://www.postgresql.org/docs/18/functions-comparison.html#FUNCTIONS-COMPARISON-PRED-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [IS NOT TRUE](https://www.postgresql.org/docs/18/functions-comparison.html#FUNCTIONS-COMPARISON-PRED-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [IS FALSE](https://www.postgresql.org/docs/18/functions-comparison.html#FUNCTIONS-COMPARISON-PRED-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [IS NOT FALSE](https://www.postgresql.org/docs/18/functions-comparison.html#FUNCTIONS-COMPARISON-PRED-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [IS UNKNOWN](https://www.postgresql.org/docs/18/functions-comparison.html#FUNCTIONS-COMPARISON-PRED-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [IS NOT UNKNOWN](https://www.postgresql.org/docs/18/functions-comparison.html#FUNCTIONS-COMPARISON-PRED-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
 
@@ -4586,24 +4555,6 @@ Model defects: none.
 - NOTNULL: `CREATE VIEW ex_v AS SELECT i NOTNULL AS x FROM ex_s;`
 - IS UNKNOWN: `CREATE VIEW ex_v AS SELECT b IS UNKNOWN AS x FROM ex_s;`
 - IS NOT UNKNOWN: `CREATE VIEW ex_v AS SELECT b IS NOT UNKNOWN AS x FROM ex_s;`
-
-</details>
-
-<details><summary>Probes blocked by setup</summary>
-
-- AND: `CREATE VIEW ex_v AS SELECT b AND i > 0 AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- OR: `CREATE VIEW ex_v AS SELECT b OR i > 0 AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- NOT: `CREATE VIEW ex_v AS SELECT NOT b AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- BETWEEN: `CREATE VIEW ex_v AS SELECT i BETWEEN 1 AND 10 AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- NOT BETWEEN: `CREATE VIEW ex_v AS SELECT i NOT BETWEEN 1 AND 10 AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- IS DISTINCT FROM: `CREATE VIEW ex_v AS SELECT i IS DISTINCT FROM k AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- IS NOT DISTINCT FROM: `CREATE VIEW ex_v AS SELECT i IS NOT DISTINCT FROM k AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- IS NULL: `CREATE VIEW ex_v AS SELECT i IS NULL AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- IS NOT NULL: `CREATE VIEW ex_v AS SELECT i IS NOT NULL AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- IS TRUE: `CREATE VIEW ex_v AS SELECT b IS TRUE AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- IS NOT TRUE: `CREATE VIEW ex_v AS SELECT b IS NOT TRUE AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- IS FALSE: `CREATE VIEW ex_v AS SELECT b IS FALSE AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- IS NOT FALSE: `CREATE VIEW ex_v AS SELECT b IS NOT FALSE AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
 
 </details>
 
@@ -4647,30 +4598,30 @@ Model defects: none.
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [text \|\| text](https://www.postgresql.org/docs/18/functions-string.html#FUNCTIONS-STRING-SQL) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [text \|\| anynonarray](https://www.postgresql.org/docs/18/functions-string.html#FUNCTIONS-STRING-SQL) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [text \|\| text](https://www.postgresql.org/docs/18/functions-string.html#FUNCTIONS-STRING-SQL) | covered | 1 / 1 | modelled | 1 / 1 |
+| [text \|\| anynonarray](https://www.postgresql.org/docs/18/functions-string.html#FUNCTIONS-STRING-SQL) | covered | 2 / 2 | modelled | 2 / 2 |
 | [^@ (starts with)](https://www.postgresql.org/docs/18/functions-string.html#FUNCTIONS-STRING-OTHER) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [IS NORMALIZED](https://www.postgresql.org/docs/18/functions-string.html#FUNCTIONS-STRING-SQL) | missing | 0 / 5 | not modelled | 0 / 5 |
 | [IS NOT NORMALIZED](https://www.postgresql.org/docs/18/functions-string.html#FUNCTIONS-STRING-SQL) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [NORMALIZE](https://www.postgresql.org/docs/18/functions-string.html#FUNCTIONS-STRING-SQL) | missing | 0 / 5 | not modelled | 0 / 5 |
-| [bytea \|\| bytea](https://www.postgresql.org/docs/18/functions-binarystring.html#FUNCTIONS-BINARYSTRING-SQL) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [LIKE](https://www.postgresql.org/docs/18/functions-matching.html#FUNCTIONS-LIKE) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [NOT LIKE](https://www.postgresql.org/docs/18/functions-matching.html#FUNCTIONS-LIKE) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [LIKE … ESCAPE](https://www.postgresql.org/docs/18/functions-matching.html#FUNCTIONS-LIKE) | covered | 3 / 3 | not modelled | 0 / 3 |
-| [ILIKE](https://www.postgresql.org/docs/18/functions-matching.html#FUNCTIONS-LIKE) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [NOT ILIKE](https://www.postgresql.org/docs/18/functions-matching.html#FUNCTIONS-LIKE) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [ILIKE … ESCAPE](https://www.postgresql.org/docs/18/functions-matching.html#FUNCTIONS-LIKE) | covered | 2 / 2 | not modelled | 0 / 2 |
-| [~~ (LIKE)](https://www.postgresql.org/docs/18/functions-matching.html#FUNCTIONS-LIKE) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [~~* (ILIKE)](https://www.postgresql.org/docs/18/functions-matching.html#FUNCTIONS-LIKE) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [!~~ (NOT LIKE)](https://www.postgresql.org/docs/18/functions-matching.html#FUNCTIONS-LIKE) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [!~~* (NOT ILIKE)](https://www.postgresql.org/docs/18/functions-matching.html#FUNCTIONS-LIKE) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [bytea \|\| bytea](https://www.postgresql.org/docs/18/functions-binarystring.html#FUNCTIONS-BINARYSTRING-SQL) | covered | 1 / 1 | modelled | 1 / 1 |
+| [LIKE](https://www.postgresql.org/docs/18/functions-matching.html#FUNCTIONS-LIKE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [NOT LIKE](https://www.postgresql.org/docs/18/functions-matching.html#FUNCTIONS-LIKE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [LIKE … ESCAPE](https://www.postgresql.org/docs/18/functions-matching.html#FUNCTIONS-LIKE) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ILIKE](https://www.postgresql.org/docs/18/functions-matching.html#FUNCTIONS-LIKE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [NOT ILIKE](https://www.postgresql.org/docs/18/functions-matching.html#FUNCTIONS-LIKE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ILIKE … ESCAPE](https://www.postgresql.org/docs/18/functions-matching.html#FUNCTIONS-LIKE) | covered | 2 / 2 | modelled | 2 / 2 |
+| [~~ (LIKE)](https://www.postgresql.org/docs/18/functions-matching.html#FUNCTIONS-LIKE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [~~* (ILIKE)](https://www.postgresql.org/docs/18/functions-matching.html#FUNCTIONS-LIKE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [!~~ (NOT LIKE)](https://www.postgresql.org/docs/18/functions-matching.html#FUNCTIONS-LIKE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [!~~* (NOT ILIKE)](https://www.postgresql.org/docs/18/functions-matching.html#FUNCTIONS-LIKE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [SIMILAR TO](https://www.postgresql.org/docs/18/functions-matching.html#FUNCTIONS-SIMILARTO-REGEXP) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [NOT SIMILAR TO](https://www.postgresql.org/docs/18/functions-matching.html#FUNCTIONS-SIMILARTO-REGEXP) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [SIMILAR TO … ESCAPE](https://www.postgresql.org/docs/18/functions-matching.html#FUNCTIONS-SIMILARTO-REGEXP) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [~ (regex match)](https://www.postgresql.org/docs/18/functions-matching.html#FUNCTIONS-POSIX-REGEXP) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [~* (case-insensitive regex match)](https://www.postgresql.org/docs/18/functions-matching.html#FUNCTIONS-POSIX-REGEXP) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [!~ (regex non-match)](https://www.postgresql.org/docs/18/functions-matching.html#FUNCTIONS-POSIX-REGEXP) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [!~* (case-insensitive regex non-match)](https://www.postgresql.org/docs/18/functions-matching.html#FUNCTIONS-POSIX-REGEXP) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [~ (regex match)](https://www.postgresql.org/docs/18/functions-matching.html#FUNCTIONS-POSIX-REGEXP) | covered | 1 / 1 | modelled | 1 / 1 |
+| [~* (case-insensitive regex match)](https://www.postgresql.org/docs/18/functions-matching.html#FUNCTIONS-POSIX-REGEXP) | covered | 1 / 1 | modelled | 1 / 1 |
+| [!~ (regex non-match)](https://www.postgresql.org/docs/18/functions-matching.html#FUNCTIONS-POSIX-REGEXP) | covered | 1 / 1 | modelled | 1 / 1 |
+| [!~* (case-insensitive regex non-match)](https://www.postgresql.org/docs/18/functions-matching.html#FUNCTIONS-POSIX-REGEXP) | covered | 1 / 1 | modelled | 1 / 1 |
 
 <details><summary>Probes not parsed yet</summary>
 
@@ -4691,32 +4642,6 @@ Model defects: none.
 - NOT SIMILAR TO: `CREATE VIEW ex_v AS SELECT t NOT SIMILAR TO '%(b\|d)%' AS x FROM ex_s;`
 - SIMILAR TO … ESCAPE: `CREATE VIEW ex_v AS SELECT t SIMILAR TO 'a#%' ESCAPE '#' AS x FROM ex_s;`
 - SIMILAR TO … ESCAPE: `CREATE VIEW ex_v AS SELECT t NOT SIMILAR TO 'a#%' ESCAPE '#' AS x FROM ex_s;`
-
-</details>
-
-<details><summary>Probes blocked by setup</summary>
-
-- text \|\| text: `CREATE VIEW ex_v AS SELECT t \|\| u AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- text \|\| anynonarray: `CREATE VIEW ex_v AS SELECT t \|\| i AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- text \|\| anynonarray: `CREATE VIEW ex_v AS SELECT i \|\| t AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- bytea \|\| bytea: `CREATE VIEW ex_v AS SELECT bs \|\| bs AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- LIKE: `CREATE VIEW ex_v AS SELECT t LIKE 'a%' AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- NOT LIKE: `CREATE VIEW ex_v AS SELECT t NOT LIKE 'a%' AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- LIKE … ESCAPE: `CREATE VIEW ex_v AS SELECT t LIKE 'a!%' ESCAPE '!' AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- LIKE … ESCAPE: `CREATE VIEW ex_v AS SELECT t NOT LIKE 'a!%' ESCAPE '!' AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- LIKE … ESCAPE: `CREATE VIEW ex_v AS SELECT t LIKE 'a\%' ESCAPE '' AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- ILIKE: `CREATE VIEW ex_v AS SELECT t ILIKE 'a%' AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- NOT ILIKE: `CREATE VIEW ex_v AS SELECT t NOT ILIKE 'a%' AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- ILIKE … ESCAPE: `CREATE VIEW ex_v AS SELECT t ILIKE 'a#_' ESCAPE '#' AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- ILIKE … ESCAPE: `CREATE VIEW ex_v AS SELECT t NOT ILIKE 'a#_' ESCAPE '#' AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- ~~ (LIKE): `CREATE VIEW ex_v AS SELECT t ~~ 'a%' AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- ~~* (ILIKE): `CREATE VIEW ex_v AS SELECT t ~~* 'a%' AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- !~~ (NOT LIKE): `CREATE VIEW ex_v AS SELECT t !~~ 'a%' AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- !~~* (NOT ILIKE): `CREATE VIEW ex_v AS SELECT t !~~* 'a%' AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- ~ (regex match): `CREATE VIEW ex_v AS SELECT t ~ '^a' AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- ~* (case-insensitive regex match): `CREATE VIEW ex_v AS SELECT t ~* '^a' AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- !~ (regex non-match): `CREATE VIEW ex_v AS SELECT t !~ '^a' AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- !~* (case-insensitive regex non-match): `CREATE VIEW ex_v AS SELECT t !~* '^a' AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
 
 </details>
 
@@ -4751,12 +4676,12 @@ Model defects: none.
 | [CURRENT_CATALOG](https://www.postgresql.org/docs/18/functions-info.html#FUNCTIONS-INFO-SESSION-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [CURRENT_SCHEMA](https://www.postgresql.org/docs/18/functions-info.html#FUNCTIONS-INFO-SESSION-TABLE) | covered | 2 / 2 | modelled | 2 / 2 |
 | [SYSTEM_USER](https://www.postgresql.org/docs/18/functions-info.html#FUNCTIONS-INFO-SESSION-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [Simple CASE](https://www.postgresql.org/docs/18/functions-conditional.html#FUNCTIONS-CASE) | covered | 2 / 2 | not modelled | 0 / 2 |
-| [Searched CASE](https://www.postgresql.org/docs/18/functions-conditional.html#FUNCTIONS-CASE) | covered | 2 / 2 | not modelled | 0 / 2 |
-| [COALESCE](https://www.postgresql.org/docs/18/functions-conditional.html#FUNCTIONS-COALESCE-NVL-IFNULL) | covered | 2 / 2 | not modelled | 0 / 2 |
-| [NULLIF](https://www.postgresql.org/docs/18/functions-conditional.html#FUNCTIONS-NULLIF) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [GREATEST](https://www.postgresql.org/docs/18/functions-conditional.html#FUNCTIONS-GREATEST-LEAST) | covered | 2 / 2 | not modelled | 0 / 2 |
-| [LEAST](https://www.postgresql.org/docs/18/functions-conditional.html#FUNCTIONS-GREATEST-LEAST) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [Simple CASE](https://www.postgresql.org/docs/18/functions-conditional.html#FUNCTIONS-CASE) | covered | 2 / 2 | modelled | 2 / 2 |
+| [Searched CASE](https://www.postgresql.org/docs/18/functions-conditional.html#FUNCTIONS-CASE) | covered | 2 / 2 | modelled | 2 / 2 |
+| [COALESCE](https://www.postgresql.org/docs/18/functions-conditional.html#FUNCTIONS-COALESCE-NVL-IFNULL) | covered | 2 / 2 | modelled | 2 / 2 |
+| [NULLIF](https://www.postgresql.org/docs/18/functions-conditional.html#FUNCTIONS-NULLIF) | covered | 1 / 1 | modelled | 1 / 1 |
+| [GREATEST](https://www.postgresql.org/docs/18/functions-conditional.html#FUNCTIONS-GREATEST-LEAST) | covered | 2 / 2 | modelled | 2 / 2 |
+| [LEAST](https://www.postgresql.org/docs/18/functions-conditional.html#FUNCTIONS-GREATEST-LEAST) | covered | 2 / 2 | modelled | 2 / 2 |
 | [GROUPING(…)](https://www.postgresql.org/docs/18/functions-aggregate.html#FUNCTIONS-GROUPING-TABLE) | missing | 0 / 2 | not modelled | 0 / 2 |
 
 <details><summary>Probes not parsed yet</summary>
@@ -4821,40 +4746,24 @@ Model defects: none.
 
 </details>
 
-<details><summary>Probes blocked by setup</summary>
-
-- Simple CASE: `CREATE VIEW ex_v AS SELECT CASE i WHEN 1 THEN 'one' WHEN 2 THEN 'two' ELSE 'other' END AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- Simple CASE: `CREATE VIEW ex_v AS SELECT CASE i WHEN 1 THEN 'one' END AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- Searched CASE: `CREATE VIEW ex_v AS SELECT CASE WHEN i = 1 THEN 'one' WHEN i = 2 THEN 'two' ELSE 'other' END AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- Searched CASE: `CREATE VIEW ex_v AS SELECT CASE WHEN b THEN 1 END AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- COALESCE: `CREATE VIEW ex_v AS SELECT COALESCE(i, k, 0) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- COALESCE: `CREATE VIEW ex_v AS SELECT coalesce(t) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- NULLIF: `CREATE VIEW ex_v AS SELECT NULLIF(i, 0) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- GREATEST: `CREATE VIEW ex_v AS SELECT GREATEST(i, k, 0) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- GREATEST: `CREATE VIEW ex_v AS SELECT greatest(i) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- LEAST: `CREATE VIEW ex_v AS SELECT LEAST(i, k, 0) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- LEAST: `CREATE VIEW ex_v AS SELECT least(i) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-
-</details>
-
 ## Subquery and row/array comparisons
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
 | [EXISTS (subquery)](https://www.postgresql.org/docs/18/functions-subquery.html#FUNCTIONS-SUBQUERY-EXISTS) | covered | 2 / 2 | modelled | 2 / 2 |
-| [IN (subquery)](https://www.postgresql.org/docs/18/functions-subquery.html#FUNCTIONS-SUBQUERY-IN) | partial | 1 / 2 | not modelled | 0 / 2 |
-| [NOT IN (subquery)](https://www.postgresql.org/docs/18/functions-subquery.html#FUNCTIONS-SUBQUERY-NOTIN) | partial | 1 / 2 | not modelled | 0 / 2 |
-| [ANY/SOME (subquery)](https://www.postgresql.org/docs/18/functions-subquery.html#FUNCTIONS-SUBQUERY-ANY-SOME) | partial | 2 / 4 | not modelled | 0 / 4 |
-| [ALL (subquery)](https://www.postgresql.org/docs/18/functions-subquery.html#FUNCTIONS-SUBQUERY-ALL) | partial | 2 / 3 | not modelled | 0 / 3 |
-| [Single-row subquery comparison](https://www.postgresql.org/docs/18/functions-subquery.html#FUNCTIONS-SUBQUERY-SINGLE-ROW-COMP) | partial | 1 / 2 | not modelled | 0 / 2 |
-| [IN (value list)](https://www.postgresql.org/docs/18/functions-comparisons.html#FUNCTIONS-COMPARISONS-IN-SCALAR) | covered | 2 / 2 | not modelled | 0 / 2 |
-| [NOT IN (value list)](https://www.postgresql.org/docs/18/functions-comparisons.html#FUNCTIONS-COMPARISONS-NOT-IN) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [ANY/SOME (array)](https://www.postgresql.org/docs/18/functions-comparisons.html#FUNCTIONS-COMPARISONS-ANY-SOME) | partial | 3 / 7 | not modelled | 0 / 7 |
-| [ALL (array)](https://www.postgresql.org/docs/18/functions-comparisons.html#FUNCTIONS-COMPARISONS-ALL) | partial | 2 / 4 | not modelled | 0 / 4 |
-| [Row constructor comparison](https://www.postgresql.org/docs/18/functions-comparisons.html#ROW-WISE-COMPARISON) | partial | 1 / 5 | not modelled | 0 / 5 |
-| [Row constructor IS [NOT] DISTINCT FROM](https://www.postgresql.org/docs/18/functions-comparisons.html#ROW-WISE-COMPARISON) | partial | 1 / 2 | not modelled | 0 / 2 |
-| [Row constructor IS [NOT] NULL](https://www.postgresql.org/docs/18/functions-comparisons.html#ROW-WISE-COMPARISON) | partial | 1 / 2 | not modelled | 0 / 2 |
-| [Composite type comparison](https://www.postgresql.org/docs/18/functions-comparisons.html#COMPOSITE-TYPE-COMPARISON) | covered | 3 / 3 | not modelled | 0 / 3 |
+| [IN (subquery)](https://www.postgresql.org/docs/18/functions-subquery.html#FUNCTIONS-SUBQUERY-IN) | partial | 1 / 2 | partial | 1 / 2 |
+| [NOT IN (subquery)](https://www.postgresql.org/docs/18/functions-subquery.html#FUNCTIONS-SUBQUERY-NOTIN) | partial | 1 / 2 | partial | 1 / 2 |
+| [ANY/SOME (subquery)](https://www.postgresql.org/docs/18/functions-subquery.html#FUNCTIONS-SUBQUERY-ANY-SOME) | partial | 2 / 4 | partial | 2 / 4 |
+| [ALL (subquery)](https://www.postgresql.org/docs/18/functions-subquery.html#FUNCTIONS-SUBQUERY-ALL) | partial | 2 / 3 | partial | 2 / 3 |
+| [Single-row subquery comparison](https://www.postgresql.org/docs/18/functions-subquery.html#FUNCTIONS-SUBQUERY-SINGLE-ROW-COMP) | partial | 1 / 2 | partial | 1 / 2 |
+| [IN (value list)](https://www.postgresql.org/docs/18/functions-comparisons.html#FUNCTIONS-COMPARISONS-IN-SCALAR) | covered | 2 / 2 | modelled | 2 / 2 |
+| [NOT IN (value list)](https://www.postgresql.org/docs/18/functions-comparisons.html#FUNCTIONS-COMPARISONS-NOT-IN) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ANY/SOME (array)](https://www.postgresql.org/docs/18/functions-comparisons.html#FUNCTIONS-COMPARISONS-ANY-SOME) | partial | 3 / 7 | partial | 3 / 7 |
+| [ALL (array)](https://www.postgresql.org/docs/18/functions-comparisons.html#FUNCTIONS-COMPARISONS-ALL) | partial | 2 / 4 | partial | 2 / 4 |
+| [Row constructor comparison](https://www.postgresql.org/docs/18/functions-comparisons.html#ROW-WISE-COMPARISON) | partial | 1 / 5 | partial | 1 / 5 |
+| [Row constructor IS [NOT] DISTINCT FROM](https://www.postgresql.org/docs/18/functions-comparisons.html#ROW-WISE-COMPARISON) | partial | 1 / 2 | partial | 1 / 2 |
+| [Row constructor IS [NOT] NULL](https://www.postgresql.org/docs/18/functions-comparisons.html#ROW-WISE-COMPARISON) | partial | 1 / 2 | partial | 1 / 2 |
+| [Composite type comparison](https://www.postgresql.org/docs/18/functions-comparisons.html#COMPOSITE-TYPE-COMPARISON) | covered | 3 / 3 | modelled | 3 / 3 |
 | [*= (composite binary equality)](https://www.postgresql.org/docs/18/functions-comparisons.html#COMPOSITE-TYPE-COMPARISON) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [*<> (composite binary inequality)](https://www.postgresql.org/docs/18/functions-comparisons.html#COMPOSITE-TYPE-COMPARISON) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [*< (composite binary less than)](https://www.postgresql.org/docs/18/functions-comparisons.html#COMPOSITE-TYPE-COMPARISON) | missing | 0 / 1 | not modelled | 0 / 1 |
@@ -4891,37 +4800,11 @@ Model defects: none.
 
 </details>
 
-<details><summary>Probes blocked by setup</summary>
-
-- IN (subquery): `CREATE VIEW ex_v AS SELECT i IN (SELECT k FROM ex_s) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- NOT IN (subquery): `CREATE VIEW ex_v AS SELECT i NOT IN (SELECT k FROM ex_s) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- ANY/SOME (subquery): `CREATE VIEW ex_v AS SELECT i = ANY (SELECT 1) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- ANY/SOME (subquery): `CREATE VIEW ex_v AS SELECT i < SOME (SELECT 1) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- ALL (subquery): `CREATE VIEW ex_v AS SELECT i > ALL (SELECT 1) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- ALL (subquery): `CREATE VIEW ex_v AS SELECT i <> ALL (SELECT 2) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- Single-row subquery comparison: `CREATE VIEW ex_v AS SELECT ROW(i, k) < (SELECT 1, 2) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- IN (value list): `CREATE VIEW ex_v AS SELECT i IN (1, 2, 3) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- IN (value list): `CREATE VIEW ex_v AS SELECT i IN (k) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- NOT IN (value list): `CREATE VIEW ex_v AS SELECT i NOT IN (1, 2, 3) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- ANY/SOME (array): `CREATE VIEW ex_v AS SELECT i = ANY (a) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- ANY/SOME (array): `CREATE VIEW ex_v AS SELECT i < SOME (a) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- ANY/SOME (array): `CREATE VIEW ex_v AS SELECT i <> ANY (ARRAY[1, 2]) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- ALL (array): `CREATE VIEW ex_v AS SELECT i = ALL (a) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- ALL (array): `CREATE VIEW ex_v AS SELECT i >= ALL (ARRAY[1, 2]) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- Row constructor comparison: `CREATE VIEW ex_v AS SELECT ROW(i, k) <> ROW(1, 2) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- Row constructor IS [NOT] DISTINCT FROM: `CREATE VIEW ex_v AS SELECT ROW(i, k) IS NOT DISTINCT FROM ROW(1, 2) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- Row constructor IS [NOT] NULL: `CREATE VIEW ex_v AS SELECT ROW(i, k) IS NULL AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- Composite type comparison: `CREATE VIEW ex_v AS SELECT c = c AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- Composite type comparison: `CREATE VIEW ex_v AS SELECT c < ROW(1, 'a')::ex_c AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- Composite type comparison: `CREATE VIEW ex_v AS SELECT c IS DISTINCT FROM c AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-
-</details>
-
 ## Bit string operators
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [bit \|\| bit](https://www.postgresql.org/docs/18/functions-bitstring.html#FUNCTIONS-BIT-STRING-OP-TABLE) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [bit \|\| bit](https://www.postgresql.org/docs/18/functions-bitstring.html#FUNCTIONS-BIT-STRING-OP-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [bit & bit](https://www.postgresql.org/docs/18/functions-bitstring.html#FUNCTIONS-BIT-STRING-OP-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [bit \| bit](https://www.postgresql.org/docs/18/functions-bitstring.html#FUNCTIONS-BIT-STRING-OP-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [bit # bit](https://www.postgresql.org/docs/18/functions-bitstring.html#FUNCTIONS-BIT-STRING-OP-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
@@ -4940,27 +4823,21 @@ Model defects: none.
 
 </details>
 
-<details><summary>Probes blocked by setup</summary>
-
-- bit \|\| bit: `CREATE VIEW ex_v AS SELECT bt \|\| vb AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-
-</details>
-
 ## Geometric operators
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [geometric + point (translation)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [geometric - point (translation)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [geometric * point (scaling/rotation)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [geometric / point (scaling/rotation)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [geometric + point (translation)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [geometric - point (translation)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [geometric * point (scaling/rotation)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [geometric / point (scaling/rotation)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [@-@ (length or circumference)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [@@ (center)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [# (number of points)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [# (intersection point)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [## (closest point)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [<-> (distance)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [@> (contains)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [@> (contains)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [<@ (contained in or on)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [&& (overlaps)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [<< (strictly left of)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
@@ -5012,16 +4889,6 @@ Model defects: none.
 
 </details>
 
-<details><summary>Probes blocked by setup</summary>
-
-- geometric + point (translation): `CREATE VIEW ex_v AS SELECT bx + p AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- geometric - point (translation): `CREATE VIEW ex_v AS SELECT bx - p AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- geometric * point (scaling/rotation): `CREATE VIEW ex_v AS SELECT p * p AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- geometric / point (scaling/rotation): `CREATE VIEW ex_v AS SELECT bx / p AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- @> (contains): `CREATE VIEW ex_v AS SELECT ci @> p AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-
-</details>
-
 ## Network address operators
 
 | Form | Status | Parsed | Model | Modelled |
@@ -5034,9 +4901,9 @@ Model defects: none.
 | [~ inet (bitwise NOT)](https://www.postgresql.org/docs/18/functions-net.html#CIDR-INET-OPERATORS-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [inet & inet (bitwise AND)](https://www.postgresql.org/docs/18/functions-net.html#CIDR-INET-OPERATORS-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [inet \| inet (bitwise OR)](https://www.postgresql.org/docs/18/functions-net.html#CIDR-INET-OPERATORS-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [inet + bigint](https://www.postgresql.org/docs/18/functions-net.html#CIDR-INET-OPERATORS-TABLE) | covered | 2 / 2 | not modelled | 0 / 2 |
-| [inet - bigint](https://www.postgresql.org/docs/18/functions-net.html#CIDR-INET-OPERATORS-TABLE) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [inet - inet](https://www.postgresql.org/docs/18/functions-net.html#CIDR-INET-OPERATORS-TABLE) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [inet + bigint](https://www.postgresql.org/docs/18/functions-net.html#CIDR-INET-OPERATORS-TABLE) | covered | 2 / 2 | modelled | 2 / 2 |
+| [inet - bigint](https://www.postgresql.org/docs/18/functions-net.html#CIDR-INET-OPERATORS-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [inet - inet](https://www.postgresql.org/docs/18/functions-net.html#CIDR-INET-OPERATORS-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 
 <details><summary>Probes not parsed yet</summary>
 
@@ -5051,27 +4918,18 @@ Model defects: none.
 
 </details>
 
-<details><summary>Probes blocked by setup</summary>
-
-- inet + bigint: `CREATE VIEW ex_v AS SELECT ip + 25 AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- inet + bigint: `CREATE VIEW ex_v AS SELECT 25 + ip AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- inet - bigint: `CREATE VIEW ex_v AS SELECT ip - 25 AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- inet - inet: `CREATE VIEW ex_v AS SELECT ip - ip AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-
-</details>
-
 ## Text search operators
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
 | [tsvector @@ tsquery](https://www.postgresql.org/docs/18/functions-textsearch.html#TEXTSEARCH-OPERATORS-TABLE) | missing | 0 / 3 | not modelled | 0 / 3 |
 | [@@@ (deprecated match)](https://www.postgresql.org/docs/18/functions-textsearch.html#TEXTSEARCH-OPERATORS-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [tsvector \|\| tsvector](https://www.postgresql.org/docs/18/functions-textsearch.html#TEXTSEARCH-OPERATORS-TABLE) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [tsvector \|\| tsvector](https://www.postgresql.org/docs/18/functions-textsearch.html#TEXTSEARCH-OPERATORS-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [tsquery && tsquery](https://www.postgresql.org/docs/18/functions-textsearch.html#TEXTSEARCH-OPERATORS-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [tsquery \|\| tsquery](https://www.postgresql.org/docs/18/functions-textsearch.html#TEXTSEARCH-OPERATORS-TABLE) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [tsquery \|\| tsquery](https://www.postgresql.org/docs/18/functions-textsearch.html#TEXTSEARCH-OPERATORS-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [!! tsquery](https://www.postgresql.org/docs/18/functions-textsearch.html#TEXTSEARCH-OPERATORS-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [tsquery <-> tsquery](https://www.postgresql.org/docs/18/functions-textsearch.html#TEXTSEARCH-OPERATORS-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [tsquery @> tsquery](https://www.postgresql.org/docs/18/functions-textsearch.html#TEXTSEARCH-OPERATORS-TABLE) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [tsquery @> tsquery](https://www.postgresql.org/docs/18/functions-textsearch.html#TEXTSEARCH-OPERATORS-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [tsquery <@ tsquery](https://www.postgresql.org/docs/18/functions-textsearch.html#TEXTSEARCH-OPERATORS-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
 
 <details><summary>Probes not parsed yet</summary>
@@ -5087,29 +4945,21 @@ Model defects: none.
 
 </details>
 
-<details><summary>Probes blocked by setup</summary>
-
-- tsvector \|\| tsvector: `CREATE VIEW ex_v AS SELECT tv \|\| tv AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- tsquery \|\| tsquery: `CREATE VIEW ex_v AS SELECT tq \|\| tq AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- tsquery @> tsquery: `CREATE VIEW ex_v AS SELECT tq @> tq AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-
-</details>
-
 ## JSON operators
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [-> (element or field)](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-JSON-OP-TABLE) | covered | 3 / 3 | not modelled | 0 / 3 |
-| [->> (element or field as text)](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-JSON-OP-TABLE) | covered | 2 / 2 | not modelled | 0 / 2 |
-| [#> (at path)](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-JSON-OP-TABLE) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [-> (element or field)](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-JSON-OP-TABLE) | covered | 3 / 3 | modelled | 3 / 3 |
+| [->> (element or field as text)](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-JSON-OP-TABLE) | covered | 2 / 2 | modelled | 2 / 2 |
+| [#> (at path)](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-JSON-OP-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [#>> (at path as text)](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-JSON-OP-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [jsonb @> jsonb](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-JSONB-OP-TABLE) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [jsonb @> jsonb](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-JSONB-OP-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [jsonb <@ jsonb](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-JSONB-OP-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [jsonb ? text](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-JSONB-OP-TABLE) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [jsonb ? text](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-JSONB-OP-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [jsonb ?\| text[]](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-JSONB-OP-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [jsonb ?& text[]](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-JSONB-OP-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [jsonb \|\| jsonb](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-JSONB-OP-TABLE) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [jsonb - key or index](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-JSONB-OP-TABLE) | covered | 3 / 3 | not modelled | 0 / 3 |
+| [jsonb \|\| jsonb](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-JSONB-OP-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [jsonb - key or index](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-JSONB-OP-TABLE) | covered | 3 / 3 | modelled | 3 / 3 |
 | [jsonb #- text[]](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-JSONB-OP-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [jsonb @? jsonpath](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-JSONB-OP-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [jsonb @@ jsonpath](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-JSONB-OP-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
@@ -5126,34 +4976,17 @@ Model defects: none.
 
 </details>
 
-<details><summary>Probes blocked by setup</summary>
-
-- -> (element or field): `CREATE VIEW ex_v AS SELECT js -> 0 AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- -> (element or field): `CREATE VIEW ex_v AS SELECT js -> 'a' AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- -> (element or field): `CREATE VIEW ex_v AS SELECT j -> 'a' -> 'b' AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- ->> (element or field as text): `CREATE VIEW ex_v AS SELECT js ->> 1 AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- ->> (element or field as text): `CREATE VIEW ex_v AS SELECT j ->> 'a' AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- #> (at path): `CREATE VIEW ex_v AS SELECT js #> '{a,b}' AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- jsonb @> jsonb: `CREATE VIEW ex_v AS SELECT j @> '{"a":1}' AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- jsonb ? text: `CREATE VIEW ex_v AS SELECT j ? 'a' AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- jsonb \|\| jsonb: `CREATE VIEW ex_v AS SELECT j \|\| j AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- jsonb - key or index: `CREATE VIEW ex_v AS SELECT j - 'a' AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- jsonb - key or index: `CREATE VIEW ex_v AS SELECT j - 1 AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- jsonb - key or index: `CREATE VIEW ex_v AS SELECT j - '{a,b}'::text[] AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-
-</details>
-
 ## Array and range operators
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [anyarray @> anyarray](https://www.postgresql.org/docs/18/functions-array.html#ARRAY-OPERATORS-TABLE) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [anyarray @> anyarray](https://www.postgresql.org/docs/18/functions-array.html#ARRAY-OPERATORS-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [anyarray <@ anyarray](https://www.postgresql.org/docs/18/functions-array.html#ARRAY-OPERATORS-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [anyarray && anyarray](https://www.postgresql.org/docs/18/functions-array.html#ARRAY-OPERATORS-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [anyarray \|\| anyarray](https://www.postgresql.org/docs/18/functions-array.html#ARRAY-OPERATORS-TABLE) | covered | 2 / 2 | not modelled | 0 / 2 |
-| [anyelement \|\| anyarray](https://www.postgresql.org/docs/18/functions-array.html#ARRAY-OPERATORS-TABLE) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [anyarray \|\| anyelement](https://www.postgresql.org/docs/18/functions-array.html#ARRAY-OPERATORS-TABLE) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [range @> range or element](https://www.postgresql.org/docs/18/functions-range.html#RANGE-OPERATORS-TABLE) | covered | 3 / 3 | not modelled | 0 / 3 |
+| [anyarray \|\| anyarray](https://www.postgresql.org/docs/18/functions-array.html#ARRAY-OPERATORS-TABLE) | covered | 2 / 2 | modelled | 2 / 2 |
+| [anyelement \|\| anyarray](https://www.postgresql.org/docs/18/functions-array.html#ARRAY-OPERATORS-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [anyarray \|\| anyelement](https://www.postgresql.org/docs/18/functions-array.html#ARRAY-OPERATORS-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [range @> range or element](https://www.postgresql.org/docs/18/functions-range.html#RANGE-OPERATORS-TABLE) | covered | 3 / 3 | modelled | 3 / 3 |
 | [range <@ range or element](https://www.postgresql.org/docs/18/functions-range.html#RANGE-OPERATORS-TABLE) | missing | 0 / 3 | not modelled | 0 / 3 |
 | [range && range](https://www.postgresql.org/docs/18/functions-range.html#RANGE-OPERATORS-TABLE) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [range << range](https://www.postgresql.org/docs/18/functions-range.html#RANGE-OPERATORS-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
@@ -5161,9 +4994,9 @@ Model defects: none.
 | [range &< range](https://www.postgresql.org/docs/18/functions-range.html#RANGE-OPERATORS-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [range &> range](https://www.postgresql.org/docs/18/functions-range.html#RANGE-OPERATORS-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [range -\|- range](https://www.postgresql.org/docs/18/functions-range.html#RANGE-OPERATORS-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [range + range](https://www.postgresql.org/docs/18/functions-range.html#RANGE-OPERATORS-TABLE) | covered | 2 / 2 | not modelled | 0 / 2 |
-| [range * range](https://www.postgresql.org/docs/18/functions-range.html#RANGE-OPERATORS-TABLE) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [range - range](https://www.postgresql.org/docs/18/functions-range.html#RANGE-OPERATORS-TABLE) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [range + range](https://www.postgresql.org/docs/18/functions-range.html#RANGE-OPERATORS-TABLE) | covered | 2 / 2 | modelled | 2 / 2 |
+| [range * range](https://www.postgresql.org/docs/18/functions-range.html#RANGE-OPERATORS-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [range - range](https://www.postgresql.org/docs/18/functions-range.html#RANGE-OPERATORS-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 
 <details><summary>Probes not parsed yet</summary>
 
@@ -5182,23 +5015,6 @@ Model defects: none.
 
 </details>
 
-<details><summary>Probes blocked by setup</summary>
-
-- anyarray @> anyarray: `CREATE VIEW ex_v AS SELECT a @> ARRAY[1] AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- anyarray \|\| anyarray: `CREATE VIEW ex_v AS SELECT a \|\| a AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- anyarray \|\| anyarray: `CREATE VIEW ex_v AS SELECT a \|\| m AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- anyelement \|\| anyarray: `CREATE VIEW ex_v AS SELECT 1 \|\| a AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- anyarray \|\| anyelement: `CREATE VIEW ex_v AS SELECT a \|\| 1 AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- range @> range or element: `CREATE VIEW ex_v AS SELECT r @> r AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- range @> range or element: `CREATE VIEW ex_v AS SELECT r @> 4 AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- range @> range or element: `CREATE VIEW ex_v AS SELECT mr @> r AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- range + range: `CREATE VIEW ex_v AS SELECT r + r AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- range + range: `CREATE VIEW ex_v AS SELECT mr + mr AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- range * range: `CREATE VIEW ex_v AS SELECT r * r AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-- range - range: `CREATE VIEW ex_v AS SELECT r - r AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
-
-</details>
-
 ## XML functions and predicates
 
 | Form | Status | Parsed | Model | Modelled |
@@ -5210,7 +5026,7 @@ Model defects: none.
 | [XMLFOREST](https://www.postgresql.org/docs/18/functions-xml.html#FUNCTIONS-PRODUCING-XML-XMLFOREST) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [XMLPI](https://www.postgresql.org/docs/18/functions-xml.html#FUNCTIONS-PRODUCING-XML-XMLPI) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [XMLROOT](https://www.postgresql.org/docs/18/functions-xml.html#FUNCTIONS-PRODUCING-XML-XMLROOT) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [XMLAGG](https://www.postgresql.org/docs/18/functions-xml.html#FUNCTIONS-XML-XMLAGG) | partial | 1 / 2 | not modelled | 0 / 2 |
+| [XMLAGG](https://www.postgresql.org/docs/18/functions-xml.html#FUNCTIONS-XML-XMLAGG) | partial | 1 / 2 | partial | 1 / 2 |
 | [IS DOCUMENT](https://www.postgresql.org/docs/18/functions-xml.html#FUNCTIONS-PRODUCING-XML-IS-DOCUMENT) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [IS NOT DOCUMENT](https://www.postgresql.org/docs/18/functions-xml.html#FUNCTIONS-PRODUCING-XML-IS-NOT-DOCUMENT) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [XMLEXISTS](https://www.postgresql.org/docs/18/functions-xml.html#XML-EXISTS) | missing | 0 / 5 | not modelled | 0 / 5 |
@@ -5265,12 +5081,6 @@ Model defects: none.
 - XMLTABLE column DEFAULT: `CREATE VIEW ex_v AS SELECT * FROM xmltable('/r/a' PASSING '<r><a>1</a></r>' COLUMNS v text DEFAULT 'none' PATH '@b');`
 - XMLTABLE column NOT NULL / NULL: `CREATE VIEW ex_v AS SELECT * FROM xmltable('/r/a' PASSING '<r><a>1</a></r>' COLUMNS v text PATH '.' NOT NULL);`
 - XMLTABLE column NOT NULL / NULL: `CREATE VIEW ex_v AS SELECT * FROM xmltable('/r/a' PASSING '<r><a>1</a></r>' COLUMNS v text PATH '.' NULL);`
-
-</details>
-
-<details><summary>Probes blocked by setup</summary>
-
-- XMLAGG: `CREATE VIEW ex_v AS SELECT xmlagg(x) AS x FROM ex_s;` — Expected supported syntax (RETURN expression bodies is not supported yet) at 10:71, found "RETURN a + b;\nCR"
 
 </details>
 

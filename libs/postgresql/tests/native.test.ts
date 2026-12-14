@@ -75,6 +75,7 @@ import { extractTests } from "./native/extract.ts";
 import { fitDifferentialTests } from "./native/fit-differential.ts";
 import { foldedGuardTests } from "./native/folded-guard.ts";
 import { fromScopeTests } from "./native/from-scopes.ts";
+import { functionBodiesTests } from "./native/function-bodies.ts";
 import { identityOptionsTests } from "./native/identity-options.ts";
 import { indexNamesTests, nullTreatmentTests } from "./native/index-names.ts";
 import { indexPropertiesTests } from "./native/index-properties.ts";
@@ -331,7 +332,12 @@ test("configuration: leftover clusters are stopped or removed only when their te
 
 // `valid-external` holds the fixtures with externals, which other packages' checks of `valid`
 // cannot run without a setup.
-const valid = [...filesOf("valid"), ...filesOf("valid-external"), ...filesOf("valid-concurrent")];
+const valid = [
+  ...filesOf("valid"),
+  ...filesOf("valid-external"),
+  ...filesOf("valid-concurrent"),
+  ...filesOf("valid-functions"),
+];
 const invalid = filesOf("rejected/invalid");
 const outOfScope = filesOf("rejected/out-of-scope");
 
@@ -594,7 +600,7 @@ for (const file of valid.filter((name) => /CREATE (OR REPLACE )?FUNCTION/i.test(
         type?: unknown;
       };
       return {
-        body: fn.definition["body"],
+        body: fn.definition["body"] ?? "",
         name: fn.name,
         result:
           returns.table === undefined
@@ -1946,6 +1952,7 @@ dropsTests(native, server);
 dropCascadeTests(native, server);
 typesTests(native, server);
 typedTablesTests(native, server);
+functionBodiesTests(native, server);
 tablePropertiesTests(native, server);
 inheritanceTests(native, server);
 createTableLikeTests(native, server);

@@ -395,7 +395,12 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const lockTable = lockTableRule(names);
   const sequencePositionCopy = sequencePositionCopyRule({ expression, names });
   const queryStatement = placed(queryStatementRule(query));
-  const createFunction = createFunctionRule({ defaultExpression, names, typeName: type });
+  const createFunction = createFunctionRule({
+    bodyExpression: expression,
+    defaultExpression,
+    names,
+    typeName: type,
+  });
   const createIndex = createIndexRule({
     expression: indexExpression,
     names,

@@ -248,11 +248,15 @@ import {
 import { callName, qualifyBuiltinCalls, resolveCalls } from "./model/function-calls.ts";
 import type { CallPosition, CallScope } from "./model/function-calls.ts";
 import {
+  argumentsOf,
   functionModel,
   functionSyntax,
+  lateFunctionKeys,
   orderFunctions,
   replacementRefusals,
+  undeclaredBodyColumns,
 } from "./model/functions.ts";
+import type { Properties } from "./model/functions.ts";
 import {
   defaultNamespace,
   maxNameBytes,
@@ -1115,6 +1119,9 @@ const columnChangeTags: ReadonlySet<string> = new Set<ColumnChangeAction["_tag"]
   "SetStorage",
 ]);
 
+/** The table of parameters a `RETURN` body is typed against; no statement can name it. */
+const parametersIdentity: TableIdentity = { name: "parameters", schema: "pg_function_body" };
+
 const isColumnChange = (action: AlterTableStatementAction): action is ColumnChangeAction =>
   columnChangeTags.has(action._tag);
 
@@ -1946,12 +1953,26 @@ const replay = (
       };
       const withColumnTypes = <T extends ColumnTypeReference | FunctionType>(type: T) =>
         isColumnTypeReference(type) ? columnTypeOf(type) : type;
+      // A SQL-standard body is resolved here, where PostgreSQL parses it (ADR 0057 Settled
+      // question 1): its calls, its relations and its parameter names.
+      const bodyPlace = `the body of function ${label}`;
+      const options = statement.options.map((option) =>
+        option._tag === "Return"
+          ? {
+              ...option,
+              expression: resolveQuery(
+                calls(identity, "function body", bodyPlace, option.expression),
+              ),
+            }
+          : option,
+      );
       const resolved: CreateFunction = {
         ...statement,
         arguments: statement.arguments.map((argument) => ({
           ...argument,
           type: withColumnTypes(argument.type),
         })),
+        options,
         ...(statement.returns === undefined
           ? {}
           : {
@@ -1967,7 +1988,82 @@ const replay = (
                   : { ...statement.returns, type: withColumnTypes(statement.returns.type) },
             }),
       };
-      const { function: fn, problems } = functionModel(resolved);
+      let modelled = functionModel(resolved);
+      const body = options.find((option) => option._tag === "Return");
+      if (body !== undefined) {
+        const inputs = argumentsOf(modelled.function).filter(
+          (argument) => argument["mode"] !== "out" && typeof argument["name"] === "string",
+        );
+        for (const column of new Set(
+          undeclaredBodyColumns(
+            body.expression,
+            new Set(inputs.map((argument) => argument["name"] as string)),
+            statement.name,
+          ),
+        )) {
+          report(
+            identity,
+            "UndeclaredColumn",
+            `Function ${label}: column ${JSON.stringify(column)} does not exist in ${bodyPlace}`,
+          );
+        }
+        for (const relation of queryRelations(body.expression)) {
+          uses.relation(relation);
+          const key = tableKey(relation);
+          if (
+            !relations.has(key) &&
+            !views.has(key) &&
+            externalTable(structure, key) === undefined
+          ) {
+            report(
+              identity,
+              "UndeclaredTable",
+              `Function ${label}: relation ${JSON.stringify(`${relation.schema}.${relation.name}`)} in ${bodyPlace} does not exist`,
+            );
+          }
+        }
+        // The body is typed over the parameters as the columns of a table without rows; it is not
+        // checked against RETURNS here.
+        const parameters: DatabaseTable = {
+          columns: inputs.map((argument) => ({
+            constraints: [],
+            dataType: argument["type"] as SchemaValue,
+            key: argument["name"] as string,
+            name: argument["name"] as string,
+          })),
+          constraints: [],
+          identity: parametersIdentity,
+          name: parametersIdentity.name,
+          options: {},
+        };
+        const typed = resultTypes(
+          {
+            _tag: "Query",
+            body: {
+              _tag: "SelectCore",
+              columns: [{ _tag: "ExpressionColumn", expression: body.expression }],
+              distinct: false,
+              ...(inputs.length === 0
+                ? {}
+                : {
+                    from: {
+                      _tag: "TableReference",
+                      schema: parametersIdentity.schema!,
+                      table: parametersIdentity.name,
+                    },
+                  }),
+            },
+          },
+          parameters,
+        )?.[0]?.type;
+        if (typed !== undefined && typed !== "untyped") {
+          const { modifiers: _modifiers, ...bare } = typed as typeof typed & {
+            modifiers?: unknown;
+          };
+          modelled = functionModel(resolved, bare as unknown as Properties);
+        }
+      }
+      const { function: fn, problems } = modelled;
       for (const problem of problems) {
         report(identity, problem.code, `Function ${label}: ${problem.message}`);
       }
@@ -2267,7 +2363,7 @@ const replay = (
       return found;
     };
     /** The result columns of a query over what the replay holds now, and the temporary tables. */
-    const resultTypes = (source: Query) => {
+    const resultTypes = (source: Query, parameters?: DatabaseTable) => {
       const schema = modelUserTypes<DatabaseSchema>(declaredSchema());
       return queryResultTypes(source, {
         ...schema,
@@ -2282,7 +2378,11 @@ const replay = (
             ).values(),
           ],
         },
-        tables: [...schema.tables, ...[...temporaries.values()].map(({ table }) => table)],
+        tables: [
+          ...schema.tables,
+          ...[...temporaries.values()].map(({ table }) => table),
+          ...(parameters === undefined ? [] : [parameters]),
+        ],
       });
     };
     /** Whether a relation of the schema has the name: any relation, constraint index or identity sequence. */
@@ -6433,14 +6533,20 @@ export const fromDatabaseSchema = (
         ];
       }),
     );
-    const functions = yield* Effect.forEach(
+    // A function whose body reads a relation follows the tables and views (`lateFunctionKeys`).
+    const lateKeys = lateFunctionKeys(orderedFunctions);
+    const writtenFunctions = yield* Effect.forEach(
       publicNames.size ? qualifyBuiltinCalls(orderedFunctions, publicNames) : orderedFunctions,
       (item) =>
-        Effect.map(functionSyntax(item, declared), (created) => [
-          created,
-          ...functionComments(item),
-        ]),
+        Effect.map(functionSyntax(item, declared), (created) => ({
+          late: lateKeys.has(functionKey(item)),
+          statements: [created, ...functionComments(item)],
+        })),
     );
+    const functions = writtenFunctions.filter((item) => !item.late).map((item) => item.statements);
+    const lateFunctions = writtenFunctions
+      .filter((item) => item.late)
+      .map((item) => item.statements);
     const tablesByKey = new Map(tables.map((table) => [tableKey(table.identity), table] as const));
     // How the indexes of partitioned tables are written (ADR 0056 Decision 6.6).
     const writings = yield* indexWritings(tables);
@@ -6570,6 +6676,7 @@ export const fromDatabaseSchema = (
       ...lateIndexes,
       ...owners,
       ...viewGroups.flat(),
+      ...lateFunctions.flat(),
       ...triggers.flatMap((statement, at) => {
         const trigger = orderedTriggers[at]!;
         return [

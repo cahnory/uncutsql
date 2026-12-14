@@ -253,7 +253,6 @@ test("excluded forms are rejected by name as not supported yet", () => {
   const cases: readonly (readonly [string, RegExp])[] = [
     [`${sql(") RETURNS int LANGUAGE c AS $$x$$")}`, /LANGUAGE c is not supported yet/],
     [`${sql(") RETURNS int LANGUAGE plpython3u AS $$x$$")}`, /plpython3u/],
-    [sql(`VARIADIC a integer[]) RETURNS int ${tail}`), /VARIADIC arguments is not supported yet/],
     [sql(`IN VARIADIC a integer[]) RETURNS int ${tail}`), /VARIADIC/],
     [sql(`a anyelement) RETURNS int ${tail}`), /pseudo-type anyelement is not supported yet/],
     [sql(`a anyarray) RETURNS int ${tail}`), /anyarray/],
@@ -287,7 +286,11 @@ test("excluded forms are rejected by name as not supported yet", () => {
       sql(`) RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT 1; END`),
       /BEGIN ATOMIC bodies is not supported yet/,
     ],
-    [sql(`) RETURNS int LANGUAGE sql RETURN 1`), /RETURN expression bodies is not supported yet/],
+    [
+      sql(`) RETURNS int LANGUAGE plpgsql RETURN 1`),
+      /inline SQL function body only valid for language SQL/,
+    ],
+    [sql(`) RETURNS int LANGUAGE sql AS 'x' RETURN 1`), /duplicate function body specified/],
     [sql(`) RETURNS int LANGUAGE c AS 'obj', 'sym'`), /LANGUAGE c/],
     [sql(`) RETURNS int LANGUAGE sql AS 'obj', 'sym'`), /link_symbol' is not supported yet/],
     ["CREATE PROCEDURE p() LANGUAGE sql AS $$x$$", /CREATE PROCEDURE is not supported yet/],

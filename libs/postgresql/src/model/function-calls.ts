@@ -36,6 +36,7 @@ export type CallPosition =
   | "argument default"
   | "check"
   | "default"
+  | "function body"
   | "generated"
   | "index expression"
   | "index predicate"
@@ -107,11 +108,13 @@ const rowCastProblem = (
 export const callName = (schema: string, name: string): string => JSON.stringify([schema, name]);
 
 /** The input arguments of a function: their count and how many have a default. */
-const inputsOf = (fn: DatabaseFunction): { readonly defaults: number; readonly total: number } => {
+const inputsOf = (
+  fn: DatabaseFunction,
+): { readonly defaults: number; readonly total: number; readonly variadic: boolean } => {
   const args: unknown = fn.definition["arguments"];
   // An external function declares its input types only, as its signature.
   if (!Array.isArray(args)) {
-    return { defaults: 0, total: fn.signature.length };
+    return { defaults: 0, total: fn.signature.length, variadic: false };
   }
   const inputs = (args as unknown[]).filter(
     (argument) => !isRecord(argument) || argument["mode"] !== "out",
@@ -120,6 +123,7 @@ const inputsOf = (fn: DatabaseFunction): { readonly defaults: number; readonly t
     defaults: inputs.filter((argument) => isRecord(argument) && argument["default"] !== undefined)
       .length,
     total: inputs.length,
+    variadic: inputs.some((argument) => isRecord(argument) && argument["mode"] === "variadic"),
   };
 };
 
@@ -128,8 +132,10 @@ const accepts = (fn: DatabaseFunction, count: number | undefined): boolean => {
   if (count === undefined) {
     return false;
   }
-  const { defaults, total } = inputsOf(fn);
-  return total - defaults <= count && count <= total;
+  const { defaults, total, variadic } = inputsOf(fn);
+  // PostgreSQL 18 (`FuncnameGetCandidates`): a variadic function takes at least as many arguments
+  // as it has parameters without a default, and any number more.
+  return variadic ? total - defaults <= count : total - defaults <= count && count <= total;
 };
 
 const argumentCount = (call: Record_): number | undefined =>
@@ -240,7 +246,7 @@ const positionProblems = (
     });
   }
   const sets = found.filter((item) => item.setReturning);
-  if (sets.length && position !== "view") {
+  if (sets.length && position !== "view" && position !== "function body") {
     problems.push({
       code: "SetReturningFunctionCall",
       message: `${call} in ${place} calls ${names(sets)}, which returns a set: PostgreSQL does not accept a set-returning function there`,
@@ -515,6 +521,7 @@ export type FunctionDependentKind =
   | "check constraint"
   | "column default"
   | "function argument default"
+  | "function body"
   | "generated column"
   | "index"
   | "materialized view"
@@ -529,7 +536,7 @@ export interface FunctionDependent {
   readonly column?: string;
   /** The name of a CHECK constraint, when it has one. */
   readonly constraint?: string;
-  /** The key of the function whose argument default calls, for a `function argument default`. */
+  /** The key of the function whose argument default or body calls, for a function dependent. */
   readonly function?: string;
   /** The table, view or function that holds the reference; the target of a trigger. */
   readonly identity: TableIdentity;
@@ -672,6 +679,11 @@ export const functionDependents = (
           kind: "function argument default",
         });
       }
+    });
+    add(fn.definition["returnBody"], {
+      function: functionKey(fn),
+      identity: fn.identity,
+      kind: "function body",
     });
   }
   return result;

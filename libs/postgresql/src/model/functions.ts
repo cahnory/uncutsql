@@ -22,6 +22,7 @@ import type { FunctionBody } from "../lexer/strings.ts";
 import type { ResultColumns } from "./builtin-functions.ts";
 import { fromDataType, isUserDataType, toDataType } from "./data-type.ts";
 import { relationIdentity } from "./identity.ts";
+import { queryRelations } from "./views.ts";
 
 /*
  * Functions of ADR 0023 Decisions 1, 3 and 4: the model of `CREATE [OR REPLACE] FUNCTION` and the
@@ -243,22 +244,43 @@ const typeValue = (
   };
 };
 
-const modeOf = (argument: FunctionArgument): "in" | "inout" | "out" =>
+const modeOf = (argument: FunctionArgument): "in" | "inout" | "out" | "variadic" =>
   argument.mode === "OUT"
     ? "out"
     : argument.mode === "INOUT" || argument.mode === "IN OUT"
       ? "inout"
-      : "in";
+      : argument.mode === "VARIADIC"
+        ? "variadic"
+        : "in";
 
 /** The `definition` and `signature` of a function declaration, with PostgreSQL's checks. */
-export const functionModel = (statement: CreateFunction): FunctionModel => {
+export const functionModel = (statement: CreateFunction, bodyType?: Properties): FunctionModel => {
   const problems: FunctionProblem[] = [];
   const identity = relationIdentity(statement.schema, statement.name);
   const modes = statement.arguments.map(modeOf);
   const types = statement.arguments.map((argument) => typeValue(argument.type, problems));
   const signature = types.filter((_, at) => modes[at] !== "out");
-  const outputs = types.filter((_, at) => modes[at] !== "in");
+  const outputs = types.filter((_, at) => modes[at] === "out" || modes[at] === "inout");
   let seenDefault = false;
+  // PostgreSQL 18, `interpret_function_parameter_list`: 42P13, reported as `IncompatibleChange`.
+  const lastInput = modes.findLastIndex((mode) => mode !== "out");
+  modes.forEach((mode, at) => {
+    if (mode !== "variadic") {
+      return;
+    }
+    if (at !== lastInput) {
+      problems.push({
+        code: "IncompatibleChange",
+        message: "VARIADIC parameter must be the last input parameter",
+      });
+    }
+    if (types[at]!["dimensions"] === undefined) {
+      problems.push({
+        code: "IncompatibleChange",
+        message: "VARIADIC parameter must be an array",
+      });
+    }
+  });
   statement.arguments.forEach((argument, at) => {
     if (modes[at] === "out") {
       if (argument.default !== undefined) {
@@ -309,7 +331,8 @@ export const functionModel = (statement: CreateFunction): FunctionModel => {
   }
   const definition: Properties = {};
   let language = "sql";
-  let body = "";
+  let body: string | undefined = "";
+  let returnBody: Expression | undefined;
   for (const option of statement.options) {
     switch (option._tag) {
       case "Language":
@@ -354,6 +377,10 @@ export const functionModel = (statement: CreateFunction): FunctionModel => {
           search_path: option.values.map((item) => item.value),
         };
         break;
+      case "Return":
+        returnBody = option.expression;
+        body = undefined;
+        break;
       case "As": {
         const value = bodyValue(option.body);
         if (value === undefined) {
@@ -368,7 +395,8 @@ export const functionModel = (statement: CreateFunction): FunctionModel => {
       }
     }
   }
-  // `body` is last, after the optional keys.
+  // The body is last, after the optional keys: text, or a SQL-standard `RETURN` expression with
+  // the type it was given (absent when untyped).
   return {
     function: {
       definition: {
@@ -376,7 +404,12 @@ export const functionModel = (statement: CreateFunction): FunctionModel => {
         language,
         returns,
         ...definition,
-        body,
+        ...(returnBody === undefined
+          ? { body: body ?? "" }
+          : {
+              returnBody: returnBody as unknown as SchemaValue,
+              ...(bodyType === undefined ? {} : { returnBodyType: bodyType }),
+            }),
       },
       identity,
       name: identity.name,
@@ -384,6 +417,42 @@ export const functionModel = (statement: CreateFunction): FunctionModel => {
     },
     problems,
   };
+};
+
+/**
+ * The column references of a `RETURN` body that name no parameter: PostgreSQL 18 resolves a name
+ * of a body against the parameters, qualified or not by the function name (42703). Subqueries have
+ * their own scope and are not read.
+ */
+export const undeclaredBodyColumns = (
+  body: unknown,
+  parameters: ReadonlySet<string>,
+  functionName: string,
+): readonly string[] => {
+  const found: string[] = [];
+  const visit = (value: unknown): void => {
+    if (Array.isArray(value)) {
+      value.forEach(visit);
+    } else if (isRecord(value) && value["_tag"] !== "Query" && value["_tag"] !== "SelectCore") {
+      if (value["_tag"] === "ColumnReference" && typeof value["column"] === "string") {
+        const qualifier = value["table"];
+        if (
+          value["schema"] !== undefined ||
+          (qualifier !== undefined && qualifier !== functionName) ||
+          !parameters.has(value["column"])
+        ) {
+          found.push(
+            [value["schema"], qualifier, value["column"]]
+              .filter((part) => part !== undefined)
+              .join("."),
+          );
+        }
+      }
+      Object.values(value).forEach(visit);
+    }
+  };
+  visit(body);
+  return found;
 };
 
 // From the model back to the AST.
@@ -397,6 +466,8 @@ const definitionKeys: readonly string[] = [
   "cost",
   "language",
   "parallel",
+  "returnBody",
+  "returnBodyType",
   "returns",
   "rows",
   "security",
@@ -457,10 +528,11 @@ export const functionSyntax = (
     if (language !== "sql" && language !== "plpgsql") {
       return yield* refuse(`Function ${label} has an unsupported language`);
     }
-    if (typeof definition["body"] !== "string") {
+    const returnBody = definition["returnBody"];
+    if (returnBody === undefined ? typeof definition["body"] !== "string" : "body" in definition) {
       return yield* refuse(`Function ${label} has a non-text body`);
     }
-    const body: string = definition["body"];
+    const body = typeof definition["body"] === "string" ? definition["body"] : "";
     const rawArguments = definition["arguments"];
     if (!Array.isArray(rawArguments)) {
       return yield* refuse(`Function ${label} has malformed arguments`);
@@ -470,7 +542,10 @@ export const functionSyntax = (
       if (
         !isRecord(raw) ||
         Object.keys(raw).some((key) => !["default", "mode", "name", "type"].includes(key)) ||
-        (raw["mode"] !== undefined && raw["mode"] !== "out" && raw["mode"] !== "inout") ||
+        (raw["mode"] !== undefined &&
+          raw["mode"] !== "out" &&
+          raw["mode"] !== "inout" &&
+          raw["mode"] !== "variadic") ||
         (raw["name"] !== undefined && typeof raw["name"] !== "string")
       ) {
         return yield* refuse(`Function ${label} has a malformed argument`);
@@ -491,7 +566,12 @@ export const functionSyntax = (
         ...(raw["mode"] === undefined
           ? {}
           : {
-              mode: raw["mode"] === "out" ? ("OUT" as const) : ("INOUT" as const),
+              mode:
+                raw["mode"] === "out"
+                  ? ("OUT" as const)
+                  : raw["mode"] === "variadic"
+                    ? ("VARIADIC" as const)
+                    : ("INOUT" as const),
             }),
         ...(raw["name"] === undefined ? {} : { name: raw["name"] as string }),
         type: type as TypeName,
@@ -592,10 +672,11 @@ export const functionSyntax = (
         })),
       });
     }
-    options.push({
-      _tag: "As",
-      body: { quoting: "dollar", tag: dollarTagFor(body), text: body },
-    });
+    options.push(
+      returnBody === undefined
+        ? { _tag: "As", body: { quoting: "dollar", tag: dollarTagFor(body), text: body } }
+        : { _tag: "Return", expression: returnBody as Expression },
+    );
     return {
       _tag: "CreateFunction",
       arguments: args,
@@ -630,7 +711,48 @@ const calledNames = (node: unknown): readonly string[] => {
 };
 
 /**
- * The functions in declaration order, each after the functions its argument defaults call (any
+ * The keys of the functions that must be created after the tables and views and dropped before
+ * them: those whose `RETURN` body reads a relation, and those that call one of them in their body
+ * or an argument default. Created in this order, a body finds what it reads (PostgreSQL resolves it
+ * when the function is created).
+ */
+export const lateFunctionKeys = (functions: readonly DatabaseFunction[]): ReadonlySet<string> => {
+  const calls = new Map(
+    functions.map((fn) => {
+      const args: unknown = fn.definition["arguments"];
+      const defaults = Array.isArray(args)
+        ? args.map((argument) => (isRecord(argument) ? argument["default"] : undefined))
+        : [];
+      return [fn, new Set(calledNames([defaults, fn.definition["returnBody"]]))] as const;
+    }),
+  );
+  const late = new Set(
+    functions
+      .filter((fn) => queryRelations(fn.definition["returnBody"]).length > 0)
+      .map(functionKey),
+  );
+  for (let grown = true; grown;) {
+    grown = false;
+    for (const fn of functions) {
+      if (
+        !late.has(functionKey(fn)) &&
+        functions.some(
+          (callee) =>
+            late.has(functionKey(callee)) &&
+            calls.get(fn)!.has(JSON.stringify([callee.identity.schema ?? null, callee.name])),
+        )
+      ) {
+        late.add(functionKey(fn));
+        grown = true;
+      }
+    }
+  }
+  return late;
+};
+
+/**
+ * The functions in declaration order, each after the functions its argument defaults and its
+ * `RETURN` body call (any
  * overload of the called name), or `undefined` when those calls are circular.
  */
 export const orderFunctions = (
@@ -654,9 +776,12 @@ export const orderFunctions = (
     }
     state.set(fn, "visiting");
     const args = fn.definition["arguments"];
-    const defaults = Array.isArray(args)
-      ? args.map((argument) => (isRecord(argument) ? argument["default"] : undefined))
-      : [];
+    const defaults = [
+      ...(Array.isArray(args)
+        ? args.map((argument) => (isRecord(argument) ? argument["default"] : undefined))
+        : []),
+      fn.definition["returnBody"],
+    ];
     for (const name of new Set(calledNames(defaults))) {
       for (const callee of byName.get(name) ?? []) {
         if (functionKey(callee) !== functionKey(fn)) {

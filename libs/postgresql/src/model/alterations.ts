@@ -136,7 +136,7 @@ export interface Structure {
   readonly enums: ReadonlyMap<string, DatabaseEnum>;
   /** Every external table of the document (ADR 0024 Decision 3). */
   readonly externalTables: readonly DatabaseTable[];
-  readonly functions: ReadonlyMap<string, DatabaseFunction>;
+  readonly functions: Map<string, DatabaseFunction>;
   readonly indexes: Map<string, { readonly index: DatabaseIndex; readonly table: string }>;
   readonly relations: Map<string, DatabaseTable>;
   readonly sequences: Map<string, DatabaseSequence>;
@@ -315,6 +315,19 @@ const readersOf = (state: Structure, key: string, except?: string): DatabaseView
     (view) =>
       tableKey(view.identity) !== except &&
       queryRelations(view.query).some((relation) => tableKey(relation) === key),
+  );
+
+/**
+ * The functions whose SQL-standard `RETURN` body reads the relation `key`, by key and as messages
+ * name them: PostgreSQL records the dependency (ADR 0057 Settled question 1).
+ */
+const bodyReadersOf = (state: Structure, key: string): ReadonlyMap<string, string> =>
+  new Map(
+    [...state.functions]
+      .filter(([, fn]) =>
+        queryRelations(fn.definition["returnBody"]).some((relation) => tableKey(relation) === key),
+      )
+      .map(([name, fn]) => [name, label(fn.identity)]),
   );
 
 /** A view that reads the relation `key`, other than the view `except`. */
@@ -765,6 +778,7 @@ export const dropTables = (
   const dropped = new Set(keys);
   const owned: string[] = [];
   const readers: string[] = [];
+  const bodyReaders = new Map<string, string>();
   const foreignKeys: ForeignKeyOf[] = [];
   for (const key of keys) {
     const table = state.relations.get(key)!;
@@ -775,6 +789,11 @@ export const dropTables = (
       return depends(`view ${label(views[0]!.identity)}`);
     }
     readers.push(...views.map((view) => tableKey(view.identity)));
+    const bodies = bodyReadersOf(state, key);
+    if (bodies.size && !cascade) {
+      return depends(`function ${[...bodies.values()][0]}`);
+    }
+    bodies.forEach((written, name) => bodyReaders.set(name, written));
     const foreign = referencing(state, key).filter(
       (item) => !dropped.has(tableKey(item.table.identity)),
     );
@@ -818,6 +837,12 @@ export const dropTables = (
   }
   if (cascade) {
     removeViews(state, readers);
+    if (bodyReaders.size) {
+      const refused = dropFunctions(state, bodyReaders);
+      if (refused !== undefined) {
+        return refused;
+      }
+    }
     removeForeignKeys(state, foreignKeys);
     owned.forEach((key) => releaseSequence(state, key));
   }
@@ -1258,6 +1283,8 @@ const dependentLabel = (dependent: FunctionDependent): string => {
       return `index ${dependent.index} of table ${of}`;
     case "function argument default":
       return `an argument default of function ${of}`;
+    case "function body":
+      return `function ${of}`;
     default:
       return `${dependent.kind} ${of}`;
   }
@@ -1444,6 +1471,10 @@ export const dropView = (
       "DependentObject",
       `view ${label(reading.identity)} depends on view ${label(identity)}`,
     );
+  }
+  const body = [...bodyReadersOf(state, key).values()][0];
+  if (body !== undefined) {
+    return refusal("DependentObject", `function ${body} depends on view ${label(identity)}`);
   }
   removeViews(state, [key]);
   return undefined;

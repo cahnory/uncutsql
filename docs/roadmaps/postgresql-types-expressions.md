@@ -63,19 +63,19 @@ Decided 2026-12-12 (Claude, under the user's delegation for the PostgreSQL roadm
 
 ## Milestones
 
-| ID     | Owner             | Depends on     | Deliverable                                                                         | Relative effort | Status         |
-| ------ | ----------------- | -------------- | ----------------------------------------------------------------------------------- | --------------- | -------------- |
-| PGE-01 | Docs              | —              | ADR 0057 accepted, speed budget, tables roadmap hand-over checked                   | Low             | ✅ Done        |
-| PGE-02 | PostgreSQL        | PGE-01         | Type names and built-in column types                                                | Medium          | ✅ Done        |
-| PGE-03 | Core / PostgreSQL | PGE-02         | Type objects in core; composite and shell types; typed tables; setup function forms | High            | 🔄 In progress |
-| PGE-04 | PostgreSQL        | PGE-01         | Lexical structure and literals                                                      | Medium          | ⏳ Pending     |
-| PGE-05 | PostgreSQL        | PGE-02, PGE-04 | Built-in catalog and the typing helper                                              | High            | ⏳ Pending     |
-| PGE-06 | PostgreSQL        | PGE-03, PGE-05 | Value expressions, operators and special-syntax functions                           | High            | ⏳ Pending     |
-| PGE-07 | PostgreSQL        | PGE-06         | SQL/JSON and XML                                                                    | Medium–high     | ⏳ Pending     |
-| PGE-08 | Core / PostgreSQL | PGE-03, PGE-05 | Enum, range and base types; `ALTER TYPE` and `DROP TYPE`                            | High            | ⏳ Pending     |
-| PGE-09 | Core / PostgreSQL | PGE-03, PGE-05 | Domains                                                                             | High            | ⏳ Pending     |
-| PGE-10 | PostgreSQL        | PGE-03         | Collations                                                                          | Medium          | ⏳ Pending     |
-| PGE-11 | Harness / all     | PGE-02..10     | Rejection probes, 100%, documentation, release                                      | Medium          | ⏳ Pending     |
+| ID     | Owner             | Depends on     | Deliverable                                                                         | Relative effort | Status     |
+| ------ | ----------------- | -------------- | ----------------------------------------------------------------------------------- | --------------- | ---------- |
+| PGE-01 | Docs              | —              | ADR 0057 accepted, speed budget, tables roadmap hand-over checked                   | Low             | ✅ Done    |
+| PGE-02 | PostgreSQL        | PGE-01         | Type names and built-in column types                                                | Medium          | ✅ Done    |
+| PGE-03 | Core / PostgreSQL | PGE-02         | Type objects in core; composite and shell types; typed tables; setup function forms | High            | ✅ Done    |
+| PGE-04 | PostgreSQL        | PGE-01         | Lexical structure and literals                                                      | Medium          | ⏳ Pending |
+| PGE-05 | PostgreSQL        | PGE-02, PGE-04 | Built-in catalog and the typing helper                                              | High            | ⏳ Pending |
+| PGE-06 | PostgreSQL        | PGE-03, PGE-05 | Value expressions, operators and special-syntax functions                           | High            | ⏳ Pending |
+| PGE-07 | PostgreSQL        | PGE-06         | SQL/JSON and XML                                                                    | Medium–high     | ⏳ Pending |
+| PGE-08 | Core / PostgreSQL | PGE-03, PGE-05 | Enum, range and base types; `ALTER TYPE` and `DROP TYPE`                            | High            | ⏳ Pending |
+| PGE-09 | Core / PostgreSQL | PGE-03, PGE-05 | Domains                                                                             | High            | ⏳ Pending |
+| PGE-10 | PostgreSQL        | PGE-03         | Collations                                                                          | Medium          | ⏳ Pending |
+| PGE-11 | Harness / all     | PGE-02..10     | Rejection probes, 100%, documentation, release                                      | Medium          | ⏳ Pending |
 
 ```mermaid
 flowchart TD
@@ -91,8 +91,7 @@ flowchart TD
     E7 & E8 & E9 & E10 --> E11[PGE-11 Rejection probes, 100%, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class E1,E2 done
-    class E3 active
+    class E1,E2,E3 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -139,7 +138,9 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] Typed tables: `CREATE TABLE … OF type_name` with `column WITH OPTIONS`, table constraints and trailing clauses, `ALTER TABLE … OF`, `NOT OF`, modelled; `NotModelledYet` of ADR 0056 Decision 11.1 removed (Decision 5.8). Done with `ROW(…)`, its composite cast and the `INSERT`/`UPDATE` subfield targets: replay, `DROP TYPE` dependents, `fromDatabaseSchema` and the catalog snapshot; see libs/postgresql/DEVELOPMENT.md, Typed tables and Row constructor.
 - [x] `DROP TYPE` of composite and shell types with lists, `IF EXISTS`, `CASCADE`, `RESTRICT` and the dependents of Decision 5.9. Done: `dropTypes`, checked natively; ranges and domains join the dependents at PGE-08 and PGE-09.
 - [x] `generate`: new and removed composite and shell types, in dependency order before and after the tables (phases next to 2d and 9c); typed tables written with `OF`. Done: `typeOperations` and `OF`/`NOT OF` for a changed link; a change to an existing type is `UnsupportedTypeChange` until PGE-08; see libs/postgresql/DEVELOPMENT.md, Composite and shell types.
-- [ ] The function forms the shared expression setup needs, as ADR 0057 settled question 1 settles (proposed: `RETURN expression` bodies typed against `RETURNS` with their references tracked as dependents, and `VARIADIC` parameters), in `codecs/create-function.ts`, the function model and `generate`.
+- [x] The function forms the shared expression setup needs, as ADR 0057 settled question 1 settles (proposed: `RETURN expression` bodies typed against `RETURNS` with their references tracked as dependents, and `VARIADIC` parameters), in `codecs/create-function.ts`, the function model and `generate`. Done: bodies are typed and recorded (the `RETURNS` check is PGE-05), dependents refused or cascaded, the expression setup replays and no expression probe is blocked; see libs/postgresql/DEVELOPMENT.md, SQL-standard function bodies and VARIADIC.
+
+**Status (2026-12-14):** done. The `a(c)` field-selection probe is now a model defect, left to PGE-06; the report check runs in 2.9 s after a shared setup cache.
 
 **Acceptance:** the coverage report shows `CREATE TYPE name (shell type)`, `… AS ( composite )`, `… AS ( attribute … COLLATE )` covered and modelled; the 11 typed-table probes and the 4 `INSERT` and `UPDATE` subfield probes modelled; the shared expression setup of `expressions.ts` replays (no expression probe blocked by setup). Migration fixtures that create, use and drop composite types and typed tables, applied natively.
 **Depends on:** PGE-02

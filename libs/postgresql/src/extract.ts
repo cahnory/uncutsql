@@ -32,6 +32,7 @@ import type { DataType } from "./model/data-type.ts";
 import { modelUserTypes } from "./model/enums.ts";
 import { resolveExtensionTypes } from "./model/extensions/types.ts";
 import type { ExtensionScope } from "./model/extensions/types.ts";
+import { lateFunctionKeys } from "./model/functions.ts";
 import { defaultNamespace, relationIdentity } from "./model/identity.ts";
 import { indexModel } from "./model/indexes.ts";
 import { parentsOf } from "./model/inheritance.ts";
@@ -536,7 +537,11 @@ export interface SchemaPart {
   readonly sql: string;
 }
 
-/** The category files; their prefixes give the load order, with `6-tables` between the last two. */
+/**
+ * The category files; their prefixes give the load order, with `6-tables` between `5-functions` and
+ * `7-views`. `8-late-functions` holds the functions whose `RETURN` body reads a relation
+ * (`lateFunctionKeys`), after the tables and views they read.
+ */
 type Category =
   | "0-schemas"
   | "1-extensions"
@@ -544,7 +549,8 @@ type Category =
   | "3-externals"
   | "4-sequences"
   | "5-functions"
-  | "7-views";
+  | "7-views"
+  | "8-late-functions";
 
 const byPath = (left: readonly string[], right: readonly string[]): number => {
   const index = left.findIndex((segment, position) => segment !== right[position]);
@@ -627,6 +633,12 @@ const assignment = (
       ),
     ),
   );
+  const lateKeys = lateFunctionKeys(model.functions ?? []);
+  const lateFunctions = new Set(
+    (model.functions ?? [])
+      .filter((item) => lateKeys.has(functionKey(item)))
+      .map((item) => key(item.name, item.identity.schema)),
+  );
   const serials = serialColumns(model).sequences;
   const serialOwners = new Map(
     (model.sequences ?? [])
@@ -637,6 +649,10 @@ const assignment = (
       ]),
   );
   const category = (name: Category): readonly string[] => [name];
+  const functionCategory = (name: string, schemaName: string | undefined): readonly string[] =>
+    lateFunctions.has(key(name, schemaName))
+      ? category("8-late-functions")
+      : category("5-functions");
   return (statement) => {
     switch (statement._tag) {
       case "CreateSchema":
@@ -678,7 +694,7 @@ const assignment = (
       case "CreateSequence":
         return category("4-sequences");
       case "CreateFunction":
-        return category("5-functions");
+        return functionCategory(statement.name, statement.schema);
       case "CreateTable":
         return table(statement.name, statement.schema);
       case "CreateIndex":
@@ -731,7 +747,7 @@ const assignment = (
           case "SEQUENCE":
             return serialOwners.get(key(target.name, target.schema)) ?? category("4-sequences");
           case "FUNCTION":
-            return category("5-functions");
+            return functionCategory(target.name, target.schema);
           case "TABLE":
             return table(target.name, target.schema);
           case "INDEX":

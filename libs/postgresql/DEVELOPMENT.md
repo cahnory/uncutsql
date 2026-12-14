@@ -320,10 +320,10 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       with the raw text (`functionBodyValue`, the only place a dollar quote is lexed: tags are case-sensitive, the
       first occurrence of the tag closes, an unterminated quote is a committed error at its opening). Elsewhere `$`
       stays rejected: "dollar-quoted strings outside function bodies are not supported yet". Rejected by name
-      ("… is not supported yet"): other languages, `VARIADIC`, pseudo and polymorphic types (row and user type names are item 20),
+      ("… is not supported yet"): other languages, pseudo and polymorphic types (row and user type names are item 20),
       `WINDOW`, `LEAKPROOF`, `SUPPORT`, `TRANSFORM`, other `SET` parameters, `SET … FROM CURRENT`,
-      `SET search_path = DEFAULT`, `BEGIN ATOMIC` and `RETURN` bodies, `AS 'obj', 'symbol'`, `CREATE PROCEDURE`,
-      `CREATE AGGREGATE` and `CREATE EVENT TRIGGER`. `toDatabaseSchema` maps it since PGA-06-4 (item 14). Tests: `tests/create-function.test.ts`, `rejected/out-of-scope/function-*.sql`.
+      `SET search_path = DEFAULT`, `BEGIN ATOMIC` bodies (`RETURN` bodies and `VARIADIC` since PGE-03-5), `AS 'obj', 'symbol'`, `CREATE PROCEDURE`,
+      `CREATE AGGREGATE` and `CREATE EVENT TRIGGER`. `toDatabaseSchema` maps it since PGA-06-4 (item 14). Tests: `tests/create-function.test.ts`.
 - [x] 14. Function model (PGA-06-4, ADR 0023 Decisions 1, 3 and 4): `src/model/functions.ts` maps each
       `CreateFunction` to a `DatabaseFunction` in `toDatabaseSchema` and back in `fromDatabaseSchema`.
       Identity is `public` or the written schema; `signature` lists the `IN` and `INOUT` argument types.
@@ -3571,6 +3571,24 @@ The driver reads a column collation only when it differs from the type's (`name`
 **Tests.** `tests/composite-types.test.ts`, the language service cases of `tests/language-service-types.test.ts`, `tests/native/types.ts` (refusals with PostgreSQL's messages, the catalog snapshot of a composite column written back, `CASCADE`), and `tests/native/catalog.ts`, whose snapshot gains `types` and the attributes of composite types (`pg_type`, `pg_attribute`).
 
 **Breaking changes:** `createEnumType` and `grammar.createEnumType` are `createType` (`Codec<CreateType>`, the union of `CreateEnumType`, `CreateCompositeType` and `CreateShellType`); `DropType` is `{ types, ifExists?, cascade? }` and no longer `{ name, schema? }`; `Statement` gains `CreateCompositeType` and `CreateShellType`; `DataType` gains `CompositeDataType`; `CREATE TYPE name`, `CREATE TYPE name AS (…)`, `DROP TYPE IF EXISTS`, lists and `CASCADE` no longer fail to parse; `readEnumDefinition` (`DECLARE EXTERNAL TYPE`) reports `AS ENUM` for every other form.
+
+## SQL-standard function bodies and VARIADIC (ADR 0057 settled question 1, PGE-03-5)
+
+**Parse.** `CREATE FUNCTION … RETURN expression` (`FunctionOption` `Return`, the expression read by `bodyExpression`, which may hold subqueries) and `VARIADIC` as an argument mode. `LANGUAGE sql` may be left out with `RETURN`; another language, or a second body (`AS` and `RETURN`), is a 42P13 refusal; `BEGIN ATOMIC` stays refused by name (schema objects roadmap).
+
+**Model.** The definition holds `returnBody` (the parsed expression) and, when `queryResultTypes` types it, `returnBodyType`, instead of `body`; an argument `mode` may be `variadic`. A name in the body that is not a parameter (bare or qualified by the function name) is `UndeclaredColumn` (42703); the functions, tables and types it reads are resolved at the statement. The body is not checked against `RETURNS` (PGE-05). A `VARIADIC` parameter that is not the last input or not an array is `IncompatibleChange` with PostgreSQL's message (42P13).
+
+**Dependents.** Objects a body reads are dependents of the function, as PostgreSQL records them: dropping one is `DependentObject`, `CASCADE` drops the function (`tests/native/function-bodies.ts`).
+
+**Calls.** `model/function-calls.ts` accepts any number of trailing element-type arguments for a variadic function; the `VARIADIC arr` call syntax is PGE-06.
+
+**Generate and diff.** The function diff compares `returnBody`; `generate` writes `RETURN` bodies and `VARIADIC` parameters canonically (`tests/fixtures/migrations-driver-pending/functions-return-body*`, up and down natively).
+
+**Coverage.** The shared expression setup (`ex_c`, `ex_s`, `ex_f`, `ex_fv`, `ex_fc`) replays: no expression probe is blocked by setup, and the two `RETURN expression` probes and the `VARIADIC` probe of `CREATE FUNCTION … ( argmode … )` are modelled. The probe `a(c)` (field selection in functional notation) is now a model defect, left to PGE-06.
+
+**Tests.** `tests/function-bodies.test.ts`, `tests/create-function.test.ts`, `tests/native/function-bodies.ts`, fixtures `valid-functions/function-return-body.sql` and `valid-functions/function-variadic.sql` (outside `valid`: the driver does not read these objects yet).
+
+**Breaking changes:** the "RETURN expression bodies" and "VARIADIC arguments" rejections and the fixtures `rejected/out-of-scope/function-return-body.sql` and `function-variadic.sql` are removed; `FunctionOption` gains `Return`, `FunctionArgumentMode` gains `"VARIADIC"`, `CreateFunctionRules` gains `bodyExpression`; the function `definition` has `returnBody` and `returnBodyType` and no `body` for a `RETURN` function; `functionModel` takes the body type.
 
 ## Parser speed budget (PostgreSQL queries roadmap, ADR 0054)
 

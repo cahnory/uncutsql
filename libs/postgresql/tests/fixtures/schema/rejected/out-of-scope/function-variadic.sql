@@ -1,1 +1,0 @@
-CREATE FUNCTION f(VARIADIC a integer[]) RETURNS integer LANGUAGE sql AS $$SELECT 1$$;

@@ -58,7 +58,7 @@ export type ParameterType = ColumnTypeReference | TypeName;
 export type FunctionType = TypeName | { readonly name: "record" | "trigger" | "void" };
 
 /** The mode words of an argument, as written. */
-export type FunctionArgumentMode = "IN" | "IN OUT" | "INOUT" | "OUT";
+export type FunctionArgumentMode = "IN" | "IN OUT" | "INOUT" | "OUT" | "VARIADIC";
 
 /** `[mode] [name] type [{DEFAULT | =} expression]`. */
 export interface FunctionArgument {
@@ -91,6 +91,7 @@ export type FunctionOption =
   | { readonly _tag: "As"; readonly body: FunctionBody }
   | { readonly _tag: "Cost"; readonly value: string }
   | { readonly _tag: "Language"; readonly name: "plpgsql" | "sql"; readonly quoted: boolean }
+  | { readonly _tag: "Return"; readonly expression: Expression }
   | { readonly _tag: "Parallel"; readonly value: "RESTRICTED" | "SAFE" | "UNSAFE" }
   | { readonly _tag: "Rows"; readonly value: string }
   | {
@@ -122,6 +123,8 @@ export interface CreateFunction {
 
 /** The codecs CREATE FUNCTION is built from. */
 export interface CreateFunctionRules {
+  /** The expression of a `RETURN` body, which may hold subqueries. */
+  readonly bodyExpression: Codec<Expression>;
   readonly defaultExpression: Codec<Expression>;
   readonly names: PostgresNames;
   readonly typeName: Codec<TypeName>;
@@ -147,6 +150,7 @@ const words = {
   out: keyword("OUT"),
   parallel: keyword("PARALLEL"),
   restricted: keyword("RESTRICTED"),
+  return: keyword("RETURN"),
   returns: keyword("RETURNS"),
   returnsNull: phrase("RETURNS NULL ON NULL INPUT"),
   rows: keyword("ROWS"),
@@ -174,7 +178,6 @@ const rejectedOptions: readonly (readonly [Codec<void>, string])[] = [
   [keyword("SUPPORT"), "SUPPORT"],
   [keyword("TRANSFORM"), "TRANSFORM"],
   [keyword("BEGIN"), "BEGIN ATOMIC bodies"],
-  [keyword("RETURN"), "RETURN expression bodies"],
 ];
 
 const specialTypes: ReadonlySet<string> = new Set(["record", "trigger", "void"]);
@@ -380,6 +383,7 @@ const groupLabel: Readonly<Record<string, string>> = {
   Cost: "COST",
   Language: "LANGUAGE",
   Parallel: "PARALLEL",
+  Return: "RETURN",
   Rows: "ROWS",
   Security: "SECURITY",
   Strictness: "STRICT",
@@ -388,6 +392,7 @@ const groupLabel: Readonly<Record<string, string>> = {
 
 /** Builds `CREATE [OR REPLACE] FUNCTION`; the forms outside ADR 0023 Decision 3 are rejected by name. */
 export const createFunctionRule = ({
+  bodyExpression,
   defaultExpression,
   names,
   typeName,
@@ -408,11 +413,10 @@ export const createFunctionRule = ({
 
   const decodeArgument = (state: Reader): Effect.Effect<FunctionArgument, ParseError> =>
     Effect.gen(function* () {
-      if (yield* peek(state, words.variadic)) {
-        return yield* rejectAt(state.cursor, notYet("VARIADIC arguments"));
-      }
       let mode: FunctionArgumentMode | undefined;
-      if ((yield* take(state, words.inOut)) !== undefined) {
+      if ((yield* take(state, words.variadic)) !== undefined) {
+        mode = "VARIADIC";
+      } else if ((yield* take(state, words.inOut)) !== undefined) {
         mode = "IN OUT";
       } else if ((yield* take(state, words.inout)) !== undefined) {
         mode = "INOUT";
@@ -420,9 +424,6 @@ export const createFunctionRule = ({
         mode = "IN";
       } else if ((yield* take(state, words.out)) !== undefined) {
         mode = "OUT";
-      }
-      if (mode !== undefined && (yield* peek(state, words.variadic))) {
-        return yield* rejectAt(state.cursor, notYet("VARIADIC arguments"));
       }
       const { name, type } = yield* readArgument(state, names, argumentType);
       let defaultValue: FunctionArgument["default"];
@@ -513,6 +514,9 @@ export const createFunctionRule = ({
           return yield* rejectAt(state.cursor, notYet(what));
         }
       }
+      if ((yield* take(state, words.return)) !== undefined) {
+        return { _tag: "Return" as const, expression: yield* need(state, bodyExpression) };
+      }
       if ((yield* take(state, words.language)) !== undefined) {
         const at = yield* tokenStart(state.cursor);
         const string = yield* take(state, stringValue);
@@ -587,7 +591,7 @@ export const createFunctionRule = ({
     Effect.gen(function* () {
       const parts: string[] = [];
       if (value.mode !== undefined) {
-        if (!["IN", "IN OUT", "INOUT", "OUT"].includes(value.mode)) {
+        if (!["IN", "IN OUT", "INOUT", "OUT", "VARIADIC"].includes(value.mode)) {
           return yield* encodeError(`Unknown argument mode ${String(value.mode)}`);
         }
         parts.push(value.mode);
@@ -637,6 +641,8 @@ export const createFunctionRule = ({
       switch (option._tag) {
         case "As":
           return `AS ${yield* functionBodyValue.encode(option.body)}`;
+        case "Return":
+          return `RETURN ${yield* bodyExpression.encode(option.expression)}`;
         case "Cost":
         case "Rows":
           return /^\d+(?:\.\d*)?$|^\.\d+$/.test(option.value)
@@ -744,10 +750,23 @@ export const createFunctionRule = ({
               "OUT and INOUT arguments are not allowed with RETURNS TABLE",
             );
           }
-          if (language === undefined) {
+          if (groups.has("As") && groups.has("Return")) {
+            return yield* rejectAt(
+              cursor,
+              "InvalidFunctionDefinition: duplicate function body specified",
+            );
+          }
+          // A SQL-standard body is LANGUAGE sql, which it may leave out.
+          if (language === undefined && !groups.has("Return")) {
             return yield* rejectAt(cursor, "LANGUAGE (a function needs a LANGUAGE option)");
           }
-          if (!groups.has("As")) {
+          if (language !== undefined && groups.has("Return") && language.name !== "sql") {
+            return yield* rejectAt(
+              cursor,
+              "InvalidFunctionDefinition: inline SQL function body only valid for language SQL",
+            );
+          }
+          if (!groups.has("As") && !groups.has("Return")) {
             return yield* rejectAt(cursor, "AS (a function needs a body)");
           }
           const written =
@@ -762,7 +781,7 @@ export const createFunctionRule = ({
               "InvalidFunctionResult: a record result needs OUT arguments",
             );
           }
-          if (written === "trigger" && language.name === "sql") {
+          if (written === "trigger" && (language?.name ?? "sql") === "sql") {
             return yield* rejectAt(
               cursor,
               "InvalidFunctionResult: a function returning trigger must be LANGUAGE plpgsql",

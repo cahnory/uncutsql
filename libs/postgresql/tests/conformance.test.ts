@@ -54,6 +54,7 @@ const directories = [
   "valid-triggers",
   "valid-enums",
   "valid-concurrent",
+  "valid-functions",
   "rejected/invalid",
   "rejected/out-of-scope",
 ] as const;
@@ -108,11 +109,13 @@ const isolation = captureIsolation({ corpus: () => formatCorpus(), sharedState }
 // The corpus: inputs for every rule of the grammar.
 
 // `valid-concurrent` stays out of `valid` too: migrations refuse the `CONCURRENTLY` opt-in.
+// `valid-functions` too: the driver does not read SQL-standard function bodies or composite types yet.
 const valid = [
   ...filesOf("valid"),
   ...filesOf("valid-triggers"),
   ...filesOf("valid-enums"),
   ...filesOf("valid-concurrent"),
+  ...filesOf("valid-functions"),
 ];
 const rejected = [...filesOf("rejected/invalid"), ...filesOf("rejected/out-of-scope")];
 
@@ -661,6 +664,8 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE FUNCTION f() RETURNS integer LANGUAGE sql AS 'SELECT 1'",
       "create or replace function s.f(a int, out b text, c text = 'x') returns record language plpgsql stable strict security definer as $f$ begin end $f$",
       "CREATE FUNCTION f() RETURNS TABLE (a integer, b text) AS E'SELECT 1, 2' LANGUAGE 'sql' ROWS 5 SET search_path TO app, 'x y'",
+      "CREATE FUNCTION f(a int) RETURNS integer LANGUAGE sql RETURN a + 1",
+      "CREATE FUNCTION f(VARIADIC a int[]) RETURNS integer LANGUAGE sql AS 'x'",
     ],
     rejected: [
       "CREATE FUNCTION f() RETURNS integer LANGUAGE sql",
@@ -668,7 +673,8 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE FUNCTION f() LANGUAGE sql AS 'x'",
       "CREATE FUNCTION f() RETURNS integer LANGUAGE sql IMMUTABLE VOLATILE AS 'x'",
       "CREATE FUNCTION f() RETURNS trigger LANGUAGE sql AS 'x'",
-      "CREATE FUNCTION f(VARIADIC a int[]) RETURNS integer LANGUAGE sql AS 'x'",
+      "CREATE FUNCTION f() RETURNS integer LANGUAGE sql AS 'x' RETURN 1",
+      "CREATE FUNCTION f() RETURNS integer LANGUAGE plpgsql RETURN 1",
       "CREATE FUNCTION f() RETURNS integer LANGUAGE sql AS $a$ x $b$",
     ],
   },

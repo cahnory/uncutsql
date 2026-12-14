@@ -49,6 +49,7 @@ import {
   argumentsOf,
   functionSyntax,
   isProperties,
+  lateFunctionKeys,
   orderFunctions,
   replaceableInPlace,
   typeSyntax,
@@ -1603,7 +1604,8 @@ export const lowerMigration = (
     const dependents = functionDependents(before);
     const argumentDefaultCallers = (key: string): readonly string[] =>
       (dependents.get(key) ?? []).flatMap((dependent) =>
-        dependent.kind === "function argument default" && dependent.function !== undefined
+        (dependent.kind === "function argument default" || dependent.kind === "function body") &&
+        dependent.function !== undefined
           ? [dependent.function]
           : [],
       );
@@ -4176,6 +4178,29 @@ export const lowerMigration = (
       }
     }
     drop([...identityDrops, ...earlyColumnDrops]);
+    // The functions whose body reads a relation are dropped before phase 7 drops the tables, and
+    // created after phase 12 creates them (`lateFunctionKeys`).
+    const lateFunctions = lateFunctionKeys(beforeFunctions);
+    const droppedFunctions = new Set<string>();
+    const dropFunctions = (keys: ReadonlySet<string>) =>
+      Effect.gen(function* () {
+        const listed = beforeFunctions.filter(
+          (fn) => keys.has(functionKey(fn)) && !droppedFunctions.has(functionKey(fn)),
+        );
+        if (listed.length) {
+          listed.forEach((fn) => droppedFunctions.add(functionKey(fn)));
+          const ordered = (orderFunctions(listed) ?? listed).toReversed();
+          operations.push({
+            _tag: "DropFunctions",
+            functions: yield* Effect.forEach(ordered, functionSignature),
+          });
+        }
+      });
+    yield* dropFunctions(
+      new Set(
+        [...earlyFunctionDrops, ...lateFunctionDrops].filter((key) => lateFunctions.has(key)),
+      ),
+    );
     // Phase 7: drop tables in one statement; self-references and cycles need no special case.
     if (dropped.length) {
       drop([{ _tag: "DropTables", tables: dropped }]);
@@ -4224,17 +4249,6 @@ export const lowerMigration = (
     // Phase 7c: drop the recreated functions and the removed functions whose argument defaults call
     // them, dependents through argument defaults first (ADR 0023 Decision 6). After phase 7, whose
     // tables may hold a dependent.
-    const dropFunctions = (keys: ReadonlySet<string>) =>
-      Effect.gen(function* () {
-        const listed = beforeFunctions.filter((fn) => keys.has(functionKey(fn)));
-        if (listed.length) {
-          const ordered = (orderFunctions(listed) ?? listed).toReversed();
-          operations.push({
-            _tag: "DropFunctions",
-            functions: yield* Effect.forEach(ordered, functionSignature),
-          });
-        }
-      });
     yield* dropFunctions(earlyFunctionDrops);
     for (const fn of beforeFunctions) {
       if (recreatedFunctions.has(functionKey(fn))) {
@@ -4292,6 +4306,9 @@ export const lowerMigration = (
     // and phase 10's tables call them (ADR 0023 Decision 6). `CREATE OR REPLACE` resets every
     // attribute it does not state, so the definition is always complete.
     const writtenFunctions = new Set<string>();
+    // Created after the views, in the order of `orderFunctions`.
+    const lateCreates: MigrationOperation[] = [];
+    const lateAfter = lateFunctionKeys([...afterFunctions.values()]);
     {
       const written = [
         ...addedFunctions,
@@ -4302,7 +4319,7 @@ export const lowerMigration = (
       for (const fn of orderFunctions(written) ?? written) {
         const key = functionKey(fn);
         writtenFunctions.add(key);
-        (recreatedFunctions.has(key) ? operations : early).push({
+        (lateAfter.has(key) ? lateCreates : recreatedFunctions.has(key) ? operations : early).push({
           _tag: "CreateFunction",
           definition: {
             ...(yield* functionSyntax(fn, declared)),
@@ -4534,6 +4551,7 @@ export const lowerMigration = (
         }
       }
     }
+    operations.push(...lateCreates);
     // Phase 12a: create triggers, once their relations, columns and functions are final. The
     // statements of `fromDatabaseSchema` are canonical and ordered by target, then name.
     for (const statement of afterStatements) {
