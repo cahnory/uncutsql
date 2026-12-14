@@ -225,16 +225,14 @@ collation, as a database created with a locale has):
 Agreed as they are: integer division (truncated on both), text tests, `in`, `coalesce`, NULL in a
 `concat`, sums and their empty sets, NULLS LAST.
 
-What is left to make it hold:
+Out of scope: the schema. The targets promise that the definitions work on each dialect, not that
+a database moves from one dialect to another; that is a migration, outside the graph. The schema
+stays the one replayed from its dialect, and a column can differ on another (an SQLite `INTEGER` is
+64-bit where a product beyond PostgreSQL's `integer` fails; SQLite gives `BOOLEAN`, `TIMESTAMP`,
+`DATE` and `NUMERIC` columns a number type, its affinity).
 
-- the schema: it is replayed from one dialect, and a column can differ between dialects (an SQLite
-  `INTEGER` is 64-bit, and a product beyond PostgreSQL's `integer` fails there). SQLite also gives
-  `BOOLEAN`, `TIMESTAMP`, `DATE` and `NUMERIC` columns a number type (their affinity), where
-  PostgreSQL has booleans, timestamps (read as `2024-01-02T09:00:00`, where SQLite gives the text
-  it holds), dates and decimals. Checking that the schemas of each target agree is a step of its
-  own;
-- the first part specific to a dialect: it declares the dialects it runs on, and the checker, the
-  types and the completions offer it only when every target does.
+What is left: the first part specific to a dialect. It declares the dialects it runs on, and the
+checker, the types and the completions offer it only when every target does.
 
 ## Tests
 
