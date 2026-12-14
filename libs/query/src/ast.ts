@@ -78,23 +78,38 @@ export interface NodeExpr {
 /** The fields of a query: nodes, or single values read from the root (`{ count: "posts" }`). */
 export type Query = Readonly<Record<string, Expr>>;
 
-/** One row to create: its columns, and the rows to create through its `many` relations. */
+/**
+ * What an insert does with a row whose key is taken. `set: "nothing"` keeps the existing row and
+ * returns nothing for it. `where` updates the existing row only when it holds (`DO UPDATE ...
+ * WHERE`), and returns nothing for it otherwise.
+ */
+export interface Conflict {
+  readonly on: readonly string[];
+  readonly set: Readonly<Record<string, Expr>> | "nothing";
+  readonly where?: Expr;
+}
+
+/**
+ * The rows created through a relation of a row: a list for a `many` relation, one row (`single`) for
+ * a `one` relation. A `one` relation whose foreign key the row holds creates its row first.
+ */
+export interface Nested {
+  readonly onConflict?: Conflict;
+  readonly rows: readonly CreateRow[];
+  readonly single: boolean;
+  /** Written as `{ values, onConflict }`: the rows are under `values`. */
+  readonly wrapped: boolean;
+}
+
+/** One row to create: its columns, and the rows to create through its relations. */
 export interface CreateRow {
-  readonly children: Readonly<Record<string, readonly CreateRow[]>>;
+  readonly children: Readonly<Record<string, Nested>>;
   readonly columns: Readonly<Record<string, Expr>>;
 }
 
 export interface Create {
   readonly kind: "create";
-  /**
-   * `set: "nothing"` keeps the existing row and returns nothing for it. `where` updates the existing
-   * row only when it holds (`DO UPDATE ... WHERE`), and returns nothing for it otherwise.
-   */
-  readonly onConflict?: {
-    readonly on: readonly string[];
-    readonly set: Readonly<Record<string, Expr>> | "nothing";
-    readonly where?: Expr;
-  };
+  readonly onConflict?: Conflict;
   readonly select?: Readonly<Record<string, Expr>>;
   readonly table: string;
   /** One row (the result is one row) or a list (the result is a list). */

@@ -21,24 +21,50 @@ for (const [dialect, sql] of [
 
     // Relations: the constraint names the side that holds the key, the table names the other.
     assert.deepEqual(tables["posts"]!.relations, {
-      author: { cardinality: "one", nullable: false, on: [["user_id", "id"]], table: "users" },
+      author: {
+        cardinality: "one",
+        foreignKey: "local",
+        nullable: false,
+        on: [["user_id", "id"]],
+        table: "users",
+      },
       comments: {
         cardinality: "many",
+        foreignKey: "target",
         nullable: false,
         on: [["id", "post_id"]],
         table: "comments",
       },
     });
     assert.deepEqual(tables["comments"]!.relations, {
-      author: { cardinality: "one", nullable: false, on: [["user_id", "id"]], table: "users" },
+      author: {
+        cardinality: "one",
+        foreignKey: "local",
+        nullable: false,
+        on: [["user_id", "id"]],
+        table: "users",
+      },
       comments: {
         cardinality: "many",
+        foreignKey: "target",
         nullable: false,
         on: [["id", "parent_id"]],
         table: "comments",
       },
-      parent: { cardinality: "one", nullable: true, on: [["parent_id", "id"]], table: "comments" },
-      post: { cardinality: "one", nullable: false, on: [["post_id", "id"]], table: "posts" },
+      parent: {
+        cardinality: "one",
+        foreignKey: "local",
+        nullable: true,
+        on: [["parent_id", "id"]],
+        table: "comments",
+      },
+      post: {
+        cardinality: "one",
+        foreignKey: "local",
+        nullable: false,
+        on: [["post_id", "id"]],
+        table: "posts",
+      },
     });
     assert.deepEqual(Object.keys(tables["users"]!.relations), ["posts", "comments"]);
 
@@ -64,12 +90,14 @@ test("a reverse relation whose foreign key is a key is a nullable one", () => {
   );
   assert.deepEqual(tables["users"]!.relations["profiles"], {
     cardinality: "one",
+    foreignKey: "target",
     nullable: true,
     on: [["id", "user_id"]],
     table: "profiles",
   });
   assert.deepEqual(tables["profiles"]!.relations["user"], {
     cardinality: "one",
+    foreignKey: "local",
     nullable: false,
     on: [["user_id", "id"]],
     table: "users",

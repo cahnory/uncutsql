@@ -4,12 +4,14 @@ import { aggregateFns, lockStrengths, lockWaits, scalarFns } from "./ast.ts";
 import type {
   AggregateFn,
   Bound,
+  Conflict,
   CreateRow,
   Expr,
   GraphIssue,
   Location,
   Lock,
   Mutation,
+  Nested,
   NodeExpr,
   OrderItem,
   Query,
@@ -21,6 +23,27 @@ const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
 
 const isIn = <T extends string>(list: readonly T[], key: unknown): key is T =>
   typeof key === "string" && (list as readonly string[]).includes(key);
+
+/** The single key of an expression object: an operator, a literal or a param. */
+const expressionKeys: readonly string[] = [...aggregateFns, ...scalarFns, "value", "param"];
+
+/**
+ * An object written in a row's values is a row to create through a relation, unless it is an
+ * expression: a node, or one operator key.
+ */
+const isRow = (value: unknown): value is Readonly<Record<string, unknown>> => {
+  if (!isRecord(value) || "from" in value) {
+    return false;
+  }
+  const keys = Object.keys(value);
+  return keys.length !== 1 || !expressionKeys.includes(keys[0]!);
+};
+
+/** `{ values, onConflict }`: the rows of a relation, with what to do when their key is taken. */
+const isWrapper = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  isRecord(value) &&
+  "values" in value &&
+  Object.keys(value).every((key) => key === "values" || key === "onConflict");
 
 const LOCK_STRENGTHS = 'lock is "update", "noKeyUpdate", "share" or "keyShare"';
 const LOCK_WAITS = 'onLocked is "wait", "skip" or "fail"';
@@ -209,15 +232,31 @@ class Normalizer {
       return { children: {}, columns: {} };
     }
     const columns: Record<string, Expr> = {};
-    const children: Record<string, readonly CreateRow[]> = {};
+    const children: Record<string, Nested> = {};
     for (const [key, item] of Object.entries(value)) {
-      if (Array.isArray(item)) {
-        children[key] = item.map((child: unknown, index) => this.row(child, [...at, key, index]));
+      if (isWrapper(item)) {
+        children[key] = {
+          ...this.nested(item["values"], [...at, key, "values"]),
+          ...this.onConflict(item["onConflict"], [...at, key, "onConflict"]),
+          wrapped: true,
+        };
+      } else if (Array.isArray(item) || isRow(item)) {
+        children[key] = { ...this.nested(item, [...at, key]), wrapped: false };
       } else {
         columns[key] = this.expr(item, [...at, key]);
       }
     }
     return { children, columns };
+  }
+
+  /** The rows of a relation: a list, or one row. */
+  private nested(value: unknown, at: Location): Omit<Nested, "wrapped"> {
+    return Array.isArray(value)
+      ? {
+          rows: value.map((child: unknown, index) => this.row(child, [...at, index])),
+          single: false,
+        }
+      : { rows: [this.row(value, at)], single: true };
   }
 
   table(value: unknown, at: Location): string {
@@ -282,34 +321,32 @@ class Normalizer {
     return undefined;
   }
 
-  onConflict(value: unknown): Pick<Extract<Mutation, { kind: "create" }>, "onConflict"> {
+  onConflict(value: unknown, at: Location = ["onConflict"]): { onConflict?: Conflict } {
     if (value === undefined) {
       return {};
     }
     if (!isRecord(value)) {
-      this.fail(["onConflict"], "onConflict is { on, set }");
+      this.fail(at, "onConflict is { on, set }");
       return {};
     }
     const on = value["on"];
     if (!Array.isArray(on) || !on.every((item) => typeof item === "string")) {
-      this.fail(["onConflict", "on"], "on lists the columns of a key");
+      this.fail([...at, "on"], "on lists the columns of a key");
     }
     for (const key of Object.keys(value)) {
       if (key !== "on" && key !== "set" && key !== "where") {
-        this.fail(["onConflict", key], `onConflict takes on, set and where, not '${key}'`);
+        this.fail([...at, key], `onConflict takes on, set and where, not '${key}'`);
       }
     }
     const set =
-      value["set"] === "nothing"
-        ? ("nothing" as const)
-        : this.fields(value["set"], ["onConflict", "set"]);
+      value["set"] === "nothing" ? ("nothing" as const) : this.fields(value["set"], [...at, "set"]);
     return {
       onConflict: {
         on: Array.isArray(on) ? on.map(String) : [],
         set,
         ...(value["where"] === undefined
           ? {}
-          : { where: this.expr(value["where"], ["onConflict", "where"]) }),
+          : { where: this.expr(value["where"], [...at, "where"]) }),
       },
     };
   }

@@ -144,13 +144,37 @@ type CollectRow<DB extends GraphSchema, Row, T extends string, S extends Scope> 
         }
       >
     : K extends StringKey<DB["tables"][T]["relations"]>
-      ? Row[K] extends readonly unknown[]
-        ? DB["tables"][T]["relations"][K]["table"] extends infer Target extends string
-          ? CollectRow<DB, Row[K][number], Target, CreatingScope<DB, Target, S, `${S["id"]}/${K}`>>
-          : never
+      ? DB["tables"][T]["relations"][K]["table"] extends infer Target extends string
+        ? Row[K] extends readonly unknown[]
+          ? CollectNested<DB, Row[K], Target, CreatingScope<DB, Target, S, `${S["id"]}/${K}`>>
+          : Row[K] extends { values: infer Rows; onConflict?: infer C }
+            ?
+                | CollectNested<DB, Rows, Target, CreatingScope<DB, Target, S, `${S["id"]}/${K}`>>
+                | CollectConflict<DB, C, Target>
+            : CollectNested<DB, Row[K], Target, CreatingScope<DB, Target, S, `${S["id"]}/${K}`>>
         : never
       : never;
 }[keyof Row];
+
+/** The rows created through a relation: a list or one row. */
+type CollectNested<
+  DB extends GraphSchema,
+  Rows,
+  T extends string,
+  S extends Scope,
+> = Rows extends readonly unknown[]
+  ? CollectRow<DB, Rows[number], T, S>
+  : Rows extends object
+    ? CollectRow<DB, Rows, T, S>
+    : never;
+
+type CollectConflict<DB extends GraphSchema, C, T extends string> =
+  | (C extends { set: infer Set }
+      ? Set extends "nothing"
+        ? never
+        : CollectSet<DB, Set, T, ConflictScope<DB, T>>
+      : never)
+  | (C extends { where: infer W } ? Collect<W, ConflictScope<DB, T>, Boolean> : never);
 
 type CollectSet<DB extends GraphSchema, Set, T extends string, S extends Scope> = {
   [K in keyof Set]: K extends StringKey<Columns<DB, T>>
@@ -176,14 +200,7 @@ type CollectMutation<DB extends GraphSchema, M> = M extends { create: infer T ex
               CreatingScope<DB, T, null, "">
             >
           : never)
-      | (M extends { onConflict: { set: infer Set } }
-          ? Set extends "nothing"
-            ? never
-            : CollectSet<DB, Set, T, ConflictScope<DB, T>>
-          : never)
-      | (M extends { onConflict: { where: infer W } }
-          ? Collect<W, ConflictScope<DB, T>, Boolean>
-          : never)
+      | (M extends { onConflict: infer C } ? CollectConflict<DB, C, T> : never)
       | (M extends { select: infer Sel } ? CollectFields<Sel, RowScope<DB, T, Sel, "read">> : never)
   : M extends { update: infer T extends string }
     ?

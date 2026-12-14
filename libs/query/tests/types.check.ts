@@ -306,6 +306,42 @@ catalog.mutation({
   values: { amount: 1, name: { value: "a" } },
 });
 
+// Rows created through `one` relations: first the rows the row refers to, then those that refer to it.
+const publishArticle = catalog.mutation({
+  create: "articles",
+  select: { author: "author/name", bio: "author/profiles/bio", id: "id" },
+  values: {
+    author: {
+      email: { param: "email" },
+      name: { param: "name" },
+      profiles: { bio: { param: "bio" } },
+    },
+    category: {
+      onConflict: { on: ["name"], set: { name: "name" } },
+      values: { name: { param: "category" } },
+    },
+    title: { param: "title" },
+  },
+});
+assertType<
+  Equal<ResultOf<typeof publishArticle>, { author: string; bio: string | null; id: number }>
+>();
+assertType<
+  Equal<
+    ParamsOf<typeof publishArticle>,
+    { bio: string; category: string; email: string; name: string; title: string }
+  >
+>();
+catalog.mutation({
+  create: "articles",
+  values: {
+    author: { email: { param: "email" }, name: { param: "name" } },
+    // @ts-expect-error filled from the row of 'author'
+    account_id: 1,
+    title: { param: "title" },
+  },
+});
+
 const purge = db.mutation({ delete: "comments", where: { eq: ["post_id", { param: "postId" }] } });
 assertType<Equal<ResultOf<typeof purge>, number>>();
 

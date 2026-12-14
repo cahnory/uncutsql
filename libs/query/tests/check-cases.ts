@@ -439,7 +439,12 @@ export const mutationCases: readonly (readonly [
   ],
   [
     { create: "posts", values: { author: 1, content: { value: "x" }, user_id: 1 } },
-    [["values.author", "✗ 'author' is a 'one' relation: write its foreign key 'user_id'"]],
+    [
+      [
+        "values.author",
+        "✗ 'author' is a 'one' relation: write its foreign key 'user_id', or the row to create",
+      ],
+    ],
   ],
   [
     {
@@ -563,6 +568,89 @@ export const mutationCases: readonly (readonly [
         "✗ 'author/first_name': set cannot read other rows in v1, pass it as a param",
       ],
     ],
+  ],
+  [
+    {
+      create: "posts",
+      values: {
+        author: { email: { param: "e" }, first_name: { param: "f" } },
+        content: { value: "x" },
+        user_id: 1,
+      },
+    },
+    [["values.user_id", "✗ 'user_id' is filled from the row of 'author'"]],
+  ],
+  [
+    {
+      create: "posts",
+      values: {
+        author: [{ email: { param: "e" }, first_name: { param: "f" } }],
+        content: { value: "x" },
+      },
+    },
+    [["values.author", "✗ 'author' is a 'one' relation: it takes one row, not a list"]],
+  ],
+  [
+    {
+      create: "users",
+      values: {
+        email: { param: "e" },
+        first_name: { param: "f" },
+        posts: { content: { value: "x" } },
+      },
+    },
+    [["values.posts", "✗ 'posts' is a 'many' relation: it takes a list of rows"]],
+  ],
+  [
+    {
+      create: "posts",
+      values: {
+        author: { email: "../content", first_name: { param: "f" } },
+        content: { value: "x" },
+      },
+    },
+    [
+      [
+        "values.author.email",
+        "✗ '../content': the row of a 'one' relation is created before the row it belongs to, '..' cannot read that row",
+      ],
+    ],
+  ],
+  [
+    {
+      create: "posts",
+      values: {
+        author: {
+          onConflict: { on: ["email"], set: "nothing" },
+          values: { email: { param: "e" }, first_name: { param: "f" } },
+        },
+        content: { value: "x" },
+      },
+    },
+    [
+      [
+        "values.author.onConflict.set",
+        "✗ 'author' gives its key to the row it belongs to: its onConflict must give a row back, write a set without where (set: { col: \"col\" } keeps the existing row as it is)",
+      ],
+    ],
+  ],
+  [
+    {
+      create: "users",
+      values: {
+        email: { param: "e" },
+        first_name: { param: "f" },
+        posts: {
+          onConflict: { on: ["content"], set: "nothing" },
+          values: [{ content: { value: "x" } }],
+        },
+      },
+    },
+    [["values.posts.onConflict.on", "✗ 'content' is not a key of 'posts': on needs one (\"id\")"]],
+  ],
+  [
+    { create: "users", values: { email: { a: 1, b: 2 }, first_name: { param: "f" } } },
+    [["values.email", "✗ 'email' is a column: it takes one value, not a row"]],
   ],
   [
     { create: "nope", values: {} },

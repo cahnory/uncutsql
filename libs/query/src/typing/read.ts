@@ -349,7 +349,9 @@ type Walk<
       ? Descended extends true
         ? Fail<`'${P}': '..' is only allowed at the start of a path`>
         : S["parent"] extends infer Up extends Scope
-          ? Walk<P, Rest, Up, Many, Nullable, `${Prefix}../`, false, false>
+          ? [Up["table"], Up["write"]] extends [null, "values"]
+            ? Fail<`'${P}': the row of a 'one' relation is created before the row it belongs to, '..' cannot read that row`>
+            : Walk<P, Rest, Up, Many, Nullable, `${Prefix}../`, false, false>
           : Fail<`'${P}': nothing above the query root`>
       : Head extends "~new"
         ? [Descended, S["proposed"]] extends [false, infer New extends Scope]
@@ -575,7 +577,7 @@ type NodeOf<X extends { from: string }, S extends Scope, Id extends string> =
 type Comparison = "eq" | "gt" | "gte" | "lt" | "lte" | "neq";
 type NullSafe = "isDistinct" | "isNotDistinct";
 type Arithmetic = "add" | "div" | "mul" | "sub";
-type Operator =
+export type Operator =
   | Arithmetic
   | Comparison
   | NullSafe
@@ -589,7 +591,7 @@ type Operator =
   | "in"
   | TextTest;
 type TextTest = "contains" | "endsWith" | "startsWith";
-type Aggregate = "count" | "countDistinct" | "exists" | "max" | "min" | "sum";
+export type Aggregate = "count" | "countDistinct" | "exists" | "max" | "min" | "sum";
 
 type ScalarOfLiteral<V> = V extends null
   ? "null"
@@ -1110,7 +1112,7 @@ export type ValidateFields<Sel, Inner extends Scope> = {
 type Accept<R, E extends Expectation, Mirror> =
   R extends Fail<string, unknown> ? Mirror : Fits<R, E> extends true ? Mirror : Mismatch<R, E>;
 
-type IsUnion<T, U = T> = T extends unknown ? ([U] extends [T] ? false : true) : never;
+export type IsUnion<T, U = T> = T extends unknown ? ([U] extends [T] ? false : true) : never;
 
 type Each<A, S extends Scope, E extends Expectation, T extends string[], Pos = never> = {
   [I in keyof A]: Validate<A[I], S, E, T, Pos>;

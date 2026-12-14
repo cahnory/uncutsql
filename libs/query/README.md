@@ -172,6 +172,30 @@ db.mutation({
 });
 ```
 
+A row is created with the rows of its relations: a list through a `many` relation, one row
+through a `one` relation. The row a `one` relation refers to is created first and its key fills the
+foreign key, so `..` cannot read the row it belongs to; a row that refers to the new one (a `many`
+relation, a profile in a 1–1) is created after it, with the foreign key filled. `{ values,
+onConflict }` gives the rows of a relation what to do when their key is taken:
+
+```ts
+db.mutation({
+  create: "articles",
+  values: {
+    title: { param: "title" },
+    author: { email: { param: "email" }, name: { param: "name" } }, // created first
+    category: {
+      // An existing category of that name is taken: a set that writes nothing new gives it back.
+      values: { name: { param: "category" } },
+      onConflict: { on: ["name"], set: { name: "name" } },
+    },
+  },
+});
+```
+
+The row of a `one` relation whose key the row holds must come back, or the foreign key would have
+nothing to take: its `onConflict` is a `set`, without `where`.
+
 With a `select`, an update or a delete whose `where` fixes a key (`eq` on each of its columns, as
 the update above) gives that row, or `null` when none matched; any other gives a list.
 

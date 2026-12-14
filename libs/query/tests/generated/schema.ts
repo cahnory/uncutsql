@@ -43,6 +43,7 @@ export const schema = {
       "relations": {
         "posts": {
           "cardinality": "many",
+          "foreignKey": "target",
           "nullable": false,
           "on": [
             [
@@ -54,6 +55,7 @@ export const schema = {
         },
         "comments": {
           "cardinality": "many",
+          "foreignKey": "target",
           "nullable": false,
           "on": [
             [
@@ -109,6 +111,7 @@ export const schema = {
       "relations": {
         "author": {
           "cardinality": "one",
+          "foreignKey": "local",
           "nullable": false,
           "on": [
             [
@@ -120,6 +123,7 @@ export const schema = {
         },
         "comments": {
           "cardinality": "many",
+          "foreignKey": "target",
           "nullable": false,
           "on": [
             [
@@ -176,6 +180,7 @@ export const schema = {
       "relations": {
         "post": {
           "cardinality": "one",
+          "foreignKey": "local",
           "nullable": false,
           "on": [
             [
@@ -187,6 +192,7 @@ export const schema = {
         },
         "author": {
           "cardinality": "one",
+          "foreignKey": "local",
           "nullable": false,
           "on": [
             [
@@ -198,6 +204,7 @@ export const schema = {
         },
         "parent": {
           "cardinality": "one",
+          "foreignKey": "local",
           "nullable": true,
           "on": [
             [
@@ -209,6 +216,7 @@ export const schema = {
         },
         "comments": {
           "cardinality": "many",
+          "foreignKey": "target",
           "nullable": false,
           "on": [
             [

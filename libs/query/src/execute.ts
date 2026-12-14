@@ -2,7 +2,7 @@
 // their position before they reach the database, results decoded from the JSON they come back as.
 import { Context, Data, Effect, Exit, Semaphore } from "effect";
 
-import type { Create, CreateRow, GraphIssue, Mutation } from "./ast.ts";
+import type { Conflict, Create, CreateRow, GraphIssue, Mutation } from "./ast.ts";
 import { Checker } from "./check.ts";
 import type { ParamType, Scope } from "./check.ts";
 import { Compiler, quote, shapeOf } from "./compile.ts";
@@ -820,13 +820,13 @@ const write = (
               executor,
               checked,
               checker,
-              mutation,
               row,
               mutation.table,
               scope,
               new Map(),
               [],
               params,
+              mutation.onConflict,
               selected,
             ),
           );
@@ -964,78 +964,107 @@ const insertBatches = (
     return count;
   });
 
+/** `ON CONFLICT ...` of an insert into `tableName`, compiled with `c`. */
+const conflictSql = (c: Compiler, checker: Checker, tableName: string, conflict: Conflict) => {
+  const on = conflict.on.map(quote).join(", ");
+  if (conflict.set === "nothing") {
+    return ` ON CONFLICT (${on}) DO NOTHING`;
+  }
+  const existing = checker.conflictScope(tableName);
+  const env: Env = new Map([[existing.id, { alias: quote(tableName) }]]);
+  const set = Object.entries(conflict.set).map(
+    ([name, expr]) => `${quote(name)} = ${c.expr(expr, existing, env)}`,
+  );
+  const where =
+    conflict.where === undefined ? "" : ` WHERE ${c.expr(conflict.where, existing, env)}`;
+  return ` ON CONFLICT (${on}) DO UPDATE SET ${set.join(", ")}${where}`;
+};
+
 /**
- * Creates one row, then the rows of its `many` relations: their foreign key is filled from the
- * row the database returned, and `..` reads that row.
+ * Creates one row and the rows of its relations. The row of a `one` relation whose foreign key the
+ * row holds is created first: its key fills those columns. Then the row, then the rows that hold its
+ * key (a `many` relation, or a `one` relation whose foreign key is the target's): their foreign key
+ * is filled from the row the database returned, and `..` reads that row.
  */
 const createRow = (
   executor: GraphExecutor,
   checked: CheckedMutation,
   checker: Checker,
-  mutation: Extract<Mutation, { kind: "create" }>,
   row: CreateRow,
   tableName: string,
   scope: Scope,
   env: Env,
   filled: readonly (readonly [string, unknown])[],
   params: Readonly<Record<string, unknown>>,
-  /** The root row: what its RETURNING also gives (see `write`); a nested row is `undefined`. */
-  root: ((c: Compiler) => string) | undefined,
+  conflict: Conflict | undefined,
+  /** What the root row's RETURNING also gives (see `write`). */
+  returning: ((c: Compiler) => string) | undefined,
 ): Effect.Effect<Row | undefined, GraphExecutionError> =>
   Effect.gen(function* () {
+    const table = checked.schema.tables[tableName]!;
+    const nested = Object.entries(row.children).map(
+      ([name, children]) => [name, children, table.relations[name]!] as const,
+    );
+    const fills: (readonly [string, unknown])[] = [];
+    for (const [name, children, relation] of nested) {
+      if (relation.foreignKey !== "local") {
+        continue;
+      }
+      const referred = yield* createRow(
+        executor,
+        checked,
+        checker,
+        children.rows[0]!,
+        relation.table,
+        checker.nestedScope(scope, name, relation),
+        env,
+        [],
+        params,
+        children.onConflict,
+        undefined,
+      );
+      for (const [local, remote] of relation.on) {
+        fills.push([local, referred?.[remote] ?? null]);
+      }
+    }
     const c = new Compiler(checker, executor.dialect, checked.params, checked.targets);
-    const names = [...filled.map(([name]) => name), ...Object.keys(row.columns)];
+    const given = [...filled, ...fills];
+    const names = [...given.map(([name]) => name), ...Object.keys(row.columns)];
     const values = [
-      ...filled.map(([, value]) => c.slot({ kind: "value", value })),
+      ...given.map(([, value]) => c.slot({ kind: "value", value })),
       ...Object.values(row.columns).map((expr) => c.expr(expr, scope, env)),
     ];
     const target = c.table(tableName);
-    let sql =
+    const sql =
       names.length === 0
         ? `INSERT INTO ${target} DEFAULT VALUES`
         : `INSERT INTO ${target} (${names.map(quote).join(", ")}) VALUES (${values.join(", ")})`;
-    const conflict = root === undefined ? undefined : mutation.onConflict;
-    if (conflict !== undefined) {
-      const on = conflict.on.map(quote).join(", ");
-      if (conflict.set === "nothing") {
-        sql += ` ON CONFLICT (${on}) DO NOTHING`;
-      } else {
-        const existing = checker.conflictScope(tableName);
-        const conflictEnv: Env = new Map([[existing.id, { alias: quote(tableName) }]]);
-        const set = Object.entries(conflict.set).map(
-          ([name, expr]) => `${quote(name)} = ${c.expr(expr, existing, conflictEnv)}`,
-        );
-        sql += ` ON CONFLICT (${on}) DO UPDATE SET ${set.join(", ")}`;
-        if (conflict.where !== undefined) {
-          sql += ` WHERE ${c.expr(conflict.where, existing, conflictEnv)}`;
-        }
-      }
-    }
-    const statement = c.finish(`${sql} RETURNING *${root?.(c) ?? ""}`);
+    const onConflict = conflict === undefined ? "" : conflictSql(c, checker, tableName, conflict);
+    const statement = c.finish(`${sql}${onConflict} RETURNING *${returning?.(c) ?? ""}`);
     const [created] = yield* runStatement(executor, statement, params, checked.params);
     if (created === undefined) {
       return undefined;
     }
-    const table = checked.schema.tables[tableName]!;
     const childEnv: Env = new Map(env).set(scope.id, { row: created });
-    for (const [name, children] of Object.entries(row.children)) {
-      const relation = table.relations[name]!;
+    for (const [name, children, relation] of nested) {
+      if (relation.foreignKey === "local") {
+        continue;
+      }
       const childFilled = relation.on.map(
         ([local, remote]) => [remote, created[local] ?? null] as const,
       );
-      for (const child of children) {
-        const childScope = checker.creatingScope(relation.table, scope, `${scope.id}/${name}`);
+      for (const child of children.rows) {
         yield* createRow(
           executor,
           checked,
           checker,
-          mutation,
           child,
           relation.table,
-          childScope,
+          checker.nestedScope(scope, name, relation),
           childEnv,
           childFilled,
           params,
+          children.onConflict,
           undefined,
         );
       }

@@ -84,13 +84,23 @@ SQLite and PostgreSQL.
   requires a boolean that is never unknown; `neq` refuses a nullable operand; comparing with `null`
   is refused except with the NULL-safe comparisons. `required` asserts a value is there: if not,
   the NOT NULL constraint fails the write. It compiles to nothing.
-- **No read feeds a write.** `values` reads literals, params and `..` (the parent row being
-  created, as the database returned it); `set` also reads the columns of the row before the update;
+- **No read feeds a write.** `values` reads literals, params and `..` (the parent row, created
+  before, as the database returned it); `set` also reads the columns of the row before the update;
   `onConflict.set` and `onConflict.where` also read `~new`. A path that crosses a relation there is
   refused. `where`
   (update, delete) and the `select` of a write use the whole read grammar; a delete's `select`
   reads the deleted row's columns only, and so does the `select` of a create or an update of a
   table without a key.
+- **Nested rows.** In `values`, a relation takes rows: a list for a `many` relation, one row (an
+  object that is not an expression: not a node, not one operator key) for a `one` relation, or
+  `{ values, onConflict }` to say what to do with a taken key, as at the root. A `one` relation whose
+  foreign key the row holds creates its row first: its key fills those columns (writing them too is
+  refused, `'user_id' is filled from the row of 'author'`), and its row cannot read `..`, created
+  after it. Its `onConflict` must give a row back: a `set` without `where` (`set: { name: "name" }`
+  takes the existing row as it is: no `DO NOTHING`, which gives no row). The other relations create
+  their rows after the row, their foreign key filled from it. Through a `one` relation and an
+  `onConflict` that keeps the existing row, a create takes an existing row by a key or creates it, in
+  one statement and without a race (`ON CONFLICT` is atomic on both databases).
 - `update` and `delete` need a `where`; `where: true` writes every row on purpose.
 - A param's type comes from its position (the column written, the other operand of a comparison,
   an arithmetic or logical operand). Two params face to face are refused; a param used with two
@@ -195,8 +205,11 @@ runs started through `tx` have settled, awaited or not: none can reach a connect
 `COMMIT`, or a pool's client after it is released. After that, `tx` refuses to run. `safeRun`
 resolves with the typed failure of the `Exit` (`Cause.findErrorOption`) and rejects only with a
 defect or an interruption. A query in a transaction has no savepoint of its own: on PostgreSQL its
-failure aborts the transaction, even through `safeRun`. A create writes one row at a time (`INSERT ... RETURNING *`):
-nested rows get their foreign key from the returned row, and `..` reads it. A create of a list
+failure aborts the transaction, even through `safeRun`. A create writes one row at a time (`INSERT ... RETURNING *`).
+The rows of the `one` relations whose foreign key the row holds (`foreignKey: "local"` in the schema)
+come first: their returned key fills those columns. Then the row, then the rows that hold its key (a
+`many` relation, or a `one` relation whose foreign key is the target's): they get their foreign key
+from the returned row, and `..` reads it. A create of a list
 without `select`, nested rows or `DO UPDATE` writes its rows several at a time instead: consecutive
 rows that write the same columns share one `INSERT ... VALUES (...), (...)`, cut at 500 rows and at
 32,766 placeholders (SQLite's limit, under PostgreSQL's). A `select` keeps one row at a time: no
@@ -317,7 +330,7 @@ for runs the same way.
 
 - Several steps in one mutation, a read that feeds a write (`INSERT ... SELECT`, `$step` targets).
 - `~old` in the `select` of an update (needs PostgreSQL 18 `RETURNING old.*`).
-- Nested writes in an update, creation through a `one` relation, `onConflict` on nested rows.
+- Nested writes in an update.
 - A node without `select` as a field.
 - `groupBy`, `having`, `distinct`: aggregates over relations cover the common needs; they wait for
   a concrete case and a decision record.

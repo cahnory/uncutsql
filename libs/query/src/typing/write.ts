@@ -2,10 +2,13 @@
 // of the write rules of `check.ts`.
 import type { GraphSchema } from "../schema.ts";
 import type {
+  Aggregate,
   ConflictScope,
   CreatingScope,
   FixesKey,
+  IsUnion,
   Join,
+  Operator,
   KeysText,
   RowScope,
   ScalarOfColumn,
@@ -67,6 +70,117 @@ type Required<T extends Table, Row, Filled extends string> = Exclude<
 
 type FilledBy<R extends Relation> = R["on"][number][1];
 
+/** An object of a row's values that is a row to create, not an expression (see isRow in normalize.ts). */
+type IsRowLike<X> = X extends string | number | boolean | null | readonly unknown[]
+  ? false
+  : X extends { from: unknown }
+    ? false
+    : [keyof X] extends [never]
+      ? true
+      : true extends IsUnion<keyof X>
+        ? true
+        : keyof X extends Operator | Aggregate | "value" | "param"
+          ? false
+          : true;
+
+/** `{ values, onConflict }`: the rows of a relation, with what to do when their key is taken. */
+type IsWrapper<X> = X extends { values: unknown }
+  ? [Exclude<keyof X, "values" | "onConflict">] extends [never]
+    ? true
+    : false
+  : false;
+
+/** Rows created through a relation: a list, one row, or a wrapper of them. */
+type IsNested<X> = X extends readonly unknown[]
+  ? true
+  : IsWrapper<X> extends true
+    ? true
+    : IsRowLike<X>;
+
+/** The relations of `Row` whose row is created first: the row holds their foreign key. */
+type Referred<T extends Table, Row> = {
+  [K in keyof Row]: K extends StringKey<T["relations"]>
+    ? T["relations"][K] extends { cardinality: "one"; foreignKey: "local" }
+      ? IsNested<Row[K]> extends true
+        ? K
+        : never
+      : never
+    : never;
+}[keyof Row];
+
+/** The columns those relations fill, and the relation that fills each one. */
+type Fills<T extends Table, Row> = T["relations"][Referred<T, Row>]["on"][number][0];
+type FillerOf<T extends Table, Row, C> = {
+  [K in Referred<T, Row>]: C extends T["relations"][K]["on"][number][0] ? K : never;
+}[Referred<T, Row>];
+
+/** The row of a `one` relation whose key the row holds is created first: `..` cannot read it. */
+type Before<S extends Scope, K extends string> = {
+  creating: false;
+  db: S["db"];
+  id: `${S["id"]}/${K}/..`;
+  parent: null;
+  proposed: null;
+  root: S["root"];
+  select: null;
+  table: null;
+  write: "values";
+};
+
+type NestedScope<
+  DB extends GraphSchema,
+  S extends Scope,
+  K extends string,
+  R extends Relation,
+> = R["foreignKey"] extends "local"
+  ? CreatingScope<DB, R["table"], Before<S, K>, `${S["id"]}/${K}`>
+  : CreatingScope<DB, R["table"], S, `${S["id"]}/${K}`>;
+
+type NestedFilled<R extends Relation> = R["foreignKey"] extends "local" ? never : FilledBy<R>;
+
+type ValidateNestedRows<
+  DB extends GraphSchema,
+  Rows,
+  K extends string,
+  R extends Relation,
+  S extends Scope,
+> = R["cardinality"] extends "one"
+  ? Rows extends readonly unknown[]
+    ? `✗ '${K}' is a 'one' relation: it takes one row, not a list`
+    : ValidateRow<DB, Rows, R["table"], NestedScope<DB, S, K, R>, NestedFilled<R>>
+  : Rows extends readonly unknown[]
+    ? ValidateChildren<DB, Rows, R["table"], NestedScope<DB, S, K, R>, NestedFilled<R>>
+    : `✗ '${K}' is a 'many' relation: it takes a list of rows`;
+
+type NestedConflictText<K extends string> =
+  `✗ '${K}' gives its key to the row it belongs to: its onConflict must give a row back, write a set without where (set: { col: "col" } keeps the existing row as it is)`;
+
+type ValidateNestedConflict<
+  DB extends GraphSchema,
+  C,
+  K extends string,
+  R extends Relation,
+> = R["foreignKey"] extends "local"
+  ? ValidateConflict<DB, C, R["table"]> extends infer V
+    ? {
+        [P in keyof V]: P extends "set"
+          ? C extends { set: "nothing" }
+            ? NestedConflictText<K>
+            : V[P]
+          : P extends "where"
+            ? C extends { set: "nothing" }
+              ? V[P]
+              : NestedConflictText<K>
+            : V[P];
+      }
+    : never
+  : ValidateConflict<DB, C, R["table"]>;
+
+/** A `one` relation given a value: it takes its foreign key's columns, or the row to create. */
+type OneRelationText<K extends string, R extends Relation> = R["foreignKey"] extends "local"
+  ? `✗ '${K}' is a 'one' relation: write its foreign key ${ForeignKeys<R>}, or the row to create`
+  : `✗ '${K}' is a 'one' relation: it takes the row to create`;
+
 type ValidateRow<
   DB extends GraphSchema,
   Row,
@@ -76,31 +190,35 @@ type ValidateRow<
 > = Tables<DB>[TName] extends infer T extends Table
   ? {
       [K in keyof Row]: K extends StringKey<T["columns"]>
-        ? Row[K] extends readonly unknown[]
-          ? `✗ '${K}' is a column: it takes one value, not a list`
+        ? IsNested<Row[K]> extends true
+          ? `✗ '${K}' is a column: it takes one value, not ${Row[K] extends readonly unknown[] ? "a list" : "a row"}`
           : K extends Filled
             ? `✗ '${K}' is filled from the parent row`
-            : T["columns"][K]["insert"] extends "forbidden"
-              ? `✗ '${K}' is generated, it cannot be written`
-              : ValidateWrite<Row[K], S, K, T["columns"][K]>
+            : K extends Fills<T, Row>
+              ? `✗ '${K}' is filled from the row of '${FillerOf<T, Row, K> & string}'`
+              : T["columns"][K]["insert"] extends "forbidden"
+                ? `✗ '${K}' is generated, it cannot be written`
+                : ValidateWrite<Row[K], S, K, T["columns"][K]>
         : K extends StringKey<T["relations"]>
           ? T["relations"][K] extends infer R extends Relation
-            ? R["cardinality"] extends "one"
-              ? `✗ '${K}' is a 'one' relation: write its foreign key ${ForeignKeys<R>}`
-              : Row[K] extends readonly unknown[]
-                ? ValidateChildren<
-                    DB,
-                    Row[K],
-                    R["table"],
-                    CreatingScope<DB, R["table"], S, `${S["id"]}/${K}`>,
-                    FilledBy<R>
-                  >
+            ? IsNested<Row[K]> extends false
+              ? R["cardinality"] extends "one"
+                ? OneRelationText<K, R>
                 : `✗ '${K}' is a 'many' relation: it takes a list of rows`
+              : IsWrapper<Row[K]> extends true
+                ? {
+                    [W in keyof Row[K]]: W extends "values"
+                      ? ValidateNestedRows<DB, Row[K][W], K, R, S>
+                      : ValidateNestedConflict<DB, Row[K][W], K, R>;
+                  }
+                : ValidateNestedRows<DB, Row[K], K, R, S>
             : never
-          : Row[K] extends readonly unknown[]
+          : IsNested<Row[K]> extends true
             ? `✗ unknown relation '${K & string}' of '${TName}'`
             : `✗ unknown column '${K & string}' of '${TName}'`;
-    } & { [K in Required<T, Row, Filled>]: `✗ '${K}' is NOT NULL without default` }
+    } & {
+      [K in Required<T, Row, Filled | Fills<T, Row>>]: `✗ '${K}' is NOT NULL without default`;
+    }
   : never;
 
 // A homomorphic mapping over a type parameter keeps a tuple a tuple.

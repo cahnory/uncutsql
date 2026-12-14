@@ -57,6 +57,11 @@ export interface GraphColumn {
 
 export interface GraphRelation {
   readonly cardinality: "many" | "one";
+  /**
+   * Which side holds the foreign key: the table of the relation (`local`, the side named after the
+   * constraint), or the target (`target`, the reverse side).
+   */
+  readonly foreignKey: "local" | "target";
   /** A `one` relation is nullable when the row may have no match (nullable foreign key, reverse side). */
   readonly nullable: boolean;
   /** Column pairs `[local, target]`: the target rows are those whose target columns equal the local ones. */
@@ -296,6 +301,7 @@ export const graphSchemaOf = (
         origin: `${tableName}(${local.join(", ")})`,
         relation: {
           cardinality: "one",
+          foreignKey: "local",
           nullable,
           on: local.map((name, index) => [name, remote[index]!] as const),
           table: targetName,
@@ -313,6 +319,7 @@ export const graphSchemaOf = (
         origin: `${tableName}(${local.join(", ")})`,
         relation: {
           cardinality: unique ? "one" : "many",
+          foreignKey: "target",
           nullable: unique,
           on: remote.map((name, index) => [name, local[index]!] as const),
           table: tableName,

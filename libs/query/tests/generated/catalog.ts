@@ -22,6 +22,200 @@ export const schema = {
       },
       "keys": [],
       "relations": {}
+    },
+    "accounts": {
+      "columns": {
+        "id": {
+          "insert": "optional",
+          "nullable": false,
+          "type": "integer",
+          "update": true,
+          "wide": true
+        },
+        "email": {
+          "insert": "required",
+          "nullable": false,
+          "type": "text",
+          "update": true
+        },
+        "name": {
+          "insert": "required",
+          "nullable": false,
+          "type": "text",
+          "update": true
+        }
+      },
+      "keys": [
+        [
+          "id"
+        ],
+        [
+          "email"
+        ]
+      ],
+      "relations": {
+        "profiles": {
+          "cardinality": "one",
+          "foreignKey": "target",
+          "nullable": true,
+          "on": [
+            [
+              "id",
+              "account_id"
+            ]
+          ],
+          "table": "profiles"
+        },
+        "articles": {
+          "cardinality": "many",
+          "foreignKey": "target",
+          "nullable": false,
+          "on": [
+            [
+              "id",
+              "account_id"
+            ]
+          ],
+          "table": "articles"
+        }
+      }
+    },
+    "profiles": {
+      "columns": {
+        "account_id": {
+          "insert": "optional",
+          "nullable": false,
+          "type": "integer",
+          "update": true,
+          "wide": true
+        },
+        "bio": {
+          "insert": "required",
+          "nullable": false,
+          "type": "text",
+          "update": true
+        }
+      },
+      "keys": [
+        [
+          "account_id"
+        ]
+      ],
+      "relations": {
+        "account": {
+          "cardinality": "one",
+          "foreignKey": "local",
+          "nullable": false,
+          "on": [
+            [
+              "account_id",
+              "id"
+            ]
+          ],
+          "table": "accounts"
+        }
+      }
+    },
+    "categories": {
+      "columns": {
+        "id": {
+          "insert": "optional",
+          "nullable": false,
+          "type": "integer",
+          "update": true,
+          "wide": true
+        },
+        "name": {
+          "insert": "required",
+          "nullable": false,
+          "type": "text",
+          "update": true
+        }
+      },
+      "keys": [
+        [
+          "id"
+        ],
+        [
+          "name"
+        ]
+      ],
+      "relations": {
+        "articles": {
+          "cardinality": "many",
+          "foreignKey": "target",
+          "nullable": false,
+          "on": [
+            [
+              "id",
+              "category_id"
+            ]
+          ],
+          "table": "articles"
+        }
+      }
+    },
+    "articles": {
+      "columns": {
+        "id": {
+          "insert": "optional",
+          "nullable": false,
+          "type": "integer",
+          "update": true,
+          "wide": true
+        },
+        "account_id": {
+          "insert": "required",
+          "nullable": false,
+          "type": "integer",
+          "update": true,
+          "wide": true
+        },
+        "category_id": {
+          "insert": "optional",
+          "nullable": true,
+          "type": "integer",
+          "update": true,
+          "wide": true
+        },
+        "title": {
+          "insert": "required",
+          "nullable": false,
+          "type": "text",
+          "update": true
+        }
+      },
+      "keys": [
+        [
+          "id"
+        ]
+      ],
+      "relations": {
+        "author": {
+          "cardinality": "one",
+          "foreignKey": "local",
+          "nullable": false,
+          "on": [
+            [
+              "account_id",
+              "id"
+            ]
+          ],
+          "table": "accounts"
+        },
+        "category": {
+          "cardinality": "one",
+          "foreignKey": "local",
+          "nullable": true,
+          "on": [
+            [
+              "category_id",
+              "id"
+            ]
+          ],
+          "table": "categories"
+        }
+      }
     }
   }
 } as const satisfies GraphSchema;
