@@ -172,7 +172,21 @@ and what it started through `tx` have settled; a `tx` kept after that runs nothi
 `tx.transaction(body)` is a savepoint: its rejection undoes only its own writes, and a mutation
 inside a transaction is one too. `tx.safeRun` gives the error back without rejecting. On
 PostgreSQL, a query that fails still aborts the transaction, and what follows is refused until it
-rolls back. A mutation that fails does not abort it: its savepoint undoes it alone.
+rolls back. A mutation that fails does not abort it: its savepoint undoes it alone. To go on after a
+query that may fail, give it a savepoint of its own, and let it reject:
+
+```ts
+await app.transaction(async (tx) => {
+  const found = await tx
+    .transaction((savepoint) => savepoint.run(lookup, { id }))
+    .catch(() => null);
+  await tx.run(insert, { id }); // runs, even when lookup failed
+});
+```
+
+A query gets no savepoint on its own: it would cost two round trips per query. The savepoint's body
+rejects so that it is rolled back to; one that resolves after a failed query releases the savepoint,
+which PostgreSQL refuses.
 
 With Effect, the body is an Effect and the transaction follows its fiber, without a handle:
 

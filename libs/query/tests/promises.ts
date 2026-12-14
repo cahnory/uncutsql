@@ -119,6 +119,29 @@ export const promises = async (executor: GraphExecutor, schema: GraphSchema): Pr
       /read-only transaction/,
     );
     assert.equal(await postgresql.transaction((tx) => tx.advisoryLock(42n)), true);
+    // A query that fails aborts the transaction, safeRun or not: what follows is refused.
+    const locking: GraphQuery<unknown, Record<string, never>> = {
+      checked: checkQuery(schema, {
+        p: { from: "posts", lock: "update", select: { likes: "likes" } },
+      }),
+      kind: "query",
+    };
+    const outcomes = await postgresql.transaction(
+      async (tx) => [(await tx.safeRun(locking)).success, await tx.safeRun(likes)] as const,
+      { readOnly: true },
+    );
+    assert.equal(outcomes[0], false);
+    assert.ok(!outcomes[1].success);
+    assert.match(outcomes[1].error.message, /current transaction is aborted/);
+    // In a savepoint of its own, its failure is rolled back to, and the transaction goes on.
+    const kept = await postgresql.transaction(
+      async (tx) => {
+        const lost = await tx.transaction((savepoint) => savepoint.run(locking)).catch(() => null);
+        return [lost, await tx.run(likes)] as const;
+      },
+      { readOnly: true },
+    );
+    assert.deepEqual(kept, [null, { p: [{ likes: 80 }, { likes: 3 }] }]);
   } else {
     const sqlite = connect({ targets: ["sqlite"] }, executor as GraphExecutor<"sqlite">);
     assert.deepEqual(
