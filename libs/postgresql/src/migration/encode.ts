@@ -9,6 +9,8 @@ import type {
   AlterTableDetachPartition,
   AlterTableInherit,
   AlterTableNoInherit,
+  AlterTableNotOf,
+  AlterTableOf,
   AlterTablePropertyAction,
   AlterTableSetTriggerState,
 } from "../codecs/alter-table.ts";
@@ -47,6 +49,8 @@ const propertyTags: ReadonlySet<string> = new Set<
   | AlterTableConstraintPropertyAction["_tag"]
   | AlterTableInherit["_tag"]
   | AlterTableNoInherit["_tag"]
+  | AlterTableNotOf["_tag"]
+  | AlterTableOf["_tag"]
   | AlterTableAttachPartition["_tag"]
   | AlterTableDetachPartition["_tag"]
 >([
@@ -54,6 +58,8 @@ const propertyTags: ReadonlySet<string> = new Set<
   "DetachPartition",
   "Inherit",
   "NoInherit",
+  "NotOf",
+  "Of",
   "AlterConstraint",
   "SetConstraintInheritance",
   "ValidateConstraint",
@@ -173,6 +179,8 @@ const isPropertyAction = (
   | AlterTableConstraintPropertyAction
   | AlterTableInherit
   | AlterTableNoInherit
+  | AlterTableNotOf
+  | AlterTableOf
   | AlterTableAttachPartition
   | AlterTableDetachPartition
   | AlterTableSetTriggerState => propertyTags.has(action._tag);
@@ -186,6 +194,10 @@ const encodeAction = (
     | AlterTableConstraintPropertyAction
     | AlterTableInherit
     | AlterTableNoInherit
+    | AlterTableNotOf
+    | AlterTableOf
+    | AlterTableNotOf
+    | AlterTableOf
     | AlterTableAttachPartition
     | AlterTableDetachPartition
     | AlterTableSetTriggerState

@@ -12,6 +12,8 @@ import type {
   AlterTableDetachPartition,
   AlterTableInherit,
   AlterTableNoInherit,
+  AlterTableNotOf,
+  AlterTableOf,
   AlterTablePropertyAction,
   AlterTableSetCompression,
   AlterTableSetStatistics,
@@ -33,7 +35,7 @@ import type {
   TableConstraint,
 } from "../codecs/create-table/types.ts";
 import type { CreateTrigger } from "../codecs/create-trigger.ts";
-import type { AlterTypeAddValue, CreateEnumType } from "../codecs/create-type.ts";
+import type { AlterTypeAddValue, CreateType } from "../codecs/create-type.ts";
 import type { CreateView } from "../codecs/create-view.ts";
 import type { Expression } from "../codecs/expression/types.ts";
 import type { TypeName } from "../codecs/type-name.ts";
@@ -92,8 +94,11 @@ export type MigrationOperation =
   | { readonly _tag: "CreateExtension"; readonly definition: CreateExtension }
   | { readonly _tag: "UpdateExtension"; readonly name: string; readonly version: string }
   | { readonly _tag: "DropExtension"; readonly name: string } // never CASCADE
-  /** Enum types (ADR 0028 Decision 4): never `IF EXISTS`, `IF NOT EXISTS` or `CASCADE`. */
-  | { readonly _tag: "CreateType"; readonly definition: CreateEnumType }
+  /**
+   * Enum, composite and shell types (ADR 0028 Decision 4, ADR 0057 Decision 5): never `IF EXISTS`,
+   * `IF NOT EXISTS` or `CASCADE`.
+   */
+  | { readonly _tag: "CreateType"; readonly definition: CreateType }
   | { readonly _tag: "DropType"; readonly type: TableIdentity }
   | { readonly _tag: "RenameType"; readonly target: string; readonly type: TableIdentity }
   | {
@@ -215,6 +220,9 @@ export type AlterTableAction =
   /** `INHERIT` and `NO INHERIT` of a table (ADR 0056 Decision 6.7), written by the codec of `ALTER TABLE`. */
   | AlterTableInherit
   | AlterTableNoInherit
+  /** `OF type` and `NOT OF` of a typed table (ADR 0057 Decision 5.8), written by the codec of `ALTER TABLE`. */
+  | AlterTableOf
+  | AlterTableNotOf
   /** `ATTACH PARTITION` and `DETACH PARTITION` (ADR 0056 Decision 6.2), written by the codec of `ALTER TABLE`. */
   | AlterTableAttachPartition
   | AlterTableDetachPartition

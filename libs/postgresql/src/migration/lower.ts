@@ -15,6 +15,7 @@ import type {
   DatabaseSequence,
   DatabaseTable,
   DatabaseTrigger,
+  DatabaseType,
   DatabaseView,
   MigrationProcedure,
   SchemaDiffError,
@@ -86,6 +87,8 @@ import {
   triggerStatements,
   withoutUnreproducibleStates,
 } from "../model/triggers.ts";
+import { ofTypeOf } from "../model/typed-tables.ts";
+import { createTypeStatements } from "../model/types.ts";
 import { isMaterialized, rewriteReferences, viewSyntax } from "../model/views.ts";
 import {
   applyRenames,
@@ -756,6 +759,71 @@ const enumOperations = (
     })),
   };
 };
+/**
+ * The composite and shell type operations of a migration (ADR 0057 Decisions 5 and 6.2): `create`
+ * (phase 2d, after the enums, a composite type after the ones its attributes use) and `drop`
+ * (phase 9c, before the enums, the reverse order). Their statements are `fromDatabaseSchema`'s.
+ */
+const typeOperations = (
+  procedures: readonly MigrationProcedure[],
+  declared: ReadonlySet<string>,
+): Effect.Effect<
+  {
+    readonly create: readonly MigrationOperation[];
+    readonly drop: readonly MigrationOperation[];
+  },
+  EncodeError
+> =>
+  Effect.gen(function* () {
+    const created: DatabaseType[] = [];
+    const dropped: DatabaseType[] = [];
+    for (const procedure of procedures) {
+      if (procedure._tag === "CreateType") {
+        created.push(procedure.type);
+      } else if (procedure._tag === "DropType") {
+        dropped.push(procedure.type);
+      }
+    }
+    const statements = (types: readonly DatabaseType[]) =>
+      createTypeStatements({ tables: [], types }, declared);
+    return {
+      create: (yield* statements(created)).map((definition): MigrationOperation => ({
+        _tag: "CreateType",
+        definition,
+      })),
+      drop: (yield* statements(dropped))
+        .toReversed()
+        .map(({ name, schema }): MigrationOperation => ({
+          _tag: "DropType",
+          type: { name, schema: schema! },
+        })),
+    };
+  });
+
+/**
+ * ADR 0057 planning decision D3: a change to an existing composite or shell type is refused until
+ * `ALTER TYPE` is written (PGE-08). The diagnostic names the type and the property.
+ */
+const typeChangeDiagnostic = (
+  procedure: Extract<MigrationProcedure, { _tag: "AlterType" | "RenameType" }>,
+): MigrationDiagnostic => {
+  const { after, before } = procedure;
+  const property =
+    procedure._tag === "RenameType"
+      ? "name"
+      : before.kind !== after.kind
+        ? "kind"
+        : !schemaValueEqual(before.definition, after.definition)
+          ? after.kind === "composite"
+            ? "attributes"
+            : "definition"
+          : "comment";
+  return {
+    code: "UnsupportedTypeChange",
+    message: `Type ${label(before.identity)} changes its ${property}, which is not supported yet for ${before.kind} types; drop and create the type, or write the ALTER TYPE by hand`,
+    table: qualified(before.identity),
+  };
+};
 
 // ---------------------------------------------------------------------------
 // Triggers (ADR 0027 Decision 4).
@@ -987,6 +1055,9 @@ const procedureDiagnostics = (
       return triggerDiagnostics(procedure.trigger);
     case "ReplaceTrigger":
       return [...triggerDiagnostics(procedure.before), ...triggerDiagnostics(procedure.after)];
+    case "AlterType":
+    case "RenameType":
+      return [typeChangeDiagnostic(procedure)];
     case "CreateTable":
       return optionDiagnostics(procedure.table.identity, procedure.table.options);
     case "RenameTable":
@@ -1350,6 +1421,10 @@ export const lowerMigration = (
     }
 
     const declared = new Set((after.namespaces ?? []).map((namespace) => namespace.name));
+    const types = yield* typeOperations(
+      procedures,
+      new Set([...declared, ...(original.namespaces ?? []).map((namespace) => namespace.name)]),
+    );
     const afterTables = new Map(
       after.tables.map((table) => [resolvedTableKey(table.identity), table]),
     );
@@ -2985,6 +3060,17 @@ export const lowerMigration = (
         gone: (name) => droppedIndexes.has(name) || goneKeys.has(name),
         recreated: (name) => createdIndexes.has(indexSlot(newId, name)) || addedKeys.has(name),
       });
+      // A typed table changes its type with `OF` and stops being typed with `NOT OF`, which runs
+      // before the column work that a typed table refuses.
+      const [was, will] = [ofTypeOf(beforeTable), ofTypeOf(afterTable)];
+      if (!schemaValueEqual(was ?? null, will ?? null)) {
+        if (was !== undefined) {
+          releasedProperties.push(on(oldId, { _tag: "NotOf" }));
+        }
+        if (will !== undefined) {
+          storageProperties.push(on(newId, { _tag: "Of", type: will }));
+        }
+      }
       releasedProperties.push(...found.released.map((action) => on(oldId, action)));
       storageProperties.push(...found.storage.map((action) => on(newId, action)));
       indexedProperties.push(...found.indexed.map((action) => on(newId, action)));
@@ -4060,7 +4146,7 @@ export const lowerMigration = (
     // Removed tables answered `migrate` leave their name before anything takes it.
     early.push(...(temporary?.renames ?? []));
     // Phase 2d: rename, create and extend enum types, before anything that may use them.
-    early.push(...enums.renameRebuilt, ...enums.ensure);
+    early.push(...enums.renameRebuilt, ...enums.ensure, ...types.create);
     // Phase 3: drop affected views.
     for (const key of viewDrops) {
       const view = beforeViews.get(key)!;
@@ -4243,7 +4329,7 @@ export const lowerMigration = (
     yield* dropFunctions(new Set(lateFunctionDrops));
     // Phase 9c: drop the removed and rebuilt enum types, once phases 3 to 9b removed their
     // dependents. The old columns of a tail are among them, so these drops follow theirs.
-    const typeDrops = [...enums.drop, ...enums.dropRebuilt];
+    const typeDrops = [...types.drop, ...enums.drop, ...enums.dropRebuilt];
     if (!tailDrops.length) {
       operations.push(...typeDrops);
     }

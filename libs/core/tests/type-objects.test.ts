@@ -8,6 +8,7 @@ import {
   decodeDatabaseSchema,
   diffDatabases,
   planDatabaseMigration,
+  planDownMigration,
   tableKey,
 } from "../src/index.ts";
 import type {
@@ -133,5 +134,28 @@ test("changes plan as procedures", () => {
   assert.deepEqual(
     procedures.map((p) => p._tag),
     ["DropType", "CreateDomain"],
+  );
+});
+
+test("the down migration reverses the type, domain and collation procedures", () => {
+  const up = planDatabaseMigration({
+    changes: diff(
+      model({ collations: [entry("c")], types: [type("a")] }),
+      model({ domains: [entry("d")], types: [type("a", { k: 1 }), type("b")] }),
+    ),
+  });
+  const down = planDownMigration(up);
+  assert.ok(typeof down !== "string", String(down));
+  assert.deepEqual(
+    down.procedures.map((p) => p._tag),
+    up.procedures
+      .map((p) => p._tag)
+      .map((tag) =>
+        tag.startsWith("Create")
+          ? tag.replace("Create", "Drop")
+          : tag.startsWith("Drop")
+            ? tag.replace("Drop", "Create")
+            : tag,
+      ),
   );
 });

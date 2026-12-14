@@ -411,6 +411,32 @@ export const planDownMigration = (
       case "AlterEnum":
         procedures.push({ ...swap(step), values: step.values.map(swap) });
         break;
+      case "CreateType":
+      case "DropType":
+        procedures.push({ ...step, _tag: step._tag === "CreateType" ? "DropType" : "CreateType" });
+        break;
+      case "AlterType":
+      case "RenameType":
+      case "AlterDomain":
+      case "RenameDomain":
+      case "AlterCollation":
+      case "RenameCollation":
+        procedures.push(swap(step));
+        break;
+      case "CreateDomain":
+      case "DropDomain":
+        procedures.push({
+          ...step,
+          _tag: step._tag === "CreateDomain" ? "DropDomain" : "CreateDomain",
+        });
+        break;
+      case "CreateCollation":
+      case "DropCollation":
+        procedures.push({
+          ...step,
+          _tag: step._tag === "CreateCollation" ? "DropCollation" : "CreateCollation",
+        });
+        break;
       case "CreateExtension":
       case "DropExtension":
         procedures.push({

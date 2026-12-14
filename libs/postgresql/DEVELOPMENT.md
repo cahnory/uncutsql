@@ -3502,7 +3502,7 @@ Never copied: foreign keys, triggers, table properties, column statistics target
 
 **Tests.** `tests/typed-tables.test.ts`, `tests/native/typed-tables.ts` (refusals, catalog round trips, `CASCADE`; the snapshot gains `typedTables`, `reloftype`). Introspection (`extract.ts`) does not read composite types yet, so no typed table is in the valid fixture corpus: `rejected/out-of-scope/of-type.sql` is gone and the unit tests cover the forms.
 
-**Left to later tasks.** `diff` and `generate` of typed tables are PGE-03-4; `ALTER TYPE` of a composite type with typed tables (`CASCADE`, `DependentObject`) is PGE-08.
+**Left to later tasks.** `ALTER TYPE` of a composite type with typed tables (`CASCADE`, `DependentObject`) is PGE-08.
 
 **Breaking changes:** `TableElement` gains `ColumnOptions`; `CREATE TABLE … OF` no longer fails to parse and no longer replays to `NotModelledYet`: `ALTER TABLE … OF` and `NOT OF` apply; the `postgresql:ofType` table option is a known key.
 
@@ -3562,7 +3562,9 @@ The driver reads a column collation only when it differs from the type's (`name`
 
 **DROP TYPE** (`dropTypes`, `model/type-changes.ts`). The list is resolved whole, a repeated name counts once, `IF EXISTS` skips a type that does not exist and not an external one, and a type that only the list's own composite types use is dropped with them. A column, a composite type's attribute or a function that uses the type is `DependentObject` (2BP01). `CASCADE` drops the columns of the type (with their views, keys and inheritance children, as `DROP COLUMN … CASCADE` does), the functions that name it and the attributes of other composite types, as PostgreSQL does (native catalog snapshots). It refuses what the model cannot drop with it: another user of the type, such as a default expression, and a table whose only columns have the type (PostgreSQL leaves a table without columns; the model has none). Data flow: `ColumnDropped` for each column a `CASCADE` drops, then `TypeDropped`.
 
-**Write-back.** `fromDatabaseSchema` writes the types after the enums and before the sequences, a composite type after the composite types its attributes use, with `COMMENT ON TYPE`; `sameModel` and `canonicalDatabaseSchema` compare and normalize `types`; `schemaParts` puts them in `2-types`. `diff` and `generate` are PGE-03-4.
+**Write-back.** `fromDatabaseSchema` writes the types after the enums and before the sequences, a composite type after the composite types its attributes use, with `COMMENT ON TYPE`; `sameModel` and `canonicalDatabaseSchema` compare and normalize `types`; `schemaParts` puts them in `2-types`.
+
+**Generate** (`migration/lower.ts`, `typeOperations`; PGE-03-4, `tests/fixtures/migrations-driver-pending/types-*`, checked natively up and down). Phase 2d creates the new composite and shell types after the enums, a composite type after the ones its attributes use. Phase 9c drops the removed ones before the enums, in the reverse order. A typed table is created with `CREATE TABLE … OF type (column WITH OPTIONS …, constraints)`, in phase 10 as any table. A table whose type link changes gets `ALTER TABLE … NOT OF` before the column work (a typed table refuses it) when it was typed, and `ALTER TABLE … OF type` with the table properties after it when it is; a change of type is both. New types get their `COMMENT ON TYPE` in phase 12c. Interim rule (ADR 0057 planning decision D3): any change to an existing composite or shell type, its attributes, kind, comment or name, is `UnsupportedTypeChange` naming the type and the property, until PGE-08 writes `ALTER TYPE`. The down migration reverses the procedures (`planDownMigration` now reverses type, domain and collation procedures too) and lowers with the same rules.
 
 **Left to later tasks.** A `COLLATE` on a type that has no collation (PostgreSQL: 42804) is not checked, as for columns (PGE-10). Range and base types and `ALTER TYPE` of composite types are PGE-08 and later.
 

@@ -2694,3 +2694,26 @@ test("a parent's column added before the child's own columns is refused as a pos
     ["UnsupportedColumnPosition"],
   );
 });
+
+test("a change of a composite or shell type is refused naming the type and the property", () => {
+  const messages = (before: string, after: string) =>
+    refusalsOf(before, after).map(({ code, message }) => ({ code, message }));
+  const refused = (property: string, name: string, kind: string) => ({
+    code: "UnsupportedTypeChange",
+    message: `Type public.${name} changes its ${property}, which is not supported yet for ${kind} types; drop and create the type, or write the ALTER TYPE by hand`,
+  });
+  assert.deepEqual(
+    messages("CREATE TYPE pt AS (x integer)", "CREATE TYPE pt AS (x integer, y integer)"),
+    [refused("attributes", "pt", "composite")],
+  );
+  assert.deepEqual(messages("CREATE TYPE s", "CREATE TYPE s AS (x integer)"), [
+    refused("kind", "s", "shell"),
+  ]);
+  assert.deepEqual(
+    messages(
+      "CREATE TYPE pt AS (x integer)",
+      "CREATE TYPE pt AS (x integer); COMMENT ON TYPE pt IS 'c'",
+    ),
+    [refused("comment", "pt", "composite")],
+  );
+});
