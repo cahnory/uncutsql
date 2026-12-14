@@ -76,7 +76,7 @@ export interface SqliteTransaction {
 
 /**
  * The options of a transaction on an executor of `D`: those of its dialect, or those every dialect
- * has when it may be of several (a portable graph's).
+ * has when it may be of several (a portable database's).
  */
 export type TransactionOptions<D extends SqlDialect> = [D] extends ["postgresql"]
   ? PostgresqlTransaction

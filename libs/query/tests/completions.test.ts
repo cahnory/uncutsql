@@ -10,9 +10,9 @@ import ts from "typescript";
 const here = fileURLToPath(new URL(".", import.meta.url));
 const file = join(here, "completions-cases.ts");
 const header = [
-  `import { graph } from ${JSON.stringify(join(here, "../src/index.ts"))};`,
+  `import { database } from ${JSON.stringify(join(here, "../src/index.ts"))};`,
   `import { schema } from ${JSON.stringify(join(here, "generated/schema.ts"))};`,
-  "const db = graph(schema);",
+  "const db = database(schema);",
   "",
 ].join("\n");
 

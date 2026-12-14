@@ -4,7 +4,7 @@ import { test } from "node:test";
 
 import { Effect, Result } from "effect";
 
-import { connect, graph, postgresqlExecutor, run, sqliteExecutor } from "../src/index.ts";
+import { connect, database, postgresqlExecutor, run, sqliteExecutor } from "../src/index.ts";
 import type { GraphExecutor } from "../src/index.ts";
 import { sqliteSql } from "./fixtures.ts";
 import { schema } from "./generated/schema.ts";
@@ -17,7 +17,7 @@ const open = () => {
   return sqliteExecutor(database);
 };
 
-const db = graph(schema);
+const db = database(schema);
 
 test("a typed definition runs with its params and gives its result", async () => {
   const executor = open();
@@ -51,7 +51,7 @@ test("a dynamic definition is checked at runtime: issues come back, nothing is t
   assert.match(result.failure.message, /^p\.select\.x: ✗ 'nope': unknown segment 'nope'/);
 });
 
-test("a graph bound to an executor runs its definitions", async () => {
+test("a database bound to an executor runs its definitions", async () => {
   const app = connect(db, open());
   const users = app.query({
     u: { from: "users", limit: 1, orderBy: [{ asc: "id" }], select: { id: "id" } },
@@ -73,7 +73,7 @@ test("a definition runs only on an executor of a dialect it targets", async () =
   assert.match(refused.failure.message, /the definition targets sqlite, not postgresql/);
 
   // Several targets: the definition reaches each of them.
-  const portable = graph(schema, { targets: ["sqlite", "postgresql"] });
+  const portable = database(schema, { targets: ["sqlite", "postgresql"] });
   const reached = await Effect.runPromise(
     Effect.result(run(postgresql, portable.dynamicQuery(users))),
   );
@@ -85,7 +85,7 @@ test("a definition runs only on an executor of a dialect it targets", async () =
 });
 
 test("targets without the dialect of the schema are refused", () => {
-  const elsewhere = graph(schema, { targets: ["postgresql"] } as never);
+  const elsewhere = database(schema, { targets: ["postgresql"] } as never);
   assert.deepEqual(
     elsewhere
       .dynamicQuery({ u: { from: "users", select: { id: "id" } } })

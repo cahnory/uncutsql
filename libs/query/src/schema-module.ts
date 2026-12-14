@@ -1,7 +1,7 @@
 import type { GraphSchema } from "./schema.ts";
 
 /**
- * A TypeScript module that exports the schema as a literal, the input `graph(schema)` types its
+ * A TypeScript module that exports the schema as a literal, the input `database(schema)` types its
  * definitions from. Generate it from the replayed SQL, as the other generators do.
  */
 export const renderGraphSchemaModule = (

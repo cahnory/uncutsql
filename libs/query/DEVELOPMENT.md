@@ -18,7 +18,7 @@ SQLite and PostgreSQL.
 | `src/compile.ts`       | Canonical form → SQL.                                                                                  |
 | `src/execute.ts`       | Executors, transactions, param checks, decoding, mutation runs.                                        |
 | `src/typing/*.ts`      | The types: `read.ts` (walk, typing, mirror, results), `write.ts` (mutations), `params.ts`.             |
-| `src/graph.ts`         | `graph(schema)` and `run`.                                                                             |
+| `src/database.ts`      | `database(schema)` and `run`.                                                                          |
 
 ## Grammar
 
@@ -221,8 +221,8 @@ take one; none is counted here.
 ## Dialects and targets
 
 The schema records the dialect it is replayed by (`GraphSchema.dialect`), and an executor its own
-(`GraphExecutor<"sqlite">`). A graph's targets are the schema's dialect, or those named with
-`graph(schema, { targets })`, which must include it. They travel in the type of each definition
+(`GraphExecutor<"sqlite">`). A database's targets are the schema's dialect, or those named with
+`database(schema, { targets })`, which must include it. They travel in the type of each definition
 (`TargetsOf`) and in `checked.targets`: `run` and `connect` take only an executor of a target, in
 the types and at runtime. A definition stays a value, bound to no connection: the dialect is fixed
 when the schema is generated, the connection when the definition runs.
@@ -270,7 +270,7 @@ for runs the same way.
   the native test uses the shared embedded server (`UNCUTSQL_POSTGRES=off` skips it).
 - `portability.ts`: the parts of the grammar each database would run its own way give the same
   results on both (from `sqlite.test.ts` and `postgresql.native.test.ts`).
-- `api.test.ts`: `graph(schema)`, `run` and `connect`, typed and dynamic; the targets.
+- `api.test.ts`: `database(schema)`, `run` and `connect`, typed and dynamic; the targets.
 
 ## To optimize
 

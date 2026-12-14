@@ -2,17 +2,17 @@ export type { CreateRow, Expr, GraphIssue, Location, Mutation, NodeExpr, Query }
 export type { ParamType } from "./check.ts";
 export type { Shape, Statement } from "./compile.ts";
 export { checkMutation, checkQuery } from "./define.ts";
-export { connect, graph, run } from "./graph.ts";
+export { connect, database, run } from "./database.ts";
 export type {
   Connected,
-  Graph,
+  Database,
+  DatabaseOptions,
   GraphMutation,
-  GraphOptions,
   GraphQuery,
   ParamsOf,
   ResultOf,
   TargetsOf,
-} from "./graph.ts";
+} from "./database.ts";
 export { renderGraphSchemaModule } from "./schema-module.ts";
 export {
   advisoryLock,

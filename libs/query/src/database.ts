@@ -1,4 +1,4 @@
-// The typed entry point: `graph(schema)` binds the types to a schema written as a literal (the
+// The typed entry point: `database(schema)` binds the types to a schema written as a literal (the
 // module `renderGraphSchemaModule` generates from the SQL). A definition written as a literal is
 // checked by the types, where it is written; every definition is checked again at runtime. A
 // definition is a value, bound to no connection: it runs on any executor of a dialect it targets.
@@ -209,7 +209,7 @@ type Portable<DB extends GraphSchema, Targets extends SqlDialect> = [Targets] ex
   ? DB
   : DB & { readonly "~portable": true };
 
-export interface Graph<DB extends GraphSchema, Targets extends SqlDialect = DB["dialect"]> {
+export interface Database<DB extends GraphSchema, Targets extends SqlDialect = DB["dialect"]> {
   /** A mutation built at runtime: checked at runtime only, its result and params are unknown. */
   readonly dynamicMutation: (
     definition: unknown,
@@ -229,7 +229,7 @@ export interface Graph<DB extends GraphSchema, Targets extends SqlDialect = DB["
   readonly targets: readonly Targets[];
 }
 
-export interface GraphOptions<Targets extends SqlDialect> {
+export interface DatabaseOptions<Targets extends SqlDialect> {
   /**
    * The dialects the definitions may run on, the schema's among them. Absent: the schema's alone.
    * Several: only what every one of them runs the same way, to change dialect over time or by
@@ -243,10 +243,10 @@ type TargetsCheck<DB extends GraphSchema, Targets> = DB["dialect"] extends Targe
   ? unknown
   : { readonly targets: `✗ the targets must include ${DB["dialect"]}, the dialect of the schema` };
 
-export const graph = <const DB extends GraphSchema, Targets extends SqlDialect = DB["dialect"]>(
+export const database = <const DB extends GraphSchema, Targets extends SqlDialect = DB["dialect"]>(
   schema: DB,
-  options?: GraphOptions<Targets> & TargetsCheck<DB, Targets>,
-): Graph<DB, Targets> => {
+  options?: DatabaseOptions<Targets> & TargetsCheck<DB, Targets>,
+): Database<DB, Targets> => {
   const targets = (options?.targets ?? [schema.dialect]) as readonly Targets[];
   return {
     dynamicMutation: (definition) => ({
@@ -292,15 +292,15 @@ export const run = <D extends Definition>(
         (params ?? {}) as Readonly<Record<string, unknown>>,
       )) as Effect.Effect<ResultOf<D>, RunError>;
 
-// A definition of another graph runs only if it targets every dialect the executor may be of.
+// A definition of another database runs only if it targets every dialect the executor may be of.
 type RunsOn<D, Targets extends SqlDialect> = [Targets] extends [TargetsOf<D>]
   ? unknown
   : { readonly targets: `✗ the definition does not target ${Exclude<Targets, TargetsOf<D>>}` };
 
-// What `connect` needs of a graph. Not `Graph<...>`: checking a graph against it is deep.
+// What `connect` needs of a database. Not `Database<...>`: checking a database against it is deep.
 type Bound = { readonly targets: readonly SqlDialect[] };
 
-/** A graph bound to a connection: definitions are written and run from one handle. */
+/** A database bound to a connection: definitions are written and run from one handle. */
 export type Connected<G extends Bound> = G & {
   readonly executor: GraphExecutor<G["targets"][number]>;
   /** Runs a query, or a mutation in one transaction. */
@@ -310,13 +310,13 @@ export type Connected<G extends Bound> = G & {
   ) => Effect.Effect<ResultOf<D>, RunError>;
   /**
    * Runs `body` in a transaction of the executor (see `GraphExecutor["transaction"]`), with the
-   * options of every dialect the graph targets.
+   * options of every dialect the database targets.
    */
   readonly transaction: GraphExecutor<G["targets"][number]>["transaction"];
 };
 
 /**
- * Binds a graph to an executor of a dialect it targets. The definitions stay values: they run on
+ * Binds a database to an executor of a dialect it targets. The definitions stay values: they run on
  * any other executor of their targets with `run`.
  */
 export const connect = <G extends Bound>(

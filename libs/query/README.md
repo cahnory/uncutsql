@@ -10,11 +10,11 @@ import { DatabaseSync } from "node:sqlite";
 
 import { Effect } from "effect";
 
-import { connect, graph, sqliteExecutor } from "@uncutsql/query";
+import { connect, database, sqliteExecutor } from "@uncutsql/query";
 
 import { schema } from "./graph-schema.ts"; // generated from the SQL, see below
 
-const db = graph(schema);
+const db = database(schema);
 
 const feed = db.query({
   postList: {
@@ -87,11 +87,11 @@ read instead of coming back wrong.
 
 A definition is a value, bound to no connection: write it in a module, check it and compile it
 without a database. `run(executor, definition, params)` runs it on any executor;
-`connect(db, executor)` binds a graph to one, for `app.run(definition, params)`.
+`connect(db, executor)` binds a database to one, for `app.run(definition, params)`.
 
 The schema records the dialect it is replayed from, and its definitions run only on an executor of
 that dialect: running a SQLite schema on PostgreSQL is refused by the types, and by `run`.
-`graph(schema, { targets: ["sqlite", "postgresql"] })` names more dialects, to change dialect over
+`database(schema, { targets: ["sqlite", "postgresql"] })` names more dialects, to change dialect over
 time or by environment: the definitions then run on each of them, and text sorts and compares by
 its bytes on every one (a PostgreSQL index of the column's collation no longer serves those sorts). Every part of the grammar
 compiles for every dialect, the same way. The targets cover the definitions, not the schema: it stays the one replayed from
@@ -104,7 +104,7 @@ returns the graph schema: columns, nullability, defaults, generated columns, key
 per side of each foreign key, and the dialect it is replayed by (SQLite or PostgreSQL). The side that holds the key is named by its constraint
 (`CONSTRAINT author FOREIGN KEY (user_id) ...` gives `author`), or by its column without `_id`; the
 other side by the table that holds the key. `renderGraphSchemaModule(schema)` writes it as the
-TypeScript module that `graph(schema)` types its definitions from.
+TypeScript module that `database(schema)` types its definitions from.
 
 `graphSchemaFromSql(dialect, sql, { typescript: profile })` applies a
 [@uncutsql/typescript](../typescript/README.md) profile, the one the generators use: integers as
@@ -155,7 +155,7 @@ It commits when the body succeeds and rolls back when it fails or is interrupted
 body's fibers takes part in it. A transaction inside another is a savepoint: its failure undoes
 only its own writes, and a mutation inside a transaction is one too.
 
-The options are those of the executor's dialect. On a portable graph, only those every target has
+The options are those of the executor's dialect. On a portable database, only those every target has
 are offered:
 
 | Executor        | Options                                                                                                                          |

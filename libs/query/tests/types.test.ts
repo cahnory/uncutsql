@@ -30,10 +30,10 @@ test("the types refuse what the checker refuses, with the same messages", () => 
     ];
     const file = join(directory, "cases.ts");
     const lines = [
-      `import { graph } from ${JSON.stringify(join(here, "../src/index.ts"))};`,
+      `import { database } from ${JSON.stringify(join(here, "../src/index.ts"))};`,
       `import { schema } from ${JSON.stringify(join(here, "generated/schema.ts"))};`,
-      "const db = graph(schema);",
-      'const portable = graph(schema, { targets: ["sqlite", "postgresql"] });',
+      "const db = database(schema);",
+      'const portable = database(schema, { targets: ["sqlite", "postgresql"] });',
       ...cases.map(([kind, definition]) =>
         kind.includes(".")
           ? `${kind}(${JSON.stringify(definition)});`

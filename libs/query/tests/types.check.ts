@@ -3,7 +3,7 @@ import { Effect } from "effect";
 
 import type { Brand } from "@uncutsql/typescript";
 
-import { advisoryLock, connect, graph, run } from "../src/index.ts";
+import { advisoryLock, connect, database, run } from "../src/index.ts";
 import type { GraphExecutor, ParamsOf, ResultOf } from "../src/index.ts";
 import { schema as bigintSchema } from "./generated/schema-bigint.ts";
 import { schema } from "./generated/schema.ts";
@@ -12,7 +12,7 @@ type Equal<A, B> =
   (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
 const assertType = <T extends true>(): T => true as T;
 
-const db = graph(schema);
+const db = database(schema);
 
 const feed = db.query({
   postList: {
@@ -92,7 +92,7 @@ assertType<Equal<ParamsOf<typeof page>, { pageSize: number; skip: number }>>();
 db.query({ p: { from: "posts", offset: 1, orderBy: [{ desc: "likes" }], select: { id: "id" } } });
 
 // A profile's representations: bigint integers, branded keys shared by their foreign keys.
-const profiled = graph(bigintSchema);
+const profiled = database(bigintSchema);
 const post = profiled.query({
   post: {
     from: "posts",
@@ -288,7 +288,7 @@ db.query({
 });
 // One target writes it its own way, the same each time; several targets refuse it.
 db.query({ p: { from: "posts", select: { label: { concat: [{ value: "x" }, 0.5] } } } });
-graph(schema, { targets: ["sqlite", "postgresql"] }).query({
+database(schema, { targets: ["sqlite", "postgresql"] }).query({
   // @ts-expect-error a real number in a text, across several targets
   p: { from: "posts", select: { label: { concat: [{ value: "x" }, 0.5] } } },
 });
@@ -311,15 +311,15 @@ declare const anyDialect: GraphExecutor;
 run(postgresql, like, { postId: 1 });
 // @ts-expect-error an executor that may be of any dialect
 run(anyDialect, like, { postId: 1 });
-const portable = graph(schema, { targets: ["sqlite", "postgresql"] });
+const portable = database(schema, { targets: ["sqlite", "postgresql"] });
 const portableLike = portable.query({ p: { from: "posts", select: { likes: "likes" } } });
 run(postgresql, portableLike);
 run(executor, portableLike);
 run(anyDialect, portableLike);
 // @ts-expect-error targets without the dialect of the schema
-graph(schema, { targets: ["postgresql"] });
+database(schema, { targets: ["postgresql"] });
 
-// A graph bound to an executor runs its definitions, and those of graphs that target its dialect.
+// A database bound to an executor runs its definitions, and those of databases that target its dialect.
 const app = connect(db, executor);
 const connected = app.run(app.query({ u: { from: "users", select: { id: "id" } } }));
 assertType<Equal<Effect.Success<typeof connected>, { u: { id: number }[] }>>();
@@ -330,7 +330,7 @@ app.run(like, {});
 // A transaction gives the body's result, its failures, and those of the database.
 const inTransaction = app.transaction(app.run(like, { postId: 1 }));
 assertType<Equal<Effect.Success<typeof inTransaction>, { likes: number }[]>>();
-// @ts-expect-error an executor of a dialect the graph does not target
+// @ts-expect-error an executor of a dialect the database does not target
 connect(db, postgresql);
 const both = connect(portable, anyDialect);
 both.run(portableLike);
