@@ -1,5 +1,13 @@
 # @uncutsql/sqlite
 
+## 0.10.1
+
+### Patch Changes
+
+- 235e9cd: `CREATE TABLE … AS SELECT` names a repeated column that ends or starts with a colon as SQLite does: `a:` and `:5` lose that suffix before the `:N` one is added.
+- Updated dependencies [ae6483c]
+  - @uncutsql/core@0.15.0
+
 ## 0.10.0
 
 ### Minor Changes

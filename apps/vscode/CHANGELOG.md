@@ -1,5 +1,11 @@
 # uncutsql-vscode
 
+## 0.11.0
+
+### Minor Changes
+
+- 748eec6: PostgreSQL table, index, inheritance and partition forms are no longer shown as not supported yet: they parse and are modelled.
+
 ## 0.10.0
 
 ### Minor Changes
