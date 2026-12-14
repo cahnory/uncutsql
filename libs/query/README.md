@@ -1,4 +1,4 @@
-# @uncutsql/graph
+# @uncutsql/query
 
 > Prototype, private. The grammar and the API may change.
 
@@ -10,7 +10,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import { Effect } from "effect";
 
-import { connect, graph, sqliteExecutor } from "@uncutsql/graph";
+import { connect, graph, sqliteExecutor } from "@uncutsql/query";
 
 import { schema } from "./graph-schema.ts"; // generated from the SQL, see below
 

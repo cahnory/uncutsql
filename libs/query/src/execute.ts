@@ -106,7 +106,7 @@ interface Level {
 }
 
 /** The transactions the current fiber is inside, by executor. Forked fibers inherit them. */
-const Levels = Context.Reference<ReadonlyMap<object, Level>>("@uncutsql/graph/Levels", {
+const Levels = Context.Reference<ReadonlyMap<object, Level>>("@uncutsql/query/Levels", {
   defaultValue: () => new Map(),
 });
 

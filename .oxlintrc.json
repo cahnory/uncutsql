@@ -12,7 +12,7 @@
     "apps/demo/examples/codegen-mysql/generated/**",
     "apps/demo/examples/codegen-postgresql/generated/**",
     "apps/demo/examples/postgresql-adoption/generated/**",
-    "libs/graph/tests/generated/**"
+    "libs/query/tests/generated/**"
   ],
   "jsPlugins": ["eslint-plugin-perfectionist", "./scripts/lint-rules.ts"],
   "overrides": [

@@ -1,12 +1,12 @@
 {
-  "name": "@uncutsql/graph",
+  "name": "@uncutsql/query",
   "version": "0.0.0",
   "private": true,
   "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/cahnory/uncutsql.git",
-    "directory": "libs/graph"
+    "directory": "libs/query"
   },
   "files": [
     "dist"

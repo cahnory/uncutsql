@@ -1,4 +1,4 @@
-# @uncutsql/graph — development notes
+# @uncutsql/query — development notes
 
 The prototype of the graph grammar v1: four operations (select, create with upsert, update,
 delete) over a graph of rows, checked by the types and again at runtime, compiled to SQL for

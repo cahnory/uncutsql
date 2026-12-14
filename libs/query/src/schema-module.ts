@@ -6,7 +6,7 @@ import type { GraphSchema } from "./schema.ts";
  */
 export const renderGraphSchemaModule = (
   schema: GraphSchema,
-  importFrom = "@uncutsql/graph",
+  importFrom = "@uncutsql/query",
 ): string =>
   [
     "// Generated from the SQL schema. Do not edit.",
