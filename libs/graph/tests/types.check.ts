@@ -327,6 +327,9 @@ app.run(like, { postId: 1 });
 app.run(portableLike);
 // @ts-expect-error a missing param
 app.run(like, {});
+// A transaction gives the body's result, its failures, and those of the database.
+const inTransaction = app.transaction(app.run(like, { postId: 1 }));
+assertType<Equal<Effect.Success<typeof inTransaction>, { likes: number }[]>>();
 // @ts-expect-error an executor of a dialect the graph does not target
 connect(db, postgresql);
 const both = connect(portable, anyDialect);

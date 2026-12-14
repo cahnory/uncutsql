@@ -305,6 +305,8 @@ export type Connected<G extends Bound> = G & {
     definition: D & RunsOn<D, G["targets"][number]>,
     ...[params]: ParamsArgument<ParamsOf<D>>
   ) => Effect.Effect<ResultOf<D>, RunError>;
+  /** Runs `body` in a transaction of the executor (see `GraphExecutor["transaction"]`). */
+  readonly transaction: GraphExecutor["transaction"];
 };
 
 /**
@@ -321,4 +323,5 @@ export const connect = <G extends Bound>(
     // The result and params types are the definition's: `Connected["run"]` states them.
     run: (definition: Definition, ...params: [never]) =>
       run<Definition>(executor, definition, ...params),
+    transaction: executor.transaction,
   }) as Connected<G>;

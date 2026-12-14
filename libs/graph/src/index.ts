@@ -20,6 +20,7 @@ export {
   GraphCheckError,
   GraphDecodeError,
   GraphExecutionError,
+  graphExecutor,
   GraphParamError,
   postgresqlExecutor,
   runMutation,

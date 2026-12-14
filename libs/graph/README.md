@@ -139,5 +139,23 @@ db.mutation({
 });
 ```
 
-A mutation runs in one transaction. See [DEVELOPMENT.md](DEVELOPMENT.md) for the grammar, its
-rules and what v1 leaves out.
+A mutation runs in one transaction. Several definitions share one with `transaction`:
+
+```ts
+const move = app.transaction(
+  Effect.gen(function* () {
+    yield* app.run(unlike, { postId: from });
+    yield* app.run(like, { postId: to });
+  }),
+);
+```
+
+It commits when the body succeeds and rolls back when it fails or is interrupted.
+`executor.transaction(body)` does the same without `connect`. What runs on the executor from the
+body's fibers takes part in it. Other fibers wait for it to end, so they never read its writes
+before the commit. A transaction inside another is a savepoint: its failure undoes only its own
+writes, and a mutation inside a transaction is one too. An executor is one connection: give
+`postgresqlExecutor` a client, not a pool. `graphExecutor(dialect, statement)` adapts any other
+driver.
+
+See [DEVELOPMENT.md](DEVELOPMENT.md) for the grammar, its rules and what v1 leaves out.
