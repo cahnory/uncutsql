@@ -3734,3 +3734,30 @@ migration lowers the reversed models with the same rules. Tests: `tests/migratio
 alone; move it when it does), applied up and down natively.
 
 **Generate (PGE-02-4).** A column of a type of this section is created, retyped within one type (modifiers only) and dropped like any other column. A retype between different types is allowed only where `migration/casts.ts` has the cast; otherwise it is `UnsupportedTypeChange` naming the column and both types (`money` to `numeric`, `integer` to `xid8`). The table has no entries for the new types by hand; PGE-05-3 derives it from the catalog. Fixtures `types-{strings,money,numeric-scale,interval,geometric,network,tsquery,xml,jsonpath,oid,system-ids}` in `tests/fixtures/migrations`, applied up and down natively.
+
+## Lexical forms (ADR 0057 Decision 2.1, PGE-04-1)
+
+Every form below is read where PostgreSQL reads it and decodes to its value. Nothing keeps the spelling, so each has one canonical print; checked on PostgreSQL 18.7 (`tests/lexical.test.ts`, `tests/expression.test.ts`, `tests/query-result-types.test.ts` with its native twin).
+
+| Form                                                  | AST                                      | Canonical spelling                                       |
+| ----------------------------------------------------- | ---------------------------------------- | -------------------------------------------------------- |
+| `'…'`, `E'…'`, `U&'…'` [`UESCAPE 'c'`], `$tag$…$tag$` | `StringLiteral.value` (the decoded text) | `'…'` with `''` (always standard)                        |
+| adjacent constants across a newline (`'a'\n'b'`)      | one constant, the texts joined           | the joined text                                          |
+| `B'…'`, `X'…'`                                        | `BitStringLiteral.value` (binary digits) | `B'…'`; `X'1F'` is `B'00011111'`                         |
+| `0x…`, `0o…`, `0b…`, `_` between digits               | `NumericLiteral.value` (decimal text)    | decimal digits: `0x1F` is `31`, `1_000e1_0` is `1000e10` |
+| `U&"…"` [`UESCAPE 'c'`] (a name)                      | the name                                 | `"…"` when it needs quotes, else bare                    |
+| bare column label (`SELECT 1 abort`)                  | `ExpressionColumn.label`                 | `AS label`, quoted as any label                          |
+
+**Strings.** Joining follows PostgreSQL's scanner: whitespace holding a newline, and `--` comments, between two quotes; a block comment or a missing newline ends the constant. It applies to `'…'`, `E'…'` (the joined text keeps escape processing), `U&'…'` and `B'…'`/`X'…'`, not to dollar quotes. `UESCAPE` is looked for after any trivia; its operand is a standard, escape or dollar string of one byte that is not a hex digit, `+`, a quote or a space. A Unicode string is decoded after joining, with surrogate pairs combined. The messages are PostgreSQL's, as the `expected` text of a committed error at the literal (or at the `UESCAPE` operand): `invalid Unicode escape: Unicode escapes must be \XXXX or \+XXXXXX`, `invalid Unicode surrogate pair`, `invalid Unicode escape value`, `invalid Unicode escape character`, `UESCAPE must be followed by a simple string literal`, `"2" is not a valid binary digit`, `"g" is not a valid hexadecimal digit`. A dollar tag is an identifier start then identifier characters without `$`; `$1` stays refused (PGE-04-2). A function body of joined constants or a `U&'…'` string is kept as its value in a standard string (`quoting: "standard"`); a plain body keeps its raw text.
+
+**Numbers.** `radix (_? digit)+`, `decimal (_? decimal)*`, as scan.l. A prefix without digits is `invalid hexadecimal|octal|binary integer`; any other word character after a number is `trailing junk after numeric literal`; `1..2` is `1` then `..`. A literal's type follows its value: `integer`, `bigint` or `numeric` by magnitude (`0x80000000` is `bigint`, `0xFFFFFFFFFFFFFFFF` `numeric`), so a data-flow `Literal` spells the decimal.
+
+**Bare labels.** `asLabelOnlyKeywords` (`lexer/keywords.ts`) is the `AS_LABEL` set of `kwlist.h` (those `pg_get_keywords()` reports with `barelabel = false`); every other key word, reserved ones included, is a bare label. PostgreSQL's LALR parser reads an operator keyword as a label when no operand follows (`SELECT 1 between`, `SELECT 1 and FROM t`): `resultColumnRule` reads the expression again up to the last word before its error and takes that word as the label.
+
+**Types.** A `BitStringLiteral` is `bit` with no length (`"bit"` in `format_type`), so `queryResultTypes` gives it `{ name: "bit" }`; strings stay `unknown`/`text` as before. A bit string has no data-flow value (`Opaque`).
+
+**Token stream.** `./tokens` exports `bitStringValue` (node kind `BitString`); `stringValue`, `numberValue`, `identifier` and the name codecs read the new spellings, and `commentString` is gone (`stringValue` reads dollar quotes). The editor highlights with its SQL grammar; the language service has no token highlighter to extend, and formatting is the codec round trip above.
+
+**Tests.** Round trips and refusals in `tests/lexical.test.ts`, `tests/expression.test.ts`, `tests/query.test.ts`, `tests/create-function.test.ts`; result types in `tests/fixtures/query-result-cases.ts` (native). Facts that need no native run here were taken from the engine with single-user `postgres --single`.
+
+**Breaking changes:** `Expression` gains `BitStringLiteral`; `NumericLiteral.value` is the decimal spelling; `commentString` is removed; `lexeme` refuses only `$n`; `functionBodyValue` is a `lexeme`; the messages `dollar-quoted strings outside function bodies are not supported yet`, `Unicode escape literals (U&) are not supported`, `bit-string constants (B'' and X'') are not supported`, `adjacent string literals are not supported` and the `0x`/`_` number refusals are gone, and `end of numeric constant` is `trailing junk after numeric literal`; a bare label is any non-`AS_LABEL` key word.

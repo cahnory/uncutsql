@@ -61,6 +61,17 @@ test("a body token follows its own quoting rules", () => {
   assert.match(bodyFailure("x"), /function body/);
 });
 
+test("joined constants and Unicode strings are bodies of their value", () => {
+  assert.deepEqual(bodyOf("'SELECT '\n' 1'"), { quoting: "standard", text: "SELECT  1" });
+  assert.deepEqual(bodyOf("E'a\\n'\n'it''s'"), { quoting: "standard", text: "a\nit''s" });
+  assert.deepEqual(bodyOf("U&'a\\0027b'"), { quoting: "standard", text: "a''b" });
+  assert.deepEqual(bodyOf("'a' 'b'".slice(0, 3)), { quoting: "standard", text: "a" });
+  assert.match(
+    format("CREATE FUNCTION f() RETURNS INTEGER LANGUAGE sql AS 'SELECT '\n'1'"),
+    /AS 'SELECT 1'/,
+  );
+});
+
 test("an unterminated dollar quote is a committed error at its opening", () => {
   const result = Effect.runSync(Effect.result(bodyDocument.decode("  $a$ x $A$")));
   assert.ok(Result.isFailure(result));
@@ -69,17 +80,16 @@ test("an unterminated dollar quote is a committed error at its opening", () => {
   assert.equal(error.offset, 2);
 });
 
-test("dollar quotes outside function bodies keep the named rejection", () => {
-  for (const sql of [
-    "CREATE TABLE t (a text DEFAULT $$x$$)",
-    "CREATE VIEW v AS SELECT $$x$$",
-    "CREATE FUNCTION f() RETURNS int LANGUAGE sql SET search_path TO $x$ AS $y$",
-  ]) {
-    assert.match(
-      failure(sql),
-      /dollar-quoted strings outside function bodies are not supported yet/,
-    );
-  }
+test("dollar-quoted strings read in every string position", () => {
+  assert.equal(
+    format("CREATE TABLE t (a text DEFAULT $$x$$)"),
+    "CREATE TABLE t (\n  a TEXT DEFAULT 'x'\n);",
+  );
+  assert.equal(format("CREATE VIEW v AS SELECT $q$it's$q$"), "CREATE VIEW v AS SELECT 'it''s';");
+  assert.match(
+    failure("CREATE FUNCTION f() RETURNS int LANGUAGE sql SET search_path TO $x$ AS $y$"),
+    /closing \$x\$/,
+  );
 });
 
 test("a$b stays one identifier", () => {

@@ -328,6 +328,7 @@ export type {
   ArraySubquery,
   BetweenExpression,
   BinaryExpression,
+  BitStringLiteral,
   BooleanLiteral,
   CaseBranch,
   CaseExpression,

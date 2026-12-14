@@ -172,6 +172,29 @@ export const queryResultCases: readonly QueryResultCase[] = [
       "x3:boolean",
       "x4:boolean",
     ],
+    [
+      "SELECT 0x10 AS x1, 0x7FFFFFFF AS x2, 0x80000000 AS x3, 0x7FFFFFFFFFFFFFFF AS x4, 0xFFFFFFFFFFFFFFFF AS x5, 1_000 AS x6, 1_000.5 AS x7, 0b101 AS x8, 0o17 AS x9, 1_000e1_0 AS x10, -0x80000000 AS x11",
+      "x1:integer",
+      "x2:integer",
+      "x3:bigint",
+      "x4:bigint",
+      "x5:numeric",
+      "x6:integer",
+      "x7:numeric",
+      "x8:integer",
+      "x9:integer",
+      "x10:numeric",
+      "x11:integer",
+    ],
+    [
+      "SELECT $$t$$ AS x1, U&'x' AS x2, 'a'\n'b' AS x3, B'101' AS x4, X'1F' AS x5, B'' AS x6",
+      "x1:text",
+      "x2:text",
+      "x3:text",
+      'x4:"bit"',
+      'x5:"bit"',
+      'x6:"bit"',
+    ],
   ]),
   ...group("operators", [
     [
@@ -355,9 +378,12 @@ export const rejectedCases: readonly QueryResultCase[] = group("failures", [
 const formatType = (type: DataType): string => {
   const { dimensions = 0, modifiers, name } = type;
   const [word, ...rest] = name.split(" ");
+  // `format_type` quotes a `bit` without a length, which a bit-string constant has.
   const written =
     modifiers === undefined
-      ? name
+      ? name === "bit"
+        ? '"bit"'
+        : name
       : /^time|^interval/.test(name)
         ? [`${word}(${modifiers.join(",")})`, ...rest].join(" ")
         : `${name}(${modifiers.join(",")})`;

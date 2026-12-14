@@ -20,6 +20,7 @@ import { lowercaseAscii, uppercaseAscii } from "@uncutsql/core/utils";
 import { scanWord } from "../../lexer/identifier.ts";
 import { triviaStep } from "../../lexer/trivia.ts";
 import {
+  bitStringValue,
   keyword,
   numberValue,
   operator,
@@ -48,6 +49,7 @@ import type {
   ArraySubquery,
   BetweenExpression,
   BinaryExpression,
+  BitStringLiteral,
   BooleanLiteral,
   CaseBranch,
   CaseExpression,
@@ -95,6 +97,7 @@ export interface PostgresqlExpressionMembers {
   readonly ArrayExpression: ExpressionMember<ArrayExpression, Expression>;
   readonly BetweenExpression: InfixMember<BetweenExpression, Expression>;
   readonly BinaryExpression: InfixMember<BinaryExpression, Expression>;
+  readonly BitStringLiteral: ExpressionMember<BitStringLiteral, Expression>;
   readonly BooleanLiteral: ExpressionMember<BooleanLiteral, Expression>;
   readonly CaseExpression: ExpressionMember<CaseExpression, Expression>;
   readonly CastExpression: InfixMember<CastExpression, Expression>;
@@ -639,6 +642,23 @@ export const postgresqlExpressionMembers = (
     encode: (value) => numberValue.encode(value.value),
     precedence: precedence.primary,
     ...refusalOf(numberValue),
+  };
+
+  const BitStringLiteral: ExpressionMember<BitStringLiteral, Expression> = {
+    bExpr: true,
+    decode: (cursor) =>
+      Effect.map(bitStringValue.decode(cursor), (result) =>
+        built(
+          "BitStringLiteral",
+          { _tag: "BitStringLiteral", value: result.value },
+          cursor,
+          result.next,
+          [],
+        ),
+      ),
+    encode: (value) => bitStringValue.encode(value.value),
+    precedence: precedence.primary,
+    ...refusalOf(bitStringValue),
   };
 
   const StringLiteral: ExpressionMember<StringLiteral, Expression> = {
@@ -1736,6 +1756,7 @@ export const postgresqlExpressionMembers = (
   return {
     ...subqueries,
 
+    BitStringLiteral,
     BooleanLiteral,
     NullLiteral,
     NumericLiteral,

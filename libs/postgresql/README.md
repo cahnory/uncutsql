@@ -726,7 +726,7 @@ COMMENT ON FUNCTION app.normalize(text) IS 'Lower case, trimmed';
 - Write the statement after the object it names. Constraints and indexes are named by their
   written name or the name PostgreSQL gives them (`t_pkey`, `t_a_check`). The index of a primary
   key or unique constraint takes no comment of its own: comment on the constraint.
-- The text is a `'…'`, `E'…'` or dollar-quoted string, compared exactly. Formatting and canonical
+- The text is a `'…'`, `E'…'`, `U&'…'` or dollar-quoted string, compared exactly. Formatting and canonical
   output write a standard string; a carriage return in it does not survive a line-ending
   conversion of the file.
 - A later comment on an object replaces the earlier one. External objects, objects in schemas the
@@ -735,8 +735,7 @@ COMMENT ON FUNCTION app.normalize(text) IS 'Lower case, trimmed';
   what the database already has: they are accepted and count as no comment.
 - Not supported yet: `IS ''` (write `IS NULL`), `FUNCTION` without
   parentheses, `OUT` arguments in a function signature, `NOT NULL` constraints, `PROCEDURE`,
-  `ROUTINE`, `AGGREGATE`, `DOMAIN`, `DATABASE`, `ROLE` and every other kind. Adjacent strings and
-  `U&'…'` are rejected.
+  `ROUTINE`, `AGGREGATE`, `DOMAIN`, `DATABASE`, `ROLE` and every other kind.
 
 Migrations write comments near the end of the script, once every object has its final shape:
 

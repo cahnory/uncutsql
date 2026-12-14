@@ -1,14 +1,4 @@
-import { Effect } from "effect";
-
-import {
-  exactToken,
-  keywordToken,
-  lexemeOf,
-  located,
-  make,
-  parseError,
-  read,
-} from "@uncutsql/codec";
+import { exactToken, keywordToken, lexemeOf, located } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 import { uppercaseAscii } from "@uncutsql/core/utils";
 
@@ -23,13 +13,18 @@ import {
   isOperatorCharacter,
   operatorToken,
 } from "../lexer/operators.ts";
-import { functionBodyConstant, stringConstant, unsupportedTokenStart } from "../lexer/strings.ts";
+import {
+  bitStringConstant,
+  functionBodyConstant,
+  stringConstant,
+  unsupportedTokenStart,
+} from "../lexer/strings.ts";
 import type { FunctionBody } from "../lexer/strings.ts";
-import { trivia, triviaStep } from "../lexer/trivia.ts";
+import { triviaStep } from "../lexer/trivia.ts";
 
 /**
- * Skips leading trivia, then rejects out-of-scope token starts (`$`, `U&`, `B'`, `X'`) with a
- * committed error before running `codec`. Spans stay on the token itself.
+ * Skips leading trivia, then rejects out-of-scope token starts (`$n`) with a committed error
+ * before running `codec`. Spans stay on the token itself.
  */
 export const lexeme = lexemeOf(triviaStep, unsupportedTokenStart);
 
@@ -64,39 +59,22 @@ export const operatorOf = (table: readonly string[]): Codec<string> =>
 /** Any one operator token. */
 export const anyOperator: Codec<string> = lexeme(located("Operator", anyOperatorToken));
 
-/** A string constant, `'…'` or `E'…'`, written as a standard string. */
+/**
+ * A string constant, `'…'`, `E'…'`, `U&'…'` or `$tag$…$tag$`, with adjacent constants joined,
+ * written as a standard string.
+ */
 export const stringValue: Codec<string> = lexeme(located("String", stringConstant));
 
-/**
- * A function body: `$tag$…$tag$`, `'…'` or `E'…'`, kept raw with its quoting. It is the only
- * place a dollar-quoted string is accepted, so it skips trivia itself instead of using `lexeme`.
- */
-export const functionBodyValue: Codec<FunctionBody> = make<FunctionBody>({
-  decode: (cursor) =>
-    Effect.flatMap(trivia.decode(cursor), ({ next }) =>
-      located("String", functionBodyConstant).decode(next),
-    ),
-  encode: functionBodyConstant.encode,
-});
+/** A bit-string constant, `B'…'` or `X'…'`, as its binary digits, written as `B'…'`. */
+export const bitStringValue: Codec<string> = lexeme(located("BitString", bitStringConstant));
 
 /**
- * The string of `COMMENT ON … IS`: `'…'`, `E'…'`, `$$…$$` or `$tag$…$tag$`, decoded to its text
- * and written as a standard string.
+ * A function body: `$tag$…$tag$`, `'…'`, `E'…'` or `U&'…'`, kept raw with its quoting where it has
+ * one.
  */
-export const commentString: Codec<string> = make<string>({
-  decode: (cursor) =>
-    Effect.flatMap(trivia.decode(cursor), ({ next }) => {
-      if (next.source[next.offset] !== "$") {
-        return stringValue.decode(next);
-      }
-      return Effect.flatMap(functionBodyValue.decode(next), (found) =>
-        found.value.text.includes("\0")
-          ? Effect.fail(parseError(next, "text without NUL", true))
-          : Effect.succeed(read(found.value.text, found.next, found.nodes)),
-      );
-    }),
-  encode: (value) => stringValue.encode(value),
-});
+export const functionBodyValue: Codec<FunctionBody> = lexeme(
+  located("String", functionBodyConstant),
+);
 
 /** An unsigned numeric constant kept as its source text. */
 export const numberValue: Codec<string> = lexeme(located("Number", numericConstant));

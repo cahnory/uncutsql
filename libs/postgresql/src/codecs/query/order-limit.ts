@@ -158,6 +158,7 @@ const isPrimary = (node: Expression): boolean => {
   switch (node._tag) {
     case "ArrayExpression":
     case "ArraySubquery":
+    case "BitStringLiteral":
     case "BooleanLiteral":
     case "CaseExpression":
     case "ColumnReference":

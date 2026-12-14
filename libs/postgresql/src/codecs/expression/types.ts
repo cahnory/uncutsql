@@ -19,7 +19,13 @@ export interface NumericLiteral {
   readonly value: string;
 }
 
-/** A string constant, `'…'` or `E'…'`, holding its decoded text. */
+/** A bit-string constant, `B'…'` or `X'…'`, holding its binary digits (`X'1F'` is `00011111`). */
+export interface BitStringLiteral {
+  readonly _tag: "BitStringLiteral";
+  readonly value: string;
+}
+
+/** A string constant, `'…'`, `E'…'`, `U&'…'` or `$…$`, holding its decoded text. */
 export interface StringLiteral {
   readonly _tag: "StringLiteral";
   readonly value: string;
@@ -280,6 +286,7 @@ export type Expression =
   | ArraySubquery
   | BetweenExpression
   | BinaryExpression
+  | BitStringLiteral
   | BooleanLiteral
   | CaseExpression
   | CastExpression

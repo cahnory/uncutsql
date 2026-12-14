@@ -61,6 +61,7 @@ const writeWords: ReadonlySet<string> = new Set(["delete", "insert", "merge", "u
 
 /** What PostgreSQL reads as a constant, which `TO` and `DEFAULT` of `CYCLE` take. */
 const constants: ReadonlySet<string> = new Set([
+  "BitStringLiteral",
   "BooleanLiteral",
   "NullLiteral",
   "NumericLiteral",

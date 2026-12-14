@@ -81,6 +81,7 @@ import { indexNamesTests, nullTreatmentTests } from "./native/index-names.ts";
 import { indexPropertiesTests } from "./native/index-properties.ts";
 import { inheritanceWritesTests } from "./native/inheritance-writes.ts";
 import { inheritanceTests } from "./native/inheritance.ts";
+import { lexicalFormsTests } from "./native/lexical-forms.ts";
 import { mergeTests } from "./native/merge.ts";
 import { migrationTests } from "./native/migrations.ts";
 import { partitionCloneTests } from "./native/partition-clones.ts";
@@ -1988,6 +1989,7 @@ returningTests(native, server);
 mergeTests(native, server);
 withTests(native, server);
 queryResultTypesTests(native, server);
+lexicalFormsTests(native, server);
 
 // The dialect side of `extract` (ADR 0031 Decisions 5 and 6): H1 and H2.
 extractTests(

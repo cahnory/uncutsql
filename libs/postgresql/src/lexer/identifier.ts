@@ -1,11 +1,11 @@
 import { Effect } from "effect";
 
-import { EncodeError, make, parseError, read, scanned } from "@uncutsql/codec";
+import { EncodeError, make, ParseError, parseError, read, scanned } from "@uncutsql/codec";
 import type { Codec, Cursor } from "@uncutsql/codec";
 import { lowercaseAscii } from "@uncutsql/core/utils";
 
 import { identifierPart, identifierStart } from "./characters.ts";
-import { opensEscapeString } from "./strings.ts";
+import { opensPrefixedLiteral, opensUnicodeIdentifier, scanUnicodeIdentifier } from "./strings.ts";
 
 /** The offset after the unquoted word at `offset`, or `undefined` if no word starts there. */
 export const scanWord = (source: string, offset: number): number | undefined => {
@@ -64,6 +64,17 @@ export const quotedIdentifier: Codec<string> = scanned(
   (value) => Effect.succeed(`"${value.replaceAll('"', '""')}"`),
 );
 
+/** `U&"…"` with an optional `UESCAPE`, decoded to the name it spells. It is written as `"…"`. */
+const unicodeIdentifier: Codec<string> = scanned(
+  (cursor) => {
+    const found = scanUnicodeIdentifier(cursor);
+    return found instanceof ParseError
+      ? found
+      : read(found.value, { ...cursor, offset: found.end });
+  },
+  (value) => quotedIdentifier.encode(value),
+);
+
 /**
  * An unquoted identifier folded to lower case. It fails, uncommitted, when the folded word is in
  * `excluded`: a keyword that this grammar position cannot take bare.
@@ -72,8 +83,8 @@ const bareIdentifier = (excluded: ReadonlySet<string>): Codec<string> =>
   scanned(
     (cursor) => {
       const end = scanWord(cursor.source, cursor.offset);
-      // E'…' is an escape string, not the identifier `e` before a string.
-      if (end === undefined || opensEscapeString(cursor.source, cursor.offset)) {
+      // E'…', B'…', X'…' and U&'…' are string constants, not an identifier before a string.
+      if (end === undefined || opensPrefixedLiteral(cursor.source, cursor.offset)) {
         return parseError(cursor, "identifier");
       }
       const name = lowercaseAscii(cursor.source.slice(cursor.offset, end));
@@ -103,7 +114,11 @@ export const nameToken = (
   const bare = bareIdentifier(excluded);
   // The first character picks the form, so it also picks the refusal.
   const form = (cursor: Cursor): Codec<string> =>
-    cursor.source[cursor.offset] === '"' ? quotedIdentifier : bare;
+    cursor.source[cursor.offset] === '"'
+      ? quotedIdentifier
+      : opensUnicodeIdentifier(cursor.source, cursor.offset)
+        ? unicodeIdentifier
+        : bare;
   return make<string>({
     decode: (cursor) => form(cursor).decode(cursor),
     encode: (value) => {

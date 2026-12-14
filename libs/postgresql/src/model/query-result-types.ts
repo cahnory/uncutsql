@@ -389,6 +389,10 @@ const resultRules = (structure: DatabaseSchema): OutputRules => {
       case "NumericLiteral": {
         return numericLiteral(expression.value, false);
       }
+      case "BitStringLiteral": {
+        // The constant carries no length: PostgreSQL types it `bit` without a modifier.
+        return named("bit");
+      }
       case "StringLiteral":
       case "NullLiteral": {
         return literal;

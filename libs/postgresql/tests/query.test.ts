@@ -67,15 +67,27 @@ test("a SELECT core reads result columns, DISTINCT and ALL", () => {
   });
 });
 
-test("labels: every key word after AS, only non-key-word or quoted names bare", () => {
+test("labels: every key word after AS, every BARE_LABEL key word bare", () => {
   roundTrip("SELECT a AS select, b AS from", `SELECT a AS "select", b AS "from"`);
   roundTrip("SELECT a AS name, b AS day");
   roundTrip('SELECT a b, c "Quoted"', `SELECT a AS b, c AS "Quoted"`);
   roundTrip(`SELECT a "select"`, `SELECT a AS "select"`);
-  // Unreserved key words such as DAY are not bare labels in the subset; they need AS.
+  // BARE_LABEL key words need no AS, the operator ones too where no operand follows.
+  roundTrip("SELECT 1 abort, 2 analyze, 3 name", 'SELECT 1 AS abort, 2 AS "analyze", 3 AS name');
+  roundTrip("SELECT 1 between", 'SELECT 1 AS "between"');
+  roundTrip(
+    "SELECT 1 and, 2 in, 3 is, 4 like, 5 collate, 6 not, 7 or",
+    'SELECT 1 AS "and", 2 AS "in", 3 AS "is", 4 AS "like", 5 AS "collate", 6 AS "not", 7 AS "or"',
+  );
+  roundTrip("SELECT a between FROM t", 'SELECT a AS "between" FROM t');
+  roundTrip('SELECT a b, c u&"x" FROM t', "SELECT a AS b, c AS x FROM t");
+  roundTrip("SELECT 1 between 0 and 2", "SELECT 1 BETWEEN 0 AND 2");
+  // AS_LABEL key words (kwlist.h) need AS.
+  for (const word of ["day", "from", "order", "array", "window", "filter", "over", "precision"]) {
+    assert.ok(failure(`SELECT a ${word}`).length > 0, word);
+  }
   assert.ok(failure("SELECT a day").length > 0);
-  assert.ok(failure("SELECT a name").length > 0);
-  assert.ok(failure("SELECT a select").length > 0);
+  roundTrip("SELECT a select, b default", 'SELECT a AS "select", b AS "default"');
 });
 
 test("FROM reads tables, aliases and every join kind", () => {

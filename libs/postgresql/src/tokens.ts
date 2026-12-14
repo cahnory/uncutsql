@@ -1,5 +1,6 @@
 export { skipPostgresTrivia, trivia } from "./lexer/trivia.ts";
 export {
+  bitStringValue,
   functionBodyValue,
   identifier,
   keyword,

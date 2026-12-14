@@ -54,6 +54,42 @@ test("literals round-trip", () => {
   assert.deepEqual(decode("TRUE"), { _tag: "BooleanLiteral", value: true });
 });
 
+test("lexical forms decode to their value and encode canonically", () => {
+  // Strings: every spelling is one StringLiteral written as a standard string.
+  for (const [source, value] of [
+    ["$$it's$$", "it's"],
+    ["$tag$ $$ $tag$", " $$ "],
+    ["U&'d\\0061t\\+000061'", "data"],
+    ["U&'d!0061t' UESCAPE '!'", "dat"],
+    ["'a'\n'b'", "ab"],
+    ["E'a\\n'\n-- c\n'b'", "a\nb"],
+  ] as const) {
+    assert.deepEqual(decode(source), { _tag: "StringLiteral", value }, source);
+    roundTrip(source, `'${value.replaceAll("'", "''")}'`);
+  }
+  // Bit strings: the digits, whatever the base.
+  assert.deepEqual(decode("B'101'"), { _tag: "BitStringLiteral", value: "101" });
+  assert.deepEqual(decode("x'1F'"), { _tag: "BitStringLiteral", value: "00011111" });
+  roundTrip("X'1F'", "B'00011111'");
+  roundTrip("B''");
+  roundTrip("B'01'\n'10'", "B'0110'");
+  // Numbers: the canonical decimal spelling.
+  roundTrip("0x1F", "31");
+  roundTrip("0o_1_755", "1005");
+  roundTrip("0B1_0", "2");
+  roundTrip("1_000e1_0", "1000e10");
+  roundTrip("-0x10", "-16");
+  roundTrip("a + 1_0", "a + 10");
+  // Identifiers.
+  assert.deepEqual(decode('U&"d\\0061t"'), column("dat"));
+  roundTrip('U&"A\\0062"', '"Ab"');
+  roundTrip('t.U&"x"', "t.x");
+  // A typed constant takes every string spelling.
+  roundTrip("DATE $$2026-01-01$$", "DATE '2026-01-01'");
+  // The prefixes are not names before a quote.
+  assert.ok(failure("b '1'"));
+});
+
 test("typed literals use the type-name codec", () => {
   roundTrip("DATE '2026-01-01'");
   roundTrip("interval '1 day'", "INTERVAL '1 day'");

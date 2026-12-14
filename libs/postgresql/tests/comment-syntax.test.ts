@@ -202,8 +202,8 @@ test("named rejections are located at the offending token", () => {
 
 test("lexer rejections and malformed statements", () => {
   const cases: readonly (readonly [string, RegExp])[] = [
-    ["COMMENT ON TABLE t IS 'a'\n'b'", /adjacent string literals are not supported/],
-    ["COMMENT ON TABLE t IS U&'a'", /Unicode escape literals/],
+    ["COMMENT ON TABLE t IS 'a' 'b'", /end of input|;/],
+    ["COMMENT ON TABLE t IS U&'\\00'", /invalid Unicode escape/],
     ["COMMENT ON TABLE t IS $1", /positional parameters/],
     ["COMMENT ON TABLE t IS $$a", /closing \$\$/],
     ["COMMENT ON TABLE t IS x", /string/i],

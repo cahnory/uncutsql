@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **41.8%**. Of 1856 forms, 760 are covered, 37 partial and 1059 missing; 1472 of 3989 probes parse.
+Coverage: **42.5%**. Of 1856 forms, 774 are covered, 37 partial and 1045 missing; 1505 of 3989 probes parse.
 
-Modelled: **41.1%**. Of 3989 probes, 1449 are modelled, 0 refused by design, 2 not modelled yet, 20 blocked by setup and 1 defects; 2517 do not parse.
+Modelled: **41.8%**. Of 3989 probes, 1482 are modelled, 0 refused by design, 2 not modelled yet, 20 blocked by setup and 1 defects; 2484 do not parse.
 
 Rejection probes: the dialect refuses 74 of 74.
 
@@ -98,7 +98,7 @@ Model defects: **1**, in [Value expressions](#value-expressions).
 | [Maintenance: CLUSTER, REINDEX, CHECKPOINT](#maintenance-cluster-reindex-checkpoint) | 0.0% | 16 | 0 | 0 | 16 | 0 / 33 | 0.0% | 0 / 33 | 0 | 0 | 0 | 0 |
 | [EXPLAIN](#explain) | 0.0% | 16 | 0 | 0 | 16 | 0 / 49 | 0.0% | 0 / 49 | 0 | 0 | 0 | 0 |
 | [LOCK and REFRESH MATERIALIZED VIEW](#lock-and-refresh-materialized-view) | 1.6% | 8 | 0 | 1 | 7 | 1 / 24 | 1.6% | 1 / 24 | 0 | 0 | 0 | 0 |
-| [Lexical structure](#lexical-structure) | 63.9% | 46 | 29 | 1 | 16 | 90 / 131 | 63.9% | 90 / 131 | 0 | 0 | 0 | 0 |
+| [Lexical structure](#lexical-structure) | 94.3% | 46 | 43 | 1 | 2 | 123 / 131 | 94.3% | 123 / 131 | 0 | 0 | 0 | 0 |
 | [Value expressions](#value-expressions) | 38.8% | 64 | 23 | 4 | 37 | 40 / 128 | 37.2% | 39 / 128 | 0 | 0 | 0 | 1 |
 | [Logical and comparison operators](#logical-and-comparison-operators) | 74.1% | 27 | 20 | 0 | 7 | 20 / 28 | 74.1% | 20 / 28 | 0 | 0 | 0 | 0 |
 | [Mathematical operators](#mathematical-operators) | 47.1% | 17 | 8 | 0 | 9 | 8 / 17 | 47.1% | 8 / 17 | 0 | 0 | 0 | 0 |
@@ -114,7 +114,7 @@ Model defects: **1**, in [Value expressions](#value-expressions).
 | [XML functions and predicates](#xml-functions-and-predicates) | 7.9% | 19 | 1 | 1 | 17 | 2 / 42 | 7.9% | 2 / 42 | 0 | 0 | 0 | 0 |
 | [SQL/JSON](#sqljson) | 0.0% | 37 | 0 | 0 | 37 | 0 / 139 | 0.0% | 0 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 100.0% | 122 | 122 | 0 | 0 | 160 / 160 | 100.0% | 160 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 41.8% | 1856 | 760 | 37 | 1059 | 1472 / 3989 | 41.1% | 1449 / 3989 | 0 | 2 | 20 | 1 |
+| **All** | 42.5% | 1856 | 774 | 37 | 1045 | 1505 / 3989 | 41.8% | 1482 / 3989 | 0 | 2 | 20 | 1 |
 
 ## CREATE TABLE
 
@@ -4256,30 +4256,30 @@ Model defects: **1**, in [Value expressions](#value-expressions).
 | [Non-ASCII identifier](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-IDENTIFIERS) | covered | 1 / 1 | modelled | 1 / 1 |
 | [Quoted identifier "…"](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-IDENTIFIERS) | covered | 2 / 2 | modelled | 2 / 2 |
 | [Quoted identifier with doubled quote](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-IDENTIFIERS) | covered | 1 / 1 | modelled | 1 / 1 |
-| [Unicode identifier U&"…"](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-IDENTIFIERS) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [Unicode identifier U&"…" UESCAPE](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-IDENTIFIERS) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [Unicode identifier U&"…"](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-IDENTIFIERS) | covered | 2 / 2 | modelled | 2 / 2 |
+| [Unicode identifier U&"…" UESCAPE](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-IDENTIFIERS) | covered | 1 / 1 | modelled | 1 / 1 |
 | [Non-reserved keyword as a column name](https://www.postgresql.org/docs/18/sql-keywords-appendix.html) | covered | 7 / 7 | modelled | 7 / 7 |
 | [Column-name keyword as a column name](https://www.postgresql.org/docs/18/sql-keywords-appendix.html) | covered | 6 / 6 | modelled | 6 / 6 |
 | [Type/function-name keyword as a function name](https://www.postgresql.org/docs/18/sql-keywords-appendix.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [Reserved keyword as AS column label](https://www.postgresql.org/docs/18/sql-keywords-appendix.html) | covered | 3 / 3 | modelled | 3 / 3 |
-| [Keyword as bare column label](https://www.postgresql.org/docs/18/sql-keywords-appendix.html) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [Keyword as bare column label](https://www.postgresql.org/docs/18/sql-keywords-appendix.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [String constant '…'](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-STRINGS) | covered | 2 / 2 | modelled | 2 / 2 |
 | [String constant with doubled quote](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-STRINGS) | covered | 1 / 1 | modelled | 1 / 1 |
-| [Adjacent string constants across a newline](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-STRINGS) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [Adjacent string constants across a newline](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-STRINGS) | covered | 2 / 2 | modelled | 2 / 2 |
 | [Escape string constant E'…'](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-STRINGS-ESCAPE) | covered | 14 / 14 | modelled | 14 / 14 |
-| [Adjacent escape string constants across a newline](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-STRINGS-ESCAPE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [Unicode string constant U&'…'](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-STRINGS-UESCAPE) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [Unicode string constant U&'…' UESCAPE](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-STRINGS-UESCAPE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [Dollar-quoted string constant](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-DOLLAR-QUOTING) | missing | 0 / 5 | not modelled | 0 / 5 |
-| [Bit-string constant B'…'](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-BIT-STRINGS) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [Hexadecimal bit-string constant X'…'](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-BIT-STRINGS) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [Adjacent escape string constants across a newline](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-STRINGS-ESCAPE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [Unicode string constant U&'…'](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-STRINGS-UESCAPE) | covered | 2 / 2 | modelled | 2 / 2 |
+| [Unicode string constant U&'…' UESCAPE](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-STRINGS-UESCAPE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [Dollar-quoted string constant](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-DOLLAR-QUOTING) | covered | 5 / 5 | modelled | 5 / 5 |
+| [Bit-string constant B'…'](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-BIT-STRINGS) | covered | 3 / 3 | modelled | 3 / 3 |
+| [Hexadecimal bit-string constant X'…'](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-BIT-STRINGS) | covered | 2 / 2 | modelled | 2 / 2 |
 | [Integer constant](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-CONSTANTS-NUMERIC) | covered | 2 / 2 | modelled | 2 / 2 |
 | [Decimal constant](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-CONSTANTS-NUMERIC) | covered | 3 / 3 | modelled | 3 / 3 |
 | [Numeric constant with exponent](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-CONSTANTS-NUMERIC) | covered | 4 / 4 | modelled | 4 / 4 |
-| [Hexadecimal integer constant 0x](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-CONSTANTS-NUMERIC) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [Octal integer constant 0o](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-CONSTANTS-NUMERIC) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [Binary integer constant 0b](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-CONSTANTS-NUMERIC) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [Numeric constant with _ separators](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-CONSTANTS-NUMERIC) | missing | 0 / 6 | not modelled | 0 / 6 |
+| [Hexadecimal integer constant 0x](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-CONSTANTS-NUMERIC) | covered | 2 / 2 | modelled | 2 / 2 |
+| [Octal integer constant 0o](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-CONSTANTS-NUMERIC) | covered | 2 / 2 | modelled | 2 / 2 |
+| [Binary integer constant 0b](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-CONSTANTS-NUMERIC) | covered | 2 / 2 | modelled | 2 / 2 |
+| [Numeric constant with _ separators](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-CONSTANTS-NUMERIC) | covered | 6 / 6 | modelled | 6 / 6 |
 | [Boolean constants TRUE and FALSE](https://www.postgresql.org/docs/18/datatype-boolean.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [NULL constant](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-CONSTANTS) | covered | 1 / 1 | modelled | 1 / 1 |
 | [Typed constant type 'string'](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-CONSTANTS-GENERIC) | covered | 4 / 4 | modelled | 4 / 4 |
@@ -4301,39 +4301,6 @@ Model defects: **1**, in [Value expressions](#value-expressions).
 
 <details><summary>Probes not parsed yet</summary>
 
-- Unicode identifier U&"…": `CREATE TABLE ex_t (U&"d\0061t\+000061" int);`
-- Unicode identifier U&"…": `CREATE TABLE ex_t (u&"\0441\043B\043E\043D" int);`
-- Unicode identifier U&"…" UESCAPE: `CREATE TABLE ex_t (U&"d!0061t!+000061" UESCAPE '!' int);`
-- Keyword as bare column label: `CREATE VIEW ex_v AS SELECT 1 abort;`
-- Keyword as bare column label: `CREATE VIEW ex_v AS SELECT 1 between;`
-- Adjacent string constants across a newline: `CREATE VIEW ex_v AS SELECT 'foo' 'bar' AS x;`
-- Adjacent string constants across a newline: `CREATE VIEW ex_v AS SELECT 'foo' -- c 'bar' AS x;`
-- Adjacent escape string constants across a newline: `CREATE VIEW ex_v AS SELECT E'a' 'b' AS x;`
-- Unicode string constant U&'…': `CREATE VIEW ex_v AS SELECT U&'d\0061t\+000061' AS x;`
-- Unicode string constant U&'…': `CREATE VIEW ex_v AS SELECT u&'\\' AS x;`
-- Unicode string constant U&'…' UESCAPE: `CREATE VIEW ex_v AS SELECT U&'d!0061t!+000061' UESCAPE '!' AS x;`
-- Dollar-quoted string constant: `CREATE VIEW ex_v AS SELECT $$it's$$ AS x;`
-- Dollar-quoted string constant: `CREATE VIEW ex_v AS SELECT $$$$ AS x;`
-- Dollar-quoted string constant: `CREATE VIEW ex_v AS SELECT $tag$a$$b$tag$ AS x;`
-- Dollar-quoted string constant: `CREATE VIEW ex_v AS SELECT $_x1$a$_x1$ AS x;`
-- Dollar-quoted string constant: `CREATE VIEW ex_v AS SELECT $a$ line $a$ AS x;`
-- Bit-string constant B'…': `CREATE VIEW ex_v AS SELECT B'1001' AS x;`
-- Bit-string constant B'…': `CREATE VIEW ex_v AS SELECT b'0' AS x;`
-- Bit-string constant B'…': `CREATE VIEW ex_v AS SELECT B'10' '01' AS x;`
-- Hexadecimal bit-string constant X'…': `CREATE VIEW ex_v AS SELECT X'1FF' AS x;`
-- Hexadecimal bit-string constant X'…': `CREATE VIEW ex_v AS SELECT x'a0' AS x;`
-- Hexadecimal integer constant 0x: `CREATE VIEW ex_v AS SELECT 0x1F AS x;`
-- Hexadecimal integer constant 0x: `CREATE VIEW ex_v AS SELECT 0XFF AS x;`
-- Octal integer constant 0o: `CREATE VIEW ex_v AS SELECT 0o17 AS x;`
-- Octal integer constant 0o: `CREATE VIEW ex_v AS SELECT 0O7 AS x;`
-- Binary integer constant 0b: `CREATE VIEW ex_v AS SELECT 0b101 AS x;`
-- Binary integer constant 0b: `CREATE VIEW ex_v AS SELECT 0B1 AS x;`
-- Numeric constant with _ separators: `CREATE VIEW ex_v AS SELECT 1_500_000 AS x;`
-- Numeric constant with _ separators: `CREATE VIEW ex_v AS SELECT 1.618_034 AS x;`
-- Numeric constant with _ separators: `CREATE VIEW ex_v AS SELECT 0xFFFF_FFFF AS x;`
-- Numeric constant with _ separators: `CREATE VIEW ex_v AS SELECT 0o_1_755 AS x;`
-- Numeric constant with _ separators: `CREATE VIEW ex_v AS SELECT 0b1000_0001 AS x;`
-- Numeric constant with _ separators: `CREATE VIEW ex_v AS SELECT 1_000e1_0 AS x;`
 - Typed interval constant with fields: `CREATE VIEW ex_v AS SELECT interval '1' day AS x;`
 - Typed interval constant with fields: `CREATE VIEW ex_v AS SELECT interval '1-2' year to month AS x;`
 - Typed interval constant with fields: `CREATE VIEW ex_v AS SELECT interval '1.234' second(2) AS x;`

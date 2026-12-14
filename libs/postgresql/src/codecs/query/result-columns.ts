@@ -4,8 +4,10 @@ import { attempt, encodeError, located, make, parseError, read } from "@uncutsql
 import type { Codec, Cursor, ParseError, Read } from "@uncutsql/codec";
 
 import { nameToken } from "../../lexer/identifier.ts";
+import { asLabelOnlyKeywords } from "../../lexer/keywords.ts";
 import { quotedOnEncode } from "../../lexer/lexicon.ts";
 import type { PostgresLexicon } from "../../lexer/lexicon.ts";
+import { skipPostgresTrivia } from "../../lexer/trivia.ts";
 import { dot, encodeQualifiedName, finish, need, reader, take } from "../create-table/clauses.ts";
 import type { Expression } from "../expression/types.ts";
 import { keyword, lexeme, operator } from "../lexical.ts";
@@ -21,21 +23,45 @@ export interface ResultColumnRules {
 }
 
 /**
- * The label of a result column written without `AS`. PostgreSQL accepts an identifier or a
- * `BARE_LABEL` key word there; most key words are bare labels, but a few unreserved ones (`DAY`,
- * `FILTER`, `OVER`, …) are not. The subset keeps to the safe side: a quoted name or a word that is
- * no key word at all. A key word label needs `AS`, after which every key word is accepted
- * (`ColLabel`). Built once per assembly from its lexicon.
+ * The label of a result column written without `AS`: an identifier or a `BARE_LABEL` key word,
+ * which is every key word but the `AS_LABEL` ones (`FROM`, `DAY`, `OVER`, …). Those need `AS`,
+ * after which every key word is accepted (`ColLabel`). Built once per assembly from its lexicon.
  */
-export const bareLabelRule = (lexicon: PostgresLexicon): Codec<string> => {
-  const keywords = new Set<string>([
-    ...lexicon.columnName,
-    ...lexicon.reserved,
-    ...lexicon.typeFunctionName,
-    ...lexicon.unreserved,
-  ]);
-  return lexeme(located("Identifier", nameToken(keywords, quotedOnEncode(lexicon))));
-};
+export const bareLabelRule = (lexicon: PostgresLexicon): Codec<string> =>
+  lexeme(located("Identifier", nameToken(new Set(asLabelOnlyKeywords), quotedOnEncode(lexicon))));
+
+/**
+ * The expression of a result column, giving way to a label that PostgreSQL's LALR parser reads
+ * where an operator keyword has no operand: `SELECT 1 between` and `SELECT 1 and FROM t` label
+ * the column `between` and `and`. When the expression fails right after a bare-label word, the
+ * expression is read again up to that word, which is left for the label.
+ */
+const expressionOrLabel = (expression: Codec<Expression>): Codec<Expression> =>
+  make<Expression>({
+    decode: (cursor) =>
+      Effect.catch(expression.decode(cursor), (error: ParseError) => {
+        const before = cursor.source.slice(cursor.offset, error.offset);
+        const word = /[A-Za-z_]+(?=\s*$)/.exec(before);
+        if (
+          word === null ||
+          error.offset <= cursor.offset ||
+          asLabelOnlyKeywords.includes(word[0].toLowerCase())
+        ) {
+          return Effect.fail(error);
+        }
+        const end = cursor.offset + word.index;
+        const shorter = { ...cursor, source: cursor.source.slice(0, end) };
+        return Effect.matchEffect(expression.decode(shorter), {
+          onFailure: () => Effect.fail(error),
+          onSuccess: (found) =>
+            skipPostgresTrivia(shorter.source, found.next.offset) === end
+              ? Effect.succeed({ ...found, next: { ...found.next, source: cursor.source } })
+              : Effect.fail(error),
+        });
+      }),
+    encode: expression.encode,
+    ...(expression.refuse === undefined ? {} : { refuse: expression.refuse }),
+  });
 
 const star = operator("*");
 const as = keyword("AS");
@@ -72,8 +98,9 @@ export const resultColumnRule = ({
   bareLabel,
   expression,
   names,
-}: ResultColumnRules): Codec<ResultColumn> =>
-  located(
+}: ResultColumnRules): Codec<ResultColumn> => {
+  const operand = expressionOrLabel(expression);
+  return located(
     "ResultColumn",
     make<ResultColumn>({
       decode: (cursor) =>
@@ -88,7 +115,7 @@ export const resultColumnRule = ({
             const star = second === undefined ? { table: first } : { schema: first, table: second };
             return read({ _tag: "AllColumns" as const, ...star }, tableStar.next);
           }
-          const value = yield* take(state, expression);
+          const value = yield* take(state, operand);
           if (value === undefined) {
             return yield* Effect.fail(parseError(cursor, "a result column"));
           }
@@ -133,3 +160,4 @@ export const resultColumnRule = ({
         }),
     }),
   );
+};
