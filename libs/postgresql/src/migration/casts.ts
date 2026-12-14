@@ -1,3 +1,4 @@
+import { intervalFullPrecision } from "../codecs/type-name.ts";
 import { isEnumDataType } from "../model/data-type.ts";
 import type { DataType, DataTypeName } from "../model/data-type.ts";
 
@@ -90,10 +91,16 @@ const hasAssignmentCast = (source: DataTypeName, target: DataTypeName): boolean 
  */
 export const castable = (before: DataType, after: DataType): boolean =>
   (before.dimensions ?? 0) === (after.dimensions ?? 0) &&
+  // Interval fields drop the smaller units silently; until the cast table of PGE-05 states it,
+  // a change of fields is not a cast the model knows.
+  !(
+    (hasIntervalFields(before) || hasIntervalFields(after)) &&
+    JSON.stringify(before.modifiers) !== JSON.stringify(after.modifiers)
+  ) &&
   (sameBase(before, after) ||
     (before.schema === undefined &&
       after.schema === undefined &&
-      hasAssignmentCast(before.name, after.name)));
+      hasAssignmentCast(before.name as DataTypeName, after.name as DataTypeName)));
 
 /**
  * Whether both types have one base type, so only modifiers differ. An extension type is the same
@@ -165,8 +172,17 @@ const wideningTargets: Readonly<Partial<Record<DataTypeName, readonly DataTypeNa
 /** The length of a character type, `undefined` when unbounded. */
 const lengthOf = (type: DataType): number | undefined => type.modifiers?.[0];
 
+/** Whether `type` is an `interval` with fields, whose modifiers are `[range mask, precision]`. */
+const hasIntervalFields = (type: DataType): boolean =>
+  type.name === "interval" && type.schema === undefined && type.modifiers?.length === 2;
+
 /** The fractional-second precision of a time type, 6 when absent. */
-export const precisionOf = (type: DataType): number => type.modifiers?.[0] ?? 6;
+export const precisionOf = (type: DataType): number =>
+  hasIntervalFields(type)
+    ? type.modifiers![1] === intervalFullPrecision
+      ? 6
+      : type.modifiers![1]!
+    : (type.modifiers?.[0] ?? 6);
 
 /**
  * Conservative widening rules. Migration guards classify casts in `type-change.ts`.
@@ -207,13 +223,17 @@ export const lossless = (before: DataType, after: DataType): boolean => {
       case "time with time zone":
       case "timestamp without time zone":
       case "timestamp with time zone":
-      case "interval":
         return precisionOf(after) >= precisionOf(before);
+      case "interval":
+        // Fields (`[range mask, precision]`) narrow the values: only the same ones keep them all.
+        return hasIntervalFields(after)
+          ? JSON.stringify(before.modifiers) === JSON.stringify(after.modifiers)
+          : precisionOf(after) >= precisionOf(before);
       default:
         return true;
     }
   }
-  if (!(wideningTargets[before.name] ?? []).includes(after.name)) {
+  if (!(wideningTargets[before.name as DataTypeName] ?? []).includes(after.name as DataTypeName)) {
     return false;
   }
   if (after.name === "numeric") {

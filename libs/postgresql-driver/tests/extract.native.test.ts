@@ -372,16 +372,12 @@ native("test 3: refused definitions and their dependents are omitted", () =>
     await client.query(`
       CREATE TABLE public.t (id integer PRIMARY KEY);
       CREATE VIEW public.filtered AS SELECT count(*) FILTER (WHERE id > 0) AS n FROM public.t;
-      CREATE VIEW public.reader AS SELECT n FROM public.filtered;
-      CREATE TABLE public.padded (c character(2) CHECK (c <> 'a'));
-      CREATE INDEX padded_c ON public.padded (c)`);
+      CREATE VIEW public.reader AS SELECT n FROM public.filtered`);
     const { omitted, parts } = await run(client);
     const lines = formatExtractOmissions(omitted);
-    assert.equal(lines.length, 4, lines.join("\n"));
+    assert.equal(lines.length, 2, lines.join("\n"));
     assert.match(lines[0]!, /^unsupported view definition public\.filtered \(.+\)$/);
-    assert.match(lines[1]!, /^unsupported check constraint public\.padded\.padded_c_check \(.+\)$/);
-    assert.deepEqual(lines.slice(2), [
-      "dependent index public.padded_c (depends on check constraint public.padded.padded_c_check)",
+    assert.deepEqual(lines.slice(1), [
       "dependent view public.reader (depends on view definition public.filtered)",
     ]);
     assert.deepEqual(paths(parts), ["6-tables/public/t"]);

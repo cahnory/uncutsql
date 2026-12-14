@@ -303,8 +303,8 @@ const unsupportedCases: readonly (readonly [string, string])[] = [
     "function public.f with result type t",
   ],
   [
-    "CREATE FUNCTION f() RETURNS TABLE (a inet) LANGUAGE sql AS 'SELECT NULL::inet'",
-    "function public.f with result type inet",
+    "CREATE DOMAIN d AS integer; CREATE FUNCTION f() RETURNS TABLE (a d) LANGUAGE sql AS 'SELECT 1::d'",
+    "function public.f with result type d",
   ],
   [
     "CREATE FUNCTION f() RETURNS record LANGUAGE sql AS 'SELECT 1'",
@@ -337,8 +337,7 @@ const unsupportedCases: readonly (readonly [string, string])[] = [
   ],
   ["CREATE DOMAIN positive AS integer CHECK (VALUE > 0)", "domain public.positive"],
   [`CREATE COLLATION c2 FROM "C"`, "collation public.c2"],
-  ["CREATE TABLE t (a inet)", "column type inet public.t.a"],
-  ["CREATE TABLE t (a interval year)", "column type interval year public.t.a"],
+  ["CREATE DOMAIN d AS integer; CREATE TABLE t (a d)", "domain public.d"],
   [
     // An access method outside the six built-in ones, as an extension would add.
     `${table} CREATE ACCESS METHOD hash2 TYPE INDEX HANDLER hashhandler;

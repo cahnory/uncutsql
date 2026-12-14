@@ -3502,6 +3502,24 @@ Never copied: foreign keys, triggers, table properties, column statistics target
 
 **Breaking changes:** `TableElement` gains `ColumnOptions`; `CREATE TABLE … OF` no longer fails to parse.
 
+## Type names (ADR 0057 Decision 4, PGE-02)
+
+**Parse.** `typeName` reads every non-pseudo type of `pg_catalog` (`builtin-type-names.ts`: `columnBuiltinTypes`, the system catalog row types in `catalogRowTypes` and the `pseudoTypes` split, whose union the native test equals to `pg_type`), the SQL spellings (`national character [varying]`, `nchar [varying]`, `char varying`, `dec`, `bit [varying]`, `varbit`, `double precision`, …), quoted names (`"int4"`, `"char"`, `"bit"`), `pg_catalog.`-qualified names and `_x` array names, with `[]`, `[n]` and `ARRAY` suffixes. An interval field combination or precision the grammar refuses (`year(3)`, `year to day`), a modifier on a type without one (`inet(3)`) and a qualified SQL keyword type (`pg_catalog.integer`) are parse errors (42601).
+
+**Canonical spellings.** `format_type`'s: `character varying(10)`, `character(10)`, `bit varying(8)`, `numeric(10,2)`, `timestamp with time zone`, `"char"`, `name`, `interval day to second(3)`. A type that `format_type` prints with its schema keeps it.
+
+**Interval fields.** Model modifiers are `[mask, precision]`: `mask` is PostgreSQL's range bit mask (`intervalRanges`: `year` 4, `month` 2, `year to month` 6, `day` 8, `day to second` 120, …) and `precision` is `intervalFullPrecision` (65535) when absent. `interval(p)` without fields is `[p]`. `dataTypeLabel` prints the fields as `format_type` does.
+
+**Pseudo-types.** A column of a pseudo-type (`record`, `cstring`, `internal`, `any*`, `trigger`, …) is refused with `InvalidDataType` and PostgreSQL's message (`column "c" has pseudo-type record`, 42P16); they stay valid as cast targets. Invalid modifiers are `InvalidDataType` with PostgreSQL's 22023 messages (`numeric(0)`, `bit(0)`, `numeric(5,-1001)`, interval precision). `tests/native/column-types.ts` checks each against the engine.
+
+**`%TYPE`.** `table.column%TYPE` (schema-qualified allowed, no `[]`) is read in `CREATE FUNCTION` parameter and result types (`ColumnTypeReference`) and resolved at the statement to the column's type; a missing table is `UndeclaredTable` and a missing column `UndeclaredColumn`, with PostgreSQL's messages. Unit tests in `tests/create-function.test.ts`; its probe belongs to the schema objects roadmap.
+
+**Value domains.** Every new type has an opaque nominal domain (`anything`-like) until PGE-02-3 refines it. The driver reads a column collation only when it differs from the type's (`name` is `C` by default).
+
+**Tests.** `tests/type-name.test.ts`, `tests/column-types.test.ts`, `tests/fixtures/schema/valid/column-types.sql` (one column of each family, compared with the catalog snapshot and replayed up and down), `tests/native/column-types.ts`.
+
+**Breaking changes:** `TypeName` gains the interval-fields modifier and `PseudoTypeName`; the named rejections of `regclass`, row types and the other types now read are gone (`rejected/out-of-scope/regclass-column.sql`, `function-row-type.sql`); `builtin-type-names.ts` exports `columnBuiltinTypes` and `pseudoBuiltinTypes` instead of one list.
+
 ## Parser speed budget (PostgreSQL queries roadmap, ADR 0054)
 
 Baseline of the [PostgreSQL queries roadmap](../../docs/roadmaps/postgresql-queries.md), from

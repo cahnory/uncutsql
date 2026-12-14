@@ -119,13 +119,13 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 ### PGE-02 — Type names and built-in column types
 
-- [ ] Every type name of ADR 0057 Decision 4.1 in the type-name codec, with modifiers and arrays: `interval` fields and precision, `numeric` with a negative scale, `national character`, `char varying`, `dec`, `"char"`, `name`, `money`, `bit` and `bit varying`, geometric, network, `tsquery`, `xml`, `jsonpath`, `oid` and `reg*`, `xid`, `xid8`, `cid`, `tid`, `pg_lsn`, `pg_snapshot`, `txid_snapshot`, `pg_catalog.`-qualified and quoted spellings. `builtin-type-names.ts` splits the list by column type and pseudo-type; its native test still equals `pg_type`.
-- [ ] Pseudo-types refused as column types with PostgreSQL's message (`InvalidDataType`); `%TYPE` read by the codec where PostgreSQL accepts it (Decision 4.3).
-- [ ] Model values with `format_type` names (Decision 4.4); `fromDatabaseSchema`, `canonicalDatabaseSchema` and the native catalog snapshot cover each type.
+- [x] Every type name of ADR 0057 Decision 4.1 in the type-name codec, with modifiers and arrays: `interval` fields and precision, `numeric` with a negative scale, `national character`, `char varying`, `dec`, `"char"`, `name`, `money`, `bit` and `bit varying`, geometric, network, `tsquery`, `xml`, `jsonpath`, `oid` and `reg*`, `xid`, `xid8`, `cid`, `tid`, `pg_lsn`, `pg_snapshot`, `txid_snapshot`, `pg_catalog.`-qualified and quoted spellings. `builtin-type-names.ts` splits the list by column type and pseudo-type; its native test still equals `pg_type`.
+- [x] Pseudo-types refused as column types with PostgreSQL's message (`InvalidDataType`); `%TYPE` read by the codec where PostgreSQL accepts it (Decision 4.3).
+- [x] Model values with `format_type` names (Decision 4.4); `fromDatabaseSchema`, `canonicalDatabaseSchema` and the native catalog snapshot cover each type.
 - [ ] Value domains, and assignment and explicit cast failures, per type, recorded in `libs/postgresql/DEVELOPMENT.md` and checked natively (Decisions 3.5, 4.5). Codegen and the Zod generator map each type.
 - [ ] `generate`: a column of a new type is created, retyped and dropped as other columns are; type-change guards use the cast table of PGE-05 when it lands, and refuse with `UnsupportedTypeChange` until then.
 
-**Status (2026-12-14):** in progress; planning decisions D1 to D9 recorded in ADR 0057 (row constructor and function bodies at PGE-03, `$n` subscripts at PGE-04, one cast table, collations before ranges and domains).
+**Status (2026-12-14):** type names, pseudo-type refusal, `%TYPE` and the model done (PGE-02-2; see DEVELOPMENT.md, Type names); value domains and guards pending. Planning decisions D1 to D9 recorded in ADR 0057 (row constructor and function bodies at PGE-03, `$n` subscripts at PGE-04, one cast table, collations before ranges and domains).
 
 **Acceptance:** the coverage report shows `Data types` covered and modelled. Migration fixtures with a column of each type family, up and down, applied natively.
 **Depends on:** PGE-01

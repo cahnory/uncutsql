@@ -1,2 +1,0 @@
-CREATE TABLE t (a integer);
-CREATE FUNCTION f(r t.a%TYPE) RETURNS integer LANGUAGE sql AS $$SELECT 1$$;

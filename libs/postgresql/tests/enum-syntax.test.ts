@@ -102,16 +102,13 @@ test("multi-word built-in argument types are not a name and a user type", () => 
     "CHARACTER VARYING",
     "TIMESTAMP",
     "TIME WITH TIME ZONE",
+    "BIT VARYING",
   ]) {
     fixedPoint(`DECLARE EXTERNAL FUNCTION f(${type}) RETURNS VOID`);
   }
   fixedPoint(
     "DECLARE EXTERNAL FUNCTION f(timestamp without time zone) RETURNS VOID",
     "DECLARE EXTERNAL FUNCTION f(TIMESTAMP) RETURNS VOID",
-  );
-  assert.match(
-    String(failure("DECLARE EXTERNAL FUNCTION f(bit varying) RETURNS VOID")),
-    /type bit/,
   );
 });
 
@@ -197,7 +194,11 @@ const rejections: readonly (readonly [string, string, string])[] = [
     "supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet)",
   ],
   ["CREATE TABLE t (a status(3))", "(3)", "type name (user type names take no modifiers)"],
-  ["CREATE TABLE t (a inet)", "inet", "built-in type name (type inet is not supported yet)"],
+  [
+    "CREATE TABLE t (a pg_catalog.nothing)",
+    "pg_catalog",
+    "type name (type pg_catalog.nothing does not exist)",
+  ],
 ];
 
 test("rejected enum forms are named and located", () => {

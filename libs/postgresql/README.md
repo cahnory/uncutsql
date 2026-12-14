@@ -480,10 +480,18 @@ A trigger name is unique per table or view. Limits:
 `jsonb`, `date`, `time`, `timestamp` (with or without time zone), `interval`, `tsvector`, the six
 range types (`int4range`, `int8range`, `numrange`, `tsrange`, `tstzrange`, `daterange`) and the six
 multirange types (`int4multirange`, …), under their usual aliases (`int`, `int8`, `varchar`,
-`timestamptz`, …), and arrays of them. Range, multirange and `tsvector` columns generate as
-`string`; their literals, operators and functions are not supported yet. The types of a
-declared extension, such as `citext`, `hstore` or `vector(1536)`, are described under
-[Extensions](#extensions).
+`timestamptz`, …), and arrays of them. Every other type that PostgreSQL 18 accepts as a column
+type is read too: `interval` with fields and precision, `numeric` with a negative scale,
+`national character`, `bpchar`, `"char"`, `name`, `money`, `bit` and `bit varying`, the geometric,
+network and text search types, `xml`, `jsonpath`, `oid` and the `reg*` types, `xid`, `xid8`,
+`cid`, `tid`, `pg_lsn`, the snapshot types and the row types of the system catalogs, in their
+`pg_catalog`-qualified and quoted spellings (`"int4"`). Pseudo-types (`record`, `cstring`, …) are
+refused as column types (`InvalidDataType`), as PostgreSQL refuses them. `CREATE FUNCTION`
+parameters and results may be written `table.column%TYPE`. Range, multirange and `tsvector`
+columns generate as `string`; their literals, operators and functions are not supported yet, and
+neither are those of the other new types: their values are not interpreted, so a data migration
+that writes them asks for a decision. The types of a declared extension, such as `citext`,
+`hstore` or `vector(1536)`, are described under [Extensions](#extensions).
 
 **Enums.** `CREATE TYPE … AS ENUM`, `ALTER TYPE … ADD VALUE [BEFORE | AFTER]` after it, and
 `DECLARE EXTERNAL TYPE schema.name AS ENUM (…)` for an enum that another tool owns. Columns, casts,

@@ -1,6 +1,7 @@
 import type { Constraint } from "@uncutsql/core";
 
 import type { StorageParameter } from "../codecs/create-table/types.ts";
+import { isCatalogRowType } from "../codecs/type-name.ts";
 import { compressionKind, optionsKind, statisticsKind, storageKind } from "./constraints.ts";
 import { isEnumDataType } from "./data-type.ts";
 import type { DataType, DataTypeName } from "./data-type.ts";
@@ -19,15 +20,28 @@ export type Storage = "EXTENDED" | "EXTERNAL" | "MAIN" | "PLAIN";
 
 /** `pg_type.typstorage` of the built-in types the model holds. */
 const builtinStorage: Readonly<Record<DataTypeName, Storage>> = {
+  '"bit"': "EXTENDED",
+  '"char"': "PLAIN",
+  aclitem: "PLAIN",
   bigint: "PLAIN",
+  bit: "EXTENDED",
+  "bit varying": "EXTENDED",
   boolean: "PLAIN",
+  box: "PLAIN",
+  bpchar: "EXTENDED",
   bytea: "EXTENDED",
   character: "EXTENDED",
   "character varying": "EXTENDED",
+  cid: "PLAIN",
+  cidr: "MAIN",
+  circle: "PLAIN",
   date: "PLAIN",
   datemultirange: "EXTENDED",
   daterange: "EXTENDED",
   "double precision": "PLAIN",
+  gtsvector: "PLAIN",
+  inet: "MAIN",
+  int2vector: "PLAIN",
   int4multirange: "EXTENDED",
   int4range: "EXTENDED",
   int8multirange: "EXTENDED",
@@ -36,22 +50,60 @@ const builtinStorage: Readonly<Record<DataTypeName, Storage>> = {
   interval: "PLAIN",
   json: "EXTENDED",
   jsonb: "EXTENDED",
+  jsonpath: "EXTENDED",
+  line: "PLAIN",
+  lseg: "PLAIN",
+  macaddr: "PLAIN",
+  macaddr8: "PLAIN",
+  money: "PLAIN",
+  name: "PLAIN",
   numeric: "MAIN",
   nummultirange: "EXTENDED",
   numrange: "EXTENDED",
+  oid: "PLAIN",
+  oidvector: "PLAIN",
+  path: "EXTENDED",
+  pg_brin_bloom_summary: "EXTENDED",
+  pg_brin_minmax_multi_summary: "EXTENDED",
+  pg_dependencies: "EXTENDED",
+  pg_lsn: "PLAIN",
+  pg_mcv_list: "EXTENDED",
+  pg_ndistinct: "EXTENDED",
+  pg_node_tree: "EXTENDED",
+  pg_snapshot: "EXTENDED",
+  point: "PLAIN",
+  polygon: "EXTENDED",
   real: "PLAIN",
+  refcursor: "EXTENDED",
+  regclass: "PLAIN",
+  regcollation: "PLAIN",
+  regconfig: "PLAIN",
+  regdictionary: "PLAIN",
+  regnamespace: "PLAIN",
+  regoper: "PLAIN",
+  regoperator: "PLAIN",
+  regproc: "PLAIN",
+  regprocedure: "PLAIN",
+  regrole: "PLAIN",
+  regtype: "PLAIN",
   smallint: "PLAIN",
   text: "EXTENDED",
+  tid: "PLAIN",
   "timestamp without time zone": "PLAIN",
   "timestamp with time zone": "PLAIN",
   "time without time zone": "PLAIN",
   "time with time zone": "PLAIN",
   tsmultirange: "EXTENDED",
+  tsquery: "PLAIN",
   tsrange: "EXTENDED",
   tstzmultirange: "EXTENDED",
   tstzrange: "EXTENDED",
   tsvector: "EXTENDED",
+  txid_snapshot: "EXTENDED",
   uuid: "PLAIN",
+  xid: "PLAIN",
+  xid8: "PLAIN",
+  xml: "EXTENDED",
 };
 
 /**
@@ -69,9 +121,12 @@ export const typeStorage = (type: DataType): Storage | undefined => {
   if (type.schema !== undefined) {
     return extensionType(type.name)?.value.storage;
   }
+  // A system catalog row type is a composite type, as every composite type is `EXTENDED`.
   return Object.hasOwn(builtinStorage, type.name)
     ? builtinStorage[type.name as DataTypeName]
-    : undefined;
+    : isCatalogRowType(type.name)
+      ? "EXTENDED"
+      : undefined;
 };
 
 /** The type as `format_type_be` writes it in a message: qualified outside `public`, no modifiers. */

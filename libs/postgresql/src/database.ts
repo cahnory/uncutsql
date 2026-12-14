@@ -48,7 +48,12 @@ import type {
 import type { CommentOn } from "./codecs/comment.ts";
 import type { CreateExtension } from "./codecs/create-extension.ts";
 import type { AlterExtensionUpdate } from "./codecs/create-extension.ts";
-import type { CreateFunction } from "./codecs/create-function.ts";
+import { isColumnTypeReference } from "./codecs/create-function.ts";
+import type {
+  ColumnTypeReference,
+  CreateFunction,
+  FunctionType,
+} from "./codecs/create-function.ts";
 import type { CreateIndex, NamedCreateIndex } from "./codecs/create-index.ts";
 import type { CreateSchema } from "./codecs/create-schema.ts";
 import type { CreateSequence, SequenceOwnerName } from "./codecs/create-sequence.ts";
@@ -193,7 +198,7 @@ import {
   resolveDataStatement,
 } from "./model/data-resolution.ts";
 import type { DataFacts, DataStatement } from "./model/data-resolution.ts";
-import { toDataType } from "./model/data-type.ts";
+import { columnTypeMessage, fromDataType, toDataType } from "./model/data-type.ts";
 import type { DataType } from "./model/data-type.ts";
 import {
   unknownEnumValues,
@@ -679,11 +684,7 @@ const tableModel = (
           ? toDataType(element.type as TypeName)
           : Result.succeed<DataType>({ name: serialTypes[spelling] });
     if (Result.isFailure(dataType)) {
-      report(
-        "InvalidDataType",
-        `Column ${element.name}: ${dataType.failure.message}`,
-        element.name,
-      );
+      report("InvalidDataType", columnTypeMessage(element.name, dataType.failure), element.name);
     }
     const defined = definedEntries(Result.isSuccess(dataType) ? dataType.success : null, element);
     if ("refusal" in defined) {
@@ -1885,7 +1886,67 @@ const replay = (
           `Function ${label} is in schema ${identity.schema}, which no earlier CREATE SCHEMA declares; ${externalHint}`,
         );
       }
-      const { function: fn, problems } = functionModel(statement);
+      /** The column a `%TYPE` reference names, as PostgreSQL resolves it where the function is created. */
+      const columnTypeOf = (reference: ColumnTypeReference): TypeName => {
+        const written =
+          reference.schema === undefined
+            ? reference.table
+            : `${reference.schema}.${reference.table}`;
+        const where = relationIdentity(reference.schema, reference.table);
+        const table = relations.get(tableKey(where));
+        const problem =
+          table !== undefined
+            ? undefined
+            : views.has(tableKey(where))
+              ? ([
+                  "InvalidDataType",
+                  `%TYPE of a column of the view ${JSON.stringify(written)} is not modelled; reference a table column`,
+                ] as const)
+              : ([
+                  "UndeclaredTable",
+                  `relation ${JSON.stringify(written)} does not exist`,
+                ] as const);
+        const column = table?.columns.find((item) => item.name === reference.column);
+        if (problem === undefined && column === undefined) {
+          report(
+            identity,
+            "UndeclaredColumn",
+            `Function ${label}: column ${JSON.stringify(reference.column)} of relation ${JSON.stringify(reference.table)} does not exist`,
+          );
+        } else if (problem !== undefined) {
+          report(identity, problem[0], `Function ${label}: ${problem[1]}`);
+        }
+        const model = column === undefined ? undefined : fromDataType(column.dataType);
+        if (model === undefined || Result.isFailure(model)) {
+          // The problem is reported above; the placeholder keeps the signature checks going.
+          return { name: "text" };
+        }
+        return model.success;
+      };
+      const withColumnTypes = <T extends ColumnTypeReference | FunctionType>(type: T) =>
+        isColumnTypeReference(type) ? columnTypeOf(type) : type;
+      const resolved: CreateFunction = {
+        ...statement,
+        arguments: statement.arguments.map((argument) => ({
+          ...argument,
+          type: withColumnTypes(argument.type),
+        })),
+        ...(statement.returns === undefined
+          ? {}
+          : {
+              returns:
+                statement.returns.kind === "table"
+                  ? {
+                      ...statement.returns,
+                      columns: statement.returns.columns.map((column) => ({
+                        ...column,
+                        type: withColumnTypes(column.type),
+                      })),
+                    }
+                  : { ...statement.returns, type: withColumnTypes(statement.returns.type) },
+            }),
+      };
+      const { function: fn, problems } = functionModel(resolved);
       for (const problem of problems) {
         report(identity, problem.code, `Function ${label}: ${problem.message}`);
       }
@@ -3131,7 +3192,7 @@ const replay = (
         case "AlterColumnType": {
           const dataType = toDataType(action.type);
           if (Result.isFailure(dataType)) {
-            report(target, "InvalidDataType", `Column ${name}: ${dataType.failure.message}`, name);
+            report(target, "InvalidDataType", columnTypeMessage(name, dataType.failure), name);
             return;
           }
           if (action.collation !== undefined && nameTooLong(action.collation)) {

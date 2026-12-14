@@ -5,7 +5,9 @@ import { functionKey, schemaValueEqual } from "@uncutsql/core";
 import type { DatabaseFunction, SchemaValue } from "@uncutsql/core";
 import { isRecord } from "@uncutsql/core/utils";
 
+import { isColumnTypeReference } from "../codecs/create-function.ts";
 import type {
+  ColumnTypeReference,
   CreateFunction,
   FunctionArgument,
   FunctionOption,
@@ -212,7 +214,18 @@ export const dollarTagFor = (body: string): string => {
  * The type value of the model: the column `dataType` shape without modifiers. An extension type
  * keeps its schema (ADR 0026 Decision 3).
  */
-const typeValue = (type: FunctionType, problems: FunctionProblem[]): Properties => {
+const typeValue = (
+  type: ColumnTypeReference | FunctionType,
+  problems: FunctionProblem[],
+): Properties => {
+  if (isColumnTypeReference(type)) {
+    // `database.ts` resolves a `%TYPE` reference before the model is built.
+    problems.push({
+      code: "InvalidDataType",
+      message: `the type of ${type.table}.${type.column}%TYPE is not resolved here`,
+    });
+    return { name: type.column };
+  }
   if (isSpecialType(type)) {
     return { name: type.name };
   }

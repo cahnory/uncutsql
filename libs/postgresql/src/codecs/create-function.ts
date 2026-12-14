@@ -1,11 +1,12 @@
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
 
-import { encodeError, located, make, parseError, read } from "@uncutsql/codec";
+import { attempt, encodeError, expect, located, make, parseError, read } from "@uncutsql/codec";
 import type { Codec, Cursor, EncodeError, ParseError, Read } from "@uncutsql/codec";
 import { lowercaseAscii } from "@uncutsql/core/utils";
 
 import { scanWord } from "../lexer/identifier.ts";
 import type { FunctionBody } from "../lexer/strings.ts";
+import { pseudoTypes } from "./builtin-type-names.ts";
 import {
   closeParen,
   comma,
@@ -22,12 +23,38 @@ import {
 import type { Reader } from "./create-table/clauses.ts";
 import { rejectAt, tokenStart } from "./expression/members.ts";
 import type { Expression } from "./expression/types.ts";
-import { functionBodyValue, keyword, numberValue, operator, stringValue } from "./lexical.ts";
+import {
+  functionBodyValue,
+  identifier,
+  keyword,
+  numberValue,
+  operator,
+  punctuation,
+  stringValue,
+} from "./lexical.ts";
 import type { PostgresNames } from "./lexical.ts";
 import { isUserTypeName } from "./type-name.ts";
 import type { TypeName } from "./type-name.ts";
 
-/** A result type: a built-in type, or `void`, `trigger` or `record`. */
+/**
+ * `[schema.]table.column%TYPE`: the type of a column, resolved where the function is created (ADR
+ * 0057 Decision 4.3). PostgreSQL 18 takes no array brackets after it.
+ */
+export interface ColumnTypeReference {
+  readonly _tag: "ColumnTypeReference";
+  readonly column: string;
+  readonly schema?: string;
+  readonly table: string;
+}
+
+/** Whether `type` is a `%TYPE` reference. */
+export const isColumnTypeReference = (type: object): type is ColumnTypeReference =>
+  (type as { readonly _tag?: unknown })._tag === "ColumnTypeReference";
+
+/** A parameter type: a type name, or a `%TYPE` reference. */
+export type ParameterType = ColumnTypeReference | TypeName;
+
+/** A result type: a built-in type, or `void`, `trigger` or `record`, or a `%TYPE` reference. */
 export type FunctionType = TypeName | { readonly name: "record" | "trigger" | "void" };
 
 /** The mode words of an argument, as written. */
@@ -38,17 +65,17 @@ export interface FunctionArgument {
   readonly default?: { readonly expression: Expression; readonly operator: "=" | "DEFAULT" };
   readonly mode?: FunctionArgumentMode;
   readonly name?: string;
-  readonly type: TypeName;
+  readonly type: ParameterType;
 }
 
 /** `RETURNS type`, `RETURNS SETOF type` or `RETURNS TABLE (column type, …)`. */
 export type FunctionResult =
-  | { readonly kind: "setof"; readonly type: FunctionType }
+  | { readonly kind: "setof"; readonly type: FunctionType | ColumnTypeReference }
   | {
-      readonly columns: readonly { readonly name: string; readonly type: TypeName }[];
+      readonly columns: readonly { readonly name: string; readonly type: ParameterType }[];
       readonly kind: "table";
     }
-  | { readonly kind: "type"; readonly type: FunctionType };
+  | { readonly kind: "type"; readonly type: FunctionType | ColumnTypeReference };
 
 /** A `search_path` value as written: a name or a string constant. */
 export interface FunctionSearchPathValue {
@@ -150,33 +177,12 @@ const rejectedOptions: readonly (readonly [Codec<void>, string])[] = [
   [keyword("RETURN"), "RETURN expression bodies"],
 ];
 
-/** Pseudo-types and polymorphic types, rejected by name. */
-const pseudoTypes: ReadonlySet<string> = new Set([
-  "any",
-  "anyarray",
-  "anycompatible",
-  "anycompatiblearray",
-  "anycompatiblemultirange",
-  "anycompatiblenonarray",
-  "anycompatiblerange",
-  "anyelement",
-  "anyenum",
-  "anymultirange",
-  "anynonarray",
-  "anyrange",
-  "cstring",
-  "event_trigger",
-  "fdw_handler",
-  "index_am_handler",
-  "internal",
-  "language_handler",
-  "pg_ddl_command",
-  "table_am_handler",
-  "tsm_handler",
-  "unknown",
-]);
-
 const specialTypes: ReadonlySet<string> = new Set(["record", "trigger", "void"]);
+
+/** Pseudo-types and polymorphic types, rejected by name in a signature (schema objects roadmap). */
+const rejectedPseudoTypes: ReadonlySet<string> = new Set(
+  pseudoTypes.filter((name) => !specialTypes.has(name)),
+);
 
 /** The expected-text of a rejection of a form that is not supported yet. */
 const notYet = (what: string): string => `supported syntax (${what} is not supported yet)`;
@@ -186,6 +192,64 @@ type Position = "argument" | "result" | "setof";
 /** Whether `type` is `record`, `trigger` or `void`, and not a user type of that name. */
 export const isSpecialType = (type: FunctionType | undefined): boolean =>
   type !== undefined && !isUserTypeName(type) && specialTypes.has(type.name);
+
+const percent = operator("%");
+const typeWord = keyword("TYPE");
+const dotToken = punctuation(".");
+
+/**
+ * `name.name[.name]%TYPE`, or `undefined` when the text is no such reference. PostgreSQL counts
+ * the dotted names: a database-qualified name is refused there unless it is the current one, and
+ * the model does not know the database.
+ */
+const decodeColumnReference = (
+  names: PostgresNames,
+  cursor: Cursor,
+): Effect.Effect<Read<ColumnTypeReference> | undefined, ParseError> =>
+  Effect.gen(function* () {
+    const first = yield* attempt(names.typeFunctionName, cursor);
+    if (first === undefined) {
+      return undefined;
+    }
+    const parts = [first.value];
+    let next = first.next;
+    while (true) {
+      const separator = yield* attempt(dotToken, next);
+      if (separator === undefined) {
+        break;
+      }
+      const part = yield* expect(names.columnLabel, separator.next);
+      parts.push(part.value);
+      next = part.next;
+    }
+    const sign = yield* attempt(percent, next);
+    if (sign === undefined) {
+      return undefined;
+    }
+    // `type_function_name attrs '%' TYPE`: at least one dotted name before the sign.
+    if (parts.length < 2) {
+      return yield* rejectAt(yield* tokenStart(next), "table.column before %TYPE");
+    }
+    const typeKeyword = yield* expect(typeWord, sign.next);
+    if (parts.length > 3) {
+      return yield* rejectAt(
+        yield* tokenStart(cursor),
+        parts.length === 4
+          ? "cross-database references are not implemented"
+          : "improper %TYPE reference (too many dotted names)",
+      );
+    }
+    const [schema, table, column] = parts.length === 3 ? parts : [undefined, ...parts];
+    return read<ColumnTypeReference>(
+      {
+        _tag: "ColumnTypeReference",
+        column: column!,
+        ...(schema === undefined ? {} : { schema }),
+        table: table!,
+      },
+      typeKeyword.next,
+    );
+  });
 
 /**
  * A function type. `void`, `trigger` and `record` are results only, and `record` only after
@@ -202,7 +266,7 @@ export const functionType = (base: Codec<TypeName>, position: Position): Codec<F
           end === undefined || at.source[end] === "."
             ? undefined
             : lowercaseAscii(at.source.slice(at.offset, end));
-        if (word !== undefined && pseudoTypes.has(word)) {
+        if (word !== undefined && rejectedPseudoTypes.has(word)) {
           return yield* rejectAt(at, notYet(`the pseudo-type ${word}`));
         }
         if (word !== undefined && specialTypes.has(word)) {
@@ -222,6 +286,34 @@ export const functionType = (base: Codec<TypeName>, position: Position): Codec<F
         : base.encode(value as TypeName),
   });
 
+/** `functionType`, or the type of a column (`table.column%TYPE`) as `CREATE FUNCTION` reads it. */
+const createFunctionType = (
+  base: Codec<TypeName>,
+  position: Position,
+  names: PostgresNames,
+): Codec<ColumnTypeReference | FunctionType> => {
+  const plain = functionType(base, position);
+  return make<ColumnTypeReference | FunctionType>({
+    decode: (cursor) =>
+      Effect.gen(function* () {
+        const reference = yield* decodeColumnReference(names, cursor);
+        return reference ?? (yield* plain.decode(cursor));
+      }),
+    encode: (value) =>
+      value !== null && typeof value === "object" && isColumnTypeReference(value)
+        ? Effect.gen(function* () {
+            const parts: string[] = [];
+            for (const part of [value.schema, value.table, value.column]) {
+              if (part !== undefined) {
+                parts.push(yield* identifier.encode(part));
+              }
+            }
+            return `${parts.join(".")}%TYPE`;
+          })
+        : plain.encode(value),
+  });
+};
+
 /** The committed failure where no type name starts. */
 export const missingType = (state: Reader): Effect.Effect<never, ParseError> =>
   Effect.flatMap(tokenStart(state.cursor), (at) => rejectAt(at, "type name"));
@@ -229,13 +321,16 @@ export const missingType = (state: Reader): Effect.Effect<never, ParseError> =>
 /** The second word of the built-in spellings whose first word could also name an argument. */
 const continuations: Readonly<Record<string, readonly string[]>> = {
   bit: ["varying"],
+  char: ["varying"],
   character: ["varying"],
+  interval: ["day", "hour", "minute", "month", "second", "year"],
+  nchar: ["varying"],
   time: ["without"],
   timestamp: ["without"],
 };
 
 /** Whether `name type` is really one built-in spelling, such as `character varying`. */
-const continuesType = (name: string, type: FunctionType): boolean =>
+const continuesType = (name: string, type: object): boolean =>
   isUserTypeName(type) &&
   type.schema === undefined &&
   Object.hasOwn(continuations, name) &&
@@ -245,15 +340,22 @@ const continuesType = (name: string, type: FunctionType): boolean =>
  * `[name] type` of an argument. `name type` is tried first, then the type alone:
  * `double precision` is not a name and a type.
  */
-export const readArgument = (
+export const readArgument = <T extends object>(
   state: Reader,
   names: PostgresNames,
-  argumentType: Codec<FunctionType>,
-): Effect.Effect<{ readonly name?: string; readonly type: TypeName }, ParseError> =>
+  argumentType: Codec<T>,
+): Effect.Effect<{ readonly name?: string; readonly type: T }, ParseError> =>
   Effect.gen(function* () {
     const probe: Reader = { cursor: state.cursor, nodes: [] };
     const argumentName = yield* take(probe, names.columnId);
-    const namedType = argumentName === undefined ? undefined : yield* take(probe, argumentType);
+    // `bit varying(8)` reads `varying(8)` as a type after the name `bit`, which fails committed.
+    const named =
+      argumentName === undefined
+        ? undefined
+        : Object.hasOwn(continuations, argumentName.value)
+          ? yield* Effect.result(take(probe, argumentType))
+          : Result.succeed(yield* take(probe, argumentType));
+    const namedType = named !== undefined && Result.isSuccess(named) ? named.success : undefined;
     if (
       argumentName !== undefined &&
       namedType !== undefined &&
@@ -261,10 +363,10 @@ export const readArgument = (
     ) {
       state.cursor = probe.cursor;
       state.nodes.push(...probe.nodes);
-      return { name: argumentName.value, type: namedType.value as TypeName };
+      return { name: argumentName.value, type: namedType.value };
     }
     const found = yield* take(state, argumentType);
-    return found === undefined ? yield* missingType(state) : { type: found.value as TypeName };
+    return found === undefined ? yield* missingType(state) : { type: found.value };
   });
 
 const isOutput = (argument: FunctionArgument): boolean =>
@@ -290,15 +392,15 @@ export const createFunctionRule = ({
   names,
   typeName,
 }: CreateFunctionRules): Codec<CreateFunction> => {
-  const argumentType = functionType(typeName, "argument");
-  const resultType = functionType(typeName, "result");
-  const setofType = functionType(typeName, "setof");
+  const argumentType = createFunctionType(typeName, "argument", names);
+  const resultType = createFunctionType(typeName, "result", names);
+  const setofType = createFunctionType(typeName, "setof", names);
 
   /** `type` of a result or a column. */
   const required = (
     state: Reader,
-    codec: Codec<FunctionType>,
-  ): Effect.Effect<FunctionType, ParseError> =>
+    codec: Codec<ColumnTypeReference | FunctionType>,
+  ): Effect.Effect<ColumnTypeReference | FunctionType, ParseError> =>
     Effect.gen(function* () {
       const found = yield* take(state, codec);
       return found === undefined ? yield* missingType(state) : found.value;
@@ -352,11 +454,11 @@ export const createFunctionRule = ({
       }
       if ((yield* take(state, words.table)) !== undefined) {
         yield* need(state, openParen);
-        const columns: { name: string; type: TypeName }[] = [];
+        const columns: { name: string; type: ParameterType }[] = [];
         do {
           const name = yield* need(state, names.columnId);
           const type = yield* required(state, argumentType);
-          columns.push({ name, type: type as TypeName });
+          columns.push({ name, type: type as ParameterType });
         } while ((yield* take(state, comma)) !== undefined);
         yield* need(state, closeParen);
         return { columns, kind: "table" as const };
@@ -476,7 +578,10 @@ export const createFunctionRule = ({
       return undefined;
     });
 
-  const encodeType = (type: FunctionType, codec: Codec<FunctionType>) => codec.encode(type);
+  const encodeType = (
+    type: ColumnTypeReference | FunctionType,
+    codec: Codec<ColumnTypeReference | FunctionType>,
+  ) => codec.encode(type);
 
   const encodeArgument = (value: FunctionArgument): Effect.Effect<string, EncodeError> =>
     Effect.gen(function* () {
@@ -646,7 +751,9 @@ export const createFunctionRule = ({
             return yield* rejectAt(cursor, "AS (a function needs a body)");
           }
           const written =
-            returns?.kind === "type" && !isUserTypeName(returns.type)
+            returns?.kind === "type" &&
+            !isUserTypeName(returns.type) &&
+            !isColumnTypeReference(returns.type)
               ? returns.type.name
               : undefined;
           if (written === "record" && !hasOutput) {

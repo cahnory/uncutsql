@@ -24,6 +24,9 @@ import {
   extensionOperatorClass,
   extensionType,
   identitySequenceName,
+  intervalFullPrecision,
+  intervalRanges,
+  isBuiltinTypeName,
   isOperatorClassOf,
 } from "@uncutsql/postgresql";
 import type { DataType, DataTypeName, IndexMethod } from "@uncutsql/postgresql";
@@ -192,7 +195,8 @@ const queries = (scope: readonly string[]) => ({
       nn.connoinherit AS "notNullNoInherit", nn.coninhcount AS "notNullInherited",
       nn.conislocal AS "notNullLocal", nn.conname AS "notNullName", a.attinhcount AS "inheritCount", a.attislocal AS "isLocal",
       a.attidentity AS identity, a.attgenerated AS generated,
-      d.oid IS NOT NULL AS "hasDefault", co.collname AS collation,
+      d.oid IS NOT NULL AS "hasDefault",
+      CASE WHEN a.attcollation = ty.typcollation THEN NULL ELSE co.collname END AS collation,
       CASE WHEN d.oid IS NULL THEN NULL ELSE pg_get_expr(d.adbin, d.adrelid) END AS "defaultText",
       -- ADR 0022 Decision 6: the sequences a default reads come from its pg_attrdef dependencies.
       (SELECT count(*) FROM pg_depend dep JOIN pg_class sc ON sc.oid = dep.refobjid
@@ -826,45 +830,13 @@ const refuseComment = (row: Row): RefusalError => {
 // ---------------------------------------------------------------------------
 // Types.
 
-/** The closed type list of ADR 0003 Decision 3, as `format_type` writes it. */
-const typeNames: Readonly<Record<DataTypeName, true>> = {
-  bigint: true,
-  boolean: true,
-  bytea: true,
-  character: true,
-  "character varying": true,
-  date: true,
-  datemultirange: true,
-  daterange: true,
-  "double precision": true,
-  int4multirange: true,
-  int4range: true,
-  int8multirange: true,
-  int8range: true,
-  integer: true,
-  interval: true,
-  json: true,
-  jsonb: true,
-  numeric: true,
-  nummultirange: true,
-  numrange: true,
-  real: true,
-  smallint: true,
-  text: true,
-  "timestamp without time zone": true,
-  "timestamp with time zone": true,
-  "time without time zone": true,
-  "time with time zone": true,
-  tsmultirange: true,
-  tsrange: true,
-  tstzmultirange: true,
-  tstzrange: true,
-  tsvector: true,
-  uuid: true,
-};
-
 const formattedType =
-  /^([a-z][a-z0-9]*(?: [a-z]+)*?)(?:\((\d+)(?:,(\d+))?\))?((?: with| without) time zone)?$/;
+  /^("char"|"bit"|[a-z][a-z0-9_]*(?: [a-z]+)*?)(?:\((-?\d+)(?:,(-?\d+))?\))?((?: with| without) time zone)?$/;
+
+/** The field range of `format_type`'s `interval day to second`, by its PostgreSQL mask. */
+const intervalMasks: ReadonlyMap<string, number> = new Map(
+  Object.entries(intervalRanges).map(([mask, range]) => [`interval ${range}`, Number(mask)]),
+);
 
 /**
  * The canonical data type of a `format_type` result and `attndims`, or `undefined` outside the
@@ -877,13 +849,18 @@ const parseFormatType = (formatted: string, dimensions: number): DataType | unde
     return undefined;
   }
   const name = `${match[1]}${match[4] ?? ""}`;
-  if (!Object.hasOwn(typeNames, name)) {
+  const mask = intervalMasks.get(name);
+  // `interval day to second(3)`: the fields are a modifier, the parenthesis is the precision.
+  const modifiers =
+    mask === undefined
+      ? [match[2], match[3]].filter((item) => item !== undefined).map(Number)
+      : [mask, match[2] === undefined ? intervalFullPrecision : Number(match[2])];
+  if (name === "float" || !isBuiltinTypeName({ name: mask === undefined ? name : "interval" })) {
     return undefined;
   }
-  const modifiers = [match[2], match[3]].filter((item) => item !== undefined).map(Number);
   const count = array ? Math.max(dimensions, 1) : 0;
   return {
-    name: name as DataTypeName,
+    name: (mask === undefined ? name : "interval") as DataTypeName,
     ...(modifiers.length ? { modifiers } : {}),
     ...(count > 0 ? { dimensions: count } : {}),
   };

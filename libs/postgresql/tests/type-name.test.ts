@@ -124,6 +124,106 @@ const spellings: readonly (readonly [string, DataType])[] = [
   ["timestamptz(6)", { modifiers: [6], name: "timestamp with time zone" }],
   ["interval", { name: "interval" }],
   ["interval(4)", { modifiers: [4], name: "interval" }],
+  ["numeric(2, -3)", { modifiers: [2, -3], name: "numeric" }],
+  ["decimal(10,-1000)", { modifiers: [10, -1000], name: "numeric" }],
+  ["dec", { name: "numeric" }],
+  ["dec(10, 2)", { modifiers: [10, 2], name: "numeric" }],
+  ["char varying(10)", { modifiers: [10], name: "character varying" }],
+  ["char varying", { name: "character varying" }],
+  ["national character(10)", { modifiers: [10], name: "character" }],
+  ["national character varying(10)", { modifiers: [10], name: "character varying" }],
+  ["national char varying(10)", { modifiers: [10], name: "character varying" }],
+  ["nchar(10)", { modifiers: [10], name: "character" }],
+  ["nchar", { modifiers: [1], name: "character" }],
+  ["nchar varying(10)", { modifiers: [10], name: "character varying" }],
+  ["bpchar", { name: "bpchar" }],
+  ["pg_catalog.bpchar", { name: "bpchar" }],
+  ["pg_catalog.bpchar(3)", { modifiers: [3], name: "character" }],
+  ['"char"', { name: '"char"' }],
+  ['pg_catalog."char"', { name: '"char"' }],
+  ["pg_catalog.char", { name: '"char"' }],
+  ["name", { name: "name" }],
+  ["money", { name: "money" }],
+  ["bit", { modifiers: [1], name: "bit" }],
+  ["bit(8)", { modifiers: [8], name: "bit" }],
+  ["pg_catalog.bit", { name: '"bit"' }],
+  ['"bit"', { name: '"bit"' }],
+  ["bit varying", { name: "bit varying" }],
+  ["bit varying(8)", { modifiers: [8], name: "bit varying" }],
+  ["varbit", { name: "bit varying" }],
+  ["varbit(8)", { modifiers: [8], name: "bit varying" }],
+  ["interval year", { modifiers: [4, 65535], name: "interval" }],
+  ["interval month", { modifiers: [2, 65535], name: "interval" }],
+  ["interval day", { modifiers: [8, 65535], name: "interval" }],
+  ["interval hour", { modifiers: [1024, 65535], name: "interval" }],
+  ["interval minute", { modifiers: [2048, 65535], name: "interval" }],
+  ["interval second", { modifiers: [4096, 65535], name: "interval" }],
+  ["interval second(3)", { modifiers: [4096, 3], name: "interval" }],
+  ["interval year to month", { modifiers: [6, 65535], name: "interval" }],
+  ["interval day to hour", { modifiers: [1032, 65535], name: "interval" }],
+  ["interval day to minute", { modifiers: [3080, 65535], name: "interval" }],
+  ["interval day to second", { modifiers: [7176, 65535], name: "interval" }],
+  ["interval day to second(0)", { modifiers: [7176, 0], name: "interval" }],
+  ["interval hour to minute", { modifiers: [3072, 65535], name: "interval" }],
+  ["interval hour to second(6)", { modifiers: [7168, 6], name: "interval" }],
+  ["interval minute to second(3)", { modifiers: [6144, 3], name: "interval" }],
+  ["pg_catalog.interval", { name: "interval" }],
+  ...[
+    "point",
+    "line",
+    "lseg",
+    "box",
+    "path",
+    "polygon",
+    "circle",
+    "inet",
+    "cidr",
+    "macaddr",
+    "macaddr8",
+    "tsquery",
+    "xml",
+    "jsonpath",
+    "oid",
+    "regclass",
+    "regcollation",
+    "regconfig",
+    "regdictionary",
+    "regnamespace",
+    "regoper",
+    "regoperator",
+    "regproc",
+    "regprocedure",
+    "regrole",
+    "regtype",
+    "xid",
+    "xid8",
+    "cid",
+    "tid",
+    "pg_lsn",
+    "pg_snapshot",
+    "txid_snapshot",
+    "aclitem",
+    "gtsvector",
+    "int2vector",
+    "oidvector",
+    "pg_node_tree",
+    "pg_ndistinct",
+    "pg_dependencies",
+    "pg_mcv_list",
+    "pg_brin_bloom_summary",
+    "pg_brin_minmax_multi_summary",
+    "refcursor",
+    "pg_class",
+    "pg_stat_activity",
+  ].map((name): readonly [string, DataType] => [name, { name } as DataType]),
+  ["pg_catalog.int4", { name: "integer" }],
+  ["pg_catalog.varchar(10)", { modifiers: [10], name: "character varying" }],
+  ["pg_catalog.timestamptz(3)", { modifiers: [3], name: "timestamp with time zone" }],
+  ["pg_catalog.numeric(10, -2)", { modifiers: [10, -2], name: "numeric" }],
+  ['"int8"', { name: "bigint" }],
+  ['"timestamptz"', { name: "timestamp with time zone" }],
+  ['"varchar"(5)', { modifiers: [5], name: "character varying" }],
+  ['"oid"', { name: "oid" }],
   ...[
     "int4range",
     "int8range",
@@ -154,6 +254,14 @@ const arrays: readonly (readonly [string, DataType])[] = [
   ["double precision ARRAY", { dimensions: 1, name: "double precision" }],
   ["int4range[]", { dimensions: 1, name: "int4range" }],
   ["tsvector[2]", { dimensions: 1, name: "tsvector" }],
+  ["pg_catalog.int4[]", { dimensions: 1, name: "integer" }],
+  ["_int4", { dimensions: 1, name: "integer" }],
+  ["pg_catalog._text", { dimensions: 1, name: "text" }],
+  ["interval day to second(3)[]", { dimensions: 1, modifiers: [7176, 3], name: "interval" }],
+  ["bit(3)[2]", { dimensions: 1, modifiers: [3], name: "bit" }],
+  ["inet ARRAY", { dimensions: 1, name: "inet" }],
+  ['"char"[]', { dimensions: 1, name: '"char"' }],
+  ["national character varying(4)[]", { dimensions: 1, modifiers: [4], name: "character varying" }],
 ];
 
 const accepted = [...spellings, ...arrays];
@@ -161,7 +269,9 @@ const accepted = [...spellings, ...arrays];
 test("every accepted spelling maps to its canonical model value", () => {
   for (const [source, expected] of accepted) {
     assert.deepEqual(model(source), expected, source);
-    assert.deepEqual(model(source.toUpperCase()), expected, source.toUpperCase());
+    if (!source.includes('"')) {
+      assert.deepEqual(model(source.toUpperCase()), expected, source.toUpperCase());
+    }
   }
 });
 
@@ -259,24 +369,98 @@ test("the type ends where the next token is not part of it", () => {
   }
 });
 
-test("out-of-scope built-in names are committed errors", () => {
-  for (const source of [
-    "money",
-    "inet",
-    "cidr",
-    "point",
-    "polygon",
-    "bit",
-    "varbit",
-    "tsquery",
-    "xml",
-    "oid",
-    "regclass",
+test("pseudo-types read as type names that the model refuses as column types", () => {
+  for (const name of [
+    "record",
+    "cstring",
+    "internal",
+    "anyelement",
+    "void",
+    "trigger",
+    "unknown",
   ]) {
-    const error = failure(source);
-    assert.ok(error.committed, source);
-    assert.match(error.expected.join(), /not supported/, source);
+    assert.deepEqual(decode(name), { name });
+    assert.equal(encode({ name } as TypeName), name.toUpperCase());
+    const refused = toDataType(decode(name));
+    assert.ok(Result.isFailure(refused), name);
+    assert.equal(refused.failure.pseudo, name);
   }
+  assert.deepEqual(decode("record[]"), { dimensions: [{}], name: "record" });
+  const array = toDataType(decode("record[]"));
+  assert.ok(Result.isFailure(array));
+  assert.equal(array.failure.pseudo, "record[]");
+  // `_cstring` is a base type: PostgreSQL names the element that it refuses.
+  const cstrings = toDataType(decode("cstring[]"));
+  assert.ok(Result.isFailure(cstrings));
+  assert.equal(cstrings.failure.pseudo, "cstring");
+  // Most pseudo-types have no array type.
+  assert.ok(failure("anyelement[]").committed);
+  assert.ok(failure("void[]").committed);
+  assert.ok(failure("pg_node_tree[]").committed);
+  assert.ok(failure("_pg_node_tree").committed);
+  // `any` is reserved: only the quoted spelling is the type.
+  assert.deepEqual(decode('"any"'), { name: "any" });
+  assert.equal(encode({ name: "any" } as TypeName), '"any"');
+  failure("any");
+  assert.ok(failure("record(3)").committed);
+});
+
+test("interval fields as modifiers and their canonical print", () => {
+  for (const [source, text] of [
+    ["interval year", "INTERVAL YEAR"],
+    ["interval day to second(3)", "INTERVAL DAY TO SECOND(3)"],
+    ["interval second", "INTERVAL SECOND"],
+    ["interval(3)", "INTERVAL(3)"],
+    ["interval", "INTERVAL"],
+    ["pg_catalog.interval", "INTERVAL"],
+  ] as const) {
+    assert.equal(encode(decode(source)), text, source);
+  }
+  assert.deepEqual(model("interval day to second(3)"), { modifiers: [7176, 3], name: "interval" });
+  assert.match(
+    modelError("interval second(7)"),
+    /precision for type interval must be between 0 and 6/,
+  );
+  assert.equal(
+    toDataType({ modifiers: [8, 3], name: "interval" }).pipe(Result.isFailure),
+    true,
+    "a precision needs seconds",
+  );
+  assert.equal(
+    toDataType({ modifiers: [5, 65535], name: "interval" }).pipe(Result.isFailure),
+    true,
+  );
+  assert.equal(encodeFails({ modifiers: [8, 3], name: "interval" }), true);
+  assert.equal(encodeFails({ modifiers: [5, 65535], name: "interval" }), true);
+  assert.equal(encodeFails({ modifiers: [1, 2, 3], name: "interval" }), true);
+});
+
+test("numeric reads a negative scale and bounds it as PostgreSQL 18 does", () => {
+  assert.equal(encode(decode("numeric(2, -3)")), "NUMERIC(2, -3)");
+  assert.match(
+    modelError("numeric(5, -1001)"),
+    /NUMERIC scale -1001 must be between -1000 and 1000/,
+  );
+  assert.match(modelError("numeric(5, 1001)"), /NUMERIC scale 1001 must be between -1000 and 1000/);
+  assert.equal(failure("numeric(-2)").committed, true);
+  assert.equal(failure("numeric(2, - 3 - 1)").committed, true);
+  assert.equal(encodeFails({ modifiers: [-2, 1], name: "numeric" }), true);
+});
+
+test("bit lengths are bounded as PostgreSQL bounds them", () => {
+  assert.match(modelError("bit(0)"), /length for type bit must be at least 1/);
+  assert.match(modelError("bit(83886081)"), /length for type bit cannot exceed 83886080/);
+  assert.match(modelError("varbit(0)"), /length for type varbit must be at least 1/);
+  assert.match(
+    modelError("bit varying(83886081)"),
+    /length for type varbit cannot exceed 83886080/,
+  );
+  assert.deepEqual(model("bit(83886080)"), { modifiers: [83886080], name: "bit" });
+  // The word `bit` alone is `bit(1)`; only the qualified or quoted spelling has no length.
+  assert.deepEqual(decode("bit"), { name: "bit" });
+  assert.equal(encode(decode("bit")), "BIT");
+  assert.equal(encode(decode("pg_catalog.bit")), "pg_catalog.bit");
+  assert.equal(encode(decode('"bit"')), "pg_catalog.bit");
 });
 
 test("serial names are committed errors outside a CREATE TABLE column type", () => {
@@ -332,7 +516,11 @@ test("user type names take no modifiers and have at most two parts", () => {
     ["status(3)", 6, "type name (user type names take no modifiers)"],
     ["public.status (3)", 14, "type name (user type names take no modifiers)"],
     ["a.b.c", 3, "type name (a three-part type name is not supported yet)"],
-    ["t%ROWTYPE", 1, "type name (%TYPE and %ROWTYPE are not supported yet)"],
+    [
+      "t%ROWTYPE",
+      1,
+      "type name (%TYPE is only read in CREATE FUNCTION parameter and result types)",
+    ],
   ] as const) {
     const error = failure(source);
     assert.ok(error.committed, source);
@@ -341,31 +529,43 @@ test("user type names take no modifiers and have at most two parts", () => {
 });
 
 test("built-in names do not read as user types", () => {
-  for (const [source, offset, expected] of [
-    ["inet", 0, "built-in type name (type inet is not supported yet)"],
-    ["money[]", 0, "built-in type name (type money is not supported yet)"],
-    ["_int4", 0, "built-in type name (type _int4 is not supported yet)"],
-    ["tsquery", 0, "built-in type name (type tsquery is not supported yet)"],
-    ['"tsquery"', 0, "built-in type name (type tsquery is not supported yet)"],
-    ['"char"', 0, "built-in type name (type char is not supported yet)"],
-    ["pg_catalog.int4", 0, "built-in type name (type pg_catalog.int4 is not supported yet)"],
-  ] as const) {
+  for (const source of ["pg_catalog.integer", "pg_catalog.nothing", "pg_catalog.float"]) {
     const error = failure(source);
     assert.ok(error.committed, source);
-    assert.deepEqual([error.offset, error.expected], [offset, [expected]], source);
+    assert.match(error.expected.join(), /does not exist/, source);
   }
-  for (const source of ['"int4"', '"citext"', '"serial"', 'public."citext"']) {
+  for (const source of ['"citext"', '"serial"', 'public."citext"']) {
     const error = failure(source);
     assert.ok(error.committed, source);
     assert.match(error.expected.join(), /quoted spelling/, source);
   }
+  // A quoted name that is no `pg_type` name is a user type, as `"integer"` always was.
+  assert.deepEqual(decode('"integer"'), { name: "integer", userDefined: true });
+  for (const value of [
+    { name: "inet", userDefined: true },
+    { name: "pg_class", userDefined: true },
+  ]) {
+    assert.ok(encodeFails(value), JSON.stringify(value));
+  }
 });
 
-test("interval fields and malformed modifiers are rejected", () => {
+test("malformed interval fields and modifiers are rejected", () => {
   for (const source of [
-    "interval year",
-    "interval day to second",
-    "interval(3) second",
+    "interval year to day",
+    "interval month to year",
+    "interval second to minute",
+    "interval year(3)",
+    "interval day to hour(3)",
+    "interval day to",
+    "pg_catalog.interval(3)",
+    "_int4[]",
+    "pg_catalog._text[]",
+    "bit(1, 2)",
+    "national",
+    "national int",
+    "inet(3)",
+    "pg_class(1)",
+    "bpchar(1, 2)",
     "int(4)",
     "text(10)",
     "double precision(3)",
@@ -375,7 +575,6 @@ test("interval fields and malformed modifiers are rejected", () => {
     "varchar(1.5)",
     "varchar()",
     "varchar(10",
-    "bpchar",
     "double",
     "timestamp without zone",
     "timestamp with time",
@@ -387,8 +586,13 @@ test("interval fields and malformed modifiers are rejected", () => {
   }
 });
 
-test("partial or unsupported multi-word spellings are not read whole", () => {
-  for (const source of ["char varying(3)", "national character", "int2vector"]) {
+test("a spelling that is only the start of a longer one is not read whole", () => {
+  for (const source of [
+    "character(3) varying",
+    "bit(3) varying",
+    "interval(2) hour",
+    "interval(3) second",
+  ]) {
     failure(source);
   }
 });

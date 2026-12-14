@@ -206,11 +206,12 @@ native("unsupported external objects are reported with their dependents", () =>
       CREATE SEQUENCE auth.ids;
       CREATE DOMAIN auth.positive AS integer CHECK (VALUE > 0);
       CREATE TYPE auth.pair AS (a integer, b integer);
-      CREATE TABLE auth.hosts (id integer, address inet);
+      CREATE DOMAIN auth.addr AS integer;
+      CREATE TABLE auth.hosts (id integer, address auth.addr);
       CREATE MATERIALIZED VIEW auth.totals AS SELECT 1 AS n;
       CREATE FUNCTION auth.defaulted(a integer DEFAULT 1) RETURNS integer LANGUAGE sql AS 'SELECT a';
       CREATE FUNCTION auth.out(OUT a integer) LANGUAGE sql AS 'SELECT 1';
-      CREATE FUNCTION auth.address(a inet) RETURNS integer LANGUAGE sql AS 'SELECT 1';
+      CREATE FUNCTION auth.address(a auth.addr) RETURNS integer LANGUAGE sql AS 'SELECT 1';
       CREATE AGGREGATE auth.total(integer) (SFUNC = int4pl, STYPE = integer);
       CREATE VIEW public.next AS SELECT nextval('auth.ids') AS id;
       CREATE TABLE public.checked (n integer CHECK (n::auth.positive > 0));
@@ -223,15 +224,15 @@ native("unsupported external objects are reported with their dependents", () =>
       CREATE TABLE public.defaults (n integer DEFAULT auth.defaulted(2));
       CREATE INDEX defaults_n ON public.defaults (n);
       CREATE VIEW public.outs AS SELECT auth.out() AS a;
-      CREATE VIEW public.reached AS SELECT auth.address('::1') AS a;
+      CREATE VIEW public.reached AS SELECT auth.address(1) AS a;
       CREATE VIEW public.summed AS SELECT auth.total(1) AS a;
       CREATE FUNCTION public.call(a integer DEFAULT auth.defaulted()) RETURNS integer
         LANGUAGE sql AS 'SELECT a'`);
     const { externals, lines } = await extract(client);
     assert.deepEqual(lines, [
-      "unsupported external function auth.address (with argument type inet)",
+      "unsupported external type auth.addr",
+      "unsupported external function auth.address (with argument type auth.addr)",
       "unsupported external function auth.defaulted (with argument defaults)",
-      "unsupported external column type inet auth.hosts.address",
       "unsupported external sequence auth.ids",
       "unsupported external function auth.out (with an OUT argument)",
       "unsupported external type auth.pair",
@@ -239,7 +240,7 @@ native("unsupported external objects are reported with their dependents", () =>
       "unsupported external function auth.total (of kind aggregate)",
       "unsupported external view auth.totals",
       "unsupported external extension pageinspect",
-      "dependent view public.addresses (depends on external column type inet auth.hosts.address)",
+      "dependent view public.addresses (depends on external type auth.addr)",
       "dependent function public.call (depends on external function auth.defaulted)",
       "dependent table public.checked (depends on external type auth.positive)",
       "dependent table public.defaults (depends on external function auth.defaulted)",
@@ -248,7 +249,7 @@ native("unsupported external objects are reported with their dependents", () =>
       "dependent view public.outs (depends on external function auth.out)",
       "dependent view public.page (depends on external extension pageinspect)",
       "dependent view public.paired (depends on external type auth.pair)",
-      "dependent view public.reached (depends on external function auth.address)",
+      "dependent view public.reached (depends on external type auth.addr)",
       "dependent view public.summed (depends on external function auth.total)",
       "dependent view public.totals (depends on external view auth.totals)",
     ]);

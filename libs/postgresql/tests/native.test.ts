@@ -13,11 +13,12 @@ import { document } from "@uncutsql/codec";
 import type { DatabaseSchema, TableIdentity } from "@uncutsql/core";
 
 import {
-  supportedBuiltinTypes,
-  unsupportedBuiltinTypes,
+  columnBuiltinTypes,
+  pseudoBuiltinTypes,
+  typesWithoutArray,
 } from "../src/codecs/builtin-type-names.ts";
 import { indexMethods } from "../src/codecs/create-index.ts";
-import { typeNames } from "../src/codecs/type-name.ts";
+import { closedTypeNames } from "../src/codecs/type-name.ts";
 import {
   createTrigger,
   extensionByName,
@@ -61,6 +62,7 @@ import { arbiterTests } from "./native/arbiters.ts";
 import { catalogSnapshot } from "./native/catalog.ts";
 import { collationTests } from "./native/collations.ts";
 import { columnPropertiesTests } from "./native/column-properties.ts";
+import { columnTypesTests } from "./native/column-types.ts";
 import { constraintIndexParametersTests } from "./native/constraint-index-parameters.ts";
 import { constraintValidityTests } from "./native/constraint-validity.ts";
 import { createTableLikeTests } from "./native/create-table-like.ts";
@@ -842,7 +844,7 @@ native(
   async () => {
     // Every supported column type, and arrays, under every method.
     const types = [
-      ...typeNames.filter((name) => name !== "float"),
+      ...closedTypeNames.filter((name) => name !== "float"),
       "integer[]",
       "text[]",
       "uuid[]",
@@ -908,7 +910,7 @@ native(
 native("PostgreSQL picks and omits the extension default operator classes (ADR 0026)", async () => {
   const names = ["btree_gin", "btree_gist", "citext", "hstore"];
   const types = [
-    ...typeNames.filter((name) => name !== "float"),
+    ...closedTypeNames.filter((name) => name !== "float"),
     "integer[]",
     "text[]",
     "citext",
@@ -1018,7 +1020,7 @@ native("PostgreSQL assigns derived names truncated on a UTF-8 character boundary
 native(
   "casts.ts equals pg_cast's implicit and assignment casts over the closed type list",
   async () => {
-    const names = typeNames.filter((name) => name !== "float");
+    const names = closedTypeNames.filter((name) => name !== "float");
     const rows = await server.withDatabase(
       async (client) =>
         (
@@ -1068,16 +1070,30 @@ native("builtin-type-names.ts equals the type names of pg_catalog", async () => 
   const rows = await server.withDatabase(
     async (client) =>
       (
-        await client.query<{ array: boolean; typname: string }>(
-          `SELECT t.typname, EXISTS (SELECT 1 FROM pg_type e WHERE e.typarray = t.oid) AS "array"
+        await client.query<{ array: boolean; pseudo: boolean; typname: string }>(
+          `SELECT t.typname, t.typtype = 'p' AS pseudo,
+                  EXISTS (SELECT 1 FROM pg_type e WHERE e.typarray = t.oid) AS "array"
              FROM pg_type t WHERE t.typnamespace = 'pg_catalog'::regnamespace`,
         )
       ).rows,
   );
   const names = rows.filter((row) => !row.array).map((row) => row.typname);
+  // ADR 0057 Decision 4.1: every type that is not a pseudo-type is a column type.
+  assert.deepEqual([...columnBuiltinTypes, ...pseudoBuiltinTypes].toSorted(), names.toSorted());
   assert.deepEqual(
-    [...supportedBuiltinTypes, ...unsupportedBuiltinTypes].toSorted(),
-    names.toSorted(),
+    [...pseudoBuiltinTypes].toSorted(),
+    rows
+      .filter((row) => !row.array && row.pseudo)
+      .map((row) => row.typname)
+      .toSorted(),
+  );
+  // PostgreSQL has no array type for these, and refuses `pg_node_tree[]` and `void[]`.
+  const arrays = new Set(rows.filter((row) => row.array).map((row) => row.typname));
+  assert.deepEqual(
+    [...columnBuiltinTypes, ...pseudoBuiltinTypes]
+      .filter((name) => !arrays.has(`_${name}`))
+      .toSorted(),
+    [...typesWithoutArray].toSorted(),
   );
   // The codec reads every array type as `_` and a listed name.
   const listed = new Set(names);
@@ -1931,6 +1947,7 @@ partitionedTableTests(native, server);
 partitionTests(native, server);
 partitionedIndexTests(native, server);
 partitionCloneTests(native, server);
+columnTypesTests(native, server);
 inheritanceWritesTests(native, server);
 partitionWritesTests(native, server);
 columnPropertiesTests(native, server);

@@ -147,11 +147,100 @@ test("range, multirange and tsvector columns are labelled text of any content", 
   }
 });
 
+/** The types whose values the model does not interpret: the source, and the label of its domain. */
+const nominalSources: readonly (readonly [string, string])[] = [
+  ...[
+    "bpchar",
+    "name",
+    "money",
+    "point",
+    "line",
+    "lseg",
+    "box",
+    "path",
+    "polygon",
+    "circle",
+    "inet",
+    "cidr",
+    "macaddr",
+    "macaddr8",
+    "tsquery",
+    "xml",
+    "jsonpath",
+    "oid",
+    "regclass",
+    "regcollation",
+    "regconfig",
+    "regdictionary",
+    "regnamespace",
+    "regoper",
+    "regoperator",
+    "regproc",
+    "regprocedure",
+    "regrole",
+    "regtype",
+    "xid",
+    "xid8",
+    "cid",
+    "tid",
+    "pg_lsn",
+    "pg_snapshot",
+    "txid_snapshot",
+    "aclitem",
+    "gtsvector",
+    "int2vector",
+    "oidvector",
+    "pg_node_tree",
+    "pg_ndistinct",
+    "pg_dependencies",
+    "pg_mcv_list",
+    "pg_brin_bloom_summary",
+    "pg_brin_minmax_multi_summary",
+    "refcursor",
+    "pg_class",
+    "pg_stat_activity",
+  ].map((name): readonly [string, string] => [name, name]),
+  ["bit", "bit"],
+  ["bit(8)", "bit"],
+  ["pg_catalog.bit", "bit"],
+  ["bit varying(8)", "varbit"],
+  ["bit varying", "varbit"],
+  ['"char"', "char"],
+  ["numeric(2, -3)", "numeric"],
+];
+
+test("every other column type is a labelled value of any content", () => {
+  for (const [source, label] of nominalSources) {
+    const domain = { class: `postgresql:${label}`, kind: "opaque" } as const;
+    const resolution = resolveColumnType(restored(model(source)));
+    assert.deepEqual(resolution.type.declared, known(domain), source);
+    assert.deepEqual(
+      resolution.diagnostics.map(({ code }) => code),
+      ["postgresql.type.opaque"],
+      source,
+    );
+  }
+});
+
+test("interval with fields is labelled, and its warning names the fields as format_type does", () => {
+  for (const [source, formatted, fractionalDigits] of [
+    ["interval year", "interval year", 6],
+    ["interval day to second(3)", "interval day to second(3)", 3],
+    ["interval hour to minute", "interval hour to minute", 6],
+  ] as const) {
+    const resolution = resolveColumnType(restored(model(source)));
+    const domain = { class: "postgresql:interval", fractionalDigits, kind: "opaque" } as const;
+    assert.deepEqual(resolution.type.declared, known(domain), source);
+    assert.ok(resolution.diagnostics[0]!.message.includes(`Column type ${formatted} has`), source);
+  }
+});
+
 test("the table covers every DataTypeName except float", () => {
   const covered = new Set([
     ...cases.map(([source]) => model(source).name),
     ...intervalSources.map(([source]) => model(source).name),
     ...opaqueSources.map((source) => model(source).name),
+    ...nominalSources.map(([source]) => model(source).name),
   ]);
   const names: readonly DataTypeName[] = typeNames.filter(
     (name): name is DataTypeName => name !== "float",

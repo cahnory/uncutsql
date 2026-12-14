@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **38.1%**. Of 1856 forms, 690 are covered, 39 partial and 1127 missing; 1369 of 3989 probes parse.
+Coverage: **41.3%**. Of 1856 forms, 752 are covered, 36 partial and 1068 missing; 1449 of 3989 probes parse.
 
-Modelled: **32.5%**. Of 3989 probes, 1207 are modelled, 0 refused by design, 0 not modelled yet, 162 blocked by setup and 0 defects; 2620 do not parse.
+Modelled: **35.7%**. Of 3989 probes, 1287 are modelled, 0 refused by design, 0 not modelled yet, 162 blocked by setup and 0 defects; 2540 do not parse.
 
 Rejection probes: the dialect refuses 74 of 74.
 
@@ -36,7 +36,7 @@ Model defects: none.
 | [CREATE TYPE](#create-type) | 3.3% | 30 | 1 | 0 | 29 | 3 / 39 | 3.3% | 3 / 39 | 0 | 0 | 0 | 0 |
 | [ALTER TYPE and DROP TYPE](#alter-type-and-drop-type) | 23.1% | 12 | 2 | 2 | 8 | 7 / 44 | 13.3% | 4 / 44 | 0 | 0 | 3 | 0 |
 | [Domains](#domains) | 0.0% | 20 | 0 | 0 | 20 | 0 / 41 | 0.0% | 0 / 41 | 0 | 0 | 0 | 0 |
-| [CREATE FUNCTION](#create-function) | 65.9% | 27 | 17 | 1 | 9 | 36 / 53 | 65.9% | 36 / 53 | 0 | 0 | 0 | 0 |
+| [CREATE FUNCTION](#create-function) | 69.6% | 27 | 18 | 1 | 8 | 37 / 53 | 69.6% | 37 / 53 | 0 | 0 | 0 | 0 |
 | [CREATE PROCEDURE](#create-procedure) | 0.0% | 10 | 0 | 0 | 10 | 0 / 24 | 0.0% | 0 / 24 | 0 | 0 | 0 | 0 |
 | [ALTER FUNCTION](#alter-function) | 0.8% | 18 | 0 | 1 | 17 | 1 / 47 | 0.8% | 1 / 47 | 0 | 0 | 0 | 0 |
 | [ALTER PROCEDURE](#alter-procedure) | 0.0% | 11 | 0 | 0 | 11 | 0 / 24 | 0.0% | 0 / 24 | 0 | 0 | 0 | 0 |
@@ -98,7 +98,7 @@ Model defects: none.
 | [Maintenance: CLUSTER, REINDEX, CHECKPOINT](#maintenance-cluster-reindex-checkpoint) | 0.0% | 16 | 0 | 0 | 16 | 0 / 33 | 0.0% | 0 / 33 | 0 | 0 | 0 | 0 |
 | [EXPLAIN](#explain) | 0.0% | 16 | 0 | 0 | 16 | 0 / 49 | 0.0% | 0 / 49 | 0 | 0 | 0 | 0 |
 | [LOCK and REFRESH MATERIALIZED VIEW](#lock-and-refresh-materialized-view) | 1.6% | 8 | 0 | 1 | 7 | 1 / 24 | 1.6% | 1 / 24 | 0 | 0 | 0 | 0 |
-| [Lexical structure](#lexical-structure) | 62.6% | 46 | 27 | 3 | 16 | 87 / 131 | 62.6% | 87 / 131 | 0 | 0 | 0 | 0 |
+| [Lexical structure](#lexical-structure) | 63.9% | 46 | 29 | 1 | 16 | 90 / 131 | 63.9% | 90 / 131 | 0 | 0 | 0 | 0 |
 | [Value expressions](#value-expressions) | 37.2% | 64 | 22 | 4 | 38 | 36 / 128 | 13.3% | 11 / 128 | 0 | 0 | 25 | 0 |
 | [Logical and comparison operators](#logical-and-comparison-operators) | 74.1% | 27 | 20 | 0 | 7 | 20 / 28 | 25.9% | 7 / 28 | 0 | 0 | 13 | 0 |
 | [Mathematical operators](#mathematical-operators) | 47.1% | 17 | 8 | 0 | 9 | 8 / 17 | 47.1% | 8 / 17 | 0 | 0 | 0 | 0 |
@@ -113,8 +113,8 @@ Model defects: none.
 | [Array and range operators](#array-and-range-operators) | 47.1% | 17 | 8 | 0 | 9 | 12 / 24 | 0.0% | 0 / 24 | 0 | 0 | 12 | 0 |
 | [XML functions and predicates](#xml-functions-and-predicates) | 7.9% | 19 | 1 | 1 | 17 | 2 / 42 | 5.3% | 1 / 42 | 0 | 0 | 1 | 0 |
 | [SQL/JSON](#sqljson) | 0.0% | 37 | 0 | 0 | 37 | 0 / 139 | 0.0% | 0 / 139 | 0 | 0 | 0 | 0 |
-| [Data types](#data-types) | 52.0% | 122 | 63 | 1 | 58 | 84 / 160 | 52.0% | 84 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 38.1% | 1856 | 690 | 39 | 1127 | 1369 / 3989 | 32.5% | 1207 / 3989 | 0 | 0 | 162 | 0 |
+| [Data types](#data-types) | 100.0% | 122 | 122 | 0 | 0 | 160 / 160 | 100.0% | 160 / 160 | 0 | 0 | 0 | 0 |
+| **All** | 41.3% | 1856 | 752 | 36 | 1068 | 1449 / 3989 | 35.7% | 1287 / 3989 | 0 | 0 | 162 | 0 |
 
 ## CREATE TABLE
 
@@ -956,7 +956,7 @@ Model defects: none.
 | [CREATE FUNCTION … ( argname argtype )](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE FUNCTION … ( argmode … )](https://www.postgresql.org/docs/18/sql-createfunction.html) | partial | 4 / 5 | partial | 4 / 5 |
 | [CREATE FUNCTION … ( argtype { DEFAULT \| = } default_expr )](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [CREATE FUNCTION … argtype / rettype table_name.column_name%TYPE](https://www.postgresql.org/docs/18/sql-createfunction.html) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [CREATE FUNCTION … argtype / rettype table_name.column_name%TYPE](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE FUNCTION … RETURNS SETOF rettype](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE FUNCTION … RETURNS TABLE ( column_name column_type [, ...] )](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [CREATE FUNCTION … without RETURNS (OUT parameters)](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 1 / 1 | modelled | 1 / 1 |
@@ -981,7 +981,6 @@ Model defects: none.
 <details><summary>Probes not parsed yet</summary>
 
 - CREATE FUNCTION … ( argmode … ): `CREATE FUNCTION obj_f(VARIADIC a int[]) RETURNS int LANGUAGE sql AS 'SELECT 1'`
-- CREATE FUNCTION … argtype / rettype table_name.column_name%TYPE: `CREATE FUNCTION obj_f(a obj_typed.a%TYPE) RETURNS obj_typed.a%TYPE LANGUAGE sql AS 'SELECT a'`
 - CREATE FUNCTION … TRANSFORM { FOR TYPE type_name } [, ...]: `CREATE FUNCTION obj_f() RETURNS int LANGUAGE plpgsql TRANSFORM FOR TYPE int AS 'BEGIN RETURN 1; END'`
 - CREATE FUNCTION … TRANSFORM { FOR TYPE type_name } [, ...]: `CREATE FUNCTION obj_f() RETURNS int LANGUAGE plpgsql TRANSFORM FOR TYPE int, FOR TYPE bigint AS 'BEGIN RETURN 1; END'`
 - CREATE FUNCTION … WINDOW: `CREATE FUNCTION obj_f() RETURNS bigint LANGUAGE internal WINDOW AS 'window_row_number'`
@@ -4323,9 +4322,9 @@ Model defects: none.
 | [Numeric constant with _ separators](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-CONSTANTS-NUMERIC) | missing | 0 / 6 | not modelled | 0 / 6 |
 | [Boolean constants TRUE and FALSE](https://www.postgresql.org/docs/18/datatype-boolean.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [NULL constant](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-CONSTANTS) | covered | 1 / 1 | modelled | 1 / 1 |
-| [Typed constant type 'string'](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-CONSTANTS-GENERIC) | partial | 2 / 4 | partial | 2 / 4 |
+| [Typed constant type 'string'](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-CONSTANTS-GENERIC) | covered | 4 / 4 | modelled | 4 / 4 |
 | [Typed constant with type modifiers](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-CONSTANTS-GENERIC) | covered | 3 / 3 | modelled | 3 / 3 |
-| [Typed constant with SQL-standard type name](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-CONSTANTS-GENERIC) | partial | 7 / 8 | partial | 7 / 8 |
+| [Typed constant with SQL-standard type name](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-CONSTANTS-GENERIC) | covered | 8 / 8 | modelled | 8 / 8 |
 | [Typed interval constant with fields](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-CONSTANTS-GENERIC) | partial | 2 / 5 | partial | 2 / 5 |
 | [Typed constant 'string'::type](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-CONSTANTS-GENERIC) | covered | 1 / 1 | modelled | 1 / 1 |
 | [Typed constant CAST('string' AS type)](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-CONSTANTS-GENERIC) | covered | 1 / 1 | modelled | 1 / 1 |
@@ -4375,9 +4374,6 @@ Model defects: none.
 - Numeric constant with _ separators: `CREATE VIEW ex_v AS SELECT 0o_1_755 AS x;`
 - Numeric constant with _ separators: `CREATE VIEW ex_v AS SELECT 0b1000_0001 AS x;`
 - Numeric constant with _ separators: `CREATE VIEW ex_v AS SELECT 1_000e1_0 AS x;`
-- Typed constant type 'string': `CREATE VIEW ex_v AS SELECT pg_catalog.int4 '2' AS x;`
-- Typed constant type 'string': `CREATE VIEW ex_v AS SELECT point '(1,2)' AS x;`
-- Typed constant with SQL-standard type name: `CREATE VIEW ex_v AS SELECT bit varying '101' AS x;`
 - Typed interval constant with fields: `CREATE VIEW ex_v AS SELECT interval '1' day AS x;`
 - Typed interval constant with fields: `CREATE VIEW ex_v AS SELECT interval '1-2' year to month AS x;`
 - Typed interval constant with fields: `CREATE VIEW ex_v AS SELECT interval '1.234' second(2) AS x;`
@@ -5515,10 +5511,10 @@ Model defects: none.
 | [numeric](https://www.postgresql.org/docs/18/datatype-numeric.html#DATATYPE-NUMERIC-DECIMAL) | covered | 1 / 1 | modelled | 1 / 1 |
 | [numeric(p)](https://www.postgresql.org/docs/18/datatype-numeric.html#DATATYPE-NUMERIC-DECIMAL) | covered | 1 / 1 | modelled | 1 / 1 |
 | [numeric(p, s)](https://www.postgresql.org/docs/18/datatype-numeric.html#DATATYPE-NUMERIC-DECIMAL) | covered | 1 / 1 | modelled | 1 / 1 |
-| [numeric(p, -s) (negative scale)](https://www.postgresql.org/docs/18/datatype-numeric.html#DATATYPE-NUMERIC-DECIMAL) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [numeric(p, -s) (negative scale)](https://www.postgresql.org/docs/18/datatype-numeric.html#DATATYPE-NUMERIC-DECIMAL) | covered | 1 / 1 | modelled | 1 / 1 |
 | [numeric(p, s) with s > p](https://www.postgresql.org/docs/18/datatype-numeric.html#DATATYPE-NUMERIC-DECIMAL) | covered | 1 / 1 | modelled | 1 / 1 |
 | [decimal](https://www.postgresql.org/docs/18/datatype-numeric.html#DATATYPE-NUMERIC-DECIMAL) | covered | 3 / 3 | modelled | 3 / 3 |
-| [dec](https://www.postgresql.org/docs/18/sql-keywords-appendix.html) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [dec](https://www.postgresql.org/docs/18/sql-keywords-appendix.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [real](https://www.postgresql.org/docs/18/datatype-numeric.html#DATATYPE-FLOAT) | covered | 1 / 1 | modelled | 1 / 1 |
 | [float4](https://www.postgresql.org/docs/18/datatype-numeric.html#DATATYPE-FLOAT) | covered | 1 / 1 | modelled | 1 / 1 |
 | [double precision](https://www.postgresql.org/docs/18/datatype-numeric.html#DATATYPE-FLOAT) | covered | 1 / 1 | modelled | 1 / 1 |
@@ -5531,17 +5527,17 @@ Model defects: none.
 | [serial4](https://www.postgresql.org/docs/18/datatype-numeric.html#DATATYPE-SERIAL) | covered | 1 / 1 | modelled | 1 / 1 |
 | [bigserial](https://www.postgresql.org/docs/18/datatype-numeric.html#DATATYPE-SERIAL) | covered | 1 / 1 | modelled | 1 / 1 |
 | [serial8](https://www.postgresql.org/docs/18/datatype-numeric.html#DATATYPE-SERIAL) | covered | 1 / 1 | modelled | 1 / 1 |
-| [money](https://www.postgresql.org/docs/18/datatype-money.html) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [money](https://www.postgresql.org/docs/18/datatype-money.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [character varying](https://www.postgresql.org/docs/18/datatype-character.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [varchar](https://www.postgresql.org/docs/18/datatype-character.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [char varying](https://www.postgresql.org/docs/18/datatype-character.html) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [char varying](https://www.postgresql.org/docs/18/datatype-character.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [character](https://www.postgresql.org/docs/18/datatype-character.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [char](https://www.postgresql.org/docs/18/datatype-character.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [bpchar](https://www.postgresql.org/docs/18/datatype-character.html) | partial | 1 / 2 | partial | 1 / 2 |
-| [national character](https://www.postgresql.org/docs/18/sql-keywords-appendix.html) | missing | 0 / 5 | not modelled | 0 / 5 |
+| [bpchar](https://www.postgresql.org/docs/18/datatype-character.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [national character](https://www.postgresql.org/docs/18/sql-keywords-appendix.html) | covered | 5 / 5 | modelled | 5 / 5 |
 | [text](https://www.postgresql.org/docs/18/datatype-character.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| ["char"](https://www.postgresql.org/docs/18/datatype-character.html#DATATYPE-CHARACTER-SPECIAL-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [name](https://www.postgresql.org/docs/18/datatype-character.html#DATATYPE-CHARACTER-SPECIAL-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
+| ["char"](https://www.postgresql.org/docs/18/datatype-character.html#DATATYPE-CHARACTER-SPECIAL-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [name](https://www.postgresql.org/docs/18/datatype-character.html#DATATYPE-CHARACTER-SPECIAL-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [bytea](https://www.postgresql.org/docs/18/datatype-binary.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [date](https://www.postgresql.org/docs/18/datatype-datetime.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [time](https://www.postgresql.org/docs/18/datatype-datetime.html) | covered | 2 / 2 | modelled | 2 / 2 |
@@ -5553,42 +5549,42 @@ Model defects: none.
 | [timestamp with time zone](https://www.postgresql.org/docs/18/datatype-datetime.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [timestamptz](https://www.postgresql.org/docs/18/datatype-datetime.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [interval](https://www.postgresql.org/docs/18/datatype-datetime.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [interval YEAR](https://www.postgresql.org/docs/18/datatype-datetime.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [interval MONTH](https://www.postgresql.org/docs/18/datatype-datetime.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [interval DAY](https://www.postgresql.org/docs/18/datatype-datetime.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [interval HOUR](https://www.postgresql.org/docs/18/datatype-datetime.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [interval MINUTE](https://www.postgresql.org/docs/18/datatype-datetime.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [interval SECOND](https://www.postgresql.org/docs/18/datatype-datetime.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [interval YEAR TO MONTH](https://www.postgresql.org/docs/18/datatype-datetime.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [interval DAY TO HOUR](https://www.postgresql.org/docs/18/datatype-datetime.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [interval DAY TO MINUTE](https://www.postgresql.org/docs/18/datatype-datetime.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [interval DAY TO SECOND](https://www.postgresql.org/docs/18/datatype-datetime.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [interval HOUR TO MINUTE](https://www.postgresql.org/docs/18/datatype-datetime.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [interval HOUR TO SECOND](https://www.postgresql.org/docs/18/datatype-datetime.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [interval MINUTE TO SECOND](https://www.postgresql.org/docs/18/datatype-datetime.html) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [interval YEAR](https://www.postgresql.org/docs/18/datatype-datetime.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [interval MONTH](https://www.postgresql.org/docs/18/datatype-datetime.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [interval DAY](https://www.postgresql.org/docs/18/datatype-datetime.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [interval HOUR](https://www.postgresql.org/docs/18/datatype-datetime.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [interval MINUTE](https://www.postgresql.org/docs/18/datatype-datetime.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [interval SECOND](https://www.postgresql.org/docs/18/datatype-datetime.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [interval YEAR TO MONTH](https://www.postgresql.org/docs/18/datatype-datetime.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [interval DAY TO HOUR](https://www.postgresql.org/docs/18/datatype-datetime.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [interval DAY TO MINUTE](https://www.postgresql.org/docs/18/datatype-datetime.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [interval DAY TO SECOND](https://www.postgresql.org/docs/18/datatype-datetime.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [interval HOUR TO MINUTE](https://www.postgresql.org/docs/18/datatype-datetime.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [interval HOUR TO SECOND](https://www.postgresql.org/docs/18/datatype-datetime.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [interval MINUTE TO SECOND](https://www.postgresql.org/docs/18/datatype-datetime.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [boolean](https://www.postgresql.org/docs/18/datatype-boolean.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [bool](https://www.postgresql.org/docs/18/datatype-boolean.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [point](https://www.postgresql.org/docs/18/datatype-geometric.html#DATATYPE-GEOMETRIC-POINTS) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [line](https://www.postgresql.org/docs/18/datatype-geometric.html#DATATYPE-LINE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [lseg](https://www.postgresql.org/docs/18/datatype-geometric.html#DATATYPE-LSEG) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [box](https://www.postgresql.org/docs/18/datatype-geometric.html#DATATYPE-GEOMETRIC-BOXES) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [path](https://www.postgresql.org/docs/18/datatype-geometric.html#DATATYPE-GEOMETRIC-PATHS) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [polygon](https://www.postgresql.org/docs/18/datatype-geometric.html#DATATYPE-POLYGON) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [circle](https://www.postgresql.org/docs/18/datatype-geometric.html#DATATYPE-CIRCLE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [inet](https://www.postgresql.org/docs/18/datatype-net-types.html#DATATYPE-INET) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [cidr](https://www.postgresql.org/docs/18/datatype-net-types.html#DATATYPE-CIDR) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [macaddr](https://www.postgresql.org/docs/18/datatype-net-types.html#DATATYPE-MACADDR) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [macaddr8](https://www.postgresql.org/docs/18/datatype-net-types.html#DATATYPE-MACADDR8) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [bit](https://www.postgresql.org/docs/18/datatype-bit.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [bit varying](https://www.postgresql.org/docs/18/datatype-bit.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [varbit](https://www.postgresql.org/docs/18/datatype-bit.html) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [point](https://www.postgresql.org/docs/18/datatype-geometric.html#DATATYPE-GEOMETRIC-POINTS) | covered | 1 / 1 | modelled | 1 / 1 |
+| [line](https://www.postgresql.org/docs/18/datatype-geometric.html#DATATYPE-LINE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [lseg](https://www.postgresql.org/docs/18/datatype-geometric.html#DATATYPE-LSEG) | covered | 1 / 1 | modelled | 1 / 1 |
+| [box](https://www.postgresql.org/docs/18/datatype-geometric.html#DATATYPE-GEOMETRIC-BOXES) | covered | 1 / 1 | modelled | 1 / 1 |
+| [path](https://www.postgresql.org/docs/18/datatype-geometric.html#DATATYPE-GEOMETRIC-PATHS) | covered | 1 / 1 | modelled | 1 / 1 |
+| [polygon](https://www.postgresql.org/docs/18/datatype-geometric.html#DATATYPE-POLYGON) | covered | 1 / 1 | modelled | 1 / 1 |
+| [circle](https://www.postgresql.org/docs/18/datatype-geometric.html#DATATYPE-CIRCLE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [inet](https://www.postgresql.org/docs/18/datatype-net-types.html#DATATYPE-INET) | covered | 1 / 1 | modelled | 1 / 1 |
+| [cidr](https://www.postgresql.org/docs/18/datatype-net-types.html#DATATYPE-CIDR) | covered | 1 / 1 | modelled | 1 / 1 |
+| [macaddr](https://www.postgresql.org/docs/18/datatype-net-types.html#DATATYPE-MACADDR) | covered | 1 / 1 | modelled | 1 / 1 |
+| [macaddr8](https://www.postgresql.org/docs/18/datatype-net-types.html#DATATYPE-MACADDR8) | covered | 1 / 1 | modelled | 1 / 1 |
+| [bit](https://www.postgresql.org/docs/18/datatype-bit.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [bit varying](https://www.postgresql.org/docs/18/datatype-bit.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [varbit](https://www.postgresql.org/docs/18/datatype-bit.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [tsvector](https://www.postgresql.org/docs/18/datatype-textsearch.html#DATATYPE-TSVECTOR) | covered | 1 / 1 | modelled | 1 / 1 |
-| [tsquery](https://www.postgresql.org/docs/18/datatype-textsearch.html#DATATYPE-TSQUERY) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [tsquery](https://www.postgresql.org/docs/18/datatype-textsearch.html#DATATYPE-TSQUERY) | covered | 1 / 1 | modelled | 1 / 1 |
 | [uuid](https://www.postgresql.org/docs/18/datatype-uuid.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [xml](https://www.postgresql.org/docs/18/datatype-xml.html) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [xml](https://www.postgresql.org/docs/18/datatype-xml.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [json](https://www.postgresql.org/docs/18/datatype-json.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [jsonb](https://www.postgresql.org/docs/18/datatype-json.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [jsonpath](https://www.postgresql.org/docs/18/datatype-json.html#DATATYPE-JSONPATH) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [jsonpath](https://www.postgresql.org/docs/18/datatype-json.html#DATATYPE-JSONPATH) | covered | 1 / 1 | modelled | 1 / 1 |
 | [type[]](https://www.postgresql.org/docs/18/arrays.html#ARRAYS-DECLARATION) | covered | 3 / 3 | modelled | 3 / 3 |
 | [type[n]](https://www.postgresql.org/docs/18/arrays.html#ARRAYS-DECLARATION) | covered | 1 / 1 | modelled | 1 / 1 |
 | [type[][] (multidimensional)](https://www.postgresql.org/docs/18/arrays.html#ARRAYS-DECLARATION) | covered | 2 / 2 | modelled | 2 / 2 |
@@ -5606,105 +5602,24 @@ Model defects: none.
 | [tsmultirange](https://www.postgresql.org/docs/18/rangetypes.html#RANGETYPES-BUILTIN) | covered | 1 / 1 | modelled | 1 / 1 |
 | [tstzmultirange](https://www.postgresql.org/docs/18/rangetypes.html#RANGETYPES-BUILTIN) | covered | 1 / 1 | modelled | 1 / 1 |
 | [datemultirange](https://www.postgresql.org/docs/18/rangetypes.html#RANGETYPES-BUILTIN) | covered | 1 / 1 | modelled | 1 / 1 |
-| [oid](https://www.postgresql.org/docs/18/datatype-oid.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [regclass](https://www.postgresql.org/docs/18/datatype-oid.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [regcollation](https://www.postgresql.org/docs/18/datatype-oid.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [regconfig](https://www.postgresql.org/docs/18/datatype-oid.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [regdictionary](https://www.postgresql.org/docs/18/datatype-oid.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [regnamespace](https://www.postgresql.org/docs/18/datatype-oid.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [regoper](https://www.postgresql.org/docs/18/datatype-oid.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [regoperator](https://www.postgresql.org/docs/18/datatype-oid.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [regproc](https://www.postgresql.org/docs/18/datatype-oid.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [regprocedure](https://www.postgresql.org/docs/18/datatype-oid.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [regrole](https://www.postgresql.org/docs/18/datatype-oid.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [regtype](https://www.postgresql.org/docs/18/datatype-oid.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [xid](https://www.postgresql.org/docs/18/datatype-oid.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [xid8](https://www.postgresql.org/docs/18/datatype-oid.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [cid](https://www.postgresql.org/docs/18/datatype-oid.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [tid](https://www.postgresql.org/docs/18/datatype-oid.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [pg_lsn](https://www.postgresql.org/docs/18/datatype-pg-lsn.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [pg_snapshot](https://www.postgresql.org/docs/18/functions-info.html#FUNCTIONS-PG-SNAPSHOT) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [txid_snapshot](https://www.postgresql.org/docs/18/functions-info.html#FUNCTIONS-TXID-SNAPSHOT) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [pg_catalog-qualified type name](https://www.postgresql.org/docs/18/datatype.html) | missing | 0 / 5 | not modelled | 0 / 5 |
-| [Quoted type name](https://www.postgresql.org/docs/18/datatype.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- numeric(p, -s) (negative scale): `CREATE TABLE ex_t (c numeric(2, -3));`
-- dec: `CREATE TABLE ex_t (c dec);`
-- dec: `CREATE TABLE ex_t (c dec(10, 2));`
-- money: `CREATE TABLE ex_t (c money);`
-- char varying: `CREATE TABLE ex_t (c char varying(10));`
-- bpchar: `CREATE TABLE ex_t (c bpchar);`
-- national character: `CREATE TABLE ex_t (c national character(10));`
-- national character: `CREATE TABLE ex_t (c national character varying(10));`
-- national character: `CREATE TABLE ex_t (c national char varying(10));`
-- national character: `CREATE TABLE ex_t (c nchar(10));`
-- national character: `CREATE TABLE ex_t (c nchar varying(10));`
-- "char": `CREATE TABLE ex_t (c "char");`
-- name: `CREATE TABLE ex_t (c name);`
-- interval YEAR: `CREATE TABLE ex_t (c interval year);`
-- interval MONTH: `CREATE TABLE ex_t (c interval month);`
-- interval DAY: `CREATE TABLE ex_t (c interval day);`
-- interval HOUR: `CREATE TABLE ex_t (c interval hour);`
-- interval MINUTE: `CREATE TABLE ex_t (c interval minute);`
-- interval SECOND: `CREATE TABLE ex_t (c interval second);`
-- interval SECOND: `CREATE TABLE ex_t (c interval second(3));`
-- interval YEAR TO MONTH: `CREATE TABLE ex_t (c interval year to month);`
-- interval DAY TO HOUR: `CREATE TABLE ex_t (c interval day to hour);`
-- interval DAY TO MINUTE: `CREATE TABLE ex_t (c interval day to minute);`
-- interval DAY TO SECOND: `CREATE TABLE ex_t (c interval day to second);`
-- interval DAY TO SECOND: `CREATE TABLE ex_t (c interval day to second(3));`
-- interval HOUR TO MINUTE: `CREATE TABLE ex_t (c interval hour to minute);`
-- interval HOUR TO SECOND: `CREATE TABLE ex_t (c interval hour to second);`
-- interval HOUR TO SECOND: `CREATE TABLE ex_t (c interval hour to second(3));`
-- interval MINUTE TO SECOND: `CREATE TABLE ex_t (c interval minute to second);`
-- interval MINUTE TO SECOND: `CREATE TABLE ex_t (c interval minute to second(3));`
-- point: `CREATE TABLE ex_t (c point);`
-- line: `CREATE TABLE ex_t (c line);`
-- lseg: `CREATE TABLE ex_t (c lseg);`
-- box: `CREATE TABLE ex_t (c box);`
-- path: `CREATE TABLE ex_t (c path);`
-- polygon: `CREATE TABLE ex_t (c polygon);`
-- circle: `CREATE TABLE ex_t (c circle);`
-- inet: `CREATE TABLE ex_t (c inet);`
-- cidr: `CREATE TABLE ex_t (c cidr);`
-- macaddr: `CREATE TABLE ex_t (c macaddr);`
-- macaddr8: `CREATE TABLE ex_t (c macaddr8);`
-- bit: `CREATE TABLE ex_t (c bit);`
-- bit: `CREATE TABLE ex_t (c bit(8));`
-- bit varying: `CREATE TABLE ex_t (c bit varying);`
-- bit varying: `CREATE TABLE ex_t (c bit varying(8));`
-- varbit: `CREATE TABLE ex_t (c varbit);`
-- varbit: `CREATE TABLE ex_t (c varbit(8));`
-- tsquery: `CREATE TABLE ex_t (c tsquery);`
-- xml: `CREATE TABLE ex_t (c xml);`
-- jsonpath: `CREATE TABLE ex_t (c jsonpath);`
-- oid: `CREATE TABLE ex_t (c oid);`
-- regclass: `CREATE TABLE ex_t (c regclass);`
-- regcollation: `CREATE TABLE ex_t (c regcollation);`
-- regconfig: `CREATE TABLE ex_t (c regconfig);`
-- regdictionary: `CREATE TABLE ex_t (c regdictionary);`
-- regnamespace: `CREATE TABLE ex_t (c regnamespace);`
-- regoper: `CREATE TABLE ex_t (c regoper);`
-- regoperator: `CREATE TABLE ex_t (c regoperator);`
-- regproc: `CREATE TABLE ex_t (c regproc);`
-- regprocedure: `CREATE TABLE ex_t (c regprocedure);`
-- regrole: `CREATE TABLE ex_t (c regrole);`
-- regtype: `CREATE TABLE ex_t (c regtype);`
-- xid: `CREATE TABLE ex_t (c xid);`
-- xid8: `CREATE TABLE ex_t (c xid8);`
-- cid: `CREATE TABLE ex_t (c cid);`
-- tid: `CREATE TABLE ex_t (c tid);`
-- pg_lsn: `CREATE TABLE ex_t (c pg_lsn);`
-- pg_snapshot: `CREATE TABLE ex_t (c pg_snapshot);`
-- txid_snapshot: `CREATE TABLE ex_t (c txid_snapshot);`
-- pg_catalog-qualified type name: `CREATE TABLE ex_t (c pg_catalog.int4);`
-- pg_catalog-qualified type name: `CREATE TABLE ex_t (c pg_catalog.varchar(10));`
-- pg_catalog-qualified type name: `CREATE TABLE ex_t (c pg_catalog.timestamptz(3));`
-- pg_catalog-qualified type name: `CREATE TABLE ex_t (c pg_catalog."char");`
-- pg_catalog-qualified type name: `CREATE TABLE ex_t (c pg_catalog.int4[]);`
-- Quoted type name: `CREATE TABLE ex_t (c "int8");`
-- Quoted type name: `CREATE TABLE ex_t (c "timestamptz");`
-
-</details>
+| [oid](https://www.postgresql.org/docs/18/datatype-oid.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [regclass](https://www.postgresql.org/docs/18/datatype-oid.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [regcollation](https://www.postgresql.org/docs/18/datatype-oid.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [regconfig](https://www.postgresql.org/docs/18/datatype-oid.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [regdictionary](https://www.postgresql.org/docs/18/datatype-oid.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [regnamespace](https://www.postgresql.org/docs/18/datatype-oid.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [regoper](https://www.postgresql.org/docs/18/datatype-oid.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [regoperator](https://www.postgresql.org/docs/18/datatype-oid.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [regproc](https://www.postgresql.org/docs/18/datatype-oid.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [regprocedure](https://www.postgresql.org/docs/18/datatype-oid.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [regrole](https://www.postgresql.org/docs/18/datatype-oid.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [regtype](https://www.postgresql.org/docs/18/datatype-oid.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [xid](https://www.postgresql.org/docs/18/datatype-oid.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [xid8](https://www.postgresql.org/docs/18/datatype-oid.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [cid](https://www.postgresql.org/docs/18/datatype-oid.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [tid](https://www.postgresql.org/docs/18/datatype-oid.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [pg_lsn](https://www.postgresql.org/docs/18/datatype-pg-lsn.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [pg_snapshot](https://www.postgresql.org/docs/18/functions-info.html#FUNCTIONS-PG-SNAPSHOT) | covered | 1 / 1 | modelled | 1 / 1 |
+| [txid_snapshot](https://www.postgresql.org/docs/18/functions-info.html#FUNCTIONS-TXID-SNAPSHOT) | covered | 1 / 1 | modelled | 1 / 1 |
+| [pg_catalog-qualified type name](https://www.postgresql.org/docs/18/datatype.html) | covered | 5 / 5 | modelled | 5 / 5 |
+| [Quoted type name](https://www.postgresql.org/docs/18/datatype.html) | covered | 2 / 2 | modelled | 2 / 2 |

@@ -355,7 +355,12 @@ export type {
   TypedLiteral,
   UnaryExpression,
 } from "./codecs/expression/types.ts";
-export { isBuiltinTypeName, isUserTypeName } from "./codecs/type-name.ts";
+export {
+  intervalFullPrecision,
+  intervalRanges,
+  isBuiltinTypeName,
+  isUserTypeName,
+} from "./codecs/type-name.ts";
 export type {
   ArrayDimension,
   BuiltinTypeName,

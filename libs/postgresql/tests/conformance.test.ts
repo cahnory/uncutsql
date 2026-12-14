@@ -1137,7 +1137,7 @@ const postgresqlCorpus: RuleCorpus = {
   truncate,
   typeName: {
     accepted: ["integer", "varchar(10)", "timestamp with time zone[]"],
-    rejected: ["serial", "pg_catalog.integer", "money"],
+    rejected: ["serial", "pg_catalog.integer", "pg_catalog.nothing"],
   },
   update,
 };
