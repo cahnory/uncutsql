@@ -54,7 +54,7 @@ export const checkQuery = (
 ): CheckedQuery => {
   const { issues, query } = normalizeQuery(definition);
   const dialects = targetsOf(schema, targets);
-  const checker = new Checker(schema);
+  const checker = new Checker(schema, dialects.targets);
   if (issues.length === 0) {
     checker.checkQuery(query);
   }
@@ -75,7 +75,7 @@ export const checkMutation = (
 ): CheckedMutation => {
   const { issues, mutation } = normalizeMutation(definition);
   const dialects = targetsOf(schema, targets);
-  const checker = new Checker(schema);
+  const checker = new Checker(schema, dialects.targets);
   if (issues.length === 0 && mutation !== undefined) {
     checker.checkMutation(mutation);
   }

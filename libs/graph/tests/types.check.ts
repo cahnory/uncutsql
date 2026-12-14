@@ -286,8 +286,12 @@ db.query({
     },
   },
 });
-// @ts-expect-error a real number in a text
+// One target writes it its own way, the same each time; several targets refuse it.
 db.query({ p: { from: "posts", select: { label: { concat: [{ value: "x" }, 0.5] } } } });
+graph(schema, { targets: ["sqlite", "postgresql"] }).query({
+  // @ts-expect-error a real number in a text, across several targets
+  p: { from: "posts", select: { label: { concat: [{ value: "x" }, 0.5] } } },
+});
 
 // `run` takes the params of the definition and gives its result.
 declare const executor: GraphExecutor<"sqlite">;

@@ -195,6 +195,17 @@ type SugarMutation =
       readonly where?: SugarBoolean;
     };
 
+/**
+ * The schema as the validation sees it: marked when the definitions target several dialects, where
+ * what each dialect writes its own way is refused (a real in a concat). One target keeps the schema
+ * as it is, and its instantiations shared with the result types.
+ */
+type Portable<DB extends GraphSchema, Targets extends SqlDialect> = [Targets] extends [
+  DB["dialect"],
+]
+  ? DB
+  : DB & { readonly "~portable": true };
+
 export interface Graph<DB extends GraphSchema, Targets extends SqlDialect = DB["dialect"]> {
   /** A mutation built at runtime: checked at runtime only, its result and params are unknown. */
   readonly dynamicMutation: (
@@ -204,10 +215,10 @@ export interface Graph<DB extends GraphSchema, Targets extends SqlDialect = DB["
   readonly dynamicQuery: (
     definition: unknown,
   ) => GraphQuery<unknown, Readonly<Record<string, unknown>>, Targets>;
-  readonly mutation: <const M extends SugarMutation & ValidateMutation<DB, M>>(
+  readonly mutation: <const M extends SugarMutation & ValidateMutation<Portable<DB, Targets>, M>>(
     mutation: M & MissingKeys<M> & MutationParamConflicts<DB, M>,
   ) => GraphMutation<MutationResult<DB, M>, MutationParams<DB, M>, Targets>;
-  readonly query: <const Q extends SugarFields & ValidateQuery<DB, Q>>(
+  readonly query: <const Q extends SugarFields & ValidateQuery<Portable<DB, Targets>, Q>>(
     query: Q & QueryParamConflicts<DB, Q>,
   ) => GraphQuery<QueryResult<DB, Q>, QueryParams<DB, Q>, Targets>;
   readonly schema: DB;

@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 
 import ts from "typescript";
 
-import { mutationCases, queryCases } from "./check-cases.ts";
+import { mutationCases, portableQueryCases, queryCases } from "./check-cases.ts";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 
@@ -24,13 +24,21 @@ test("the types refuse what the checker refuses, with the same messages", () => 
     const cases = [
       ...queryCases.map(([definition, expected]) => ["query", definition, expected] as const),
       ...mutationCases.map(([definition, expected]) => ["mutation", definition, expected] as const),
+      ...portableQueryCases.map(
+        ([definition, expected]) => ["portable.query", definition, expected] as const,
+      ),
     ];
     const file = join(directory, "cases.ts");
     const lines = [
       `import { graph } from ${JSON.stringify(join(here, "../src/index.ts"))};`,
       `import { schema } from ${JSON.stringify(join(here, "generated/schema.ts"))};`,
       "const db = graph(schema);",
-      ...cases.map(([kind, definition]) => `db.${kind}(${JSON.stringify(definition)});`),
+      'const portable = graph(schema, { targets: ["sqlite", "postgresql"] });',
+      ...cases.map(([kind, definition]) =>
+        kind.includes(".")
+          ? `${kind}(${JSON.stringify(definition)});`
+          : `db.${kind}(${JSON.stringify(definition)});`,
+      ),
     ];
     writeFileSync(file, lines.join("\n"));
     const config = ts.getParsedCommandLineOfConfigFile(
@@ -53,7 +61,7 @@ test("the types refuse what the checker refuses, with the same messages", () => 
     const failures: string[] = [];
     cases.forEach(([, definition, expected], index) => {
       // TypeScript prints string literal types with their quotes escaped.
-      const found = (byLine.get(index + 3) ?? []).join("\n").replaceAll('\\"', '"');
+      const found = (byLine.get(index + 4) ?? []).join("\n").replaceAll('\\"', '"');
       for (const [, message] of expected) {
         const text = message.replace(/ \(valid: .*\)$/, "");
         if (!found.includes(text)) {

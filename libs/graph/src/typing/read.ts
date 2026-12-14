@@ -1227,7 +1227,10 @@ type ValidateArgs<
                     ? ValidateCoalesce<A, S, T, Pos>
                     : `✗ coalesce takes at least two operands`;
 
-/** A real or a decimal is refused once the operand is otherwise right (see REAL_IN_TEXT). */
+/**
+ * Across several targets (`~portable`, see graph.ts), a real or a decimal is refused once the
+ * operand is otherwise right (see REAL_IN_TEXT).
+ */
 type ValidateConcat<A extends readonly unknown[], S extends Scope, T extends string[]> = {
   [I in keyof A]: Validate<
     A[I],
@@ -1237,8 +1240,8 @@ type ValidateConcat<A extends readonly unknown[], S extends Scope, T extends str
     { nullable: false; scalar: "string" }
   > extends infer V
     ? [V] extends [A[I]]
-      ? RealOf<TypeOf<A[I], S>> extends true
-        ? "✗ concat takes no real or decimal number: each dialect writes it its own way"
+      ? [S["db"], RealOf<TypeOf<A[I], S>>] extends [{ "~portable": true }, true]
+        ? "✗ concat takes no real or decimal number across several targets: each dialect writes it its own way"
         : V
       : V
     : never;

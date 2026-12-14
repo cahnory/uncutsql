@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { checkMutation, checkQuery } from "../src/index.ts";
-import { mutationCases, queryCases } from "./check-cases.ts";
+import { mutationCases, portableQueryCases, queryCases } from "./check-cases.ts";
 import { graphOf, sqliteSql } from "./fixtures.ts";
 
 const schema = graphOf("sqlite", sqliteSql);
@@ -16,6 +16,18 @@ test("the checker refuses wrong queries with the messages of the types", () => {
       expected,
       JSON.stringify(definition),
     );
+  }
+});
+
+test("several targets refuse what each dialect writes its own way; one target accepts it", () => {
+  for (const [definition, expected] of portableQueryCases) {
+    const json = JSON.stringify(definition);
+    assert.deepEqual(
+      issuesOf(checkQuery(schema, definition, ["sqlite", "postgresql"]).issues),
+      expected,
+      json,
+    );
+    assert.deepEqual(checkQuery(schema, definition).issues, [], json);
   }
 });
 

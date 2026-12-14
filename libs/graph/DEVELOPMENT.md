@@ -53,7 +53,8 @@ SQLite and PostgreSQL.
 - Operators: comparisons `eq neq lt lte gt gte`, NULL-safe `isDistinct isNotDistinct`, logic
   `isNull and or not`, values `concat add sub mul div coalesce required` (`div` gives NULL by
   zero, so it is nullable unless every divisor is a number other than zero; integers divide
-  whole; a boolean reads `true`/`false` in a `concat`, which refuses reals and decimals),
+  whole; a boolean reads `true`/`false` in a `concat`, which refuses reals and decimals
+  across several targets),
   aggregates
   `count sum min max`, `exists` (rows: compiled `EXISTS`, never unknown), membership `in`, text
   tests `startsWith endsWith contains`.
@@ -211,9 +212,10 @@ collation, as a database created with a locale has):
 - the order of rows without an orderBy, and of ties: the key comes last (on every target);
 - a division by zero: NULL on both (PostgreSQL fails the statement), typed nullable;
 - a boolean in a `concat`: `true`/`false` (SQLite writes 1/0);
-- a real or a decimal in a `concat` is refused, on every target: each engine writes it its own way
+- a real or a decimal in a `concat` is refused across several targets: each engine writes it its own way
   (`1.0` and `1`, `0.33333333333333332` and `0.3333333333333333`, `1.0e+20` and `1e+20`), and SQL
-  has no portable way to format it. The application formats it. Values carry whether they may not
+  has no portable way to format it. The application formats it; one target writes it as its
+  database does. Values carry whether they may not
   be whole: a `real` or `decimal` column, a number literal with a fraction, and what is computed
   from them (arithmetic, `sum`, `min`/`max`, `coalesce`); integers and their division stay whole;
 - text order: sorts, ranges (`lt lte gt gte`), `min`/`max` and value sets follow each database's

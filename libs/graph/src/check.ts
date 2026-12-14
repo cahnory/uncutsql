@@ -22,6 +22,7 @@ import type {
   GraphRelation,
   GraphSchema,
   GraphTable,
+  SqlDialect,
 } from "./schema.ts";
 
 export type Scalar = "binary" | "boolean" | "json" | "number" | "string" | "unknown";
@@ -208,8 +209,12 @@ const mismatch = (result: Result, expectation: Expectation) =>
   `got ${describe(result)}, expected ${expected[expectation]}`;
 
 const single = (type: ValueType): Value => ({ kind: "value", many: false, type });
-/** Each dialect writes a real or a decimal its own way (`1.0` or `1`): format it in the application. */
-const REAL_IN_TEXT = "concat takes no real or decimal number: each dialect writes it its own way";
+/**
+ * Each dialect writes a real or a decimal its own way (`1.0` or `1`): across several targets, the
+ * application formats it.
+ */
+const REAL_IN_TEXT =
+  "concat takes no real or decimal number across several targets: each dialect writes it its own way";
 
 const isReal = (result: Result): boolean => result.kind === "value" && result.type.real === true;
 
@@ -253,9 +258,12 @@ export class Checker {
   private readonly paramConflicts = new Set<string>();
 
   readonly schema: GraphSchema;
+  /** Several targets: what each dialect writes its own way is refused (see REAL_IN_TEXT). */
+  private readonly portable: boolean;
 
-  constructor(schema: GraphSchema) {
+  constructor(schema: GraphSchema, targets: readonly SqlDialect[] = [schema.dialect]) {
     this.schema = schema;
+    this.portable = targets.length > 1;
   }
 
   private table(name: string | null): GraphTable | undefined {
@@ -1040,7 +1048,11 @@ export class Checker {
             nullable: false,
             scalar: "string",
           });
-          if (this.issues.length === before && isReal(this.typeOf(arg, scope, trail))) {
+          if (
+            this.portable &&
+            this.issues.length === before &&
+            isReal(this.typeOf(arg, scope, trail))
+          ) {
             this.issue([...own, index], REAL_IN_TEXT);
           }
         });
