@@ -250,8 +250,8 @@ To apply those migrations, also install
   `ALTER COLUMN n SET STATISTICS` and `[NO] DEPENDS ON EXTENSION`, without rebuilding it; any other
   change still rebuilds. A property of an index built after `COMMIT` with `CONCURRENTLY` is refused
   (`UnsatisfiableOrder`): make the two changes in separate migrations.
-  `ALTER INDEX … ATTACH PARTITION` is not supported yet. Renaming a table, view or sequence with `ALTER INDEX`, which PostgreSQL runs, is
-  refused.
+  `ALTER INDEX … ATTACH PARTITION` is described under **Partitioned indexes and keys**. Renaming a
+  table, view or sequence with `ALTER INDEX`, which PostgreSQL runs, is refused.
 - **`DROP INDEX [CONCURRENTLY] [IF EXISTS] index [, …] [CASCADE | RESTRICT]`**. It applies where it
   is written and fails at that statement when an index is not declared or is of another kind; a list
   is all or none, and `IF EXISTS` skips a name that nothing declares. An index of a `PRIMARY KEY` or
@@ -512,14 +512,12 @@ Limits:
 **Not supported yet** (rejected with a message naming the form): domains, composite, range and table
 row types and other user-defined types,
 event triggers, indexes on materialized views,
-unlogged tables, other forms of temporary tables (see **Session and data statements** above),
+other forms of temporary tables (see **Session and data statements** above),
 function languages other than `sql` and `plpgsql`,
 `VARIADIC` and polymorphic arguments, row types in functions, `CREATE PROCEDURE`,
 `CREATE AGGREGATE`, SQL-standard function bodies (`BEGIN ATOMIC`, `RETURN`), `SET` of parameters
-other than `search_path` in a function, `INCLUDE` on `UNIQUE` and `PRIMARY KEY` constraints,
-index storage parameters `WITH (…)`, access methods and operator classes outside the built-in ones
-and the supported extensions (such as `rum`), user-defined operator classes and operator class
-parameters on indexes, and expression forms
+other than `search_path` in a function, access methods and operator classes outside the built-in
+ones and the supported extensions (such as `rum`), user-defined operator classes, and expression forms
 such as `ANY` / `ALL` after `LIKE` or other non-comparison operators, aggregate `FILTER`, and
 operators other than the arithmetic, comparison, `||`, `->`, `->>`, `#>`, `@>`, `?`, regular
 expression (`~`, `~*`, `!~`, `!~*`) and `LIKE` / `ILIKE` operator (`~~`, `~~*`, `!~~`, `!~~*`)
@@ -964,6 +962,36 @@ Known limits: a partition bound that is not a literal (a function call or an exp
 written and is not checked against other bounds, and the driver reads the constant PostgreSQL
 computed, so such a bound shows as changed after `inspect`; replay has no pending-detach
 state, so `DETACH … FINALIZE` is checked as a detach of an attached partition, and the driver refuses it and `CONCURRENTLY`.
+
+### Limits of tables, indexes and partitions
+
+What UncutSQL records but does not check, and what the driver reads from a live database. These
+are current limits.
+
+- **Recorded as written, not checked.** Tablespaces, roles (`OWNER TO`, `OWNED BY`) and table
+  access methods are kept as you write them; a misspelled or missing one fails only when the
+  migration runs. `pg_default` and `heap` are taken as the database defaults, so naming them is the
+  same as naming nothing, even where a database has other defaults. `EXCLUDE` operators are
+  recorded as written, and PostgreSQL checks them when the migration runs.
+- **Roles.** `CURRENT_USER`, `CURRENT_ROLE` and `SESSION_USER` mean the one role that runs the
+  migrations and creates the tables; a table owned by it has no owner property. Migrations run by
+  different roles are not modelled, and a named role that is the running role is still recorded as
+  a different owner.
+- **Partition bounds and keys.** A bound that is not a literal, or whose key has another type than
+  integer, text or boolean, is kept as written and not compared with other bounds, so an overlap is
+  found by PostgreSQL when the migration runs. PostgreSQL stores such a bound as the constant it
+  computes, so it differs from the text after `inspect`. A key that is an expression, a `DEFAULT`
+  partition and `DETACH … FINALIZE` follow [Partitions](#partitions).
+- **The driver, `drift` and `extract`.** `inspectDatabase` of `@uncutsql/postgresql-driver` refuses
+  unlogged and temporary tables, row-level security (enabled or forced), triggers that are disabled
+  or enabled only for replication, and constraints it cannot model: `EXCLUDE`, `PERIOD`, and a
+  `NO INHERIT` `CHECK`. It reads column `STORAGE` and `COMPRESSION`, and the included columns,
+  parameters and tablespace of a key's index, but not the storage parameters, access method,
+  tablespace, owner, replica identity or clustering index of a table, nor the statistics targets;
+  `extract` refuses a database that has these by name, and `drift` and `apply` do not see a change
+  of them. So `apply` cannot verify a migration that sets one of these properties or that leaves a
+  table the driver refuses. `DETACH PARTITION … CONCURRENTLY` and `FINALIZE` are refused by the
+  script check before anything runs, and `CREATE INDEX CONCURRENTLY` stays a step after `COMMIT`.
 
 ### Enum migrations
 
