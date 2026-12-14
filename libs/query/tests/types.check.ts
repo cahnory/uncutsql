@@ -356,6 +356,20 @@ both.transaction(unit, { isolation: "repeatable read" });
 const promised = connect(db, executor);
 const ran = promised.run(promised.query({ u: { from: "users", select: { id: "id" } } }));
 assertType<Equal<typeof ran, Promise<{ u: { id: number }[] }>>>();
+// safeRun gives the result or the library's errors, typed.
+const safe = await promised.safeRun(like, { postId: 1 });
+if (safe.success) {
+  assertType<Equal<typeof safe.data, { likes: number }[]>>();
+} else {
+  assertType<
+    Equal<
+      typeof safe.error._tag,
+      "GraphCheckError" | "GraphDecodeError" | "GraphExecutionError" | "GraphParamError"
+    >
+  >();
+}
+// @ts-expect-error a missing param
+promised.safeRun(like, {});
 // @ts-expect-error a missing param
 promised.run(like, {});
 const committed = promised.transaction(

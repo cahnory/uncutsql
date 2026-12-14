@@ -87,6 +87,19 @@ A definition is a value, bound to no connection: write it in a module, check it 
 without a database. `connect(db, executor)` binds a database to an executor:
 `await app.run(definition, params)` resolves with the result, and a failure rejects with the
 library's error (`GraphCheckError`, `GraphParamError`, `GraphExecutionError`, `GraphDecodeError`).
+`app.safeRun(definition, params)` resolves with either instead, like Zod's `safeParse`, with the
+error typed:
+
+```ts
+const result = await app.safeRun(feed, { minLikes: 10, skip: 0 });
+if (result.success) {
+  result.data; // the result of the query
+} else {
+  result.error._tag; // "GraphCheckError" | "GraphParamError" | "GraphExecutionError" | "GraphDecodeError"
+}
+```
+
+An unexpected failure, a defect of the driver or of the library, still rejects.
 
 The library is written with [Effect](https://effect.website). `connectEffect(db, executor)` gives
 the same handle with Effects instead of Promises, to compose in an Effect program, and
@@ -157,7 +170,9 @@ through `tx` takes part in it; what runs through `app` does not, and on one conn
 the transaction to end, so inside the body, run through `tx`. The transaction ends once the body
 and what it started through `tx` have settled; a `tx` kept after that runs nothing.
 `tx.transaction(body)` is a savepoint: its rejection undoes only its own writes, and a mutation
-inside a transaction is one too.
+inside a transaction is one too. `tx.safeRun` gives the error back without rejecting. On
+PostgreSQL, a query that fails still aborts the transaction, and what follows is refused until it
+rolls back. A mutation that fails does not abort it: its savepoint undoes it alone.
 
 With Effect, the body is an Effect and the transaction follows its fiber, without a handle:
 

@@ -75,6 +75,11 @@ test("connect gives Promises: a result, or the library's error itself", async ()
   assert.deepEqual(await app.run(users), { u: [{ id: 1 }] });
   const query = app.dynamicQuery({ p: { from: "posts", select: { x: "nope" } } });
   await assert.rejects(app.run(query), GraphCheckError);
+  // safeRun resolves with the result or the error, like Zod's safeParse.
+  assert.deepEqual(await app.safeRun(users), { data: { u: [{ id: 1 }] }, success: true });
+  const refused = await app.safeRun(query);
+  assert.ok(!refused.success);
+  assert.equal(refused.error._tag, "GraphCheckError");
 });
 
 test("a definition runs only on an executor of a dialect it targets", async () => {

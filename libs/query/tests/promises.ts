@@ -78,6 +78,9 @@ export const promises = async (executor: GraphExecutor, schema: GraphSchema): Pr
     );
     // A statement the database refuses: the mutation's own savepoint keeps the transaction going.
     await assert.rejects(tx.run(duplicate), GraphExecutionError);
+    // safeRun gives it back instead of rejecting.
+    const refused = await tx.safeRun(duplicate);
+    assert.ok(!refused.success && refused.error instanceof GraphExecutionError);
     await tx.run(setLikes, { id: 2, likes: 4 });
   });
   assert.deepEqual(await read(), [1, 4]);
@@ -102,6 +105,8 @@ export const promises = async (executor: GraphExecutor, schema: GraphSchema): Pr
     assert.match(error.message, /this transaction has ended/);
     return true;
   });
+  const ended = await kept!.safeRun(likes);
+  assert.ok(!ended.success && ended.error._tag === "GraphCheckError");
 
   // Options: those of the dialect.
   if (executor.dialect === "postgresql") {

@@ -3,7 +3,7 @@ export type { ParamType } from "./check.ts";
 export type { Shape, Statement } from "./compile.ts";
 export { checkMutation, checkQuery } from "./define.ts";
 export { connect, connectEffect } from "./connect.ts";
-export type { Connected, ConnectedEffect, Transaction } from "./connect.ts";
+export type { Connected, ConnectedEffect, SafeResult, Transaction } from "./connect.ts";
 export { database, run } from "./database.ts";
 export type {
   Database,

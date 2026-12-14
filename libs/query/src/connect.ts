@@ -2,7 +2,7 @@
 // `connectEffect` gives Effects, to compose in an Effect program. `connect` gives Promises: runs
 // await, failures reject with the library's errors themselves, and a transaction is a callback that
 // gets a handle to run in it. The definitions and the executors are the same for both.
-import { Cause, Effect, Exit } from "effect";
+import { Cause, Effect, Exit, Option } from "effect";
 import type { Context } from "effect";
 
 import { run } from "./database.ts";
@@ -72,11 +72,30 @@ type RunPromise<T extends SqlDialect> = <D extends Definition>(
 ) => Promise<ResultOf<D>>;
 
 /**
+ * What `safeRun` resolves with: the result, or the library's error, typed. It never rejects for
+ * those; an unexpected failure (a defect of the driver or of the library) still rejects.
+ */
+export type SafeResult<A> =
+  | { readonly data: A; readonly success: true }
+  | { readonly error: RunError; readonly success: false };
+
+/** Runs like `run`, and resolves with the result or the error instead of rejecting. */
+type SafeRunPromise<T extends SqlDialect> = <D extends Definition>(
+  definition: D & RunsOn<D, T>,
+  ...[params]: ParamsArgument<ParamsOf<D>>
+) => Promise<SafeResult<ResultOf<D>>>;
+
+/**
  * An open transaction: what runs through it takes part in it. Its transaction is a savepoint. A
  * transaction of PostgreSQL alone takes advisory locks.
  */
 export type Transaction<T extends SqlDialect> = {
   readonly run: RunPromise<T>;
+  /**
+   * On PostgreSQL, a query that fails aborts the transaction: what follows is refused until it
+   * rolls back. A mutation that fails does not, its savepoint undoes it alone.
+   */
+  readonly safeRun: SafeRunPromise<T>;
   /** A savepoint: rolled back alone when its body rejects, the transaction going on. */
   readonly transaction: <A>(body: (tx: Transaction<T>) => Promise<A>) => Promise<A>;
 } & ([T] extends ["postgresql"]
@@ -90,6 +109,7 @@ export type Transaction<T extends SqlDialect> = {
 export type Connected<G extends Bound> = G & {
   readonly executor: GraphExecutor<Dialects<G>>;
   readonly run: RunPromise<Dialects<G>>;
+  readonly safeRun: SafeRunPromise<Dialects<G>>;
   /**
    * Runs `body` in a transaction: committed when it resolves, rolled back when it rejects, with
    * its rejection. What runs through `tx` takes part in it; what runs through the connection does
@@ -111,6 +131,18 @@ const promised = <A, E>(effect: Effect.Effect<A, E>): Promise<A> =>
     Exit.isSuccess(exit) ? exit.value : Promise.reject(Cause.squash(exit.cause)),
   );
 
+// Resolves with the result or the library's error; rejects only with an unexpected failure.
+const safely = <A, E extends RunError>(effect: Effect.Effect<A, E>): Promise<SafeResult<A>> =>
+  Effect.runPromiseExit(effect).then((exit) => {
+    if (Exit.isSuccess(exit)) {
+      return { data: exit.value, success: true } as const;
+    }
+    const error = Cause.findErrorOption(exit.cause);
+    return Option.isSome(error)
+      ? ({ error: error.value, success: false } as const)
+      : Promise.reject(Cause.squash(exit.cause));
+  });
+
 // The body runs with the transaction's context, captured: what runs through `tx` is in it.
 const transaction = <A>(
   executor: GraphExecutor,
@@ -131,13 +163,18 @@ const transaction = <A>(
 const within = (executor: GraphExecutor, context: Context.Context<never>) => {
   const pending = new Set<Promise<unknown>>();
   let ended = false;
-  const through = <A, E>(effect: Effect.Effect<A, E>): Promise<A> => {
+  const through = <A, E, B>(
+    effect: Effect.Effect<A, E>,
+    settled: (effect: Effect.Effect<A, E | GraphCheckError>) => Promise<B>,
+  ): Promise<B> => {
     if (ended) {
-      return Promise.reject(
-        new GraphCheckError({ issues: [{ location: [], message: ENDED }], message: ENDED }),
+      return settled(
+        Effect.fail(
+          new GraphCheckError({ issues: [{ location: [], message: ENDED }], message: ENDED }),
+        ),
       );
     }
-    const running = promised(Effect.provideContext(effect, context));
+    const running = settled(Effect.provideContext(effect, context));
     const done = () => pending.delete(running);
     running.then(done, done);
     pending.add(running);
@@ -153,13 +190,15 @@ const within = (executor: GraphExecutor, context: Context.Context<never>) => {
   };
   const tx = {
     run: (definition: Definition, ...params: [never]) =>
-      through(run<Definition>(executor, definition, ...params)),
+      through(run<Definition>(executor, definition, ...params), promised),
+    safeRun: (definition: Definition, ...params: [never]) =>
+      through(run<Definition>(executor, definition, ...params), safely),
     transaction: <A>(body: (tx: Transaction<SqlDialect>) => Promise<A>) =>
-      through(transaction(executor, body)),
+      through(transaction(executor, body), promised),
     ...(executor.dialect === "postgresql"
       ? {
           advisoryLock: (key: AdvisoryKey, options?: AdvisoryLockOptions) =>
-            through(advisoryLock(executor as GraphExecutor<"postgresql">, key, options)),
+            through(advisoryLock(executor as GraphExecutor<"postgresql">, key, options), promised),
         }
       : {}),
   } as Transaction<SqlDialect>;
@@ -180,6 +219,8 @@ export const connect = <G extends Bound>(
     // The result and params types are the definition's: `Connected["run"]` states them.
     run: (definition: Definition, ...params: [never]) =>
       promised(run<Definition>(executor, definition, ...params)),
+    safeRun: (definition: Definition, ...params: [never]) =>
+      safely(run<Definition>(executor, definition, ...params)),
     transaction: <A>(
       body: (tx: Transaction<SqlDialect>) => Promise<A>,
       options?: TransactionOptions<SqlDialect>,

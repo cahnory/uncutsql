@@ -188,7 +188,10 @@ its awaits, so it gets a handle, `tx`, that holds the transaction's context, cap
 starts: what runs through it is provided that context. The body is an `Effect.promise` (a rejection
 is a defect, which rolls back and comes out as the rejection). The transaction commits only once the
 runs started through `tx` have settled, awaited or not: none can reach a connection after its
-`COMMIT`, or a pool's client after it is released. After that, `tx` refuses to run. A create writes one row at a time (`INSERT ... RETURNING *`):
+`COMMIT`, or a pool's client after it is released. After that, `tx` refuses to run. `safeRun`
+resolves with the typed failure of the `Exit` (`Cause.findErrorOption`) and rejects only with a
+defect or an interruption. A query in a transaction has no savepoint of its own: on PostgreSQL its
+failure aborts the transaction, even through `safeRun`. A create writes one row at a time (`INSERT ... RETURNING *`):
 nested rows get their foreign key from the returned row, and `..` reads it. Upserts are
 `ON CONFLICT ... DO UPDATE / DO NOTHING`. Update and delete use `RETURNING`; the `select` of a
 create or an update reads the written rows back by their first key, with the read grammar.
