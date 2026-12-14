@@ -294,6 +294,11 @@ import type { LikeCopy, LikeResult } from "./model/like.ts";
 import { dropNamespace } from "./model/namespace-changes.ts";
 import { namespaceStatement } from "./model/namespaces.ts";
 import {
+  detachForeignKeys,
+  foreignKeyNameClash,
+  reconcileForeignKeys,
+} from "./model/partition-foreign-keys.ts";
+import {
   cloneIndexToPartitions,
   cloneKeysToPartitions,
   detachIndexes,
@@ -301,6 +306,13 @@ import {
 } from "./model/partition-index-clones.ts";
 import { indexWritings, writingKey } from "./model/partition-index-writing.ts";
 import { keyConstraintsOf } from "./model/partition-indexes.ts";
+import {
+  addTriggerClones,
+  pruneTriggerClones,
+  rowTriggersOf,
+  triggerClonePlan,
+  triggerClonesOf,
+} from "./model/partition-trigger-clones.ts";
 import {
   isPartitioned,
   keyColumnProblem,
@@ -373,13 +385,9 @@ import {
   undeclared,
 } from "./model/temporary-tables.ts";
 import type { Temporaries } from "./model/temporary-tables.ts";
+import { stateStatements } from "./model/trigger-state-statements.ts";
 import { withTriggerState } from "./model/trigger-states.ts";
-import {
-  orderTriggers,
-  stateStatements,
-  triggerModel,
-  triggerStatements,
-} from "./model/triggers.ts";
+import { orderTriggers, triggerModel, triggerStatements } from "./model/triggers.ts";
 import { dropType, renameType, renameValue } from "./model/type-changes.ts";
 import type { TypeStructure } from "./model/type-changes.ts";
 import {
@@ -2618,12 +2626,33 @@ const replay = (
           relations.set(key, table);
         } else {
           // The partition gets an index and a key clone for each one of its parent.
-          const failure = inheritIndexesAndKeys(structure, tableKey(parent.name), key, () =>
+          const parentKey = tableKey(parent.name);
+          // The foreign keys of the parent are cloned first: a constraint of the partition with the
+          // name of one fails (PostgreSQL 18, checked natively).
+          const clash = foreignKeyNameClash(relations, parentKey, table);
+          if (clash !== undefined) {
+            report(
+              identity,
+              "DuplicateConstraintName",
+              `CREATE TABLE ${identity.schema}.${identity.name}: constraint ${JSON.stringify(clash)} for relation ${JSON.stringify(identity.name)} already exists`,
+            );
+            return;
+          }
+          const failure = inheritIndexesAndKeys(structure, parentKey, key, () =>
             relations.set(key, table),
           );
           if (failure !== undefined) {
             refused(identity, `CREATE TABLE ${identity.schema}.${identity.name}`, failure);
             return;
+          }
+          const plan = triggerClonePlan(
+            structure,
+            parentKey,
+            rowTriggersOf(structure, parentKey),
+            key,
+          );
+          if ("clones" in plan) {
+            addTriggerClones(structure, plan.clones);
           }
         }
         addSerialSequences(identity, serials, statement.unlogged === true);
@@ -2845,6 +2874,8 @@ const replay = (
     // The missing objects that a failed statement names: nothing more is reported on them
     // (ADR 0036 Decision 3).
     const failed = new Set<string>();
+    /** The partitions the statement attached: their equal foreign keys become clones. */
+    const adopting = new Set<string>();
     const refused = (identity: TableIdentity, verb: string, refusal: Refusal) => {
       if (refusal.missing !== undefined && failed.has(refusal.missing)) {
         return;
@@ -3622,8 +3653,11 @@ const replay = (
           return;
         }
         // The partition constraint a concurrent detach leaves on the table, read with the link.
+        // Its foreign key clones become its own while it still has its link.
+        detachForeignKeys(structure, partitionKey);
+        const detaching = relations.get(partitionKey)!;
         const kept =
-          action.mode === undefined ? partition : withDetachedCheck(relations, partition);
+          action.mode === undefined ? detaching : withDetachedCheck(relations, detaching);
         relations.set(partitionKey, detachedPartition(kept, parent));
         detachIndexes(structure, partitionKey, key);
         return;
@@ -3651,12 +3685,27 @@ const replay = (
         if ("problem" in placed) {
           refused(target, verb, placed.problem);
         } else {
+          // The row triggers of the parent are cloned: a trigger of the same name refuses.
+          const plan = triggerClonePlan(
+            structure,
+            key,
+            rowTriggersOf(structure, key),
+            partitionKey,
+          );
+          if ("refusal" in plan) {
+            refused(target, verb, plan.refusal);
+            return;
+          }
           const failure = inheritIndexesAndKeys(structure, key, partitionKey, () =>
             relations.set(partitionKey, placed.table),
           );
           if (failure !== undefined) {
             refused(target, verb, failure);
+            return;
           }
+          addTriggerClones(structure, plan.clones);
+          // An equal foreign key of the table is adopted when the statement is done.
+          adopting.add(partitionKey);
         }
       }
     };
@@ -4256,7 +4305,13 @@ const replay = (
       }
       if (action._tag === "SetTriggerState") {
         if (alteredTable(target, verb) !== undefined) {
-          const refusal = setTriggerState(structure, target, action.trigger, action.mode);
+          const refusal = setTriggerState(
+            structure,
+            target,
+            action.trigger,
+            action.mode,
+            statement.only === true,
+          );
           if (refusal !== undefined) {
             refused(target, verb, refusal);
           }
@@ -4621,16 +4676,54 @@ const replay = (
       for (const problem of problems) {
         report(target, problem.code, problem.message, problem.column);
       }
+      const transitions = trigger.definition as {
+        readonly level?: string;
+        readonly newTable?: string;
+        readonly oldTable?: string;
+      };
+      if (
+        isPartitioned(table) &&
+        transitions.level === "row" &&
+        (transitions.newTable !== undefined || transitions.oldTable !== undefined)
+      ) {
+        // PostgreSQL 18 (checked natively): its message names the table, with the detail that
+        // ROW triggers with transition tables are not supported on partitioned tables.
+        report(
+          target,
+          "InvalidTrigger",
+          `${label}: ${JSON.stringify(target.name)} is a partitioned table; ROW triggers with transition tables are not supported on partitioned tables`,
+        );
+        return;
+      }
       const identity = JSON.stringify([key, statement.name]);
       const existing = triggers.get(identity);
-      if (existing === undefined) {
-        triggers.set(identity, trigger);
-      } else if (
+      const replaced =
+        existing !== undefined &&
         statement.orReplace &&
-        sameDeclaration(withTriggerState(existing, undefined), trigger)
-      ) {
+        sameDeclaration(withTriggerState(existing, undefined), trigger);
+      if (existing === undefined || replaced) {
+        // A row trigger of a partitioned table is cloned to its partitions, which refuse a trigger
+        // of the same name (ADR 0056 Decision 5.8); a replaced one gives new clones.
+        const plan = isPartitioned(table)
+          ? triggerClonePlan(structure, key, [trigger])
+          : { clones: [] };
+        if ("refusal" in plan && !replaced) {
+          report(target, plan.refusal.code, `${label}: ${plan.refusal.reason}`);
+          return;
+        }
+        if (replaced) {
+          for (const clone of triggerClonesOf(structure, key, statement.name)) {
+            triggers.delete(JSON.stringify([tableKey(clone.target), clone.name]));
+          }
+        }
         // PostgreSQL replaces the row of the trigger, which is enabled in `origin` mode again.
         triggers.set(identity, trigger);
+        const again = isPartitioned(table)
+          ? triggerClonePlan(structure, key, [trigger])
+          : { clones: [] };
+        if ("clones" in again) {
+          addTriggerClones(structure, again.clones);
+        }
       } else {
         // As for functions, only an identical OR REPLACE leaves the trigger unchanged.
         report(
@@ -5554,6 +5647,19 @@ const replay = (
         if (!origin.has(key)) {
           origin.set(key, position);
         }
+      }
+      if (
+        statement._tag === "CreateTable" ||
+        statement._tag === "AlterTable" ||
+        statement._tag === "AlterTableMoveAll" ||
+        statement._tag === "DropTable" ||
+        statement._tag === "DropTrigger"
+      ) {
+        // What partitions and referenced partitions get from foreign keys and triggers follows the
+        // statement (ADR 0056 Decision 5.8).
+        reconcileForeignKeys(structure, adopting);
+        pruneTriggerClones(structure);
+        adopting.clear();
       }
       applied?.();
       locate(before, position);

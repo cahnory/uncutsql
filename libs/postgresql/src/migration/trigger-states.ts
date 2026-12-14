@@ -1,10 +1,11 @@
 import { Effect } from "effect";
 
-import { triggerKey } from "@uncutsql/core";
+import { tableKey, triggerKey } from "@uncutsql/core";
 import type { Constraint, DatabaseSchema, TableIdentity } from "@uncutsql/core";
 import { stringList } from "@uncutsql/core/utils";
 
 import { defaultNamespace } from "../model/identity.ts";
+import { foreignKeySides, foreignKeysOf } from "../model/partition-foreign-keys.ts";
 import {
   actionTriggersKey,
   checkTriggersKey,
@@ -75,9 +76,11 @@ export const triggerStateOperations = (
     const { after, resolvedKey } = input;
     const slots = new Map<string, Slot[]>();
     const add = (key: string, slot: Slot) => slots.set(key, [...(slots.get(key) ?? []), slot]);
+    const relations = new Map(after.tables.map((item) => [tableKey(item.identity), item] as const));
     for (const table of after.tables) {
       const key = resolvedKey(table.identity);
       const rewritten = input.rewritten.get(key);
+      const entries = foreignKeysOf(table);
       for (const item of yield* input.physical(table)) {
         const foreignKey = isForeignKeyConstraint(item);
         if (!foreignKey && !hasRecheckTrigger(item)) {
@@ -99,22 +102,32 @@ export const triggerStateOperations = (
           reset ? undefined : stateOf(kept?.properties[property]);
         if (foreignKey) {
           const label = `foreign key ${name}`;
-          add(key, {
-            current: current(checkTriggersKey),
-            label: `${label} (check)`,
-            wanted: stateOf(item.properties[checkTriggersKey]),
-          });
-          add(
-            resolvedKey({
-              name: String(item.properties["table"]),
-              schema: String(item.properties["schema"]),
-            }),
-            {
-              current: current(actionTriggersKey),
-              label: `${label} of ${table.identity.schema ?? defaultNamespace}.${table.identity.name} (action)`,
-              wanted: stateOf(item.properties[actionTriggersKey]),
-            },
-          );
+          // A clone has one side of the triggers (ADR 0056 Decision 5.8).
+          const entry = entries.find((candidate) => candidate.name === name);
+          const sides =
+            entry === undefined
+              ? { action: true, check: true }
+              : foreignKeySides(relations, table, entry);
+          if (sides.check) {
+            add(key, {
+              current: current(checkTriggersKey),
+              label: `${label} (check)`,
+              wanted: stateOf(item.properties[checkTriggersKey]),
+            });
+          }
+          if (sides.action) {
+            add(
+              resolvedKey({
+                name: String(item.properties["table"]),
+                schema: String(item.properties["schema"]),
+              }),
+              {
+                current: current(actionTriggersKey),
+                label: `${label} of ${table.identity.schema ?? defaultNamespace}.${table.identity.name} (action)`,
+                wanted: stateOf(item.properties[actionTriggersKey]),
+              },
+            );
+          }
         } else {
           add(key, {
             current: current(recheckTriggerKey),

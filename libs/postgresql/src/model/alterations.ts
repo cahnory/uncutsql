@@ -77,6 +77,12 @@ import { dependsOnOption, includeOption, nullsNotDistinctOption, termColumn } fr
 import { childKeys, descendantKeys, withRenamedParent } from "./inheritance.ts";
 import { isDefaultOperatorClass } from "./operator-classes.ts";
 import {
+  cloneFamily,
+  foreignKeySides,
+  foreignKeysOf,
+  isForeignKeyClone,
+} from "./partition-foreign-keys.ts";
+import {
   attachedChildren,
   attachedClosure,
   attachedToOf,
@@ -86,8 +92,16 @@ import {
   referenceTo,
   withAttachedTo,
 } from "./partition-indexes.ts";
+import { isTriggerClone } from "./partition-trigger-clones.ts";
+import { descendantTargets } from "./partition-trigger-states.ts";
+import type { ForeignKeyRef } from "./partition-trigger-states.ts";
 import { isPartitioned } from "./partitioning.ts";
-import { partitionChildren, partitionKeys, withRenamedPartitionParent } from "./partitions.ts";
+import {
+  partitionChildren,
+  partitionKeys,
+  partitionLinkOf,
+  withRenamedPartitionParent,
+} from "./partitions.ts";
 import type { ColumnsOf, Entry } from "./scopes.ts";
 import { canonicalSequenceValues, sequenceProperties } from "./sequences.ts";
 import {
@@ -754,6 +768,23 @@ export const dropTables = (
       return depends(
         `constraint ${foreign[0]!.item.name} of table ${label(foreign[0]!.table.identity)}`,
       );
+    }
+    // A constraint per referenced partition takes the key it comes from and its clones with it.
+    for (const item of foreign) {
+      const own = foreignKeysOf(item.table).find((entry) => entry.constraint === item.constraint);
+      if (own !== undefined && isForeignKeyClone(item.constraint)) {
+        for (const member of cloneFamily(state, item.table, own)) {
+          const entry = namedConstraints(member.table).find(
+            (candidate) => candidate.constraint === member.entry.constraint,
+          );
+          if (
+            entry !== undefined &&
+            !foreign.some((have) => have.constraint === member.entry.constraint)
+          ) {
+            foreign.push({ constraint: member.entry.constraint, item: entry, table: member.table });
+          }
+        }
+      }
     }
     foreignKeys.push(...foreign);
     for (const [sequenceKey, sequence] of state.sequences) {
@@ -1428,11 +1459,20 @@ export const dropTrigger = (
       : refusal("WrongObjectKind", `${label(target)} is ${holder}, not a table or a view`);
   }
   const id = JSON.stringify([key, name]);
-  if (!state.triggers.delete(id)) {
+  const dropped = state.triggers.get(id);
+  if (dropped === undefined) {
     return refusal("UndeclaredTrigger", `${label(target)} has no trigger ${name}`, {
       missing: JSON.stringify(["trigger", key, name]),
     });
   }
+  if (isTriggerClone(dropped)) {
+    const parent = partitionLinkOf(state.relations.get(key))?.parent.name;
+    return refusal(
+      "DependentObject",
+      `cannot drop trigger ${name} on table ${target.name} because trigger ${name} on table ${parent ?? target.name} requires it`,
+    );
+  }
+  state.triggers.delete(id);
   moveComments(state, (kind, owner, item) =>
     kind === "trigger" && owner === key && item === name ? undefined : slot(kind, owner, item),
   );
@@ -1443,42 +1483,69 @@ export const dropTrigger = (
  * `ENABLE | DISABLE [REPLICA | ALWAYS] TRIGGER name | ALL | USER` on the table `target` (ADR 0056
  * Decision 8.4). A name resolves to a user trigger of the table. `ALL` also sets the check side of
  * the table's foreign keys, the action side of every foreign key that references it and the
- * recheck trigger of its deferrable keys; `USER` sets the user triggers only.
+ * recheck trigger of its deferrable keys; `USER` sets the user triggers only. Without `only`, the
+ * clones on the partitions follow (`descendantTargets`).
  */
 export const setTriggerState = (
   state: Structure,
   target: TableIdentity,
   selector: AlterTableSetTriggerState["trigger"],
   mode: TriggerMode,
+  only = false,
 ): Refusal | undefined => {
   const key = tableKey(target);
   const next = stateOfMode(mode);
+  let users: ForeignKeyRef[];
+  let checks: ForeignKeyRef[] = [];
+  let actions: ForeignKeyRef[] = [];
   if (typeof selector === "object") {
-    const id = JSON.stringify([key, selector.name]);
+    if (!state.triggers.has(JSON.stringify([key, selector.name]))) {
+      return isInternalTriggerName(selector.name)
+        ? refusal(
+            "UnreproducibleTriggerState",
+            `trigger "${selector.name}" of table ${label(target)} is an internal constraint trigger; PostgreSQL derives its name from an OID, so no schema file can name it. Use ALL or USER, or write the statement in a hand-written migration`,
+          )
+        : refusal(
+            "UndeclaredTrigger",
+            `trigger "${selector.name}" for table "${target.name}" does not exist`,
+            { missing: JSON.stringify(["trigger", key, selector.name]) },
+          );
+    }
+    users = [{ name: selector.name, table: key }];
+  } else {
+    users = [...state.triggers.values()]
+      .filter((trigger) => tableKey(trigger.target) === key)
+      .map((trigger) => ({ name: trigger.name, table: key }));
+    if (selector === "ALL") {
+      for (const [name, table] of state.relations) {
+        for (const entry of foreignKeysOf(table)) {
+          const sides = foreignKeySides(state.relations, table, entry);
+          if (name === key && sides.check) {
+            checks.push({ name: entry.name, table: name });
+          }
+          if (targetOf(entry.constraint) === key && sides.action) {
+            actions.push({ name: entry.name, table: name });
+          }
+        }
+      }
+    }
+  }
+  const reached = only
+    ? { actions, checks, users }
+    : descendantTargets(state, key, { actions, checks, users });
+  for (const { name, table } of reached.users) {
+    const id = JSON.stringify([table, name]);
     const found = state.triggers.get(id);
     if (found !== undefined) {
       state.triggers.set(id, withTriggerState(found, next));
-      return undefined;
-    }
-    return isInternalTriggerName(selector.name)
-      ? refusal(
-          "UnreproducibleTriggerState",
-          `trigger "${selector.name}" of table ${label(target)} is an internal constraint trigger; PostgreSQL derives its name from an OID, so no schema file can name it. Use ALL or USER, or write the statement in a hand-written migration`,
-        )
-      : refusal(
-          "UndeclaredTrigger",
-          `trigger "${selector.name}" for table "${target.name}" does not exist`,
-          { missing: JSON.stringify(["trigger", key, selector.name]) },
-        );
-  }
-  for (const [id, trigger] of state.triggers) {
-    if (tableKey(trigger.target) === key) {
-      state.triggers.set(id, withTriggerState(trigger, next));
     }
   }
-  if (selector === "ALL") {
+  if (selector === "ALL" || reached.checks.length > 0 || reached.actions.length > 0) {
+    const has = (list: readonly ForeignKeyRef[], table: string, name: string) =>
+      list.some((item) => item.table === table && item.name === name);
     for (const [name, table] of state.relations) {
-      const own = name === key;
+      const own = name === key && selector === "ALL";
+      const names = new Map(foreignKeysOf(table).map((entry) => [entry.constraint, entry.name]));
       state.relations.set(
         name,
         mapTableConstraints(table, (item) => {
@@ -1487,8 +1554,11 @@ export const setTriggerState = (
             if (properties(item)["notEnforced"] === true) {
               return item;
             }
-            const checked = own ? withConstraintState(item, checkTriggersKey, next) : item;
-            return targetOf(item) === key
+            const itemName = names.get(item) ?? "";
+            const checked = has(reached.checks, name, itemName)
+              ? withConstraintState(item, checkTriggersKey, next)
+              : item;
+            return has(reached.actions, name, itemName)
               ? withConstraintState(checked, actionTriggersKey, next)
               : checked;
           }
@@ -2815,6 +2885,17 @@ export const dropConstraint = (
     target.constraint !== undefined &&
     keyParents(target.constraint) > 0
   ) {
+    return refusal(
+      "IncompatibleChange",
+      `cannot drop inherited constraint ${JSON.stringify(name)} of relation ${JSON.stringify(table.name)}`,
+    );
+  }
+  if (
+    target.constraint !== undefined &&
+    isForeignKey(target.constraint) &&
+    isForeignKeyClone(target.constraint)
+  ) {
+    // A clone on a partition, or a constraint per referenced partition (ADR 0056 Decision 5.8).
     return refusal(
       "IncompatibleChange",
       `cannot drop inherited constraint ${JSON.stringify(name)} of relation ${JSON.stringify(table.name)}`,

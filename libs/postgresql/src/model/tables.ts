@@ -32,6 +32,7 @@ import { fromDataType } from "./data-type.ts";
 import type { DataTypeError } from "./data-type.ts";
 import { dependsOnOption, indexSyntax, statisticsOption, withoutAlterOptions } from "./indexes.ts";
 import { declaredPart, parentsOf } from "./inheritance.ts";
+import { withoutForeignKeyClones } from "./partition-foreign-keys.ts";
 import { partitionBySyntax } from "./partitioning.ts";
 import { partitionDeclaredPart, partitionLinkOf, partitionOfSyntax } from "./partitions.ts";
 import { serialColumnKey } from "./serial.ts";
@@ -60,7 +61,9 @@ const needsAlter = (item: Constraint): boolean =>
  * constraint that is not valid, every table constraint (so that they read back in order), and the
  * NOT NULL constraints that are not valid.
  */
-const splitTable = (whole: DatabaseTable, parent?: DatabaseTable) => {
+const splitTable = (given: DatabaseTable, parent?: DatabaseTable) => {
+  // A foreign key clone is given by the key it comes from (ADR 0056 Decision 5.8).
+  const whole = withoutForeignKeyClones(given);
   const table =
     partitionLinkOf(whole) === undefined
       ? declaredPart(whole)

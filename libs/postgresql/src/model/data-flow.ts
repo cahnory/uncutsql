@@ -16,6 +16,7 @@ import {
 import type {
   ColumnRef,
   Condition,
+  Constraint,
   CostItem,
   DatabaseColumn,
   DatabaseSchema,
@@ -106,6 +107,7 @@ import {
 import type { Descends, NamesOf } from "./derived-tables.ts";
 import { defaultNamespace, relationIdentity } from "./identity.ts";
 import { descendantKeys } from "./inheritance.ts";
+import { foreignKeySides, foreignKeysOf } from "./partition-foreign-keys.ts";
 import { partitionKeys } from "./partitions.ts";
 import { partCtes } from "./query-nodes.ts";
 import { createTableInsert } from "./query-result-types.ts";
@@ -1056,6 +1058,16 @@ const firedTriggers = (
     );
   });
 
+/** Whether a foreign key of `table` has no action triggers on the table it references. */
+const noActionSide = (
+  relations: ReadonlyMap<string, DatabaseTable>,
+  table: DatabaseTable,
+  constraint: Constraint,
+): boolean => {
+  const entry = foreignKeysOf(table).find((item) => item.constraint === constraint);
+  return entry !== undefined && !foreignKeySides(relations, table, entry).action;
+};
+
 /**
  * What the declared triggers and foreign-key actions write when a statement writes (ADR 0048, D2),
  * and the triggers that fire on each table on the way. Trigger functions are not modeled: one that
@@ -1085,7 +1097,9 @@ const sideWrites = (
               // A NOT ENFORCED foreign key runs no action (ADR 0056 Decision 8).
               key.notEnforced === true ||
               // A foreign key whose action triggers do not fire in this role runs no action.
-              firesOnlyOutsideOrigin(key.actionTriggers)
+              firesOnlyOutsideOrigin(key.actionTriggers) ||
+              // A clone on a partition has no action triggers: the key it comes from has them.
+              noActionSide(structure.relations, child, key.constraint)
             ) {
               return [];
             }

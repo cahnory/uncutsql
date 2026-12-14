@@ -84,11 +84,9 @@ To apply those migrations, also install
   a bound of another strategy, a datum that does not fit the key column, an empty or unordered
   range, hash moduli that do not divide each other, a second `DEFAULT`, and a partition that
   overlaps another (a bound that is not a literal, or a key of another type than integer, text or
-  boolean, is not compared). `DROP TABLE` of a partitioned table drops its partitions. For now the
-  foreign keys and triggers that PostgreSQL copies from the parent are not modelled,
-  `ALTER TABLE` on a partitioned table does not reach its partitions, and `generate` refuses a
-  schema that holds a partition with `UnsupportedTableOption`, naming the property
-  `postgresql:partitionOf`.
+  boolean, is not compared). `DROP TABLE` of a partitioned table drops its partitions. For now
+  `generate` refuses a schema that holds a partition with `UnsupportedTableOption`, naming the
+  property `postgresql:partitionOf`.
 - **`ALTER TABLE [IF EXISTS] [ONLY] parent ATTACH PARTITION table { FOR VALUES … | DEFAULT }`**
   and **`DETACH PARTITION table [CONCURRENTLY | FINALIZE]`**, each alone in its statement. `ATTACH`
   checks the table's columns and constraints against the parent's and the bound as PostgreSQL does,
@@ -108,6 +106,18 @@ To apply those migrations, also install
   not match or is attached already, `DROP INDEX` of an attached index, `SET (…)` on a partitioned
   index, `DROP CONSTRAINT` of a clone. Attaching the index of a constraint to a plain index is
   refused with `NotModelledYet`. `generate` refuses a partition, as above.
+- **Foreign keys and triggers on partitions**: a foreign key of a partitioned table is cloned onto
+  each partition, with the parent's name, and a foreign key that references a partitioned table gets
+  one constraint per referenced partition, as PostgreSQL 18 creates them; an equal foreign key of an
+  attached table is adopted, a partition created or attached later gets them, and `DETACH` keeps
+  the clones as the table's own. A row-level trigger of a partitioned table, a constraint trigger
+  included, is cloned onto each partition with its state; a statement trigger is not. A delete on a
+  referenced partition runs the cascade of its constraint. `ENABLE | DISABLE TRIGGER` on a
+  partitioned table or a partition reaches the clones as PostgreSQL's does, unless `ONLY` is
+  written. Refused with PostgreSQL's messages: `DROP TRIGGER` of a cloned trigger, `DROP CONSTRAINT`
+  of a cloned foreign key, a trigger of the same name on a partition at `CREATE TRIGGER` or
+  `ATTACH`, a constraint of the name of a clone at `PARTITION OF`, and a row trigger with a
+  transition table on a partitioned table.
 - **`CREATE TABLE … LIKE source [{ INCLUDING | EXCLUDING } option …]`**, anywhere among the columns
   and constraints, with every option (`COMMENTS`, `COMPRESSION`, `CONSTRAINTS`, `DEFAULTS`,
   `GENERATED`, `IDENTITY`, `INDEXES`, `STATISTICS`, `STORAGE`, `ALL`). The copy is what PostgreSQL

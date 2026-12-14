@@ -13,7 +13,6 @@ import type {
 } from "@uncutsql/core";
 import { isRecord } from "@uncutsql/core/utils";
 
-import type { AlterTable } from "../codecs/alter-table.ts";
 import type {
   CreateTrigger,
   TriggerArgument,
@@ -26,21 +25,20 @@ import { builtinAggregateNames, builtinTriggerFunctions } from "./builtin-functi
 import { resolveCalls, resolveTriggerFunction } from "./function-calls.ts";
 import type { CallProblem, CallScope } from "./function-calls.ts";
 import { defaultNamespace, maxNameBytes, nameTooLong, relationIdentity } from "./identity.ts";
+import { foreignKeySides, foreignKeysOf } from "./partition-foreign-keys.ts";
+import { isTriggerClone } from "./partition-trigger-clones.ts";
 import { valuesColumns } from "./query-nodes.ts";
 import {
   actionTriggersKey,
   checkTriggersKey,
-  enabledKey,
   hasRecheckTrigger,
   isForeignKeyConstraint,
   isTriggerState,
   mapTableConstraints,
-  modeOfState,
   recheckTriggerKey,
-  triggerStateOf,
   withConstraintState,
 } from "./trigger-states.ts";
-import type { TriggerMode, TriggerState } from "./trigger-states.ts";
+import type { TriggerState } from "./trigger-states.ts";
 
 /*
  * Triggers of ADR 0027 Decisions 2 and 3. A trigger's name is unique on its target, so the model
@@ -529,15 +527,17 @@ export const triggerStatements = (
         .filter((fn) => fn.identity?.schema === defaultNamespace)
         .map((fn) => fn.name),
     );
-    return yield* Effect.forEach(orderTriggers(model), (trigger) =>
-      triggerSyntax(trigger, declaredInPublic),
+    // A clone on a partition is never written: the parent's trigger gives it (ADR 0056 Decision 5.8).
+    return yield* Effect.forEach(
+      orderTriggers(model).filter((trigger) => !isTriggerClone(trigger)),
+      (trigger) => triggerSyntax(trigger, declaredInPublic),
     );
   });
 
 // Trigger states (ADR 0056 Decision 8.4).
 
 /** What names an internal constraint trigger in a message. */
-interface InternalSlot {
+export interface InternalSlot {
   readonly label: string;
   readonly state: TriggerState | undefined;
 }
@@ -564,18 +564,31 @@ const constraintLabel = (item: Constraint, kind: string): string => {
 };
 
 /** The internal trigger states of each table, by table key: check, action and recheck sides. */
-const internalSlots = (model: DatabaseSchema): ReadonlyMap<string, readonly InternalSlot[]> => {
+export const internalSlots = (
+  model: DatabaseSchema,
+): ReadonlyMap<string, readonly InternalSlot[]> => {
   const slots = new Map<string, InternalSlot[]>();
   const add = (key: string, label: string, value: unknown) => {
     const list = slots.get(key) ?? [];
     slots.set(key, list);
     list.push({ label, state: isTriggerState(value) ? value : undefined });
   };
+  const relations = new Map(
+    model.tables.map((table) => [tableKey(table.identity), table] as const),
+  );
   for (const table of model.tables) {
     const key = tableKey(table.identity);
+    const entries = foreignKeysOf(table);
     const each = (item: Constraint, column?: string) => {
       const { properties } = item;
       if (isForeignKeyConstraint(item)) {
+        // A clone has one side of the triggers: the check side on a partition, the action side
+        // on the referenced partition (ADR 0056 Decision 5.8).
+        const entry = entries.find((candidate) => candidate.constraint === item);
+        const sides =
+          entry === undefined
+            ? { action: true, check: true }
+            : foreignKeySides(relations, table, entry);
         const label = constraintLabel(
           {
             ...item,
@@ -583,12 +596,19 @@ const internalSlots = (model: DatabaseSchema): ReadonlyMap<string, readonly Inte
           },
           "foreign key",
         );
-        add(key, `${label} (check)`, properties[checkTriggersKey]);
-        add(
-          tableKey({ name: properties["table"] as string, schema: properties["schema"] as string }),
-          `${label} of ${table.identity.schema}.${table.name} (action)`,
-          properties[actionTriggersKey],
-        );
+        if (sides.check) {
+          add(key, `${label} (check)`, properties[checkTriggersKey]);
+        }
+        if (sides.action) {
+          add(
+            tableKey({
+              name: properties["table"] as string,
+              schema: properties["schema"] as string,
+            }),
+            `${label} of ${table.identity.schema}.${table.name} (action)`,
+            properties[actionTriggersKey],
+          );
+        }
       } else if (hasRecheckTrigger(item)) {
         add(
           key,
@@ -612,7 +632,7 @@ const internalSlots = (model: DatabaseSchema): ReadonlyMap<string, readonly Inte
 };
 
 /** Whether static SQL gives these internal triggers their states: one mode, `origin` or `disabled`. */
-const reproducible = (slots: readonly InternalSlot[]): boolean => {
+export const reproducible = (slots: readonly InternalSlot[]): boolean => {
   const states = new Set(slots.map(({ state }) => state));
   const [uniform] = [...states];
   return !(states.size > 1 || (uniform !== undefined && uniform !== "disabled"));
@@ -651,62 +671,3 @@ export const withoutUnreproducibleStates = (model: DatabaseSchema): DatabaseSche
     }),
   };
 };
-
-/**
- * The `ALTER TABLE … ENABLE | DISABLE TRIGGER` statements that give a model its trigger states,
- * for the end of a document. Per table, `… TRIGGER ALL` sets its internal triggers, and the user
- * triggers with them; the user triggers whose desired state differs are then written, as one
- * `… TRIGGER USER` when they all share one state, else by name in name order. Internal triggers in
- * more than one mode, or in a mode `ALL` cannot give, are refused.
- */
-export const stateStatements = (
-  model: DatabaseSchema,
-): Effect.Effect<readonly AlterTable[], EncodeError> =>
-  Effect.gen(function* () {
-    const internal = internalSlots(model);
-    const statements: AlterTable[] = [];
-    const triggers = orderTriggers(model);
-    for (const table of model.tables) {
-      const identity = table.identity;
-      const slots = internal.get(tableKey(identity)) ?? [];
-      if (!reproducible(slots)) {
-        return yield* refuse(unreproducibleStatesMessage(identity, slots));
-      }
-      const [uniform] = new Set(slots.map(({ state }) => state));
-      const own = triggers.filter((trigger) => tableKey(trigger.target) === tableKey(identity));
-      for (const trigger of own) {
-        const value = (trigger.definition as { readonly enabled?: unknown })[enabledKey];
-        if (value !== undefined && !isTriggerState(value)) {
-          return yield* refuse(`Trigger ${trigger.name} has a malformed definition`);
-        }
-      }
-      const head = { schema: identity.schema!, table: identity.name };
-      const statement = (mode: TriggerMode, trigger: "ALL" | "USER" | { readonly name: string }) =>
-        statements.push({
-          _tag: "AlterTable",
-          actions: [{ _tag: "SetTriggerState", mode, trigger }],
-          ...head,
-        });
-      if (uniform !== undefined) {
-        statement("DISABLED", "ALL");
-      }
-      // `ALL` set every user trigger to the mode of the internal ones.
-      const baseline = uniform;
-      const wanted = own.map((trigger) => ({ name: trigger.name, state: triggerStateOf(trigger) }));
-      const differing = wanted.filter(({ state }) => state !== baseline);
-      const first = differing[0];
-      if (
-        first !== undefined &&
-        differing.length === wanted.length &&
-        differing.every(({ state }) => state === first.state) &&
-        (first.state === undefined || first.state === "disabled")
-      ) {
-        statement(modeOfState(first.state), "USER");
-      } else {
-        for (const { name, state } of differing) {
-          statement(modeOfState(state), { name });
-        }
-      }
-    }
-    return statements;
-  });

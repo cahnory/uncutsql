@@ -68,6 +68,20 @@ const queries = {
     JOIN pg_namespace n ON n.oid = t.typnamespace
     WHERE t.typtype = 'e' AND ${userSchema("n.nspname")}
     ORDER BY 1, 2`,
+  // The clones of foreign keys (ADR 0056 Decision 5.8): every foreign key with its target, the
+  // marks and the parent constraint (`conparentid`), on the table that holds it.
+  foreignKeyClones: `
+    SELECT n.nspname AS schema, t.relname AS "table", con.conname AS name,
+      con.conislocal AS local, con.coninhcount AS "inheritCount", f.relname AS target,
+      (SELECT pc.conname FROM pg_constraint pc WHERE pc.oid = con.conparentid) AS parent,
+      (SELECT r.relname FROM pg_constraint pc JOIN pg_class r ON r.oid = pc.conrelid
+        WHERE pc.oid = con.conparentid) AS "parentTable"
+    FROM pg_constraint con
+    JOIN pg_class t ON t.oid = con.conrelid
+    JOIN pg_class f ON f.oid = con.confrelid
+    JOIN pg_namespace n ON n.oid = t.relnamespace
+    WHERE con.contype = 'f' AND ${userSchema("n.nspname")}
+    ORDER BY 1, 2, 3`,
   // Functions declared by CREATE FUNCTION. The body is `prosrc`, which PostgreSQL stores unchanged
   // (ADR 0023 Decision 4), and the arguments carry their names, modes and default expressions.
   functions: `
@@ -256,6 +270,31 @@ const queries = {
     LEFT JOIN pg_tablespace ts ON ts.oid = c.reltablespace
     WHERE c.relkind IN ('r', 'p') AND ${userSchema("n.nspname")}
     ORDER BY 1, 2`,
+  // The triggers with their link to the parent trigger (`tgparentid`) and their state, by table:
+  // user triggers by name, the foreign-key sides as `table.constraint:check | action` (their names
+  // derive from an OID).
+  triggerLinks: `
+    WITH named AS (
+      SELECT t.oid, t.tgrelid, t.tgenabled, t.tgparentid,
+        CASE WHEN NOT t.tgisinternal THEN t.tgname
+          WHEN k.contype = 'f' THEN (SELECT cc.relname FROM pg_class cc WHERE cc.oid = k.conrelid)
+            || '.' || k.conname || ':'
+            || CASE WHEN p.proname LIKE 'RI\\_FKey\\_check%' THEN 'check' ELSE 'action' END
+        END AS label
+      FROM pg_trigger t
+      LEFT JOIN pg_constraint k ON k.oid = t.tgconstraint
+      LEFT JOIN pg_proc p ON p.oid = t.tgfoid)
+    SELECT n.nspname AS schema, c.relname AS "table", x.label AS name,
+      string_agg(DISTINCT x.tgenabled::text, '') AS enabled, min(pl.label) AS parent,
+      min(pc.relname) AS "parentTable"
+    FROM named x
+    JOIN pg_class c ON c.oid = x.tgrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    LEFT JOIN named pl ON pl.oid = x.tgparentid
+    LEFT JOIN pg_class pc ON pc.oid = pl.tgrelid
+    WHERE x.label IS NOT NULL AND ${userSchema("n.nspname")}
+    GROUP BY 1, 2, 3
+    ORDER BY 1, 2, 3`,
   // Every trigger but those of constraints, as PostgreSQL deparses it, with its `tgenabled` state.
   triggers: `
     SELECT n.nspname AS schema, c.relname AS relation, t.tgname AS name, t.tgenabled AS enabled,
