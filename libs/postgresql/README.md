@@ -985,12 +985,13 @@ are current limits.
 - **The driver, `drift` and `extract`.** `inspectDatabase` of `@uncutsql/postgresql-driver` refuses
   unlogged and temporary tables, row-level security (enabled or forced), triggers that are disabled
   or enabled only for replication, and constraints it cannot model: `EXCLUDE`, `PERIOD`, and a
-  `NO INHERIT` `CHECK`. It reads column `STORAGE` and `COMPRESSION`, and the included columns,
-  parameters and tablespace of a key's index, but not the storage parameters, access method,
-  tablespace, owner, replica identity or clustering index of a table, nor the statistics targets;
-  `extract` refuses a database that has these by name, and `drift` and `apply` do not see a change
-  of them. So `apply` cannot verify a migration that sets one of these properties or that leaves a
-  table the driver refuses. `DETACH PARTITION … CONCURRENTLY` and `FINALIZE` are refused by the
+  `NO INHERIT` `CHECK`. It reads column `STORAGE`, `COMPRESSION` and statistics targets, and the
+  included columns, parameters and tablespace of a key's index, but not the storage parameters,
+  access method, tablespace, owner, replica identity or clustering index of a table. `extract` lists
+  the storage parameters, replica identity, tablespaces and clustering it finds as unsupported and
+  writes their object without them; it does not see a table's access method. `drift` and `apply` do
+  not see a change of these or of the access method. So `apply` cannot verify a migration that sets
+  one of these properties or that leaves a table the driver refuses. `DETACH PARTITION … CONCURRENTLY` and `FINALIZE` are refused by the
   script check before anything runs, and `CREATE INDEX CONCURRENTLY` stays a step after `COMMIT`.
 
 ### Enum migrations

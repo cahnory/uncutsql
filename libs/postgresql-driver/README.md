@@ -194,10 +194,10 @@ layout. To keep using the source database, generate the first migration from the
 - **Reported.** An object that cannot be written is listed as `unsupported` (for example a
   unlogged table, a domain, or an expression the dialect does not accept yet), and so is every
   object that depends on it (`dependent`). A table is written whole or not at all. Storage
-  parameters, column statistics targets and storage, replica identity, tablespaces and clustering
-  are listed, and their object is written without them. Row-level security, policies and rules are
-  `unmanaged`: the table is written, but `apply` refuses a database that has them. Nothing is
-  written unless you pass `--allow-omissions`.
+  parameters, replica identity, tablespaces and clustering are listed, and their object is written
+  without them. Column `STORAGE`, `COMPRESSION` and statistics targets are extracted. Row-level
+  security, policies and rules are `unmanaged`: the table is written, but `apply` refuses a database
+  that has them. Nothing is written unless you pass `--allow-omissions`.
 - **Limits.**
   - Function bodies are copied as they are. What only a body uses is neither declared nor
     reported.
