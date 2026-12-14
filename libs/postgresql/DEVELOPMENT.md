@@ -3578,6 +3578,22 @@ median, its `languageService.analyze` median and the sum of the fixtures' `parse
 fixtures that both commits have) may each be at most 25% higher on the final commit (ratio at most
 1.25). Above budget, PGT-10 does not close until the parser is brought back within it.
 
+### Budget check at PGT-10 (2026-12-14)
+
+One `pnpm bench:dialects` run per commit, default parameters, in one session on one machine:
+
+- commits: 235e9cdf (PGT-01 baseline, from a temporary worktree, removed afterwards) and 748eec6d
+  (final, at the PGT-10 check; the fixtures added since PGT-01 are left out of the sum)
+- node: v24.22.3; os: darwin 25.6.0 arm64; cpu: Apple M1 Pro (10 logical cores)
+
+| Measure (ms, median)                                      | 235e9cdf | 748eec6d | Ratio |
+| --------------------------------------------------------- | -------- | -------- | ----- |
+| PostgreSQL synthetic (25 tables), parse                   | 52.403   | 48.411   | 0.92  |
+| PostgreSQL synthetic (25 tables), languageService.analyze | 64.878   | 62.953   | 0.97  |
+| Sum of `parse` over the 28 baseline fixtures              | 40.673   | 39.468   | 0.97  |
+
+All three are within the budget (at most 1.25).
+
 ## Roadmap
 
 See [docs/roadmaps/dialects.md](../../docs/roadmaps/dialects.md), section DIA-04, for the status of the

@@ -34,18 +34,18 @@ Decided 2026-12-12 (Claude, under the user's delegation for the PostgreSQL roadm
 
 ## Milestones
 
-| ID     | Owner               | Depends on     | Deliverable                                                    | Relative effort | Status         |
-| ------ | ------------------- | -------------- | -------------------------------------------------------------- | --------------- | -------------- |
-| PGT-01 | Docs                | —              | ADR 0056 accepted, speed budget                                | Low             | ✅ Done        |
-| PGT-02 | PostgreSQL          | PGT-01         | `ALTER TABLE` statements, `IF EXISTS`, drops and `CASCADE`     | Medium–high     | ✅ Done        |
-| PGT-03 | Core / PostgreSQL   | PGT-02         | Table properties in the model, `diff` and `generate`           | High            | ✅ Done        |
-| PGT-04 | PostgreSQL          | PGT-03         | Column properties, identity options, triggers and row security | Medium          | ✅ Done        |
-| PGT-05 | PostgreSQL          | PGT-02, PGT-03 | Constraints: validity, enforcement, `EXCLUDE`, temporal keys   | High            | ✅ Done        |
-| PGT-06 | PostgreSQL          | PGT-03         | Indexes and `ALTER INDEX`                                      | Medium          | ✅ Done        |
-| PGT-07 | PostgreSQL          | PGT-04, PGT-05 | Inheritance                                                    | High            | ✅ Done        |
-| PGT-08 | PostgreSQL / driver | PGT-06, PGT-07 | Partitions and partitioned indexes                             | High            | ✅ Done        |
-| PGT-09 | PostgreSQL          | PGT-04..06     | `LIKE` and typed tables                                        | Medium          | ✅ Done        |
-| PGT-10 | Harness / all       | PGT-02..09     | Rejection probes, 100%, documentation, release                 | Medium          | 🚧 In progress |
+| ID     | Owner               | Depends on     | Deliverable                                                    | Relative effort | Status  |
+| ------ | ------------------- | -------------- | -------------------------------------------------------------- | --------------- | ------- |
+| PGT-01 | Docs                | —              | ADR 0056 accepted, speed budget                                | Low             | ✅ Done |
+| PGT-02 | PostgreSQL          | PGT-01         | `ALTER TABLE` statements, `IF EXISTS`, drops and `CASCADE`     | Medium–high     | ✅ Done |
+| PGT-03 | Core / PostgreSQL   | PGT-02         | Table properties in the model, `diff` and `generate`           | High            | ✅ Done |
+| PGT-04 | PostgreSQL          | PGT-03         | Column properties, identity options, triggers and row security | Medium          | ✅ Done |
+| PGT-05 | PostgreSQL          | PGT-02, PGT-03 | Constraints: validity, enforcement, `EXCLUDE`, temporal keys   | High            | ✅ Done |
+| PGT-06 | PostgreSQL          | PGT-03         | Indexes and `ALTER INDEX`                                      | Medium          | ✅ Done |
+| PGT-07 | PostgreSQL          | PGT-04, PGT-05 | Inheritance                                                    | High            | ✅ Done |
+| PGT-08 | PostgreSQL / driver | PGT-06, PGT-07 | Partitions and partitioned indexes                             | High            | ✅ Done |
+| PGT-09 | PostgreSQL          | PGT-04..06     | `LIKE` and typed tables                                        | Medium          | ✅ Done |
+| PGT-10 | Harness / all       | PGT-02..09     | Rejection probes, 100%, documentation, release                 | Medium          | ✅ Done |
 
 ```mermaid
 flowchart TD
@@ -60,8 +60,7 @@ flowchart TD
     T8 & T9 --> T10[PGT-10 Rejection probes, 100%, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class T1,T2,T3,T4,T5,T6,T7,T8,T9 done
-    class T10 active
+    class T1,T2,T3,T4,T5,T6,T7,T8,T9,T10 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -204,11 +203,11 @@ Status: PGT-09-1 done: `CREATE TABLE … LIKE` replays the copy PostgreSQL 18 ma
 
 ### PGT-10 — Rejection probes, 100%, documentation and release
 
-Status: PGT-10-1 added 25 rejection probes to the table and index sections of `relations.ts`; PostgreSQL 18.7 and the dialect refuse all (74 of 74 in the report), so no parser change. PGT-10-2 opened the driver allowlist to the temporary and unlogged `CREATE TABLE` forms.
+Status: PGT-10-1 added 25 rejection probes to the table and index sections of `relations.ts`; PostgreSQL 18.7 and the dialect refuse all (74 of 74 in the report), so no parser change. PGT-10-2 opened the driver allowlist to the temporary and unlogged `CREATE TABLE` forms. PGT-10-5: speed budget within 1.25 (parse 0.92, analyze 0.97, fixtures 0.97; [record](../../libs/postgresql/DEVELOPMENT.md#budget-check-at-pgt-10-2026-12-14)); the twelve sections read 100% parsed and modelled except the listed exceptions.
 
 - [x] PostgreSQL rejection probes for these sections where a rule is easy to get too loose: clause order (`PARTITION BY` before `INHERITS`, `USING` after `WITH`), option combinations (`TEMPORARY` with `UNLOGGED`, `FROM` without `TO`, `MODULUS` without `REMAINDER`, `DEFAULT` with `FOR VALUES`), reserved words as names, a trailing comma in an action list, forms the grammar diagrams suggest that PostgreSQL refuses. Checked with `--native`, in `relations.ts`.
-- [ ] The sections of this roadmap read 100% parsed and 100% modelled, except the probes blocked by setups of later roadmaps listed in Goal and scope and any exception ADR 0056 ADR 0056 settled questions 1 and 2 settled; no rejection probe is accepted.
-- [ ] `pnpm bench:dialects` is within the PGT-01 budget.
+- [x] The sections of this roadmap read 100% parsed and 100% modelled, except the probes blocked by setups of later roadmaps listed in Goal and scope and any exception ADR 0056 ADR 0056 settled questions 1 and 2 settled; no rejection probe is accepted.
+- [x] `pnpm bench:dialects` is within the PGT-01 budget.
 - [x] Migrations accept every form the dialect parses before `COMMIT`; the driver allowlist no longer refuses them, except `DETACH … CONCURRENTLY` and `FINALIZE` (ADR 0046 Decision 2.1). PGT-10-2 adds the temporary and unlogged `CREATE TABLE` prefixes to the allowlist; concurrent index forms stay refused in the body (PostgreSQL cannot run them in a transaction block).
 - [x] `libs/postgresql/README.md` covers table, index, inheritance and partition forms and their effects, and the known limits of ADR 0056 Decision 3; `libs/postgresql/DEVELOPMENT.md` and `libs/core/DEVELOPMENT.md` match; the root README is current. PGT-10-3 added the README limits section with the driver's current limits, the `TableOptionsChanged` lowering to the core notes, and the report figures to the root README.
 - [x] Changesets for each changed package; `.changeset/postgresql-tables-with-postgresql.md` is `major`, with a `Breaking:` line per concern (AST, model keys, `ONLY` and `TRUNCATE` semantics, `UnsupportedTableOption`). PGT-10-4 added changesets for the dialect (major), the driver (major) and the VS Code extension (minor); the core, SQLite and driver changesets already on the branch stay.
