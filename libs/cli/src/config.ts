@@ -7,6 +7,7 @@ import { Data, Effect, Exit, Option } from "effect";
 import { compareCodePoints } from "@uncutsql/core/utils";
 
 import { hasCode, tryFileSystem } from "./file-system.ts";
+import { parseJsonc } from "./json.ts";
 
 interface MapperConfig {
   readonly options?: unknown;
@@ -52,7 +53,7 @@ export class UsageError extends Data.TaggedError("UsageError")<{
   readonly message: string;
   readonly usage?: string | undefined;
 }> {}
-const record = (value: unknown): value is Record<string, unknown> =>
+export const record = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 const configRecord = (value: unknown): value is Record<string, unknown> => {
   if (!record(value)) {
@@ -187,7 +188,9 @@ export interface ConfigSource {
 
 const configNames = [
   ".uncutsqlrc.json",
+  ".uncutsqlrc.jsonc",
   "uncutsql.config.json",
+  "uncutsql.config.jsonc",
   "uncutsql.config.js",
   "uncutsql.config.cjs",
   "uncutsql.config.mjs",
@@ -198,12 +201,15 @@ const configNames = [
 
 const failureMessage = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
 
+/** Whether a configuration file is read as JSON (JSONC: comments and trailing commas allowed). */
+export const isJsonConfig = (path: string) => /\.jsonc?$/.test(path);
+
 const parseJson = (text: string) =>
-  Effect.try({
-    catch: (cause) =>
-      new ConfigurationError({ message: `Configuration: ${failureMessage(cause)}` }),
-    try: (): unknown => JSON.parse(text),
-  });
+  parseJsonc(text).pipe(
+    Effect.mapError(
+      (cause) => new ConfigurationError({ message: `Configuration: ${failureMessage(cause)}` }),
+    ),
+  );
 
 /** Lists the files of `cwd` that hold a project configuration, unrelated JSON files skipped. */
 export const discoverInitConfigs = (cwd: string) =>
@@ -218,7 +224,7 @@ export const discoverInitConfigs = (cwd: string) =>
     );
     const found = configNames.filter((name) => files.has(name));
     for (const name of [...files].sort(compareCodePoints)) {
-      if (!name.endsWith(".json") || configNames.includes(name)) {
+      if (!isJsonConfig(name) || configNames.includes(name)) {
         continue;
       }
       // Unrelated JSON files need not be readable project configurations.
@@ -278,7 +284,7 @@ export const resolveConfig = (
         ),
       );
     const load = (path: string, text: string) =>
-      path.endsWith(".json")
+      isJsonConfig(path)
         ? Effect.flatMap(parseJson(text), validate)
         : Effect.tryPromise({
             catch: (cause) =>

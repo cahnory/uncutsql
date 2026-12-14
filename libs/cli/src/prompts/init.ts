@@ -3,7 +3,7 @@ import { basename, resolve } from "node:path";
 import { log, note, select, text } from "@clack/prompts";
 import { Effect } from "effect";
 
-import { ConfigurationError, discoverInitConfigs, resolveConfig } from "../config.ts";
+import { ConfigurationError, discoverInitConfigs, isJsonConfig, resolveConfig } from "../config.ts";
 import { planSetup, writeSetup } from "../init.ts";
 import officialPlugins from "../official-plugins.json" with { type: "json" };
 import { promptIO, withConversation } from "./conversation.ts";
@@ -127,10 +127,10 @@ export const initProject = (options: Parameters<typeof resolveConfig>[0], cwd: s
       const configPath = selected.source?.path ?? resolve(cwd, filename || "uncutsql.config.json");
       if (
         !selected.source &&
-        (!configPath.endsWith(".json") || basename(configPath) === "package.json")
+        (!isJsonConfig(configPath) || basename(configPath) === "package.json")
       ) {
         return yield* new ConfigurationError({
-          message: "Choose a standalone .json file for the new configuration.",
+          message: "Choose a standalone .json or .jsonc file for the new configuration.",
         });
       }
       // Asked in this order: the driver choices depend on the dialect, migrations follow the schema.

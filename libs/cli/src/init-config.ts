@@ -1,10 +1,12 @@
 import { open, readFile, realpath, rename, stat, unlink } from "node:fs/promises";
 
 import { Effect } from "effect";
+import { applyEdits, modify } from "jsonc-parser";
 
-import { ConfigurationError } from "./config.ts";
+import { ConfigurationError, isJsonConfig, record } from "./config.ts";
 import type { ConfigSource } from "./config.ts";
 import { tryFileSystem } from "./file-system.ts";
+import { parseJsonc } from "./json.ts";
 
 const failure = (cause: unknown) =>
   new ConfigurationError({ message: cause instanceof Error ? cause.message : String(cause) });
@@ -15,7 +17,7 @@ export const configUpdate = (source: ConfigSource | undefined, changes: Record<s
       return JSON.stringify(changes, null, 2) + "\n";
     }
     const { path, text } = source;
-    if (!path.endsWith(".json")) {
+    if (!isJsonConfig(path)) {
       // Keep executable config expressions, imports and comments intact.
       const ts = yield* Effect.tryPromise({ catch: failure, try: () => import("typescript") });
       const updated = updateModule(ts, path, text, changes);
@@ -25,15 +27,31 @@ export const configUpdate = (source: ConfigSource | undefined, changes: Record<s
           })
         : updated;
     }
-    const document = yield* Effect.try({ catch: failure, try: () => JSON.parse(text) });
-    Object.assign(source.manifest ? (document.uncutsql ??= {}) : document, changes);
-    const indent = /^([ \t]+)"/m.exec(text)?.[1] ?? 2;
-    return (
-      JSON.stringify(document, null, indent).replaceAll(
-        "\n",
-        text.includes("\r\n") ? "\r\n" : "\n",
-      ) + (text.match(/\r?\n$/)?.[0] ?? "")
-    );
+    // Edit the JSON in place, so comments and layout stay as they were.
+    const document = yield* parseJsonc(text).pipe(Effect.mapError(failure));
+    if (
+      !record(document) ||
+      (source.manifest && "uncutsql" in document && !record(document.uncutsql))
+    ) {
+      return yield* new ConfigurationError({
+        message: `Cannot update ${path}: the configuration is not a JSON object.`,
+      });
+    }
+    const indent = /^([ \t]+)"/m.exec(text)?.[1] ?? "  ";
+    const formattingOptions = {
+      eol: text.includes("\r\n") ? "\r\n" : "\n",
+      insertSpaces: !indent.includes("\t"),
+      tabSize: indent.includes("\t") ? 1 : indent.length,
+    };
+    let updated = text;
+    for (const [key, value] of Object.entries(changes)) {
+      const path = source.manifest ? ["uncutsql", key] : [key];
+      updated = yield* Effect.try({
+        catch: failure,
+        try: () => applyEdits(updated, modify(updated, path, value, { formattingOptions })),
+      });
+    }
+    return updated;
   });
 
 /** The updated text of a JS or TS configuration, or undefined when it has no default export. */

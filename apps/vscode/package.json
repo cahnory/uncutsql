@@ -64,7 +64,19 @@
           "markdownDescription": "Path of an `@uncutsql/cli` package directory, relative to the workspace folder, whose UncutSQL the extension uses instead of its bundled copy. It runs workspace code, so it is used only after you choose the workspace version with **UncutSQL: Select Version**."
         }
       }
-    }
+    },
+    "languages": [
+      {
+        "id": "jsonc",
+        "filenames": [
+          ".uncutsqlrc.json",
+          "uncutsql.config.json",
+          "uncutsql.decisions.json",
+          "draft.decisions.json",
+          "uncutsql.rebase.json"
+        ]
+      }
+    ]
   },
   "activationEvents": [
     "onLanguage:sql"

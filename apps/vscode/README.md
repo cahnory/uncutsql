@@ -39,6 +39,9 @@ Language support for [UncutSQL](https://github.com/cahnory/uncutsql) schema file
 - **Completion**: suggests table and column names from the whole project, open files or not,
   quoted or schema-qualified when the dialect requires it. Each suggestion shows the file that
   declares it. See [Completion](#completion).
+- **Comments in JSON files**: `.uncutsqlrc.json`, `uncutsql.config.json`, `uncutsql.decisions.json`,
+  `draft.decisions.json` and `uncutsql.rebase.json` open as JSON with Comments, so comments and
+  trailing commas, which the CLI accepts, are not reported as errors.
 
 ## Statements in order
 

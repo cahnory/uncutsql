@@ -18,6 +18,7 @@ import { Effect } from "effect";
 import { hashMigrationPair } from "@uncutsql/core";
 
 import { verifyGenerated } from "../src/apply.ts";
+import { parseJsonc } from "../src/json.ts";
 
 // ADR 0045 Decision 5 and ADR 0046 Decisions 4.3–4.5: finalize's decision flow, through the CLI.
 const cli = fileURLToPath(new URL("../src/index.ts", import.meta.url));
@@ -72,7 +73,11 @@ const project = (name: keyof typeof dialects, parent = base, dialect: string = d
   };
   const read = (file: string) => readFileSync(path(file), "utf8");
   const entries = (file = "draft.decisions.json") =>
-    JSON.parse(read(file)).decisions as { file: string; key: string; question: string }[];
+    (Effect.runSync(parseJsonc(read(file))) as { decisions: unknown }).decisions as {
+      file: string;
+      key: string;
+      question: string;
+    }[];
   /** Accepts every pending question of the file. */
   const accept = (file = "draft.decisions.json", only?: string) => {
     const text = read(file);
@@ -207,7 +212,13 @@ for (const name of ["sqlite", "postgresql"] as const) {
       edited.stderr,
       /unknown or duplicate decision up|pending: statement \d+ of draft\.up\.sql/,
     );
+    // A note on the kept answer stays with it.
+    writeFileSync(
+      p.path("answers.json"),
+      p.read("answers.json").replace(/^.*"action":"accept".*$/m, "    // reviewed with ops\n$&"),
+    );
     p.ok("finalize", "--merge-decisions=migrations/answers.json");
+    assert.match(p.read("answers.json"), /\/\/ reviewed with ops\n.*"action":"accept"/);
     const merged = p.entries("answers.json");
     assert.equal(merged.length, 2);
     assert.equal(p.read("answers.json").split('"action":"accept"').length - 1, 1);

@@ -9,6 +9,7 @@ import { Effect, Result } from "effect";
 
 import { defineConfig, resolveConfig } from "../src/api.ts";
 import { ConfigurationError, discoverInitConfigs } from "../src/config.ts";
+import { configUpdate } from "../src/init-config.ts";
 
 const fixture = (t: TestContext) => {
   const cwd = mkdtempSync(join(tmpdir(), "uncutsql-config-"));
@@ -145,4 +146,70 @@ test("migration-only config keeps schema, flag and plugin resolution", async (t)
   assert.deepEqual(settings.dialect, { directory: cwd, specifier: "./dialect.mjs" });
   assert.equal(settings.schema, "-");
   assert.equal(settings.migrations, join(directory, "history"));
+});
+
+test("JSONC configs allow comments and trailing commas, and init keeps them", async (t) => {
+  const { cwd, put } = fixture(t);
+  const text = `{
+  // The schema lives beside the migrations.
+  "schema": "schema.sql", /* for now */
+  "dialect": "./dialect.mjs",
+}
+`;
+  for (const name of ["uncutsql.config.jsonc", ".uncutsqlrc.jsonc", "uncutsql.config.json"]) {
+    const directory = join(cwd, `project${name}`);
+    mkdirSync(directory);
+    writeFileSync(join(directory, name), text);
+    const selected = await Effect.runPromise(resolveConfig({}, directory));
+    assert.equal(selected.source?.path, join(directory, name));
+    assert.equal(selected.schema, join(directory, "schema.sql"));
+  }
+  put("uncutsql.config.jsonc", text);
+  assert.deepEqual(await Effect.runPromise(discoverInitConfigs(cwd)), ["uncutsql.config.jsonc"]);
+
+  const source = { manifest: false, path: join(cwd, "uncutsql.config.jsonc"), text };
+  assert.equal(
+    await Effect.runPromise(configUpdate(source, { migrations: "migrations" })),
+    `{
+  // The schema lives beside the migrations.
+  "schema": "schema.sql", /* for now */
+  "dialect": "./dialect.mjs",
+  "migrations": "migrations",
+}
+`,
+  );
+  assert.equal(
+    await Effect.runPromise(configUpdate(source, { schema: "db.sql" })),
+    text.replace('"schema.sql"', '"db.sql"'),
+  );
+  const manifest = `{
+\t"name": "app", // the package
+\t"private": true
+}
+`;
+  assert.equal(
+    await Effect.runPromise(
+      configUpdate(
+        { manifest: true, path: join(cwd, "package.json"), text: manifest },
+        {
+          schema: "schema.sql",
+        },
+      ),
+    ),
+    `{
+\t"name": "app", // the package
+\t"private": true,
+\t"uncutsql": {
+\t\t"schema": "schema.sql"
+\t}
+}
+`,
+  );
+
+  put("broken.jsonc", '{ "schema": "schema.sql" "dialect": "x" }');
+  const broken = await Effect.runPromise(
+    Effect.result(resolveConfig({ config: "broken.jsonc" }, cwd)),
+  );
+  assert.ok(Result.isFailure(broken));
+  assert.match(broken.failure.message, /Configuration: comma expected at line 1, column 26/);
 });
