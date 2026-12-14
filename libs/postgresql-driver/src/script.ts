@@ -236,6 +236,12 @@ const allowed = (tokens: readonly Token[]): boolean => {
         second === "schema" ||
         second === "sequence" ||
         second === "table" ||
+        // ADR 0046 Decision 2.1: the persistence prefixes of `CREATE TABLE` in PostgreSQL's grammar.
+        ((second === "temporary" || second === "temp" || second === "unlogged") &&
+          third === "table") ||
+        ((second === "global" || second === "local") &&
+          (third === "temporary" || third === "temp") &&
+          fourth === "table") ||
         // ADR 0028 Decision 4: enum types are created, altered and dropped.
         second === "type" ||
         second === "view" ||

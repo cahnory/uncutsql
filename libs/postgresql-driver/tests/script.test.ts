@@ -233,9 +233,6 @@ test("the allowlist refuses every other statement", () => {
     "ALTER TRIGGER t ON app.account RENAME TO u",
     "DROP PROCEDURE p()",
     "ALTER FUNCTION app.f(integer) OWNER TO CURRENT_USER",
-    "CREATE TEMPORARY TABLE scratch (a int)",
-    "CREATE TEMP TABLE scratch (a int)",
-    "CREATE UNLOGGED TABLE app.t (a int)",
     "CREATE OR REPLACE VIEW app.v AS SELECT 1",
     "CREATE TEMPORARY SEQUENCE app.s",
     "CREATE DATABASE other",
@@ -290,6 +287,42 @@ test("the allowlist accepts exactly the data statements the parser reads (ADR 00
   assert.match(failure(wrap("TRUNCATE;")), /statement 2 is not allowed in a migration/);
 });
 
+test("the allowlist accepts the table and index forms the parser reads (ADR 0046 Decision 2.1)", () => {
+  const accepted = [
+    "CREATE TEMPORARY TABLE scratch (a int)",
+    "CREATE TEMP TABLE scratch (a int)",
+    "CREATE GLOBAL TEMPORARY TABLE scratch (a int)",
+    "CREATE LOCAL TEMP TABLE scratch (a int)",
+    "CREATE UNLOGGED TABLE app.t (a int)",
+    "CREATE TABLE app.p PARTITION OF app.parent FOR VALUES FROM (1) TO (10)",
+    "CREATE TABLE app.c (LIKE app.s INCLUDING ALL)",
+    "ALTER TABLE IF EXISTS ONLY app.t ADD COLUMN b int, DROP COLUMN c CASCADE",
+    "ALTER TABLE app.t ATTACH PARTITION app.p DEFAULT",
+    "ALTER TABLE app.t DETACH PARTITION app.p",
+    "ALTER TABLE ALL IN TABLESPACE pg_default SET TABLESPACE x",
+    "ALTER TABLE app.t ENABLE ROW LEVEL SECURITY",
+    "ALTER TABLE app.t DISABLE TRIGGER ALL",
+    "CREATE INDEX ON app.t (a)",
+    "CREATE INDEX i ON ONLY app.t (a)",
+    "ALTER INDEX app.i ATTACH PARTITION app.j",
+    "ALTER INDEX ALL IN TABLESPACE pg_default SET TABLESPACE x",
+    "DROP TABLE IF EXISTS app.a, app.b CASCADE",
+    "DROP INDEX IF EXISTS app.i, app.j RESTRICT",
+    "ALTER SEQUENCE app.s SET UNLOGGED",
+  ];
+  assert.deepEqual(
+    body(wrap(...accepted.map((statement) => `${statement};`))).map(({ sql }) => sql),
+    accepted,
+  );
+  // PostgreSQL cannot run the CONCURRENTLY index forms in a transaction block: the body refuses them.
+  for (const statement of [
+    "CREATE INDEX CONCURRENTLY i ON app.t (a)",
+    "DROP INDEX CONCURRENTLY IF EXISTS app.i",
+  ]) {
+    assert.match(failure(wrap(`${statement};`)), /not allowed in a migration/, statement);
+  }
+});
+
 test("a data statement after COMMIT is refused", () => {
   for (const statement of [
     "INSERT INTO app.account VALUES (1)",
@@ -320,6 +353,9 @@ test("reserved names are refused outside the exact guard forms", () => {
     "CREATE TABLE app.__uncutsql_other (a int)",
     "ALTER TABLE app.t RENAME TO __uncutsql_progress",
     'CREATE TEMPORARY TABLE "__uncutsql_other" (a int)',
+    'CREATE TEMP TABLE "__uncutsql_drop_guard" (a int)',
+    'CREATE UNLOGGED TABLE "__uncutsql_other" (a int)',
+    'CREATE GLOBAL TEMPORARY TABLE "__uncutsql_other" (a int)',
     "CREATE TEMPORARY TABLE __uncutsql_drop_guard (a int)",
     "INSERT INTO \"__uncutsql_drop_guard\" (reason, violation) VALUES ('x', 1)",
     "INSERT INTO public.\"__uncutsql_drop_guard\" (reason, violation) VALUES ('x', 1)",

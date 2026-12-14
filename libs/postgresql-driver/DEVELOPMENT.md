@@ -814,16 +814,20 @@ which ends at the first statement that is exactly `COMMIT`, is recognized and ne
 driver owns the transaction. `parseScript` (`src/script.ts`) returns the body and the steps. Body
 statements must start with an allowed form
 (`CREATE SCHEMA|SEQUENCE|TABLE|VIEW|MATERIALIZED VIEW|[UNIQUE] INDEX|FUNCTION`,
+`CREATE [GLOBAL | LOCAL] TEMP|TEMPORARY TABLE`, `CREATE UNLOGGED TABLE` (ADR 0046 Decision 2.1),
 `CREATE OR REPLACE FUNCTION`,
-`DROP SCHEMA|SEQUENCE|TABLE|VIEW|MATERIALIZED VIEW|INDEX|FUNCTION`, `ALTER TABLE|SEQUENCE`,
+`DROP SCHEMA|SEQUENCE|TABLE|VIEW|MATERIALIZED VIEW|INDEX|FUNCTION`, `ALTER TABLE|SEQUENCE|INDEX`,
 `CREATE|ALTER|DROP EXTENSION`, `CREATE [CONSTRAINT] TRIGGER`, `DROP TRIGGER`, `LOCK TABLE`, the
 query and data statements (ADR 0046 Decision 2.1: every query and data statement form the dialect
 parses: `SELECT`, `VALUES`, `TABLE`, `(`, `WITH` including data-modifying CTEs, `SELECT … INTO`,
 `INSERT`, `UPDATE`, `DELETE` with `RETURNING`, `MERGE`, every `TRUNCATE` form; finalize's parse is
 the full check, the allowlist only checks the leading key words. Data statements after `COMMIT` stay
 refused; `DO` stays refused; tests in `tests/data-statements.native.test.ts`) and the
-drop-guard forms; not `CREATE OR REPLACE TRIGGER` or `ALTER TRIGGER`), never `CONCURRENTLY`, and
-must not name `__uncutsql_migrations` or another `__uncutsql_` identifier, except the temporary
+drop-guard forms; not `CREATE OR REPLACE TRIGGER` or `ALTER TRIGGER`). Never `CREATE [UNIQUE] INDEX
+CONCURRENTLY` or `DROP INDEX CONCURRENTLY`: PostgreSQL cannot run them in a transaction block, so the
+body refuses them, and the generated ones run after `COMMIT` as steps (ADR 0030); `ALTER TABLE …
+DETACH PARTITION … CONCURRENTLY | FINALIZE` is refused too (ADR 0056 Decision 5.11). The persistence
+prefixes are for tables only: `CREATE TEMPORARY SEQUENCE` stays refused. Body names must not name `__uncutsql_migrations` or another `__uncutsql_` identifier, except the temporary
 names `__uncutsql_old_…` (ADR 0047 Decision 3). This protocol targets trusted, generated migrations;
 it is not a sandbox.
 
@@ -855,6 +859,8 @@ available on this server", and run when `UNCUTSQL_POSTGRES_URL` points at a serv
 - DMG-03-3 (ADR 0046 Decision 2.1): the script protocol also accepts `UPDATE`, `DELETE FROM`,
   `INSERT INTO` and `TRUNCATE` in the body, never after `COMMIT`.
 - ADR 0054: the script protocol also accepts queries in the body, never after `COMMIT`.
+- PGT-10-2 (ADR 0046 Decision 2.1): the script protocol also accepts `CREATE [GLOBAL | LOCAL]
+  TEMP|TEMPORARY TABLE` and `CREATE UNLOGGED TABLE` in the body.
 
 ### Conformance
 

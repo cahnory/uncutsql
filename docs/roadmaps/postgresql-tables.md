@@ -204,12 +204,12 @@ Status: PGT-09-1 done: `CREATE TABLE … LIKE` replays the copy PostgreSQL 18 ma
 
 ### PGT-10 — Rejection probes, 100%, documentation and release
 
-Status: PGT-10-1 added 25 rejection probes to the table and index sections of `relations.ts`; PostgreSQL 18.7 and the dialect refuse all (74 of 74 in the report), so no parser change.
+Status: PGT-10-1 added 25 rejection probes to the table and index sections of `relations.ts`; PostgreSQL 18.7 and the dialect refuse all (74 of 74 in the report), so no parser change. PGT-10-2 opened the driver allowlist to the temporary and unlogged `CREATE TABLE` forms.
 
 - [x] PostgreSQL rejection probes for these sections where a rule is easy to get too loose: clause order (`PARTITION BY` before `INHERITS`, `USING` after `WITH`), option combinations (`TEMPORARY` with `UNLOGGED`, `FROM` without `TO`, `MODULUS` without `REMAINDER`, `DEFAULT` with `FOR VALUES`), reserved words as names, a trailing comma in an action list, forms the grammar diagrams suggest that PostgreSQL refuses. Checked with `--native`, in `relations.ts`.
 - [ ] The sections of this roadmap read 100% parsed and 100% modelled, except the probes blocked by setups of later roadmaps listed in Goal and scope and any exception ADR 0056 ADR 0056 settled questions 1 and 2 settled; no rejection probe is accepted.
 - [ ] `pnpm bench:dialects` is within the PGT-01 budget.
-- [ ] Migrations accept every form the dialect parses before `COMMIT`; the driver allowlist no longer refuses them, except `DETACH … CONCURRENTLY` and `FINALIZE` (ADR 0046 Decision 2.1).
+- [x] Migrations accept every form the dialect parses before `COMMIT`; the driver allowlist no longer refuses them, except `DETACH … CONCURRENTLY` and `FINALIZE` (ADR 0046 Decision 2.1). PGT-10-2 adds the temporary and unlogged `CREATE TABLE` prefixes to the allowlist; concurrent index forms stay refused in the body (PostgreSQL cannot run them in a transaction block).
 - [ ] `libs/postgresql/README.md` covers table, index, inheritance and partition forms and their effects, and the known limits of ADR 0056 Decision 3; `libs/postgresql/DEVELOPMENT.md` and `libs/core/DEVELOPMENT.md` match; the root README is current.
 - [ ] Changesets for each changed package; `.changeset/postgresql-tables-with-postgresql.md` is `major`, with a `Breaking:` line per concern (AST, model keys, `ONLY` and `TRUNCATE` semantics, `UnsupportedTableOption`).
 
