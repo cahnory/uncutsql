@@ -943,8 +943,13 @@ const postgresqlCorpus: RuleCorpus = {
       "ALTER INDEX IF EXISTS s.i SET (fillfactor = 70), ALTER COLUMN 2 SET STATISTICS 10",
       "ALTER INDEX i NO DEPENDS ON EXTENSION e",
       "ALTER INDEX ALL IN TABLESPACE a OWNED BY u SET TABLESPACE b NOWAIT",
+      "ALTER INDEX s.i ATTACH PARTITION s.j",
     ],
-    rejected: ["CREATE INDEX i ON t (a)", "ALTER INDEX i ATTACH PARTITION j"],
+    rejected: [
+      "CREATE INDEX i ON t (a)",
+      "ALTER INDEX IF EXISTS i ATTACH PARTITION j",
+      "ALTER INDEX i ATTACH PARTITION j, SET TABLESPACE t",
+    ],
   },
   "statements.ALTER_SEQUENCE.codec": {
     accepted: ["ALTER SEQUENCE s OWNED BY t.c", "ALTER SEQUENCE a.s OWNED BY a.t.c"],

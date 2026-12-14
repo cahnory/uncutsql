@@ -114,6 +114,7 @@ import {
 } from "./migration/names.ts";
 import {
   alterIndex,
+  attachPartitionIndex,
   dependIndex,
   moveAllIndexes,
   renameIndex,
@@ -292,6 +293,14 @@ import { likeChecks, likeColumns, likeFlags, likeIndexes } from "./model/like.ts
 import type { LikeCopy, LikeResult } from "./model/like.ts";
 import { dropNamespace } from "./model/namespace-changes.ts";
 import { namespaceStatement } from "./model/namespaces.ts";
+import {
+  cloneIndexToPartitions,
+  cloneKeysToPartitions,
+  detachIndexes,
+  inheritIndexesAndKeys,
+} from "./model/partition-index-clones.ts";
+import { indexWritings, writingKey } from "./model/partition-index-writing.ts";
+import { keyConstraintsOf } from "./model/partition-indexes.ts";
 import {
   isPartitioned,
   keyColumnProblem,
@@ -1353,6 +1362,7 @@ const statementIdentity = (statement: Statement): TableIdentity => {
     case "SequencePositionCopy":
       return relationIdentity(statement.target.schema, statement.target.name);
     case "AlterIndex":
+    case "AlterIndexAttach":
     case "AlterIndexDependsOn":
     case "AlterIndexRename":
       return relationIdentity(statement.schema, statement.name);
@@ -2604,7 +2614,18 @@ const replay = (
             collision.column,
           );
         }
-        relations.set(key, table);
+        if (parent === undefined) {
+          relations.set(key, table);
+        } else {
+          // The partition gets an index and a key clone for each one of its parent.
+          const failure = inheritIndexesAndKeys(structure, tableKey(parent.name), key, () =>
+            relations.set(key, table),
+          );
+          if (failure !== undefined) {
+            refused(identity, `CREATE TABLE ${identity.schema}.${identity.name}`, failure);
+            return;
+          }
+        }
         addSerialSequences(identity, serials, statement.unlogged === true);
         const copied = modelled.likes.flatMap((item) => item.indexes.map(({ index }) => index));
         if (copied.length > 0) {
@@ -2675,6 +2696,15 @@ const replay = (
         );
         return;
       }
+      if (written.concurrently === true && isPartitioned(relations.get(owner))) {
+        // PostgreSQL refuses it also with ONLY (checked natively).
+        report(
+          identity,
+          "IncompatibleChange",
+          `CREATE INDEX ${identity.schema}.${identity.name}: cannot create index on partitioned table ${JSON.stringify(target.name)} concurrently`,
+        );
+        return;
+      }
       const undeclared = undeclaredIndexColumns(
         statement,
         target,
@@ -2740,8 +2770,21 @@ const replay = (
       const key = tableKey(identity);
       const existing = indexes.get(key);
       if (!taken(key)) {
-        indexes.set(key, { index, table: owner });
-        tableIndexes.set(owner, [...(tableIndexes.get(owner) ?? []), index]);
+        const place = () => {
+          indexes.set(key, { index, table: owner });
+          tableIndexes.set(owner, [...(tableIndexes.get(owner) ?? []), index]);
+        };
+        // On a partitioned table, every partition gets an index attached to this one, unless ONLY.
+        const failure = cloneIndexToPartitions(
+          structure,
+          owner,
+          index,
+          written.only === true,
+          place,
+        );
+        if (failure !== undefined) {
+          refused(identity, `CREATE INDEX ${identity.schema}.${identity.name}`, failure);
+        }
       } else if (
         !statement.ifNotExists ||
         existing === undefined ||
@@ -3438,6 +3481,10 @@ const replay = (
           verb = `${head} RENAME TO ${statement.target}`;
           refusal = renameIndex(structure, statement);
           break;
+        case "AlterIndexAttach":
+          verb = `${head} ATTACH PARTITION ${statement.partition.name}`;
+          refusal = attachPartitionIndex(structure, statement);
+          break;
         case "AlterIndexDependsOn":
           verb = `${head} ${statement.depends ? "" : "NO "}DEPENDS ON EXTENSION ${statement.extension}`;
           refusal = dependIndex(
@@ -3578,6 +3625,7 @@ const replay = (
         const kept =
           action.mode === undefined ? partition : withDetachedCheck(relations, partition);
         relations.set(partitionKey, detachedPartition(kept, parent));
+        detachIndexes(structure, partitionKey, key);
         return;
       }
       if (link !== undefined) {
@@ -3603,7 +3651,12 @@ const replay = (
         if ("problem" in placed) {
           refused(target, verb, placed.problem);
         } else {
-          relations.set(partitionKey, placed.table);
+          const failure = inheritIndexesAndKeys(structure, key, partitionKey, () =>
+            relations.set(partitionKey, placed.table),
+          );
+          if (failure !== undefined) {
+            refused(target, verb, failure);
+          }
         }
       }
     };
@@ -3932,6 +3985,24 @@ const replay = (
           relations.set(childKey, given.table);
           return given.created;
         });
+      /** The keys the action added to a partitioned table are cloned onto its partitions. */
+      const cloneNewKeys = () => {
+        if (!isPartitioned(post)) {
+          return;
+        }
+        const known = new Set(keyConstraintsOf(pre).map((item) => item.name));
+        const added = keyConstraintsOf(post).filter((item) => !known.has(item.name));
+        if (added.length > 0) {
+          const failure = cloneKeysToPartitions(
+            structure,
+            key,
+            new Set(added.map((item) => item.name)),
+          );
+          if (failure !== undefined) {
+            refused(target, verb, failure);
+          }
+        }
+      };
       const takeConstraint = (item: ReturnType<typeof markedConstraint>, alone: boolean) =>
         edges(key, (_parent, childKey, child) => {
           const taken = constraintTaken(child, item!, alone);
@@ -4078,6 +4149,9 @@ const replay = (
                 giveNotNull(column);
               }
             }
+          }
+          if (!only) {
+            cloneNewKeys();
           }
           return;
         }
@@ -5420,6 +5494,7 @@ const replay = (
           moveAllTables(statement);
           break;
         case "AlterIndex":
+        case "AlterIndexAttach":
         case "AlterIndexDependsOn":
         case "AlterIndexRename":
           alterIndexStatement(statement);
@@ -5718,10 +5793,16 @@ const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => 
   // ADR 0020: an absent index options map and `{}` are the same value.
   const comparable = (table: DatabaseTable) => {
     const { indexes, ...rest } = table;
-    return (indexes?.length
+    // In a partition tree the write-back builds the indexes of the partitions in its own order
+    // (ADR 0056 Decision 6.6); the order of a table's indexes is not a property of PostgreSQL's.
+    const ordered =
+      indexes !== undefined && (isPartitioned(table) || partitionLinkOf(table) !== undefined)
+        ? indexes.toSorted((left, right) => compareCodePoints(left.name, right.name))
+        : indexes;
+    return (ordered?.length
       ? {
           ...rest,
-          indexes: indexes.map(({ options, ...index }) =>
+          indexes: ordered.map(({ options, ...index }) =>
             options === undefined || Object.keys(options).length === 0
               ? index
               : { ...index, options },
@@ -5884,15 +5965,63 @@ export const fromDatabaseSchema = (
         ]),
     );
     const tablesByKey = new Map(tables.map((table) => [tableKey(table.identity), table] as const));
+    // How the indexes of partitioned tables are written (ADR 0056 Decision 6.6).
+    const writings = yield* indexWritings(tables);
+    const writingOf = (table: DatabaseTable, index: DatabaseIndex) =>
+      writings.get(writingKey(table, index)) ?? { mode: "plain" as const };
+    // The indexes of partitioned tables, and the attachments, go after every table has been created.
+    const lateIndexes: Statement[] = [];
     const tableGroups = yield* Effect.forEach(tables, (table) =>
-      Effect.map(
-        Effect.all([
+      Effect.gen(function* () {
+        const [[created, ...indexes], properties, additions, indexProperties] = yield* Effect.all([
           tableStatements(table, declared, serials, tablesByKey),
           tablePropertyStatements(table),
           tableAdditions(table),
-          indexPropertyStatements(table),
-        ]),
-        ([[created, ...indexes], properties, additions, indexProperties]) => [
+          indexPropertyStatements({
+            ...table,
+            indexes: (table.indexes ?? []).filter(
+              (index) => writingOf(table, index).mode === "plain",
+            ),
+          }),
+        ]);
+        const written: Statement[] = [];
+        for (const [at, statement] of indexes.entries()) {
+          const index = table.indexes![at]!;
+          const writing = writingOf(table, index);
+          if (writing.mode === "derived") {
+            continue;
+          }
+          const full = [
+            writing.mode === "only" ? { ...statement, only: true as const } : statement,
+            ...commentStatements(index.comment, () => ({
+              kind: "INDEX",
+              name: index.name,
+              schema: table.identity.schema!,
+            })),
+          ];
+          const attach: Statement[] =
+            writing.attach === undefined
+              ? []
+              : [
+                  {
+                    _tag: "AlterIndexAttach",
+                    name: writing.attach.name,
+                    partition: { name: index.name, schema: table.identity.schema! },
+                    schema: writing.attach.schema,
+                  },
+                ];
+          if (writing.mode === "plain") {
+            written.push(...full);
+            lateIndexes.push(...attach);
+          } else {
+            lateIndexes.push(
+              ...full,
+              ...(yield* indexPropertyStatements({ ...table, constraints: [], indexes: [index] })),
+              ...attach,
+            );
+          }
+        }
+        return [
           created!,
           // A constraint that is not valid follows the table, before the comments that may name it.
           ...additions!,
@@ -5905,22 +6034,12 @@ export const fromDatabaseSchema = (
                 tableKey(item.owner!.table) === tableKey(table.identity),
             )
             .flatMap(sequenceComment),
-          ...indexes.flatMap((statement, at) => {
-            const index = table.indexes![at]!;
-            return [
-              statement,
-              ...commentStatements(index.comment, () => ({
-                kind: "INDEX",
-                name: index.name,
-                schema: table.identity.schema!,
-              })),
-            ];
-          }),
+          ...written,
           // After the indexes and constraints they may name.
           ...properties,
           ...indexProperties,
-        ],
-      ),
+        ];
+      }),
     );
     const owners = (yield* Effect.forEach(standalone, alterSequenceSyntax)).filter(
       (item) => item !== undefined,
@@ -5962,6 +6081,7 @@ export const fromDatabaseSchema = (
       ...sequences.flat(),
       ...functions.flat(),
       ...tableGroups.flat(),
+      ...lateIndexes,
       ...owners,
       ...viewGroups.flat(),
       ...triggers.flatMap((statement, at) => {

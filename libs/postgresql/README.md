@@ -75,7 +75,7 @@ To apply those migrations, also install
   `SET LOGGED`, storage parameters, `CLUSTER ON`, `NO INHERIT` constraints). `generate` writes a
   new partitioned table with its key in `CREATE TABLE`; a changed strategy or key, or a table that
   becomes partitioned or stops being, is refused with `UnsupportedTableOption`, naming the table
-  and the property `postgresql:partitionBy`. The indexes of partitioned tables are not supported yet.
+  and the property `postgresql:partitionBy`.
 - **Partitions**: `CREATE [TEMP | UNLOGGED] TABLE name PARTITION OF parent [(column WITH OPTIONS …,
   constraint, …)] FOR VALUES IN (…) | FROM (…) TO (…) | WITH (MODULUS m, REMAINDER r) | DEFAULT`,
   with the trailing clauses and `PARTITION BY` for a sub-partition; a temporary partition needs a
@@ -85,7 +85,7 @@ To apply those migrations, also install
   range, hash moduli that do not divide each other, a second `DEFAULT`, and a partition that
   overlaps another (a bound that is not a literal, or a key of another type than integer, text or
   boolean, is not compared). `DROP TABLE` of a partitioned table drops its partitions. For now the
-  indexes, keys, foreign keys and triggers that PostgreSQL copies from the parent are not modelled,
+  foreign keys and triggers that PostgreSQL copies from the parent are not modelled,
   `ALTER TABLE` on a partitioned table does not reach its partitions, and `generate` refuses a
   schema that holds a partition with `UnsupportedTableOption`, naming the property
   `postgresql:partitionOf`.
@@ -96,6 +96,18 @@ To apply those migrations, also install
   makes the columns and constraints the table's own; `CONCURRENTLY` also leaves the partition
   constraint as a `CHECK`. The rows are not checked against the bound. `generate` refuses a partition,
   as above, and the driver refusal of `CONCURRENTLY` and `FINALIZE` comes with the driver support.
+- **Partitioned indexes and keys**: `CREATE INDEX` on a partitioned table builds an index on every
+  partition, named as PostgreSQL names it, and attaches it; `CREATE INDEX … ON ONLY` builds the
+  parent index alone, and `ALTER INDEX parent ATTACH PARTITION index` attaches a partition's index
+  (the parent index is complete when every partition has one). A partition created or attached
+  later gets an index for each parent index, adopting an equal one it has. `PRIMARY KEY`,
+  `UNIQUE` and `EXCLUDE` constraints of a partitioned table are cloned onto its partitions the same
+  way; `DROP CONSTRAINT` of the parent drops the clones. `DETACH` keeps the indexes and
+  constraints, which become the table's own. PostgreSQL's refusals are mirrored with its messages:
+  `CREATE INDEX CONCURRENTLY` on a partitioned table, an `ATTACH PARTITION` of an index that does
+  not match or is attached already, `DROP INDEX` of an attached index, `SET (…)` on a partitioned
+  index, `DROP CONSTRAINT` of a clone. Attaching the index of a constraint to a plain index is
+  refused with `NotModelledYet`. `generate` refuses a partition, as above.
 - **`CREATE TABLE … LIKE source [{ INCLUDING | EXCLUDING } option …]`**, anywhere among the columns
   and constraints, with every option (`COMMENTS`, `COMPRESSION`, `CONSTRAINTS`, `DEFAULTS`,
   `GENERATED`, `IDENTITY`, `INDEXES`, `STATISTICS`, `STORAGE`, `ALL`). The copy is what PostgreSQL

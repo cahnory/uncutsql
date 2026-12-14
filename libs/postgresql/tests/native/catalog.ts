@@ -95,6 +95,20 @@ const queries = {
     JOIN pg_class sc ON sc.oid = s.seqrelid
     WHERE a.attidentity <> '' AND NOT a.attisdropped AND ${userSchema("n.nspname")}
     ORDER BY 1, 2, 3`,
+  // Partitioned indexes and their attachments (ADR 0056 Decision 5.7): every index with its relkind
+  // (`I` for the index of a partitioned table), `indisvalid` and the index it is attached to
+  // (`pg_inherits` on indexes).
+  indexAttachments: `
+    SELECT n.nspname AS schema, t.relname AS "table", i.relname AS name, i.relkind AS kind,
+      x.indisvalid AS valid,
+      (SELECT p.relname FROM pg_inherits h JOIN pg_class p ON p.oid = h.inhparent
+        WHERE h.inhrelid = i.oid) AS parent
+    FROM pg_index x
+    JOIN pg_class i ON i.oid = x.indexrelid
+    JOIN pg_class t ON t.oid = x.indrelid
+    JOIN pg_namespace n ON n.oid = t.relnamespace
+    WHERE ${userSchema("n.nspname")}
+    ORDER BY 1, 2, 3`,
   indexes: `
     SELECT n.nspname AS schema, t.relname AS "table", i.relname AS name,
       pg_get_indexdef(i.oid) AS definition, x.indnullsnotdistinct AS "nullsNotDistinct",
@@ -143,6 +157,17 @@ const queries = {
     WHERE t.tgisinternal AND ${userSchema("n.nspname")}
     GROUP BY 1, 2, 3, 4
     ORDER BY 1, 2, 3, 4`,
+  // The clones of the keys of a partitioned table (ADR 0056 Decision 5.8): the constraints that back
+  // an index, with `conislocal`, `coninhcount` and the parent constraint (`conparentid`).
+  keyClones: `
+    SELECT n.nspname AS schema, t.relname AS "table", con.conname AS name, con.contype AS type,
+      con.conislocal AS local, con.coninhcount AS "inheritCount",
+      (SELECT pc.conname FROM pg_constraint pc WHERE pc.oid = con.conparentid) AS parent
+    FROM pg_constraint con
+    JOIN pg_class t ON t.oid = con.conrelid
+    JOIN pg_namespace n ON n.oid = t.relnamespace
+    WHERE con.contype IN ('p', 'u', 'x') AND ${userSchema("n.nspname")}
+    ORDER BY 1, 2, 3`,
   // The partition key of each partitioned table (ADR 0056 Decision 5.7): strategy, the column of
   // each key element (null for an expression), the expressions as PostgreSQL deparses them, and the
   // collation and operator class of each element.

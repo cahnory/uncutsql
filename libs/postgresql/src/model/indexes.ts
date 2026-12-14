@@ -134,6 +134,13 @@ export const statisticsOption = "postgresql:statistics";
  */
 export const dependsOnOption = "postgresql:dependsOn";
 
+/**
+ * The index option of a partition's index that is attached to an index of the partitioned parent
+ * (ADR 0056 Decision 5.7): `{ name, schema }` of the parent index, absent when not attached. The
+ * parent's completeness (`indisvalid`) is derived from it, never stored.
+ */
+export const attachedToOption = "postgresql:attachedTo";
+
 /** The index without the options that `ALTER INDEX` sets: statistics targets and dependencies. */
 export const withoutAlterOptions = (index: DatabaseIndex): DatabaseIndex => {
   const options = index?.options;
@@ -413,6 +420,8 @@ export const indexSyntax = (
       const [option] = Object.keys(options)
         .filter(
           (key) =>
+            // The attachment is how a statement builds the indexes, written by the caller.
+            key !== attachedToOption &&
             key !== methodOption &&
             key !== includeOption &&
             key !== concurrentlyOption &&

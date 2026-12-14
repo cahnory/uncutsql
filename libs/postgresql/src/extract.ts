@@ -632,6 +632,7 @@ const assignment = (
       case "DropView":
         return category("7-views");
       case "AlterIndex":
+      case "AlterIndexAttach":
       case "AlterIndexDependsOn":
       case "AlterIndexRename": {
         // Written after the index they name, in the part of its table.

@@ -109,6 +109,33 @@ export const excludeName = (
   return name;
 };
 
+/**
+ * The name PostgreSQL chooses for the key constraint `item` of the table `table` when it clones
+ * it onto a partition (ADR 0056 Decision 5.8; `ChooseIndexName`, then `ChooseRelationName` for a
+ * collision): `<table>_pkey`, `<table>_<columns>_key` or `<table>_<columns>_excl`, with the label
+ * `pkey1`, `key1`, `excl1`, … until `taken` does not hold for the name.
+ */
+export const derivedKeyName = (
+  table: string,
+  item: Constraint,
+  taken: (name: string) => boolean,
+): string => {
+  const include = stringList(item.properties["include"]);
+  if (item.kind === "Exclude") {
+    return excludeName(table, excludeElements(item), include, taken);
+  }
+  const label = item.kind === "PrimaryKey" ? "pkey" : "key";
+  const addition =
+    item.kind === "PrimaryKey"
+      ? undefined
+      : columnsAddition([...stringList(item.properties["columns"]), ...include]);
+  let name = makeObjectName(table, addition, label);
+  for (let pass = 1; taken(name); pass++) {
+    name = makeObjectName(table, addition, `${label}${pass}`);
+  }
+  return name;
+};
+
 /** `<table>_<columns>_fkey`, from the referencing columns. */
 export const foreignKeyName = (table: string, columns: readonly string[]): string =>
   makeObjectName(table, columnsAddition(columns), "fkey");

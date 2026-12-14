@@ -76,7 +76,18 @@ import {
 import { dependsOnOption, includeOption, nullsNotDistinctOption, termColumn } from "./indexes.ts";
 import { childKeys, descendantKeys, withRenamedParent } from "./inheritance.ts";
 import { isDefaultOperatorClass } from "./operator-classes.ts";
-import { partitionKeys, withRenamedPartitionParent } from "./partitions.ts";
+import {
+  attachedChildren,
+  attachedClosure,
+  attachedToOf,
+  keyConstraintsOf,
+  keyDefinition,
+  keyParents,
+  referenceTo,
+  withAttachedTo,
+} from "./partition-indexes.ts";
+import { isPartitioned } from "./partitioning.ts";
+import { partitionChildren, partitionKeys, withRenamedPartitionParent } from "./partitions.ts";
 import type { ColumnsOf, Entry } from "./scopes.ts";
 import { canonicalSequenceValues, sequenceProperties } from "./sequences.ts";
 import {
@@ -1310,6 +1321,32 @@ export const dropIndexes = (
       return notDroppable(state, identity, "index", "UndeclaredIndex");
     }
   }
+  // An index attached to a parent index goes only with it; the parent takes the indexes attached
+  // to it along, without CASCADE (ADR 0056 Decisions 5.8 and 9.2).
+  const listed = [...found.values()];
+  const closure = attachedClosure(
+    state,
+    listed.map(({ index, table }) => referenceTo(state.relations.get(table)!, index)),
+  );
+  for (const { identity, index } of listed) {
+    const parent = attachedToOf(index);
+    if (
+      parent !== undefined &&
+      !closure.some((item) => item.name === parent.name && item.schema === parent.schema)
+    ) {
+      return refusal(
+        "DependentObject",
+        `cannot drop index ${identity.name} because index ${parent.name} requires it`,
+      );
+    }
+  }
+  for (const item of closure) {
+    const identity = relationIdentity(item.schema, item.name);
+    const attached = state.indexes.get(tableKey(identity));
+    if (attached !== undefined && !found.has(tableKey(identity))) {
+      found.set(tableKey(identity), { identity, index: attached.index, table: attached.table });
+    }
+  }
   const dropped = new Set([...found.values()].map((item) => item.index));
   const needing: ForeignKeyOf[] = [];
   for (const { identity, index, table } of found.values()) {
@@ -1787,6 +1824,22 @@ const carry = (state: Structure, change: RelationChange): Refusal | undefined =>
   state.relations.clear();
   tables.forEach(([name, item]) => state.relations.set(name, item));
   setIndexes(state, next, indexes);
+  // The indexes attached to an index of the table follow it into another schema.
+  const moved = state.relations.get(next);
+  if (change.schema !== undefined && change.schema !== table.identity.schema && moved) {
+    for (const index of indexes) {
+      const from = referenceTo(table, index);
+      for (const child of attachedChildren(state, from)) {
+        setIndexes(
+          state,
+          child.table,
+          (state.tableIndexes.get(child.table) ?? []).map((item) =>
+            item === child.index ? withAttachedTo(item, referenceTo(moved, index)) : item,
+          ),
+        );
+      }
+    }
+  }
   for (const { result, view, viewKey } of views) {
     if (result.node !== view.query) {
       state.views.set(viewKey, { ...view, query: result.node });
@@ -2714,6 +2767,32 @@ export const constraintForeignKeys = (
   });
 };
 
+/** Removes from the partitions of `key`, recursively, the clones of the key `kind` with `definition`. */
+const dropKeyClones = (state: Structure, key: string, kind: string, definition: string): void => {
+  for (const childKey of partitionChildren(state.relations, key)) {
+    const child = state.relations.get(childKey)!;
+    const clone = keyConstraintsOf(child).find(
+      (item) =>
+        item.kind === kind && keyParents(item.constraint) > 0 && keyDefinition(item) === definition,
+    );
+    if (clone !== undefined) {
+      state.relations.set(
+        childKey,
+        withSettledIndexProperties(state, {
+          ...child,
+          constraints: child.constraints.filter((item) => item !== clone.constraint),
+        }),
+      );
+      moveComments(state, (type, owner, item) =>
+        type === "constraint" && owner === childKey && item === clone.name
+          ? undefined
+          : slot(type, owner, item),
+      );
+    }
+    dropKeyClones(state, childKey, kind, definition);
+  }
+};
+
 /**
  * `ALTER TABLE … DROP CONSTRAINT`. With `cascade`, the foreign keys that need a dropped unique or
  * primary key go with it (the constraint only); without it they refuse.
@@ -2731,12 +2810,29 @@ export const dropConstraint = (
     // A constraint trigger of that name is still `WrongObjectKind`.
     return ifExists && target.code === "UndeclaredConstraint" ? undefined : target;
   }
+  if (
+    hasOwnIndex(target.kind) &&
+    target.constraint !== undefined &&
+    keyParents(target.constraint) > 0
+  ) {
+    return refusal(
+      "IncompatibleChange",
+      `cannot drop inherited constraint ${JSON.stringify(name)} of relation ${JSON.stringify(table.name)}`,
+    );
+  }
   const foreign = constraintForeignKeys(state, table, target);
   if (foreign.length && !cascade) {
     return refusal(
       "DependentObject",
       `constraint ${foreign[0]!.item.name} of table ${label(foreign[0]!.table.identity)} depends on constraint ${name}`,
     );
+  }
+  if (hasOwnIndex(target.kind) && isPartitioned(table)) {
+    // The clones of a key go with it, `ONLY` or not (checked natively).
+    const wanted = keyConstraintsOf(table).find((item) => item.constraint === target.constraint);
+    if (wanted !== undefined) {
+      dropKeyClones(state, key, wanted.kind, keyDefinition(wanted));
+    }
   }
   if (foreign.length) {
     removeForeignKeys(state, foreign);

@@ -196,12 +196,24 @@ test("CONCURRENTLY is written after INDEX and before IF NOT EXISTS", () => {
   );
 });
 
-test("REINDEX, ALTER INDEX … ATTACH PARTITION and materialized view indexes stay rejected by name", () => {
+test("ON ONLY is kept exactly when written", () => {
+  assert.equal(
+    roundTrip("create unique index i on only s.t (a)", "CREATE UNIQUE INDEX i ON ONLY s.t (a)")
+      .only,
+    true,
+  );
+  assert.ok(
+    !Object.hasOwn(roundTrip("CREATE INDEX i ON t (a)", "CREATE INDEX i ON t (a)"), "only"),
+  );
+  assert.equal(
+    roundTrip("CREATE INDEX ON ONLY t (a)", "CREATE INDEX ON ONLY t (a)").name,
+    undefined,
+  );
+});
+
+test("REINDEX and materialized view indexes stay rejected by name", () => {
   const statements = document(schema, trivia);
-  for (const [source, name] of [
-    ["REINDEX INDEX CONCURRENTLY i", "REINDEX"],
-    ["ALTER INDEX i ATTACH PARTITION j", "ATTACH PARTITION"],
-  ] as const) {
+  for (const [source, name] of [["REINDEX INDEX CONCURRENTLY i", "REINDEX"]] as const) {
     const result = run(Effect.result(statements.decode(source)));
     assert.ok(Result.isFailure(result), source);
     assert.match(String(result.failure), new RegExp(name), source);
@@ -263,7 +275,6 @@ test("the model holds the CONCURRENTLY opt-in, which canonical models leave out"
 });
 
 test("out-of-scope forms are committed errors naming the form", () => {
-  unsupported("CREATE INDEX i ON ONLY t (a)", "ONLY");
   unsupported("CREATE INDEX i ON t USING rum (a)", "index access method rum");
   unsupported(`CREATE INDEX i ON t USING "GIN" (a)`, "index access method GIN");
   unsupported("CREATE INDEX i ON t USING heap (a)", "index access method heap");

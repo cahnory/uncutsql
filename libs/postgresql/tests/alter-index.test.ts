@@ -132,7 +132,7 @@ test("ALTER INDEX parses each form to a typed node and prints it back", () => {
   );
 });
 
-test("forms PostgreSQL does not read, and ATTACH PARTITION, are refused when parsing", () => {
+test("forms PostgreSQL does not read are refused when parsing", () => {
   for (const sql of [
     "ALTER INDEX i",
     "ALTER INDEX i RENAME j",
@@ -144,13 +144,22 @@ test("forms PostgreSQL does not read, and ATTACH PARTITION, are refused when par
     "ALTER INDEX i SET STATISTICS 5",
     "ALTER INDEX i OWNER TO bob",
     "ALTER INDEX ALL IN TABLESPACE a",
+    // PostgreSQL's grammar has no IF EXISTS before ATTACH PARTITION and takes it alone.
+    "ALTER INDEX IF EXISTS p ATTACH PARTITION c",
+    "ALTER INDEX p ATTACH PARTITION",
+    "ALTER INDEX p ATTACH PARTITION c, SET TABLESPACE t",
+    "ALTER INDEX p SET TABLESPACE t, ATTACH PARTITION c",
   ]) {
     assert.ok(Result.isFailure(Effect.runSync(Effect.result(documentCodec.decode(sql)))), sql);
   }
-  assert.throws(
-    () => Effect.runSync(documentCodec.decode("ALTER INDEX p ATTACH PARTITION c")),
-    /ALTER INDEX … ATTACH PARTITION is not supported yet/,
+});
+
+test("ALTER INDEX … ATTACH PARTITION parses and prints canonically", () => {
+  assert.deepEqual(
+    decoded("alter index s.P attach partition Q", "ALTER INDEX s.p ATTACH PARTITION q"),
+    { _tag: "AlterIndexAttach", name: "p", partition: { name: "q" }, schema: "s" },
   );
+  decoded("ALTER INDEX p ATTACH PARTITION t.c", "ALTER INDEX p ATTACH PARTITION t.c");
 });
 
 test("SET TABLESPACE, SET and RESET change the options of a plain index", () => {

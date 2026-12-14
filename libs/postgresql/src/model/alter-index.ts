@@ -1,4 +1,4 @@
-import { tableKey } from "@uncutsql/core";
+import { NotModelledYet, tableKey } from "@uncutsql/core";
 import type {
   Constraint,
   DatabaseIndex,
@@ -11,6 +11,7 @@ import { compareCodePoints, isRecord } from "@uncutsql/core/utils";
 import type {
   AlterIndex,
   AlterIndexAction,
+  AlterIndexAttach,
   AlterIndexDependsOn,
   AlterIndexMoveAll,
   AlterIndexRename,
@@ -31,6 +32,19 @@ import {
   termColumn,
   withoutAlterOptions,
 } from "./indexes.ts";
+import { attachIndex } from "./partition-index-clones.ts";
+import {
+  adoptedKey,
+  attachedChildren,
+  attachedToOf,
+  indexesMatch,
+  keyConstraintsOf,
+  keyDefinition,
+  keyParents,
+  referenceTo,
+} from "./partition-indexes.ts";
+import { isPartitioned } from "./partitioning.ts";
+import { partitionLinkOf } from "./partitions.ts";
 import { indexStorageParameters } from "./storage-parameters.ts";
 import {
   defaultTablespace,
@@ -374,6 +388,16 @@ export const alterIndex = (state: Structure, statement: AlterIndex): Refusal | u
   if (isRefusal(found)) {
     return found;
   }
+  // A partitioned index has no storage parameters of its own (checked natively).
+  const stored = statement.actions.find(
+    (action) => action._tag === "SetParameters" || action._tag === "ResetParameters",
+  );
+  if (stored !== undefined && isPartitioned(tableOf(state, found))) {
+    return refusal(
+      "WrongObjectKind",
+      `ALTER action ${stored._tag === "SetParameters" ? "SET" : "RESET"} cannot be performed on relation "${statement.name}"`,
+    );
+  }
   if (statement.actions.filter((action) => action._tag === "SetTablespace").length > 1) {
     return incompatible("cannot have multiple SET TABLESPACE subcommands");
   }
@@ -414,6 +438,8 @@ export const renameIndex = (state: Structure, statement: AlterIndexRename): Refu
   }
   const owner = state.relations.get(found.table)!;
   const index: DatabaseIndex = { ...found.index, key: to, name: to };
+  // The indexes attached to this one follow its name.
+  const attached = attachedChildren(state, referenceTo(owner, found.index));
   setIndexes(
     state,
     found.table,
@@ -421,6 +447,9 @@ export const renameIndex = (state: Structure, statement: AlterIndexRename): Refu
       item === found.index ? index : item,
     ),
   );
+  for (const child of attached) {
+    attachIndex(state, child.table, child.index, referenceTo(owner, index));
+  }
   state.relations.set(found.table, withRenamedIndexProperties(owner, statement.name, to));
   const from = tableKey(relationIdentity(schema, statement.name));
   const target = tableKey(relationIdentity(schema, to));
@@ -612,4 +641,111 @@ export const resetRebuiltIndexes = (state: Structure, key: string, column: strin
       return { ...item, properties: rest as Constraint["properties"] };
     }),
   );
+};
+
+/** The table that holds the index `found`. */
+const tableOf = (state: Structure, found: Found): DatabaseTable =>
+  found.kind === "plain" ? state.relations.get(found.table)! : found.table;
+
+/** The name of the index `found`. */
+const nameOf = (found: Found): string =>
+  found.kind === "plain" ? found.index.name : found.constraint.name;
+
+/**
+ * `ALTER INDEX parent ATTACH PARTITION child` (ADR 0056 Decision 5.5; `ATExecAttachPartitionIdx`,
+ * checked natively). The parent must be an index of a partitioned table and the child an index of
+ * one of its partitions; both can be the index of a key constraint, which then makes the child's
+ * constraint a clone. Refusals, in PostgreSQL's order: the child is no index of a partition, it
+ * is attached already or another index of the partition is attached to the parent, and the
+ * definitions differ.
+ */
+export const attachPartitionIndex = (
+  state: Structure,
+  statement: AlterIndexAttach,
+): Refusal | undefined => {
+  const parent = find(state, statement);
+  if (parent === undefined) {
+    return missing(statement);
+  }
+  if (isRefusal(parent)) {
+    return parent;
+  }
+  const parentTable = tableOf(state, parent);
+  if (!isPartitioned(parentTable)) {
+    return refusal(
+      "WrongObjectKind",
+      `ALTER action ATTACH PARTITION cannot be performed on relation "${statement.name}"`,
+    );
+  }
+  const child = find(state, statement.partition);
+  if (child === undefined) {
+    return missing(statement.partition);
+  }
+  if (isRefusal(child)) {
+    return { ...child, code: "IncompatibleChange" };
+  }
+  const refuse = () =>
+    incompatible(
+      `cannot attach index "${nameOf(child)}" as a partition of index "${nameOf(parent)}"`,
+    );
+  const childTable = tableOf(state, child);
+  const childKey = tableKey(childTable.identity);
+  const link = partitionLinkOf(childTable);
+  if (link === undefined || tableKey(link.parent) !== tableKey(parentTable.identity)) {
+    return refuse();
+  }
+  const keyOf = (found: Extract<Found, { readonly kind: "key" }>) =>
+    keyConstraintsOf(found.table).find((item) => item.constraint === found.constraint.constraint)!;
+  if (parent.kind === "plain" && child.kind === "plain") {
+    const reference = referenceTo(parentTable, parent.index);
+    const attached = attachedToOf(child.index);
+    if (attached !== undefined) {
+      return attached.name === reference.name && attached.schema === reference.schema
+        ? undefined
+        : refuse();
+    }
+    const other = (state.tableIndexes.get(childKey) ?? []).some((item) => {
+      const to = attachedToOf(item);
+      return to !== undefined && to.name === reference.name && to.schema === reference.schema;
+    });
+    if (other || !indexesMatch(parent.index, child.index)) {
+      return refuse();
+    }
+    attachIndex(state, childKey, child.index, reference);
+    return undefined;
+  }
+  if (parent.kind === "key" && child.kind === "key") {
+    const wanted = keyOf(parent);
+    const have = keyOf(child);
+    const same = wanted.kind === have.kind && keyDefinition(wanted) === keyDefinition(have);
+    if (keyParents(have.constraint) > 0) {
+      return same ? undefined : refuse();
+    }
+    const other = keyConstraintsOf(childTable).some(
+      (item) =>
+        keyParents(item.constraint) > 0 &&
+        item.kind === wanted.kind &&
+        keyDefinition(item) === keyDefinition(wanted),
+    );
+    if (other || !same) {
+      return refuse();
+    }
+    state.relations.set(
+      childKey,
+      mapTableConstraints(childTable, (item): Constraint =>
+        item === have.constraint ? adoptedKey(item) : item,
+      ),
+    );
+    return undefined;
+  }
+  if (parent.kind === "plain") {
+    // PostgreSQL attaches the index of a constraint to a plain index; the model holds that
+    // attachment on plain indexes only (a key's index is its constraint).
+    return refusal(
+      NotModelledYet,
+      `the index "${nameOf(child)}" of a constraint cannot be attached to the plain index "${nameOf(parent)}": the model holds no attachment of a constraint's index to a plain one yet`,
+    );
+  }
+  // A plain index never matches the index of a key.
+  return refuse();
 };

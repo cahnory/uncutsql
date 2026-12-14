@@ -27,7 +27,7 @@ import { constant } from "./data-flow-values.ts";
 import type { DataType } from "./data-type.ts";
 import { defaultNamespace, relationIdentity } from "./identity.ts";
 import { isPartitioned } from "./partitioning.ts";
-import { partitionLinkOf } from "./partitions.ts";
+import { partitionKeys, partitionLinkOf } from "./partitions.ts";
 import { parametersLockExclusively } from "./storage-parameters.ts";
 import { accessMethodOf, movedByAll, tablespaceOf, unloggedOption } from "./table-options.ts";
 import { temporaryOf } from "./temporary-tables.ts";
@@ -539,6 +539,37 @@ export const structureCosts = (
       const existed =
         statement.name !== undefined &&
         structure.indexes.has(keyOf(statement.schema, statement.name));
+      const key = keyOf(statement.schema, statement.table);
+      const owner = structure.relations.get(key);
+      // On a partitioned table, a build per leaf partition and a SHARE lock on each partition: the
+      // tables of the tree hold the storage, the partitioned ones hold none. `ON ONLY` builds nothing.
+      if (owner !== undefined && isPartitioned(owner)) {
+        const tree = statement.only
+          ? []
+          : partitionKeys(structure.relations, key).flatMap((child) => {
+              const found = structure.relations.get(child);
+              return found === undefined ? [] : [found];
+            });
+        const leaves = tree.filter((child) => !isPartitioned(child));
+        const builds: readonly CostItem[] = existed
+          ? []
+          : leaves.flatMap((leaf): CostItem[] => [
+              {
+                _tag: "IndexBuild",
+                index: derivedIndexName(leaf.name, statement.terms, statement.include, () => false),
+                table: leaf.identity,
+              },
+              ...(statement.unique
+                ? [{ _tag: "Scan", reason: "unique", table: leaf.identity } as const]
+                : []),
+            ]);
+        return () => [
+          ...locks(
+            [table, ...tree.map((child) => child.identity)].map((item) => [item, "SHARE"] as const),
+          ),
+          ...builds,
+        ];
+      }
       // CONCURRENTLY takes a weaker lock than SHARE.
       const lock = statement.concurrently ? [] : locks([[table, "SHARE"]]);
       const build: readonly CostItem[] = existed

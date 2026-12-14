@@ -144,6 +144,7 @@ export type {
 export type {
   AlterIndex,
   AlterIndexAction,
+  AlterIndexAttach,
   AlterIndexDependsOn,
   AlterIndexMoveAll,
   AlterIndexRename,

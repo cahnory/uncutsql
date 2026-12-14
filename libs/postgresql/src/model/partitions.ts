@@ -10,7 +10,7 @@ import type { Expression } from "../codecs/expression/types.ts";
 import { grammar } from "../grammar.ts";
 import { checkName, namedConstraints } from "../migration/names.ts";
 import { trivia } from "../tokens.ts";
-import { inheritedKind, isLeadingKind, tableConstraintModel } from "./constraints.ts";
+import { hasOwnIndex, inheritedKind, isLeadingKind, tableConstraintModel } from "./constraints.ts";
 import { dataTypeLabel } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
 import { attachedToParent, detachedFromParent, mergedWithParents } from "./inheritance.ts";
@@ -64,7 +64,7 @@ const parentKeyOf = (table: Pick<DatabaseTable, "options">): string | undefined 
 };
 
 /** The direct partitions of `key`. */
-const partitionChildren = (
+export const partitionChildren = (
   relations: ReadonlyMap<string, DatabaseTable>,
   key: string,
 ): readonly string[] =>
@@ -904,7 +904,12 @@ export const attachedAsPartition = (
 export const detachedPartition = (table: DatabaseTable, parent: DatabaseTable): DatabaseTable => {
   const detached = detachedFromParent(table, parent);
   const { [partitionOfOption]: _link, ...options } = detached.options ?? {};
-  return { ...detached, options };
+  // PostgreSQL keeps the clones of the parent's keys (checked natively) and makes them the table's own.
+  const released = (item: Constraint): Constraint =>
+    hasOwnIndex(item.kind) && typeof item.properties["inherited"] === "number"
+      ? withoutMarks(item)
+      : item;
+  return { ...detached, constraints: detached.constraints.map(released), options };
 };
 
 // The `CHECK` of a concurrent detach.

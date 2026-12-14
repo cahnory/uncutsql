@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **38.0%**. Of 1856 forms, 688 are covered, 39 partial and 1129 missing; 1366 of 3989 probes parse.
+Coverage: **38.1%**. Of 1856 forms, 690 are covered, 39 partial and 1127 missing; 1369 of 3989 probes parse.
 
-Modelled: **32.4%**. Of 3989 probes, 1204 are modelled, 0 refused by design, 0 not modelled yet, 162 blocked by setup and 0 defects; 2623 do not parse.
+Modelled: **32.5%**. Of 3989 probes, 1207 are modelled, 0 refused by design, 0 not modelled yet, 162 blocked by setup and 0 defects; 2620 do not parse.
 
 Rejection probes: the dialect refuses 49 of 49.
 
@@ -27,8 +27,8 @@ Model defects: none.
 | [ALTER TABLE: storage and ownership](#alter-table-storage-and-ownership) | 100.0% | 17 | 17 | 0 | 0 | 34 / 34 | 76.5% | 24 / 34 | 0 | 0 | 10 | 0 |
 | [ALTER TABLE: partitions](#alter-table-partitions) | 100.0% | 5 | 5 | 0 | 0 | 9 / 9 | 80.0% | 8 / 9 | 0 | 0 | 1 | 0 |
 | [DROP TABLE](#drop-table) | 100.0% | 3 | 3 | 0 | 0 | 7 / 7 | 100.0% | 7 / 7 | 0 | 0 | 0 | 0 |
-| [CREATE INDEX](#create-index) | 94.4% | 18 | 17 | 0 | 1 | 39 / 41 | 94.4% | 39 / 41 | 0 | 0 | 0 | 0 |
-| [ALTER INDEX and DROP INDEX](#alter-index-and-drop-index) | 91.7% | 12 | 11 | 0 | 1 | 24 / 25 | 83.3% | 22 / 25 | 0 | 0 | 2 | 0 |
+| [CREATE INDEX](#create-index) | 100.0% | 18 | 18 | 0 | 0 | 41 / 41 | 100.0% | 41 / 41 | 0 | 0 | 0 | 0 |
+| [ALTER INDEX and DROP INDEX](#alter-index-and-drop-index) | 100.0% | 12 | 12 | 0 | 0 | 25 / 25 | 91.7% | 23 / 25 | 0 | 0 | 2 | 0 |
 | [Views](#views) | 12.0% | 18 | 2 | 1 | 15 | 5 / 47 | 12.0% | 5 / 47 | 0 | 0 | 0 | 0 |
 | [Materialized views](#materialized-views) | 15.4% | 27 | 4 | 1 | 22 | 8 / 57 | 15.4% | 8 / 57 | 0 | 0 | 0 | 0 |
 | [Sequences](#sequences) | 73.8% | 28 | 19 | 4 | 5 | 41 / 61 | 73.8% | 41 / 61 | 0 | 0 | 0 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 7.9% | 19 | 1 | 1 | 17 | 2 / 42 | 5.3% | 1 / 42 | 0 | 0 | 1 | 0 |
 | [SQL/JSON](#sqljson) | 0.0% | 37 | 0 | 0 | 37 | 0 / 139 | 0.0% | 0 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 52.0% | 122 | 63 | 1 | 58 | 84 / 160 | 52.0% | 84 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 38.0% | 1856 | 688 | 39 | 1129 | 1366 / 3989 | 32.4% | 1204 / 3989 | 0 | 0 | 162 | 0 |
+| **All** | 38.1% | 1856 | 690 | 39 | 1127 | 1369 / 3989 | 32.5% | 1207 / 3989 | 0 | 0 | 162 | 0 |
 
 ## CREATE TABLE
 
@@ -422,7 +422,7 @@ Model defects: none.
 | [CREATE UNIQUE INDEX](https://www.postgresql.org/docs/18/sql-createindex.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [CREATE INDEX CONCURRENTLY](https://www.postgresql.org/docs/18/sql-createindex.html#SQL-CREATEINDEX-CONCURRENTLY) | covered | 3 / 3 | modelled | 3 / 3 |
 | [CREATE INDEX IF NOT EXISTS](https://www.postgresql.org/docs/18/sql-createindex.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [CREATE INDEX … ON ONLY](https://www.postgresql.org/docs/18/sql-createindex.html) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [CREATE INDEX … ON ONLY](https://www.postgresql.org/docs/18/sql-createindex.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [CREATE INDEX … USING method](https://www.postgresql.org/docs/18/sql-createindex.html) | covered | 6 / 6 | modelled | 6 / 6 |
 | [CREATE INDEX … ( expression )](https://www.postgresql.org/docs/18/sql-createindex.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [CREATE INDEX … COLLATE](https://www.postgresql.org/docs/18/sql-createindex.html) | covered | 1 / 1 | modelled | 1 / 1 |
@@ -437,20 +437,13 @@ Model defects: none.
 | [CREATE INDEX … WHERE predicate](https://www.postgresql.org/docs/18/sql-createindex.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE INDEX with every clause](https://www.postgresql.org/docs/18/sql-createindex.html) | covered | 1 / 1 | modelled | 1 / 1 |
 
-<details><summary>Probes not parsed yet</summary>
-
-- CREATE INDEX … ON ONLY: `CREATE INDEX rel_lp_i ON ONLY rel_lp (a)`
-- CREATE INDEX … ON ONLY: `CREATE INDEX ON ONLY rel_lp (b)`
-
-</details>
-
 ## ALTER INDEX and DROP INDEX
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
 | [ALTER INDEX … RENAME TO](https://www.postgresql.org/docs/18/sql-alterindex.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER INDEX … SET TABLESPACE](https://www.postgresql.org/docs/18/sql-alterindex.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [ALTER INDEX … ATTACH PARTITION](https://www.postgresql.org/docs/18/sql-alterindex.html) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [ALTER INDEX … ATTACH PARTITION](https://www.postgresql.org/docs/18/sql-alterindex.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER INDEX … [ NO ] DEPENDS ON EXTENSION](https://www.postgresql.org/docs/18/sql-alterindex.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER INDEX … SET ( storage_parameter )](https://www.postgresql.org/docs/18/sql-alterindex.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER INDEX … RESET ( storage_parameter )](https://www.postgresql.org/docs/18/sql-alterindex.html) | covered | 2 / 2 | modelled | 2 / 2 |
@@ -460,12 +453,6 @@ Model defects: none.
 | [DROP INDEX CONCURRENTLY](https://www.postgresql.org/docs/18/sql-dropindex.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [DROP INDEX IF EXISTS](https://www.postgresql.org/docs/18/sql-dropindex.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [DROP INDEX … CASCADE \| RESTRICT](https://www.postgresql.org/docs/18/sql-dropindex.html) | covered | 2 / 2 | modelled | 2 / 2 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- ALTER INDEX … ATTACH PARTITION: `ALTER INDEX rel_lp_i ATTACH PARTITION rel_t_i`
-
-</details>
 
 <details><summary>Probes blocked by setup</summary>
 

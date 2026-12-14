@@ -18,7 +18,6 @@ import {
   peek,
   phrase,
   reader,
-  rejectForms,
   take,
   unsupported,
 } from "./create-table/clauses.ts";
@@ -76,6 +75,8 @@ export interface CreateIndex {
   readonly method?: string;
   readonly name?: string;
   readonly nulls?: "DISTINCT" | "NOT DISTINCT";
+  /** `ON ONLY table`, present exactly when written (ADR 0056 Decision 5.5). */
+  readonly only?: true;
   /** `WITH (…)`, present exactly when written. */
   readonly parameters?: readonly StorageParameter[];
   readonly schema?: string;
@@ -113,14 +114,12 @@ const words = {
   nullsLast: phrase("NULLS LAST"),
   nullsNotDistinct: phrase("NULLS NOT DISTINCT"),
   on: keyword("ON"),
+  only: keyword("ONLY"),
   unique: keyword("UNIQUE"),
   using: keyword("USING"),
   where: keyword("WHERE"),
   with: keyword("WITH"),
 };
-
-/** Forms after ON, outside the subset. */
-const rejectedTargets: readonly (readonly [Codec<void>, string])[] = [[keyword("ONLY"), "ONLY"]];
 
 /**
  * The index access methods built into PostgreSQL 18 (`pg_am` with `amtype = 'i'`, ADR 0020
@@ -406,7 +405,7 @@ export const createIndexRule = (rules: CreateIndexRules): Codec<CreateIndex> => 
             );
           }
           yield* need(state, words.on);
-          yield* rejectForms(state, rejectedTargets);
+          const only = (yield* take(state, words.only)) !== undefined;
           const target = yield* decodeQualifiedName(names, state);
           const method =
             (yield* take(state, words.using)) === undefined
@@ -451,6 +450,7 @@ export const createIndexRule = (rules: CreateIndexRules): Codec<CreateIndex> => 
             ...(method === undefined ? {} : { method }),
             ...(name === undefined ? {} : { name }),
             ...(nulls === undefined ? {} : { nulls }),
+            ...(only ? { only: true as const } : {}),
             ...(parameters === undefined ? {} : { parameters }),
             ...(target.schema === undefined ? {} : { schema: target.schema }),
             table: target.name,
@@ -486,7 +486,7 @@ export const createIndexRule = (rules: CreateIndexRules): Codec<CreateIndex> => 
             value.concurrently === true ? "CONCURRENTLY " : "",
             value.ifNotExists === true ? "IF NOT EXISTS " : "",
             value.name === undefined ? "" : `${yield* names.columnId.encode(value.name)} `,
-            `ON ${target} `,
+            `ON ${value.only === true ? "ONLY " : ""}${target} `,
             value.method === undefined ? "" : `USING ${value.method} `,
             `(${parts.join(", ")})`,
             value.include === undefined ? "" : ` INCLUDE (${included.join(", ")})`,

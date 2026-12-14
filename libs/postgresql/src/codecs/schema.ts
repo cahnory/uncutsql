@@ -332,6 +332,7 @@ export const postgresqlStatementMembers = (codecs: {
     modifiers: [],
     tags: {
       AlterIndex: true,
+      AlterIndexAttach: true,
       AlterIndexDependsOn: true,
       AlterIndexMoveAll: true,
       AlterIndexRename: true,

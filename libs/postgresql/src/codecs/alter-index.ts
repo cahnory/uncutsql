@@ -1,6 +1,6 @@
 // `ALTER INDEX` (ADR 0056 Decisions 2, 3 and 3.4): `RENAME TO`, the property actions `SET
 // TABLESPACE`, `SET (…)`, `RESET (…)` and `ALTER [COLUMN] n SET STATISTICS`, `[NO] DEPENDS ON
-// EXTENSION`, and `ALL IN TABLESPACE`. `ATTACH PARTITION` is rejected as not supported yet (PGT-08).
+// EXTENSION`, `ALL IN TABLESPACE` and `ATTACH PARTITION`.
 import { Effect } from "effect";
 
 import { encodeError, located, make, parseError } from "@uncutsql/codec";
@@ -88,8 +88,20 @@ export interface AlterIndexMoveAll {
   readonly target: string;
 }
 
+/**
+ * `ALTER INDEX [schema.]name ATTACH PARTITION [schema.]partition` (ADR 0056 Decision 5.5): alone in
+ * its statement, and with no `IF EXISTS`, as PostgreSQL's grammar takes it.
+ */
+export interface AlterIndexAttach {
+  readonly _tag: "AlterIndexAttach";
+  readonly name: string;
+  readonly partition: { readonly name: string; readonly schema?: string };
+  readonly schema?: string;
+}
+
 export type AlterIndexStatement =
   | AlterIndex
+  | AlterIndexAttach
   | AlterIndexDependsOn
   | AlterIndexMoveAll
   | AlterIndexRename;
@@ -116,7 +128,7 @@ const words = {
 /** The largest integer constant: PostgreSQL's `Iconst` is a 32-bit integer. */
 const int32Max = 2147483647n;
 
-/** Builds `ALTER INDEX`: each form to its own node, `ATTACH PARTITION` rejected by name. */
+/** Builds `ALTER INDEX`: each form to its own node. */
 export const alterIndexRule = (names: PostgresNames): Codec<AlterIndexStatement> => {
   const storage = storageClauseCodecs(names);
   /** The column number of `ALTER [COLUMN] n`. */
@@ -211,10 +223,12 @@ export const alterIndexRule = (names: PostgresNames): Codec<AlterIndexStatement>
             });
           }
           if ((yield* take(state, words.attach)) !== undefined) {
-            return yield* rejectAt(
-              state.cursor,
-              "supported syntax (ALTER INDEX … ATTACH PARTITION is not supported yet)",
-            );
+            // PostgreSQL's grammar has no IF EXISTS before ATTACH PARTITION (checked natively).
+            if (ifExists) {
+              return yield* rejectAt(state.cursor, "ALTER INDEX without IF EXISTS");
+            }
+            const partition = yield* decodeQualifiedName(names, state);
+            return finish(state, { _tag: "AlterIndexAttach" as const, partition, ...index });
           }
           const actions: AlterIndexAction[] = [yield* decodeAction(state)];
           while ((yield* take(state, comma)) !== undefined) {
@@ -233,6 +247,9 @@ export const alterIndexRule = (names: PostgresNames): Codec<AlterIndexStatement>
               ? { name: value.name }
               : { name: value.name, schema: value.schema },
           );
+          if (value._tag === "AlterIndexAttach") {
+            return `ALTER INDEX ${index} ATTACH PARTITION ${yield* encodeQualifiedName(names, value.partition)}`;
+          }
           if (value._tag === "AlterIndexDependsOn") {
             return `ALTER INDEX ${index} ${value.depends ? "" : "NO "}DEPENDS ON EXTENSION ${yield* names.columnId.encode(value.extension)}`;
           }
