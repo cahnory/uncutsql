@@ -56,6 +56,17 @@ export const relationSections: Section[] = [
           "CREATE TABLE rel_t ()",
         ],
         reference: createTable(),
+        rejects: [
+          "CREATE TABLE rel_t (a integer) WITH (fillfactor = 70) USING heap",
+          "CREATE TABLE rel_t (a integer) TABLESPACE pg_default WITH (fillfactor = 70)",
+          "CREATE TABLE rel_t (a integer) WITHOUT OIDS WITH (fillfactor = 70)",
+          "CREATE TABLE rel_t (a integer) WITH OIDS",
+          "CREATE TEMPORARY UNLOGGED TABLE rel_t (a integer)",
+          "CREATE UNLOGGED TEMPORARY TABLE rel_t (a integer)",
+          "CREATE TABLE select (a integer)",
+          "CREATE TABLE rel_t (table integer)",
+          "CREATE TABLE rel_t (a integer,)",
+        ],
       },
       {
         form: "CREATE TEMPORARY TABLE",
@@ -150,6 +161,7 @@ export const relationSections: Section[] = [
           "CREATE TABLE rel_t () INHERITS (rel_parent)",
         ],
         reference: createTable("PARMS-INHERITS"),
+        rejects: ["CREATE TABLE rel_t (c integer) PARTITION BY LIST (c) INHERITS (rel_parent)"],
         setup: "CREATE TABLE rel_parent (a integer); CREATE TABLE rel_parent2 (b text)",
       },
       {
@@ -276,6 +288,7 @@ export const relationSections: Section[] = [
           "CREATE TABLE rel_t PARTITION OF rel_lp FOR VALUES IN (NULL)",
         ],
         reference: createTable("PARTITION"),
+        rejects: ["CREATE TABLE rel_t PARTITION OF rel_lp FOR VALUES IN (1) DEFAULT"],
         setup: listParent,
       },
       {
@@ -286,18 +299,21 @@ export const relationSections: Section[] = [
           "CREATE TABLE rel_t PARTITION OF rel_rp FOR VALUES FROM (1, MINVALUE) TO (1, MAXVALUE)",
         ],
         reference: createTable("PARTITION"),
+        rejects: ["CREATE TABLE rel_t PARTITION OF rel_rp FOR VALUES FROM (1, 1)"],
         setup: rangeParent,
       },
       {
         form: "CREATE TABLE … PARTITION OF … FOR VALUES WITH ( MODULUS … REMAINDER … )",
         probes: ["CREATE TABLE rel_t PARTITION OF rel_hp FOR VALUES WITH (MODULUS 2, REMAINDER 0)"],
         reference: createTable("PARTITION"),
+        rejects: ["CREATE TABLE rel_t PARTITION OF rel_hp FOR VALUES WITH (MODULUS 4)"],
         setup: hashParent,
       },
       {
         form: "CREATE TABLE … PARTITION OF … DEFAULT",
         probes: ["CREATE TABLE rel_t PARTITION OF rel_lp DEFAULT"],
         reference: createTable("PARTITION"),
+        rejects: ["CREATE TABLE rel_t PARTITION OF rel_lp DEFAULT FOR VALUES IN (1)"],
         setup: listParent,
       },
       {
@@ -965,6 +981,10 @@ export const relationSections: Section[] = [
         form: "ALTER TABLE … ADD [ COLUMN ]",
         probes: ["ALTER TABLE rel_t ADD COLUMN c integer", "ALTER TABLE rel_t ADD c integer"],
         reference: alterTable("DESC-ADD-COLUMN"),
+        rejects: [
+          "ALTER TABLE rel_t ADD COLUMN c integer,",
+          "ALTER TABLE rel_t ADD COLUMN c integer, , DROP COLUMN a",
+        ],
         setup: table,
       },
       {
@@ -1198,6 +1218,7 @@ export const relationSections: Section[] = [
           "ALTER TABLE rel_t ALTER b SET STORAGE DEFAULT",
         ],
         reference: alterTable("DESC-SET-STORAGE"),
+        rejects: ["ALTER TABLE rel_t ALTER COLUMN b SET STORAGE"],
         setup: table,
       },
       {
@@ -1218,6 +1239,7 @@ export const relationSections: Section[] = [
           "ALTER TABLE rel_t * RENAME b TO c",
         ],
         reference: alterTable("DESC-RENAME"),
+        rejects: ["ALTER TABLE rel_t RENAME COLUMN a TO c, ADD COLUMN d integer"],
         setup: table,
       },
     ],
@@ -1533,6 +1555,7 @@ export const relationSections: Section[] = [
           "ALTER TABLE IF EXISTS public.rel_t RENAME TO rel_t3",
         ],
         reference: alterTable("DESC-RENAME"),
+        rejects: ["ALTER TABLE rel_t RENAME TO from"],
         setup: table,
       },
       {
@@ -1542,6 +1565,7 @@ export const relationSections: Section[] = [
           "ALTER TABLE IF EXISTS rel_t SET SCHEMA rel_s",
         ],
         reference: alterTable("DESC-SET-SCHEMA"),
+        rejects: ["ALTER TABLE rel_t SET SCHEMA rel_s, ADD COLUMN c integer"],
         setup: `${table}; CREATE SCHEMA rel_s`,
       },
       {
@@ -1570,6 +1594,9 @@ export const relationSections: Section[] = [
           "ALTER TABLE IF EXISTS rel_lp ATTACH PARTITION rel_t FOR VALUES IN (3)",
         ],
         reference: alterTable("ATTACH-PARTITION"),
+        rejects: [
+          "ALTER TABLE rel_lp ADD COLUMN c integer, ATTACH PARTITION rel_t FOR VALUES IN (1)",
+        ],
         setup: `${listParent}; ${rangeParent}; ${hashParent};
 CREATE TABLE rel_t (a integer, b text); CREATE TABLE rel_t2 (a integer, b integer); CREATE TABLE rel_t3 (a integer)`,
       },
@@ -1611,6 +1638,7 @@ UPDATE pg_inherits SET inhdetachpending = true WHERE inhrelid = 'rel_t'::regclas
         form: "DROP TABLE",
         probes: ["DROP TABLE rel_t", "DROP TABLE public.rel_t", "DROP TABLE rel_t, rel_t2"],
         reference: doc("droptable"),
+        rejects: ["DROP TABLE rel_t,"],
         setup: `${table}; CREATE TABLE rel_t2 (a integer)`,
       },
       {
@@ -1639,6 +1667,7 @@ UPDATE pg_inherits SET inhdetachpending = true WHERE inhrelid = 'rel_t'::regclas
           "CREATE INDEX rel_t_i ON rel_t (a, b)",
         ],
         reference: doc("createindex"),
+        rejects: ["CREATE INDEX order ON rel_t (a)"],
         setup: table,
       },
       {
@@ -1792,6 +1821,7 @@ UPDATE pg_inherits SET inhdetachpending = true WHERE inhrelid = 'rel_t'::regclas
           "ALTER INDEX IF EXISTS public.rel_t_i RENAME TO rel_t_i3",
         ],
         reference: doc("alterindex"),
+        rejects: ["ALTER INDEX rel_t_i RENAME TO rel_t_i2, SET (fillfactor = 70)"],
         setup: `${table}; CREATE INDEX rel_t_i ON rel_t (a)`,
       },
       {
@@ -1861,6 +1891,7 @@ CREATE INDEX rel_lp_i ON ONLY rel_lp (a); CREATE INDEX rel_t_i ON rel_t (a)`,
         form: "DROP INDEX",
         probes: ["DROP INDEX rel_t_i", "DROP INDEX public.rel_t_i", "DROP INDEX rel_t_i, rel_t_i2"],
         reference: doc("dropindex"),
+        rejects: ["DROP INDEX rel_t_i,"],
         setup: `${table}; CREATE INDEX rel_t_i ON rel_t (a); CREATE INDEX rel_t_i2 ON rel_t (b)`,
       },
       {
