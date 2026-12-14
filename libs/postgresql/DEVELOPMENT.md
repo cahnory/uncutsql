@@ -1887,7 +1887,7 @@ target with the updated and inserted columns; `overwrites` are the updated ones.
 
 `queryResultTypes(query, structure)` (`model/query-result-types.ts`) gives each result column of a
 query its name and its type (`DataType`) or `untyped`, over the structure at the statement. It is
-the one typing helper; view columns may use it later (PGE-05-4). `CREATE TABLE … AS` calls it (below); tests also call it
+the one typing helper; `CREATE TABLE … AS` and views call it (below); tests also call it
 (`tests/query-result-types.test.ts`, and `tests/native/query-result-types.ts`, which compares each
 case with `pg_attribute` after `CREATE TABLE … AS` on PostgreSQL 18; the cases are
 `tests/fixtures/query-result-cases.ts`). The result is `undefined` when the columns themselves are
@@ -1941,6 +1941,40 @@ literals) as a parameter; `enumRules` keep the enum walk as it was, and views go
   argument of `COALESCE` being dropped first; a bare `character` (PostgreSQL's `bpchar`) is untyped.
 - Known limits: the `SEARCH` and `CYCLE` columns of a recursive CTE, and columns of table functions
   and `USING` joins of different types, are untyped; a lateral item does not see the items before it.
+
+### Refusals at creation and view columns (ADR 0057 Decisions 2.4 and 2.5, PGE-05-4)
+
+The helper reports what PostgreSQL refuses when it types an expression, as `ExpressionProblem`s the
+statement reports with its own prefix: a call with no matching signature is `UndeclaredFunction`
+(`function f(integer) does not exist`, 42883), an ambiguous one `AmbiguousFunctionCall`
+(`function f(integer, integer) is not unique`, 42725), the same for operators (`operator does not
+exist: integer + text`), an explicit cast with no `pg_cast` entry and no input/output conversion
+`IncompatibleChange` (`cannot cast type integer to point`, 42846), each with PostgreSQL's hint. A
+`RETURN` body whose type has no assignment cast to `RETURNS` is `IncompatibleChange`
+(`return type mismatch in function declared to return integer`, 42P13); a bare literal is `text`
+there, as in the engine. `tests/native/lexical-forms.ts` checks each against PostgreSQL 18.
+
+A refusal is sure or absent (`refusalOf` in `model/type-resolution.ts`): every argument must be a
+base type of the catalog or a bare literal. Enums, composites, domains, ranges and pseudo-types
+never refuse, nor does a call of a name that no function has (`resolveCalls` reports it), a
+`type(value)` cast, an operator while an extension is declared, or an ambiguity among bare
+literals. `resolveCalls` stays arity-based: argument types exist only where a query types its
+expressions (views, `CREATE TABLE … AS`, `RETURN` bodies, `PREPARE`), so the type-level
+refusal is in the helper and a call in a `CHECK`, default or index is refused for its arity only.
+
+View and materialized view columns are typed by the helper. A column that cannot be typed is
+`NotModelledYet` with the cast hint, as for `CREATE TABLE … AS`, unless the statement is already
+refused or reads a relation that a later statement declares (a view may precede its tables).
+The forms that parse and read untyped before are typed: `name` value functions, set-returning
+calls and `type(value)`, functions in `FROM` (outputs, definition lists, `WITH ORDINALITY`,
+`ROWS FROM`, `LATERAL`), `USING` and `NATURAL` join columns, system columns, whole-row references,
+`jsonb` subscripts, range and multirange operators, field selection on a catalog function's outputs.
+
+**Breaking changes:** a view or materialized view with a column the helper cannot type is
+`NotModelledYet` (amends ADR 0054 Decision 6.3); a call, operator, cast or `RETURN` body PostgreSQL
+refuses is refused at replay; `OutputRules` gains `tableFunction` and `ExpressionProblem.code`
+gains `UndeclaredFunction` and `AmbiguousFunctionCall`. Test fixtures with such columns now cast them
+or read them as typed (`extension-language-service`, `enum-literals`, `create-table-as`).
 
 ### CREATE TABLE … AS and SELECT … INTO (ADR 0054 Decisions 6 and 7, PGQ-08-2)
 

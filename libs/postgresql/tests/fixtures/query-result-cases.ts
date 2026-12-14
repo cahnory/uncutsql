@@ -21,6 +21,7 @@ CREATE TABLE s (
 CREATE TABLE u (a integer, z varchar(9));
 CREATE TYPE pair AS (x integer, y text);
 CREATE TABLE sp (p pair, pt point, n integer);
+CREATE TABLE rg (r int4range, mr int4multirange);
 CREATE VIEW sv (x, y) AS SELECT a, v FROM s;
 CREATE FUNCTION two() RETURNS integer LANGUAGE sql AS 'SELECT 2';
 CREATE FUNCTION wide(integer) RETURNS numeric(10, 2) LANGUAGE sql AS 'SELECT 1.5';
@@ -539,15 +540,54 @@ export const queryResultCases: readonly QueryResultCase[] = [
   ]),
 ];
 
+/** The forms the view columns need typed (ADR 0057 Decision 2.4). */
+export const viewColumnCases: readonly QueryResultCase[] = [
+  ...group("value functions, set-returning calls and system columns", [
+    [
+      "SELECT current_user AS x1, current_schema AS x2, session_user AS x3, rows() AS x4 FROM s",
+      "x1:name",
+      "x2:name",
+      "x3:name",
+      "x4:integer",
+    ],
+    ["SELECT ctid AS x1, tableoid AS x2, xmin AS x3 FROM s", "x1:tid", "x2:oid", "x3:xid"],
+    ["SELECT (pg_control_system()).pg_control_version AS x FROM s", "x:integer"],
+    ['SELECT "text"(i) AS x1, "int8"(i) AS x2 FROM s', "x1:text", "x2:bigint"],
+  ]),
+  ...group("functions in FROM", [
+    ["SELECT g FROM generate_series(1, 2) AS g", "g:integer"],
+    ["SELECT * FROM generate_series(1, 2)", "generate_series:integer"],
+    [
+      "SELECT g.n, g.o FROM generate_series(1, 3) WITH ORDINALITY AS g (n, o)",
+      "n:integer",
+      "o:bigint",
+    ],
+    ["SELECT key, value FROM s, jsonb_each(j)", "key:text", "value:jsonb"],
+    ["SELECT r.x FROM json_to_record('{\"x\": 1}') AS r (x integer, y text)", "x:integer"],
+    ["SELECT r.o FROM ROWS FROM (generate_series(1, 3)) WITH ORDINALITY AS r (n, o)", "o:bigint"],
+    ["SELECT g FROM s, LATERAL generate_series(1, s.i) AS g", "g:integer"],
+  ]),
+  ...group("USING joins and subscripts of jsonb and ranges", [
+    ["SELECT j.a FROM (u AS u1 JOIN u AS u2 USING (a)) AS j", "a:integer"],
+    ["SELECT j.a FROM u AS u1 JOIN u AS u2 USING (a) AS j", "a:integer"],
+    ["SELECT j['a']['b'] AS x1, j[0] AS x2 FROM s", "x1:jsonb", "x2:jsonb"],
+    [
+      "SELECT r + r AS x1, r * r AS x2, r - r AS x3, r << r AS x4, r >> r AS x5, mr + mr AS x6 FROM rg",
+      "x1:int4range",
+      "x2:int4range",
+      "x3:int4range",
+      "x4:boolean",
+      "x5:boolean",
+      "x6:int4multirange",
+    ],
+  ]),
+];
+
 /** Queries whose types the helper does not give: untyped, PostgreSQL's function or `char` result. */
 export const untypedCases: readonly QueryResultCase[] = group("untyped", [
-  [
-    "SELECT current_user AS x1, rows() AS x2, max(c) AS x3, array_agg(c) AS x4 FROM s",
-    ...[1, 2, 3, 4].map((at) => `x${at}:untyped`),
-  ],
+  ["SELECT max(c) AS x1, array_agg(c) AS x2 FROM s", ...[1, 2].map((at) => `x${at}:untyped`)],
   ["SELECT a FROM s JOIN u USING (a)", "a:untyped"],
   ["SELECT c FROM s UNION SELECT t FROM s", "c:untyped"],
-  ["SELECT g FROM generate_series(1, 2) AS g", "g:untyped"],
 ]);
 
 /** Queries PostgreSQL rejects, where the helper gives `untyped` as well. */

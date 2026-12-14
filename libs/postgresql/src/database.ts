@@ -405,6 +405,7 @@ import { withTriggerState } from "./model/trigger-states.ts";
 import { orderTriggers, triggerModel, triggerStatements } from "./model/triggers.ts";
 import { dropTypes, renameType, renameValue } from "./model/type-changes.ts";
 import type { TypeStructure } from "./model/type-changes.ts";
+import { lacksAssignment, typeLabel } from "./model/type-resolution.ts";
 import { ofProblem, ofTypeEntry, ofTypeOf, typedDefinition } from "./model/typed-tables.ts";
 import {
   attributesOf,
@@ -2096,6 +2097,25 @@ const replay = (
           report(identity, found.code, `Function ${label}: ${found.message}`);
         }
         const typed = analysis.columns?.[0]?.type;
+        const { returns } = modelled.function.definition as { readonly returns?: unknown };
+        const declaredType =
+          isRecord(returns) && returns["setOf"] !== true ? returns["type"] : null;
+        if (
+          typed !== undefined &&
+          typed !== "untyped" &&
+          isRecord(declaredType) &&
+          typeof declaredType["name"] === "string" &&
+          !argumentsOf(modelled.function).some(
+            (argument) => argument["mode"] === "out" || argument["mode"] === "inout",
+          ) &&
+          lacksAssignment(typed, declaredType as unknown as DataType)
+        ) {
+          report(
+            identity,
+            "IncompatibleChange",
+            `Function ${label}: return type mismatch in function declared to return ${typeLabel(declaredType as unknown as DataType)}. Actual return type is ${typeLabel(typed)}.`,
+          );
+        }
         if (typed !== undefined && typed !== "untyped") {
           const { modifiers: _modifiers, ...bare } = typed as typeof typed & {
             modifiers?: unknown;
@@ -3130,13 +3150,54 @@ const replay = (
         );
       }
       const key = tableKey(identity);
-      const view = viewModel(
-        {
-          ...statement,
-          query: calls(identity, "view", label, statement.query),
-        },
-        identity,
-      );
+      const reported = diagnostics.length;
+      const query = calls(identity, "view", label, statement.query);
+      // The columns are typed as `CREATE TABLE … AS` types them (ADR 0057 Decision 2.4).
+      const verb = `CREATE ${statement.materialized === true ? "MATERIALIZED VIEW" : "VIEW"} ${identity.schema}.${identity.name}`;
+      const analysis = analysed(query);
+      for (const found of analysis.problems) {
+        report(identity, found.code, `${verb} ${found.message}`);
+      }
+      if (analysis.problems.length > 0) {
+        return;
+      }
+      const listed = statement.columns ?? [];
+      // A view may read a relation that a later statement declares: its columns are not typed yet.
+      const readsKnown = (read: ReturnType<typeof queryRelations>, seen: Set<string>): boolean =>
+        read.every((relation) => {
+          const at = tableKey(relation);
+          const view = views.get(at);
+          if (view !== undefined) {
+            // A view that reads a missing relation has columns that are not typed.
+            return seen.has(at) || (seen.add(at), readsKnown(queryRelations(view.query), seen));
+          }
+          return (
+            relations.has(at) ||
+            externalTable(structure, at) !== undefined ||
+            temporaryOf(temporaries, relation.schema, relation.name) !== undefined
+          );
+        });
+      const known = readsKnown(queryRelations(resolveQuery(query)), new Set());
+      // What the statement already refuses is reported once, not again as an untyped column.
+      const refusals = resolveDataStatement(structure, temporaries, {
+        _tag: "QueryStatement",
+        query: qualified(query, temporaries),
+      }).refusals;
+      const untyped =
+        known && diagnostics.length === reported && refusals.length === 0
+          ? (analysis.columns?.findIndex((item) => item.type === "untyped") ?? -1)
+          : -1;
+      if (untyped >= 0) {
+        const name = analysis.columns![untyped]!.name;
+        report(
+          identity,
+          NotModelledYet,
+          `${verb} column ${name} has a type UncutSQL cannot infer (add a cast, such as ${name}::text); this is not supported yet`,
+          listed[untyped] ?? name,
+        );
+        return;
+      }
+      const view = viewModel({ ...statement, query }, identity);
       scan(identity, "a view", statement);
       queryRelations(view.query).forEach((relation) => uses.relation(relation));
       if (taken(key)) {

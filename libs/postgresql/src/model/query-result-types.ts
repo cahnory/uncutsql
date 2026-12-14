@@ -10,7 +10,13 @@ import { isRecord } from "@uncutsql/core/utils";
 
 import type { CreateTableAs } from "../codecs/create-table/types.ts";
 import type { Expression } from "../codecs/expression/types.ts";
-import type { IntoClause, Query, QueryBody, QueryOperand } from "../codecs/query/types.ts";
+import type {
+  IntoClause,
+  Query,
+  QueryBody,
+  QueryOperand,
+  TableFunctionCall,
+} from "../codecs/query/types.ts";
 import type { Insert, QueryStatement } from "../codecs/session-data.ts";
 import { isRegclass, typeNames } from "../codecs/type-name.ts";
 import type { CastTypeName } from "../codecs/type-name.ts";
@@ -22,11 +28,14 @@ import { extensionFunctions, extensionType } from "./extensions/catalog.ts";
 import { argumentsOf, isProperties } from "./functions.ts";
 import { defaultNamespace, relationIdentity } from "./identity.ts";
 import {
+  castRefusal,
+  catalogOutputs,
   commonType,
   functionResult,
   literal,
   nullifResult,
   operatorResult,
+  typeNamed,
 } from "./type-resolution.ts";
 import type { CallCandidate, Typed } from "./type-resolution.ts";
 import { attributesOf } from "./types.ts";
@@ -148,10 +157,13 @@ const typeColumnName = (type: CastTypeName): string => {
 /** The names the SQL value functions give their columns. */
 const valueFunctionTypes: Readonly<Record<string, string | undefined>> = {
   CURRENT_DATE: "date",
+  CURRENT_SCHEMA: "name",
   CURRENT_TIME: "time with time zone",
   CURRENT_TIMESTAMP: "timestamp with time zone",
+  CURRENT_USER: "name",
   LOCALTIME: "time without time zone",
   LOCALTIMESTAMP: "timestamp without time zone",
+  SESSION_USER: "name",
 };
 
 /**
@@ -223,7 +235,7 @@ export const figure = (
 /** What a declared function returns: its type without modifiers, as a call gives it. */
 const declaredResult = (fn: DatabaseFunction): Typed => {
   const { returns } = fn.definition as { readonly returns?: unknown };
-  if (!isProperties(returns) || returns["setOf"] === true || returns["table"] !== undefined) {
+  if (!isProperties(returns) || returns["table"] !== undefined) {
     return undefined;
   }
   if (
@@ -247,7 +259,11 @@ const declaredResult = (fn: DatabaseFunction): Typed => {
 
 /** What PostgreSQL refuses in an expression when it types it (ADR 0057 Settled question 2). */
 export interface ExpressionProblem {
-  readonly code: "IncompatibleChange" | "UndeclaredColumn";
+  readonly code:
+    | "AmbiguousFunctionCall"
+    | "IncompatibleChange"
+    | "UndeclaredColumn"
+    | "UndeclaredFunction";
   readonly message: string;
 }
 
@@ -309,9 +325,13 @@ const resultRules = (
     const declared = functions
       .filter((fn) => fn.name === name && fn.identity.schema === where)
       .map((fn): CallCandidate<unknown> => {
-        const inputs = argumentsOf(fn).filter(
-          (argument) => argument["mode"] !== "out" && argument["mode"] !== "table",
-        );
+        // An external function declares its input types only, as its signature.
+        const written = argumentsOf(fn);
+        const inputs = (
+          written.length === 0 && fn.signature.length > 0
+            ? fn.signature.map((type) => ({ type }) as Record<string, unknown>)
+            : written
+        ).filter((argument) => argument["mode"] !== "out" && argument["mode"] !== "table");
         return {
           defaults: inputs.filter((argument) => argument["default"] !== undefined).length,
           parameters: inputs.map((argument) => {
@@ -341,15 +361,29 @@ const resultRules = (
           ]
         : [];
     });
-    return functionResult(
+    const types = args.map((argument) => typeOf(argument, env));
+    const result = functionResult(
       {
         catalog: schema === undefined || schema === "pg_catalog",
         declared: [...declared, ...provided],
         name,
+        // The model qualifies a declared function with `public`, which the call did not write.
+        ...(schema === undefined || schema === defaultNamespace ? {} : { schema }),
       },
-      args.map((argument) => typeOf(argument, env)),
+      types,
+      problem,
+    );
+    // `type(value)`, when no function of that name matches, casts.
+    return (
+      result ??
+      (args.length === 1 && (schema === undefined || schema === "pg_catalog")
+        ? typeNamed(name)
+        : undefined)
     );
   };
+
+  // A declared extension may define operators the catalog does not hold.
+  const operatorProblem = declaredExtensions.size === 0 ? problem : undefined;
 
   const typeOf = (expression: Expression, env: Environment): Typed => {
     switch (expression._tag) {
@@ -373,7 +407,16 @@ const resultRules = (
           return undefined;
         }
         const type = toDataType(expression.type);
-        return Result.isSuccess(type) ? type.success : undefined;
+        if (!Result.isSuccess(type)) {
+          return undefined;
+        }
+        if (expression._tag === "CastExpression") {
+          const refusal = castRefusal(typeOf(expression.expression, env), type.success);
+          if (refusal !== undefined) {
+            problem(refusal);
+          }
+        }
+        return type.success;
       }
       case "ColumnReference": {
         return resolved(columnType(expression, env));
@@ -394,6 +437,9 @@ const resultRules = (
         if (plain(base, ["point"])) {
           return slice ? undefined : named("double precision");
         }
+        if (plain(base, ["jsonb"])) {
+          return slice ? undefined : base;
+        }
         if (plain(base, unsubscriptable) || isUserDataType(base)) {
           problem({
             code: "IncompatibleChange",
@@ -403,6 +449,18 @@ const resultRules = (
         return undefined;
       }
       case "FieldSelection": {
+        const { expression: operand } = expression;
+        if (operand._tag === "FunctionCall" && operand.arguments !== "*") {
+          // A catalog function with output parameters returns them as the fields of a record.
+          const output =
+            operand.schema === undefined || operand.schema === "pg_catalog"
+              ? catalogOutputs(operand.name, operand.arguments.length)
+              : undefined;
+          const found = output?.find(([name]) => name === expression.field);
+          if (found !== undefined) {
+            return found[1];
+          }
+        }
         const base = resolved(typeOf(expression.expression, env));
         if (base === undefined || !isCompositeDataType(base) || base.dimensions !== undefined) {
           return undefined;
@@ -432,16 +490,14 @@ const resultRules = (
         ) {
           return numericLiteral(operand.value, expression.operator === "-");
         }
-        return operatorResult(expression.operator, "none", typeOf(operand, env));
+        return operatorResult(expression.operator, "none", typeOf(operand, env), operatorProblem);
       }
       case "BinaryExpression": {
         const { operator } = expression;
-        if (comparisons.has(operator)) {
-          return boolean;
-        }
         const left = typeOf(expression.left, env);
         const right = typeOf(expression.right, env);
-        return operatorResult(operator, left, right);
+        const result = operatorResult(operator, left, right, operatorProblem);
+        return comparisons.has(operator) ? boolean : result;
       }
       case "ConditionalExpression": {
         const types = expression.arguments.map((argument) => typeOf(argument, env));
@@ -501,6 +557,69 @@ const resultRules = (
   const operandColumns = (operand: Record_, env: Environment): Columns | undefined =>
     outputColumns(operand["_tag"] === "Query" ? operand : { _tag: "Query", body: operand }, env);
 
+  /** The columns of a function in `FROM`: those of its definition list or of its outputs. */
+  const functionColumns = (
+    { call, definitions }: TableFunctionCall,
+    env: Environment,
+    alone: boolean,
+    alias: string | undefined,
+  ): Columns | undefined => {
+    if (definitions !== undefined) {
+      const columns = definitions.map(({ name, type }) => {
+        const found = toDataType(type);
+        return Result.isSuccess(found) ? ([name, found.success] as const) : undefined;
+      });
+      return columns.every((column) => column !== undefined) ? columns : undefined;
+    }
+    const count = call.arguments === "*" ? 0 : call.arguments.length;
+    const where = call.schema ?? defaultNamespace;
+    const declared = functions.filter(
+      (fn) => fn.name === call.name && fn.identity.schema === where,
+    );
+    // The name of a scalar function's column: the alias of a lone function, else the function's.
+    const scalar = (type: Typed): Columns | undefined =>
+      type === undefined ? undefined : [[alone && alias !== undefined ? alias : call.name, type]];
+    if (declared.length > 0) {
+      const [fn] = declared;
+      if (declared.length !== 1 || fn === undefined) {
+        return undefined;
+      }
+      const { returns } = fn.definition as { readonly returns?: unknown };
+      if (!isProperties(returns)) {
+        return undefined;
+      }
+      const table = returns["table"];
+      const outputs = argumentsOf(fn).filter(
+        (argument) => argument["mode"] === "out" || argument["mode"] === "inout",
+      );
+      const listed = Array.isArray(table) ? (table as readonly unknown[]) : outputs;
+      if (listed.length > 0) {
+        const columns = listed.map((column) =>
+          isRecord(column) && typeof column["name"] === "string" && isRecord(column["type"])
+            ? ([column["name"], column["type"] as unknown as DataType] as const)
+            : undefined,
+        );
+        return columns.every((column) => column !== undefined) ? columns : undefined;
+      }
+      const type = returns["type"];
+      return isRecord(type) && typeof type["name"] === "string"
+        ? scalar(
+            (typeNames as readonly string[]).includes(type["name"]) || isEnumDataType(type as never)
+              ? bare(type as unknown as DataType)
+              : undefined,
+          )
+        : undefined;
+    }
+    const outputs =
+      call.schema === undefined || call.schema === "pg_catalog"
+        ? catalogOutputs(call.name, count)
+        : undefined;
+    if (outputs !== undefined) {
+      return outputs.length === 1 ? [outputs[0]!] : outputs;
+    }
+    return scalar(resolved(callResult(call, env)));
+  };
+
   return {
     body: (body, env) => {
       if (body["_tag"] === "CompoundSelect") {
@@ -527,6 +646,17 @@ const resultRules = (
       ];
     },
     settle: (columns) => columns.map(([name, type]) => [name, resolved(type)]),
+    tableFunction: (item, env) => {
+      const parts = item.functions.map((one) =>
+        functionColumns(one, env, item.functions.length === 1, item.alias),
+      );
+      return parts.some((part) => part === undefined)
+        ? undefined
+        : [
+            ...parts.flatMap((part) => part!),
+            ...(item.ordinality ? [["ordinality", named("bigint")] as const] : []),
+          ];
+    },
   };
 };
 

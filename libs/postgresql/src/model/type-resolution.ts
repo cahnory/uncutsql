@@ -159,6 +159,125 @@ const implicit = (from: Ty, to: Ty): boolean => {
   return source !== undefined && target !== undefined && implicit(source, target);
 };
 
+/** A refusal PostgreSQL makes when it resolves a call, an operator or a cast (ADR 0057 Decision 2.5). */
+export interface Refusal {
+  readonly code: "AmbiguousFunctionCall" | "IncompatibleChange" | "UndeclaredFunction";
+  readonly message: string;
+}
+
+/**
+ * Whether the dialect knows everything PostgreSQL decides about the type: a base type of the
+ * catalog, or an array of one. Enums, composites, domains, ranges and pseudo-types are not: a
+ * resolution that involves them is never refused.
+ */
+const certain = (ty: Ty): boolean => {
+  const type = typeIndex().get(ty);
+  return type !== undefined && type.typtype === "b" && (!isArray(ty) || certain(elementOf(ty)!));
+};
+
+/** The name `format_type` gives a resolution type. */
+const showTy = (ty: Ty): string => {
+  if (ty === unknown) {
+    return unknown;
+  }
+  const element = isArray(ty) ? elementOf(ty) : undefined;
+  return element === undefined ? (formatNames[ty] ?? ty) : `${showTy(element)}[]`;
+};
+
+const anyCasts = lazy(() => new Set(builtinCasts().map((cast) => `${cast.source}>${cast.target}`)));
+const assignmentCasts = lazy(
+  () =>
+    new Set(
+      builtinCasts().flatMap((cast) =>
+        cast.context === "explicit" ? [] : [`${cast.source}>${cast.target}`],
+      ),
+    ),
+);
+
+/**
+ * Whether PostgreSQL has no cast from `from` to `to` in an explicit or an assignment context
+ * (`find_coercion_pathway`).
+ */
+const lacksCastTy = (from: Ty, to: Ty, explicit: boolean): boolean => {
+  if (from === to || (explicit ? anyCasts() : assignmentCasts()).has(`${from}>${to}`)) {
+    return false;
+  }
+  if (isArray(from) && isArray(to)) {
+    return lacksCastTy(elementOf(from)!, elementOf(to)!, explicit);
+  }
+  // Conversion through the input and output functions: to a string type, and from one if explicit.
+  return categoryOf(to) !== "S" && (!explicit || categoryOf(from) !== "S");
+};
+
+/**
+ * Whether a value of type `from` cannot be assigned to `to` as PostgreSQL decides (an assignment
+ * cast): the `RETURN` body of a function declared to return `to`. A type the dialect does not know
+ * is never refused.
+ */
+export const lacksAssignment = (from: Typed, to: DataType): boolean => {
+  if (from === undefined || from === literal) {
+    return false;
+  }
+  const [source, target] = [tyOf(from), tyOf(to)];
+  return certain(source) && certain(target) && lacksCastTy(source, target, false);
+};
+
+/** The name `format_type` gives a type. */
+export const typeLabel = (type: DataType): string => showTy(tyOf(type));
+
+/**
+ * The refusal of `CAST(value AS to)` when PostgreSQL has no such cast: `cannot cast type X to Y`
+ * (42846). Only types of the catalog are checked; a bare string literal always casts.
+ */
+export const castRefusal = (from: Typed, to: DataType): Refusal | undefined => {
+  if (from === undefined || from === literal) {
+    return undefined;
+  }
+  const [source, target] = [tyOf(from), tyOf(to)];
+  return certain(source) && certain(target) && lacksCastTy(source, target, true)
+    ? {
+        code: "IncompatibleChange",
+        message: `cannot cast type ${showTy(source)} to ${showTy(target)}`,
+      }
+    : undefined;
+};
+
+/**
+ * Why a resolution among `candidates` that found nothing is a refusal, or `undefined` when the
+ * dialect cannot tell: every argument must be of a known type. `what` is `function f(…)` or
+ * `operator …`, `signature` the call as PostgreSQL writes it.
+ */
+const refusalOf = <Value>(
+  candidates: readonly Candidate<Value>[],
+  args: readonly (Ty | "?")[],
+  what: "function" | "operator",
+  signature: string,
+): Refusal | undefined => {
+  if (!args.every((arg) => arg !== "?" && (arg === unknown || certain(arg)))) {
+    return undefined;
+  }
+  const count = candidates.filter((candidate) => viable(candidate, args)).length;
+  if (count === 0) {
+    return {
+      code: "UndeclaredFunction",
+      message:
+        what === "function"
+          ? `function ${signature} does not exist. No function matches the given name and argument types. You might need to add explicit type casts.`
+          : `operator does not exist: ${signature}. No operator matches the given name and argument types. You might need to add explicit type casts.`,
+    };
+  }
+  // Every argument a bare literal: the dialect's choice among the candidates is not checked.
+  return count > 1 && args.some((arg) => arg !== unknown)
+    ? {
+        code: "AmbiguousFunctionCall",
+        message:
+          what === "function"
+            ? `function ${signature} is not unique. Could not choose a best candidate function. You might need to add explicit type casts.`
+            : `operator is not unique: ${signature}. Could not choose a best candidate operator. You might need to add explicit type casts.`,
+      }
+    : undefined;
+};
+
 /** What `select_common_type` makes of the types: the one all convert to, or `undefined`. */
 const commonTy = (tys: readonly Ty[]): Ty | undefined => {
   const known = tys.filter((ty) => ty !== unknown);
@@ -187,11 +306,15 @@ const commonTy = (tys: readonly Ty[]): Ty | undefined => {
 interface Fixed {
   readonly compatible: Ty | undefined;
   readonly element: Ty | undefined;
+  readonly multirange: Ty | undefined;
+  readonly range: Ty | undefined;
 }
 
 const fix = (args: readonly Ty[], params: readonly string[]): Fixed | undefined => {
   const elements: Ty[] = [];
   const compatibles: Ty[] = [];
+  const ranges: Ty[] = [];
+  const multiranges: Ty[] = [];
   for (const [at, param] of params.entries()) {
     const arg = args[at]!;
     if (!polymorphic.has(param) || param === "any" || arg === unknown) {
@@ -243,13 +366,31 @@ const fix = (args: readonly Ty[], params: readonly string[]): Fixed | undefined 
         compatibles.push(element);
         break;
       }
+      case "anyrange": {
+        if (typeIndex().get(arg)?.typtype !== "r") {
+          return undefined;
+        }
+        ranges.push(arg);
+        break;
+      }
+      case "anymultirange": {
+        if (typeIndex().get(arg)?.typtype !== "m") {
+          return undefined;
+        }
+        multiranges.push(arg);
+        break;
+      }
       default: {
-        // Range types have no model type: not resolved.
+        // The compatible range types have no model type: not resolved.
         return undefined;
       }
     }
   }
-  if (elements.some((element) => element !== elements[0])) {
+  if (
+    elements.some((element) => element !== elements[0]) ||
+    ranges.some((range) => range !== ranges[0]) ||
+    multiranges.some((range) => range !== multiranges[0])
+  ) {
     return undefined;
   }
   const compatible = commonTy(compatibles);
@@ -259,7 +400,12 @@ const fix = (args: readonly Ty[], params: readonly string[]): Fixed | undefined 
   ) {
     return undefined;
   }
-  return { compatible: compatibles.length === 0 ? undefined : compatible, element: elements[0] };
+  return {
+    compatible: compatibles.length === 0 ? undefined : compatible,
+    element: elements[0],
+    multirange: multiranges[0],
+    range: ranges[0],
+  };
 };
 
 /** A candidate: its parameter types for the call, and what it stands for. */
@@ -384,6 +530,12 @@ const resultTy = (result: string, fixed: Fixed | undefined): Ty | undefined => {
     case "anyarray": {
       return fixed?.element === undefined ? undefined : arrayTy(fixed.element);
     }
+    case "anyrange": {
+      return fixed?.range;
+    }
+    case "anymultirange": {
+      return fixed?.multirange;
+    }
     case "anycompatible": {
       return fixed?.compatible === unknown ? "text" : fixed?.compatible;
     }
@@ -451,6 +603,7 @@ const operatorCall = (
   name: string,
   left: Typed | "none",
   right: Typed,
+  refuse?: (refusal: Refusal) => void,
 ): Resolved<undefined> | undefined => {
   const prefix = left === "none";
   const candidates = builtinOperators()
@@ -469,16 +622,37 @@ const operatorCall = (
   const args = argTys(prefix ? [right] : [left, right]);
   // An unknown operand of a binary operator is first taken to be of the other operand's type.
   const exact = args.map((arg, at) => (arg === unknown && args.length === 2 ? args[1 - at]! : arg));
-  return resolve(
+  const found = resolve(
     candidates,
     args,
     exact.filter((arg): arg is Ty => arg !== "?"),
   );
+  if (found === undefined && refuse !== undefined && candidates.length > 0) {
+    const shown = args.map((arg) => (arg === "?" ? arg : showTy(arg)));
+    const refusal = refusalOf(
+      candidates,
+      args,
+      "operator",
+      prefix ? `${name} ${shown[0]}` : `${shown[0]} ${name} ${shown[1]}`,
+    );
+    if (refusal !== undefined) {
+      refuse(refusal);
+    }
+  }
+  return found;
 };
 
-/** What `left op right` is (`left` is `"none"` for a prefix operator); `undefined` unresolved. */
-export const operatorResult = (name: string, left: Typed | "none", right: Typed): Typed => {
-  const found = operatorCall(name, left, right);
+/**
+ * What `left op right` is (`left` is `"none"` for a prefix operator); `undefined` unresolved. A
+ * resolution PostgreSQL refuses is told to `refuse`.
+ */
+export const operatorResult = (
+  name: string,
+  left: Typed | "none",
+  right: Typed,
+  refuse?: (refusal: Refusal) => void,
+): Typed => {
+  const found = operatorCall(name, left, right, refuse);
   return found?.type === undefined ? undefined : dataTypeOf(found.type);
 };
 
@@ -544,19 +718,54 @@ const catalogCall = (
     : { params, result: fn.result, value: fn };
 };
 
+/** The built-in type a `typname` names, as `type(value)` casts to it. */
+export const typeNamed = (name: string): Typed =>
+  typeIndex().has(name) ? dataTypeOf(name) : undefined;
+
+/**
+ * The output columns of the catalog function `name` called with `count` arguments, when it has
+ * `OUT`, `INOUT` or `TABLE` parameters and one function takes that many arguments.
+ */
+export const catalogOutputs = (
+  name: string,
+  count: number,
+): readonly (readonly [name: string, type: Typed])[] | undefined => {
+  const found = builtinFunctions().filter(
+    (fn) => fn.name === name && catalogCall(fn, count) !== undefined,
+  );
+  if (found.length !== 1) {
+    return undefined;
+  }
+  const [fn] = found;
+  const columns = fn!.allArgumentTypes.flatMap((ty, at) => {
+    const mode = fn!.argumentModes[at];
+    return mode === "out" || mode === "inout" || mode === "table"
+      ? [[fn!.argumentNames[at] || `column${at + 1}`, dataTypeOf(ty)] as const]
+      : [];
+  });
+  return columns.length === 0 ? undefined : columns;
+};
+
 /** The extra candidates a call resolves among, besides the catalog. */
 export interface Extras {
   /** Whether the catalog functions are visible (no schema, or `pg_catalog`). */
   readonly catalog: boolean;
   readonly declared: readonly CallCandidate<unknown>[];
   readonly name: string;
+  /** The schema as written, for the message of a refusal. */
+  readonly schema?: string;
 }
 
 /**
  * The type of a call to `name` with `args` (`undefined` for `f(*)`: no arguments): resolved among
- * the catalog, the declared functions and the declared extensions' functions.
+ * the catalog, the declared functions and the declared extensions' functions. A resolution
+ * PostgreSQL refuses is told to `refuse`, when some function has the name.
  */
-export const functionResult = (extras: Extras, args: readonly Typed[]): Typed => {
+export const functionResult = (
+  extras: Extras,
+  args: readonly Typed[],
+  refuse?: (refusal: Refusal) => void,
+): Typed => {
   const count = args.length;
   const catalog = extras.catalog
     ? builtinFunctions().flatMap((fn) => {
@@ -594,6 +803,34 @@ export const functionResult = (extras: Extras, args: readonly Typed[]): Typed =>
     tys,
     tys.filter((arg): arg is Ty => arg !== "?"),
   );
+  const named =
+    (extras.catalog && builtinFunctions().some((fn) => fn.name === extras.name)) ||
+    declared.length > 0;
+  // A declared parameter of a type the dialect does not know may accept more than it says.
+  const known = extras.declared.every((fn) =>
+    fn.parameters.every(
+      (parameter) =>
+        parameter === undefined ||
+        parameter === "any" ||
+        polymorphic.has(tyOf(parameter)) ||
+        certain(tyOf(parameter)),
+    ),
+  );
+  // `type(value)` is a cast when no function matches (`ParseFuncOrColumn`).
+  const cast =
+    count === 1 &&
+    (typeIndex().has(extras.name) || (typeNames as readonly string[]).includes(extras.name));
+  if (found === undefined && refuse !== undefined && named && known && !cast) {
+    const refusal = refusalOf(
+      [...catalog, ...shadowed],
+      tys,
+      "function",
+      `${extras.schema === undefined ? "" : `${extras.schema}.`}${extras.name}(${tys.map((ty) => (ty === "?" ? ty : showTy(ty))).join(", ")})`,
+    );
+    if (refusal !== undefined) {
+      refuse(refusal);
+    }
+  }
   return found?.type === undefined ? undefined : dataTypeOf(found.type);
 };
 

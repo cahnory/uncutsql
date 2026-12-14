@@ -38,6 +38,9 @@ const diagnostics = (sql: string) => {
   ).diagnostics.map(({ code, message }) => `${code}: ${message}`);
 };
 
+/** The diagnostics of a replay, none when it succeeds. */
+const outcome = (sql: string) => (Result.isSuccess(replay(sql)) ? [] : diagnostics(sql));
+
 test("the table has the typed, nullable columns of the query", () => {
   assert.deepEqual(
     columnsOf(`${source}CREATE TABLE public.t AS SELECT a, b, c AS x, 1 AS n FROM public.s`, "t"),
@@ -83,11 +86,88 @@ test("equal names are refused", () => {
 
 test("a column of a type that cannot be inferred is not modelled yet", () => {
   assert.deepEqual(
-    diagnostics(`${source}CREATE TABLE public.t AS SELECT current_user AS x FROM public.s`),
+    diagnostics(`${source}CREATE TABLE public.t AS SELECT 'public.s'::regclass AS x FROM public.s`),
     [
       "NotModelledYet: CREATE TABLE public.t AS column x has a type UncutSQL cannot infer (add a cast, such as x::text); this is not supported yet",
     ],
   );
+});
+
+test("a view column of a type that cannot be inferred is not modelled yet", () => {
+  for (const [verb, view] of [
+    ["VIEW", "CREATE VIEW public.v"],
+    ["MATERIALIZED VIEW", "CREATE MATERIALIZED VIEW public.v"],
+  ] as const) {
+    assert.deepEqual(
+      outcome(`${source}${view} AS SELECT 'public.s'::regclass AS x FROM public.s`),
+      [
+        `NotModelledYet: CREATE ${verb} public.v column x has a type UncutSQL cannot infer (add a cast, such as x::text); this is not supported yet`,
+      ],
+    );
+  }
+  // A cast types it; a relation declared later leaves the columns for that statement.
+  assert.deepEqual(
+    outcome(
+      `${source}CREATE VIEW public.v AS SELECT 'public.s'::regclass::text AS x FROM public.s`,
+    ),
+    [],
+  );
+  assert.deepEqual(outcome(`CREATE VIEW public.v AS SELECT a FROM public.s; ${source}`), []);
+});
+
+test("calls, operators and casts without a match are refused, as PostgreSQL refuses them", () => {
+  const view = (select: string) =>
+    `${source}CREATE VIEW public.v AS SELECT ${select} AS x FROM public.s`;
+  assert.deepEqual(outcome(view("abs(c)")), [
+    "UndeclaredFunction: CREATE VIEW public.v function abs(text) does not exist. No function matches the given name and argument types. You might need to add explicit type casts.",
+  ]);
+  assert.deepEqual(outcome(view("a + c")), [
+    "UndeclaredFunction: CREATE VIEW public.v operator does not exist: integer + text. No operator matches the given name and argument types. You might need to add explicit type casts.",
+  ]);
+  assert.deepEqual(outcome(view("-c")), [
+    "UndeclaredFunction: CREATE VIEW public.v operator does not exist: - text. No operator matches the given name and argument types. You might need to add explicit type casts.",
+  ]);
+  assert.deepEqual(outcome(view("a::point")), [
+    "IncompatibleChange: CREATE VIEW public.v cannot cast type integer to point",
+  ]);
+  assert.deepEqual(outcome(view("a = c")), [
+    "UndeclaredFunction: CREATE VIEW public.v operator does not exist: integer = text. No operator matches the given name and argument types. You might need to add explicit type casts.",
+  ]);
+  // Literals, string casts and the casts of pg_cast are accepted.
+  for (const select of ["abs('1')", "c::integer", "a::text", "a::boolean", "a + '1'", "text(a)"]) {
+    assert.deepEqual(outcome(view(select)), [], select);
+  }
+  const overloaded = `CREATE FUNCTION public.f(a numeric, b double precision) RETURNS integer LANGUAGE sql RETURN 1;
+    CREATE FUNCTION public.f(a double precision, b numeric) RETURNS text LANGUAGE sql RETURN 'x';
+    CREATE FUNCTION public.g(a integer) RETURNS integer LANGUAGE sql RETURN a;`;
+  assert.deepEqual(outcome(`${overloaded}${view("f(a, a)")}`), [
+    "AmbiguousFunctionCall: CREATE VIEW public.v function f(integer, integer) is not unique. Could not choose a best candidate function. You might need to add explicit type casts.",
+  ]);
+  assert.deepEqual(outcome(`${overloaded}${view("g(c)")}`), [
+    "UndeclaredFunction: CREATE VIEW public.v function g(text) does not exist. No function matches the given name and argument types. You might need to add explicit type casts.",
+  ]);
+});
+
+test("a RETURN body needs an assignment cast to the declared result", () => {
+  const body = (returns: string, expression: string) =>
+    outcome(
+      `${source}CREATE FUNCTION public.f(t text, i integer) RETURNS ${returns} LANGUAGE sql RETURN ${expression}`,
+    );
+  assert.deepEqual(body("integer", "t"), [
+    "IncompatibleChange: Function public.f: return type mismatch in function declared to return integer. Actual return type is text.",
+  ]);
+  assert.deepEqual(body("integer", "'1'"), [
+    "IncompatibleChange: Function public.f: return type mismatch in function declared to return integer. Actual return type is text.",
+  ]);
+  for (const [returns, expression] of [
+    ["bigint", "i"],
+    ["text", "i"],
+    ["integer", "i"],
+    ["integer", "t::integer"],
+    ["boolean", "i = 1"],
+  ] as const) {
+    assert.deepEqual(body(returns, expression), [], `${returns} ${expression}`);
+  }
 });
 
 test("AS EXECUTE is not modelled yet", () => {

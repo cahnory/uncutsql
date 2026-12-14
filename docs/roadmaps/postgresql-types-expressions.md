@@ -63,19 +63,19 @@ Decided 2026-12-12 (Claude, under the user's delegation for the PostgreSQL roadm
 
 ## Milestones
 
-| ID     | Owner             | Depends on     | Deliverable                                                                         | Relative effort | Status         |
-| ------ | ----------------- | -------------- | ----------------------------------------------------------------------------------- | --------------- | -------------- |
-| PGE-01 | Docs              | —              | ADR 0057 accepted, speed budget, tables roadmap hand-over checked                   | Low             | ✅ Done        |
-| PGE-02 | PostgreSQL        | PGE-01         | Type names and built-in column types                                                | Medium          | ✅ Done        |
-| PGE-03 | Core / PostgreSQL | PGE-02         | Type objects in core; composite and shell types; typed tables; setup function forms | High            | ✅ Done        |
-| PGE-04 | PostgreSQL        | PGE-01         | Lexical structure and literals                                                      | Medium          | ✅ Done        |
-| PGE-05 | PostgreSQL        | PGE-02, PGE-04 | Built-in catalog and the typing helper                                              | High            | 🔄 In progress |
-| PGE-06 | PostgreSQL        | PGE-03, PGE-05 | Value expressions, operators and special-syntax functions                           | High            | ⏳ Pending     |
-| PGE-07 | PostgreSQL        | PGE-06         | SQL/JSON and XML                                                                    | Medium–high     | ⏳ Pending     |
-| PGE-08 | Core / PostgreSQL | PGE-03, PGE-05 | Enum, range and base types; `ALTER TYPE` and `DROP TYPE`                            | High            | ⏳ Pending     |
-| PGE-09 | Core / PostgreSQL | PGE-03, PGE-05 | Domains                                                                             | High            | ⏳ Pending     |
-| PGE-10 | PostgreSQL        | PGE-03         | Collations                                                                          | Medium          | ⏳ Pending     |
-| PGE-11 | Harness / all     | PGE-02..10     | Rejection probes, 100%, documentation, release                                      | Medium          | ⏳ Pending     |
+| ID     | Owner             | Depends on     | Deliverable                                                                         | Relative effort | Status     |
+| ------ | ----------------- | -------------- | ----------------------------------------------------------------------------------- | --------------- | ---------- |
+| PGE-01 | Docs              | —              | ADR 0057 accepted, speed budget, tables roadmap hand-over checked                   | Low             | ✅ Done    |
+| PGE-02 | PostgreSQL        | PGE-01         | Type names and built-in column types                                                | Medium          | ✅ Done    |
+| PGE-03 | Core / PostgreSQL | PGE-02         | Type objects in core; composite and shell types; typed tables; setup function forms | High            | ✅ Done    |
+| PGE-04 | PostgreSQL        | PGE-01         | Lexical structure and literals                                                      | Medium          | ✅ Done    |
+| PGE-05 | PostgreSQL        | PGE-02, PGE-04 | Built-in catalog and the typing helper                                              | High            | ✅ Done    |
+| PGE-06 | PostgreSQL        | PGE-03, PGE-05 | Value expressions, operators and special-syntax functions                           | High            | ⏳ Pending |
+| PGE-07 | PostgreSQL        | PGE-06         | SQL/JSON and XML                                                                    | Medium–high     | ⏳ Pending |
+| PGE-08 | Core / PostgreSQL | PGE-03, PGE-05 | Enum, range and base types; `ALTER TYPE` and `DROP TYPE`                            | High            | ⏳ Pending |
+| PGE-09 | Core / PostgreSQL | PGE-03, PGE-05 | Domains                                                                             | High            | ⏳ Pending |
+| PGE-10 | PostgreSQL        | PGE-03         | Collations                                                                          | Medium          | ⏳ Pending |
+| PGE-11 | Harness / all     | PGE-02..10     | Rejection probes, 100%, documentation, release                                      | Medium          | ⏳ Pending |
 
 ```mermaid
 flowchart TD
@@ -91,8 +91,7 @@ flowchart TD
     E7 & E8 & E9 & E10 --> E11[PGE-11 Rejection probes, 100%, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class E1,E2,E3,E4 done
-    class E5 active
+    class E1,E2,E3,E4,E5 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -176,9 +175,11 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
       **Status (PGE-05-3):** done: `migration/casts.ts` is a view of the catalog's implicit and assignment casts, and retypes of the new types are written when every value survives (Type-change guards in `libs/postgresql/DEVELOPMENT.md`).
 
-- [ ] Refusals at creation: `UndeclaredFunction` for no match, `AmbiguousFunctionCall`, a missing cast, as PostgreSQL decides; `model/function-calls.ts` resolves by argument types, not only arity (Decision 2.5).
-- [ ] View and materialized view columns typed by the helper; an untyped column is `NotModelledYet` with the cast hint, as `CREATE TABLE … AS` is (Decision 2.4; ADR 0054 Decision 6.3 amended). `model/enum-literals.ts` keeps using the same scope.
-- [ ] `tests/fixtures/query-result-cases.ts` and `tests/native/query-result-types.ts` grow a case per resolution rule, compared with `pg_attribute` after `CREATE TABLE … AS`.
+- [x] Refusals at creation: `UndeclaredFunction` for no match, `AmbiguousFunctionCall`, a missing cast, as PostgreSQL decides; `model/function-calls.ts` resolves by argument types, not only arity (Decision 2.5).
+- [x] View and materialized view columns typed by the helper; an untyped column is `NotModelledYet` with the cast hint, as `CREATE TABLE … AS` is (Decision 2.4; ADR 0054 Decision 6.3 amended). `model/enum-literals.ts` keeps using the same scope.
+- [x] `tests/fixtures/query-result-cases.ts` and `tests/native/query-result-types.ts` grow a case per resolution rule, compared with `pg_attribute` after `CREATE TABLE … AS`.
+
+      **Status (PGE-05-4):** done: calls, operators, casts and `RETURN` bodies PostgreSQL refuses are refused with its messages, and view columns are typed by the helper or `NotModelledYet` with the cast hint; no view probe reads untyped (Refusals at creation and view columns in `libs/postgresql/DEVELOPMENT.md`; breaking: ADR 0054 Decision 6.3 amended).
 
 **Acceptance:** every expression probe that parses today is typed as PostgreSQL types it (native cases); `Mathematical operators` covered and modelled; no view probe of the report is `NotModelledYet` for an untyped column among the forms that parse.
 **Depends on:** PGE-02, PGE-04

@@ -10,12 +10,13 @@ import {
   resultLabels,
   structure,
   untypedCases,
+  viewColumnCases,
 } from "./fixtures/query-result-cases.ts";
 
 const model = modelOf(structure);
 
 test("each rule names and types the result columns as PostgreSQL does", () => {
-  for (const { expected, rule, sql } of queryResultCases) {
+  for (const { expected, rule, sql } of [...queryResultCases, ...viewColumnCases]) {
     assert.deepEqual(resultLabels(sql, model), expected, `${rule}: ${sql}`);
   }
 });
@@ -26,12 +27,8 @@ test("a column the dialect cannot type is untyped, and still named", () => {
   }
 });
 
-test("the columns are not known for * over a USING join, a function or an unknown relation", () => {
-  for (const sql of [
-    "SELECT * FROM s JOIN u USING (a)",
-    "SELECT * FROM generate_series(1, 2)",
-    "SELECT * FROM missing",
-  ]) {
+test("the columns are not known for * over a USING join, or an unknown relation", () => {
+  for (const sql of ["SELECT * FROM s JOIN u USING (a)", "SELECT * FROM missing"]) {
     assert.equal(resultLabels(sql, model), undefined, sql);
   }
 });

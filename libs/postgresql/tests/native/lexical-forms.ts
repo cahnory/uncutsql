@@ -227,6 +227,88 @@ export const lexicalFormsTests = (native: Native, server: NativeServer): void =>
     }),
   );
 
+  native(
+    "calls, operators, casts and RETURN bodies with no match are refused as the engine refuses them",
+    () =>
+      server.withDatabase(async (client) => {
+        const setup = `CREATE TABLE ex_t (i integer, t text);
+        CREATE FUNCTION ex_amb(a numeric, b double precision) RETURNS integer LANGUAGE sql RETURN 1;
+        CREATE FUNCTION ex_amb(a double precision, b numeric) RETURNS text LANGUAGE sql RETURN 'x';`;
+        await client.query(setup);
+        for (const [select, state, message, found] of [
+          [
+            "abs(t)",
+            "42883",
+            /function abs\(text\) does not exist/,
+            /^UndeclaredFunction: CREATE VIEW public\.ex_v function abs\(text\) does not exist\. No function matches the given name and argument types\. You might need to add explicit type casts\.$/,
+          ],
+          [
+            "i + t",
+            "42883",
+            /operator does not exist: integer \+ text/,
+            /^UndeclaredFunction: CREATE VIEW public\.ex_v operator does not exist: integer \+ text\. No operator matches the given name and argument types\. You might need to add explicit type casts\.$/,
+          ],
+          [
+            "ex_amb(i, i)",
+            "42725",
+            /function ex_amb\(integer, integer\) is not unique/,
+            /^AmbiguousFunctionCall: CREATE VIEW public\.ex_v function ex_amb\(integer, integer\) is not unique\. Could not choose a best candidate function\. You might need to add explicit type casts\.$/,
+          ],
+          [
+            "i::point",
+            "42846",
+            /cannot cast type integer to point/,
+            /^IncompatibleChange: CREATE VIEW public\.ex_v cannot cast type integer to point$/,
+          ],
+        ] as const) {
+          await refusedWith(client, `SELECT ${select} FROM ex_t`, state, message);
+          const sql = `${setup} CREATE VIEW ex_v AS SELECT ${select} AS x FROM ex_t;`;
+          const reported = replayed(sql);
+          assert.equal(reported.length, 1, sql);
+          assert.match(reported[0]!, found, sql);
+        }
+        // A string literal and an explicit cast through the input and output functions are accepted.
+        for (const select of ["abs('1')", "t::integer", "i::text", "i + '1'", "i::boolean"]) {
+          await client.query(`SELECT ${select} FROM ex_t`);
+          assert.deepEqual(
+            replayed(`${setup} CREATE VIEW ex_v AS SELECT ${select} AS x FROM ex_t;`),
+            [],
+            select,
+          );
+        }
+        // A RETURN body needs an assignment cast to the declared type; a bare literal is text there.
+        await refusedWith(
+          client,
+          "CREATE FUNCTION ex_rl() RETURNS integer LANGUAGE sql RETURN '1'",
+          "42P13",
+          /return type mismatch in function declared to return integer/,
+        );
+        assert.deepEqual(
+          replayed("CREATE FUNCTION ex_rl() RETURNS integer LANGUAGE sql RETURN '1';"),
+          [
+            "IncompatibleChange: Function public.ex_rl: return type mismatch in function declared to return integer. Actual return type is text.",
+          ],
+        );
+        await refusedWith(
+          client,
+          "CREATE FUNCTION ex_r(t text) RETURNS integer LANGUAGE sql RETURN t",
+          "42P13",
+          /return type mismatch in function declared to return integer/,
+        );
+        assert.deepEqual(
+          replayed("CREATE FUNCTION ex_r(t text) RETURNS integer LANGUAGE sql RETURN t;"),
+          [
+            "IncompatibleChange: Function public.ex_r: return type mismatch in function declared to return integer. Actual return type is text.",
+          ],
+        );
+        for (const [at, body] of ["i", "i::text"].entries()) {
+          const sql = `CREATE FUNCTION ex_ok${at}(i integer) RETURNS ${body === "i::text" ? "text" : "bigint"} LANGUAGE sql RETURN ${body}`;
+          await client.query(sql).catch((error: Error) => assert.fail(`${sql}: ${error.message}`));
+          assert.deepEqual(replayed(`${sql};`), [], sql);
+        }
+      }),
+  );
+
   native("lexical forms decode to the value the engine reads", () =>
     server.withDatabase(async (client) => {
       for (const sql of accepted) {

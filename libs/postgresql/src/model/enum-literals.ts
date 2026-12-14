@@ -173,6 +173,8 @@ export type Columns = readonly (readonly [name: string, type: DataType | undefin
 interface Entry {
   readonly columns: Columns | undefined;
   readonly name: string;
+  /** The row type of a table or view, which its name stands for as a whole row. */
+  readonly row?: DataType;
   /** The schema a qualified reference can name; absent for an alias, a CTE, `old` and `new`. */
   readonly schema?: string;
 }
@@ -191,6 +193,8 @@ export interface OutputRules {
   ) => readonly [name: string, type: DataType | undefined] | undefined;
   /** The columns of a query that a relation, a CTE or a derived table reads, once complete. */
   readonly settle?: (columns: Columns) => Columns;
+  /** The columns a function in `FROM` returns, before its column aliases; `undefined`: not known. */
+  readonly tableFunction?: (item: TableFunction, environment: Environment) => Columns | undefined;
 }
 
 export interface Environment {
@@ -221,6 +225,16 @@ const tableColumns = (
     (isRecord(column.dataType) ? column.dataType : undefined) as DataType | undefined,
   ]);
 
+/** The system columns of a table and their types. */
+const systemColumns: Readonly<Record<string, string>> = {
+  cmax: "cid",
+  cmin: "cid",
+  ctid: "tid",
+  tableoid: "oid",
+  xmax: "xid",
+  xmin: "xid",
+};
+
 /** The type of the column that `expression` names, when it names one that is typed. */
 export const columnType = (expression: unknown, environment: Environment): DataType | undefined => {
   if (!isRecord(expression) || expression["_tag"] !== "ColumnReference") {
@@ -243,6 +257,18 @@ export const columnType = (expression: unknown, environment: Environment): DataT
     }
     const found = entries.flatMap((entry) => entry.columns!.filter(([name]) => name === column));
     if (found.length === 0) {
+      const [only] = entries;
+      if (typeof column === "string" && entries.length === 1 && only !== undefined) {
+        // The system columns of a table, and the whole row a table name stands for.
+        if (Object.hasOwn(systemColumns, column)) {
+          return { name: systemColumns[column]! } as DataType;
+        }
+      }
+      const row =
+        table === undefined ? entries.find((entry) => entry.name === column)?.row : undefined;
+      if (row !== undefined) {
+        return row;
+      }
       if (table === undefined) {
         continue;
       }
@@ -278,19 +304,48 @@ const fromEntries = (item: unknown, environment: Environment): readonly Entry[] 
   };
   const operands = fromOperands(item);
   if (operands !== undefined) {
-    const entries = operands.flatMap((operand) => fromEntries(operand, environment));
+    // A later item may read the earlier ones (`LATERAL`).
+    const entries = operands.reduce<readonly Entry[]>(
+      (before, operand) => [
+        ...before,
+        ...fromEntries(
+          operand,
+          before.length === 0
+            ? environment
+            : { ...environment, levels: [before, ...(environment.levels ?? [])] },
+        ),
+      ],
+      [],
+    );
+    const { usingAlias } = item as { usingAlias?: string };
+    const merged =
+      item["_tag"] === "Join" && (alias !== undefined || usingAlias !== undefined)
+        ? joinColumns(item, environment)
+        : undefined;
     // An aliased join is one relation with the columns of its items.
-    return alias === undefined
-      ? entries
-      : [
-          {
-            columns: renamed(
-              hasUsing(item) || entries.some((entry) => entry.columns === undefined)
+    if (alias !== undefined) {
+      return [
+        {
+          columns: renamed(
+            item["_tag"] === "Join"
+              ? merged
+              : entries.some((entry) => entry.columns === undefined)
                 ? undefined
                 : entries.flatMap((entry) => entry.columns!),
-              columnAliases,
-            ),
-            name: alias,
+            columnAliases,
+          ),
+          name: alias,
+        },
+      ];
+    }
+    // `USING (…) AS j` names the merged columns only.
+    return usingAlias === undefined
+      ? entries
+      : [
+          ...entries,
+          {
+            columns: merged?.filter(([name]) => (item["using"] as string[]).includes(name)),
+            name: usingAlias,
           },
         ];
   }
@@ -306,17 +361,63 @@ const fromEntries = (item: unknown, environment: Environment): readonly Entry[] 
     ];
   }
   if (item["_tag"] === "TableFunction") {
-    return [{ columns: undefined, name: functionItemName(item as unknown as TableFunction) }];
+    const found = item as unknown as TableFunction;
+    return [
+      {
+        columns: renamed(environment.rules?.tableFunction?.(found, environment), columnAliases),
+        name: functionItemName(found),
+      },
+    ];
   }
+  const columns =
+    schema === undefined ? environment.ctes.get(table) : environment.relation(schema, table);
   return [
     {
-      columns: renamed(
-        schema === undefined ? environment.ctes.get(table) : environment.relation(schema, table),
-        columnAliases,
-      ),
+      columns: renamed(columns, columnAliases),
       name: alias ?? table,
+      ...(schema !== undefined && columns !== undefined && columnAliases === undefined
+        ? { row: { kind: "composite", name: table, schema } as DataType }
+        : {}),
       ...(alias === undefined && schema !== undefined ? { schema } : {}),
     },
+  ];
+};
+
+/**
+ * The columns of a join: those of a `USING` or `NATURAL` join merged first (the left one's type,
+ * untyped when the two differ), then the others of the left item and of the right item.
+ */
+const joinColumns = (join: Record_, environment: Environment): Columns | undefined => {
+  const [left, right] = [join["left"], join["right"]].map((operand) => {
+    const entries = fromEntries(operand, environment);
+    return entries.some((entry) => entry.columns === undefined)
+      ? undefined
+      : entries.flatMap((entry) => entry.columns!);
+  });
+  if (left === undefined || right === undefined) {
+    return undefined;
+  }
+  const names =
+    (join["using"] as readonly string[] | undefined) ??
+    (join["natural"] === true
+      ? left.map(([name]) => name).filter((name) => right.some(([other]) => other === name))
+      : []);
+  const merged: (readonly [string, DataType | undefined])[] = [];
+  for (const name of names) {
+    const [one, other] = [left, right].map((columns) => columns.find(([item]) => item === name));
+    if (one === undefined || other === undefined) {
+      return undefined;
+    }
+    const same =
+      one[1] !== undefined &&
+      other[1] !== undefined &&
+      dataTypeLabel(one[1]) === dataTypeLabel(other[1]);
+    merged.push([name, same ? one[1] : undefined]);
+  }
+  return [
+    ...merged,
+    ...left.filter(([name]) => !names.includes(name)),
+    ...right.filter(([name]) => !names.includes(name)),
   ];
 };
 
