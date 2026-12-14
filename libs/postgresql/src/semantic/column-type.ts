@@ -76,8 +76,8 @@ const uuid = {
   maxLength: 36,
 } as const satisfies SemanticValueDomain;
 /**
- * The range, multirange and `tsvector` types: a text of any content, as drivers return it,
- * labelled so that no other type passes for one of them and none of them for another.
+ * The range, multirange, `tsvector` and the other types that `pg` returns as strings: a text of
+ * any content, as drivers return it (the value domains table in `DEVELOPMENT.md`), labelled so that no other type passes for one of them and none of them for another.
  */
 const textual = (name: string): SemanticValueDomain => ({
   class: `postgresql:${name}`,
@@ -86,9 +86,9 @@ const textual = (name: string): SemanticValueDomain => ({
 const opaque = { kind: "opaque" } as const satisfies SemanticValueDomain;
 
 /**
- * The domain of a type whose values the model does not interpret (ADR 0057 Decision 4.5): any
- * value, labelled so that no other type passes for it. PGE-02-3 refines the ones whose domain
- * states exactly what PostgreSQL keeps on write.
+ * The domain of a type that `pg` returns as a number or an object (`oid`, `point`, `circle`; ADR
+ * 0057 Decision 4.5): any value, labelled so that no other type passes for it. No domain states
+ * exactly what PostgreSQL keeps, and code generation asks for an override.
  */
 const nominal = (name: string): DomainOf =>
   fixed({ class: `postgresql:${name}`, kind: "opaque" } as const);
@@ -103,28 +103,28 @@ const temporal =
  * distinguishes on write (ADR 0048, Decision 7). Modifiers that do not change the domain are dropped. Array types are handled before this table is consulted.
  */
 export const columnTypeDomains = {
-  '"bit"': nominal("bit"),
-  '"char"': nominal("char"),
-  aclitem: nominal("aclitem"),
+  '"bit"': fixed(textual("bit")),
+  '"char"': fixed(textual("char")),
+  aclitem: fixed(textual("aclitem")),
   bigint: fixed(bigint),
-  bit: nominal("bit"),
-  "bit varying": nominal("varbit"),
+  bit: fixed(textual("bit")),
+  "bit varying": fixed(textual("varbit")),
   boolean: fixed(boolean),
-  box: nominal("box"),
-  bpchar: nominal("bpchar"),
+  box: fixed(textual("box")),
+  bpchar: fixed(textual("bpchar")),
   bytea: fixed(binary),
   character: bounded,
   "character varying": bounded,
-  cid: nominal("cid"),
-  cidr: nominal("cidr"),
+  cid: fixed(textual("cid")),
+  cidr: fixed(textual("cidr")),
   circle: nominal("circle"),
   date: fixed(date),
   datemultirange: fixed(textual("datemultirange")),
   daterange: fixed(textual("daterange")),
   "double precision": fixed(doublePrecision),
-  gtsvector: nominal("gtsvector"),
-  inet: nominal("inet"),
-  int2vector: nominal("int2vector"),
+  gtsvector: fixed(textual("gtsvector")),
+  inet: fixed(textual("inet")),
+  int2vector: fixed(textual("int2vector")),
   int4multirange: fixed(textual("int4multirange")),
   int4range: fixed(textual("int4range")),
   int8multirange: fixed(textual("int8multirange")),
@@ -133,13 +133,13 @@ export const columnTypeDomains = {
   interval: temporal("opaque", "interval"),
   json: fixed(json),
   jsonb: fixed(jsonb),
-  jsonpath: nominal("jsonpath"),
-  line: nominal("line"),
-  lseg: nominal("lseg"),
-  macaddr: nominal("macaddr"),
-  macaddr8: nominal("macaddr8"),
-  money: nominal("money"),
-  name: nominal("name"),
+  jsonpath: fixed(textual("jsonpath")),
+  line: fixed(textual("line")),
+  lseg: fixed(textual("lseg")),
+  macaddr: fixed(textual("macaddr")),
+  macaddr8: fixed(textual("macaddr8")),
+  money: fixed(textual("money")),
+  name: fixed(textual("name")),
   numeric: ({ modifiers }) =>
     modifiers === undefined
       ? { kind: "decimal", nonFinite }
@@ -159,49 +159,49 @@ export const columnTypeDomains = {
   nummultirange: fixed(textual("nummultirange")),
   numrange: fixed(textual("numrange")),
   oid: nominal("oid"),
-  oidvector: nominal("oidvector"),
-  path: nominal("path"),
-  pg_brin_bloom_summary: nominal("pg_brin_bloom_summary"),
-  pg_brin_minmax_multi_summary: nominal("pg_brin_minmax_multi_summary"),
-  pg_dependencies: nominal("pg_dependencies"),
-  pg_lsn: nominal("pg_lsn"),
-  pg_mcv_list: nominal("pg_mcv_list"),
-  pg_ndistinct: nominal("pg_ndistinct"),
-  pg_node_tree: nominal("pg_node_tree"),
-  pg_snapshot: nominal("pg_snapshot"),
+  oidvector: fixed(textual("oidvector")),
+  path: fixed(textual("path")),
+  pg_brin_bloom_summary: fixed(textual("pg_brin_bloom_summary")),
+  pg_brin_minmax_multi_summary: fixed(textual("pg_brin_minmax_multi_summary")),
+  pg_dependencies: fixed(textual("pg_dependencies")),
+  pg_lsn: fixed(textual("pg_lsn")),
+  pg_mcv_list: fixed(textual("pg_mcv_list")),
+  pg_ndistinct: fixed(textual("pg_ndistinct")),
+  pg_node_tree: fixed(textual("pg_node_tree")),
+  pg_snapshot: fixed(textual("pg_snapshot")),
   point: nominal("point"),
-  polygon: nominal("polygon"),
+  polygon: fixed(textual("polygon")),
   real: fixed(real),
-  refcursor: nominal("refcursor"),
-  regclass: nominal("regclass"),
-  regcollation: nominal("regcollation"),
-  regconfig: nominal("regconfig"),
-  regdictionary: nominal("regdictionary"),
-  regnamespace: nominal("regnamespace"),
-  regoper: nominal("regoper"),
-  regoperator: nominal("regoperator"),
-  regproc: nominal("regproc"),
-  regprocedure: nominal("regprocedure"),
-  regrole: nominal("regrole"),
-  regtype: nominal("regtype"),
+  refcursor: fixed(textual("refcursor")),
+  regclass: fixed(textual("regclass")),
+  regcollation: fixed(textual("regcollation")),
+  regconfig: fixed(textual("regconfig")),
+  regdictionary: fixed(textual("regdictionary")),
+  regnamespace: fixed(textual("regnamespace")),
+  regoper: fixed(textual("regoper")),
+  regoperator: fixed(textual("regoperator")),
+  regproc: fixed(textual("regproc")),
+  regprocedure: fixed(textual("regprocedure")),
+  regrole: fixed(textual("regrole")),
+  regtype: fixed(textual("regtype")),
   smallint: fixed(smallint),
   text: fixed(text),
-  tid: nominal("tid"),
+  tid: fixed(textual("tid")),
   "timestamp without time zone": temporal("timestamp", "timestamp"),
   "timestamp with time zone": temporal("timestamp", "timestamptz"),
   "time without time zone": temporal("time", "time"),
   "time with time zone": temporal("time", "timetz"),
   tsmultirange: fixed(textual("tsmultirange")),
-  tsquery: nominal("tsquery"),
+  tsquery: fixed(textual("tsquery")),
   tsrange: fixed(textual("tsrange")),
   tstzmultirange: fixed(textual("tstzmultirange")),
   tstzrange: fixed(textual("tstzrange")),
   tsvector: fixed(textual("tsvector")),
-  txid_snapshot: nominal("txid_snapshot"),
+  txid_snapshot: fixed(textual("txid_snapshot")),
   uuid: fixed(uuid),
-  xid: nominal("xid"),
-  xid8: nominal("xid8"),
-  xml: nominal("xml"),
+  xid: fixed(textual("xid")),
+  xid8: fixed(textual("xid8")),
+  xml: fixed(textual("xml")),
 } satisfies Record<DataTypeName, DomainOf>;
 
 /**

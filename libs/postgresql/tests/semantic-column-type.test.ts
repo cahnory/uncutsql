@@ -209,14 +209,20 @@ const nominalSources: readonly (readonly [string, string])[] = [
   ["numeric(2, -3)", "numeric"],
 ];
 
-test("every other column type is a labelled value of any content", () => {
+/** What `pg` returns as a number or an object, and the catalog row types: no text domain. */
+const unmapped = new Set(["oid", "point", "circle", "numeric", "pg_class", "pg_stat_activity"]);
+
+test("every other column type is a labelled text, or a labelled value of any content", () => {
   for (const [source, label] of nominalSources) {
-    const domain = { class: `postgresql:${label}`, kind: "opaque" } as const;
+    const opaque = unmapped.has(label);
+    const domain = opaque
+      ? ({ class: `postgresql:${label}`, kind: "opaque" } as const)
+      : ({ class: `postgresql:${label}`, kind: "text" } as const);
     const resolution = resolveColumnType(restored(model(source)));
     assert.deepEqual(resolution.type.declared, known(domain), source);
     assert.deepEqual(
       resolution.diagnostics.map(({ code }) => code),
-      ["postgresql.type.opaque"],
+      opaque ? ["postgresql.type.opaque"] : [],
       source,
     );
   }

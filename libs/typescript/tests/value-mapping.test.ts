@@ -377,6 +377,16 @@ test("unknown and conditional facts produce actionable diagnostics for each affe
   }
 });
 
+test("a labelled opaque domain (oid, point, circle) has no mapping and asks for an override", () => {
+  const value = column("value", {
+    type: columnType({ class: "postgresql:point", kind: "opaque" }),
+  });
+  const [diagnostic] =
+    Effect.runSync(Effect.flip(map(schema(value), { mode: "conservative" }))).diagnostics ?? [];
+  assert.equal(diagnostic?.code, "typescript-unsupported-domain");
+  assert.match(diagnostic!.message, /opaque.*override/);
+});
+
 test("unresolved domains and unsupported members fail without dropping values from a union", () => {
   const value = column("value", {
     type: {
@@ -1410,6 +1420,9 @@ test("writes carry the limits of PostgreSQL types, and reads none", () => {
     [varchar, undefined, stringValue, within({ maxLength: 10 }, stringValue)],
     [{ kind: "text" }, undefined, stringValue, stringValue],
     [uuid, undefined, stringValue, stringValue],
+    // The built-in types `pg` returns as strings (inet, money, bit, xml, …) are labelled texts.
+    [{ class: "postgresql:inet", kind: "text" }, undefined, stringValue, stringValue],
+    [{ class: "postgresql:money", kind: "text" }, undefined, stringValue, stringValue],
     [enumeration, undefined, draftOrSent, draftOrSent],
     [
       { ...enumeration, maxLength: 5 },

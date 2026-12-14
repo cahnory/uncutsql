@@ -244,6 +244,21 @@ export const lossless = (before: DataType, after: DataType): boolean => {
 
 const integers: readonly string[] = ["smallint", "integer", "bigint"];
 const fractions: readonly string[] = ["numeric", "real", "double precision"];
+/** The 32-bit unsigned identifier types an `integer` converts to by its bits. */
+const oidTypes: readonly string[] = [
+  "oid",
+  "regclass",
+  "regcollation",
+  "regconfig",
+  "regdictionary",
+  "regnamespace",
+  "regoper",
+  "regoperator",
+  "regproc",
+  "regprocedure",
+  "regrole",
+  "regtype",
+];
 const temporals: readonly string[] = [
   "date",
   "interval",
@@ -282,6 +297,42 @@ export const silentlyAlters = (
   }
   if (source.schema !== undefined || target.schema !== undefined) {
     return false;
+  }
+  const bitStrings = ["bit", "bit varying"];
+  if (target.name === "bit" || target.name === "bit varying") {
+    // An assignment to `bit(n)` or `bit varying(n)` of another length raises; the explicit cast pads
+    // or truncates.
+    const limit = target.modifiers?.[0];
+    const held = source.modifiers?.[0];
+    return (
+      explicit &&
+      limit !== undefined &&
+      // A text is read without the length, then padded or truncated like a bit string.
+      (!bitStrings.includes(source.name) ||
+        (target.name === "bit"
+          ? !(source.name === "bit" && held === limit)
+          : held === undefined || held > limit))
+    );
+  }
+  if (target.name === "interval" && hasIntervalFields(target)) {
+    // The fields drop the smaller units, on input from text and on a cast from another interval.
+    return true;
+  }
+  if (target.name === "name" || target.name === '"char"') {
+    // `name` keeps 63 bytes and `"char"` the first byte of a text, whichever the context.
+    return textLike(source) || isEnumDataType(source);
+  }
+  if (target.name === "cidr") {
+    // `inet` into `cidr` zeroes the host bits.
+    return source.name === "inet";
+  }
+  if (target.name === "money") {
+    // Cents: a numeric or a text with more digits is rounded.
+    return fractions.includes(source.name) || textLike(source);
+  }
+  if (oidTypes.includes(target.name)) {
+    // `integer` and `smallint` into an object identifier wrap a negative number around.
+    return integers.slice(0, 2).includes(source.name);
   }
   // `jsonb` drops duplicate keys and normalizes key order and whitespace.
   if (source.name === "json" && target.name === "jsonb") {

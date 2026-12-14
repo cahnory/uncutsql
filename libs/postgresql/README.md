@@ -488,8 +488,9 @@ network and text search types, `xml`, `jsonpath`, `oid` and the `reg*` types, `x
 `pg_catalog`-qualified and quoted spellings (`"int4"`). Pseudo-types (`record`, `cstring`, …) are
 refused as column types (`InvalidDataType`), as PostgreSQL refuses them. `CREATE FUNCTION`
 parameters and results may be written `table.column%TYPE`. Range, multirange and `tsvector`
-columns generate as `string`; their literals, operators and functions are not supported yet, and
-neither are those of the other new types: their values are not interpreted, so a data migration
+columns generate as `string`, as do the other new types except `interval`, `oid`, `point`, `circle` and
+arrays, which `pg` returns as numbers or objects and which need a column override. Their literals,
+operators and functions are not supported yet: their values are not interpreted, so a data migration
 that writes them asks for a decision. The types of a declared extension, such as `citext`,
 `hstore` or `vector(1536)`, are described under [Extensions](#extensions).
 
