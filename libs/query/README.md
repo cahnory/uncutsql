@@ -156,6 +156,9 @@ db.mutation({
 });
 ```
 
+With a `select`, an update or a delete whose `where` fixes a key (`eq` on each of its columns, as
+the update above) gives that row, or `null` when none matched; any other gives a list.
+
 A mutation runs in one transaction. Several definitions share one with `transaction`:
 
 ```ts

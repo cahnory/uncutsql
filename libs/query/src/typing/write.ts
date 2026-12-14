@@ -4,6 +4,7 @@ import type { GraphSchema } from "../schema.ts";
 import type {
   ConflictScope,
   CreatingScope,
+  FixesKey,
   Join,
   KeysText,
   RowScope,
@@ -260,9 +261,19 @@ type RowResult<
   W extends Scope["write"],
 > = M extends { select: infer Sel } ? SelectResult<Sel, RowScope<DB, TName, Sel, W>> : never;
 
+/** An update or a delete whose `where` fixes a key writes at most one row: `Row | null`. */
+type RowsOrRow<DB extends GraphSchema, M, TName extends string, Row> = M extends {
+  where: infer W;
+}
+  ? FixesKey<DB["tables"][TName]["keys"], W> extends true
+    ? Row | null
+    : Row[]
+  : Row[];
+
 /**
  * Without `select`: the number of rows written. A create of one row gives that row (or null when
- * `set: "nothing"` met a conflict), a list gives a list; update and delete give a list.
+ * `set: "nothing"` met a conflict), a list gives a list; update and delete give a list, or one row or
+ * null when their `where` fixes a key.
  */
 export type MutationResult<DB extends GraphSchema, M> = M extends { select: unknown }
   ? M extends { create: infer TName extends string }
@@ -272,8 +283,8 @@ export type MutationResult<DB extends GraphSchema, M> = M extends { select: unkn
           | RowResult<DB, M, TName, "read">
           | (M extends { onConflict: { set: "nothing" } } ? null : never)
     : M extends { update: infer TName extends string }
-      ? RowResult<DB, M, TName, "read">[]
+      ? RowsOrRow<DB, M, TName, RowResult<DB, M, TName, "read">>
       : M extends { delete: infer TName extends string }
-        ? RowResult<DB, M, TName, "returning">[]
+        ? RowsOrRow<DB, M, TName, RowResult<DB, M, TName, "returning">>
         : never
   : number;

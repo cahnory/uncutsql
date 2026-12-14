@@ -45,9 +45,9 @@ test("a typed definition runs with its params and gives its result", async () =>
     update: "posts",
     where: { eq: ["id", { param: "postId" }] },
   });
-  assert.deepEqual(await Effect.runPromise(run(executor, like, { by: 2, postId: 2 })), [
-    { likes: 5 },
-  ]);
+  assert.deepEqual(await Effect.runPromise(run(executor, like, { by: 2, postId: 2 })), {
+    likes: 5,
+  });
 });
 
 test("a dynamic definition is checked at runtime: issues come back, nothing is thrown", async () => {

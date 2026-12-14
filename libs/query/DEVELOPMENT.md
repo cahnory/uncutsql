@@ -101,8 +101,9 @@ it has a `where`; `count` a number; `sum`, `min`, `max` a nullable value. A `man
 column of the row (`"id"`, `"./id"`) and a fixed value (a literal, a param, a `../` path), alone or
 under `and`. `or` fixes nothing, nor does `isNotDistinct` (a unique key may hold several NULLs).
 Such a node is no longer a set: `count` refuses it. A create of one row gives
-`Row` (`Row | null` with `set: "nothing"`), of a list `Row[]`; update and delete give `Row[]`;
-without `select`, every mutation gives the number of rows written.
+`Row` (`Row | null` with `set: "nothing"`), of a list `Row[]`; update and delete give `Row[]`, or
+`Row | null` when their `where` fixes a key by the same rule (`null`: no row matched, nothing was
+written); without `select`, every mutation gives the number of rows written.
 
 ## Profiles
 

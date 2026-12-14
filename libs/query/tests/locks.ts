@@ -86,7 +86,7 @@ export const locks = async (
       ],
     },
     { p: [{ id: 1 }, { id: 2 }] },
-    [{ author: { id: 1 }, likes: 81 }],
+    { author: { id: 1 }, likes: 81 },
   ]);
 
   // While `a` holds a lock, `b` meets it: `fail` gives up at once.

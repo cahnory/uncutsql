@@ -86,5 +86,5 @@ test("values are read and written as the profile says", async () => {
       { by: 1, id: 2n },
     ),
   );
-  assert.deepEqual(liked, [{ likes: 4n }]);
+  assert.deepEqual(liked, { likes: 4n });
 });

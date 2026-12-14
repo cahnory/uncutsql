@@ -525,6 +525,14 @@ type ManyOf<X, M extends boolean, DB extends GraphSchema, Table> = M extends tru
     : true
   : false;
 
+/** Whether `where` fixes every column of one of `Keys` (see fixesKey in check.ts). */
+export type FixesKey<Keys, W> =
+  CoversKey<Keys, Pinned<W>> extends infer C extends readonly boolean[]
+    ? true extends C[number]
+      ? true
+      : false
+    : false;
+
 type Pinned<W> = W extends { eq: readonly [infer A, infer B] }
   ? PinnedPair<A, B> | PinnedPair<B, A>
   : W extends { and: infer Items extends readonly unknown[] }

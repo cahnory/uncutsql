@@ -254,7 +254,21 @@ const like = db.mutation({
   update: "posts",
   where: { eq: ["id", { param: "postId" }] },
 });
-assertType<Equal<ResultOf<typeof like>, { likes: number }[]>>();
+// The where fixes the key: one row or null.
+assertType<Equal<ResultOf<typeof like>, { likes: number } | null>>();
+const likeAll = db.mutation({
+  select: { likes: "likes" },
+  set: { likes: { add: ["likes", 1] } },
+  update: "posts",
+  where: { gt: ["likes", { param: "min" }] },
+});
+assertType<Equal<ResultOf<typeof likeAll>, { likes: number }[]>>();
+const removeOne = db.mutation({
+  delete: "comments",
+  select: { id: "id" },
+  where: { and: [{ eq: ["id", { param: "id" }] }, { eq: ["user_id", { param: "userId" }] }] },
+});
+assertType<Equal<ResultOf<typeof removeOne>, { id: number } | null>>();
 
 const purge = db.mutation({ delete: "comments", where: { eq: ["post_id", { param: "postId" }] } });
 assertType<Equal<ResultOf<typeof purge>, number>>();
@@ -296,7 +310,7 @@ database(schema, { targets: ["sqlite", "postgresql"] }).query({
 // `run` takes the params of the definition and gives its result.
 declare const executor: GraphExecutor<"sqlite">;
 const liked = run(executor, like, { postId: 1 });
-assertType<Equal<Effect.Success<typeof liked>, { likes: number }[]>>();
+assertType<Equal<Effect.Success<typeof liked>, { likes: number } | null>>();
 // @ts-expect-error a param of the wrong type
 run(executor, like, { postId: "1" });
 // @ts-expect-error a missing param
@@ -329,7 +343,7 @@ app.run(portableLike);
 app.run(like, {});
 // A transaction gives the body's result, its failures, and those of the database.
 const inTransaction = app.transaction(app.run(like, { postId: 1 }));
-assertType<Equal<Effect.Success<typeof inTransaction>, { likes: number }[]>>();
+assertType<Equal<Effect.Success<typeof inTransaction>, { likes: number } | null>>();
 // @ts-expect-error an executor of a dialect the database does not target
 connectEffect(db, postgresql);
 const both = connectEffect(portable, anyDialect);
@@ -359,7 +373,7 @@ assertType<Equal<typeof ran, Promise<{ u: { id: number }[] }>>>();
 // safeRun gives the result or the library's errors, typed.
 const safe = await promised.safeRun(like, { postId: 1 });
 if (safe.success) {
-  assertType<Equal<typeof safe.data, { likes: number }[]>>();
+  assertType<Equal<typeof safe.data, { likes: number } | null>>();
 } else {
   assertType<
     Equal<
@@ -382,7 +396,7 @@ const committed = promised.transaction(
   },
   { mode: "immediate" },
 );
-assertType<Equal<typeof committed, Promise<{ likes: number }[]>>>();
+assertType<Equal<typeof committed, Promise<{ likes: number } | null>>>();
 // @ts-expect-error an option of PostgreSQL, on SQLite
 promised.transaction(async () => 1, { readOnly: true });
 // @ts-expect-error an executor of a dialect the database does not target

@@ -578,7 +578,7 @@ export class Checker {
    * column of the row and a fixed value (a literal, a param, a `../` path). `isNotDistinct` does
    * not count: a unique key may hold several NULLs.
    */
-  private fixesKey(where: Expr, table: string | null): boolean {
+  fixesKey(where: Expr, table: string | null): boolean {
     const keys = this.table(table)?.keys ?? [];
     const pinned = new Set<string>();
     const fixed = (expr: Expr) =>

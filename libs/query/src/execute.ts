@@ -729,13 +729,18 @@ export const runMutation = (
     const mutation = checked.mutation!;
     const table = checked.schema.tables[mutation.table]!;
     const key = table.keys[0] ?? [];
+    // An update or a delete whose where fixes a key writes at most one row: that row, or null.
+    const single =
+      mutation.kind !== "create" &&
+      mutation.where !== undefined &&
+      new Checker(checked.schema).fixesKey(mutation.where, mutation.table);
     const body = Effect.gen(function* () {
       const written = yield* write(executor, checked, mutation, params);
       if (mutation.select === undefined) {
         return written.count;
       }
       if (mutation.kind === "delete") {
-        return written.rows;
+        return single ? (written.rows[0] ?? null) : written.rows;
       }
       const rows: unknown[] = [];
       for (const row of written.returned) {
@@ -743,7 +748,7 @@ export const runMutation = (
           row === undefined ? null : yield* readBack(executor, checked, mutation, key, row),
         );
       }
-      if (mutation.kind === "create" && !Array.isArray(mutation.values)) {
+      if ((mutation.kind === "create" && !Array.isArray(mutation.values)) || single) {
         return rows[0] ?? null;
       }
       return rows.filter((row) => row !== null);

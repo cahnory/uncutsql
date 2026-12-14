@@ -432,7 +432,24 @@ export const scenario = async (executor: GraphExecutor, schema: GraphSchema): Pr
         { postId: 1 },
       ),
     ),
-    [{ likes: 81, nbComments: 2 }],
+    // The where fixes the key: one row, or null when none matches.
+    { likes: 81, nbComments: 2 },
+  );
+  assert.equal(
+    success(
+      await write(
+        executor,
+        schema,
+        {
+          select: { likes: "likes" },
+          set: { likes: 1 },
+          update: "posts",
+          where: { eq: ["id", { param: "postId" }] },
+        },
+        { postId: 99 },
+      ),
+    ),
+    null,
   );
   assert.equal(
     success(await write(executor, schema, { set: { likes: 0 }, update: "posts", where: true })),
