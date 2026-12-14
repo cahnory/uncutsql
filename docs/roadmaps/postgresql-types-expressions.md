@@ -2,41 +2,42 @@
 
 ## Goal and scope
 
-After the [PostgreSQL tables roadmap](postgresql-tables.md), the PostgreSQL dialect parses 38.1% of PostgreSQL 18's grammar and models 32.5% ([syntax coverage report](../syntax-coverage/postgresql.md); 29.5% and 23.9% before it). Expressions and types are inside every schema: defaults, checks, generated columns, indexes, views, data statements. Today the dialect reads only the expression subset of ADR 0003, 20 built-in types and enums, and types a query column only for a few forms.
+After the [PostgreSQL tables roadmap](postgresql-tables.md), the PostgreSQL dialect parses 38.1% of PostgreSQL 18's grammar and models 32.5% ([syntax coverage report](../syntax-coverage/postgresql.md); 29.5% and 23.9% before it). Expressions and types are inside every schema: defaults, checks, generated columns, indexes, views, data statements. Today the dialect reads only the expression subset of ADR 0003, 33 built-in types (the 20 of ADR 0003, six range and six multirange types and `tsvector`) and enums, and types a query column only for a few forms.
 
-This roadmap brings these report sections to 100% parsed and 100% modelled, as [ADR 0057](../adr/0057-postgresql-types-and-expressions.md) decides and [ADR 0055 Decision 3.4](../adr/0055-model-coverage.md#decision-3--where-it-is-reported) measures (572 forms and 1058 probes; 188 forms covered, 22 partial, 330 probes parsed and 203 modelled today):
+This roadmap brings these report sections to 100% parsed and 100% modelled, as [ADR 0057](../adr/0057-postgresql-types-and-expressions.md) decides and [ADR 0055 Decision 3.4](../adr/0055-model-coverage.md#decision-3--where-it-is-reported) measures (572 forms and 1058 probes; 201 forms covered, 22 partial, 343 probes parsed, 216 modelled and 127 blocked by setup today, recounted at PGE-01 on the report as it stands):
 
-| Section                                 | Forms | Probes | Covered | Partial | Probes parsed | Probes modelled |
-| --------------------------------------- | ----- | ------ | ------- | ------- | ------------- | --------------- |
-| `Lexical structure`                     | 46    | 131    | 27      | 3       | 87            | 87              |
-| `Value expressions`                     | 64    | 128    | 22      | 4       | 36            | 11              |
-| `Logical and comparison operators`      | 27    | 28     | 20      | 0       | 20            | 7               |
-| `Mathematical operators`                | 17    | 17     | 8       | 0       | 8             | 8               |
-| `String and pattern-matching operators` | 24    | 38     | 17      | 0       | 21            | 0               |
-| `Special-syntax functions`              | 34    | 77     | 10      | 4       | 20            | 9               |
-| `Subquery and row/array comparisons`    | 20    | 47     | 3       | 7       | 18            | 2               |
-| `Bit string operators`                  | 7     | 7      | 1       | 0       | 1             | 0               |
-| `Geometric operators`                   | 29    | 32     | 5       | 0       | 5             | 0               |
-| `Network address operators`             | 11    | 12     | 3       | 0       | 4             | 0               |
-| `Text search operators`                 | 9     | 11     | 3       | 0       | 3             | 0               |
-| `JSON operators`                        | 14    | 19     | 7       | 0       | 12            | 0               |
-| `Array and range operators`             | 17    | 24     | 8       | 0       | 12            | 0               |
-| `XML functions and predicates`          | 19    | 42     | 1       | 1       | 2             | 1               |
-| `SQL/JSON`                              | 37    | 139    | 0       | 0       | 0             | 0               |
-| `Data types`                            | 122   | 160    | 50      | 1       | 71            | 71              |
-| `CREATE TYPE`                           | 30    | 39     | 1       | 0       | 3             | 3               |
-| `ALTER TYPE and DROP TYPE`              | 12    | 44     | 2       | 2       | 7             | 4               |
-| `Domains`                               | 20    | 41     | 0       | 0       | 0             | 0               |
-| `COLLATION`                             | 13    | 22     | 0       | 0       | 0             | 0               |
+| Section                                 | Forms | Probes | Covered | Partial | Probes parsed | Probes modelled | Blocked by setup |
+| --------------------------------------- | ----- | ------ | ------- | ------- | ------------- | --------------- | ---------------- |
+| `Lexical structure`                     | 46    | 131    | 27      | 3       | 87            | 87              | 0                |
+| `Value expressions`                     | 64    | 128    | 22      | 4       | 36            | 11              | 25               |
+| `Logical and comparison operators`      | 27    | 28     | 20      | 0       | 20            | 7               | 13               |
+| `Mathematical operators`                | 17    | 17     | 8       | 0       | 8             | 8               | 0                |
+| `String and pattern-matching operators` | 24    | 38     | 17      | 0       | 21            | 0               | 21               |
+| `Special-syntax functions`              | 34    | 77     | 10      | 4       | 20            | 9               | 11               |
+| `Subquery and row/array comparisons`    | 20    | 47     | 3       | 7       | 18            | 2               | 16               |
+| `Bit string operators`                  | 7     | 7      | 1       | 0       | 1             | 0               | 1                |
+| `Geometric operators`                   | 29    | 32     | 5       | 0       | 5             | 0               | 5                |
+| `Network address operators`             | 11    | 12     | 3       | 0       | 4             | 0               | 4                |
+| `Text search operators`                 | 9     | 11     | 3       | 0       | 3             | 0               | 3                |
+| `JSON operators`                        | 14    | 19     | 7       | 0       | 12            | 0               | 12               |
+| `Array and range operators`             | 17    | 24     | 8       | 0       | 12            | 0               | 12               |
+| `XML functions and predicates`          | 19    | 42     | 1       | 1       | 2             | 1               | 1                |
+| `SQL/JSON`                              | 37    | 139    | 0       | 0       | 0             | 0               | 0                |
+| `Data types`                            | 122   | 160    | 63      | 1       | 84            | 84              | 0                |
+| `CREATE TYPE`                           | 30    | 39     | 1       | 0       | 3             | 3               | 0                |
+| `ALTER TYPE and DROP TYPE`              | 12    | 44     | 2       | 2       | 7             | 4               | 3                |
+| `Domains`                               | 20    | 41     | 0       | 0       | 0             | 0               | 0                |
+| `COLLATION`                             | 13    | 22     | 0       | 0       | 0             | 0               | 0                |
+| **Total**                               | 572   | 1058   | 201     | 22      | 343           | 216             | 127              |
 
-The first sixteen come from `apps/syntax-coverage/catalogs/postgresql/expressions.ts`. The roadmap also makes the `CREATE TYPE … AS (…)` setups replay: the 11 typed-table probes the tables roadmap leaves blocked (ADR 0056 Decision 11.3) and the 4 `INSERT` and `UPDATE` subfield probes the queries roadmap left blocked. It is the fourth step of [ADR 0053 Decision 7](../adr/0053-full-grammar-and-statement-outcomes.md#decision-7--order-of-the-work).
+The first sixteen come from `apps/syntax-coverage/catalogs/postgresql/expressions.ts`. The roadmap also makes the `CREATE TYPE … AS (…)` setups replay: the 11 typed-table probes (9 `CREATE TABLE … OF`, 2 `ALTER TABLE … OF` and `NOT OF`: they parse since the tables roadmap, replay refuses them with `NotModelledYet`, and the `CREATE TYPE … AS (…)` setup blocks them; ADR 0056 Decision 11.3) and the 4 `INSERT` and `UPDATE` subfield probes the queries roadmap left blocked. It is the fourth step of [ADR 0053 Decision 7](../adr/0053-full-grammar-and-statement-outcomes.md#decision-7--order-of-the-work).
 
-Probes whose setup belongs to a later roadmap stay blocked by setup and are owned by that roadmap (ADR 0057 Decision 11):
+Probes whose setup belongs to a later roadmap stay blocked by setup and are owned by that roadmap (ADR 0057 Decision 11; counts confirmed at PGE-01 against the catalog setups `baseFunctions` and `owner` of `relations.ts` and the report):
 
 - `LANGUAGE internal` functions with `cstring` and `internal` arguments (schema objects): the 33 probes of 22 forms that declare a base type's I/O functions or a range's `CANONICAL` function: the 19 base type forms of `CREATE TYPE` (22 probes), `CREATE TYPE … AS RANGE ( CANONICAL )` and `… with every option` (3 probes), `ALTER TYPE … SET ( property = value )` (8 probes).
 - `CREATE ROLE` (roles and privileges): the 10 probes of `ALTER TYPE … OWNER TO` (4), `ALTER DOMAIN … OWNER TO` (4) and `ALTER COLLATION … OWNER TO` (2).
 
-Expected at PGE-11, with ADR 0057 settled questions 1 and 2: the report about **57.5% parsed and 55.6% modelled** (1856 forms). The sixteen expression sections read 100% parsed and modelled; `CREATE TYPE` 100% parsed and 30.0% modelled (the 21 forms of the base and `CANONICAL` setups), `ALTER TYPE and DROP TYPE` 100% and 83.3%, `Domains` 100% and 95.0%, `COLLATION` 100% and 92.3%. Elsewhere, the typed-table forms of the tables sections, the `INSERT` and `UPDATE` subfield forms, `CREATE FUNCTION … sql_body RETURN expression`, the `VARIADIC` probe of `CREATE FUNCTION … ( argmode … )` and the two `PREPARE … AS` forms read modelled. Without ADR 0057 settled questions 1 and 2, the 551 probes of the shared expression setup and the 4 `PREPARE` probes stay blocked or unparsed, and the roadmap cannot close.
+Expected at PGE-11, with ADR 0057 settled questions 1 and 2: the report about **57.7% parsed and 55.7% modelled** (1856 forms; each form weighs its share of parsed or modelled probes, as the report does). Arithmetic on the report at PGE-01: today 707.04 form-equivalents parsed (38.1%) and 603.03 modelled (32.5%), of which the 572 forms of the table hold 212.14 and 126.38. At 100%, they hold 572 parsed and 572 − 21 − 2 − 1 − 1 = 547 modelled (the 25 forms blocked by later roadmaps below). The other sections add, parsed: `sql_body RETURN expression` +1, `VARIADIC` +0.2 (the `argmode` form goes from 4/5 to 5/5 probes), the two `PREPARE … AS` forms +2 (3.2 in all); modelled: typed tables +5 (3 `CREATE TABLE … OF`, 2 `ALTER TABLE`), `INSERT` and `UPDATE` subfields +2, the same 3.2, so 10.2 in all. Parsed: (707.04 − 212.14 + 572 + 3.2) / 1856 = 1070.10 / 1856 = 57.7%. Modelled: (603.03 − 126.38 + 547 + 10.2) / 1856 = 1033.85 / 1856 = 55.7%. Forms of other sections that a replayed type, domain or collation statement unblocks (the `COMMENT ON`, `GRANT` and `CAST` setups) are not counted, so the report may read higher. The sixteen expression sections read 100% parsed and modelled; `CREATE TYPE` 100% parsed and 30.0% modelled (the 21 forms of the base and `CANONICAL` setups), `ALTER TYPE and DROP TYPE` 100% and 83.3%, `Domains` 100% and 95.0%, `COLLATION` 100% and 92.3%. Elsewhere, the typed-table forms of the tables sections, the `INSERT` and `UPDATE` subfield forms, `CREATE FUNCTION … sql_body RETURN expression`, the `VARIADIC` probe of `CREATE FUNCTION … ( argmode … )` and the two `PREPARE … AS` forms read modelled. Without ADR 0057 settled questions 1 and 2, the 551 probes of the shared expression setup and the 4 `PREPARE` probes stay blocked or unparsed, and the roadmap cannot close.
 
 Decided 2026-12-12 (Claude, under the user's delegation for the PostgreSQL roadmaps; open to the user's review):
 
@@ -64,7 +65,7 @@ Decided 2026-12-12 (Claude, under the user's delegation for the PostgreSQL roadm
 
 | ID     | Owner             | Depends on     | Deliverable                                                                         | Relative effort | Status     |
 | ------ | ----------------- | -------------- | ----------------------------------------------------------------------------------- | --------------- | ---------- |
-| PGE-01 | Docs              | —              | ADR 0057 accepted, speed budget, tables roadmap hand-over checked                   | Low             | ⏳ Pending |
+| PGE-01 | Docs              | —              | ADR 0057 accepted, speed budget, tables roadmap hand-over checked                   | Low             | ✅ Done    |
 | PGE-02 | PostgreSQL        | PGE-01         | Type names and built-in column types                                                | Medium          | ⏳ Pending |
 | PGE-03 | Core / PostgreSQL | PGE-02         | Type objects in core; composite and shell types; typed tables; setup function forms | High            | ⏳ Pending |
 | PGE-04 | PostgreSQL        | PGE-01         | Lexical structure and literals                                                      | Medium          | ⏳ Pending |
@@ -90,23 +91,26 @@ flowchart TD
     E7 & E8 & E9 & E10 --> E11[PGE-11 Rejection probes, 100%, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
+    class E1 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
 
 ### PGE-01 — ADR 0057 accepted, speed budget, tables roadmap hand-over
 
-- [ ] Check ADR 0057 against the code: the expression codecs and their named rejections (`codecs/expression/`), the lexer rejections (`lexer/strings.ts`, `numbers.ts`, `operators.ts`), the type-name codec and the built-in type lists, `codecs/create-type.ts`, `codecs/create-function.ts`, `queryResultTypes`, `builtin-functions.ts`, `model/function-calls.ts`, `model/enums.ts`, the enum phases of `migration/`, core's `DatabaseSchema`, `diffDatabases`, `ColumnDomain` and `Condition`, the data-flow uses of values and domains. Correct the "Code this relies on" section where it is wrong.
-- [ ] Check what the tables roadmap left: range, multirange and `tsvector` are column types (ADR 0056 Settled question 1); `CREATE TABLE … OF`, `ALTER TABLE … OF` and `NOT OF` parse and replay refuses them with `NotModelledYet`; their 11 probes are blocked by the `CREATE TYPE … AS (…)` setup. Correct Goal and scope where it differs.
-- [ ] Recount the section figures of ADR 0057 Context (forms, probes parsed, modelled, blocked by setup) on the report the tables roadmap left (38.1% parsed, 32.5% modelled), and correct the expected figures of Goal and scope from them.
-- [ ] Confirm that `UnsupportedTypeChange` fits the type and domain changes PostgreSQL cannot make in place (Decisions 6.4, 7.4); if not, return rescope.
-- [ ] Complete the list of refusals ADR 0057 mirrors from PostgreSQL, each with the existing code it uses and PostgreSQL's SQLSTATE. A refusal no existing code fits returns rescope.
-- [ ] List the probes blocked by setups of later roadmaps from the report (functions with `LANGUAGE internal`, `CREATE ROLE`), with their counts; correct Goal and scope if they differ.
-- [ ] Confirm ADR number 0057 is free on `origin/main` and every `roadmap/*` branch; renumber here if not.
-- [ ] If a finding contradicts a decision, return rescope.
-- [ ] Mark ADR 0057 **Accepted** with the date, linking this roadmap.
-- [ ] Record `pnpm bench:dialects` for PostgreSQL and set the speed budget in `libs/postgresql/DEVELOPMENT.md`, as the tables roadmap did (synthetic `parse` and `languageService.analyze` medians, sum of the fixtures' `parse` medians; both commits measured in one session at PGE-11, at most 25% higher). Add the synthetic `toDatabaseSchema` median to the measures, since the catalog of Decision 2.3 is read in replay.
-- [ ] Record the `pnpm coverage:syntax` run time (three runs) in `apps/syntax-coverage/DEVELOPMENT.md`; this roadmap replays about 700 more probes after the large shared expression setup.
+- [x] Check ADR 0057 against the code: the expression codecs and their named rejections (`codecs/expression/`), the lexer rejections (`lexer/strings.ts`, `numbers.ts`, `operators.ts`), the type-name codec and the built-in type lists, `codecs/create-type.ts`, `codecs/create-function.ts`, `queryResultTypes`, `builtin-functions.ts`, `model/function-calls.ts`, `model/enums.ts`, the enum phases of `migration/`, core's `DatabaseSchema`, `diffDatabases`, `ColumnDomain` and `Condition`, the data-flow uses of values and domains. Correct the "Code this relies on" section where it is wrong.
+- [x] Check what the tables roadmap left: range, multirange and `tsvector` are column types (ADR 0056 Settled question 1); `CREATE TABLE … OF`, `ALTER TABLE … OF` and `NOT OF` parse and replay refuses them with `NotModelledYet`; their 11 probes are blocked by the `CREATE TYPE … AS (…)` setup. Correct Goal and scope where it differs.
+- [x] Recount the section figures of ADR 0057 Context (forms, probes parsed, modelled, blocked by setup) on the report the tables roadmap left (38.1% parsed, 32.5% modelled), and correct the expected figures of Goal and scope from them.
+- [x] Confirm that `UnsupportedTypeChange` fits the type and domain changes PostgreSQL cannot make in place (Decisions 6.4, 7.4); if not, return rescope.
+- [x] Complete the list of refusals ADR 0057 mirrors from PostgreSQL, each with the existing code it uses and PostgreSQL's SQLSTATE. A refusal no existing code fits returns rescope.
+- [x] List the probes blocked by setups of later roadmaps from the report (functions with `LANGUAGE internal`, `CREATE ROLE`), with their counts; correct Goal and scope if they differ.
+- [x] Confirm ADR number 0057 is free on `origin/main` and every `roadmap/*` branch; renumber here if not.
+- [x] If a finding contradicts a decision, return rescope.
+- [x] Mark ADR 0057 **Accepted** with the date, linking this roadmap.
+- [x] Record `pnpm bench:dialects` for PostgreSQL and set the speed budget in `libs/postgresql/DEVELOPMENT.md`, as the tables roadmap did (synthetic `parse` and `languageService.analyze` medians, sum of the fixtures' `parse` medians; both commits measured in one session at PGE-11, at most 25% higher). Add the synthetic `toDatabaseSchema` median to the measures, since the catalog of Decision 2.3 is read in replay.
+- [x] Record the `pnpm coverage:syntax` run time (three runs) in `apps/syntax-coverage/DEVELOPMENT.md`; this roadmap replays about 700 more probes after the large shared expression setup.
+
+**Status (2026-12-14):** ADR 0057 accepted with its table of code paths and its refusals corrected; baselines in `libs/postgresql/DEVELOPMENT.md` (parser speed budget) and `apps/syntax-coverage/DEVELOPMENT.md` (time budget).
 
 **Acceptance:** ADR 0057 is Accepted, cites existing paths and records the answers to its open questions; the baseline and budgets are recorded.
 **Depends on:** —

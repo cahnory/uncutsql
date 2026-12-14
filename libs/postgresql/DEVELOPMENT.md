@@ -3498,7 +3498,7 @@ Never copied: foreign keys, triggers, table properties, column statistics target
 
 **Replay.** The whole `CREATE TABLE`, or the whole `ALTER TABLE` that holds `OF` or `NOT OF`, is refused with `NotModelledYet` (composite types are the types and expressions roadmap's); nothing is applied, as for `ENABLE RULE`. The language service highlights and outlines the forms.
 
-**Tests.** `tests/typed-tables.test.ts`. `tests/fixtures/schema/rejected/out-of-scope/of-type.sql` stays rejected because its setup, `CREATE TYPE … AS`, does not parse.
+**Tests.** `tests/typed-tables.test.ts`. `tests/fixtures/schema/rejected/out-of-scope/of-type.sql` stays rejected because its setup, `CREATE TYPE … AS`, does not parse. The 11 probes of these forms (9 `CREATE TABLE … OF`, 2 `ALTER TABLE`) read covered and not modelled in the syntax coverage report, blocked by that setup, until the types and expressions roadmap models composite types (PGE-03).
 
 **Breaking changes:** `TableElement` gains `ColumnOptions`; `CREATE TABLE … OF` no longer fails to parse.
 
@@ -3593,6 +3593,34 @@ One `pnpm bench:dialects` run per commit, default parameters, in one session on 
 | Sum of `parse` over the 28 baseline fixtures              | 40.673   | 39.468   | 0.97  |
 
 All three are within the budget (at most 1.25).
+
+## Parser speed budget (PostgreSQL types and expressions roadmap, ADR 0057)
+
+Baseline of the [PostgreSQL types and expressions roadmap](../../docs/roadmaps/postgresql-types-expressions.md), from
+`pnpm bench:dialects` (default parameters), at PGE-01:
+
+- command: `pnpm bench:dialects --runs 30 --warmup 5 --tables 200 --synthetic-runs 3 --synthetic-warmup 0 --postgresql-tables 25`
+- commit: 2d30d007 (PGE-01 baseline; only documentation changes after it)
+- node: v24.22.3
+- os: darwin 25.6.0 arm64
+- cpu: Apple M1 Pro (10 logical cores)
+
+| Measure (ms, median)                                      | Baseline |
+| --------------------------------------------------------- | -------- |
+| PostgreSQL synthetic (25 tables), parse                   | 48.005   |
+| PostgreSQL synthetic (25 tables), languageService.analyze | 61.548   |
+| PostgreSQL synthetic (25 tables), toDatabaseSchema        | 4.506    |
+| Sum of `parse` over the 31 fixtures                       | 40.954   |
+
+`toDatabaseSchema` is a new measure for this roadmap, because replay reads the built-in catalog of ADR
+0057 Decision 2.3. The fixtures are the 31 files of `tests/fixtures/schema/valid`, which stand for the
+demo files. Another run on the same commit gave 47.712, 63.003 and 4.350 ms for the three synthetic
+rows, so only a comparison of two commits in one session is meaningful.
+
+Budget: at PGE-11, run `pnpm bench:dialects` with default parameters on the PGE-01 commit and on the
+final commit, on one machine in one session. Each of the four measures may be at most 25% higher on the
+final commit (ratio at most 1.25), using only the fixtures that both commits have. Above budget, PGE-11
+does not close until the parser or replay is brought back within it.
 
 ## Roadmap
 
