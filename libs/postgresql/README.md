@@ -118,6 +118,11 @@ To apply those migrations, also install
   of a cloned foreign key, a trigger of the same name on a partition at `CREATE TRIGGER` or
   `ATTACH`, a constraint of the name of a clone at `PARTITION OF`, and a row trigger with a
   transition table on a partitioned table.
+- **Data statements on a partitioned table**: a query reads every partition (`ONLY` reads none),
+  and `INSERT`, `UPDATE`, `DELETE`, `MERGE` and `TRUNCATE` write each leaf partition, as one write
+  per leaf for the fit and cost checks. An `UPDATE` of a key column may move rows between
+  partitions, so its result is not assumed. `UPDATE` and `DELETE` with `ONLY` write nothing, and
+  `TRUNCATE ONLY` of a partitioned table is refused with PostgreSQL's message.
 - **`CREATE TABLE … LIKE source [{ INCLUDING | EXCLUDING } option …]`**, anywhere among the columns
   and constraints, with every option (`COMMENTS`, `COMPRESSION`, `CONSTRAINTS`, `DEFAULTS`,
   `GENERATED`, `IDENTITY`, `INDEXES`, `STATISTICS`, `STORAGE`, `ALL`). The copy is what PostgreSQL

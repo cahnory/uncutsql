@@ -74,7 +74,7 @@ import {
   withSettledIndexProperties,
 } from "./index-properties.ts";
 import { dependsOnOption, includeOption, nullsNotDistinctOption, termColumn } from "./indexes.ts";
-import { childKeys, descendantKeys, withRenamedParent } from "./inheritance.ts";
+import { childKeys, descendantKeys, treeDescendantKeys, withRenamedParent } from "./inheritance.ts";
 import { isDefaultOperatorClass } from "./operator-classes.ts";
 import {
   cloneFamily,
@@ -671,7 +671,7 @@ export const viewColumnRefusal = (
 
 /**
  * What a `TRUNCATE` of `listed` empties (ADR 0054 Decision 5.4, amended by ADR 0056 Decision 4.4):
- * each listed table once, with its inheritance descendants unless it is `only`, then with `CASCADE`
+ * each listed table once, with its inheritance descendants and partitions unless it is `only`, then with `CASCADE`
  * the tables that reference one of them, recursively. Without it, such a table refuses the
  * statement on the table it references, in the words of PostgreSQL.
  */
@@ -684,8 +684,19 @@ export const truncatedTables = (
   | { readonly identity: TableIdentity; readonly refusal: Refusal } => {
   const truncated = new Map<string, TableIdentity>();
   for (const { identity, only } of listed) {
+    if (only === true && isPartitioned(state.relations.get(tableKey(identity)))) {
+      return {
+        identity,
+        refusal: refusal(
+          "IncompatibleChange",
+          "cannot truncate only a partitioned table. Do not specify the ONLY keyword, or use TRUNCATE ONLY on the partitions directly.",
+        ),
+      };
+    }
     truncated.set(tableKey(identity), identity);
-    for (const key of only === true ? [] : descendantKeys(state.relations, tableKey(identity))) {
+    for (const key of only === true
+      ? []
+      : treeDescendantKeys(state.relations, tableKey(identity))) {
       truncated.set(key, state.relations.get(key)!.identity);
     }
   }

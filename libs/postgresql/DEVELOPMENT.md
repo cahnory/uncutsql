@@ -3411,6 +3411,20 @@ ADR 0056 Decisions 5.8 and 8.4, checked natively (`tests/native/partition-clones
 
 **Breaking changes:** `ForeignKeyReference` gains `constraint`; `setTriggerState` takes `only` and follows clones; a foreign key of a partitioned table, or one that references a partitioned table, replays with clone constraints (`inherited: 1`) and a cloned row trigger has `definition.inherited: true`; `catalogSnapshot` gains `foreignKeyClones` and `triggerLinks`; `DROP TRIGGER` and `DROP CONSTRAINT` of a clone are refused; `stateStatements` orders the tables of a partition tree parent first.
 
+### Partitions: reads and writes (PGT-08-8)
+
+ADR 0056 Decisions 4.3, 4.4 and 5.4, on the machinery of "Inheritance" (Reads, Writes), checked natively (`tests/native/partition-writes.ts`: one case per write kind on a two-level tree, rows compared with the flows; `tests/partition-writes.test.ts` without a server; PostgreSQL 18.7).
+
+**Tree.** `treeDescendantKeys` (inheritance children and partitions) replaces `descendantKeys` for reads, writes and `TRUNCATE`; `model/partition-tree.ts` adds `writtenKeys` (a partitioned table holds no row: its leaves are written, itself never), `boundColumns` and `treeRelations`, which adds the temporary tables of a tree under `pg_temp` to the structure's relations (they are kept apart), so a temporary tree follows the same rules (Decision 5.10).
+
+**Reads.** A reference without `ONLY` lists every table of the tree among the reads (`onTable`, `onColumn`, `Entry.descends`), and the source of the flow is `Opaque` rows over the leaf partitions (`fromSources`, `leafSources`). `ONLY` on a partitioned table reads the table alone: no rows. A partition read directly is a plain read; a sub-partitioned one reads its leaves.
+
+**Writes.** `INSERT`, `UPDATE`, `DELETE`, the actions of `MERGE` and `TRUNCATE` on a partitioned table give one flow per leaf (`writingEach`, `insertingEach`), each with the leaf as target and the same columns by name. Its rows are `Filtered` by an `OpaqueCondition` that reads the partition key columns of each partitioned ancestor from the named table down (`bounded`), `And`-ed with the statement's own filter; a `Total` or `Filtered` shape only, an `Opaque` or `MayMultiply` one stays. An `UPDATE` (or `MERGE` update) that assigns a column of that key has rows `Opaque` on the flows it may move rows between. `UPDATE` and `DELETE` with `ONLY`, and a `MERGE … ONLY` matched action, write nothing: the flow has `write: "none"`. A `MERGE` insert is routed to the leaves whatever `ONLY` says. A partition named directly is a plain write (no bound); one named sub-partition gives a flow per leaf below it. Statement triggers fire on the named table only (a partitioned table has no row to fire, so `firedTriggers` skips its row triggers: the clones fire on the leaves), and for `TRUNCATE` on every table it empties; row triggers and foreign-key actions fire per leaf through its own clones. The use facts list every table of the tree among the tables written. `TRUNCATE … CASCADE` follows the constraints per referenced partition and the clones of the referencing side. Locks and scans are per flow, as for inheritance. A moved row is not a separate `insert` flow of the target leaf: its `update` flow has `Opaque` rows.
+
+**Refusal.** `TRUNCATE ONLY` of a partitioned table: `cannot truncate only a partitioned table. Do not specify the ONLY keyword, or use TRUNCATE ONLY on the partitions directly.` (`IncompatibleChange`, ADR 0056 Decision 5.9; `truncatedTables`).
+
+**Breaking changes:** a data statement on a partitioned table has flows for its leaf partitions and none for itself; a partitioned table's row triggers no longer fire on it; `TRUNCATE ONLY` of a partitioned table is refused; `keyColumnNames` is exported.
+
 ## LIKE (ADR 0056 Decision 10.1, PGT-09)
 
 PGT-09-1 parses and replays `CREATE TABLE … LIKE`; [typed tables](#typed-tables-adr-0056-decision-111-pgt-09) (PGT-09-2) parse and are refused.

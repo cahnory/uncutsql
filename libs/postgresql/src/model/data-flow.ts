@@ -106,8 +106,10 @@ import {
 } from "./derived-tables.ts";
 import type { Descends, NamesOf } from "./derived-tables.ts";
 import { defaultNamespace, relationIdentity } from "./identity.ts";
-import { descendantKeys } from "./inheritance.ts";
+import { descendantKeys, treeDescendantKeys } from "./inheritance.ts";
 import { foreignKeySides, foreignKeysOf } from "./partition-foreign-keys.ts";
+import { boundColumns, treeRelations, writtenKeys } from "./partition-tree.ts";
+import { isPartitioned } from "./partitioning.ts";
 import { partitionKeys } from "./partitions.ts";
 import { partCtes } from "./query-nodes.ts";
 import { createTableInsert } from "./query-result-types.ts";
@@ -676,16 +678,18 @@ const fromSources = (
       identity.schema !== temporarySchema &&
       !structure.relations.has(key) &&
       !externalTable(structure, key);
-    sources.push(identity);
     // Without `ONLY` the table is a `UNION ALL` of itself and its descendants, rows opaque
-    // (ADR 0056 Decision 4.3).
-    if (from.only !== true) {
-      const below = descendantKeys(structure.relations, key);
-      if (below.length > 0) {
-        inherited = true;
-        sources.push(...below.map((child) => structure.relations.get(child)!.identity));
-      }
+    // (ADR 0056 Decision 4.3); a partitioned table holds no row, its leaf partitions do.
+    const tree = treeRelations(structure.relations, temporaries);
+    const below = from.only === true ? [] : treeDescendantKeys(tree, key);
+    const leaves = writtenKeys(tree, key, from.only === true);
+    if (below.length > 0) {
+      inherited = true;
     }
+    sources.push(
+      ...(below.length > 0 && leaves.length > 0 && leaves[0] !== key ? [] : [identity]),
+      ...leaves.filter((item) => item !== key).map((child) => tree.get(child)!.identity),
+    );
   };
   if (item) {
     visit(item);
@@ -697,7 +701,10 @@ const fromSources = (
 const descendsIn =
   ({ structure, temporaries }: Pick<ReplayState, "structure" | "temporaries">): Descends =>
   (reference) =>
-    descendantKeys(structure.relations, tableKey(identityOf(temporaries, reference))).length > 0;
+    treeDescendantKeys(
+      treeRelations(structure.relations, temporaries),
+      tableKey(identityOf(temporaries, reference)),
+    ).length > 0;
 
 /** The table at the statement as a scope; `undefined` for a view or an unknown relation. */
 const scopedTable = (
@@ -745,6 +752,24 @@ const columnDefaults = (
     .filter((column) => constraintOf(column, "Default") || constraintOf(column, "Identity"))
     .map((column) => ({ column: column.name, value: defaultContent(column, schema) }));
 
+/**
+ * `read` without the partitioned tables whose partitions are read too: a partitioned table holds no
+ * row, its leaf partitions are the source (ADR 0056 Decision 4.3).
+ */
+const leafSources = (
+  { structure, temporaries }: ReplayState,
+  read: readonly TableIdentity[],
+): readonly TableIdentity[] => {
+  const tree = treeRelations(structure.relations, temporaries);
+  return read.filter(
+    (table) =>
+      !isPartitioned(tree.get(tableKey(table))) ||
+      !treeDescendantKeys(tree, tableKey(table)).some((key) =>
+        read.some((other) => tableKey(other) === key),
+      ),
+  );
+};
+
 const queryRows = (query: Query, resolution: Resolution, state: ReplayState): DataFlow["rows"] => {
   const placed = placedQuery(query, namesOf(state));
   const core = placed && plainCore(placed);
@@ -753,7 +778,9 @@ const queryRows = (query: Query, resolution: Resolution, state: ReplayState): Da
       shape: { _tag: "Opaque" },
       // A refused statement names no set: the replay then fails and drops the flows.
       sources:
-        resolution.facts.reads === "every table" ? [] : tables(resolution.sourceReads.tables),
+        resolution.facts.reads === "every table"
+          ? []
+          : leafSources(state, tables(resolution.sourceReads.tables)),
     };
   }
   const { derived, sources } = fromSources(core.from, state);
@@ -1051,7 +1078,10 @@ const firedTriggers = (
       !firesOnlyOutsideOrigin(enabled) &&
       // A statement on a parent fires the statement triggers of the parent only, and the row
       // triggers of each table it writes (ADR 0056 Decision 4.4).
-      (level === "row" || !rowsOnly.has(tableKey(table))) &&
+      // A partitioned table holds no row: its row triggers fire on its partitions, as clones.
+      (level === "row"
+        ? !isPartitioned(structure.relations.get(tableKey(table)))
+        : !rowsOnly.has(tableKey(table))) &&
       tableKey(target) === tableKey(table) &&
       events.includes(kind) &&
       (kind !== "update" || !listed || listed.some((item) => columns?.includes(item)))
@@ -1268,8 +1298,10 @@ const dataFlow = (
     targets: readonly TableIdentity[],
     flow: Omit<Flow, "_tag" | "mayAbort" | "reads" | "sideWrites" | "write">,
     rowsOnly = false,
+    /** Partitioned tables the statement names or empties: they hold no row, only statement triggers. */
+    partitioned: readonly TableIdentity[] = [],
   ): Flow => {
-    const writes = firing(kind, targets);
+    const writes = firing(kind, [...targets, ...partitioned]);
     const rows = new Set(rowsOnly ? targets.map(tableKey) : []);
     const fired = sideWrites(state, writes, rows);
     const own: Flow = {
@@ -1295,15 +1327,77 @@ const dataFlow = (
   // Without `ONLY`, an `UPDATE`, `DELETE` and the matched actions of a `MERGE` write each
   // descendant of the table too, one flow per table on the statement's snapshot (ADR 0056
   // Decision 4.4). The tables are distinct, so the same-rows rule does not apply between them.
+  // A partitioned table holds no row: a write of it is one flow per leaf partition, the rows kept
+  // by the bound of the partition (Decision 5.4). `ONLY` on it writes nothing; an insert is routed
+  // to the partitions all the same.
+  const relations = treeRelations(state.structure.relations, state.temporaries);
+  const targetKey = target === undefined ? undefined : tableKey(target);
+  const partitionedTarget = targetKey !== undefined && isPartitioned(relations.get(targetKey));
+  const onlyTarget = "only" in statement && statement.only === true;
+  /** The tables whose rows a write of `kind` on the target reaches, the target itself first. */
+  const reaching = (kind: "delete" | "insert" | "update"): readonly TableIdentity[] =>
+    target === undefined
+      ? []
+      : view?._tag === "Trigger"
+        ? [target]
+        : writtenKeys(
+            relations,
+            targetKey!,
+            kind === "insert" ? !partitionedTarget : onlyTarget,
+          ).map((key) => (key === targetKey ? target : relations.get(key)!.identity));
   const descendants: readonly TableIdentity[] =
-    target !== undefined &&
-    view?._tag !== "Trigger" &&
-    (statement._tag === "Update" || statement._tag === "Delete" || statement._tag === "Merge") &&
-    statement.only !== true
-      ? descendantKeys(state.structure.relations, tableKey(target)).map(
-          (key) => state.structure.relations.get(key)!.identity,
-        )
+    statement._tag === "Update" || statement._tag === "Delete" || statement._tag === "Merge"
+      ? reaching("update").filter((table) => tableKey(table) !== targetKey)
       : [];
+  /** The partitioned table that statement triggers fire on, with no row of its own. */
+  const named: readonly TableIdentity[] =
+    partitionedTarget && view?._tag !== "Trigger" ? [target!] : [];
+  /**
+   * `rows` of a write of `table`, as the partition it is: the rows its bound keeps, all of them
+   * unknown when the statement assigns a column of the key (the rows may move, Decision 5.4).
+   * `listed` are the tables the statement names, which are written as they are.
+   */
+  const bounded = (
+    table: TableIdentity,
+    rows: DataFlow["rows"],
+    listed: ReadonlySet<string> = new Set(targetKey === undefined ? [] : [targetKey]),
+    assigned: readonly string[] = [],
+  ): DataFlow["rows"] => {
+    const columns = boundColumns(relations, tableKey(table), listed);
+    if (columns.length === 0) {
+      return rows;
+    }
+    const { shape } = rows;
+    if (assigned.some((column) => columns.includes(column))) {
+      return { ...rows, shape: { _tag: "Opaque" } };
+    }
+    const bound: Condition = {
+      _tag: "OpaqueCondition",
+      reads: columnRefs(columns.map((column) => ({ column, table }))),
+    };
+    return shape._tag === "Total"
+      ? { ...rows, shape: { _tag: "Filtered", condition: bound } }
+      : shape._tag === "Filtered"
+        ? {
+            ...rows,
+            shape: {
+              _tag: "Filtered",
+              condition: { _tag: "And", conditions: [shape.condition, bound] },
+            },
+          }
+        : rows;
+  };
+  /** What a statement that writes no row does: its statement triggers on the named table fire. */
+  const writingNothing = (kind: FiringWrite["kind"], on = named): Flow => {
+    const fired = sideWrites(state, firing(kind, on));
+    return {
+      ...base,
+      ...(fired.triggers.length ? { costs: fired.triggers } : {}),
+      rows: { shape: { _tag: "Total" }, sources: [] },
+      sideWrites: mayWrite ? "every table" : fired.tables,
+      write: "none",
+    };
+  };
   /**
    * Whether the statement may read the written table other than as the row it writes: a subquery,
    * or a reference to it in a `FROM`, `USING` or `MERGE` source.
@@ -1317,7 +1411,7 @@ const dataFlow = (
             (node as { table?: string }).table === target?.name) ||
           Object.values(node).some(rereads)
         : false;
-  const mixed = descendants.length > 0 && rereads(statement);
+  const mixed = (descendants.length > 0 || partitionedTarget) && rereads(statement);
   /**
    * The flow of the written table as the one of `child`: its own table, the same columns by name,
    * its own side writes. A read of the written row is a read of the row of `child`; where the
@@ -1354,22 +1448,61 @@ const dataFlow = (
     kind: "delete" | "update",
     flow: Omit<Flow, "_tag" | "mayAbort" | "reads" | "sideWrites" | "write">,
     others: readonly TableIdentity[],
-  ): Flow[] => [
-    writing(kind, [target!], flow),
-    ...descendants.map((child) => {
-      const moved = retargeted(flow, child) as typeof flow;
+    /** The columns an `UPDATE` assigns. */
+    assigned: readonly string[] = [],
+  ): Flow[] => {
+    const reached = target === undefined ? [] : reaching(kind);
+    if (target === undefined) {
+      return [writing(kind, [target!], flow)];
+    }
+    if (reached.length === 0) {
+      return [writingNothing(kind)];
+    }
+    return reached.map((table, at) => {
+      const own = tableKey(table) === targetKey;
+      const moved = own ? flow : (retargeted(flow, table) as typeof flow);
       return writing(
         kind,
-        [child],
-        {
-          ...moved,
-          rows: { ...moved.rows, sources: tables([child, ...others]) },
-          target: child,
-        },
-        true,
+        [table],
+        own
+          ? moved
+          : {
+              ...moved,
+              rows: bounded(
+                table,
+                { ...moved.rows, sources: tables([table, ...others]) },
+                undefined,
+                assigned,
+              ),
+              target: table,
+            },
+        !own,
+        at === 0 ? named : [],
       );
-    }),
-  ];
+    });
+  };
+  /** The flows of an insert: one per leaf partition of a partitioned target, whose bound keeps the rows. */
+  const insertingEach = (
+    flow: Omit<Flow, "_tag" | "mayAbort" | "reads" | "sideWrites" | "write">,
+  ): Flow[] => {
+    const reached = target === undefined ? [] : reaching("insert");
+    if (target === undefined || !partitionedTarget || view?._tag === "Trigger") {
+      return [writing("insert", [target!], flow)];
+    }
+    if (reached.length === 0) {
+      return [writingNothing("insert")];
+    }
+    return reached.map((table, at) => {
+      const moved = retargeted(flow, table) as typeof flow;
+      return writing(
+        "insert",
+        [table],
+        { ...moved, rows: bounded(table, moved.rows), target: table },
+        true,
+        at === 0 ? named : [],
+      );
+    });
+  };
   const own =
     target &&
     scopedTable(
@@ -1539,9 +1672,10 @@ const dataFlow = (
           target: target!,
         },
         sources,
+        columns,
       );
     };
-    const insertFlow = (): Flow => {
+    const insertFlow = (): Flow[] => {
       const names = own?.table.columns.map((column) => column.name) ?? [];
       const branches = inserts.map(({ action, when }) => ({
         assignments: insertAssignments(
@@ -1557,7 +1691,7 @@ const dataFlow = (
       }));
       const rows = queryRows(selectFrom([{ _tag: "AllColumns" }], source), resolution, state);
       const { shape } = rows;
-      return writing("insert", [target!], {
+      return insertingEach({
         assignments: [
           ...new Set(branches.flatMap(({ assignments }) => assignments.map((item) => item.column))),
         ].map((column) => {
@@ -1604,7 +1738,7 @@ const dataFlow = (
       kind === "update"
         ? updateFlow()
         : kind === "insert"
-          ? [insertFlow()]
+          ? insertFlow()
           : writingEach(
               "delete",
               {
@@ -1634,12 +1768,35 @@ const dataFlow = (
     case "Truncate": {
       // A refused statement names no set: the replay then fails and drops the flows.
       const truncated = facts.writes === "every table" ? [target!] : facts.writes.tables;
-      return truncated.map((table) =>
-        writing("truncate", [table], {
-          assignments: [],
-          rows: shaped({ shape: { _tag: "Total" }, sources: [table] }),
-          target: table,
-        }),
+      // A partitioned table holds no row: it is emptied through its leaf partitions, the rows its
+      // bound keeps, and fires its statement triggers once.
+      const listed = new Set(
+        statement.tables.map((item) =>
+          tableKey(
+            identityOf(state.temporaries, {
+              ...(item.schema === undefined ? {} : { schema: item.schema }),
+              table: item.name,
+            }),
+          ),
+        ),
+      );
+      const holders = truncated.filter((table) => isPartitioned(relations.get(tableKey(table))));
+      const leaves = truncated.filter((table) => !isPartitioned(relations.get(tableKey(table))));
+      if (leaves.length === 0) {
+        return holders.length === 0 ? [] : [writingNothing("truncate", holders)];
+      }
+      return leaves.map((table, at) =>
+        writing(
+          "truncate",
+          [table],
+          {
+            assignments: [],
+            rows: bounded(table, shaped({ shape: { _tag: "Total" }, sources: [table] }), listed),
+            target: table,
+          },
+          false,
+          at === 0 ? holders : [],
+        ),
       );
     }
     case "Delete": {
@@ -1734,6 +1891,7 @@ const dataFlow = (
           target: target!,
         },
         sources,
+        assignedColumns(statement.assignments).map((item) => item.column),
       );
     }
     case "Insert": {
@@ -1741,7 +1899,7 @@ const dataFlow = (
       const rows: DataFlow["rows"] = inserted.query
         ? queryRows(inserted.query, resolution, state)
         : { shape: { _tag: "Total" }, sources: [] };
-      return writing("insert", [target!], {
+      return insertingEach({
         assignments: insertAssignments(
           inserted,
           own?.table,

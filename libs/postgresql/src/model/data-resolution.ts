@@ -40,7 +40,9 @@ import type { MergeSides, ReturningReads } from "./column-uses.ts";
 import { mapReferences } from "./derived-tables.ts";
 import { defaultNamespace, relationIdentity } from "./identity.ts";
 import { termColumn } from "./indexes.ts";
-import { descendantKeys } from "./inheritance.ts";
+import { treeDescendantKeys } from "./inheritance.ts";
+import { treeRelations, writtenKeys } from "./partition-tree.ts";
+import { isPartitioned } from "./partitioning.ts";
 import { cteQuery, partCtes } from "./query-nodes.ts";
 import { relationOfKey } from "./scopes.ts";
 import type { ColumnsOf, Entry, UnresolvedName } from "./scopes.ts";
@@ -246,6 +248,8 @@ export const resolveDataStatement = (
   onRead?: (identity: TableIdentity) => void,
 ): DataResolution => {
   const refusals: DataRefusal[] = [];
+  // The partition trees of the structure and of the temporary tables (ADR 0056 Decision 5.10).
+  const tree = treeRelations(state.relations, temporaries);
   const collector = () => ({
     columns: new Map<string, { column: string; table: TableIdentity }>(),
     tables: new Map<string, TableIdentity>(),
@@ -297,7 +301,7 @@ export const resolveDataStatement = (
     // Without `ONLY` the descendants are read by the parent's column names (ADR 0056 Decision 4.3).
     for (const key of [
       entry.relation,
-      ...(entry.descends === true ? descendantKeys(state.relations, entry.relation) : []),
+      ...(entry.descends === true ? treeDescendantKeys(tree, entry.relation) : []),
     ]) {
       const table = relationOfKey(key);
       const every = column === undefined ? columns(table.schema, table.name) : [column];
@@ -348,7 +352,7 @@ export const resolveDataStatement = (
         onTable: (relation, only) => {
           into.tables.set(tableKey(relation), relation);
           if (!only) {
-            for (const key of descendantKeys(state.relations, tableKey(relation))) {
+            for (const key of treeDescendantKeys(tree, tableKey(relation))) {
               into.tables.set(key, relationOfKey(key));
             }
           }
@@ -725,7 +729,12 @@ export const resolveDataStatement = (
 
   /** The descendants a write of `identity` reaches, unless it is `only` (ADR 0056 Decision 4.4). */
   const reached = (identity: TableIdentity, only: boolean): readonly TableIdentity[] =>
-    only ? [] : descendantKeys(state.relations, tableKey(identity)).map(relationOfKey);
+    only ? [] : treeDescendantKeys(tree, tableKey(identity)).map(relationOfKey);
+  /** The leaf partitions an insert into `identity` is routed to: none unless it is partitioned. */
+  const routed = (identity: TableIdentity): readonly TableIdentity[] =>
+    isPartitioned(tree.get(tableKey(identity)))
+      ? writtenKeys(tree, tableKey(identity), false).map(relationOfKey)
+      : [];
   /** `only` of the statement that writes a table, the base one when it writes through a view. */
   const writtenOnly = (written: Delete | Merge | Update) => {
     const own = viewWrite?._tag === "Table" ? viewWrite.statement : written;
@@ -934,17 +943,17 @@ export const resolveDataStatement = (
         [...readColumns.values()].some((item) => tableKey(item.table) === tableKey(writtenTo));
       target = writtenTo;
       overwrites = throughTo?.write === undefined ? updated : updated.map(throughTo.write.baseName);
-      writes = [writtenTo];
+      below = routed(writtenTo);
+      writes = [writtenTo, ...below];
       const inserted =
         inserting.columns?.map((item) => item.column) ??
         (throughTo?.path._tag === "Table" ? throughTo.path.table : place.table)?.columns.map(
           (column) => column.name,
         ) ??
         [];
-      written = [...new Set([...inserted, ...overwrites])].map((column) => ({
-        column,
-        table: writtenTo,
-      }));
+      written = [...new Set([...inserted, ...overwrites])].flatMap((column) =>
+        writes.map((table) => ({ column, table })),
+      );
       break;
     }
     case "Update":
@@ -1123,9 +1132,14 @@ export const resolveDataStatement = (
           ? "insert"
           : "update";
       // Only the matched actions write the descendants; a `NOT MATCHED` insert writes the parent.
-      below = operations.some((operation) => operation !== "insert")
-        ? reached(writtenTo, writtenOnly(statement))
-        : [];
+      below = [
+        ...(operations.some((operation) => operation !== "insert")
+          ? reached(writtenTo, writtenOnly(statement))
+          : []),
+        ...(operations.includes("insert") ? routed(writtenTo) : []),
+      ].filter(
+        (table, at, all) => all.findIndex((other) => tableKey(other) === tableKey(table)) === at,
+      );
       writes = [writtenTo, ...below];
       const table = throughTo?.path._tag === "Table" ? throughTo.path.table : place.table;
       const inserted = insertedBy(merging).flatMap(
@@ -1157,7 +1171,7 @@ export const resolveDataStatement = (
       writes = tables(places.map((place) => place.identity));
       if (places.every((place) => place.table !== undefined)) {
         const found = truncatedTables(
-          state,
+          { ...state, relations: tree },
           places.map(({ identity }, at) => ({
             identity,
             only: statement.tables[at]!.only === true,

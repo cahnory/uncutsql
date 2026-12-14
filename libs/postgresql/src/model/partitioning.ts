@@ -532,7 +532,7 @@ export const noInheritProblem = (
 };
 
 /** The columns of a table's partition key, whatever the element: the plain ones and those an expression reads. */
-const keyColumnNames = (table: Pick<DatabaseTable, "options">): ReadonlySet<string> => {
+export const keyColumnNames = (table: Pick<DatabaseTable, "options">): ReadonlySet<string> => {
   const names = new Set<string>();
   for (const term of partitionKeyOf(table)?.key ?? []) {
     const expression = isRecord(term) ? term["expression"] : undefined;
