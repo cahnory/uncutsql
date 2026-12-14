@@ -1,5 +1,11 @@
 # uncutsql-vscode
 
+## 0.12.0
+
+### Minor Changes
+
+- a1f0a3a: UncutSQL configuration and decision files open as JSON with Comments, so comments and trailing commas are not reported as errors. A `.uncutsqlrc.jsonc` configuration is watched like the others.
+
 ## 0.11.0
 
 ### Minor Changes
