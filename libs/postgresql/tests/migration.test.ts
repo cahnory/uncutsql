@@ -29,7 +29,13 @@ import {
   typeName,
 } from "../src/index.ts";
 import type { MigrationDiagnosticCode, MigrationPlan } from "../src/index.ts";
-import { castable, casts, lossless } from "../src/migration/casts.ts";
+import {
+  castable,
+  casts,
+  keepsEveryValue,
+  lossless,
+  outsideClosedList,
+} from "../src/migration/casts.ts";
 import { viewReferences } from "../src/migration/lower.ts";
 import { typeConversion } from "../src/migration/type-change.ts";
 import {
@@ -799,7 +805,10 @@ const retypeChange = (before: DatabaseSchema, after: DatabaseSchema) => ({
 test("every supported assignment cast and enum USING pair is classified", () => {
   const enums = "CREATE TYPE e AS ENUM ('a'); CREATE TYPE other AS ENUM ('b');";
   for (const [source, target] of [
-    ...casts,
+    ...casts().filter(
+      ([source, target]) =>
+        !outsideClosedList({ name: source }) && !outsideClosedList({ name: target }),
+    ),
     ...["e", "text", "character varying", "character"].map((source) => [source, "other"] as const),
     ...["text", "character varying", "character"].map((target) => ["e", target] as const),
   ]) {
@@ -1480,6 +1489,14 @@ test("the cast table allows assignment casts and array element casts only", () =
   assert.ok(castable({ modifiers: [5], name: "character varying" }, { name: "character varying" }));
   assert.ok(!castable({ name: "text" }, { name: "integer" }));
   assert.ok(!castable({ name: "integer" }, { dimensions: 1, name: "integer" }));
+  // The table covers every type the model names, from the generated catalog.
+  assert.ok(castable({ name: "cidr" }, { name: "inet" }));
+  assert.ok(castable({ name: "inet" }, { name: "cidr" }));
+  assert.ok(castable({ name: "integer" }, { name: "oid" }));
+  assert.ok(!castable({ name: "inet" }, { name: "macaddr" }));
+  assert.ok(keepsEveryValue({ name: "cidr" }, { name: "inet" }));
+  assert.ok(!keepsEveryValue({ name: "inet" }, { name: "cidr" }));
+  assert.ok(!keepsEveryValue({ name: "oid" }, { name: "integer" }));
   assert.ok(lossless({ name: "integer" }, { name: "bigint" }));
   assert.ok(!lossless({ name: "bigint" }, { name: "integer" }));
   assert.ok(!lossless({ name: "text" }, { modifiers: [5], name: "character varying" }));

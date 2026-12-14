@@ -1221,6 +1221,18 @@ with explicit offsets for zoned types. Interval input uses ISO duration fields w
 component bounds and target precision. Fallback CHECK comparisons use native type ordering
 when the operands fit the supported input forms.
 
+**Cast table (PGE-05-3).** `migration/casts.ts` has no list: `casts()` is the generated catalog's
+implicit and assignment casts between the types the model names (`modelTypeName` maps `pg_type`
+names, `bpchar` to `character`), and a native test equals it to `pg_cast`. `castable` reads it for
+every type. A retype involving a type outside the closed list (`outsideClosedList`: `inet`, `oid`,
+`bit`, …) is written, as `ALTER COLUMN … TYPE … USING col::type`, only when `keepsEveryValue`: the
+same base (only modifiers change), or an implicit cast to a type without
+modifiers (`cidr`→`inet`, `macaddr`→`macaddr8`, `bit`→`bit varying`, `integer`→`oid`). Any other
+castable pair (an assignment cast such as `inet`→`cidr` or `oid`→`integer`, which may fail or
+alter a value) is `UnsupportedTypeChange` because no guard checks it. Automatic I/O conversion to
+text for these types is not written either. Fixtures: `types-retype` (applied up and down
+natively), `unsupported/types-retype-refused`.
+
 `tests/migration.test.ts` and `tests/enum-migrations.test.ts` cover classification and fallback
 validation.
 `tests/native/migrations.ts` checks loss and failure counts, rollback, fallback results
@@ -3727,7 +3739,7 @@ does not close until the parser or replay is brought back within it.
 - casts: source, target, context (`implicit`, `assignment`, `explicit`), method;
 - types: name, category, preferred, element, array type, `typtype`, collatable (`typcollation <> 0`).
 
-`model/builtin-functions.ts` no longer lists names; it keeps `builtinResultColumns`, the set-returning and trigger lists, and re-exports the name sets from the catalog. `migration/casts.ts` is still its own table (it becomes a view of the catalog at PGE-05-3).
+`model/builtin-functions.ts` no longer lists names; it keeps `builtinResultColumns`, the set-returning and trigger lists, and re-exports the name sets from the catalog. `migration/casts.ts` is a view of the catalog since PGE-05-3.
 
 **Regenerate** (embedded server; rows come from `scripts/builtin-catalog-query.ts`):
 `UNCUTSQL_WRITE_BUILTIN_CATALOG=1 node --test --test-name-pattern="writes the built-in" libs/postgresql/tests/native.test.ts`, then `pnpm exec oxfmt libs/postgresql/src/model/builtin-catalog-data.ts`. Without the variable, `tests/native/builtin-catalog.ts` asserts that each table equals the catalog (`pg_proc`, `pg_operator`, `pg_cast`, `pg_type`); `tests/builtin-catalog.test.ts` checks the decoder. Rows are sorted by code point, so the file is deterministic.
@@ -3759,7 +3771,7 @@ migration lowers the reversed models with the same rules. Tests: `tests/migratio
 `migrations-driver-pending` (the driver's fingerprint does not show a change of these attributes
 alone; move it when it does), applied up and down natively.
 
-**Generate (PGE-02-4).** A column of a type of this section is created, retyped within one type (modifiers only) and dropped like any other column. A retype between different types is allowed only where `migration/casts.ts` has the cast; otherwise it is `UnsupportedTypeChange` naming the column and both types (`money` to `numeric`, `integer` to `xid8`). The table has no entries for the new types by hand; PGE-05-3 derives it from the catalog. Fixtures `types-{strings,money,numeric-scale,interval,geometric,network,tsquery,xml,jsonpath,oid,system-ids}` in `tests/fixtures/migrations`, applied up and down natively.
+**Generate (PGE-02-4).** A column of a type of this section is created, retyped within one type (modifiers only) and dropped like any other column. A retype between different types is allowed only where `migration/casts.ts` has the cast; otherwise it is `UnsupportedTypeChange` naming the column and both types (`money` to `numeric`, `integer` to `xid8`). PGE-05-3 derives the table from the catalog (Type-change guards). Fixtures `types-{strings,money,numeric-scale,interval,geometric,network,tsquery,xml,jsonpath,oid,system-ids}` in `tests/fixtures/migrations`, applied up and down natively.
 
 ## Lexical forms (ADR 0057 Decision 2.1, PGE-04-1)
 

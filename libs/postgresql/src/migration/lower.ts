@@ -98,7 +98,13 @@ import {
   sameDefinition,
   sameIndexDefinition,
 } from "./canonical.ts";
-import { castable, enumRetype, involvesExtensionType } from "./casts.ts";
+import {
+  castable,
+  enumRetype,
+  involvesExtensionType,
+  keepsEveryValue,
+  outsideClosedList,
+} from "./casts.ts";
 import { columnPropertyChanges } from "./column-properties.ts";
 import {
   columnSlot,
@@ -1230,7 +1236,12 @@ const conversionOf = (before: DatabaseColumn, after: DatabaseColumn) => {
     typeChanged,
     unsupported:
       typeChanged &&
-      (involvesEnum ? conversion === undefined || generatedEnum : !castable(beforeType, afterType)),
+      (involvesEnum
+        ? conversion === undefined || generatedEnum
+        : !castable(beforeType, afterType) ||
+          // No guard checks a cast that may fail or alter the values of these types.
+          ((outsideClosedList(beforeType) || outsideClosedList(afterType)) &&
+            !keepsEveryValue(beforeType, afterType))),
   };
 };
 
@@ -2280,7 +2291,9 @@ export const lowerMigration = (
                   ? `Column ${name} of ${label(newId)}: changing ${typeLabel(beforeType)} to ${typeLabel(afterType)} is not supported, because an enum converts only to or from another enum, text, character varying or character; add a new column, copy the data outside uncutsql, then remove the old column`
                   : involvesExtensionType(beforeType, afterType)
                     ? `Column ${name} of ${label(newId)}: changing ${typeLabel(beforeType)} to ${typeLabel(afterType)} is not supported, because the casts of extension types are not known yet; add a new column, copy the data outside uncutsql, then remove the old column`
-                    : `Column ${name} of ${label(newId)}: no assignment cast from ${typeLabel(beforeType)} to ${typeLabel(afterType)}; add a new column, copy the data outside uncutsql, then remove the old column`,
+                    : castable(beforeType, afterType)
+                      ? `Column ${name} of ${label(newId)}: changing ${typeLabel(beforeType)} to ${typeLabel(afterType)} is not supported, because PostgreSQL may fail on or alter a value in this conversion and no guard checks it for these types; add a new column, copy the data outside uncutsql, then remove the old column`
+                      : `Column ${name} of ${label(newId)}: no assignment cast from ${typeLabel(beforeType)} to ${typeLabel(afterType)}; add a new column, copy the data outside uncutsql, then remove the old column`,
             name,
           );
         } else if (

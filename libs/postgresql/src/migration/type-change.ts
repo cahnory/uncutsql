@@ -21,7 +21,14 @@ import { isEnumDataType, dataTypeLabel as typeLabel } from "../model/data-type.t
 import type { DataType, EnumDataType } from "../model/data-type.ts";
 import { canonicalDecimal } from "../model/functions.ts";
 import { integerLimits } from "../model/sequences.ts";
-import { castable, enumRetype, involvesExtensionType, precisionOf } from "./casts.ts";
+import {
+  castable,
+  enumRetype,
+  involvesExtensionType,
+  keepsEveryValue,
+  outsideClosedList,
+  precisionOf,
+} from "./casts.ts";
 import { expressionColumns, primaryKeyColumns, resolvedTableKey } from "./names.ts";
 
 const typeOf = (column: DatabaseColumn): DataType => column.dataType as unknown as DataType;
@@ -571,6 +578,12 @@ export const typeConversion = ({
       sourceLabels,
       isEnumDataType(target) ? enumLabels(after.schema, target) : undefined,
     ));
+  } else if (
+    (outsideClosedList(source) || outsideClosedList(target)) &&
+    (source.name !== target.name || source.schema !== target.schema) &&
+    keepsEveryValue(source, target)
+  ) {
+    // PostgreSQL converts every value without `USING`; nothing fails or is lost.
   } else {
     return undefined;
   }

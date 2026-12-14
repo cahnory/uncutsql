@@ -125,7 +125,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] Value domains, and assignment and explicit cast failures, per type, recorded in `libs/postgresql/DEVELOPMENT.md` and checked natively (Decisions 3.5, 4.5). Codegen and the Zod generator map each type. Types `pg` returns as strings are labelled texts (`string`); `interval`, `oid`, `point` and `circle` stay `anything`. Table in `DEVELOPMENT.md`, Type names; `tests/native/value-failures.ts`.
 - [x] `generate`: a column of a new type is created, retyped and dropped as other columns are; type-change guards use the cast table of PGE-05 when it lands, and refuse with `UnsupportedTypeChange` until then.
 
-**Status (2026-12-14):** done. Type names, pseudo-type refusal, `%TYPE`, the model, value domains, cast failures and `generate` (eleven `types-*` migration fixtures, applied natively; unknown-cast retypes refused as `UnsupportedTypeChange` until PGE-05-3) are in place; see DEVELOPMENT.md, Type names. Planning decisions D1 to D9 recorded in ADR 0057 (row constructor and function bodies at PGE-03, `$n` subscripts at PGE-04, one cast table, collations before ranges and domains).
+**Status (2026-12-14):** done. Type names, pseudo-type refusal, `%TYPE`, the model, value domains, cast failures and `generate` (eleven `types-*` migration fixtures, applied natively; retypes by the cast table of PGE-05-3) are in place; see DEVELOPMENT.md, Type names. Planning decisions D1 to D9 recorded in ADR 0057 (row constructor and function bodies at PGE-03, `$n` subscripts at PGE-04, one cast table, collations before ranges and domains).
 
 **Acceptance:** the coverage report shows `Data types` covered and modelled. Migration fixtures with a column of each type family, up and down, applied natively.
 **Depends on:** PGE-01
@@ -168,11 +168,13 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 - [x] Generated catalog of PostgreSQL 18.7's functions, aggregates, window functions (argument types, variadic, defaults, result, set-returning, volatility), operators (left, right, result), casts (context, method) and type categories and preferred types, replacing the name list of `builtin-functions.ts`; a native test asserts it equals `pg_proc`, `pg_operator`, `pg_cast` and `pg_type` (Decision 2.3, invariant 5).
 
-      **Status (PGE-05-1):** done: `model/builtin-catalog-data.ts` is generated and decoded lazily, the name list is gone and `toDatabaseSchema` stays within budget; `migration/casts.ts` is not yet a view of it (Built-in catalog in `libs/postgresql/DEVELOPMENT.md`).
+      **Status (PGE-05-1):** done: `model/builtin-catalog-data.ts` is generated and decoded lazily, the name list is gone and `toDatabaseSchema` stays within budget (Built-in catalog in `libs/postgresql/DEVELOPMENT.md`).
 
 - [x] `queryResultTypes` follows PostgreSQL's resolution rules (sections 10.2 to 10.6): operators, functions (polymorphic and variadic included), `CASE`, `COALESCE`, set operations and `VALUES`, output columns; declared functions, enums, composite types and declared extensions' functions join the candidates (Decision 2.2).
 
-      **Status (PGE-05-2):** done: `model/type-resolution.ts` resolves operators and calls over the catalog, declared functions and extension functions, and the hand-written function table is gone; `& | # ~ << >> |/ ||/ @` parse and type, and `Mathematical operators` reads covered and modelled (Query result typing in `libs/postgresql/DEVELOPMENT.md`). Refusals for a call that does not resolve are PGE-05-3.
+      **Status (PGE-05-2):** done: `model/type-resolution.ts` resolves operators and calls over the catalog, declared functions and extension functions, and the hand-written function table is gone; `& | # ~ << >> |/ ||/ @` parse and type, and `Mathematical operators` reads covered and modelled (Query result typing in `libs/postgresql/DEVELOPMENT.md`). Refusals for a call that does not resolve are the next item.
+
+      **Status (PGE-05-3):** done: `migration/casts.ts` is a view of the catalog's implicit and assignment casts, and retypes of the new types are written when every value survives (Type-change guards in `libs/postgresql/DEVELOPMENT.md`).
 
 - [ ] Refusals at creation: `UndeclaredFunction` for no match, `AmbiguousFunctionCall`, a missing cast, as PostgreSQL decides; `model/function-calls.ts` resolves by argument types, not only arity (Decision 2.5).
 - [ ] View and materialized view columns typed by the helper; an untyped column is `NotModelledYet` with the cast hint, as `CREATE TABLE … AS` is (Decision 2.4; ADR 0054 Decision 6.3 amended). `model/enum-literals.ts` keeps using the same scope.

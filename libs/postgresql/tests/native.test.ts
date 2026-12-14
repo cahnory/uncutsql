@@ -18,7 +18,7 @@ import {
   typesWithoutArray,
 } from "../src/codecs/builtin-type-names.ts";
 import { indexMethods } from "../src/codecs/create-index.ts";
-import { closedTypeNames } from "../src/codecs/type-name.ts";
+import { closedTypeNames, typeNames } from "../src/codecs/type-name.ts";
 import {
   createTrigger,
   extensionByName,
@@ -1026,12 +1026,12 @@ native("PostgreSQL assigns derived names truncated on a UTF-8 character boundary
 
 // ---------------------------------------------------------------------------
 // 6. Cast table (ADR 0004 Decision 7, item 4): `casts.ts` equals `pg_cast` (contexts `i` and `a`)
-// restricted to the closed type list.
+// restricted to the types the model names.
 
 native(
-  "casts.ts equals pg_cast's implicit and assignment casts over the closed type list",
+  "casts.ts equals pg_cast's implicit and assignment casts over the model's type names",
   async () => {
-    const names = closedTypeNames.filter((name) => name !== "float");
+    const names = typeNames.filter((name) => name !== "float");
     const rows = await server.withDatabase(
       async (client) =>
         (
@@ -1056,7 +1056,9 @@ native(
     ) => (key(left) < key(right) ? -1 : key(left) > key(right) ? 1 : 0);
     assert.deepEqual(
       rows.map((row) => [row.source, row.target, row.context] as const).toSorted(byKey),
-      casts.map((item) => [...item] as const).toSorted(byKey),
+      casts()
+        .map((item) => [...item] as const)
+        .toSorted(byKey),
     );
   },
 );

@@ -1,88 +1,46 @@
-import { intervalFullPrecision } from "../codecs/type-name.ts";
+import { closedTypeNames, intervalFullPrecision, modelTypeName } from "../codecs/type-name.ts";
+import { builtinCasts } from "../model/builtin-catalog.ts";
 import { isEnumDataType } from "../model/data-type.ts";
 import type { DataType, DataTypeName } from "../model/data-type.ts";
 
 /*
- * The implicit (`i`) and assignment (`a`) casts of PostgreSQL 18's `pg_cast` between the types of
- * the closed type list (ADR 0003 Decision 3), by `format_type` name. Self-casts are the length
- * coercions of types with modifiers. Automatic I/O conversion casts, which `pg_cast` does not
- * list, are left out. A native test asserts that this table equals `pg_cast` (ADR 0004
- * Decision 7, item 4). `ALTER COLUMN TYPE` without `USING` applies these casts (Decision 1).
+ * The implicit (`i`) and assignment (`a`) casts of PostgreSQL 18's `pg_cast`, between the types
+ * the model holds, by `format_type` name: a view of the generated built-in catalog (ADR 0057
+ * planning decision D6), with no list of its own. Self-casts are the length coercions of types
+ * with modifiers. Automatic I/O conversion casts, which `pg_cast` does not list, are left out. A
+ * native test asserts that this table equals `pg_cast` (ADR 0004 Decision 7, item 4).
+ * `ALTER COLUMN TYPE` without `USING` applies these casts (Decision 1).
  */
 
 export type CastContext = "a" | "i";
 
-/** `[source, target, context]`, sorted by source then target. */
-export const casts: readonly (readonly [DataTypeName, DataTypeName, CastContext])[] = [
-  ["bigint", "double precision", "i"],
-  ["bigint", "integer", "a"],
-  ["bigint", "numeric", "i"],
-  ["bigint", "real", "i"],
-  ["bigint", "smallint", "a"],
-  ["boolean", "character", "a"],
-  ["boolean", "character varying", "a"],
-  ["boolean", "text", "a"],
-  ["character", "character", "i"],
-  ["character", "character varying", "i"],
-  ["character", "text", "i"],
-  ["character varying", "character", "i"],
-  ["character varying", "character varying", "i"],
-  ["character varying", "text", "i"],
-  ["date", "timestamp with time zone", "i"],
-  ["date", "timestamp without time zone", "i"],
-  ["double precision", "bigint", "a"],
-  ["double precision", "integer", "a"],
-  ["double precision", "numeric", "a"],
-  ["double precision", "real", "a"],
-  ["double precision", "smallint", "a"],
-  ["integer", "bigint", "i"],
-  ["integer", "double precision", "i"],
-  ["integer", "numeric", "i"],
-  ["integer", "real", "i"],
-  ["integer", "smallint", "a"],
-  ["interval", "interval", "i"],
-  ["interval", "time without time zone", "a"],
-  ["json", "jsonb", "a"],
-  ["jsonb", "json", "a"],
-  ["numeric", "bigint", "a"],
-  ["numeric", "double precision", "i"],
-  ["numeric", "integer", "a"],
-  ["numeric", "numeric", "i"],
-  ["numeric", "real", "i"],
-  ["numeric", "smallint", "a"],
-  ["real", "bigint", "a"],
-  ["real", "double precision", "i"],
-  ["real", "integer", "a"],
-  ["real", "numeric", "a"],
-  ["real", "smallint", "a"],
-  ["smallint", "bigint", "i"],
-  ["smallint", "double precision", "i"],
-  ["smallint", "integer", "i"],
-  ["smallint", "numeric", "i"],
-  ["smallint", "real", "i"],
-  ["text", "character", "i"],
-  ["text", "character varying", "i"],
-  ["time with time zone", "time with time zone", "i"],
-  ["time with time zone", "time without time zone", "a"],
-  ["time without time zone", "interval", "i"],
-  ["time without time zone", "time with time zone", "i"],
-  ["time without time zone", "time without time zone", "i"],
-  ["timestamp with time zone", "date", "a"],
-  ["timestamp with time zone", "time with time zone", "a"],
-  ["timestamp with time zone", "time without time zone", "a"],
-  ["timestamp with time zone", "timestamp with time zone", "i"],
-  ["timestamp with time zone", "timestamp without time zone", "a"],
-  ["timestamp without time zone", "date", "a"],
-  ["timestamp without time zone", "time without time zone", "a"],
-  ["timestamp without time zone", "timestamp with time zone", "i"],
-  ["timestamp without time zone", "timestamp without time zone", "i"],
-];
+let castRows: readonly (readonly [DataTypeName, DataTypeName, CastContext])[] | undefined;
+let castContexts: ReadonlyMap<string, CastContext> | undefined;
 
-const castKeys = new Set(casts.map(([source, target]) => `${source}→${target}`));
+/** `[source, target, context]`, sorted by source then target; decoded on first use. */
+export const casts = (): readonly (readonly [DataTypeName, DataTypeName, CastContext])[] =>
+  (castRows ??= builtinCasts()
+    .flatMap((cast) => {
+      const source = modelTypeName(cast.source) as DataTypeName | undefined;
+      const target = modelTypeName(cast.target) as DataTypeName | undefined;
+      return source === undefined || target === undefined || cast.context === "explicit"
+        ? []
+        : [[source, target, cast.context === "implicit" ? "i" : "a"] as const];
+    })
+    .toSorted(([a, b], [c, d]) => (a === c ? (b < d ? -1 : b > d ? 1 : 0) : a < c ? -1 : 1)));
+
+/** The name `pg_cast` knows a model type by: `bpchar` is `character`, `"bit"` is `bit`. */
+const catalogName = (name: string): string =>
+  name === "bpchar" ? "character" : name === '"bit"' ? "bit" : name;
+
+const contextOf = (source: string, target: string): CastContext | undefined =>
+  (castContexts ??= new Map(
+    casts().map(([from, to, context]) => [`${from}→${to}`, context] as const),
+  )).get(`${catalogName(source)}→${catalogName(target)}`);
 
 /** Whether PostgreSQL 18 has an implicit or assignment cast from `source` to `target`. */
 const hasAssignmentCast = (source: DataTypeName, target: DataTypeName): boolean =>
-  castKeys.has(`${source}→${target}`);
+  contextOf(source, target) !== undefined;
 
 /**
  * Whether `ALTER COLUMN TYPE` without `USING` can retype `before` to `after`: the same array
@@ -91,8 +49,8 @@ const hasAssignmentCast = (source: DataTypeName, target: DataTypeName): boolean 
  */
 export const castable = (before: DataType, after: DataType): boolean =>
   (before.dimensions ?? 0) === (after.dimensions ?? 0) &&
-  // Interval fields drop the smaller units silently; until the cast table of PGE-05 states it,
-  // a change of fields is not a cast the model knows.
+  // Interval fields drop the smaller units silently: a change of fields is not a cast the model
+  // retypes.
   !(
     (hasIntervalFields(before) || hasIntervalFields(after)) &&
     JSON.stringify(before.modifiers) !== JSON.stringify(after.modifiers)
@@ -109,6 +67,29 @@ export const castable = (before: DataType, after: DataType): boolean =>
  */
 const sameBase = (before: DataType, after: DataType): boolean =>
   before.name === after.name && before.schema === after.schema;
+
+const closedNames: ReadonlySet<string> = new Set(closedTypeNames);
+
+/** Whether `type` is a built-in type outside the closed type list of ADR 0003 Decision 3. */
+export const outsideClosedList = (type: DataType): boolean =>
+  type.kind === undefined &&
+  type.schema === undefined &&
+  !closedNames.has(type.name) &&
+  !(type.name === "bpchar" && closedNames.has("character"));
+
+/**
+ * Whether a castable retype involving a type outside the closed list keeps every value: the same
+ * base (only modifiers change), or an implicit
+ * cast to a type without modifiers. An assignment cast may fail or alter a value, and no guard
+ * checks it for these types yet, so the change is refused.
+ */
+export const keepsEveryValue = (before: DataType, after: DataType): boolean => {
+  if (sameBase(before, after)) {
+    // A change of modifiers alone is written as it always was; PostgreSQL checks the values.
+    return true;
+  }
+  return after.modifiers === undefined && contextOf(before.name, after.name) === "i";
+};
 
 /** Whether the change involves an extension type. */
 export const involvesExtensionType = (before: DataType, after: DataType): boolean =>

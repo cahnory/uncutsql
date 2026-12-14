@@ -334,6 +334,15 @@ const catalogType = (
 
 const names = postgresNames(postgresLexicon);
 
+/**
+ * The model type name of a `pg_type` name, as `format_type(oid, NULL)` writes it (`bpchar` is
+ * `character`), or `undefined` for an array, a pseudo-type or a type the model has no name for.
+ */
+export const modelTypeName = (name: string): TypeNameKey | undefined => {
+  const key = name === "bpchar" ? "character" : typname(name);
+  return key !== undefined && typeNameSet.has(key) ? (key as TypeNameKey) : undefined;
+};
+
 /** Whether `pg_catalog` has a type of this name, an array type included. */
 export const isCatalogTypeName = (name: string): boolean => catalogType(name) !== undefined;
 
