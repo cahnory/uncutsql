@@ -141,19 +141,34 @@ native("physical attributes are reported and the objects are kept", () =>
         ALTER TABLE public.t REPLICA IDENTITY FULL;
         CREATE INDEX t_n ON public.t (n);
         ALTER TABLE public.t CLUSTER ON t_n;
+        CREATE INDEX t_expr ON public.t ((n + 1));
+        ALTER INDEX public.t_expr ALTER COLUMN 1 SET STATISTICS 10;
         CREATE TABLE public.u (id integer) TABLESPACE extract_space;
         CREATE MATERIALIZED VIEW public.m AS SELECT 1 AS one`);
       const { lines, model } = await extract(client);
       assert.deepEqual(lines, [
         "unsupported replica identity public.t",
         "unsupported storage parameter toast.autovacuum_enabled public.t",
-        "unsupported column statistics target public.t.n",
-        "unsupported column storage public.t.note",
+        "unsupported column statistics target public.t_expr.expr",
         "unsupported clustered index public.t_n",
         "unsupported storage parameter fillfactor public.t_pkey",
         "unsupported tablespace extract_space public.u",
       ]);
       assert.deepEqual(model, await Effect.runPromise(inspectDatabase(client, scope)));
+      // Table-column storage and statistics targets are read into the model, not listed.
+      const table = model.tables.find(({ name }) => name === "t");
+      const constraintsOf = (column: string) =>
+        table?.columns.find(({ name }) => name === column)?.constraints;
+      assert.ok(
+        constraintsOf("note")?.some(
+          ({ kind, properties }) => kind === "Storage" && properties["storage"] === "EXTERNAL",
+        ),
+      );
+      assert.ok(
+        constraintsOf("n")?.some(
+          ({ kind, properties }) => kind === "Statistics" && properties["target"] === 10,
+        ),
+      );
     } finally {
       await client.query("DROP TABLE IF EXISTS public.u");
       await client.query("DROP TABLESPACE extract_space");

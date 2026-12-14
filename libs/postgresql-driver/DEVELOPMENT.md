@@ -118,8 +118,10 @@ compares definitions as presence, a changed expression is written as the new one
 - Categories:
   - `unsupported`: the refusals, with the message suffix as `detail`; and the attributes only
     `inspectForExtract` reads, whose object is kept: `storage parameter <name>` (tables,
-    materialized views, indexes, `toast.` ones included), `column statistics target`,
-    `column storage`, `replica identity`, `tablespace <name>`, `clustered index` and
+    materialized views, indexes, `toast.` ones included), `column statistics target`
+    (materialized-view and index columns; table columns are read into the model), `column
+    storage` (materialized-view columns; table columns are read into the model),
+    `replica identity`, `tablespace <name>`, `clustered index` and
     `not-null constraint name` (name `schema.table.column`, `detail` the constraint name). The
     latter is reported when the name differs from `defaultNotNullName`: PostgreSQL's
     `<table>_<column>_not_null`, shortening the longer of table and column (the column when equal)

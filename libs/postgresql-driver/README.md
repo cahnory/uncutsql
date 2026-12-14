@@ -195,7 +195,9 @@ layout. To keep using the source database, generate the first migration from the
   unlogged table, a domain, or an expression the dialect does not accept yet), and so is every
   object that depends on it (`dependent`). A table is written whole or not at all. Storage
   parameters, replica identity, tablespaces and clustering are listed, and their object is written
-  without them. Column `STORAGE`, `COMPRESSION` and statistics targets are extracted. Row-level
+  without them. Table columns' `STORAGE`, `COMPRESSION` and statistics targets are extracted;
+  statistics targets of index and materialized-view columns, and `STORAGE` of materialized-view
+  columns, are listed the same way. Row-level
   security, policies and rules are `unmanaged`: the table is written, but `apply` refuses a database
   that has them. Nothing is written unless you pass `--allow-omissions`.
 - **Limits.**

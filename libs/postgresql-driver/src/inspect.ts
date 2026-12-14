@@ -594,7 +594,9 @@ const queries = (scope: readonly string[]) => ({
 
 /**
  * The attributes the model lacks (ADR 0031 Decision 3), one row per attribute and relation or
- * column. Only `inspectForExtract` reads them.
+ * column. Only `inspectForExtract` reads them. The storage and statistics target of a table
+ * column are read into the model by the column query, so they are listed here only for the
+ * columns of materialized views and indexes.
  */
 const attributeQuery = (scope: readonly string[]): string => {
   const relations = (kinds: string, relation = "c") =>
@@ -618,11 +620,11 @@ const attributeQuery = (scope: readonly string[]): string => {
     UNION ALL
     SELECT 'column statistics target', n.nspname, c.relname, a.attname
     ${columns} LEFT JOIN pg_index x ON x.indexrelid = c.oid LEFT JOIN pg_class t ON t.oid = x.indrelid
-    WHERE a.attstattarget >= 0 AND ${relations("'r', 'm', 'p', 'i', 'I'")} AND ${notHistoryIndex}
+    WHERE a.attstattarget >= 0 AND ${relations("'m', 'i', 'I'")} AND ${notHistoryIndex}
     UNION ALL
     SELECT 'column storage', n.nspname, c.relname, a.attname
     ${columns} JOIN pg_type ty ON ty.oid = a.atttypid
-    WHERE a.attstorage <> ty.typstorage AND ${relations("'r', 'm', 'p'")}
+    WHERE a.attstorage <> ty.typstorage AND ${relations("'m'")}
     UNION ALL
     SELECT 'replica identity', n.nspname, c.relname, NULL
     ${from} WHERE c.relreplident <> 'd' AND ${relations("'r', 'p'")}
