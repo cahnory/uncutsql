@@ -497,6 +497,37 @@ const castValue = (
   };
 };
 
+/**
+ * `type 'text'` is the input function of `type` on the text (ADR 0057 Decision 3.4). A type with a
+ * checked domain keeps today's rule: a `Literal` when the text is valid input that prints back
+ * equal, else the explicit conversion of the text. A type whose input the dialect does not check
+ * gives a `Literal` without `domain`, from which no fit is proven.
+ */
+const typedLiteralValue = (
+  value: Extract<Expression, { readonly _tag: "TypedLiteral" }>,
+  context: ValueContext,
+): Typed | undefined => {
+  const type = dataTypeOf(value.type);
+  if (!type) {
+    return undefined;
+  }
+  const text: Expression = { _tag: "StringLiteral", value: value.value };
+  if (typeDomain(type, context.schema) === undefined) {
+    return { type, value: { _tag: "Literal", value: value.value } };
+  }
+  const exact = stated(text, type, context.schema);
+  if (exact) {
+    return { type, value: exact };
+  }
+  const found = stated(text, textType, context.schema);
+  return (
+    found && {
+      type,
+      value: converted(found, textType, type, "explicit", context.schema),
+    }
+  );
+};
+
 /** A `Convert` with PostgreSQL's failure behavior and the target's domain. */
 export const converted = (
   value: ValueExpression,
@@ -529,6 +560,9 @@ const lowered = (value: Expression, context: ValueContext): Typed | undefined =>
     }
     case "CastExpression": {
       return castValue(value, context);
+    }
+    case "TypedLiteral": {
+      return typedLiteralValue(value, context);
     }
     case "CaseExpression": {
       const results = alike(

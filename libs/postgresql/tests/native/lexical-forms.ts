@@ -68,6 +68,27 @@ const refused: readonly (readonly [string, string])[] = [
   ["0b", "invalid binary integer"],
 ];
 
+/** Typed constants `type 'string'` (PGE-04-2): qualified, modified, multi-word, interval fields. */
+const typedConstants: readonly string[] = [
+  "pg_catalog.int4 '1'",
+  "int8 '9'",
+  "numeric(5,2) '1.5'",
+  "varchar(3) 'ab'",
+  "timestamp with time zone '2026-01-01 00:00:00+00'",
+  "timestamptz '2026-01-01 00:00:00+00'",
+  "time(2) without time zone '01:02:03.456'",
+  "bit varying '101'",
+  "bit(3) '101'",
+  "double precision '1.5'",
+  "interval '1 day'",
+  "interval '1' day",
+  "interval '1-2' year to month",
+  "interval '1 2:03:04.5678' day to second(2)",
+  "interval(2) '1.234 s'",
+  "interval '1.234' second(2)",
+  "interval '1.5 hours' minute",
+];
+
 /** Bare label spellings: the engine accepts them, and so do we. */
 const labels: readonly string[] = [
   "SELECT 1 abort",
@@ -107,6 +128,28 @@ export const lexicalFormsTests = (native: Native, server: NativeServer): void =>
           assert.equal(value._tag, "NumericLiteral", sql);
           assert.equal(Number(value.value), Number(engine.t), sql);
         }
+      }
+    }),
+  );
+
+  native("typed constants have the type and value of their canonical spelling", () =>
+    server.withDatabase(async (client) => {
+      for (const sql of typedConstants) {
+        const found = decode(sql);
+        assert.ok(Result.isSuccess(found), sql);
+        assert.equal(found.success._tag, "TypedLiteral", sql);
+        const spelled = encode(found.success);
+        const read = async (text: string) => {
+          const { rows } = await client.query<{ t: string; ty: string }>(
+            `SELECT (${text})::text AS t, pg_typeof(${text})::text AS ty`,
+          );
+          return rows[0]!;
+        };
+        assert.deepEqual(await read(spelled), await read(sql), `${sql} is written ${spelled}`);
+      }
+      for (const sql of ["interval day '1'", "interval(2) '1' day"]) {
+        await assert.rejects(client.query(`SELECT ${sql}`), /syntax error/, sql);
+        assert.ok(Result.isFailure(decode(sql)), sql);
       }
     }),
   );

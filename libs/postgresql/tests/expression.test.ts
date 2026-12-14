@@ -93,6 +93,12 @@ test("lexical forms decode to their value and encode canonically", () => {
 test("typed literals use the type-name codec", () => {
   roundTrip("DATE '2026-01-01'");
   roundTrip("interval '1 day'", "INTERVAL '1 day'");
+  roundTrip("interval '1' day", "INTERVAL '1' DAY");
+  roundTrip("interval '1-2' year to month", "INTERVAL '1-2' YEAR TO MONTH");
+  roundTrip("interval '1.234' second(2)", "INTERVAL '1.234' SECOND(2)");
+  roundTrip("interval(2) '1.234 s'", "INTERVAL(2) '1.234 s'");
+  // The fields follow the string, never the word.
+  assert.ok(failure("interval day '1'"));
   roundTrip("timestamptz '2026-01-01'", "TIMESTAMP WITH TIME ZONE '2026-01-01'");
   roundTrip("varchar(10) 'x'", "CHARACTER VARYING(10) 'x'");
   roundTrip("numeric(10, 2) '1.5'", "NUMERIC(10, 2) '1.5'");

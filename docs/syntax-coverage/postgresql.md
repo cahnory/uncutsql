@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **42.5%**. Of 1856 forms, 774 are covered, 37 partial and 1045 missing; 1505 of 3989 probes parse.
+Coverage: **42.6%**. Of 1856 forms, 775 are covered, 36 partial and 1045 missing; 1508 of 3989 probes parse.
 
-Modelled: **41.8%**. Of 3989 probes, 1482 are modelled, 0 refused by design, 2 not modelled yet, 20 blocked by setup and 1 defects; 2484 do not parse.
+Modelled: **41.8%**. Of 3989 probes, 1485 are modelled, 0 refused by design, 2 not modelled yet, 20 blocked by setup and 1 defects; 2481 do not parse.
 
 Rejection probes: the dialect refuses 74 of 74.
 
@@ -98,7 +98,7 @@ Model defects: **1**, in [Value expressions](#value-expressions).
 | [Maintenance: CLUSTER, REINDEX, CHECKPOINT](#maintenance-cluster-reindex-checkpoint) | 0.0% | 16 | 0 | 0 | 16 | 0 / 33 | 0.0% | 0 / 33 | 0 | 0 | 0 | 0 |
 | [EXPLAIN](#explain) | 0.0% | 16 | 0 | 0 | 16 | 0 / 49 | 0.0% | 0 / 49 | 0 | 0 | 0 | 0 |
 | [LOCK and REFRESH MATERIALIZED VIEW](#lock-and-refresh-materialized-view) | 1.6% | 8 | 0 | 1 | 7 | 1 / 24 | 1.6% | 1 / 24 | 0 | 0 | 0 | 0 |
-| [Lexical structure](#lexical-structure) | 94.3% | 46 | 43 | 1 | 2 | 123 / 131 | 94.3% | 123 / 131 | 0 | 0 | 0 | 0 |
+| [Lexical structure](#lexical-structure) | 95.7% | 46 | 44 | 0 | 2 | 126 / 131 | 95.7% | 126 / 131 | 0 | 0 | 0 | 0 |
 | [Value expressions](#value-expressions) | 38.8% | 64 | 23 | 4 | 37 | 40 / 128 | 37.2% | 39 / 128 | 0 | 0 | 0 | 1 |
 | [Logical and comparison operators](#logical-and-comparison-operators) | 74.1% | 27 | 20 | 0 | 7 | 20 / 28 | 74.1% | 20 / 28 | 0 | 0 | 0 | 0 |
 | [Mathematical operators](#mathematical-operators) | 47.1% | 17 | 8 | 0 | 9 | 8 / 17 | 47.1% | 8 / 17 | 0 | 0 | 0 | 0 |
@@ -114,7 +114,7 @@ Model defects: **1**, in [Value expressions](#value-expressions).
 | [XML functions and predicates](#xml-functions-and-predicates) | 7.9% | 19 | 1 | 1 | 17 | 2 / 42 | 7.9% | 2 / 42 | 0 | 0 | 0 | 0 |
 | [SQL/JSON](#sqljson) | 0.0% | 37 | 0 | 0 | 37 | 0 / 139 | 0.0% | 0 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 100.0% | 122 | 122 | 0 | 0 | 160 / 160 | 100.0% | 160 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 42.5% | 1856 | 774 | 37 | 1045 | 1505 / 3989 | 41.8% | 1482 / 3989 | 0 | 2 | 20 | 1 |
+| **All** | 42.6% | 1856 | 775 | 36 | 1045 | 1508 / 3989 | 41.8% | 1485 / 3989 | 0 | 2 | 20 | 1 |
 
 ## CREATE TABLE
 
@@ -4285,7 +4285,7 @@ Model defects: **1**, in [Value expressions](#value-expressions).
 | [Typed constant type 'string'](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-CONSTANTS-GENERIC) | covered | 4 / 4 | modelled | 4 / 4 |
 | [Typed constant with type modifiers](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-CONSTANTS-GENERIC) | covered | 3 / 3 | modelled | 3 / 3 |
 | [Typed constant with SQL-standard type name](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-CONSTANTS-GENERIC) | covered | 8 / 8 | modelled | 8 / 8 |
-| [Typed interval constant with fields](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-CONSTANTS-GENERIC) | partial | 2 / 5 | partial | 2 / 5 |
+| [Typed interval constant with fields](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-CONSTANTS-GENERIC) | covered | 5 / 5 | modelled | 5 / 5 |
 | [Typed constant 'string'::type](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-CONSTANTS-GENERIC) | covered | 1 / 1 | modelled | 1 / 1 |
 | [Typed constant CAST('string' AS type)](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-CONSTANTS-GENERIC) | covered | 1 / 1 | modelled | 1 / 1 |
 | [Typed constant typename('string')](https://www.postgresql.org/docs/18/sql-syntax-lexical.html#SQL-SYNTAX-CONSTANTS-GENERIC) | covered | 1 / 1 | modelled | 1 / 1 |
@@ -4301,9 +4301,6 @@ Model defects: **1**, in [Value expressions](#value-expressions).
 
 <details><summary>Probes not parsed yet</summary>
 
-- Typed interval constant with fields: `CREATE VIEW ex_v AS SELECT interval '1' day AS x;`
-- Typed interval constant with fields: `CREATE VIEW ex_v AS SELECT interval '1-2' year to month AS x;`
-- Typed interval constant with fields: `CREATE VIEW ex_v AS SELECT interval '1.234' second(2) AS x;`
 - Positional parameter $n: `PREPARE ex_p (int) AS SELECT $1 AS x;`
 - Positional parameter $n: `PREPARE ex_p (int, text) AS SELECT $2 AS x WHERE $1 > 0;`
 - Positional parameter $n: `CREATE FUNCTION ex_fp(int) RETURNS int LANGUAGE sql RETURN $1;`

@@ -502,10 +502,22 @@ const decodeInterval = (cursor: Cursor): Effect.Effect<Read<Base>, ParseError> =
     if (precision.value !== undefined) {
       return read<Base>({ modifiers: precision.value, name: "interval" }, precision.next);
     }
+    const fields = yield* decodeIntervalFields(cursor);
+    return read<Base>({ modifiers: fields.value, name: "interval" }, fields.next);
+  });
+
+/**
+ * The fields of an `interval` (`DAY TO SECOND(p)`), as the modifiers `[range mask, precision]`;
+ * none when no field follows. A typed constant writes them after its string.
+ */
+export const decodeIntervalFields = (
+  cursor: Cursor,
+): Effect.Effect<Read<readonly number[] | undefined>, ParseError> =>
+  Effect.gen(function* () {
     const field = yield* attempt(word, cursor);
     const startMask = field === undefined ? undefined : intervalFieldMasks[field.value];
     if (field === undefined || startMask === undefined) {
-      return read<Base>({ modifiers: undefined, name: "interval" }, cursor);
+      return read<readonly number[] | undefined>(undefined, cursor);
     }
     let mask = startMask;
     let last = field.value;
@@ -526,11 +538,11 @@ const decodeInterval = (cursor: Cursor): Effect.Effect<Read<Base>, ParseError> =
       next = end.next;
     }
     if (last !== "second") {
-      return read<Base>({ modifiers: [mask, intervalFullPrecision], name: "interval" }, next);
+      return read<readonly number[] | undefined>([mask, intervalFullPrecision], next);
     }
     const seconds = yield* decodeModifiers(next, 1, "interval second");
-    return read<Base>(
-      { modifiers: [mask, seconds.value?.[0] ?? intervalFullPrecision], name: "interval" },
+    return read<readonly number[] | undefined>(
+      [mask, seconds.value?.[0] ?? intervalFullPrecision],
       seconds.next,
     );
   });
@@ -921,18 +933,24 @@ const encodeInterval = (modifiers: unknown): Effect.Effect<string, EncodeError> 
     if (!Array.isArray(modifiers) || modifiers.length !== 2) {
       return `INTERVAL${yield* encodeModifiers(modifiers, 1, "interval")}`;
     }
+    return `INTERVAL ${yield* encodeIntervalFields(modifiers)}`;
+  });
+
+/** The fields `DAY TO SECOND(p)` of the modifiers `[range mask, precision]`. */
+export const encodeIntervalFields = (modifiers: unknown): Effect.Effect<string, EncodeError> =>
+  Effect.gen(function* () {
     const [mask, precision] = modifiers as [number, number];
     const range = Object.hasOwn(intervalRanges, mask) ? intervalRanges[mask] : undefined;
     if (range === undefined) {
       return yield* invalid(`${String(mask)} is not an interval field range`);
     }
     if (precision === intervalFullPrecision) {
-      return `INTERVAL ${range.toUpperCase()}`;
+      return range.toUpperCase();
     }
     if (!range.endsWith("second")) {
       return yield* invalid(`interval ${range} takes no precision`);
     }
-    return `INTERVAL ${range.toUpperCase()}${yield* encodeModifiers([precision], 1, "interval")}`;
+    return `${range.toUpperCase()}${yield* encodeModifiers([precision], 1, "interval")}`;
   });
 
 /** `[schema.]name(n)` of an extension type, with the qualifier as written. */

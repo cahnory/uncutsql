@@ -30,7 +30,13 @@ import {
 } from "../lexical.ts";
 import type { PostgresNames } from "../lexical.ts";
 import type { Query } from "../query/types.ts";
-import { castTarget, isRegclass, isUserTypeName } from "../type-name.ts";
+import {
+  castTarget,
+  decodeIntervalFields,
+  encodeIntervalFields,
+  isRegclass,
+  isUserTypeName,
+} from "../type-name.ts";
 import type { TypeName } from "../type-name.ts";
 import { infix, rejectAt, rejectedInfix, tokenStart } from "./members.ts";
 import type {
@@ -744,11 +750,24 @@ export const postgresqlExpressionMembers = (
             parseError(cursor, unsupported("an array type before a string constant"), true),
           );
         }
+        // `interval 'text' DAY TO SECOND(p)`: the fields follow the string, never the word.
+        const written = type.success.value;
+        if (written.name === "interval" && written.modifiers?.length === 2) {
+          return yield* Effect.fail(parseError(cursor, "expression"));
+        }
+        const fields =
+          written.name === "interval" && written.modifiers === undefined
+            ? yield* decodeIntervalFields(text.next)
+            : undefined;
         return built(
           "TypedLiteral",
-          { _tag: "TypedLiteral", type: type.success.value, value: text.value },
+          {
+            _tag: "TypedLiteral",
+            type: fields?.value === undefined ? written : { ...written, modifiers: fields.value },
+            value: text.value,
+          },
           cursor,
-          text.next,
+          fields?.next ?? text.next,
           type.success.nodes,
         );
       }),
@@ -760,7 +779,13 @@ export const postgresqlExpressionMembers = (
         if (value.type !== undefined && isUserTypeName(value.type)) {
           return yield* encodeError("A typed literal cannot have a user type");
         }
-        return `${yield* typeName.encode(value.type)} ${yield* stringValue.encode(value.value)}`;
+        const text = yield* stringValue.encode(value.value);
+        if (value.type?.name === "interval" && value.type.modifiers?.length === 2) {
+          const { modifiers: _fields, ...rest } = value.type;
+          const bare = yield* typeName.encode(rest);
+          return `${bare} ${text} ${yield* encodeIntervalFields(value.type.modifiers)}`;
+        }
+        return `${yield* typeName.encode(value.type)} ${text}`;
       }),
     precedence: precedence.primary,
     // Any failure of the type name gives way to the other forms, and a type name needs a word or

@@ -7,6 +7,7 @@ import { document } from "@uncutsql/codec";
 import type { DatabaseSchema } from "@uncutsql/core";
 
 import { query, schema, toDatabaseSchema } from "../../src/index.ts";
+import { dataTypeLabel } from "../../src/model/data-type.ts";
 import type { DataType } from "../../src/model/data-type.ts";
 import { queryResultTypes } from "../../src/model/query-result-types.ts";
 import { trivia } from "../../src/tokens.ts";
@@ -150,6 +151,18 @@ export const queryResultCases: readonly QueryResultCase[] = [
     ],
   ]),
   ...group("literals", [
+    [
+      "SELECT pg_catalog.int4 '1' AS x1, numeric(5,2) '1.5' AS x2, timestamp with time zone '2026-01-01' AS x3, time(2) without time zone '01:02:03' AS x4, bit varying '101' AS x5, interval '1' day AS x6, interval '1-2' year to month AS x7, interval(2) '1.234 s' AS x8, interval '1.234' second(2) AS x9",
+      "x1:integer",
+      "x2:numeric(5,2)",
+      "x3:timestamp with time zone",
+      "x4:time(2) without time zone",
+      "x5:bit varying",
+      "x6:interval day",
+      "x7:interval year to month",
+      "x8:interval(2)",
+      "x9:interval second(2)",
+    ],
     [
       "SELECT 1 AS x1, 2147483647 AS x2, 2147483648 AS x3, 9223372036854775807 AS x4, 9223372036854775808 AS x5, -2147483648 AS x6, -9223372036854775808 AS x7, +1 AS x8",
       "x1:integer",
@@ -377,6 +390,10 @@ export const rejectedCases: readonly QueryResultCase[] = group("failures", [
 
 const formatType = (type: DataType): string => {
   const { dimensions = 0, modifiers, name } = type;
+  // An interval with fields (`[range mask, precision]`) is spelled by the model's own label.
+  if (name === "interval" && modifiers?.length === 2) {
+    return dataTypeLabel(type);
+  }
   const [word, ...rest] = name.split(" ");
   // `format_type` quotes a `bit` without a length, which a bit-string constant has.
   const written =

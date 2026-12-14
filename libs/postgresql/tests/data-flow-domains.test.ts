@@ -312,6 +312,37 @@ test("range, multirange and tsvector values are text of any content under their 
   assert.equal(pair("uuid", "tsvector"), "MayNotFit");
 });
 
+test("a typed constant is a Literal; it carries a domain only for a checked type", () => {
+  const typed = (type: string, written: string) => {
+    const extension = type === "citext" ? "CREATE EXTENSION citext; " : "";
+    const statement = lastFlow(
+      `${extension}CREATE TABLE u (v ${type}); UPDATE u SET v = ${written};`,
+    );
+    const { value } = statement.assignments[0]!;
+    return value._tag === "Literal"
+      ? [value.domain, verdict(statement, "v")]
+      : [value._tag, verdict(statement, "v")];
+  };
+  // A checked domain keeps the rule: valid input that prints back equal.
+  assert.deepEqual(typed("uuid", "uuid 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11'"), [
+    { class: "postgresql:uuid", kind: "text", values: ["a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"] },
+    "Fits",
+  ]);
+  // Input that does not print back equal is a conversion, which does not fit.
+  assert.equal(typed("uuid", "uuid 'A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11'")[0], "Convert");
+  // A type whose input the dialect does not check (an extension type): a Literal without domain,
+  // so no fit is proven from it (its own column holds anything).
+  assert.equal(typed("citext", "citext 'A'")[0], undefined);
+  // Bit strings and intervals have a label, not a value domain: the text is converted, never a
+  // proven Literal.
+  for (const [type, written] of [
+    ["bit varying", "bit varying '101'"],
+    ["interval day", "interval '1' day"],
+  ] as const) {
+    assert.equal(typed(type, written)[0], "Convert", written);
+  }
+});
+
 test("time, timestamp and uuid literals state their class and digits", () => {
   const literal = (type: string, written: string) => {
     const statement = lastFlow(`CREATE TABLE u (v ${type}); UPDATE u SET v = '${written}';`);
