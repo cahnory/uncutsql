@@ -18,8 +18,11 @@ export const scalarFns = [
   ...textTests,
   "in",
 ] as const;
-/** Functions of a set: `exists` takes rows, `count` rows or values, the others values. */
-export const aggregateFns = ["count", "exists", "sum", "min", "max"] as const;
+/**
+ * Functions of a set: `exists` takes rows, `count` rows or values, the others values;
+ * `countDistinct` counts the distinct values that are not NULL.
+ */
+export const aggregateFns = ["count", "countDistinct", "exists", "sum", "min", "max"] as const;
 
 export type ScalarFn = (typeof scalarFns)[number];
 export type AggregateFn = (typeof aggregateFns)[number];

@@ -254,6 +254,11 @@ const like = db.mutation({
   update: "posts",
   where: { eq: ["id", { param: "postId" }] },
 });
+const commenters = db.query({
+  p: { from: "posts", select: { n: { countDistinct: "comments/user_id" } } },
+});
+assertType<Equal<ResultOf<typeof commenters>, { p: { n: number }[] }>>();
+
 // The where fixes the key: one row or null.
 assertType<Equal<ResultOf<typeof like>, { likes: number } | null>>();
 const likeAll = db.mutation({

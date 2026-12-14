@@ -385,7 +385,9 @@ export class Compiler {
         ? "1"
         : fn === "count"
           ? `COUNT(${value ?? "*"})`
-          : `${fn.toUpperCase()}(${value})`;
+          : fn === "countDistinct"
+            ? `COUNT(DISTINCT ${value})`
+            : `${fn.toUpperCase()}(${value})`;
     const text = (fn === "min" || fn === "max") && this.isText(arg, scope);
     // `exists` stops at the first row instead of counting them all.
     const wrap = (select: string) => (fn === "exists" ? `EXISTS ${select}` : select);

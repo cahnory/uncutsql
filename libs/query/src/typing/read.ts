@@ -587,7 +587,7 @@ type Operator =
   | "in"
   | TextTest;
 type TextTest = "contains" | "endsWith" | "startsWith";
-type Aggregate = "count" | "exists" | "max" | "min" | "sum";
+type Aggregate = "count" | "countDistinct" | "exists" | "max" | "min" | "sum";
 
 type ScalarOfLiteral<V> = V extends null
   ? "null"
@@ -664,7 +664,7 @@ export type TypeOf<X, S extends Scope> = X extends string
             ? NodeOf<X, S, `${S["id"]}/~inline`>
             : X extends { exists: infer A }
               ? Then<TypeOf<A, S>, Value<"boolean", false, false>>
-              : X extends { count: infer A }
+              : X extends { count: infer A } | { countDistinct: infer A }
                 ? Then<TypeOf<A, S>, Value<"number", false, false>>
                 : X extends { sum: infer A }
                   ? Then<
@@ -749,6 +749,7 @@ type TypeOfCall<X, S extends Scope> = keyof X extends infer Op extends Operator
 
 export type Expectation =
   | "boolean"
+  | "distinct"
   | "field"
   | "known"
   | "number"
@@ -761,6 +762,7 @@ export type Expectation =
 
 type Expected = {
   boolean: "a boolean";
+  distinct: "a set of values that compare (json cannot)";
   field: "a value, a set of values or a node";
   known: "a boolean that is never unknown (NOT unknown stays unknown, the NULL rows would be dropped): compare with isDistinct/isNotDistinct or test isNull";
   number: "a number";
@@ -819,13 +821,17 @@ type Fits<R, E extends Expectation> = E extends "field"
                 ? R extends Value<Scalar, boolean, true, unknown>
                   ? true
                   : false
-                : E extends "set"
-                  ? R extends Rows<Scope, true, boolean> | Value<Scalar, boolean, true, unknown>
+                : E extends "distinct"
+                  ? R extends Value<Exclude<Scalar, "json">, boolean, true, unknown>
                     ? true
                     : false
-                  : R extends Rows<Scope, boolean, boolean>
-                    ? true
-                    : false;
+                  : E extends "set"
+                    ? R extends Rows<Scope, true, boolean> | Value<Scalar, boolean, true, unknown>
+                      ? true
+                      : false
+                    : R extends Rows<Scope, boolean, boolean>
+                      ? true
+                      : false;
 
 type MismatchText<R, E extends Expectation> = `got ${Describe<R>}, expected ${Expected[E]}`;
 export type Mismatch<R, E extends Expectation> = `✗ ${MismatchText<R, E>}`;
@@ -877,7 +883,7 @@ type Narrow<E extends Expectation, Want extends Scalar> = E extends "boolean" | 
   ? "boolean"
   : E extends "number" | "string"
     ? E
-    : E extends "ordered"
+    : E extends "ordered" | "distinct"
       ? Exclude<Want, "json">
       : Want;
 
@@ -898,7 +904,7 @@ type Columns<Table, Want extends Scalar> = Table extends { columns: infer C }
  */
 type Leads<E extends Expectation> = E extends "rows" | "set"
   ? "rows"
-  : E extends "values"
+  : E extends "values" | "distinct"
     ? "values"
     : E extends "field"
       ? "field"
@@ -1144,6 +1150,7 @@ type NumberKeys =
   | Arithmetic
   | "coalesce"
   | "count"
+  | "countDistinct"
   | "max"
   | "min"
   | "param"
@@ -1194,7 +1201,13 @@ type ValidateOperator<X, S extends Scope, E extends Expectation, T extends strin
               [K in Op]: Validate<
                 X[K & keyof X],
                 S,
-                Op extends "count" ? "set" : Op extends "exists" ? "rows" : "values",
+                Op extends "count"
+                  ? "set"
+                  : Op extends "exists"
+                    ? "rows"
+                    : Op extends "countDistinct"
+                      ? "distinct"
+                      : "values",
                 T
               >;
             }

@@ -107,6 +107,7 @@ export interface Resolution {
 
 type Expectation =
   | "boolean"
+  | "distinct"
   | "field"
   | "known"
   | "number"
@@ -119,6 +120,7 @@ type Expectation =
 
 const expected: Record<Expectation, string> = {
   boolean: "a boolean",
+  distinct: "a set of values that compare (json cannot)",
   field: "a value, a set of values or a node",
   known:
     "a boolean that is never unknown (NOT unknown stays unknown, the NULL rows would be dropped): compare with isDistinct/isNotDistinct or test isNull",
@@ -198,6 +200,8 @@ const fits = (result: Result, expectation: Expectation): boolean => {
       return result.kind === "value" && !result.many && result.type.scalar !== "json";
     case "values":
       return result.kind === "value" && result.many;
+    case "distinct":
+      return result.kind === "value" && result.many && result.type.scalar !== "json";
     case "set":
       return (result.kind === "rows" || result.kind === "value") && result.many;
     case "rows":
@@ -692,7 +696,7 @@ export class Checker {
         if (expr.fn === "exists") {
           return boolean(false);
         }
-        if (expr.fn === "count") {
+        if (expr.fn === "count" || expr.fn === "countDistinct") {
           return single({ nullable: false, scalar: "number" });
         }
         if (expr.fn === "sum") {
@@ -885,7 +889,14 @@ export class Checker {
           this.issue(at, mismatch(result, expectation));
           return;
         }
-        const of = expr.fn === "count" ? "set" : expr.fn === "exists" ? "rows" : "values";
+        const of =
+          expr.fn === "count"
+            ? "set"
+            : expr.fn === "exists"
+              ? "rows"
+              : expr.fn === "countDistinct"
+                ? "distinct"
+                : "values";
         return this.validate(expr.arg, scope, of, trail, [...at, expr.fn]);
       }
       case "list":

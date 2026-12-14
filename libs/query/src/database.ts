@@ -120,6 +120,7 @@ interface SugarNumberObject {
   readonly add?: List<SugarNumber>;
   readonly coalesce?: List<SugarNumber>;
   readonly count?: SugarRows;
+  readonly countDistinct?: SugarValues;
   readonly div?: List<SugarNumber>;
   readonly max?: SugarValues;
   readonly min?: SugarValues;
@@ -150,6 +151,7 @@ interface SugarOperandObject {
   readonly coalesce?: List<SugarOperand>;
   readonly concat?: List<SugarOperand>;
   readonly count?: SugarRows;
+  readonly countDistinct?: SugarValues;
   readonly div?: List<SugarNumber>;
   readonly max?: SugarValues;
   readonly min?: SugarValues;

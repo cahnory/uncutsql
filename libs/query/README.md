@@ -55,10 +55,15 @@ db.query({
 
 ```ts
 db.query({
-  // A where that fixes a key gives one row or null: { id: number; commentIds: number[] } | null
+  // A where that fixes a key gives one row or null:
+  // { id: number; commentIds: number[]; commenters: number } | null
   post: {
     from: "posts",
-    select: { id: "id", commentIds: "comments/id" }, // a set of values is an array
+    select: {
+      id: "id",
+      commentIds: "comments/id", // a set of values is an array
+      commenters: { countDistinct: "comments/user_id" }, // NULL is not counted
+    },
     where: { eq: ["id", { param: "id" }] },
   },
   authors: {

@@ -67,6 +67,7 @@ type Collect<X, S extends Scope, P> = X extends { param: infer N }
       ? CollectNode<X, S, `${S["id"]}/~inline`>
       : X extends
             | { count: infer A }
+            | { countDistinct: infer A }
             | { exists: infer A }
             | { sum: infer A }
             | { min: infer A }

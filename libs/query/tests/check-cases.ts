@@ -396,6 +396,15 @@ export const queryCases: readonly (readonly [unknown, readonly (readonly [string
     { p: { from: "posts", select: { x: { exists: "content" } } } },
     [["p.select.x.exists", "✗ 'content': got a single string, expected rows"]],
   ],
+  [
+    { p: { from: "posts", select: { x: { countDistinct: "comments" } } } },
+    [
+      [
+        "p.select.x.countDistinct",
+        "✗ 'comments': got a set of rows, expected a set of values that compare (json cannot)",
+      ],
+    ],
+  ],
 ];
 
 export const mutationCases: readonly (readonly [

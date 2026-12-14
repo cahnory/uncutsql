@@ -300,6 +300,27 @@ export const scenario = async (executor: GraphExecutor, schema: GraphSchema): Pr
     },
   );
 
+  // countDistinct counts the distinct values that are not NULL.
+  assert.deepEqual(
+    await read(executor, schema, {
+      postList: {
+        from: "posts",
+        orderBy: [{ asc: "id" }],
+        select: {
+          commenters: { countDistinct: "comments/user_id" },
+          id: "id",
+          parents: { countDistinct: "comments/parent_id" },
+        },
+      },
+    }),
+    {
+      postList: [
+        { commenters: 2, id: 1, parents: 1 },
+        { commenters: 1, id: 2, parents: 0 },
+      ],
+    },
+  );
+
   // An integer beyond 2^53 (SQLite INTEGER is 64-bit) is refused when read, never rounded.
   if (executor.dialect === "sqlite") {
     const big = "9007199254740993";
