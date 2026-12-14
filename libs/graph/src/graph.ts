@@ -305,8 +305,11 @@ export type Connected<G extends Bound> = G & {
     definition: D & RunsOn<D, G["targets"][number]>,
     ...[params]: ParamsArgument<ParamsOf<D>>
   ) => Effect.Effect<ResultOf<D>, RunError>;
-  /** Runs `body` in a transaction of the executor (see `GraphExecutor["transaction"]`). */
-  readonly transaction: GraphExecutor["transaction"];
+  /**
+   * Runs `body` in a transaction of the executor (see `GraphExecutor["transaction"]`), with the
+   * options of every dialect the graph targets.
+   */
+  readonly transaction: GraphExecutor<G["targets"][number]>["transaction"];
 };
 
 /**

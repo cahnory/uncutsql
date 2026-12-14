@@ -152,10 +152,27 @@ const move = app.transaction(
 
 It commits when the body succeeds and rolls back when it fails or is interrupted.
 `executor.transaction(body)` does the same without `connect`. What runs on the executor from the
-body's fibers takes part in it. Other fibers wait for it to end, so they never read its writes
-before the commit. A transaction inside another is a savepoint: its failure undoes only its own
-writes, and a mutation inside a transaction is one too. An executor is one connection: give
-`postgresqlExecutor` a client, not a pool. `graphExecutor(dialect, statement)` adapts any other
-driver.
+body's fibers takes part in it. A transaction inside another is a savepoint: its failure undoes
+only its own writes, and a mutation inside a transaction is one too.
+
+The options are those of the executor's dialect. On a portable graph, only those every target has
+are offered:
+
+| Executor        | Options                                                                                                                          |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| PostgreSQL      | `isolation`: `"read committed"`, `"repeatable read"`, `"serializable"`; `readOnly`                                               |
+| SQLite          | `mode`: `"deferred"`, `"immediate"`, `"exclusive"` (it says when the lock is taken; SQLite transactions are always serializable) |
+| several targets | `isolation: "serializable"`                                                                                                      |
+
+`app.transaction(body, { isolation: "serializable" })` opens a serializable transaction.
+PostgreSQL may then refuse the commit (`40001`): the application retries. Only the outermost
+transaction takes options. Inside another, a transaction is a savepoint, and options there are
+refused.
+
+An executor is one connection (`sqliteExecutor`, `postgresqlExecutor` with a client). Other
+fibers wait for its transaction to end, so they never read its writes before the commit.
+`postgresqlPoolExecutor(pool)` takes a `pg` pool instead. Each transaction holds a client of its
+own until it ends, and other fibers run beside it on other clients. `graphExecutor(dialect,
+statement)` adapts any other driver as one connection.
 
 See [DEVELOPMENT.md](DEVELOPMENT.md) for the grammar, its rules and what v1 leaves out.

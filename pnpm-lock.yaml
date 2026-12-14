@@ -594,12 +594,18 @@ importers:
         specifier: 4.1.4
         version: 4.1.4
     devDependencies:
+      '@types/pg':
+        specifier: 8.23.1
+        version: 8.23.1
       '@uncutsql/postgresql':
         specifier: workspace:*
         version: link:../postgresql
       '@uncutsql/sqlite':
         specifier: workspace:*
         version: link:../sqlite
+      pg:
+        specifier: 8.23.1
+        version: 8.23.1
       tsdown:
         specifier: ^0.23.2
         version: 0.23.7(typescript@5.9.3)

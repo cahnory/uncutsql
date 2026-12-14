@@ -156,12 +156,15 @@ a number. Literals are written in the SQL (strings escaped, NUL
 refused); params are placeholders, numbered in the order of the final text, and cast in
 PostgreSQL only where nothing around them gives a type (arithmetic, concat).
 
-Mutations run in one transaction. Transactions nest as savepoints (`graph_<depth>`), and an
-executor gives the connection to one transaction at a time. Which transaction a fiber is in is
-held in a `Context.Reference` (inherited by forked fibers). Each level has a semaphore: the
-statements of a level take its permit, and a transaction holds the permit of the level it opens
-in until it commits or rolls back. A rollback that fails is ignored, and the body's failure is
-kept. A commit that fails fails the transaction. A create writes one row at a time (`INSERT ... RETURNING *`):
+Mutations run in one transaction. Transactions nest as savepoints (`graph_<depth>`). Which
+transaction a fiber is in, and the connection it uses, is held in a `Context.Reference` keyed by
+executor (inherited by forked fibers). Each level has a semaphore: the statements of a level take
+its permit, and a nested transaction holds it until it commits or rolls back. The outermost
+transaction holds a session: the connection's permit for one connection, or a client lent by the
+pool, which has no permit outside transactions. A rollback that fails is ignored, and the body's
+failure is kept. A commit that fails fails the transaction. The options are typed by the
+executor's dialect (`TransactionOptions<D>`, the common ones for several), and checked again when
+the transaction opens: only known values reach the `BEGIN`. A create writes one row at a time (`INSERT ... RETURNING *`):
 nested rows get their foreign key from the returned row, and `..` reads it. Upserts are
 `ON CONFLICT ... DO UPDATE / DO NOTHING`. Update and delete use `RETURNING`; the `select` of a
 create or an update reads the written rows back by their first key, with the read grammar.

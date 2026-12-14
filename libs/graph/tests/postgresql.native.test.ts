@@ -1,9 +1,11 @@
 // The scenario on the native PostgreSQL server (see @uncutsql/postgresql/native-testing).
 import { test } from "node:test";
 
+import pg from "pg";
+
 import { nativeServer } from "@uncutsql/postgresql/native-testing";
 
-import { postgresqlExecutor } from "../src/index.ts";
+import { postgresqlExecutor, postgresqlPoolExecutor } from "../src/index.ts";
 import { graphOf, postgresqlSql } from "./fixtures.ts";
 import { portability, portabilitySeed, portabilitySql } from "./portability.ts";
 import { scenario, seedSql } from "./scenarios.ts";
@@ -32,5 +34,19 @@ test("runs transactions on PostgreSQL", { skip: server.skip }, () =>
     await client.query(postgresqlSql);
     await client.query(seedSql);
     await transactions(postgresqlExecutor(client), graphOf("postgresql", postgresqlSql));
+  }),
+);
+
+test("runs transactions on a PostgreSQL pool", { skip: server.skip }, () =>
+  server.withDatabase(async (client) => {
+    await client.query(postgresqlSql);
+    await client.query(seedSql);
+    const cluster = await server.cluster();
+    const pool = new pg.Pool({ ...cluster.connection(client.database!), max: 3 });
+    try {
+      await transactions(postgresqlPoolExecutor(pool), graphOf("postgresql", postgresqlSql), true);
+    } finally {
+      await pool.end();
+    }
   }),
 );

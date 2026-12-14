@@ -32,8 +32,10 @@
     "effect": "4.1.4"
   },
   "devDependencies": {
+    "@types/pg": "8.23.1",
     "@uncutsql/postgresql": "workspace:*",
     "@uncutsql/sqlite": "workspace:*",
+    "pg": "8.23.1",
     "tsdown": "^0.23.2"
   },
   "engines": {

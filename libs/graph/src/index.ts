@@ -23,12 +23,22 @@ export {
   graphExecutor,
   GraphParamError,
   postgresqlExecutor,
+  postgresqlPoolExecutor,
   runMutation,
   runQuery,
   sqliteExecutor,
 } from "./execute.ts";
 export type { CheckedMutation, CheckedQuery } from "./define.ts";
-export type { GraphExecutor, PostgresqlConnection, Row, SqliteConnection } from "./execute.ts";
+export type {
+  GraphExecutor,
+  PostgresqlConnection,
+  PostgresqlPool,
+  PostgresqlTransaction,
+  Row,
+  SqliteConnection,
+  SqliteTransaction,
+  TransactionOptions,
+} from "./execute.ts";
 export { graphSchemaFromSql } from "./from-sql.ts";
 export type { GraphSchemaOptions } from "./from-sql.ts";
 export { GraphSchemaError, graphSchemaOf } from "./schema.ts";

@@ -1,5 +1,5 @@
 // Compile-only: the result and param types the types infer from literal definitions.
-import type { Effect } from "effect";
+import { Effect } from "effect";
 
 import type { Brand } from "@uncutsql/typescript";
 
@@ -336,6 +336,21 @@ const both = connect(portable, anyDialect);
 both.run(portableLike);
 // @ts-expect-error a definition that targets SQLite alone, on an executor that may be PostgreSQL
 both.run(like, { postId: 1 });
+
+// Transaction options: those of the executor's dialect, or those every target has.
+const unit = Effect.void;
+executor.transaction(unit, { mode: "immediate" });
+postgresql.transaction(unit, { isolation: "repeatable read", readOnly: true });
+app.transaction(unit, { mode: "exclusive" });
+both.transaction(unit, { isolation: "serializable" });
+// @ts-expect-error an isolation SQLite does not have
+executor.transaction(unit, { isolation: "read committed" });
+// @ts-expect-error an option of SQLite, on PostgreSQL
+postgresql.transaction(unit, { mode: "immediate" });
+// @ts-expect-error an option of one target only
+both.transaction(unit, { mode: "immediate" });
+// @ts-expect-error an isolation of one target only
+both.transaction(unit, { isolation: "repeatable read" });
 
 // Missing keys are reported where they are missing.
 // @ts-expect-error update without where

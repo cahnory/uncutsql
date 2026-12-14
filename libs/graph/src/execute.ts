@@ -51,12 +51,36 @@ export interface GraphExecutor<D extends SqlDialect = SqlDialect> {
   /**
    * Runs `body` in a transaction: committed when it succeeds, rolled back when it fails or is
    * interrupted. What runs on this executor from the body's fibers takes part in it; inside another
-   * transaction, it is a savepoint. Other fibers wait for it to end.
+   * transaction, it is a savepoint, which takes no options. Other fibers wait for it to end, except
+   * on a pool.
    */
   readonly transaction: <A, E, R>(
     body: Effect.Effect<A, E, R>,
+    options?: TransactionOptions<D>,
   ) => Effect.Effect<A, E | GraphExecutionError, R>;
 }
+
+/** The options of a PostgreSQL transaction (`BEGIN ISOLATION LEVEL ... READ ONLY`). */
+export interface PostgresqlTransaction {
+  readonly isolation?: "read committed" | "repeatable read" | "serializable";
+  readonly readOnly?: boolean;
+}
+
+/** The options of an SQLite transaction: always serializable, `mode` says when it locks. */
+export interface SqliteTransaction {
+  readonly isolation?: "serializable";
+  readonly mode?: "deferred" | "exclusive" | "immediate";
+}
+
+/**
+ * The options of a transaction on an executor of `D`: those of its dialect, or those every dialect
+ * has when it may be of several (a portable graph's).
+ */
+export type TransactionOptions<D extends SqlDialect> = [D] extends ["postgresql"]
+  ? PostgresqlTransaction
+  : [D] extends ["sqlite"]
+    ? SqliteTransaction
+    : { readonly isolation?: "serializable" };
 
 const executionError = (sql: string) => (cause: unknown) =>
   new GraphExecutionError({
@@ -65,16 +89,142 @@ const executionError = (sql: string) => (cause: unknown) =>
     sql,
   });
 
-/** A transaction open on a connection: how deep it is, and the turn its statements take. */
+/** Runs one statement. */
+type Run = GraphExecutor["all"];
+
+/**
+ * Where the statements of a fiber go: outside a transaction, or inside one at `depth`. `turn` lets
+ * one statement or one nested transaction through at a time; a pool has none outside
+ * transactions, where each statement takes a client of its own.
+ */
 interface Level {
   readonly depth: number;
-  readonly turn: Semaphore.Semaphore;
+  readonly statement: Run;
+  readonly turn: Semaphore.Semaphore | undefined;
 }
 
-/** The transactions the current fiber is inside, by connection. Forked fibers inherit them. */
+/** The transactions the current fiber is inside, by executor. Forked fibers inherit them. */
 const Levels = Context.Reference<ReadonlyMap<object, Level>>("@uncutsql/graph/Levels", {
   defaultValue: () => new Map(),
 });
+
+/** Holds a connection for one transaction: the turn of the only one, or a client of a pool. */
+type Session = <A, E, R>(
+  use: (statement: Run) => Effect.Effect<A, E | GraphExecutionError, R>,
+) => Effect.Effect<A, E | GraphExecutionError, R>;
+
+const taking = <A, E, R>(turn: Semaphore.Semaphore | undefined, effect: Effect.Effect<A, E, R>) =>
+  turn === undefined ? effect : turn.withPermit(effect);
+
+const transactionError = (message: string) =>
+  new GraphExecutionError({ cause: undefined, message, sql: "BEGIN" });
+
+const isolations = {
+  "read committed": "READ COMMITTED",
+  "repeatable read": "REPEATABLE READ",
+  serializable: "SERIALIZABLE",
+} as const;
+const modes = { deferred: "DEFERRED", exclusive: "EXCLUSIVE", immediate: "IMMEDIATE" } as const;
+
+/** The statement that opens a transaction with its options, or why they are refused. */
+const beginOf = (
+  dialect: SqlDialect,
+  options: Readonly<Record<string, unknown>>,
+): Effect.Effect<string, GraphExecutionError> => {
+  const allowed = dialect === "postgresql" ? ["isolation", "readOnly"] : ["isolation", "mode"];
+  const unknown = Object.keys(options).find((key) => !allowed.includes(key));
+  if (unknown !== undefined) {
+    return Effect.fail(
+      transactionError(`'${unknown}' is not an option of ${dialect} transactions`),
+    );
+  }
+  const { isolation, mode, readOnly } = options;
+  const levels: readonly string[] =
+    dialect === "postgresql" ? Object.keys(isolations) : ["serializable"];
+  if (isolation !== undefined && !levels.includes(String(isolation))) {
+    return Effect.fail(
+      transactionError(`isolation '${String(isolation)}' is not one of ${dialect}'s`),
+    );
+  }
+  if (mode !== undefined && !Object.hasOwn(modes, String(mode))) {
+    return Effect.fail(transactionError(`mode '${String(mode)}' is not one of SQLite's`));
+  }
+  if (readOnly !== undefined && typeof readOnly !== "boolean") {
+    return Effect.fail(transactionError("readOnly is a boolean"));
+  }
+  if (dialect === "sqlite") {
+    // An SQLite transaction is always serializable: the mode only says when it takes its lock.
+    return Effect.succeed(
+      mode === undefined ? "BEGIN" : `BEGIN ${modes[mode as keyof typeof modes]}`,
+    );
+  }
+  return Effect.succeed(
+    [
+      "BEGIN",
+      ...(isolation === undefined
+        ? []
+        : [`ISOLATION LEVEL ${isolations[isolation as keyof typeof isolations]}`]),
+      ...(readOnly === undefined ? [] : [readOnly ? "READ ONLY" : "READ WRITE"]),
+    ].join(" "),
+  );
+};
+
+const executorOf = <D extends SqlDialect>(
+  dialect: D,
+  outside: Level,
+  session: Session,
+): GraphExecutor<D> => {
+  const executor = {};
+  const current = Effect.map(Levels, (levels) => levels.get(executor) ?? outside);
+  const all: Run = (sql, params) =>
+    Effect.flatMap(current, (level) => taking(level.turn, level.statement(sql, params)));
+  const transaction = <A, E, R>(
+    body: Effect.Effect<A, E, R>,
+    options: Readonly<Record<string, unknown>> = {},
+  ): Effect.Effect<A, E | GraphExecutionError, R> =>
+    Effect.flatMap(current, (level) => {
+      const nested = level.depth > 0;
+      if (nested && Object.keys(options).length > 0) {
+        return Effect.fail(
+          transactionError("a transaction inside another is a savepoint: it takes no options"),
+        );
+      }
+      const name = `graph_${level.depth}`;
+      const open = (statement: Run) => {
+        const run = (sql: string) => statement(sql, []);
+        const inner: Level = {
+          depth: level.depth + 1,
+          statement,
+          turn: Semaphore.makeUnsafe(1),
+        };
+        return Effect.flatMap(
+          nested ? Effect.succeed(`SAVEPOINT ${name}`) : beginOf(dialect, options),
+          (begin) =>
+            Effect.acquireUseRelease(
+              run(begin),
+              () =>
+                Effect.flatMap(Levels, (levels) =>
+                  Effect.provideService(body, Levels, new Map(levels).set(executor, inner)),
+                ),
+              (_, exit) =>
+                Exit.isSuccess(exit)
+                  ? run(nested ? `RELEASE SAVEPOINT ${name}` : "COMMIT")
+                  : // A savepoint is rolled back to, then released; the failure stays the body's.
+                    Effect.ignore(
+                      nested
+                        ? Effect.andThen(
+                            run(`ROLLBACK TO SAVEPOINT ${name}`),
+                            run(`RELEASE SAVEPOINT ${name}`),
+                          )
+                        : run("ROLLBACK"),
+                    ),
+            ),
+        );
+      };
+      return nested ? taking(level.turn, open(level.statement)) : session(open);
+    });
+  return { all, dialect, transaction } as GraphExecutor<D>;
+};
 
 /**
  * An executor from a function that runs one statement on one connection. Statements take turns:
@@ -82,40 +232,12 @@ const Levels = Context.Reference<ReadonlyMap<object, Level>>("@uncutsql/graph/Le
  */
 export const graphExecutor = <D extends SqlDialect>(
   dialect: D,
-  statement: GraphExecutor["all"],
+  statement: Run,
 ): GraphExecutor<D> => {
-  const connection = {};
-  const outside: Level = { depth: 0, turn: Semaphore.makeUnsafe(1) };
-  const current = Effect.map(Levels, (levels) => levels.get(connection) ?? outside);
-  const all: GraphExecutor["all"] = (sql, params) =>
-    Effect.flatMap(current, ({ turn }) => turn.withPermit(statement(sql, params)));
-  const transaction: GraphExecutor["transaction"] = (body) =>
-    Effect.flatMap(current, (level) => {
-      const name = `graph_${level.depth}`;
-      const [begin, commit, rollback] =
-        level.depth === 0
-          ? ["BEGIN", "COMMIT", "ROLLBACK"]
-          : [`SAVEPOINT ${name}`, `RELEASE SAVEPOINT ${name}`, `ROLLBACK TO SAVEPOINT ${name}`];
-      const inner: Level = { depth: level.depth + 1, turn: Semaphore.makeUnsafe(1) };
-      const run = (sql: string) => statement(sql, []);
-      return level.turn.withPermit(
-        Effect.acquireUseRelease(
-          run(begin),
-          () =>
-            Effect.flatMap(Levels, (levels) =>
-              Effect.provideService(body, Levels, new Map(levels).set(connection, inner)),
-            ),
-          (_, exit) =>
-            Exit.isSuccess(exit)
-              ? run(commit)
-              : // A failed savepoint is rolled back to, then released; the failure stays the body's.
-                Effect.ignore(
-                  level.depth === 0 ? run(rollback) : Effect.andThen(run(rollback), run(commit)),
-                ),
-        ),
-      );
-    });
-  return { all, dialect, transaction };
+  const turn = Semaphore.makeUnsafe(1);
+  return executorOf(dialect, { depth: 0, statement, turn }, (use) =>
+    turn.withPermit(use(statement)),
+  );
 };
 
 /** A `node:sqlite` `DatabaseSync`, or anything with the same `prepare(sql).all(...)`. */
@@ -136,12 +258,37 @@ export interface PostgresqlConnection {
   readonly query: (text: string, values: unknown[]) => Promise<{ readonly rows: unknown[] }>;
 }
 
-export const postgresqlExecutor = (connection: PostgresqlConnection): GraphExecutor<"postgresql"> =>
-  graphExecutor("postgresql", (sql, params) =>
+const postgresqlStatement =
+  (connection: PostgresqlConnection): Run =>
+  (sql, params) =>
     Effect.tryPromise({
       catch: executionError(sql),
       try: async () => (await connection.query(sql, [...params])).rows as Row[],
-    }),
+    });
+
+/** One PostgreSQL connection: its statements take turns (see `graphExecutor`). */
+export const postgresqlExecutor = (connection: PostgresqlConnection): GraphExecutor<"postgresql"> =>
+  graphExecutor("postgresql", postgresqlStatement(connection));
+
+/** A `pg` `Pool`, or anything with the same `query`, and `connect` that lends a client. */
+export interface PostgresqlPool extends PostgresqlConnection {
+  readonly connect: () => Promise<PostgresqlConnection & { readonly release: () => void }>;
+}
+
+/**
+ * A PostgreSQL pool: a transaction holds a client of its own until it ends, other statements run
+ * on any client. Fibers outside a transaction do not wait for it.
+ */
+export const postgresqlPoolExecutor = (pool: PostgresqlPool): GraphExecutor<"postgresql"> =>
+  executorOf(
+    "postgresql",
+    { depth: 0, statement: postgresqlStatement(pool), turn: undefined },
+    (use) =>
+      Effect.acquireUseRelease(
+        Effect.tryPromise({ catch: executionError("connect"), try: () => pool.connect() }),
+        (client) => use(postgresqlStatement(client)),
+        (client) => Effect.sync(() => client.release()),
+      ),
   );
 
 // ---------------------------------------------------------------------------

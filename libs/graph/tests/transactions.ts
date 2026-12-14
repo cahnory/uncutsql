@@ -2,12 +2,17 @@
 // their turn on the connection. Runs on the scenario's database (see scenarios.ts), on its own.
 import assert from "node:assert/strict";
 
-import { Effect, Exit } from "effect";
+import { Cause, Effect, Exit } from "effect";
 
 import { checkMutation, checkQuery, runMutation, runQuery } from "../src/index.ts";
 import type { GraphExecutor, GraphSchema } from "../src/index.ts";
 
-export const transactions = async (executor: GraphExecutor, schema: GraphSchema): Promise<void> => {
+export const transactions = async (
+  executor: GraphExecutor,
+  schema: GraphSchema,
+  /** A pool: other fibers run on other clients, without waiting. */
+  pool = false,
+): Promise<void> => {
   const setLikes = checkMutation(schema, {
     set: { likes: { param: "likes" } },
     update: "posts",
@@ -87,6 +92,51 @@ export const transactions = async (executor: GraphExecutor, schema: GraphSchema)
     ),
   );
   assert.deepEqual(seen, [80, 3]);
+
+  // Options: those of the dialect open the transaction; a savepoint takes none.
+  const options =
+    executor.dialect === "postgresql"
+      ? { isolation: "serializable", readOnly: true }
+      : { isolation: "serializable", mode: "immediate" };
+  const message = (exit: Exit.Exit<unknown, unknown>) =>
+    Exit.isFailure(exit) ? String((Cause.squash(exit.cause) as Error).message) : "succeeded";
+  assert.deepEqual(await Effect.runPromise(executor.transaction(read, options as never)), [80, 3]);
+  if (executor.dialect === "postgresql") {
+    assert.match(
+      message(await runExit(executor.transaction(set(1, 1), options as never))),
+      /read-only transaction/,
+    );
+  }
+  assert.equal(
+    message(await runExit(executor.transaction(executor.transaction(read, options as never)))),
+    "a transaction inside another is a savepoint: it takes no options",
+  );
+  assert.equal(
+    message(await runExit(executor.transaction(read, { level: 1 } as never))),
+    `'level' is not an option of ${executor.dialect} transactions`,
+  );
+  assert.deepEqual(await Effect.runPromise(read), [80, 3]);
+
+  // On one connection, a fiber outside waits for the transaction; on a pool, it runs beside it.
+  const order: string[] = [];
+  await Effect.runPromise(
+    Effect.all(
+      [
+        executor.transaction(
+          Effect.andThen(
+            Effect.sleep("30 millis"),
+            Effect.sync(() => order.push("transaction")),
+          ),
+        ),
+        Effect.andThen(
+          Effect.sleep("5 millis"),
+          Effect.map(read, () => order.push("outside")),
+        ),
+      ],
+      { concurrency: "unbounded" },
+    ),
+  );
+  assert.deepEqual(order, pool ? ["outside", "transaction"] : ["transaction", "outside"]);
 
   // Fibers forked by the body take part in it.
   await Effect.runPromise(
