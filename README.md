@@ -297,7 +297,7 @@ export const addUser = (db: Kysely<DB>, email: string) =>
   db.insertInto("users").values({ email }).returning("id").executeTakeFirstOrThrow();
 ```
 
-The [code generation guide](docs/codegen.md) covers Kysely, Effect SQL, Zod,
+The [code generation guide](docs/codegen.md) covers Kysely, Effect SQL, Zod, `@uncutsql/query`,
 [write limits](docs/codegen.md#write-limits), PostgreSQL driver settings and CI checks.
 
 ## Packages
@@ -313,6 +313,8 @@ The [code generation guide](docs/codegen.md) covers Kysely, Effect SQL, Zod,
 | [@uncutsql/generator-kysely](libs/generator-kysely/README.md)   | Generate Kysely `DB` interfaces.                                     |
 | [@uncutsql/generator-effect](libs/generator-effect/README.md)   | Generate Effect SQL model classes.                                   |
 | [@uncutsql/generator-zod](libs/generator-zod/README.md)         | Generate Zod schemas for rows and writes.                            |
+| [@uncutsql/query](libs/query/README.md)                         | Write typed queries and mutations over the graph of your schema.     |
+| [@uncutsql/generator-query](libs/generator-query/README.md)     | Generate the graph schema module of `@uncutsql/query`.               |
 | [@uncutsql/core](libs/core/README.md)                           | Build your own dialect, driver or generator.                         |
 | [@uncutsql/codec](libs/codec/README.md)                         | Write bidirectional parsers (the library the dialects are built on). |
 | [uncutsql](libs/uncutsql/README.md)                             | Reserve the name: its command runs `@uncutsql/cli` when installed.   |

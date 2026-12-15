@@ -521,7 +521,7 @@ for runs the same way.
   without a key, ...), its scenario on both databases; its generated module is
   `tests/generated/catalog.ts`.
 - `definitions.test.ts`: every `db.query` / `db.mutation` of `types.check.ts`, of the README and
-  of REFERENCE.md, read with the TypeScript parser: the ones the types refuse (`@ts-expect-error`,
+  of the documentation (`docs/*.md`), read with the TypeScript parser: the ones the types refuse (`@ts-expect-error`,
   a documentation line marked `✗`) the checker refuses, the others it accepts, and they run on
   SQLite and PostgreSQL in a rolled-back transaction with the same result. A documentation example
   writes for the main schema, or the catalog for the tables only it holds.

@@ -33,7 +33,7 @@ representations the project's mapper decides (its profile: `bigint` integers, `D
 branded keys), so it agrees with the project's other generators.
 
 Without the CLI, `graphSchemaFromSql` and `renderGraphSchemaModule` of `@uncutsql/query` derive
-the same module in a script (see [its reference](../query/REFERENCE.md#the-schema)).
+the same module in a script (see [the schema](../query/docs/schema.md)).
 
 ## Diagnostics
 

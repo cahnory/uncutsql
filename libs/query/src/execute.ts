@@ -52,7 +52,6 @@ export class GraphMissingError extends Data.TaggedError("GraphMissingError")<{
   readonly table: string;
 }> {}
 
-/** The database refused a statement. */
 /**
  * A constraint the database refused a write by, as far as it says: SQLite names the table and the
  * columns of a unique or NOT NULL constraint and the name of a CHECK, not those of a foreign key;
@@ -77,6 +76,7 @@ export interface Contention {
   readonly kind: "deadlock" | "locked" | "serialization";
 }
 
+/** The database refused a statement. */
 export class GraphExecutionError extends Data.TaggedError("GraphExecutionError")<{
   readonly cause: unknown;
   /** Set when another transaction was in the way: the transaction may be run again. */

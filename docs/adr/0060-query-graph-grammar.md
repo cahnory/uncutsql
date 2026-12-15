@@ -4,7 +4,7 @@
 first publication: what a definition is, where its rules live, what it compiles to, and the
 guarantees it gives on SQLite and PostgreSQL. The details, measurements and the list of what is
 left out are in [`libs/query/DEVELOPMENT.md`](../../libs/query/DEVELOPMENT.md); the grammar is in
-[`libs/query/REFERENCE.md`](../../libs/query/REFERENCE.md). Paths are relative to the repository
+[`libs/query/docs/`](../../libs/query/docs/README.md). Paths are relative to the repository
 root.
 
 ## Context

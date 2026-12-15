@@ -5,7 +5,7 @@
 // compile-only and runs nothing. A value it only declares (`byId`) is tried both ways. Mutations
 // run in a transaction that is rolled back, so each one sees the seeded database.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
@@ -150,7 +150,12 @@ const typeTests = definitionsOf(
  * The examples of the README and the reference: each block's `db` is a database of the main schema,
  * or of the catalog for the tables only it holds (`articles`, `documents`, ...).
  */
-const readme = ["README.md", "REFERENCE.md"].flatMap((name) =>
+const readme = [
+  "README.md",
+  ...readdirSync(new URL("../docs/", import.meta.url))
+    .filter((name) => name.endsWith(".md"))
+    .map((name) => `docs/${name}`),
+].flatMap((name) =>
   [
     ...readFileSync(new URL(`../${name}`, import.meta.url), "utf8").matchAll(
       /```ts\n([\s\S]*?)```/g,

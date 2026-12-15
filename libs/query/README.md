@@ -11,7 +11,7 @@ the one your SQL declares: no model to keep in sync.
 `database(schema)` takes the graph schema of your database: the tables, columns, keys and relations
 your SQL declares, as a generated TypeScript module (`graph-schema.ts` below). In an UncutSQL
 project, `uncutsql codegen` writes it beside your other generated code, from the same mapper: add
-the generator to your config ([the reference](REFERENCE.md#the-schema) shows how, and how to
+the generator to your config ([the schema](docs/schema.md) shows how, and how to
 derive it without the CLI).
 
 **1. Definitions, typed by that schema.** A definition is a value: write it in a module, next to
@@ -106,7 +106,7 @@ db.query({
 ```
 
 Pages go by `offset` or after the last row read (`after`), and a node can group its rows
-(`groupBy`, `having`): see [the reference](REFERENCE.md#reads).
+(`groupBy`, `having`): see [reads](docs/reads.md).
 
 ## Writes
 
@@ -139,7 +139,7 @@ db.mutation({
 
 A mutation runs in one transaction, with the rows it creates through its relations. Nested rows,
 upserts through a relation and the rows an update creates: see
-[the reference](REFERENCE.md#writes).
+[writes](docs/writes.md).
 
 ## Running
 
@@ -170,7 +170,7 @@ the same handle with Effects instead of Promises.
 
 ## Further
 
-- [REFERENCE.md](REFERENCE.md): the schema, reads, writes, errors, transactions, executors,
-  dialects and locks, in detail.
+- [The documentation](docs/README.md): the schema and its model, reads, writes, running
+  definitions, errors, transactions, executors, dialects and locks, in detail.
 - [DEVELOPMENT.md](DEVELOPMENT.md): the grammar, its rules, how it compiles, and what v1 leaves
   out.
