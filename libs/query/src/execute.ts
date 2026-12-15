@@ -87,10 +87,19 @@ export type Row = Readonly<Record<string, unknown>>;
  * under the same name every time, so a driver can prepare it once (PostgreSQL's named statements).
  */
 export interface StatementOptions {
+  /** Only the number of rows it changed is used: a driver may run it without reading rows. */
+  readonly changes?: boolean;
   readonly name?: string;
 }
 
+/** What a statement gave: its rows, and the number of rows it inserted, updated or deleted. */
+export interface Ran {
+  readonly changes: number;
+  readonly rows: readonly Row[];
+}
+
 export interface GraphExecutor<D extends SqlDialect = SqlDialect> {
+  /** Runs a statement and gives its rows. */
   readonly all: (
     sql: string,
     params: readonly unknown[],
@@ -99,6 +108,12 @@ export interface GraphExecutor<D extends SqlDialect = SqlDialect> {
   readonly dialect: D;
   /** Whether the current fiber is inside a transaction of this executor. */
   readonly inTransaction: Effect.Effect<boolean>;
+  /** Runs a statement and gives the number of rows it inserted, updated or deleted. */
+  readonly run: (
+    sql: string,
+    params: readonly unknown[],
+    options?: StatementOptions,
+  ) => Effect.Effect<number, GraphExecutionError>;
   /**
    * Runs `body` in a transaction: committed when it succeeds, rolled back when it fails or is
    * interrupted. What runs on this executor from the body's fibers takes part in it; inside another
@@ -247,8 +262,13 @@ const executionError = (sql: string) => (cause: unknown) => {
   });
 };
 
-/** Runs one statement. */
-type Run = GraphExecutor["all"];
+/** Runs one statement on a connection: what a driver's adapter gives `graphExecutor`. */
+export type GraphStatement = (
+  sql: string,
+  params: readonly unknown[],
+  options?: StatementOptions,
+) => Effect.Effect<Ran, GraphExecutionError>;
+type Run = GraphStatement;
 
 /**
  * Where the statements of a fiber go: outside a transaction, or inside one at `depth`. `turn` lets
@@ -334,8 +354,12 @@ const executorOf = <D extends SqlDialect>(
 ): GraphExecutor<D> => {
   const executor = {};
   const current = Effect.map(Levels, (levels) => levels.get(executor) ?? outside);
-  const all: Run = (sql, params, options) =>
+  const ran: Run = (sql, params, options) =>
     Effect.flatMap(current, (level) => taking(level.turn, level.statement(sql, params, options)));
+  const all: GraphExecutor["all"] = (sql, params, options) =>
+    Effect.map(ran(sql, params, options), ({ rows }) => rows);
+  const run: GraphExecutor["run"] = (sql, params, options) =>
+    Effect.map(ran(sql, params, { ...options, changes: true }), ({ changes }) => changes);
   const transaction = <A, E, R>(
     body: Effect.Effect<A, E, R>,
     options: Readonly<Record<string, unknown>> = {},
@@ -382,16 +406,17 @@ const executorOf = <D extends SqlDialect>(
       return nested ? taking(level.turn, open(level.statement)) : session(open);
     });
   const inTransaction = Effect.map(current, (level) => level.depth > 0);
-  return { all, dialect, inTransaction, transaction } as GraphExecutor<D>;
+  return { all, dialect, inTransaction, run, transaction } as GraphExecutor<D>;
 };
 
 /**
- * An executor from a function that runs one statement on one connection. Statements take turns:
- * one at a time on the connection, and while a transaction is open, only those of its fibers.
+ * An executor from a function that runs one statement on one connection and gives its rows and the
+ * number of rows it changed. Statements take turns: one at a time on the connection, and while a
+ * transaction is open, only those of its fibers.
  */
 export const graphExecutor = <D extends SqlDialect>(
   dialect: D,
-  statement: Run,
+  statement: GraphStatement,
 ): GraphExecutor<D> => {
   const turn = Semaphore.makeUnsafe(1);
   return executorOf(dialect, { depth: 0, statement, turn }, (use) =>
@@ -406,6 +431,7 @@ export const graphExecutor = <D extends SqlDialect>(
 export interface SqliteConnection {
   readonly prepare: (sql: string) => {
     readonly all: (...params: never[]) => unknown[];
+    readonly run: (...params: never[]) => { readonly changes: bigint | number };
     readonly setReadBigInts: (enabled: boolean) => void;
   };
 }
@@ -444,11 +470,14 @@ export const sqliteExecutor = (connection: SqliteConnection): GraphExecutor<"sql
     }
     return statement;
   };
-  return graphExecutor("sqlite", (sql, params) =>
+  return graphExecutor("sqlite", (sql, params, options) =>
     Effect.try({
       catch: executionError(sql),
-      try: () => {
+      try: (): Ran => {
         const statement = statementOf(sql);
+        if (options?.changes === true) {
+          return { changes: Number(statement.run(...(params as never[])).changes), rows: [] };
+        }
         const rows = statement.all(...(params as never[])) as Record<string, unknown>[];
         // The driver's rows are its own, fresh: their integers are made numbers in place.
         for (const row of rows) {
@@ -458,7 +487,7 @@ export const sqliteExecutor = (connection: SqliteConnection): GraphExecutor<"sql
             }
           }
         }
-        return rows;
+        return { changes: rows.length, rows };
       },
     }),
   );
@@ -470,7 +499,7 @@ export interface PostgresqlConnection {
     readonly name?: string;
     readonly text: string;
     readonly values: unknown[];
-  }) => Promise<{ readonly rows: unknown[] }>;
+  }) => Promise<{ readonly rowCount: number | null; readonly rows: unknown[] }>;
 }
 
 /** The statement names an executor gives `pg`, past which a new text runs unnamed. */
@@ -493,14 +522,14 @@ const postgresqlStatement =
     }
     return Effect.tryPromise({
       catch: executionError(sql),
-      try: async () =>
-        (
-          await connection.query({
-            ...(name === undefined ? {} : { name }),
-            text: sql,
-            values: [...params],
-          })
-        ).rows as Row[],
+      try: async (): Promise<Ran> => {
+        const result = await connection.query({
+          ...(name === undefined ? {} : { name }),
+          text: sql,
+          values: [...params],
+        });
+        return { changes: result.rowCount ?? 0, rows: result.rows as Row[] };
+      },
     });
   };
 
@@ -931,6 +960,27 @@ const runStatement = (
       );
 };
 
+/** Runs a statement whose rows are not read: the number of rows it changed. */
+const countStatement = (
+  { checked, executor, params }: Execution,
+  statement: Statement & { readonly name?: string },
+) => {
+  const problem = unbound(statement.slots, params, checked.params);
+  return problem === undefined
+    ? executor.run(
+        statement.sql,
+        bind(executor.dialect, statement.slots, params, checked.params),
+        statement.name === undefined ? undefined : { name: statement.name },
+      )
+    : Effect.fail(
+        new GraphExecutionError({
+          cause: undefined,
+          message: `uncutsql bug: ${problem}`,
+          sql: statement.sql,
+        }),
+      );
+};
+
 /**
  * The name of a definition's statement: a hash of its text (FNV-1a, two seeds), so one text has
  * one name in every client. Only a definition's statement is named: a statement built at runtime
@@ -1132,7 +1182,12 @@ export const runMutation = (
         return yield* Effect.fail(missingError(mutation.table, ""));
       }
       if (mutation.select === undefined) {
-        return written.count;
+        // What it wrote through its relations, where its definition writes it.
+        return written.counts === undefined
+          ? written.count
+          : mutation.kind === "update"
+            ? { count: written.count, set: written.counts }
+            : { count: written.count, values: written.counts };
       }
       if (mutation.kind === "delete") {
         return single ? (written.rows[0] ?? null) : written.rows;
@@ -1164,6 +1219,8 @@ export const runMutation = (
 
 interface Written {
   readonly count: number;
+  /** What it wrote through its relations, when it writes through some. */
+  readonly counts?: Counts;
   /** The rows of a create or an update as the database returned them (undefined: not created). */
   readonly returned: readonly (Row | undefined)[];
   /** The decoded `select` of a delete. */
@@ -1191,6 +1248,7 @@ const write = (
           return { count, returned: [], rows: [] };
         }
         const returned: (Row | undefined)[] = [];
+        const counts = rowsCountsOf(rows);
         for (const row of rows) {
           const scope = checker.creatingScope(mutation.table, null, "");
           returned.push(
@@ -1204,14 +1262,21 @@ const write = (
               [],
               mutation.onConflict,
               returningOf(checker, mutation, plan.direct, targetOf(checked, mutation)),
+              counts,
             ),
           );
         }
-        return { count: returned.filter((row) => row !== undefined).length, returned, rows: [] };
+        return {
+          count: returned.filter((row) => row !== undefined).length,
+          ...(counts === undefined ? {} : { counts }),
+          returned,
+          rows: [],
+        };
       }
       case "update": {
         const { env, scope, statement } = plan.updated!;
         const returned = yield* runStatement(execution, statement);
+        const counts = countsOf(mutation.children);
         yield* writeRelations(
           execution,
           checker,
@@ -1220,8 +1285,14 @@ const write = (
           scope,
           undefined,
           returned.map((row) => ({ env, row })),
+          counts,
         );
-        return { count: returned.length, returned, rows: [] };
+        return {
+          count: returned.length,
+          ...(counts === undefined ? {} : { counts }),
+          returned,
+          rows: [],
+        };
       }
       case "delete": {
         const deleted = yield* runStatement(execution, plan.deleted!);
@@ -1601,6 +1672,8 @@ const createRow = (
   conflict: Conflict | undefined,
   /** What the root row's RETURNING also gives (see `write`). */
   returning: ((c: Compiler, nested: boolean) => string) | undefined,
+  /** What its relations write is counted in. */
+  counts: Counts | undefined,
 ): Effect.Effect<Row | undefined, GraphExecutionError> =>
   Effect.gen(function* () {
     const { checked, executor } = execution;
@@ -1624,7 +1697,11 @@ const createRow = (
         [],
         created.onConflict,
         undefined,
+        belowOf(counts?.[name], "create"),
       );
+      if (referred !== undefined) {
+        bump(counts?.[name], "create", 1);
+      }
       for (const [local, remote] of relation.on) {
         fills.push([local, referred?.[remote] ?? null]);
       }
@@ -1650,11 +1727,113 @@ const createRow = (
     if (created === undefined) {
       return undefined;
     }
-    yield* writeRelations(execution, checker, row.children, table, scope, undefined, [
-      { env, row: created },
-    ]);
+    yield* writeRelations(
+      execution,
+      checker,
+      row.children,
+      table,
+      scope,
+      undefined,
+      [{ env, row: created }],
+      counts,
+    );
     return created;
   });
+
+/**
+ * What a mutation wrote through its relations, where its definition writes it: per relation, per
+ * operation, the rows it wrote, or `{ count, set }` / `{ count, values }` for an operation that
+ * writes through relations itself. Built with every operation at 0, then counted as they run.
+ */
+type Counts = Record<string, Record<string, Count>>;
+type Count = number | { count: number; set?: Counts; values?: Counts };
+
+/** The counts of the relations of a row, or `undefined` when it writes through none. */
+const countsOf = (children: Readonly<Record<string, Nested>>): Counts | undefined => {
+  const counts: Counts = {};
+  for (const [name, nested] of Object.entries(children)) {
+    const operations: Record<string, Count> = {};
+    if (nested.delete !== undefined) {
+      operations["delete"] = 0;
+    }
+    if (nested.update !== undefined) {
+      const set = countsOf(nested.update.children);
+      operations["update"] = set === undefined ? 0 : { count: 0, set };
+    }
+    if (nested.disconnect !== undefined) {
+      operations["disconnect"] = 0;
+    }
+    if (nested.connect !== undefined) {
+      operations["connect"] = 0;
+    }
+    if (nested.create !== undefined) {
+      const values = rowsCountsOf(nested.create.rows);
+      operations["create"] = values === undefined ? 0 : { count: 0, values };
+    }
+    if (Object.keys(operations).length > 0) {
+      counts[name] = operations;
+    }
+  }
+  return Object.keys(counts).length === 0 ? undefined : counts;
+};
+
+/** The counts of rows created together: what any of them writes through its relations. */
+const rowsCountsOf = (rows: readonly CreateRow[]): Counts | undefined =>
+  rows
+    .map((row) => countsOf(row.children))
+    .reduce<Counts | undefined>((merged, counts) => mergeCounts(merged, counts), undefined);
+
+const mergeCounts = (a: Counts | undefined, b: Counts | undefined): Counts | undefined => {
+  if (a === undefined || b === undefined) {
+    return a ?? b;
+  }
+  const merged: Counts = { ...a };
+  for (const [name, operations] of Object.entries(b)) {
+    const into: Record<string, Count> = { ...merged[name] };
+    for (const [operation, count] of Object.entries(operations)) {
+      into[operation] = mergeCount(into[operation], count);
+    }
+    merged[name] = into;
+  }
+  return merged;
+};
+
+const mergeCount = (a: Count | undefined, b: Count): Count => {
+  if (typeof b === "number" && (a === undefined || typeof a === "number")) {
+    return 0;
+  }
+  const set = mergeCounts(countsIn(a, "set"), countsIn(b, "set"));
+  const values = mergeCounts(countsIn(a, "values"), countsIn(b, "values"));
+  return {
+    count: 0,
+    ...(set === undefined ? {} : { set }),
+    ...(values === undefined ? {} : { values }),
+  };
+};
+
+/** What a count writes through relations itself, via `set` or `values`. */
+const countsIn = (count: Count | undefined, via: "set" | "values"): Counts | undefined =>
+  count === undefined || typeof count === "number" ? undefined : count[via];
+
+/** Adds `rows` to the count of an operation. */
+const bump = (operations: Record<string, Count> | undefined, operation: string, rows: number) => {
+  const count = operations?.[operation];
+  if (operations === undefined || count === undefined) {
+    return;
+  }
+  if (typeof count === "number") {
+    operations[operation] = count + rows;
+  } else {
+    count.count += rows;
+  }
+};
+
+/** The counts of what an operation writes through relations itself. */
+const belowOf = (
+  operations: Record<string, Count> | undefined,
+  operation: string,
+  via: "set" | "values" = "values",
+): Counts | undefined => countsIn(operations?.[operation], via);
 
 /**
  * A row just written, and what reads the rows above it (`../..`, ...): the env its own relations
@@ -1691,6 +1870,8 @@ const writeRelations = (
   scope: Scope,
   up: Up | undefined,
   rows: readonly WrittenRow[],
+  /** What they write is counted in. */
+  counts: Counts | undefined,
 ): Effect.Effect<void, GraphExecutionError> =>
   Effect.gen(function* () {
     for (const [name, nested] of Object.entries(children)) {
@@ -1699,19 +1880,23 @@ const writeRelations = (
       if (relation.foreignKey === "local" || rows.length === 0) {
         continue;
       }
-      const related = (compile: (c: Compiler, related: Related) => Statement) =>
-        writeRelated(execution, checker, scope, up, name, relation, rows, compile);
+      const operations = counts?.[name];
+      const related = (
+        mode: "count" | "rows",
+        compile: (c: Compiler, related: Related) => Statement,
+      ) => writeRelated(execution, checker, scope, up, name, relation, rows, mode, compile);
       if (nested.delete !== undefined) {
-        yield* related((c, at) =>
+        const { count } = yield* related("count", (c, at) =>
           at.statement(
             `DELETE FROM ${c.table(relation.table)} WHERE ${at.match}${at.where(nested.delete!.where)}`,
           ),
         );
+        bump(operations, "delete", count);
       }
       const update = nested.update;
       if (update !== undefined) {
         const deeper = Object.keys(update.children).length > 0;
-        const updated = yield* related((c, at) => {
+        const { count, rows: updated } = yield* related(deeper ? "rows" : "count", (c, at) => {
           const set = Object.entries(update.set).map(
             ([column, expr]) => `${quote(column)} = ${at.value(expr)}`,
           );
@@ -1719,9 +1904,10 @@ const writeRelations = (
           return at.statement(
             set.length === 0
               ? `SELECT ${at.alias}.* FROM ${c.table(relation.table)} WHERE ${at.match}${at.where(update.where)}`
-              : `UPDATE ${c.table(relation.table)} SET ${set.join(", ")} WHERE ${at.match}${at.where(update.where)} RETURNING ${deeper ? "*" : "1 AS written"}`,
+              : `UPDATE ${c.table(relation.table)} SET ${set.join(", ")} WHERE ${at.match}${at.where(update.where)}${deeper ? " RETURNING *" : ""}`,
           );
         });
+        bump(operations, "update", count);
         if (deeper) {
           // Each updated row reads the row it belongs to, and the rows above that one.
           const locals = relation.on.map(([local]) => local);
@@ -1745,16 +1931,18 @@ const writeRelations = (
             checker.relatedScope(scope, name, relation.table, "set"),
             { relation, scope, up },
             below,
+            belowOf(operations, "update", "set"),
           );
         }
       }
       if (nested.disconnect !== undefined) {
         const where = nested.disconnect.where;
-        yield* related((c, at) =>
+        const { count } = yield* related("count", (c, at) =>
           at.statement(
             `UPDATE ${c.table(relation.table)} SET ${relation.on.map(([, remote]) => `${quote(remote)} = NULL`).join(", ")} WHERE ${at.match}${at.where(where)}`,
           ),
         );
+        bump(operations, "disconnect", count);
       }
       if (nested.connect?.where !== undefined) {
         const where = nested.connect.where;
@@ -1766,14 +1954,23 @@ const writeRelations = (
           const connectEnv: Env = new Map(env)
             .set(scope.id, { row })
             .set(read.id, { alias: child });
-          const set = relation.on.map(
-            ([local, remote]) =>
-              `${quote(remote)} = ${c.slot({ kind: "value", value: row[local] ?? null })}`,
-          );
-          yield* runStatement(
-            execution,
-            c.finish(
-              `UPDATE ${c.table(relation.table)} SET ${set.join(", ")} WHERE ${c.expr(where, read, connectEnv)}`,
+          const key = (local: string) => c.slot({ kind: "value", value: row[local] ?? null });
+          const set = relation.on.map(([local, remote]) => `${quote(remote)} = ${key(local)}`);
+          // The rows already connected to it are neither written again nor counted.
+          const other = relation.on
+            .map(
+              ([local, remote]) =>
+                `${child}.${quote(remote)} ${executor.dialect === "sqlite" ? "IS NOT" : "IS DISTINCT FROM"} ${key(local)}`,
+            )
+            .join(" OR ");
+          bump(
+            operations,
+            "connect",
+            yield* countStatement(
+              execution,
+              c.finish(
+                `UPDATE ${c.table(relation.table)} SET ${set.join(", ")} WHERE (${c.expr(where, read, connectEnv)}) AND (${other})`,
+              ),
             ),
           );
         }
@@ -1786,7 +1983,7 @@ const writeRelations = (
             ([local, remote]) => [remote, row[local] ?? null] as const,
           );
           for (const child of created.rows) {
-            yield* createRow(
+            const inserted = yield* createRow(
               execution,
               checker,
               child,
@@ -1796,7 +1993,11 @@ const writeRelations = (
               childFilled,
               created.onConflict,
               undefined,
+              belowOf(operations, "create", "values"),
             );
+            if (inserted !== undefined) {
+              bump(operations, "create", 1);
+            }
           }
         }
       }
@@ -1834,8 +2035,10 @@ const writeRelated = (
   name: string,
   relation: GraphRelation,
   rows: readonly WrittenRow[],
+  /** `count`: only the number of rows changed is used; `rows`: the rows it returns too. */
+  mode: "count" | "rows",
   compile: (c: Compiler, related: Related) => Statement,
-): Effect.Effect<Row[], GraphExecutionError> =>
+): Effect.Effect<{ readonly count: number; readonly rows: Row[] }, GraphExecutionError> =>
   Effect.gen(function* () {
     const { checked, executor } = execution;
     const child = quote(checked.schema.tables[relation.table]?.name ?? relation.table);
@@ -1873,6 +2076,7 @@ const writeRelated = (
     // The statement's own placeholders (its set, its where) take part of the limit.
     const size = Math.max(1, Math.min(1000, Math.floor(MAX_SLOTS / 2 / relation.on.length)));
     const written: Row[] = [];
+    let count = 0;
     for (let start = 0; start < rows.length; start += size) {
       const chunk = rows.slice(start, start + size);
       const c = new Compiler(checker, executor.dialect, checked.params, checked.targets);
@@ -1922,9 +2126,13 @@ const writeRelated = (
           return ` AND EXISTS (SELECT 1 FROM ${from} WHERE ${on} AND (${sql}))`;
         },
       });
-      written.push(...(yield* runStatement(execution, statement)));
+      if (mode === "count") {
+        count += yield* countStatement(execution, statement);
+      } else {
+        written.push(...(yield* runStatement(execution, statement)));
+      }
     }
-    return written;
+    return { count: mode === "count" ? count : written.length, rows: written };
   });
 
 // ---------------------------------------------------------------------------

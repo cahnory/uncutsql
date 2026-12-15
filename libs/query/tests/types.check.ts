@@ -324,7 +324,13 @@ assertType<
     { after: number; banned: number; postId: number; prefix: string }
   >
 >();
-assertType<Equal<ResultOf<typeof moderate>, number>>();
+// Without select: the rows each operation wrote, where the definition writes it.
+assertType<
+  Equal<
+    ResultOf<typeof moderate>,
+    { count: number; set: { comments: { delete: number; update: number } } }
+  >
+>();
 // It may write through its relations only: its rows are read, not updated.
 const comment = db.mutation({
   set: { comments: { create: [{ message: { param: "message" }, user_id: "../user_id" }] } },
@@ -332,6 +338,9 @@ const comment = db.mutation({
   where: { eq: ["id", { param: "postId" }] },
 });
 assertType<Equal<ParamsOf<typeof comment>, { message: string; postId: number }>>();
+assertType<
+  Equal<ResultOf<typeof comment>, { count: number; set: { comments: { create: number } } }>
+>();
 // `../..` reads the row above the one they belong to: the user of the post of the comments.
 const signComments = db.mutation({
   set: {
@@ -352,6 +361,46 @@ const signComments = db.mutation({
   where: { eq: ["id", { param: "userId" }] },
 });
 assertType<Equal<ParamsOf<typeof signComments>, { separator: string; userId: number }>>();
+assertType<
+  Equal<
+    ResultOf<typeof signComments>,
+    {
+      count: number;
+      set: { posts: { update: { count: number; set: { comments: { update: number } } } } };
+    }
+  >
+>();
+// A create: under values, with what its rows write through their own relations.
+const thread = db.mutation({
+  create: "posts",
+  values: {
+    comments: {
+      create: [
+        {
+          comments: {
+            create: [{ message: { value: "reply" }, post_id: "../post_id", user_id: 2 }],
+          },
+          message: { value: "question" },
+          user_id: 1,
+        },
+        { message: { value: "note" }, user_id: 1 },
+      ],
+    },
+    content: { value: "thread" },
+    user_id: 1,
+  },
+});
+assertType<
+  Equal<
+    ResultOf<typeof thread>,
+    {
+      count: number;
+      values: { comments: { create: { count: number; values: { comments: { create: number } } } } };
+    }
+  >
+>();
+// No relation written through: the number of rows, as before.
+assertType<Equal<ResultOf<typeof likeAll>, { likes: number }[]>>();
 db.mutation({
   set: {
     posts: {

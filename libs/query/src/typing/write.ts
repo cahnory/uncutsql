@@ -628,8 +628,50 @@ type RowsOrRow<DB extends GraphSchema, M, TName extends string, Row> = M extends
  * null when their `where` fixes a key.
  */
 export type MutationResult<DB extends GraphSchema, M> =
-  | (M extends { select: infer Sel } ? (undefined extends Sel ? number : never) : never)
+  | (M extends { select: infer Sel }
+      ? undefined extends Sel
+        ? WriteCounts<Defined<M>>
+        : never
+      : never)
   | ResultOfWrite<DB, Defined<M>>;
+
+/**
+ * Without `select`: the rows written, or, when it writes through relations, `{ count, set }` /
+ * `{ count, values }` with the rows each operation wrote where the definition writes it (see
+ * Counts in execute.ts).
+ */
+type WriteCounts<M> = M extends { set: infer Set; update: string }
+  ? Counted<Set, "set">
+  : M extends { create: string; values: infer V }
+    ? Counted<RowsOf<V>, "values">
+    : number;
+
+type RowsOf<V> = V extends readonly (infer R)[] ? R : V;
+/** The keys of any member of a union (`keyof` of a union keeps the common ones only). */
+type AllKeys<U> = U extends unknown ? keyof U : never;
+type At<U, K> = U extends unknown ? (K extends keyof U ? U[K] : never) : never;
+
+/** The relations rows write through (any of them), and what each operation counts. */
+type RelationCounts<Row> = {
+  [K in AllKeys<Row> as true extends IsRelationWrite<At<Row, K>> ? K : never]: OperationCounts<
+    At<Row, K>
+  >;
+};
+
+type OperationCounts<X> = {
+  [O in Exclude<AllKeys<X>, "onConflict"> & RelationKey]: O extends "update"
+    ? Counted<At<At<X, "update">, "set">, "set">
+    : O extends "create"
+      ? Counted<RowsOf<At<X, "create">>, "values">
+      : number;
+};
+
+/** A number, or `{ count, set }` / `{ count, values }` when it writes through relations itself. */
+type Counted<Row, Via extends "set" | "values"> = [keyof RelationCounts<Row>] extends [never]
+  ? number
+  : Via extends "set"
+    ? { count: number; set: RelationCounts<Row> }
+    : { count: number; values: RelationCounts<Row> };
 
 type ResultOfWrite<DB extends GraphSchema, M> = M extends { select: unknown }
   ? M extends { create: infer TName extends string }
@@ -645,4 +687,4 @@ type ResultOfWrite<DB extends GraphSchema, M> = M extends { select: unknown }
       : M extends { delete: infer TName extends string }
         ? RowsOrRow<DB, M, TName, RowResult<DB, M, TName, "returning">>
         : never
-  : number;
+  : WriteCounts<M>;

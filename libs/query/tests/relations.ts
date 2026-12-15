@@ -43,7 +43,7 @@ export const relations = async (executor: GraphExecutor, schema: GraphSchema): P
   // The seed: post 1 by Ada has comments 1 (Ada) and 2 (Bob, a reply to 1); post 2 by Bob has 3 (Ada).
 
   // An update of the related rows a where keeps, with a param; the other rows stay as they were.
-  assert.equal(
+  assert.deepEqual(
     await write(
       {
         set: {
@@ -60,7 +60,8 @@ export const relations = async (executor: GraphExecutor, schema: GraphSchema): P
       },
       { message: "edited", userId: 2 },
     ),
-    1,
+    // Without select: the rows it wrote, where the definition writes them.
+    { count: 1, set: { comments: { update: 1 } } },
   );
   assert.deepEqual(
     (await comments()).map(({ message }) => message),
@@ -68,29 +69,36 @@ export const relations = async (executor: GraphExecutor, schema: GraphSchema): P
   );
 
   // `..` reads the row they belong to, as updated, in set and in where; without where, all of them.
-  await write({
-    set: {
-      comments: {
-        update: { set: { message: { concat: ["../content", { value: ": " }, "message"] } } },
+  assert.deepEqual(
+    await write({
+      set: {
+        comments: {
+          update: { set: { message: { concat: ["../content", { value: ": " }, "message"] } } },
+        },
+        content: { value: "Hi" },
       },
-      content: { value: "Hi" },
-    },
-    update: "posts",
-    where: { eq: ["id", 1] },
-  });
+      update: "posts",
+      where: { eq: ["id", 1] },
+    }),
+    { count: 1, set: { comments: { update: 2 } } },
+  );
   assert.deepEqual(
     (await comments()).map(({ message }) => message),
     ["Hi: first", "Hi: edited", "nice"],
   );
-  // A where that fixes no key: the related rows of each updated row, in one statement.
-  await write({
-    set: {
-      comments: { delete: { where: { neq: ["user_id", "../user_id"] } } },
-      likes: { add: ["likes", 1] },
-    },
-    update: "posts",
-    where: { gt: ["likes", 0] },
-  });
+  // A where that fixes no key: the related rows of each updated row, in one statement; the counts
+  // are totals over them.
+  assert.deepEqual(
+    await write({
+      set: {
+        comments: { delete: { where: { neq: ["user_id", "../user_id"] } } },
+        likes: { add: ["likes", 1] },
+      },
+      update: "posts",
+      where: { gt: ["likes", 0] },
+    }),
+    { count: 2, set: { comments: { delete: 2 } } },
+  );
   // Bob's comment on Ada's post, Ada's comment on Bob's post.
   assert.deepEqual(
     (await comments()).map(({ id }) => id),
@@ -98,30 +106,36 @@ export const relations = async (executor: GraphExecutor, schema: GraphSchema): P
   );
 
   // delete, then update, then create: the row created is not updated, the deleted one is gone.
-  await write({
-    set: {
-      comments: {
-        create: [{ message: { value: "new" }, user_id: 2 }],
-        delete: { where: { eq: ["id", 1] } },
-        update: { set: { message: { value: "updated" } } },
+  assert.deepEqual(
+    await write({
+      set: {
+        comments: {
+          create: [{ message: { value: "new" }, user_id: 2 }],
+          delete: { where: { eq: ["id", 1] } },
+          update: { set: { message: { value: "updated" } } },
+        },
+        likes: 0,
       },
-      likes: 0,
-    },
-    update: "posts",
-    where: { eq: ["id", 2] },
-  });
-  await write({
-    set: {
-      comments: {
-        create: [{ message: { value: "second" }, user_id: 1 }],
-        delete: { where: true },
-        update: { set: { message: { value: "updated" } } },
+      update: "posts",
+      where: { eq: ["id", 2] },
+    }),
+    { count: 1, set: { comments: { create: 1, delete: 0, update: 0 } } },
+  );
+  assert.deepEqual(
+    await write({
+      set: {
+        comments: {
+          create: [{ message: { value: "second" }, user_id: 1 }],
+          delete: { where: true },
+          update: { set: { message: { value: "updated" } } },
+        },
+        likes: 0,
       },
-      likes: 0,
-    },
-    update: "posts",
-    where: { eq: ["id", 1] },
-  });
+      update: "posts",
+      where: { eq: ["id", 1] },
+    }),
+    { count: 1, set: { comments: { create: 1, delete: 1, update: 0 } } },
+  );
   assert.deepEqual(
     (await comments()).map(({ message, post }) => [post, message]),
     [
@@ -132,24 +146,30 @@ export const relations = async (executor: GraphExecutor, schema: GraphSchema): P
 
   // Two levels: a user's posts, and the comments of those posts; a row created under an updated
   // one reads it with `..`.
-  await write({
-    set: {
-      nickname: { value: "ada" },
-      posts: {
-        update: {
-          set: {
-            comments: {
-              create: [{ message: { concat: [{ value: "on " }, "../content"] }, user_id: 2 }],
-              update: { set: { message: { concat: ["message", { value: "!" }] } } },
+  assert.deepEqual(
+    await write({
+      set: {
+        nickname: { value: "ada" },
+        posts: {
+          update: {
+            set: {
+              comments: {
+                create: [{ message: { concat: [{ value: "on " }, "../content"] }, user_id: 2 }],
+                update: { set: { message: { concat: ["message", { value: "!" }] } } },
+              },
+              likes: 5,
             },
-            likes: 5,
           },
         },
       },
+      update: "users",
+      where: { eq: ["id", 1] },
+    }),
+    {
+      count: 1,
+      set: { posts: { update: { count: 1, set: { comments: { create: 1, update: 1 } } } } },
     },
-    update: "users",
-    where: { eq: ["id", 1] },
-  });
+  );
   assert.deepEqual(
     (await comments()).map(({ message, post }) => [post, message]),
     [
@@ -185,7 +205,7 @@ export const relations = async (executor: GraphExecutor, schema: GraphSchema): P
   assert.equal((Cause.squash(exit.cause) as { _tag: string })._tag, "GraphMissingError");
   // Through a related row that writes through its own relations only: Bob's posts, then their
   // comments by Bob.
-  assert.equal(
+  assert.deepEqual(
     await write({
       set: {
         posts: {
@@ -195,7 +215,7 @@ export const relations = async (executor: GraphExecutor, schema: GraphSchema): P
       update: "users",
       where: { eq: ["id", 2] },
     }),
-    1,
+    { count: 1, set: { posts: { update: { count: 1, set: { comments: { delete: 1 } } } } } },
   );
   assert.deepEqual(
     (await comments()).map(({ message, post }) => [post, message]),
@@ -210,6 +230,21 @@ export const relations = async (executor: GraphExecutor, schema: GraphSchema): P
   // the foreign key of related rows back to NULL. Comments 5, 6 and 7 become replies to 5, then 6
   // (by Bob) is taken back.
   const [first, ...others] = (await comments()).map(({ id }) => id);
+  const adopt = (replies: readonly number[]) =>
+    write(
+      {
+        set: {
+          comments: { connect: { where: { in: ["id", { param: "replies" }] } } },
+          message: { value: "root" },
+        },
+        update: "comments",
+        where: { eq: ["id", { param: "id" }] },
+      },
+      { id: first, replies },
+    );
+  assert.deepEqual(await adopt(others), { count: 1, set: { comments: { connect: 2 } } });
+  // The rows already connected to it are neither written again nor counted.
+  assert.deepEqual(await adopt(others), { count: 1, set: { comments: { connect: 0 } } });
   await write(
     {
       set: {
@@ -225,7 +260,7 @@ export const relations = async (executor: GraphExecutor, schema: GraphSchema): P
     (await comments()).map(({ parent }) => parent),
     [null, first, first],
   );
-  await write(
+  const unlinked = await write(
     {
       set: {
         comments: { disconnect: { where: { eq: ["user_id", 2] } } },
@@ -236,6 +271,7 @@ export const relations = async (executor: GraphExecutor, schema: GraphSchema): P
     },
     { id: first },
   );
+  assert.deepEqual(unlinked, { count: 1, set: { comments: { disconnect: 1 } } });
   assert.deepEqual(
     (await comments()).map(({ parent }) => parent),
     [null, null, first],
@@ -261,37 +297,43 @@ export const relations = async (executor: GraphExecutor, schema: GraphSchema): P
 
   // `../..` reads the row above the one they belong to, as updated: in a value, in a where, and
   // in a row created under an updated one. Ada's posts are 1 and the one just created.
-  await write({
-    set: {
-      posts: {
-        update: {
-          set: {
-            comments: {
-              update: {
-                set: { message: { concat: ["../../first_name", { value: ": " }, "message"] } },
+  assert.deepEqual(
+    await write({
+      set: {
+        posts: {
+          update: {
+            set: {
+              comments: {
+                update: {
+                  set: { message: { concat: ["../../first_name", { value: ": " }, "message"] } },
+                },
               },
             },
           },
         },
       },
-    },
-    update: "users",
-    where: { eq: ["id", 1] },
-  });
+      update: "users",
+      where: { eq: ["id", 1] },
+    }),
+    { count: 1, set: { posts: { update: { count: 2, set: { comments: { update: 3 } } } } } },
+  );
   assert.deepEqual(
     (await comments()).map(({ message }) => message),
     ["Ada: root", "Ada: on Hi", "Ada: added"],
   );
   // The comments each post's author wrote on it, on every user's posts.
-  await write({
-    set: {
-      posts: {
-        update: { set: { comments: { delete: { where: { eq: ["user_id", "../../id"] } } } } },
+  assert.deepEqual(
+    await write({
+      set: {
+        posts: {
+          update: { set: { comments: { delete: { where: { eq: ["user_id", "../../id"] } } } } },
+        },
       },
-    },
-    update: "users",
-    where: true,
-  });
+      update: "users",
+      where: true,
+    }),
+    { count: 2, set: { posts: { update: { count: 3, set: { comments: { delete: 2 } } } } } },
+  );
   await write({
     set: {
       posts: {
@@ -318,5 +360,31 @@ export const relations = async (executor: GraphExecutor, schema: GraphSchema): P
       ["Ada: on Hi", 1, 2],
       ["for Bob", 2, 2],
     ],
+  );
+
+  // A create counts what its rows write through their relations, under values.
+  assert.deepEqual(
+    await write({
+      create: "posts",
+      values: {
+        comments: {
+          create: [
+            {
+              comments: {
+                create: [{ message: { value: "reply" }, post_id: "../post_id", user_id: 2 }],
+              },
+              message: { value: "question" },
+              user_id: 1,
+            },
+          ],
+        },
+        content: { value: "thread" },
+        user_id: 1,
+      },
+    }),
+    {
+      count: 1,
+      values: { comments: { create: { count: 1, values: { comments: { create: 1 } } } } },
+    },
   );
 };

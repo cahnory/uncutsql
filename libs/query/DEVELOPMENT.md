@@ -174,9 +174,22 @@ SQLite and PostgreSQL.
   relations, reads its rows (`SELECT t.*`, not named: a `*`) instead of updating them: no
   `UPDATE`, so no update trigger, no row version, no lock (`lock` is for that). Its result is the
   number of rows found, or their `select` read back; `onMissing` counts them. The rows found are
-  needed for that count, so the `SELECT` stays even when the where fixes a key: a result per
-  operation (the number of rows each one wrote) would let it go. A related row that writes through
-  its own relations only is read the same way.
+  needed for that count, so the `SELECT` stays even when the where fixes a key. A related row that
+  writes through its own relations only is read the same way.
+- **Counts per operation.** Without `select`, a mutation that writes through relations gives `{
+  count, set }` (an update) or `{ count, values }` (a create): the paths of its definition, each
+  operation's number where it is written, `{ count, set }` / `{ count, values }` again for an
+  operation that writes through relations itself. Relations live under `set` / `values`, beside
+  `count`: a relation named `count` (or after its own table, `users.users`) cannot clash. The
+  object is built from the definition, every operation at 0 (`countsOf`; a list's rows merged),
+  then counted as the statements run: totals over the rows above, not one per row. A statement
+  whose rows are not read runs with `executor.run`, which gives the number of rows it changed
+  (node:sqlite `run().changes`, pg `rowCount`), so a delete of 100,000 rows sends no row back;
+  one whose rows are read (`RETURNING *` for the level below) counts them. `connect` skips the rows
+  already connected (`IS DISTINCT FROM` the key, `IS NOT` on SQLite): not written again, not
+  counted. `create` counts the rows an upsert returns, created or taken (SQLite cannot tell them
+  apart). Cascades are the database's, not counted. With `select`, no counts: the select opts out
+  of the default result.
 - An optional key written `undefined` is absent, in the checker and in the types. A key whose type
   may be `undefined` is validated for the rest of its type, and the result types take both cases:
   a `where` that may be absent fixes no key, a `select` that may be absent adds `number`, and the

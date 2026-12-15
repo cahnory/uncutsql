@@ -279,7 +279,7 @@ which runs first. Through a `one` relation whose key the row holds, connecting i
 foreign key.
 
 An update may write through its relations only: its rows are then read, not updated (no
-`UPDATE`, no update trigger), and its result is the number of rows found, or their `select`.
+`UPDATE`, no update trigger), and its result counts the rows found, or gives their `select`.
 `onMissing: "fail"` fails when there is none:
 
 ```ts
@@ -295,7 +295,33 @@ db.mutation({
 
 With a `select`, an update or a delete whose `where` fixes a key (`eq` on each of its columns) gives
 that row, or `null` when none matched; any other gives a list. Without `select`, a mutation gives
-the number of rows written.
+the number of rows written. One that writes through relations gives, beside that number, what each
+operation wrote, where its definition writes it: under `set` for an update, under `values` for a
+create.
+
+```ts
+db.mutation({
+  update: "posts",
+  where: { gt: ["likes", 100] },
+  set: {
+    likes: 0,
+    comments: {
+      delete: { where: { eq: ["user_id", { param: "banned" }] } },
+      create: [{ message: { value: "cleaned up" }, user_id: "../user_id" }],
+    },
+  },
+});
+// { count: 3, set: { comments: { delete: 7, create: 3 } } }
+```
+
+A number is the total over all the rows written above it. An operation that writes through
+relations itself gives `{ count, set }` (an `update` of related rows) or `{ count, values }` (a
+`create` whose rows have nested rows) at its place, so a relation named `count` is never mistaken
+for the count. `create` counts the rows created or taken through `onConflict` (an upsert; `DO
+NOTHING` takes none), `connect` the rows not yet connected to the row, `update` of related rows that
+write through relations only the rows found. The rows a foreign key's `ON DELETE CASCADE` removes
+with a deleted row are the database's, not counted. With `select`, the result is the select's rows,
+without counts.
 
 `onMissing: "fail"` on an update or a delete fails the run with a `GraphMissingError` when no row
 matched, and rolls back the transaction it runs in: the row is then never `null`.
@@ -431,8 +457,10 @@ An executor is one connection: `sqliteExecutor` with a `node:sqlite` database, `
 with a `pg` client. What runs outside its transaction waits for it to end, so it never reads its
 writes before the commit. `postgresqlPoolExecutor(pool)` takes a `pg` pool instead: each
 transaction holds a client of its own until it ends, and what runs outside it runs beside it on
-other clients. `graphExecutor(dialect, statement)` adapts any other driver as one connection; it
-must return integers exactly (a bigint, or a string, beyond 2^53), as `sqliteExecutor` and `pg` do.
+other clients. `graphExecutor(dialect, statement)` adapts any other driver as one connection: the
+statement gives `{ rows, changes }`, its rows and the number of rows it inserted, updated or
+deleted (`changes: true` in its options says only that number is used). It must return integers
+exactly (a bigint, or a string, beyond 2^53), as `sqliteExecutor` and `pg` do.
 
 A definition is compiled the first time it runs on an executor of a dialect, not for each of its
 targets ahead of time, and its statement is prepared once per connection:

@@ -62,7 +62,11 @@ test("tables of one name in two PostgreSQL namespaces", { skip: server.skip }, (
       },
     });
     assert.deepEqual(create.issues, []);
-    assert.equal(await Effect.runPromise(runMutation(executor, create, {})), 1);
+    // The relation `users` of `public.users` counts under values, beside the row's own count.
+    assert.deepEqual(await Effect.runPromise(runMutation(executor, create, {})), {
+      count: 1,
+      values: { users: { create: 1 } },
+    });
     const query = checkQuery(schema, {
       log: {
         from: "audit.users",
