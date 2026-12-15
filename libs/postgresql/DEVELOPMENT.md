@@ -3491,6 +3491,12 @@ ADR 0056 Decisions 4.3, 4.4 and 5.4, on the machinery of "Inheritance" (Reads, W
 
 **Breaking changes:** `ExtractDefinitions` gains `domainChecks`, `domainDefaults` and `collations`; the canonical model gains `collations` and `domains`.
 
+### Types and typed tables: driver (PGE-11-2-c)
+
+`canonicalDatabaseSchema` drops `postgresql:owner` from `types`; the rest of their `definition` (attributes, range options, shell) is kept as replay holds it. The package exports `multirangeIdentity`, which the driver uses to tell a named multirange type from the derived one.
+
+**Breaking changes:** canonical `types` have no `postgresql:owner`.
+
 ### Partitions: generate (PGT-08-10)
 
 ADR 0056 Decisions 6.1, 6.2, 6.4 and 6.5. `planInheritance` (`migration/inheritance.ts`) also plans partitions; a model with none skips it.

@@ -198,16 +198,6 @@ native("a database without domains and collations has no row for them in its fin
   }),
 );
 
-native("base, composite, range and shell types are still refused", () =>
-  server.withDatabase(async (client) => {
-    await client.query("CREATE TYPE shell");
-    await assert.rejects(
-      inspectedModel(client),
-      /Unsupported live schema object type public\.shell/,
-    );
-  }),
-);
-
 native("extract writes collations and domains, and the output replays", () =>
   server.withDatabase(async (client) => {
     await client.query(`CREATE COLLATION german (provider = icu, locale = 'de-u-co-phonebk');

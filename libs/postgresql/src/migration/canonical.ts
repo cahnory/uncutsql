@@ -14,6 +14,7 @@ import type {
   DatabaseSequence,
   DatabaseTable,
   DatabaseTrigger,
+  DatabaseType,
   DatabaseView,
   SchemaValue,
   TableIdentity,
@@ -907,6 +908,12 @@ const canonicalTrigger = (trigger: DatabaseTrigger): DatabaseTrigger => {
  * the expressions in its own spelling. A collation schema that an unqualified name finds anyway
  * (`pg_catalog`, `public`) is not written (ADR 0057 Decision 5.10).
  */
+/** `definition` without the owner of a type, which ownership leaves outside verification. */
+const withoutOwner = (definition: DatabaseType["definition"]): DatabaseType["definition"] => {
+  const { "postgresql:owner": _owner, ...rest } = definition;
+  return rest;
+};
+
 const canonicalDomain = (domain: DatabaseDomain): DatabaseDomain => {
   const {
     "postgresql:collationSchema": collationSchema,
@@ -1006,7 +1013,7 @@ export const canonicalDatabaseSchema = (
     }));
     const domains = orderDomains(model.domains ?? []).map(canonicalDomain);
     const types = orderTypes(model.types ?? []).map((item) => ({
-      definition: item.definition,
+      definition: withoutOwner(item.definition),
       identity: { name: item.name, schema: item.identity.schema! },
       kind: item.kind,
       name: item.name,

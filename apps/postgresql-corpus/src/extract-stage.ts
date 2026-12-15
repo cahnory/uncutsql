@@ -136,7 +136,7 @@ export const unaccounted = (
     ),
   ]);
   const types = new Set(
-    [...(model.enums ?? []), ...(model.domains ?? [])].map((item) =>
+    [...(model.enums ?? []), ...(model.domains ?? []), ...(model.types ?? [])].map((item) =>
       key(item.identity.schema, item.name),
     ),
   );

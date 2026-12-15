@@ -498,3 +498,20 @@ test("collations and domains are canonical: identity only, no owner, defaults an
   const plain = canonicalOf("CREATE TABLE t (a integer)");
   assert.ok(!("collations" in plain) && !("domains" in plain));
 });
+
+test("canonical types drop the owner and keep the rest (ADR 0057 Decision 5.10)", () => {
+  const model = canonicalOf(`CREATE TYPE pair AS (a integer, b text COLLATE "C");
+    ALTER TYPE pair OWNER TO CURRENT_USER;
+    CREATE TYPE span AS RANGE (subtype = integer);
+    ALTER TYPE span OWNER TO CURRENT_USER;
+    CREATE TYPE shelly`);
+  assert.deepEqual(
+    model.types?.map((item) => [item.name, item.kind, Object.keys(item.definition).toSorted()]),
+    [
+      ["pair", "composite", ["postgresql:attributes"]],
+      ["shelly", "shell", []],
+      ["span", "range", ["postgresql:subtype"]],
+    ],
+  );
+  assert.ok(!("types" in canonicalOf("CREATE TABLE t (a integer)")));
+});

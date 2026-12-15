@@ -19,6 +19,7 @@ interface Shape {
 }
 
 const relationKinds: Readonly<Record<string, string>> = {
+  c: "composite type",
   f: "foreign table",
   i: "index",
   m: "materialized view",

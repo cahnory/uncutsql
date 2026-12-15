@@ -143,6 +143,7 @@ export type {
 } from "./codecs/create-index.ts";
 export { identitySequenceName } from "./migration/names.ts";
 export { isOperatorClassOf, operatorClasses } from "./model/operator-classes.ts";
+export { multirangeIdentity } from "./model/range-types.ts";
 export type { OperatorClass } from "./model/operator-classes.ts";
 export {
   accessMethodExtension,

@@ -190,6 +190,7 @@ const entriesOf = (
   add("type", model.enums, identified, qualified);
   add("collation", model.collations, identified, qualified);
   add("domain", model.domains, identified, qualified);
+  add("type", model.types, identified, qualified);
   add("sequence", model.sequences, identified, qualified);
   add("function", model.functions, functionKey, qualified);
   add("table", model.tables, identified, qualified);

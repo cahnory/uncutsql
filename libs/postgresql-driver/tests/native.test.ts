@@ -48,6 +48,7 @@ import { emptyFingerprint } from "../src/history.ts";
 import { applyMigrations, executor, rollbackMigration } from "../src/index.ts";
 import { inspectDatabase, listUserNamespaces } from "../src/inspect.ts";
 import { parseScript } from "../src/script.ts";
+import { baseTypeSql } from "./base-type.ts";
 
 const server = nativeServer();
 
@@ -238,7 +239,7 @@ const unsupportedCases: readonly (readonly [string, string])[] = [
     "CREATE TABLE t (a bigint); CREATE SEQUENCE s; ALTER TABLE t ALTER a SET DEFAULT nextval('s') + nextval('s')",
     "default reading a sequence public.t.a",
   ],
-  ["CREATE TYPE pair AS (a integer, b integer)", "composite type public.pair"],
+  [baseTypeSql("base"), "type public.base"],
   ["CREATE UNLOGGED TABLE u (a integer)", "unlogged table public.u"],
   [`${triggered} ALTER TABLE t DISABLE TRIGGER x`, "disabled trigger public.t.x"],
   [`${triggered} ALTER TABLE t ENABLE REPLICA TRIGGER x`, "replica trigger public.t.x"],
@@ -327,11 +328,6 @@ const unsupportedCases: readonly (readonly [string, string])[] = [
     "CREATE TYPE mood AS ENUM ('ok'); ALTER EXTENSION plpgsql ADD TYPE mood",
     "type public.mood is owned by extension plpgsql",
   ],
-  // A range type is named through its constructor functions, which are read first.
-  ["CREATE TYPE span AS RANGE (subtype = integer)", "function public.span in language internal"],
-  ["CREATE TYPE shell", "type public.shell"],
-  // A composite type is still refused as a relation, whatever uses it (PGE-11-2-c).
-  ["CREATE TYPE pair AS (a integer); CREATE DOMAIN d AS pair", "composite type public.pair"],
   [
     // An access method outside the six built-in ones, as an extension would add.
     `${table} CREATE ACCESS METHOD hash2 TYPE INDEX HANDLER hashhandler;
