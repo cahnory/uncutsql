@@ -114,7 +114,6 @@ import type {
   PatternExpression,
   PositionCall,
   QuantifiedComparison,
-  QuantifiedOperator,
   QuantifiedSubquery,
   Quantifier,
   RowExpression,
@@ -372,6 +371,51 @@ interface OperatorUse {
   readonly schema?: string;
 }
 
+/**
+ * An operator as written: a token, or `OPERATOR([schema.]op)`, which binds at the `other` level
+ * whatever the operator is.
+ */
+const operatorCodecs = (names: PostgresNames) => {
+  const operatorUse = make<OperatorUse>({
+    decode: (cursor) =>
+      Effect.gen(function* () {
+        const explicit = yield* attempt(words.operator, cursor);
+        if (explicit === undefined) {
+          const token = yield* anyOperator.decode(cursor);
+          return read({ operator: token.value }, token.next);
+        }
+        const open = yield* attempt(openParen, explicit.next);
+        if (open === undefined) {
+          return yield* Effect.fail(parseError(cursor, "operator"));
+        }
+        const qualifier = yield* attempt(names.columnId, open.next);
+        const dotted = qualifier && (yield* attempt(dot, qualifier.next));
+        const token = yield* expect(anyOperator, dotted?.next ?? open.next);
+        const close = yield* expect(closeParen, token.next);
+        return read(
+          {
+            explicit: true,
+            operator: token.value,
+            ...(dotted === undefined ? {} : { schema: qualifier!.value }),
+          },
+          close.next,
+        );
+      }),
+    encode: unwritten,
+  });
+  const encodeOperator = (value: OperatorUse): Effect.Effect<string, EncodeError> =>
+    Effect.gen(function* () {
+      const token = yield* anyOperator.encode(value.operator);
+      if (value.explicit !== true) {
+        return token;
+      }
+      const schema =
+        value.schema === undefined ? "" : `${yield* names.columnId.encode(value.schema)}.`;
+      return `OPERATOR(${schema}${token})`;
+    });
+  return { encodeOperator, operatorUse };
+};
+
 /** An operator word, and whether NOT came before it. */
 interface Negated<A extends string> {
   readonly negated: boolean;
@@ -464,6 +508,7 @@ const postgresqlSubqueryMembers = (
   context: ExpressionContext<Expression>,
   query: Codec<Query>,
   indirect: (start: Cursor, first: Read<Expression>) => Effect.Effect<Read<Expression>, ParseError>,
+  names: PostgresNames,
 ): PostgresqlSubqueryMembers => {
   const atAbovePredicate = context.at(precedence.predicate + 1);
   /** `( query )` at `cursor`, committed. */
@@ -533,9 +578,33 @@ const postgresqlSubqueryMembers = (
     encode: unwritten,
   });
   const atAboveComparison = context.at(precedence.comparison + 1);
-  const quantifiedOperators = ["<", "<=", "<>", "=", ">", ">="];
-  // Reads any operator token; only a comparison can be quantified.
-  const quantifiedOperator = anyOperator;
+  const { encodeOperator, operatorUse } = operatorCodecs(names);
+  const keywordOperators = ["ILIKE", "LIKE", "NOT ILIKE", "NOT LIKE"];
+  // `LIKE`, `ILIKE` and their negations, or any operator as written, `OPERATOR(…)` included.
+  const quantifiedOperator = make<OperatorUse>({
+    decode: (cursor) =>
+      Effect.gen(function* () {
+        const negation = yield* attempt(words.not, cursor);
+        const after = negation?.next ?? cursor;
+        const like = yield* firstOf(
+          [
+            [words.like, "LIKE"],
+            [words.ilike, "ILIKE"],
+          ],
+          after,
+        );
+        if (like !== undefined) {
+          return read(
+            { operator: `${negation === undefined ? "" : "NOT "}${like.value}` },
+            like.next,
+          );
+        }
+        return negation === undefined
+          ? yield* operatorUse.decode(cursor)
+          : yield* Effect.fail(parseError(cursor, "operator"));
+      }),
+    encode: unwritten,
+  });
   /**
    * `op ANY | SOME | ALL (` after a left operand: an array expression, or a query when `query`
    * says which of the two members reads it. It applies only once the parenthesis is read, so
@@ -545,18 +614,17 @@ const postgresqlSubqueryMembers = (
     query: boolean,
     build: (
       left: Read<Expression>,
-      operator: QuantifiedOperator,
+      operator: OperatorUse,
       quantifier: Quantifier,
       body: Read<Expression | Query>,
     ) => Node,
   ): InfixContinuation<Expression> => ({
     match: (left) =>
       Effect.gen(function* () {
-        const token = yield* attempt(quantifiedOperator, left.next);
-        if (token === undefined || !quantifiedOperators.includes(token.value)) {
+        const operator = yield* attempt(quantifiedOperator, left.next);
+        if (operator === undefined) {
           return undefined;
         }
-        const operator = { ...token, value: token.value as QuantifiedOperator };
         const found = yield* firstOf(
           [
             [words.any, "ANY"],
@@ -599,14 +667,14 @@ const postgresqlSubqueryMembers = (
     operand: Effect.Effect<string, EncodeError>,
   ) =>
     Effect.gen(function* () {
-      if (!quantifiedOperators.includes(value.operator) || String(value.operator) === "!=") {
-        return yield* encodeError(`Unsupported quantified operator: ${String(value.operator)}`);
-      }
       if (!["ALL", "ANY", "SOME"].includes(value.quantifier)) {
         return yield* encodeError(`Unknown quantifier: ${String(value.quantifier)}`);
       }
+      const written = keywordOperators.includes(value.operator)
+        ? value.operator
+        : yield* encodeOperator(value);
       const left = yield* atAboveComparison.encode(value.expression);
-      return `${left} ${value.operator} ${value.quantifier} ${yield* operand}`;
+      return `${left} ${written} ${value.quantifier} ${yield* operand}`;
     });
   const QuantifiedComparison: InfixMember<QuantifiedComparison, Expression> = {
     bExpr: false,
@@ -617,7 +685,7 @@ const postgresqlSubqueryMembers = (
           _tag: "QuantifiedComparison",
           array: body.value as Expression,
           expression: left.value,
-          operator,
+          ...operator,
           quantifier,
         }) satisfies QuantifiedComparison,
     ),
@@ -637,7 +705,7 @@ const postgresqlSubqueryMembers = (
         ({
           _tag: "QuantifiedSubquery",
           expression: left.value,
-          operator,
+          ...operator,
           quantifier,
           query: body.value as Query,
         }) satisfies QuantifiedSubquery,
@@ -825,7 +893,7 @@ export const postgresqlExpressionMembers = (
       }
     });
 
-  const subqueries = postgresqlSubqueryMembers(context, query, indirection);
+  const subqueries = postgresqlSubqueryMembers(context, query, indirection, names);
 
   /** The operand of an indirection as written: parenthesized unless it reads back as itself. */
   const indirected = (
@@ -1572,47 +1640,7 @@ export const postgresqlExpressionMembers = (
     ...refusalOf(words.cast),
   };
 
-  /**
-   * An operator as written: a token, or `OPERATOR([schema.]op)`, which binds at the `other` level
-   * whatever the operator is.
-   */
-  const operatorUse = make<OperatorUse>({
-    decode: (cursor) =>
-      Effect.gen(function* () {
-        const explicit = yield* attempt(words.operator, cursor);
-        if (explicit === undefined) {
-          const token = yield* anyOperator.decode(cursor);
-          return read({ operator: token.value }, token.next);
-        }
-        const open = yield* attempt(openParen, explicit.next);
-        if (open === undefined) {
-          return yield* Effect.fail(parseError(cursor, "operator"));
-        }
-        const qualifier = yield* attempt(names.columnId, open.next);
-        const dotted = qualifier && (yield* attempt(dot, qualifier.next));
-        const token = yield* expect(anyOperator, dotted?.next ?? open.next);
-        const close = yield* expect(closeParen, token.next);
-        return read(
-          {
-            explicit: true,
-            operator: token.value,
-            ...(dotted === undefined ? {} : { schema: qualifier!.value }),
-          },
-          close.next,
-        );
-      }),
-    encode: unwritten,
-  });
-  const encodeOperator = (value: OperatorUse): Effect.Effect<string, EncodeError> =>
-    Effect.gen(function* () {
-      const token = yield* anyOperator.encode(value.operator);
-      if (value.explicit !== true) {
-        return token;
-      }
-      const schema =
-        value.schema === undefined ? "" : `${yield* names.columnId.encode(value.schema)}.`;
-      return `OPERATOR(${schema}${token})`;
-    });
+  const { encodeOperator, operatorUse } = operatorCodecs(names);
   const operatorBinding = (value: OperatorUse): number =>
     value.explicit === true ? precedence.other : binaryBinding(value.operator);
   /** A prefix operator: the signs bind tight, every other operator at the `other` level. */
@@ -2933,7 +2961,7 @@ export const postgresqlExpressionMembers = (
           return yield* Effect.fail(parseError(cursor, "expression"));
         }
         const what = ["all", "any", "some"].includes(name)
-          ? "ANY, ALL and SOME outside `expr op ANY | SOME | ALL (…)` with =, <>, <, <=, > or >="
+          ? "ANY, ALL and SOME outside `expr op ANY | SOME | ALL (…)`"
           : `the ${uppercaseAscii(name)}(…) syntax`;
         const expected =
           name === "merge_action"

@@ -368,7 +368,6 @@ export type {
   PatternExpression,
   PositionCall,
   QuantifiedComparison,
-  QuantifiedOperator,
   QuantifiedSubquery,
   Quantifier,
   RowExpression,

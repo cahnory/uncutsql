@@ -466,28 +466,33 @@ export interface InSubquery {
   readonly query: Query;
 }
 
-/** The comparison operators a quantified comparison accepts (`!=` reads as `<>`). */
-export type QuantifiedOperator = "<" | "<=" | "<>" | "=" | ">" | ">=";
-
 /** `ANY`, `SOME` or `ALL`, as written: `SOME` is not normalized to `ANY`. */
 export type Quantifier = "ALL" | "ANY" | "SOME";
 
-/** `expr op ANY | SOME | ALL (array_expr)`. */
+/**
+ * `expr op ANY | SOME | ALL (array_expr)`. `operator` is any operator token (`!=` reads as `<>`),
+ * `LIKE`, `ILIKE`, `NOT LIKE` or `NOT ILIKE`, or the operator of `OPERATOR([schema.]op)`
+ * (`explicit`).
+ */
 export interface QuantifiedComparison {
   readonly _tag: "QuantifiedComparison";
   readonly array: Expression;
+  readonly explicit?: true;
   readonly expression: Expression;
-  readonly operator: QuantifiedOperator;
+  readonly operator: string;
   readonly quantifier: Quantifier;
+  readonly schema?: string;
 }
 
-/** `expr op ANY | SOME | ALL (query)`. */
+/** `expr op ANY | SOME | ALL (query)`; the operator is written as in {@link QuantifiedComparison}. */
 export interface QuantifiedSubquery {
   readonly _tag: "QuantifiedSubquery";
+  readonly explicit?: true;
   readonly expression: Expression;
-  readonly operator: QuantifiedOperator;
+  readonly operator: string;
   readonly quantifier: Quantifier;
   readonly query: Query;
+  readonly schema?: string;
 }
 
 /**

@@ -122,6 +122,17 @@ const comparisons: ReadonlySet<string> = new Set([
   "~~*",
 ]);
 
+/** The operators that compare two rows entry by entry. */
+const rowOperators: ReadonlySet<string> = new Set(["<", "<=", "<>", "=", ">", ">="]);
+
+/** The operators PostgreSQL makes of the quantified `LIKE` and `ILIKE`. */
+const likeOperators: Readonly<Record<string, string | undefined>> = {
+  ILIKE: "~~*",
+  LIKE: "~~",
+  "NOT ILIKE": "!~~*",
+  "NOT LIKE": "!~~",
+};
+
 const booleanTags: ReadonlySet<string> = new Set([
   "BetweenExpression",
   "DistinctExpression",
@@ -499,6 +510,101 @@ const resultRules = (
       ? undefined
       : operatorResult(use.operator, left, right, operatorProblem);
 
+  /**
+   * The types of the operands of a comparison. Two row constructors have as many entries each, and
+   * a row constructor compared with a subquery has as many columns as entries (the subquery is
+   * then a row, not a scalar).
+   */
+  const compared = (
+    left: Expression,
+    right: Expression,
+    env: Environment,
+    rows: boolean,
+  ): readonly [Typed, Typed] => {
+    if (rows && left._tag === "RowExpression" && right._tag === "RowExpression") {
+      if (left.elements.length !== right.elements.length) {
+        problem({
+          code: "IncompatibleChange",
+          message: "unequal number of entries in row expressions",
+        });
+      }
+    }
+    const operand = (side: Expression, other: Expression): Typed => {
+      if (rows && side._tag === "ScalarSubquery" && other._tag === "RowExpression") {
+        const columns = outputColumns(side.query as unknown as Record_, env);
+        if (columns !== undefined && columns.length !== other.elements.length) {
+          problem({
+            code: "IncompatibleChange",
+            message: `subquery has too ${columns.length > other.elements.length ? "many" : "few"} columns`,
+          });
+        }
+        return undefined;
+      }
+      return typeOf(side, env);
+    };
+    return [operand(left, right), operand(right, left)];
+  };
+
+  /**
+   * The checks of `x IN (query)` and `x op ANY | SOME | ALL (array | query)`: the right side has
+   * the shape the operator needs, and the operator resolves over the element type and yields
+   * boolean.
+   */
+  const quantifiedTypes = (
+    expression: Extract<
+      Expression,
+      { _tag: "InSubquery" | "QuantifiedComparison" | "QuantifiedSubquery" }
+    >,
+    env: Environment,
+  ): void => {
+    const left = typeOf(expression.expression, env);
+    const row = expression.expression;
+    const width = row._tag === "RowExpression" ? row.elements.length : 1;
+    let element: Typed;
+    if (expression._tag === "QuantifiedComparison") {
+      const array = typeOf(expression.array, env);
+      if (array !== undefined && array !== literal) {
+        if (array.dimensions !== undefined) {
+          element = withoutDimensions(array);
+        } else if (!isUserDataType(array)) {
+          problem({
+            code: "IncompatibleChange",
+            message: "op ANY/ALL (array) requires array on right side",
+          });
+        }
+      }
+    } else {
+      const columns = outputColumns(expression.query as unknown as Record_, env);
+      if (columns !== undefined && columns.length !== width) {
+        problem({
+          code: "IncompatibleChange",
+          message: `subquery has too ${columns.length > width ? "many" : "few"} columns`,
+        });
+      } else if (columns?.length === 1) {
+        element = resolved(columns[0]![1]);
+      }
+    }
+    if (element === undefined || width !== 1) {
+      return;
+    }
+    const written = expression._tag === "InSubquery" ? "=" : expression.operator;
+    const use =
+      expression._tag === "InSubquery"
+        ? { operator: written }
+        : {
+            ...(expression.explicit === undefined ? {} : { explicit: true as const }),
+            operator: likeOperators[written] ?? written,
+            ...(expression.schema === undefined ? {} : { schema: expression.schema }),
+          };
+    const result = resolved(operatorType(use, left, element));
+    if (result !== undefined && !plain(result, ["boolean"])) {
+      problem({
+        code: "IncompatibleChange",
+        message: "op ANY/ALL (array) requires operator to yield boolean",
+      });
+    }
+  };
+
   const typeOf = (expression: Expression, env: Environment): Typed => {
     switch (expression._tag) {
       case "NumericLiteral": {
@@ -640,8 +746,12 @@ const resultRules = (
       }
       case "BinaryExpression": {
         const { operator } = expression;
-        const left = typeOf(expression.left, env);
-        const right = typeOf(expression.right, env);
+        const [left, right] = compared(
+          expression.left,
+          expression.right,
+          env,
+          expression.explicit === undefined && rowOperators.has(operator),
+        );
         const result = operatorType(expression, left, right);
         return comparisons.has(operator) && expression.schema === undefined ? boolean : result;
       }
@@ -685,7 +795,23 @@ const resultRules = (
       }
       case "ScalarSubquery": {
         const columns = outputColumns(expression.query as unknown as Record_, env);
+        if (columns !== undefined && columns.length > 1) {
+          problem({
+            code: "IncompatibleChange",
+            message: "subquery must return only one column",
+          });
+        }
         return columns?.length === 1 ? resolved(columns[0]![1]) : undefined;
+      }
+      case "DistinctExpression": {
+        compared(expression.left, expression.right, env, true);
+        return boolean;
+      }
+      case "InSubquery":
+      case "QuantifiedComparison":
+      case "QuantifiedSubquery": {
+        quantifiedTypes(expression, env);
+        return boolean;
       }
       case "FunctionCall": {
         return callResult(expression, env);

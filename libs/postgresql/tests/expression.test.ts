@@ -496,6 +496,22 @@ test("quantified comparisons round-trip and keep SOME as written", () => {
     quantifier: "ANY",
   });
   assert.equal(decode("a = some (SELECT 1)")._tag, "QuantifiedSubquery");
+  // Any operator is quantified: the keyword forms, any token and `OPERATOR(…)`.
+  roundTrip("a LIKE ANY (b)");
+  roundTrip("a not ilike all (ARRAY['x'])", "a NOT ILIKE ALL (ARRAY['x'])");
+  roundTrip("a ~ SOME (SELECT 'x')");
+  roundTrip("a + ALL (b)");
+  roundTrip("a OPERATOR(pg_catalog.=) ANY (b)");
+  assert.deepEqual(decode("a OPERATOR(s.~) ANY (b)"), {
+    _tag: "QuantifiedComparison",
+    array: column("b"),
+    explicit: true,
+    expression: column("a"),
+    operator: "~",
+    quantifier: "ANY",
+    schema: "s",
+  });
+  assert.equal((decode("a NOT LIKE ALL (b)") as { operator: string }).operator, "NOT LIKE");
   assert.equal(decode("a = ((SELECT 1))")._tag, "BinaryExpression");
   assert.ok(
     Result.isFailure(run(Effect.result(full.encode({ _tag: "QuantifiedComparison" } as never)))),
@@ -560,8 +576,7 @@ test("out-of-scope syntax is rejected", () => {
   const cases: readonly (readonly [string, RegExp])[] = [
     ["ARRAY[1][1]", /end of input|;/],
     ["ANY(b)", /ANY, ALL and SOME outside/],
-    ["a LIKE ANY (b)", /ANY, ALL and SOME outside/],
-    ["a + ALL (b)", /ANY, ALL and SOME outside/],
+    ["a NOT ANY (b)", /end of input/],
     ["a = ANY b", /expression|\(/],
     ["a IS 1", /DISTINCT FROM after IS/],
     ["nullif(a)", /two arguments/],

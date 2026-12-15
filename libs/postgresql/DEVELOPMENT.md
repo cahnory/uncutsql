@@ -3904,3 +3904,13 @@ Every form below is read where PostgreSQL reads it and decodes to its value. Not
 **Tests.** `tests/special-syntax.test.ts` (nodes, round trips, refusals, opaque values), the native files above; `tests/expression.test.ts` no longer expects the named rejections.
 
 **Breaking changes:** `Expression` gains `PositionCall`, `SubstringCall`, `TrimCall`, `OverlayCall`, `CollationFor`, `ExtractCall`, `AtTimeZone`, `AtLocal`, `OverlapsExpression` and `GroupingCall`; `SqlValueFunction` gains `precision` and four names; `ExpressionContext` gains `restricted`; the messages `supported syntax (AT TIME ZONE is not supported)` and `the EXTRACT(…)`, `POSITION(…)`, `SUBSTRING(…)`, `TRIM(…)`, `OVERLAY(…)`, `GROUPING(…)` ones are gone.
+
+### Subquery, row and array comparisons (ADR 0057 Decisions 2 and 3, PGE-06-5)
+
+**Parse.** `QuantifiedComparison` and `QuantifiedSubquery` take any operator: the keyword forms `LIKE`, `ILIKE`, `NOT LIKE` and `NOT ILIKE` (kept as written in `operator`), any operator token, and `OPERATOR([schema.]op)` (`explicit`, `schema`), as `subquery_Op` does in `gram.y`. `operatorCodecs` (`postgresql-members.ts`) is the one reader of an operator, shared with `BinaryExpression`.
+
+**Typing and refusals** (`quantifiedTypes` and `compared` in `query-result-types.ts`, checked natively in `tests/native/row-comparisons.ts`, `IncompatibleChange`). The operator resolves over the left type and the array's element or the subquery's column through the catalog (`LIKE` is `~~`, `NOT ILIKE` is `!~~*`) and must yield `boolean`. Refused with PostgreSQL's messages: `op ANY/ALL (array) requires array on right side`, `op ANY/ALL (array) requires operator to yield boolean`, `unequal number of entries in row expressions` (`=`, `<>`, `<`, `<=`, `>`, `>=` and `IS DISTINCT FROM`), `subquery has too many columns` / `too few columns` (`IN`, quantified and row-versus-subquery comparisons), and `subquery must return only one column` for a multi-column scalar subquery that is not compared with a row. The refusals are found where `queryResultTypes` types the expression, as the other typing refusals are.
+
+**Data flow.** No form reduces to `IsNull`, `Compare`, `And`, `Or` or `Not` exactly, so each is an `OpaqueCondition` over its reads, in `tests/operators.test.ts`.
+
+**Breaking changes:** `QuantifiedOperator` is removed; `QuantifiedComparison.operator` and `QuantifiedSubquery.operator` are `string` and both gain `explicit` and `schema`; `a LIKE ANY (b)` and `a + ALL (b)` no longer fail with `ANY, ALL and SOME outside`.

@@ -3,6 +3,8 @@
 // message. Their result types are in `query-result-cases.ts`. Registered by `native.test.ts`.
 import assert from "node:assert/strict";
 
+import type pg from "pg";
+
 import { refusals } from "./aggregate-window-calls.ts";
 import type { Native } from "./expand-contract.ts";
 import type { NativeServer } from "./server.ts";
@@ -87,45 +89,62 @@ const refused: readonly (readonly [sql: string, code: string, message: string])[
   ],
 ];
 
+/** The forms of `sqls` the engine runs and the replay accepts, as the failures found. */
+export const acceptedRun = async (
+  client: pg.Client,
+  setup: string,
+  sqls: readonly string[],
+): Promise<readonly string[]> => {
+  await client.query(setup);
+  const wrong: string[] = [];
+  for (const sql of sqls) {
+    const error = await client.query(sql).then(
+      () => "",
+      (found: { message: string }) => found.message,
+    );
+    const ours = refusals(`${setup} ${sql};`);
+    if (error !== "" || ours !== "") {
+      wrong.push(`${sql} | engine: ${error} | replay: ${ours}`);
+    }
+  }
+  return wrong;
+};
+
+/** The forms the engine refuses with the SQLSTATE and message given and the replay refuses alike. */
+export const refusedRun = async (
+  client: pg.Client,
+  setup: string,
+  forms: readonly (readonly [sql: string, code: string, message: string])[],
+): Promise<readonly string[]> => {
+  await client.query(setup);
+  const wrong: string[] = [];
+  for (const [sql, code, message] of forms) {
+    const error = await client.query(sql).then(
+      () => ({ code: "", message: "accepted" }),
+      (found: { code: string; message: string }) => found,
+    );
+    if (error.code !== code || error.message !== message) {
+      wrong.push(`${sql} | engine ${error.code}: ${error.message}`);
+      continue;
+    }
+    const found = refusals(`${setup} ${sql};`);
+    if (!found.includes(message) && !found.includes(`(${message})`)) {
+      wrong.push(`${sql} | replay: ${found}`);
+    }
+  }
+  return wrong;
+};
+
 export const specialSyntaxTests = (native: Native, server: NativeServer): void => {
   native("special-syntax forms run on PostgreSQL and replay", () =>
     server.withDatabase(async (client) => {
-      await client.query(setup);
-      const wrong: string[] = [];
-      for (const sql of accepted) {
-        const error = await client.query(sql).then(
-          () => "",
-          (found: { message: string }) => found.message,
-        );
-        const ours = refusals(`${setup} ${sql};`);
-        if (error !== "" || ours !== "") {
-          wrong.push(`${sql} | engine: ${error} | replay: ${ours}`);
-        }
-      }
-      assert.deepEqual(wrong, []);
+      assert.deepEqual(await acceptedRun(client, setup, accepted), []);
     }),
   );
 
   native("special-syntax forms are refused as PostgreSQL refuses them", () =>
     server.withDatabase(async (client) => {
-      await client.query(setup);
-      const wrong: string[] = [];
-      for (const [sql, code, message] of refused) {
-        const error = await client.query(sql).then(
-          () => ({ code: "", message: "accepted" }),
-          (found: { code: string; message: string }) => found,
-        );
-        if (error.code !== code || error.message !== message) {
-          wrong.push(`${sql} | engine ${error.code}: ${error.message}`);
-          continue;
-        }
-        const found = refusals(`${setup} ${sql};`);
-        const same = found.includes(message) || found.includes(`(${message})`);
-        if (!same) {
-          wrong.push(`${sql} | replay: ${found}`);
-        }
-      }
-      assert.deepEqual(wrong, []);
+      assert.deepEqual(await refusedRun(client, setup, refused), []);
     }),
   );
 };

@@ -94,6 +94,7 @@ import { partitionTests } from "./native/partitions.ts";
 import { queryResultTypesTests } from "./native/query-result-types.ts";
 import { queryTailTests } from "./native/query-tail.ts";
 import { returningTests } from "./native/returning.ts";
+import { rowComparisonTests } from "./native/row-comparisons.ts";
 import { sequencePersistenceTests } from "./native/sequence-persistence.ts";
 import {
   externalCluster,
@@ -1998,6 +1999,7 @@ queryResultTypesTests(native, server);
 lexicalFormsTests(native, server);
 aggregateWindowCallTests(native, server);
 specialSyntaxTests(native, server);
+rowComparisonTests(native, server);
 
 // The dialect side of `extract` (ADR 0031 Decisions 5 and 6): H1 and H2.
 extractTests(

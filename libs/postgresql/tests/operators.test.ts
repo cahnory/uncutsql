@@ -102,3 +102,35 @@ test("a regex condition never proves a fit", () => {
   });
   assert.equal(verdict(update, "d"), "MayNotFit");
 });
+
+test("a subquery, row or array comparison is an OpaqueCondition and never proves a fit", () => {
+  for (const where of [
+    "c LIKE ANY (ARRAY['a%'])",
+    "c ~ ALL (ARRAY['a'])",
+    "n OPERATOR(pg_catalog.=) ANY (ia)",
+    "n = ANY (ia)",
+    "n IN (SELECT id FROM t)",
+    "n <> ALL (SELECT id FROM t)",
+    "(n, id) = (1, 2)",
+    "ROW(n, id) < ROW(1, 2)",
+    "(n, id) IN (SELECT n, id FROM t)",
+    "(n, id) IS NULL",
+    "(n, id) IS NOT NULL",
+    "(n, id) IS DISTINCT FROM (1, 2)",
+  ]) {
+    const found = shape(where);
+    assert.equal(found._tag, "Filtered", where);
+    assert.equal(
+      (found as { condition: { _tag: string } }).condition._tag,
+      "OpaqueCondition",
+      where,
+    );
+  }
+  // `c` may be NULL and `d` may not: only a condition that excludes NULL could prove the write.
+  const fits = (where: string) =>
+    verdict(flow(`UPDATE t SET d = CASE WHEN ${where} THEN c ELSE 'b' END`), "d");
+  assert.equal(fits("c = ANY (ARRAY['a'])"), "MayNotFit");
+  assert.equal(fits("c IN (SELECT d FROM t)"), "MayNotFit");
+  assert.equal(fits("(c, d) = ('a', 'b')"), "MayNotFit");
+  assert.equal(fits("(c, d) IS NOT NULL"), "MayNotFit");
+});

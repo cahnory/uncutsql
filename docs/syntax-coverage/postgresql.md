@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **51.1%**. Of 1856 forms, 941 are covered, 20 partial and 895 missing; 1788 of 3989 probes parse.
+Coverage: **51.2%**. Of 1856 forms, 944 are covered, 17 partial and 895 missing; 1795 of 3989 probes parse.
 
-Modelled: **50.4%**. Of 3989 probes, 1766 are modelled, 0 refused by design, 4 not modelled yet, 18 blocked by setup and 0 defects; 2201 do not parse.
+Modelled: **50.5%**. Of 3989 probes, 1773 are modelled, 0 refused by design, 4 not modelled yet, 18 blocked by setup and 0 defects; 2194 do not parse.
 
 Rejection probes: the dialect refuses 74 of 74.
 
@@ -104,7 +104,7 @@ Model defects: none.
 | [Mathematical operators](#mathematical-operators) | 100.0% | 17 | 17 | 0 | 0 | 17 / 17 | 100.0% | 17 / 17 | 0 | 0 | 0 | 0 |
 | [String and pattern-matching operators](#string-and-pattern-matching-operators) | 100.0% | 24 | 24 | 0 | 0 | 38 / 38 | 100.0% | 38 / 38 | 0 | 0 | 0 | 0 |
 | [Special-syntax functions](#special-syntax-functions) | 100.0% | 34 | 34 | 0 | 0 | 77 / 77 | 100.0% | 77 / 77 | 0 | 0 | 0 | 0 |
-| [Subquery and row/array comparisons](#subquery-and-rowarray-comparisons) | 93.4% | 20 | 17 | 3 | 0 | 40 / 47 | 93.4% | 40 / 47 | 0 | 0 | 0 | 0 |
+| [Subquery and row/array comparisons](#subquery-and-rowarray-comparisons) | 100.0% | 20 | 20 | 0 | 0 | 47 / 47 | 100.0% | 47 / 47 | 0 | 0 | 0 | 0 |
 | [Bit string operators](#bit-string-operators) | 100.0% | 7 | 7 | 0 | 0 | 7 / 7 | 100.0% | 7 / 7 | 0 | 0 | 0 | 0 |
 | [Geometric operators](#geometric-operators) | 100.0% | 29 | 29 | 0 | 0 | 32 / 32 | 100.0% | 32 / 32 | 0 | 0 | 0 | 0 |
 | [Network address operators](#network-address-operators) | 100.0% | 11 | 11 | 0 | 0 | 12 / 12 | 100.0% | 12 / 12 | 0 | 0 | 0 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 10.5% | 19 | 2 | 0 | 17 | 3 / 42 | 10.5% | 3 / 42 | 0 | 0 | 0 | 0 |
 | [SQL/JSON](#sqljson) | 0.0% | 37 | 0 | 0 | 37 | 0 / 139 | 0.0% | 0 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 100.0% | 122 | 122 | 0 | 0 | 160 / 160 | 100.0% | 160 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 51.1% | 1856 | 941 | 20 | 895 | 1788 / 3989 | 50.4% | 1766 / 3989 | 0 | 4 | 18 | 0 |
+| **All** | 51.2% | 1856 | 944 | 17 | 895 | 1795 / 3989 | 50.5% | 1773 / 3989 | 0 | 4 | 18 | 0 |
 
 ## CREATE TABLE
 
@@ -4487,13 +4487,13 @@ Model defects: none.
 | [EXISTS (subquery)](https://www.postgresql.org/docs/18/functions-subquery.html#FUNCTIONS-SUBQUERY-EXISTS) | covered | 2 / 2 | modelled | 2 / 2 |
 | [IN (subquery)](https://www.postgresql.org/docs/18/functions-subquery.html#FUNCTIONS-SUBQUERY-IN) | covered | 2 / 2 | modelled | 2 / 2 |
 | [NOT IN (subquery)](https://www.postgresql.org/docs/18/functions-subquery.html#FUNCTIONS-SUBQUERY-NOTIN) | covered | 2 / 2 | modelled | 2 / 2 |
-| [ANY/SOME (subquery)](https://www.postgresql.org/docs/18/functions-subquery.html#FUNCTIONS-SUBQUERY-ANY-SOME) | partial | 3 / 4 | partial | 3 / 4 |
+| [ANY/SOME (subquery)](https://www.postgresql.org/docs/18/functions-subquery.html#FUNCTIONS-SUBQUERY-ANY-SOME) | covered | 4 / 4 | modelled | 4 / 4 |
 | [ALL (subquery)](https://www.postgresql.org/docs/18/functions-subquery.html#FUNCTIONS-SUBQUERY-ALL) | covered | 3 / 3 | modelled | 3 / 3 |
 | [Single-row subquery comparison](https://www.postgresql.org/docs/18/functions-subquery.html#FUNCTIONS-SUBQUERY-SINGLE-ROW-COMP) | covered | 2 / 2 | modelled | 2 / 2 |
 | [IN (value list)](https://www.postgresql.org/docs/18/functions-comparisons.html#FUNCTIONS-COMPARISONS-IN-SCALAR) | covered | 2 / 2 | modelled | 2 / 2 |
 | [NOT IN (value list)](https://www.postgresql.org/docs/18/functions-comparisons.html#FUNCTIONS-COMPARISONS-NOT-IN) | covered | 1 / 1 | modelled | 1 / 1 |
-| [ANY/SOME (array)](https://www.postgresql.org/docs/18/functions-comparisons.html#FUNCTIONS-COMPARISONS-ANY-SOME) | partial | 3 / 7 | partial | 3 / 7 |
-| [ALL (array)](https://www.postgresql.org/docs/18/functions-comparisons.html#FUNCTIONS-COMPARISONS-ALL) | partial | 2 / 4 | partial | 2 / 4 |
+| [ANY/SOME (array)](https://www.postgresql.org/docs/18/functions-comparisons.html#FUNCTIONS-COMPARISONS-ANY-SOME) | covered | 7 / 7 | modelled | 7 / 7 |
+| [ALL (array)](https://www.postgresql.org/docs/18/functions-comparisons.html#FUNCTIONS-COMPARISONS-ALL) | covered | 4 / 4 | modelled | 4 / 4 |
 | [Row constructor comparison](https://www.postgresql.org/docs/18/functions-comparisons.html#ROW-WISE-COMPARISON) | covered | 5 / 5 | modelled | 5 / 5 |
 | [Row constructor IS [NOT] DISTINCT FROM](https://www.postgresql.org/docs/18/functions-comparisons.html#ROW-WISE-COMPARISON) | covered | 2 / 2 | modelled | 2 / 2 |
 | [Row constructor IS [NOT] NULL](https://www.postgresql.org/docs/18/functions-comparisons.html#ROW-WISE-COMPARISON) | covered | 2 / 2 | modelled | 2 / 2 |
@@ -4504,18 +4504,6 @@ Model defects: none.
 | [*<= (composite binary less or equal)](https://www.postgresql.org/docs/18/functions-comparisons.html#COMPOSITE-TYPE-COMPARISON) | covered | 1 / 1 | modelled | 1 / 1 |
 | [*> (composite binary greater than)](https://www.postgresql.org/docs/18/functions-comparisons.html#COMPOSITE-TYPE-COMPARISON) | covered | 1 / 1 | modelled | 1 / 1 |
 | [*>= (composite binary greater or equal)](https://www.postgresql.org/docs/18/functions-comparisons.html#COMPOSITE-TYPE-COMPARISON) | covered | 1 / 1 | modelled | 1 / 1 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- ANY/SOME (subquery): `CREATE VIEW ex_v AS SELECT t LIKE ANY (SELECT 'a%') AS x FROM ex_s;`
-- ANY/SOME (array): `CREATE VIEW ex_v AS SELECT t LIKE ANY (ARRAY['a%', 'b%']) AS x FROM ex_s;`
-- ANY/SOME (array): `CREATE VIEW ex_v AS SELECT t NOT ILIKE ANY (ARRAY['a%']) AS x FROM ex_s;`
-- ANY/SOME (array): `CREATE VIEW ex_v AS SELECT t ~ ANY (ARRAY['^a']) AS x FROM ex_s;`
-- ANY/SOME (array): `CREATE VIEW ex_v AS SELECT i OPERATOR(pg_catalog.=) ANY (a) AS x FROM ex_s;`
-- ALL (array): `CREATE VIEW ex_v AS SELECT t NOT LIKE ALL (ARRAY['a%']) AS x FROM ex_s;`
-- ALL (array): `CREATE VIEW ex_v AS SELECT t ILIKE ALL (ARRAY['%a%']) AS x FROM ex_s;`
-
-</details>
 
 ## Bit string operators
 
