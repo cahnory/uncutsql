@@ -273,11 +273,16 @@ export const sqliteExecutor = (connection: SqliteConnection): GraphExecutor<"sql
       try: () => {
         const statement = connection.prepare(sql);
         statement.setReadBigInts(true);
-        return (statement.all(...(params as never[])) as Row[]).map((row) =>
-          Object.fromEntries(
-            Object.entries(row).map(([name, value]) => [name, exactInteger(value)]),
-          ),
-        );
+        const rows = statement.all(...(params as never[])) as Record<string, unknown>[];
+        // The driver's rows are its own, fresh: their integers are made numbers in place.
+        for (const row of rows) {
+          for (const name in row) {
+            if (typeof row[name] === "bigint") {
+              row[name] = exactInteger(row[name]);
+            }
+          }
+        }
+        return rows;
       },
     }),
   );
@@ -853,11 +858,21 @@ const write = (
     // The written table is named by its SQL name in its own statement: `audit.users` is "users".
     const target = quote(checked.schema.tables[mutation.table]?.name ?? mutation.table);
     const run = (statement: Statement) => runStatement(executor, statement, params, checked.params);
-    // The select of the written row, compiled into the write's RETURNING (see runMutation).
-    const selected = (c: Compiler) =>
-      direct && mutation.select !== undefined
-        ? `, ${c.object(mutation.select, checker.selectScope(mutation), new Map([["", { alias: target }]]))} AS ${quote(SELECTED)}`
-        : "";
+    /**
+     * What the write returns: the whole row when rows are created through it or it is read back,
+     * else only its select (compiled into the RETURNING, see runMutation), or a mark that it was
+     * written.
+     */
+    const returning = (c: Compiler, nested: boolean) => {
+      const selected =
+        direct && mutation.select !== undefined
+          ? `${c.object(mutation.select, checker.selectScope(mutation), new Map([["", { alias: target }]]))} AS ${quote(SELECTED)}`
+          : undefined;
+      if (nested || (mutation.select !== undefined && !direct)) {
+        return ` RETURNING *${selected === undefined ? "" : `, ${selected}`}`;
+      }
+      return ` RETURNING ${selected ?? "1 AS written"}`;
+    };
     switch (mutation.kind) {
       case "create": {
         const rows = Array.isArray(mutation.values)
@@ -882,7 +897,7 @@ const write = (
               [],
               params,
               mutation.onConflict,
-              selected,
+              returning,
             ),
           );
         }
@@ -897,7 +912,7 @@ const write = (
         );
         const where = c.expr(mutation.where!, checker.rowScope(mutation.table, null, "read"), env);
         const statement = c.finish(
-          `UPDATE ${c.table(mutation.table)} SET ${set.join(", ")} WHERE ${where} RETURNING *${selected(c)}`,
+          `UPDATE ${c.table(mutation.table)} SET ${set.join(", ")} WHERE ${where}${returning(c, Object.keys(mutation.children).length > 0)}`,
         );
         const returned = yield* run(statement);
         for (const row of returned) {
@@ -1067,7 +1082,7 @@ const createRow = (
   params: Readonly<Record<string, unknown>>,
   conflict: Conflict | undefined,
   /** What the root row's RETURNING also gives (see `write`). */
-  returning: ((c: Compiler) => string) | undefined,
+  returning: ((c: Compiler, nested: boolean) => string) | undefined,
 ): Effect.Effect<Row | undefined, GraphExecutionError> =>
   Effect.gen(function* () {
     const table = checked.schema.tables[tableName]!;
@@ -1109,7 +1124,10 @@ const createRow = (
         ? `INSERT INTO ${target} DEFAULT VALUES`
         : `INSERT INTO ${target} (${names.map(quote).join(", ")}) VALUES (${values.join(", ")})`;
     const onConflict = conflict === undefined ? "" : conflictSql(c, checker, tableName, conflict);
-    const statement = c.finish(`${sql}${onConflict} RETURNING *${returning?.(c) ?? ""}`);
+    // A nested row returns itself: its key fills the foreign keys of the rows around it.
+    const statement = c.finish(
+      `${sql}${onConflict}${returning === undefined ? " RETURNING *" : returning(c, Object.keys(row.children).length > 0)}`,
+    );
     const [created] = yield* runStatement(executor, statement, params, checked.params);
     if (created === undefined) {
       return undefined;
