@@ -65,7 +65,7 @@ export interface Scope {
   readonly root: Scope | null;
   readonly select: Readonly<Record<string, Expr>> | null;
   readonly table: string | null;
-  readonly write: "read" | "returning" | "set" | "setRead" | "values" | "written";
+  readonly write: "conflict" | "read" | "returning" | "set" | "setRead" | "values" | "written";
 }
 
 export type Hop =
@@ -515,10 +515,11 @@ export class Checker {
       }
       const relation = table.relations[head];
       if (relation !== undefined && Object.hasOwn(table.relations, head)) {
-        if (current.write === "values" && relation.cardinality === "many") {
-          return this.stop(anchor, `'${path}': ${VALUES_ONE}`);
+        const one = current.write === "values" || current.write === "conflict";
+        if (one && relation.cardinality === "many") {
+          return this.stop(anchor, `'${path}': ${this.noRead(current)}`);
         }
-        if (current.write !== "read" && current.write !== "setRead" && current.write !== "values") {
+        if (current.write !== "read" && current.write !== "setRead" && !one) {
           return this.stop(anchor, `'${path}': ${this.noRead(current)}`);
         }
         hops.push({ kind: "relation", relation, table: relation.table });
@@ -583,6 +584,8 @@ export class Checker {
     switch (scope.write) {
       case "values":
         return VALUES_ONE;
+      case "conflict":
+        return "onConflict reads other rows through the 'one' relations of the row only";
       case "set":
         return "set cannot read other rows in v1, pass it as a param";
       case "setRead":
@@ -611,7 +614,7 @@ export class Checker {
             ...Object.keys(table.columns),
             ...(scope.write === "read" || scope.write === "setRead"
               ? Object.keys(table.relations)
-              : scope.write === "values"
+              : scope.write === "values" || scope.write === "conflict"
                 ? Object.keys(table.relations).filter(
                     (name) => table.relations[name]!.cardinality === "one",
                   )
@@ -1675,7 +1678,7 @@ export class Checker {
 
   /** The existing row of an upsert's `set`, with `~new` the row proposed. */
   conflictScope(table: string): Scope {
-    const existing = this.rowScope(table, null, "set");
+    const existing = this.rowScope(table, null, "conflict");
     return { ...existing, proposed: { ...existing, id: "/~new" } };
   }
 

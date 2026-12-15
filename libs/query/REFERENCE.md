@@ -217,7 +217,8 @@ db.mutation({
 });
 ```
 
-- Not in an `onConflict` (left out of v1).
+- An `onConflict` reads through the `one` relations of the existing row, and of the proposed one
+  (`~new/author/name`, by the foreign key it proposes).
 
 A create's `values` read through the row's `one` relations, reached by the foreign key the row is
 given: in its values, from its parent row, or from the row of a relation created first. A value is

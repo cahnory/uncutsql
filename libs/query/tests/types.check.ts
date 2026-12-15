@@ -505,6 +505,16 @@ db.mutation({
     likes: 0,
   },
 });
+// An onConflict reads through the 'one' relations of the existing and of the proposed row.
+db.mutation({
+  create: "posts",
+  onConflict: {
+    on: ["id"],
+    set: { content: { concat: ["author/first_name", "~new/author/first_name"] } },
+    where: { eq: ["author/first_name", { param: "name" }] },
+  },
+  values: { content: { value: "x" }, id: { param: "id" }, user_id: 1 },
+});
 // Read on the foreign key it writes: the new author's name.
 db.mutation({
   set: { content: "author/first_name", user_id: { param: "userId" } },

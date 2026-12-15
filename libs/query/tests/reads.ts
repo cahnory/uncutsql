@@ -172,4 +172,22 @@ export const reads = async (executor: GraphExecutor, schema: GraphSchema): Promi
     }),
     2,
   );
+
+  // An onConflict reads through the 'one' relations of the existing row, and of the proposed one
+  // (`~new`, by the foreign key it proposes). Post 2 is Bob's.
+  assert.deepEqual(
+    await write({
+      create: "posts",
+      onConflict: {
+        on: ["id"],
+        set: {
+          content: { concat: ["author/first_name", { value: " -> " }, "~new/author/first_name"] },
+        },
+        where: { eq: ["author/first_name", { value: "Bob" }] },
+      },
+      select: { content: "content", user: "user_id" },
+      values: { content: { value: "x" }, id: 2, user_id: 1 },
+    }),
+    { content: "Bob -> Ada", user: 2 },
+  );
 };

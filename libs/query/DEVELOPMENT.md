@@ -544,7 +544,8 @@ for runs the same way.
 ## Left out of v1
 
 - Several steps in one mutation, a read that feeds a write (`INSERT ... SELECT`, `$step` targets).
-- A path through a relation in an `onConflict`, a `many` relation or an aggregate in `values`.
+- A `many` relation or an aggregate in `values` or an `onConflict` (scopes `values`, `conflict`:
+  `one` relations only).
 - `..` in a column written last: its `UPDATE` by key joins no row above (writeRelated's
   subquery on `"~parent"` would do it). `~old/...` for the value before the writes through
   relations, in the same mutation.

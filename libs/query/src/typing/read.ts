@@ -119,7 +119,7 @@ export type Scope = {
   root: Scope | null;
   select: unknown;
   table: string | null;
-  write: "read" | "returning" | "set" | "setRead" | "values" | "written";
+  write: "conflict" | "read" | "returning" | "set" | "setRead" | "values" | "written";
 };
 
 type GroupOf = { keys: string; rows: Scope };
@@ -234,13 +234,13 @@ export type CreatingScope<
 type Readable<S extends Scope> = { [K in keyof S]: K extends "creating" ? false : S[K] };
 
 export type ConflictScope<DB extends GraphSchema, T extends string> = Omit<
-  RowScope<DB, T, null, "set">,
+  RowScope<DB, T, null, "conflict">,
   "proposed"
 > & {
   proposed: {
-    [K in keyof RowScope<DB, T, null, "set">]: K extends "id"
+    [K in keyof RowScope<DB, T, null, "conflict">]: K extends "id"
       ? "/~new"
-      : RowScope<DB, T, null, "set">[K];
+      : RowScope<DB, T, null, "conflict">[K];
   };
 };
 
@@ -250,13 +250,15 @@ type TableOf<S extends Scope> = S["table"] extends infer T extends keyof S["db"]
 
 type NoRead<S extends Scope> = S["write"] extends "values"
   ? "values reads other rows through the 'one' relations of the row only"
-  : S["write"] extends "set"
-    ? "set cannot read other rows in v1, pass it as a param"
-    : S["write"] extends "setRead"
-      ? "set reads other rows through the row's relations only"
-      : S["write"] extends "written"
-        ? `'${S["table"] & string}' has no key: the select of a create or an update reads the columns of the written row only`
-        : "the select of a delete reads the columns of the deleted row only";
+  : S["write"] extends "conflict"
+    ? "onConflict reads other rows through the 'one' relations of the row only"
+    : S["write"] extends "set"
+      ? "set cannot read other rows in v1, pass it as a param"
+      : S["write"] extends "setRead"
+        ? "set reads other rows through the row's relations only"
+        : S["write"] extends "written"
+          ? `'${S["table"] & string}' has no key: the select of a create or an update reads the columns of the written row only`
+          : "the select of a delete reads the columns of the deleted row only";
 
 export type AliasId<S extends { id: string }, Alias extends string> = `${S["id"]}/$${Alias}`;
 
@@ -541,9 +543,12 @@ type WalkSchema<
             >
         : Fail<`'${P}': '${Name}' is a column, the path cannot go further`>
       : Name extends StringKey<Table["relations"]>
-        ? [S["write"], Table["relations"][Name]["cardinality"]] extends ["values", "many"]
-          ? Fail<`'${P}': values reads other rows through the 'one' relations of the row only`>
-          : S["write"] extends "read" | "setRead" | "values"
+        ? [S["write"], Table["relations"][Name]["cardinality"]] extends [
+            "values" | "conflict",
+            "many",
+          ]
+          ? Fail<`'${P}': ${NoRead<S>}`>
+          : S["write"] extends "read" | "setRead" | "values" | "conflict"
             ? Table["relations"][Name] extends infer Relation extends
                 GraphSchema["tables"][string]["relations"][string]
               ? Walk<
@@ -1113,7 +1118,7 @@ type Candidates<
         : never
       :
           | (To extends "field" | "value" ? Columns<TableOf<S>, Want> : never)
-          | (S["write"] extends "read" | "setRead" | "values"
+          | (S["write"] extends "read" | "setRead" | "values" | "conflict"
               ? {
                   // Inline, not an alias: an error message then lists the names.
                   [N in StringKey<TableOf<S>["relations"]>]: [
@@ -1122,7 +1127,7 @@ type Candidates<
                   ] extends ["value", { cardinality: "many" }] | ["values", { cardinality: "one" }]
                     ? never
                     : [S["write"], TableOf<S>["relations"][N]] extends [
-                          "values",
+                          "values" | "conflict",
                           { cardinality: "many" },
                         ]
                       ? never

@@ -1201,14 +1201,14 @@ export const mutationCases: readonly (readonly [
       onConflict: {
         on: ["id"],
         set: { likes: "~new/likes" },
-        where: { eq: ["author/first_name", { value: "Ada" }] },
+        where: { gt: [{ count: "comments" }, 0] },
       },
       values: { content: { param: "c" }, user_id: 1 },
     },
     [
       [
-        "onConflict.where.eq.0",
-        "✗ 'author/first_name': set cannot read other rows in v1, pass it as a param",
+        "onConflict.where.gt.0.count",
+        "✗ 'comments': onConflict reads other rows through the 'one' relations of the row only",
       ],
     ],
   ],
