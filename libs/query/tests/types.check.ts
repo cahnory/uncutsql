@@ -560,6 +560,22 @@ assertType<Equal<ResultOf<typeof usersOrFail>, { users: NonEmpty<{ id: number }>
 
 // A table without a key: the select reads the written row's columns, which RETURNING gives.
 const catalog = database(catalogSchema);
+// connect of a 'one' relation whose foreign key the row holds: by a key, created when missing.
+const byEmail = catalog.mutation({
+  create: "articles",
+  select: { author: "author/name" },
+  values: {
+    author: {
+      connect: {
+        onMissing: { create: { email: { param: "email" }, name: { param: "name" } } },
+        where: { eq: ["email", { param: "email" }] },
+      },
+    },
+    title: { param: "title" },
+  },
+});
+assertType<Equal<ParamsOf<typeof byEmail>, { email: string; name: string; title: string }>>();
+assertType<Equal<ResultOf<typeof byEmail>, { author: string }>>();
 catalog.mutation({
   set: {
     readings: {

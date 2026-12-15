@@ -11,6 +11,7 @@ import type {
   GraphIssue,
   Mutation,
   Nested,
+  NestedCreate,
   Update,
 } from "./ast.ts";
 import { Checker, readsRelation } from "./check.ts";
@@ -1251,7 +1252,7 @@ const write = (
   execution: Execution<CheckedMutation>,
   plan: MutationPlan,
   mutation: Mutation,
-): Effect.Effect<Written, GraphDecodeError | GraphExecutionError> =>
+): Effect.Effect<Written, GraphDecodeError | GraphExecutionError | GraphMissingError> =>
   Effect.gen(function* () {
     const { checked } = execution;
     const checker = new Checker(checked.schema);
@@ -1719,6 +1720,69 @@ const insertBatches = (
     return count;
   });
 
+/**
+ * The row of a `one` relation whose foreign key the row holds, before the row is written: the row
+ * it creates (or the existing one its conflict keeps), or the row `connect` finds by a key, or the
+ * one its `onMissing` creates when none matches.
+ */
+const referredRow = (
+  execution: Execution<CheckedMutation>,
+  checker: Checker,
+  scope: Scope,
+  env: Env,
+  name: string,
+  children: Nested,
+  relation: GraphRelation,
+  counts: Counts | undefined,
+): Effect.Effect<Row | undefined, GraphExecutionError | GraphMissingError> =>
+  Effect.gen(function* () {
+    const create = (created: NestedCreate, conflict: Conflict | undefined) =>
+      createRow(
+        execution,
+        checker,
+        created.rows[0]!,
+        relation.table,
+        checker.nestedScope(scope, name, relation),
+        env,
+        [],
+        conflict,
+        undefined,
+        belowOf(counts?.[name], "create"),
+        true,
+      );
+    const created = children.create;
+    if (created !== undefined) {
+      const referred = yield* create(created, created.onConflict);
+      if (referred !== undefined) {
+        bump(counts?.[name], "create", 1);
+      }
+      return referred;
+    }
+    const link = children.connect;
+    if (link?.where === undefined) {
+      return undefined;
+    }
+    const { checked, executor } = execution;
+    const c = new Compiler(checker, executor.dialect, checked.params, checked.targets);
+    const target = quote(checked.schema.tables[relation.table]?.name ?? relation.table);
+    const read = checker.rowScope(relation.table, null, "read");
+    const [found] = yield* runStatement(
+      execution,
+      c.finish(
+        `SELECT ${target}.* FROM ${c.table(relation.table)} WHERE ${c.expr(link.where, read, new Map([[read.id, { alias: target }]]))}`,
+      ),
+    );
+    const connected =
+      found ??
+      (link.onMissing === undefined || link.onMissing === "fail"
+        ? yield* Effect.fail(missingError(relation.table, name))
+        : yield* create(link.onMissing, undefined));
+    if (connected !== undefined) {
+      bump(counts?.[name], "connect", 1);
+    }
+    return connected;
+  });
+
 /** The existing row a conflict kept as it was, read by the conflict's key as the row gives it. */
 const existingRow = (
   execution: Execution<CheckedMutation>,
@@ -1811,7 +1875,7 @@ const createRow = (
    * (`set: "nothing"`, a `where` that keeps it), that row is read back by the conflict's key.
    */
   taken = false,
-): Effect.Effect<Row | undefined, GraphExecutionError> =>
+): Effect.Effect<Row | undefined, GraphExecutionError | GraphMissingError> =>
   Effect.gen(function* () {
     const { checked, executor } = execution;
     const table = checked.schema.tables[tableName]!;
@@ -1820,26 +1884,19 @@ const createRow = (
     );
     const fills: (readonly [string, unknown])[] = [];
     for (const [name, children, relation] of nested) {
-      const created = children.create;
-      if (relation.foreignKey !== "local" || created === undefined) {
+      if (relation.foreignKey !== "local") {
         continue;
       }
-      const referred = yield* createRow(
+      const referred = yield* referredRow(
         execution,
         checker,
-        created.rows[0]!,
-        relation.table,
-        checker.nestedScope(scope, name, relation),
+        scope,
         env,
-        [],
-        created.onConflict,
-        undefined,
-        belowOf(counts?.[name], "create"),
-        true,
+        name,
+        children,
+        relation,
+        counts,
       );
-      if (referred !== undefined) {
-        bump(counts?.[name], "create", 1);
-      }
       for (const [local, remote] of relation.on) {
         fills.push([local, referred?.[remote] ?? null]);
       }
@@ -2030,7 +2087,7 @@ const writeRelations = (
   lasts: Last[] = [],
   /** How many relations below the mutation's rows these rows are. */
   depth = 0,
-): Effect.Effect<void, GraphExecutionError> =>
+): Effect.Effect<void, GraphExecutionError | GraphMissingError> =>
   Effect.gen(function* () {
     for (const [name, nested] of Object.entries(children)) {
       const relation = table.relations[name]!;
@@ -2184,7 +2241,7 @@ const writeRelations = (
 /** Columns of an update's `set` written last, once every write through relations is done. */
 interface Last {
   readonly depth: number;
-  readonly write: Effect.Effect<void, GraphExecutionError>;
+  readonly write: Effect.Effect<void, GraphExecutionError | GraphMissingError>;
 }
 
 /**

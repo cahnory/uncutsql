@@ -366,4 +366,47 @@ export const catalogScenario = async (executor: GraphExecutor, schema: GraphSche
       titles: [{ title: "First" }, { title: "Second" }, { title: "Notes" }, { title: "Ada's log" }],
     },
   );
+  // connect of a 'one' relation whose foreign key the row holds: the row a key finds; onMissing
+  // creates it when none matches, else the run fails.
+  const counts = { accounts: { count: "accounts" }, articles: { count: "articles" } };
+  const before = (await read(executor, schema, counts)) as {
+    readonly accounts: number;
+    readonly articles: number;
+  };
+  const byEmail = {
+    create: "articles",
+    select: { author: "author/name" },
+    values: {
+      author: {
+        connect: {
+          onMissing: { create: { email: { param: "email" }, name: { param: "name" } } },
+          where: { eq: ["email", { param: "email" }] },
+        },
+      },
+      title: { param: "title" },
+    },
+  };
+  assert.deepEqual(
+    await write(executor, schema, byEmail, { email: "ada@example.com", name: "x", title: "T" }),
+    { author: "Ada" },
+  );
+  assert.deepEqual(
+    await write(executor, schema, byEmail, { email: "bob@example.com", name: "Bob", title: "U" }),
+    { author: "Bob" },
+  );
+  const strict = checkMutation(schema, {
+    create: "articles",
+    values: {
+      author: { connect: { where: { eq: ["email", { value: "nobody@example.com" }] } } },
+      title: { value: "V" },
+    },
+  });
+  assert.deepEqual(strict.issues, []);
+  const missing = await Effect.runPromise(Effect.flip(runMutation(executor, strict, {})));
+  assert.equal(missing._tag, "GraphMissingError");
+  // Bob was created; Ada's and Bob's articles were, the third one was not.
+  assert.deepEqual(await read(executor, schema, counts), {
+    accounts: before.accounts + 1,
+    articles: before.articles + 2,
+  });
 };

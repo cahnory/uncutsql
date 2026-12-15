@@ -176,7 +176,7 @@ type IsNested<X> = X extends readonly unknown[]
 type Referred<T extends Table, Row> = {
   [K in keyof Row]: K extends StringKey<T["relations"]>
     ? T["relations"][K] extends { cardinality: "one"; foreignKey: "local" }
-      ? Row[K] extends { create: unknown }
+      ? Row[K] extends { create: unknown } | { connect: unknown }
         ? K
         : never
       : never
@@ -289,17 +289,19 @@ type ValidateRelationWrite<
         ? ValidateNestedConflict<DB, X[O], K, R, X extends { create: infer Row } ? Row : never>
         : "✗ onConflict needs a create"
       : O extends "connect"
-        ? ValidateLink<
-            DB,
-            X[O],
-            K,
-            R,
-            S,
-            "connect",
-            One extends true
-              ? never
-              : "✗ connect takes one row to connect to: an update whose where fixes a key, or a create of one row"
-          >
+        ? R extends { cardinality: "one"; foreignKey: "local" }
+          ? ValidateConnectOne<DB, X, X[O], K, R, S>
+          : ValidateLink<
+              DB,
+              X[O],
+              K,
+              R,
+              S,
+              "connect",
+              One extends true
+                ? never
+                : "✗ connect takes one row to connect to: an update whose where fixes a key, or a create of one row"
+            >
         : [Ctx, O] extends ["update", "disconnect"]
           ? ValidateLink<
               DB,
@@ -348,13 +350,67 @@ type ValidateLink<
       : {
           [P in keyof L]: P extends "where"
             ? Validate<L[P], RelatedScope<DB, S, K, R["table"], "read">, "boolean", []>
-            : `✗ ${Verb} takes where, not '${P & string}'`;
+            : [Verb, P] extends ["connect", "onMissing"]
+              ? "✗ onMissing takes the connect of a 'one' relation whose foreign key the row holds"
+              : `✗ ${Verb} takes where, not '${P & string}'`;
         } & ([Verb, L] extends ["connect", { where: unknown }] | ["disconnect", unknown]
           ? unknown
           : {
               where: `✗ connect needs a where: the rows of '${R["table"]}' to connect (where: true for all)`;
             })
     : Problem;
+
+/**
+ * `connect` of a `one` relation whose foreign key the row holds: `{ where, onMissing }`, the row of
+ * its table `where` keeps by a key (see checkConnectOne in check.ts).
+ */
+type ValidateConnectOne<
+  DB extends GraphSchema,
+  X,
+  L,
+  K extends string,
+  R extends Relation,
+  S extends Scope,
+> = X extends { create: unknown }
+  ? `✗ '${K}' connects a row or creates one, not both: create it when none matches with connect: { where, onMissing: { create: {...} } }`
+  : L extends readonly unknown[] | string | number | boolean | null
+    ? "✗ connect takes where"
+    : {
+        [P in keyof L]: P extends "where"
+          ? ValidateOneWhere<DB, L[P], R["table"]>
+          : P extends "onMissing"
+            ? ValidateOneMissing<DB, L[P], K, R, S>
+            : `✗ connect takes where, not '${P & string}'`;
+      } & (L extends { where: unknown }
+        ? unknown
+        : { where: `✗ connect needs a where: the row of '${R["table"]}' to connect, by a key` });
+
+type ValidateOneWhere<DB extends GraphSchema, W, T extends string> =
+  Validate<W, RowScope<DB, T, null, "read">, "boolean", []> extends infer Mirror
+    ? [W] extends [Mirror]
+      ? FixesKey<DB["tables"][T]["keys"], W> extends true
+        ? W
+        : `✗ connect takes one row of '${T}': its where fixes a key (${KeysText<DB["tables"][T]["keys"]>})`
+      : Mirror
+    : never;
+
+type ValidateOneMissing<
+  DB extends GraphSchema,
+  M,
+  K extends string,
+  R extends Relation,
+  S extends Scope,
+> = M extends "fail"
+  ? M
+  : M extends { create: infer Row }
+    ? {
+        [Q in keyof M]: Q extends "create"
+          ? Row extends readonly unknown[]
+            ? `✗ '${K}' is a 'one' relation: it takes one row, not a list`
+            : ValidateRow<DB, Row, R["table"], NestedScope<DB, S, K, R>, never>
+          : `✗ onMissing takes create, not '${Q & string}'`;
+      }
+    : '✗ onMissing is "fail" or { create: {...} }';
 
 /** `update: { set, where }` of a relation: the related rows it updates, `..` their row. */
 type ValidateNestedUpdate<

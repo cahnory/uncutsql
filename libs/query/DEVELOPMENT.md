@@ -141,6 +141,12 @@ SQLite and PostgreSQL.
   `setRead`). A relation is joined on the foreign key the `set` writes, compiled again in place
   (`RowRef.written`): the relation as the update leaves the row, its own columns as they were. A
   root table (`/posts`) stays out: what a write reads hangs off the written row.
+- **`connect` of a `one` relation whose foreign key the row holds.** Its row is read before the row
+  is written, by a `where` that fixes a key of its table (one row; `..` is out: the row is not
+  written yet), and its key fills the foreign key like a row created first (`referredRow`). No row:
+  `GraphMissingError`, the default, since leaving the foreign key NULL or as it was would be
+  silent; `onMissing: { create }` creates it instead (the value `onMissing` takes was chosen for
+  this). It counts as one `connect`, created or not.
 - **Reading through the row's relations in a create's `values`.** Only `one` relations: the row
   reaches them through the foreign key it is given, compiled in place (`creatingEnv`: its own
   value, or the value its parent row or a relation's row created first gives). A path whose
@@ -540,11 +546,8 @@ for runs the same way.
   subquery on `"~parent"` would do it). `~old/...` for the value before the writes through
   relations, in the same mutation.
 - `~old` in the `select` of an update (needs PostgreSQL 18 `RETURNING old.*`).
-- `connect` and `disconnect` of a `one` relation on the other side (1–1), and `connect` resolving
-  a row by another unique key than the foreign key's (see Grammar, connect and disconnect). A
-  `one` relation whose foreign key the row holds is connected by writing that key.
-- `connectOrCreate` (`connect` with a `{ create }` fallback): today an upsert with
-  `onConflict.set` writes the existing row to take it.
+- `connect` and `disconnect` of a `one` relation on the other side (1–1). `connect` and `create`
+  of a `one` relation whose foreign key the row holds in an update (it writes that key).
 - Views. Both dialects' semantic models leave them out (`status: "unsupported"`, no column facts):
   the graph needs their columns, types and nullability from the replayed SQL first, a change of
   the dialects that the other generators would see too. Read only once they come: no key, so no

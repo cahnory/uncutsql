@@ -14,6 +14,7 @@ import type {
   Nested,
   NestedCreate,
   NestedDelete,
+  NestedLink,
   NestedUpdate,
   NodeExpr,
   OnMissing,
@@ -380,7 +381,7 @@ class Normalizer {
     const connect =
       value["connect"] === undefined
         ? undefined
-        : this.whereOnly(value["connect"], [...at, "connect"], "connect");
+        : this.connect(value["connect"], [...at, "connect"], table);
     const disconnect =
       context === "update" && value["disconnect"] !== undefined
         ? this.whereOnly(value["disconnect"], [...at, "disconnect"], "disconnect")
@@ -427,6 +428,31 @@ class Normalizer {
         ? {}
         : { where: this.expr(value["where"], [...at, "where"]) }),
     };
+  }
+
+  /** `connect` of a relation: `{ where }`, and `onMissing` for a `one` relation's. */
+  private connect(value: unknown, at: Location, table: string | undefined): NestedLink | undefined {
+    if (!isRecord(value) || value["onMissing"] === undefined) {
+      return this.whereOnly(value, at, "connect");
+    }
+    const { onMissing, ...rest } = value;
+    const link = this.whereOnly(rest, at, "connect");
+    if (onMissing === "fail") {
+      return { ...link, onMissing };
+    }
+    if (isRecord(onMissing) && onMissing["create"] !== undefined) {
+      for (const key of Object.keys(onMissing)) {
+        if (key !== "create") {
+          this.fail([...at, "onMissing", key], `onMissing takes create, not '${key}'`);
+        }
+      }
+      return {
+        ...link,
+        onMissing: this.nested(onMissing["create"], [...at, "onMissing", "create"], table),
+      };
+    }
+    this.fail([...at, "onMissing"], 'onMissing is "fail" or { create: {...} }');
+    return link;
   }
 
   /** `delete`, `connect` or `disconnect` of a relation: `{ where }`. */

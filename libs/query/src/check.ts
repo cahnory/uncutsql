@@ -12,6 +12,7 @@ import type {
   Location,
   Mutation,
   Nested,
+  NestedLink,
   NodeExpr,
   Query,
   ScalarFn,
@@ -2118,9 +2119,16 @@ export class Checker {
         continue;
       }
       const linkAt: Location = [...at, name, verb];
+      if (verb === "connect" && relation.cardinality === "one" && relation.foreignKey === "local") {
+        this.checkConnectOne(name, written, link, relation, target, scope, linkAt);
+        continue;
+      }
       if (relation.cardinality !== "many") {
         this.issue(linkAt, `'${name}' is a 'one' relation: ${verb} takes a 'many' relation`);
         continue;
+      }
+      if (link.onMissing !== undefined) {
+        this.issue([...linkAt, "onMissing"], ONE_MISSING);
       }
       if (verb === "disconnect") {
         const notNull = relation.on
@@ -2153,6 +2161,58 @@ export class Checker {
         "boolean",
         [],
         [...linkAt, "where"],
+      );
+    }
+  }
+
+  /**
+   * `connect` of a `one` relation whose foreign key the row holds: the row of its table that `where`
+   * keeps, by a key; `onMissing` when there is none: fail, or create it.
+   */
+  private checkConnectOne(
+    name: string,
+    written: Nested,
+    link: NestedLink,
+    relation: GraphRelation,
+    target: GraphTable,
+    scope: Scope,
+    at: Location,
+  ) {
+    if (written.create !== undefined) {
+      this.issue(at, connectOrCreate(name));
+      return;
+    }
+    if (link.where === undefined) {
+      this.issue(at, `connect needs a where: the row of '${relation.table}' to connect, by a key`);
+    } else {
+      const before = this.issues.length;
+      this.validate(
+        link.where,
+        this.rowScope(relation.table, null, "read"),
+        "boolean",
+        [],
+        [...at, "where"],
+      );
+      if (this.issues.length === before && !this.fixesKey(link.where, relation.table)) {
+        this.issue([...at, "where"], oneConnect(relation.table, target.keys));
+      }
+    }
+    if (link.onMissing !== undefined && link.onMissing !== "fail") {
+      const row = link.onMissing.rows[0];
+      if (!link.onMissing.single || row === undefined) {
+        this.issue(
+          [...at, "onMissing", "create"],
+          `'${name}' is a 'one' relation: it takes one row, not a list`,
+        );
+        return;
+      }
+      this.checkRow(
+        row,
+        relation.table,
+        target,
+        this.nestedScope(scope, name, relation),
+        [...at, "onMissing", "create"],
+        new Set(),
       );
     }
   }
@@ -2296,7 +2356,7 @@ const fillsOf = (row: CreateRow, table: GraphTable): Map<string, string> => {
     if (
       relation?.cardinality === "one" &&
       relation.foreignKey === "local" &&
-      written.create !== undefined &&
+      (written.create !== undefined || written.connect !== undefined) &&
       written.bare !== true
     ) {
       for (const [local] of relation.on) {
@@ -2306,6 +2366,16 @@ const fillsOf = (row: CreateRow, table: GraphTable): Map<string, string> => {
   }
   return fills;
 };
+
+/** `onMissing` of a `connect`: the row of a `one` relation to create when none matches. */
+const ONE_MISSING =
+  "onMissing takes the connect of a 'one' relation whose foreign key the row holds";
+
+const connectOrCreate = (name: string) =>
+  `'${name}' connects a row or creates one, not both: create it when none matches with connect: { where, onMissing: { create: {...} } }`;
+
+const oneConnect = (table: string, keys: readonly (readonly string[])[]) =>
+  `connect takes one row of '${table}': its where fixes a key (${quoteKeys(keys)})`;
 
 /** The existing row of a relation created first is read back by its onConflict key. */
 const takenBy = (name: string, missing: readonly string[]) =>

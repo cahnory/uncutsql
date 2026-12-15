@@ -277,6 +277,25 @@ nothing to take. When its `onConflict` leaves the existing row as it is (`set: "
 is a real `UPDATE`, even when it writes the same values: the row's update triggers run, and
 PostgreSQL writes a new version of the row.
 
+Such a relation also takes an existing row by any key: `connect: { where }`, whose `where` fixes a
+key of its table. When no row matches, the run fails with a `GraphMissingError`, or `onMissing`
+creates it:
+
+```ts
+db.mutation({
+  create: "articles",
+  values: {
+    title: { param: "title" },
+    author: {
+      connect: {
+        where: { eq: ["email", { param: "email" }] },
+        onMissing: { create: { email: { param: "email" }, name: { param: "name" } } },
+      },
+    },
+  },
+});
+```
+
 ### Through an update's relations
 
 An update writes through the relations that take its key: `create`, as in a create, for each row

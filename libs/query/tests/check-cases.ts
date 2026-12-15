@@ -674,6 +674,73 @@ export const mutationCases: readonly (readonly [
     ],
   ],
   [
+    {
+      create: "posts",
+      values: {
+        author: { connect: { where: { eq: ["first_name", { value: "Ada" }] } } },
+        content: { value: "x" },
+      },
+    },
+    [
+      [
+        "values.author.connect.where",
+        '✗ connect takes one row of \'users\': its where fixes a key ("id" | "email")',
+      ],
+    ],
+  ],
+  [
+    {
+      create: "posts",
+      values: {
+        author: {
+          connect: { where: { eq: ["id", 1] } },
+          create: { email: { value: "a@b.c" }, first_name: { value: "A" } },
+        },
+        content: { value: "x" },
+      },
+    },
+    [
+      [
+        "values.author.connect",
+        "✗ 'author' connects a row or creates one, not both: create it when none matches with connect: { where, onMissing: { create: {...} } }",
+      ],
+    ],
+  ],
+  [
+    {
+      create: "posts",
+      values: {
+        author: { connect: { onMissing: "skip", where: { eq: ["id", 1] } } },
+        content: { value: "x" },
+      },
+    },
+    [["values.author.connect.onMissing", '✗ onMissing is "fail" or { create: {...} }']],
+  ],
+  [
+    {
+      set: { comments: { connect: { onMissing: "fail", where: true } } },
+      update: "posts",
+      where: { eq: ["id", 1] },
+    },
+    [
+      [
+        "set.comments.connect.onMissing",
+        "✗ onMissing takes the connect of a 'one' relation whose foreign key the row holds",
+      ],
+    ],
+  ],
+  [
+    {
+      create: "posts",
+      values: {
+        author: { connect: { where: { eq: ["id", 1] } } },
+        content: { value: "x" },
+        user_id: 1,
+      },
+    },
+    [["values.user_id", "✗ 'user_id' is filled from the row of 'author'"]],
+  ],
+  [
     { create: "posts", values: { content: "/users/email", user_id: 1 } },
     [
       [

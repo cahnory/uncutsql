@@ -225,6 +225,14 @@ type CollectRow<DB extends GraphSchema, Row, T extends string, S extends Scope> 
                 | { disconnect: { where: infer W } }
                 ? Collect<W, RelatedScope<DB, S, K & string, Target, "read">, Boolean>
                 : never)
+            | (Row[K] extends { connect: { onMissing: { create: infer Created } } }
+                ? CollectNested<
+                    DB,
+                    Created,
+                    Target,
+                    CreatingScope<DB, Target, S, `${S["id"]}/${K & string}`>
+                  >
+                : never)
         : never
       : never;
 }[keyof Row];

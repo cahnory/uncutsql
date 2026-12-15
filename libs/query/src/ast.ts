@@ -150,6 +150,11 @@ export interface NestedDelete {
  * the related rows `where` keeps (all when left out) to NULL.
  */
 export interface NestedLink {
+  /**
+   * `connect` of a `one` relation whose foreign key the row holds, when no row matches: fail (the
+   * default), or create the row given.
+   */
+  readonly onMissing?: "fail" | NestedCreate;
   readonly where?: Expr;
 }
 
