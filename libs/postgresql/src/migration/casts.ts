@@ -61,6 +61,36 @@ export const castable = (before: DataType, after: DataType): boolean =>
       hasAssignmentCast(before.name as DataTypeName, after.name as DataTypeName)));
 
 /**
+ * Whether an assignment changes the length of a built-in bit string in a way PostgreSQL rejects on
+ * every such row: `bit(n)` to another length, or `bit varying` to a shorter or bounded length.
+ * An unbounded `bit` is `bit(1)`. Arrays apply the cast per element, so dimensions do not matter.
+ */
+const bitLengthChange = (before: DataType, after: DataType): boolean => {
+  if (before.schema !== undefined || after.schema !== undefined || before.name !== after.name) {
+    return false;
+  }
+  if (before.name === "bit") {
+    return (before.modifiers?.[0] ?? 1) !== (after.modifiers?.[0] ?? 1);
+  }
+  if (before.name === "bit varying") {
+    return (
+      after.modifiers?.[0] !== undefined &&
+      (before.modifiers?.[0] === undefined || before.modifiers[0] > after.modifiers[0])
+    );
+  }
+  return false;
+};
+
+/**
+ * `castable`, minus the bit string changes that PostgreSQL rejects on every non-null row. An
+ * assignment to `bit(n)` of another length, or to a shorter `bit varying(n)`, raises 22026 or
+ * 22001. The generator refuses them until the cast table of PGE-05 states them; replay accepts
+ * them, as PostgreSQL does.
+ */
+export const migrationCastable = (before: DataType, after: DataType): boolean =>
+  castable(before, after) && !bitLengthChange(before, after);
+
+/**
  * Whether both types have one base type, so only modifiers differ. An extension type is the same
  * only with the same schema and name: the table above has no extension casts, so a change between
  * an extension type and another type is refused (ADR 0026 Decision 3).
@@ -185,6 +215,13 @@ export const lossless = (before: DataType, after: DataType): boolean => {
     switch (before.name) {
       case "character varying":
       case "character": {
+        const target = lengthOf(after);
+        const source = lengthOf(before);
+        return target === undefined || (source !== undefined && target >= source);
+      }
+      case "bit":
+        return (before.modifiers?.[0] ?? 1) === (after.modifiers?.[0] ?? 1);
+      case "bit varying": {
         const target = lengthOf(after);
         const source = lengthOf(before);
         return target === undefined || (source !== undefined && target >= source);

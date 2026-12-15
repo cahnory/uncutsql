@@ -28,10 +28,10 @@ import { canonicalDecimal } from "../model/functions.ts";
 import { integerLimits } from "../model/sequences.ts";
 import { attributesOf } from "../model/types.ts";
 import {
-  castable,
   enumRetype,
   involvesExtensionType,
   keepsEveryValue,
+  migrationCastable,
   outsideClosedList,
   precisionOf,
 } from "./casts.ts";
@@ -461,7 +461,7 @@ export const typeConversion = ({
     schemaValueEqual(currentSource, target) ||
     (isEnumDataType(source) || isEnumDataType(target)
       ? enumConversion === undefined || assignment
-      : !castable(source, target) ||
+      : !migrationCastable(source, target) ||
         (involvesExtensionType(source, target) && !isPgvector(target))) ||
     generatedReaders(before.table, before.column.name).length !== 0
   ) {

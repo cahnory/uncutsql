@@ -106,6 +106,7 @@ import {
   enumRetype,
   involvesExtensionType,
   keepsEveryValue,
+  migrationCastable,
   outsideClosedList,
 } from "./casts.ts";
 import { collationOperations } from "./collation-changes.ts";
@@ -1294,7 +1295,7 @@ const conversionOf = (before: DatabaseColumn, after: DatabaseColumn) => {
       typeChanged &&
       (involvesEnum
         ? conversion === undefined || generatedEnum
-        : !castable(beforeType, afterType) ||
+        : !migrationCastable(beforeType, afterType) ||
           // No guard checks a cast that may fail or alter the values of these types.
           ((outsideClosedList(beforeType) || outsideClosedList(afterType)) &&
             !keepsEveryValue(beforeType, afterType))),

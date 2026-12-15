@@ -845,12 +845,17 @@ test("text to integer produces no migration SQL", () => {
   );
 });
 
+const escapeRegExp = (text: string): string => text.replace(/[()]/gu, "\\$&");
+
 test("a retype involving a new type without a known cast is refused, naming column and types", () => {
   // Interim rule until PGE-05-3 derives the cast table from the catalog.
   for (const [source, target] of [
     ["money", "numeric"],
     ["integer", "xid8"],
     ["inet", "text"],
+    ["bit(4)", "bit(8)"],
+    ["bit(8)", "bit(4)"],
+    ["bit varying(16)", "bit varying(8)"],
   ] as const) {
     const before = modelOf(`CREATE TABLE t (v ${source});`);
     const after = modelOf(`CREATE TABLE t (v ${target});`);
@@ -863,9 +868,28 @@ test("a retype involving a new type without a known cast is refused, naming colu
     );
     assert.match(
       result.failure.diagnostics[0]!.message,
-      new RegExp(`Column v of public\\.t: .*${source}.*${target}`),
+      new RegExp(`Column v of public\\.t: .*${escapeRegExp(source)}.*${escapeRegExp(target)}`),
     );
   }
+});
+
+test("a bit varying widened to a longer length is generated without USING", () => {
+  const sql = sqlOf("CREATE TABLE t (v bit varying(8));", "CREATE TABLE t (v bit varying(16));");
+  assert.ok(sql.includes("ALTER TABLE public.t ALTER COLUMN v TYPE BIT VARYING(16);"), sql);
+  assert.ok(!sql.includes("USING"), sql);
+});
+
+test("replay accepts a bit length change, as PostgreSQL does", () => {
+  const replayed = Effect.runSync(
+    Effect.flatMap(
+      dialect.parse("CREATE TABLE t (b bit(4)); ALTER TABLE t ALTER COLUMN b TYPE bit(8);"),
+      (ast) => dialect.toDatabaseSchema(ast),
+    ),
+  );
+  const diff = Effect.runSync(
+    diffStructures(dialect, replayed, modelOf("CREATE TABLE t (b bit(8));")),
+  );
+  assert.deepEqual(diff.changes, []);
 });
 
 for (const [base, fallback, invalid] of [
