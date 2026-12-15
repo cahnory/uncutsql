@@ -2,8 +2,7 @@
 import { Effect } from "effect";
 
 import type { Dialect } from "@uncutsql/core";
-import { mapper } from "@uncutsql/typescript";
-import type { TypeScriptMapperOptions } from "@uncutsql/typescript";
+import type { mapper as typeScriptMapper, TypeScriptMapperOptions } from "@uncutsql/typescript";
 
 import { graphDefaults } from "./profile.ts";
 import { GraphSchemaError, graphSchemaOf } from "./schema.ts";
@@ -18,22 +17,39 @@ export interface GraphSchemaOptions {
   readonly typescript?: TypeScriptMapperOptions;
 }
 
+type SqlDialectOf<Ast, E extends Error, R, SE extends Error, SR> = Pick<
+  Dialect<Ast, unknown, E, R, SE, SR>,
+  "name" | "parse" | "resolveSemanticSchema" | "toDatabaseSchema"
+>;
+
+type Derived = {
+  readonly diagnostics: readonly GraphSchemaDiagnostic[];
+  readonly schema: GraphSchema;
+};
+
 /**
  * The graph schema of a SQL script, replayed by a dialect: a schema file, or migrations
- * concatenated in order. SQL stays the source of truth: nothing is declared beside it.
+ * concatenated in order. SQL stays the source of truth: nothing is declared beside it. The
+ * TypeScript mapper it reads the facts through is loaded when it runs, not with the package: it
+ * brings the TypeScript compiler, which an application that only runs definitions never needs.
  */
 export const graphSchemaFromSql = <Ast, E extends Error, R, SE extends Error, SR>(
-  dialect: Pick<
-    Dialect<Ast, unknown, E, R, SE, SR>,
-    "name" | "parse" | "resolveSemanticSchema" | "toDatabaseSchema"
-  >,
+  dialect: SqlDialectOf<Ast, E, R, SE, SR>,
   sql: string,
   options: GraphSchemaOptions = {},
-): Effect.Effect<
-  { readonly diagnostics: readonly GraphSchemaDiagnostic[]; readonly schema: GraphSchema },
-  E | GraphSchemaError | SE,
-  R | SR
-> =>
+): Effect.Effect<Derived, E | GraphSchemaError | SE, R | SR> =>
+  Effect.flatMap(
+    Effect.promise(() => import("@uncutsql/typescript")),
+    ({ mapper }) => graphSchemaWith(mapper, dialect, sql, options),
+  );
+
+/** `graphSchemaFromSql` with the mapper given: the tests load it once, and run it synchronously. */
+export const graphSchemaWith = <Ast, E extends Error, R, SE extends Error, SR>(
+  mapper: typeof typeScriptMapper,
+  dialect: SqlDialectOf<Ast, E, R, SE, SR>,
+  sql: string,
+  options: GraphSchemaOptions = {},
+): Effect.Effect<Derived, E | GraphSchemaError | SE, R | SR> =>
   Effect.gen(function* () {
     const resolve = dialect.resolveSemanticSchema;
     if (resolve === undefined) {

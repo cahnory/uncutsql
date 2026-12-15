@@ -11,7 +11,7 @@ SQLite and PostgreSQL.
 | `src/schema.ts`        | The graph schema, derived from the TypeScript application contract (version 4, ADR 0059).              |
 | `src/profile.ts`       | A mapped representation as the graph reads it (`readOf`), and the defaults of `graphSchemaFromSql`.    |
 | `src/from-sql.ts`      | `graphSchemaFromSql`: replay, map with `@uncutsql/typescript`, derive the graph schema.                |
-| `src/codegen.ts`       | `@uncutsql/query/codegen`: the generator of `uncutsql codegen`, `graphSchemaFromSql`. Temporary entry. |
+| `src/from-sql.ts`      | `graphSchemaFromSql`: the graph schema of a SQL script, the TypeScript mapper loaded when it runs.     |
 | `src/schema-module.ts` | The schema as a TypeScript literal, the input of the types.                                            |
 | `src/ast.ts`           | The canonical form.                                                                                    |
 | `src/normalize.ts`     | Sugar → canonical form; only the shape is checked.                                                     |
@@ -276,7 +276,7 @@ dialect). Naming relations is the graph's own, in `graphSchemaOf`. Each column's
 representation is stored as `read`: `bigint`, `number`, `string`, `boolean`, `date` (`Date`),
 `binary` (`Uint8Array`), with its literal values (an enum) and its brand.
 
-- **In codegen** (`@uncutsql/query/codegen`'s `generator`), the project's mapper decides, with its
+- **In codegen** (the `generator` of `@uncutsql/generator-query`), the project's mapper decides, with its
   own profile: the graph schema agrees with the project's other generators.
 - **`graphSchemaFromSql`** runs the mapper itself. With a profile, it stores the reads; without
   one, none (values as JSON gives them) and no brands. The mapper leaves booleans, dates, times,
@@ -284,9 +284,9 @@ representation is stored as `read`: `bigint`, `number`, `string`, `boolean`, `da
   is the driver, so it gives them the JSON value's (`boolean`, `string`) unless the profile says
   otherwise.
 
-The mapper brings the TypeScript compiler, so only `@uncutsql/query/codegen` imports it: the main
-entry stays free of it at runtime. The entry is temporary: it moves to a package of its own
-before `@uncutsql/query` is published.
+The mapper brings the TypeScript compiler, so `graphSchemaFromSql` imports it when it runs
+(`graphSchemaWith` takes it, for the tests): loading the package never loads it. The generator of
+`uncutsql codegen` lives in `@uncutsql/generator-query`.
 
 The decoder reads each value as its column's representation and refuses what does not fit (a date
 that does not parse, a non-integer for a bigint) with `GraphDecodeError`; params are checked the
@@ -507,9 +507,6 @@ for runs the same way.
 
 - `schema.test.ts`: the graph schema from SQL, both dialects; the generated module of the tests is
   up to date (`tests/generated/schema.ts`, regenerate it with `renderGraphSchemaModule`).
-- `codegen.test.ts`: `uncutsql codegen` with the generator of `@uncutsql/query/codegen` and the
-  project's TypeScript mapper writes the module `graphSchemaFromSql` gives for the same SQL and
-  profile (a project under the package, so its config resolves the package by its own name).
 - `check.test.ts`: the checker's messages and locations (`check-cases.ts`), param positions.
 - `types.test.ts`: parity of the types with the checker. `types.check.ts`: result and param types
   (compile-only, run by `check:types`).

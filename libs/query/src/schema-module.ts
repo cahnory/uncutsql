@@ -4,7 +4,7 @@ import type { GraphSchema } from "./schema.ts";
 
 /**
  * A TypeScript module that exports the schema as a literal, the input `database(schema)` types its
- * definitions from. `uncutsql codegen` writes it with the `generator` of `@uncutsql/query/codegen`.
+ * definitions from. `uncutsql codegen` writes it with the generator of `@uncutsql/generator-query`.
  */
 export const renderGraphSchemaModule = (
   schema: GraphSchema,

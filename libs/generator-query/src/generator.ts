@@ -1,20 +1,13 @@
-// `@uncutsql/query/codegen`: what writes the graph schema module at build time. The generator of
-// `uncutsql codegen` reads the TypeScript application contract the project's mapper writes
-// (ADR 0059): the representations its mapper decided, and the database's facts it passes through.
-// Temporary: this entry moves to a package of its own before `@uncutsql/query` is published.
+// The generator of `uncutsql codegen` that writes the graph schema module of `@uncutsql/query` at
+// build time. It reads the TypeScript application contract the project's mapper writes (ADR 0059):
+// the representations its mapper decided, and the database's facts it passes through.
 import { Effect, Result } from "effect";
 
 import { CodegenError } from "@uncutsql/core";
 import type { CodegenDiagnostic, GeneratorPlugin } from "@uncutsql/core";
+import { GraphSchemaError, graphSchemaOf, renderGraphSchemaModule } from "@uncutsql/query";
 import { makeTypeScriptFileGenerator } from "@uncutsql/typescript";
 import type { TypeScriptApplicationSchema } from "@uncutsql/typescript";
-
-import { renderGraphSchemaModule } from "./schema-module.ts";
-import { GraphSchemaError, graphSchemaOf } from "./schema.ts";
-
-export { graphSchemaFromSql } from "./from-sql.ts";
-export type { GraphSchemaOptions } from "./from-sql.ts";
-export { renderGraphSchemaModule } from "./schema-module.ts";
 
 /** The graph of the contract, the representations its mapper decided applied. */
 const graphOf = (schema: TypeScriptApplicationSchema) => {

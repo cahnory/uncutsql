@@ -15,6 +15,7 @@ const boundaries = {
   "duckdb-driver": ["conformance", "core", "duckdb"],
   "generator-effect": ["core", "typescript"],
   "generator-kysely": ["core", "typescript", "kysely"],
+  "generator-query": ["core", "typescript", "query"],
   "generator-zod": ["core", "typescript"],
   // The conformance edges are test-only, checked below.
   libsql: ["codec", "conformance", "core", "sqlite"],

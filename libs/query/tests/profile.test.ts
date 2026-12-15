@@ -8,17 +8,19 @@ import { test } from "node:test";
 import { Effect, Result } from "effect";
 
 import { dialect as sqlite } from "@uncutsql/sqlite";
+import { mapper } from "@uncutsql/typescript";
 
-import { graphSchemaFromSql, renderGraphSchemaModule } from "../src/codegen.ts";
 import { checkMutation, checkQuery } from "../src/define.ts";
 import { runMutation, runQuery } from "../src/execute.ts";
+import { graphSchemaWith } from "../src/from-sql.ts";
 import { sqliteExecutor } from "../src/index.ts";
+import { renderGraphSchemaModule } from "../src/schema-module.ts";
 import { sqliteSql } from "./fixtures.ts";
 import { seedSql } from "./scenarios.ts";
 
 // The mapper is loaded on demand (it brings the TypeScript compiler): the build is asynchronous.
 const profiled = await Effect.runPromise(
-  graphSchemaFromSql(sqlite, sqliteSql, { typescript: { runtime: "bigint" } }),
+  graphSchemaWith(mapper, sqlite, sqliteSql, { typescript: { runtime: "bigint" } }),
 );
 
 test("a profile gives each column its representation", () => {

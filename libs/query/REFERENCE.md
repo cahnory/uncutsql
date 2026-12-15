@@ -13,9 +13,9 @@ rules, how it compiles, and what v1 leaves out.
 
 ## The schema
 
-The graph schema is derived from the SQL, never written by hand. In an UncutSQL project, the
-generator of `@uncutsql/query/codegen` writes it with `uncutsql codegen`, from the mapper your other
-generators use:
+The graph schema is derived from the SQL, never written by hand. In an UncutSQL project,
+`@uncutsql/generator-query` writes it with `uncutsql codegen`, from the mapper your other generators
+use:
 
 ```json
 {
@@ -29,7 +29,7 @@ generators use:
       "output": "./generated"
     },
     "query": {
-      "plugin": "@uncutsql/query/codegen",
+      "plugin": "@uncutsql/generator-query",
       "mapper": "application",
       "output": "./generated"
     }
@@ -44,17 +44,18 @@ types of the other generators agree on what each column is: integers as `bigint`
 through ([ADR 0059](../../docs/adr/0059-database-facts-in-the-application-contract.md)): keys,
 foreign keys, each column's declared domain, the dialect (SQLite or PostgreSQL).
 
-Without the CLI, `@uncutsql/query/codegen` derives it in a script:
+Without the CLI, `graphSchemaFromSql` derives it in a script (it loads the TypeScript mapper when
+it runs, so an application that only runs definitions never loads the TypeScript compiler):
 
 ```ts
 import { writeFileSync } from "node:fs";
 
 import { Effect } from "effect";
 
-import { graphSchemaFromSql, renderGraphSchemaModule } from "@uncutsql/query/codegen";
+import { graphSchemaFromSql, renderGraphSchemaModule } from "@uncutsql/query";
 import { dialect } from "@uncutsql/sqlite";
 
-const { schema } = Effect.runSync(graphSchemaFromSql(dialect, sql));
+const { schema } = await Effect.runPromise(graphSchemaFromSql(dialect, sql));
 writeFileSync("graph-schema.ts", renderGraphSchemaModule(schema));
 ```
 
