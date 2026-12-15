@@ -5,6 +5,7 @@ import { Effect, Result } from "effect";
 import { EncodeError } from "@uncutsql/codec";
 import { tableKey } from "@uncutsql/core";
 import type {
+  DatabaseDomain,
   DatabaseEnum,
   DatabaseExtension,
   DatabaseSchema,
@@ -88,6 +89,8 @@ export interface EnumScope {
   readonly all: readonly TableIdentity[];
   /** The enums declared before the statement, by table key. */
   readonly declared: ReadonlyMap<string, DatabaseEnum>;
+  /** The domains declared before the statement, by table key. */
+  readonly domains: ReadonlyMap<string, DatabaseDomain>;
   /** The external enums of the whole document, by table key. */
   readonly external: ReadonlyMap<string, DatabaseEnum>;
   /** The keys of every `CREATE TYPE` of the document. */
@@ -105,6 +108,7 @@ export const enumScope = (
   statements: readonly Statement[],
   declared: ReadonlyMap<string, DatabaseEnum>,
   types: ReadonlyMap<string, DatabaseType>,
+  domains: ReadonlyMap<string, DatabaseDomain>,
 ): EnumScope => {
   const external = new Map<string, DatabaseEnum>();
   const managed = new Set<string>();
@@ -117,6 +121,7 @@ export const enumScope = (
       statement._tag === "CreateEnumType" ||
       statement._tag === "CreateBaseType" ||
       statement._tag === "CreateCompositeType" ||
+      statement._tag === "CreateDomain" ||
       statement._tag === "CreateRangeType" ||
       statement._tag === "CreateShellType"
     ) {
@@ -129,7 +134,7 @@ export const enumScope = (
       all.push(item.identity);
     }
   }
-  return { all, declared, external, managed, namespaces, removed: new Set(), types };
+  return { all, declared, domains, external, managed, namespaces, removed: new Set(), types };
 };
 
 /** Why no enum of that identity can be named here, after `subject`. */
@@ -174,6 +179,10 @@ export const resolveUserTypes = <T>(
   const check = (type: UserTypeName, column: string | undefined): UserTypeName => {
     const target = relationIdentity(type.schema, type.name);
     const key = tableKey(target);
+    const domain = scope.declared.has(key) ? undefined : scope.domains.get(key);
+    if (domain !== undefined) {
+      return { ...type, kind: "domain" as const, schema: target.schema! };
+    }
     // A multirange type resolves to the range type that creates it.
     const own = scope.declared.has(key)
       ? undefined
@@ -236,6 +245,15 @@ export const managedEnum = (
   const found = scope.declared.get(key);
   if (found !== undefined) {
     return { enum: found };
+  }
+  if (scope.domains.has(key)) {
+    return {
+      problem: {
+        code: "WrongObjectKind",
+        identity,
+        message: `${subject}: ${identity.schema === defaultNamespace ? identity.name : label(identity)} is not an enum (it is a domain)`,
+      },
+    };
   }
   const own = scope.types.get(key);
   if (own !== undefined) {
@@ -382,7 +400,7 @@ export const enumTypeSyntax = <T>(value: T): T => {
       if (
         key === "type" &&
         isRecord(item) &&
-        (item["kind"] === "enum" || item["kind"] === "composite")
+        (item["kind"] === "enum" || item["kind"] === "composite" || item["kind"] === "domain")
       ) {
         const type = fromDataType(item);
         return [key, Result.isSuccess(type) ? type.success : item];

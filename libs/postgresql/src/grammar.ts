@@ -18,6 +18,8 @@ import type {
   CreateCollationStatement,
   DropCollation,
 } from "./codecs/create-collation.ts";
+import { alterDomainRule, createDomainRule, dropDomainRule } from "./codecs/create-domain.ts";
+import type { AlterDomain, CreateDomain, DropDomain } from "./codecs/create-domain.ts";
 import { alterExtensionRule, createExtensionRule } from "./codecs/create-extension.ts";
 import type { AlterExtensionUpdate, CreateExtension } from "./codecs/create-extension.ts";
 import { createFunctionRule } from "./codecs/create-function.ts";
@@ -147,6 +149,8 @@ export interface PostgresqlGrammar {
   /** `ALTER TYPE [schema.]name` with `ADD VALUE`, `RENAME TO` or `RENAME VALUE`. */
   /** `ALTER COLLATION [schema.]name` with one action. */
   readonly alterCollation: Codec<AlterCollation>;
+  /** `ALTER DOMAIN [schema.]name` with one action. */
+  readonly alterDomain: Codec<AlterDomain>;
   readonly alterExtension: Codec<AlterExtensionUpdate>;
   /** `ALTER SEQUENCE [schema.]name` with `OWNED BY`, `RENAME TO` or options. */
   readonly alterSequence: Codec<AlterSequence>;
@@ -167,6 +171,8 @@ export interface PostgresqlGrammar {
   readonly commit: Codec<Commit>;
   /** `CREATE COLLATION [IF NOT EXISTS] name (options)` or `FROM existing`. */
   readonly createCollation: Codec<CreateCollationStatement>;
+  /** `CREATE DOMAIN [schema.]name [AS] type [COLLATE c] [DEFAULT e] [constraint …]`. */
+  readonly createDomain: Codec<CreateDomain>;
   /** `CREATE EXTENSION [IF NOT EXISTS] name [WITH] [SCHEMA schema] [VERSION version]`. */
   readonly createExtension: Codec<CreateExtension>;
   /**
@@ -214,6 +220,8 @@ export interface PostgresqlGrammar {
   readonly deleteStatement: Codec<Delete>;
   /** `DROP COLLATION [IF EXISTS] name [, …] [CASCADE | RESTRICT]`. */
   readonly dropCollation: Codec<DropCollation>;
+  /** `DROP DOMAIN [IF EXISTS] name [, …] [CASCADE | RESTRICT]`. */
+  readonly dropDomain: Codec<DropDomain>;
   /** `DROP EXTENSION name`. */
   readonly dropExtension: Codec<DropExtension>;
   /** `DROP FUNCTION [schema.]name(types) [, …] RESTRICT`. */
@@ -467,6 +475,10 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const alterCollation = alterCollationRule(names);
   const createCollation = createCollationRule(names);
   const dropCollation = dropCollationRule(names);
+  const domainRules = { checkExpression, defaultExpression, names, typeName: type };
+  const alterDomain = alterDomainRule(domainRules);
+  const createDomain = createDomainRule(domainRules);
+  const dropDomain = dropDomainRule(names);
   const dropSchema = dropSchemaRule(names);
   const dropExtension = dropExtensionRule(names);
   const alterExtension = alterExtensionRule(names);
@@ -498,6 +510,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const statements = Object.freeze(
     postgresqlStatementMembers({
       alterCollation,
+      alterDomain,
       alterExtension,
       alterIndex,
       alterSequence,
@@ -508,6 +521,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       commentOn,
       commit,
       createCollation,
+      createDomain,
       createExtension,
       createFunction,
       createIndex,
@@ -525,6 +539,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       declareExternalType,
       deleteStatement,
       dropCollation,
+      dropDomain,
       dropExtension,
       dropFunction,
       dropIndex,
@@ -548,6 +563,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const statement = statementRule(statements);
   return Object.freeze({
     alterCollation,
+    alterDomain,
     alterExtension,
     alterSequence,
     alterTable,
@@ -559,6 +575,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     commentOn,
     commit,
     createCollation,
+    createDomain,
     createExtension,
     createFunction,
     createIndex,
@@ -577,6 +594,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     defaultExpression,
     deleteStatement,
     dropCollation,
+    dropDomain,
     dropExtension,
     dropFunction,
     dropIndex,
@@ -670,6 +688,15 @@ export const alterCollation: Codec<AlterCollation> = grammar.alterCollation;
 
 /** `CREATE COLLATION` of the default grammar. */
 export const createCollation: Codec<CreateCollationStatement> = grammar.createCollation;
+
+/** `ALTER DOMAIN` of the default grammar. */
+export const alterDomain: Codec<AlterDomain> = grammar.alterDomain;
+
+/** `CREATE DOMAIN` of the default grammar. */
+export const createDomain: Codec<CreateDomain> = grammar.createDomain;
+
+/** `DROP DOMAIN` of the default grammar. */
+export const dropDomain: Codec<DropDomain> = grammar.dropDomain;
 
 /** `DROP COLLATION` of the default grammar. */
 export const dropCollation: Codec<DropCollation> = grammar.dropCollation;

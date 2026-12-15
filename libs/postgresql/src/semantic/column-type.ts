@@ -1,6 +1,7 @@
 import { Result } from "effect";
 
 import type {
+  DatabaseDomain,
   DatabaseEnum,
   SemanticColumnType,
   SemanticDiagnostic,
@@ -11,6 +12,7 @@ import type {
 import { precisionOf } from "../migration/casts.ts";
 import { dataTypeLabel, fromDataType, isEnumDataType, toDataType } from "../model/data-type.ts";
 import type { BuiltinDataType, DataType, DataTypeName, EnumDataType } from "../model/data-type.ts";
+import { throughDomains } from "../model/domains.ts";
 
 /** A diagnostic without its subject. The caller attaches the column subject. */
 type ColumnTypeDiagnostic = Omit<SemanticDiagnostic, "subjects">;
@@ -224,7 +226,17 @@ const enumDomain = (type: EnumDataType, enums: readonly DatabaseEnum[]): Semanti
  * Arrays, of enums too (ADR 0028 Decision 6), composite types (ADR 0057 Decision 5.7) and
  * extension types (ADR 0026 Decision 4) are opaque: their columns hold `anything`.
  */
-const domainOf = (type: DataType, enums: readonly DatabaseEnum[]): SemanticValueDomain => {
+const domainOf = (
+  written: DataType,
+  enums: readonly DatabaseEnum[],
+  domains: readonly DatabaseDomain[],
+): SemanticValueDomain => {
+  // A domain column holds the values of its base type (ADR 0057 Decision 7.3); what the domain
+  // refuses is the fit checks' business.
+  const type = throughDomains(written, domains);
+  if (type.kind === "domain") {
+    return opaque;
+  }
   if (type.dimensions !== undefined) {
     return opaque;
   }
@@ -264,6 +276,7 @@ const canonicalDataType = (
 export const resolveColumnType = (
   dataType: unknown,
   enums: readonly DatabaseEnum[] = [],
+  domains: readonly DatabaseDomain[] = [],
 ): ColumnTypeResolution => {
   const model = canonicalDataType(dataType);
   if (Result.isFailure(model)) {
@@ -283,7 +296,7 @@ export const resolveColumnType = (
     };
   }
   const type = model.success;
-  const domain = domainOf(type, enums);
+  const domain = domainOf(type, enums, domains);
   return {
     diagnostics:
       domain.kind === "opaque"

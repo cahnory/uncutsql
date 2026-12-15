@@ -1477,6 +1477,24 @@ export const lowerMigration = (
     if (collations.diagnostics.length) {
       return yield* fail(collations.diagnostics);
     }
+    // Domains are compared by core and written by a later task (PGE-09-5): until then a change
+    // to one is refused by name, never dropped.
+    const domainChanges = procedures.flatMap((procedure) =>
+      procedure._tag === "CreateDomain" || procedure._tag === "DropDomain"
+        ? [{ identity: procedure.domain.identity, verb: procedure._tag.slice(0, -6).toLowerCase() }]
+        : procedure._tag === "AlterDomain" || procedure._tag === "RenameDomain"
+          ? [{ identity: procedure.after.identity, verb: "change" }]
+          : [],
+    );
+    if (domainChanges.length) {
+      return yield* fail(
+        domainChanges.map(({ identity, verb }) => ({
+          code: "UnsupportedTypeChange" as const,
+          message: `Domain ${identity.schema}.${identity.name}: cannot ${verb} a domain yet; diff and generate of domains are not available`,
+          table: identity,
+        })),
+      );
+    }
     const afterTables = new Map(
       after.tables.map((table) => [resolvedTableKey(table.identity), table]),
     );

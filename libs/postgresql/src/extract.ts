@@ -702,6 +702,19 @@ const assignment = (
       case "AlterTypeSet":
       case "AlterTypeSetSchema":
       case "DropType":
+      case "CreateDomain":
+      case "AlterDomainAddConstraint":
+      case "AlterDomainDropConstraint":
+      case "AlterDomainDropDefault":
+      case "AlterDomainDropNotNull":
+      case "AlterDomainOwner":
+      case "AlterDomainRename":
+      case "AlterDomainRenameConstraint":
+      case "AlterDomainSetDefault":
+      case "AlterDomainSetNotNull":
+      case "AlterDomainSetSchema":
+      case "AlterDomainValidateConstraint":
+      case "DropDomain":
         return category("2-types");
       case "DeclareExternalExtension":
       case "DeclareExternalFunction":

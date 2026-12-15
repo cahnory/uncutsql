@@ -70,7 +70,24 @@ export type CompositeDataType = {
   readonly schema: string;
 };
 
-export type DataType = BuiltinDataType | CompositeDataType | EnumDataType | ExtensionDataType;
+/**
+ * A reference to a domain of the schema (ADR 0057 Decision 7), with its resolved schema. Typing goes
+ * through the domain's base type; the domain itself says what the column refuses.
+ */
+export type DomainDataType = {
+  readonly dimensions?: number;
+  readonly kind: "domain";
+  readonly modifiers?: never;
+  readonly name: string;
+  readonly schema: string;
+};
+
+export type DataType =
+  | BuiltinDataType
+  | CompositeDataType
+  | DomainDataType
+  | EnumDataType
+  | ExtensionDataType;
 
 export class DataTypeError extends Data.TaggedError("DataTypeError")<{
   readonly message: string;
@@ -95,9 +112,15 @@ export const isEnumDataType = (type: object): type is EnumDataType =>
 export const isCompositeDataType = (type: object): type is CompositeDataType =>
   (type as { readonly kind?: unknown }).kind === "composite";
 
-/** Whether `type` refers to a type of the schema: an enum or a composite type. */
-export const isUserDataType = (type: object): type is CompositeDataType | EnumDataType =>
-  isEnumDataType(type) || isCompositeDataType(type);
+/** Whether `type` refers to a domain. */
+const isDomainDataType = (type: object): type is DomainDataType =>
+  (type as { readonly kind?: unknown }).kind === "domain";
+
+/** Whether `type` refers to a type of the schema: an enum, a composite type or a domain. */
+export const isUserDataType = (
+  type: object,
+): type is CompositeDataType | DomainDataType | EnumDataType =>
+  isEnumDataType(type) || isCompositeDataType(type) || isDomainDataType(type);
 
 /**
  * A type as messages write it: modifiers, then `[]` per dimension, with an extension type or an
@@ -280,7 +303,10 @@ export const fromDataType = (value: unknown): Result.Result<TypeName, DataTypeEr
         message: `unsupported column data type ${JSON.stringify(value)}`,
       }),
     );
-  if (isRecord(value) && (value["kind"] === "enum" || value["kind"] === "composite")) {
+  if (
+    isRecord(value) &&
+    (value["kind"] === "enum" || value["kind"] === "composite" || value["kind"] === "domain")
+  ) {
     const { dimensions, name, schema } = value;
     return Object.keys(value).every((key) =>
       ["dimensions", "kind", "name", "schema"].includes(key),

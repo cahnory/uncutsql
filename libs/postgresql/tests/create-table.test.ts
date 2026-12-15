@@ -371,7 +371,7 @@ test("each out-of-scope form of CREATE SCHEMA and CREATE TABLE is a parse error 
   }
   // Other statements are rejected too.
   const statements = document(schema, trivia);
-  for (const source of ["CREATE DOMAIN x AS text", "CREATE OR REPLACE RULE f"]) {
+  for (const source of ["CREATE ROLE x", "CREATE OR REPLACE RULE f"]) {
     const result = run(Effect.result(statements.decode(source)));
     assert.ok(Result.isFailure(result), source);
     assert.match(

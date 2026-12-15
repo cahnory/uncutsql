@@ -70,6 +70,24 @@ const queries = {
     JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE ${userSchema("n.nspname")}
     ORDER BY 1, 2, 3`,
+  // Domains (ADR 0057 Decision 7): base type, collation, default, NOT NULL and each constraint with
+  // its validity, from pg_type and pg_constraint (the NOT NULL constraint is a row of type n).
+  domains: `
+    SELECT n.nspname AS schema, t.typname AS name,
+      format_type(t.typbasetype, t.typtypmod) AS "baseType", t.typnotnull AS "notNull",
+      CASE WHEN t.typcollation = b.typcollation THEN NULL
+        ELSE quote_ident(cn.nspname) || '.' || quote_ident(co.collname) END AS collation,
+      pg_get_expr(t.typdefaultbin, 0) AS "default",
+      ARRAY(SELECT json_build_object('name', c.conname, 'type', c.contype, 'valid', c.convalidated,
+          'definition', pg_get_constraintdef(c.oid))::text
+        FROM pg_constraint c WHERE c.contypid = t.oid ORDER BY c.conname COLLATE "C") AS constraints
+    FROM pg_type t
+    JOIN pg_type b ON b.oid = t.typbasetype
+    JOIN pg_namespace n ON n.oid = t.typnamespace
+    LEFT JOIN pg_collation co ON co.oid = t.typcollation
+    LEFT JOIN pg_namespace cn ON cn.oid = co.collnamespace
+    WHERE t.typtype = 'd' AND ${userSchema("n.nspname")}
+    ORDER BY 1, 2`,
   // Enum types with their labels in sort order.
   enums: `
     SELECT n.nspname AS schema, t.typname AS name,

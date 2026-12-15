@@ -106,6 +106,9 @@ export const renameEnums = (
     ...(relabeled.types === undefined
       ? {}
       : { types: relabeled.types.map((item) => ({ ...item, ...identityOf(item) })) }),
+    ...(relabeled.domains === undefined
+      ? {}
+      : { domains: relabeled.domains.map((item) => ({ ...item, ...identityOf(item) })) }),
   };
   const renamed = renameReferences(declared, moved) as DatabaseSchema;
   // A typed table follows the rename of its type (PostgreSQL stores the type by OID).

@@ -5,6 +5,7 @@
 import { tableKey } from "@uncutsql/core";
 import type {
   Constraint,
+  DatabaseDomain,
   DatabaseSchema,
   DatabaseView,
   SchemaValue,
@@ -22,6 +23,7 @@ import type {
 } from "../codecs/query/types.ts";
 import { dataTypeLabel, isEnumDataType } from "./data-type.ts";
 import type { DataType, EnumDataType } from "./data-type.ts";
+import { throughDomains } from "./domains.ts";
 import {
   addedColumns,
   cteQuery,
@@ -231,10 +233,13 @@ const scalarEnum = (type: unknown): EnumName | undefined => {
 
 const tableColumns = (
   columns: readonly { readonly dataType: unknown; readonly name: string }[],
+  domains?: readonly DatabaseDomain[],
 ): Columns =>
   columns.map((column) => [
     column.name,
-    (isRecord(column.dataType) ? column.dataType : undefined) as DataType | undefined,
+    isRecord(column.dataType)
+      ? throughDomains(column.dataType as unknown as DataType, domains)
+      : undefined,
   ]);
 
 /** The system columns of a table and their types. */
@@ -704,7 +709,7 @@ export const modelRelation = (
     const key = tableKey({ name, schema });
     const table = tables.get(key);
     if (table !== undefined) {
-      return tableColumns(table.columns ?? []);
+      return tableColumns(table.columns ?? [], database.domains);
     }
     const view = views.get(key);
     if (view === undefined || outputs.has(key)) {
@@ -743,7 +748,7 @@ export const mapEnumLiterals = (
     const { identity } = table;
     const label = `table ${identity.schema}.${identity.name}`;
     const environment = over({
-      columns: tableColumns(table.columns ?? []),
+      columns: tableColumns(table.columns ?? [], database.domains),
       name: identity.name,
       schema: identity.schema!,
     });
@@ -836,7 +841,8 @@ export const mapEnumLiterals = (
           const trigger = value as NonNullable<DatabaseSchema["triggers"]>[number];
           const { name, schema } = trigger.target;
           const table = tables.get(tableKey(trigger.target));
-          const columns = table === undefined ? undefined : tableColumns(table.columns ?? []);
+          const columns =
+            table === undefined ? undefined : tableColumns(table.columns ?? [], database.domains);
           const environment = over({ columns, name: "old" }, { columns, name: "new" });
           const owner = {
             identity: trigger.target,

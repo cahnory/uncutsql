@@ -39,6 +39,9 @@ function* residents(state: NamespaceStructure): Generator<readonly [string, stri
   for (const item of state.enums.values()) {
     yield named("type", item.identity);
   }
+  for (const item of state.domains.values()) {
+    yield named("domain", item.identity);
+  }
   for (const item of state.collations.values()) {
     yield named("collation", item.identity);
   }

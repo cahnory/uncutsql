@@ -5,7 +5,7 @@
 import { Result } from "effect";
 
 import { extensionObjects, tableKey } from "@uncutsql/core";
-import type { DatabaseFunction, DatabaseSchema } from "@uncutsql/core";
+import type { DatabaseDomain, DatabaseFunction, DatabaseSchema } from "@uncutsql/core";
 import { isRecord } from "@uncutsql/core/utils";
 
 import type { CreateTableAs } from "../codecs/create-table/types.ts";
@@ -28,6 +28,7 @@ import {
   toDataType,
 } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
+import { throughDomains } from "./domains.ts";
 import { columnType, modelRelation, outputColumns } from "./enum-literals.ts";
 import type { Columns, Environment, OutputRules, Record_ } from "./enum-literals.ts";
 import { extensionFunctions, extensionType } from "./extensions/catalog.ts";
@@ -276,7 +277,7 @@ export const figure = (
 };
 
 /** What a declared function returns: its type without modifiers, as a call gives it. */
-const declaredResult = (fn: DatabaseFunction): Typed => {
+const declaredResult = (fn: DatabaseFunction, domains?: readonly DatabaseDomain[]): Typed => {
   const { returns } = fn.definition as { readonly returns?: unknown };
   if (!isProperties(returns) || returns["table"] !== undefined) {
     return undefined;
@@ -290,7 +291,7 @@ const declaredResult = (fn: DatabaseFunction): Typed => {
   if (!isRecord(type) || typeof type["name"] !== "string") {
     return undefined;
   }
-  const typed = type as unknown as DataType;
+  const typed = throughDomains(type as unknown as DataType, domains);
   const known = isUserDataType(typed)
     ? true
     : typed.schema === undefined
@@ -443,9 +444,9 @@ const resultRules = (
               !isRecord(type) ||
               typeof type["name"] !== "string"
               ? "any"
-              : (type as unknown as DataType);
+              : throughDomains(type as unknown as DataType, structure.domains);
           }),
-          result: declaredResult(fn),
+          result: declaredResult(fn, structure.domains),
           value: fn,
           variadic: inputs.some((argument) => argument["mode"] === "variadic"),
         };

@@ -2,6 +2,7 @@
 // (ADR 0036 Decisions 3 and 4.5). Each change checks every precondition first, then applies whole.
 import { functionKey, tableKey } from "@uncutsql/core";
 import type {
+  DatabaseDomain,
   DatabaseEnum,
   DatabaseFunction,
   DatabaseSchema,
@@ -31,6 +32,8 @@ import { attributesKey, attributesOf } from "./types.ts";
 export interface TypeStructure extends Structure {
   readonly declaredExternalFunctions: DatabaseFunction[];
   readonly declaredExternalTables: DatabaseTable[];
+  /** The domains (ADR 0057 Decision 7). */
+  readonly domains: Map<string, DatabaseDomain>;
   readonly enums: Map<string, DatabaseEnum>;
   readonly externalEnums: readonly DatabaseEnum[];
   readonly functions: Map<string, DatabaseFunction>;
@@ -61,6 +64,7 @@ export type TypeUser =
       readonly table: string;
     }
   | { readonly attribute: string; readonly kind: "attribute"; readonly type: string }
+  | { readonly domain: string; readonly kind: "domain" }
   | { readonly function: DatabaseFunction; readonly kind: "externalFunction" }
   | { readonly key: string; readonly kind: "function" }
   | { readonly kind: "range"; readonly type: string }
@@ -106,6 +110,13 @@ export function* typeUsers(state: TypeStructure): Generator<readonly [string, un
         { attribute: attribute.name, kind: "attribute", type: key },
       ];
     }
+  }
+  for (const [key, domain] of state.domains) {
+    yield [
+      `domain ${label(domain.identity)}`,
+      domain.definition["postgresql:type"],
+      { domain: key, kind: "domain" },
+    ];
   }
   for (const [key, type] of state.types) {
     if (type.kind === "range") {
@@ -174,7 +185,8 @@ export const dropTypes = (
     for (const [user, value, owner] of typeUsers(state)) {
       if (
         !usesType(value, key) ||
-        ((owner?.kind === "attribute" || owner?.kind === "range") && dropped.has(owner.type))
+        ((owner?.kind === "attribute" || owner?.kind === "range") && dropped.has(owner.type)) ||
+        (owner?.kind === "domain" && dropped.has(owner.domain))
       ) {
         continue;
       }
@@ -279,6 +291,7 @@ const carry = (state: TypeStructure, renames: EnumRenameMaps) => {
   // The model form of every type name, which `renameEnums` reads.
   const model = renameEnums(
     modelUserTypes<DatabaseSchema>({
+      domains: [...state.domains.values()],
       enums: [...state.enums.values()],
       externals: {
         functions: state.declaredExternalFunctions,
@@ -336,6 +349,10 @@ const carry = (state: TypeStructure, renames: EnumRenameMaps) => {
     state.types,
     model.types!.map((item) => [tableKey(item.identity), item]),
   );
+  refill(
+    state.domains,
+    model.domains!.map((item) => [tableKey(item.identity), item]),
+  );
   state.declaredExternalTables.splice(0, Infinity, ...model.externals!.tables!);
   state.declaredExternalFunctions.splice(0, Infinity, ...model.externals!.functions!);
   // A typed table records its type by name, which is no type reference of the model.
@@ -361,6 +378,7 @@ const typeNameHolder = (state: TypeStructure, identity: TableIdentity): string |
   const key = tableKey(identity);
   if (
     state.enums.has(key) ||
+    state.domains.has(key) ||
     state.types.has(key) ||
     rangeOfMultirange(state.types.values(), key) !== undefined
   ) {

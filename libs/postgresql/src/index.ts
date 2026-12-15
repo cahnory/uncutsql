@@ -1,6 +1,7 @@
 export { skipPostgresTrivia, trivia } from "./tokens.ts";
 export {
   alterCollation,
+  alterDomain,
   alterExtension,
   alterSequence,
   alterTable,
@@ -10,6 +11,7 @@ export {
   commentOn,
   commit,
   createCollation,
+  createDomain,
   createExtension,
   createFunction,
   createIndex,
@@ -26,6 +28,7 @@ export {
   declareExternalTable,
   declareExternalType,
   dropCollation,
+  dropDomain,
   dropExtension,
   dropFunction,
   dropSchema,
@@ -246,6 +249,29 @@ export type {
   QueryStatement,
   SequencePositionCopy,
 } from "./codecs/session-data.ts";
+export type {
+  AlterDomain,
+  AlterDomainAddConstraint,
+  AlterDomainDropConstraint,
+  AlterDomainDropDefault,
+  AlterDomainDropNotNull,
+  AlterDomainOwner,
+  AlterDomainRename,
+  AlterDomainRenameConstraint,
+  AlterDomainSetDefault,
+  AlterDomainSetNotNull,
+  AlterDomainSetSchema,
+  AlterDomainValidateConstraint,
+  CreateDomain,
+  DomainCheck,
+  DomainCollate,
+  DomainDefault,
+  DomainName,
+  DomainNotNull,
+  DomainNull,
+  DomainQualifier,
+  DropDomain,
+} from "./codecs/create-domain.ts";
 export type {
   AlterCollation,
   AlterCollationOwner,

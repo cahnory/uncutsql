@@ -237,3 +237,24 @@ test("collations are outlined with detail collation and declare no type name", (
     ].map((item) => (item.kind === "table" ? { ...item, detail: found.symbols[3]?.detail } : item)),
   );
 });
+
+test("domains are outlined with detail domain and declare a type name", () => {
+  const sql = [
+    "CREATE DOMAIN positive AS integer CHECK (VALUE > 0);",
+    "CREATE TABLE t (a positive, b integer);",
+    "ALTER DOMAIN positive SET DEFAULT 1;",
+    "DROP DOMAIN positive CASCADE;",
+  ].join("\n");
+  const found = analyze(sql);
+  assert.deepEqual(found.diagnostics, []);
+  assert.deepEqual(
+    found.symbols.slice(0, 1).map(({ detail, kind, name }) => ({ detail, kind, name })),
+    [{ detail: "domain", kind: "type", name: "positive" }],
+  );
+  assert.deepEqual(
+    found.declarations
+      .filter((item) => item.kind === "type")
+      .map((item) => text(sql, item.selection)),
+    ["positive"],
+  );
+});

@@ -15,6 +15,7 @@ import type {
   CreateCollationStatement,
   DropCollation,
 } from "./create-collation.ts";
+import type { AlterDomain, CreateDomain, DropDomain } from "./create-domain.ts";
 import type { AlterExtensionUpdate, CreateExtension } from "./create-extension.ts";
 import type { CreateFunction } from "./create-function.ts";
 import { rejectedCreateForms } from "./create-function.ts";
@@ -84,6 +85,7 @@ class UnsupportedStatementError extends ParseError {
 /** A schema statement. */
 export type Statement =
   | AlterCollation
+  | AlterDomain
   | AlterExtensionUpdate
   | AlterIndexStatement
   | AlterSequence
@@ -95,7 +97,9 @@ export type Statement =
   | Commit
   | CreateType
   | CreateCollationStatement
+  | CreateDomain
   | DropCollation
+  | DropDomain
   | CreateExtension
   | CreateFunction
   | CreateIndex
@@ -143,6 +147,8 @@ export interface StatementMember<A extends { readonly _tag: string }> {
 export interface PostgresqlStatementMembers {
   /** Under `ALTER_COLLATION`, the key of the statements read after `ALTER COLLATION`. */
   readonly ALTER_COLLATION: StatementMember<AlterCollation>;
+  /** Under `ALTER_DOMAIN`, the key of the statements read after `ALTER DOMAIN`. */
+  readonly ALTER_DOMAIN: StatementMember<AlterDomain>;
   /** Under `ALTER_EXTENSION`, the key of the statements read after `ALTER EXTENSION`. */
   readonly ALTER_EXTENSION: StatementMember<AlterExtensionUpdate>;
   /** Under `ALTER_INDEX`, the key of the statements read after `ALTER INDEX`. */
@@ -165,8 +171,12 @@ export interface PostgresqlStatementMembers {
   readonly DECLARE_TABLE: StatementMember<DeclareExternalTable>;
   /** Under `DECLARE_TYPE`, the key of the statements read after `DECLARE EXTERNAL TYPE`. */
   readonly DECLARE_TYPE: StatementMember<DeclareExternalType>;
+  /** Under `DOMAIN`, the key of the statements read after `CREATE DOMAIN`. */
+  readonly DOMAIN: StatementMember<CreateDomain>;
   /** Under `DROP_COLLATION`, the key of the statements read after `DROP COLLATION`. */
   readonly DROP_COLLATION: StatementMember<DropCollation>;
+  /** Under `DROP_DOMAIN`, the key of the statements read after `DROP DOMAIN`. */
+  readonly DROP_DOMAIN: StatementMember<DropDomain>;
   /** Under `DROP_EXTENSION`, the key of the statements read after `DROP EXTENSION`. */
   readonly DROP_EXTENSION: StatementMember<DropExtension>;
   /** Under `DROP_FUNCTION`, the key of the statements read after `DROP FUNCTION`. */
@@ -337,6 +347,7 @@ export const preparableRule = (codecs: {
 /** Builds the statement kinds of the subset. Keys are tried in record order. */
 export const postgresqlStatementMembers = (codecs: {
   readonly alterCollation: Codec<AlterCollation>;
+  readonly alterDomain: Codec<AlterDomain>;
   readonly alterExtension: Codec<AlterExtensionUpdate>;
   readonly alterIndex: Codec<AlterIndexStatement>;
   readonly alterSequence: Codec<AlterSequence>;
@@ -347,6 +358,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly commentOn: Codec<CommentOn>;
   readonly commit: Codec<Commit>;
   readonly createCollation: Codec<CreateCollationStatement>;
+  readonly createDomain: Codec<CreateDomain>;
   readonly createExtension: Codec<CreateExtension>;
   readonly createFunction: Codec<CreateFunction>;
   readonly createIndex: Codec<CreateIndex>;
@@ -364,6 +376,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly declareExternalType: Codec<DeclareExternalType>;
   readonly deleteStatement: Codec<Delete>;
   readonly dropCollation: Codec<DropCollation>;
+  readonly dropDomain: Codec<DropDomain>;
   readonly dropExtension: Codec<DropExtension>;
   readonly dropFunction: Codec<DropFunction>;
   readonly dropIndex: Codec<DropIndex>;
@@ -391,6 +404,23 @@ export const postgresqlStatementMembers = (codecs: {
       AlterCollationRefreshVersion: true,
       AlterCollationRename: true,
       AlterCollationSetSchema: true,
+    },
+  },
+  ALTER_DOMAIN: {
+    codec: codecs.alterDomain,
+    modifiers: [],
+    tags: {
+      AlterDomainAddConstraint: true,
+      AlterDomainDropConstraint: true,
+      AlterDomainDropDefault: true,
+      AlterDomainDropNotNull: true,
+      AlterDomainOwner: true,
+      AlterDomainRename: true,
+      AlterDomainRenameConstraint: true,
+      AlterDomainSetDefault: true,
+      AlterDomainSetNotNull: true,
+      AlterDomainSetSchema: true,
+      AlterDomainValidateConstraint: true,
     },
   },
   ALTER_EXTENSION: {
@@ -465,7 +495,9 @@ export const postgresqlStatementMembers = (codecs: {
     modifiers: [],
     tags: { DeclareExternalType: true },
   },
+  DOMAIN: { codec: codecs.createDomain, modifiers: [], tags: { CreateDomain: true } },
   DROP_COLLATION: { codec: codecs.dropCollation, modifiers: [], tags: { DropCollation: true } },
+  DROP_DOMAIN: { codec: codecs.dropDomain, modifiers: [], tags: { DropDomain: true } },
   DROP_EXTENSION: { codec: codecs.dropExtension, modifiers: [], tags: { DropExtension: true } },
   DROP_FUNCTION: { codec: codecs.dropFunction, modifiers: [], tags: { DropFunction: true } },
   DROP_INDEX: { codec: codecs.dropIndex, modifiers: [], tags: { DropIndex: true } },

@@ -67,6 +67,7 @@ const kinds: Readonly<Record<string, SchemaSymbolKind>> = {
   CreateCollation: "type",
   CreateCollationFrom: "type",
   CreateCompositeType: "type",
+  CreateDomain: "type",
   CreateEnumType: "type",
   CreateExtension: "extension",
   CreateFunction: "function",
@@ -96,6 +97,7 @@ const qualifiedDeclarations: ReadonlySet<string> = new Set([
   "CreateBaseType",
   "CreateCollationFrom",
   "CreateCompositeType",
+  "CreateDomain",
   "CreateEnumType",
   "CreateFunction",
   "CreateRangeType",
@@ -1298,13 +1300,15 @@ const walk = (
             ? "collation"
             : outer.kind === "CreateCompositeType"
               ? "composite type"
-              : outer.kind === "CreateShellType"
-                ? "shell type"
-                : outer.kind === "CreateRangeType"
-                  ? "range type"
-                  : outer.kind === "CreateBaseType"
-                    ? "base type"
-                    : "enum"
+              : outer.kind === "CreateDomain"
+                ? "domain"
+                : outer.kind === "CreateShellType"
+                  ? "shell type"
+                  : outer.kind === "CreateRangeType"
+                    ? "range type"
+                    : outer.kind === "CreateBaseType"
+                      ? "base type"
+                      : "enum"
           : written
         : written === undefined
           ? external

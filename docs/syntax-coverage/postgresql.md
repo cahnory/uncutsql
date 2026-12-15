@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **56.6%**. Of 1856 forms, 1046 are covered, 16 partial and 794 missing; 2057 of 3989 probes parse.
+Coverage: **57.7%**. Of 1856 forms, 1066 are covered, 16 partial and 774 missing; 2098 of 3989 probes parse.
 
-Modelled: **54.7%**. Of 3989 probes, 1998 are modelled, 0 refused by design, 2 not modelled yet, 57 blocked by setup and 0 defects; 1932 do not parse.
+Modelled: **55.8%**. Of 3989 probes, 2035 are modelled, 0 refused by design, 2 not modelled yet, 61 blocked by setup and 0 defects; 1891 do not parse.
 
 Rejection probes: the dialect refuses 74 of 74.
 
@@ -35,7 +35,7 @@ Model defects: none.
 | [Schemas](#schemas) | 10.1% | 14 | 1 | 2 | 11 | 3 / 30 | 8.3% | 2 / 30 | 0 | 0 | 1 | 0 |
 | [CREATE TYPE](#create-type) | 100.0% | 30 | 30 | 0 | 0 | 39 / 39 | 30.0% | 14 / 39 | 0 | 0 | 25 | 0 |
 | [ALTER TYPE and DROP TYPE](#alter-type-and-drop-type) | 100.0% | 12 | 12 | 0 | 0 | 44 / 44 | 83.3% | 32 / 44 | 0 | 0 | 12 | 0 |
-| [Domains](#domains) | 0.0% | 20 | 0 | 0 | 20 | 0 / 41 | 0.0% | 0 / 41 | 0 | 0 | 0 | 0 |
+| [Domains](#domains) | 100.0% | 20 | 20 | 0 | 0 | 41 / 41 | 95.0% | 37 / 41 | 0 | 0 | 4 | 0 |
 | [CREATE FUNCTION](#create-function) | 74.1% | 27 | 20 | 0 | 7 | 40 / 53 | 74.1% | 40 / 53 | 0 | 0 | 0 | 0 |
 | [CREATE PROCEDURE](#create-procedure) | 0.0% | 10 | 0 | 0 | 10 | 0 / 24 | 0.0% | 0 / 24 | 0 | 0 | 0 | 0 |
 | [ALTER FUNCTION](#alter-function) | 0.8% | 18 | 0 | 1 | 17 | 1 / 47 | 0.8% | 1 / 47 | 0 | 0 | 0 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 100.0% | 19 | 19 | 0 | 0 | 42 / 42 | 100.0% | 42 / 42 | 0 | 0 | 0 | 0 |
 | [SQL/JSON](#sqljson) | 100.0% | 37 | 37 | 0 | 0 | 139 / 139 | 100.0% | 139 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 100.0% | 122 | 122 | 0 | 0 | 160 / 160 | 100.0% | 160 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 56.6% | 1856 | 1046 | 16 | 794 | 2057 / 3989 | 54.7% | 1998 / 3989 | 0 | 2 | 57 | 0 |
+| **All** | 57.7% | 1856 | 1066 | 16 | 774 | 2098 / 3989 | 55.8% | 2035 / 3989 | 0 | 2 | 61 | 0 |
 
 ## CREATE TABLE
 
@@ -332,10 +332,10 @@ Model defects: none.
 
 <details><summary>Probes blocked by setup</summary>
 
-- ALTER TABLE … DISABLE RULE: `ALTER TABLE rel_t DISABLE RULE rel_rule` — Expected COLLATION, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:48, found "RULE rel_rule AS"
-- ALTER TABLE … ENABLE RULE: `ALTER TABLE rel_t ENABLE RULE rel_rule` — Expected COLLATION, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:48, found "RULE rel_rule AS"
-- ALTER TABLE … ENABLE REPLICA RULE: `ALTER TABLE rel_t ENABLE REPLICA RULE rel_rule` — Expected COLLATION, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:48, found "RULE rel_rule AS"
-- ALTER TABLE … ENABLE ALWAYS RULE: `ALTER TABLE rel_t ENABLE ALWAYS RULE rel_rule` — Expected COLLATION, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:48, found "RULE rel_rule AS"
+- ALTER TABLE … DISABLE RULE: `ALTER TABLE rel_t DISABLE RULE rel_rule` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:48, found "RULE rel_rule AS"
+- ALTER TABLE … ENABLE RULE: `ALTER TABLE rel_t ENABLE RULE rel_rule` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:48, found "RULE rel_rule AS"
+- ALTER TABLE … ENABLE REPLICA RULE: `ALTER TABLE rel_t ENABLE REPLICA RULE rel_rule` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:48, found "RULE rel_rule AS"
+- ALTER TABLE … ENABLE ALWAYS RULE: `ALTER TABLE rel_t ENABLE ALWAYS RULE rel_rule` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:48, found "RULE rel_rule AS"
 
 </details>
 
@@ -363,14 +363,14 @@ Model defects: none.
 
 <details><summary>Probes blocked by setup</summary>
 
-- ALTER TABLE … OWNER TO: `ALTER TABLE rel_t OWNER TO cov_rel_owner` — Expected COLLATION, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER TABLE … OWNER TO: `ALTER TABLE rel_t OWNER TO CURRENT_ROLE` — Expected COLLATION, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER TABLE … OWNER TO: `ALTER TABLE rel_t OWNER TO CURRENT_USER` — Expected COLLATION, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER TABLE … OWNER TO: `ALTER TABLE rel_t OWNER TO SESSION_USER` — Expected COLLATION, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER TABLE ALL IN TABLESPACE … SET TABLESPACE: `ALTER TABLE ALL IN TABLESPACE pg_default SET TABLESPACE pg_default` — Expected COLLATION, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER TABLE ALL IN TABLESPACE … SET TABLESPACE: `ALTER TABLE ALL IN TABLESPACE pg_default SET TABLESPACE pg_default NOWAIT` — Expected COLLATION, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER TABLE ALL IN TABLESPACE … SET TABLESPACE: `ALTER TABLE ALL IN TABLESPACE pg_default OWNED BY cov_rel_owner SET TABLESPACE pg_default` — Expected COLLATION, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER TABLE ALL IN TABLESPACE … SET TABLESPACE: `ALTER TABLE ALL IN TABLESPACE pg_default OWNED BY cov_rel_owner, CURRENT_USER SET TABLESPACE pg_default NOWAIT` — Expected COLLATION, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER TABLE … OWNER TO: `ALTER TABLE rel_t OWNER TO cov_rel_owner` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER TABLE … OWNER TO: `ALTER TABLE rel_t OWNER TO CURRENT_ROLE` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER TABLE … OWNER TO: `ALTER TABLE rel_t OWNER TO CURRENT_USER` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER TABLE … OWNER TO: `ALTER TABLE rel_t OWNER TO SESSION_USER` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER TABLE ALL IN TABLESPACE … SET TABLESPACE: `ALTER TABLE ALL IN TABLESPACE pg_default SET TABLESPACE pg_default` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER TABLE ALL IN TABLESPACE … SET TABLESPACE: `ALTER TABLE ALL IN TABLESPACE pg_default SET TABLESPACE pg_default NOWAIT` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER TABLE ALL IN TABLESPACE … SET TABLESPACE: `ALTER TABLE ALL IN TABLESPACE pg_default OWNED BY cov_rel_owner SET TABLESPACE pg_default` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER TABLE ALL IN TABLESPACE … SET TABLESPACE: `ALTER TABLE ALL IN TABLESPACE pg_default OWNED BY cov_rel_owner, CURRENT_USER SET TABLESPACE pg_default NOWAIT` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
 
 </details>
 
@@ -440,8 +440,8 @@ Model defects: none.
 
 <details><summary>Probes blocked by setup</summary>
 
-- ALTER INDEX ALL IN TABLESPACE … SET TABLESPACE: `ALTER INDEX ALL IN TABLESPACE pg_default SET TABLESPACE pg_default` — Expected COLLATION, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER INDEX ALL IN TABLESPACE … SET TABLESPACE: `ALTER INDEX ALL IN TABLESPACE pg_default OWNED BY cov_rel_owner SET TABLESPACE pg_default NOWAIT` — Expected COLLATION, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER INDEX ALL IN TABLESPACE … SET TABLESPACE: `ALTER INDEX ALL IN TABLESPACE pg_default SET TABLESPACE pg_default` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER INDEX ALL IN TABLESPACE … SET TABLESPACE: `ALTER INDEX ALL IN TABLESPACE pg_default OWNED BY cov_rel_owner SET TABLESPACE pg_default NOWAIT` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
 
 </details>
 
@@ -712,7 +712,7 @@ Model defects: none.
 
 <details><summary>Probes blocked by setup</summary>
 
-- CREATE SCHEMA IF NOT EXISTS: `CREATE SCHEMA IF NOT EXISTS rel_s` — Expected COLLATION, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- CREATE SCHEMA IF NOT EXISTS: `CREATE SCHEMA IF NOT EXISTS rel_s` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
 
 </details>
 
@@ -800,10 +800,10 @@ Model defects: none.
 
 <details><summary>Probes blocked by setup</summary>
 
-- ALTER TYPE … OWNER TO: `ALTER TYPE rel_ty OWNER TO cov_rel_owner` — Expected COLLATION, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER TYPE … OWNER TO: `ALTER TYPE rel_ty OWNER TO CURRENT_ROLE` — Expected COLLATION, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER TYPE … OWNER TO: `ALTER TYPE rel_ty OWNER TO CURRENT_USER` — Expected COLLATION, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER TYPE … OWNER TO: `ALTER TYPE rel_ty OWNER TO SESSION_USER` — Expected COLLATION, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER TYPE … OWNER TO: `ALTER TYPE rel_ty OWNER TO cov_rel_owner` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER TYPE … OWNER TO: `ALTER TYPE rel_ty OWNER TO CURRENT_ROLE` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER TYPE … OWNER TO: `ALTER TYPE rel_ty OWNER TO CURRENT_USER` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER TYPE … OWNER TO: `ALTER TYPE rel_ty OWNER TO SESSION_USER` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
 - ALTER TYPE … SET ( property = value ): `ALTER TYPE rel_base SET (RECEIVE = rel_base_recv)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
 - ALTER TYPE … SET ( property = value ): `ALTER TYPE rel_base SET (SEND = rel_base_send)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
 - ALTER TYPE … SET ( property = value ): `ALTER TYPE rel_base SET (TYPMOD_IN = rel_base_tmin)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
@@ -819,70 +819,33 @@ Model defects: none.
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [CREATE DOMAIN](https://www.postgresql.org/docs/18/sql-createdomain.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [CREATE DOMAIN … COLLATE](https://www.postgresql.org/docs/18/sql-createdomain.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE DOMAIN … DEFAULT](https://www.postgresql.org/docs/18/sql-createdomain.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE DOMAIN … NOT NULL](https://www.postgresql.org/docs/18/sql-createdomain.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE DOMAIN … NULL](https://www.postgresql.org/docs/18/sql-createdomain.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE DOMAIN … CHECK](https://www.postgresql.org/docs/18/sql-createdomain.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE DOMAIN … CONSTRAINT constraint_name](https://www.postgresql.org/docs/18/sql-createdomain.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE DOMAIN … domain_constraint [ ... ]](https://www.postgresql.org/docs/18/sql-createdomain.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER DOMAIN … SET DEFAULT](https://www.postgresql.org/docs/18/sql-alterdomain.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER DOMAIN … DROP DEFAULT](https://www.postgresql.org/docs/18/sql-alterdomain.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER DOMAIN … { SET \| DROP } NOT NULL](https://www.postgresql.org/docs/18/sql-alterdomain.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER DOMAIN … ADD domain_constraint](https://www.postgresql.org/docs/18/sql-alterdomain.html) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [ALTER DOMAIN … ADD domain_constraint NOT VALID](https://www.postgresql.org/docs/18/sql-alterdomain.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER DOMAIN … DROP CONSTRAINT](https://www.postgresql.org/docs/18/sql-alterdomain.html) | missing | 0 / 5 | not modelled | 0 / 5 |
-| [ALTER DOMAIN … RENAME CONSTRAINT](https://www.postgresql.org/docs/18/sql-alterdomain.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER DOMAIN … VALIDATE CONSTRAINT](https://www.postgresql.org/docs/18/sql-alterdomain.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER DOMAIN … OWNER TO](https://www.postgresql.org/docs/18/sql-alterdomain.html) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [ALTER DOMAIN … RENAME TO](https://www.postgresql.org/docs/18/sql-alterdomain.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER DOMAIN … SET SCHEMA](https://www.postgresql.org/docs/18/sql-alterdomain.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [DROP DOMAIN](https://www.postgresql.org/docs/18/sql-dropdomain.html) | missing | 0 / 6 | not modelled | 0 / 6 |
+| [CREATE DOMAIN](https://www.postgresql.org/docs/18/sql-createdomain.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [CREATE DOMAIN … COLLATE](https://www.postgresql.org/docs/18/sql-createdomain.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE DOMAIN … DEFAULT](https://www.postgresql.org/docs/18/sql-createdomain.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE DOMAIN … NOT NULL](https://www.postgresql.org/docs/18/sql-createdomain.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE DOMAIN … NULL](https://www.postgresql.org/docs/18/sql-createdomain.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE DOMAIN … CHECK](https://www.postgresql.org/docs/18/sql-createdomain.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE DOMAIN … CONSTRAINT constraint_name](https://www.postgresql.org/docs/18/sql-createdomain.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE DOMAIN … domain_constraint [ ... ]](https://www.postgresql.org/docs/18/sql-createdomain.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER DOMAIN … SET DEFAULT](https://www.postgresql.org/docs/18/sql-alterdomain.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER DOMAIN … DROP DEFAULT](https://www.postgresql.org/docs/18/sql-alterdomain.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER DOMAIN … { SET \| DROP } NOT NULL](https://www.postgresql.org/docs/18/sql-alterdomain.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER DOMAIN … ADD domain_constraint](https://www.postgresql.org/docs/18/sql-alterdomain.html) | covered | 4 / 4 | modelled | 4 / 4 |
+| [ALTER DOMAIN … ADD domain_constraint NOT VALID](https://www.postgresql.org/docs/18/sql-alterdomain.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER DOMAIN … DROP CONSTRAINT](https://www.postgresql.org/docs/18/sql-alterdomain.html) | covered | 5 / 5 | modelled | 5 / 5 |
+| [ALTER DOMAIN … RENAME CONSTRAINT](https://www.postgresql.org/docs/18/sql-alterdomain.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER DOMAIN … VALIDATE CONSTRAINT](https://www.postgresql.org/docs/18/sql-alterdomain.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER DOMAIN … OWNER TO](https://www.postgresql.org/docs/18/sql-alterdomain.html) | covered | 4 / 4 | not modelled | 0 / 4 |
+| [ALTER DOMAIN … RENAME TO](https://www.postgresql.org/docs/18/sql-alterdomain.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER DOMAIN … SET SCHEMA](https://www.postgresql.org/docs/18/sql-alterdomain.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [DROP DOMAIN](https://www.postgresql.org/docs/18/sql-dropdomain.html) | covered | 6 / 6 | modelled | 6 / 6 |
 
-<details><summary>Probes not parsed yet</summary>
+<details><summary>Probes blocked by setup</summary>
 
-- CREATE DOMAIN: `CREATE DOMAIN rel_d AS integer`
-- CREATE DOMAIN: `CREATE DOMAIN rel_d integer`
-- CREATE DOMAIN: `CREATE DOMAIN public.rel_d AS text`
-- CREATE DOMAIN … COLLATE: `CREATE DOMAIN rel_d AS text COLLATE "C"`
-- CREATE DOMAIN … DEFAULT: `CREATE DOMAIN rel_d AS integer DEFAULT 0`
-- CREATE DOMAIN … NOT NULL: `CREATE DOMAIN rel_d AS integer NOT NULL`
-- CREATE DOMAIN … NULL: `CREATE DOMAIN rel_d AS integer NULL`
-- CREATE DOMAIN … CHECK: `CREATE DOMAIN rel_d AS integer CHECK (VALUE > 0)`
-- CREATE DOMAIN … CONSTRAINT constraint_name: `CREATE DOMAIN rel_d AS integer CONSTRAINT rel_d_ck CHECK (VALUE > 0)`
-- CREATE DOMAIN … CONSTRAINT constraint_name: `CREATE DOMAIN rel_d AS integer CONSTRAINT rel_d_nn NOT NULL`
-- CREATE DOMAIN … domain_constraint [ ... ]: `CREATE DOMAIN rel_d AS text COLLATE "C" DEFAULT 'x' NOT NULL CHECK (VALUE <> '') CONSTRAINT rel_d_len CHECK (length(VALUE) < 10)`
-- ALTER DOMAIN … SET DEFAULT: `ALTER DOMAIN rel_d SET DEFAULT 0`
-- ALTER DOMAIN … SET DEFAULT: `ALTER DOMAIN public.rel_d SET DEFAULT 1`
-- ALTER DOMAIN … DROP DEFAULT: `ALTER DOMAIN rel_d DROP DEFAULT`
-- ALTER DOMAIN … { SET \| DROP } NOT NULL: `ALTER DOMAIN rel_d SET NOT NULL`
-- ALTER DOMAIN … { SET \| DROP } NOT NULL: `ALTER DOMAIN rel_d DROP NOT NULL`
-- ALTER DOMAIN … ADD domain_constraint: `ALTER DOMAIN rel_d ADD CHECK (VALUE > 0)`
-- ALTER DOMAIN … ADD domain_constraint: `ALTER DOMAIN rel_d ADD CONSTRAINT rel_d_ck CHECK (VALUE > 0)`
-- ALTER DOMAIN … ADD domain_constraint: `ALTER DOMAIN rel_d ADD NOT NULL`
-- ALTER DOMAIN … ADD domain_constraint: `ALTER DOMAIN rel_d ADD CONSTRAINT rel_d_nn NOT NULL`
-- ALTER DOMAIN … ADD domain_constraint NOT VALID: `ALTER DOMAIN rel_d ADD CHECK (VALUE > 0) NOT VALID`
-- ALTER DOMAIN … ADD domain_constraint NOT VALID: `ALTER DOMAIN rel_d ADD CONSTRAINT rel_d_ck CHECK (VALUE > 0) NOT VALID`
-- ALTER DOMAIN … DROP CONSTRAINT: `ALTER DOMAIN rel_d DROP CONSTRAINT rel_d_ck`
-- ALTER DOMAIN … DROP CONSTRAINT: `ALTER DOMAIN rel_d DROP CONSTRAINT IF EXISTS rel_d_ck`
-- ALTER DOMAIN … DROP CONSTRAINT: `ALTER DOMAIN rel_d DROP CONSTRAINT IF EXISTS rel_d_missing`
-- ALTER DOMAIN … DROP CONSTRAINT: `ALTER DOMAIN rel_d DROP CONSTRAINT rel_d_ck RESTRICT`
-- ALTER DOMAIN … DROP CONSTRAINT: `ALTER DOMAIN rel_d DROP CONSTRAINT rel_d_ck CASCADE`
-- ALTER DOMAIN … RENAME CONSTRAINT: `ALTER DOMAIN rel_d RENAME CONSTRAINT rel_d_ck TO rel_d_ck2`
-- ALTER DOMAIN … VALIDATE CONSTRAINT: `ALTER DOMAIN rel_d VALIDATE CONSTRAINT rel_d_ck`
-- ALTER DOMAIN … OWNER TO: `ALTER DOMAIN rel_d OWNER TO cov_rel_owner`
-- ALTER DOMAIN … OWNER TO: `ALTER DOMAIN rel_d OWNER TO CURRENT_ROLE`
-- ALTER DOMAIN … OWNER TO: `ALTER DOMAIN rel_d OWNER TO CURRENT_USER`
-- ALTER DOMAIN … OWNER TO: `ALTER DOMAIN rel_d OWNER TO SESSION_USER`
-- ALTER DOMAIN … RENAME TO: `ALTER DOMAIN rel_d RENAME TO rel_d2`
-- ALTER DOMAIN … SET SCHEMA: `ALTER DOMAIN rel_d SET SCHEMA rel_s`
-- DROP DOMAIN: `DROP DOMAIN rel_d`
-- DROP DOMAIN: `DROP DOMAIN public.rel_d, rel_d2`
-- DROP DOMAIN: `DROP DOMAIN IF EXISTS rel_d`
-- DROP DOMAIN: `DROP DOMAIN IF EXISTS rel_missing_d, rel_d`
-- DROP DOMAIN: `DROP DOMAIN rel_d CASCADE`
-- DROP DOMAIN: `DROP DOMAIN rel_d RESTRICT`
+- ALTER DOMAIN … OWNER TO: `ALTER DOMAIN rel_d OWNER TO cov_rel_owner` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER DOMAIN … OWNER TO: `ALTER DOMAIN rel_d OWNER TO CURRENT_ROLE` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER DOMAIN … OWNER TO: `ALTER DOMAIN rel_d OWNER TO CURRENT_USER` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER DOMAIN … OWNER TO: `ALTER DOMAIN rel_d OWNER TO SESSION_USER` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
 
 </details>
 
@@ -1406,8 +1369,8 @@ Model defects: none.
 
 <details><summary>Probes blocked by setup</summary>
 
-- ALTER COLLATION … OWNER TO: `ALTER COLLATION obj_coll OWNER TO cov_obj_owner` — Expected COLLATION, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
-- ALTER COLLATION … OWNER TO: `ALTER COLLATION obj_coll OWNER TO CURRENT_ROLE` — Expected COLLATION, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
+- ALTER COLLATION … OWNER TO: `ALTER COLLATION obj_coll OWNER TO cov_obj_owner` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
+- ALTER COLLATION … OWNER TO: `ALTER COLLATION obj_coll OWNER TO CURRENT_ROLE` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
 
 </details>
 

@@ -140,10 +140,11 @@ export const typeDomain = (
   type: DataType,
   schema: DatabaseSchema,
 ): SemanticValueDomain | undefined => {
-  const { declared } = resolveColumnType(type, [
-    ...(schema.enums ?? []),
-    ...(schema.externals?.enums ?? []),
-  ]).type;
+  const { declared } = resolveColumnType(
+    type,
+    [...(schema.enums ?? []), ...(schema.externals?.enums ?? [])],
+    schema.domains ?? [],
+  ).type;
   const domain = declared.status === "known" ? declared.value : undefined;
   return domain && (domain.kind !== "opaque" || domain.class !== undefined) ? domain : undefined;
 };

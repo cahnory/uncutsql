@@ -216,7 +216,7 @@ test("other ALTER and leading verbs keep their generic messages", () => {
   for (const source of [
     "ALTER VIEW v RENAME TO w",
     "ALTER FOREIGN TABLE t ADD CONSTRAINT c CHECK (a > 0)",
-    "ALTER DOMAIN x DROP NOT NULL",
+    "ALTER SCHEMA x RENAME TO y",
   ]) {
     assert.match(
       failure(documents as unknown as typeof statements, source),
@@ -233,7 +233,7 @@ test("other ALTER and leading verbs keep their generic messages", () => {
     /The DROP ROLE statement at 2:1 is not supported yet/,
   );
   assert.match(
-    failure(documents as unknown as typeof statements, "CREATE DOMAIN x AS text"),
+    failure(documents as unknown as typeof statements, "CREATE ROLE x"),
     /INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW \(other statements are not supported\)/,
   );
   // A table named like a keyword still dispatches on the leading words only.

@@ -19,6 +19,7 @@ import type {
 import type {
   AllColumns,
   AlterCollation,
+  AlterDomain,
   AlterExtensionUpdate,
   AlterIndexStatement,
   AlterSequence,
@@ -42,6 +43,7 @@ import type {
   CreateBaseType,
   CreateCollationStatement,
   CreateCompositeType,
+  CreateDomain,
   CreateEnumType,
   CreateExtension,
   CreateFunction,
@@ -62,6 +64,7 @@ import type {
   Delete,
   DerivedTable,
   DropCollation,
+  DropDomain,
   DropExtension,
   DropFunction,
   DropIndex,
@@ -151,9 +154,12 @@ assertType<
     | SequencePositionCopy
     | Merge
     | AlterCollation
+    | AlterDomain
     | CreateBaseType
     | CreateCollationStatement
+    | CreateDomain
     | DropCollation
+    | DropDomain
     | CreateCompositeType
     | CreateEnumType
     | CreateRangeType

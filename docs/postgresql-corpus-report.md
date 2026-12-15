@@ -38,19 +38,18 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | Rank | Form                                      | Schemas | Occurrences |
 | ---- | ----------------------------------------- | ------- | ----------- |
 | 1    | `model: NotModelledYet`                   | 5       | 5           |
-| 2    | `model: UndeclaredType`                   | 2       | 15          |
+| 2    | `model: UndeclaredType`                   | 2       | 14          |
 | 3    | `model: UndeclaredFunction`               | 2       | 6           |
 | 4    | `model: AlterTableTargetNotTable`         | 1       | 21          |
 | 5    | `CREATE POLICY`                           | 1       | 12          |
 | 6    | `CREATE EVENT TRIGGER`                    | 1       | 6           |
 | 7    | `CREATE FUNCTION`                         | 1       | 6           |
 | 8    | `model: AmbiguousFunctionCall`            | 1       | 5           |
-| 9    | `CREATE DOMAIN`                           | 1       | 2           |
-| 10   | `CREATE AGGREGATE`                        | 1       | 1           |
-| 11   | `CREATE OPERATOR`                         | 1       | 1           |
-| 12   | `CREATE PUBLICATION`                      | 1       | 1           |
-| 13   | `model: UnknownExtension`                 | 1       | 1           |
-| 14   | `model: UnsupportedMaterializedViewIndex` | 1       | 1           |
+| 9    | `CREATE AGGREGATE`                        | 1       | 1           |
+| 10   | `CREATE OPERATOR`                         | 1       | 1           |
+| 11   | `CREATE PUBLICATION`                      | 1       | 1           |
+| 12   | `model: UnknownExtension`                 | 1       | 1           |
+| 13   | `model: UnsupportedMaterializedViewIndex` | 1       | 1           |
 
 ## Blocking forms: Overall
 
@@ -60,7 +59,7 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | ---- | ----------------------------------------- | ------- | ----------- |
 | 1    | `model: NotModelledYet`                   | 5       | 5           |
 | 2    | `DO`                                      | 4       | 115         |
-| 3    | `model: UndeclaredType`                   | 4       | 32          |
+| 3    | `model: UndeclaredType`                   | 4       | 31          |
 | 4    | `CREATE FUNCTION`                         | 2       | 8           |
 | 5    | `model: UndeclaredFunction`               | 2       | 6           |
 | 6    | `DROP TRIGGER`                            | 2       | 3           |
@@ -70,18 +69,17 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | 10   | `CREATE POLICY`                           | 1       | 12          |
 | 11   | `CREATE EVENT TRIGGER`                    | 1       | 6           |
 | 12   | `model: AmbiguousFunctionCall`            | 1       | 5           |
-| 13   | `CREATE DOMAIN`                           | 1       | 2           |
-| 14   | `model: UndeclaredIndex`                  | 1       | 2           |
-| 15   | `CREATE AGGREGATE`                        | 1       | 1           |
-| 16   | `CREATE OPERATOR`                         | 1       | 1           |
-| 17   | `CREATE PUBLICATION`                      | 1       | 1           |
-| 18   | `DROP FUNCTION`                           | 1       | 1           |
-| 19   | `model: DuplicateTrigger`                 | 1       | 1           |
-| 20   | `model: NameTooLong`                      | 1       | 1           |
-| 21   | `model: UnboundSequenceReference`         | 1       | 1           |
-| 22   | `model: UndeclaredTable`                  | 1       | 1           |
-| 23   | `model: UnknownExtension`                 | 1       | 1           |
-| 24   | `model: UnsupportedMaterializedViewIndex` | 1       | 1           |
+| 13   | `model: UndeclaredIndex`                  | 1       | 2           |
+| 14   | `CREATE AGGREGATE`                        | 1       | 1           |
+| 15   | `CREATE OPERATOR`                         | 1       | 1           |
+| 16   | `CREATE PUBLICATION`                      | 1       | 1           |
+| 17   | `DROP FUNCTION`                           | 1       | 1           |
+| 18   | `model: DuplicateTrigger`                 | 1       | 1           |
+| 19   | `model: NameTooLong`                      | 1       | 1           |
+| 20   | `model: UnboundSequenceReference`         | 1       | 1           |
+| 21   | `model: UndeclaredTable`                  | 1       | 1           |
+| 22   | `model: UnknownExtension`                 | 1       | 1           |
+| 23   | `model: UnsupportedMaterializedViewIndex` | 1       | 1           |
 
 ## Environment forms
 
@@ -94,10 +92,9 @@ Session and ownership forms (`SET`, `set_config`, `OWNER TO`, `GRANT`, `REVOKE`,
 | 3    | `REVOKE`                     | 2       | 43          |
 | 4    | `ALTER DEFAULT PRIVILEGES`   | 1       | 16          |
 | 5    | `ALTER FUNCTION … OWNER TO`  | 1       | 9           |
-| 6    | `ALTER DOMAIN … OWNER TO`    | 1       | 2           |
-| 7    | `psql meta-command`          | 1       | 2           |
-| 8    | `ALTER AGGREGATE … OWNER TO` | 1       | 1           |
-| 9    | `ALTER SCHEMA … OWNER TO`    | 1       | 1           |
+| 6    | `psql meta-command`          | 1       | 2           |
+| 7    | `ALTER AGGREGATE … OWNER TO` | 1       | 1           |
+| 8    | `ALTER SCHEMA … OWNER TO`    | 1       | 1           |
 
 ## Schemas
 
@@ -112,7 +109,7 @@ Session and ownership forms (`SET`, `set_config`, `OWNER TO`, `GRANT`, `REVOKE`,
 | hatchet             | ddl     | application | MIT          | 15          | 637        | 2        | no       | valid on 18.7                                                                                      | omissions on 18.7: 181 unsupported, 5 dependent               |
 | hoppscotch          | ddl     | prisma      | MIT          | 15          | 125        | 0        | no       | valid on 18.7                                                                                      | round-trips on 18.7                                           |
 | nextjs-saas-starter | ddl     | drizzle     | MIT          | 16          | 11         | 6        | no       | valid on 18.7                                                                                      | round-trips on 18.7                                           |
-| pagila              | pg_dump | other       | PostgreSQL   | 12.11       | 388        | 29       | no       | unverified on 18.7: extension "vector" not available on the server                                 | not checked                                                   |
+| pagila              | pg_dump | other       | PostgreSQL   | 12.11       | 388        | 25       | no       | unverified on 18.7: extension "vector" not available on the server                                 | not checked                                                   |
 | supabase-postgres   | pg_dump | other       | PostgreSQL   | 17.12       | 80         | 27       | no       | unverified on 18.7: extension "supabase_vault" not available on the server                         | not checked                                                   |
 | temporal            | ddl     | application | MIT          | 12          | 43         | 0        | yes      | valid on 18.7                                                                                      | round-trips on 18.7                                           |
 | temporal-visibility | ddl     | application | MIT          | 12          | 79         | 1        | no       | valid on 18.7                                                                                      | omissions on 18.7: 1 unsupported, 76 dependent                |

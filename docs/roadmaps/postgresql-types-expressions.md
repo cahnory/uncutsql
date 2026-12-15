@@ -63,19 +63,19 @@ Decided 2026-12-12 (Claude, under the user's delegation for the PostgreSQL roadm
 
 ## Milestones
 
-| ID     | Owner             | Depends on     | Deliverable                                                                         | Relative effort | Status     |
-| ------ | ----------------- | -------------- | ----------------------------------------------------------------------------------- | --------------- | ---------- |
-| PGE-01 | Docs              | —              | ADR 0057 accepted, speed budget, tables roadmap hand-over checked                   | Low             | ✅ Done    |
-| PGE-02 | PostgreSQL        | PGE-01         | Type names and built-in column types                                                | Medium          | ✅ Done    |
-| PGE-03 | Core / PostgreSQL | PGE-02         | Type objects in core; composite and shell types; typed tables; setup function forms | High            | ✅ Done    |
-| PGE-04 | PostgreSQL        | PGE-01         | Lexical structure and literals                                                      | Medium          | ✅ Done    |
-| PGE-05 | PostgreSQL        | PGE-02, PGE-04 | Built-in catalog and the typing helper                                              | High            | ✅ Done    |
-| PGE-06 | PostgreSQL        | PGE-03, PGE-05 | Value expressions, operators and special-syntax functions                           | High            | ✅ Done    |
-| PGE-07 | PostgreSQL        | PGE-06         | SQL/JSON and XML                                                                    | Medium–high     | ✅ Done    |
-| PGE-08 | Core / PostgreSQL | PGE-03, PGE-05 | Enum, range and base types; `ALTER TYPE` and `DROP TYPE`                            | High            | ✅ Done    |
-| PGE-09 | Core / PostgreSQL | PGE-03, PGE-05 | Domains                                                                             | High            | ⏳ Pending |
-| PGE-10 | PostgreSQL        | PGE-03         | Collations                                                                          | Medium          | ✅ Done    |
-| PGE-11 | Harness / all     | PGE-02..10     | Rejection probes, 100%, documentation, release                                      | Medium          | ⏳ Pending |
+| ID     | Owner             | Depends on     | Deliverable                                                                         | Relative effort | Status         |
+| ------ | ----------------- | -------------- | ----------------------------------------------------------------------------------- | --------------- | -------------- |
+| PGE-01 | Docs              | —              | ADR 0057 accepted, speed budget, tables roadmap hand-over checked                   | Low             | ✅ Done        |
+| PGE-02 | PostgreSQL        | PGE-01         | Type names and built-in column types                                                | Medium          | ✅ Done        |
+| PGE-03 | Core / PostgreSQL | PGE-02         | Type objects in core; composite and shell types; typed tables; setup function forms | High            | ✅ Done        |
+| PGE-04 | PostgreSQL        | PGE-01         | Lexical structure and literals                                                      | Medium          | ✅ Done        |
+| PGE-05 | PostgreSQL        | PGE-02, PGE-04 | Built-in catalog and the typing helper                                              | High            | ✅ Done        |
+| PGE-06 | PostgreSQL        | PGE-03, PGE-05 | Value expressions, operators and special-syntax functions                           | High            | ✅ Done        |
+| PGE-07 | PostgreSQL        | PGE-06         | SQL/JSON and XML                                                                    | Medium–high     | ✅ Done        |
+| PGE-08 | Core / PostgreSQL | PGE-03, PGE-05 | Enum, range and base types; `ALTER TYPE` and `DROP TYPE`                            | High            | ✅ Done        |
+| PGE-09 | Core / PostgreSQL | PGE-03, PGE-05 | Domains                                                                             | High            | 🔄 In progress |
+| PGE-10 | PostgreSQL        | PGE-03         | Collations                                                                          | Medium          | ✅ Done        |
+| PGE-11 | Harness / all     | PGE-02..10     | Rejection probes, 100%, documentation, release                                      | Medium          | ⏳ Pending     |
 
 ```mermaid
 flowchart TD
@@ -92,6 +92,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class E1,E2,E3,E4,E5,E6,E7,E8,E10 done
+    class E9 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -240,8 +241,8 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 ### PGE-09 — Domains
 
-- [ ] `CREATE DOMAIN` in every form; `ALTER DOMAIN` (defaults, `NOT NULL`, constraints with `NOT VALID`, `VALIDATE`, `DROP CONSTRAINT … IF EXISTS`, `RENAME CONSTRAINT`, `OWNER TO`, `RENAME TO`, `SET SCHEMA`); `DROP DOMAIN` with lists and options. Derived constraint names as PostgreSQL derives them (Decision 7.1, 7.2).
-- [ ] A domain as a column, attribute, cast and signature type; typing through the base type; the column default over the domain default (Decision 7.3).
+- [x] `CREATE DOMAIN` in every form; `ALTER DOMAIN` (defaults, `NOT NULL`, constraints with `NOT VALID`, `VALIDATE`, `DROP CONSTRAINT … IF EXISTS`, `RENAME CONSTRAINT`, `OWNER TO`, `RENAME TO`, `SET SCHEMA`); `DROP DOMAIN` with lists and options. Derived constraint names as PostgreSQL derives them (Decision 7.1, 7.2). Done: `Domains` is covered and modelled but for the four `OWNER TO` probes; refusals and derived names checked natively; see libs/postgresql/DEVELOPMENT.md, Domains.
+- [x] A domain as a column, attribute, cast and signature type; typing through the base type; the column default over the domain default (Decision 7.3). Done: `DataType` `domain`, `throughDomains`, write-back in dependency order.
 - [ ] Fit checks: domain `NOT NULL` on targets, reads `null: maybe`, domain `CHECK` as ADR 0057 settled question 4 settles (proposed: `ColumnDomain.checks` in core, domain constraints only); `NOT VALID` not assumed for existing rows (Decision 7.3).
 - [ ] Cost preview: scans for `ADD CHECK`, `SET NOT NULL` and `VALIDATE` over every column of the domain type; none for `NOT VALID` (Decision 7.5).
 - [ ] `diff` and `generate`: domains created after their types and before tables, changes as `ALTER DOMAIN`, refusals as Decision 7.4. Codegen and the Zod generator type a domain column as its base type.

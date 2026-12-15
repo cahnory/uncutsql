@@ -88,6 +88,7 @@ export const declaredNames = (statements: readonly Statement[]) => {
       case "CreateCollationFrom":
       case "CreateBaseType":
       case "CreateCompositeType":
+      case "CreateDomain":
       case "CreateEnumType":
       case "CreateRangeType":
       case "CreateShellType":
@@ -97,10 +98,12 @@ export const declaredNames = (statements: readonly Statement[]) => {
         add(statement.schema, statement.name);
         break;
       }
+      case "AlterDomainRename":
       case "AlterTypeRename": {
         add(statement.schema, statement.target);
         break;
       }
+      case "AlterDomainSetSchema":
       case "AlterTypeSetSchema": {
         add(statement.target, statement.name);
         break;

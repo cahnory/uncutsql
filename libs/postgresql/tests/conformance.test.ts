@@ -202,6 +202,47 @@ const dropCollation = {
   ],
   rejected: ["DROP COLLATION", "DROP COLLATION a,", "DROP COLLATION IF c", "DROP TYPE c"],
 };
+const createDomain = {
+  accepted: [
+    "CREATE DOMAIN d AS integer",
+    "create domain s.d text collate \"C\" default 'x' not null check (value <> '') constraint c check (length(value) < 10) null",
+    "CREATE DOMAIN d integer[]",
+  ],
+  rejected: [
+    "CREATE DOMAIN d",
+    "CREATE DOMAIN d AS integer CHECK (VALUE > 0) NOT VALID",
+    "CREATE DOMAIN d AS integer DEFAULT (SELECT 1)",
+    "CREATE DOMAIN d AS integer CONSTRAINT c",
+    "CREATE TABLE t ()",
+  ],
+};
+const alterDomain = {
+  accepted: [
+    "ALTER DOMAIN d SET DEFAULT 0",
+    "alter domain s.d drop default",
+    "ALTER DOMAIN d SET NOT NULL",
+    "ALTER DOMAIN d DROP NOT NULL",
+    "ALTER DOMAIN d ADD CONSTRAINT c CHECK (VALUE > 0) NOT VALID",
+    "ALTER DOMAIN d ADD NOT NULL",
+    "ALTER DOMAIN d DROP CONSTRAINT IF EXISTS c CASCADE",
+    "ALTER DOMAIN d RENAME CONSTRAINT c TO e",
+    "ALTER DOMAIN d VALIDATE CONSTRAINT c",
+    "ALTER DOMAIN d OWNER TO CURRENT_ROLE",
+    "ALTER DOMAIN d RENAME TO e",
+    "ALTER DOMAIN d SET SCHEMA s",
+  ],
+  rejected: [
+    "ALTER DOMAIN d",
+    "ALTER DOMAIN d ADD NULL",
+    "ALTER DOMAIN d ADD NOT NULL NOT VALID",
+    "ALTER DOMAIN d RENAME CONSTRAINT c e",
+    "ALTER TYPE d SET DEFAULT 0",
+  ],
+};
+const dropDomain = {
+  accepted: ["DROP DOMAIN d", "drop domain if exists a, s.b cascade", "DROP DOMAIN d RESTRICT"],
+  rejected: ["DROP DOMAIN", "DROP DOMAIN a,", "DROP DOMAIN IF d", "DROP TYPE"],
+};
 const alterType = {
   accepted: [
     "ALTER TYPE s.t ADD VALUE 'a'",
@@ -488,6 +529,7 @@ const declareExternalType = {
 
 const postgresqlCorpus: RuleCorpus = {
   alterCollation,
+  alterDomain,
   alterExtension,
   alterSequence: {
     accepted: [
@@ -716,6 +758,7 @@ const postgresqlCorpus: RuleCorpus = {
   commentOn,
   commit,
   createCollation,
+  createDomain,
   createExtension: {
     accepted: [
       "CREATE EXTENSION citext",
@@ -922,6 +965,7 @@ const postgresqlCorpus: RuleCorpus = {
   },
   deleteStatement,
   dropCollation,
+  dropDomain,
   dropExtension,
   dropFunction,
   dropIndex,
@@ -1025,6 +1069,7 @@ const postgresqlCorpus: RuleCorpus = {
     ],
   },
   "statements.ALTER_COLLATION.codec": alterCollation,
+  "statements.ALTER_DOMAIN.codec": alterDomain,
   "statements.ALTER_EXTENSION.codec": alterExtension,
   "statements.ALTER_INDEX.codec": {
     accepted: [
@@ -1070,7 +1115,9 @@ const postgresqlCorpus: RuleCorpus = {
     rejected: ["CREATE TABLE t ()", "DECLARE EXTERNAL TABLE t"],
   },
   "statements.DECLARE_TYPE.codec": declareExternalType,
+  "statements.DOMAIN.codec": createDomain,
   "statements.DROP_COLLATION.codec": dropCollation,
+  "statements.DROP_DOMAIN.codec": dropDomain,
   "statements.DROP_EXTENSION.codec": dropExtension,
   "statements.DROP_FUNCTION.codec": dropFunction,
   "statements.DROP_INDEX.codec": dropIndex,

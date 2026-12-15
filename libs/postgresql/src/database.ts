@@ -15,6 +15,7 @@ import type {
   Constraint,
   DatabaseCollation,
   DatabaseColumn,
+  DatabaseDomain,
   DatabaseEnum,
   DatabaseExtension,
   DatabaseExternals,
@@ -54,6 +55,7 @@ import type {
   CreateCollationFrom,
   DropCollation,
 } from "./codecs/create-collation.ts";
+import type { AlterDomain, CreateDomain, DropDomain } from "./codecs/create-domain.ts";
 import type { CreateExtension } from "./codecs/create-extension.ts";
 import type { AlterExtensionUpdate } from "./codecs/create-extension.ts";
 import { isColumnTypeReference } from "./codecs/create-function.ts";
@@ -128,6 +130,7 @@ import {
   derivedIndexName,
   identitySequenceOf,
   identitySequences,
+  makeObjectName,
   namedConstraints,
   primaryKeyColumns,
   serialSequenceName,
@@ -239,8 +242,21 @@ import {
   resolveDataStatement,
 } from "./model/data-resolution.ts";
 import type { DataFacts, DataStatement } from "./model/data-resolution.ts";
-import { columnTypeMessage, fromDataType, toDataType } from "./model/data-type.ts";
+import { columnTypeMessage, fromDataType, isEnumDataType, toDataType } from "./model/data-type.ts";
 import type { DataType } from "./model/data-type.ts";
+import {
+  alteredDomain,
+  baseOf,
+  dependencyOrder,
+  domainChecks,
+  domainCollisions,
+  domainModel,
+  domainStatements,
+  notNullOf,
+  orderDomains,
+  referencedTypes,
+} from "./model/domains.ts";
+import type { DomainScope } from "./model/domains.ts";
 import {
   unknownEnumValues,
   visitDataEnumLiterals,
@@ -1489,6 +1505,8 @@ const statementIdentity = (statement: Statement): TableIdentity => {
       return relationIdentity(statement.functions[0]!.schema, statement.functions[0]!.name);
     case "DropCollation":
       return relationIdentity(statement.collations[0]!.schema, statement.collations[0]!.name);
+    case "DropDomain":
+      return relationIdentity(statement.domains[0]!.schema, statement.domains[0]!.name);
     case "CreateIndex":
       // An unnamed index is reported on its table: its name is derived when it is replayed.
       return relationIdentity(
@@ -5293,8 +5311,10 @@ const replay = (
     const enums = new Map<string, DatabaseEnum>();
     // Composite and shell types (ADR 0057 Decision 5), which share the type name space.
     const types = new Map<string, DatabaseType>();
+    // Domains (ADR 0057 Decision 7), which share the type name space.
+    const domains = new Map<string, DatabaseDomain>();
     const externalEnums: DatabaseEnum[] = [];
-    const scope = enumScope(statements, enums, types);
+    const scope = enumScope(statements, enums, types, domains);
     const externalTypes = new Map(scope.external);
     const enumTypes = { ...scope, external: externalTypes };
     const reportEnum = ({ code, column, identity, message }: EnumProblem) =>
@@ -5323,7 +5343,11 @@ const replay = (
         );
         return;
       }
-      if (types.has(key) || rangeOfMultirange(types.values(), key) !== undefined) {
+      if (
+        types.has(key) ||
+        domains.has(key) ||
+        rangeOfMultirange(types.values(), key) !== undefined
+      ) {
         report(
           item.identity,
           "DuplicateType",
@@ -5336,7 +5360,10 @@ const replay = (
     };
     /** What holds the type name `key`, or none: a type, or the row type of a relation. */
     const typeHolder = (key: string): string | undefined =>
-      enums.has(key) || types.has(key) || rangeOfMultirange(types.values(), key) !== undefined
+      enums.has(key) ||
+      types.has(key) ||
+      domains.has(key) ||
+      rangeOfMultirange(types.values(), key) !== undefined
         ? "a type"
         : relations.has(key)
           ? "the row type of a table"
@@ -5886,6 +5913,196 @@ const replay = (
         }
       }
     };
+    /** The names of the constraints that other objects of `schema` hold, which a derived name avoids. */
+    const reservedConstraintNames = (schema: string): ReadonlySet<string> =>
+      new Set([
+        ...[...relations.values()]
+          .filter((table) => table.identity.schema === schema)
+          .flatMap((table) => tableConstraintNames(table).map((item) => item.name)),
+        ...[...domains.values()]
+          .filter((item) => item.identity.schema === schema)
+          .flatMap((item) => [
+            ...domainChecks(item).map((check) => check.name),
+            ...(notNullOf(item) === undefined ? [] : [notNullOf(item)!.name]),
+          ]),
+      ]);
+    const domainScope = (identity: TableIdentity, base: DataType | null): DomainScope => ({
+      collationProblem: (reference) => collateProblem(reference, base),
+      makeName: (name, label) => makeObjectName(name, undefined, label),
+      // The constraints of the domain itself are held by its definition; the others by the schema.
+      reserved: (schema) => {
+        const own = domains.get(tableKey(identity));
+        const held = new Set(reservedConstraintNames(schema));
+        for (const name of own === undefined
+          ? []
+          : [
+              ...domainChecks(own).map((check) => check.name),
+              ...(notNullOf(own) ? [notNullOf(own)!.name] : []),
+            ]) {
+          held.delete(name);
+        }
+        return held;
+      },
+      scan: (place, node) => scan(identity, place, node),
+    });
+    /** The domain a statement names, or none after reporting why PostgreSQL refuses it. */
+    const namedDomain = (
+      identity: TableIdentity,
+      verb: string,
+      ifExists = false,
+    ): DatabaseDomain | undefined => {
+      const key = tableKey(identity);
+      const found = domains.get(key);
+      if (found !== undefined) {
+        return found;
+      }
+      const holder = typeHolder(key);
+      if (holder !== undefined || enumTypes.external.has(key)) {
+        report(
+          identity,
+          "WrongObjectKind",
+          `${verb}: ${identity.schema === defaultNamespace ? identity.name : `${identity.schema}.${identity.name}`} is not a domain`,
+        );
+      } else if (!ifExists) {
+        report(
+          identity,
+          "UndeclaredType",
+          `${verb}: type ${JSON.stringify(identity.name)} does not exist, or no earlier CREATE DOMAIN declares it`,
+        );
+      }
+      return undefined;
+    };
+    const createDomain = (statement: CreateDomain) => {
+      const identity = relationIdentity(statement.schema, statement.name);
+      const key = tableKey(identity);
+      const label = `${identity.schema}.${identity.name}`;
+      const verb = `CREATE DOMAIN ${label}`;
+      if (!namespaces.has(identity.schema!)) {
+        report(
+          identity,
+          "UndeclaredNamespace",
+          `Domain ${label} is in schema ${identity.schema}, which no earlier CREATE SCHEMA declares; ${externalHint}`,
+        );
+      }
+      const base = toDataType(statement.type);
+      // A base type that no declaration gives is reported once, with the statement's types.
+      if (
+        Result.isSuccess(base) &&
+        isEnumDataType(base.success) &&
+        !enums.has(tableKey(base.success)) &&
+        !enumTypes.external.has(tableKey(base.success))
+      ) {
+        return;
+      }
+      if (typeHolder(key) !== undefined) {
+        report(
+          identity,
+          "DuplicateType",
+          `${verb}: type ${JSON.stringify(identity.name)} already exists`,
+        );
+        return;
+      }
+      const made = domainModel(
+        statement,
+        base,
+        domainScope(identity, Result.isSuccess(base) ? base.success : null),
+      );
+      if ("problem" in made) {
+        report(identity, made.problem.code, `${verb}: ${made.problem.message}`);
+        return;
+      }
+      domains.set(key, made.domain);
+      enumTypes.removed.delete(key);
+    };
+    /** `DROP DOMAIN` of a list, all or none (`DependentObject` when something uses one). */
+    const dropDomain = (statement: DropDomain) => {
+      const present: DatabaseDomain[] = [];
+      for (const item of statement.domains) {
+        const identity = relationIdentity(item.schema, item.name);
+        const found = namedDomain(
+          identity,
+          `DROP DOMAIN ${identity.schema}.${identity.name}`,
+          statement.ifExists === true,
+        );
+        if (found !== undefined) {
+          present.push(found);
+        } else if (statement.ifExists !== true) {
+          return;
+        } else if (typeHolder(tableKey(identity)) !== undefined) {
+          return;
+        }
+      }
+      const verb = `DROP DOMAIN ${present.map(({ identity }) => `${identity.schema}.${identity.name}`).join(", ")}`;
+      const refusal = dropTypes(
+        structure,
+        present.map(({ identity }) => identity),
+        statement.cascade === true,
+      );
+      if (refusal !== undefined) {
+        refused(present[0]!.identity, verb, refusal);
+        return;
+      }
+      for (const { identity } of present) {
+        domains.delete(tableKey(identity));
+        enumTypes.removed.add(tableKey(identity));
+      }
+    };
+    const alterDomain = (statement: AlterDomain) => {
+      const identity = relationIdentity(statement.schema, statement.name);
+      const key = tableKey(identity);
+      const verb = `ALTER DOMAIN ${identity.schema}.${identity.name}`;
+      const found = namedDomain(identity, verb);
+      if (found === undefined) {
+        return;
+      }
+      if (statement._tag === "AlterDomainRename" || statement._tag === "AlterDomainSetSchema") {
+        const renamed = statement._tag === "AlterDomainRename";
+        const to = relationIdentity(
+          renamed ? identity.schema : statement.target,
+          renamed ? statement.target : identity.name,
+        );
+        if (!renamed && !namespaces.has(to.schema!)) {
+          report(
+            identity,
+            "UndeclaredNamespace",
+            `${verb} SET SCHEMA: schema ${to.schema} is not declared by an earlier statement`,
+          );
+          return;
+        }
+        if (tableKey(to) === key) {
+          return;
+        }
+        if (typeHolder(tableKey(to)) !== undefined || enumTypes.external.has(tableKey(to))) {
+          report(
+            identity,
+            "DuplicateType",
+            renamed
+              ? `${verb} RENAME TO: type ${JSON.stringify(to.name)} already exists`
+              : `${verb} SET SCHEMA: type ${JSON.stringify(to.name)} already exists in schema ${JSON.stringify(to.schema)}`,
+          );
+          return;
+        }
+        const refusal = relocateType(structure, identity, to);
+        if (refusal !== undefined) {
+          refused(
+            identity,
+            `${verb} ${renamed ? "RENAME TO" : "SET SCHEMA"} ${statement.target}`,
+            refusal,
+          );
+          return;
+        }
+        enumTypes.removed.add(key);
+        enumTypes.removed.delete(tableKey(to));
+        return;
+      }
+      const base = baseOf(found);
+      const changed = alteredDomain(found, statement, domainScope(identity, base));
+      if ("problem" in changed) {
+        report(identity, changed.problem.code, `${verb}: ${changed.problem.message}`);
+        return;
+      }
+      domains.set(key, changed.domain);
+    };
     // Comments fold into their objects once every statement is read, so that they take no part in
     // the comparisons of repeated declarations (ADR 0029 Decision 1).
     const comments = new Map<string, string>();
@@ -6208,6 +6425,7 @@ const replay = (
       }),
       ...(enums.size ? { enums: [...enums.values()] } : {}),
       ...(types.size ? { types: [...types.values()] } : {}),
+      ...(domains.size ? { domains: [...domains.values()] } : {}),
       ...(collations.size ? { collations: [...collations.values()] } : {}),
       ...(sequences.size ? { sequences: [...sequences.values()] } : {}),
       ...(functions.size ? { functions: [...functions.values()] } : {}),
@@ -6428,6 +6646,7 @@ const replay = (
       comments,
       declaredExternalFunctions: externalFunctions,
       declaredExternalTables: externalTables,
+      domains,
       enums,
       externalEnums: documentEnums,
       externalTables: documentTables,
@@ -6775,6 +6994,25 @@ const replay = (
         case "CreateCollationFrom":
           createCollation(statement);
           break;
+        case "CreateDomain":
+          createDomain(statement);
+          break;
+        case "AlterDomainAddConstraint":
+        case "AlterDomainDropConstraint":
+        case "AlterDomainDropDefault":
+        case "AlterDomainDropNotNull":
+        case "AlterDomainOwner":
+        case "AlterDomainRename":
+        case "AlterDomainRenameConstraint":
+        case "AlterDomainSetDefault":
+        case "AlterDomainSetNotNull":
+        case "AlterDomainSetSchema":
+        case "AlterDomainValidateConstraint":
+          alterDomain(statement);
+          break;
+        case "DropDomain":
+          dropDomain(statement);
+          break;
         case "DropCollation":
           dropCollation(statement);
           break;
@@ -6959,6 +7197,9 @@ const replay = (
       [...extensions, ...externalExtensions],
     ).forEach(reportEnum);
     rangeCollisions([...types.values()], rowTypeHolder).forEach(reportEnum);
+    domainCollisions([...domains.values()], (key) =>
+      sequences.has(key) ? "a sequence" : indexes.has(key) ? "an index" : rowTypeHolder(key),
+    ).forEach(reportEnum);
     typeCollisions([...types.values()], (key) =>
       sequences.has(key) ? "a sequence" : indexes.has(key) ? "an index" : rowTypeHolder(key),
     ).forEach(reportEnum);
@@ -7093,7 +7334,10 @@ const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => 
     orderTypes(database.types ?? []) as unknown as SchemaValue;
   const collationsOf = (database: DatabaseSchema) =>
     orderCollations(database.collations ?? []) as unknown as SchemaValue;
+  const domainsOf = (database: DatabaseSchema) =>
+    orderDomains(database.domains ?? []) as unknown as SchemaValue;
   return (
+    schemaValueEqual(domainsOf(model), domainsOf(restored)) &&
     schemaValueEqual(collationsOf(model), collationsOf(restored)) &&
     schemaValueEqual(enumsOf(model), enumsOf(restored)) &&
     schemaValueEqual(typesOf(model), typesOf(restored)) &&
@@ -7216,6 +7460,7 @@ export const fromDatabaseSchema = (
     const extensions = yield* extensionStatements(model);
     const collationList = yield* collationStatements(model, declared);
     const enums = yield* createEnumStatements(model, declared);
+    const domainList = yield* domainStatements(model, declared);
     const typeStatements = yield* createTypeStatements(model, declared);
     // A base type is completed after the external functions it names (Decision 5.6).
     const firstLate = typeStatements.findIndex((statement) => statement._tag === "CreateBaseType");
@@ -7250,6 +7495,50 @@ export const fromDatabaseSchema = (
             ]),
       ];
     };
+    // Types and domains are created in dependency order. A domain that reads a base type, which is
+    // completed after the external functions, follows it.
+    const qualified = (item: { readonly name: string; readonly schema?: string }) =>
+      `${item.schema ?? defaultNamespace}.${item.name}`;
+    const domainGroups = new Map<string, (typeof domainList)[number][]>();
+    for (const statement of domainList) {
+      const key = qualified(statement);
+      domainGroups.set(key, [...(domainGroups.get(key) ?? []), statement]);
+    }
+    const lateTypeKeys = new Set(lateTypes.map(qualified));
+    const lateDomains = new Set<string>();
+    for (let changed = true; changed;) {
+      changed = false;
+      for (const [key, group] of domainGroups) {
+        if (
+          !lateDomains.has(key) &&
+          [...referencedTypes(group[0])].some(
+            (ref) => lateTypeKeys.has(ref) || lateDomains.has(ref),
+          )
+        ) {
+          lateDomains.add(key);
+          changed = true;
+        }
+      }
+    }
+    const domainOrder = (late: boolean) =>
+      [...domainGroups]
+        .filter(([key]) => lateDomains.has(key) === late)
+        .map(([key, items]) => ({ items, key, refs: referencedTypes(items[0]) }));
+    const earlyOrdered = dependencyOrder<(typeof earlyTypes)[number] | (typeof domainList)[number]>(
+      [
+        ...earlyTypes.map((statement) => ({
+          items: [statement],
+          key: qualified(statement),
+          refs: referencedTypes(statement),
+        })),
+        ...domainOrder(false),
+      ],
+    );
+    const lateOrdered = [...lateTypes, ...dependencyOrder(domainOrder(true))];
+    const typeOrDomain = (statement: (typeof earlyOrdered)[number]): readonly Statement[] =>
+      statement._tag === "CreateDomain" || statement._tag.startsWith("AlterDomain")
+        ? [statement]
+        : typeWithComment(statement as (typeof typeStatements)[number]);
     const externals = yield* externalStatements(model);
     const standalone = (model.sequences ?? []).filter(
       (item) => !serials.sequences.has(tableKey(item.identity)),
@@ -7410,9 +7699,9 @@ export const fromDatabaseSchema = (
           })),
         ];
       }),
-      ...earlyTypes.flatMap(typeWithComment),
+      ...earlyOrdered.flatMap(typeOrDomain),
       ...externals,
-      ...lateTypes.flatMap(typeWithComment),
+      ...lateOrdered.flatMap(typeOrDomain),
       ...sequences.flat(),
       ...functions.flat(),
       ...tableGroups.flat(),

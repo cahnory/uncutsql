@@ -541,6 +541,17 @@ written and not checked. A name qualified with a schema you manage must be decla
 `DuplicateCollation`, and `DependentObject` for a collation that a column, attribute, index or
 expression uses when you drop, rename or move it. `generate` does not write collations yet.
 
+**Domains.** `CREATE DOMAIN name [AS] type [COLLATE c] [DEFAULT expr] [[CONSTRAINT n] CHECK (…) | NOT NULL | NULL …]`,
+`ALTER DOMAIN … SET | DROP DEFAULT | SET | DROP NOT NULL | ADD [CONSTRAINT n] CHECK (…) [NOT VALID] | ADD NOT NULL |
+DROP CONSTRAINT [IF EXISTS] n [CASCADE | RESTRICT] | RENAME CONSTRAINT | VALIDATE CONSTRAINT | OWNER TO | RENAME TO |
+SET SCHEMA` and `DROP DOMAIN [IF EXISTS] … [CASCADE | RESTRICT]` are read and replayed, with the constraint names
+PostgreSQL derives (`d_check`, `d_check1`, `d_not_null`). A domain is a column, attribute, cast and function
+signature type; it is typed as its base type, and a column default wins over the domain default. Errors:
+`IncompatibleChange` for what PostgreSQL refuses in a definition (`NULL` with `NOT NULL`, two defaults, a column
+reference), `DuplicateConstraintName`, `UndeclaredConstraint`, `DuplicateType`, `WrongObjectKind` and
+`DependentObject`. `diff` and `generate` do not write domains yet: a plan that changes one is
+`UnsupportedTypeChange`.
+
 `UnknownEnumValue` reports a string that PostgreSQL would read as a label and refuse: after `BEFORE`
 or `AFTER`; in a column default; in a cast to the enum or its array (`'a'::status`,
 `'{a,b}'::status[]`, `ARRAY['a']::status[]`); and compared with a column of the enum by `=`, `<>`,
@@ -556,7 +567,7 @@ Limits:
   PostgreSQL. This includes `column = ANY (ARRAY['a'])`, which needs casts
   (`ARRAY['a'::status]`) even with known labels.
 
-**Not supported yet** (rejected with a message naming the form): domains, composite, range and table
+**Not supported yet** (rejected with a message naming the form): composite, range and table
 row types and other user-defined types,
 event triggers, indexes on materialized views,
 other forms of temporary tables (see **Session and data statements** above),
