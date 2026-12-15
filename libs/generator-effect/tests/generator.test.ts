@@ -38,6 +38,7 @@ const table = (name: string, select: TypeScriptValueType): TypeScriptTable => ({
   status: "mapped",
 });
 const input = (...relations: TypeScriptTable[]): TypeScriptApplicationSchema => ({
+  brand: { kind: "string", name: "~uncutsql/brand" },
   contract,
   diagnostics: [],
   dialect: "sqlite",
@@ -331,9 +332,8 @@ test("checked brands stay one named type and keep their brand", async (t) => {
   writeFileSync(
     join(cwd, "consumer.mts"),
     `
-import type { Brand } from "@uncutsql/typescript";
 import { Schema } from "effect";
-import { tables } from "./models.mjs";
+import { type Brand, tables } from "./models.mjs";
 
 const row = Schema.decodeUnknownSync(tables.docs.insert)({});
 export const big: Brand<bigint, "big"> | null = row.big;

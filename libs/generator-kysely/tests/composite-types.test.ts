@@ -67,7 +67,9 @@ const columns = [
 ];
 
 test("chooses Generated and ColumnType by structural equality, in property order", () => {
-  const { columns: rendered } = Result.getOrThrow(renderColumnTypes([], columns));
+  const { columns: rendered } = Result.getOrThrow(
+    renderColumnTypes([], columns, { kind: "string", name: "~uncutsql/brand" }),
+  );
   assert.deepEqual(rendered.map(printNode), [
     'readonly ({ readonly "key": string; readonly "value": readonly (number | null)[] | null; } | null)[]',
     "Generated<readonly string[]>",
@@ -84,6 +86,7 @@ test("strictly compiles composite columns against Kysely", (t) => {
     plugin.generate(
       typeScriptApplicationContract,
       {
+        brand: { kind: "string", name: "~uncutsql/brand" },
         contract: typeScriptApplicationContract,
         diagnostics: [],
         dialect: "sqlite",

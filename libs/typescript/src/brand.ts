@@ -2,7 +2,14 @@ import type { ColumnIdentity } from "@uncutsql/core";
 
 declare const brand: unique symbol;
 
-/** Compile-time identity for a non-null value. Represent nullable brands as Brand<Base, Identity> | null. */
+/** The string key of a `Brand` when the mapper's `branding.property` is `"string"` (the default). */
+export const defaultBrandPropertyName = "~uncutsql/brand";
+
+/**
+ * Compile-time identity for a non-null value, carried by a `unique symbol`: the `Brand` of the
+ * modules generated with `branding.property: "symbol"`. Represent nullable brands as
+ * Brand<Base, Identity> | null.
+ */
 export type Brand<Base, Identity extends string> = Base & { readonly [brand]: Identity };
 
 export type TypeScriptBrandSource =

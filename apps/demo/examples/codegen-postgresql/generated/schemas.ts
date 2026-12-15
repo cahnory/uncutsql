@@ -2,7 +2,7 @@
 
 import { z } from "zod";
 
-import type { Brand } from "@uncutsql/typescript";
+export type Brand<Base, Identity extends string> = Base & { readonly "~uncutsql/brand": Identity; };
 
 const canonicalBrand = <S extends z.ZodType, const Id extends string>(base: S, _id: Id) => base as unknown as z.ZodType<Brand<z.output<S>, Id>, z.input<S>>;
 

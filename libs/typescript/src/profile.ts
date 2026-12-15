@@ -9,7 +9,8 @@ import type {
   SemanticValueDomain,
 } from "@uncutsql/core";
 
-import type { TypeScriptNonNullValueType } from "./schema.ts";
+import { defaultBrandPropertyName } from "./brand.ts";
+import type { TypeScriptBrandProperty, TypeScriptNonNullValueType } from "./schema.ts";
 import { external, literal, primitive } from "./value-schemas.ts";
 
 const integer = Schema.Literals(["number", "bigint"]);
@@ -77,6 +78,8 @@ const mapperOptions = Schema.Struct({
       Schema.Struct({
         enabled: Schema.optionalKey(Schema.Boolean),
         namespace: Schema.optionalKey(Schema.String),
+        property: Schema.optionalKey(Schema.Literals(["string", "symbol"])),
+        propertyName: Schema.optionalKey(Schema.String),
       }),
     ]),
   ),
@@ -128,7 +131,20 @@ type ResolvedValue = {
 };
 
 export interface TypeScriptMapperOptions {
-  readonly branding?: boolean | { readonly enabled?: boolean; readonly namespace?: string };
+  readonly branding?:
+    | boolean
+    | {
+        readonly enabled?: boolean;
+        readonly namespace?: string;
+        /**
+         * The phantom property a `Brand` carries its identity in: a string key each generated
+         * module declares (default), or the `unique symbol` of `@uncutsql/typescript`, which the
+         * generated modules and the application then depend on.
+         */
+        readonly property?: "string" | "symbol";
+        /** The string key, with `property: "string"` (default `"~uncutsql/brand"`). */
+        readonly propertyName?: string;
+      };
   readonly columns?: readonly {
     readonly branding?: ColumnBranding;
     readonly selector: ColumnSelector;
@@ -151,7 +167,11 @@ export interface TypeScriptMapperOptions {
 
 export interface ResolvedTypeScriptProfile {
   readonly allowedValues: "literals" | "kind";
-  readonly branding: { readonly enabled: boolean; readonly namespace?: string };
+  readonly branding: {
+    readonly enabled: boolean;
+    readonly namespace?: string;
+    readonly property: TypeScriptBrandProperty;
+  };
   /** A scoped opt-in, opt-out or explicit stable brand key, when configured. */
   readonly columnBranding: (identity: ColumnIdentity) => ColumnBranding | undefined;
   readonly comments: boolean;
@@ -264,11 +284,34 @@ export const resolveTypeScriptProfile = (
 ): Effect.Effect<ResolvedTypeScriptProfile, CodegenError> => {
   const { runtime = defaults.runtime, types } = options;
   const runtimeProfile = runtimeProfiles[runtime];
-  const branding =
-    typeof options.branding === "boolean"
-      ? { enabled: options.branding }
-      : { enabled: defaults.branding, ...options.branding };
+  const {
+    property: propertyKind = "string",
+    propertyName,
+    ...brandingOptions
+  } = typeof options.branding === "boolean" ? {} : (options.branding ?? {});
+  const branding = {
+    enabled: typeof options.branding === "boolean" ? options.branding : defaults.branding,
+    ...brandingOptions,
+    property:
+      propertyKind === "symbol"
+        ? ({ kind: "symbol" } as const)
+        : ({ kind: "string", name: propertyName ?? defaultBrandPropertyName } as const),
+  };
   const diagnostics: CodegenDiagnostic[] = [];
+  if (propertyKind === "symbol" && propertyName !== undefined) {
+    diagnostics.push(
+      diagnostic(
+        "typescript-branding-conflict",
+        'A brand property name requires branding.property "string": a symbol has no name.',
+        [],
+      ),
+    );
+  }
+  if (propertyName === "") {
+    diagnostics.push(
+      diagnostic("typescript-branding-conflict", "A brand property name cannot be empty.", []),
+    );
+  }
   if (!branding.enabled && branding.namespace !== undefined) {
     diagnostics.push(
       diagnostic("typescript-branding-conflict", "A brand namespace requires global branding.", []),

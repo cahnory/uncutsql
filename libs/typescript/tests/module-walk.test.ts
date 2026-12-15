@@ -51,6 +51,7 @@ const schemaOf = (
   namedTypes: readonly TypeScriptNamedType[],
   relations: readonly TypeScriptRelation[] = [],
 ): TypeScriptApplicationSchema => ({
+  brand: { kind: "string", name: "~uncutsql/brand" },
   contract: typeScriptApplicationContract,
   diagnostics: [],
   dialect: "postgresql",

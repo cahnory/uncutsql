@@ -169,7 +169,19 @@ export interface TypeScriptUnsupportedRelation {
 
 export type TypeScriptRelation = TypeScriptTable | TypeScriptUnsupportedRelation;
 
+/**
+ * The phantom property a `Brand` carries its identity in: the `unique symbol` of
+ * `@uncutsql/typescript`, which generated modules then import, or a string key they declare
+ * themselves, which needs no dependency. A string key is structural: modules that declare it
+ * alike give the same types.
+ */
+export type TypeScriptBrandProperty =
+  | { readonly kind: "string"; readonly name: string }
+  | { readonly kind: "symbol" };
+
 export interface TypeScriptApplicationSchema {
+  /** How every generated module declares `Brand`: all of them alike, so their brands agree. */
+  readonly brand: TypeScriptBrandProperty;
   readonly contract: typeof typeScriptApplicationContract;
   readonly diagnostics: readonly CodegenDiagnostic[];
   /** The dialect whose semantics the facts describe (ADR 0059). */

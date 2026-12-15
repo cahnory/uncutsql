@@ -4,8 +4,10 @@ import ts from "typescript";
 import { CodegenError } from "@uncutsql/core";
 import { compareCodePoints } from "@uncutsql/core/utils";
 
+import { brandStatements } from "./brand-declaration.ts";
 import { literalExpression } from "./expressions.ts";
 import type {
+  TypeScriptBrandProperty,
   TypeScriptImportReference,
   TypeScriptNamedType,
   TypeScriptValueType,
@@ -13,11 +15,6 @@ import type {
 import { foldNonFiniteBrands } from "./value-walk.ts";
 
 const { factory } = ts;
-
-const brandImport: TypeScriptImportReference = {
-  exportName: "Brand",
-  moduleSpecifier: "@uncutsql/typescript",
-};
 
 /** Quote a value for a diagnostic message. */
 export const quote = (value: string): string =>
@@ -80,9 +77,12 @@ export const union = (types: readonly ts.TypeNode[]): ts.UnionTypeNode =>
     types.flatMap((type) => (ts.isUnionTypeNode(type) ? type.types : [type])),
   );
 
+/** The key `collectImports` records a brand under: `Brand` is declared, not imported. */
+const brandKey = "brand";
+
 const collectImports = (
   value: TypeScriptValueType,
-  imports: Map<string, TypeScriptImportReference>,
+  imports: Map<string, TypeScriptImportReference | undefined>,
 ): void => {
   switch (value.kind) {
     case "array":
@@ -94,7 +94,7 @@ const collectImports = (
       }
       break;
     case "brand":
-      imports.set(importKey(brandImport), brandImport);
+      imports.set(brandKey, undefined);
       collectImports(value.base, imports);
       break;
     case "limited":
@@ -133,6 +133,8 @@ const keywords = {
 } as const;
 
 export interface RenderedValueTypes {
+  /** The statements that give the module `Brand` (see brandStatements), when a value is branded. */
+  readonly brand: readonly ts.Statement[];
   readonly imports: readonly ts.ImportDeclaration[];
   readonly namedTypes: readonly ts.TypeAliasDeclaration[];
   /** Type nodes in the order of the supplied values. */
@@ -143,6 +145,7 @@ export interface RenderedValueTypes {
 export const renderValueTypes = (
   namedTypes: readonly TypeScriptNamedType[],
   values: readonly TypeScriptValueType[],
+  brand: TypeScriptBrandProperty,
   reservedNames: readonly string[] = [],
 ): Result.Result<RenderedValueTypes, CodegenError> =>
   Result.gen(function* () {
@@ -162,7 +165,7 @@ export const renderValueTypes = (
       definitions.set(id, { alias: allocateAlias(name, used), value });
     }
 
-    const references = new Map<string, TypeScriptImportReference>();
+    const references = new Map<string, TypeScriptImportReference | undefined>();
     for (const { value } of definitions.values()) {
       collectImports(value, references);
     }
@@ -171,8 +174,10 @@ export const renderValueTypes = (
       collectImports(value, references);
     }
 
+    const brandAlias = references.has(brandKey) ? allocateAlias("Brand", used) : undefined;
     const importAliases = new Map<string, string>();
     const imports = [...references]
+      .flatMap(([key, reference]) => (reference === undefined ? [] : [[key, reference] as const]))
       .sort(([a], [b]) => compareCodePoints(a, b))
       .map(([key, { exportName, moduleSpecifier }]) => {
         const alias = allocateAlias(exportName, used);
@@ -256,7 +261,7 @@ export const renderValueTypes = (
           case "primitive":
             return factory.createKeywordTypeNode(keywords[value.name]);
           case "brand":
-            return factory.createTypeReferenceNode(importAliases.get(importKey(brandImport))!, [
+            return factory.createTypeReferenceNode(brandAlias!, [
               yield* renderValue(value.base),
               factory.createLiteralTypeNode(factory.createStringLiteral(value.identity)),
             ]);
@@ -286,5 +291,10 @@ export const renderValueTypes = (
       yield* renderNamedType(id);
       named.push(declarations.get(id)!);
     }
-    return { imports, namedTypes: named, values: yield* Result.all(folded.map(renderValue)) };
+    return {
+      brand: brandAlias === undefined ? [] : brandStatements(brand, brandAlias),
+      imports,
+      namedTypes: named,
+      values: yield* Result.all(folded.map(renderValue)),
+    };
   });

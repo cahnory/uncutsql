@@ -11,6 +11,7 @@ import {
   withoutLimits,
 } from "@uncutsql/typescript";
 import type {
+  TypeScriptBrandProperty,
   TypeScriptColumn,
   TypeScriptNamedType,
   TypeScriptValueType,
@@ -146,7 +147,8 @@ const requiredInsertError = (
 export interface RenderedColumnTypes {
   /** Column type nodes in input order. */
   readonly columns: readonly ts.TypeNode[];
-  readonly imports: readonly ts.ImportDeclaration[];
+  /** The imports, then the statements that give the module `Brand` when a column is branded. */
+  readonly imports: readonly ts.Statement[];
   readonly namedTypes: readonly ts.TypeAliasDeclaration[];
 }
 
@@ -154,6 +156,7 @@ export interface RenderedColumnTypes {
 export const renderColumnTypes = (
   mappedTypes: readonly TypeScriptNamedType[],
   mappedColumns: readonly TypeScriptColumn[],
+  brand: TypeScriptBrandProperty,
   reservedNames: readonly string[] = [],
 ): Result.Result<RenderedColumnTypes, CodegenError> =>
   Result.gen(function* () {
@@ -171,7 +174,7 @@ export const renderColumnTypes = (
       ...(insert.allowed ? [insert.value] : []),
       ...(update.allowed ? [update.value] : []),
     ]);
-    const rendered = yield* renderValueTypes(namedTypes, valueTypes, [...reserved]);
+    const rendered = yield* renderValueTypes(namedTypes, valueTypes, brand, [...reserved]);
     const definitions = new Map(namedTypes.map(({ id, value }) => [id, value]));
     const values = rendered.values.values();
     const used = new Set<string>();
@@ -224,7 +227,11 @@ export const renderColumnTypes = (
       .map(([name, alias]) => ({ alias, name }));
     return {
       columns: expressions,
-      imports: [...rendered.imports, ...(bindings.length ? [typeImport("kysely", bindings)] : [])],
+      imports: [
+        ...rendered.imports,
+        ...(bindings.length ? [typeImport("kysely", bindings)] : []),
+        ...rendered.brand,
+      ],
       namedTypes: rendered.namedTypes,
     };
   });

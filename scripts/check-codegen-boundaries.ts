@@ -99,6 +99,7 @@ for (const [owner, allowed] of Object.entries(boundaries)) {
         "addJsDocComment",
         "allocateAlias",
         "basePrimitive",
+        "brandStatements",
         "compare",
         "computedEntry",
         "constStatement",

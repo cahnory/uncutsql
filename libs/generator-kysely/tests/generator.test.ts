@@ -9,7 +9,14 @@ import { generator } from "@uncutsql/generator-kysely";
 import { typeScriptApplicationContract as contract } from "@uncutsql/typescript";
 
 const plugin = Effect.runSync(decodeGeneratorPlugin(generator));
-const schema = { contract, diagnostics: [], dialect: "sqlite", namedTypes: [], relations: [] };
+const schema = {
+  brand: { kind: "string", name: "~uncutsql/brand" },
+  contract,
+  diagnostics: [],
+  dialect: "sqlite",
+  namedTypes: [],
+  relations: [],
+};
 const view = {
   identity: { name: "daily", schema: "sales" },
   kind: "view",

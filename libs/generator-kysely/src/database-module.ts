@@ -75,6 +75,7 @@ export const renderDatabaseModule = (
     const rendered = yield* renderColumnTypes(
       schema.namedTypes,
       tables.flatMap(({ columns }) => columns),
+      schema.brand,
       [...reserved],
     );
     const expressions = rendered.columns.values();

@@ -217,6 +217,10 @@ const namedLimitsIssue = ({
 };
 
 const applicationSchema = Schema.Struct({
+  brand: Schema.Union([
+    Schema.Struct({ kind: Schema.Literal("string"), name: Schema.String }),
+    Schema.Struct({ kind: Schema.Literal("symbol") }),
+  ]),
   contract: Schema.Struct({
     id: Schema.Literal(typeScriptApplicationContract.id),
     version: Schema.Literal(typeScriptApplicationContract.version),
