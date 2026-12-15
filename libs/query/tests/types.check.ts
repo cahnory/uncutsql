@@ -399,6 +399,16 @@ assertType<
     }
   >
 >();
+// A limit writes the first rows of an orderBy that covers a key; its param is a count.
+const trim = db.mutation({
+  delete: "comments",
+  limit: { param: "n" },
+  orderBy: [{ asc: "id" }],
+  where: { eq: ["post_id", { param: "postId" }] },
+});
+assertType<Equal<ParamsOf<typeof trim>, { n: number; postId: number }>>();
+assertType<Equal<ResultOf<typeof trim>, number>>();
+
 // No relation written through: the number of rows, as before.
 assertType<Equal<ResultOf<typeof likeAll>, { likes: number }[]>>();
 db.mutation({

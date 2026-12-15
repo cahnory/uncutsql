@@ -302,11 +302,21 @@ type CollectMutation<DB extends GraphSchema, M> =
                   ? CollectFields<Sel, RowScope<DB, T, Sel, "read">>
                   : never
               >
+            | Optional<
+                M,
+                "limit",
+                D extends { limit: { param: infer N } } ? Entry<N, Count> : never
+              >
         : D extends { delete: infer T extends string }
           ?
               | (D extends { where: infer W }
                   ? Collect<W, RowScope<DB, T, null, "read">, Boolean>
                   : never)
+              | Optional<
+                  M,
+                  "limit",
+                  D extends { limit: { param: infer N } } ? Entry<N, Count> : never
+                >
               | Optional<
                   M,
                   "select",

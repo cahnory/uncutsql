@@ -191,8 +191,11 @@ export interface Update {
    */
   readonly children: Readonly<Record<string, Nested>>;
   readonly kind: "update";
+  /** The number of rows it writes at most: the first ones in `orderBy`, which covers a key. */
+  readonly limit?: Bound;
   /** `fail`: the run fails when no row matches (`GraphMissingError`). */
   readonly onMissing?: OnMissing;
+  readonly orderBy?: readonly OrderItem[];
   readonly select?: Readonly<Record<string, Expr>>;
   /** The columns written. */
   readonly set: Readonly<Record<string, Expr>>;
@@ -203,8 +206,11 @@ export interface Update {
 
 export interface Delete {
   readonly kind: "delete";
+  /** The number of rows it deletes at most: the first ones in `orderBy`, which covers a key. */
+  readonly limit?: Bound;
   /** `fail`: the run fails when no row matches (`GraphMissingError`). */
   readonly onMissing?: OnMissing;
+  readonly orderBy?: readonly OrderItem[];
   readonly select?: Readonly<Record<string, Expr>>;
   readonly table: string;
   readonly where?: Expr;

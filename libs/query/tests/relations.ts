@@ -387,4 +387,33 @@ export const relations = async (executor: GraphExecutor, schema: GraphSchema): P
       values: { comments: { create: { count: 1, values: { comments: { create: 1 } } } } },
     },
   );
+
+  // An update or a delete with a limit writes the first rows of its orderBy, which covers a key.
+  const before = (await comments()).map(({ id }) => id);
+  assert.deepEqual(
+    await write({
+      limit: 2,
+      orderBy: [{ asc: "id" }],
+      select: { id: "id" },
+      set: { message: { value: "first two" } },
+      update: "comments",
+      where: true,
+    }),
+    before.slice(0, 2).map((id) => ({ id })),
+  );
+  assert.equal(
+    await write(
+      { delete: "comments", limit: { param: "n" }, orderBy: [{ desc: "id" }], where: true },
+      { n: 1 },
+    ),
+    1,
+  );
+  assert.deepEqual(
+    (await comments()).map(({ id, message }) => [id, message]),
+    [
+      [before[0], "first two"],
+      [before[1], "first two"],
+      ...before.slice(2, -1).map((id) => [id, "question"]),
+    ],
+  );
 };

@@ -176,6 +176,11 @@ SQLite and PostgreSQL.
   number of rows found, or their `select` read back; `onMissing` counts them. The rows found are
   needed for that count, so the `SELECT` stays even when the where fixes a key. A related row that
   writes through its own relations only is read the same way.
+- **limit on updates and deletes.** `orderBy` and `limit` keep the first rows of the `where`:
+  `WHERE key IN (SELECT key FROM t AS "~limited" WHERE ... ORDER BY ... LIMIT n)`, a row value for
+  a key of several columns. PostgreSQL has no `UPDATE ... LIMIT`, SQLite only with a compile-time
+  option. The `orderBy` covers a key, as for `offset`: rows with equal sort keys would make the
+  rows written depend on the database. `orderBy` without `limit` orders nothing and is refused.
 - **Counts per operation.** Without `select`, a mutation that writes through relations gives `{
   count, set }` (an update) or `{ count, values }` (a create): the paths of its definition, each
   operation's number where it is written, `{ count, set }` / `{ count, values }` again for an

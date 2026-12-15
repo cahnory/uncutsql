@@ -586,11 +586,33 @@ export const mutationCases: readonly (readonly [
   [{ delete: "posts", onMissing: "skip", where: true }, [["onMissing", '✗ onMissing is "fail"']]],
   [
     { limit: 1, set: { likes: 1 }, update: "posts", where: true },
-    [["limit", "✗ update takes set, where, select and onMissing, not 'limit'"]],
+    [
+      [
+        "limit",
+        "✗ limit needs an orderBy that covers a key of 'posts' (\"id\"): rows with equal sort keys would make the rows written depend on the database",
+      ],
+    ],
+  ],
+  [
+    { offset: 1, set: { likes: 1 }, update: "posts", where: true },
+    [["offset", "✗ update takes set, where, orderBy, limit, select and onMissing, not 'offset'"]],
+  ],
+  [
+    { orderBy: [{ asc: "id" }], set: { likes: 1 }, update: "posts", where: true },
+    [["orderBy", "✗ orderBy orders the rows a limit keeps: it needs a limit"]],
   ],
   [
     { delete: "posts", limit: 1, where: true },
-    [["limit", "✗ delete takes where, select and onMissing, not 'limit'"]],
+    [
+      [
+        "limit",
+        "✗ limit needs an orderBy that covers a key of 'posts' (\"id\"): rows with equal sort keys would make the rows written depend on the database",
+      ],
+    ],
+  ],
+  [
+    { delete: "posts", offset: 1, where: true },
+    [["offset", "✗ delete takes where, orderBy, limit, select and onMissing, not 'offset'"]],
   ],
   [
     { set: { likes: 1 }, update: "posts" },

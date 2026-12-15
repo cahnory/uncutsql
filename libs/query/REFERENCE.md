@@ -323,6 +323,18 @@ write through relations only the rows found. The rows a foreign key's `ON DELETE
 with a deleted row are the database's, not counted. With `select`, the result is the select's rows,
 without counts.
 
+An update or a delete with `limit` writes the first rows its `where` keeps in its `orderBy`, which
+covers a key, so the rows written are the same on every database and at every run:
+
+```ts
+db.mutation({
+  delete: "comments",
+  where: { eq: ["post_id", { param: "postId" }] },
+  orderBy: [{ asc: "id" }],
+  limit: { param: "n" },
+});
+```
+
 `onMissing: "fail"` on an update or a delete fails the run with a `GraphMissingError` when no row
 matched, and rolls back the transaction it runs in: the row is then never `null`.
 

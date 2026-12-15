@@ -2,7 +2,16 @@
 // path is a chain of joins from the row it starts at; a `$alias` that names a value is inlined
 // where it is defined. Literals are written in the SQL, params are placeholders.
 import { comparisons, isNonZero, textTests } from "./ast.ts";
-import type { arithmetics, Bound, Expr, Lock, NodeExpr, Query, ScalarFn } from "./ast.ts";
+import type {
+  arithmetics,
+  Bound,
+  Expr,
+  Lock,
+  NodeExpr,
+  OrderItem,
+  Query,
+  ScalarFn,
+} from "./ast.ts";
 import { isCut } from "./check.ts";
 import type { Checker, Hop, ParamType, Resolution, Result, Scope, ValueType } from "./check.ts";
 import type { SqlDialect } from "./schema.ts";
@@ -450,6 +459,20 @@ export class Compiler {
     return typeof bound === "number"
       ? String(bound)
       : this.slot({ kind: "param", name: bound.param });
+  }
+
+  /**
+   * `ORDER BY ... LIMIT n` of the rows an update or a delete writes at most: sorted as a node's
+   * rows are (NULL last, text by its bytes across targets).
+   */
+  limited(order: readonly OrderItem[], limit: Bound, scope: Scope, env: Env): string {
+    const keys = order
+      .filter((item) => item.expr.kind !== "value")
+      .map((item): Key => ({
+        direction: item.direction === "asc" ? "ASC" : "DESC",
+        sql: this.ordered(this.expr(item.expr, scope, env), this.isText(item.expr, scope)),
+      }));
+    return `${orderBy(keys)} LIMIT ${this.bound(limit)}`;
   }
 
   /** `LIMIT` and `OFFSET`; SQLite needs a `LIMIT` before an `OFFSET` (-1 is none). */

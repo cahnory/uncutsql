@@ -4,6 +4,7 @@ import type { GraphSchema } from "../schema.ts";
 import type {
   Aggregate,
   ConflictScope,
+  CoversKey,
   CreatingScope,
   Defined,
   FixesKey,
@@ -12,6 +13,7 @@ import type {
   KeysText,
   Operator,
   OrAbsent,
+  OrderColumns,
   RelatedScope,
   RowScope,
   ScalarOfColumn,
@@ -21,7 +23,9 @@ import type {
   TypeName,
   TypeOf,
   Validate,
+  ValidateBound,
   ValidateFields,
+  ValidateOrderBy,
   Value,
 } from "./read.ts";
 
@@ -519,18 +523,51 @@ type ValidateVerb<
           undefined extends M[K]
           ? `✗ ${Verb} without where changes every row of '${TName}': write where: true if that is the intent`
           : Validate<M[K], RowScope<DB, TName, null, "read">, "boolean", []>
-      : OrAbsent<
-          M[K],
-          VerbKey<
-            DB,
-            Exclude<M[K], undefined>,
-            K,
-            Verb,
-            TName,
-            M extends { where: infer W } ? FixesKey<DB["tables"][TName]["keys"], W> : false
-          >
-        >;
+      : [Verb, K] extends ["update" | "delete", "limit"]
+        ? OrAbsent<M[K], ValidateMutationLimit<DB, Defined<M>, TName>>
+        : [Verb, K] extends ["update" | "delete", "orderBy"]
+          ? OrAbsent<
+              M[K],
+              M extends { limit: unknown }
+                ? ValidateOrderBy<Exclude<M[K], undefined>, RowScope<DB, TName, null, "read">, []>
+                : // On each item: a list given a string would be reported item by item, unread.
+                  {
+                    [
+                      I in keyof Exclude<M[K], undefined>
+                    ]: "✗ orderBy orders the rows a limit keeps: it needs a limit";
+                  }
+            >
+          : OrAbsent<
+              M[K],
+              VerbKey<
+                DB,
+                Exclude<M[K], undefined>,
+                K,
+                Verb,
+                TName,
+                M extends { where: infer W } ? FixesKey<DB["tables"][TName]["keys"], W> : false
+              >
+            >;
 };
+
+/**
+ * `limit` of an update or a delete: the first rows in an `orderBy` that covers a key, so the rows
+ * written are the same on every database and at every run (see checkLimit in check.ts).
+ */
+type ValidateMutationLimit<
+  DB extends GraphSchema,
+  M,
+  TName extends string,
+> = DB["tables"][TName]["keys"] extends infer Keys extends readonly (readonly string[])[]
+  ? Keys extends readonly []
+    ? `✗ '${TName}' has no key: limit needs one to write rows in a stable order`
+    : true extends CoversKey<
+          Keys,
+          OrderColumns<M extends { orderBy: infer O extends readonly unknown[] } ? O : []>
+        >[number]
+      ? ValidateBound<M["limit" & keyof M], "limit">
+      : `✗ limit needs an orderBy that covers a key of '${TName}' (${KeysText<Keys>}): rows with equal sort keys would make the rows written depend on the database`
+  : never;
 
 /** The mirror of a key of a mutation other than its verb and its where, `undefined` taken out. */
 type VerbKey<
@@ -562,7 +599,7 @@ type VerbKey<
           ? V extends "fail"
             ? V
             : '✗ onMissing is "fail"'
-          : `✗ ${Verb} takes ${Verb extends "create" ? "values, onConflict and select" : Verb extends "update" ? "set, where, select and onMissing" : "where, select and onMissing"}, not '${K & string}'`;
+          : `✗ ${Verb} takes ${Verb extends "create" ? "values, onConflict and select" : Verb extends "update" ? "set, where, orderBy, limit, select and onMissing" : "where, orderBy, limit, select and onMissing"}, not '${K & string}'`;
 
 type Mirror<DB extends GraphSchema, M> = M extends { create: infer TName extends string }
   ? TName extends TableNames<DB>

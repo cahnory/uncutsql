@@ -500,7 +500,7 @@ class Normalizer {
       };
     }
     if ("update" in value) {
-      this.allowed(value, ["update", "set", "where", "select", "onMissing"]);
+      this.allowed(value, ["update", "set", "where", "orderBy", "limit", "select", "onMissing"]);
       const set = value["set"] ?? {};
       const { children, columns } = isRecord(set)
         ? this.row(set, ["set"], tableName(value["update"]), "update")
@@ -511,22 +511,38 @@ class Normalizer {
         ...this.onMissing(value, []),
         set: columns,
         table: this.table(value["update"], ["update"]),
+        ...this.limited(value),
         ...where,
         ...select,
       };
     }
     if ("delete" in value) {
-      this.allowed(value, ["delete", "where", "select", "onMissing"]);
+      this.allowed(value, ["delete", "where", "orderBy", "limit", "select", "onMissing"]);
       return {
         kind: "delete",
         ...this.onMissing(value, []),
         table: this.table(value["delete"], ["delete"]),
+        ...this.limited(value),
         ...where,
         ...select,
       };
     }
     this.fail([], "a mutation is a create, an update or a delete");
     return undefined;
+  }
+
+  /** `orderBy` and `limit` of an update or a delete: the first rows it writes. */
+  private limited(value: Readonly<Record<string, unknown>>): {
+    limit?: Bound;
+    orderBy?: readonly OrderItem[];
+  } {
+    const limit = this.bound(value["limit"], ["limit"]);
+    return {
+      ...(limit === undefined ? {} : { limit }),
+      ...(value["orderBy"] === undefined
+        ? {}
+        : { orderBy: this.orderBy(value["orderBy"], ["orderBy"]) }),
+    };
   }
 
   onConflict(value: unknown, at: Location = ["onConflict"]): { onConflict?: Conflict } {

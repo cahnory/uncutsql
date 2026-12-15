@@ -1285,7 +1285,7 @@ type ValidateOnMissing<W, E extends Expectation, S extends Scope> = W extends "f
     : "✗ onMissing takes a node selected at the query's root, not one inside a row, counted or tested"
   : '✗ onMissing is "fail"';
 
-type ValidateBound<B, K extends string> = B extends number | { param: string }
+export type ValidateBound<B, K extends string> = B extends number | { param: string }
   ? B
   : `✗ ${K} is a non-negative integer or { param: "..." }`;
 
@@ -1297,7 +1297,7 @@ export type KeysText<Keys> =
   KeyTexts<Keys> extends infer Texts extends readonly string[] ? Join<Texts, " | "> : never;
 
 /** The columns an orderBy sorts on directly: `"id"` or `"./id"`, not an expression or an alias. */
-type OrderColumns<O> = O extends readonly unknown[]
+export type OrderColumns<O> = O extends readonly unknown[]
   ? {
       [I in keyof O]: O[I] extends { asc: infer E } | { desc: infer E }
         ? E extends `./${infer C}`
@@ -1309,7 +1309,7 @@ type OrderColumns<O> = O extends readonly unknown[]
     }[number]
   : never;
 
-type CoversKey<Keys, Columns> = {
+export type CoversKey<Keys, Columns> = {
   [I in keyof Keys]: Keys[I] extends readonly string[]
     ? [Keys[I][number]] extends [Columns]
       ? true
@@ -1371,7 +1371,7 @@ type AfterItem<V, E, S extends Scope> = V extends { param: string }
         : "✗ an after item is a literal or a param: the sort key of the last row read"
     : V;
 
-type ValidateOrderBy<O, S extends Scope, T extends string[]> = O extends readonly unknown[]
+export type ValidateOrderBy<O, S extends Scope, T extends string[]> = O extends readonly unknown[]
   ? { [I in keyof O]: ValidateOrderItem<O[I], S, T> }
   : "✗ orderBy is a list of { asc: ... } or { desc: ... }";
 

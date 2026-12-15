@@ -1685,7 +1685,7 @@ export class Checker {
       case "update":
         return this.checkUpdate(mutation, table);
       case "delete":
-        return this.checkDelete(mutation);
+        return this.checkDelete(mutation, table);
     }
   }
 
@@ -2009,6 +2009,7 @@ export class Checker {
       mutation.where !== undefined && this.fixesKey(mutation.where, mutation.table),
     );
     this.checkWhere(mutation);
+    this.checkLimit(mutation, table);
     this.checkSelectAfterWrite(mutation);
   }
 
@@ -2103,9 +2104,48 @@ export class Checker {
     }
   }
 
-  private checkDelete(mutation: Delete) {
+  private checkDelete(mutation: Delete, table: GraphTable) {
     this.checkWhere(mutation);
+    this.checkLimit(mutation, table);
     this.checkSelectAfterWrite(mutation);
+  }
+
+  /**
+   * `orderBy` and `limit` of an update or a delete: the first rows in an order that covers a key,
+   * so the rows written are the same on every database and at every run.
+   */
+  private checkLimit(mutation: Delete | Update, table: GraphTable) {
+    const read = this.rowScope(mutation.table, null, "read");
+    mutation.orderBy?.forEach((item, index) =>
+      this.validate(item.expr, read, "ordered", [], ["orderBy", index, item.direction]),
+    );
+    if (mutation.limit === undefined) {
+      if (mutation.orderBy !== undefined) {
+        this.issue(["orderBy"], "orderBy orders the rows a limit keeps: it needs a limit");
+      }
+      return;
+    }
+    if (typeof mutation.limit !== "number") {
+      this.param(mutation.limit.param, countParam, ["limit", "param"]);
+    }
+    if (table.keys.length === 0) {
+      this.issue(
+        ["limit"],
+        `'${mutation.table}' has no key: limit needs one to write rows in a stable order`,
+      );
+      return;
+    }
+    const sorted = new Set(
+      (mutation.orderBy ?? []).flatMap(({ expr }) =>
+        expr.kind === "ref" ? [expr.path.replace(/^\.\//, "")] : [],
+      ),
+    );
+    if (!table.keys.some((key) => key.every((name) => sorted.has(name)))) {
+      this.issue(
+        ["limit"],
+        `limit needs an orderBy that covers a key of '${mutation.table}' (${quoteKeys(table.keys)}): rows with equal sort keys would make the rows written depend on the database`,
+      );
+    }
   }
 
   private checkWhere(mutation: Delete | Update) {

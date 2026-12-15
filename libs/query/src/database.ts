@@ -208,12 +208,16 @@ type SugarMutation =
     }
   | {
       readonly delete: string;
+      readonly limit?: SugarValue | undefined;
       readonly onMissing?: "fail" | (string & {}) | undefined;
+      readonly orderBy?: readonly SugarOrder[] | SugarOrder | SugarScalar | undefined;
       readonly select?: SugarFields | undefined;
       readonly where?: SugarBoolean | undefined;
     }
   | {
+      readonly limit?: SugarValue | undefined;
       readonly onMissing?: "fail" | (string & {}) | undefined;
+      readonly orderBy?: readonly SugarOrder[] | SugarOrder | SugarScalar | undefined;
       readonly select?: SugarFields | undefined;
       // A list: the rows created through a `many` relation.
       readonly set: { readonly [key: string]: SugarBoolean | SugarOperand | readonly unknown[] };

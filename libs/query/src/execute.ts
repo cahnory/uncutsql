@@ -2,7 +2,17 @@
 // their position before they reach the database, results decoded from the JSON they come back as.
 import { Context, Data, Effect, Exit, Semaphore } from "effect";
 
-import type { Conflict, Create, CreateRow, Expr, GraphIssue, Mutation, Nested } from "./ast.ts";
+import type {
+  Conflict,
+  Create,
+  CreateRow,
+  Delete,
+  Expr,
+  GraphIssue,
+  Mutation,
+  Nested,
+  Update,
+} from "./ast.ts";
 import { Checker } from "./check.ts";
 import type { ParamType, Scope } from "./check.ts";
 import { Compiler, quote, shapeOf } from "./compile.ts";
@@ -1424,7 +1434,7 @@ const newPlan = (checked: CheckedMutation, dialect: SqlDialect): MutationPlan =>
     const c = compiler();
     const scope = checker.rowScope(mutation.table, mutation.select ?? {}, "returning");
     const env: Env = new Map([[scope.id, { alias: target }]]);
-    const where = c.expr(mutation.where!, read, env);
+    const where = limitedWhere(c, checked, mutation, read, env, target);
     const returning =
       mutation.select === undefined
         ? "1 AS result"
@@ -1459,7 +1469,7 @@ const newPlan = (checked: CheckedMutation, dialect: SqlDialect): MutationPlan =>
   const set = Object.entries(mutation.set).map(
     ([name, expr]) => `${quote(name)} = ${c.expr(expr, scope, env)}`,
   );
-  const where = c.expr(mutation.where!, read, env);
+  const where = limitedWhere(c, checked, mutation, read, env, target);
   if (readOnly) {
     // Not named: the columns of a `*` would change under the plan a client keeps.
     const statement = c.finish(`SELECT ${target}.* FROM ${c.table(mutation.table)} WHERE ${where}`);
@@ -1470,6 +1480,32 @@ const newPlan = (checked: CheckedMutation, dialect: SqlDialect): MutationPlan =>
     `UPDATE ${c.table(mutation.table)} SET ${set.join(", ")} WHERE ${where}${returning(c, Object.keys(mutation.children).length > 0)}`,
   );
   return { ...plan, selected, updated: { env, scope, statement: named(statement) } };
+};
+
+/** The alias of the rows an update or a delete with a limit keeps, in their subquery. */
+const LIMITED = quote("~limited");
+
+/**
+ * The where of an update or a delete: its own, or, with a `limit`, its rows' key among the first
+ * rows its where keeps in its order (`key IN (SELECT key ... ORDER BY ... LIMIT n)`): neither
+ * dialect limits an `UPDATE` or a `DELETE` itself (SQLite only with a compile-time option).
+ */
+const limitedWhere = (
+  c: Compiler,
+  checked: CheckedMutation,
+  mutation: Delete | Update,
+  read: Scope,
+  env: Env,
+  target: string,
+): string => {
+  if (mutation.limit === undefined) {
+    return c.expr(mutation.where!, read, env);
+  }
+  const key = checked.schema.tables[mutation.table]!.keys[0]!;
+  const inner: Env = new Map([[read.id, { alias: LIMITED }]]);
+  const columns = (alias: string) => key.map((name) => `${alias}.${quote(name)}`).join(", ");
+  const kept = `SELECT ${columns(LIMITED)} FROM ${c.table(mutation.table)} AS ${LIMITED} WHERE ${c.expr(mutation.where!, read, inner)}${c.limited(mutation.orderBy ?? [], mutation.limit, read, inner)}`;
+  return key.length === 1 ? `${columns(target)} IN (${kept})` : `(${columns(target)}) IN (${kept})`;
 };
 
 /** The placeholders a statement may hold: SQLite's default limit, under PostgreSQL's. */
