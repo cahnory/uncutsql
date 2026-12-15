@@ -29,17 +29,20 @@
   },
   "dependencies": {
     "@uncutsql/core": "workspace:*",
-    "@uncutsql/typescript": "workspace:*",
-    "effect": "4.1.4"
+    "@uncutsql/typescript": "workspace:*"
   },
   "devDependencies": {
     "@types/pg": "8.23.1",
     "@uncutsql/postgresql": "workspace:*",
     "@uncutsql/sqlite": "workspace:*",
+    "effect": "4.1.4",
     "pg": "8.23.1",
     "tsdown": "^0.23.2"
   },
   "engines": {
     "node": ">=24.11.0"
+  },
+  "peerDependencies": {
+    "effect": "^4.1.4"
   }
 }
