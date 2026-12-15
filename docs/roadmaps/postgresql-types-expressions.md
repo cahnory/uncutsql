@@ -149,13 +149,13 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 **Status (2026-12-14):** done. The report reads `Lexical structure` covered and modelled (46 forms, 131 probes); `CREATE TABLE … AS EXECUTE` now replays to `NotModelledYet`.
 
 - [x] `U&"…"` identifiers and `U&'…'` strings with `UESCAPE`; dollar-quoted strings in every position; `B'…'` and `X'…'` bit strings; `0x`, `0o`, `0b` integers and `_` separators; adjacent string constants across a newline, escape strings included; keywords as bare column labels; typed constants `type 'string'` for every type name of PGE-02, intervals with fields. Each decodes to its value and encodes back canonically (the canonical spelling is recorded in `libs/postgresql/DEVELOPMENT.md`).
-      **Status (PGE-04-1):** all but typed constants done (Lexical forms in DEVELOPMENT.md); the report reads every other lexical form covered and modelled.
+      **Status (PGE-04-1):** done, typed constants in PGE-04-2 (Lexical forms in DEVELOPMENT.md).
 - [x] Positional parameters `$n`, with subscripts and field selection, where PostgreSQL accepts them: SQL-standard function bodies and `PREPARE`, as ADR 0057 settled question 2 settles (proposed: `PREPARE name [(type, …)] AS statement` as an operational statement, names checked, `$n` typed by the declared types, no structural effect, the driver keeps refusing it). Elsewhere `$n` is refused with PostgreSQL's message.
-      **Status (PGE-04-3):** `$n`, `PREPARE`, subscripts, slices and field selection done, checked natively (Positional parameters, `PREPARE`, subscripts and field selection in `libs/postgresql/DEVELOPMENT.md`); `jsonb` and other subscript typing and `(expr).*` are PGE-06.
+      **Status (PGE-04-3):** done, checked natively (Positional parameters, `PREPARE`, subscripts and field selection in DEVELOPMENT.md); `jsonb` subscript typing and `(expr).*` moved to PGE-06.
 - [x] Literal typing: each literal form gets its type as PostgreSQL resolves it (a bit string `bit`, a typed constant its type, an unknown string `unknown` until context resolves it); in data flows, `Literal` with or without `domain` per Decision 3.4.
-      **Status (PGE-04-1):** new literals typed (`bit`, integers by magnitude, strings unknown), checked on the engine; typed constants remain. **(PGE-04-2):** typed constants (interval fields included) typed and checked natively; data flows follow Decision 3.4 (Typed constants in DEVELOPMENT.md).
+      **Status (PGE-04-1, PGE-04-2):** done, checked natively; data flows follow Decision 3.4 (Typed constants in DEVELOPMENT.md).
 - [x] The language service highlights, completes and formats each new form; the token stream (`./tokens`) gains the new token kinds.
-      **Status (PGE-04-1):** `./tokens` exports `bitStringValue`; the forms format by round trip; there is no highlighter in the language service (the editor's SQL grammar highlights).
+      **Status (PGE-04-1):** `./tokens` exports `bitStringValue`; forms format by round trip; no language-service highlighter (the editor's SQL grammar highlights).
 
 **Acceptance:** the coverage report shows `Lexical structure` covered and modelled. Round-trip and native acceptance tests for each lexical form.
 **Depends on:** PGE-01
