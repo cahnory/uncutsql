@@ -1473,8 +1473,15 @@ const newPlan = (checked: CheckedMutation, dialect: SqlDialect): MutationPlan =>
   const c = compiler();
   const scope = checker.rowScope(mutation.table, null, "set");
   const env: Env = new Map([[scope.id, { alias: target }]]);
+  // A relation of the row is read as the update leaves it: joined on the foreign key it writes.
+  const columns = checker.updateScope(mutation);
+  const written = (column: string) => {
+    const expr = Object.hasOwn(mutation.set, column) ? mutation.set[column] : undefined;
+    return expr === undefined ? undefined : c.expr(expr, columns, env);
+  };
+  const setEnv: Env = new Map([[scope.id, { alias: target, written }]]);
   const set = Object.entries(mutation.set).map(
-    ([name, expr]) => `${quote(name)} = ${c.expr(expr, scope, env)}`,
+    ([name, expr]) => `${quote(name)} = ${c.expr(expr, columns, setEnv)}`,
   );
   const where = limitedWhere(c, checked, mutation, read, env, target);
   if (readOnly) {

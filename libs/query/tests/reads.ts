@@ -1,0 +1,81 @@
+// An update's set that reads through the row's relations, on SQLite and PostgreSQL: a 'one'
+// relation's value, an aggregate of a 'many' one, the foreign key the same set writes. Runs on the
+// scenario's database (see scenarios.ts), on its own.
+import assert from "node:assert/strict";
+
+import { Effect } from "effect";
+
+import { checkMutation, runMutation } from "../src/index.ts";
+import type { GraphExecutor, GraphSchema } from "../src/index.ts";
+
+export const reads = async (executor: GraphExecutor, schema: GraphSchema): Promise<void> => {
+  const write = (definition: unknown, params: Readonly<Record<string, unknown>> = {}) => {
+    const checked = checkMutation(schema, definition);
+    assert.deepEqual(checked.issues, [], JSON.stringify(definition));
+    return Effect.runPromise(runMutation(executor, checked, params));
+  };
+  // The seed: post 1 by Ada has comments 1 (Ada) and 2 (Bob); post 2 by Bob has 3 (Ada).
+
+  // An aggregate of a 'many' relation, row by row, in one statement; a node with a param counts.
+  assert.deepEqual(
+    await write(
+      {
+        select: { id: "id", likes: "likes", mine: { count: "comments" } },
+        set: {
+          likes: { count: { from: "comments", where: { eq: ["user_id", { param: "userId" }] } } },
+        },
+        update: "posts",
+        where: true,
+      },
+      { userId: 1 },
+    ),
+    [
+      { id: 1, likes: 1, mine: 2 },
+      { id: 2, likes: 1, mine: 1 },
+    ],
+  );
+
+  // A 'one' relation's value; a relation without rows gives the aggregate's NULL.
+  assert.deepEqual(
+    await write({
+      select: { content: "content" },
+      set: { content: { concat: ["author/first_name", { value: ": " }, "content"] } },
+      update: "posts",
+      where: { eq: ["id", 2] },
+    }),
+    { content: "Bob: World" },
+  );
+  await write({
+    set: { user_id: 1 },
+    update: "posts",
+    where: { eq: ["id", 2] },
+  });
+  assert.deepEqual(
+    await write({
+      select: { id: "id", nickname: "nickname" },
+      set: { nickname: { max: "posts/content" } },
+      update: "users",
+      where: true,
+    }),
+    [
+      { id: 1, nickname: "Hello" },
+      { id: 2, nickname: null },
+    ],
+  );
+
+  // The foreign key it writes: the relation is read as the row is after the update, while the
+  // row's own columns read as they were.
+  assert.deepEqual(
+    await write({
+      select: { author: "author/first_name", content: "content", likes: "likes" },
+      set: {
+        content: { concat: ["author/first_name", { value: " after " }, "content"] },
+        likes: { add: ["likes", "user_id"] },
+        user_id: 2,
+      },
+      update: "posts",
+      where: { eq: ["id", 2] },
+    }),
+    { author: "Bob", content: "Bob after Bob: World", likes: 2 },
+  );
+};

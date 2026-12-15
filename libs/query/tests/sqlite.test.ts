@@ -13,6 +13,7 @@ import { graphOf, sqliteSql } from "./fixtures.ts";
 import { locks } from "./locks.ts";
 import { portability, portabilitySeed, portabilitySql } from "./portability.ts";
 import { promises } from "./promises.ts";
+import { reads } from "./reads.ts";
 import { relations } from "./relations.ts";
 import { scenario, seedSql } from "./scenarios.ts";
 import { transactions } from "./transactions.ts";
@@ -52,6 +53,13 @@ test("writes through the relations of an update on SQLite", async () => {
   database.exec(sqliteSql);
   database.exec(seedSql);
   await relations(sqliteExecutor(database), graphOf("sqlite", sqliteSql));
+});
+
+test("an update's set reads through the row's relations on SQLite", async () => {
+  const database = new DatabaseSync(":memory:");
+  database.exec(sqliteSql);
+  database.exec(seedSql);
+  await reads(sqliteExecutor(database), graphOf("sqlite", sqliteSql));
 });
 
 test("runs transactions on SQLite", async () => {

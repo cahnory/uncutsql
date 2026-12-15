@@ -64,7 +64,7 @@ export interface Scope {
   readonly root: Scope | null;
   readonly select: Readonly<Record<string, Expr>> | null;
   readonly table: string | null;
-  readonly write: "read" | "returning" | "set" | "values" | "written";
+  readonly write: "beside" | "read" | "returning" | "set" | "setRead" | "values" | "written";
 }
 
 export type Hop =
@@ -514,7 +514,7 @@ export class Checker {
       }
       const relation = table.relations[head];
       if (relation !== undefined && Object.hasOwn(table.relations, head)) {
-        if (current.write !== "read") {
+        if (current.write !== "read" && current.write !== "setRead") {
           return this.stop(anchor, `'${path}': ${this.noRead(current)}`);
         }
         hops.push({ kind: "relation", relation, table: relation.table });
@@ -581,6 +581,10 @@ export class Checker {
         return "values cannot read other rows in v1, pass it as a param";
       case "set":
         return "set cannot read other rows in v1, pass it as a param";
+      case "setRead":
+        return "set reads other rows through the row's relations only";
+      case "beside":
+        return BESIDE;
       case "written":
         return `'${scope.table ?? ""}' has no key: the select of a create or an update reads the columns of the written row only`;
       default:
@@ -603,7 +607,9 @@ export class Checker {
           : []
         : [
             ...Object.keys(table.columns),
-            ...(scope.write === "read" ? Object.keys(table.relations) : []),
+            ...(scope.write === "read" || scope.write === "setRead"
+              ? Object.keys(table.relations)
+              : []),
           ];
     const aliases =
       scope.select === null || scope.write !== "read"
@@ -1750,6 +1756,10 @@ export class Checker {
       this.issue(at, `cannot write a ${written.scalar} into '${name}' (${position.scalar})`);
       return;
     }
+    if (written.real === true && column.type === "integer") {
+      this.issue(at, notWhole(name));
+      return;
+    }
     if (written.nullable && !column.nullable) {
       this.issue(
         at,
@@ -2004,8 +2014,20 @@ export class Checker {
     this.validateWrite(expr, scope, name, column, at);
   }
 
+  /**
+   * The scope of an update's own columns: they read through the row's relations, in the same
+   * statement, unless the update writes through its relations too (see BESIDE).
+   */
+  updateScope(mutation: Update): Scope {
+    return this.rowScope(
+      mutation.table,
+      null,
+      Object.keys(mutation.children).length === 0 ? "setRead" : "beside",
+    );
+  }
+
   private checkUpdate(mutation: Update, table: GraphTable) {
-    const scope = this.rowScope(mutation.table, null, "set");
+    const scope = this.updateScope(mutation);
     this.checkSet(
       mutation.set,
       mutation.children,
@@ -2013,7 +2035,7 @@ export class Checker {
       table,
       scope,
       ["set"],
-      scope,
+      this.rowScope(mutation.table, null, "set"),
       mutation.where !== undefined && this.fixesKey(mutation.where, mutation.table),
     );
     this.checkWhere(mutation);
@@ -2227,8 +2249,19 @@ const GROUP_VALUES =
 const WHERE_NOTHING =
   'onConflict.where decides whether the existing row is updated: it needs a set, not "nothing"';
 
+/** A number that may not be whole (avg, a real or a decimal) written into an integer column. */
+const notWhole = (name: string) =>
+  `'${name}' is an integer: a number that may not be whole would be rounded or refused, each database its own way`;
+
 /** The row of a `one` relation whose key the row holds is created before that row. */
 const BEFORE =
   "the row of a 'one' relation is created before the row it belongs to, '..' cannot read that row";
 
 const literalHint = ' (a string is a path; a string literal is written { value: "..." })';
+
+/**
+ * An update that writes through its relations runs them after its own statement: a column read
+ * through a relation in that statement would see the related rows before them (left out of v1).
+ */
+const BESIDE =
+  "set reads through a relation only in an update that writes none through its relations, in v1: update it in a second mutation of the same transaction";

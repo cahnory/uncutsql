@@ -57,12 +57,14 @@ type ValidateWrite<X, S extends Scope, Name extends string, C extends Column> = 
     : `✗ '${Name}' is NOT NULL`
   : Validate<X, S, "value", [], ColumnPosition<C>> extends infer Mirror
     ? [X] extends [Mirror]
-      ? TypeOf<X, S> extends Value<infer V, infer N, false, infer P>
+      ? TypeOf<X, S> extends Value<infer V, infer N, false, infer P, unknown, infer Real>
         ? [P] extends [never]
           ? V extends "null" | "unknown" | ScalarOfColumn<C["type"]>
-            ? [N, C["nullable"]] extends [true, false]
-              ? `✗ ${X extends string ? `'${X}': ` : ""}got a single ${TypeName<V, N>}, '${Name}' is NOT NULL: use { coalesce: [...] } or { required: [...] }`
-              : X
+            ? [Real, C["type"]] extends [true, "integer"]
+              ? `✗ '${Name}' is an integer: a number that may not be whole would be rounded or refused, each database its own way`
+              : [N, C["nullable"]] extends [true, false]
+                ? `✗ ${X extends string ? `'${X}': ` : ""}got a single ${TypeName<V, N>}, '${Name}' is NOT NULL: use { coalesce: [...] } or { required: [...] }`
+                : X
             : `✗ cannot write a ${V} into '${Name}' (${ScalarOfColumn<C["type"]>})`
           : X
         : X
@@ -458,6 +460,14 @@ type ValidateUpdateSet<
   : never;
 
 /**
+ * Whether a `set` writes through relations: its columns then read none (see updateScope in
+ * check.ts).
+ */
+type WritesRelations<Set> = true extends { [P in keyof Set]: IsRelationWrite<Set[P]> }[keyof Set]
+  ? true
+  : false;
+
+/**
  * Whether a `set` writes nothing: no column and no relation. An update may write through its
  * relations only: its rows are then read, not updated.
  */
@@ -611,7 +621,7 @@ type VerbKey<
               DB,
               V,
               TName,
-              RowScope<DB, TName, null, "set">,
+              RowScope<DB, TName, null, WritesRelations<V> extends true ? "beside" : "setRead">,
               RowScope<DB, TName, null, "set">,
               One
             >

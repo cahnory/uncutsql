@@ -453,6 +453,31 @@ db.mutation({
   },
 });
 
+// set reads through the row's relations: a 'one' relation's value, an aggregate of a 'many' one,
+// with params in their own positions.
+const recount = db.mutation({
+  select: { content: "content", likes: "likes" },
+  set: {
+    content: { concat: ["author/first_name", { value: ": " }, "content"] },
+    likes: { count: { from: "comments", where: { neq: ["user_id", { param: "except" }] } } },
+  },
+  update: "posts",
+  where: true,
+});
+assertType<Equal<ParamsOf<typeof recount>, { except: number }>>();
+assertType<Equal<ResultOf<typeof recount>, { content: string; likes: number }[]>>();
+db.mutation({
+  set: { nickname: { max: "posts/content" } },
+  update: "users",
+  where: { eq: ["id", { param: "id" }] },
+});
+// Read on the foreign key it writes: the new author's name.
+db.mutation({
+  set: { content: "author/first_name", user_id: { param: "userId" } },
+  update: "posts",
+  where: { eq: ["id", { param: "id" }] },
+});
+
 // onMissing: "fail" fails the run when no row matches: the row is never null.
 const likeOrFail = db.mutation({
   onMissing: "fail",

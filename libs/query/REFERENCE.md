@@ -177,6 +177,36 @@ db.mutation({
 });
 ```
 
+### Reading through the row's relations
+
+An update's `set` reads through the row's relations, in its own statement: the value of a `one`
+relation, an aggregate of a `many` one.
+
+```ts
+db.mutation({
+  update: "posts",
+  where: true,
+  set: {
+    likes: { count: "comments" },
+    content: { concat: ["author/first_name", { value: ": " }, "content"] },
+  },
+});
+```
+
+- A relation is read as the update leaves the row: joined on the foreign key the same `set`
+  writes, if it writes it. The row's own columns read as they were, as in SQL.
+- A `one` relation that may have no row gives a value that may be `null`: written into a `NOT NULL`
+  column, it needs `coalesce` or `required`. An aggregate of no rows is `null` too, except `count`.
+- A number that may not be whole (`avg`, a real or a decimal column) is refused in an integer
+  column: each database would round it or refuse it its own way.
+- Only through the row's relations: not a table from the root (`/posts`).
+- Not in an update that also writes through its relations (left out of v1): run a second mutation
+  in the same transaction. Nor in a create's `values`, an `onConflict`, or a nested update's `set`.
+
+A value kept up to date on every write belongs in a trigger, in the SQL; a value only shown is
+read (`{ count: "comments" }` in a query). Reading through relations in `set` is for recounts and
+values fixed on purpose.
+
 ### Nested rows
 
 A row is created with the rows of its relations: a list through a `many` relation, one row through

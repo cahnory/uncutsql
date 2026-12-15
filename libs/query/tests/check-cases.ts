@@ -740,11 +740,55 @@ export const mutationCases: readonly (readonly [
     ],
   ],
   [
-    { set: { content: "author/first_name" }, update: "posts", where: true },
+    {
+      set: { comments: { delete: { where: true } }, content: "author/first_name" },
+      update: "posts",
+      where: true,
+    },
     [
       [
         "set.content",
-        "✗ 'author/first_name': set cannot read other rows in v1, pass it as a param",
+        "✗ 'author/first_name': set reads through a relation only in an update that writes none through its relations, in v1: update it in a second mutation of the same transaction",
+      ],
+    ],
+  ],
+  [
+    { set: { message: "parent/message" }, update: "comments", where: true },
+    [
+      [
+        "set.message",
+        "✗ 'parent/message': got a single string | null, 'message' is NOT NULL: use { coalesce: [...] } or { required: [...] }",
+      ],
+    ],
+  ],
+  [
+    { set: { likes: { count: "/comments" } }, update: "posts", where: true },
+    [["set.likes.count", "✗ '/comments': set reads other rows through the row's relations only"]],
+  ],
+  [
+    { set: { content: "comments/message" }, update: "posts", where: true },
+    [
+      [
+        "set.content",
+        "✗ 'comments/message': got a set of string (the path crosses a 'many' relation), expected a single value",
+      ],
+    ],
+  ],
+  [
+    { set: { likes: { avg: "comments/id" } }, update: "posts", where: true },
+    [
+      [
+        "set.likes",
+        "✗ 'likes' is an integer: a number that may not be whole would be rounded or refused, each database its own way",
+      ],
+    ],
+  ],
+  [
+    { set: { first_name: "posts/content" }, update: "users", where: true },
+    [
+      [
+        "set.first_name",
+        "✗ 'posts/content': got a set of string (the path crosses a 'many' relation), expected a single value",
       ],
     ],
   ],

@@ -53,7 +53,14 @@ export type Shape =
  * has in hand (the parent row of a nested create), whose columns become placeholder values.
  */
 export type RowRef =
-  | { readonly alias: string }
+  | {
+      readonly alias: string;
+      /**
+       * The values an update writes to the row's columns, by name: a relation of the row is
+       * joined on them, as the row is after the update (its own columns still read as before).
+       */
+      readonly written?: (column: string) => string | undefined;
+    }
   | { readonly row: Readonly<Record<string, unknown>> };
 export type Env = ReadonlyMap<string, RowRef>;
 
@@ -330,7 +337,9 @@ export class Compiler {
         const alias = this.fresh();
         items.push(`${this.table(hop.table)} AS ${alias}`);
         for (const [local, remote] of hop.relation.on) {
-          conds.push(`${alias}.${quote(remote)} = ${this.column(current, local)}`);
+          const written =
+            current !== undefined && "written" in current ? current.written?.(local) : undefined;
+          conds.push(`${alias}.${quote(remote)} = ${written ?? this.column(current, local)}`);
         }
         return { env, row: { alias } };
       }
