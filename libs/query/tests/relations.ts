@@ -258,4 +258,65 @@ export const relations = async (executor: GraphExecutor, schema: GraphSchema): P
       ["added", created.id],
     ],
   );
+
+  // `../..` reads the row above the one they belong to, as updated: in a value, in a where, and
+  // in a row created under an updated one. Ada's posts are 1 and the one just created.
+  await write({
+    set: {
+      posts: {
+        update: {
+          set: {
+            comments: {
+              update: {
+                set: { message: { concat: ["../../first_name", { value: ": " }, "message"] } },
+              },
+            },
+          },
+        },
+      },
+    },
+    update: "users",
+    where: { eq: ["id", 1] },
+  });
+  assert.deepEqual(
+    (await comments()).map(({ message }) => message),
+    ["Ada: root", "Ada: on Hi", "Ada: added"],
+  );
+  // The comments each post's author wrote on it, on every user's posts.
+  await write({
+    set: {
+      posts: {
+        update: { set: { comments: { delete: { where: { eq: ["user_id", "../../id"] } } } } },
+      },
+    },
+    update: "users",
+    where: true,
+  });
+  await write({
+    set: {
+      posts: {
+        update: {
+          set: {
+            comments: {
+              create: [
+                {
+                  message: { concat: [{ value: "for " }, "../../first_name"] },
+                  user_id: "../../id",
+                },
+              ],
+            },
+          },
+        },
+      },
+    },
+    update: "users",
+    where: { eq: ["id", 2] },
+  });
+  assert.deepEqual(
+    (await comments()).map(({ message, post, user }) => [message, post, user]),
+    [
+      ["Ada: on Hi", 1, 2],
+      ["for Bob", 2, 2],
+    ],
+  );
 };

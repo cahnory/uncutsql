@@ -836,7 +836,7 @@ export const mutationCases: readonly (readonly [
         posts: {
           update: {
             set: {
-              comments: { create: [{ message: "../../first_name", user_id: 1 }] },
+              comments: { create: [{ message: "../../../first_name", user_id: 1 }] },
               likes: 1,
             },
           },
@@ -848,7 +848,7 @@ export const mutationCases: readonly (readonly [
     [
       [
         "set.posts.update.set.comments.create.0.message",
-        "✗ '../../first_name': nothing above the query root",
+        "✗ '../../../first_name': nothing above the query root",
       ],
     ],
   ],

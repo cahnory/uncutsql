@@ -231,7 +231,8 @@ db.mutation({
 In a relation, `delete` runs first, then `update`, `disconnect`, `connect`, then `create`: an
 update does not touch the rows just created, a delete does not see them. To run them in another order, write separate mutations
 in a transaction. An `update` of related rows writes through their own relations the same way
-(posts of a user, then the comments of those posts); `..` reads the row one level up, not further.
+(posts of a user, then the comments of those posts); `..` reads the row one level up, `../..` the
+one above it.
 A `delete` or an `update` is one statement for all the updated rows, not one per row.
 
 ```ts

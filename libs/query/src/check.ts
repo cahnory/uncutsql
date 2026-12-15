@@ -1612,13 +1612,13 @@ export class Checker {
    */
   /**
    * The rows of the relation `name` of the rows of `parent`, updated or deleted through it: `..`
-   * reads the row they belong to, and nothing above it (their statement joins that row only).
+   * reads the row they belong to, `../..` the one above it (their statement joins them).
    */
   relatedScope(parent: Scope, name: string, table: string, write: Scope["write"]): Scope {
     const { creating: _, ...rest } = parent;
     return {
       id: `${parent.id}/${name}`,
-      parent: { ...rest, parent: null },
+      parent: rest,
       root: parent.root ?? this.mutationRoot(),
       select: null,
       table,
@@ -1911,7 +1911,6 @@ export class Checker {
       const update = written.update;
       const updateAt: Location = [...at, name, "update"];
       const setScope = this.relatedScope(scope, name, relation.table, "set");
-      // Its rows' own relations read it with `..`, and nothing above it.
       this.checkSet(
         update.set,
         update.children,
@@ -1919,7 +1918,7 @@ export class Checker {
         target,
         setScope,
         [...updateAt, "set"],
-        { ...setScope, parent: null },
+        setScope,
         false,
       );
       if (update.where !== undefined) {

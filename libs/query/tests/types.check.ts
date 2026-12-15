@@ -332,6 +332,39 @@ const comment = db.mutation({
   where: { eq: ["id", { param: "postId" }] },
 });
 assertType<Equal<ParamsOf<typeof comment>, { message: string; postId: number }>>();
+// `../..` reads the row above the one they belong to: the user of the post of the comments.
+const signComments = db.mutation({
+  set: {
+    posts: {
+      update: {
+        set: {
+          comments: {
+            update: {
+              set: { message: { concat: ["../../first_name", { param: "separator" }, "message"] } },
+              where: { neq: ["user_id", "../../id"] },
+            },
+          },
+        },
+      },
+    },
+  },
+  update: "users",
+  where: { eq: ["id", { param: "userId" }] },
+});
+assertType<Equal<ParamsOf<typeof signComments>, { separator: string; userId: number }>>();
+db.mutation({
+  set: {
+    posts: {
+      update: {
+        // @ts-expect-error nothing above the updated user
+        set: { comments: { update: { set: { message: "../../../first_name" } } } },
+      },
+    },
+  },
+  update: "users",
+  where: true,
+});
+
 // connect gives the key of one row to rows of a 'many' relation's table; disconnect takes it back.
 const adopt = db.mutation({
   set: {

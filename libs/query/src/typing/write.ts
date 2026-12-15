@@ -5,7 +5,6 @@ import type {
   Aggregate,
   ConflictScope,
   CreatingScope,
-  Cut,
   Defined,
   FixesKey,
   IsUnion,
@@ -309,14 +308,7 @@ type ValidateNestedUpdate<
       [P in keyof U]: P extends "set"
         ? WritesNothing<U[P]> extends true
           ? "✗ an update writes at least one column or relation"
-          : ValidateUpdateSet<
-              DB,
-              U[P],
-              R["table"],
-              RelatedScope<DB, S, K, R["table"], "set">,
-              // Its rows' own relations read it with `..`, and nothing above it.
-              Cut<RelatedScope<DB, S, K, R["table"], "set">>
-            >
+          : ValidateUpdateSet<DB, U[P], R["table"], RelatedScope<DB, S, K, R["table"], "set">>
         : P extends "where"
           ? Validate<U[P], RelatedScope<DB, S, K, R["table"], "read">, "boolean", []>
           : `✗ update takes set and where, not '${P & string}'`;

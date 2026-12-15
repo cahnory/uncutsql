@@ -1218,8 +1218,8 @@ const write = (
           mutation.children,
           checked.schema.tables[mutation.table]!,
           scope,
-          env,
-          returned,
+          undefined,
+          returned.map((row) => ({ env, row })),
         );
         return { count: returned.length, returned, rows: [] };
       }
@@ -1650,17 +1650,38 @@ const createRow = (
     if (created === undefined) {
       return undefined;
     }
-    yield* writeRelations(execution, checker, row.children, table, scope, env, [created]);
+    yield* writeRelations(execution, checker, row.children, table, scope, undefined, [
+      { env, row: created },
+    ]);
     return created;
   });
+
+/**
+ * A row just written, and what reads the rows above it (`../..`, ...): the env its own relations
+ * are compiled in, its row added.
+ */
+interface WrittenRow {
+  readonly env: Env;
+  readonly row: Row;
+}
+
+/**
+ * The rows above the rows of a level, as statements join them: the scope of the level above, the
+ * relation it reached this level through, and the level above that.
+ */
+interface Up {
+  readonly relation: GraphRelation;
+  readonly scope: Scope;
+  readonly up: Up | undefined;
+}
 
 /**
  * What is written through the relations of rows just written (`rows`): for each relation, its
  * `delete`, its `update` (then what its updated rows write through theirs), its `disconnect`, its
  * `connect`, then its `create`, row by row. A `delete`, an `update` or a `disconnect` is one
  * statement for all the rows (their keys `IN` a list, cut in chunks), not one per row; a
- * `connect` has one row (the checker sees to it). The rows created take the key of their row,
- * and `..` reads that row.
+ * `connect` has one row (the checker sees to it). The rows created take the key of their row, and
+ * `..` reads that row, `../..` the one above it.
  */
 const writeRelations = (
   execution: Execution<CheckedMutation>,
@@ -1668,8 +1689,8 @@ const writeRelations = (
   children: Readonly<Record<string, Nested>>,
   table: GraphTable,
   scope: Scope,
-  env: Env,
-  rows: readonly Row[],
+  up: Up | undefined,
+  rows: readonly WrittenRow[],
 ): Effect.Effect<void, GraphExecutionError> =>
   Effect.gen(function* () {
     for (const [name, nested] of Object.entries(children)) {
@@ -1678,53 +1699,60 @@ const writeRelations = (
       if (relation.foreignKey === "local" || rows.length === 0) {
         continue;
       }
+      const related = (compile: (c: Compiler, related: Related) => Statement) =>
+        writeRelated(execution, checker, scope, up, name, relation, rows, compile);
       if (nested.delete !== undefined) {
-        yield* writeRelated(execution, checker, scope, name, relation, rows, (c, related) =>
-          related.statement(
-            `DELETE FROM ${c.table(relation.table)} WHERE ${related.match}${related.where(nested.delete!.where)}`,
+        yield* related((c, at) =>
+          at.statement(
+            `DELETE FROM ${c.table(relation.table)} WHERE ${at.match}${at.where(nested.delete!.where)}`,
           ),
         );
       }
       const update = nested.update;
       if (update !== undefined) {
         const deeper = Object.keys(update.children).length > 0;
-        const updated = yield* writeRelated(
-          execution,
-          checker,
-          scope,
-          name,
-          relation,
-          rows,
-          (c, related) => {
-            const set = Object.entries(update.set).map(
-              ([column, expr]) => `${quote(column)} = ${related.value(expr)}`,
-            );
-            // An update that writes through their relations only reads the related rows.
-            return related.statement(
-              set.length === 0
-                ? `SELECT ${related.alias}.* FROM ${c.table(relation.table)} WHERE ${related.match}${related.where(update.where)}`
-                : `UPDATE ${c.table(relation.table)} SET ${set.join(", ")} WHERE ${related.match}${related.where(update.where)} RETURNING ${deeper ? "*" : "1 AS written"}`,
-            );
-          },
-        );
+        const updated = yield* related((c, at) => {
+          const set = Object.entries(update.set).map(
+            ([column, expr]) => `${quote(column)} = ${at.value(expr)}`,
+          );
+          // An update that writes through their relations only reads the related rows.
+          return at.statement(
+            set.length === 0
+              ? `SELECT ${at.alias}.* FROM ${c.table(relation.table)} WHERE ${at.match}${at.where(update.where)}`
+              : `UPDATE ${c.table(relation.table)} SET ${set.join(", ")} WHERE ${at.match}${at.where(update.where)} RETURNING ${deeper ? "*" : "1 AS written"}`,
+          );
+        });
         if (deeper) {
-          const setScope = checker.relatedScope(scope, name, relation.table, "set");
+          // Each updated row reads the row it belongs to, and the rows above that one.
+          const locals = relation.on.map(([local]) => local);
+          const parents = new Map(rows.map((written) => [keyText(written.row, locals), written]));
+          const below = updated.flatMap((row): WrittenRow[] => {
+            const parent = parents.get(
+              keyText(
+                Object.fromEntries(relation.on.map(([local, remote]) => [local, row[remote]])),
+                locals,
+              ),
+            );
+            return parent === undefined
+              ? []
+              : [{ env: new Map(parent.env).set(scope.id, { row: parent.row }), row }];
+          });
           yield* writeRelations(
             execution,
             checker,
             update.children,
             execution.checked.schema.tables[relation.table]!,
-            { ...setScope, parent: null },
-            new Map(),
-            updated,
+            checker.relatedScope(scope, name, relation.table, "set"),
+            { relation, scope, up },
+            below,
           );
         }
       }
       if (nested.disconnect !== undefined) {
         const where = nested.disconnect.where;
-        yield* writeRelated(execution, checker, scope, name, relation, rows, (c, related) =>
-          related.statement(
-            `UPDATE ${c.table(relation.table)} SET ${relation.on.map(([, remote]) => `${quote(remote)} = NULL`).join(", ")} WHERE ${related.match}${related.where(where)}`,
+        yield* related((c, at) =>
+          at.statement(
+            `UPDATE ${c.table(relation.table)} SET ${relation.on.map(([, remote]) => `${quote(remote)} = NULL`).join(", ")} WHERE ${at.match}${at.where(where)}`,
           ),
         );
       }
@@ -1733,12 +1761,11 @@ const writeRelations = (
         const { checked, executor } = execution;
         const child = quote(checked.schema.tables[relation.table]?.name ?? relation.table);
         const read = checker.relatedScope(scope, name, relation.table, "read");
-        for (const row of rows) {
+        for (const { env, row } of rows) {
           const c = new Compiler(checker, executor.dialect, checked.params, checked.targets);
-          const env: Env = new Map([
-            [read.id, { alias: child }],
-            [scope.id, { row }],
-          ]);
+          const connectEnv: Env = new Map(env)
+            .set(scope.id, { row })
+            .set(read.id, { alias: child });
           const set = relation.on.map(
             ([local, remote]) =>
               `${quote(remote)} = ${c.slot({ kind: "value", value: row[local] ?? null })}`,
@@ -1746,14 +1773,14 @@ const writeRelations = (
           yield* runStatement(
             execution,
             c.finish(
-              `UPDATE ${c.table(relation.table)} SET ${set.join(", ")} WHERE ${c.expr(where, read, env)}`,
+              `UPDATE ${c.table(relation.table)} SET ${set.join(", ")} WHERE ${c.expr(where, read, connectEnv)}`,
             ),
           );
         }
       }
       const created = nested.create;
       if (created !== undefined) {
-        for (const row of rows) {
+        for (const { env, row } of rows) {
           const childEnv: Env = new Map(env).set(scope.id, { row });
           const childFilled = relation.on.map(
             ([local, remote]) => [remote, row[local] ?? null] as const,
@@ -1776,8 +1803,8 @@ const writeRelations = (
     }
   });
 
-/** The alias of the row a related row belongs to, in the statement that updates or deletes it. */
-const PARENT = quote("~parent");
+/** The alias of the row a related row belongs to (`..`), and of the rows above it (`../..`, ...). */
+const ancestor = (level: number) => quote(level === 0 ? "~parent" : `~parent_${level}`);
 
 /** What compiles the statement that updates or deletes the related rows of a chunk of rows. */
 interface Related {
@@ -1786,38 +1813,62 @@ interface Related {
   /** Keeps the related rows of the chunk: their foreign key is one of the rows' keys. */
   readonly match: string;
   readonly statement: (sql: string) => Statement;
-  /** A value of the related row: `..` reads its row, through a subquery on it. */
+  /** A value of the related row: `..`, `../..` read the rows above, through a subquery on them. */
   readonly value: (expr: Expr) => string;
-  /** ` AND ...` of a where, or nothing: `..` reads the related row's row, through `EXISTS`. */
+  /** ` AND ...` of a where, or nothing: the rows above are read through `EXISTS`. */
   readonly where: (expr: Expr | undefined) => string;
 }
 
 /**
  * Runs one statement per chunk of `rows` on their related rows through `relation`, and gives the
  * rows the statements returned. The related rows are those whose foreign key is the key of one of
- * the rows; a value or a where that reads their row (`..`) reads it through a subquery that joins
- * it, as updated, under the alias `"~parent"`.
+ * the rows. A value or a where that reads the rows above (`..`, `../..`) reads them through a
+ * subquery that joins them, as updated, from the row (`"~parent"`) up to the highest one it reads
+ * (`"~parent_1"`, ...), each through the relation that reached the level below it.
  */
 const writeRelated = (
   execution: Execution<CheckedMutation>,
   checker: Checker,
   scope: Scope,
+  up: Up | undefined,
   name: string,
   relation: GraphRelation,
-  rows: readonly Row[],
+  rows: readonly WrittenRow[],
   compile: (c: Compiler, related: Related) => Statement,
 ): Effect.Effect<Row[], GraphExecutionError> =>
   Effect.gen(function* () {
     const { checked, executor } = execution;
     const child = quote(checked.schema.tables[relation.table]?.name ?? relation.table);
     const read = checker.relatedScope(scope, name, relation.table, "read");
+    // The rows above, from the row the related rows belong to: their scope and alias, and how each
+    // joins the one below it.
+    const levels: { readonly on: string; readonly scope: Scope }[] = [
+      {
+        on: relation.on
+          .map(([local, remote]) => `${ancestor(0)}.${quote(local)} = ${child}.${quote(remote)}`)
+          .join(" AND "),
+        scope,
+      },
+    ];
+    for (let level = up; level !== undefined; level = level.up) {
+      const index = levels.length;
+      levels.push({
+        on: level.relation.on
+          .map(
+            ([local, remote]) =>
+              `${ancestor(index)}.${quote(local)} = ${ancestor(index - 1)}.${quote(remote)}`,
+          )
+          .join(" AND "),
+        scope: level.scope,
+      });
+    }
     const env: Env = new Map([
       [read.id, { alias: child }],
-      [scope.id, { alias: PARENT }],
+      ...levels.map(({ scope: above }, index) => [above.id, { alias: ancestor(index) }] as const),
     ]);
-    const join = relation.on
-      .map(([local, remote]) => `${PARENT}.${quote(local)} = ${child}.${quote(remote)}`)
-      .join(" AND ");
+    // The highest row a compiled value or where reads, or -1.
+    const highest = (sql: string) =>
+      levels.findLastIndex((_, index) => sql.includes(ancestor(index)));
     const columns = relation.on.map(([, remote]) => `${child}.${quote(remote)}`);
     // The statement's own placeholders (its set, its where) take part of the limit.
     const size = Math.max(1, Math.min(1000, Math.floor(MAX_SLOTS / 2 / relation.on.length)));
@@ -1825,32 +1876,50 @@ const writeRelated = (
     for (let start = 0; start < rows.length; start += size) {
       const chunk = rows.slice(start, start + size);
       const c = new Compiler(checker, executor.dialect, checked.params, checked.targets);
-      const parent = c.table(scope.table!);
+      /** `FROM` the rows above, up to `top`, and the condition that ties them to the related row. */
+      const above = (top: number) => ({
+        from: levels
+          .slice(0, top + 1)
+          .map(({ scope: level }, index) =>
+            index === 0
+              ? `${c.table(level.table!)} AS ${ancestor(0)}`
+              : `JOIN ${c.table(level.table!)} AS ${ancestor(index)} ON ${levels[index]!.on}`,
+          )
+          .join(" "),
+        on: levels[0]!.on,
+      });
       const value = (row: Row, local: string) =>
         c.slot({ kind: "value", value: row[local] ?? null });
       const match =
         relation.on.length === 1
-          ? `${columns[0]} IN (${chunk.map((row) => value(row, relation.on[0]![0])).join(", ")})`
+          ? `${columns[0]} IN (${chunk.map(({ row }) => value(row, relation.on[0]![0])).join(", ")})`
           : `(${columns.join(", ")}) IN (${chunk
-              .map((row) => `(${relation.on.map(([local]) => value(row, local)).join(", ")})`)
+              .map(({ row }) => `(${relation.on.map(([local]) => value(row, local)).join(", ")})`)
               .join(", ")})`;
-      const reads = (sql: string) => sql.includes(PARENT);
       const statement = compile(c, {
         alias: child,
         match,
         statement: (sql) => c.finish(sql),
         value: (expr) => {
           const sql = c.expr(expr, { ...read, write: "set" }, env);
-          return reads(sql) ? `(SELECT ${sql} FROM ${parent} AS ${PARENT} WHERE ${join})` : sql;
+          const top = highest(sql);
+          if (top < 0) {
+            return sql;
+          }
+          const { from, on } = above(top);
+          return `(SELECT ${sql} FROM ${from} WHERE ${on})`;
         },
         where: (expr) => {
           if (expr === undefined) {
             return "";
           }
           const sql = c.expr(expr, read, env);
-          return reads(sql)
-            ? ` AND EXISTS (SELECT 1 FROM ${parent} AS ${PARENT} WHERE ${join} AND (${sql}))`
-            : ` AND (${sql})`;
+          const top = highest(sql);
+          if (top < 0) {
+            return ` AND (${sql})`;
+          }
+          const { from, on } = above(top);
+          return ` AND EXISTS (SELECT 1 FROM ${from} WHERE ${on} AND (${sql}))`;
         },
       });
       written.push(...(yield* runStatement(execution, statement)));

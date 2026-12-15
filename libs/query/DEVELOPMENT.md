@@ -151,11 +151,14 @@ SQLite and PostgreSQL.
   "~parent" WHERE "~parent".id = comments.post_id)`), a where that reads it an `EXISTS` on the
   same join; a correlated subquery runs the same on both databases, where `UPDATE ... FROM` and
   `DELETE ... USING` differ, and a `RETURNING *` beside a `FROM` would give the joined table's
-  columns too. Their scope is `relatedScope`: its parent is the row, and that row's own parent is
-  cut, as the statement joins one level only; the rows written through the relations of an
-  updated related row read it with `..` and nothing above it (`'../../x': nothing above the query
-  root`). An updated related row writes through its own relations the same way (`RETURNING *`
-  gives its keys and its columns to them). A delete has no nested operations: the `ON DELETE` of
+  columns too. Their scope is `relatedScope`: its parent is the row, whose own parents stay, so
+  `../..` reads the row above it, and so on up to the updated row at the root. The statement joins
+  the rows above as far as the value or the where reads (`JOIN users AS "~parent_1" ON
+  "~parent_1".id = "~parent".user_id`, `"~parent_2"`, ...), through the relations that reached
+  each level (`Up`), only when it reads them. An updated related row writes through its own
+  relations the same way (`RETURNING *` gives its keys and its columns to them); each one keeps
+  the rows above it (`WrittenRow.env`, matched to its row by the foreign key), which the rows
+  created under it read with `..` and `../..`, as in a create. A delete has no nested operations: the `ON DELETE` of
   the schema says what happens to the rows of a deleted row.
 - **connect and disconnect.** Through a `many` relation (the foreign key on its rows): `connect:
   { where }` writes the key of the row into the rows of the relation's table its `where` keeps,
