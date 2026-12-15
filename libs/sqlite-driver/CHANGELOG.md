@@ -1,5 +1,14 @@
 # @uncutsql/sqlite-driver
 
+## 0.6.3
+
+### Patch Changes
+
+- Updated dependencies [7cf7fc3]
+- Updated dependencies [7cf7fc3]
+  - @uncutsql/core@0.16.0
+  - @uncutsql/sqlite@0.11.0
+
 ## 0.6.2
 
 ### Patch Changes
