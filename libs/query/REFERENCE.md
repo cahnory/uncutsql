@@ -207,10 +207,32 @@ when it writes the same values: the row's update triggers run (a trigger that ma
 `updated_at` moves it), and PostgreSQL writes a new version of the row and locks it until the
 transaction ends. `DO NOTHING` would leave the row alone, but gives no row back.
 
-### Rows an update creates
+### Through an update's relations
 
-An update creates rows the same way, for each row it updates, through the relations that take its
-key; `..` reads the row as updated:
+An update writes through the relations that take its key: `create`, as in a create, for each row
+it updates; `update` and `delete`, of the related rows that `where` keeps (all of them when it is
+left out). `..` reads the row they belong to, as updated:
+
+```ts
+db.mutation({
+  update: "posts",
+  where: { eq: ["id", { param: "postId" }] },
+  set: {
+    likes: 0,
+    comments: {
+      delete: { where: { eq: ["user_id", { param: "banned" }] } },
+      update: { set: { message: { concat: ["../content", { value: ": " }, "message"] } } },
+      create: [{ message: { param: "note" }, user_id: "../user_id" }],
+    },
+  },
+});
+```
+
+In a relation, `delete` runs first, then `update`, then `create`: an update does not touch the rows
+just created, a delete does not see them. To run them in another order, write separate mutations
+in a transaction. An `update` of related rows writes through their own relations the same way
+(posts of a user, then the comments of those posts); `..` reads the row one level up, not further.
+A `delete` or an `update` is one statement for all the updated rows, not one per row.
 
 ```ts
 db.mutation({
@@ -227,8 +249,9 @@ db.mutation({
 });
 ```
 
-A relation whose key the updated row holds takes no row: write its foreign key. The `set` still
-writes at least one column.
+A relation whose key the updated row holds takes nothing: write its foreign key. A `delete` has
+no relations of its own: what happens to the rows of a deleted row is the `ON DELETE` of the
+schema. The `set` still writes at least one column.
 
 ### Results and statements
 

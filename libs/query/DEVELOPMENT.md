@@ -142,6 +142,21 @@ SQLite and PostgreSQL.
   foreign key the row holds is refused (`'author' gives its key to the updated row: write its
   foreign key 'user_id'`): its row would be shared by every updated row, and writing the key says
   which. The `set` still writes at least one column.
+- **Related rows updated and deleted.** In the `set` of an update, a relation that takes the
+  row's key also takes `update: { set, where }` and `delete: { where }`, of the related rows
+  `where` keeps (all when left out: bounded by the updated rows). Per relation, `delete`, then
+  `update`, then `create`, a fixed order. A `delete` or an `update` is one statement for all the
+  updated rows, cut in chunks: `WHERE fk IN (their keys)`. `..` reads the row they belong to, as
+  updated: a value that reads it is a subquery that joins it (`(SELECT ... FROM posts AS
+  "~parent" WHERE "~parent".id = comments.post_id)`), a where that reads it an `EXISTS` on the
+  same join; a correlated subquery runs the same on both databases, where `UPDATE ... FROM` and
+  `DELETE ... USING` differ, and a `RETURNING *` beside a `FROM` would give the joined table's
+  columns too. Their scope is `relatedScope`: its parent is the row, and that row's own parent is
+  cut, as the statement joins one level only; the rows written through the relations of an
+  updated related row read it with `..` and nothing above it (`'../../x': nothing above the query
+  root`). An updated related row writes through its own relations the same way (`RETURNING *`
+  gives its keys and its columns to them). A delete has no nested operations: the `ON DELETE` of
+  the schema says what happens to the rows of a deleted row.
 - An optional key written `undefined` is absent, in the checker and in the types. A key whose type
   may be `undefined` is validated for the rest of its type, and the result types take both cases:
   a `where` that may be absent fixes no key, a `select` that may be absent adds `number`, and the

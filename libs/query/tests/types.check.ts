@@ -303,6 +303,29 @@ const removeOne = db.mutation({
 });
 assertType<Equal<ResultOf<typeof removeOne>, { id: number } | null>>();
 
+// An update writes through its relations: the related rows it updates and deletes, typed params.
+const moderate = db.mutation({
+  set: {
+    comments: {
+      delete: { where: { eq: ["user_id", { param: "banned" }] } },
+      update: {
+        set: { message: { concat: ["../content", { value: ": " }, { param: "prefix" }] } },
+        where: { gt: ["id", { param: "after" }] },
+      },
+    },
+    likes: 0,
+  },
+  update: "posts",
+  where: { eq: ["id", { param: "postId" }] },
+});
+assertType<
+  Equal<
+    ParamsOf<typeof moderate>,
+    { after: number; banned: number; postId: number; prefix: string }
+  >
+>();
+assertType<Equal<ResultOf<typeof moderate>, number>>();
+
 // onMissing: "fail" fails the run when no row matches: the row is never null.
 const likeOrFail = db.mutation({
   onMissing: "fail",

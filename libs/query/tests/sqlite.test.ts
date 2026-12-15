@@ -13,6 +13,7 @@ import { graphOf, sqliteSql } from "./fixtures.ts";
 import { locks } from "./locks.ts";
 import { portability, portabilitySeed, portabilitySql } from "./portability.ts";
 import { promises } from "./promises.ts";
+import { relations } from "./relations.ts";
 import { scenario, seedSql } from "./scenarios.ts";
 import { transactions } from "./transactions.ts";
 
@@ -44,6 +45,13 @@ test("gives the results PostgreSQL gives (SQLite)", async () => {
   database.exec(portabilitySql.sqlite);
   database.exec(portabilitySeed);
   await portability(sqliteExecutor(database), graphOf("sqlite", portabilitySql.sqlite));
+});
+
+test("writes through the relations of an update on SQLite", async () => {
+  const database = new DatabaseSync(":memory:");
+  database.exec(sqliteSql);
+  database.exec(seedSql);
+  await relations(sqliteExecutor(database), graphOf("sqlite", sqliteSql));
 });
 
 test("runs transactions on SQLite", async () => {

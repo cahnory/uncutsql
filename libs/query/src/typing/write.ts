@@ -5,6 +5,7 @@ import type {
   Aggregate,
   ConflictScope,
   CreatingScope,
+  Cut,
   Defined,
   FixesKey,
   IsUnion,
@@ -12,6 +13,7 @@ import type {
   KeysText,
   Operator,
   OrAbsent,
+  RelatedScope,
   RowScope,
   ScalarOfColumn,
   Scope,
@@ -85,8 +87,15 @@ type IsRowLike<X> = X extends string | number | boolean | null | readonly unknow
           ? false
           : true;
 
-/** What a relation of a written row takes: the mutations of its table (see relationKeys). */
-type RelationKey = "create" | "onConflict";
+/**
+ * What a relation of a written row takes: the mutations of its table (see relationKeys). A row
+ * being created has no related row yet: its relations only create.
+ */
+type RelationKey = "create" | "delete" | "onConflict" | "update";
+type RowContext = "create" | "update";
+type RelationKeysText<Ctx extends RowContext> = Ctx extends "create"
+  ? "create and onConflict"
+  : "create, onConflict, update and delete";
 
 /** An object of a relation's mutations: one of its keys at least (see isRelationWrite). */
 type IsRelationWrite<X> = X extends string | number | boolean | null | readonly unknown[]
@@ -202,13 +211,14 @@ type RelationRowsText<K extends string, R extends Relation> = R["cardinality"] e
   ? OneRelationText<K, R>
   : `✗ '${K}' is a 'many' relation: write its rows as { create: [...] }`;
 
-/** What is written through the relation `K`: `{ create, onConflict }`. */
+/** What is written through the relation `K`: `{ create, onConflict, update, delete }`. */
 type ValidateRelationWrite<
   DB extends GraphSchema,
   X,
   K extends string,
   R extends Relation,
   S extends Scope,
+  Ctx extends RowContext,
 > = {
   [O in keyof X]: O extends "create"
     ? ValidateNestedRows<DB, X[O], K, R, S>
@@ -216,8 +226,53 @@ type ValidateRelationWrite<
       ? X extends { create: unknown }
         ? ValidateNestedConflict<DB, X[O], K, R>
         : "✗ onConflict needs a create"
-      : `✗ '${K}' takes create and onConflict, not '${O & string}'`;
+      : [Ctx, O] extends ["update", "update"]
+        ? ValidateNestedUpdate<DB, X[O], K, R, S>
+        : [Ctx, O] extends ["update", "delete"]
+          ? ValidateNestedDelete<DB, X[O], K, R, S>
+          : `✗ '${K}' takes ${RelationKeysText<Ctx>}, not '${O & string}'`;
 };
+
+/** `update: { set, where }` of a relation: the related rows it updates, `..` their row. */
+type ValidateNestedUpdate<
+  DB extends GraphSchema,
+  U,
+  K extends string,
+  R extends Relation,
+  S extends Scope,
+> = U extends readonly unknown[] | string | number | boolean | null
+  ? "✗ update takes set and where"
+  : {
+      [P in keyof U]: P extends "set"
+        ? WritesNoColumn<U[P], Tables<DB>[R["table"]]> extends true
+          ? "✗ an update writes at least one column"
+          : ValidateUpdateSet<
+              DB,
+              U[P],
+              R["table"],
+              RelatedScope<DB, S, K, R["table"], "set">,
+              // Its rows' own relations read it with `..`, and nothing above it.
+              Cut<RelatedScope<DB, S, K, R["table"], "set">>
+            >
+        : P extends "where"
+          ? Validate<U[P], RelatedScope<DB, S, K, R["table"], "read">, "boolean", []>
+          : `✗ update takes set and where, not '${P & string}'`;
+    } & (U extends { set: unknown } ? unknown : { set: "✗ an update writes at least one column" });
+
+/** `delete: { where }` of a relation: the related rows it deletes. */
+type ValidateNestedDelete<
+  DB extends GraphSchema,
+  D,
+  K extends string,
+  R extends Relation,
+  S extends Scope,
+> = D extends readonly unknown[] | string | number | boolean | null
+  ? "✗ delete takes where"
+  : {
+      [P in keyof D]: P extends "where"
+        ? Validate<D[P], RelatedScope<DB, S, K, R["table"], "read">, "boolean", []>
+        : `✗ delete takes where, not '${P & string}'`;
+    };
 
 type ValidateRow<
   DB extends GraphSchema,
@@ -240,7 +295,7 @@ type ValidateRow<
         : K extends StringKey<T["relations"]>
           ? T["relations"][K] extends infer R extends Relation
             ? IsRelationWrite<Row[K]> extends true
-              ? ValidateRelationWrite<DB, Row[K], K, R, S>
+              ? ValidateRelationWrite<DB, Row[K], K, R, S, "create">
               : RelationRowsText<K, R>
             : never
           : IsNested<Row[K]> extends true
@@ -293,6 +348,8 @@ type ValidateUpdateSet<
   Set,
   TName extends string,
   S extends Scope,
+  /** What the rows written through its relations read with `..`. */
+  C extends Scope = S,
 > = Tables<DB>[TName] extends infer T extends Table
   ? {
       [K in keyof Set]: K extends StringKey<T["columns"]>
@@ -306,7 +363,7 @@ type ValidateUpdateSet<
             ? R["foreignKey"] extends "local"
               ? UpdateRelationText<K, R>
               : IsRelationWrite<Set[K]> extends true
-                ? ValidateRelationWrite<DB, Set[K], K, R, S>
+                ? ValidateRelationWrite<DB, Set[K], K, R, C, "update">
                 : UpdateRelationText<K, R>
             : never
           : IsNested<Set[K]> extends true

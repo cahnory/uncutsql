@@ -10,6 +10,7 @@ import { graphOf, postgresqlSql } from "./fixtures.ts";
 import { locks } from "./locks.ts";
 import { portability, portabilitySeed, portabilitySql } from "./portability.ts";
 import { promises } from "./promises.ts";
+import { relations } from "./relations.ts";
 import { scenario, seedSql } from "./scenarios.ts";
 import { transactions } from "./transactions.ts";
 
@@ -28,6 +29,14 @@ test("gives the results SQLite gives (PostgreSQL)", { skip: server.skip }, () =>
     await client.query(portabilitySql.postgresql);
     await client.query(portabilitySeed);
     await portability(postgresqlExecutor(client), graphOf("postgresql", portabilitySql.postgresql));
+  }),
+);
+
+test("writes through the relations of an update on PostgreSQL", { skip: server.skip }, () =>
+  server.withDatabase(async (client) => {
+    await client.query(postgresqlSql);
+    await client.query(seedSql);
+    await relations(postgresqlExecutor(client), graphOf("postgresql", postgresqlSql));
   }),
 );
 

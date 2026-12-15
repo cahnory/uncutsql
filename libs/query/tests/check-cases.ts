@@ -782,6 +782,95 @@ export const mutationCases: readonly (readonly [
   ],
   [
     {
+      create: "posts",
+      values: {
+        comments: { update: { set: { message: { value: "m" } } } },
+        content: { value: "x" },
+        user_id: 1,
+      },
+    },
+    [["values.comments.update", "✗ 'comments' takes create and onConflict, not 'update'"]],
+  ],
+  [
+    { set: { comments: { create: [], upsert: {} }, likes: 1 }, update: "posts", where: true },
+    [
+      [
+        "set.comments.upsert",
+        "✗ 'comments' takes create, onConflict, update and delete, not 'upsert'",
+      ],
+    ],
+  ],
+  [
+    {
+      set: { comments: { update: { limit: 1, set: { message: { value: "m" } } } }, likes: 1 },
+      update: "posts",
+      where: true,
+    },
+    [["set.comments.update.limit", "✗ update takes set and where, not 'limit'"]],
+  ],
+  [
+    { set: { comments: { delete: { limit: 1 } }, likes: 1 }, update: "posts", where: true },
+    [["set.comments.delete.limit", "✗ delete takes where, not 'limit'"]],
+  ],
+  [
+    { set: { comments: { update: { set: {} } }, likes: 1 }, update: "posts", where: true },
+    [["set.comments.update.set", "✗ an update writes at least one column"]],
+  ],
+  [
+    {
+      set: { comments: { delete: { where: { eq: ["user_id", "../nope"] } } }, likes: 1 },
+      update: "posts",
+      where: true,
+    },
+    [
+      [
+        "set.comments.delete.where.eq.1",
+        "✗ '../nope': unknown segment 'nope' (valid: '../id', '../user_id', '../content', '../likes', '../slug')",
+      ],
+    ],
+  ],
+  [
+    {
+      set: {
+        nickname: { value: "n" },
+        posts: {
+          update: {
+            set: {
+              comments: { create: [{ message: "../../first_name", user_id: 1 }] },
+              likes: 1,
+            },
+          },
+        },
+      },
+      update: "users",
+      where: true,
+    },
+    [
+      [
+        "set.posts.update.set.comments.create.0.message",
+        "✗ '../../first_name': nothing above the query root",
+      ],
+    ],
+  ],
+  [
+    {
+      set: {
+        author: { update: { set: { nickname: { value: "x" } } } },
+        likes: 1,
+        user_id: 1,
+      },
+      update: "posts",
+      where: true,
+    },
+    [
+      [
+        "set.author",
+        "✗ 'author' gives its key to the updated row: write its foreign key 'user_id'",
+      ],
+    ],
+  ],
+  [
+    {
       set: { comments: { create: [{ message: { value: "m" }, user_id: 1 }] } },
       update: "posts",
       where: true,

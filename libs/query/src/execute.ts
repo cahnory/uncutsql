@@ -8,7 +8,7 @@ import type { ParamType, Scope } from "./check.ts";
 import { Compiler, quote, shapeOf } from "./compile.ts";
 import type { Env, Fragment, QueryStatement, Shape, Slot, Statement } from "./compile.ts";
 import type { Checked, CheckedMutation, CheckedQuery } from "./define.ts";
-import type { GraphRead, GraphTable, SqlDialect } from "./schema.ts";
+import type { GraphRead, GraphRelation, GraphTable, SqlDialect } from "./schema.ts";
 
 /** The definition does not check: run is refused before anything reaches the database. */
 export class GraphCheckError extends Data.TaggedError("GraphCheckError")<{
@@ -1212,17 +1212,15 @@ const write = (
       case "update": {
         const { env, scope, statement } = plan.updated!;
         const returned = yield* runStatement(execution, statement);
-        for (const row of returned) {
-          yield* createAfter(
-            execution,
-            checker,
-            mutation.children,
-            checked.schema.tables[mutation.table]!,
-            scope,
-            env,
-            row,
-          );
-        }
+        yield* writeRelations(
+          execution,
+          checker,
+          mutation.children,
+          checked.schema.tables[mutation.table]!,
+          scope,
+          env,
+          returned,
+        );
         return { count: returned.length, returned, rows: [] };
       }
       case "delete": {
@@ -1644,48 +1642,174 @@ const createRow = (
     if (created === undefined) {
       return undefined;
     }
-    yield* createAfter(execution, checker, row.children, table, scope, env, created);
+    yield* writeRelations(execution, checker, row.children, table, scope, env, [created]);
     return created;
   });
 
 /**
- * The rows that take the key of a row just created or updated (a `many` relation, a `one` relation
- * whose foreign key is the target's): their foreign key is filled from it, and `..` reads it.
+ * What is written through the relations of rows just written (`rows`): for each relation, its
+ * `delete`, its `update` (then what its updated rows write through theirs), then its `create`,
+ * row by row. A `delete` or an `update` is one statement for all the rows (their keys `IN` a
+ * list, cut in chunks), not one per row. The rows created take the key of their row, and `..`
+ * reads that row.
  */
-const createAfter = (
+const writeRelations = (
   execution: Execution<CheckedMutation>,
   checker: Checker,
   children: Readonly<Record<string, Nested>>,
   table: GraphTable,
   scope: Scope,
   env: Env,
-  written: Row,
+  rows: readonly Row[],
 ): Effect.Effect<void, GraphExecutionError> =>
   Effect.gen(function* () {
-    const childEnv: Env = new Map(env).set(scope.id, { row: written });
     for (const [name, nested] of Object.entries(children)) {
       const relation = table.relations[name]!;
-      const created = nested.create;
-      if (relation.foreignKey === "local" || created === undefined) {
+      // The row of a relation whose key the row holds is created before it (see createRow).
+      if (relation.foreignKey === "local" || rows.length === 0) {
         continue;
       }
-      const childFilled = relation.on.map(
-        ([local, remote]) => [remote, written[local] ?? null] as const,
-      );
-      for (const child of created.rows) {
-        yield* createRow(
-          execution,
-          checker,
-          child,
-          relation.table,
-          checker.nestedScope(scope, name, relation),
-          childEnv,
-          childFilled,
-          created.onConflict,
-          undefined,
+      if (nested.delete !== undefined) {
+        yield* writeRelated(execution, checker, scope, name, relation, rows, (c, related) =>
+          related.statement(
+            `DELETE FROM ${c.table(relation.table)} WHERE ${related.match}${related.where(nested.delete!.where)}`,
+          ),
         );
       }
+      const update = nested.update;
+      if (update !== undefined) {
+        const deeper = Object.keys(update.children).length > 0;
+        const updated = yield* writeRelated(
+          execution,
+          checker,
+          scope,
+          name,
+          relation,
+          rows,
+          (c, related) => {
+            const set = Object.entries(update.set).map(
+              ([column, expr]) => `${quote(column)} = ${related.value(expr)}`,
+            );
+            return related.statement(
+              `UPDATE ${c.table(relation.table)} SET ${set.join(", ")} WHERE ${related.match}${related.where(update.where)} RETURNING ${deeper ? "*" : "1 AS written"}`,
+            );
+          },
+        );
+        if (deeper) {
+          const setScope = checker.relatedScope(scope, name, relation.table, "set");
+          yield* writeRelations(
+            execution,
+            checker,
+            update.children,
+            execution.checked.schema.tables[relation.table]!,
+            { ...setScope, parent: null },
+            new Map(),
+            updated,
+          );
+        }
+      }
+      const created = nested.create;
+      if (created !== undefined) {
+        for (const row of rows) {
+          const childEnv: Env = new Map(env).set(scope.id, { row });
+          const childFilled = relation.on.map(
+            ([local, remote]) => [remote, row[local] ?? null] as const,
+          );
+          for (const child of created.rows) {
+            yield* createRow(
+              execution,
+              checker,
+              child,
+              relation.table,
+              checker.nestedScope(scope, name, relation),
+              childEnv,
+              childFilled,
+              created.onConflict,
+              undefined,
+            );
+          }
+        }
+      }
     }
+  });
+
+/** The alias of the row a related row belongs to, in the statement that updates or deletes it. */
+const PARENT = quote("~parent");
+
+/** What compiles the statement that updates or deletes the related rows of a chunk of rows. */
+interface Related {
+  /** Keeps the related rows of the chunk: their foreign key is one of the rows' keys. */
+  readonly match: string;
+  readonly statement: (sql: string) => Statement;
+  /** A value of the related row: `..` reads its row, through a subquery on it. */
+  readonly value: (expr: Expr) => string;
+  /** ` AND ...` of a where, or nothing: `..` reads the related row's row, through `EXISTS`. */
+  readonly where: (expr: Expr | undefined) => string;
+}
+
+/**
+ * Runs one statement per chunk of `rows` on their related rows through `relation`, and gives the
+ * rows the statements returned. The related rows are those whose foreign key is the key of one of
+ * the rows; a value or a where that reads their row (`..`) reads it through a subquery that joins
+ * it, as updated, under the alias `"~parent"`.
+ */
+const writeRelated = (
+  execution: Execution<CheckedMutation>,
+  checker: Checker,
+  scope: Scope,
+  name: string,
+  relation: GraphRelation,
+  rows: readonly Row[],
+  compile: (c: Compiler, related: Related) => Statement,
+): Effect.Effect<Row[], GraphExecutionError> =>
+  Effect.gen(function* () {
+    const { checked, executor } = execution;
+    const child = quote(checked.schema.tables[relation.table]?.name ?? relation.table);
+    const read = checker.relatedScope(scope, name, relation.table, "read");
+    const env: Env = new Map([
+      [read.id, { alias: child }],
+      [scope.id, { alias: PARENT }],
+    ]);
+    const join = relation.on
+      .map(([local, remote]) => `${PARENT}.${quote(local)} = ${child}.${quote(remote)}`)
+      .join(" AND ");
+    const columns = relation.on.map(([, remote]) => `${child}.${quote(remote)}`);
+    // The statement's own placeholders (its set, its where) take part of the limit.
+    const size = Math.max(1, Math.min(1000, Math.floor(MAX_SLOTS / 2 / relation.on.length)));
+    const written: Row[] = [];
+    for (let start = 0; start < rows.length; start += size) {
+      const chunk = rows.slice(start, start + size);
+      const c = new Compiler(checker, executor.dialect, checked.params, checked.targets);
+      const parent = c.table(scope.table!);
+      const value = (row: Row, local: string) =>
+        c.slot({ kind: "value", value: row[local] ?? null });
+      const match =
+        relation.on.length === 1
+          ? `${columns[0]} IN (${chunk.map((row) => value(row, relation.on[0]![0])).join(", ")})`
+          : `(${columns.join(", ")}) IN (${chunk
+              .map((row) => `(${relation.on.map(([local]) => value(row, local)).join(", ")})`)
+              .join(", ")})`;
+      const reads = (sql: string) => sql.includes(PARENT);
+      const statement = compile(c, {
+        match,
+        statement: (sql) => c.finish(sql),
+        value: (expr) => {
+          const sql = c.expr(expr, { ...read, write: "set" }, env);
+          return reads(sql) ? `(SELECT ${sql} FROM ${parent} AS ${PARENT} WHERE ${join})` : sql;
+        },
+        where: (expr) => {
+          if (expr === undefined) {
+            return "";
+          }
+          const sql = c.expr(expr, read, env);
+          return reads(sql)
+            ? ` AND EXISTS (SELECT 1 FROM ${parent} AS ${PARENT} WHERE ${join} AND (${sql}))`
+            : ` AND (${sql})`;
+        },
+      });
+      written.push(...(yield* runStatement(execution, statement)));
+    }
+    return written;
   });
 
 // ---------------------------------------------------------------------------

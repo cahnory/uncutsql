@@ -1,0 +1,154 @@
+// Writes through the relations of an update on SQLite and PostgreSQL: related rows updated and
+// deleted, `..` reading their row, the order of the operations, several levels. Runs on the
+// scenario's database (see scenarios.ts), on its own.
+import assert from "node:assert/strict";
+
+import { Effect } from "effect";
+
+import { checkMutation, checkQuery, runMutation, runQuery } from "../src/index.ts";
+import type { GraphExecutor, GraphSchema } from "../src/index.ts";
+
+export const relations = async (executor: GraphExecutor, schema: GraphSchema): Promise<void> => {
+  const write = (definition: unknown, params: Readonly<Record<string, unknown>> = {}) => {
+    const checked = checkMutation(schema, definition);
+    assert.deepEqual(checked.issues, [], JSON.stringify(definition));
+    return Effect.runPromise(runMutation(executor, checked, params));
+  };
+  const comments = async () => {
+    const checked = checkQuery(schema, {
+      c: {
+        from: "comments",
+        orderBy: [{ asc: "id" }],
+        select: { id: "id", message: "message", post: "post_id", user: "user_id" },
+      },
+    });
+    assert.deepEqual(checked.issues, []);
+    const result = (await Effect.runPromise(runQuery(executor, checked, {}))) as {
+      readonly c: readonly {
+        readonly id: number;
+        readonly message: string;
+        readonly post: number;
+        readonly user: number;
+      }[];
+    };
+    return result.c;
+  };
+  // The seed: post 1 by Ada has comments 1 (Ada) and 2 (Bob, a reply to 1); post 2 by Bob has 3 (Ada).
+
+  // An update of the related rows a where keeps, with a param; the other rows stay as they were.
+  assert.equal(
+    await write(
+      {
+        set: {
+          comments: {
+            update: {
+              set: { message: { param: "message" } },
+              where: { eq: ["user_id", { param: "userId" }] },
+            },
+          },
+          likes: 81,
+        },
+        update: "posts",
+        where: { eq: ["id", 1] },
+      },
+      { message: "edited", userId: 2 },
+    ),
+    1,
+  );
+  assert.deepEqual(
+    (await comments()).map(({ message }) => message),
+    ["first", "edited", "nice"],
+  );
+
+  // `..` reads the row they belong to, as updated, in set and in where; without where, all of them.
+  await write({
+    set: {
+      comments: {
+        update: { set: { message: { concat: ["../content", { value: ": " }, "message"] } } },
+      },
+      content: { value: "Hi" },
+    },
+    update: "posts",
+    where: { eq: ["id", 1] },
+  });
+  assert.deepEqual(
+    (await comments()).map(({ message }) => message),
+    ["Hi: first", "Hi: edited", "nice"],
+  );
+  // A where that fixes no key: the related rows of each updated row, in one statement.
+  await write({
+    set: {
+      comments: { delete: { where: { neq: ["user_id", "../user_id"] } } },
+      likes: { add: ["likes", 1] },
+    },
+    update: "posts",
+    where: { gt: ["likes", 0] },
+  });
+  // Bob's comment on Ada's post, Ada's comment on Bob's post.
+  assert.deepEqual(
+    (await comments()).map(({ id }) => id),
+    [1],
+  );
+
+  // delete, then update, then create: the row created is not updated, the deleted one is gone.
+  await write({
+    set: {
+      comments: {
+        create: [{ message: { value: "new" }, user_id: 2 }],
+        delete: { where: { eq: ["id", 1] } },
+        update: { set: { message: { value: "updated" } } },
+      },
+      likes: 0,
+    },
+    update: "posts",
+    where: { eq: ["id", 2] },
+  });
+  await write({
+    set: {
+      comments: {
+        create: [{ message: { value: "second" }, user_id: 1 }],
+        delete: { where: true },
+        update: { set: { message: { value: "updated" } } },
+      },
+      likes: 0,
+    },
+    update: "posts",
+    where: { eq: ["id", 1] },
+  });
+  assert.deepEqual(
+    (await comments()).map(({ message, post }) => [post, message]),
+    [
+      [2, "new"],
+      [1, "second"],
+    ],
+  );
+
+  // Two levels: a user's posts, and the comments of those posts; a row created under an updated
+  // one reads it with `..`.
+  await write({
+    set: {
+      nickname: { value: "ada" },
+      posts: {
+        update: {
+          set: {
+            comments: {
+              create: [{ message: { concat: [{ value: "on " }, "../content"] }, user_id: 2 }],
+              update: { set: { message: { concat: ["message", { value: "!" }] } } },
+            },
+            likes: 5,
+          },
+        },
+      },
+    },
+    update: "users",
+    where: { eq: ["id", 1] },
+  });
+  assert.deepEqual(
+    (await comments()).map(({ message, post }) => [post, message]),
+    [
+      [2, "new"],
+      [1, "second!"],
+      [1, "on Hi"],
+    ],
+  );
+};

@@ -13,6 +13,8 @@ import type {
   Mutation,
   Nested,
   NestedCreate,
+  NestedDelete,
+  NestedUpdate,
   NodeExpr,
   OnMissing,
   OrderItem,
@@ -51,13 +53,22 @@ const isRowForColumn = (value: unknown): boolean =>
   Array.isArray(value) ||
   (isRecord(value) && !("from" in value) && Object.keys(value).length !== 1);
 
-/** What a relation of a written row takes: the mutations of its table, without naming it. */
-const relationKeys = ["create", "onConflict"];
-const relationKeysText = "create and onConflict";
+/**
+ * What a relation of a written row takes: the mutations of its table, without naming it. A row
+ * being created has no related row yet: its relations only create.
+ */
+const relationKeys = {
+  create: ["create", "onConflict"],
+  update: ["create", "onConflict", "update", "delete"],
+} as const;
+type RowContext = keyof typeof relationKeys;
+const allRelationKeys: readonly string[] = relationKeys.update;
+const andList = (items: readonly string[]) =>
+  `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
 
 /** An object of a relation's mutations: one of its keys at least is one of them. */
 const isRelationWrite = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  isRecord(value) && Object.keys(value).some((key) => relationKeys.includes(key));
+  isRecord(value) && Object.keys(value).some((key) => allRelationKeys.includes(key));
 
 const tableName = (value: unknown) => (typeof value === "string" ? value : undefined);
 
@@ -308,7 +319,7 @@ class Normalizer {
    * A row to create (or the `set` of an update) of `table`: a key that is a column takes a value, a
    * key that is a relation takes rows. A key of neither is read by the shape of what it is given.
    */
-  row(value: unknown, at: Location, table?: string): CreateRow {
+  row(value: unknown, at: Location, table?: string, context: RowContext = "create"): CreateRow {
     if (!isRecord(value)) {
       this.fail(at, "a row is an object of columns and relations");
       return { children: {}, columns: {} };
@@ -330,7 +341,7 @@ class Normalizer {
           columns[key] = this.expr(item, [...at, key]);
         }
       } else if (isRelationWrite(item)) {
-        children[key] = this.relationWrite(item, [...at, key], key, target);
+        children[key] = this.relationWrite(item, [...at, key], key, target, context);
       } else if (Array.isArray(item) || isRow(item)) {
         // Rows without `{ create }`, or a key that is neither a column nor a relation.
         children[key] = { bare: true, create: this.nested(item, [...at, key], target) };
@@ -341,30 +352,87 @@ class Normalizer {
     return { children, columns };
   }
 
-  /** What is written through the relation `name`: `{ create, onConflict }`. */
+  /** What is written through the relation `name`: `{ create, onConflict, update, delete }`. */
   private relationWrite(
     value: Readonly<Record<string, unknown>>,
     at: Location,
     name: string,
     table: string | undefined,
+    context: RowContext,
   ): Nested {
+    const allowed: readonly string[] = relationKeys[context];
     for (const key of Object.keys(value)) {
-      if (!relationKeys.includes(key)) {
-        this.fail([...at, key], `'${name}' takes ${relationKeysText}, not '${key}'`);
+      if (!allowed.includes(key)) {
+        this.fail([...at, key], `'${name}' takes ${andList(allowed)}, not '${key}'`);
       }
     }
-    if (value["create"] === undefined) {
-      if (value["onConflict"] !== undefined) {
-        this.fail([...at, "onConflict"], "onConflict needs a create");
-      }
-      return {};
+    if (value["create"] === undefined && value["onConflict"] !== undefined) {
+      this.fail([...at, "onConflict"], "onConflict needs a create");
     }
+    const update =
+      context === "update" && value["update"] !== undefined
+        ? this.nestedUpdate(value["update"], [...at, "update"], table)
+        : undefined;
+    const remove =
+      context === "update" && value["delete"] !== undefined
+        ? this.nestedDelete(value["delete"], [...at, "delete"])
+        : undefined;
     return {
-      create: {
-        ...this.nested(value["create"], [...at, "create"], table),
-        ...this.onConflict(value["onConflict"], [...at, "onConflict"]),
-      },
+      ...(value["create"] === undefined
+        ? {}
+        : {
+            create: {
+              ...this.nested(value["create"], [...at, "create"], table),
+              ...this.onConflict(value["onConflict"], [...at, "onConflict"]),
+            },
+          }),
+      ...(remove === undefined ? {} : { delete: remove }),
+      ...(update === undefined ? {} : { update }),
     };
+  }
+
+  /** `update: { set, where }` of a relation: the related rows it updates. */
+  private nestedUpdate(
+    value: unknown,
+    at: Location,
+    table: string | undefined,
+  ): NestedUpdate | undefined {
+    if (!isRecord(value)) {
+      this.fail(at, "update takes set and where");
+      return undefined;
+    }
+    for (const key of Object.keys(value)) {
+      if (key !== "set" && key !== "where") {
+        this.fail([...at, key], `update takes set and where, not '${key}'`);
+      }
+    }
+    const set = value["set"] ?? {};
+    const { children, columns } = isRecord(set)
+      ? this.row(set, [...at, "set"], table, "update")
+      : { children: {}, columns: this.fields(set, [...at, "set"]) };
+    return {
+      children,
+      set: columns,
+      ...(value["where"] === undefined
+        ? {}
+        : { where: this.expr(value["where"], [...at, "where"]) }),
+    };
+  }
+
+  /** `delete: { where }` of a relation: the related rows it deletes. */
+  private nestedDelete(value: unknown, at: Location): NestedDelete | undefined {
+    if (!isRecord(value)) {
+      this.fail(at, "delete takes where");
+      return undefined;
+    }
+    for (const key of Object.keys(value)) {
+      if (key !== "where") {
+        this.fail([...at, key], `delete takes where, not '${key}'`);
+      }
+    }
+    return value["where"] === undefined
+      ? {}
+      : { where: this.expr(value["where"], [...at, "where"]) };
   }
 
   /** The rows of a relation: a list, or one row. */
@@ -425,7 +493,7 @@ class Normalizer {
       this.allowed(value, ["update", "set", "where", "select", "onMissing"]);
       const set = value["set"] ?? {};
       const { children, columns } = isRecord(set)
-        ? this.row(set, ["set"], tableName(value["update"]))
+        ? this.row(set, ["set"], tableName(value["update"]), "update")
         : { children: {}, columns: this.fields(set, ["set"]) };
       return {
         children,

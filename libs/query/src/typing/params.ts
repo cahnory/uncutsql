@@ -12,6 +12,7 @@ import type {
   OrderExprAt,
   Position,
   QueryScope,
+  RelatedScope,
   Rows,
   RowScope,
   Scalar,
@@ -191,11 +192,36 @@ type CollectRow<DB extends GraphSchema, Row, T extends string, S extends Scope> 
       >
     : K extends StringKey<DB["tables"][T]["relations"]>
       ? DB["tables"][T]["relations"][K]["table"] extends infer Target extends string
-        ? Row[K] extends { create: infer Rows }
-          ?
-              | CollectNested<DB, Rows, Target, CreatingScope<DB, Target, S, `${S["id"]}/${K}`>>
-              | (Row[K] extends { onConflict: infer C } ? CollectConflict<DB, C, Target> : never)
-          : never
+        ?
+            | (Row[K] extends { create: infer Rows }
+                ?
+                    | CollectNested<
+                        DB,
+                        Rows,
+                        Target,
+                        CreatingScope<DB, Target, S, `${S["id"]}/${K}`>
+                      >
+                    | (Row[K] extends { onConflict: infer C }
+                        ? CollectConflict<DB, C, Target>
+                        : never)
+                : never)
+            | (Row[K] extends { update: infer U }
+                ?
+                    | (U extends { set: infer Set }
+                        ? CollectRow<
+                            DB,
+                            Set,
+                            Target,
+                            RelatedScope<DB, S, K & string, Target, "set">
+                          >
+                        : never)
+                    | (U extends { where: infer W }
+                        ? Collect<W, RelatedScope<DB, S, K & string, Target, "read">, Boolean>
+                        : never)
+                : never)
+            | (Row[K] extends { delete: { where: infer W } }
+                ? Collect<W, RelatedScope<DB, S, K & string, Target, "read">, Boolean>
+                : never)
         : never
       : never;
 }[keyof Row];

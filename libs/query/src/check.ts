@@ -1610,6 +1610,22 @@ export class Checker {
    * A row being created: its own columns cannot be read in its values, its parent's can (`..`),
    * which is the row created just before it.
    */
+  /**
+   * The rows of the relation `name` of the rows of `parent`, updated or deleted through it: `..`
+   * reads the row they belong to, and nothing above it (their statement joins that row only).
+   */
+  relatedScope(parent: Scope, name: string, table: string, write: Scope["write"]): Scope {
+    const { creating: _, ...rest } = parent;
+    return {
+      id: `${parent.id}/${name}`,
+      parent: { ...rest, parent: null },
+      root: parent.root ?? this.mutationRoot(),
+      select: null,
+      table,
+      write,
+    };
+  }
+
   creatingScope(table: string, parent: Scope | null, id: string): Scope {
     const readable = (scope: Scope): Scope => {
       const { creating: _, ...rest } = scope;
@@ -1876,6 +1892,40 @@ export class Checker {
       this.issue([...at, name], relationRows(name, relation));
       return;
     }
+    const target = this.schema.tables[relation.table]!;
+    if (written.delete?.where !== undefined) {
+      this.validate(
+        written.delete.where,
+        this.relatedScope(scope, name, relation.table, "read"),
+        "boolean",
+        [],
+        [...at, name, "delete", "where"],
+      );
+    }
+    if (written.update !== undefined) {
+      const update = written.update;
+      const updateAt: Location = [...at, name, "update"];
+      const setScope = this.relatedScope(scope, name, relation.table, "set");
+      // Its rows' own relations read it with `..`, and nothing above it.
+      this.checkSet(
+        update.set,
+        update.children,
+        relation.table,
+        target,
+        setScope,
+        [...updateAt, "set"],
+        { ...setScope, parent: null },
+      );
+      if (update.where !== undefined) {
+        this.validate(
+          update.where,
+          this.relatedScope(scope, name, relation.table, "read"),
+          "boolean",
+          [],
+          [...updateAt, "where"],
+        );
+      }
+    }
     const nested = written.create;
     if (nested === undefined) {
       return;
@@ -1889,7 +1939,6 @@ export class Checker {
       this.issue(base, `'${name}' is a 'many' relation: it takes a list of rows`);
       return;
     }
-    const target = this.schema.tables[relation.table]!;
     const first = relation.foreignKey === "local";
     if (nested.onConflict !== undefined) {
       const conflictAt: Location = [...at, name, "onConflict"];
@@ -1944,28 +1993,42 @@ export class Checker {
 
   private checkUpdate(mutation: Update, table: GraphTable) {
     const scope = this.rowScope(mutation.table, null, "set");
-    for (const [name, expr] of Object.entries(mutation.set)) {
-      const relation = Object.hasOwn(table.relations, name) ? table.relations[name] : undefined;
-      if (relation === undefined || Object.hasOwn(table.columns, name)) {
-        this.checkSetColumn(name, expr, mutation.table, table, scope, ["set", name]);
-      } else {
-        this.issue(["set", name], updateRelation(name, relation));
-      }
-    }
-    if (Object.keys(mutation.set).length === 0) {
-      this.issue(["set"], "an update writes at least one column");
-    } else {
-      for (const [name, nested] of Object.entries(mutation.children)) {
-        const relation = Object.hasOwn(table.relations, name) ? table.relations[name] : undefined;
-        if (relation?.foreignKey === "local") {
-          this.issue(["set", name], updateRelation(name, relation));
-        } else {
-          this.checkNested(name, nested, mutation.table, table, scope, ["set"]);
-        }
-      }
-    }
+    this.checkSet(mutation.set, mutation.children, mutation.table, table, scope, ["set"]);
     this.checkWhere(mutation);
     this.checkSelectAfterWrite(mutation);
+  }
+
+  /** The `set` of an update, at the root or through a relation: columns, then relations. */
+  private checkSet(
+    set: Readonly<Record<string, Expr>>,
+    children: Readonly<Record<string, Nested>>,
+    tableName: string,
+    table: GraphTable,
+    scope: Scope,
+    at: Location,
+    /** What the rows written through its relations read with `..`. */
+    childScope: Scope = scope,
+  ) {
+    for (const [name, expr] of Object.entries(set)) {
+      const relation = Object.hasOwn(table.relations, name) ? table.relations[name] : undefined;
+      if (relation === undefined || Object.hasOwn(table.columns, name)) {
+        this.checkSetColumn(name, expr, tableName, table, scope, [...at, name]);
+      } else {
+        this.issue([...at, name], updateRelation(name, relation));
+      }
+    }
+    if (Object.keys(set).length === 0) {
+      this.issue(at, "an update writes at least one column");
+      return;
+    }
+    for (const [name, nested] of Object.entries(children)) {
+      const relation = Object.hasOwn(table.relations, name) ? table.relations[name] : undefined;
+      if (relation?.foreignKey === "local") {
+        this.issue([...at, name], updateRelation(name, relation));
+      } else {
+        this.checkNested(name, nested, tableName, table, childScope, at);
+      }
+    }
   }
 
   private checkDelete(mutation: Delete) {

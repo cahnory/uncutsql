@@ -175,6 +175,33 @@ export type RootOf<S extends Scope> = S["root"] extends infer R extends Scope ? 
 
 type MutationRoot<DB extends GraphSchema> = QueryScope<DB, null>;
 
+/** A row read with `..` and nothing above it: its own parent is cut off. */
+export type Cut<S extends Scope> = S extends Scope
+  ? { [P in keyof S]: P extends "parent" ? null : P extends "creating" ? false : S[P] }
+  : never;
+
+/**
+ * The rows of the relation `K` of the rows of `S`, updated or deleted through it (see relatedScope
+ * in check.ts): `..` reads the row they belong to, and nothing above it.
+ */
+export type RelatedScope<
+  DB extends GraphSchema,
+  S extends Scope,
+  K extends string,
+  T extends string,
+  W extends Scope["write"],
+> = {
+  creating: false;
+  db: DB;
+  id: `${S["id"]}/${K}`;
+  parent: Cut<S>;
+  proposed: null;
+  root: MutationRoot<DB>;
+  select: null;
+  table: T;
+  write: W;
+};
+
 export type RowScope<DB extends GraphSchema, T extends string, Sel, W extends Scope["write"]> = {
   creating: false;
   db: DB;

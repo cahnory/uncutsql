@@ -129,13 +129,32 @@ export interface NestedCreate {
 }
 
 /**
+ * The related rows an update's relation updates (in the `set` of an update): `where` keeps some of
+ * them (all when left out), `..` reads the row they belong to.
+ */
+export interface NestedUpdate {
+  /** The rows written through the relations of each updated related row. */
+  readonly children: Readonly<Record<string, Nested>>;
+  readonly set: Readonly<Record<string, Expr>>;
+  readonly where?: Expr;
+}
+
+/** The related rows an update's relation deletes: those `where` keeps, all when left out. */
+export interface NestedDelete {
+  readonly where?: Expr;
+}
+
+/**
  * What is written through a relation of a row: the mutations of the relation's table, without
- * naming it (`{ create, onConflict }`).
+ * naming it. A create's relation takes `{ create, onConflict }`; an update's takes `update` and
+ * `delete` too, run in that order: `delete`, `update`, then `create`.
  */
 export interface Nested {
   /** Rows written without `{ create }`: the checker refuses them, with what to write instead. */
   readonly bare?: true;
   readonly create?: NestedCreate;
+  readonly delete?: NestedDelete;
+  readonly update?: NestedUpdate;
 }
 
 /** One row to create: its columns, and the rows to create through its relations. */
