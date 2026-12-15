@@ -5,11 +5,13 @@ import type {
   Aggregate,
   ConflictScope,
   CreatingScope,
+  Defined,
   FixesKey,
   IsUnion,
   Join,
   KeysText,
   Operator,
+  OrAbsent,
   RowScope,
   ScalarOfColumn,
   Scope,
@@ -373,22 +375,34 @@ type ValidateVerb<
 > = {
   [K in keyof M]: K extends Verb
     ? M[K]
-    : K extends "select"
-      ? ValidateSelect<DB, M[K], TName, Verb extends "delete" ? "returning" : "read">
-      : K extends "where"
-        ? Verb extends "create"
-          ? `✗ create takes values, onConflict and select, not 'where'`
+    : K extends "where"
+      ? Verb extends "create"
+        ? `✗ create takes values, onConflict and select, not 'where'`
+        : // A where that may be absent would write every row: written undefined, it is missing.
+          undefined extends M[K]
+          ? `✗ ${Verb} without where changes every row of '${TName}': write where: true if that is the intent`
           : Validate<M[K], RowScope<DB, TName, null, "read">, "boolean", []>
-        : [Verb, K] extends ["create", "values"]
-          ? ValidateValues<DB, M[K], TName>
-          : [Verb, K] extends ["create", "onConflict"]
-            ? ValidateConflict<DB, M[K], TName>
-            : [Verb, K] extends ["update", "set"]
-              ? WritesNoColumn<M[K]> extends true
-                ? "✗ an update writes at least one column"
-                : ValidateUpdateSet<DB, M[K], TName, RowScope<DB, TName, null, "set">>
-              : `✗ ${Verb} takes ${Verb extends "create" ? "values, onConflict and select" : Verb extends "update" ? "set, where and select" : "where and select"}, not '${K & string}'`;
+      : OrAbsent<M[K], VerbKey<DB, Exclude<M[K], undefined>, K, Verb, TName>>;
 };
+
+/** The mirror of a key of a mutation other than its verb and its where, `undefined` taken out. */
+type VerbKey<
+  DB extends GraphSchema,
+  V,
+  K,
+  Verb extends "create" | "delete" | "update",
+  TName extends string,
+> = K extends "select"
+  ? ValidateSelect<DB, V, TName, Verb extends "delete" ? "returning" : "read">
+  : [Verb, K] extends ["create", "values"]
+    ? ValidateValues<DB, V, TName>
+    : [Verb, K] extends ["create", "onConflict"]
+      ? ValidateConflict<DB, V, TName>
+      : [Verb, K] extends ["update", "set"]
+        ? WritesNoColumn<V> extends true
+          ? "✗ an update writes at least one column"
+          : ValidateUpdateSet<DB, V, TName, RowScope<DB, TName, null, "set">>
+        : `✗ ${Verb} takes ${Verb extends "create" ? "values, onConflict and select" : Verb extends "update" ? "set, where and select" : "where and select"}, not '${K & string}'`;
 
 type Mirror<DB extends GraphSchema, M> = M extends { create: infer TName extends string }
   ? TName extends TableNames<DB>
@@ -448,7 +462,11 @@ type RowsOrRow<DB extends GraphSchema, M, TName extends string, Row> = M extends
  * `set: "nothing"` met a conflict, or `where` kept the existing row as it was), a list gives a list; update and delete give a list, or one row or
  * null when their `where` fixes a key.
  */
-export type MutationResult<DB extends GraphSchema, M> = M extends { select: unknown }
+export type MutationResult<DB extends GraphSchema, M> =
+  | (M extends { select: infer Sel } ? (undefined extends Sel ? number : never) : never)
+  | ResultOfWrite<DB, Defined<M>>;
+
+type ResultOfWrite<DB extends GraphSchema, M> = M extends { select: unknown }
   ? M extends { create: infer TName extends string }
     ? M extends { values: readonly unknown[] }
       ? RowResult<DB, M, TName, "read">[]

@@ -167,18 +167,19 @@ interface SugarOperandObject {
 }
 
 /** A node: rows from a path, their fields, filter, order and page. */
+// An optional key may be written `undefined`: it is then absent.
 interface SugarNode {
-  readonly after?: readonly SugarValue[] | SugarValue;
+  readonly after?: readonly SugarValue[] | SugarValue | undefined;
   readonly from: SugarValue;
-  readonly limit?: SugarValue;
+  readonly limit?: SugarValue | undefined;
   // `string & {}`: the strengths are offered, a wrong string gets the message of the types.
-  readonly lock?: "keyShare" | "noKeyUpdate" | "share" | "update" | (string & {});
-  readonly offset?: SugarValue;
-  readonly onLocked?: "fail" | "skip" | "wait" | (string & {});
-  readonly orderBy?: readonly SugarOrder[] | SugarOrder | SugarScalar;
+  readonly lock?: "keyShare" | "noKeyUpdate" | "share" | "update" | (string & {}) | undefined;
+  readonly offset?: SugarValue | undefined;
+  readonly onLocked?: "fail" | "skip" | "wait" | (string & {}) | undefined;
+  readonly orderBy?: readonly SugarOrder[] | SugarOrder | SugarScalar | undefined;
   readonly [key: string]: SugarValue | undefined;
-  readonly select?: SugarFields;
-  readonly where?: SugarBoolean;
+  readonly select?: SugarFields | undefined;
+  readonly where?: SugarBoolean | undefined;
 }
 
 /** A sort key of an orderBy. */
@@ -191,21 +192,27 @@ interface SugarOrder {
 type SugarMutation =
   | {
       readonly create: string;
-      readonly onConflict?: {
-        readonly on?: unknown;
-        readonly set?: SugarExprs | SugarScalar;
-        readonly where?: SugarBoolean;
-      };
-      readonly select?: SugarFields;
+      readonly onConflict?:
+        | {
+            readonly on?: unknown;
+            readonly set?: SugarExprs | SugarScalar;
+            readonly where?: SugarBoolean;
+          }
+        | undefined;
+      readonly select?: SugarFields | undefined;
       readonly values: unknown;
     }
-  | { readonly delete: string; readonly select?: SugarFields; readonly where?: SugarBoolean }
   | {
-      readonly select?: SugarFields;
+      readonly delete: string;
+      readonly select?: SugarFields | undefined;
+      readonly where?: SugarBoolean | undefined;
+    }
+  | {
+      readonly select?: SugarFields | undefined;
       // A list: the rows created through a `many` relation.
       readonly set: { readonly [key: string]: SugarBoolean | SugarOperand | readonly unknown[] };
       readonly update: string;
-      readonly where?: SugarBoolean;
+      readonly where?: SugarBoolean | undefined;
     };
 
 /**

@@ -106,7 +106,9 @@ hold exactly fails the read instead of coming back wrong.
 ## Definitions, executors and dialects
 
 A definition is a value, bound to no connection: write it in a module, check it and compile it
-without a database. `connect(db, executor)` binds a database to an executor:
+without a database. An optional key written `undefined` is absent, so a definition can be composed
+with conditions (`limit: pageSize`, `where: byId ? { eq: [...] } : undefined`); the types follow:
+a `where` that may be absent fixes no key, and its params become optional. `connect(db, executor)` binds a database to an executor:
 `await app.run(definition, params)` resolves with the result, and a failure rejects with the
 library's error (`GraphCheckError`, `GraphParamError`, `GraphExecutionError`, `GraphDecodeError`).
 `app.safeRun(definition, params)` resolves with either instead, like Zod's `safeParse`, with the

@@ -7,6 +7,7 @@ import type {
   ColumnTs,
   ConflictScope,
   CreatingScope,
+  Defined,
   NodeScope,
   OrderExprAt,
   Position,
@@ -124,16 +125,37 @@ type CollectFields<Sel, S extends Scope> = {
 }[keyof Sel];
 
 type CollectNode<X extends { from: string }, S extends Scope, Id extends string> =
-  NodeScope<X, S, Id> extends Rows<infer Inner extends Scope, boolean, boolean>
-    ?
-        | (X extends { where: infer W } ? Collect<W, Inner, Boolean> : never)
-        | (X extends { select: infer Sel } ? CollectFields<Sel, Inner> : never)
-        | (X extends { after: infer A extends readonly unknown[] }
-            ? CollectAfter<A, X extends { orderBy: infer O } ? O : [], Inner>
-            : never)
-        | (X extends { limit: { param: infer N } } ? Entry<N, Count> : never)
-        | (X extends { offset: { param: infer N } } ? Entry<N, Count> : never)
+  Defined<X> extends infer D extends { from: string }
+    ? NodeScope<D, S, Id> extends Rows<infer Inner extends Scope, boolean, boolean>
+      ?
+          | Optional<X, "where", D extends { where: infer W } ? Collect<W, Inner, Boolean> : never>
+          | Optional<
+              X,
+              "select",
+              D extends { select: infer Sel } ? CollectFields<Sel, Inner> : never
+            >
+          | Optional<
+              X,
+              "after",
+              D extends { after: infer A extends readonly unknown[] }
+                ? CollectAfter<A, D extends { orderBy: infer O } ? O : [], Inner>
+                : never
+            >
+          | Optional<X, "limit", D extends { limit: { param: infer N } } ? Entry<N, Count> : never>
+          | Optional<
+              X,
+              "offset",
+              D extends { offset: { param: infer N } } ? Entry<N, Count> : never
+            >
+      : never
     : never;
+
+/** The params of a key that may be `undefined`: optional, as the key may not be written. */
+type Optional<X, K extends string, E> = X extends { [P in K]: infer V }
+  ? undefined extends V
+    ? E & { optional: true }
+    : E
+  : E;
 
 /** A param of `after` takes the type of its orderBy item; NULL when that one may be NULL. */
 type CollectAfter<A extends readonly unknown[], O, S extends Scope> = {
@@ -202,53 +224,80 @@ type CollectSet<DB extends GraphSchema, Set, T extends string, S extends Scope> 
     : never;
 }[keyof Set];
 
-type CollectMutation<DB extends GraphSchema, M> = M extends { create: infer T extends string }
-  ?
-      | (M extends { values: infer V }
-          ? CollectRow<
-              DB,
-              V extends readonly unknown[] ? V[number] : V,
-              T,
-              CreatingScope<DB, T, null, "">
-            >
-          : never)
-      | (M extends { onConflict: infer C } ? CollectConflict<DB, C, T> : never)
-      | (M extends { select: infer Sel } ? CollectFields<Sel, RowScope<DB, T, Sel, "read">> : never)
-  : M extends { update: infer T extends string }
-    ?
-        | (M extends { set: infer Set }
-            ? CollectRow<DB, Set, T, RowScope<DB, T, null, "set">>
-            : never)
-        | (M extends { where: infer W }
-            ? Collect<W, RowScope<DB, T, null, "read">, Boolean>
-            : never)
-        | (M extends { select: infer Sel }
-            ? CollectFields<Sel, RowScope<DB, T, Sel, "read">>
-            : never)
-    : M extends { delete: infer T extends string }
+type CollectMutation<DB extends GraphSchema, M> =
+  Defined<M> extends infer D
+    ? D extends { create: infer T extends string }
       ?
-          | (M extends { where: infer W }
-              ? Collect<W, RowScope<DB, T, null, "read">, Boolean>
+          | (D extends { values: infer V }
+              ? CollectRow<
+                  DB,
+                  V extends readonly unknown[] ? V[number] : V,
+                  T,
+                  CreatingScope<DB, T, null, "">
+                >
               : never)
-          | (M extends { select: infer Sel }
-              ? CollectFields<Sel, RowScope<DB, T, Sel, "returning">>
-              : never)
-      : never;
+          | Optional<
+              M,
+              "onConflict",
+              D extends { onConflict: infer C } ? CollectConflict<DB, C, T> : never
+            >
+          | Optional<
+              M,
+              "select",
+              D extends { select: infer Sel }
+                ? CollectFields<Sel, RowScope<DB, T, Sel, "read">>
+                : never
+            >
+      : D extends { update: infer T extends string }
+        ?
+            | (D extends { set: infer Set }
+                ? CollectRow<DB, Set, T, RowScope<DB, T, null, "set">>
+                : never)
+            | (D extends { where: infer W }
+                ? Collect<W, RowScope<DB, T, null, "read">, Boolean>
+                : never)
+            | Optional<
+                M,
+                "select",
+                D extends { select: infer Sel }
+                  ? CollectFields<Sel, RowScope<DB, T, Sel, "read">>
+                  : never
+              >
+        : D extends { delete: infer T extends string }
+          ?
+              | (D extends { where: infer W }
+                  ? Collect<W, RowScope<DB, T, null, "read">, Boolean>
+                  : never)
+              | Optional<
+                  M,
+                  "select",
+                  D extends { select: infer Sel }
+                    ? CollectFields<Sel, RowScope<DB, T, Sel, "returning">>
+                    : never
+                >
+          : never
+    : never;
 
 type ParamsOfEntries<E> = [E] extends [never]
   ? Record<never, never>
-  : {
-      -readonly [N in E extends { name: infer Name extends string } ? Name : never]: Extract<
-        E,
-        { name: N }
-      > extends infer Of
-        ? Of extends { scalar: infer S extends Scalar }
-          ? [Extract<Of, { list: true }>] extends [never]
-            ? EntryTs<Of, S> | (Extract<Of, { nullable: false }> extends never ? null : never)
-            : readonly EntryTs<Of, S>[]
-          : never
-        : never;
-    };
+  : Simplify<
+      {
+        -readonly [N in Exclude<Names<E>, OptionalNames<E>>]: ParamTs<Extract<E, { name: N }>>;
+      } & {
+        -readonly [N in OptionalNames<E>]?: ParamTs<Extract<E, { name: N }>>;
+      }
+    >;
+
+type Names<E> = E extends { name: infer Name extends string } ? Name : never;
+/** The params whose every position is under a key that may be absent. */
+type OptionalNames<E> = Exclude<Names<E>, Names<Exclude<E, { optional: true }>>>;
+type Simplify<T> = { [K in keyof T]: T[K] };
+
+type ParamTs<Of> = Of extends { scalar: infer S extends Scalar }
+  ? [Extract<Of, { list: true }>] extends [never]
+    ? EntryTs<Of, S> | (Extract<Of, { nullable: false }> extends never ? null : never)
+    : readonly EntryTs<Of, S>[]
+  : never;
 
 /** The TypeScript type of a param's positions: its column's (a profile), or its scalar's. */
 type EntryTs<Of, S extends Scalar> = Of extends { ts: infer T }

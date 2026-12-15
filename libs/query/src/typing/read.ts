@@ -194,7 +194,22 @@ export type AliasId<S extends { id: string }, Alias extends string> = `${S["id"]
 
 export type StringKey<T> = Extract<keyof T, string>;
 type Or<A extends boolean, B extends boolean> = A extends true ? true : B;
-export type SelectOf<X> = X extends { select: infer Sel } ? Sel : null;
+export type SelectOf<X> = X extends { select: infer Sel } ? Exclude<Sel, undefined> : null;
+
+/**
+ * A key written `undefined` is absent, as at runtime: the rest of its type is what is validated.
+ * (`limit: n` with `n: number | undefined` is a limit or none.)
+ */
+export type Defined<X> = undefined extends X[keyof X]
+  ? { [K in keyof X as [X[K]] extends [undefined] ? never : K]: Exclude<X[K], undefined> }
+  : X;
+
+/** The mirror of a key that may be `undefined`: `undefined` itself, or the mirror of the rest. */
+export type OrAbsent<V, Mirror> = [V] extends [undefined]
+  ? V
+  : undefined extends V
+    ? Mirror | undefined
+    : Mirror;
 
 export type Join<T extends readonly string[], Sep extends string = " → "> = T extends readonly [
   infer Head extends string,
@@ -283,7 +298,7 @@ type CycleRows<
 
 /** What a node's rows depend on: its `where`, and its sort keys when it is cut. */
 type Depends<X> = [
-  ...(X extends { where: infer W } ? [W] : []),
+  ...(X extends { where: infer W } ? ([W] extends [undefined] ? [] : [Exclude<W, undefined>]) : []),
   ...(X extends { limit: unknown } | { offset: unknown }
     ? X extends { orderBy: infer O extends readonly unknown[] }
       ? OrderExprs<O>
@@ -521,11 +536,13 @@ export type NodeScope<X extends { from: string }, S extends Scope, Id extends st
 // A where that fixes a whole key leaves at most one row (see fixesKey in check.ts).
 type ManyOf<X, M extends boolean, DB extends GraphSchema, Table> = M extends true
   ? X extends { where: infer W }
-    ? Table extends keyof DB["tables"]
-      ? true extends CoversKey<DB["tables"][Table]["keys"], Pinned<W>>[number]
-        ? false
+    ? undefined extends W
+      ? true
+      : Table extends keyof DB["tables"]
+        ? true extends CoversKey<DB["tables"][Table]["keys"], Pinned<W>>[number]
+          ? false
+          : true
         : true
-      : true
     : true
   : false;
 
@@ -1009,34 +1026,41 @@ type ValidateNode<
   Id extends string,
 > = E extends "field" | "rows" | "set"
   ? [Id extends T[number] ? T : [...T, Id]] extends [infer NodeTrail extends string[]]
-    ? NodeScope<X, S, Id> extends infer R
-      ? R extends Rows<infer Inner extends Scope, infer M, boolean>
-        ? [E, M] extends ["set", false]
-          ? Mismatch<R, E>
-          : NodeHints & {
-              [K in keyof X]: K extends "select"
-                ? ValidateFields<X[K], Inner>
-                : K extends "where"
-                  ? Validate<X[K], Inner, "boolean", NodeTrail>
-                  : K extends "orderBy"
-                    ? ValidateOrderBy<X[K], Inner, NodeTrail>
-                    : K extends "offset"
-                      ? ValidateOffset<X, Inner>
-                      : K extends "limit"
-                        ? ValidateBound<X[K], K>
-                        : K extends "from"
-                          ? X[K]
-                          : K extends "lock"
-                            ? ValidateLock<X[K], E>
-                            : K extends "onLocked"
-                              ? ValidateOnLocked<X>
-                              : K extends "after"
-                                ? ValidateAfter<X, Inner>
-                                : `✗ a node holds from, select, where, orderBy, after, limit, offset, lock and onLocked, not '${K & string}'`;
+    ? Defined<X> extends infer D extends { from: string }
+      ? NodeScope<D, S, Id> extends infer R
+        ? R extends Rows<infer Inner extends Scope, infer M, boolean>
+          ? [E, M] extends ["set", false]
+            ? Mismatch<R, E>
+            : NodeHints & {
+                [K in keyof X]: OrAbsent<
+                  X[K],
+                  K extends "select"
+                    ? ValidateFields<D[K & keyof D], Inner>
+                    : K extends "where"
+                      ? Validate<D[K & keyof D], Inner, "boolean", NodeTrail>
+                      : K extends "orderBy"
+                        ? ValidateOrderBy<D[K & keyof D], Inner, NodeTrail>
+                        : K extends "offset"
+                          ? ValidateOffset<D, Inner>
+                          : K extends "limit"
+                            ? ValidateBound<D[K & keyof D], K>
+                            : K extends "from"
+                              ? X[K]
+                              : K extends "lock"
+                                ? ValidateLock<D[K & keyof D], E>
+                                : K extends "onLocked"
+                                  ? ValidateOnLocked<D>
+                                  : K extends "after"
+                                    ? ValidateAfter<D, Inner>
+                                    : `✗ a node holds from, select, where, orderBy, after, limit, offset, lock and onLocked, not '${K & string}'`
+                >;
+              }
+          : {
+              [K in keyof X]: K extends "from"
+                ? ValidatePath<X["from"], S, "rows", NodeTrail>
+                : X[K];
             }
-        : {
-            [K in keyof X]: K extends "from" ? ValidatePath<X["from"], S, "rows", NodeTrail> : X[K];
-          }
+        : never
       : never
     : never
   : `✗ got a node, expected ${Expected[E]}`;

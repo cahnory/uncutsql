@@ -119,6 +119,10 @@ SQLite and PostgreSQL.
   foreign key the row holds is refused (`'author' gives its key to the updated row: write its
   foreign key 'user_id'`): its row would be shared by every updated row, and writing the key says
   which. The `set` still writes at least one column.
+- An optional key written `undefined` is absent, in the checker and in the types. A key whose type
+  may be `undefined` is validated for the rest of its type, and the result types take both cases:
+  a `where` that may be absent fixes no key, a `select` that may be absent adds `number`, and the
+  params of such a key are optional. The `where` of an update or a delete may not be absent.
 - `update` and `delete` need a `where`; `where: true` writes every row on purpose.
 - A param's type comes from its position (the column written, the other operand of a comparison,
   an arithmetic or logical operand). Two params face to face are refused; a param used with two

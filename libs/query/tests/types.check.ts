@@ -391,6 +391,35 @@ catalog.mutation({
   where: { eq: ["id", { param: "id" }] },
 });
 
+// A key written undefined is absent, as at runtime: definitions compose with conditions.
+declare const pageSize: number | undefined;
+declare const byId: boolean;
+const composed = db.query({
+  p: {
+    from: "posts",
+    limit: pageSize,
+    orderBy: undefined,
+    select: { id: "id" },
+    where: byId ? ({ eq: ["id", { param: "id" }] } as const) : undefined,
+  },
+});
+// The where may be absent: it fixes no key, and its param may be absent too.
+assertType<Equal<ResultOf<typeof composed>, { p: { id: number }[] }>>();
+assertType<Equal<ParamsOf<typeof composed>, { id?: number }>>();
+const maybeSelected = db.mutation({
+  select: byId ? ({ likes: "likes" } as const) : undefined,
+  set: { likes: { add: ["likes", 1] } },
+  update: "posts",
+  where: { eq: ["id", { param: "postId" }] },
+});
+assertType<Equal<ResultOf<typeof maybeSelected>, number | { likes: number } | null>>();
+db.mutation({
+  set: { likes: 0 },
+  update: "posts",
+  // @ts-expect-error a where that may be absent would write every row
+  where: byId ? ({ eq: ["id", { param: "postId" }] } as const) : undefined,
+});
+
 const purge = db.mutation({ delete: "comments", where: { eq: ["post_id", { param: "postId" }] } });
 assertType<Equal<ResultOf<typeof purge>, number>>();
 
