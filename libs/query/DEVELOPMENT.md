@@ -112,6 +112,13 @@ SQLite and PostgreSQL.
   their rows after the row, their foreign key filled from it. Through a `one` relation and an
   `onConflict` that keeps the existing row, a create takes an existing row by a key or creates it, in
   one statement and without a race (`ON CONFLICT` is atomic on both databases).
+- **Rows created by an update.** In the `set` of an update, the relations that take the row's key
+  (a `many` relation, a `one` relation whose foreign key is the target's) take rows as in `values`,
+  `{ values, onConflict }` included. They are created for each updated row, after the `UPDATE`,
+  their foreign key filled from the row as updated, which `..` reads. A `one` relation whose
+  foreign key the row holds is refused (`'author' gives its key to the updated row: write its
+  foreign key 'user_id'`): its row would be shared by every updated row, and writing the key says
+  which. The `set` still writes at least one column.
 - `update` and `delete` need a `where`; `where: true` writes every row on purpose.
 - A param's type comes from its position (the column written, the other operand of a comparison,
   an arithmetic or logical operand). Two params face to face are refused; a param used with two
@@ -234,7 +241,8 @@ key is the target's): they get their foreign key from the returned row, and `..`
 are `ON CONFLICT ... DO UPDATE / DO NOTHING`; `onConflict.where` is the `WHERE` of `DO UPDATE`
 (both dialects have it): the existing row is updated, and returned, only when it holds, so a create
 of one row gives `Row | null` with it, as with `"nothing"`, which it refuses (nothing to decide).
-Update and delete use `RETURNING`. The `select` of
+Update and delete use `RETURNING`; the rows an update creates are written after it, row by
+updated row, as the nested rows of a create. The `select` of
 a create or an update that reads only the written row's columns (columns, literals, params and what
 is computed from them: no relation, alias, aggregate or node) comes back with the write, compiled
 into its `RETURNING`: one statement per row written. Any other reads the written rows back by their
@@ -346,7 +354,9 @@ for runs the same way.
 
 - Several steps in one mutation, a read that feeds a write (`INSERT ... SELECT`, `$step` targets).
 - `~old` in the `select` of an update (needs PostgreSQL 18 `RETURNING old.*`).
-- Nested writes in an update.
+- Nested updates and deletes, and an update that only creates rows (no column written): the
+  rows of an update's relations are created, never changed or removed (`connect`, `disconnect` and
+  `set` of other ORMs). Writing the foreign key does `connect` and `disconnect` of a `one` relation.
 - Views. Both dialects' semantic models leave them out (`status: "unsupported"`, no column facts):
   the graph needs their columns, types and nullability from the replayed SQL first, a change of
   the dialects that the other generators would see too. Read only once they come: no key, so no

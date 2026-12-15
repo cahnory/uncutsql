@@ -317,9 +317,14 @@ class Normalizer {
     }
     if ("update" in value) {
       this.allowed(value, ["update", "set", "where", "select"], "update");
+      const set = value["set"] ?? {};
+      const { children, columns } = isRecord(set)
+        ? this.row(set, ["set"])
+        : { children: {}, columns: this.fields(set, ["set"]) };
       return {
+        children,
         kind: "update",
-        set: this.fields(value["set"] ?? {}, ["set"]),
+        set: columns,
         table: this.table(value["update"], ["update"]),
         ...where,
         ...select,

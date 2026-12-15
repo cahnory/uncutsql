@@ -130,8 +130,14 @@ export interface Create {
 }
 
 export interface Update {
+  /**
+   * The rows created through the relations of each updated row, written in `set` as in the values
+   * of a create: those that take its key only (a `many` relation, a `one` whose key is the target's).
+   */
+  readonly children: Readonly<Record<string, Nested>>;
   readonly kind: "update";
   readonly select?: Readonly<Record<string, Expr>>;
+  /** The columns written. */
   readonly set: Readonly<Record<string, Expr>>;
   readonly table: string;
   /** Required: the checker refuses a write without one (`where: true` writes every row). */

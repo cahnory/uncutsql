@@ -356,6 +356,41 @@ catalog.mutation({
   },
 });
 
+// An update creates the rows that take its key: a profile upserted, comments added.
+const renameWithProfile = catalog.mutation({
+  select: { bio: "profiles/bio", name: "name" },
+  set: {
+    name: { param: "name" },
+    profiles: {
+      onConflict: { on: ["account_id"], set: { bio: "~new/bio" } },
+      values: { bio: { param: "bio" } },
+    },
+  },
+  update: "accounts",
+  where: { eq: ["id", { param: "id" }] },
+});
+assertType<
+  Equal<ResultOf<typeof renameWithProfile>, { bio: string | null; name: string } | null>
+>();
+assertType<Equal<ParamsOf<typeof renameWithProfile>, { bio: string; id: number; name: string }>>();
+db.mutation({
+  set: {
+    comments: [{ message: { param: "message" }, user_id: "../user_id" }],
+    likes: { add: ["likes", 1] },
+  },
+  update: "posts",
+  where: { eq: ["id", { param: "postId" }] },
+});
+catalog.mutation({
+  set: {
+    // @ts-expect-error the row of 'author' gives its key to the updated row
+    author: { email: { param: "email" }, name: { param: "name" } },
+    title: { param: "title" },
+  },
+  update: "articles",
+  where: { eq: ["id", { param: "id" }] },
+});
+
 const purge = db.mutation({ delete: "comments", where: { eq: ["post_id", { param: "postId" }] } });
 assertType<Equal<ResultOf<typeof purge>, number>>();
 

@@ -202,7 +202,8 @@ type SugarMutation =
   | { readonly delete: string; readonly select?: SugarFields; readonly where?: SugarBoolean }
   | {
       readonly select?: SugarFields;
-      readonly set: SugarExprs;
+      // A list: the rows created through a `many` relation.
+      readonly set: { readonly [key: string]: SugarBoolean | SugarOperand | readonly unknown[] };
       readonly update: string;
       readonly where?: SugarBoolean;
     };

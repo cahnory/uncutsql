@@ -567,6 +567,56 @@ export const mutationCases: readonly (readonly [
     [["set.slug", "✗ 'slug' is generated, it cannot be written"]],
   ],
   [
+    {
+      set: { author: { email: { value: "a@b.c" }, first_name: { value: "A" } }, likes: 1 },
+      update: "posts",
+      where: true,
+    },
+    [
+      [
+        "set.author",
+        "✗ 'author' gives its key to the updated row: write its foreign key 'user_id'",
+      ],
+    ],
+  ],
+  [
+    { set: { author: 1, likes: 1 }, update: "posts", where: true },
+    [
+      [
+        "set.author",
+        "✗ 'author' gives its key to the updated row: write its foreign key 'user_id'",
+      ],
+    ],
+  ],
+  [
+    {
+      set: { comments: { message: { value: "m" }, user_id: 1 }, likes: 1 },
+      update: "posts",
+      where: true,
+    },
+    [["set.comments", "✗ 'comments' is a 'many' relation: it takes a list of rows"]],
+  ],
+  [
+    { set: { comments: 1, likes: 1 }, update: "posts", where: true },
+    [["set.comments", "✗ 'comments' is a 'many' relation: it takes a list of rows"]],
+  ],
+  [
+    { set: { comments: [{ message: { value: "m" } }], likes: 1 }, update: "posts", where: true },
+    [["set.comments.0.user_id", "✗ 'user_id' is NOT NULL without default"]],
+  ],
+  [
+    { set: { comments: [{ message: { value: "m" }, user_id: 1 }] }, update: "posts", where: true },
+    [["set", "✗ an update writes at least one column"]],
+  ],
+  [
+    {
+      set: { content: { value: "x" }, likes: [{ message: { value: "m" } }] },
+      update: "posts",
+      where: true,
+    },
+    [["set.likes", "✗ 'likes' is a column: it takes one value, not a list"]],
+  ],
+  [
     { delete: "posts", select: { n: { count: "comments" } }, where: true },
     [
       [

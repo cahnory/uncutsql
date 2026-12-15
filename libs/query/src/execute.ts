@@ -2,13 +2,13 @@
 // their position before they reach the database, results decoded from the JSON they come back as.
 import { Context, Data, Effect, Exit, Semaphore } from "effect";
 
-import type { Conflict, Create, CreateRow, GraphIssue, Mutation } from "./ast.ts";
+import type { Conflict, Create, CreateRow, GraphIssue, Mutation, Nested } from "./ast.ts";
 import { Checker } from "./check.ts";
 import type { ParamType, Scope } from "./check.ts";
 import { Compiler, quote, shapeOf } from "./compile.ts";
 import type { Env, Shape, Slot, Statement } from "./compile.ts";
 import type { Checked, CheckedMutation, CheckedQuery } from "./define.ts";
-import type { GraphRead, SqlDialect } from "./schema.ts";
+import type { GraphRead, GraphTable, SqlDialect } from "./schema.ts";
 
 /** The definition does not check: run is refused before anything reaches the database. */
 export class GraphCheckError extends Data.TaggedError("GraphCheckError")<{
@@ -868,6 +868,19 @@ const write = (
           `UPDATE ${c.table(mutation.table)} SET ${set.join(", ")} WHERE ${where} RETURNING *${selected(c)}`,
         );
         const returned = yield* run(statement);
+        for (const row of returned) {
+          yield* createAfter(
+            executor,
+            checked,
+            checker,
+            mutation.children,
+            checked.schema.tables[mutation.table]!,
+            scope,
+            env,
+            row,
+            params,
+          );
+        }
         return { count: returned.length, returned, rows: [] };
       }
       case "delete": {
@@ -1068,15 +1081,46 @@ const createRow = (
     if (created === undefined) {
       return undefined;
     }
-    const childEnv: Env = new Map(env).set(scope.id, { row: created });
-    for (const [name, children, relation] of nested) {
+    yield* createAfter(
+      executor,
+      checked,
+      checker,
+      row.children,
+      table,
+      scope,
+      env,
+      created,
+      params,
+    );
+    return created;
+  });
+
+/**
+ * The rows that take the key of a row just created or updated (a `many` relation, a `one` relation
+ * whose foreign key is the target's): their foreign key is filled from it, and `..` reads it.
+ */
+const createAfter = (
+  executor: GraphExecutor,
+  checked: CheckedMutation,
+  checker: Checker,
+  children: Readonly<Record<string, Nested>>,
+  table: GraphTable,
+  scope: Scope,
+  env: Env,
+  written: Row,
+  params: Readonly<Record<string, unknown>>,
+): Effect.Effect<void, GraphExecutionError> =>
+  Effect.gen(function* () {
+    const childEnv: Env = new Map(env).set(scope.id, { row: written });
+    for (const [name, nested] of Object.entries(children)) {
+      const relation = table.relations[name]!;
       if (relation.foreignKey === "local") {
         continue;
       }
       const childFilled = relation.on.map(
-        ([local, remote]) => [remote, created[local] ?? null] as const,
+        ([local, remote]) => [remote, written[local] ?? null] as const,
       );
-      for (const child of children.rows) {
+      for (const child of nested.rows) {
         yield* createRow(
           executor,
           checked,
@@ -1087,12 +1131,11 @@ const createRow = (
           childEnv,
           childFilled,
           params,
-          children.onConflict,
+          nested.onConflict,
           undefined,
         );
       }
     }
-    return created;
   });
 
 // ---------------------------------------------------------------------------

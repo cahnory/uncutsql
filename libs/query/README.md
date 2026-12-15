@@ -218,6 +218,24 @@ when it writes the same values: the row's update triggers run (a trigger that ma
 `updated_at` moves it), and PostgreSQL writes a new version of the row and locks it until the
 transaction ends. `DO NOTHING` would leave the row alone, but gives no row back.
 
+An update creates rows the same way, for each row it updates, through the relations that take its
+key; `..` reads the row as updated:
+
+```ts
+db.mutation({
+  update: "accounts",
+  set: {
+    name: { param: "name" },
+    profiles: {
+      // The profile is created, or its bio updated when the account has one.
+      values: { bio: { param: "bio" } },
+      onConflict: { on: ["account_id"], set: { bio: "~new/bio" } },
+    },
+  },
+  where: { eq: ["id", { param: "id" }] },
+});
+```
+
 With a `select`, an update or a delete whose `where` fixes a key (`eq` on each of its columns, as
 the update above) gives that row, or `null` when none matched; any other gives a list.
 

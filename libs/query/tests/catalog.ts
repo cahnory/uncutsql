@@ -269,4 +269,39 @@ export const catalogScenario = async (executor: GraphExecutor, schema: GraphSche
     }),
     { category: { id: 1 } },
   );
+
+  // An update creates the rows that take the updated row's key: the profile is upserted, articles
+  // are added, `..` reads the row as updated.
+  assert.deepEqual(
+    await write(
+      executor,
+      schema,
+      {
+        select: {
+          bio: "profiles/bio",
+          name: "name",
+          titles: { from: "articles", orderBy: [{ asc: "id" }], select: { title: "title" } },
+        },
+        set: {
+          articles: [
+            { title: { value: "Notes" } },
+            { title: { concat: ["../name", { value: "'s log" }] } },
+          ],
+          name: { value: "Ada" },
+          profiles: {
+            onConflict: { on: ["account_id"], set: { bio: "~new/bio" } },
+            values: { bio: { value: "edits" } },
+          },
+        },
+        update: "accounts",
+        where: { eq: ["email", { value: "ada@example.com" }] },
+      },
+      {},
+    ),
+    {
+      bio: "edits",
+      name: "Ada",
+      titles: [{ title: "First" }, { title: "Second" }, { title: "Notes" }, { title: "Ada's log" }],
+    },
+  );
 };

@@ -11,6 +11,7 @@ import type {
   GraphIssue,
   Location,
   Mutation,
+  Nested,
   NodeExpr,
   Query,
   ScalarFn,
@@ -1692,55 +1693,64 @@ export class Checker {
       }
     }
     for (const [name, nested] of Object.entries(row.children)) {
-      const relation = table.relations[name];
-      if (relation === undefined || !Object.hasOwn(table.relations, name)) {
-        this.issue(
-          [...at, name],
-          table.columns[name] === undefined
-            ? `unknown relation '${name}' of '${tableName}'`
-            : `'${name}' is a column: it takes one value, not ${nested.single ? "a row" : "a list"}`,
-        );
-        continue;
-      }
-      const base: Location = nested.wrapped ? [...at, name, "values"] : [...at, name];
-      if (relation.cardinality === "one" && !nested.single) {
-        this.issue(base, `'${name}' is a 'one' relation: it takes one row, not a list`);
-        continue;
-      }
-      if (relation.cardinality === "many" && nested.single) {
-        this.issue(base, `'${name}' is a 'many' relation: it takes a list of rows`);
-        continue;
-      }
-      const target = this.schema.tables[relation.table]!;
-      const first = relation.foreignKey === "local";
-      if (nested.onConflict !== undefined) {
-        const conflictAt: Location = [...at, name, "onConflict"];
-        this.checkConflict(nested.onConflict, relation.table, target, conflictAt);
-        if (
-          first &&
-          (nested.onConflict.set === "nothing" || nested.onConflict.where !== undefined)
-        ) {
-          this.issue(
-            nested.onConflict.set === "nothing" ? [...conflictAt, "set"] : [...conflictAt, "where"],
-            `'${name}' gives its key to the row it belongs to: its onConflict must give a row back, write a set without where (set: { col: "col" } keeps the existing row as it is)`,
-          );
-        }
-      }
-      const childFilled = first
-        ? new Set<string>()
-        : new Set(relation.on.map(([, remote]) => remote));
-      nested.rows.forEach((child, index) => {
-        const childScope = this.nestedScope(scope, name, relation);
-        this.checkRow(
-          child,
-          relation.table,
-          target,
-          childScope,
-          nested.single ? base : [...base, index],
-          childFilled,
-        );
-      });
+      this.checkNested(name, nested, tableName, table, scope, at);
     }
+  }
+
+  /** The rows created through the relation `name` of a row being created or updated. */
+  private checkNested(
+    name: string,
+    nested: Nested,
+    tableName: string,
+    table: GraphTable,
+    scope: Scope,
+    at: Location,
+  ) {
+    const relation = table.relations[name];
+    if (relation === undefined || !Object.hasOwn(table.relations, name)) {
+      this.issue(
+        [...at, name],
+        table.columns[name] === undefined
+          ? `unknown relation '${name}' of '${tableName}'`
+          : `'${name}' is a column: it takes one value, not ${nested.single ? "a row" : "a list"}`,
+      );
+      return;
+    }
+    const base: Location = nested.wrapped ? [...at, name, "values"] : [...at, name];
+    if (relation.cardinality === "one" && !nested.single) {
+      this.issue(base, `'${name}' is a 'one' relation: it takes one row, not a list`);
+      return;
+    }
+    if (relation.cardinality === "many" && nested.single) {
+      this.issue(base, `'${name}' is a 'many' relation: it takes a list of rows`);
+      return;
+    }
+    const target = this.schema.tables[relation.table]!;
+    const first = relation.foreignKey === "local";
+    if (nested.onConflict !== undefined) {
+      const conflictAt: Location = [...at, name, "onConflict"];
+      this.checkConflict(nested.onConflict, relation.table, target, conflictAt);
+      if (first && (nested.onConflict.set === "nothing" || nested.onConflict.where !== undefined)) {
+        this.issue(
+          nested.onConflict.set === "nothing" ? [...conflictAt, "set"] : [...conflictAt, "where"],
+          `'${name}' gives its key to the row it belongs to: its onConflict must give a row back, write a set without where (set: { col: "col" } keeps the existing row as it is)`,
+        );
+      }
+    }
+    const childFilled = first
+      ? new Set<string>()
+      : new Set(relation.on.map(([, remote]) => remote));
+    nested.rows.forEach((child, index) => {
+      const childScope = this.nestedScope(scope, name, relation);
+      this.checkRow(
+        child,
+        relation.table,
+        target,
+        childScope,
+        nested.single ? base : [...base, index],
+        childFilled,
+      );
+    });
   }
 
   private checkSetColumn(
@@ -1771,10 +1781,24 @@ export class Checker {
   private checkUpdate(mutation: Update, table: GraphTable) {
     const scope = this.rowScope(mutation.table, null, "set");
     for (const [name, expr] of Object.entries(mutation.set)) {
-      this.checkSetColumn(name, expr, mutation.table, table, scope, ["set", name]);
+      const relation = Object.hasOwn(table.relations, name) ? table.relations[name] : undefined;
+      if (relation === undefined || Object.hasOwn(table.columns, name)) {
+        this.checkSetColumn(name, expr, mutation.table, table, scope, ["set", name]);
+      } else {
+        this.issue(["set", name], updateRelation(name, relation));
+      }
     }
     if (Object.keys(mutation.set).length === 0) {
       this.issue(["set"], "an update writes at least one column");
+    } else {
+      for (const [name, nested] of Object.entries(mutation.children)) {
+        const relation = Object.hasOwn(table.relations, name) ? table.relations[name] : undefined;
+        if (relation?.foreignKey === "local") {
+          this.issue(["set", name], updateRelation(name, relation));
+        } else {
+          this.checkNested(name, nested, mutation.table, table, scope, ["set"]);
+        }
+      }
     }
     this.checkWhere(mutation);
     this.checkSelectAfterWrite(mutation);
@@ -1808,6 +1832,17 @@ const AFTER_ITEM = "an after item is a literal or a param: the sort key of the l
 const AFTER_NULL = "the sort key is never NULL: its after value cannot be null";
 
 /** A `one` relation given a value: it takes its foreign key's columns, or the row to create. */
+/**
+ * A relation in the `set` of an update: the rows that take the updated row's key are created
+ * through it; the row a `one` relation refers to is not, its foreign key is written instead.
+ */
+const updateRelation = (name: string, relation: GraphRelation) =>
+  relation.foreignKey === "local"
+    ? `'${name}' gives its key to the updated row: write its foreign key ${relation.on.map(([local]) => `'${local}'`).join(", ")}`
+    : relation.cardinality === "one"
+      ? `'${name}' is a 'one' relation: it takes the row to create`
+      : `'${name}' is a 'many' relation: it takes a list of rows`;
+
 const oneRelation = (name: string, relation: GraphRelation) =>
   relation.foreignKey === "local"
     ? `'${name}' is a 'one' relation: write its foreign key ${relation.on.map(([local]) => `'${local}'`).join(", ")}, or the row to create`

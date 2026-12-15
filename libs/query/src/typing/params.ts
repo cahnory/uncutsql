@@ -217,7 +217,7 @@ type CollectMutation<DB extends GraphSchema, M> = M extends { create: infer T ex
   : M extends { update: infer T extends string }
     ?
         | (M extends { set: infer Set }
-            ? CollectSet<DB, Set, T, RowScope<DB, T, null, "set">>
+            ? CollectRow<DB, Set, T, RowScope<DB, T, null, "set">>
             : never)
         | (M extends { where: infer W }
             ? Collect<W, RowScope<DB, T, null, "read">, Boolean>

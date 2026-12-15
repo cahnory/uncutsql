@@ -249,6 +249,57 @@ type ValidateSet<
     }
   : never;
 
+/** The message of a relation of an update's `set` that creates no row through it. */
+type UpdateRelationText<K extends string, R extends Relation> = R["foreignKey"] extends "local"
+  ? `✗ '${K}' gives its key to the updated row: write its foreign key ${ForeignKeys<R>}`
+  : R["cardinality"] extends "one"
+    ? `✗ '${K}' is a 'one' relation: it takes the row to create`
+    : `✗ '${K}' is a 'many' relation: it takes a list of rows`;
+
+/**
+ * The `set` of an update: its columns, and the rows created through the relations that take the
+ * updated row's key (`..` reads the updated row).
+ */
+type ValidateUpdateSet<
+  DB extends GraphSchema,
+  Set,
+  TName extends string,
+  S extends Scope,
+> = Tables<DB>[TName] extends infer T extends Table
+  ? {
+      [K in keyof Set]: K extends StringKey<T["columns"]>
+        ? IsNested<Set[K]> extends true
+          ? `✗ '${K}' is a column: it takes one value, not ${Set[K] extends readonly unknown[] ? "a list" : "a row"}`
+          : T["columns"][K]["update"] extends false
+            ? `✗ '${K}' is generated, it cannot be written`
+            : ValidateWrite<Set[K], S, K, T["columns"][K]>
+        : K extends StringKey<T["relations"]>
+          ? T["relations"][K] extends infer R extends Relation
+            ? R["foreignKey"] extends "local"
+              ? UpdateRelationText<K, R>
+              : IsNested<Set[K]> extends false
+                ? UpdateRelationText<K, R>
+                : IsWrapper<Set[K]> extends true
+                  ? {
+                      [W in keyof Set[K]]: W extends "values"
+                        ? ValidateNestedRows<DB, Set[K][W], K, R, S>
+                        : ValidateNestedConflict<DB, Set[K][W], K, R>;
+                    }
+                  : ValidateNestedRows<DB, Set[K], K, R, S>
+            : never
+          : IsNested<Set[K]> extends true
+            ? `✗ unknown relation '${K & string}' of '${TName}'`
+            : `✗ unknown column '${K & string}' of '${TName}'`;
+    }
+  : never;
+
+/** Whether a `set` writes no column: it is empty, or each of its keys creates rows. */
+type WritesNoColumn<Set> = [keyof Set] extends [never]
+  ? true
+  : false extends { [K in keyof Set]: IsNested<Set[K]> }[keyof Set]
+    ? false
+    : true;
+
 type KeyMatches<Keys, On extends readonly string[]> = {
   [I in keyof Keys]: Keys[I] extends readonly string[]
     ? Keys[I]["length"] extends On["length"]
@@ -333,9 +384,9 @@ type ValidateVerb<
           : [Verb, K] extends ["create", "onConflict"]
             ? ValidateConflict<DB, M[K], TName>
             : [Verb, K] extends ["update", "set"]
-              ? keyof M[K] extends never
+              ? WritesNoColumn<M[K]> extends true
                 ? "✗ an update writes at least one column"
-                : ValidateSet<DB, M[K], TName, RowScope<DB, TName, null, "set">>
+                : ValidateUpdateSet<DB, M[K], TName, RowScope<DB, TName, null, "set">>
               : `✗ ${Verb} takes ${Verb extends "create" ? "values, onConflict and select" : Verb extends "update" ? "set, where and select" : "where and select"}, not '${K & string}'`;
 };
 
