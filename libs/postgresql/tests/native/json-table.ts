@@ -159,6 +159,11 @@ const refused: readonly (readonly [sql: string, code: string, message: string])[
     "can only specify a constant, non-aggregate function, or operator expression for DEFAULT",
   ),
   refusedInView(
+    table("a int PATH '$' DEFAULT coalesce(1, 2) ON EMPTY"),
+    "42804",
+    "can only specify a constant, non-aggregate function, or operator expression for DEFAULT",
+  ),
+  refusedInView(
     table("a int PATH '$' DEFAULT sum(1) ON EMPTY"),
     "42803",
     "aggregate functions are not allowed in functions in FROM",

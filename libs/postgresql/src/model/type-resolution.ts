@@ -276,7 +276,22 @@ export const textual = (type: Typed, withJson: boolean): boolean | undefined => 
 export const typeLabel = (type: DataType): string => showTy(tyOf(type));
 
 /**
- * The refusal of `CAST(value AS to)` when PostgreSQL has no such cast: `cannot cast type X to Y`
+ * Whether an explicit cast between two types of the catalog is a call of a cast function (a
+ * `FuncExpr`), as opposed to no node, a relabel, a conversion through the text forms or an
+ * element-wise array cast. `undefined` for a type the dialect does not know.
+ */
+export const castIsFunction = (from: DataType, to: DataType): boolean | undefined => {
+  const [source, target] = [tyOf(from), tyOf(to)];
+  if (!certain(source) || !certain(target)) {
+    return undefined;
+  }
+  return builtinCasts().some(
+    (cast) => cast.source === source && cast.target === target && cast.method === "function",
+  );
+};
+
+/**
+ * The refusal of `CAST(value AS to)` when PostgreSQL has no such cast:`cannot cast type X to Y`
  * (42846). Only types of the catalog are checked; a bare string literal always casts.
  */
 export const castRefusal = (from: Typed, to: DataType): Refusal | undefined => {

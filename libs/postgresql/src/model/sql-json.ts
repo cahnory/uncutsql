@@ -3,7 +3,6 @@
 // not know is never refused.
 import { Result } from "effect";
 
-import { subqueryTags } from "../codecs/expression/types.ts";
 import type {
   Expression,
   JsonBehavior,
@@ -12,11 +11,13 @@ import type {
   JsonValue,
 } from "../codecs/expression/types.ts";
 import type { JsonTable, JsonTableColumn, Query } from "../codecs/query/types.ts";
+import { isRegclass } from "../codecs/type-name.ts";
 import type { TypeName } from "../codecs/type-name.ts";
+import { builtinAggregateNames, builtinSetReturningNames } from "./builtin-functions.ts";
 import { toDataType } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
 import { jsonTableLeaves } from "./json-table.ts";
-import { castRefusal, textual, typeLabel } from "./type-resolution.ts";
+import { castIsFunction, castRefusal, textual, typeLabel } from "./type-resolution.ts";
 import type { Typed } from "./type-resolution.ts";
 
 /** What the typing of an expression lends to the SQL/JSON forms. */
@@ -65,9 +66,10 @@ export const jsonColumnNames: Readonly<Record<string, string | undefined>> = {
   JsonValueCall: "json_value",
 };
 
-const holdsVariable = (value: unknown): boolean => {
+/** Whether a column of the row appears anywhere under `value`. */
+const holdsColumn = (value: unknown): boolean => {
   if (Array.isArray(value)) {
-    return value.some(holdsVariable);
+    return value.some(holdsColumn);
   }
   if (typeof value !== "object" || value === null) {
     return false;
@@ -76,13 +78,33 @@ const holdsVariable = (value: unknown): boolean => {
   return (
     tag === "ColumnReference" ||
     tag === "WholeRowReference" ||
-    tag === "JsonArrayAggCall" ||
-    tag === "JsonObjectAggCall" ||
-    (typeof tag === "string" && subqueryTags.has(tag)) ||
-    ((value as { readonly over?: unknown }).over !== undefined && tag === "FunctionCall") ||
-    Object.values(value).some(holdsVariable)
+    Object.values(value).some(holdsColumn)
   );
 };
+
+/** The nodes PostgreSQL lowers to a `Const`, an `OpExpr` or a `FuncExpr` whatever their operands. */
+const plainTags: ReadonlySet<string> = new Set([
+  "AtLocal",
+  "AtTimeZone",
+  "BinaryExpression",
+  "BitStringLiteral",
+  "BooleanLiteral",
+  "CollationFor",
+  "ExtractCall",
+  "NormalizeCall",
+  "NormalizedExpression",
+  "NullLiteral",
+  "NumericLiteral",
+  "OverlapsExpression",
+  "OverlayCall",
+  "PatternExpression",
+  "PositionCall",
+  "StringLiteral",
+  "SubstringCall",
+  "TrimCall",
+  "TypedLiteral",
+  "UnaryExpression",
+]);
 
 /** The behaviors a function takes (`transformJsonBehavior`). */
 const allowedBehaviors = {
@@ -150,6 +172,42 @@ const jsonChecks = (typing: JsonTyping) => {
     return target ?? json;
   };
 
+  /**
+   * Whether the top node of a `DEFAULT` is one PostgreSQL lowers to a `Const`, a non-aggregate
+   * `FuncExpr` or an `OpExpr` (`transformJsonBehavior`).
+   */
+  const behaviorNode = (value: Expression): boolean => {
+    switch (value._tag) {
+      case "CastExpression": {
+        if (value.expression._tag === "StringLiteral" || value.expression._tag === "NullLiteral") {
+          return true;
+        }
+        const target = isRegclass(value.type) ? undefined : toDataType(value.type);
+        const source = typeOf(value.expression);
+        if (target === undefined || !Result.isSuccess(target) || source === undefined) {
+          return true;
+        }
+        // A cast function is a `FuncExpr`; PostgreSQL looks through any other cast to its operand.
+        return castIsFunction(source, target.success) === false
+          ? behaviorNode(value.expression)
+          : true;
+      }
+      case "FunctionCall": {
+        const catalog = value.schema === undefined || value.schema === "pg_catalog";
+        return (
+          value.over === undefined &&
+          value.window === undefined &&
+          value.filter === undefined &&
+          value.withinGroup === undefined &&
+          !(catalog && builtinAggregateNames().has(value.name))
+        );
+      }
+      default: {
+        return plainTags.has(value._tag);
+      }
+    }
+  };
+
   /** `column` is the `JSON_TABLE` column the behavior is of. */
   const checkBehavior = (
     tag: keyof typeof allowedBehaviors,
@@ -165,10 +223,19 @@ const jsonChecks = (typing: JsonTyping) => {
     if (!allowed.includes(behavior.kind)) {
       refuse(`invalid ON ${on} behavior${column === undefined ? "" : ` for column "${column}"`}`);
     } else if (behavior.kind === "DEFAULT") {
-      if (holdsVariable(behavior.value)) {
+      const top = behaviorNode(behavior.value);
+      if (!top) {
         refuse(
           "can only specify a constant, non-aggregate function, or operator expression for DEFAULT",
         );
+      } else if (holdsColumn(behavior.value)) {
+        refuse("DEFAULT expression must not contain column references");
+      } else if (
+        behavior.value._tag === "FunctionCall" &&
+        (behavior.value.schema === undefined || behavior.value.schema === "pg_catalog") &&
+        builtinSetReturningNames.has(behavior.value.name)
+      ) {
+        refuse("DEFAULT expression must not return a set");
       } else if (target !== undefined) {
         const refusal = castRefusal(typeOf(behavior.value), target);
         if (refusal !== undefined) {

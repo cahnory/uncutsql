@@ -147,6 +147,13 @@ const lists: readonly (readonly string[])[] = [
     "json_value(j, '$.a' PASSING 1 AS x, 2 AS y RETURNING int)",
     "json_value(j, '$.a' PASSING 1 AS select)",
     "json_value(j, '$.a' DEFAULT 1 + 1 ON ERROR)",
+    "json_value(j, '$.a' RETURNING int DEFAULT '1'::int ON EMPTY)",
+    "json_value(j, '$.a' RETURNING int DEFAULT -1 ON EMPTY)",
+    "json_value(j, '$.a' RETURNING int DEFAULT abs(-1) ON EMPTY)",
+    "json_value(j, '$.a' RETURNING bigint DEFAULT 1::bigint ON EMPTY)",
+    "json_value(j, '$.a' DEFAULT now()::text ON EMPTY)",
+    "json_value(j, '$.a' DEFAULT '{1}'::int[]::bigint[] ON EMPTY)",
+    "json_value(j, '$.a' RETURNING int DEFAULT coalesce(1, 2)::int8 ON EMPTY)",
   ],
   [
     "json_query(j, '$.a')",
@@ -262,6 +269,51 @@ const refused: readonly (readonly [sql: string, code: string, message: string])[
   refusedInView("json_value(j, '$.a' TRUE ON ERROR)", "42601", "invalid ON ERROR behavior"),
   refusedInView(
     "json_value(j, '$.a' DEFAULT i ON EMPTY)",
+    "42804",
+    "can only specify a constant, non-aggregate function, or operator expression for DEFAULT",
+  ),
+  refusedInView(
+    "json_value(j, '$.a' DEFAULT count(*) ON EMPTY)",
+    "42804",
+    "can only specify a constant, non-aggregate function, or operator expression for DEFAULT",
+  ),
+  refusedInView(
+    "json_query(j, '$.a' DEFAULT sum(1) ON ERROR)",
+    "42804",
+    "can only specify a constant, non-aggregate function, or operator expression for DEFAULT",
+  ),
+  refusedInView(
+    "json_value(j, '$.a' DEFAULT coalesce(1, 2) ON EMPTY)",
+    "42804",
+    "can only specify a constant, non-aggregate function, or operator expression for DEFAULT",
+  ),
+  refusedInView(
+    "json_value(j, '$.a' DEFAULT 1 + i ON EMPTY)",
+    "42804",
+    "DEFAULT expression must not contain column references",
+  ),
+  refusedInView(
+    "json_value(j, '$.a' DEFAULT CASE WHEN true THEN 1 END ON EMPTY)",
+    "42804",
+    "can only specify a constant, non-aggregate function, or operator expression for DEFAULT",
+  ),
+  refusedInView(
+    "json_value(j, '$.a' DEFAULT ARRAY[1] ON EMPTY)",
+    "42804",
+    "can only specify a constant, non-aggregate function, or operator expression for DEFAULT",
+  ),
+  refusedInView(
+    "json_value(j, '$.a' DEFAULT generate_series(1, 2) ON EMPTY)",
+    "42804",
+    "DEFAULT expression must not return a set",
+  ),
+  refusedInView(
+    "json_value(j, '$.a' DEFAULT coalesce(1, 2)::text ON EMPTY)",
+    "42804",
+    "can only specify a constant, non-aggregate function, or operator expression for DEFAULT",
+  ),
+  refusedInView(
+    "json_value(j, '$.a' DEFAULT ARRAY[1]::bigint[] ON EMPTY)",
     "42804",
     "can only specify a constant, non-aggregate function, or operator expression for DEFAULT",
   ),
