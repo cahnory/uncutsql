@@ -173,6 +173,17 @@ const isPrimary = (node: Expression): boolean => {
     case "CollationFor":
     case "ExtractCall":
     case "GroupingCall":
+    case "JsonArrayAggCall":
+    case "JsonArrayCall":
+    case "JsonArraySubquery":
+    case "JsonExistsCall":
+    case "JsonObjectAggCall":
+    case "JsonObjectCall":
+    case "JsonParseCall":
+    case "JsonQueryCall":
+    case "JsonScalarCall":
+    case "JsonSerializeCall":
+    case "JsonValueCall":
     case "OverlayCall":
     case "PositionCall":
     case "SubstringCall":

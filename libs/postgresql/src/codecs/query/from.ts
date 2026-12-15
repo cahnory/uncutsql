@@ -58,6 +58,7 @@ export const functionItemName = ({ alias, functions }: TableFunction): string =>
 
 const words = {
   as: keyword("AS"),
+  formatJson: phrase("FORMAT JSON"),
   join: keyword("JOIN"),
   lateral: keyword("LATERAL"),
   natural: keyword("NATURAL"),
@@ -140,7 +141,10 @@ const decodeAlias = (names: PostgresNames, state: Reader): Effect.Effect<Alias, 
     const alias =
       (yield* take(state, words.as)) !== undefined
         ? yield* need(state, names.columnId)
-        : (yield* take(state, names.columnId))?.value;
+        : // `FORMAT JSON` ends the query of `JSON_ARRAY(query FORMAT JSON)`: it is no alias.
+          (yield* peek(state, words.formatJson))
+          ? undefined
+          : (yield* take(state, names.columnId))?.value;
     if (alias === undefined) {
       return {};
     }

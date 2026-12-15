@@ -70,14 +70,14 @@ export const callPlacementProblem = (node: unknown): string | undefined => {
     }
   };
 
-  const call = (value: Record<string, unknown>, place: Place) => {
+  const call = (value: Record<string, unknown>, place: Place, aggregateNode = false) => {
     const name = value["name"] as string;
     const schema = value["schema"] as string | undefined;
     const catalog = schema === undefined || schema === "pg_catalog";
     const over = value["over"] as WindowDefinition | undefined;
     const named = value["window"] as string | undefined;
     const windowed = over !== undefined || named !== undefined;
-    const aggregate = catalog && builtinAggregateNames().has(name);
+    const aggregate = aggregateNode || (catalog && builtinAggregateNames().has(name));
     const window = catalog && builtinWindowNames().has(name);
     const plain = catalog && builtinPlainNames().has(name);
     const ordered = catalog && orderedSetAggregates.has(name);
@@ -247,6 +247,23 @@ export const callPlacementProblem = (node: unknown): string | undefined => {
       }
       case "FunctionCall": {
         call(value, place);
+        return;
+      }
+      case "JsonArrayAggCall":
+      case "JsonObjectAggCall": {
+        // The SQL/JSON aggregates are aggregate calls whose operands are the entry and the sort.
+        const entry = value["entry"] as
+          | { readonly key: unknown; readonly value: unknown }
+          | undefined;
+        call(
+          {
+            ...value,
+            arguments: entry === undefined ? [value["value"]] : [entry.key, entry.value],
+            name: value["_tag"] === "JsonArrayAggCall" ? "json_arrayagg" : "json_objectagg",
+          },
+          place,
+          true,
+        );
         return;
       }
       case "GroupingCall": {

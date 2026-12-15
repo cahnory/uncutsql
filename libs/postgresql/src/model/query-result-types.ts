@@ -34,6 +34,7 @@ import { extensionFunctions, extensionType } from "./extensions/catalog.ts";
 import { argumentsOf, isProperties } from "./functions.ts";
 import { defaultNamespace, relationIdentity } from "./identity.ts";
 import { specialCall } from "./special-calls.ts";
+import { checkIsJson, jsonColumnNames, jsonTags, jsonType } from "./sql-json.ts";
 import {
   castRefusal,
   catalogOutputs,
@@ -261,7 +262,12 @@ export const figure = (
     }
     default: {
       const lowered = specialCall(expression);
-      return lowered === undefined ? [undefined, 0] : [lowered.name, 2];
+      const written = jsonColumnNames[expression._tag];
+      return written !== undefined
+        ? [written, 2]
+        : lowered === undefined
+          ? [undefined, 0]
+          : [lowered.name, 2];
     }
   }
 };
@@ -844,7 +850,19 @@ const resultRules = (
       case "GroupingCall": {
         return named("integer");
       }
+      case "IsJsonExpression": {
+        checkIsJson(typeOf(expression.expression, env), problem);
+        return boolean;
+      }
       default: {
+        if (jsonTags.has(expression._tag)) {
+          return jsonType(expression, {
+            columns: (query) =>
+              outputColumns(query as unknown as Record_, env)?.map(([, type]) => type),
+            problem,
+            typeOf: (inner) => typeOf(inner, env),
+          });
+        }
         // The special-syntax forms are calls of the catalog function PostgreSQL makes of them, in
         // `pg_catalog` whatever the schemas on the path.
         const lowered = specialCall(expression);

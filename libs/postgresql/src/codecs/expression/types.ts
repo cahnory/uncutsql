@@ -495,6 +495,183 @@ export interface QuantifiedSubquery {
   readonly schema?: string;
 }
 
+export const jsonEncodings = Object.freeze(["UTF8", "UTF16", "UTF32"] as const);
+
+/** `FORMAT JSON [ENCODING encoding]`; the encoding is only for `bytea` values. */
+export interface JsonFormat {
+  readonly encoding?: (typeof jsonEncodings)[number];
+}
+
+/** `expression [FORMAT JSON [ENCODING …]]`: a value of a SQL/JSON constructor or query function. */
+export interface JsonValue {
+  readonly expression: Expression;
+  readonly format?: JsonFormat;
+}
+
+/** `RETURNING type [FORMAT JSON [ENCODING …]]`. */
+export interface JsonReturning {
+  readonly format?: JsonFormat;
+  readonly type: TypeName;
+}
+
+/** `key VALUE value` or `key : value`, written `key VALUE value`. */
+export interface JsonKeyValue {
+  readonly key: Expression;
+  readonly value: JsonValue;
+}
+
+/** `NULL ON NULL` or `ABSENT ON NULL`. */
+export type JsonNullHandling = "ABSENT" | "NULL";
+
+/**
+ * `JSON_OBJECT([entry, …] [NULL | ABSENT ON NULL] [WITH | WITHOUT UNIQUE KEYS] [RETURNING …])`.
+ * `uniqueKeys` is true for `WITH UNIQUE KEYS` and false for `WITHOUT UNIQUE KEYS`. The clauses
+ * need at least one entry; the call of the function `json_object(text[])` is a `FunctionCall`.
+ */
+export interface JsonObjectCall {
+  readonly _tag: "JsonObjectCall";
+  readonly entries: readonly JsonKeyValue[];
+  readonly nullHandling?: JsonNullHandling;
+  readonly returning?: JsonReturning;
+  readonly uniqueKeys?: boolean;
+}
+
+/** `JSON_ARRAY([value, …] [NULL | ABSENT ON NULL] [RETURNING …])`. */
+export interface JsonArrayCall {
+  readonly _tag: "JsonArrayCall";
+  readonly elements: readonly JsonValue[];
+  readonly nullHandling?: JsonNullHandling;
+  readonly returning?: JsonReturning;
+}
+
+/** `JSON_ARRAY(query [FORMAT JSON [ENCODING …]] [RETURNING …])`, the query of one column. */
+export interface JsonArraySubquery {
+  readonly _tag: "JsonArraySubquery";
+  readonly format?: JsonFormat;
+  readonly query: Query;
+  readonly returning?: JsonReturning;
+}
+
+/** `JSON_OBJECTAGG(entry [NULL | ABSENT ON NULL] [WITH | WITHOUT UNIQUE KEYS] [RETURNING …])`, then the aggregate clauses. */
+export interface JsonObjectAggCall {
+  readonly _tag: "JsonObjectAggCall";
+  readonly entry: JsonKeyValue;
+  readonly filter?: Expression;
+  readonly nullHandling?: JsonNullHandling;
+  readonly over?: WindowDefinition;
+  readonly returning?: JsonReturning;
+  readonly uniqueKeys?: boolean;
+  readonly window?: string;
+}
+
+/** `JSON_ARRAYAGG(value [ORDER BY …] [NULL | ABSENT ON NULL] [RETURNING …])`, then the aggregate clauses. */
+export interface JsonArrayAggCall {
+  readonly _tag: "JsonArrayAggCall";
+  readonly filter?: Expression;
+  readonly nullHandling?: JsonNullHandling;
+  readonly orderBy?: readonly OrderTerm[];
+  readonly over?: WindowDefinition;
+  readonly returning?: JsonReturning;
+  readonly value: JsonValue;
+  readonly window?: string;
+}
+
+/** `JSON(value [WITH | WITHOUT UNIQUE KEYS])`. */
+export interface JsonParseCall {
+  readonly _tag: "JsonParseCall";
+  readonly uniqueKeys?: boolean;
+  readonly value: JsonValue;
+}
+
+/** `JSON_SCALAR(expression)`. */
+export interface JsonScalarCall {
+  readonly _tag: "JsonScalarCall";
+  readonly expression: Expression;
+}
+
+/** `JSON_SERIALIZE(value [RETURNING …])`. */
+export interface JsonSerializeCall {
+  readonly _tag: "JsonSerializeCall";
+  readonly returning?: JsonReturning;
+  readonly value: JsonValue;
+}
+
+/** `expr IS [NOT] JSON [VALUE | ARRAY | OBJECT | SCALAR] [WITH | WITHOUT UNIQUE KEYS]`. */
+export interface IsJsonExpression {
+  readonly _tag: "IsJsonExpression";
+  readonly expression: Expression;
+  /** `JSON` alone, or the written kind; `VALUE` is kept as written. */
+  readonly kind?: "ARRAY" | "OBJECT" | "SCALAR" | "VALUE";
+  readonly negated: boolean;
+  readonly uniqueKeys?: boolean;
+}
+
+/**
+ * An `ON EMPTY` or `ON ERROR` behavior. `EMPTY` alone is `EMPTY ARRAY`. Which behaviors a function
+ * takes is checked when the call is typed.
+ */
+export type JsonBehavior =
+  | { readonly kind: "DEFAULT"; readonly value: Expression }
+  | {
+      readonly kind:
+        | "EMPTY ARRAY"
+        | "EMPTY OBJECT"
+        | "ERROR"
+        | "FALSE"
+        | "NULL"
+        | "TRUE"
+        | "UNKNOWN";
+    };
+
+/** `value AS name` of a `PASSING` clause. */
+export interface JsonPassing {
+  readonly name: string;
+  readonly value: JsonValue;
+}
+
+/** `JSON_EXISTS(context, path [PASSING …] [behavior ON ERROR])`. */
+export interface JsonExistsCall {
+  readonly _tag: "JsonExistsCall";
+  readonly context: JsonValue;
+  readonly onError?: JsonBehavior;
+  readonly passing?: readonly JsonPassing[];
+  readonly path: Expression;
+}
+
+/** `JSON_VALUE(context, path [PASSING …] [RETURNING type] [behavior ON EMPTY] [behavior ON ERROR])`. */
+export interface JsonValueCall {
+  readonly _tag: "JsonValueCall";
+  readonly context: JsonValue;
+  readonly onEmpty?: JsonBehavior;
+  readonly onError?: JsonBehavior;
+  readonly passing?: readonly JsonPassing[];
+  readonly path: Expression;
+  readonly returning?: JsonReturning;
+}
+
+export const jsonWrappers = Object.freeze([
+  "WITH",
+  "WITH CONDITIONAL",
+  "WITH UNCONDITIONAL",
+  "WITHOUT",
+] as const);
+
+/**
+ * `JSON_QUERY(context, path [PASSING …] [RETURNING …] [wrapper WRAPPER] [KEEP | OMIT QUOTES] [behavior ON EMPTY] [behavior ON ERROR])`.
+ * The noise words `ARRAY` of a wrapper and `ON SCALAR STRING` of the quotes are not kept.
+ */
+export interface JsonQueryCall {
+  readonly _tag: "JsonQueryCall";
+  readonly context: JsonValue;
+  readonly onEmpty?: JsonBehavior;
+  readonly onError?: JsonBehavior;
+  readonly passing?: readonly JsonPassing[];
+  readonly path: Expression;
+  readonly quotes?: "KEEP" | "OMIT";
+  readonly returning?: JsonReturning;
+  readonly wrapper?: (typeof jsonWrappers)[number];
+}
+
 /**
  * The tags of the nodes that read a query. PostgreSQL accepts them in view queries only: CHECK,
  * DEFAULT, generated columns and index expressions and predicates reject them.
@@ -503,6 +680,7 @@ export const subqueryTags: ReadonlySet<string> = new Set([
   "ArraySubquery",
   "ExistsExpression",
   "InSubquery",
+  "JsonArraySubquery",
   "QuantifiedSubquery",
   "ScalarSubquery",
 ]);
@@ -533,6 +711,18 @@ export type Expression =
   | InExpression
   | InSubquery
   | IsExpression
+  | IsJsonExpression
+  | JsonArrayAggCall
+  | JsonArrayCall
+  | JsonArraySubquery
+  | JsonExistsCall
+  | JsonObjectAggCall
+  | JsonObjectCall
+  | JsonParseCall
+  | JsonQueryCall
+  | JsonScalarCall
+  | JsonSerializeCall
+  | JsonValueCall
   | LogicalExpression
   | MergeActionCall
   | NormalizedExpression

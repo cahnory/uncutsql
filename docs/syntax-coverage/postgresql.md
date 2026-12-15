@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **51.2%**. Of 1856 forms, 944 are covered, 17 partial and 895 missing; 1795 of 3989 probes parse.
+Coverage: **52.7%**. Of 1856 forms, 973 are covered, 17 partial and 866 missing; 1901 of 3989 probes parse.
 
-Modelled: **50.5%**. Of 3989 probes, 1773 are modelled, 0 refused by design, 4 not modelled yet, 18 blocked by setup and 0 defects; 2194 do not parse.
+Modelled: **52.1%**. Of 3989 probes, 1879 are modelled, 0 refused by design, 4 not modelled yet, 18 blocked by setup and 0 defects; 2088 do not parse.
 
 Rejection probes: the dialect refuses 74 of 74.
 
@@ -112,9 +112,9 @@ Model defects: none.
 | [JSON operators](#json-operators) | 100.0% | 14 | 14 | 0 | 0 | 19 / 19 | 100.0% | 19 / 19 | 0 | 0 | 0 | 0 |
 | [Array and range operators](#array-and-range-operators) | 100.0% | 17 | 17 | 0 | 0 | 24 / 24 | 100.0% | 24 / 24 | 0 | 0 | 0 | 0 |
 | [XML functions and predicates](#xml-functions-and-predicates) | 10.5% | 19 | 2 | 0 | 17 | 3 / 42 | 10.5% | 3 / 42 | 0 | 0 | 0 | 0 |
-| [SQL/JSON](#sqljson) | 0.0% | 37 | 0 | 0 | 37 | 0 / 139 | 0.0% | 0 / 139 | 0 | 0 | 0 | 0 |
+| [SQL/JSON](#sqljson) | 78.4% | 37 | 29 | 0 | 8 | 106 / 139 | 78.4% | 106 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 100.0% | 122 | 122 | 0 | 0 | 160 / 160 | 100.0% | 160 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 51.2% | 1856 | 944 | 17 | 895 | 1795 / 3989 | 50.5% | 1773 / 3989 | 0 | 4 | 18 | 0 |
+| **All** | 52.7% | 1856 | 973 | 17 | 866 | 1901 / 3989 | 52.1% | 1879 / 3989 | 0 | 4 | 18 | 0 |
 
 ## CREATE TABLE
 
@@ -4694,35 +4694,35 @@ Model defects: none.
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [IS JSON](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-SQLJSON-MISC) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [IS NOT JSON](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-SQLJSON-MISC) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [IS JSON ARRAY](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-SQLJSON-MISC) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [IS JSON OBJECT](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-SQLJSON-MISC) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [IS JSON SCALAR](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-SQLJSON-MISC) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [IS JSON … WITH UNIQUE KEYS](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-SQLJSON-MISC) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [IS JSON … WITHOUT UNIQUE KEYS](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-SQLJSON-MISC) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [JSON(…)](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-JSON-CREATION-TABLE) | missing | 0 / 5 | not modelled | 0 / 5 |
-| [JSON_SCALAR](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-JSON-CREATION-TABLE) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [JSON_SERIALIZE](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-JSON-CREATION-TABLE) | missing | 0 / 5 | not modelled | 0 / 5 |
-| [JSON_OBJECT … VALUE / :](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-JSON-CREATION-TABLE) | missing | 0 / 5 | not modelled | 0 / 5 |
-| [JSON_OBJECT … NULL / ABSENT ON NULL](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-JSON-CREATION-TABLE) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [JSON_OBJECT … WITH / WITHOUT UNIQUE KEYS](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-JSON-CREATION-TABLE) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [JSON_OBJECT … RETURNING](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-JSON-CREATION-TABLE) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [JSON_ARRAY(value, …)](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-JSON-CREATION-TABLE) | missing | 0 / 6 | not modelled | 0 / 6 |
-| [JSON_ARRAY(query)](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-JSON-CREATION-TABLE) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [JSON_OBJECTAGG](https://www.postgresql.org/docs/18/functions-aggregate.html#FUNCTIONS-AGGREGATE-TABLE) | missing | 0 / 7 | not modelled | 0 / 7 |
-| [JSON_ARRAYAGG](https://www.postgresql.org/docs/18/functions-aggregate.html#FUNCTIONS-AGGREGATE-TABLE) | missing | 0 / 6 | not modelled | 0 / 6 |
-| [JSON_EXISTS](https://www.postgresql.org/docs/18/functions-json.html#SQLJSON-QUERY-FUNCTIONS) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [JSON_EXISTS … ON ERROR](https://www.postgresql.org/docs/18/functions-json.html#SQLJSON-QUERY-FUNCTIONS) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [JSON_QUERY](https://www.postgresql.org/docs/18/functions-json.html#SQLJSON-QUERY-FUNCTIONS) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [JSON_QUERY … RETURNING](https://www.postgresql.org/docs/18/functions-json.html#SQLJSON-QUERY-FUNCTIONS) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [JSON_QUERY … WRAPPER](https://www.postgresql.org/docs/18/functions-json.html#SQLJSON-QUERY-FUNCTIONS) | missing | 0 / 8 | not modelled | 0 / 8 |
-| [JSON_QUERY … QUOTES](https://www.postgresql.org/docs/18/functions-json.html#SQLJSON-QUERY-FUNCTIONS) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [JSON_QUERY … ON EMPTY](https://www.postgresql.org/docs/18/functions-json.html#SQLJSON-QUERY-FUNCTIONS) | missing | 0 / 6 | not modelled | 0 / 6 |
-| [JSON_QUERY … ON ERROR](https://www.postgresql.org/docs/18/functions-json.html#SQLJSON-QUERY-FUNCTIONS) | missing | 0 / 7 | not modelled | 0 / 7 |
-| [JSON_VALUE](https://www.postgresql.org/docs/18/functions-json.html#SQLJSON-QUERY-FUNCTIONS) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [JSON_VALUE … ON EMPTY](https://www.postgresql.org/docs/18/functions-json.html#SQLJSON-QUERY-FUNCTIONS) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [JSON_VALUE … ON ERROR](https://www.postgresql.org/docs/18/functions-json.html#SQLJSON-QUERY-FUNCTIONS) | missing | 0 / 4 | not modelled | 0 / 4 |
+| [IS JSON](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-SQLJSON-MISC) | covered | 2 / 2 | modelled | 2 / 2 |
+| [IS NOT JSON](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-SQLJSON-MISC) | covered | 2 / 2 | modelled | 2 / 2 |
+| [IS JSON ARRAY](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-SQLJSON-MISC) | covered | 1 / 1 | modelled | 1 / 1 |
+| [IS JSON OBJECT](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-SQLJSON-MISC) | covered | 1 / 1 | modelled | 1 / 1 |
+| [IS JSON SCALAR](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-SQLJSON-MISC) | covered | 1 / 1 | modelled | 1 / 1 |
+| [IS JSON … WITH UNIQUE KEYS](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-SQLJSON-MISC) | covered | 3 / 3 | modelled | 3 / 3 |
+| [IS JSON … WITHOUT UNIQUE KEYS](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-SQLJSON-MISC) | covered | 2 / 2 | modelled | 2 / 2 |
+| [JSON(…)](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-JSON-CREATION-TABLE) | covered | 5 / 5 | modelled | 5 / 5 |
+| [JSON_SCALAR](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-JSON-CREATION-TABLE) | covered | 2 / 2 | modelled | 2 / 2 |
+| [JSON_SERIALIZE](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-JSON-CREATION-TABLE) | covered | 5 / 5 | modelled | 5 / 5 |
+| [JSON_OBJECT … VALUE / :](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-JSON-CREATION-TABLE) | covered | 5 / 5 | modelled | 5 / 5 |
+| [JSON_OBJECT … NULL / ABSENT ON NULL](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-JSON-CREATION-TABLE) | covered | 2 / 2 | modelled | 2 / 2 |
+| [JSON_OBJECT … WITH / WITHOUT UNIQUE KEYS](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-JSON-CREATION-TABLE) | covered | 3 / 3 | modelled | 3 / 3 |
+| [JSON_OBJECT … RETURNING](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-JSON-CREATION-TABLE) | covered | 4 / 4 | modelled | 4 / 4 |
+| [JSON_ARRAY(value, …)](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-JSON-CREATION-TABLE) | covered | 6 / 6 | modelled | 6 / 6 |
+| [JSON_ARRAY(query)](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-JSON-CREATION-TABLE) | covered | 2 / 2 | modelled | 2 / 2 |
+| [JSON_OBJECTAGG](https://www.postgresql.org/docs/18/functions-aggregate.html#FUNCTIONS-AGGREGATE-TABLE) | covered | 7 / 7 | modelled | 7 / 7 |
+| [JSON_ARRAYAGG](https://www.postgresql.org/docs/18/functions-aggregate.html#FUNCTIONS-AGGREGATE-TABLE) | covered | 6 / 6 | modelled | 6 / 6 |
+| [JSON_EXISTS](https://www.postgresql.org/docs/18/functions-json.html#SQLJSON-QUERY-FUNCTIONS) | covered | 3 / 3 | modelled | 3 / 3 |
+| [JSON_EXISTS … ON ERROR](https://www.postgresql.org/docs/18/functions-json.html#SQLJSON-QUERY-FUNCTIONS) | covered | 4 / 4 | modelled | 4 / 4 |
+| [JSON_QUERY](https://www.postgresql.org/docs/18/functions-json.html#SQLJSON-QUERY-FUNCTIONS) | covered | 2 / 2 | modelled | 2 / 2 |
+| [JSON_QUERY … RETURNING](https://www.postgresql.org/docs/18/functions-json.html#SQLJSON-QUERY-FUNCTIONS) | covered | 3 / 3 | modelled | 3 / 3 |
+| [JSON_QUERY … WRAPPER](https://www.postgresql.org/docs/18/functions-json.html#SQLJSON-QUERY-FUNCTIONS) | covered | 8 / 8 | modelled | 8 / 8 |
+| [JSON_QUERY … QUOTES](https://www.postgresql.org/docs/18/functions-json.html#SQLJSON-QUERY-FUNCTIONS) | covered | 4 / 4 | modelled | 4 / 4 |
+| [JSON_QUERY … ON EMPTY](https://www.postgresql.org/docs/18/functions-json.html#SQLJSON-QUERY-FUNCTIONS) | covered | 6 / 6 | modelled | 6 / 6 |
+| [JSON_QUERY … ON ERROR](https://www.postgresql.org/docs/18/functions-json.html#SQLJSON-QUERY-FUNCTIONS) | covered | 7 / 7 | modelled | 7 / 7 |
+| [JSON_VALUE](https://www.postgresql.org/docs/18/functions-json.html#SQLJSON-QUERY-FUNCTIONS) | covered | 3 / 3 | modelled | 3 / 3 |
+| [JSON_VALUE … ON EMPTY](https://www.postgresql.org/docs/18/functions-json.html#SQLJSON-QUERY-FUNCTIONS) | covered | 3 / 3 | modelled | 3 / 3 |
+| [JSON_VALUE … ON ERROR](https://www.postgresql.org/docs/18/functions-json.html#SQLJSON-QUERY-FUNCTIONS) | covered | 4 / 4 | modelled | 4 / 4 |
 | [JSON_TABLE](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-SQLJSON-TABLE) | missing | 0 / 4 | not modelled | 0 / 4 |
 | [JSON_TABLE … ON ERROR](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-SQLJSON-TABLE) | missing | 0 / 3 | not modelled | 0 / 3 |
 | [JSON_TABLE column FOR ORDINALITY](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-SQLJSON-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
@@ -4734,112 +4734,6 @@ Model defects: none.
 
 <details><summary>Probes not parsed yet</summary>
 
-- IS JSON: `CREATE VIEW ex_v AS SELECT t IS JSON AS x FROM ex_s;`
-- IS JSON: `CREATE VIEW ex_v AS SELECT js IS JSON VALUE AS x FROM ex_s;`
-- IS NOT JSON: `CREATE VIEW ex_v AS SELECT t IS NOT JSON AS x FROM ex_s;`
-- IS NOT JSON: `CREATE VIEW ex_v AS SELECT t IS NOT JSON OBJECT AS x FROM ex_s;`
-- IS JSON ARRAY: `CREATE VIEW ex_v AS SELECT t IS JSON ARRAY AS x FROM ex_s;`
-- IS JSON OBJECT: `CREATE VIEW ex_v AS SELECT t IS JSON OBJECT AS x FROM ex_s;`
-- IS JSON SCALAR: `CREATE VIEW ex_v AS SELECT t IS JSON SCALAR AS x FROM ex_s;`
-- IS JSON … WITH UNIQUE KEYS: `CREATE VIEW ex_v AS SELECT t IS JSON WITH UNIQUE KEYS AS x FROM ex_s;`
-- IS JSON … WITH UNIQUE KEYS: `CREATE VIEW ex_v AS SELECT t IS JSON OBJECT WITH UNIQUE AS x FROM ex_s;`
-- IS JSON … WITH UNIQUE KEYS: `CREATE VIEW ex_v AS SELECT t IS NOT JSON ARRAY WITH UNIQUE KEYS AS x FROM ex_s;`
-- IS JSON … WITHOUT UNIQUE KEYS: `CREATE VIEW ex_v AS SELECT t IS JSON WITHOUT UNIQUE KEYS AS x FROM ex_s;`
-- IS JSON … WITHOUT UNIQUE KEYS: `CREATE VIEW ex_v AS SELECT t IS JSON VALUE WITHOUT UNIQUE AS x FROM ex_s;`
-- JSON(…): `CREATE VIEW ex_v AS SELECT JSON(t) AS x FROM ex_s;`
-- JSON(…): `CREATE VIEW ex_v AS SELECT json(t FORMAT JSON) AS x FROM ex_s;`
-- JSON(…): `CREATE VIEW ex_v AS SELECT json(bs FORMAT JSON ENCODING UTF8) AS x FROM ex_s;`
-- JSON(…): `CREATE VIEW ex_v AS SELECT json(t WITH UNIQUE KEYS) AS x FROM ex_s;`
-- JSON(…): `CREATE VIEW ex_v AS SELECT json(t WITHOUT UNIQUE) AS x FROM ex_s;`
-- JSON_SCALAR: `CREATE VIEW ex_v AS SELECT JSON_SCALAR(i) AS x FROM ex_s;`
-- JSON_SCALAR: `CREATE VIEW ex_v AS SELECT json_scalar(t) AS x FROM ex_s;`
-- JSON_SERIALIZE: `CREATE VIEW ex_v AS SELECT JSON_SERIALIZE(js) AS x FROM ex_s;`
-- JSON_SERIALIZE: `CREATE VIEW ex_v AS SELECT json_serialize(t FORMAT JSON) AS x FROM ex_s;`
-- JSON_SERIALIZE: `CREATE VIEW ex_v AS SELECT json_serialize(bs FORMAT JSON ENCODING UTF8) AS x FROM ex_s;`
-- JSON_SERIALIZE: `CREATE VIEW ex_v AS SELECT json_serialize(js RETURNING bytea) AS x FROM ex_s;`
-- JSON_SERIALIZE: `CREATE VIEW ex_v AS SELECT json_serialize(js RETURNING bytea FORMAT JSON ENCODING UTF8) AS x FROM ex_s;`
-- JSON_OBJECT … VALUE / :: `CREATE VIEW ex_v AS SELECT JSON_OBJECT() AS x FROM ex_s;`
-- JSON_OBJECT … VALUE / :: `CREATE VIEW ex_v AS SELECT json_object('a' VALUE i) AS x FROM ex_s;`
-- JSON_OBJECT … VALUE / :: `CREATE VIEW ex_v AS SELECT json_object('a': i, 'b': t) AS x FROM ex_s;`
-- JSON_OBJECT … VALUE / :: `CREATE VIEW ex_v AS SELECT json_object(t VALUE i, 'c' VALUE js FORMAT JSON) AS x FROM ex_s;`
-- JSON_OBJECT … VALUE / :: `CREATE VIEW ex_v AS SELECT json_object('a' VALUE bs FORMAT JSON ENCODING UTF8) AS x FROM ex_s;`
-- JSON_OBJECT … NULL / ABSENT ON NULL: `CREATE VIEW ex_v AS SELECT json_object('a' VALUE i NULL ON NULL) AS x FROM ex_s;`
-- JSON_OBJECT … NULL / ABSENT ON NULL: `CREATE VIEW ex_v AS SELECT json_object('a' VALUE i ABSENT ON NULL) AS x FROM ex_s;`
-- JSON_OBJECT … WITH / WITHOUT UNIQUE KEYS: `CREATE VIEW ex_v AS SELECT json_object('a' VALUE i WITH UNIQUE KEYS) AS x FROM ex_s;`
-- JSON_OBJECT … WITH / WITHOUT UNIQUE KEYS: `CREATE VIEW ex_v AS SELECT json_object('a' VALUE i WITHOUT UNIQUE) AS x FROM ex_s;`
-- JSON_OBJECT … WITH / WITHOUT UNIQUE KEYS: `CREATE VIEW ex_v AS SELECT json_object('a' VALUE i ABSENT ON NULL WITH UNIQUE) AS x FROM ex_s;`
-- JSON_OBJECT … RETURNING: `CREATE VIEW ex_v AS SELECT json_object('a' VALUE i RETURNING jsonb) AS x FROM ex_s;`
-- JSON_OBJECT … RETURNING: `CREATE VIEW ex_v AS SELECT json_object('a' VALUE i RETURNING text FORMAT JSON) AS x FROM ex_s;`
-- JSON_OBJECT … RETURNING: `CREATE VIEW ex_v AS SELECT json_object('a' VALUE i RETURNING bytea FORMAT JSON ENCODING UTF8) AS x FROM ex_s;`
-- JSON_OBJECT … RETURNING: `CREATE VIEW ex_v AS SELECT json_object(RETURNING json) AS x FROM ex_s;`
-- JSON_ARRAY(value, …): `CREATE VIEW ex_v AS SELECT JSON_ARRAY() AS x FROM ex_s;`
-- JSON_ARRAY(value, …): `CREATE VIEW ex_v AS SELECT json_array(i, t, js FORMAT JSON) AS x FROM ex_s;`
-- JSON_ARRAY(value, …): `CREATE VIEW ex_v AS SELECT json_array(i NULL ON NULL) AS x FROM ex_s;`
-- JSON_ARRAY(value, …): `CREATE VIEW ex_v AS SELECT json_array(i ABSENT ON NULL) AS x FROM ex_s;`
-- JSON_ARRAY(value, …): `CREATE VIEW ex_v AS SELECT json_array(i, k RETURNING jsonb) AS x FROM ex_s;`
-- JSON_ARRAY(value, …): `CREATE VIEW ex_v AS SELECT json_array(i RETURNING text FORMAT JSON) AS x FROM ex_s;`
-- JSON_ARRAY(query): `CREATE VIEW ex_v AS SELECT json_array(SELECT 1 UNION ALL SELECT 2) AS x FROM ex_s;`
-- JSON_ARRAY(query): `CREATE VIEW ex_v AS SELECT json_array(SELECT k FROM ex_s RETURNING jsonb) AS x FROM ex_s;`
-- JSON_OBJECTAGG: `CREATE VIEW ex_v AS SELECT JSON_OBJECTAGG(t VALUE i) AS x FROM ex_s;`
-- JSON_OBJECTAGG: `CREATE VIEW ex_v AS SELECT json_objectagg(t: i) AS x FROM ex_s;`
-- JSON_OBJECTAGG: `CREATE VIEW ex_v AS SELECT json_objectagg(t VALUE i ABSENT ON NULL) AS x FROM ex_s;`
-- JSON_OBJECTAGG: `CREATE VIEW ex_v AS SELECT json_objectagg(t VALUE i NULL ON NULL WITH UNIQUE KEYS) AS x FROM ex_s;`
-- JSON_OBJECTAGG: `CREATE VIEW ex_v AS SELECT json_objectagg(t VALUE i WITHOUT UNIQUE RETURNING jsonb) AS x FROM ex_s;`
-- JSON_OBJECTAGG: `CREATE VIEW ex_v AS SELECT json_objectagg(t VALUE i) FILTER (WHERE i > 0) AS x FROM ex_s;`
-- JSON_OBJECTAGG: `CREATE VIEW ex_v AS SELECT json_objectagg(t VALUE i) OVER (PARTITION BY k) AS x FROM ex_s;`
-- JSON_ARRAYAGG: `CREATE VIEW ex_v AS SELECT JSON_ARRAYAGG(i) AS x FROM ex_s;`
-- JSON_ARRAYAGG: `CREATE VIEW ex_v AS SELECT json_arrayagg(i ORDER BY k DESC) AS x FROM ex_s;`
-- JSON_ARRAYAGG: `CREATE VIEW ex_v AS SELECT json_arrayagg(i NULL ON NULL) AS x FROM ex_s;`
-- JSON_ARRAYAGG: `CREATE VIEW ex_v AS SELECT json_arrayagg(i ORDER BY i ABSENT ON NULL RETURNING jsonb) AS x FROM ex_s;`
-- JSON_ARRAYAGG: `CREATE VIEW ex_v AS SELECT json_arrayagg(js FORMAT JSON) AS x FROM ex_s;`
-- JSON_ARRAYAGG: `CREATE VIEW ex_v AS SELECT json_arrayagg(i) FILTER (WHERE i > 0) AS x FROM ex_s;`
-- JSON_EXISTS: `CREATE VIEW ex_v AS SELECT JSON_EXISTS(j, '$.a') AS x FROM ex_s;`
-- JSON_EXISTS: `CREATE VIEW ex_v AS SELECT json_exists(j, 'strict $.a[*] ? (@ > $x)' PASSING 2 AS x) AS x FROM ex_s;`
-- JSON_EXISTS: `CREATE VIEW ex_v AS SELECT json_exists(j, '$ ? (@ > $x && @ < $y)' PASSING 1 AS x, 3 AS y) AS x FROM ex_s;`
-- JSON_EXISTS … ON ERROR: `CREATE VIEW ex_v AS SELECT json_exists(j, '$.a' TRUE ON ERROR) AS x FROM ex_s;`
-- JSON_EXISTS … ON ERROR: `CREATE VIEW ex_v AS SELECT json_exists(j, '$.a' FALSE ON ERROR) AS x FROM ex_s;`
-- JSON_EXISTS … ON ERROR: `CREATE VIEW ex_v AS SELECT json_exists(j, '$.a' UNKNOWN ON ERROR) AS x FROM ex_s;`
-- JSON_EXISTS … ON ERROR: `CREATE VIEW ex_v AS SELECT json_exists(j, '$.a' ERROR ON ERROR) AS x FROM ex_s;`
-- JSON_QUERY: `CREATE VIEW ex_v AS SELECT JSON_QUERY(j, '$.a') AS x FROM ex_s;`
-- JSON_QUERY: `CREATE VIEW ex_v AS SELECT json_query(j, '$[$off]' PASSING 1 AS off) AS x FROM ex_s;`
-- JSON_QUERY … RETURNING: `CREATE VIEW ex_v AS SELECT json_query(j, '$.a' RETURNING text) AS x FROM ex_s;`
-- JSON_QUERY … RETURNING: `CREATE VIEW ex_v AS SELECT json_query(j, '$.a' RETURNING json FORMAT JSON) AS x FROM ex_s;`
-- JSON_QUERY … RETURNING: `CREATE VIEW ex_v AS SELECT json_query(j, '$.a' RETURNING bytea FORMAT JSON ENCODING UTF8) AS x FROM ex_s;`
-- JSON_QUERY … WRAPPER: `CREATE VIEW ex_v AS SELECT json_query(j, '$.a' WITHOUT WRAPPER) AS x FROM ex_s;`
-- JSON_QUERY … WRAPPER: `CREATE VIEW ex_v AS SELECT json_query(j, '$.a' WITHOUT ARRAY WRAPPER) AS x FROM ex_s;`
-- JSON_QUERY … WRAPPER: `CREATE VIEW ex_v AS SELECT json_query(j, '$.a' WITH WRAPPER) AS x FROM ex_s;`
-- JSON_QUERY … WRAPPER: `CREATE VIEW ex_v AS SELECT json_query(j, '$.a' WITH ARRAY WRAPPER) AS x FROM ex_s;`
-- JSON_QUERY … WRAPPER: `CREATE VIEW ex_v AS SELECT json_query(j, '$.a' WITH CONDITIONAL WRAPPER) AS x FROM ex_s;`
-- JSON_QUERY … WRAPPER: `CREATE VIEW ex_v AS SELECT json_query(j, '$.a' WITH CONDITIONAL ARRAY WRAPPER) AS x FROM ex_s;`
-- JSON_QUERY … WRAPPER: `CREATE VIEW ex_v AS SELECT json_query(j, '$.a' WITH UNCONDITIONAL WRAPPER) AS x FROM ex_s;`
-- JSON_QUERY … WRAPPER: `CREATE VIEW ex_v AS SELECT json_query(j, '$.a' WITH UNCONDITIONAL ARRAY WRAPPER) AS x FROM ex_s;`
-- JSON_QUERY … QUOTES: `CREATE VIEW ex_v AS SELECT json_query(j, '$.a' KEEP QUOTES) AS x FROM ex_s;`
-- JSON_QUERY … QUOTES: `CREATE VIEW ex_v AS SELECT json_query(j, '$.a' OMIT QUOTES) AS x FROM ex_s;`
-- JSON_QUERY … QUOTES: `CREATE VIEW ex_v AS SELECT json_query(j, '$.a' KEEP QUOTES ON SCALAR STRING) AS x FROM ex_s;`
-- JSON_QUERY … QUOTES: `CREATE VIEW ex_v AS SELECT json_query(j, '$.a' OMIT QUOTES ON SCALAR STRING) AS x FROM ex_s;`
-- JSON_QUERY … ON EMPTY: `CREATE VIEW ex_v AS SELECT json_query(j, '$.a' ERROR ON EMPTY) AS x FROM ex_s;`
-- JSON_QUERY … ON EMPTY: `CREATE VIEW ex_v AS SELECT json_query(j, '$.a' NULL ON EMPTY) AS x FROM ex_s;`
-- JSON_QUERY … ON EMPTY: `CREATE VIEW ex_v AS SELECT json_query(j, '$.a' EMPTY ON EMPTY) AS x FROM ex_s;`
-- JSON_QUERY … ON EMPTY: `CREATE VIEW ex_v AS SELECT json_query(j, '$.a' EMPTY ARRAY ON EMPTY) AS x FROM ex_s;`
-- JSON_QUERY … ON EMPTY: `CREATE VIEW ex_v AS SELECT json_query(j, '$.a' EMPTY OBJECT ON EMPTY) AS x FROM ex_s;`
-- JSON_QUERY … ON EMPTY: `CREATE VIEW ex_v AS SELECT json_query(j, '$.a' DEFAULT '[]' ON EMPTY) AS x FROM ex_s;`
-- JSON_QUERY … ON ERROR: `CREATE VIEW ex_v AS SELECT json_query(j, '$.a' ERROR ON ERROR) AS x FROM ex_s;`
-- JSON_QUERY … ON ERROR: `CREATE VIEW ex_v AS SELECT json_query(j, '$.a' NULL ON ERROR) AS x FROM ex_s;`
-- JSON_QUERY … ON ERROR: `CREATE VIEW ex_v AS SELECT json_query(j, '$.a' EMPTY ON ERROR) AS x FROM ex_s;`
-- JSON_QUERY … ON ERROR: `CREATE VIEW ex_v AS SELECT json_query(j, '$.a' EMPTY ARRAY ON ERROR) AS x FROM ex_s;`
-- JSON_QUERY … ON ERROR: `CREATE VIEW ex_v AS SELECT json_query(j, '$.a' EMPTY OBJECT ON ERROR) AS x FROM ex_s;`
-- JSON_QUERY … ON ERROR: `CREATE VIEW ex_v AS SELECT json_query(j, '$.a' DEFAULT '{}' ON ERROR) AS x FROM ex_s;`
-- JSON_QUERY … ON ERROR: `CREATE VIEW ex_v AS SELECT json_query(j, '$.a' NULL ON EMPTY ERROR ON ERROR) AS x FROM ex_s;`
-- JSON_VALUE: `CREATE VIEW ex_v AS SELECT JSON_VALUE(j, '$.a') AS x FROM ex_s;`
-- JSON_VALUE: `CREATE VIEW ex_v AS SELECT json_value(j, 'strict $[$off]' PASSING 1 AS off) AS x FROM ex_s;`
-- JSON_VALUE: `CREATE VIEW ex_v AS SELECT json_value(j, '$.a' RETURNING int) AS x FROM ex_s;`
-- JSON_VALUE … ON EMPTY: `CREATE VIEW ex_v AS SELECT json_value(j, '$.a' ERROR ON EMPTY) AS x FROM ex_s;`
-- JSON_VALUE … ON EMPTY: `CREATE VIEW ex_v AS SELECT json_value(j, '$.a' NULL ON EMPTY) AS x FROM ex_s;`
-- JSON_VALUE … ON EMPTY: `CREATE VIEW ex_v AS SELECT json_value(j, '$.a' DEFAULT 'none' ON EMPTY) AS x FROM ex_s;`
-- JSON_VALUE … ON ERROR: `CREATE VIEW ex_v AS SELECT json_value(j, '$.a' ERROR ON ERROR) AS x FROM ex_s;`
-- JSON_VALUE … ON ERROR: `CREATE VIEW ex_v AS SELECT json_value(j, '$.a' NULL ON ERROR) AS x FROM ex_s;`
-- JSON_VALUE … ON ERROR: `CREATE VIEW ex_v AS SELECT json_value(j, '$.a' RETURNING int DEFAULT 9 ON ERROR) AS x FROM ex_s;`
-- JSON_VALUE … ON ERROR: `CREATE VIEW ex_v AS SELECT json_value(j, '$.a' DEFAULT 'e' ON EMPTY DEFAULT 'f' ON ERROR) AS x FROM ex_s;`
 - JSON_TABLE: `CREATE VIEW ex_v AS SELECT * FROM JSON_TABLE(jsonb '[1, 2]', '$[*]' COLUMNS (v int PATH '$'));`
 - JSON_TABLE: `CREATE VIEW ex_v AS SELECT jt.* FROM ex_s, json_table(j, '$[*]' COLUMNS (v int PATH '$')) AS jt;`
 - JSON_TABLE: `CREATE VIEW ex_v AS SELECT * FROM json_table(jsonb '[1, 2]', '$[*]' AS p COLUMNS (v int PATH '$'));`

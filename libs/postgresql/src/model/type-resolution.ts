@@ -225,6 +225,25 @@ export const lacksAssignment = (from: Typed, to: DataType): boolean => {
   return certain(source) && certain(target) && lacksCastTy(source, target, false);
 };
 
+/**
+ * Whether PostgreSQL reads a value of `type` as the text of a JSON document (SQL/JSON `FORMAT
+ * JSON`, `IS JSON`): a string type of the catalog, `bytea`, `json` or `jsonb`; `withJson` false
+ * leaves out `json` and `jsonb`. `undefined` when the dialect does not know the type, which is
+ * never refused.
+ */
+export const textual = (type: Typed, withJson: boolean): boolean | undefined => {
+  if (type === undefined || type === literal) {
+    return undefined;
+  }
+  const ty = tyOf(type);
+  if (!certain(ty)) {
+    return undefined;
+  }
+  return (
+    categoryOf(ty) === "S" || ty === "bytea" || (withJson && (ty === "json" || ty === "jsonb"))
+  );
+};
+
 /** The name `format_type` gives a type. */
 export const typeLabel = (type: DataType): string => showTy(tyOf(type));
 

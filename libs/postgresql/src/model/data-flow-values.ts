@@ -578,6 +578,57 @@ export const converted = (
   };
 };
 
+/**
+ * The operands of a SQL/JSON constructor, or `undefined` for any other node. The query functions
+ * and the aggregates read rows and are not constructors.
+ */
+const jsonOperands = (value: Expression): readonly Expression[] | undefined => {
+  switch (value._tag) {
+    case "JsonObjectCall": {
+      return value.entries.flatMap((entry) => [entry.key, entry.value.expression]);
+    }
+    case "JsonArrayCall": {
+      return value.elements.map((item) => item.expression);
+    }
+    case "JsonParseCall": {
+      return [value.value.expression];
+    }
+    case "JsonScalarCall": {
+      return [value.expression];
+    }
+    case "JsonSerializeCall": {
+      return [value.value.expression];
+    }
+    default: {
+      return undefined;
+    }
+  }
+};
+
+/**
+ * A SQL/JSON constructor of literals only is a `Literal` without `domain` (ADR 0057 Decision 9.3):
+ * the document is a fixed value, but the dialect does not print it, so no fit is proven. Its value
+ * is the node itself, equal when the call is written equal. Any other SQL/JSON call is not modeled,
+ * so that its value is `Opaque` over what it reads.
+ */
+const jsonLiteralValue = (value: Expression): Typed | undefined => {
+  const operands = jsonOperands(value);
+  if (operands === undefined || !operands.every((item) => constant(item) !== undefined)) {
+    return undefined;
+  }
+  const returning =
+    value._tag === "JsonScalarCall" || value._tag === "JsonParseCall"
+      ? undefined
+      : (value as { readonly returning?: { readonly type: unknown } }).returning;
+  const type =
+    returning === undefined
+      ? { name: value._tag === "JsonSerializeCall" ? "text" : "json" }
+      : dataTypeOf(returning.type);
+  return (
+    type && { type: type as DataType, value: { _tag: "Literal", value: JSON.stringify(value) } }
+  );
+};
+
 /** An expression with its type; `undefined` when not modeled. */
 const lowered = (value: Expression, context: ValueContext): Typed | undefined => {
   const { reads, scoped } = context;
@@ -634,6 +685,13 @@ const lowered = (value: Expression, context: ValueContext): Typed | undefined =>
       // A precision rounds the clock: the value is not the exact one of the full-precision type.
       const type = value.precision === undefined ? clockTypes[value.name] : undefined;
       return type && clockValue(type, context.schema);
+    }
+    case "JsonArrayCall":
+    case "JsonObjectCall":
+    case "JsonParseCall":
+    case "JsonScalarCall":
+    case "JsonSerializeCall": {
+      return jsonLiteralValue(value);
     }
     case "BinaryExpression": {
       return value.operator === "||" && value.explicit === undefined
@@ -760,6 +818,17 @@ const comparesAsKey = (
     case "CollationFor":
     case "ExtractCall":
     case "GroupingCall":
+    case "IsJsonExpression":
+    case "JsonArrayAggCall":
+    case "JsonArrayCall":
+    case "JsonExistsCall":
+    case "JsonObjectAggCall":
+    case "JsonObjectCall":
+    case "JsonParseCall":
+    case "JsonQueryCall":
+    case "JsonScalarCall":
+    case "JsonSerializeCall":
+    case "JsonValueCall":
     case "OverlapsExpression":
     case "OverlayCall":
     case "PositionCall":
