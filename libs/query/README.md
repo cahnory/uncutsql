@@ -151,6 +151,19 @@ if (result.success) {
 }
 ```
 
+A statement the database refuses by a constraint gives a `GraphExecutionError` whose `violation`
+says which, as far as the database tells it: `{ kind: "unique", table: "users", columns: ["email"] }`
+(`kind` is `"unique"`, `"foreignKey"`, `"notNull"` or `"check"`; PostgreSQL adds the constraint's
+name, SQLite names no table or column for a foreign key). An email already taken is answered
+without parsing the database's message:
+
+```ts
+const result = await app.safeRun(signUp, { email, firstName });
+if (!result.success && result.error._tag === "GraphExecutionError") {
+  result.error.violation?.kind === "unique"; // the email is taken
+}
+```
+
 An unexpected failure, a defect of the driver or of the library, still rejects.
 
 The library is written with [Effect](https://effect.website). `connectEffect(db, executor)` gives

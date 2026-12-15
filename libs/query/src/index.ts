@@ -29,11 +29,13 @@ export {
   runMutation,
   runQuery,
   sqliteExecutor,
+  violationOf,
 } from "./execute.ts";
 export type { CheckedMutation, CheckedQuery } from "./define.ts";
 export type {
   AdvisoryKey,
   AdvisoryLockOptions,
+  ConstraintViolation,
   GraphExecutor,
   PostgresqlConnection,
   PostgresqlPool,

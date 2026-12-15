@@ -44,6 +44,30 @@ export const promises = async (executor: GraphExecutor, schema: GraphSchema): Pr
   // A run resolves with its result; a refused statement rejects with the library's error.
   assert.deepEqual(await read(), [80, 3]);
   await assert.rejects(app.run(duplicate), GraphExecutionError);
+  // The constraint it was refused by, as the database names it.
+  const taken = await app.safeRun(duplicate);
+  assert.ok(!taken.success && taken.error._tag === "GraphExecutionError");
+  assert.deepEqual(
+    { ...taken.error.violation, constraint: undefined },
+    { columns: ["email"], constraint: undefined, kind: "unique", table: "users" },
+  );
+  const orphan = await app.safeRun({
+    checked: checkMutation(schema, {
+      create: "posts",
+      values: { content: { value: "x" }, user_id: 999 },
+    }),
+    kind: "mutation",
+  } as GraphMutation<unknown, Record<string, never>>);
+  assert.ok(!orphan.success && orphan.error._tag === "GraphExecutionError");
+  assert.equal(orphan.error.violation?.kind, "foreignKey");
+  if (executor.dialect === "postgresql") {
+    assert.deepEqual(orphan.error.violation, {
+      columns: ["user_id"],
+      constraint: "author",
+      kind: "foreignKey",
+      table: "posts",
+    });
+  }
 
   // Committed when the body resolves, with its value.
   const value = await app.transaction(async (tx) => {

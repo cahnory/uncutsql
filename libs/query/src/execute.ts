@@ -30,10 +30,26 @@ export class GraphDecodeError extends Data.TaggedError("GraphDecodeError")<{
 }> {}
 
 /** The database refused a statement. */
+/**
+ * A constraint the database refused a write by, as far as it says: SQLite names the table and the
+ * columns of a unique or NOT NULL constraint and the name of a CHECK, not those of a foreign key;
+ * PostgreSQL names them all. The table is its SQL name.
+ */
+export interface ConstraintViolation {
+  readonly columns?: readonly string[];
+  /** Its name: PostgreSQL's, or a SQLite CHECK's. */
+  readonly constraint?: string;
+  /** A primary key is a unique constraint. */
+  readonly kind: "check" | "foreignKey" | "notNull" | "unique";
+  readonly table?: string;
+}
+
 export class GraphExecutionError extends Data.TaggedError("GraphExecutionError")<{
   readonly cause: unknown;
   readonly message: string;
   readonly sql: string;
+  /** Set when the database refused the statement by a constraint. */
+  readonly violation?: ConstraintViolation;
 }> {}
 
 export type Row = Readonly<Record<string, unknown>>;
@@ -84,12 +100,73 @@ export type TransactionOptions<D extends SqlDialect> = [D] extends ["postgresql"
     ? SqliteTransaction
     : { readonly isolation?: "serializable" };
 
-const executionError = (sql: string) => (cause: unknown) =>
-  new GraphExecutionError({
+const postgresqlKinds: Readonly<Record<string, ConstraintViolation["kind"]>> = {
+  "23502": "notNull",
+  "23503": "foreignKey",
+  "23505": "unique",
+  "23514": "check",
+};
+
+const sqliteKinds: readonly (readonly [string, ConstraintViolation["kind"]])[] = [
+  ["UNIQUE", "unique"],
+  ["NOT NULL", "notNull"],
+  ["CHECK", "check"],
+  ["FOREIGN KEY", "foreignKey"],
+];
+
+const text = (value: unknown) => (typeof value === "string" && value !== "" ? value : undefined);
+
+/**
+ * The constraint a driver's error reports, read from what pg and node:sqlite give: pg's `code`,
+ * `constraint`, `table`, `column` and `detail` (`Key (a, b)=(...)`), SQLite's message
+ * (`UNIQUE constraint failed: t.a, t.b`).
+ */
+export const violationOf = (cause: unknown): ConstraintViolation | undefined => {
+  if (typeof cause !== "object" || cause === null) {
+    return undefined;
+  }
+  const error = cause as Readonly<Record<string, unknown>>;
+  const kind = typeof error["code"] === "string" ? postgresqlKinds[error["code"]] : undefined;
+  if (kind !== undefined) {
+    const key = /Key \((.+?)\)=/.exec(text(error["detail"]) ?? "")?.[1];
+    const column = text(error["column"]);
+    const columns = key?.split(", ") ?? (column === undefined ? undefined : [column]);
+    const constraint = text(error["constraint"]);
+    const table = text(error["table"]);
+    return {
+      kind,
+      ...(columns === undefined ? {} : { columns }),
+      ...(constraint === undefined ? {} : { constraint }),
+      ...(table === undefined ? {} : { table }),
+    };
+  }
+  const message = text(error["message"]) ?? "";
+  const failed = /^(UNIQUE|NOT NULL|CHECK|FOREIGN KEY) constraint failed(?:: (.+))?$/.exec(message);
+  const sqlite = failed === null ? undefined : sqliteKinds.find(([name]) => name === failed[1]);
+  if (failed === null || sqlite === undefined) {
+    return undefined;
+  }
+  const detail = failed[2];
+  if (detail === undefined || sqlite[1] === "foreignKey") {
+    return { kind: sqlite[1] };
+  }
+  if (sqlite[1] === "check") {
+    return { constraint: detail, kind: "check" };
+  }
+  const columns = detail.split(", ").map((column) => column.slice(column.indexOf(".") + 1));
+  const table = detail.slice(0, detail.indexOf("."));
+  return { columns, kind: sqlite[1], ...(table === "" ? {} : { table }) };
+};
+
+const executionError = (sql: string) => (cause: unknown) => {
+  const violation = violationOf(cause);
+  return new GraphExecutionError({
     cause,
     message: cause instanceof Error ? cause.message : String(cause),
     sql,
+    ...(violation === undefined ? {} : { violation }),
   });
+};
 
 /** Runs one statement. */
 type Run = GraphExecutor["all"];
