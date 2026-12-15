@@ -549,8 +549,11 @@ PostgreSQL derives (`d_check`, `d_check1`, `d_not_null`). A domain is a column, 
 signature type; it is typed as its base type, and a column default wins over the domain default. Errors:
 `IncompatibleChange` for what PostgreSQL refuses in a definition (`NULL` with `NOT NULL`, two defaults, a column
 reference), `DuplicateConstraintName`, `UndeclaredConstraint`, `DuplicateType`, `WrongObjectKind` and
-`DependentObject`. `diff` and `generate` do not write domains yet: a plan that changes one is
-`UnsupportedTypeChange`.
+`DependentObject`. `diff` and `generate` write domains: created after the types they use and before the tables,
+dropped after the tables, and changed with `ALTER DOMAIN` (default, `NOT NULL`, constraints, `NOT VALID` and
+`VALIDATE`, owner). A changed base type, or a changed collation of a domain that a column or another object uses, is
+`UnsupportedTypeChange`; a domain that nothing uses is dropped and created again. Code generation types a domain
+column as its base type; the domain's `CHECK` is not translated.
 
 `UnknownEnumValue` reports a string that PostgreSQL would read as a label and refuse: after `BEFORE`
 or `AFTER`; in a column default; in a cast to the enum or its array (`'a'::status`,

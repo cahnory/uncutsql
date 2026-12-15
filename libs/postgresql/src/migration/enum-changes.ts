@@ -32,7 +32,7 @@ export const enumRenames = (
   const values = new Map<string, ReadonlyMap<string, string>>();
   for (const procedure of procedures) {
     // PostgreSQL follows the rename of a composite type into every column and typed table.
-    if (procedure._tag === "RenameType") {
+    if (procedure._tag === "RenameType" || procedure._tag === "RenameDomain") {
       const { name, schema } = resolvedIdentity(procedure.after.identity);
       moves.set(resolvedTableKey(procedure.before.identity), { name, schema });
     }

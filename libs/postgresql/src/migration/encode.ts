@@ -315,6 +315,12 @@ const encodeOperation = (operation: MigrationOperation): Effect.Effect<string, E
         return yield* grammar.alterType.encode(operation.definition);
       case "AlterType":
         return yield* grammar.alterType.encode(operation.statement);
+      case "CreateDomain":
+        return yield* grammar.createDomain.encode(operation.definition);
+      case "DropDomain":
+        return `DROP DOMAIN ${yield* qualified(operation.domain)}`;
+      case "AlterDomain":
+        return yield* grammar.alterDomain.encode(operation.statement);
       case "CreateTable":
         return yield* grammar.createTable.encode({ ...operation.definition, ifNotExists: false });
       case "DropTables": {

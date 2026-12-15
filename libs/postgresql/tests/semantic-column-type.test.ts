@@ -347,3 +347,25 @@ test("invalid and null data types resolve to unknown facts with an error", () =>
     "Column type is invalid: the column data type is missing. Correct the column type declaration.",
   );
 });
+
+test("a domain column resolves to the domain of its base type, through a chain and as an array", () => {
+  const domain = (name: string, base: unknown) => ({
+    definition: { "postgresql:type": base },
+    identity: { name, schema: "public" },
+    name,
+  });
+  const domains = [
+    domain("positive", { name: "integer" }),
+    domain("small", { kind: "domain", name: "positive", schema: "public" }),
+  ] as never;
+  assert.deepEqual(
+    resolveColumnType({ kind: "domain", name: "small", schema: "public" }, [], domains),
+    expectedResolution(integer32),
+  );
+  assert.deepEqual(
+    resolveColumnType({ kind: "domain", name: "small", schema: "public" }, [], []).diagnostics.map(
+      ({ code }) => code,
+    ),
+    ["postgresql.type.opaque"],
+  );
+});

@@ -41,6 +41,8 @@ import {
 } from "../model/constraints.ts";
 import { dataTypeLabel, fromDataType, isEnumDataType } from "../model/data-type.ts";
 import type { DataType } from "../model/data-type.ts";
+import { dependencyOrder, referencedTypes } from "../model/domains.ts";
+import type { CreationGroup } from "../model/domains.ts";
 import { enumTypeSyntax, orderEnums } from "../model/enums.ts";
 import { extensionByName } from "../model/extensions/catalog.ts";
 import { orderExtensions } from "../model/extensions/declarations.ts";
@@ -117,6 +119,7 @@ import {
 } from "./comments.ts";
 import { indexSteps, inTransaction, optedIn } from "./concurrent.ts";
 import type { AddedForeignKey, IndexCreate, IndexDrop } from "./concurrent.ts";
+import { domainOperations } from "./domain-changes.ts";
 import {
   bodyNames,
   carriedProcedures,
@@ -798,7 +801,11 @@ const typeOperations = (
 ): Effect.Effect<
   {
     readonly create: readonly MigrationOperation[];
+    /** The creations by type, with the types each reads: where domains are placed among them. */
+    readonly createGroups: readonly CreationGroup<MigrationOperation>[];
     readonly drop: readonly MigrationOperation[];
+    /** The drops by type in creation order, with the types each reads. */
+    readonly dropGroups: readonly CreationGroup<MigrationOperation>[];
   },
   EncodeError
 > =>
@@ -821,43 +828,66 @@ const typeOperations = (
         return role === undefined ? [] : [[tableKey(type.identity), role] as const];
       }),
     );
-    return {
-      create: (yield* statements(created)).flatMap((definition): MigrationOperation[] => {
-        const role = owners.get(tableKey({ name: definition.name, schema: definition.schema! }));
-        return [
-          { _tag: "CreateType", definition },
-          ...(role === undefined ||
-          (definition._tag === "CreateShellType" &&
-            created.some(
-              (type) =>
-                type.kind === "base" &&
-                type.name === definition.name &&
-                type.identity.schema === definition.schema,
-            ))
-            ? []
-            : [
-                {
-                  _tag: "OwnType" as const,
-                  definition: {
-                    _tag: "AlterTypeOwner" as const,
-                    name: definition.name,
-                    role,
-                    schema: definition.schema!,
-                  },
+    const createdStatements = yield* statements(created);
+    const operationsOf = (definition: (typeof createdStatements)[number]): MigrationOperation[] => {
+      const role = owners.get(tableKey({ name: definition.name, schema: definition.schema! }));
+      return [
+        { _tag: "CreateType", definition },
+        ...(role === undefined ||
+        (definition._tag === "CreateShellType" &&
+          created.some(
+            (type) =>
+              type.kind === "base" &&
+              type.name === definition.name &&
+              type.identity.schema === definition.schema,
+          ))
+          ? []
+          : [
+              {
+                _tag: "OwnType" as const,
+                definition: {
+                  _tag: "AlterTypeOwner" as const,
+                  name: definition.name,
+                  role,
+                  schema: definition.schema!,
                 },
-              ]),
-        ];
-      }),
-      // A base type is written as its shell and its completion: one drop for the two.
-      drop: [
-        ...new Map(
-          (yield* statements(dropped)).map(
-            ({ name, schema }) => [`${schema}.${name}`, { name, schema: schema! }] as const,
-          ),
-        ).values(),
-      ]
-        .toReversed()
-        .map((type): MigrationOperation => ({ _tag: "DropType", type })),
+              },
+            ]),
+      ];
+    };
+    const createGroups = new Map<string, CreationGroup<MigrationOperation>>();
+    for (const definition of createdStatements) {
+      const key = `${definition.schema}.${definition.name}`;
+      const found = createGroups.get(key);
+      createGroups.set(key, {
+        items: [...(found?.items ?? []), ...operationsOf(definition)],
+        key,
+        refs: new Set([...(found?.refs ?? []), ...referencedTypes(definition)]),
+      });
+    }
+    // A base type is written as its shell and its completion: one drop for the two.
+    const droppedGroups = new Map(
+      (yield* statements(dropped)).map(
+        (statement) =>
+          [
+            `${statement.schema}.${statement.name}`,
+            {
+              refs: referencedTypes(statement),
+              type: { name: statement.name, schema: statement.schema! },
+            },
+          ] as const,
+      ),
+    );
+    const dropGroups = [...droppedGroups].map(([key, { refs, type }]) => ({
+      items: [{ _tag: "DropType", type } as MigrationOperation],
+      key,
+      refs,
+    }));
+    return {
+      create: createdStatements.flatMap(operationsOf),
+      createGroups: [...createGroups.values()],
+      drop: dropGroups.toReversed().flatMap((group) => group.items),
+      dropGroups,
     };
   });
 
@@ -1477,24 +1507,14 @@ export const lowerMigration = (
     if (collations.diagnostics.length) {
       return yield* fail(collations.diagnostics);
     }
-    // Domains are compared by core and written by a later task (PGE-09-5): until then a change
-    // to one is refused by name, never dropped.
-    const domainChanges = procedures.flatMap((procedure) =>
-      procedure._tag === "CreateDomain" || procedure._tag === "DropDomain"
-        ? [{ identity: procedure.domain.identity, verb: procedure._tag.slice(0, -6).toLowerCase() }]
-        : procedure._tag === "AlterDomain" || procedure._tag === "RenameDomain"
-          ? [{ identity: procedure.after.identity, verb: "change" }]
-          : [],
-    );
-    if (domainChanges.length) {
-      return yield* fail(
-        domainChanges.map(({ identity, verb }) => ({
-          code: "UnsupportedTypeChange" as const,
-          message: `Domain ${identity.schema}.${identity.name}: cannot ${verb} a domain yet; diff and generate of domains are not available`,
-          table: identity,
-        })),
-      );
+    const domains = yield* domainOperations(procedures, original, before, allNamespaces);
+    if (domains.diagnostics.length) {
+      return yield* fail(domains.diagnostics);
     }
+    // Decision 7.4: a domain follows the types it reads and precedes the types that read it.
+    const typesAndDomains = domains.create.length
+      ? dependencyOrder([...types.createGroups, ...domains.create])
+      : types.create;
     const afterTables = new Map(
       after.tables.map((table) => [resolvedTableKey(table.identity), table]),
     );
@@ -4226,9 +4246,11 @@ export const lowerMigration = (
     early.push(
       ...enums.renameRebuilt,
       ...typeAlter.rename,
+      ...domains.rename,
       ...enums.ensure,
-      ...types.create,
+      ...typesAndDomains,
       ...typeAlter.alter,
+      ...domains.alter,
     );
     // Phase 3: drop affected views.
     for (const key of viewDrops) {
@@ -4431,7 +4453,11 @@ export const lowerMigration = (
     yield* dropFunctions(new Set(lateFunctionDrops));
     // Phase 9c: drop the removed and rebuilt enum types, once phases 3 to 9b removed their
     // dependents. The old columns of a tail are among them, so these drops follow theirs.
-    const typeDrops = [...types.drop, ...enums.drop, ...enums.dropRebuilt];
+    // Decision 7.4: domains are dropped after the tables, in the order the types they read allow.
+    const droppedTypes = domains.drop.length
+      ? dependencyOrder([...types.dropGroups, ...domains.drop]).toReversed()
+      : types.drop;
+    const typeDrops = [...droppedTypes, ...enums.drop, ...enums.dropRebuilt];
     if (!tailDrops.length) {
       operations.push(...typeDrops);
     }

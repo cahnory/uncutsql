@@ -28,6 +28,7 @@ import type {
   AlterCollationSetSchema,
   CreateCollationStatement,
 } from "../codecs/create-collation.ts";
+import type { AlterDomain, CreateDomain } from "../codecs/create-domain.ts";
 import type { CreateExtension } from "../codecs/create-extension.ts";
 import type { CreateFunction } from "../codecs/create-function.ts";
 import type { NamedCreateIndex } from "../codecs/create-index.ts";
@@ -145,6 +146,13 @@ export type MigrationOperation =
         | AlterTypeSet
         | AlterTypeSetSchema;
     }
+  /**
+   * Domains (ADR 0057 Decision 7.4): created after the types they use and before the tables,
+   * dropped after the tables. Never `IF EXISTS`, `IF NOT EXISTS` or `CASCADE`.
+   */
+  | { readonly _tag: "CreateDomain"; readonly definition: CreateDomain }
+  | { readonly _tag: "DropDomain"; readonly domain: TableIdentity }
+  | { readonly _tag: "AlterDomain"; readonly statement: AlterDomain }
   | { readonly _tag: "CreateTable"; readonly definition: CreateTable } // no foreign keys, all constraints named
   | { readonly _tag: "DropTables"; readonly tables: readonly TableIdentity[] }
   | { readonly _tag: "RenameTable"; readonly table: TableIdentity; readonly target: string }

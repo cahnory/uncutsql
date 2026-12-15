@@ -8,9 +8,16 @@ import type {
   SemanticFact,
   SemanticValueDomain,
 } from "@uncutsql/core";
+import { isRecord } from "@uncutsql/core/utils";
 
 import { precisionOf } from "../migration/casts.ts";
-import { dataTypeLabel, fromDataType, isEnumDataType, toDataType } from "../model/data-type.ts";
+import {
+  dataTypeLabel,
+  fromDataType,
+  isEnumDataType,
+  isUserDataType,
+  toDataType,
+} from "../model/data-type.ts";
 import type { BuiltinDataType, DataType, DataTypeName, EnumDataType } from "../model/data-type.ts";
 import { throughDomains } from "../model/domains.ts";
 
@@ -262,6 +269,10 @@ const canonicalDataType = (
   const type = fromDataType(value);
   if (Result.isFailure(type)) {
     return Result.fail(type.failure);
+  }
+  // `fromDataType` reads a type of the schema without its kind: a domain stays what the model says.
+  if (isRecord(value) && isUserDataType(value)) {
+    return Result.succeed(value as unknown as DataType);
   }
   const model = toDataType(type.success);
   return Result.isFailure(model) ? Result.fail(model.failure) : Result.succeed(model.success);

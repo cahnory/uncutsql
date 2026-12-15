@@ -1,0 +1,4 @@
+BEGIN;
+DROP DOMAIN public.label;
+CREATE DOMAIN public.label AS TEXT COLLATE "POSIX";
+COMMIT;

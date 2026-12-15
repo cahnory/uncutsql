@@ -25,9 +25,9 @@ import type { DataType } from "./data-type.ts";
 import { relationIdentity } from "./identity.ts";
 
 const typeKey = "postgresql:type";
-const domainCollationKey = "postgresql:collation";
-const domainCollationSchemaKey = "postgresql:collationSchema";
-const defaultKey = "postgresql:default";
+export const domainCollationKey = "postgresql:collation";
+export const domainCollationSchemaKey = "postgresql:collationSchema";
+export const defaultKey = "postgresql:default";
 const notNullKey = "postgresql:notNull";
 const checksKey = "postgresql:checks";
 const domainOwnerKey = "postgresql:owner";
@@ -64,7 +64,7 @@ export const notNullOf = (domain: DatabaseDomain): { readonly name: string } | u
 };
 
 /** The role recorded as the owner of a domain, if any. */
-const domainOwner = (domain: DatabaseDomain): string | undefined => {
+export const domainOwner = (domain: DatabaseDomain): string | undefined => {
   const owner: unknown = domain.definition[domainOwnerKey];
   return typeof owner === "string" ? owner : undefined;
 };
