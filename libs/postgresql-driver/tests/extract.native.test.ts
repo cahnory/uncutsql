@@ -371,7 +371,7 @@ native("test 3: refused definitions and their dependents are omitted", () =>
   server.withDatabase(async (client) => {
     await client.query(`
       CREATE TABLE public.t (id integer PRIMARY KEY);
-      CREATE VIEW public.filtered AS SELECT XMLELEMENT(NAME a) AS n FROM public.t;
+      CREATE VIEW public.filtered AS SELECT id::regclass AS n FROM public.t;
       CREATE VIEW public.reader AS SELECT n FROM public.filtered`);
     const { omitted, parts } = await run(client);
     const lines = formatExtractOmissions(omitted);

@@ -283,7 +283,8 @@ export const callPlacementProblem = (node: unknown): string | undefined => {
         return;
       }
       case "JsonTable":
-      case "TableFunction": {
+      case "TableFunction":
+      case "XmlTable": {
         const denied = within(place, "functions in FROM");
         Object.values(value).forEach((item) => walk(item, denied));
         return;

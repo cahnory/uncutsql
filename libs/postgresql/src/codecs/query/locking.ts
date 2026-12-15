@@ -170,6 +170,7 @@ const lockable = (
     case "TableFunction":
       return [{ cte: false, function: "function", name: functionItemName(item), nullable }];
     case "JsonTable":
+    case "XmlTable":
       return [{ cte: false, function: "table function", name: functionItemName(item), nullable }];
     case "TableReference": {
       const { alias, schema, table } = item;

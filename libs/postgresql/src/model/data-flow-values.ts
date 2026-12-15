@@ -599,6 +599,25 @@ const jsonOperands = (value: Expression): readonly Expression[] | undefined => {
     case "JsonSerializeCall": {
       return [value.value.expression];
     }
+    case "XmlElementCall": {
+      return [...(value.attributes ?? []).map((item) => item.expression), ...(value.content ?? [])];
+    }
+    case "XmlForestCall": {
+      return value.items.map((item) => item.expression);
+    }
+    case "XmlConcatCall": {
+      return value.arguments;
+    }
+    case "XmlPiCall": {
+      return value.content === undefined ? [] : [value.content];
+    }
+    case "XmlRootCall": {
+      return [value.xml, ...(value.version === "NO VALUE" ? [] : [value.version])];
+    }
+    case "XmlParseCall":
+    case "XmlSerializeCall": {
+      return [value.expression];
+    }
     default: {
       return undefined;
     }
@@ -619,10 +638,19 @@ const jsonLiteralValue = (value: Expression): Typed | undefined => {
   const returning =
     value._tag === "JsonScalarCall" || value._tag === "JsonParseCall"
       ? undefined
-      : (value as { readonly returning?: { readonly type: unknown } }).returning;
+      : value._tag === "XmlSerializeCall"
+        ? { type: value.type }
+        : (value as { readonly returning?: { readonly type: unknown } }).returning;
   const type =
     returning === undefined
-      ? { name: value._tag === "JsonSerializeCall" ? "text" : "json" }
+      ? {
+          name:
+            value._tag === "JsonSerializeCall"
+              ? "text"
+              : value._tag.startsWith("Xml")
+                ? "xml"
+                : "json",
+        }
       : dataTypeOf(returning.type);
   return (
     type && { type: type as DataType, value: { _tag: "Literal", value: JSON.stringify(value) } }
@@ -690,7 +718,14 @@ const lowered = (value: Expression, context: ValueContext): Typed | undefined =>
     case "JsonObjectCall":
     case "JsonParseCall":
     case "JsonScalarCall":
-    case "JsonSerializeCall": {
+    case "JsonSerializeCall":
+    case "XmlConcatCall":
+    case "XmlElementCall":
+    case "XmlForestCall":
+    case "XmlParseCall":
+    case "XmlPiCall":
+    case "XmlRootCall":
+    case "XmlSerializeCall": {
       return jsonLiteralValue(value);
     }
     case "BinaryExpression": {
@@ -818,6 +853,7 @@ const comparesAsKey = (
     case "CollationFor":
     case "ExtractCall":
     case "GroupingCall":
+    case "IsDocumentExpression":
     case "IsJsonExpression":
     case "JsonArrayAggCall":
     case "JsonArrayCall":
@@ -833,7 +869,15 @@ const comparesAsKey = (
     case "OverlayCall":
     case "PositionCall":
     case "SubstringCall":
-    case "TrimCall": {
+    case "TrimCall":
+    case "XmlConcatCall":
+    case "XmlElementCall":
+    case "XmlExistsCall":
+    case "XmlForestCall":
+    case "XmlParseCall":
+    case "XmlPiCall":
+    case "XmlRootCall":
+    case "XmlSerializeCall": {
       return false;
     }
     // A record compares field by field: it is not a key value, whatever its fields read.

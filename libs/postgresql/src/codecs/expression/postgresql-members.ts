@@ -142,6 +142,7 @@ import type {
   UnaryExpression,
   WholeRowReference,
 } from "./types.ts";
+import { xmlMembers } from "./xml-members.ts";
 
 /** What the members read their names and types with: the grammar's own codecs. */
 export interface ExpressionLexical {
@@ -3050,6 +3051,7 @@ export const postgresqlExpressionMembers = (
     query,
     typeName,
   });
+  const xml = xmlMembers({ at, expression, names, typeName });
   // Key order is decoding order. Groups separated by a blank line are ordered; forms within a
   // group exclude one another, so their order does not matter.
   return {
@@ -3098,6 +3100,16 @@ export const postgresqlExpressionMembers = (
     JsonSerializeCall: json.JsonSerializeCall,
     JsonValueCall: json.JsonValueCall,
 
+    // Before the function call and the special syntax, which refuse their key words.
+    XmlConcatCall: xml.XmlConcatCall,
+    XmlElementCall: xml.XmlElementCall,
+    XmlExistsCall: xml.XmlExistsCall,
+    XmlForestCall: xml.XmlForestCall,
+    XmlParseCall: xml.XmlParseCall,
+    XmlPiCall: xml.XmlPiCall,
+    XmlRootCall: xml.XmlRootCall,
+    XmlSerializeCall: xml.XmlSerializeCall,
+
     // Written only: the query form of `JSON_ARRAY` is read by `JsonArrayCall`.
     JsonArraySubquery: json.JsonArraySubquery,
 
@@ -3134,6 +3146,7 @@ export const postgresqlExpressionMembers = (
     CollateExpression,
 
     // `IS [NOT] NULL | TRUE | FALSE` gives way to DISTINCT FROM, which rejects any other word.
+    IsDocumentExpression: xml.IsDocumentExpression,
     IsExpression,
     IsJsonExpression: json.IsJsonExpression,
     NormalizedExpression,

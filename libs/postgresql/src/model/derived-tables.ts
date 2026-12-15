@@ -364,7 +364,8 @@ export const opaqueSource = (
       return item.sample !== undefined || (item.only !== true && descends(item));
     }
     case "JsonTable":
-    case "TableFunction": {
+    case "TableFunction":
+    case "XmlTable": {
       return true;
     }
     case "Join": {

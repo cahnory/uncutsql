@@ -204,8 +204,67 @@ export interface JsonTable {
   readonly pathName?: string;
 }
 
+/** `name FOR ORDINALITY`. */
+export interface XmlTableOrdinalityColumn {
+  readonly _tag: "XmlTableOrdinalityColumn";
+  readonly name: string;
+}
+
+/**
+ * An option of an `XMLTABLE` column, as written and in order. PostgreSQL refuses an option written
+ * twice, `NULL` with `NOT NULL`, and any `OPTION` (`name value`) when the table is typed.
+ */
+export type XmlTableOption =
+  | { readonly kind: "DEFAULT"; readonly value: Expression }
+  | { readonly kind: "NOT NULL" }
+  | { readonly kind: "NULL" }
+  | { readonly kind: "OPTION"; readonly name: string; readonly value: Expression }
+  | { readonly kind: "PATH"; readonly value: Expression };
+
+/** `name type [option …]`. */
+export interface XmlTableValueColumn {
+  readonly _tag: "XmlTableValueColumn";
+  readonly name: string;
+  /** At least one option when present. */
+  readonly options?: readonly XmlTableOption[];
+  readonly type: TypeName;
+}
+
+/** One entry of the `COLUMNS` clause of `XMLTABLE`. */
+export type XmlTableColumn = XmlTableOrdinalityColumn | XmlTableValueColumn;
+
+/** `uri AS name`, or `DEFAULT uri` (no `name`), of `XMLNAMESPACES`. */
+export interface XmlNamespace {
+  readonly name?: string;
+  readonly uri: Expression;
+}
+
+/**
+ * `[LATERAL] XMLTABLE([XMLNAMESPACES(…),] path PASSING value COLUMNS …) [[AS] alias [(column, …)]]`.
+ * The noise words `BY REF` and `BY VALUE` of `PASSING` are not kept.
+ */
+export interface XmlTable {
+  readonly _tag: "XmlTable";
+  readonly alias?: string;
+  /** At least one name when present, and then `alias` is present. */
+  readonly columnAliases?: readonly string[];
+  /** At least one column. */
+  readonly columns: readonly XmlTableColumn[];
+  readonly lateral?: true;
+  /** At least one namespace when present. */
+  readonly namespaces?: readonly XmlNamespace[];
+  readonly passing: Expression;
+  readonly path: Expression;
+}
+
 /** One item of a FROM list: a table, a derived table, a table function, or a chain of joins. */
-export type TableExpression = DerivedTable | Join | JsonTable | TableFunction | TableReference;
+export type TableExpression =
+  | DerivedTable
+  | Join
+  | JsonTable
+  | TableFunction
+  | TableReference
+  | XmlTable;
 
 /** `item, item [, …]`: at least two items. */
 export interface FromList {

@@ -20,11 +20,15 @@ import { windowListRule } from "./window.ts";
 
 /** What the query is built from: the grammar's expression, names and key words. */
 export interface QueryRules {
+  /** The restricted expression (`b_expr`) of `XMLTABLE` options. */
+  readonly bExpression: Codec<Expression>;
   /** The full expression. Its subqueries read this query through the assembly's `lazy` knot. */
   readonly expression: Codec<Expression>;
   /** The assembly's key words, for the bare labels of result columns. */
   readonly lexicon: PostgresLexicon;
   readonly names: PostgresNames;
+  /** The primary expression (`c_expr`) of the path and document of `XMLTABLE`. */
+  readonly primary: Codec<Expression>;
   /** The types of the column definition lists of table functions. */
   readonly typeName: Codec<TypeName>;
   /** The data-modifying statements a CTE may hold, through the assembly's `lazy` knot. */
@@ -37,9 +41,11 @@ export interface QueryRules {
  * writing build nothing.
  */
 export const queryRule = ({
+  bExpression,
   expression,
   lexicon,
   names,
+  primary,
   typeName,
   write,
 }: QueryRules): Codec<Query> => {
@@ -50,7 +56,7 @@ export const queryRule = ({
   });
   // Derived tables hold the query built below.
   const from = fromItemRule(
-    { expression, names, query: () => query, typeName },
+    { bExpression, expression, names, primary, query: () => query, typeName },
     tableReferenceRule({ expression, names }),
   );
   const orderTerm = orderTermRule(expression, names);

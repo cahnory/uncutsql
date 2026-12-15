@@ -670,7 +670,7 @@ const fromSources = (
       nested(from.functions);
       return;
     }
-    if (from._tag === "JsonTable") {
+    if (from._tag === "JsonTable" || from._tag === "XmlTable") {
       nested(from);
       return;
     }

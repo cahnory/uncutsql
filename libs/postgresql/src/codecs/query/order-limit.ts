@@ -188,6 +188,14 @@ const isPrimary = (node: Expression): boolean => {
     case "PositionCall":
     case "SubstringCall":
     case "TrimCall":
+    case "XmlConcatCall":
+    case "XmlElementCall":
+    case "XmlExistsCall":
+    case "XmlForestCall":
+    case "XmlParseCall":
+    case "XmlPiCall":
+    case "XmlRootCall":
+    case "XmlSerializeCall":
     case "StringLiteral":
     case "TypedLiteral":
       return true;

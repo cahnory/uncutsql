@@ -91,6 +91,7 @@ import {
   postgresqlExpressionMembers,
   withoutSubqueries,
 } from "./codecs/expression/postgresql-members.ts";
+import { precedence } from "./codecs/expression/precedence.ts";
 import type { Expression } from "./codecs/expression/types.ts";
 import { postgresNames } from "./codecs/lexical.ts";
 import type { PostgresNames } from "./codecs/lexical.ts";
@@ -288,7 +289,17 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     members: (context) => rules.expressionMembers(context, lexical, subquery),
   });
   const write: Codec<CteWrite> = lazy(() => cteWrite);
-  const query = rules.query({ expression, lexicon, names, typeName: type, write });
+  const bExpression = family.defaultExpression;
+  const primary = family.at(precedence.primary);
+  const query = rules.query({
+    bExpression,
+    expression,
+    lexicon,
+    names,
+    primary,
+    typeName: type,
+    write,
+  });
   // Statements: each member record is built once, a plain record inside the assembly. PostgreSQL
   // forbids subqueries outside views, so every DDL position reads a guarded expression.
   const checkExpression = withoutSubqueries(expression, "CHECK constraints");
@@ -350,7 +361,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const dataRules = {
     expression,
     from: fromItemRule(
-      { expression, names, query: () => query, typeName: type },
+      { bExpression, expression, names, primary, query: () => query, typeName: type },
       tableReferenceRule({ expression, names }),
     ),
     names,
@@ -367,9 +378,11 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       rules.expressionMembers(context, { ...lexical, mergeAction: true }, mergeSubquery),
   });
   const mergeQuery = rules.query({
+    bExpression: mergeFamily.defaultExpression,
     expression: mergeOutput,
     lexicon,
     names,
+    primary: mergeFamily.at(precedence.primary),
     typeName: type,
     write,
   });
@@ -381,7 +394,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       output: resultColumnRule({ bareLabel, expression: mergeOutput, names }),
     }),
     source: fromItemRule(
-      { expression, names, query: () => query, typeName: type },
+      { bExpression, expression, names, primary, query: () => query, typeName: type },
       tableReferenceRule({ expression, names }),
       { single: true },
     ) as Codec<TableExpression>,

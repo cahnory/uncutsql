@@ -672,6 +672,87 @@ export interface JsonQueryCall {
   readonly wrapper?: (typeof jsonWrappers)[number];
 }
 
+/** `value [AS name]` of `XMLATTRIBUTES` and `XMLFOREST`. */
+export interface XmlNamedValue {
+  readonly expression: Expression;
+  readonly name?: string;
+}
+
+/**
+ * `XMLELEMENT(NAME name [, XMLATTRIBUTES(…)] [, content, …])`. Attributes and content are at least
+ * one item when present.
+ */
+export interface XmlElementCall {
+  readonly _tag: "XmlElementCall";
+  readonly attributes?: readonly XmlNamedValue[];
+  readonly content?: readonly Expression[];
+  readonly name: string;
+}
+
+/** `XMLFOREST(value [AS name], …)`: at least one item. */
+export interface XmlForestCall {
+  readonly _tag: "XmlForestCall";
+  readonly items: readonly XmlNamedValue[];
+}
+
+/** `XMLCONCAT(xml, …)`: at least one argument. */
+export interface XmlConcatCall {
+  readonly _tag: "XmlConcatCall";
+  readonly arguments: readonly Expression[];
+}
+
+/** `XMLPI(NAME name [, content])`. */
+export interface XmlPiCall {
+  readonly _tag: "XmlPiCall";
+  readonly content?: Expression;
+  readonly name: string;
+}
+
+/**
+ * `XMLROOT(xml, VERSION version | NO VALUE [, STANDALONE YES | NO | NO VALUE])`. Without
+ * `STANDALONE`, the standalone declaration is left as it is.
+ */
+export interface XmlRootCall {
+  readonly _tag: "XmlRootCall";
+  readonly standalone?: "NO" | "NO VALUE" | "YES";
+  readonly version: Expression | "NO VALUE";
+  readonly xml: Expression;
+}
+
+/** `XMLPARSE(DOCUMENT | CONTENT value [PRESERVE | STRIP WHITESPACE])`. */
+export interface XmlParseCall {
+  readonly _tag: "XmlParseCall";
+  readonly expression: Expression;
+  readonly option: "CONTENT" | "DOCUMENT";
+  readonly whitespace?: "PRESERVE" | "STRIP";
+}
+
+/** `XMLSERIALIZE(DOCUMENT | CONTENT value AS type [INDENT | NO INDENT])`; `indent` is true for `INDENT`. */
+export interface XmlSerializeCall {
+  readonly _tag: "XmlSerializeCall";
+  readonly expression: Expression;
+  readonly indent?: boolean;
+  readonly option: "CONTENT" | "DOCUMENT";
+  readonly type: TypeName;
+}
+
+/**
+ * `XMLEXISTS(path PASSING value)`. The noise words `BY REF` and `BY VALUE` of the argument are not
+ * kept.
+ */
+export interface XmlExistsCall {
+  readonly _tag: "XmlExistsCall";
+  readonly passing: Expression;
+  readonly path: Expression;
+}
+
+/** `expr IS [NOT] DOCUMENT`. */
+export interface IsDocumentExpression {
+  readonly _tag: "IsDocumentExpression";
+  readonly expression: Expression;
+  readonly negated: boolean;
+}
+
 /**
  * The tags of the nodes that read a query. PostgreSQL accepts them in view queries only: CHECK,
  * DEFAULT, generated columns and index expressions and predicates reject them.
@@ -710,6 +791,7 @@ export type Expression =
   | GroupingCall
   | InExpression
   | InSubquery
+  | IsDocumentExpression
   | IsExpression
   | IsJsonExpression
   | JsonArrayAggCall
@@ -747,4 +829,12 @@ export type Expression =
   | TrimCall
   | TypedLiteral
   | UnaryExpression
-  | WholeRowReference;
+  | WholeRowReference
+  | XmlConcatCall
+  | XmlElementCall
+  | XmlExistsCall
+  | XmlForestCall
+  | XmlParseCall
+  | XmlPiCall
+  | XmlRootCall
+  | XmlSerializeCall;

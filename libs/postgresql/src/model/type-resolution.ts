@@ -226,6 +226,15 @@ export const lacksAssignment = (from: Typed, to: DataType): boolean => {
 };
 
 /**
+ * Whether a value of type `from` cannot be coerced to `to` in an implicit context, as PostgreSQL
+ * decides (`XMLSERIALIZE`'s result). A type the dialect does not know is never refused.
+ */
+export const lacksImplicit = (from: DataType, to: DataType): boolean => {
+  const [source, target] = [tyOf(from), tyOf(to)];
+  return certain(source) && certain(target) && !implicit(source, target);
+};
+
+/**
  * Whether PostgreSQL reads a value of `type` as the text of a JSON document (SQL/JSON `FORMAT
  * JSON`, `IS JSON`): a string type of the catalog, `bytea`, `json` or `jsonb`; `withJson` false
  * leaves out `json` and `jsonb`. `undefined` when the dialect does not know the type, which is

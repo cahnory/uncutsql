@@ -36,6 +36,7 @@ import { defaultNamespace, relationIdentity } from "./identity.ts";
 import { specialCall } from "./special-calls.ts";
 import { checkIsJson, jsonColumnNames, jsonTableColumns, jsonTags, jsonType } from "./sql-json.ts";
 import type { JsonTyping } from "./sql-json.ts";
+import { checkIsDocument, xmlColumnNames, xmlTableColumns, xmlTags, xmlType } from "./sql-xml.ts";
 import {
   castRefusal,
   catalogOutputs,
@@ -263,7 +264,7 @@ export const figure = (
     }
     default: {
       const lowered = specialCall(expression);
-      const written = jsonColumnNames[expression._tag];
+      const written = jsonColumnNames[expression._tag] ?? xmlColumnNames[expression._tag];
       return written !== undefined
         ? [written, 2]
         : lowered === undefined
@@ -855,9 +856,16 @@ const resultRules = (
         checkIsJson(typeOf(expression.expression, env), problem);
         return boolean;
       }
+      case "IsDocumentExpression": {
+        checkIsDocument(expression.expression, jsonTyping(env));
+        return boolean;
+      }
       default: {
         if (jsonTags.has(expression._tag)) {
           return jsonType(expression, jsonTyping(env));
+        }
+        if (xmlTags.has(expression._tag)) {
+          return xmlType(expression, jsonTyping(env));
         }
         // The special-syntax forms are calls of the catalog function PostgreSQL makes of them, in
         // `pg_catalog` whatever the schemas on the path.
@@ -988,6 +996,8 @@ const resultRules = (
             ...(item.ordinality ? [["ordinality", named("bigint")] as const] : []),
           ];
     },
+    xmlTable: (item, env) =>
+      xmlTableColumns(item, jsonTyping(env)).map(([name, type]) => [name, type]),
   };
 };
 

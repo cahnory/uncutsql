@@ -92,6 +92,7 @@ import type {
   Truncate,
   Update,
   ValuesBody,
+  XmlTable,
 } from "../src/index.ts";
 import type { DataTypeName } from "../src/model/data-type.ts";
 import type { columnTypeDomains } from "../src/semantic/column-type.ts";
@@ -182,7 +183,10 @@ assertType<Equal<QueryBody, CompoundSelect | SelectCore | TableBody | ValuesBody
 assertType<Equal<ResultColumn, AllColumns | ExpressionColumn>>();
 assertType<Equal<FromItem, FromList | TableExpression>>();
 assertType<
-  Equal<TableExpression, DerivedTable | Join | JsonTable | TableFunction | TableReference>
+  Equal<
+    TableExpression,
+    DerivedTable | Join | JsonTable | TableFunction | TableReference | XmlTable
+  >
 >();
 
 // Tag dispatch is total: every constraint and statement tag has exactly one member.

@@ -19,6 +19,7 @@ CREATE TABLE s (
   dp double precision, ok boolean, j jsonb, ia integer[]
 );
 CREATE TABLE u (a integer, z varchar(9));
+CREATE TABLE xm (x xml, t text, i integer);
 CREATE TYPE pair AS (x integer, y text);
 CREATE TABLE sp (p pair, pt point, n integer);
 CREATE TABLE rg (r int4range, mr int4multirange);
@@ -957,6 +958,62 @@ export const viewColumnCases: readonly QueryResultCase[] = [
       "?column?:integer",
       "u:text",
       "n:boolean",
+    ],
+  ]),
+  ...group("XML constructors", [
+    [
+      "SELECT xmlelement(name e, xmlattributes(t, i AS n), 'a') AS e, xmlforest(t, i) AS f, xmlconcat(x, '<b/>') AS c, xmlpi(name p, t) AS p, xmlroot(x, version '1.0', standalone yes) AS r, xmlparse(document t) AS pa FROM xm",
+      "e:xml",
+      "f:xml",
+      "c:xml",
+      "p:xml",
+      "r:xml",
+      "pa:xml",
+    ],
+    [
+      "SELECT xmlelement(name e), xmlforest(t), xmlconcat(x), xmlpi(name p), xmlroot(x, version no value), xmlparse(content t), xmlserialize(document x AS text), xmlexists('//a' PASSING x), x IS DOCUMENT, x IS NOT DOCUMENT AS nd FROM xm",
+      "xmlelement:xml",
+      "xmlforest:xml",
+      "xmlconcat:xml",
+      "xmlpi:xml",
+      "xmlroot:xml",
+      "xmlparse:xml",
+      "xmlserialize:text",
+      "xmlexists:boolean",
+      "?column?:boolean",
+      "nd:boolean",
+    ],
+    [
+      "SELECT xmlserialize(content x AS varchar(10) INDENT) AS a, xmlserialize(document x AS character(3) NO INDENT) AS b, xmlserialize(document x AS name) AS c, xmlserialize(document x AS pg_catalog.text) AS d FROM xm",
+      "a:character varying(10)",
+      "b:character(3)",
+      "c:name",
+      "d:text",
+    ],
+    ["SELECT xmlcomment(t) AS a, xmltext(t) AS b FROM xm", "a:xml", "b:xml"],
+    ["SELECT xmlagg(x) AS c FROM xm", "c:xml"],
+  ]),
+  ...group("XMLTABLE columns", [
+    [
+      "SELECT xt.* FROM xm, XMLTABLE(XMLNAMESPACES('http://e.x' AS e), '/e:r' PASSING xm.x COLUMNS o FOR ORDINALITY, a int PATH '@a' DEFAULT 0 NOT NULL, b text, c numeric(5, 1) PATH 'c', d date NULL, e xml PATH '.', f varchar(3), g int[]) AS xt",
+      "o:integer",
+      "a:integer",
+      "b:text",
+      "c:numeric(5,1)",
+      "d:date",
+      "e:xml",
+      "f:character varying(3)",
+      "g:integer[]",
+    ],
+    [
+      "SELECT * FROM XMLTABLE('/r' PASSING '<r/>' COLUMNS a smallint, b char(3)) AS xt (p)",
+      "p:smallint",
+      "b:character(3)",
+    ],
+    [
+      "SELECT xmltable.a + 1, upper(xmltable.b) AS u FROM xm, LATERAL XMLTABLE('/r' PASSING x COLUMNS a int, b text)",
+      "?column?:integer",
+      "u:text",
     ],
   ]),
   ...group("OPERATOR(schema.op)", [

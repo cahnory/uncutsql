@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **53.2%**. Of 1856 forms, 981 are covered, 17 partial and 858 missing; 1934 of 3989 probes parse.
+Coverage: **54.1%**. Of 1856 forms, 998 are covered, 17 partial and 841 missing; 1973 of 3989 probes parse.
 
-Modelled: **52.5%**. Of 3989 probes, 1912 are modelled, 0 refused by design, 4 not modelled yet, 18 blocked by setup and 0 defects; 2055 do not parse.
+Modelled: **53.4%**. Of 3989 probes, 1951 are modelled, 0 refused by design, 4 not modelled yet, 18 blocked by setup and 0 defects; 2016 do not parse.
 
 Rejection probes: the dialect refuses 74 of 74.
 
@@ -111,10 +111,10 @@ Model defects: none.
 | [Text search operators](#text-search-operators) | 100.0% | 9 | 9 | 0 | 0 | 11 / 11 | 100.0% | 11 / 11 | 0 | 0 | 0 | 0 |
 | [JSON operators](#json-operators) | 100.0% | 14 | 14 | 0 | 0 | 19 / 19 | 100.0% | 19 / 19 | 0 | 0 | 0 | 0 |
 | [Array and range operators](#array-and-range-operators) | 100.0% | 17 | 17 | 0 | 0 | 24 / 24 | 100.0% | 24 / 24 | 0 | 0 | 0 | 0 |
-| [XML functions and predicates](#xml-functions-and-predicates) | 10.5% | 19 | 2 | 0 | 17 | 3 / 42 | 10.5% | 3 / 42 | 0 | 0 | 0 | 0 |
+| [XML functions and predicates](#xml-functions-and-predicates) | 100.0% | 19 | 19 | 0 | 0 | 42 / 42 | 100.0% | 42 / 42 | 0 | 0 | 0 | 0 |
 | [SQL/JSON](#sqljson) | 100.0% | 37 | 37 | 0 | 0 | 139 / 139 | 100.0% | 139 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 100.0% | 122 | 122 | 0 | 0 | 160 / 160 | 100.0% | 160 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 53.2% | 1856 | 981 | 17 | 858 | 1934 / 3989 | 52.5% | 1912 / 3989 | 0 | 4 | 18 | 0 |
+| **All** | 54.1% | 1856 | 998 | 17 | 841 | 1973 / 3989 | 53.4% | 1951 / 3989 | 0 | 4 | 18 | 0 |
 
 ## CREATE TABLE
 
@@ -4627,68 +4627,24 @@ Model defects: none.
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
 | [XMLCOMMENT](https://www.postgresql.org/docs/18/functions-xml.html#FUNCTIONS-PRODUCING-XML-XMLCOMMENT) | covered | 1 / 1 | modelled | 1 / 1 |
-| [XMLCONCAT](https://www.postgresql.org/docs/18/functions-xml.html#FUNCTIONS-PRODUCING-XML-XMLCONCAT) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [XMLELEMENT](https://www.postgresql.org/docs/18/functions-xml.html#FUNCTIONS-PRODUCING-XML-XMLELEMENT) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [XMLELEMENT with XMLATTRIBUTES](https://www.postgresql.org/docs/18/functions-xml.html#FUNCTIONS-PRODUCING-XML-XMLELEMENT) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [XMLFOREST](https://www.postgresql.org/docs/18/functions-xml.html#FUNCTIONS-PRODUCING-XML-XMLFOREST) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [XMLPI](https://www.postgresql.org/docs/18/functions-xml.html#FUNCTIONS-PRODUCING-XML-XMLPI) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [XMLROOT](https://www.postgresql.org/docs/18/functions-xml.html#FUNCTIONS-PRODUCING-XML-XMLROOT) | missing | 0 / 4 | not modelled | 0 / 4 |
+| [XMLCONCAT](https://www.postgresql.org/docs/18/functions-xml.html#FUNCTIONS-PRODUCING-XML-XMLCONCAT) | covered | 1 / 1 | modelled | 1 / 1 |
+| [XMLELEMENT](https://www.postgresql.org/docs/18/functions-xml.html#FUNCTIONS-PRODUCING-XML-XMLELEMENT) | covered | 2 / 2 | modelled | 2 / 2 |
+| [XMLELEMENT with XMLATTRIBUTES](https://www.postgresql.org/docs/18/functions-xml.html#FUNCTIONS-PRODUCING-XML-XMLELEMENT) | covered | 2 / 2 | modelled | 2 / 2 |
+| [XMLFOREST](https://www.postgresql.org/docs/18/functions-xml.html#FUNCTIONS-PRODUCING-XML-XMLFOREST) | covered | 2 / 2 | modelled | 2 / 2 |
+| [XMLPI](https://www.postgresql.org/docs/18/functions-xml.html#FUNCTIONS-PRODUCING-XML-XMLPI) | covered | 2 / 2 | modelled | 2 / 2 |
+| [XMLROOT](https://www.postgresql.org/docs/18/functions-xml.html#FUNCTIONS-PRODUCING-XML-XMLROOT) | covered | 4 / 4 | modelled | 4 / 4 |
 | [XMLAGG](https://www.postgresql.org/docs/18/functions-xml.html#FUNCTIONS-XML-XMLAGG) | covered | 2 / 2 | modelled | 2 / 2 |
-| [IS DOCUMENT](https://www.postgresql.org/docs/18/functions-xml.html#FUNCTIONS-PRODUCING-XML-IS-DOCUMENT) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [IS NOT DOCUMENT](https://www.postgresql.org/docs/18/functions-xml.html#FUNCTIONS-PRODUCING-XML-IS-NOT-DOCUMENT) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [XMLEXISTS](https://www.postgresql.org/docs/18/functions-xml.html#XML-EXISTS) | missing | 0 / 5 | not modelled | 0 / 5 |
-| [XMLPARSE](https://www.postgresql.org/docs/18/datatype-xml.html#DATATYPE-XML-CREATING) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [XMLPARSE … PRESERVE / STRIP WHITESPACE](https://www.postgresql.org/docs/18/datatype-xml.html#DATATYPE-XML-CREATING) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [XMLSERIALIZE](https://www.postgresql.org/docs/18/datatype-xml.html#DATATYPE-XML-CREATING) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [XMLTABLE](https://www.postgresql.org/docs/18/functions-xml.html#FUNCTIONS-XML-PROCESSING-XMLTABLE) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [XMLTABLE with XMLNAMESPACES](https://www.postgresql.org/docs/18/functions-xml.html#FUNCTIONS-XML-PROCESSING-XMLTABLE) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [XMLTABLE column FOR ORDINALITY](https://www.postgresql.org/docs/18/functions-xml.html#FUNCTIONS-XML-PROCESSING-XMLTABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [XMLTABLE column DEFAULT](https://www.postgresql.org/docs/18/functions-xml.html#FUNCTIONS-XML-PROCESSING-XMLTABLE) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [XMLTABLE column NOT NULL / NULL](https://www.postgresql.org/docs/18/functions-xml.html#FUNCTIONS-XML-PROCESSING-XMLTABLE) | missing | 0 / 2 | not modelled | 0 / 2 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- XMLCONCAT: `CREATE VIEW ex_v AS SELECT xmlconcat('<a/>', '<b/>') AS x;`
-- XMLELEMENT: `CREATE VIEW ex_v AS SELECT xmlelement(name foo) AS x;`
-- XMLELEMENT: `CREATE VIEW ex_v AS SELECT XMLELEMENT(NAME "foo$bar", 'content', 'more') AS x;`
-- XMLELEMENT with XMLATTRIBUTES: `CREATE VIEW ex_v AS SELECT xmlelement(name foo, xmlattributes('xyz' AS bar)) AS x FROM ex_s;`
-- XMLELEMENT with XMLATTRIBUTES: `CREATE VIEW ex_v AS SELECT xmlelement(name foo, xmlattributes(t, i AS id), 'cont') AS x FROM ex_s;`
-- XMLFOREST: `CREATE VIEW ex_v AS SELECT xmlforest('abc' AS foo, 123 AS bar) AS x FROM ex_s;`
-- XMLFOREST: `CREATE VIEW ex_v AS SELECT xmlforest(t, i) AS x FROM ex_s;`
-- XMLPI: `CREATE VIEW ex_v AS SELECT xmlpi(name php) AS x;`
-- XMLPI: `CREATE VIEW ex_v AS SELECT xmlpi(name php, 'echo 1;') AS x;`
-- XMLROOT: `CREATE VIEW ex_v AS SELECT xmlroot(xmlparse(document '<a/>'), version '1.0', standalone yes) AS x;`
-- XMLROOT: `CREATE VIEW ex_v AS SELECT xmlroot(xmlparse(document '<b/>'), version no value) AS x;`
-- XMLROOT: `CREATE VIEW ex_v AS SELECT xmlroot(xmlparse(document '<c/>'), version '1.0', standalone no) AS x;`
-- XMLROOT: `CREATE VIEW ex_v AS SELECT xmlroot(xmlparse(document '<d/>'), version '1.0', standalone no value) AS x;`
-- IS DOCUMENT: `CREATE VIEW ex_v AS SELECT x IS DOCUMENT AS x FROM ex_s;`
-- IS NOT DOCUMENT: `CREATE VIEW ex_v AS SELECT x IS NOT DOCUMENT AS x FROM ex_s;`
-- XMLEXISTS: `CREATE VIEW ex_v AS SELECT XMLEXISTS('//town' PASSING x) AS x FROM ex_s;`
-- XMLEXISTS: `CREATE VIEW ex_v AS SELECT xmlexists('//town' PASSING BY REF x) AS x FROM ex_s;`
-- XMLEXISTS: `CREATE VIEW ex_v AS SELECT xmlexists('//town' PASSING BY VALUE x) AS x FROM ex_s;`
-- XMLEXISTS: `CREATE VIEW ex_v AS SELECT xmlexists('//town' PASSING x BY REF) AS x FROM ex_s;`
-- XMLEXISTS: `CREATE VIEW ex_v AS SELECT xmlexists('//town' PASSING BY VALUE x BY VALUE) AS x FROM ex_s;`
-- XMLPARSE: `CREATE VIEW ex_v AS SELECT XMLPARSE(DOCUMENT '<a/>') AS x FROM ex_s;`
-- XMLPARSE: `CREATE VIEW ex_v AS SELECT xmlparse(content t) AS x FROM ex_s;`
-- XMLPARSE … PRESERVE / STRIP WHITESPACE: `CREATE VIEW ex_v AS SELECT xmlparse(document '<a/>' PRESERVE WHITESPACE) AS x FROM ex_s;`
-- XMLPARSE … PRESERVE / STRIP WHITESPACE: `CREATE VIEW ex_v AS SELECT xmlparse(content t STRIP WHITESPACE) AS x FROM ex_s;`
-- XMLSERIALIZE: `CREATE VIEW ex_v AS SELECT XMLSERIALIZE(DOCUMENT x AS text) AS x FROM ex_s;`
-- XMLSERIALIZE: `CREATE VIEW ex_v AS SELECT xmlserialize(content x AS varchar(100)) AS x FROM ex_s;`
-- XMLSERIALIZE: `CREATE VIEW ex_v AS SELECT xmlserialize(document x AS text INDENT) AS x FROM ex_s;`
-- XMLSERIALIZE: `CREATE VIEW ex_v AS SELECT xmlserialize(content x AS text NO INDENT) AS x FROM ex_s;`
-- XMLTABLE: `CREATE VIEW ex_v AS SELECT * FROM XMLTABLE('/r/a' PASSING '<r><a>1</a></r>' COLUMNS v int PATH '.');`
-- XMLTABLE: `CREATE VIEW ex_v AS SELECT * FROM xmltable('/r/a' PASSING BY REF '<r><a>1</a></r>' COLUMNS v text);`
-- XMLTABLE: `CREATE VIEW ex_v AS SELECT * FROM xmltable('/r/a' PASSING BY VALUE '<r><a>1</a></r>' BY VALUE COLUMNS v text);`
-- XMLTABLE: `CREATE VIEW ex_v AS SELECT xt.* FROM ex_s, xmltable('/r' PASSING x COLUMNS v text) AS xt;`
-- XMLTABLE with XMLNAMESPACES: `CREATE VIEW ex_v AS SELECT * FROM XMLTABLE(XMLNAMESPACES('http://e.x' AS e), '/e:r' PASSING '<r xmlns="http://e.x"/>' COLUMNS v text PATH '@a');`
-- XMLTABLE with XMLNAMESPACES: `CREATE VIEW ex_v AS SELECT * FROM xmltable(xmlnamespaces('http://e.x' AS e, 'http://f.x' AS f), '/e:r' PASSING '<r xmlns="http://e.x"/>' COLUMNS v text);`
-- XMLTABLE column FOR ORDINALITY: `CREATE VIEW ex_v AS SELECT * FROM xmltable('/r/a' PASSING '<r><a>1</a></r>' COLUMNS n FOR ORDINALITY, v text PATH '.');`
-- XMLTABLE column DEFAULT: `CREATE VIEW ex_v AS SELECT * FROM xmltable('/r/a' PASSING '<r><a>1</a></r>' COLUMNS v text PATH '@b' DEFAULT 'none');`
-- XMLTABLE column DEFAULT: `CREATE VIEW ex_v AS SELECT * FROM xmltable('/r/a' PASSING '<r><a>1</a></r>' COLUMNS v text DEFAULT 'none' PATH '@b');`
-- XMLTABLE column NOT NULL / NULL: `CREATE VIEW ex_v AS SELECT * FROM xmltable('/r/a' PASSING '<r><a>1</a></r>' COLUMNS v text PATH '.' NOT NULL);`
-- XMLTABLE column NOT NULL / NULL: `CREATE VIEW ex_v AS SELECT * FROM xmltable('/r/a' PASSING '<r><a>1</a></r>' COLUMNS v text PATH '.' NULL);`
-
-</details>
+| [IS DOCUMENT](https://www.postgresql.org/docs/18/functions-xml.html#FUNCTIONS-PRODUCING-XML-IS-DOCUMENT) | covered | 1 / 1 | modelled | 1 / 1 |
+| [IS NOT DOCUMENT](https://www.postgresql.org/docs/18/functions-xml.html#FUNCTIONS-PRODUCING-XML-IS-NOT-DOCUMENT) | covered | 1 / 1 | modelled | 1 / 1 |
+| [XMLEXISTS](https://www.postgresql.org/docs/18/functions-xml.html#XML-EXISTS) | covered | 5 / 5 | modelled | 5 / 5 |
+| [XMLPARSE](https://www.postgresql.org/docs/18/datatype-xml.html#DATATYPE-XML-CREATING) | covered | 2 / 2 | modelled | 2 / 2 |
+| [XMLPARSE … PRESERVE / STRIP WHITESPACE](https://www.postgresql.org/docs/18/datatype-xml.html#DATATYPE-XML-CREATING) | covered | 2 / 2 | modelled | 2 / 2 |
+| [XMLSERIALIZE](https://www.postgresql.org/docs/18/datatype-xml.html#DATATYPE-XML-CREATING) | covered | 4 / 4 | modelled | 4 / 4 |
+| [XMLTABLE](https://www.postgresql.org/docs/18/functions-xml.html#FUNCTIONS-XML-PROCESSING-XMLTABLE) | covered | 4 / 4 | modelled | 4 / 4 |
+| [XMLTABLE with XMLNAMESPACES](https://www.postgresql.org/docs/18/functions-xml.html#FUNCTIONS-XML-PROCESSING-XMLTABLE) | covered | 2 / 2 | modelled | 2 / 2 |
+| [XMLTABLE column FOR ORDINALITY](https://www.postgresql.org/docs/18/functions-xml.html#FUNCTIONS-XML-PROCESSING-XMLTABLE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [XMLTABLE column DEFAULT](https://www.postgresql.org/docs/18/functions-xml.html#FUNCTIONS-XML-PROCESSING-XMLTABLE) | covered | 2 / 2 | modelled | 2 / 2 |
+| [XMLTABLE column NOT NULL / NULL](https://www.postgresql.org/docs/18/functions-xml.html#FUNCTIONS-XML-PROCESSING-XMLTABLE) | covered | 2 / 2 | modelled | 2 / 2 |
 
 ## SQL/JSON
 

@@ -12,6 +12,7 @@ import type {
   JsonTable,
   TableFunction,
   WithClause,
+  XmlTable,
 } from "../codecs/query/types.ts";
 import type { ResultColumns } from "./builtin-functions.ts";
 import { jsonTableColumnNames, jsonTableDuplicate } from "./json-table.ts";
@@ -22,6 +23,7 @@ import {
   tableBodyCore,
   valuesColumns,
 } from "./query-nodes.ts";
+import { xmlTableColumnNames, xmlTableDuplicate } from "./xml-table.ts";
 
 type Record_ = Readonly<Record<string, unknown>>;
 
@@ -606,7 +608,7 @@ export const fromLevel = (
   const renamed = (
     entry: Entry,
     aliases: readonly string[] | undefined,
-    label: "JSON_TABLE function" | "join expression" | "table",
+    label: "JSON_TABLE function" | "join expression" | "table" | "XMLTABLE function",
     available: Columns | undefined = entry.columns,
   ): Entry => {
     if (aliases === undefined) {
@@ -617,7 +619,7 @@ export const fromLevel = (
       report({
         code: "IncompatibleChange",
         name,
-        reason: `${label === "JSON_TABLE function" ? label : `${label} "${name}"`} has ${available.length} columns available but ${aliases.length} columns specified`,
+        reason: `${label === "JSON_TABLE function" || label === "XMLTABLE function" ? label : `${label} "${name}"`} has ${available.length} columns available but ${aliases.length} columns specified`,
       });
     }
     return {
@@ -745,6 +747,28 @@ export const fromLevel = (
         };
         sources.set(leaf, { node, scope: reads });
         const entry = renamed(leaf, aliases, "JSON_TABLE function");
+        return { item: entry, named: [entry], node: visited, rtable: [entry] };
+      }
+      case "XmlTable": {
+        const item = node as unknown as XmlTable;
+        // Like a function, PostgreSQL reads it as LATERAL, written so or not.
+        const reads = within(lateral);
+        const twice = xmlTableDuplicate(item);
+        if (twice !== undefined) {
+          report({
+            code: "DuplicateColumn",
+            column: twice,
+            name: twice,
+            reason: `column name "${twice}" is not unique`,
+          });
+        }
+        const visited = visit(node, reads);
+        const leaf: Entry = {
+          columns: allNamed(xmlTableColumnNames(item)),
+          name: functionItemName(item),
+        };
+        sources.set(leaf, { node, scope: reads });
+        const entry = renamed(leaf, aliases, "XMLTABLE function");
         return { item: entry, named: [entry], node: visited, rtable: [entry] };
       }
       case "TableFunction": {

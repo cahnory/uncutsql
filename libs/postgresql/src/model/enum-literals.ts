@@ -18,6 +18,7 @@ import type {
   JsonTable,
   TableFunction,
   WithClause,
+  XmlTable,
 } from "../codecs/query/types.ts";
 import { dataTypeLabel, isEnumDataType } from "./data-type.ts";
 import type { DataType, EnumDataType } from "./data-type.ts";
@@ -204,6 +205,8 @@ export interface OutputRules {
   readonly settle?: (columns: Columns) => Columns;
   /** The columns a function in `FROM` returns, before its column aliases; `undefined`: not known. */
   readonly tableFunction?: (item: TableFunction, environment: Environment) => Columns | undefined;
+  /** The columns of an `XMLTABLE` in `FROM`, before its column aliases; `undefined`: not known. */
+  readonly xmlTable?: (item: XmlTable, environment: Environment) => Columns | undefined;
 }
 
 export interface Environment {
@@ -374,6 +377,15 @@ const fromEntries = (item: unknown, environment: Environment): readonly Entry[] 
     return [
       {
         columns: renamed(environment.rules?.jsonTable?.(found, environment), columnAliases),
+        name: functionItemName(found),
+      },
+    ];
+  }
+  if (item["_tag"] === "XmlTable") {
+    const found = item as unknown as XmlTable;
+    return [
+      {
+        columns: renamed(environment.rules?.xmlTable?.(found, environment), columnAliases),
         name: functionItemName(found),
       },
     ];

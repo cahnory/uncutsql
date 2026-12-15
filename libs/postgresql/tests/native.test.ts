@@ -123,6 +123,7 @@ import { valueFailureTests } from "./native/value-failures.ts";
 import { viewWriteTests } from "./native/view-writes.ts";
 import { windowTests } from "./native/windows.ts";
 import { withTests } from "./native/with.ts";
+import { xmlTests } from "./native/xml.ts";
 import { modelOf, script, upMigration } from "./workflow.ts";
 import type { Resolutions } from "./workflow.ts";
 
@@ -2003,6 +2004,7 @@ aggregateWindowCallTests(native, server);
 specialSyntaxTests(native, server);
 sqlJsonTests(native, server);
 jsonTableTests(native, server);
+xmlTests(native, server);
 rowComparisonTests(native, server);
 
 // The dialect side of `extract` (ADR 0031 Decisions 5 and 6): H1 and H2.

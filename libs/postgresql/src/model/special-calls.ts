@@ -63,6 +63,9 @@ export const specialCall = (expression: Expression): SpecialCall | undefined => 
     case "AtLocal": {
       return { arguments: [expression.expression], name: "timezone" };
     }
+    case "XmlExistsCall": {
+      return { arguments: [expression.path, expression.passing], name: "xmlexists" };
+    }
     case "OverlapsExpression": {
       return {
         arguments: [...expression.left.elements, ...expression.right.elements],

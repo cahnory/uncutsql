@@ -84,6 +84,12 @@ export type {
   WindowDefinition,
   WindowFrame,
   WithClause,
+  XmlNamespace,
+  XmlTable,
+  XmlTableColumn,
+  XmlTableOption,
+  XmlTableOrdinalityColumn,
+  XmlTableValueColumn,
 } from "./codecs/query/types.ts";
 export type { PostgresqlGrammar } from "./grammar.ts";
 export { fromDatabaseSchema, toDatabaseSchema } from "./database.ts";
@@ -360,6 +366,7 @@ export type {
   GroupingCall,
   InExpression,
   InSubquery,
+  IsDocumentExpression,
   IsExpression,
   IsJsonExpression,
   JsonArrayAggCall,
@@ -407,6 +414,15 @@ export type {
   TypedLiteral,
   UnaryExpression,
   WholeRowReference,
+  XmlConcatCall,
+  XmlElementCall,
+  XmlExistsCall,
+  XmlForestCall,
+  XmlNamedValue,
+  XmlParseCall,
+  XmlPiCall,
+  XmlRootCall,
+  XmlSerializeCall,
 } from "./codecs/expression/types.ts";
 export {
   intervalFullPrecision,
