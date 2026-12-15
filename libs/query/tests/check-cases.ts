@@ -922,6 +922,27 @@ export const mutationCases: readonly (readonly [
     ],
   ],
   [
+    {
+      set: { author: { connect: { where: { eq: ["id", 2] } } }, user_id: 1 },
+      update: "posts",
+      where: true,
+    },
+    [["set.user_id", "✗ 'user_id' is filled from the row of 'author'"]],
+  ],
+  [
+    {
+      set: { posts: { update: { set: { author: { connect: { where: { eq: ["id", 2] } } } } } } },
+      update: "users",
+      where: true,
+    },
+    [
+      [
+        "set.posts.update.set.author",
+        "✗ 'author' gives its key to the updated row: write its foreign key 'user_id'",
+      ],
+    ],
+  ],
+  [
     { set: { author: 1, likes: 1 }, update: "posts", where: true },
     [
       [

@@ -18,6 +18,8 @@ import type { SqlDialect } from "./schema.ts";
 
 /** A placeholder's value: a named param, or a value the run already knows (a row just written). */
 export type Slot =
+  /** A foreign key a relation's row fills, known once that row is written (see Execution.fills). */
+  | { readonly kind: "fill"; readonly name: string }
   | { readonly kind: "param"; readonly name: string }
   | { readonly kind: "value"; readonly value: unknown };
 

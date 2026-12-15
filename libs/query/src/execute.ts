@@ -702,11 +702,16 @@ const bind = (
   slots: readonly Slot[],
   params: Readonly<Record<string, unknown>>,
   types: ReadonlyMap<string, ParamType>,
+  fills: ReadonlyMap<string, unknown> = new Map(),
 ): unknown[] =>
   slots.map((slot) =>
     slot.kind === "param"
       ? driverValue(dialect, params[slot.name], types.get(slot.name))
-      : driverValue(dialect, slot.value, undefined),
+      : driverValue(
+          dialect,
+          slot.kind === "fill" ? (fills.get(slot.name) ?? null) : slot.value,
+          undefined,
+        ),
   );
 
 // ---------------------------------------------------------------------------
@@ -931,6 +936,8 @@ const prepare = (
 interface Execution<C extends Checked = Checked> {
   readonly checked: C;
   readonly executor: GraphExecutor;
+  /** The foreign keys the rows of an update's relations fill, by column (`fill` slots). */
+  readonly fills?: ReadonlyMap<string, unknown>;
   readonly params: Readonly<Record<string, unknown>>;
 }
 
@@ -959,14 +966,14 @@ const unbound = (
 };
 
 const runStatement = (
-  { checked, executor, params }: Execution,
+  { checked, executor, fills, params }: Execution,
   statement: Statement & { readonly name?: string },
 ) => {
   const problem = unbound(statement.slots, params, checked.params);
   return problem === undefined
     ? executor.all(
         statement.sql,
-        bind(executor.dialect, statement.slots, params, checked.params),
+        bind(executor.dialect, statement.slots, params, checked.params, fills),
         statement.name === undefined ? undefined : { name: statement.name },
       )
     : Effect.fail(
@@ -980,14 +987,14 @@ const runStatement = (
 
 /** Runs a statement whose rows are not read: the number of rows it changed. */
 const countStatement = (
-  { checked, executor, params }: Execution,
+  { checked, executor, fills, params }: Execution,
   statement: Statement & { readonly name?: string },
 ) => {
   const problem = unbound(statement.slots, params, checked.params);
   return problem === undefined
     ? executor.run(
         statement.sql,
-        bind(executor.dialect, statement.slots, params, checked.params),
+        bind(executor.dialect, statement.slots, params, checked.params, fills),
         statement.name === undefined ? undefined : { name: statement.name },
       )
     : Effect.fail(
@@ -1293,8 +1300,30 @@ const write = (
       }
       case "update": {
         const { env, scope, statement } = plan.updated!;
-        const returned = yield* runStatement(execution, statement);
+        const table = checked.schema.tables[mutation.table]!;
         const counts = countsOf(mutation.children);
+        // The rows of its `one` relations whose foreign key it holds come first: they fill it.
+        const fills = new Map<string, unknown>();
+        for (const [name, nested] of Object.entries(mutation.children)) {
+          const relation = table.relations[name]!;
+          if (relation.foreignKey !== "local") {
+            continue;
+          }
+          const referred = yield* referredRow(
+            execution,
+            checker,
+            scope,
+            new Map(),
+            name,
+            nested,
+            relation,
+            counts,
+          );
+          for (const [local, remote] of relation.on) {
+            fills.set(local, referred?.[remote] ?? null);
+          }
+        }
+        const returned = yield* runStatement({ ...execution, fills }, statement);
         const lasts: Last[] = [];
         yield* writeRelations(
           execution,
@@ -1311,7 +1340,7 @@ const write = (
         for (const last of lasts.toSorted((a, b) => b.depth - a.depth)) {
           yield* last.write;
         }
-        const late = lastColumns(mutation.set, mutation.children);
+        const late = lastColumns(mutation.set, throughOf(mutation.children, table));
         if (late !== undefined) {
           yield* writeLast(
             execution,
@@ -1435,17 +1464,22 @@ const newPlan = (checked: CheckedMutation, dialect: SqlDialect): MutationPlan =>
   const keyed = keyedRows(checked, mutation);
   // The columns it writes in its own statement: those that read through relations beside writes
   // through relations are written last (see writeLast).
+  const table = checked.schema.tables[mutation.table]!;
+  const through = mutation.kind === "update" ? throughOf(mutation.children, table) : {};
   const now =
     mutation.kind === "update"
-      ? firstColumns(mutation.set, mutation.children)
+      ? firstColumns(mutation.set, through)
       : ({} as Readonly<Record<string, Expr>>);
+  // The foreign keys the rows of its `one` relations fill, created or connected before it.
+  const filled = mutation.kind === "update" ? filledColumns(mutation.children, table) : [];
   // An update that writes through its relations only reads its rows: no RETURNING to select from.
-  const readOnly = mutation.kind === "update" && Object.keys(now).length === 0;
+  const readOnly =
+    mutation.kind === "update" && Object.keys(now).length === 0 && filled.length === 0;
   const direct =
     keyed === undefined &&
     mutation.kind !== "delete" &&
     !readOnly &&
-    (mutation.kind !== "update" || lastColumns(mutation.set, mutation.children) === undefined) &&
+    (mutation.kind !== "update" || lastColumns(mutation.set, through) === undefined) &&
     mutation.select !== undefined &&
     checker.readsWrittenRow(mutation.select, mutation.table);
   const target = targetOf(checked, mutation);
@@ -1501,13 +1535,19 @@ const newPlan = (checked: CheckedMutation, dialect: SqlDialect): MutationPlan =>
   // A relation of the row is read as the update leaves it: joined on the foreign key it writes.
   const columns = checker.updateScope(mutation);
   const written = (column: string) => {
+    if (filled.includes(column)) {
+      return c.slot({ kind: "fill", name: column });
+    }
     const expr = Object.hasOwn(mutation.set, column) ? mutation.set[column] : undefined;
     return expr === undefined ? undefined : c.expr(expr, columns, env);
   };
   const setEnv: Env = new Map([[scope.id, { alias: target, written }]]);
-  const set = Object.entries(now).map(
-    ([name, expr]) => `${quote(name)} = ${c.expr(expr, columns, setEnv)}`,
-  );
+  const set = [
+    ...filled.map((name) => `${quote(name)} = ${c.slot({ kind: "fill", name })}`),
+    ...Object.entries(now).map(
+      ([name, expr]) => `${quote(name)} = ${c.expr(expr, columns, setEnv)}`,
+    ),
+  ];
   const where = limitedWhere(c, checked, mutation, read, env, target);
   if (readOnly) {
     // Not named: the columns of a `*` would change under the plan a client keeps.
@@ -2258,6 +2298,25 @@ const lastColumns = (
   const late = Object.entries(set).filter(([, expr]) => readsRelation(expr));
   return late.length === 0 ? undefined : Object.fromEntries(late);
 };
+
+/** The relations written through after the row: not those whose foreign key the row holds. */
+const throughOf = (
+  children: Readonly<Record<string, Nested>>,
+  table: GraphTable,
+): Readonly<Record<string, Nested>> =>
+  Object.fromEntries(
+    Object.entries(children).filter(([name]) => table.relations[name]?.foreignKey !== "local"),
+  );
+
+/** The foreign keys the rows of the `one` relations an update creates or connects fill. */
+const filledColumns = (
+  children: Readonly<Record<string, Nested>>,
+  table: GraphTable,
+): readonly string[] =>
+  Object.keys(children).flatMap((name) => {
+    const relation = table.relations[name];
+    return relation?.foreignKey === "local" ? relation.on.map(([local]) => local) : [];
+  });
 
 /** The columns of a `set` written in its own statement: those not written last. */
 const firstColumns = (

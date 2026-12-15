@@ -146,7 +146,10 @@ SQLite and PostgreSQL.
   written yet), and its key fills the foreign key like a row created first (`referredRow`). No row:
   `GraphMissingError`, the default, since leaving the foreign key NULL or as it was would be
   silent; `onMissing: { create }` creates it instead (the value `onMissing` takes was chosen for
-  this). It counts as one `connect`, created or not.
+  this). It counts as one `connect`, created or not. A root update takes it too, and `create`:
+  the row is written first, and its key fills the foreign key through `fill` slots, bound at the
+  run (`Execution.fills`), so the update's plan stays compiled once. A path through that relation
+  in the same `set` reads the new row (the foreign key is substituted by the slot).
 - **Reading through the row's relations in a create's `values`.** Only `one` relations: the row
   reaches them through the foreign key it is given, compiled in place (`creatingEnv`: its own
   value, or the value its parent row or a relation's row created first gives). A path whose
@@ -547,7 +550,8 @@ for runs the same way.
   relations, in the same mutation.
 - `~old` in the `select` of an update (needs PostgreSQL 18 `RETURNING old.*`).
 - `connect` and `disconnect` of a `one` relation on the other side (1–1). `connect` and `create`
-  of a `one` relation whose foreign key the row holds in an update (it writes that key).
+  of a `one` relation whose foreign key the row holds in a relation's update (its rows' keys would
+  be filled per chunk); an `update` of that relation's row.
 - Views. Both dialects' semantic models leave them out (`status: "unsupported"`, no column facts):
   the graph needs their columns, types and nullability from the replayed SQL first, a change of
   the dialects that the other generators would see too. Read only once they come: no key, so no

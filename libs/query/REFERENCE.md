@@ -296,6 +296,18 @@ db.mutation({
 });
 ```
 
+An update takes them too, at its root: `connect` (with `onMissing`) or `create` of a `one` relation
+whose foreign key the row holds writes that row first, then fills the key; a path through it in the
+same `set` reads the new row.
+
+```ts
+db.mutation({
+  update: "articles",
+  where: { eq: ["id", { param: "id" }] },
+  set: { author: { connect: { where: { eq: ["email", { param: "email" }] } } } },
+});
+```
+
 ### Through an update's relations
 
 An update writes through the relations that take its key: `create`, as in a create, for each row

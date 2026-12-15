@@ -666,14 +666,38 @@ db.mutation({
   update: "posts",
   where: { eq: ["id", { param: "postId" }] },
 });
+// An update creates or connects the row of a 'one' relation whose key it holds: it fills that key.
+const moveArticle = catalog.mutation({
+  select: { author: "author/name" },
+  set: {
+    author: {
+      connect: {
+        onMissing: { create: { email: { param: "email" }, name: { param: "name" } } },
+        where: { eq: ["email", { param: "email" }] },
+      },
+    },
+    title: { concat: ["author/name", { value: ": " }, "title"] },
+  },
+  update: "articles",
+  where: { eq: ["id", { param: "id" }] },
+});
+assertType<Equal<ParamsOf<typeof moveArticle>, { email: string; id: number; name: string }>>();
+assertType<Equal<ResultOf<typeof moveArticle>, { author: string } | null>>();
 catalog.mutation({
   set: {
-    // @ts-expect-error the row of 'author' gives its key to the updated row
     author: { create: { email: { param: "email" }, name: { param: "name" } } },
     title: { param: "title" },
   },
   update: "articles",
   where: { eq: ["id", { param: "id" }] },
+});
+catalog.mutation({
+  set: {
+    // @ts-expect-error a relation's update cannot fill the key of the rows it updates
+    articles: { update: { set: { author: { connect: { where: { eq: ["id", 1] } } } } } },
+  },
+  update: "accounts",
+  where: true,
 });
 
 // groupBy: a key is a value, `.` the group's rows, any other column a set to aggregate.

@@ -2050,7 +2050,8 @@ export class Checker {
       ["set"],
       this.rowScope(mutation.table, null, "set"),
       mutation.where !== undefined && this.fixesKey(mutation.where, mutation.table),
-      Object.keys(mutation.children).length > 0,
+      writesThrough(mutation.children, table),
+      true,
     );
     this.checkWhere(mutation);
     this.checkLimit(mutation, table);
@@ -2071,9 +2072,16 @@ export class Checker {
     single = false,
     /** The mutation writes through relations: what its columns read through one is written last. */
     late = false,
+    /** The root update: its `one` relations whose foreign key it holds take connect or create. */
+    root = false,
   ) {
+    const fills = root ? fillsOf({ children, columns: set }, table) : new Map<string, string>();
     for (const [name, expr] of Object.entries(set)) {
       const relation = Object.hasOwn(table.relations, name) ? table.relations[name] : undefined;
+      if (fills.has(name) && Object.hasOwn(table.columns, name)) {
+        this.issue([...at, name], `'${name}' is filled from the row of '${fills.get(name)!}'`);
+        continue;
+      }
       if (relation === undefined || Object.hasOwn(table.columns, name)) {
         this.checkSetColumn(
           name,
@@ -2082,7 +2090,8 @@ export class Checker {
           table,
           scope,
           [...at, name],
-          late ? set : undefined,
+          // The foreign keys its relations fill are written by the row's own statement too.
+          late ? { ...filledBy(fills), ...set } : undefined,
         );
       } else {
         this.issue([...at, name], updateRelation(name, relation));
@@ -2095,7 +2104,7 @@ export class Checker {
     }
     for (const [name, nested] of Object.entries(children)) {
       const relation = Object.hasOwn(table.relations, name) ? table.relations[name] : undefined;
-      if (relation?.foreignKey === "local") {
+      if (relation?.foreignKey === "local" && !(root && takesItsRow(nested))) {
         this.issue([...at, name], updateRelation(name, relation));
       } else {
         this.checkNested(name, nested, tableName, table, childScope, at, single);
@@ -2366,6 +2375,27 @@ const fillsOf = (row: CreateRow, table: GraphTable): Map<string, string> => {
   }
   return fills;
 };
+
+/**
+ * What a `one` relation whose foreign key an update's row holds takes: the row to fill that key
+ * from, created or connected; not an update or a delete of that row.
+ */
+const takesItsRow = (nested: Nested) =>
+  nested.bare !== true &&
+  nested.update === undefined &&
+  nested.delete === undefined &&
+  nested.disconnect === undefined;
+
+/**
+ * Whether rows are written through relations after the row: the relations whose foreign key the
+ * row holds are written before it, and fill that key.
+ */
+export const writesThrough = (children: Readonly<Record<string, Nested>>, table: GraphTable) =>
+  Object.keys(children).some((name) => table.relations[name]?.foreignKey !== "local");
+
+/** The columns `fills` fills, as columns a `set` writes with no relation read. */
+const filledBy = (fills: ReadonlyMap<string, string>): Record<string, Expr> =>
+  Object.fromEntries([...fills.keys()].map((column) => [column, { kind: "value", value: null }]));
 
 /** `onMissing` of a `connect`: the row of a `one` relation to create when none matches. */
 const ONE_MISSING =

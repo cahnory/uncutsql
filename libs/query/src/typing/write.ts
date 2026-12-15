@@ -561,24 +561,38 @@ type ValidateUpdateSet<
   One extends boolean = false,
   /** The mutation writes through relations: what its columns read through one is written last. */
   Late extends boolean = false,
+  /** The root update: its `one` relations whose foreign key it holds take connect or create. */
+  Root extends boolean = false,
 > = Tables<DB>[TName] extends infer T extends Table
   ? {
       [K in keyof Set]: K extends StringKey<T["columns"]>
-        ? IsRowForColumn<Set[K]> extends true
-          ? `✗ '${K}' is a column: it takes one value, not ${Set[K] extends readonly unknown[] ? "a list" : "a row"}`
-          : T["columns"][K]["update"] extends false
-            ? `✗ '${K}' is generated, it cannot be written`
-            : [Late, ReadsRelation<Set[K]>] extends [true, true]
-              ? LastIssue<Set[K], K, TName, T, FirstColumns<Set, T>> extends infer Issue
-                ? [Issue] extends [never]
-                  ? ValidateWrite<Set[K], S, K, T["columns"][K]>
-                  : Issue
-                : never
-              : ValidateWrite<Set[K], S, K, T["columns"][K]>
+        ? [Root, K] extends [true, Fills<T, Set>]
+          ? `✗ '${K}' is filled from the row of '${FillerOf<T, Set, K> & string}'`
+          : IsRowForColumn<Set[K]> extends true
+            ? `✗ '${K}' is a column: it takes one value, not ${Set[K] extends readonly unknown[] ? "a list" : "a row"}`
+            : T["columns"][K]["update"] extends false
+              ? `✗ '${K}' is generated, it cannot be written`
+              : [Late, ReadsRelation<Set[K]>] extends [true, true]
+                ? LastIssue<
+                    Set[K],
+                    K,
+                    TName,
+                    T,
+                    FirstColumns<Set, T> | (Root extends true ? Fills<T, Set> : never)
+                  > extends infer Issue
+                  ? [Issue] extends [never]
+                    ? ValidateWrite<Set[K], S, K, T["columns"][K]>
+                    : Issue
+                  : never
+                : ValidateWrite<Set[K], S, K, T["columns"][K]>
         : K extends StringKey<T["relations"]>
           ? T["relations"][K] extends infer R extends Relation
             ? R["foreignKey"] extends "local"
-              ? UpdateRelationText<K, R>
+              ? [Root, IsRelationWrite<Set[K]>] extends [true, true]
+                ? [Exclude<keyof Set[K], "connect" | "create" | "onConflict">] extends [never]
+                  ? ValidateRelationWrite<DB, Set[K], K, R, C, "create", One>
+                  : UpdateRelationText<K, R>
+                : UpdateRelationText<K, R>
               : IsRelationWrite<Set[K]> extends true
                 ? ValidateRelationWrite<DB, Set[K], K, R, C, "update", One>
                 : UpdateRelationText<K, R>
@@ -675,7 +689,13 @@ type LastIssue<
  * Whether a `set` writes through relations: its columns that read through one are then written
  * last (see LastIssue).
  */
-type WritesRelations<Set> = true extends { [P in keyof Set]: IsRelationWrite<Set[P]> }[keyof Set]
+type WritesRelations<Set, T extends Table> = true extends {
+  [P in keyof Set]: P extends StringKey<T["relations"]>
+    ? T["relations"][P] extends { foreignKey: "local" }
+      ? false
+      : IsRelationWrite<Set[P]>
+    : IsRelationWrite<Set[P]>;
+}[keyof Set]
   ? true
   : false;
 
@@ -836,7 +856,8 @@ type VerbKey<
               RowScope<DB, TName, null, "setRead">,
               RowScope<DB, TName, null, "set">,
               One,
-              WritesRelations<V>
+              WritesRelations<V, Tables<DB>[TName]>,
+              true
             >
         : [Verb, K] extends ["update" | "delete", "onMissing"]
           ? V extends "fail"

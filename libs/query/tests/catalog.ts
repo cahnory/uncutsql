@@ -404,6 +404,19 @@ export const catalogScenario = async (executor: GraphExecutor, schema: GraphSche
   assert.deepEqual(strict.issues, []);
   const missing = await Effect.runPromise(Effect.flip(runMutation(executor, strict, {})));
   assert.equal(missing._tag, "GraphMissingError");
+  // An update connects the row of a 'one' relation whose key it holds, and reads it in its set.
+  assert.deepEqual(
+    await write(executor, schema, {
+      select: { author: "author/name", title: "title" },
+      set: {
+        author: { connect: { where: { eq: ["email", { value: "bob@example.com" }] } } },
+        title: { concat: ["author/name", { value: ": " }, "title"] },
+      },
+      update: "articles",
+      where: { eq: ["title", { value: "T" }] },
+    }),
+    [{ author: "Bob", title: "Bob: T" }],
+  );
   // Bob was created; Ada's and Bob's articles were, the third one was not.
   assert.deepEqual(await read(executor, schema, counts), {
     accounts: before.accounts + 1,
