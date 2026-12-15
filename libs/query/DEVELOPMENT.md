@@ -70,8 +70,8 @@ SQLite and PostgreSQL.
   To page backwards, reverse the orderBy and the page.
 - Path segments: `name` (column or relation), `$alias` (a field of the selection), `.` (current
   row, optional), `..` (parent row, only at the start), leading `/` (the root: tables), `~new` (the
-  row proposed to an upsert, only in `onConflict.set` and `onConflict.where`). `..` and a `one` relation give one value,
-  nullable if the relation is; a `many` relation or `/` give a set.
+  row proposed to an upsert, only in `onConflict.set` and `onConflict.where`). `..` and a `one`
+  relation give one value, nullable if the relation is; a `many` relation or `/` give a set.
 - Operators: comparisons `eq neq lt lte gt gte`, NULL-safe `isDistinct isNotDistinct`, logic
   `isNull and or not`, values `concat add sub mul div coalesce required` (`div` gives NULL by
   zero, so it is nullable unless every divisor is a number other than zero; integers divide
@@ -213,20 +213,22 @@ runs started through `tx` have settled, awaited or not: none can reach a connect
 `COMMIT`, or a pool's client after it is released. After that, `tx` refuses to run. `safeRun`
 resolves with the typed failure of the `Exit` (`Cause.findErrorOption`) and rejects only with a
 defect or an interruption. A query in a transaction has no savepoint of its own: on PostgreSQL its
-failure aborts the transaction, even through `safeRun`. A create writes one row at a time (`INSERT ... RETURNING *`).
-The rows of the `one` relations whose foreign key the row holds (`foreignKey: "local"` in the schema)
-come first: their returned key fills those columns. Then the row, then the rows that hold its key (a
-`many` relation, or a `one` relation whose foreign key is the target's): they get their foreign key
-from the returned row, and `..` reads it. A create of a list
-without `select`, nested rows or `DO UPDATE` writes its rows several at a time instead: consecutive
-rows that write the same columns share one `INSERT ... VALUES (...), (...)`, cut at 500 rows and at
-32,766 placeholders (SQLite's limit, under PostgreSQL's). A `select` keeps one row at a time: no
-dialect says in which order a multi-row `RETURNING` gives its rows, so the result could not follow
-`values`. Nor can `DO UPDATE` meet one key twice in a statement (PostgreSQL refuses it), where one
-row at a time updates the row the list created just before. Upserts are
-`ON CONFLICT ... DO UPDATE / DO NOTHING`; `onConflict.where` is the `WHERE` of `DO UPDATE` (both
-dialects have it): the existing row is updated, and returned, only when it holds, so a create of one
-row gives `Row | null` with it, as with `"nothing"`, which it refuses (nothing to decide). Update and delete use `RETURNING`. The `select` of
+failure aborts the transaction, even through `safeRun`.
+
+A create of a list without `select`, nested rows or `DO UPDATE` writes its rows several at a time:
+consecutive rows that write the same columns share one `INSERT ... VALUES (...), (...)`, cut at 500
+rows and at 32,766 placeholders (SQLite's limit, under PostgreSQL's). Any other create writes one
+row at a time (`INSERT ... RETURNING *`). A `select` needs it: no dialect says in which order a
+multi-row `RETURNING` gives its rows, so the result could not follow `values`. So does `DO UPDATE`:
+it cannot meet one key twice in a statement (PostgreSQL refuses it), where one row at a time
+updates the row the list created just before. The rows of the `one` relations whose foreign key the
+row holds (`foreignKey: "local"` in the schema) come first: their returned key fills those columns.
+Then the row, then the rows that hold its key (a `many` relation, or a `one` relation whose foreign
+key is the target's): they get their foreign key from the returned row, and `..` reads it. Upserts
+are `ON CONFLICT ... DO UPDATE / DO NOTHING`; `onConflict.where` is the `WHERE` of `DO UPDATE`
+(both dialects have it): the existing row is updated, and returned, only when it holds, so a create
+of one row gives `Row | null` with it, as with `"nothing"`, which it refuses (nothing to decide).
+Update and delete use `RETURNING`. The `select` of
 a create or an update that reads only the written row's columns (columns, literals, params and what
 is computed from them: no relation, alias, aggregate or node) comes back with the write, compiled
 into its `RETURNING`: one statement per row written. Any other reads the written rows back by their

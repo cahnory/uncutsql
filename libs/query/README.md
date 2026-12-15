@@ -97,9 +97,8 @@ db.query({
 
 Rows come in key order unless an orderBy says otherwise, and the key breaks its ties. A division
 by zero gives `null`. There is no `like`: its case folding and escapes differ between SQLite and
-PostgreSQL. A result is
-never rounded: decimals are strings, and an integer that a `number` cannot hold exactly fails the
-read instead of coming back wrong.
+PostgreSQL. A result is never rounded: decimals are strings, and an integer that a `number` cannot
+hold exactly fails the read instead of coming back wrong.
 
 ## Definitions, executors and dialects
 
@@ -141,8 +140,9 @@ returns the graph schema: columns, nullability, defaults, generated columns, key
 per side of each foreign key, and the dialect it is replayed by (SQLite or PostgreSQL). The side that holds the key is named by its constraint
 (`CONSTRAINT author FOREIGN KEY (user_id) ...` gives `author`), or by its column without `_id`; the
 other side by the table that holds the key. A table is named by its SQL name, or by its namespace
-and its name when several PostgreSQL namespaces hold that name (`public.users`, `audit.users`). `renderGraphSchemaModule(schema)` writes it as the
-TypeScript module that `database(schema)` types its definitions from.
+and its name when several PostgreSQL namespaces hold that name (`public.users`, `audit.users`).
+`renderGraphSchemaModule(schema)` writes it as the TypeScript module that `database(schema)` types
+its definitions from.
 
 `graphSchemaFromSql(dialect, sql, { typescript: profile })` applies a
 [@uncutsql/typescript](../typescript/README.md) profile, the one the generators use: integers as
@@ -213,6 +213,10 @@ nothing to take: its `onConflict` is a `set`, without `where`.
 
 With a `select`, an update or a delete whose `where` fixes a key (`eq` on each of its columns, as
 the update above) gives that row, or `null` when none matched; any other gives a list.
+
+A `select` that reads only the written row's columns comes back with the write (`RETURNING`); any
+other reads the rows back after it. A list created without `select` or nested rows is written
+several rows per `INSERT`; with them, one row per `INSERT`, so that the result follows `values`.
 
 A mutation runs in one transaction. Several definitions share one with `transaction`:
 
