@@ -1,3 +1,3 @@
-CREATE TYPE pt AS (x integer, y integer, z integer);
 CREATE TYPE gone AS (a integer);
+CREATE TYPE pt AS (x text, y integer);
 CREATE TABLE t (p pt);

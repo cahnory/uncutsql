@@ -26,7 +26,7 @@ import { partitionKeys } from "./partitions.ts";
 import { rangeOfMultirange, subtypeKey } from "./range-types.ts";
 import type { TypeStructure } from "./type-changes.ts";
 import { ofTypeOf } from "./typed-tables.ts";
-import { attributeOf, attributesKey, attributesOf } from "./types.ts";
+import { attributeOf, attributesKey, attributesOf, ownerKey } from "./types.ts";
 
 /** What replay knows to check a collation of an attribute. */
 export interface AttributeScope {
@@ -36,14 +36,13 @@ export interface AttributeScope {
   ) => { readonly code: string; readonly message: string } | undefined;
 }
 
-/** The key of the owner of a type in its definition: a role as written, absent for the creator. */
-export const ownerKey = "postgresql:owner";
+export { ownerKey };
 
 /**
  * Whether a column of `value`'s type holds a value of the type `key`: the type itself, an array of
  * it, a composite type with an attribute that does, or a range of it (`find_composite_type_dependencies`).
  */
-const typeContains = (
+export const typeContains = (
   types: ReadonlyMap<string, DatabaseType>,
   value: unknown,
   key: string,

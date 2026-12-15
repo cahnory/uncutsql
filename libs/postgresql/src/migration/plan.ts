@@ -41,7 +41,15 @@ import type {
   TableConstraint,
 } from "../codecs/create-table/types.ts";
 import type { CreateTrigger } from "../codecs/create-trigger.ts";
-import type { AlterTypeAddValue, AlterTypeOwner, CreateType } from "../codecs/create-type.ts";
+import type {
+  AlterTypeAddValue,
+  AlterTypeAttributes,
+  AlterTypeOwner,
+  AlterTypeRenameAttribute,
+  AlterTypeSet,
+  AlterTypeSetSchema,
+  CreateType,
+} from "../codecs/create-type.ts";
 import type { CreateView } from "../codecs/create-view.ts";
 import type { Expression } from "../codecs/expression/types.ts";
 import type { TypeName } from "../codecs/type-name.ts";
@@ -111,8 +119,9 @@ export type MigrationOperation =
       readonly statement: AlterCollationOwner | AlterCollationRename | AlterCollationSetSchema;
     }
   /**
-   * Enum, composite and shell types (ADR 0028 Decision 4, ADR 0057 Decision 5): never `IF EXISTS`,
-   * `IF NOT EXISTS` or `CASCADE`.
+   * Enum, composite, range, base and shell types (ADR 0028 Decision 4, ADR 0057 Decisions 5 and 6):
+   * never `IF EXISTS` or `IF NOT EXISTS`, and `CASCADE` only on the attribute actions of a type that
+   * typed tables use.
    */
   | { readonly _tag: "CreateType"; readonly definition: CreateType }
   | { readonly _tag: "DropType"; readonly type: TableIdentity }
@@ -125,8 +134,17 @@ export type MigrationOperation =
     }
   /** `ALTER TYPE … ADD VALUE`, with a `BEFORE` position or none. */
   | { readonly _tag: "AddValue"; readonly definition: AlterTypeAddValue }
-  /** `ALTER TYPE … OWNER TO`, of an enum whose owner is recorded. */
+  /** `ALTER TYPE … OWNER TO`, of a type whose owner is recorded. */
   | { readonly _tag: "OwnType"; readonly definition: AlterTypeOwner }
+  /** The other `ALTER TYPE` forms: attributes, `RENAME ATTRIBUTE`, `SET SCHEMA` and `SET (…)`. */
+  | {
+      readonly _tag: "AlterType";
+      readonly statement:
+        | AlterTypeAttributes
+        | AlterTypeRenameAttribute
+        | AlterTypeSet
+        | AlterTypeSetSchema;
+    }
   | { readonly _tag: "CreateTable"; readonly definition: CreateTable } // no foreign keys, all constraints named
   | { readonly _tag: "DropTables"; readonly tables: readonly TableIdentity[] }
   | { readonly _tag: "RenameTable"; readonly table: TableIdentity; readonly target: string }

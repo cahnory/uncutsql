@@ -313,6 +313,8 @@ const encodeOperation = (operation: MigrationOperation): Effect.Effect<string, E
       case "AddValue":
       case "OwnType":
         return yield* grammar.alterType.encode(operation.definition);
+      case "AlterType":
+        return yield* grammar.alterType.encode(operation.statement);
       case "CreateTable":
         return yield* grammar.createTable.encode({ ...operation.definition, ifNotExists: false });
       case "DropTables": {

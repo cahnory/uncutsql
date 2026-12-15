@@ -370,7 +370,7 @@ test("a migration creates the shell, then the type, and drops it once", () => {
   assert.equal(down.split("DROP TYPE public.bt").length, 2, down);
 });
 
-test("a change to a base type keeps the interim refusal, naming the property", () => {
+test("a change to a base type that ALTER TYPE cannot make is refused, naming the property", () => {
   const before = modelOf(`${setup}CREATE TYPE bt (INPUT = ext.bt_in, OUTPUT = ext.bt_out);`);
   const after = modelOf(
     `${setup}CREATE TYPE bt (INPUT = ext.bt_in, OUTPUT = ext.bt_out, CATEGORY = 'N');`,
@@ -379,6 +379,6 @@ test("a change to a base type keeps the interim refusal, naming the property", (
   assert.ok(Result.isFailure(result));
   assert.match(
     JSON.stringify(result.failure),
-    /UnsupportedTypeChange.*changes its CATEGORY, which is not supported yet for base types/,
+    /UnsupportedTypeChange.*changes its CATEGORY, which PostgreSQL cannot change in place for base types/,
   );
 });

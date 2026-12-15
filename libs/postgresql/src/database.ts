@@ -453,6 +453,7 @@ import {
   compositeModel,
   createTypeStatements,
   orderTypes,
+  ownerOf,
   shellModel,
   typeCollisions,
 } from "./model/types.ts";
@@ -7224,16 +7225,29 @@ export const fromDatabaseSchema = (
       const type = model.types!.find(
         (item) => item.name === statement.name && item.identity.schema === statement.schema,
       )!;
-      // The shell of a base type is completed later; its comment follows the completion.
+      // The shell of a base type is completed later; its owner and comment follow the completion.
+      const owner = ownerOf(type);
       return [
         statement,
         ...(statement._tag === "CreateShellType" && type.kind === "base"
           ? []
-          : commentStatements(type.comment, () => ({
-              kind: "TYPE",
-              name: statement.name,
-              schema: statement.schema!,
-            }))),
+          : [
+              ...(owner === undefined
+                ? []
+                : [
+                    {
+                      _tag: "AlterTypeOwner" as const,
+                      name: statement.name,
+                      role: owner,
+                      schema: statement.schema!,
+                    },
+                  ]),
+              ...commentStatements(type.comment, () => ({
+                kind: "TYPE",
+                name: statement.name,
+                schema: statement.schema!,
+              })),
+            ]),
       ];
     };
     const externals = yield* externalStatements(model);

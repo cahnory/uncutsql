@@ -232,6 +232,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] Data flow: a dropped or retyped attribute converts the columns of that type (`ColumnConverted`, not lossless) (Decision 6.3).
       **Status (PGE-08-3):** a dropped attribute converts each column that holds the type (`may_lose`); a retype is refused by PostgreSQL for such a column, so only typed tables convert (`attributeSteps`).
 - [ ] `diff` and `generate`: `ALTER TYPE` forms for in-place changes; `UnsupportedTypeChange` for the others, naming the property (Decision 6.4). Migration fixtures for each in-place change, up and down, applied natively.
+      **Status (PGE-08-4-a):** in-place `ALTER TYPE` (attributes with `CASCADE`, owner, schema, base `SET`, shell completion) and the `UnsupportedTypeChange` refusals are diffed and generated, with native fixtures (`ALTER TYPE in diff and generate` in `libs/postgresql/DEVELOPMENT.md`); attribute renames, type renames end to end and the dropped-attribute loss question remain (PGE-08-4-b).
 
 **Acceptance:** the coverage report shows `CREATE TYPE` and `ALTER TYPE and DROP TYPE` covered, and modelled except the probes blocked by the base type, `CANONICAL` and role setups (later roadmaps).
 **Depends on:** PGE-03, PGE-05

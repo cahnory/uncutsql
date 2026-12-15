@@ -39,6 +39,21 @@ export interface TypeProblem {
   readonly message: string;
 }
 
+/** The key of the owner of a type in its definition: a role as written, absent for the creator. */
+export const ownerKey = "postgresql:owner";
+
+/** The role recorded as the owner of `type`, if any. */
+export const ownerOf = (type: DatabaseType): string | undefined => {
+  const owner: unknown = type.definition[ownerKey];
+  return typeof owner === "string" ? owner : undefined;
+};
+
+/** `type` without its owner, which `ALTER TYPE … OWNER TO` writes and `CREATE TYPE` cannot. */
+const unowned = (type: DatabaseType): DatabaseType => {
+  const { [ownerKey]: _owner, ...definition } = type.definition;
+  return { ...type, definition };
+};
+
 /** The key of the attribute list in the definition of a composite type. */
 export const attributesKey = "postgresql:attributes";
 
@@ -181,7 +196,7 @@ export const orderTypes = (types: readonly DatabaseType[]): readonly DatabaseTyp
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
 
 /** The statement of an attribute: its type is written back as a type name. */
-const attributeSyntax = (
+export const attributeSyntax = (
   type: DatabaseType,
   attribute: unknown,
 ): Effect.Effect<CompositeAttribute, EncodeError> => {
@@ -329,7 +344,8 @@ export const createTypeStatements = (
       return yield* refuse("Database model contains malformed types");
     }
     const statements: TypeStatement[] = [];
-    for (const item of orderTypes(model.types ?? [])) {
+    for (const written of orderTypes(model.types ?? [])) {
+      const item = unowned(written);
       const identity: unknown = item.identity;
       if (
         !isRecord(identity) ||
