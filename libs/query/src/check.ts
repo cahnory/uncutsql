@@ -1050,6 +1050,12 @@ export class Checker {
       this.issue([...at, "lock"], NODE_LOCK);
     }
     const nodeTrail = trail.includes(id) ? trail : [...trail, id];
+    if (
+      scope.group !== undefined &&
+      node.from.split("/").every((part) => part === "." || part === "")
+    ) {
+      this.issue([...at, "from"], `'${node.from}': ${GROUP_ROWS}`);
+    }
     const rows = this.nodeScope(node, scope, id, nodeTrail);
     if (rows.kind !== "rows") {
       this.validatePath(node.from, scope, "rows", nodeTrail, [...at, "from"]);
@@ -1961,7 +1967,6 @@ const AFTER_OFFSET = "after and offset both skip rows: write one of them";
 const AFTER_ITEM = "an after item is a literal or a param: the sort key of the last row read";
 const AFTER_NULL = "the sort key is never NULL: its after value cannot be null";
 
-/** A `one` relation given a value: it takes its foreign key's columns, or the row to create. */
 /**
  * A relation in the `set` of an update: the rows that take the updated row's key are created
  * through it; the row a `one` relation refers to is not, its foreign key is written instead.
@@ -1973,6 +1978,7 @@ const updateRelation = (name: string, relation: GraphRelation) =>
       ? `'${name}' is a 'one' relation: it takes the row to create`
       : `'${name}' is a 'many' relation: it takes a list of rows`;
 
+/** A `one` relation given a value: it takes its foreign key's columns, or the row to create. */
 const oneRelation = (name: string, relation: GraphRelation) =>
   relation.foreignKey === "local"
     ? `'${name}' is a 'one' relation: write its foreign key ${relation.on.map(([local]) => `'${local}'`).join(", ")}, or the row to create`
@@ -1992,6 +1998,8 @@ const groupKeysText = (node: NodeExpr) =>
 const GROUP_SELECTED = "its groups are selected, not counted, tested or walked through";
 const GROUP_FIELD =
   "a group holds several values of it: aggregate it ({ max: ... }) or add it to the groupBy";
+const GROUP_ROWS =
+  "a node does not read a group's rows: count them ({ count: \".\" }), or read them from the root with '..' for the keys";
 const GROUP_PATHS = "groupBy lists paths: columns, or columns through 'one' relations";
 const GROUP_VALUES =
   "a group reads the columns of its rows and of their 'one' relations: count its rows with { count: \".\" }";

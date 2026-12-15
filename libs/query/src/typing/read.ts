@@ -1133,7 +1133,9 @@ type ValidateNode<
                               : K extends "limit"
                                 ? ValidateBound<D[K & keyof D], K>
                                 : K extends "from"
-                                  ? X[K]
+                                  ? [S, X[K]] extends [{ group: GroupOf }, "." | "./"]
+                                    ? `✗ '${X[K]}': a node does not read a group's rows: count them ({ count: "." }), or read them from the root with '..' for the keys`
+                                    : X[K]
                                   : K extends "lock"
                                     ? D extends { groupBy: unknown }
                                       ? "✗ a grouped node locks no row: its rows are groups"

@@ -428,6 +428,28 @@ export const queryCases: readonly (readonly [unknown, readonly (readonly [string
     ],
   ],
   [
+    {
+      p: {
+        from: "posts",
+        groupBy: ["user_id"],
+        select: {
+          n: { count: { from: ".", where: { gt: ["likes", 5] } } },
+          rows: { from: ".", select: { id: "id" } },
+        },
+      },
+    },
+    [
+      [
+        "p.select.n.count.from",
+        "✗ '.': a node does not read a group's rows: count them ({ count: \".\" }), or read them from the root with '..' for the keys",
+      ],
+      [
+        "p.select.rows.from",
+        "✗ '.': a node does not read a group's rows: count them ({ count: \".\" }), or read them from the root with '..' for the keys",
+      ],
+    ],
+  ],
+  [
     { p: { from: "posts", having: { gt: ["likes", 1] }, select: { id: "id" } } },
     [["p.having", "✗ having keeps groups: it needs a groupBy"]],
   ],
