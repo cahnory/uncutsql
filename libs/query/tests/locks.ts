@@ -5,10 +5,13 @@ import assert from "node:assert/strict";
 import { Cause, Deferred, Effect, Exit } from "effect";
 
 import { advisoryLock, checkMutation, checkQuery, runMutation, runQuery } from "../src/index.ts";
-import type { GraphExecutor, GraphSchema } from "../src/index.ts";
+import type { GraphExecutionError, GraphExecutor, GraphSchema } from "../src/index.ts";
 
 const failure = (exit: Exit.Exit<unknown, unknown>) =>
   Exit.isFailure(exit) ? String((Cause.squash(exit.cause) as Error).message) : "succeeded";
+/** The contention a failed run reports: another transaction was in the way. */
+const contention = (exit: Exit.Exit<unknown, unknown>) =>
+  Exit.isFailure(exit) ? (Cause.squash(exit.cause) as GraphExecutionError).contention : undefined;
 
 export const locks = async (
   a: GraphExecutor,
@@ -118,6 +121,7 @@ export const locks = async (
     failure(failed),
     a.dialect === "sqlite" ? /database is locked/ : /could not obtain lock/,
   );
+  assert.deepEqual(contention(failed), { kind: "locked" });
   // SQLite would wait for the connection's busy timeout otherwise.
   assert.ok(Date.now() - started < 1000);
 
@@ -167,10 +171,42 @@ export const locks = async (
     );
     assert.equal(skippedKey, false);
     assert.equal(failure(failedKey), "the advisory lock is held by another transaction");
+    assert.deepEqual(contention(failedKey), { kind: "locked" });
     assert.equal(sharedKey, true);
     assert.equal(
       await Effect.runPromise(b.transaction(advisoryLock(pg(b), key, { onLocked: "skip" }))),
       true,
     );
+
+    // Two serializable transactions each read what the other writes: one of them fails, to be run
+    // again.
+    const total = query({ total: { sum: "posts/likes" } });
+    const bump = checkMutation(schema, {
+      set: { likes: { add: ["likes", 1] } },
+      update: "posts",
+      where: { eq: ["id", { param: "id" }] },
+    });
+    assert.deepEqual(bump.issues, []);
+    const skew = await Effect.runPromise(
+      Effect.gen(function* () {
+        const read = [yield* Deferred.make<void>(), yield* Deferred.make<void>()] as const;
+        const side = (executor: GraphExecutor, index: 0 | 1) =>
+          Effect.exit(
+            pg(executor).transaction(
+              Effect.gen(function* () {
+                yield* total(executor);
+                yield* Deferred.succeed(read[index], undefined);
+                yield* Deferred.await(read[index === 0 ? 1 : 0]);
+                yield* runMutation(executor, bump, { id: index + 1 });
+              }),
+              { isolation: "serializable" },
+            ),
+          );
+        return yield* Effect.all([side(a, 0), side(b, 1)], { concurrency: "unbounded" });
+      }),
+    );
+    const failed = skew.filter((exit) => Exit.isFailure(exit));
+    assert.equal(failed.length, 1);
+    assert.deepEqual(contention(failed[0]!), { kind: "serialization" });
   }
 };

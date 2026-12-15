@@ -282,6 +282,13 @@ says which, as far as the database tells it: `{ kind: "unique", table: "users", 
 name, SQLite names no table or column for a foreign key. `violationOf(error)` reads the same from
 the error of another driver.
 
+A statement that failed because another transaction was in the way gives a `GraphExecutionError`
+whose `contention` says how: `{ kind: "deadlock" }`, `{ kind: "serialization" }` (a serializable
+transaction, or a SQLite WAL snapshot, read what another changed since) or `{ kind: "locked" }` (a
+lock not available in time: `onLocked: "fail"`, a lock or busy timeout). Nothing is wrong with the
+data: the transaction may be run again as it is. `contentionOf(error)` reads the same from the
+error of another driver.
+
 The library is written with [Effect](https://effect.website). `connectEffect(db, executor)` gives
 the same handle with Effects instead of Promises, to compose in an Effect program, and
 `run(executor, definition, params)` runs a definition on any executor as an Effect. The two names

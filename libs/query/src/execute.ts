@@ -56,8 +56,20 @@ export interface ConstraintViolation {
   readonly table?: string;
 }
 
+/**
+ * Another transaction was in the way: nothing is wrong with the data, the transaction may be run
+ * again as it is. `deadlock`: each waited for the other, the database gave up this one.
+ * `serialization`: a serializable transaction (or a SQLite WAL snapshot) read what another changed
+ * since. `locked`: a lock was not available in time (`onLocked: "fail"`, a lock or busy timeout).
+ */
+export interface Contention {
+  readonly kind: "deadlock" | "locked" | "serialization";
+}
+
 export class GraphExecutionError extends Data.TaggedError("GraphExecutionError")<{
   readonly cause: unknown;
+  /** Set when another transaction was in the way: the transaction may be run again. */
+  readonly contention?: Contention;
   readonly message: string;
   readonly sql: string;
   /** Set when the database refused the statement by a constraint. */
@@ -179,12 +191,58 @@ export const violationOf = (cause: unknown): ConstraintViolation | undefined => 
   return { columns, kind: sqlite[1], ...(table === "" ? {} : { table }) };
 };
 
+const postgresqlContentions: Readonly<Record<string, Contention["kind"]>> = {
+  "40001": "serialization",
+  "40P01": "deadlock",
+  "55P03": "locked",
+};
+
+/** SQLite's result codes: `SQLITE_BUSY`, `SQLITE_LOCKED`, and `SQLITE_BUSY_SNAPSHOT` among the first. */
+const SQLITE_BUSY = 5;
+const SQLITE_LOCKED = 6;
+const SQLITE_BUSY_SNAPSHOT = 517;
+
+/**
+ * The contention a driver's error reports, read from what pg and the SQLite drivers give: pg's
+ * `code`, node:sqlite's `errcode` (extended codes included), the `SQLITE_*` code of others.
+ */
+export const contentionOf = (cause: unknown): Contention | undefined => {
+  if (typeof cause !== "object" || cause === null) {
+    return undefined;
+  }
+  const error = cause as Readonly<Record<string, unknown>>;
+  const code = text(error["code"]);
+  const postgresql = code === undefined ? undefined : postgresqlContentions[code];
+  if (postgresql !== undefined) {
+    return { kind: postgresql };
+  }
+  const errcode =
+    typeof error["errcode"] === "number"
+      ? error["errcode"]
+      : code === "SQLITE_BUSY_SNAPSHOT"
+        ? SQLITE_BUSY_SNAPSHOT
+        : code?.startsWith("SQLITE_BUSY") === true
+          ? SQLITE_BUSY
+          : code?.startsWith("SQLITE_LOCKED") === true
+            ? SQLITE_LOCKED
+            : undefined;
+  if (errcode === SQLITE_BUSY_SNAPSHOT) {
+    return { kind: "serialization" };
+  }
+  // The low byte of an extended code is its primary code.
+  return errcode !== undefined && [SQLITE_BUSY, SQLITE_LOCKED].includes(errcode & 0xff)
+    ? { kind: "locked" }
+    : undefined;
+};
+
 const executionError = (sql: string) => (cause: unknown) => {
   const violation = violationOf(cause);
+  const contention = contentionOf(cause);
   return new GraphExecutionError({
     cause,
     message: cause instanceof Error ? cause.message : String(cause),
     sql,
+    ...(contention === undefined ? {} : { contention }),
     ...(violation === undefined ? {} : { violation }),
   });
 };
@@ -1556,6 +1614,7 @@ export const advisoryLock = (
       return yield* Effect.fail(
         new GraphExecutionError({
           cause: undefined,
+          contention: { kind: "locked" },
           message: "the advisory lock is held by another transaction",
           sql,
         }),

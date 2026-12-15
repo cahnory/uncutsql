@@ -7,6 +7,7 @@ import { Effect, Result } from "effect";
 import {
   connect,
   connectEffect,
+  contentionOf,
   database,
   GraphCheckError,
   postgresqlExecutor,
@@ -115,4 +116,27 @@ test("targets without the dialect of the schema are refused", () => {
       .checked.issues.map(({ message }) => message),
     ["✗ the targets must include sqlite, the dialect of the schema"],
   );
+});
+
+test("a contention is read from the errors of pg and of the SQLite drivers", () => {
+  // pg's SQLSTATE.
+  assert.deepEqual(contentionOf({ code: "40P01" }), { kind: "deadlock" });
+  assert.deepEqual(contentionOf({ code: "40001" }), { kind: "serialization" });
+  assert.deepEqual(contentionOf({ code: "55P03" }), { kind: "locked" });
+  // node:sqlite's result code, extended ones included.
+  assert.deepEqual(contentionOf({ code: "ERR_SQLITE_ERROR", errcode: 5 }), { kind: "locked" });
+  assert.deepEqual(contentionOf({ code: "ERR_SQLITE_ERROR", errcode: 6 }), { kind: "locked" });
+  assert.deepEqual(contentionOf({ code: "ERR_SQLITE_ERROR", errcode: 261 }), { kind: "locked" });
+  assert.deepEqual(contentionOf({ code: "ERR_SQLITE_ERROR", errcode: 517 }), {
+    kind: "serialization",
+  });
+  // The code of other SQLite drivers.
+  assert.deepEqual(contentionOf({ code: "SQLITE_BUSY" }), { kind: "locked" });
+  assert.deepEqual(contentionOf({ code: "SQLITE_BUSY_SNAPSHOT" }), { kind: "serialization" });
+  assert.deepEqual(contentionOf({ code: "SQLITE_LOCKED_SHAREDCACHE" }), { kind: "locked" });
+  // Anything else is no contention.
+  assert.equal(contentionOf({ code: "23505" }), undefined);
+  assert.equal(contentionOf({ code: "ERR_SQLITE_ERROR", errcode: 19 }), undefined);
+  assert.equal(contentionOf(new Error("database is locked")), undefined);
+  assert.equal(contentionOf(undefined), undefined);
 });
