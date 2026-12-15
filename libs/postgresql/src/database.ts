@@ -5343,6 +5343,19 @@ const replay = (
         );
         return;
       }
+      // An enum completes the shell type of its name, as PostgreSQL's TypeCreate does.
+      if (types.get(key)?.kind === "shell") {
+        types.delete(key);
+        // A comment on the shell is keyed by the type slot; the enum is keyed by its own slot.
+        const text = comments.get(slotOf("type", key));
+        if (text !== undefined) {
+          comments.delete(slotOf("type", key));
+          comments.set(slotOf("enum", key), text);
+        }
+        enums.set(key, item);
+        enumTypes.removed.delete(key);
+        return;
+      }
       if (
         types.has(key) ||
         domains.has(key) ||
@@ -5458,7 +5471,9 @@ const replay = (
       // PostgreSQL's 42710: a type, or the row type of a relation, holds the name. A composite type
       // is a relation itself (42P07) for a sequence or an index that exists already; a relation that
       // comes after it is checked once every statement is read.
-      const holder = completes ? undefined : typeHolder(key);
+      // A composite type completes the shell type of its name; a shell over a shell is a duplicate.
+      const completesShell = composite && types.get(key)?.kind === "shell";
+      const holder = completes || completesShell ? undefined : typeHolder(key);
       const relation = composite && (sequences.has(key) || indexes.has(key));
       if (holder !== undefined || relation) {
         report(

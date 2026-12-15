@@ -205,6 +205,22 @@ export const typesTests = (native: Native, server: NativeServer): void => {
     }),
   );
 
+  for (const sql of [
+    "CREATE TYPE s; CREATE TYPE s AS (a integer);",
+    "CREATE TYPE s; CREATE TYPE s AS ENUM ('x');",
+  ]) {
+    native(`${sql} completes the shell type, as PostgreSQL does`, () =>
+      server.withDatabase(async (client) => {
+        await client.query(sql);
+        const expected = await catalogSnapshot(client);
+        await server.withDatabase(async (other) => {
+          await other.query(fromModel(sql));
+          assert.deepEqual(await catalogSnapshot(other), expected);
+        });
+      }),
+    );
+  }
+
   native("a composite column and the types round-trip to the same catalog", () =>
     server.withDatabase(async (client) => {
       const sql = `CREATE SCHEMA app;

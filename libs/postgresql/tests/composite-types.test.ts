@@ -222,6 +222,37 @@ test("a shell type is not a complete type", () => {
   }
 });
 
+test("a composite or enum type completes the shell type of its name", () => {
+  assert.deepEqual(model("CREATE TYPE s; CREATE TYPE s AS (a integer);").types, [
+    {
+      definition: { "postgresql:attributes": [{ name: "a", type: { name: "integer" } }] },
+      identity: { name: "s", schema: "public" },
+      kind: "composite",
+      name: "s",
+    },
+  ]);
+  const enumerated = model("CREATE TYPE s; CREATE TYPE s AS ENUM ('x');");
+  assert.equal(enumerated.types, undefined);
+  assert.deepEqual(enumerated.enums, [
+    { identity: { name: "s", schema: "public" }, name: "s", values: ["x"] },
+  ]);
+  // The comment of the shell is the comment of the type that completes it.
+  assert.deepEqual(
+    model("CREATE TYPE s; COMMENT ON TYPE s IS 'kept'; CREATE TYPE s AS (a integer);").types?.map(
+      (item) => [item.kind, item.comment],
+    ),
+    [["composite", "kept"]],
+  );
+  assert.equal(
+    model("CREATE TYPE s; COMMENT ON TYPE s IS 'kept'; CREATE TYPE s AS ENUM ('x');").enums?.[0]
+      ?.comment,
+    "kept",
+  );
+  assert.deepEqual(refusals("CREATE TYPE s; CREATE TYPE s;"), [
+    ["DuplicateType", 'CREATE TYPE public.s: type "s" already exists'],
+  ]);
+});
+
 test("DROP TYPE drops composite and shell types", () => {
   assert.equal(model("CREATE TYPE c AS (a integer); DROP TYPE c;").types, undefined);
   assert.equal(model("CREATE TYPE s; DROP TYPE s;").types, undefined);
