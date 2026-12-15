@@ -135,6 +135,61 @@ const refused: readonly (readonly [sql: string, code: string, message: string])[
     "42601",
     "cannot use DISTINCT with WITHIN GROUP",
   ],
+  ...(
+    [
+      ["UPDATE s SET i = row_number() OVER ()", "window functions", "UPDATE"],
+      ["UPDATE s SET i = sum(i)", "aggregate functions", "UPDATE"],
+      ["UPDATE s SET i = 1 WHERE sum(i) > 0", "aggregate functions", "WHERE"],
+      ["DELETE FROM s WHERE rank() OVER () > 0", "window functions", "WHERE"],
+      ["INSERT INTO s (i) VALUES (sum(1) OVER ())", "window functions", "VALUES"],
+      ["INSERT INTO s (i) VALUES (sum(1))", "aggregate functions", "VALUES"],
+      ["INSERT INTO s (i) VALUES (1), (sum(1))", "aggregate functions", "VALUES"],
+      [
+        "INSERT INTO s (i) VALUES (1) RETURNING row_number() OVER ()",
+        "window functions",
+        "RETURNING",
+      ],
+      ["DELETE FROM s RETURNING sum(i)", "aggregate functions", "RETURNING"],
+      ["UPDATE s SET i = 1 RETURNING rank() OVER ()", "window functions", "RETURNING"],
+      [
+        "CREATE TABLE ex_c (n integer CHECK (rank() OVER () > 0))",
+        "window functions",
+        "check constraints",
+      ],
+      [
+        "CREATE TABLE ex_c (n integer, CHECK (sum(n) > 0))",
+        "aggregate functions",
+        "check constraints",
+      ],
+      [
+        "CREATE TABLE ex_d (n integer DEFAULT row_number() OVER ())",
+        "window functions",
+        "DEFAULT expressions",
+      ],
+      [
+        "ALTER TABLE s ALTER COLUMN i SET DEFAULT sum(1)",
+        "aggregate functions",
+        "DEFAULT expressions",
+      ],
+      ["CREATE INDEX ex_i ON s ((sum(i)))", "aggregate functions", "index expressions"],
+      ["CREATE INDEX ex_i ON s (i) WHERE sum(i) > 0", "aggregate functions", "index predicates"],
+      ["SELECT i FROM s LIMIT sum(1)", "aggregate functions", "LIMIT"],
+      ["SELECT i FROM s OFFSET row_number() OVER ()", "window functions", "OFFSET"],
+    ] as const
+  ).map(
+    ([sql, kind, place]) =>
+      [
+        sql,
+        kind === "window functions" ? "42P20" : "42803",
+        `${kind} are not allowed in ${place}`,
+      ] as const,
+  ),
+  [
+    "CREATE FUNCTION ex_f() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$; CREATE TRIGGER ex_g AFTER UPDATE ON s FOR EACH ROW WHEN (sum(NEW.i) > 0) EXECUTE FUNCTION ex_f()",
+    "42803",
+    "aggregate functions are not allowed in trigger WHEN conditions",
+  ],
+  ["SELECT i FROM s LIMIT GROUPING(i)", "42803", "grouping operations are not allowed in LIMIT"],
 ];
 
 /** The diagnostics, or the parse failure, of the replay of `sql`. */

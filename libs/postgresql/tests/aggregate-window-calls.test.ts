@@ -113,6 +113,60 @@ test("PostgreSQL's refusals of a call's place are IncompatibleChange", () => {
   );
 });
 
+test("calls are refused in the places outside a query where PostgreSQL refuses them", () => {
+  const agg = "aggregate functions are not allowed in ";
+  const win = "window functions are not allowed in ";
+  for (const [sql, message] of [
+    ["UPDATE t SET n = row_number() OVER ()", win + "UPDATE"],
+    ["UPDATE t SET n = sum(n)", agg + "UPDATE"],
+    ["UPDATE t SET n = 1 WHERE sum(n) > 0", agg + "WHERE"],
+    ["DELETE FROM t WHERE rank() OVER () > 0", win + "WHERE"],
+    ["INSERT INTO t (n) VALUES (sum(n) OVER ())", win + "VALUES"],
+    ["INSERT INTO t (n) VALUES (1), (sum(n))", agg + "VALUES"],
+    ["INSERT INTO t (n) VALUES (1) RETURNING row_number() OVER ()", win + "RETURNING"],
+    ["DELETE FROM t RETURNING sum(n)", agg + "RETURNING"],
+    ["CREATE TABLE c (n integer CHECK (rank() OVER () > 0))", win + "check constraints"],
+    ["CREATE TABLE c (n integer, CHECK (sum(n) > 0))", agg + "check constraints"],
+    ["ALTER TABLE t ADD CONSTRAINT k CHECK (sum(n) > 0)", agg + "check constraints"],
+    ["CREATE TABLE c (n integer DEFAULT row_number() OVER ())", win + "DEFAULT expressions"],
+    ["ALTER TABLE t ALTER COLUMN n SET DEFAULT sum(1)", agg + "DEFAULT expressions"],
+    [
+      "CREATE TABLE c (n integer, m integer GENERATED ALWAYS AS (sum(n)) STORED)",
+      agg + "column generation expressions",
+    ],
+    [
+      "ALTER TABLE t ALTER COLUMN n SET EXPRESSION AS (sum(n))",
+      agg + "column generation expressions",
+    ],
+    ["CREATE INDEX x ON t ((sum(n)))", agg + "index expressions"],
+    ["CREATE INDEX x ON t (n) WHERE sum(n) > 0", agg + "index predicates"],
+    ["CREATE TABLE c (n integer) PARTITION BY RANGE ((sum(n)))", agg + "partition key expressions"],
+    ["CREATE TABLE c PARTITION OF t FOR VALUES FROM (sum(1)) TO (10)", agg + "partition bound"],
+    ["ALTER TABLE t ALTER COLUMN n TYPE bigint USING sum(n)", agg + "transform expressions"],
+    [
+      "CREATE TRIGGER g AFTER UPDATE ON t FOR EACH ROW WHEN (sum(NEW.n) > 0) EXECUTE FUNCTION f()",
+      agg + "trigger WHEN conditions",
+    ],
+    ["SELECT n FROM t LIMIT sum(1)", agg + "LIMIT"],
+    ["SELECT n FROM t OFFSET row_number() OVER ()", win + "OFFSET"],
+    ["SELECT n FROM t LIMIT GROUPING(n)", "grouping operations are not allowed in LIMIT"],
+  ] as const) {
+    const found = diagnostics(`${structure}${sql};`);
+    assert.ok(found.includes(`IncompatibleChange: ${message}`), `${sql}: ${found.join("; ")}`);
+  }
+  // A subquery of the place follows its own rules.
+  for (const sql of [
+    "UPDATE t SET n = (SELECT max(n) FROM t)",
+    "UPDATE t SET n = (SELECT row_number() OVER () FROM t LIMIT 1)",
+    "INSERT INTO t (n) VALUES ((SELECT sum(n) FROM t))",
+    "DELETE FROM t WHERE n > (SELECT avg(n) FROM t)",
+    "DELETE FROM t RETURNING (SELECT count(*) FROM t)",
+    "SELECT n FROM t LIMIT (SELECT count(*) FROM t)",
+  ]) {
+    assert.deepEqual(diagnostics(`${structure}${sql};`), [], sql);
+  }
+});
+
 test("calls in a view parse", () => {
   for (const select of [
     "sum(n) FILTER (WHERE n > 0)",

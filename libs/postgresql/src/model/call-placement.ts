@@ -44,8 +44,9 @@ const groupStructure: Readonly<Record<string, true>> = {
 
 /**
  * The first aggregate or window call of `node` that PostgreSQL refuses, in its words, or
- * `undefined`. Subqueries are their own place; a statement that is not a query has none refused
- * by where it stands.
+ * `undefined`. Subqueries are their own place. Outside a query, the places that refuse them are
+ * the expressions of constraints, defaults, generated columns, indexes, partitions, triggers,
+ * `USING`, and the `SET`, `WHERE`, `VALUES`, `RETURNING`, `LIMIT` and `OFFSET` of a statement.
  */
 export const callPlacementProblem = (node: unknown): string | undefined => {
   let first: string | undefined;
@@ -241,8 +242,54 @@ export const callPlacementProblem = (node: unknown): string | undefined => {
             ? ((body["windows"] ?? []) as readonly NamedWindow[])
             : [];
         for (const [key, item] of Object.entries(value)) {
-          walk(item, key === "body" || key === "with" ? fresh : { windows });
+          if (key === "limit" || key === "offset") {
+            walk(item, within({ windows }, key.toUpperCase()));
+          } else {
+            walk(item, key === "body" || key === "with" ? fresh : { windows });
+          }
         }
+        return;
+      }
+      case "Check": {
+        labelled(value, { expression: "check constraints" }, place);
+        return;
+      }
+      case "Default":
+      case "SetDefault": {
+        labelled(value, { expression: "DEFAULT expressions" }, place);
+        return;
+      }
+      case "Generated":
+      case "SetExpression": {
+        labelled(value, { expression: "column generation expressions" }, place);
+        return;
+      }
+      case "CreateIndex": {
+        labelled(value, { terms: "index expressions", where: "index predicates" }, place);
+        return;
+      }
+      case "CreateTrigger": {
+        labelled(value, { when: "trigger WHEN conditions" }, place);
+        return;
+      }
+      case "AlterColumnType": {
+        labelled(value, { using: "transform expressions" }, place);
+        return;
+      }
+      case "Update": {
+        labelled(value, { assignments: "UPDATE", returning: "RETURNING", where: "WHERE" }, place);
+        return;
+      }
+      case "Delete": {
+        labelled(value, { returning: "RETURNING", where: "WHERE" }, place);
+        return;
+      }
+      case "Insert": {
+        labelled(value, { returning: "RETURNING", values: "VALUES" }, place);
+        return;
+      }
+      case "ValuesBody": {
+        walk(value["rows"], within(place, "VALUES"));
         return;
       }
       case "FunctionCall": {
@@ -290,8 +337,24 @@ export const callPlacementProblem = (node: unknown): string | undefined => {
         return;
       }
       default: {
-        Object.values(value).forEach((item) => walk(item, place));
+        labelled(
+          value,
+          { bound: "partition bound", partitionBy: "partition key expressions" },
+          place,
+        );
       }
+    }
+  };
+
+  /** Walks the parts of `value` named in `labels` as that place, and the others as `place`. */
+  const labelled = (
+    value: Record<string, unknown>,
+    labels: Readonly<Record<string, string>>,
+    place: Place,
+  ) => {
+    for (const [key, item] of Object.entries(value)) {
+      const label = labels[key];
+      walk(item, label === undefined ? place : within(place, label));
     }
   };
 

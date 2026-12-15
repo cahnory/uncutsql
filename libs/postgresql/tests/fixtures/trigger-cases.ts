@@ -84,8 +84,17 @@ export const rejectedTriggers: readonly RejectedTrigger[] = [
   rule(row("BEFORE", "UPDATE", "new.ctid IS NULL"), "NEW system columns"),
   rule(row("BEFORE", "UPDATE", "new.tableoid IS NULL"), "NEW system columns"),
   rule(row("BEFORE", "UPDATE", "new.g > 0"), "NEW.g, a generated column"),
-  rule(row("BEFORE", "UPDATE", "count(new.a) > 0"), "aggregate functions are not allowed"),
-  rule(row("BEFORE", "UPDATE", "pg_catalog.count(*) > 0"), "aggregate functions are not allowed"),
+  // The placement check of the call reports it first, in PostgreSQL's words.
+  {
+    code: "IncompatibleChange",
+    message: "aggregate functions are not allowed in trigger WHEN conditions",
+    sql: row("BEFORE", "UPDATE", "count(new.a) > 0"),
+  },
+  {
+    code: "IncompatibleChange",
+    message: "aggregate functions are not allowed in trigger WHEN conditions",
+    sql: row("BEFORE", "UPDATE", "pg_catalog.count(*) > 0"),
+  },
   rule(row("BEFORE", "UPDATE", "a > 0"), "only reference columns as OLD.column or NEW.column"),
   rule(row("BEFORE", "UPDATE", "t.a > 0"), "only reference columns as OLD.column or NEW.column"),
   rule(plainTrigger("BEFORE INSERT ON m"), "materialized view, which cannot have triggers"),
