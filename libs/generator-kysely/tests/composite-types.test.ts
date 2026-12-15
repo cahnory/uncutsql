@@ -44,6 +44,7 @@ const column = (
   insert: TypeScriptColumn["insert"],
   update: TypeScriptColumn["update"],
 ): TypeScriptColumn => ({
+  database: { declared: { status: "unknown" } },
   identity: { key, table: { name: "documents" } },
   insert,
   propertyName: key,
@@ -85,11 +86,14 @@ test("strictly compiles composite columns against Kysely", (t) => {
       {
         contract: typeScriptApplicationContract,
         diagnostics: [],
+        dialect: "sqlite",
         namedTypes: [],
         relations: [
           {
             columns,
+            foreignKeys: [],
             identity: { name: "documents" },
+            keys: [],
             kind: "table",
             propertyName: "documents",
             status: "mapped",

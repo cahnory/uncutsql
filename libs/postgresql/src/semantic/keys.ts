@@ -224,6 +224,12 @@ export const resolveTableKeys = (schema: DatabaseSchema): TableKeysResolution =>
         referencedValue: SchemaValue | undefined,
       ) => {
         const { schema: targetSchema, table: name } = constraint.properties;
+        // The constraint's name, as declared: a fact the SQL states.
+        const constraintName = constraint.properties["name"];
+        const named =
+          typeof constraintName === "string" && constraintName !== ""
+            ? { name: constraintName }
+            : {};
         if (typeof name !== "string" || typeof targetSchema !== "string") {
           diagnostics.push({
             code: "postgresql.foreign-key.invalid-declaration",
@@ -247,6 +253,7 @@ export const resolveTableKeys = (schema: DatabaseSchema): TableKeysResolution =>
           });
           foreignKeys.push({
             columns: local,
+            ...named,
             target: {
               ...(columnNames === undefined ? {} : { columnNames }),
               name,
@@ -281,6 +288,7 @@ export const resolveTableKeys = (schema: DatabaseSchema): TableKeysResolution =>
           } else {
             foreignKeys.push({
               columns: local,
+              ...named,
               target: { columns: target.columns, status: "resolved", table: parent.table.identity },
             });
           }

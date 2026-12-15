@@ -156,6 +156,8 @@ export type SemanticForeignKeyTarget =
 export interface SemanticForeignKey {
   /** Local column keys in declaration order, paired by position with resolved target columns. */
   readonly columns: readonly DatabaseColumn["key"][];
+  /** The constraint's name, when the SQL declares one (`CONSTRAINT author FOREIGN KEY ...`). */
+  readonly name?: string;
   readonly target: SemanticForeignKeyTarget;
 }
 
@@ -183,6 +185,8 @@ export type SemanticRelation =
 
 /** Derived from the structural schema for consumers of database semantics. */
 export interface SemanticDatabaseSchema {
+  /** The name of the dialect whose semantics the facts describe (`sqlite`, `postgresql`, ...). */
+  readonly dialect: string;
   readonly relations: readonly SemanticRelation[];
 }
 

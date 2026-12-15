@@ -49,6 +49,7 @@ const table = (identity: TableIdentity, columns: readonly SemanticColumn[]): Sem
 });
 
 const schema: SemanticDatabaseSchema = {
+  dialect: "sqlite",
   relations: [
     table(account.table, [column(account)]),
     table(archivedAccount.table, [column(archivedAccount)]),

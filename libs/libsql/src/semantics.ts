@@ -43,5 +43,5 @@ export const resolveSemanticSchema = (
         }),
       };
     });
-    return { ...resolution, schema: { ...resolution.schema, relations } };
+    return { ...resolution, schema: { ...resolution.schema, dialect: "libsql", relations } };
   });

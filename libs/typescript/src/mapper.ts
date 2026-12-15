@@ -2,7 +2,7 @@ import { Effect, Equal, Result, Schema } from "effect";
 import ts from "typescript";
 
 import { CodegenError, relationIdentitySchema } from "@uncutsql/core";
-import type { MapperPlugin, SemanticDatabaseSchema, SemanticValueDomain } from "@uncutsql/core";
+import type { MapperPlugin, SemanticDatabaseSchema } from "@uncutsql/core";
 
 import { applyTypeScriptBrands } from "./brand-mapping.ts";
 import { printNode } from "./print.ts";
@@ -14,66 +14,10 @@ import type {
   TypeScriptColumn,
   TypeScriptValueType,
 } from "./schema.ts";
+import { domain, fact } from "./semantic-schemas.ts";
 import { mapTypeScriptValues } from "./value-mapping.ts";
-import { nonFiniteList, positiveInteger } from "./value-schemas.ts";
 import { renderValueTypes, union } from "./value-types.ts";
 import { foldNonFiniteBrands, mapChildValues } from "./value-walk.ts";
-
-const fact = <S extends Schema.Constraint>(value: S) =>
-  Schema.Union([
-    Schema.Struct({ status: Schema.Literal("known"), value }),
-    Schema.Struct({ status: Schema.Literal("unknown") }),
-    Schema.Struct({ reason: Schema.String, status: Schema.Literal("conditional") }),
-  ]);
-
-const nestedDomain = Schema.suspend((): Schema.Codec<SemanticValueDomain> => domain);
-const element = Schema.Struct({ domain: nestedDomain, nullable: Schema.Boolean });
-const fields = Schema.Array(
-  Schema.Struct({ domain: nestedDomain, name: Schema.String, nullable: Schema.Boolean }),
-).check(
-  Schema.makeFilter((value) => value.length > 0, { expected: "at least one struct field" }),
-  Schema.makeFilter((value) => new Set(value.map(({ name }) => name)).size === value.length, {
-    expected: "unique struct field names",
-  }),
-);
-
-const allowedValues = Schema.Array(Schema.String).check(
-  Schema.makeFilter((value) => new Set(value).size === value.length, {
-    expected: "unique text values",
-  }),
-);
-
-const domain: Schema.Codec<SemanticValueDomain> = Schema.Union([
-  Schema.Struct({
-    kind: Schema.Literals(["decimal", "integer", "real"]),
-    maximum: Schema.optionalKey(Schema.String),
-    minimum: Schema.optionalKey(Schema.String),
-    nonFinite: Schema.optionalKey(nonFiniteList),
-    precision: Schema.optionalKey(
-      Schema.Struct({
-        digits: Schema.Number,
-        radix: Schema.Literals([2, 10]),
-        scale: Schema.optionalKey(Schema.Number),
-      }),
-    ),
-  }),
-  Schema.Struct({
-    kind: Schema.Literals(["binary", "boolean", "date", "json", "opaque", "time", "timestamp"]),
-  }),
-  Schema.Struct({
-    class: Schema.optionalKey(Schema.String),
-    kind: Schema.Literal("text"),
-    maxLength: Schema.optionalKey(positiveInteger),
-    values: Schema.optionalKey(allowedValues),
-  }),
-  Schema.Struct({
-    element,
-    kind: Schema.Literal("list"),
-    length: Schema.optionalKey(positiveInteger),
-  }),
-  Schema.Struct({ fields, kind: Schema.Literal("struct") }),
-  Schema.Struct({ key: nestedDomain, kind: Schema.Literal("map"), value: element }),
-]);
 
 const comment = Schema.optionalKey(Schema.NonEmptyString);
 const writePolicy = {
@@ -104,6 +48,7 @@ const column = Schema.Struct({
 const columnKeys = Schema.Array(Schema.String);
 const foreignKey = Schema.Struct({
   columns: columnKeys,
+  name: Schema.optionalKey(Schema.String),
   target: Schema.Union([
     Schema.Struct({
       columns: columnKeys,
@@ -125,6 +70,7 @@ const relation = {
   name: Schema.String,
 };
 const semanticSchema = Schema.Struct({
+  dialect: Schema.String,
   relations: Schema.Array(
     Schema.Union([
       Schema.Struct({

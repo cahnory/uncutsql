@@ -14,13 +14,16 @@ const table = (name: string, ...keys: string[]): TypeScriptTable => {
   const value = { kind: "primitive", name: "string" } as const;
   return {
     columns: keys.map((key) => ({
+      database: { declared: { status: "unknown" } },
       identity: { key, table: identity },
       insert: { allowed: true, omission: "required", value },
       propertyName: key,
       select: value,
       update: { allowed: true, omission: "allowed", value },
     })),
+    foreignKeys: [],
     identity,
+    keys: [],
     kind: "table",
     propertyName: name,
     status: "mapped",
@@ -32,6 +35,7 @@ const render = (...relations: TypeScriptRelation[]) =>
     renderDatabaseModule({
       contract: typeScriptApplicationContract,
       diagnostics: [],
+      dialect: "sqlite",
       namedTypes: [],
       relations,
     }),

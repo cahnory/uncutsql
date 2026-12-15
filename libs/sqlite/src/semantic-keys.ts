@@ -263,6 +263,12 @@ export const resolveTableKeys = (
       const foreignKeys: SemanticForeignKey[] = [];
       const add = (constraint: Constraint, localNames: readonly string[] | undefined) => {
         const references = record(constraint.properties.references);
+        // The constraint's name, as declared: a fact the SQL states.
+        const constraintName = constraint.properties["name"];
+        const named =
+          typeof constraintName === "string" && constraintName !== ""
+            ? { name: constraintName }
+            : {};
         const name = references?.table;
         const child = { identity: table.identity, kind: "relation" } as const;
         if (!references || typeof name !== "string") {
@@ -289,6 +295,7 @@ export const resolveTableKeys = (
           });
           foreignKeys.push({
             columns: local,
+            ...named,
             target: {
               ...(columnNames === undefined ? {} : { columnNames }),
               name,
@@ -323,6 +330,7 @@ export const resolveTableKeys = (
           } else {
             foreignKeys.push({
               columns: local,
+              ...named,
               target: { columns: target.columns, status: "resolved", table: parent.table.identity },
             });
           }
