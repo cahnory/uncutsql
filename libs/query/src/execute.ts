@@ -243,7 +243,10 @@ export const graphExecutor = <D extends SqlDialect>(
   );
 };
 
-/** A `node:sqlite` `DatabaseSync`, or anything with the same `prepare(sql)`. */
+/**
+ * A `node:sqlite` `DatabaseSync`. Another driver needs `setReadBigInts` on its statements, so that
+ * an integer beyond 2^53 is read exactly; adapt it with `graphExecutor` otherwise.
+ */
 export interface SqliteConnection {
   readonly prepare: (sql: string) => {
     readonly all: (...params: never[]) => unknown[];
@@ -819,7 +822,8 @@ const write = (
   Effect.gen(function* () {
     const checker = new Checker(checked.schema);
     const compiler = () => new Compiler(checker, executor.dialect, checked.params, checked.targets);
-    const target = quote(mutation.table);
+    // The written table is named by its SQL name in its own statement: `audit.users` is "users".
+    const target = quote(checked.schema.tables[mutation.table]?.name ?? mutation.table);
     const run = (statement: Statement) => runStatement(executor, statement, params, checked.params);
     // The select of the written row, compiled into the write's RETURNING (see runMutation).
     const selected = (c: Compiler) =>
@@ -1007,7 +1011,8 @@ const conflictSql = (c: Compiler, checker: Checker, tableName: string, conflict:
     return ` ON CONFLICT (${on}) DO NOTHING`;
   }
   const existing = checker.conflictScope(tableName);
-  const env: Env = new Map([[existing.id, { alias: quote(tableName) }]]);
+  const sqlName = checker.schema.tables[tableName]?.name ?? tableName;
+  const env: Env = new Map([[existing.id, { alias: quote(sqlName) }]]);
   const set = Object.entries(conflict.set).map(
     ([name, expr]) => `${quote(name)} = ${c.expr(expr, existing, env)}`,
   );

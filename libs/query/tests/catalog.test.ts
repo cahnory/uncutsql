@@ -75,5 +75,30 @@ test("tables of one name in two PostgreSQL namespaces", { skip: server.skip }, (
       log: [{ action: "signed up", who: "Ada" }],
       people: [{ actions: ["signed up"], name: "Ada" }],
     });
+    // A write to a qualified table names it by its SQL name in its own statement.
+    const write = async (definition: unknown) => {
+      const checked = checkMutation(schema, definition);
+      assert.deepEqual(checked.issues, []);
+      return Effect.runPromise(runMutation(executor, checked, {}));
+    };
+    assert.deepEqual(
+      await write({
+        select: { action: "action", who: "subject/name" },
+        set: { action: { concat: ["action", { value: "!" }] } },
+        update: "audit.users",
+        where: { eq: ["id", 1] },
+      }),
+      { action: "signed up!", who: "Ada" },
+    );
+    assert.deepEqual(
+      await write({
+        create: "audit.users",
+        onConflict: { on: ["id"], set: { action: { concat: ["action", "~new/action"] } } },
+        select: { action: "action" },
+        values: { action: { value: "?" }, id: 1, user_id: 1 },
+      }),
+      { action: "signed up!?" },
+    );
+    assert.equal(await write({ delete: "audit.users", where: { eq: ["id", 1] } }), 1);
   }),
 );
