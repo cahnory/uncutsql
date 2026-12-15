@@ -31,26 +31,14 @@ types of the other generators agree on what each column is: integers as `bigint`
 through ([ADR 0059](../../../docs/adr/0059-database-facts-in-the-application-contract.md)): keys,
 foreign keys, each column's declared domain, the dialect (SQLite or PostgreSQL).
 
-Without the CLI, `graphSchemaFromSql` derives it in a script (it loads the TypeScript mapper when
-it runs, so an application that only runs definitions never loads the TypeScript compiler):
+`@uncutsql/query` never derives the schema: it receives the module the generator writes, and
+depends neither on the generator nor on the mapper. Without the CLI, the generator's
+`graphSchemaFromSql` derives the same module in a script (see
+[@uncutsql/generator-query](../../generator-query/README.md)).
 
-```ts
-import { writeFileSync } from "node:fs";
-
-import { Effect } from "effect";
-
-import { graphSchemaFromSql, renderGraphSchemaModule } from "@uncutsql/query";
-import { dialect } from "@uncutsql/sqlite";
-
-const { schema } = await Effect.runPromise(graphSchemaFromSql(dialect, sql));
-writeFileSync("graph-schema.ts", renderGraphSchemaModule(schema));
-```
-
-`graphSchemaFromSql(dialect, sql)` replays a schema (or migrations in order) with a dialect, maps
-it with `@uncutsql/typescript` and returns the graph schema: columns, nullability, defaults,
-generated columns, keys (the primary key, unique constraints, unique indexes without `WHERE`), one
-relation per side of each foreign key, and the dialect it is replayed by. Both ways name the same
-way:
+The schema holds the columns, nullability, defaults, generated columns, keys (the primary key,
+unique constraints, unique indexes without `WHERE`), one relation per side of each foreign key, and
+the dialect it is replayed by. It names them this way:
 
 - The side that holds the key is named by its constraint (`CONSTRAINT author FOREIGN KEY (user_id)
   ...` gives `author`), or by its column without `_id`; the other side by the table that holds the
@@ -58,12 +46,28 @@ way:
 - A table is named by its SQL name, or by its namespace and its name when several PostgreSQL
   namespaces hold that name (`public.users`, `audit.users`).
 
-`renderGraphSchemaModule(schema)` writes it as the TypeScript module that `database(schema)` types
-its definitions from.
+## The types of the columns
 
-`graphSchemaFromSql(dialect, sql, { typescript: profile })` takes the options of a
-[@uncutsql/typescript](../../typescript/README.md) mapper, as codegen takes the project's; without
-them, values come as JSON gives them, without brands. Results and params follow the profile.
+The module declares, beside `schema`, the TypeScript type the mapper gives each column read with a
+representation: `Brand`, the mapper's named types (`PostsId`), and `Columns`, the types by table and
+column. Results and params take them as they are, so a key read by a query is the key the other
+generators type:
+
+```ts
+// generated
+export type Brand<Base, Identity extends string> = Base & { readonly "~uncutsql/brand": Identity };
+export type PostsId = Brand<bigint, '["column",null,"main",null,"posts","id"]'>;
+export type Columns = {
+  readonly posts: { readonly id: PostsId; readonly likes: bigint /* ... */ };
+};
+const graph = {/* ... */} as const satisfies GraphSchema;
+export const schema: typeof graph & { readonly "~columns"?: Columns } = graph;
+```
+
+`Brand` is declared in the module, so the application needs no other package for it; with the
+mapper's `branding.property: "symbol"`, it is imported from `@uncutsql/typescript` instead (see its
+[branding](../../typescript/README.md)). A module without a profile has no `Columns`: each column
+is typed after its `type`, as JSON gives it.
 
 ## The model
 
@@ -72,10 +76,11 @@ types do, to check definitions. Tools that build on the graph read these fields.
 
 ### `GraphSchema`
 
-| Field     | Type                             | Meaning                                                    |
-| --------- | -------------------------------- | ---------------------------------------------------------- |
-| `dialect` | `"sqlite" \| "postgresql"`       | The dialect whose SQL the schema is replayed from.         |
-| `tables`  | `{ [name: string]: GraphTable }` | The tables, by their name in the graph (see `name` below). |
+| Field      | Type                                                  | Meaning                                                                                |
+| ---------- | ----------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| `dialect`  | `"sqlite" \| "postgresql"`                            | The dialect whose SQL the schema is replayed from.                                     |
+| `tables`   | `{ [name: string]: GraphTable }`                      | The tables, by their name in the graph (see `name` below).                             |
+| `~columns` | `{ [table: string]: { [column: string]: unknown } }?` | Type only, never at runtime: the TypeScript type of each column (see the types above). |
 
 ### `GraphTable`
 
@@ -119,11 +124,10 @@ columns (`RETURNING`), and `offset`, `after` and a mutation's `limit` need a key
 
 ### `GraphRead`
 
-| Field      | Type                                                                  | Meaning                                                             |
-| ---------- | --------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| `as`       | `"bigint" \| "number" \| "string" \| "boolean" \| "date" \| "binary"` | The JavaScript value (`date` is `Date`, `binary` `Uint8Array`).     |
-| `brand`    | `string?`                                                             | A brand identity: the value is `Brand<T, identity>` in the types.   |
-| `literals` | `readonly (number \| string)[]?`                                      | The only values the column holds: a union of literals in the types. |
+| Field      | Type                                                                  | Meaning                                                            |
+| ---------- | --------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `as`       | `"bigint" \| "number" \| "string" \| "boolean" \| "date" \| "binary"` | The JavaScript value (`date` is `Date`, `binary` `Uint8Array`).    |
+| `literals` | `readonly (number \| string)[]?`                                      | The only values the column holds: a value outside them is refused. |
 
 ### `GraphRelation`
 
@@ -134,15 +138,3 @@ columns (`RETURNING`), and `offset`, `after` and a mutation's `limit` need a key
 | `nullable`    | `boolean`                     | A `one` relation may have no row (a nullable foreign key, or the reverse side of a 1–1).                      |
 | `on`          | `readonly [string, string][]` | Column pairs `[local, target]`: the related rows are those whose target columns equal the row's local ones.   |
 | `table`       | `string`                      | The related table, by its name in the graph.                                                                  |
-
-## Functions
-
-| Function                                       | Gives                                                                                                                                               |
-| ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `graphSchemaOf(contract, { reads })`           | The graph schema of a TypeScript application contract, or a `GraphSchemaError`. `reads`: apply the mapper's representations. The generator uses it. |
-| `graphSchemaFromSql(dialect, sql, options?)`   | An Effect of `{ schema, diagnostics }`: the graph schema of a SQL script, replayed by a dialect. `options.typescript`: a mapper profile.            |
-| `renderGraphSchemaModule(schema, importFrom?)` | The TypeScript module that exports `schema` (`importFrom`: where `GraphSchema` is imported from, `@uncutsql/query` by default).                     |
-
-A `GraphSchemaDiagnostic` (`{ message, severity }`) reports what the graph leaves out: a view, a
-relation whose name is taken, a representation it cannot decode. A `GraphSchemaError` is a dialect
-the graph does not compile for, or one that gives no semantic facts.

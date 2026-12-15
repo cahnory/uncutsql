@@ -8,7 +8,7 @@ as the TypeScript module `database(schema)` types its definitions from.
 
 ```sh
 npm install --save-dev @uncutsql/cli @uncutsql/sqlite @uncutsql/generator-query
-npm install @uncutsql/query @uncutsql/typescript effect
+npm install @uncutsql/query effect
 ```
 
 ```json
@@ -30,12 +30,48 @@ npm install @uncutsql/query @uncutsql/typescript effect
 
 `uncutsql codegen query` writes `src/generated/graph-schema.ts`. The graph schema reads the
 representations the project's mapper decides (its profile: `bigint` integers, `Date` timestamps,
-branded keys), so it agrees with the project's other generators.
+branded keys), and the module declares the TypeScript type of each column as the mapper gives it,
+so the definitions of `@uncutsql/query` and the project's other generators agree on every column
+(see [the schema](../query/docs/schema.md)).
 
-Without the CLI, `graphSchemaFromSql` and `renderGraphSchemaModule` of `@uncutsql/query` derive
-the same module in a script (see [the schema](../query/docs/schema.md)).
+The generator does not depend on `@uncutsql/query`, and `@uncutsql/query` does not depend on it:
+the module it writes imports `GraphSchema` from `@uncutsql/query` and checks the schema with
+`satisfies GraphSchema`, where the application compiles it. The module declares `Brand` itself;
+with the mapper's `branding.property: "symbol"`, it imports it from `@uncutsql/typescript`, which
+the application then installs.
+
+## Without the CLI
+
+`graphSchemaFromSql` replays a schema (or migrations in order) with a dialect, maps it with
+`@uncutsql/typescript` and derives the same schema, which `renderGraphSchemaModule` writes as the
+module:
+
+```ts
+import { writeFileSync } from "node:fs";
+
+import { Effect, Result } from "effect";
+
+import { graphSchemaFromSql, renderGraphSchemaModule } from "@uncutsql/generator-query";
+import { dialect } from "@uncutsql/sqlite";
+
+const derived = await Effect.runPromise(
+  graphSchemaFromSql(dialect, sql, { typescript: { runtime: "bigint" } }),
+);
+writeFileSync("graph-schema.ts", Result.getOrThrow(renderGraphSchemaModule(derived)));
+```
+
+Without `typescript` options, values come as JSON gives them, without brands, and the module
+declares no column types.
+
+| Function                                        | Gives                                                                                                                                                                     |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `graphSchemaFromSql(dialect, sql, options?)`    | An Effect of `{ schema, types, diagnostics }`: the graph schema of a SQL script, replayed by a dialect, and its columns' types. `options.typescript`: a mapper profile.   |
+| `graphSchemaOf(contract, { reads })`            | The same from a TypeScript application contract, or a `GraphSchemaError`. `reads`: apply the mapper's representations and keep the columns' types. The generator uses it. |
+| `renderGraphSchemaModule(derived, importFrom?)` | A `Result` of the module that exports `schema` (`importFrom`: where `GraphSchema` is imported from, `@uncutsql/query` by default).                                        |
 
 ## Diagnostics
 
-Beside the mapper's, the generator reports what the graph leaves out: a relation whose name is
-taken by a column or another relation, a representation the graph cannot decode.
+Beside the mapper's, the generator reports what the graph leaves out: a view, a relation whose
+name is taken by a column or another relation, a representation the graph cannot decode. A
+`GraphSchemaError` is a dialect the graph does not compile for, or one that gives no semantic
+facts.

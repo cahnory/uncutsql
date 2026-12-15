@@ -77,10 +77,17 @@ project's rule that the database never decides silently what a write means.
 `@uncutsql/query` holds the runtime: definitions, the checker and compiler (not exported),
 executors for `node:sqlite` and `pg` and any driver through `graphExecutor`, transactions, locks.
 It exposes a Promise API (`connect`) and an Effect API (`connectEffect`), and `effect` is a peer
-dependency: the Effects and tagged errors it gives cross into the application. The generator of
-`uncutsql codegen` is `@uncutsql/generator-query`; `graphSchemaFromSql` derives the same module
-without the CLI and loads the TypeScript mapper only when it runs. The model keeps the `Graph`
-prefix (`GraphSchema`, `GraphCheckError`): queries and mutations are two operations on one graph.
+dependency: the Effects and tagged errors it gives cross into the application. The model keeps the
+`Graph` prefix (`GraphSchema`, `GraphCheckError`): queries and mutations are two operations on one
+graph.
+
+`@uncutsql/generator-query` derives the graph schema: `uncutsql codegen`, or `graphSchemaFromSql`
+without the CLI. The runtime never derives it and depends neither on the generator nor on the
+mapper: it receives the module the generator writes, checked with `satisfies GraphSchema` where
+the application compiles it. The generator does not depend on the runtime either, so neither
+package reaches the other. The module declares the TypeScript type the mapper gives each column
+(`Columns`, with `Brand` and the mapper's named types), and the types of the runtime take them as
+they are instead of building them: a key a query reads is the key the other generators type.
 
 ## Consequences
 

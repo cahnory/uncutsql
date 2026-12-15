@@ -13,8 +13,9 @@ npm install --save-dev @uncutsql/cli @uncutsql/sqlite @uncutsql/generator-effect
 npm install @uncutsql/typescript effect
 ```
 
-The generated module uses `effect` at runtime and imports the `Brand` type from
-`@uncutsql/typescript`. It targets Effect 4.1.4.
+The generated module uses `effect` at runtime and declares the `Brand` type of the project's
+mapper (imported from `@uncutsql/typescript` with `branding.property: "symbol"`). It targets
+Effect 4.1.4.
 
 ```json
 {

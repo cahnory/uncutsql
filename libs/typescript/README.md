@@ -83,7 +83,7 @@ is optional on update. Reading, inserting and updating can each have their own t
 | `types.binary`        | Representation of binary data: `"Uint8Array"` or an external type such as `Buffer`.                                                                                                                                                                               |
 | `types.allowedValues` | `"literals"` (default): a text column with a closed set of values, such as a MySQL or DuckDB enum, is a union of string literals. `"kind"`: ignore the set and use the `text` representation.                                                                     |
 | `types.byKind`        | Representation per kind of value: `integer`, `real`, `text`, `binary`, `boolean`, `date`, `time`, `timestamp`, `decimal`, `json`, `opaque`, and the nested kinds `list`, `struct`, `map` (see below). An entry for a nested kind replaces the whole nested value. |
-| `branding`            | `false` for plain keys, or `{ "namespace": "…" }` to keep brands of separate applications apart.                                                                                                                                                                  |
+| `branding`            | `false` for plain keys, or `{ "namespace": "…" }` to keep brands of separate applications apart. `property` and `propertyName` choose how `Brand` is declared (see [Branded keys](#branded-keys)).                                                                |
 | `columns`             | Overrides for individual columns, selected by table and column name.                                                                                                                                                                                              |
 | `limits`              | `true` (default): insert and update values of the mapped schema carry the [limits](../../docs/codegen.md#write-limits) of their column types. `false`: shape only.                                                                                                |
 | `comments`            | `true` (default): table and column comments of the semantic schema become [documentation comments](../../docs/codegen.md#documentation-comments). `false`: drop them.                                                                                             |
@@ -155,11 +155,22 @@ share a brand must map to the same type: if you override the type of a primary k
 its foreign keys too, or generation reports `typescript-incompatible-brand`.
 
 ```ts
-import type { Brand } from "@uncutsql/typescript";
-
 // generated
+export type Brand<Base, Identity extends string> = Base & { readonly "~uncutsql/brand": Identity };
 export type AccountsId = Brand<number, '["column",null,"main",null,"accounts","id"]'>;
 ```
+
+Each generated module declares and exports its `Brand`. The identity lives in a phantom property
+that no value has at runtime. By default it is a string key, `"~uncutsql/brand"`, so the modules
+of different generators declare the same type and need no dependency. Two options of `branding`
+change it:
+
+- `"propertyName": "…"` names the string key otherwise.
+- `"property": "symbol"` uses the `unique symbol` of this package instead: the modules import
+  `Brand` from `@uncutsql/typescript` (and re-export it), so the application installs it. A
+  symbol cannot be written by hand in an object type, but a cast forges a brand either way.
+
+All the generators of a project read the choice from the mapper, so their brands always agree.
 
 A brand exists only at compile time: it proves nothing about the row existing. IDs returned by
 the database can be used directly. For IDs coming from outside (a URL, a form), validate the
@@ -172,5 +183,5 @@ brand stable across renames, give the column an explicit key:
 ## Programmatic use
 
 `mapper` (the plugin), `decodeTypeScriptMapperOptions`, `createTypeScriptBrandIdentity`,
-`addJsDocComment`, `makeTypeScriptFileGenerator`, `renderValueTypes` and the application schema
+`brandStatements`, `addJsDocComment`, `makeTypeScriptFileGenerator`, `renderValueTypes` and the application schema
 types are exported for generator authors. See [DEVELOPMENT.md](DEVELOPMENT.md).

@@ -11,7 +11,8 @@ Each is an Effect tagged error: `_tag` tells them apart, and `message` describes
 | `GraphDecodeError`    | A value its result type cannot hold exactly (an integer beyond 2^53): never rounded.     | `path`: where the value is in the result (`field.0.field`) |
 | `GraphMissingError`   | A node of the query's root, an update or a delete with `onMissing: "fail"` found no row. | `table`, `path`                                            |
 
-`GraphSchemaError` is the error of the schema functions (see [the schema](schema.md)), not of a run.
+Deriving the schema is the generator's: its `GraphSchemaError` belongs to
+[@uncutsql/generator-query](../../generator-query/README.md), never to a run.
 
 A `GraphIssue` is `{ location, message }`: `location` is the path to the wrong part of the
 definition (`["posts", "where", "eq", 0]`), and `message` the one the types show there, starting

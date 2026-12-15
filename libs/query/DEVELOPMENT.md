@@ -6,21 +6,17 @@ SQLite and PostgreSQL.
 
 ## Layout
 
-| File                   | Role                                                                                                   |
-| ---------------------- | ------------------------------------------------------------------------------------------------------ |
-| `src/schema.ts`        | The graph schema, derived from the TypeScript application contract (version 4, ADR 0059).              |
-| `src/profile.ts`       | A mapped representation as the graph reads it (`readOf`), and the defaults of `graphSchemaFromSql`.    |
-| `src/from-sql.ts`      | `graphSchemaFromSql`: replay, map with `@uncutsql/typescript`, derive the graph schema.                |
-| `src/from-sql.ts`      | `graphSchemaFromSql`: the graph schema of a SQL script, the TypeScript mapper loaded when it runs.     |
-| `src/schema-module.ts` | The schema as a TypeScript literal, the input of the types.                                            |
-| `src/ast.ts`           | The canonical form.                                                                                    |
-| `src/normalize.ts`     | Sugar → canonical form; only the shape is checked.                                                     |
-| `src/check.ts`         | The checker: path walk, expression typing, validation, write rules, params. Runtime twin of the types. |
-| `src/compile.ts`       | Canonical form → SQL.                                                                                  |
-| `src/execute.ts`       | Executors, transactions, param checks, decoding, mutation runs.                                        |
-| `src/typing/*.ts`      | The types: `read.ts` (walk, typing, mirror, results), `write.ts` (mutations), `params.ts`.             |
-| `src/database.ts`      | `database(schema)` and `run`.                                                                          |
-| `src/connect.ts`       | `connect` (Promises) and `connectEffect` (Effects): a database bound to an executor.                   |
+| File               | Role                                                                                                   |
+| ------------------ | ------------------------------------------------------------------------------------------------------ |
+| `src/schema.ts`    | The model of the graph schema: the input `@uncutsql/generator-query` writes, never derived here.       |
+| `src/ast.ts`       | The canonical form.                                                                                    |
+| `src/normalize.ts` | Sugar → canonical form; only the shape is checked.                                                     |
+| `src/check.ts`     | The checker: path walk, expression typing, validation, write rules, params. Runtime twin of the types. |
+| `src/compile.ts`   | Canonical form → SQL.                                                                                  |
+| `src/execute.ts`   | Executors, transactions, param checks, decoding, mutation runs.                                        |
+| `src/typing/*.ts`  | The types: `read.ts` (walk, typing, mirror, results), `write.ts` (mutations), `params.ts`.             |
+| `src/database.ts`  | `database(schema)` and `run`.                                                                          |
+| `src/connect.ts`   | `connect` (Promises) and `connectEffect` (Effects): a database bound to an executor.                   |
 
 ## Grammar
 
@@ -268,25 +264,22 @@ error holds the table and the node's path, never the values searched for (they e
 
 ## Profiles
 
-The graph schema is derived from the TypeScript application contract (version 4,
-[ADR 0059](../../docs/adr/0059-database-facts-in-the-application-contract.md)), never from the
-semantic model directly: the mapper decides the representations, and the graph reads the facts it
-passes through (keys, foreign keys with their constraint names, each column's declared domain, the
-dialect). Naming relations is the graph's own, in `graphSchemaOf`. Each column's select
-representation is stored as `read`: `bigint`, `number`, `string`, `boolean`, `date` (`Date`),
-`binary` (`Uint8Array`), with its literal values (an enum) and its brand.
+The package receives its schema and never derives it: `@uncutsql/generator-query` does, from the
+TypeScript application contract (version 4,
+[ADR 0059](../../docs/adr/0059-database-facts-in-the-application-contract.md)), so the package
+depends neither on the generator nor on the mapper (`scripts/check-codegen-boundaries.ts` holds it
+to no project dependency; the dialects and the generator are edges of its tests alone). The
+derivation, its naming of relations and its tests live in the generator.
 
-- **In codegen** (the `generator` of `@uncutsql/generator-query`), the project's mapper decides, with its
-  own profile: the graph schema agrees with the project's other generators.
-- **`graphSchemaFromSql`** runs the mapper itself. With a profile, it stores the reads; without
-  one, none (values as JSON gives them) and no brands. The mapper leaves booleans, dates, times,
-  timestamps, decimals and json without a default because a driver decides them; there the graph
-  is the driver, so it gives them the JSON value's (`boolean`, `string`) unless the profile says
-  otherwise.
+Each column's select representation reaches the schema as `read`: `bigint`, `number`, `string`,
+`boolean`, `date` (`Date`), `binary` (`Uint8Array`), with its literal values (an enum), which the
+runtime checks. Its TypeScript type does not: the generated module declares it (`Columns`, with
+`Brand` and the mapper's named types) and carries it in the type of `schema` alone, as
+`"~columns"`. `ColumnTs` reads it there; a column without one is typed after its `type`. The
+package never builds a brand, so it agrees with the other generators whatever `Brand` the mapper
+chose (a string key by default, or the symbol of `@uncutsql/typescript`).
 
-The mapper brings the TypeScript compiler, so `graphSchemaFromSql` imports it when it runs
-(`graphSchemaWith` takes it, for the tests): loading the package never loads it. The generator of
-`uncutsql codegen` lives in `@uncutsql/generator-query`.
+The tests take their schemas from the generator (`tests/fixtures.ts`), as an application does.
 
 The decoder reads each value as its column's representation and refuses what does not fit (a date
 that does not parse, a non-integer for a bigint) with `GraphDecodeError`; params are checked the
@@ -505,8 +498,9 @@ for runs the same way.
 
 ## Tests
 
-- `schema.test.ts`: the graph schema from SQL, both dialects; the generated module of the tests is
-  up to date (`tests/generated/schema.ts`, regenerate it with `renderGraphSchemaModule`).
+- `generated.test.ts`, `profile.test.ts`: the modules the type tests import are what the generator
+  writes from the fixtures' SQL (`tests/generated/*.ts`, regenerate them with `moduleOf` of
+  `tests/fixtures.ts`).
 - `check.test.ts`: the checker's messages and locations (`check-cases.ts`), param positions.
 - `types.test.ts`: parity of the types with the checker. `types.check.ts`: result and param types
   (compile-only, run by `check:types`).
