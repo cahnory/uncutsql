@@ -281,6 +281,53 @@ export const lexicalFormsTests = (native: Native, server: NativeServer): void =>
             select,
           );
         }
+        // CHECK, default and generated expressions are refused by the same rules.
+        for (const [element, state, message, found] of [
+          [
+            "CHECK (abs(t) > 0)",
+            "42883",
+            /function abs\(text\) does not exist/,
+            /^UndeclaredFunction: a CHECK constraint of table public\.ex_c: function abs\(text\) does not exist\. No function matches/,
+          ],
+          [
+            "CHECK ((i + t) > 0)",
+            "42883",
+            /operator does not exist: integer \+ text/,
+            /^UndeclaredFunction: a CHECK constraint of table public\.ex_c: operator does not exist: integer \+ text\. No operator matches/,
+          ],
+          [
+            "CHECK (i::point IS NULL)",
+            "42846",
+            /cannot cast type integer to point/,
+            /^IncompatibleChange: a CHECK constraint of table public\.ex_c: cannot cast type integer to point$/,
+          ],
+          [
+            "d integer DEFAULT 1 + 'a'::text",
+            "42883",
+            /operator does not exist: integer \+ text/,
+            /^UndeclaredFunction: the default of column d: operator does not exist: integer \+ text\. No operator matches/,
+          ],
+          [
+            "g integer GENERATED ALWAYS AS (abs(t)) STORED",
+            "42883",
+            /function abs\(text\) does not exist/,
+            /^UndeclaredFunction: the generated expression of column g: function abs\(text\) does not exist\. No function matches/,
+          ],
+        ] as const) {
+          const sql = `CREATE TABLE ex_c (i integer, t text, ${element})`;
+          await refusedWith(client, sql, state, message);
+          const reported = replayed(`${sql};`);
+          assert.equal(reported.length, 1, sql);
+          assert.match(reported[0]!, found, sql);
+        }
+        for (const [at, element] of [
+          "CHECK (abs(i) > 0)",
+          "g integer GENERATED ALWAYS AS (abs(i)) STORED",
+        ].entries()) {
+          const sql = `CREATE TABLE ex_ok_c${at} (i integer, t text, ${element})`;
+          await client.query(sql);
+          assert.deepEqual(replayed(`${sql};`), [], sql);
+        }
         // A RETURN body needs an assignment cast to the declared type; a bare literal is text there.
         await refusedWith(
           client,

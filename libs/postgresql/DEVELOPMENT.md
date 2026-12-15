@@ -1959,9 +1959,15 @@ A refusal is sure or absent (`refusalOf` in `model/type-resolution.ts`): every a
 base type of the catalog or a bare literal. Enums, composites, domains, ranges and pseudo-types
 never refuse, nor does a call of a name that no function has (`resolveCalls` reports it), a
 `type(value)` cast, an operator while an extension is declared, or an ambiguity among bare
-literals. `resolveCalls` stays arity-based: argument types exist only where a query types its
-expressions (views, `CREATE TABLE … AS`, `RETURN` bodies, `PREPARE`), so the type-level
-refusal is in the helper and a call in a `CHECK`, default or index is refused for its arity only.
+literals. `resolveCalls` checks arity only; the argument types come from the helper. Views,
+`CREATE TABLE … AS`, `RETURN` bodies and `PREPARE` are typed as queries. `CHECK`, default, generated,
+index expression and predicate, and partition-key expressions (CREATE TABLE, ALTER TABLE, CREATE
+INDEX, EXCLUDE) are typed by the same helper as a column of a query over the table being defined
+(its declared columns before it is registered; none for a default), with the same refusals,
+reported as `<place>: <message>`. `calls` in `database.ts` does it and skips the schema model for an
+expression with no call, operator or cast node. Boolean forms (`IS`, `AND`, `NOT`, `IN`,
+`BETWEEN`) type their operands for refusals. Known limit: trigger `WHEN` conditions are still
+checked for arity only.
 
 View and materialized view columns are typed by the helper. A column that cannot be typed is
 `NotModelledYet` with the cast hint, as for `CREATE TABLE … AS`, unless the statement is already

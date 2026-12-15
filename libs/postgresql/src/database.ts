@@ -487,10 +487,28 @@ type Side = DiffDiagnostic["side"];
 /** The remedy for an object in a schema the files do not create (ADR 0024). */
 const externalHint = "declare objects that another tool owns with DECLARE EXTERNAL";
 
+/** The positions whose expressions are typed over their table (Decision 2.5). */
+const typedPositions: ReadonlySet<CallPosition> = new Set<CallPosition>([
+  "check",
+  "default",
+  "generated",
+  "index expression",
+  "index predicate",
+  "partition key",
+  "virtual",
+]);
+
 /** The sequence checks of the schema being read, which a table's expressions need. */
 interface TableHooks {
   /** The expression with its function calls resolved (ADR 0023 Decision 5). */
-  readonly calls: <T>(position: CallPosition, place: string, node: T, column?: string) => T;
+  readonly calls: <T>(
+    position: CallPosition,
+    place: string,
+    node: T,
+    column?: string,
+    /** The table the expression is typed over, when the position has columns in scope. */
+    over?: () => DatabaseTable | undefined,
+  ) => T;
   /** What PostgreSQL refuses in `COLLATE` on a column of `type`: no such collation, or a type with none. */
   readonly collation: (
     reference: CollationReference,
@@ -662,6 +680,23 @@ const tableModel = (
     const made = toDataType(column.type as TypeName);
     return Result.isSuccess(made) ? made.success : undefined;
   };
+  /** The table as far as its columns are typed, which its expressions are typed over. */
+  let defined: DatabaseTable | undefined;
+  const definedTable = (): DatabaseTable => {
+    defined ??= {
+      columns: declaredNames.flatMap((name) => {
+        const dataType = declaredTypes(name);
+        return dataType === undefined
+          ? []
+          : [{ constraints: [], dataType, key: name, name } as unknown as DatabaseColumn];
+      }),
+      constraints: [],
+      identity,
+      name: identity.name,
+      options: {},
+    };
+    return defined;
+  };
   const columns: DatabaseColumn[] = [];
   const constraints: Constraint[] = [];
   /** The table-level NOT NULL constraints: they join their column's own once all are known. */
@@ -693,6 +728,8 @@ const tableModel = (
                 "check",
                 `a CHECK constraint of ${label}`,
                 element.expression,
+                undefined,
+                definedTable,
               ),
             }
           : element._tag === "Exclude"
@@ -704,6 +741,8 @@ const tableModel = (
                     "index expression",
                     `an EXCLUDE constraint of ${label}`,
                     item.expression,
+                    undefined,
+                    definedTable,
                   ),
                 })),
                 ...(element.where === undefined
@@ -713,6 +752,8 @@ const tableModel = (
                         "index predicate",
                         `the predicate of an EXCLUDE constraint of ${label}`,
                         element.where,
+                        undefined,
+                        definedTable,
                       ),
                     }),
               }
@@ -810,6 +851,7 @@ const tableModel = (
                   } of column ${element.name}`,
                   original.expression,
                   element.name,
+                  definedTable,
                 ),
               }
             : original;
@@ -1746,10 +1788,47 @@ const replay = (
       place: string,
       node: T,
       column?: string,
+      over?: () => DatabaseTable | undefined,
     ): T => {
       const resolved = resolveCalls(node, position, place, callScope);
       for (const problem of resolved.problems) {
         report(identity, problem.code, problem.message, column);
+      }
+      // The expression is typed by the helper, as a column of a query over the table it belongs
+      // to; the pre-filter skips the schema model for expressions with nothing to resolve.
+      if (
+        resolved.problems.length === 0 &&
+        typedPositions.has(position) &&
+        (["FunctionCall", "BinaryExpression", "UnaryExpression", "CastExpression"] as const).some(
+          (tag) => taggedNodes(resolved.node, tag).length > 0,
+        )
+      ) {
+        const table = position === "default" ? undefined : over?.();
+        const registered =
+          table === undefined ? undefined : relations.get(tableKey(table.identity));
+        const analysis = analysed(
+          {
+            _tag: "Query",
+            body: {
+              _tag: "SelectCore",
+              columns: [{ _tag: "ExpressionColumn", expression: resolved.node }],
+              distinct: false,
+              ...(table === undefined
+                ? {}
+                : {
+                    from: {
+                      _tag: "TableReference",
+                      schema: table.identity.schema!,
+                      table: table.identity.name,
+                    },
+                  }),
+            },
+          } as unknown as Query,
+          table === undefined || registered !== undefined ? undefined : table,
+        );
+        for (const found of analysis.problems) {
+          report(identity, found.code, `${place}: ${found.message}`, column);
+        }
       }
       return resolved.node;
     };
@@ -2700,7 +2779,8 @@ const replay = (
       identity: TableIdentity,
       like: Pick<TableHooks, "inheritedColumn" | "like" | "taken"> = {},
     ): TableHooks => ({
-      calls: (position, place, node, column) => calls(identity, position, place, node, column),
+      calls: (position, place, node, column, over) =>
+        calls(identity, position, place, node, column, over),
       collation: collateProblem,
       excludeProblems: excludeProblemsOf,
       resolveDefault: (model, column) => resolveDefault(identity, model, column),
@@ -2811,7 +2891,14 @@ const replay = (
         return properties.options;
       }
       const key = partitionKeyModel(partitionBy, table, (expression) =>
-        calls(identity, "partition key", `the partition key of table ${label}`, expression),
+        calls(
+          identity,
+          "partition key",
+          `the partition key of table ${label}`,
+          expression,
+          undefined,
+          () => table,
+        ),
       );
       if ("problem" in key) {
         return refuse(key.problem.reason, key.problem.code, key.problem.column);
@@ -3186,6 +3273,8 @@ const replay = (
             "index expression",
             `index ${identity.schema}.${identity.name}`,
             term.expression,
+            undefined,
+            () => relations.get(owner),
           ),
         })),
         ...(statement.where === undefined
@@ -3196,6 +3285,8 @@ const replay = (
                 "index predicate",
                 `the predicate of index ${identity.schema}.${identity.name}`,
                 statement.where,
+                undefined,
+                () => relations.get(owner),
               ),
             }),
       };
@@ -3585,7 +3676,9 @@ const replay = (
       }
       /** The expression with its calls resolved; it is checked as one in `position`. */
       const resolve = (position: CallPosition, place: string, expression: Expression) =>
-        calls(target, position, `${place} of column ${name}`, expression, name);
+        calls(target, position, `${place} of column ${name}`, expression, name, () =>
+          relations.get(key),
+        );
       let change: ColumnAlteration;
       switch (action._tag) {
         case "SetExpression": {
@@ -4945,6 +5038,8 @@ const replay = (
                 "check",
                 `a CHECK constraint of table ${label}`,
                 action.constraint.expression,
+                undefined,
+                () => relations.get(key),
               ),
             }
           : action._tag === "AddConstraint" && action.constraint._tag === "Exclude"
@@ -4957,6 +5052,8 @@ const replay = (
                     "index expression",
                     `an EXCLUDE constraint of table ${label}`,
                     item.expression,
+                    undefined,
+                    () => relations.get(key),
                   ),
                 })),
                 ...(action.constraint.where === undefined
@@ -4967,6 +5064,8 @@ const replay = (
                         "index predicate",
                         `the predicate of an EXCLUDE constraint of table ${label}`,
                         action.constraint.where,
+                        undefined,
+                        () => relations.get(key),
                       ),
                     }),
               }

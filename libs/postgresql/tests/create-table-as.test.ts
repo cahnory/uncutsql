@@ -381,3 +381,50 @@ test("code generation sees the created columns", () => {
     ["a", "b", "x"],
   );
 });
+
+test("CHECK, default, generated and index expressions are refused by argument types", () => {
+  const fn = "UndeclaredFunction";
+  const noFunction = (place: string) =>
+    `${fn}: ${place}: function abs(text) does not exist. No function matches the given name and argument types. You might need to add explicit type casts.`;
+  const noOperator = (place: string) =>
+    `${fn}: ${place}: operator does not exist: integer + text. No operator matches the given name and argument types. You might need to add explicit type casts.`;
+  const table = (column: string, element = "") =>
+    `CREATE TABLE public.x (i integer, t text${column}${element})`;
+  const cases: readonly (readonly [string, string])[] = [
+    [table(", CHECK (abs(t) > 0)"), noFunction("a CHECK constraint of table public.x")],
+    [table(", CHECK ((i + t) > 0)"), noOperator("a CHECK constraint of table public.x")],
+    [
+      table(", CHECK (i::point IS NULL)"),
+      "IncompatibleChange: a CHECK constraint of table public.x: cannot cast type integer to point",
+    ],
+    [
+      `CREATE TABLE public.x (i integer DEFAULT abs('x'::text))`,
+      noFunction("the default of column i"),
+    ],
+    [
+      `CREATE TABLE public.x (i integer DEFAULT 1 + 'a'::text)`,
+      noOperator("the default of column i"),
+    ],
+    [
+      table(", g integer GENERATED ALWAYS AS (abs(t)) STORED"),
+      noFunction("the generated expression of column g"),
+    ],
+    [`${table("")}; CREATE INDEX ON public.x ((i + t))`, noOperator("index public.x_expr_idx")],
+    [
+      `${table("")}; ALTER TABLE public.x ADD CONSTRAINT c CHECK (abs(t) > 0)`,
+      noFunction("a CHECK constraint of table public.x"),
+    ],
+  ];
+  for (const [sql, expected] of cases) {
+    assert.deepEqual(outcome(sql), [expected], sql);
+  }
+  const valid = [
+    table(", CHECK (abs(i) > 0)"),
+    `CREATE TYPE public.e AS ENUM ('a', 'b'); CREATE TABLE public.x (v public.e CHECK (v = 'a'))`,
+    table(", g integer GENERATED ALWAYS AS (abs(i)) STORED"),
+    `${table("")}; CREATE INDEX ON public.x ((i + 1))`,
+  ];
+  for (const sql of valid) {
+    assert.deepEqual(outcome(sql), [], sql);
+  }
+});

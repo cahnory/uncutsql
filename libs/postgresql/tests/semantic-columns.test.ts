@@ -250,7 +250,7 @@ test("usable defaults: SQL value functions and the closed list of functions", ()
     "CURRENT_USER",
     "random()",
     "pg_catalog.now()",
-    "now(1)",
+    "now()::text",
     "lower('X')",
     "COALESCE(NULL, 'x')",
   ]) {

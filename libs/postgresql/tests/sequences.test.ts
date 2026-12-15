@@ -353,7 +353,9 @@ test("nextval defaults have diagnostics for undeclared and wrong targets", () =>
       argument,
     );
   }
+  // PostgreSQL also refuses the call: there is no nextval().
   assert.deepEqual(codes("CREATE TABLE t (a bigint DEFAULT nextval())"), [
+    "UndeclaredFunction",
     "UnboundSequenceReference",
   ]);
   const found = diagnostics("CREATE TABLE t (a bigint DEFAULT nextval('s'))");

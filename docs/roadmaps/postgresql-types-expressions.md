@@ -174,7 +174,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
       **Status (PGE-05-3):** done: `migration/casts.ts` is a view of the catalog's implicit and assignment casts; retypes kept only when every value survives (`cidr`→`inet`, `macaddr`→`macaddr8`, `bit`→`bit varying`; PGE-05-5 review fix) (Type-change guards in `libs/postgresql/DEVELOPMENT.md`).
 
 - [x] Refusals at creation: `UndeclaredFunction` for no match, `AmbiguousFunctionCall`, a missing cast, as PostgreSQL decides; `model/function-calls.ts` resolves by argument types, not only arity (Decision 2.5).
-- [x] View and materialized view columns typed by the helper; an untyped column is `NotModelledYet` with the cast hint, as `CREATE TABLE … AS` is (Decision 2.4; ADR 0054 Decision 6.3 amended). `model/enum-literals.ts` keeps using the same scope.
+- [x] View and materialized view columns typed by the helper; an untyped column is `NotModelledYet` with the cast hint, as `CREATE TABLE … AS` is (Decision 2.4; ADR 0054 Decision 6.3 amended). Review fix (PGE-05-6): CHECK, default, generated, index and partition-key expressions are typed by the helper and refused by argument types. `model/enum-literals.ts` keeps using the same scope.
 - [x] `tests/fixtures/query-result-cases.ts` and `tests/native/query-result-types.ts` grow a case per resolution rule, compared with `pg_attribute` after `CREATE TABLE … AS`.
 
       **Status (PGE-05-4):** done: refusals use PostgreSQL's messages; view columns are typed or `NotModelledYet` with the cast hint (Refusals at creation and view columns in `libs/postgresql/DEVELOPMENT.md`; breaking: ADR 0054 Decision 6.3 amended).

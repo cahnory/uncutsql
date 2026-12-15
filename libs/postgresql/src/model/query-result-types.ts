@@ -138,6 +138,8 @@ const likeOperators: Readonly<Record<string, string | undefined>> = {
   "NOT LIKE": "!~~",
 };
 
+const queryTags: ReadonlySet<string> = new Set(["CompoundSelect", "Query", "SelectCore", "Values"]);
+
 const booleanTags: ReadonlySet<string> = new Set([
   "BetweenExpression",
   "DistinctExpression",
@@ -876,6 +878,21 @@ const resultRules = (
         // The special-syntax forms are calls of the catalog function PostgreSQL makes of them, in
         // `pg_catalog` whatever the schemas on the path.
         const lowered = specialCall(expression);
+        if (lowered === undefined && booleanTags.has(expression._tag)) {
+          // The operands of a boolean form are typed for what PostgreSQL refuses in them; the
+          // forms with a subquery or a pattern of their own keep their own checks.
+          for (const operand of Object.values(expression as unknown as Record_)) {
+            for (const item of Array.isArray(operand) ? operand : [operand]) {
+              if (
+                isRecord(item) &&
+                typeof item["_tag"] === "string" &&
+                !queryTags.has(item["_tag"])
+              ) {
+                typeOf(item as unknown as Expression, env);
+              }
+            }
+          }
+        }
         return lowered === undefined
           ? booleanTags.has(expression._tag)
             ? boolean
