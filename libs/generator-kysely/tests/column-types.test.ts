@@ -44,6 +44,7 @@ const column = (
   insert: TypeScriptColumn["insert"],
   update: TypeScriptColumn["update"],
 ): TypeScriptColumn => ({
+  database: { declared: { status: "unknown" } },
   identity: { key, table: { catalog: "db", name: "accounts", schema: "billing" } },
   insert,
   propertyName: key,
@@ -164,11 +165,14 @@ test("strictly compiles mapped column operations against Kysely", (t) => {
         {
           contract: typeScriptApplicationContract,
           diagnostics: [],
+          dialect: "sqlite",
           namedTypes: [{ id: "account", name: "AccountId", value: branded ? account : number }],
           relations: [
             {
               columns,
+              foreignKeys: [],
               identity: { name: tableName },
+              keys: [],
               kind: "table",
               propertyName: tableName,
               status: "mapped",
@@ -300,6 +304,7 @@ test("limits and non-finite numbers leave the generated module unchanged", () =>
         {
           contract: typeScriptApplicationContract,
           diagnostics: [],
+          dialect: "sqlite",
           namedTypes: [{ id: "account", name: "AccountId", value: base }],
           relations: [
             {
@@ -309,7 +314,9 @@ test("limits and non-finite numbers leave the generated module unchanged", () =>
                 column("rank", nullable(read), omittable(nullable(wrap(number))), forbidden),
                 column("own", base, required(wrap(base)), forbidden),
               ],
+              foreignKeys: [],
               identity: { name: "t" },
+              keys: [],
               kind: "table",
               propertyName: "t",
               status: "mapped",

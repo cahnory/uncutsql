@@ -29,6 +29,7 @@ export const mappedSchema = {
       subjects: [{ identity: activityView, kind: "relation" }],
     },
   ],
+  dialect: "postgresql",
   namedTypes: [
     {
       id: account.id,
@@ -44,6 +45,7 @@ export const mappedSchema = {
     {
       columns: [
         {
+          database: { declared: { status: "unknown" } },
           identity: accountId,
           insert: { allowed: true, omission: "allowed", value: account },
           propertyName: "ID",
@@ -51,6 +53,7 @@ export const mappedSchema = {
           update: { allowed: false },
         },
         {
+          database: { declared: { status: "unknown" } },
           identity: { key: "parent.id", table },
           insert: { allowed: true, omission: "required", value: nullableAccount },
           propertyName: "Parent.ID",
@@ -58,6 +61,7 @@ export const mappedSchema = {
           update: { allowed: true, omission: "allowed", value: account },
         },
         {
+          database: { declared: { status: "unknown" } },
           identity: { key: "created at", table },
           insert: { allowed: false },
           propertyName: "Created At",
@@ -65,6 +69,7 @@ export const mappedSchema = {
           update: { allowed: false },
         },
         {
+          database: { declared: { status: "unknown" } },
           identity: { key: "changed at", table },
           insert: { allowed: true, omission: "required", value: instant },
           propertyName: "Changed At",
@@ -76,6 +81,7 @@ export const mappedSchema = {
           },
         },
         {
+          database: { declared: { status: "unknown" } },
           identity: { key: "data", table },
           insert: { allowed: false },
           propertyName: "Data",
@@ -90,7 +96,9 @@ export const mappedSchema = {
           update: { allowed: false },
         },
       ],
+      foreignKeys: [],
       identity: table,
+      keys: [],
       kind: "table",
       propertyName: "Accounts",
       status: "mapped",

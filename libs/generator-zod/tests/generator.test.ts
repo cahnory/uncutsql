@@ -29,6 +29,7 @@ const literal = (value: bigint | boolean | number | string) =>
   ({ kind: "literal", value }) as const;
 
 const columnOf = (table: string, key: string, value: TypeScriptValueType) => ({
+  database: { declared: { status: "unknown" } as const },
   identity: { key, table: { name: table } },
   insert: { allowed: true, omission: "required", value } as const,
   propertyName: key,
@@ -38,7 +39,9 @@ const columnOf = (table: string, key: string, value: TypeScriptValueType) => ({
 const tableOf = (name: string, columns: [string, TypeScriptValueType][]) =>
   ({
     columns: columns.map(([key, value]) => columnOf(name, key, value)),
+    foreignKeys: [],
     identity: { name },
+    keys: [],
     kind: "table",
     propertyName: name,
     status: "mapped",
@@ -49,6 +52,7 @@ const schemaOf = (
 ): TypeScriptApplicationSchema => ({
   contract,
   diagnostics: [],
+  dialect: "sqlite",
   namedTypes,
   relations: [tableOf("docs", columns)],
 });
@@ -268,6 +272,7 @@ test("output is deterministic regardless of input order", () => {
   const base: TypeScriptApplicationSchema = {
     contract,
     diagnostics: [],
+    dialect: "sqlite",
     namedTypes: named,
     relations: [a, b],
   };
@@ -392,6 +397,7 @@ const writableColumn = (
   comment?: string,
 ): TypeScriptColumn => ({
   ...(comment ? { comment } : {}),
+  database: { declared: { status: "unknown" } },
   identity: { key, table: { name: "items" } },
   insert,
   propertyName: key,
@@ -405,6 +411,7 @@ const nullableString: TypeScriptValueType = { kind: "union", members: [string, n
 const itemsSchema = (): TypeScriptApplicationSchema => ({
   contract,
   diagnostics: [],
+  dialect: "sqlite",
   namedTypes: [],
   relations: [
     {
@@ -432,7 +439,9 @@ const itemsSchema = (): TypeScriptApplicationSchema => ({
         ),
       ],
       comment: "The items.",
+      foreignKeys: [],
       identity: { name: "items" },
+      keys: [],
       kind: "table",
       propertyName: "items",
       status: "mapped",
@@ -624,6 +633,7 @@ const keyedSchema = () => {
   return Effect.runSync(
     mapper.map(
       {
+        dialect: "sqlite",
         relations: [
           {
             columns: [id],

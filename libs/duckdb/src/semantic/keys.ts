@@ -239,6 +239,12 @@ export const resolveTableKeys = (schema: DatabaseSchema): TableKeysResolution =>
 
       const add = (constraint: Constraint) => {
         const properties = isRecord(constraint.properties) ? constraint.properties : {};
+        // The constraint's name, as declared: a fact the SQL states.
+        const constraintName = properties["name"];
+        const named =
+          typeof constraintName === "string" && constraintName !== ""
+            ? { name: constraintName }
+            : {};
         const { schema: targetSchema, table: name } = properties;
         // A DuckDB foreign key stays in its table's schema (P9).
         if (
@@ -267,6 +273,7 @@ export const resolveTableKeys = (schema: DatabaseSchema): TableKeysResolution =>
           });
           foreignKeys.push({
             columns: local,
+            ...named,
             target: {
               ...(columnNames === undefined ? {} : { columnNames }),
               name,
@@ -316,6 +323,7 @@ export const resolveTableKeys = (schema: DatabaseSchema): TableKeysResolution =>
           } else {
             foreignKeys.push({
               columns: local,
+              ...named,
               target: { columns: columnNames, status: "resolved", table: parent.table.identity },
             });
           }

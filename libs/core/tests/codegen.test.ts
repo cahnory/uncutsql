@@ -76,6 +76,7 @@ const failure = (effect: Effect.Effect<unknown, CodegenError>, code: string, pat
 
 test("codegen composes dynamic plugins with their own input and option decoders", () => {
   const schema: SemanticDatabaseSchema = {
+    dialect: "fixture",
     relations: [
       {
         columns: [],

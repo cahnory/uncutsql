@@ -9,6 +9,7 @@ import type {
   TypeScriptNonNullValueType,
   TypeScriptValueType,
 } from "./schema.ts";
+import { domain, fact } from "./semantic-schemas.ts";
 import {
   exactInteger,
   external,
@@ -136,6 +137,7 @@ const write = <S extends Schema.Constraint>(omission: S) =>
 const comment = Schema.optionalKey(Schema.NonEmptyString);
 const column = Schema.Struct({
   comment,
+  database: Schema.Struct({ declared: fact(Schema.NullOr(domain)) }),
   identity: Schema.Struct({ key: Schema.String, table: relationIdentitySchema }),
   insert: write(Schema.Literals(["allowed", "required"])),
   notes: Schema.optionalKey(Schema.NonEmptyArray(Schema.NonEmptyString)),
@@ -147,7 +149,23 @@ const relation = Schema.Union([
   Schema.Struct({
     columns: Schema.Array(column),
     comment,
+    foreignKeys: Schema.Array(
+      Schema.Struct({
+        columns: Schema.Array(Schema.String),
+        name: Schema.optionalKey(Schema.String),
+        target: Schema.Struct({
+          columns: Schema.Array(Schema.String),
+          table: relationIdentitySchema,
+        }),
+      }),
+    ),
     identity: relationIdentitySchema,
+    keys: Schema.Array(
+      Schema.Struct({
+        columns: Schema.Array(Schema.String),
+        kind: Schema.Literals(["primary", "unique"]),
+      }),
+    ),
     kind: Schema.Literal("table"),
     propertyName: Schema.String,
     status: Schema.Literal("mapped"),
@@ -204,6 +222,7 @@ const applicationSchema = Schema.Struct({
     version: Schema.Literal(typeScriptApplicationContract.version),
   }),
   diagnostics: Schema.Array(codegenDiagnosticSchema),
+  dialect: Schema.String,
   namedTypes: Schema.Array(
     Schema.Struct({ id: Schema.String, name: Schema.String, value: nonNull }),
   ),

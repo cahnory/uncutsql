@@ -14,11 +14,13 @@ const string = { kind: "primitive", name: "string" } as const;
 const schemaWith = (select: unknown, version: number = typeScriptApplicationContract.version) => ({
   contract: { ...typeScriptApplicationContract, version },
   diagnostics: [],
+  dialect: "sqlite",
   namedTypes: [],
   relations: [
     {
       columns: [
         {
+          database: { declared: { status: "unknown" } },
           identity: { key: "c", table: { name: "t" } },
           insert: { allowed: false },
           propertyName: "c",
@@ -26,7 +28,9 @@ const schemaWith = (select: unknown, version: number = typeScriptApplicationCont
           update: { allowed: false },
         },
       ],
+      foreignKeys: [],
       identity: { name: "t" },
+      keys: [],
       kind: "table",
       propertyName: "t",
       status: "mapped",
@@ -118,8 +122,8 @@ const assertRefused = (input: unknown, label = JSON.stringify(input)) => {
   assert.equal(result.failure.code, "invalid-input", label);
 };
 
-test("accepts contract version 3 only, here and in the file generator", () => {
-  assert.equal(typeScriptApplicationContract.version, 3);
+test("accepts contract version 4 only, here and in the file generator", () => {
+  assert.equal(typeScriptApplicationContract.version, 4);
   assert.ok(Result.isSuccess(decode(schemaWith(string))));
   const plugin = makeTypeScriptFileGenerator({
     defaultFileName: "out.ts",
@@ -127,8 +131,8 @@ test("accepts contract version 3 only, here and in the file generator", () => {
     name: "test",
     render: () => Result.succeed(""),
   });
-  assert.deepEqual(plugin.descriptor.input.versions, [3]);
-  for (const version of [1, 2, 4]) {
+  assert.deepEqual(plugin.descriptor.input.versions, [4]);
+  for (const version of [1, 2, 3, 5]) {
     const input = schemaWith(string, version);
     assertRefused(input);
     const refused = Effect.runSync(

@@ -79,6 +79,7 @@ const column = (key: string, overrides: Partial<SemanticColumn> = {}): SemanticC
 });
 
 const schema = (...columns: readonly SemanticColumn[]): SemanticDatabaseSchema => ({
+  dialect: "sqlite",
   relations: [
     {
       columns,
@@ -171,6 +172,7 @@ test("equivalent facts from distinct dialects retain qualified identities and SQ
   assert.deepEqual(mapped.relations[0], {
     columns: [
       {
+        database: { declared: value.type.declared },
         identity: value.identity,
         insert: { allowed: true, omission: "required", value: stringValue },
         propertyName: "Value.Raw",
@@ -178,7 +180,9 @@ test("equivalent facts from distinct dialects retain qualified identities and SQ
         update: { allowed: true, omission: "allowed", value: stringValue },
       },
     ],
+    foreignKeys: [],
     identity: tableIdentity,
+    keys: [],
     kind: "table",
     propertyName: "Records.List",
     status: "mapped",
@@ -429,6 +433,7 @@ test("an exhaustive empty non-null domain can map NULL-only operations", () => {
 const graph = (
   specs: readonly { composite?: boolean; key: string; parents?: string[]; pk?: boolean }[],
 ): SemanticDatabaseSchema => ({
+  dialect: "sqlite",
   relations: specs.map(({ composite, key, parents = [], pk }) => {
     const table = { name: key };
     const id = column("id", { identity: { key: "id", table }, readNullable: known(true) });
@@ -508,6 +513,7 @@ test("describes a branded primary key, nullable foreign key and table row", () =
     { key: "unrelated", pk: true },
   ]);
   const input = {
+    dialect: base.dialect,
     relations: base.relations.map((table) => ({
       ...table,
       ...(table.status !== "resolved"
@@ -757,7 +763,7 @@ const commented = (comment: string, columnComment: string): SemanticDatabaseSche
     column("id", { comment: columnComment }),
     column("plain"),
   ).relations;
-  return { relations: [{ ...table!, comment }, ...others] };
+  return { dialect: "sqlite", relations: [{ ...table!, comment }, ...others] };
 };
 
 test("table and column comments are copied unless the profile drops them", () => {
@@ -1264,6 +1270,7 @@ const references = (key: SemanticValueDomain, reference: SemanticValueDomain) =>
     { key: "child", parents: ["root"] },
   ]);
   return {
+    dialect: input.dialect,
     relations: input.relations.map((relation) => {
       assert.ok(relation.status === "resolved");
       const domain = relation.name === "root" ? key : reference;
@@ -1529,4 +1536,70 @@ test("the mapper input decoder keeps a text domain's length and class", () => {
   assert.deepEqual(Effect.runSync(mapper.decodeInput(input)), input);
   const empty = schema(column("value", { type: columnType({ kind: "text", maxLength: 0 }) }));
   assert.equal(Effect.runSync(Effect.flip(mapper.decodeInput(empty))).code, "invalid-input");
+});
+
+test("the contract carries the database's facts unchanged, columns by their property names", async () => {
+  const accounts = { catalog: "Tenant", name: "accounts", schema: "main" };
+  const articles = { catalog: "Tenant", name: "articles", schema: "main" };
+  const of = (table: typeof accounts, key: string, overrides: Partial<SemanticColumn> = {}) =>
+    column(key, { identity: { key, table }, ...overrides });
+  const input: SemanticDatabaseSchema = {
+    dialect: "postgresql",
+    relations: [
+      {
+        columns: [of(accounts, "id")],
+        foreignKeys: [],
+        identity: accounts,
+        keys: [{ columns: ["id"], kind: "primary" }],
+        kind: "table",
+        name: "accounts",
+        status: "resolved",
+      },
+      {
+        columns: [
+          of(articles, "id"),
+          of(articles, "slug", { type: columnType(text) }),
+          of(articles, "account_id"),
+        ],
+        foreignKeys: [
+          {
+            columns: ["account_id"],
+            name: "author",
+            target: { columns: ["id"], status: "resolved", table: accounts },
+          },
+        ],
+        identity: articles,
+        keys: [
+          { columns: ["slug"], kind: "unique" },
+          { columns: ["id"], kind: "primary" },
+        ],
+        kind: "table",
+        name: "articles",
+        status: "resolved",
+      },
+    ],
+  };
+  const { schema } = await Effect.runPromise(mapper.map(input, {}));
+  assert.equal(schema.dialect, "postgresql");
+  const [, table] = schema.relations;
+  assert.equal(table?.status, "mapped");
+  // Keys primary first; the column keys of the facts become the columns' property names.
+  assert.deepEqual(table.keys, [
+    { columns: ["ID"], kind: "primary" },
+    { columns: ["SLUG"], kind: "unique" },
+  ]);
+  // A foreign key with its constraint's name.
+  assert.deepEqual(table.foreignKeys, [
+    { columns: ["ACCOUNT_ID"], name: "author", target: { columns: ["ID"], table: accounts } },
+  ]);
+  assert.deepEqual(
+    table.columns.map((item) => [item.propertyName, item.database.declared]),
+    [
+      ["ID", known(integer)],
+      ["SLUG", known(text)],
+      ["ACCOUNT_ID", known(integer)],
+    ],
+  );
+  // The contract decodes back to itself.
+  assert.deepEqual(await Effect.runPromise(decodeTypeScriptApplicationSchema(schema)), schema);
 });

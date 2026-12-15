@@ -47,17 +47,21 @@ const mappedSchema = (
 ): TypeScriptApplicationSchema => ({
   contract: typeScriptApplicationContract,
   diagnostics: [],
+  dialect: "sqlite",
   namedTypes,
   relations: [
     {
       columns: values.map((select, index) => ({
+        database: { declared: { status: "unknown" } },
         identity: { key: String(index), table: { name: "records" } },
         insert: { allowed: false },
         propertyName: String(index),
         select,
         update: { allowed: false },
       })),
+      foreignKeys: [],
       identity: { name: "records" },
+      keys: [],
       kind: "table",
       propertyName: "records",
       status: "mapped",

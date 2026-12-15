@@ -103,7 +103,12 @@ test("a second dialect with equivalent key facts produces identical application 
     name: "id",
     readNullable: known(false),
     type: {
-      declared: known({ kind: "integer" }),
+      declared: known({
+        kind: "integer",
+        maximum: "9223372036854775807",
+        minimum: "-9223372036854775808",
+        precision: { digits: 64, radix: 2 },
+      }),
       enforcement: known("enforced"),
       possibleValues: known([{ kind: "integer" }]),
     },
@@ -114,6 +119,7 @@ test("a second dialect with equivalent key facts produces identical application 
       Effect.succeed({
         diagnostics: [],
         schema: {
+          dialect: "sqlite",
           relations: [
             {
               columns: [id],

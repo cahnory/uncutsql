@@ -54,3 +54,18 @@ export const tables = {
     ["orders"]: Orders,
     ["tickets"]: Tickets
 } as const;
+
+export const repositories = {
+    ["accounts"]: {
+        ["idColumn"]: "id",
+        ["tableName"]: "accounts"
+    },
+    ["orders"]: {
+        ["idColumn"]: "id",
+        ["tableName"]: "orders"
+    },
+    ["tickets"]: {
+        ["idColumn"]: "id",
+        ["tableName"]: "tickets"
+    }
+} as const;
