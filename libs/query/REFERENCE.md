@@ -304,7 +304,14 @@ same `set` reads the new row.
 db.mutation({
   update: "articles",
   where: { eq: ["id", { param: "id" }] },
-  set: { author: { connect: { where: { eq: ["email", { param: "email" }] } } } },
+  set: {
+    author: {
+      connect: {
+        where: { eq: ["email", { param: "email" }] },
+        onMissing: { create: { email: { param: "email" }, name: { param: "name" } } },
+      },
+    },
+  },
 });
 ```
 
