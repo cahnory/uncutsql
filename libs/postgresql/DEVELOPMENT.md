@@ -1226,10 +1226,11 @@ implicit and assignment casts between the types the model names (`modelTypeName`
 names, `bpchar` to `character`), and a native test equals it to `pg_cast`. `castable` reads it for
 every type. A retype involving a type outside the closed list (`outsideClosedList`: `inet`, `oid`,
 `bit`, …) is written, as `ALTER COLUMN … TYPE … USING col::type`, only when `keepsEveryValue`: the
-same base (only modifiers change), or an implicit cast to a type without
-modifiers (`cidr`→`inet`, `macaddr`→`macaddr8`, `bit`→`bit varying`, `integer`→`oid`). Any other
-castable pair (an assignment cast such as `inet`→`cidr` or `oid`→`integer`, which may fail or
-alter a value) is `UnsupportedTypeChange` because no guard checks it. Automatic I/O conversion to
+same base (only modifiers change), or one of the implicit casts to a type without modifiers that
+keep every value, a closed list of exactly `cidr`→`inet`, `macaddr`→`macaddr8` and
+`bit`→`bit varying` (`valuePreserving`). Every other implicit cast (`integer`→`oid`, `text`→`name`,
+`macaddr8`→`macaddr`, …) and every assignment cast may alter or reject values, so any other castable
+pair is `UnsupportedTypeChange` because no guard checks it. Automatic I/O conversion to
 text for these types is not written either. Fixtures: `types-retype` (applied up and down
 natively), `unsupported/types-retype-refused`.
 

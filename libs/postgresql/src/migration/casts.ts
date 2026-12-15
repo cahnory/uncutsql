@@ -108,17 +108,31 @@ export const outsideClosedList = (type: DataType): boolean =>
   !(type.name === "bpchar" && closedNames.has("character"));
 
 /**
+ * The implicit casts that keep every value, by catalog name. Every other implicit or assignment
+ * cast may alter or reject values (`integer` to `oid`, `text` to `name`, `macaddr8` to `macaddr`),
+ * so a retype across it is refused.
+ */
+const valuePreserving: ReadonlySet<string> = new Set([
+  "cidr→inet",
+  "macaddr→macaddr8",
+  "bit→bit varying",
+]);
+
+/**
  * Whether a castable retype involving a type outside the closed list keeps every value: the same
- * base (only modifiers change), or an implicit
- * cast to a type without modifiers. An assignment cast may fail or alter a value, and no guard
- * checks it for these types yet, so the change is refused.
+ * base (only modifiers change), or one of the `valuePreserving` implicit casts to a type without
+ * modifiers. Any other cast may fail or alter a value, and no guard checks it for these types yet,
+ * so the change is refused.
  */
 export const keepsEveryValue = (before: DataType, after: DataType): boolean => {
   if (sameBase(before, after)) {
     // A change of modifiers alone is written as it always was; PostgreSQL checks the values.
     return true;
   }
-  return after.modifiers === undefined && contextOf(before.name, after.name) === "i";
+  return (
+    after.modifiers === undefined &&
+    valuePreserving.has(`${catalogName(before.name)}→${catalogName(after.name)}`)
+  );
 };
 
 /** Whether the change involves an extension type. */

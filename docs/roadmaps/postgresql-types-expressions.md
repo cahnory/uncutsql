@@ -171,7 +171,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
       **Status (PGE-05-2):** done: `model/type-resolution.ts` resolves operators and calls over the catalog, declared functions and extension functions, and the hand-written function table is gone; `& | # ~ << >> |/ ||/ @` parse and type, and `Mathematical operators` reads covered and modelled (Query result typing in `libs/postgresql/DEVELOPMENT.md`). Refusals for a call that does not resolve are the next item.
 
-      **Status (PGE-05-3):** done: `migration/casts.ts` is a view of the catalog's implicit and assignment casts, and retypes of the new types are written when every value survives (Type-change guards in `libs/postgresql/DEVELOPMENT.md`).
+      **Status (PGE-05-3):** done: `migration/casts.ts` is a view of the catalog's implicit and assignment casts, and retypes of the new types are written when every value survives (Type-change guards in `libs/postgresql/DEVELOPMENT.md`). Review fix (PGE-05-5): only `cidr`→`inet`, `macaddr`→`macaddr8` and `bit`→`bit varying` count as keeping every value.
 
 - [x] Refusals at creation: `UndeclaredFunction` for no match, `AmbiguousFunctionCall`, a missing cast, as PostgreSQL decides; `model/function-calls.ts` resolves by argument types, not only arity (Decision 2.5).
 - [x] View and materialized view columns typed by the helper; an untyped column is `NotModelledYet` with the cast hint, as `CREATE TABLE … AS` is (Decision 2.4; ADR 0054 Decision 6.3 amended). `model/enum-literals.ts` keeps using the same scope.

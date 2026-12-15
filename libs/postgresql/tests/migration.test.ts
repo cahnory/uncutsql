@@ -1522,6 +1522,11 @@ test("the cast table allows assignment casts and array element casts only", () =
   assert.ok(keepsEveryValue({ name: "cidr" }, { name: "inet" }));
   assert.ok(!keepsEveryValue({ name: "inet" }, { name: "cidr" }));
   assert.ok(!keepsEveryValue({ name: "oid" }, { name: "integer" }));
+  assert.ok(!keepsEveryValue({ name: "integer" }, { name: "oid" }));
+  assert.ok(!keepsEveryValue({ name: "text" }, { name: "name" }));
+  assert.ok(!keepsEveryValue({ name: "macaddr8" }, { name: "macaddr" }));
+  assert.ok(keepsEveryValue({ name: "macaddr" }, { name: "macaddr8" }));
+  assert.ok(keepsEveryValue({ name: "bit" }, { name: "bit varying" }));
   assert.ok(lossless({ name: "integer" }, { name: "bigint" }));
   assert.ok(!lossless({ name: "bigint" }, { name: "integer" }));
   assert.ok(!lossless({ name: "text" }, { modifiers: [5], name: "character varying" }));
