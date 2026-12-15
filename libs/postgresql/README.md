@@ -517,7 +517,18 @@ declared before the statements that use it, and a shell type is not a complete t
 drops enums, composite and shell types; a column, a composite type's attribute or a function that
 uses the type is `DependentObject`, and `CASCADE` drops the columns, functions and attributes that do.
 A name that a type, a table or a view already holds is `DuplicateType`, with PostgreSQL's message.
-`generate` does not write these types yet, and `COLLATE` names are not resolved yet.
+`generate` does not write these types yet.
+
+**Collations.** `CREATE COLLATION [IF NOT EXISTS] name (LOCALE | LC_COLLATE | LC_CTYPE | PROVIDER |
+DETERMINISTIC | RULES | VERSION = …)`, `CREATE COLLATION … FROM existing`, `ALTER COLLATION … REFRESH
+VERSION | RENAME TO | OWNER TO | SET SCHEMA` and `DROP COLLATION [IF EXISTS] … [CASCADE | RESTRICT]` are
+read and replayed. A `COLLATE` name in a column, a composite attribute, an index term or an expression
+is a collation you declared, a predefined one (`default`, `C`, `POSIX`, `ucs_basic`, `unicode`,
+`pg_c_utf8`, `pg_unicode_fast`) or one the host provides (`en_US`, `und-x-icu`), which is kept as
+written and not checked. A name qualified with a schema you manage must be declared first
+(`UndeclaredCollation`); `COLLATE` on a type that takes none is `InvalidDataType`. Other errors:
+`DuplicateCollation`, and `DependentObject` for a collation that a column, attribute, index or
+expression uses when you drop, rename or move it. `generate` does not write collations yet.
 
 `UnknownEnumValue` reports a string that PostgreSQL would read as a label and refuse: after `BEFORE`
 or `AFTER`; in a column default; in a cast to the enum or its array (`'a'::status`,

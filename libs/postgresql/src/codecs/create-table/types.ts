@@ -145,6 +145,8 @@ export type ColumnConstraint =
 export interface ColumnDefinition {
   readonly _tag: "ColumnDefinition";
   readonly collation?: string;
+  /** The schema of `COLLATE schema.collation`, as written. */
+  readonly collationSchema?: string;
   readonly compression?: string;
   readonly constraints: readonly ColumnConstraint[];
   readonly name: string;
@@ -300,6 +302,7 @@ export interface CreateTemporaryTable {
  */
 export interface PartitionKeyElement {
   readonly collation?: string;
+  readonly collationSchema?: string;
   readonly expression: Expression;
   /** A built-in operator class, or one of the extension catalog, with the qualifier as written. */
   readonly opclass?: { readonly name: string; readonly schema?: string };

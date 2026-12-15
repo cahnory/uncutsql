@@ -170,6 +170,38 @@ const parsesButInvalid = new Set([
 
 const table = `CREATE TABLE IF NOT EXISTS app.t (id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY, a text NOT NULL DEFAULT 'x', CONSTRAINT ck CHECK (a <> ''))`;
 
+const createCollation = {
+  accepted: [
+    "CREATE COLLATION c (LOCALE = 'C')",
+    "create collation if not exists s.c (provider = icu, locale = 'und', deterministic = false)",
+    "CREATE COLLATION c (LC_COLLATE = 'C', LC_CTYPE = 'C', RULES = '&a < g', VERSION = '1')",
+    'CREATE COLLATION c FROM pg_catalog."POSIX"',
+  ],
+  rejected: [
+    "CREATE COLLATION c",
+    "CREATE COLLATION c ()",
+    "CREATE COLLATION c (what = 1)",
+    "CREATE COLLATION c (locale = 'C', locale = 'D')",
+    "CREATE TABLE t ()",
+  ],
+};
+const alterCollation = {
+  accepted: [
+    "ALTER COLLATION c REFRESH VERSION",
+    "alter collation s.c rename to d",
+    "ALTER COLLATION c OWNER TO CURRENT_ROLE",
+    "ALTER COLLATION c SET SCHEMA s",
+  ],
+  rejected: ["ALTER COLLATION c", "ALTER COLLATION c RENAME d", "ALTER TYPE c REFRESH VERSION"],
+};
+const dropCollation = {
+  accepted: [
+    "DROP COLLATION c",
+    "drop collation if exists a, s.b cascade",
+    "DROP COLLATION c RESTRICT",
+  ],
+  rejected: ["DROP COLLATION", "DROP COLLATION a,", "DROP COLLATION IF c", "DROP TYPE c"],
+};
 const alterType = {
   accepted: [
     "ALTER TYPE s.t ADD VALUE 'a'",
@@ -443,6 +475,7 @@ const declareExternalType = {
 };
 
 const postgresqlCorpus: RuleCorpus = {
+  alterCollation,
   alterExtension,
   alterSequence: {
     accepted: [
@@ -670,6 +703,7 @@ const postgresqlCorpus: RuleCorpus = {
   },
   commentOn,
   commit,
+  createCollation,
   createExtension: {
     accepted: [
       "CREATE EXTENSION citext",
@@ -875,6 +909,7 @@ const postgresqlCorpus: RuleCorpus = {
     rejected: ["a AND b", "a IS NULL", "1 +", "(SELECT 1)"],
   },
   deleteStatement,
+  dropCollation,
   dropExtension,
   dropFunction,
   dropIndex,
@@ -977,6 +1012,7 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE UNIQUE TABLE t ()",
     ],
   },
+  "statements.ALTER_COLLATION.codec": alterCollation,
   "statements.ALTER_EXTENSION.codec": alterExtension,
   "statements.ALTER_INDEX.codec": {
     accepted: [
@@ -1007,6 +1043,7 @@ const postgresqlCorpus: RuleCorpus = {
     rejected: ["CREATE TABLE t ()", "ALTER TABLE t SET SCHEMA u, OWNER TO v"],
   },
   "statements.ALTER_TYPE.codec": alterType,
+  "statements.COLLATION.codec": createCollation,
   "statements.COMMENT_ON.codec": commentOn,
   "statements.DECLARE_EXTENSION.codec": {
     accepted: ["DECLARE EXTERNAL EXTENSION citext SCHEMA extensions"],
@@ -1021,6 +1058,7 @@ const postgresqlCorpus: RuleCorpus = {
     rejected: ["CREATE TABLE t ()", "DECLARE EXTERNAL TABLE t"],
   },
   "statements.DECLARE_TYPE.codec": declareExternalType,
+  "statements.DROP_COLLATION.codec": dropCollation,
   "statements.DROP_EXTENSION.codec": dropExtension,
   "statements.DROP_FUNCTION.codec": dropFunction,
   "statements.DROP_INDEX.codec": dropIndex,

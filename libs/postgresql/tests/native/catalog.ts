@@ -8,6 +8,16 @@ const userSchema = (column: string) =>
   `${column} NOT LIKE 'pg\\_%' AND ${column} <> 'information_schema'`;
 
 const queries = {
+  // Collations (ADR 0057 Decision 8): provider, locale and the options, not the version, which is
+  // the server's.
+  collations: `
+    SELECT n.nspname AS schema, c.collname AS name, c.collprovider AS provider,
+      c.collisdeterministic AS deterministic, c.collcollate AS "lcCollate", c.collctype AS "lcCtype",
+      c.colllocale AS locale, c.collicurules AS rules
+    FROM pg_collation c
+    JOIN pg_namespace n ON n.oid = c.collnamespace
+    WHERE ${userSchema("n.nspname")}
+    ORDER BY 1, 2`,
   columns: `
     SELECT n.nspname AS schema, c.relname AS relation,
       -- Ordinal, not attnum: a table with a dropped column equals a fresh one.

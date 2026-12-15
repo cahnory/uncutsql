@@ -44,6 +44,7 @@ import {
   tableConstraintNames,
 } from "../migration/names.ts";
 import type { NamedConstraint } from "../migration/names.ts";
+import { collateEntries } from "./collations.ts";
 import {
   compressionEntry,
   optionsEntry,
@@ -2329,6 +2330,7 @@ export type ColumnAlteration =
   | {
       readonly _tag: "AlterColumnType";
       readonly collation?: string;
+      readonly collationSchema?: string;
       readonly dataType: DataType;
       readonly using?: Expression;
     }
@@ -2701,9 +2703,13 @@ const alteredColumn = (
       return {
         ...column,
         constraints: [
-          ...(change.collation === undefined || change.collation === "default"
+          ...(change.collation === undefined ||
+          (change.collation === "default" && change.collationSchema === undefined)
             ? []
-            : [{ kind: collateKind, properties: { collation: change.collation } }]),
+            : collateEntries({
+                collation: change.collation,
+                collationSchema: change.collationSchema,
+              })),
           ...column.constraints.filter(
             (item) =>
               item.kind !== collateKind &&

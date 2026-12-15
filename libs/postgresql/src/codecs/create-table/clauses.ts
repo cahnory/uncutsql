@@ -21,6 +21,24 @@ import type {
  * decode call only.
  */
 
+/** Gives a statement codec a syntax node named after the tag of the value it reads. */
+export const tagged = <A extends { readonly _tag: string }>(statement: Codec<A>): Codec<A> =>
+  make<A>({
+    decode: (cursor) =>
+      Effect.map(statement.decode(cursor), (result) => ({
+        ...result,
+        nodes: [
+          {
+            children: result.nodes,
+            end: result.next.offset,
+            kind: result.value._tag,
+            start: cursor.offset,
+          },
+        ],
+      })),
+    encode: statement.encode,
+  });
+
 /** The cursor and source nodes of one decode call. */
 export interface Reader {
   cursor: Cursor;
@@ -166,6 +184,32 @@ export const decodeQualifiedName = (
     }
     wrapNodes(state, from, "QualifiedName", start);
     return { name: second, schema: first };
+  });
+
+/** A written `[schema.]collation`, as the AST of a column, attribute or index term keeps it. */
+export interface CollationRef {
+  readonly collation: string;
+  readonly collationSchema?: string;
+}
+
+/** `[schema.]collation` after `COLLATE`. */
+export const decodeCollationRef = (
+  names: PostgresNames,
+  state: Reader,
+): Effect.Effect<CollationRef, ParseError> =>
+  Effect.map(decodeQualifiedName(names, state), ({ name, schema }) => ({
+    collation: name,
+    ...(schema === undefined ? {} : { collationSchema: schema }),
+  }));
+
+/** `[schema.]collation` written back. */
+export const encodeCollationRef = (
+  names: PostgresNames,
+  value: CollationRef,
+): Effect.Effect<string, EncodeError> =>
+  encodeQualifiedName(names, {
+    name: value.collation,
+    ...(value.collationSchema === undefined ? {} : { schema: value.collationSchema }),
   });
 
 /** Runs `reading`, a read of `state`, and emits its nodes inside one `kind` node. */

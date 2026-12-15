@@ -1,5 +1,10 @@
 // `DROP SCHEMA` (ADR 0036 slice S5-5).
-import type { DatabaseExtension, DatabaseNamespace, TableIdentity } from "@uncutsql/core";
+import type {
+  DatabaseCollation,
+  DatabaseExtension,
+  DatabaseNamespace,
+  TableIdentity,
+} from "@uncutsql/core";
 
 import type { Refusal } from "./alterations.ts";
 import { writtenName } from "./extensions/declarations.ts";
@@ -9,6 +14,7 @@ import { isMaterialized } from "./views.ts";
 
 /** `TypeStructure` with what else a schema can hold. Externals are those declared so far. */
 export interface NamespaceStructure extends TypeStructure {
+  readonly collations: ReadonlyMap<string, DatabaseCollation>;
   readonly extensions: readonly DatabaseExtension[];
   readonly externalExtensions: readonly DatabaseExtension[];
   readonly namespaces: Map<string, DatabaseNamespace>;
@@ -32,6 +38,9 @@ function* residents(state: NamespaceStructure): Generator<readonly [string, stri
   }
   for (const item of state.enums.values()) {
     yield named("type", item.identity);
+  }
+  for (const item of state.collations.values()) {
+    yield named("collation", item.identity);
   }
   for (const extension of state.extensions) {
     yield [`extension ${writtenName(extension.name)}`, extension.schema];

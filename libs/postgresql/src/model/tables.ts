@@ -128,10 +128,14 @@ export const columnSyntax = (
     }
     const collations = leading.filter((item) => item.kind === collateKind);
     const collation = collations[0]?.properties["collation"];
+    const collationSchema = collations[0]?.properties["collationSchema"];
     if (
       collations.length > 1 ||
       (collations.length === 1 &&
-        (typeof collation !== "string" || Object.keys(collations[0]!.properties).length !== 1))
+        (typeof collation !== "string" ||
+          (collationSchema !== undefined && typeof collationSchema !== "string") ||
+          Object.keys(collations[0]!.properties).length !==
+            (collationSchema === undefined ? 1 : 2)))
     ) {
       return yield* refuse(`Column ${column.name} has an unsupported Collate constraint`);
     }
@@ -151,6 +155,7 @@ export const columnSyntax = (
     return {
       _tag: "ColumnDefinition" as const,
       ...(typeof collation === "string" ? { collation } : {}),
+      ...(typeof collationSchema === "string" ? { collationSchema } : {}),
       ...(compression === undefined ? {} : { compression }),
       constraints: others,
       name: column.name,

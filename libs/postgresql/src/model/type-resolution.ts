@@ -94,6 +94,19 @@ const elementOf = (ty: Ty): Ty | undefined =>
 const arrayTy = (ty: Ty): Ty | undefined =>
   typeIndex().get(ty)?.array ?? (typeIndex().has(ty) ? undefined : `${ty}[]`);
 
+/**
+ * Whether the type takes a `COLLATE` clause (`typcollation <> 0`), or `undefined` for a type the
+ * catalog does not hold. An enum is not collatable.
+ */
+export const collatable = (type: DataType): boolean | undefined => {
+  if (type.kind === "enum") {
+    return false;
+  }
+  return type.kind === undefined && type.schema === undefined
+    ? typeIndex().get(tyOf(type))?.collatable
+    : undefined;
+};
+
 /** The fixed-length types with an element type (`typelem`) are not arrays: only a varlena one is. */
 const fixedWithElement: ReadonlySet<Ty> = new Set(["box", "line", "lseg", "name", "point"]);
 

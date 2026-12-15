@@ -32,6 +32,7 @@ export const attributesKey = "postgresql:attributes";
 /** One attribute of a composite type: the collation is absent at the default one. */
 export interface TypeAttribute {
   readonly collation?: string;
+  readonly collationSchema?: string;
   readonly name: string;
   readonly type: DataType;
 }
@@ -83,9 +84,15 @@ export const compositeModel = (
     attributes.push({
       name: attribute.name,
       type: type.success,
-      ...(attribute.collation === undefined || attribute.collation === defaultCollation
+      ...(attribute.collation === undefined ||
+      (attribute.collation === defaultCollation && attribute.collationSchema === undefined)
         ? {}
-        : { collation: attribute.collation }),
+        : {
+            collation: attribute.collation,
+            ...(attribute.collationSchema === undefined
+              ? {}
+              : { collationSchema: attribute.collationSchema }),
+          }),
     });
   }
   return {
@@ -159,7 +166,11 @@ const attributeSyntax = (
   if (
     !isRecord(attribute) ||
     typeof attribute["name"] !== "string" ||
-    Object.keys(attribute).some((key) => !["collation", "name", "type"].includes(key)) ||
+    Object.keys(attribute).some(
+      (key) => !["collation", "collationSchema", "name", "type"].includes(key),
+    ) ||
+    (attribute["collationSchema"] !== undefined &&
+      (attribute["collation"] === undefined || typeof attribute["collationSchema"] !== "string")) ||
     (attribute["collation"] !== undefined &&
       (typeof attribute["collation"] !== "string" || attribute["collation"] === ""))
   ) {
@@ -173,6 +184,9 @@ const attributeSyntax = (
     name: attribute["name"],
     type: written.success,
     ...(attribute["collation"] === undefined ? {} : { collation: attribute["collation"] }),
+    ...(attribute["collationSchema"] === undefined
+      ? {}
+      : { collationSchema: attribute["collationSchema"] as string }),
   });
 };
 

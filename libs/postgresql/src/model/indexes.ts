@@ -92,6 +92,7 @@ export const indexTermModel = (
   const nulls = term.nulls ?? (descending ? "FIRST" : "LAST");
   const properties: Properties = {
     ...(term.collation === undefined ? {} : { collation: term.collation }),
+    ...(term.collationSchema === undefined ? {} : { collationSchema: term.collationSchema }),
     expression: value(term.expression),
     ...(nulls === (descending ? "FIRST" : "LAST") ? {} : { nulls }),
     ...(term.opclass === undefined || defaultClass(method, term, columnTypes)
@@ -321,6 +322,7 @@ const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
 
 const termKeys = new Set([
   "collation",
+  "collationSchema",
   "expression",
   "nulls",
   "opclass",
@@ -355,6 +357,8 @@ export const indexTermSyntax = (
     Object.keys(term).some((key) => !termKeys.has(key)) ||
     !isRecord(term["expression"]) ||
     (term["collation"] !== undefined && typeof term["collation"] !== "string") ||
+    (term["collationSchema"] !== undefined &&
+      (term["collation"] === undefined || typeof term["collationSchema"] !== "string")) ||
     (term["order"] !== undefined && term["order"] !== "DESC") ||
     (term["nulls"] !== undefined && term["nulls"] !== "FIRST" && term["nulls"] !== "LAST") ||
     !isModelClass(method, term["opclass"], term["opclassSchema"]) ||
@@ -366,6 +370,9 @@ export const indexTermSyntax = (
   const opclassParameters = textParameters(term["opclassParameters"]);
   return Effect.succeed({
     ...(term["collation"] === undefined ? {} : { collation: term["collation"] as string }),
+    ...(term["collationSchema"] === undefined
+      ? {}
+      : { collationSchema: term["collationSchema"] as string }),
     expression: term["expression"] as unknown as Expression,
     ...(term["nulls"] === undefined ? {} : { nulls: term["nulls"] as "FIRST" | "LAST" }),
     ...(term["opclass"] === undefined

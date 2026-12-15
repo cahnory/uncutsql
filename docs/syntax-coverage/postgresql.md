@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **54.1%**. Of 1856 forms, 998 are covered, 17 partial and 841 missing; 1973 of 3989 probes parse.
+Coverage: **54.8%**. Of 1856 forms, 1011 are covered, 17 partial and 828 missing; 1995 of 3989 probes parse.
 
-Modelled: **53.4%**. Of 3989 probes, 1951 are modelled, 0 refused by design, 4 not modelled yet, 18 blocked by setup and 0 defects; 2016 do not parse.
+Modelled: **54.1%**. Of 3989 probes, 1971 are modelled, 0 refused by design, 4 not modelled yet, 20 blocked by setup and 0 defects; 1994 do not parse.
 
 Rejection probes: the dialect refuses 74 of 74.
 
@@ -46,7 +46,7 @@ Model defects: none.
 | [OPERATOR](#operator) | 0.0% | 12 | 0 | 0 | 12 | 0 / 31 | 0.0% | 0 / 31 | 0 | 0 | 0 | 0 |
 | [OPERATOR CLASS and OPERATOR FAMILY](#operator-class-and-operator-family) | 0.0% | 20 | 0 | 0 | 20 | 0 / 40 | 0.0% | 0 / 40 | 0 | 0 | 0 | 0 |
 | [CAST](#cast) | 0.0% | 5 | 0 | 0 | 5 | 0 / 12 | 0.0% | 0 / 12 | 0 | 0 | 0 | 0 |
-| [COLLATION](#collation) | 0.0% | 13 | 0 | 0 | 13 | 0 / 22 | 0.0% | 0 / 22 | 0 | 0 | 0 | 0 |
+| [COLLATION](#collation) | 100.0% | 13 | 13 | 0 | 0 | 22 / 22 | 92.3% | 20 / 22 | 0 | 0 | 2 | 0 |
 | [CONVERSION](#conversion) | 0.0% | 6 | 0 | 0 | 6 | 0 / 11 | 0.0% | 0 / 11 | 0 | 0 | 0 | 0 |
 | [LANGUAGE](#language) | 0.0% | 8 | 0 | 0 | 8 | 0 / 19 | 0.0% | 0 / 19 | 0 | 0 | 0 | 0 |
 | [TRANSFORM](#transform) | 0.0% | 3 | 0 | 0 | 3 | 0 / 7 | 0.0% | 0 / 7 | 0 | 0 | 0 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 100.0% | 19 | 19 | 0 | 0 | 42 / 42 | 100.0% | 42 / 42 | 0 | 0 | 0 | 0 |
 | [SQL/JSON](#sqljson) | 100.0% | 37 | 37 | 0 | 0 | 139 / 139 | 100.0% | 139 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 100.0% | 122 | 122 | 0 | 0 | 160 / 160 | 100.0% | 160 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 54.1% | 1856 | 998 | 17 | 841 | 1973 / 3989 | 53.4% | 1951 / 3989 | 0 | 4 | 18 | 0 |
+| **All** | 54.8% | 1856 | 1011 | 17 | 828 | 1995 / 3989 | 54.1% | 1971 / 3989 | 0 | 4 | 20 | 0 |
 
 ## CREATE TABLE
 
@@ -332,10 +332,10 @@ Model defects: none.
 
 <details><summary>Probes blocked by setup</summary>
 
-- ALTER TABLE … DISABLE RULE: `ALTER TABLE rel_t DISABLE RULE rel_rule` — Expected EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:48, found "RULE rel_rule AS"
-- ALTER TABLE … ENABLE RULE: `ALTER TABLE rel_t ENABLE RULE rel_rule` — Expected EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:48, found "RULE rel_rule AS"
-- ALTER TABLE … ENABLE REPLICA RULE: `ALTER TABLE rel_t ENABLE REPLICA RULE rel_rule` — Expected EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:48, found "RULE rel_rule AS"
-- ALTER TABLE … ENABLE ALWAYS RULE: `ALTER TABLE rel_t ENABLE ALWAYS RULE rel_rule` — Expected EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:48, found "RULE rel_rule AS"
+- ALTER TABLE … DISABLE RULE: `ALTER TABLE rel_t DISABLE RULE rel_rule` — Expected COLLATION, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:48, found "RULE rel_rule AS"
+- ALTER TABLE … ENABLE RULE: `ALTER TABLE rel_t ENABLE RULE rel_rule` — Expected COLLATION, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:48, found "RULE rel_rule AS"
+- ALTER TABLE … ENABLE REPLICA RULE: `ALTER TABLE rel_t ENABLE REPLICA RULE rel_rule` — Expected COLLATION, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:48, found "RULE rel_rule AS"
+- ALTER TABLE … ENABLE ALWAYS RULE: `ALTER TABLE rel_t ENABLE ALWAYS RULE rel_rule` — Expected COLLATION, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:48, found "RULE rel_rule AS"
 
 </details>
 
@@ -363,14 +363,14 @@ Model defects: none.
 
 <details><summary>Probes blocked by setup</summary>
 
-- ALTER TABLE … OWNER TO: `ALTER TABLE rel_t OWNER TO cov_rel_owner` — Expected EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER TABLE … OWNER TO: `ALTER TABLE rel_t OWNER TO CURRENT_ROLE` — Expected EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER TABLE … OWNER TO: `ALTER TABLE rel_t OWNER TO CURRENT_USER` — Expected EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER TABLE … OWNER TO: `ALTER TABLE rel_t OWNER TO SESSION_USER` — Expected EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER TABLE ALL IN TABLESPACE … SET TABLESPACE: `ALTER TABLE ALL IN TABLESPACE pg_default SET TABLESPACE pg_default` — Expected EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER TABLE ALL IN TABLESPACE … SET TABLESPACE: `ALTER TABLE ALL IN TABLESPACE pg_default SET TABLESPACE pg_default NOWAIT` — Expected EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER TABLE ALL IN TABLESPACE … SET TABLESPACE: `ALTER TABLE ALL IN TABLESPACE pg_default OWNED BY cov_rel_owner SET TABLESPACE pg_default` — Expected EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER TABLE ALL IN TABLESPACE … SET TABLESPACE: `ALTER TABLE ALL IN TABLESPACE pg_default OWNED BY cov_rel_owner, CURRENT_USER SET TABLESPACE pg_default NOWAIT` — Expected EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER TABLE … OWNER TO: `ALTER TABLE rel_t OWNER TO cov_rel_owner` — Expected COLLATION, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER TABLE … OWNER TO: `ALTER TABLE rel_t OWNER TO CURRENT_ROLE` — Expected COLLATION, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER TABLE … OWNER TO: `ALTER TABLE rel_t OWNER TO CURRENT_USER` — Expected COLLATION, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER TABLE … OWNER TO: `ALTER TABLE rel_t OWNER TO SESSION_USER` — Expected COLLATION, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER TABLE ALL IN TABLESPACE … SET TABLESPACE: `ALTER TABLE ALL IN TABLESPACE pg_default SET TABLESPACE pg_default` — Expected COLLATION, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER TABLE ALL IN TABLESPACE … SET TABLESPACE: `ALTER TABLE ALL IN TABLESPACE pg_default SET TABLESPACE pg_default NOWAIT` — Expected COLLATION, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER TABLE ALL IN TABLESPACE … SET TABLESPACE: `ALTER TABLE ALL IN TABLESPACE pg_default OWNED BY cov_rel_owner SET TABLESPACE pg_default` — Expected COLLATION, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER TABLE ALL IN TABLESPACE … SET TABLESPACE: `ALTER TABLE ALL IN TABLESPACE pg_default OWNED BY cov_rel_owner, CURRENT_USER SET TABLESPACE pg_default NOWAIT` — Expected COLLATION, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
 
 </details>
 
@@ -440,8 +440,8 @@ Model defects: none.
 
 <details><summary>Probes blocked by setup</summary>
 
-- ALTER INDEX ALL IN TABLESPACE … SET TABLESPACE: `ALTER INDEX ALL IN TABLESPACE pg_default SET TABLESPACE pg_default` — Expected EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER INDEX ALL IN TABLESPACE … SET TABLESPACE: `ALTER INDEX ALL IN TABLESPACE pg_default OWNED BY cov_rel_owner SET TABLESPACE pg_default NOWAIT` — Expected EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER INDEX ALL IN TABLESPACE … SET TABLESPACE: `ALTER INDEX ALL IN TABLESPACE pg_default SET TABLESPACE pg_default` — Expected COLLATION, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER INDEX ALL IN TABLESPACE … SET TABLESPACE: `ALTER INDEX ALL IN TABLESPACE pg_default OWNED BY cov_rel_owner SET TABLESPACE pg_default NOWAIT` — Expected COLLATION, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
 
 </details>
 
@@ -712,7 +712,7 @@ Model defects: none.
 
 <details><summary>Probes blocked by setup</summary>
 
-- CREATE SCHEMA IF NOT EXISTS: `CREATE SCHEMA IF NOT EXISTS rel_s` — Expected EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- CREATE SCHEMA IF NOT EXISTS: `CREATE SCHEMA IF NOT EXISTS rel_s` — Expected COLLATION, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
 
 </details>
 
@@ -1422,44 +1422,24 @@ Model defects: none.
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [CREATE COLLATION name ( LOCALE = locale )](https://www.postgresql.org/docs/18/sql-createcollation.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE COLLATION IF NOT EXISTS](https://www.postgresql.org/docs/18/sql-createcollation.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE COLLATION … LC_COLLATE = lc_collate, LC_CTYPE = lc_ctype](https://www.postgresql.org/docs/18/sql-createcollation.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE COLLATION … PROVIDER = provider](https://www.postgresql.org/docs/18/sql-createcollation.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [CREATE COLLATION … DETERMINISTIC = boolean](https://www.postgresql.org/docs/18/sql-createcollation.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE COLLATION … RULES = rules](https://www.postgresql.org/docs/18/sql-createcollation.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE COLLATION … VERSION = version](https://www.postgresql.org/docs/18/sql-createcollation.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE COLLATION … FROM existing_collation](https://www.postgresql.org/docs/18/sql-createcollation.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER COLLATION … REFRESH VERSION](https://www.postgresql.org/docs/18/sql-altercollation.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER COLLATION … RENAME TO](https://www.postgresql.org/docs/18/sql-altercollation.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER COLLATION … OWNER TO](https://www.postgresql.org/docs/18/sql-altercollation.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER COLLATION … SET SCHEMA](https://www.postgresql.org/docs/18/sql-altercollation.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [DROP COLLATION](https://www.postgresql.org/docs/18/sql-dropcollation.html) | missing | 0 / 4 | not modelled | 0 / 4 |
+| [CREATE COLLATION name ( LOCALE = locale )](https://www.postgresql.org/docs/18/sql-createcollation.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE COLLATION IF NOT EXISTS](https://www.postgresql.org/docs/18/sql-createcollation.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE COLLATION … LC_COLLATE = lc_collate, LC_CTYPE = lc_ctype](https://www.postgresql.org/docs/18/sql-createcollation.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE COLLATION … PROVIDER = provider](https://www.postgresql.org/docs/18/sql-createcollation.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [CREATE COLLATION … DETERMINISTIC = boolean](https://www.postgresql.org/docs/18/sql-createcollation.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE COLLATION … RULES = rules](https://www.postgresql.org/docs/18/sql-createcollation.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE COLLATION … VERSION = version](https://www.postgresql.org/docs/18/sql-createcollation.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE COLLATION … FROM existing_collation](https://www.postgresql.org/docs/18/sql-createcollation.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER COLLATION … REFRESH VERSION](https://www.postgresql.org/docs/18/sql-altercollation.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER COLLATION … RENAME TO](https://www.postgresql.org/docs/18/sql-altercollation.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER COLLATION … OWNER TO](https://www.postgresql.org/docs/18/sql-altercollation.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [ALTER COLLATION … SET SCHEMA](https://www.postgresql.org/docs/18/sql-altercollation.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [DROP COLLATION](https://www.postgresql.org/docs/18/sql-dropcollation.html) | covered | 4 / 4 | modelled | 4 / 4 |
 
-<details><summary>Probes not parsed yet</summary>
+<details><summary>Probes blocked by setup</summary>
 
-- CREATE COLLATION name ( LOCALE = locale ): `CREATE COLLATION obj_coll (LOCALE = 'C')`
-- CREATE COLLATION name ( LOCALE = locale ): `CREATE COLLATION public.obj_coll (LOCALE = 'C')`
-- CREATE COLLATION IF NOT EXISTS: `CREATE COLLATION IF NOT EXISTS obj_coll (LOCALE = 'C')`
-- CREATE COLLATION IF NOT EXISTS: `CREATE COLLATION IF NOT EXISTS obj_coll FROM "C"`
-- CREATE COLLATION … LC_COLLATE = lc_collate, LC_CTYPE = lc_ctype: `CREATE COLLATION obj_coll (LC_COLLATE = 'C', LC_CTYPE = 'C')`
-- CREATE COLLATION … PROVIDER = provider: `CREATE COLLATION obj_coll (PROVIDER = icu, LOCALE = 'und')`
-- CREATE COLLATION … PROVIDER = provider: `CREATE COLLATION obj_coll (PROVIDER = libc, LOCALE = 'C')`
-- CREATE COLLATION … PROVIDER = provider: `CREATE COLLATION obj_coll (PROVIDER = builtin, LOCALE = 'C.UTF-8')`
-- CREATE COLLATION … DETERMINISTIC = boolean: `CREATE COLLATION obj_coll (PROVIDER = icu, LOCALE = 'und-u-ks-level2', DETERMINISTIC = false)`
-- CREATE COLLATION … RULES = rules: `CREATE COLLATION obj_coll (PROVIDER = icu, LOCALE = 'und', RULES = '&a < g')`
-- CREATE COLLATION … VERSION = version: `CREATE COLLATION obj_coll (PROVIDER = icu, LOCALE = 'und', VERSION = '1')`
-- CREATE COLLATION … FROM existing_collation: `CREATE COLLATION obj_coll FROM "C"`
-- CREATE COLLATION … FROM existing_collation: `CREATE COLLATION obj_coll FROM pg_catalog."POSIX"`
-- ALTER COLLATION … REFRESH VERSION: `ALTER COLLATION obj_coll REFRESH VERSION`
-- ALTER COLLATION … RENAME TO: `ALTER COLLATION obj_coll RENAME TO obj_coll2`
-- ALTER COLLATION … OWNER TO: `ALTER COLLATION obj_coll OWNER TO cov_obj_owner`
-- ALTER COLLATION … OWNER TO: `ALTER COLLATION obj_coll OWNER TO CURRENT_ROLE`
-- ALTER COLLATION … SET SCHEMA: `ALTER COLLATION obj_coll SET SCHEMA obj_s`
-- DROP COLLATION: `DROP COLLATION obj_coll`
-- DROP COLLATION: `DROP COLLATION IF EXISTS obj_coll`
-- DROP COLLATION: `DROP COLLATION obj_coll CASCADE`
-- DROP COLLATION: `DROP COLLATION obj_coll RESTRICT`
+- ALTER COLLATION … OWNER TO: `ALTER COLLATION obj_coll OWNER TO cov_obj_owner` — Expected COLLATION, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
+- ALTER COLLATION … OWNER TO: `ALTER COLLATION obj_coll OWNER TO CURRENT_ROLE` — Expected COLLATION, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
 
 </details>
 

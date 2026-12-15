@@ -13,6 +13,7 @@ import {
 } from "@uncutsql/core";
 import type {
   Constraint,
+  DatabaseCollation,
   DatabaseColumn,
   DatabaseEnum,
   DatabaseExtension,
@@ -47,6 +48,12 @@ import type {
   AlterTableStatementAction,
 } from "./codecs/alter-table.ts";
 import type { CommentOn } from "./codecs/comment.ts";
+import type {
+  AlterCollation,
+  CreateCollation,
+  CreateCollationFrom,
+  DropCollation,
+} from "./codecs/create-collation.ts";
 import type { CreateExtension } from "./codecs/create-extension.ts";
 import type { AlterExtensionUpdate } from "./codecs/create-extension.ts";
 import { isColumnTypeReference } from "./codecs/create-function.ts";
@@ -172,6 +179,22 @@ import {
 } from "./model/alterations.ts";
 import type { ColumnAlteration, Refusal } from "./model/alterations.ts";
 import { callPlacementProblem } from "./model/call-placement.ts";
+import {
+  collatableProblem,
+  collateEntries,
+  collateExpressions,
+  collationIdentity,
+  collationLabel,
+  collationModel,
+  collationProblem,
+  collationStatements,
+  collationUsers,
+  movedCollation,
+  orderCollations,
+  ownedCollation,
+  resolveCollation,
+} from "./model/collations.ts";
+import type { CollationProblem, CollationReference, CollationScope } from "./model/collations.ts";
 import { definedEntries } from "./model/column-properties.ts";
 import { unresolvedNames } from "./model/column-uses.ts";
 import {
@@ -277,6 +300,7 @@ import {
   indexModel,
   indexParameterRefusal,
   methodViolations,
+  termColumn,
   undeclaredIndexColumns,
 } from "./model/indexes.ts";
 import type { ColumnTypes } from "./model/indexes.ts";
@@ -434,6 +458,11 @@ const externalHint = "declare objects that another tool owns with DECLARE EXTERN
 interface TableHooks {
   /** The expression with its function calls resolved (ADR 0023 Decision 5). */
   readonly calls: <T>(position: CallPosition, place: string, node: T, column?: string) => T;
+  /** What PostgreSQL refuses in `COLLATE` on a column of `type`: no such collation, or a type with none. */
+  readonly collation: (
+    reference: CollationReference,
+    type: DataType | null,
+  ) => CollationProblem | undefined;
   /** What the access method of an `EXCLUDE` refuses, with the codes of its diagnostics. */
   readonly excludeProblems: (
     item: ExcludeTableConstraint,
@@ -708,6 +737,15 @@ const tableModel = (
     if (Result.isFailure(dataType)) {
       report("InvalidDataType", columnTypeMessage(element.name, dataType.failure), element.name);
     }
+    if (parentColumn === undefined && element.collation !== undefined) {
+      const problem = hooks.collation(
+        element,
+        Result.isSuccess(dataType) ? dataType.success : null,
+      );
+      if (problem !== undefined) {
+        report(problem.code, `Column ${element.name}: ${problem.message}`, element.name);
+      }
+    }
     const defined = definedEntries(Result.isSuccess(dataType) ? dataType.success : null, element);
     if ("refusal" in defined) {
       report("IncompatibleChange", `Column ${element.name}: ${defined.refusal}`, element.name);
@@ -715,9 +753,7 @@ const tableModel = (
     const columnConstraints: Constraint[] = [
       ...(parentColumn !== undefined
         ? parentColumn.constraints.filter((item) => item.kind === collateKind)
-        : element.collation === undefined
-          ? []
-          : [{ kind: collateKind, properties: { collation: element.collation } }]),
+        : collateEntries(element)),
       ...("entries" in defined ? defined.entries : []),
       ...element.constraints.map((original) => {
         const constraint =
@@ -1434,6 +1470,8 @@ const statementIdentity = (statement: Statement): TableIdentity => {
       return relationIdentity(statement.types[0]!.schema, statement.types[0]!.name);
     case "DropFunction":
       return relationIdentity(statement.functions[0]!.schema, statement.functions[0]!.name);
+    case "DropCollation":
+      return relationIdentity(statement.collations[0]!.schema, statement.collations[0]!.name);
     case "CreateIndex":
       // An unnamed index is reported on its table: its name is derived when it is replayed.
       return relationIdentity(
@@ -1565,6 +1603,19 @@ const replay = (
           break;
       }
     }
+    // Collations, which resolve once declared (ADR 0057 Decision 8). `anyEncoding` holds the
+    // ones copied from `C` or `POSIX`, which have no encoding, as PostgreSQL's messages tell.
+    const collations = new Map<string, DatabaseCollation>();
+    const anyEncoding = new Set<string>();
+    const collationScope: CollationScope = { collations, schemas: namespaces };
+    /** What PostgreSQL refuses in `COLLATE` of a column or attribute of `type`. */
+    const collateProblem = (
+      reference: CollationReference,
+      type: DataType | null,
+    ): CollationProblem | undefined =>
+      reference.collation === undefined
+        ? undefined
+        : (collationProblem(reference, collationScope) ?? collatableProblem(type));
     const taken = (key: string) =>
       relations.has(key) ||
       indexes.has(key) ||
@@ -1572,6 +1623,15 @@ const replay = (
       sequences.has(key) ||
       identitySequenceOf(relations.values(), key)?.explicit === true;
     const scan = (identity: TableIdentity, place: string, node: unknown, column?: string) => {
+      for (const found of collateExpressions(node)) {
+        const problem = collationProblem(
+          { collation: found.collation, collationSchema: found.schema },
+          collationScope,
+        );
+        if (problem !== undefined) {
+          report(identity, problem.code, `${place}: ${problem.message}`, column);
+        }
+      }
       for (const name of sequenceFunctionCalls(node)) {
         report(
           identity,
@@ -2252,7 +2312,7 @@ const replay = (
     const dropSchema = (statement: DropSchema) => {
       const { name } = statement;
       const refusal = dropNamespace(
-        { ...structure, extensions, externalEnums, externalExtensions, namespaces },
+        { ...structure, collations, extensions, externalEnums, externalExtensions, namespaces },
         name,
       );
       if (refusal !== undefined) {
@@ -2602,6 +2662,7 @@ const replay = (
       like: Pick<TableHooks, "inheritedColumn" | "like" | "taken"> = {},
     ): TableHooks => ({
       calls: (position, place, node, column) => calls(identity, position, place, node, column),
+      collation: collateProblem,
       excludeProblems: excludeProblemsOf,
       resolveDefault: (model, column) => resolveDefault(identity, model, column),
       scan: (place, node, column) => scan(identity, place, node, column),
@@ -3102,6 +3163,21 @@ const replay = (
       const columns = relations.get(owner)!.columns ?? [];
       const columnTypes = (name: string) =>
         columns.find((column) => column.name === name)?.dataType as unknown as DataType | undefined;
+      for (const term of statement.terms) {
+        const column = termColumn(term.expression);
+        const problem = collateProblem(
+          term,
+          column === undefined ? null : (columnTypes(column) ?? null),
+        );
+        if (problem !== undefined) {
+          report(
+            identity,
+            problem.code,
+            `Index ${identity.schema}.${identity.name}: ${problem.message}`,
+            column,
+          );
+        }
+      }
       for (const violation of methodViolations(statement, columnTypes)) {
         report(
           identity,
@@ -3492,6 +3568,12 @@ const replay = (
             report(target, "InvalidDataType", columnTypeMessage(name, dataType.failure), name);
             return;
           }
+          if (action.collation !== undefined) {
+            const problem = collateProblem(action, dataType.success);
+            if (problem !== undefined) {
+              report(target, problem.code, `Column ${name}: ${problem.message}`, name);
+            }
+          }
           if (action.collation !== undefined && nameTooLong(action.collation)) {
             report(
               target,
@@ -3504,6 +3586,9 @@ const replay = (
             _tag: action._tag,
             dataType: dataType.success,
             ...(action.collation === undefined ? {} : { collation: action.collation }),
+            ...(action.collationSchema === undefined
+              ? {}
+              : { collationSchema: action.collationSchema }),
             ...(action.using === undefined
               ? {}
               : { using: resolve("default", "the USING expression", action.using) }),
@@ -5236,6 +5321,18 @@ const replay = (
         : { problems: [], type: shellModel(statement) };
       const { identity } = item;
       problems.forEach(reportEnum);
+      for (const attribute of composite ? statement.attributes : []) {
+        const type = toDataType(attribute.type);
+        const problem = collateProblem(attribute, Result.isSuccess(type) ? type.success : null);
+        if (problem !== undefined) {
+          report(
+            identity,
+            problem.code,
+            `CREATE TYPE ${identity.schema}.${identity.name}: ${problem.message}`,
+            attribute.name,
+          );
+        }
+      }
       spellingProblems(
         identity,
         [
@@ -5375,6 +5472,170 @@ const replay = (
       const { enum: item, problems } = enumModel(statement);
       problems.forEach(reportEnum);
       externalEnums.push(item);
+    };
+    /** `CREATE COLLATION` in every form (ADR 0057 Decision 8). */
+    const createCollation = (statement: CreateCollation | CreateCollationFrom) => {
+      const identity = collationIdentity(statement);
+      const label = `${identity.schema}.${identity.name}`;
+      const verb = `CREATE COLLATION ${statement.ifNotExists ? "IF NOT EXISTS " : ""}${label}`;
+      if (nameTooLong(identity.name)) {
+        report(
+          identity,
+          "NameTooLong",
+          `Name ${JSON.stringify(identity.name)} in collation ${label} is longer than ${maxNameBytes} bytes; PostgreSQL would truncate it`,
+        );
+      }
+      if (!namespaces.has(identity.schema!)) {
+        report(
+          identity,
+          "UndeclaredNamespace",
+          `Collation ${label} is in schema ${identity.schema}, which no earlier CREATE SCHEMA declares; ${externalHint}`,
+        );
+      }
+      const made = collationModel(statement, collationScope);
+      if ("problem" in made) {
+        report(identity, made.problem.code, `${verb}: ${made.problem.message}`);
+        return;
+      }
+      const { collation } = made;
+      // A copy of `C` or `POSIX` has no encoding, which the message of a duplicate tells.
+      const source =
+        statement._tag === "CreateCollationFrom"
+          ? resolveCollation(statement.from.name, statement.from.schema, collationScope)
+          : undefined;
+      const encoded =
+        collation.definition["provider"] === undefined &&
+        collation.definition["lcCollate"] !== undefined &&
+        !(
+          source !== undefined &&
+          (source.kind === "predefined" ||
+            (source.kind === "declared" && anyEncoding.has(tableKey(source.collation.identity))))
+        );
+      const key = tableKey(identity);
+      const existing = collations.get(key);
+      if (existing !== undefined) {
+        if (!statement.ifNotExists) {
+          report(
+            identity,
+            "DuplicateCollation",
+            `${verb}: collation ${JSON.stringify(identity.name)}${encoded ? ' for encoding "UTF8"' : ""} already exists`,
+          );
+        } else if (!schemaValueEqual(existing.definition, collation.definition)) {
+          // IF NOT EXISTS has no model meaning: a different definition would be silently skipped.
+          report(
+            identity,
+            "IgnoredIfNotExists",
+            `${verb} differs from the existing collation and would be skipped`,
+          );
+        }
+        return;
+      }
+      collations.set(key, collation);
+      if (!encoded && collation.definition["provider"] === undefined) {
+        anyEncoding.add(key);
+      }
+    };
+    /** The statements that use the collation `identity` (`DependentObject` when there are any). */
+    const collationDependents = (identity: TableIdentity, verb: string, cascade: boolean) => {
+      const users = collationUsers(identity, declaredSchema());
+      if (users.length > 0) {
+        report(
+          identity,
+          "DependentObject",
+          `${verb}: collation ${identity.schema}.${identity.name} is used by ${users.join(", ")}${cascade ? "; CASCADE would drop them, which is not modelled" : ""}`,
+        );
+      }
+      return users.length > 0;
+    };
+    const dropCollation = (statement: DropCollation) => {
+      const present: DatabaseCollation[] = [];
+      for (const item of statement.collations) {
+        const identity = collationIdentity(item);
+        const found = collations.get(tableKey(identity));
+        if (found !== undefined) {
+          present.push(found);
+        } else if (statement.ifExists !== true) {
+          report(
+            identity,
+            "UndeclaredCollation",
+            `DROP COLLATION ${identity.schema}.${identity.name}: collation ${JSON.stringify(collationLabel(item.schema, item.name))} for encoding "UTF8" does not exist, or no earlier CREATE COLLATION declares it`,
+          );
+          return;
+        }
+      }
+      const verb = `DROP COLLATION ${present.map(({ identity }) => `${identity.schema}.${identity.name}`).join(", ")}`;
+      if (
+        present.some(({ identity }) =>
+          collationDependents(identity, verb, statement.cascade === true),
+        )
+      ) {
+        return;
+      }
+      for (const { identity } of present) {
+        collations.delete(tableKey(identity));
+        anyEncoding.delete(tableKey(identity));
+      }
+    };
+    const alterCollation = (statement: AlterCollation) => {
+      const identity = collationIdentity(statement);
+      const key = tableKey(identity);
+      const label = `${identity.schema}.${identity.name}`;
+      const verb = `ALTER COLLATION ${label}`;
+      const found = collations.get(key);
+      if (found === undefined) {
+        report(
+          identity,
+          "UndeclaredCollation",
+          `${verb}: collation ${JSON.stringify(collationLabel(statement.schema, statement.name))} for encoding "UTF8" does not exist, or no earlier CREATE COLLATION declares it`,
+        );
+        return;
+      }
+      switch (statement._tag) {
+        case "AlterCollationRefreshVersion":
+          // The version is the server's: nothing in the model changes.
+          return;
+        case "AlterCollationOwner":
+          collations.set(key, ownedCollation(found, statement.role));
+          return;
+        case "AlterCollationRename":
+        case "AlterCollationSetSchema": {
+          const renamed = statement._tag === "AlterCollationRename";
+          const moved = relationIdentity(
+            renamed ? identity.schema : statement.target,
+            renamed ? statement.target : identity.name,
+          );
+          if (!renamed && !namespaces.has(moved.schema!)) {
+            report(
+              identity,
+              "UndeclaredNamespace",
+              `${verb} SET SCHEMA: schema ${moved.schema} is not declared by an earlier statement`,
+            );
+            return;
+          }
+          if (tableKey(moved) === key) {
+            return;
+          }
+          if (collations.has(tableKey(moved))) {
+            report(
+              identity,
+              "DuplicateCollation",
+              `${verb}: collation ${JSON.stringify(moved.name)}${anyEncoding.has(key) || found.definition["provider"] !== undefined ? "" : ' for encoding "UTF8"'} already exists in schema ${JSON.stringify(moved.schema)}`,
+            );
+            return;
+          }
+          if (
+            collationDependents(identity, `${verb} ${renamed ? "RENAME TO" : "SET SCHEMA"}`, false)
+          ) {
+            return;
+          }
+          collations.delete(key);
+          collations.set(tableKey(moved), movedCollation(found, moved));
+          if (anyEncoding.delete(key)) {
+            anyEncoding.add(tableKey(moved));
+          }
+          return;
+        }
+      }
     };
     // Comments fold into their objects once every statement is read, so that they take no part in
     // the comparisons of repeated declarations (ADR 0029 Decision 1).
@@ -5698,6 +5959,7 @@ const replay = (
       }),
       ...(enums.size ? { enums: [...enums.values()] } : {}),
       ...(types.size ? { types: [...types.values()] } : {}),
+      ...(collations.size ? { collations: [...collations.values()] } : {}),
       ...(sequences.size ? { sequences: [...sequences.values()] } : {}),
       ...(functions.size ? { functions: [...functions.values()] } : {}),
       ...(views.size ? { views: [...views.values()] } : {}),
@@ -6247,6 +6509,19 @@ const replay = (
         case "DeclareExternalTable":
           declareExternalTable(statement);
           break;
+        case "AlterCollationOwner":
+        case "AlterCollationRefreshVersion":
+        case "AlterCollationRename":
+        case "AlterCollationSetSchema":
+          alterCollation(statement);
+          break;
+        case "CreateCollation":
+        case "CreateCollationFrom":
+          createCollation(statement);
+          break;
+        case "DropCollation":
+          dropCollation(statement);
+          break;
       }
       if (
         statement._tag === "CreateTable" ||
@@ -6569,7 +6844,10 @@ const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => 
     orderEnums(database.enums ?? []) as unknown as SchemaValue;
   const typesOf = (database: DatabaseSchema) =>
     orderTypes(database.types ?? []) as unknown as SchemaValue;
+  const collationsOf = (database: DatabaseSchema) =>
+    orderCollations(database.collations ?? []) as unknown as SchemaValue;
   return (
+    schemaValueEqual(collationsOf(model), collationsOf(restored)) &&
     schemaValueEqual(enumsOf(model), enumsOf(restored)) &&
     schemaValueEqual(typesOf(model), typesOf(restored)) &&
     schemaValueEqual(
@@ -6689,6 +6967,7 @@ export const fromDatabaseSchema = (
     const schemaComment = ({ comment, name }: DatabaseNamespace) =>
       commentStatements(comment, () => ({ kind: "SCHEMA", name }));
     const extensions = yield* extensionStatements(model);
+    const collationList = yield* collationStatements(model, declared);
     const enums = yield* createEnumStatements(model, declared);
     const typeStatements = yield* createTypeStatements(model, declared);
     const externals = yield* externalStatements(model);
@@ -6825,6 +7104,7 @@ export const fromDatabaseSchema = (
             )
           : []),
       ]),
+      ...collationList,
       ...enums.flatMap((statement) => [
         statement,
         ...commentStatements(

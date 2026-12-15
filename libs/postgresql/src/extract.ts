@@ -544,6 +544,7 @@ export interface SchemaPart {
  */
 type Category =
   | "0-schemas"
+  | "1-collations"
   | "1-extensions"
   | "2-types"
   | "3-externals"
@@ -675,6 +676,14 @@ const assignment = (
       case "Delete":
       case "Truncate":
         return category("0-schemas");
+      case "CreateCollation":
+      case "CreateCollationFrom":
+      case "AlterCollationOwner":
+      case "AlterCollationRefreshVersion":
+      case "AlterCollationRename":
+      case "AlterCollationSetSchema":
+      case "DropCollation":
+        return category("1-collations");
       case "CreateExtension":
       case "AlterExtensionUpdate":
       case "DropExtension":

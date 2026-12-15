@@ -84,6 +84,8 @@ export const declaredNames = (statements: readonly Statement[]) => {
         relation(statement.target, statement.name);
         break;
       }
+      case "CreateCollation":
+      case "CreateCollationFrom":
       case "CreateCompositeType":
       case "CreateEnumType":
       case "CreateShellType":

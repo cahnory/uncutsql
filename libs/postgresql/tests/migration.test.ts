@@ -140,6 +140,7 @@ const diagnosticCodes: { readonly [Code in MigrationDiagnosticCode]: true } = {
   UnresolvedReference: true,
   UnresolvedTypeChange: true,
   UnsatisfiableOrder: true,
+  UnsupportedCollationChange: true,
   UnsupportedColumnOrder: true,
   UnsupportedColumnPosition: true,
   UnsupportedEnumValueOrder: true,
@@ -170,6 +171,8 @@ const directCodes: readonly MigrationDiagnosticCode[] = [
   "UnreproducibleTriggerState",
   "UnresolvedTypeChange",
   "UnsatisfiableOrder",
+  // The collation diff of PGE-10-2 emits it; its unsupported fixture replaces this entry there.
+  "UnsupportedCollationChange",
 ];
 
 test("every diagnostic code of Decision 1 has an unsupported fixture", () => {

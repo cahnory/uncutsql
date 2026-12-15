@@ -10,6 +10,11 @@ import type { AlterSequence } from "./alter-sequence.ts";
 import { startsMoveAll } from "./alter-table.ts";
 import type { AlterTable, AlterTableMoveAll } from "./alter-table.ts";
 import type { CommentOn } from "./comment.ts";
+import type {
+  AlterCollation,
+  CreateCollationStatement,
+  DropCollation,
+} from "./create-collation.ts";
 import type { AlterExtensionUpdate, CreateExtension } from "./create-extension.ts";
 import type { CreateFunction } from "./create-function.ts";
 import { rejectedCreateForms } from "./create-function.ts";
@@ -78,6 +83,7 @@ class UnsupportedStatementError extends ParseError {
 
 /** A schema statement. */
 export type Statement =
+  | AlterCollation
   | AlterExtensionUpdate
   | AlterIndexStatement
   | AlterSequence
@@ -88,6 +94,8 @@ export type Statement =
   | CommentOn
   | Commit
   | CreateType
+  | CreateCollationStatement
+  | DropCollation
   | CreateExtension
   | CreateFunction
   | CreateIndex
@@ -133,6 +141,8 @@ export interface StatementMember<A extends { readonly _tag: string }> {
 
 /** The PostgreSQL statement kinds, under the key word that follows `CREATE`. */
 export interface PostgresqlStatementMembers {
+  /** Under `ALTER_COLLATION`, the key of the statements read after `ALTER COLLATION`. */
+  readonly ALTER_COLLATION: StatementMember<AlterCollation>;
   /** Under `ALTER_EXTENSION`, the key of the statements read after `ALTER EXTENSION`. */
   readonly ALTER_EXTENSION: StatementMember<AlterExtensionUpdate>;
   /** Under `ALTER_INDEX`, the key of the statements read after `ALTER INDEX`. */
@@ -143,6 +153,8 @@ export interface PostgresqlStatementMembers {
   readonly ALTER_TABLE: StatementMember<AlterTable | AlterTableMoveAll>;
   /** Under `ALTER_TYPE`, the key of the statements read after `ALTER TYPE`. */
   readonly ALTER_TYPE: StatementMember<AlterType>;
+  /** Under `COLLATION`, the key of the statements read after `CREATE COLLATION`. */
+  readonly COLLATION: StatementMember<CreateCollationStatement>;
   /** Under `COMMENT_ON`, the key of the statements that start with `COMMENT`. */
   readonly COMMENT_ON: StatementMember<CommentOn>;
   /** Under `DECLARE_EXTENSION`, the key of the statements read after `DECLARE EXTERNAL EXTENSION`. */
@@ -153,6 +165,8 @@ export interface PostgresqlStatementMembers {
   readonly DECLARE_TABLE: StatementMember<DeclareExternalTable>;
   /** Under `DECLARE_TYPE`, the key of the statements read after `DECLARE EXTERNAL TYPE`. */
   readonly DECLARE_TYPE: StatementMember<DeclareExternalType>;
+  /** Under `DROP_COLLATION`, the key of the statements read after `DROP COLLATION`. */
+  readonly DROP_COLLATION: StatementMember<DropCollation>;
   /** Under `DROP_EXTENSION`, the key of the statements read after `DROP EXTENSION`. */
   readonly DROP_EXTENSION: StatementMember<DropExtension>;
   /** Under `DROP_FUNCTION`, the key of the statements read after `DROP FUNCTION`. */
@@ -322,6 +336,7 @@ export const preparableRule = (codecs: {
 
 /** Builds the statement kinds of the subset. Keys are tried in record order. */
 export const postgresqlStatementMembers = (codecs: {
+  readonly alterCollation: Codec<AlterCollation>;
   readonly alterExtension: Codec<AlterExtensionUpdate>;
   readonly alterIndex: Codec<AlterIndexStatement>;
   readonly alterSequence: Codec<AlterSequence>;
@@ -331,6 +346,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly begin: Codec<Begin>;
   readonly commentOn: Codec<CommentOn>;
   readonly commit: Codec<Commit>;
+  readonly createCollation: Codec<CreateCollationStatement>;
   readonly createExtension: Codec<CreateExtension>;
   readonly createFunction: Codec<CreateFunction>;
   readonly createIndex: Codec<CreateIndex>;
@@ -347,6 +363,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly declareExternalTable: Codec<DeclareExternalTable>;
   readonly declareExternalType: Codec<DeclareExternalType>;
   readonly deleteStatement: Codec<Delete>;
+  readonly dropCollation: Codec<DropCollation>;
   readonly dropExtension: Codec<DropExtension>;
   readonly dropFunction: Codec<DropFunction>;
   readonly dropIndex: Codec<DropIndex>;
@@ -366,6 +383,16 @@ export const postgresqlStatementMembers = (codecs: {
   readonly update: Codec<Update>;
   readonly withClause: Codec<WithClause>;
 }): PostgresqlStatementMembers => ({
+  ALTER_COLLATION: {
+    codec: codecs.alterCollation,
+    modifiers: [],
+    tags: {
+      AlterCollationOwner: true,
+      AlterCollationRefreshVersion: true,
+      AlterCollationRename: true,
+      AlterCollationSetSchema: true,
+    },
+  },
   ALTER_EXTENSION: {
     codec: codecs.alterExtension,
     modifiers: [],
@@ -403,6 +430,11 @@ export const postgresqlStatementMembers = (codecs: {
     modifiers: [],
     tags: { AlterTypeAddValue: true, AlterTypeRename: true, AlterTypeRenameValue: true },
   },
+  COLLATION: {
+    codec: codecs.createCollation,
+    modifiers: [],
+    tags: { CreateCollation: true, CreateCollationFrom: true },
+  },
   COMMENT_ON: { codec: codecs.commentOn, modifiers: [], tags: { CommentOn: true } },
   DECLARE_EXTENSION: {
     codec: codecs.declareExternalExtension,
@@ -424,6 +456,7 @@ export const postgresqlStatementMembers = (codecs: {
     modifiers: [],
     tags: { DeclareExternalType: true },
   },
+  DROP_COLLATION: { codec: codecs.dropCollation, modifiers: [], tags: { DropCollation: true } },
   DROP_EXTENSION: { codec: codecs.dropExtension, modifiers: [], tags: { DropExtension: true } },
   DROP_FUNCTION: { codec: codecs.dropFunction, modifiers: [], tags: { DropFunction: true } },
   DROP_INDEX: { codec: codecs.dropIndex, modifiers: [], tags: { DropIndex: true } },

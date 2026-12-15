@@ -63,19 +63,19 @@ Decided 2026-12-12 (Claude, under the user's delegation for the PostgreSQL roadm
 
 ## Milestones
 
-| ID     | Owner             | Depends on     | Deliverable                                                                         | Relative effort | Status     |
-| ------ | ----------------- | -------------- | ----------------------------------------------------------------------------------- | --------------- | ---------- |
-| PGE-01 | Docs              | —              | ADR 0057 accepted, speed budget, tables roadmap hand-over checked                   | Low             | ✅ Done    |
-| PGE-02 | PostgreSQL        | PGE-01         | Type names and built-in column types                                                | Medium          | ✅ Done    |
-| PGE-03 | Core / PostgreSQL | PGE-02         | Type objects in core; composite and shell types; typed tables; setup function forms | High            | ✅ Done    |
-| PGE-04 | PostgreSQL        | PGE-01         | Lexical structure and literals                                                      | Medium          | ✅ Done    |
-| PGE-05 | PostgreSQL        | PGE-02, PGE-04 | Built-in catalog and the typing helper                                              | High            | ✅ Done    |
-| PGE-06 | PostgreSQL        | PGE-03, PGE-05 | Value expressions, operators and special-syntax functions                           | High            | ✅ Done    |
-| PGE-07 | PostgreSQL        | PGE-06         | SQL/JSON and XML                                                                    | Medium–high     | ✅ Done    |
-| PGE-08 | Core / PostgreSQL | PGE-03, PGE-05 | Enum, range and base types; `ALTER TYPE` and `DROP TYPE`                            | High            | ⏳ Pending |
-| PGE-09 | Core / PostgreSQL | PGE-03, PGE-05 | Domains                                                                             | High            | ⏳ Pending |
-| PGE-10 | PostgreSQL        | PGE-03         | Collations                                                                          | Medium          | ⏳ Pending |
-| PGE-11 | Harness / all     | PGE-02..10     | Rejection probes, 100%, documentation, release                                      | Medium          | ⏳ Pending |
+| ID     | Owner             | Depends on     | Deliverable                                                                         | Relative effort | Status         |
+| ------ | ----------------- | -------------- | ----------------------------------------------------------------------------------- | --------------- | -------------- |
+| PGE-01 | Docs              | —              | ADR 0057 accepted, speed budget, tables roadmap hand-over checked                   | Low             | ✅ Done        |
+| PGE-02 | PostgreSQL        | PGE-01         | Type names and built-in column types                                                | Medium          | ✅ Done        |
+| PGE-03 | Core / PostgreSQL | PGE-02         | Type objects in core; composite and shell types; typed tables; setup function forms | High            | ✅ Done        |
+| PGE-04 | PostgreSQL        | PGE-01         | Lexical structure and literals                                                      | Medium          | ✅ Done        |
+| PGE-05 | PostgreSQL        | PGE-02, PGE-04 | Built-in catalog and the typing helper                                              | High            | ✅ Done        |
+| PGE-06 | PostgreSQL        | PGE-03, PGE-05 | Value expressions, operators and special-syntax functions                           | High            | ✅ Done        |
+| PGE-07 | PostgreSQL        | PGE-06         | SQL/JSON and XML                                                                    | Medium–high     | ✅ Done        |
+| PGE-08 | Core / PostgreSQL | PGE-03, PGE-05 | Enum, range and base types; `ALTER TYPE` and `DROP TYPE`                            | High            | ⏳ Pending     |
+| PGE-09 | Core / PostgreSQL | PGE-03, PGE-05 | Domains                                                                             | High            | ⏳ Pending     |
+| PGE-10 | PostgreSQL        | PGE-03         | Collations                                                                          | Medium          | 🔄 In progress |
+| PGE-11 | Harness / all     | PGE-02..10     | Rejection probes, 100%, documentation, release                                      | Medium          | ⏳ Pending     |
 
 ```mermaid
 flowchart TD
@@ -92,6 +92,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class E1,E2,E3,E4,E5,E6,E7 done
+    class E10 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -246,9 +247,9 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 ### PGE-10 — Collations
 
-- [ ] `CREATE COLLATION [IF NOT EXISTS]` with `LOCALE`, `LC_COLLATE` and `LC_CTYPE`, `PROVIDER`, `DETERMINISTIC`, `RULES`, `VERSION`, `FROM`; `ALTER COLLATION … REFRESH VERSION`, `RENAME TO`, `OWNER TO`, `SET SCHEMA`; `DROP COLLATION` with options (Decisions 8.1, 8.2).
-- [ ] `COLLATE` resolution in columns, attributes, domains, ranges, index terms and expressions, as Decision 8.3 says, with the codes ADR 0057 settled question 3 settles.
-- [ ] Comparisons under a declared collation stay `OpaqueCondition` (Decision 8.4).
+- [x] `CREATE COLLATION [IF NOT EXISTS]` with `LOCALE`, `LC_COLLATE` and `LC_CTYPE`, `PROVIDER`, `DETERMINISTIC`, `RULES`, `VERSION`, `FROM`; `ALTER COLLATION … REFRESH VERSION`, `RENAME TO`, `OWNER TO`, `SET SCHEMA`; `DROP COLLATION` with options (Decisions 8.1, 8.2). Done (PGE-10-1): parsed, replayed, written back and checked natively; a collation in use cannot be renamed, moved or dropped (`DependentObject`). See libs/postgresql/DEVELOPMENT.md, Collations.
+- [ ] `COLLATE` resolution in columns, attributes, domains, ranges, index terms and expressions, as Decision 8.3 says, with the codes ADR 0057 settled question 3 settles. PGE-10-1: columns, attributes, index terms, partition keys and expressions resolve through `resolveCollation`; ranges and domains use it in PGE-08 and PGE-09.
+- [x] Comparisons under a declared collation stay `OpaqueCondition` (Decision 8.4). Done (PGE-10-1), also for a declared collation named `C` in another schema.
 - [ ] `diff` and `generate`: collations first and dropped last, changes as Decision 8.5. Native fixtures for an ICU and a libc collation.
 
 Planning (2026-12-14): PGE-10-1 lands before PGE-08 and PGE-09, which use its collation resolver (ADR 0057 Decision 8.3).

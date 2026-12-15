@@ -13,6 +13,7 @@ import { isRecord } from "@uncutsql/core/utils";
 import type { IndexTerm } from "../codecs/create-index.ts";
 import type { PartitionBy, PartitionKeyElement } from "../codecs/create-table/types.ts";
 import type { Expression } from "../codecs/expression/types.ts";
+import { collatableProblem } from "./collations.ts";
 import { collateKind } from "./constraints.ts";
 import { dataTypeLabel } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
@@ -95,11 +96,14 @@ export const partitionBySyntax = (
       indexTermSyntax(label, methodOf(strategy), term),
     );
     return {
-      key: elements.map(({ collation, expression, opclass }): PartitionKeyElement => ({
-        ...(collation === undefined ? {} : { collation }),
-        expression,
-        ...(opclass === undefined ? {} : { opclass }),
-      })),
+      key: elements.map(
+        ({ collation, collationSchema, expression, opclass }): PartitionKeyElement => ({
+          ...(collation === undefined ? {} : { collation }),
+          ...(collationSchema === undefined ? {} : { collationSchema }),
+          expression,
+          ...(opclass === undefined ? {} : { opclass }),
+        }),
+      ),
       strategy,
     };
   });
@@ -169,30 +173,6 @@ const callsOf = (node: unknown, found: Record<string, unknown>[] = []) => {
   }
   return found;
 };
-
-/** Whether the type takes no collation: a built-in type PostgreSQL does not collate. */
-const notCollatable = (type: DataType): boolean =>
-  type.schema === undefined &&
-  type.dimensions === undefined &&
-  [
-    "bigint",
-    "boolean",
-    "bytea",
-    "date",
-    "double precision",
-    "integer",
-    "interval",
-    "money",
-    "numeric",
-    "oid",
-    "real",
-    "smallint",
-    "time with time zone",
-    "time without time zone",
-    "timestamp with time zone",
-    "timestamp without time zone",
-    "uuid",
-  ].includes(type.name);
 
 /** The operator class check of one element: PostgreSQL's refusal, or `undefined`. */
 const classProblem = (
@@ -294,10 +274,9 @@ export const partitionKeyModel = (
       }
     }
     const type = name === undefined ? undefined : types(name);
-    if (element.collation !== undefined && type !== undefined && notCollatable(type)) {
-      return {
-        problem: partitionProblem(`collations are not supported by type ${dataTypeLabel(type)}`),
-      };
+    const collateProblem = element.collation === undefined ? undefined : collatableProblem(type);
+    if (collateProblem !== undefined) {
+      return { problem: partitionProblem(collateProblem.message) };
     }
     const refused = classProblem(strategy, element, type);
     if (refused !== undefined) {
@@ -311,7 +290,7 @@ export const partitionKeyModel = (
       [key: string]: SchemaValue;
     };
     const own = name === undefined ? undefined : collationOf(columnOf(table, name)!);
-    if (own !== undefined && term["collation"] === own) {
+    if (own !== undefined && term["collation"] === own && term["collationSchema"] === undefined) {
       delete term["collation"];
     }
     terms.push(term);

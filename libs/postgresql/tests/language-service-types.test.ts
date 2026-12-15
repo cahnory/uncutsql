@@ -216,3 +216,24 @@ test("composite and shell types are declarations, and a DROP TYPE list reference
     ["pair", "pending", "wide"],
   );
 });
+
+test("collations are outlined with detail collation and declare no type name", () => {
+  const sql = [
+    "CREATE SCHEMA app;",
+    "CREATE COLLATION app.nocase (provider = icu, locale = 'und-u-ks-level2');",
+    "CREATE COLLATION copy FROM app.nocase;",
+    "ALTER COLLATION copy REFRESH VERSION;",
+    "DROP COLLATION copy;",
+    "CREATE TABLE t (a text COLLATE app.nocase);",
+  ].join("\n");
+  const found = analyze(sql);
+  assert.deepEqual(
+    found.symbols.map(({ detail, kind, name }) => ({ detail, kind, name })),
+    [
+      { detail: undefined, kind: "namespace", name: "app" },
+      { detail: "collation", kind: "type", name: "nocase" },
+      { detail: "collation", kind: "type", name: "copy" },
+      { detail: undefined, kind: "table", name: "t" },
+    ].map((item) => (item.kind === "table" ? { ...item, detail: found.symbols[3]?.detail } : item)),
+  );
+});

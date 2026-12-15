@@ -18,6 +18,7 @@ import type {
 } from "../src/index.ts";
 import type {
   AllColumns,
+  AlterCollation,
   AlterExtensionUpdate,
   AlterIndexStatement,
   AlterSequence,
@@ -33,6 +34,7 @@ import type {
   CommentOn,
   Commit,
   CompoundSelect,
+  CreateCollationStatement,
   CreateCompositeType,
   CreateEnumType,
   CreateExtension,
@@ -52,6 +54,7 @@ import type {
   DeclareExternalType,
   Delete,
   DerivedTable,
+  DropCollation,
   DropExtension,
   DropFunction,
   DropIndex,
@@ -135,6 +138,9 @@ assertType<
     | CommentOn
     | SequencePositionCopy
     | Merge
+    | AlterCollation
+    | CreateCollationStatement
+    | DropCollation
     | CreateCompositeType
     | CreateEnumType
     | CreateShellType

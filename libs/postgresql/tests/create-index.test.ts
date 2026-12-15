@@ -110,6 +110,15 @@ test("expression and function terms: parentheses are written only where needed",
     ).terms[0]?.collation,
     "C",
   );
+  // A qualified collation keeps its schema, in both term forms.
+  for (const sql of [
+    `CREATE INDEX i ON t ((a || b) COLLATE pg_catalog."C")`,
+    `CREATE INDEX i ON t (a COLLATE pg_catalog."C")`,
+  ]) {
+    const term = roundTrip(sql, sql).terms[0];
+    assert.equal(term?.collation, "C");
+    assert.equal(term?.collationSchema, "pg_catalog");
+  }
 });
 
 test("USING keeps the folded built-in method, and btree is written back as written", () => {
@@ -501,10 +510,6 @@ test("invalid indexes are rejected", () => {
   assert.match(failure("CREATE INDEX i ON t (a + 1)"), /parenthesized expression/);
   assert.match(failure("CREATE INDEX i ON t (t.a)"), /parenthesized expression/);
   assert.match(failure("CREATE INDEX i ON t (a::text)"), /parenthesized expression/);
-  assert.match(
-    failure(`CREATE INDEX i ON t ((a) COLLATE pg_catalog."C")`),
-    /unqualified collation/,
-  );
   for (const source of [
     "CREATE INDEX i ON t ()",
     "CREATE INDEX i ON t (a,)",

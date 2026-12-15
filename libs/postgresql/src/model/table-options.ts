@@ -319,7 +319,13 @@ export const isTableOption = (key: string): boolean =>
 const nonEmpty = (value: SchemaValue | undefined): boolean =>
   typeof value === "string" && value !== "";
 
-const partitionTermKeys = new Set(["collation", "expression", "opclass", "opclassSchema"]);
+const partitionTermKeys = new Set([
+  "collation",
+  "collationSchema",
+  "expression",
+  "opclass",
+  "opclassSchema",
+]);
 
 /** Whether `value` has the shape of the `postgresql:partitionBy` option: a strategy and a key of index terms. */
 export const hasPartitionByShape = (value: SchemaValue | undefined): boolean =>

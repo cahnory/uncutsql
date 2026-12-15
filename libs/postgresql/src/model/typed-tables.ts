@@ -7,6 +7,7 @@ import { isRecord } from "@uncutsql/core/utils";
 
 import type { ColumnDefinition, CreateTable, TableElement } from "../codecs/create-table/types.ts";
 import type { TypeName } from "../codecs/type-name.ts";
+import { collationLabel } from "./collations.ts";
 import { collateKind } from "./constraints.ts";
 import { inheritsOption, ofTypeOption } from "./table-options.ts";
 import type { TypeAttribute } from "./types.ts";
@@ -72,6 +73,9 @@ export const typedDefinition = (
   const columns = attributes.map((attribute): ColumnDefinition => ({
     _tag: "ColumnDefinition",
     ...(attribute.collation === undefined ? {} : { collation: attribute.collation }),
+    ...(attribute.collationSchema === undefined
+      ? {}
+      : { collationSchema: attribute.collationSchema }),
     constraints: options.get(attribute.name) ?? [],
     name: attribute.name,
     type: attribute.type as unknown as TypeName,
@@ -83,7 +87,10 @@ export const typedDefinition = (
 const collationOf = (column: DatabaseTable["columns"][number]): string | undefined => {
   const entry = column.constraints.find((item) => item.kind === collateKind);
   const name = entry?.properties["collation"];
-  return typeof name === "string" && name !== "default" ? name : undefined;
+  const schema = entry?.properties["collationSchema"];
+  return typeof name === "string" && (name !== "default" || schema !== undefined)
+    ? collationLabel(typeof schema === "string" ? schema : undefined, name)
+    : undefined;
 };
 
 /**
@@ -116,7 +123,10 @@ export const ofProblem = (
     }
     if (
       JSON.stringify(column.dataType) !== JSON.stringify(attribute.type) ||
-      collationOf(column) !== attribute.collation
+      collationOf(column) !==
+        (attribute.collation === undefined
+          ? undefined
+          : collationLabel(attribute.collationSchema, attribute.collation))
     ) {
       return {
         code: "IncompatibleChange",

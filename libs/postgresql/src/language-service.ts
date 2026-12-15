@@ -63,6 +63,8 @@ const parsedOf = (source: string) => {
 const precedingOf = ({ documents }: SchemaContext) => followingScript(documents, parsedOf);
 
 const kinds: Readonly<Record<string, SchemaSymbolKind>> = {
+  CreateCollation: "type",
+  CreateCollationFrom: "type",
   CreateCompositeType: "type",
   CreateEnumType: "type",
   CreateExtension: "extension",
@@ -88,6 +90,8 @@ const externalDetails: Readonly<Record<string, string>> = {
 
 /** The statements that declare what their `QualifiedName` names. */
 const qualifiedDeclarations: ReadonlySet<string> = new Set([
+  "CreateCollation",
+  "CreateCollationFrom",
   "CreateCompositeType",
   "CreateEnumType",
   "CreateFunction",
@@ -1281,11 +1285,13 @@ const walk = (
     const detail =
       external === undefined
         ? kind === "type"
-          ? outer.kind === "CreateCompositeType"
-            ? "composite type"
-            : outer.kind === "CreateShellType"
-              ? "shell type"
-              : "enum"
+          ? outer.kind === "CreateCollation" || outer.kind === "CreateCollationFrom"
+            ? "collation"
+            : outer.kind === "CreateCompositeType"
+              ? "composite type"
+              : outer.kind === "CreateShellType"
+                ? "shell type"
+                : "enum"
           : written
         : written === undefined
           ? external
@@ -1306,6 +1312,10 @@ const walk = (
       declareNamed(names.extensions, extensionKeyOf(symbol.name), position, {
         selection: symbol.selection,
       });
+      continue;
+    }
+    if (outer.kind === "CreateCollation" || outer.kind === "CreateCollationFrom") {
+      // A collation is no type: it is in the outline and offers no type name.
       continue;
     }
     if (kind === "type") {

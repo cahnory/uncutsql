@@ -259,6 +259,7 @@ export type MigrationDiagnosticCode =
   | "UnresolvedReference"
   | "UnresolvedTypeChange"
   | "UnsatisfiableOrder"
+  | "UnsupportedCollationChange"
   | "UnsupportedColumnOrder"
   | "UnsupportedColumnPosition"
   | "UnsupportedEnumValueOrder"

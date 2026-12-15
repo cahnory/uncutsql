@@ -169,10 +169,22 @@ const typedValue = (
     : undefined;
 };
 
-const collationOf = (column: DatabaseColumn) =>
-  column.constraints.find((item) => item.kind === collateKind)?.properties["collation"] as
-    | string
-    | undefined;
+/**
+ * The collation of a column as written: a name qualified with a schema other than `pg_catalog`
+ * is a declared or host collation, which is never one of the byte-for-byte ones below.
+ */
+const collationLabel = (name: string | undefined, schema: unknown) =>
+  name === undefined || schema === undefined || schema === "pg_catalog"
+    ? name
+    : `${String(schema)}.${name}`;
+
+const collationOf = (column: DatabaseColumn) => {
+  const properties = column.constraints.find((item) => item.kind === collateKind)?.properties;
+  return collationLabel(
+    properties?.["collation"] as string | undefined,
+    properties?.["collationSchema"],
+  );
+};
 
 /** Whether the collation compares byte for byte, or is the database's: both are deterministic. */
 const deterministic = (collation: string | undefined) =>
@@ -832,7 +844,7 @@ const comparesAsKey = (
       );
     }
     case "CollateExpression": {
-      return collates(node.collation) && within(converted);
+      return collates(collationLabel(node.collation, node.schema)) && within(converted);
     }
     case "BinaryExpression": {
       // `^` of integers is a double precision.

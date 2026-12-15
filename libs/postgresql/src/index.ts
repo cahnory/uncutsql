@@ -1,5 +1,6 @@
 export { skipPostgresTrivia, trivia } from "./tokens.ts";
 export {
+  alterCollation,
   alterExtension,
   alterSequence,
   alterTable,
@@ -8,6 +9,7 @@ export {
   columnDefinition,
   commentOn,
   commit,
+  createCollation,
   createExtension,
   createFunction,
   createIndex,
@@ -23,6 +25,7 @@ export {
   declareExternalFunction,
   declareExternalTable,
   declareExternalType,
+  dropCollation,
   dropExtension,
   dropFunction,
   dropSchema,
@@ -243,6 +246,20 @@ export type {
   QueryStatement,
   SequencePositionCopy,
 } from "./codecs/session-data.ts";
+export type {
+  AlterCollation,
+  AlterCollationOwner,
+  AlterCollationRefreshVersion,
+  AlterCollationRename,
+  AlterCollationSetSchema,
+  CollationName,
+  CollationOption,
+  CollationOptionName,
+  CreateCollation,
+  CreateCollationFrom,
+  CreateCollationStatement,
+  DropCollation,
+} from "./codecs/create-collation.ts";
 export type {
   AlterExtensionUpdate,
   CreateExtension,

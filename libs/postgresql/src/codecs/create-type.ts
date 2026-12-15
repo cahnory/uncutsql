@@ -6,7 +6,9 @@ import type { Codec, EncodeError, ParseError } from "@uncutsql/codec";
 import {
   closeParen,
   comma,
+  decodeCollationRef,
   decodeQualifiedName,
+  encodeCollationRef,
   encodeQualifiedName,
   finish,
   need,
@@ -14,9 +16,10 @@ import {
   peek,
   phrase,
   reader,
+  tagged,
   take,
 } from "./create-table/clauses.ts";
-import type { Reader } from "./create-table/clauses.ts";
+import type { CollationRef, Reader } from "./create-table/clauses.ts";
 import { rejectAt, tokenStart } from "./expression/members.ts";
 import { keyword, stringValue } from "./lexical.ts";
 import type { PostgresNames } from "./lexical.ts";
@@ -40,6 +43,7 @@ export interface CreateShellType {
 /** One attribute of a composite type: `name type [COLLATE collation]`, the name kept as written. */
 export interface CompositeAttribute {
   readonly collation?: string;
+  readonly collationSchema?: string;
   readonly name: string;
   readonly type: TypeName;
 }
@@ -206,8 +210,8 @@ const readAttributes = (
       const collation =
         (yield* take(state, words.collate)) === undefined
           ? undefined
-          : yield* need(state, names.columnId);
-      attributes.push({ name, type, ...(collation === undefined ? {} : { collation }) });
+          : yield* decodeCollationRef(names, state);
+      attributes.push({ name, type, ...collation });
     } while ((yield* take(state, comma)) !== undefined);
     yield* need(state, closeParen);
     return attributes;
@@ -229,7 +233,7 @@ const encodeAttributes = (
         yield* typeName.encode(attribute.type),
       ];
       if (attribute.collation !== undefined) {
-        parts.push(`COLLATE ${yield* names.columnId.encode(attribute.collation)}`);
+        parts.push(`COLLATE ${yield* encodeCollationRef(names, attribute as CollationRef)}`);
       }
       written.push(parts.join(" "));
     }
@@ -415,22 +419,5 @@ const alterTypeStatement = (names: PostgresNames): Codec<AlterType> =>
  * Builds `ALTER TYPE … ADD VALUE`, `RENAME TO` and `RENAME VALUE`; the other actions are rejected
  * by name. The syntax node is named after the statement's tag.
  */
-export const alterTypeRule = (names: PostgresNames): Codec<AlterType> => {
-  const statement = alterTypeStatement(names);
-  return make<AlterType>({
-    // `located` with a kind that depends on the value.
-    decode: (cursor) =>
-      Effect.map(statement.decode(cursor), (result) => ({
-        ...result,
-        nodes: [
-          {
-            children: result.nodes,
-            end: result.next.offset,
-            kind: result.value._tag,
-            start: cursor.offset,
-          },
-        ],
-      })),
-    encode: statement.encode,
-  });
-};
+export const alterTypeRule = (names: PostgresNames): Codec<AlterType> =>
+  tagged(alterTypeStatement(names));

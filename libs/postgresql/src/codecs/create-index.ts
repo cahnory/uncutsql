@@ -8,8 +8,10 @@ import { operatorClassNames } from "../model/operator-classes.ts";
 import {
   closeParen,
   comma,
+  decodeCollationRef,
   decodeQualifiedName,
   dot,
+  encodeCollationRef,
   encodeQualifiedName,
   finish,
   need,
@@ -21,7 +23,7 @@ import {
   take,
   unsupported,
 } from "./create-table/clauses.ts";
-import type { Reader } from "./create-table/clauses.ts";
+import type { CollationRef, Reader } from "./create-table/clauses.ts";
 import { storageClauseCodecs } from "./create-table/storage-clauses.ts";
 import type { StorageParameter } from "./create-table/types.ts";
 import { rejectAt } from "./expression/members.ts";
@@ -39,6 +41,7 @@ import type { PostgresNames } from "./lexical.ts";
  */
 export interface IndexTerm {
   readonly collation?: string;
+  readonly collationSchema?: string;
   readonly expression: Expression;
   readonly nulls?: "FIRST" | "LAST";
   readonly opclass?: OperatorClassName;
@@ -185,7 +188,7 @@ export const indexTermRule = ({
       Effect.gen(function* () {
         const state = reader(cursor);
         let value: Expression;
-        let collation: string | undefined;
+        let collation: CollationRef | undefined;
         if ((yield* take(state, openParen)) !== undefined) {
           value = yield* need(state, expression);
           yield* need(state, closeParen);
@@ -230,10 +233,10 @@ export const indexTermRule = ({
           }
           // The expression reads a trailing COLLATE; it belongs to the term.
           if (value._tag === "CollateExpression" && bare(value.expression)) {
-            if (value.schema !== undefined) {
-              return yield* rejectAt(start, "an unqualified collation");
-            }
-            collation = value.collation;
+            collation = {
+              collation: value.collation,
+              ...(value.schema === undefined ? {} : { collationSchema: value.schema }),
+            };
             value = value.expression;
           }
           if (!bare(value)) {
@@ -261,7 +264,7 @@ export const indexTermRule = ({
               ? "LAST"
               : undefined;
         return finish(state, {
-          ...(collation === undefined ? {} : { collation }),
+          ...collation,
           expression: value,
           ...(nulls === undefined ? {} : { nulls }),
           ...(opclass === undefined ? {} : { opclass }),
@@ -283,7 +286,7 @@ export const indexTermRule = ({
               : `(${yield* expression.encode(value)})`,
         ];
         if (term.collation !== undefined) {
-          parts.push(`COLLATE ${yield* names.columnId.encode(term.collation)}`);
+          parts.push(`COLLATE ${yield* encodeCollationRef(names, term as CollationRef)}`);
         }
         if (term.opclass !== undefined) {
           const { name, schema } = term.opclass;
@@ -316,20 +319,16 @@ export const indexTermRule = ({
   });
 };
 
-/** `[COLLATE collation]` after a parenthesized term; a qualified collation is rejected. */
+/** `[COLLATE [schema.]collation]` after a parenthesized term. */
 const decodeCollation = (
   names: PostgresNames,
   state: Reader,
-): Effect.Effect<string | undefined, ParseError> =>
+): Effect.Effect<CollationRef | undefined, ParseError> =>
   Effect.gen(function* () {
     if ((yield* take(state, words.collate)) === undefined) {
       return undefined;
     }
-    const collation = yield* need(state, names.columnId);
-    if (yield* peek(state, dot)) {
-      return yield* rejectAt(state.cursor, "an unqualified collation");
-    }
-    return collation;
+    return yield* decodeCollationRef(names, state);
   });
 
 /**
