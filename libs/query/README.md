@@ -8,22 +8,13 @@ the one your SQL declares: no model to keep in sync.
 
 ## Start
 
-**1. The schema, from your SQL.** Replay your schema (or your migrations, in order) and write the
-graph schema as a TypeScript module, once, or in your codegen step:
+`database(schema)` takes the graph schema of your database: the tables, columns, keys and relations
+your SQL declares, as a generated TypeScript module (`graph-schema.ts` below). It comes from the SQL
+your project already has, never from a model written by hand. A plugin for `uncutsql codegen` is
+not written yet: until it is, two functions derive it, see
+[the reference](REFERENCE.md#the-schema).
 
-```ts
-import { writeFileSync } from "node:fs";
-
-import { Effect } from "effect";
-
-import { graphSchemaFromSql, renderGraphSchemaModule } from "@uncutsql/query";
-import { dialect } from "@uncutsql/sqlite";
-
-const { schema } = Effect.runSync(graphSchemaFromSql(dialect, sql));
-writeFileSync("graph-schema.ts", renderGraphSchemaModule(schema));
-```
-
-**2. Definitions, typed by that schema.** A definition is a value: write it in a module, next to
+**1. Definitions, typed by that schema.** A definition is a value: write it in a module, next to
 the code that uses it.
 
 ```ts
@@ -57,7 +48,7 @@ const feed = db.query({
 // ParamsOf<typeof feed>: { minLikes: number; skip: number }
 ```
 
-**3. Run them on a connection.**
+**2. Run them on a connection.**
 
 ```ts
 import { DatabaseSync } from "node:sqlite";

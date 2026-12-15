@@ -13,6 +13,22 @@ rules, how it compiles, and what v1 leaves out.
 
 ## The schema
 
+The graph schema is derived from the SQL, never written by hand. Until a plugin of `uncutsql
+codegen` writes it, replay the schema (or the migrations, in order) and write the module, in a
+script of your build:
+
+```ts
+import { writeFileSync } from "node:fs";
+
+import { Effect } from "effect";
+
+import { graphSchemaFromSql, renderGraphSchemaModule } from "@uncutsql/query";
+import { dialect } from "@uncutsql/sqlite";
+
+const { schema } = Effect.runSync(graphSchemaFromSql(dialect, sql));
+writeFileSync("graph-schema.ts", renderGraphSchemaModule(schema));
+```
+
 `graphSchemaFromSql(dialect, sql)` replays a schema (or migrations in order) with a dialect and
 returns the graph schema: columns, nullability, defaults, generated columns, keys (the primary key,
 unique constraints, unique indexes without `WHERE`), one relation per side of each foreign key, and
