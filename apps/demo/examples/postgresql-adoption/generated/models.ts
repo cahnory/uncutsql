@@ -360,3 +360,90 @@ export const tables = {
     ["UserSettings"]: UserSettings,
     ["VerificationToken"]: VerificationToken
 } as const;
+
+export const repositories = {
+    ["Account"]: {
+        ["idColumn"]: "id",
+        ["tableName"]: "Account"
+    },
+    ["InfraConfig"]: {
+        ["idColumn"]: "id",
+        ["tableName"]: "InfraConfig"
+    },
+    ["InfraToken"]: {
+        ["idColumn"]: "id",
+        ["tableName"]: "InfraToken"
+    },
+    ["MockServer"]: {
+        ["idColumn"]: "id",
+        ["tableName"]: "MockServer"
+    },
+    ["MockServerActivity"]: {
+        ["idColumn"]: "id",
+        ["tableName"]: "MockServerActivity"
+    },
+    ["MockServerLog"]: {
+        ["idColumn"]: "id",
+        ["tableName"]: "MockServerLog"
+    },
+    ["PersonalAccessToken"]: {
+        ["idColumn"]: "id",
+        ["tableName"]: "PersonalAccessToken"
+    },
+    ["PublishedDocs"]: {
+        ["idColumn"]: "id",
+        ["tableName"]: "PublishedDocs"
+    },
+    ["Shortcode"]: {
+        ["idColumn"]: "id",
+        ["tableName"]: "Shortcode"
+    },
+    ["Team"]: {
+        ["idColumn"]: "id",
+        ["tableName"]: "Team"
+    },
+    ["TeamCollection"]: {
+        ["idColumn"]: "id",
+        ["tableName"]: "TeamCollection"
+    },
+    ["TeamEnvironment"]: {
+        ["idColumn"]: "id",
+        ["tableName"]: "TeamEnvironment"
+    },
+    ["TeamInvitation"]: {
+        ["idColumn"]: "id",
+        ["tableName"]: "TeamInvitation"
+    },
+    ["TeamMember"]: {
+        ["idColumn"]: "id",
+        ["tableName"]: "TeamMember"
+    },
+    ["TeamRequest"]: {
+        ["idColumn"]: "id",
+        ["tableName"]: "TeamRequest"
+    },
+    ["User"]: {
+        ["idColumn"]: "uid",
+        ["tableName"]: "User"
+    },
+    ["UserCollection"]: {
+        ["idColumn"]: "id",
+        ["tableName"]: "UserCollection"
+    },
+    ["UserEnvironment"]: {
+        ["idColumn"]: "id",
+        ["tableName"]: "UserEnvironment"
+    },
+    ["UserHistory"]: {
+        ["idColumn"]: "id",
+        ["tableName"]: "UserHistory"
+    },
+    ["UserRequest"]: {
+        ["idColumn"]: "id",
+        ["tableName"]: "UserRequest"
+    },
+    ["UserSettings"]: {
+        ["idColumn"]: "id",
+        ["tableName"]: "UserSettings"
+    }
+} as const;

@@ -64,6 +64,10 @@ export class Accounts extends Model.Class<Accounts>("accounts")({
 }) {}
 
 export const tables = { ["accounts"]: Accounts } as const;
+
+export const repositories = {
+  ["accounts"]: { ["idColumn"]: "id", ["tableName"]: "accounts" },
+} as const;
 ```
 
 Use a class with a repository:
@@ -72,14 +76,13 @@ Use a class with a repository:
 import { Effect } from "effect";
 import { SqlModel } from "effect/sql";
 
-import { Accounts } from "./generated/models.js";
+import { Accounts, repositories } from "./generated/models.js";
 
 export const addAccount = (email: string) =>
   Effect.gen(function* () {
     const accounts = yield* SqlModel.makeRepository(Accounts, {
-      idColumn: "id",
+      ...repositories.accounts,
       spanPrefix: "accounts",
-      tableName: "accounts",
     });
     return yield* accounts.insert({ email });
   });
@@ -91,6 +94,9 @@ repository's `update`.
 - Each class's `.insert` and `.update` schemas follow the database: required columns, columns
   with defaults, nullability, and generated columns that cannot be written.
 - The exported `tables` object maps each table name to its class.
+- The exported `repositories` object gives, for each table whose primary key is one column, the
+  `idColumn` and `tableName` that `SqlModel.makeRepository` takes besides the class. A table
+  without such a key (no primary key, or one of several columns) has no entry.
 - Key types carry the same brand as the Kysely types generated from the same mapper profile,
   so both can be used in one application.
 
