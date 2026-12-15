@@ -1,6 +1,6 @@
 # @uncutsql/query
 
-> Prototype, private. The grammar and the API may change.
+> Early release: the grammar and the API may still change. Feedback is welcome.
 
 Read and write a database as a graph of rows, with definitions that TypeScript checks as you
 write them and that compile to one SQL statement per read (SQLite and PostgreSQL). The schema is
