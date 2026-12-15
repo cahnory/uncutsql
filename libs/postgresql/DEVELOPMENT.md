@@ -3840,10 +3840,25 @@ Baseline of the [PostgreSQL types and expressions roadmap](../../docs/roadmaps/p
 demo files. Another run on the same commit gave 47.712, 63.003 and 4.350 ms for the three synthetic
 rows, so only a comparison of two commits in one session is meaningful.
 
-Budget: at PGE-11, run `pnpm bench:dialects` with default parameters on the PGE-01 commit and on the
-final commit, on one machine in one session. Each of the four measures may be at most 25% higher on the
-final commit (ratio at most 1.25), using only the fixtures that both commits have. Above budget, PGE-11
-does not close until the parser or replay is brought back within it.
+Budget (user decision at PGE-11): `parse` and `languageService.analyze` may be at most 25% higher than
+the PGE-01 baseline (ratio at most 1.25); `toDatabaseSchema` has its own budget of ratio at most 2.0,
+because the typed view columns of PGE-05-4 resolve through `queryResultTypes` and the built-in catalog,
+and ADR 0057 already expected it to do more work. The fixture parse sum is noise between runs (ratios
+0.70 to 1.28) and is not a pass/fail measure. Both commits are measured on an idle machine.
+
+### Budget check at PGE-11 (2026-12-15)
+
+- method: 3 alternating runs of `node scripts/bench/dialect-baseline.ts --synthetic-runs 10` on 2d30d007 (PGE-01 baseline) and e8f09909, idle machine; median of the PostgreSQL synthetic (25 tables) medians
+- node: v24.22.3; os: darwin 25.6.0 arm64; cpu: Apple M1 Pro (10 logical cores)
+
+| Measure (ms, median)                                      | 2d30d007 | e8f09909 | Ratio        | Budget |
+| --------------------------------------------------------- | -------- | -------- | ------------ | ------ |
+| PostgreSQL synthetic (25 tables), parse                   | 56.2     | 59.2     | 1.05         | 1.25   |
+| PostgreSQL synthetic (25 tables), languageService.analyze | 69.3     | 76.8     | 1.11         | 1.25   |
+| PostgreSQL synthetic (25 tables), toDatabaseSchema        | 5.14     | 9.18     | 1.79         | 2.0    |
+| Sum of `parse` over the fixtures                          | noise    | noise    | 0.70 to 1.28 | none   |
+
+All budgeted measures are within budget.
 
 ## Built-in catalog (ADR 0057 Decision 2.3, PGE-05-1)
 

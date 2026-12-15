@@ -63,19 +63,19 @@ Decided 2026-12-12 (Claude, under the user's delegation for the PostgreSQL roadm
 
 ## Milestones
 
-| ID     | Owner             | Depends on     | Deliverable                                                                         | Relative effort | Status         |
-| ------ | ----------------- | -------------- | ----------------------------------------------------------------------------------- | --------------- | -------------- |
-| PGE-01 | Docs              | —              | ADR 0057 accepted, speed budget, tables roadmap hand-over checked                   | Low             | ✅ Done        |
-| PGE-02 | PostgreSQL        | PGE-01         | Type names and built-in column types                                                | Medium          | ✅ Done        |
-| PGE-03 | Core / PostgreSQL | PGE-02         | Type objects in core; composite and shell types; typed tables; setup function forms | High            | ✅ Done        |
-| PGE-04 | PostgreSQL        | PGE-01         | Lexical structure and literals                                                      | Medium          | ✅ Done        |
-| PGE-05 | PostgreSQL        | PGE-02, PGE-04 | Built-in catalog and the typing helper                                              | High            | ✅ Done        |
-| PGE-06 | PostgreSQL        | PGE-03, PGE-05 | Value expressions, operators and special-syntax functions                           | High            | ✅ Done        |
-| PGE-07 | PostgreSQL        | PGE-06         | SQL/JSON and XML                                                                    | Medium–high     | ✅ Done        |
-| PGE-08 | Core / PostgreSQL | PGE-03, PGE-05 | Enum, range and base types; `ALTER TYPE` and `DROP TYPE`                            | High            | ✅ Done        |
-| PGE-09 | Core / PostgreSQL | PGE-03, PGE-05 | Domains                                                                             | High            | ✅ Done        |
-| PGE-10 | PostgreSQL        | PGE-03         | Collations                                                                          | Medium          | ✅ Done        |
-| PGE-11 | Harness / all     | PGE-02..10     | Rejection probes, 100%, documentation, release                                      | Medium          | 🔄 In progress |
+| ID     | Owner             | Depends on     | Deliverable                                                                         | Relative effort | Status  |
+| ------ | ----------------- | -------------- | ----------------------------------------------------------------------------------- | --------------- | ------- |
+| PGE-01 | Docs              | —              | ADR 0057 accepted, speed budget, tables roadmap hand-over checked                   | Low             | ✅ Done |
+| PGE-02 | PostgreSQL        | PGE-01         | Type names and built-in column types                                                | Medium          | ✅ Done |
+| PGE-03 | Core / PostgreSQL | PGE-02         | Type objects in core; composite and shell types; typed tables; setup function forms | High            | ✅ Done |
+| PGE-04 | PostgreSQL        | PGE-01         | Lexical structure and literals                                                      | Medium          | ✅ Done |
+| PGE-05 | PostgreSQL        | PGE-02, PGE-04 | Built-in catalog and the typing helper                                              | High            | ✅ Done |
+| PGE-06 | PostgreSQL        | PGE-03, PGE-05 | Value expressions, operators and special-syntax functions                           | High            | ✅ Done |
+| PGE-07 | PostgreSQL        | PGE-06         | SQL/JSON and XML                                                                    | Medium–high     | ✅ Done |
+| PGE-08 | Core / PostgreSQL | PGE-03, PGE-05 | Enum, range and base types; `ALTER TYPE` and `DROP TYPE`                            | High            | ✅ Done |
+| PGE-09 | Core / PostgreSQL | PGE-03, PGE-05 | Domains                                                                             | High            | ✅ Done |
+| PGE-10 | PostgreSQL        | PGE-03         | Collations                                                                          | Medium          | ✅ Done |
+| PGE-11 | Harness / all     | PGE-02..10     | Rejection probes, 100%, documentation, release                                      | Medium          | ✅ Done |
 
 ```mermaid
 flowchart TD
@@ -90,9 +90,7 @@ flowchart TD
     E3 --> E10[PGE-10 Collations]
     E7 & E8 & E9 & E10 --> E11[PGE-11 Rejection probes, 100%, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
-    classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class E1,E2,E3,E4,E5,E6,E7,E8,E9,E10 done
-    class E11 active
+    class E1,E2,E3,E4,E5,E6,E7,E8,E9,E10,E11 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -108,7 +106,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] Confirm ADR number 0057 is free on `origin/main` and every `roadmap/*` branch; renumber here if not.
 - [x] If a finding contradicts a decision, return rescope.
 - [x] Mark ADR 0057 **Accepted** with the date, linking this roadmap.
-- [x] Record `pnpm bench:dialects` for PostgreSQL and set the speed budget in `libs/postgresql/DEVELOPMENT.md`, as the tables roadmap did (synthetic `parse` and `languageService.analyze` medians, sum of the fixtures' `parse` medians; both commits measured in one session at PGE-11, at most 25% higher). Add the synthetic `toDatabaseSchema` median to the measures, since the catalog of Decision 2.3 is read in replay.
+- [x] Record `pnpm bench:dialects` for PostgreSQL and set the speed budget in `libs/postgresql/DEVELOPMENT.md`, as the tables roadmap did (synthetic `parse` and `languageService.analyze` medians, sum of the fixtures' `parse` medians; both commits measured in one session at PGE-11, at most 25% higher; `toDatabaseSchema` at most x2.0 (decided at PGE-11)). Add the synthetic `toDatabaseSchema` median to the measures, since the catalog of Decision 2.3 is read in replay.
 - [x] Record the `pnpm coverage:syntax` run time (three runs) in `apps/syntax-coverage/DEVELOPMENT.md`; this roadmap replays about 700 more probes after the large shared expression setup.
 
 **Status (2026-12-14):** ADR 0057 accepted with its table of code paths and its refusals corrected; baselines in `libs/postgresql/DEVELOPMENT.md` (parser speed budget) and `apps/syntax-coverage/DEVELOPMENT.md` (time budget).
@@ -273,11 +271,11 @@ Planning (2026-12-14): PGE-10-1 lands before PGE-08 and PGE-09, which use its co
 
 - [x] PostgreSQL rejection probes for these sections where a rule is easy to get too loose: reserved keywords as column labels without `AS`, operator precedence traps, `UESCAPE` with an invalid character, `_` at the end of a number, `interval` fields in the wrong order, pseudo-types as column types, `NULL NOT NULL` in a domain, `RANGE` without `SUBTYPE`, a `JSON_TABLE` column without a type, forms the grammar diagrams suggest that PostgreSQL refuses. Checked with `--native`, in `expressions.ts`, `relations.ts` and `objects.ts`; pseudo-type columns, domain `NULL NOT NULL` and `RANGE` without `SUBTYPE` are execution refusals covered by replay and native tests (Planning 2026-12-15).
 - [x] The sections of this roadmap read 100% parsed and 100% modelled, except the probes blocked by setups of later roadmaps listed in Goal and scope; no rejection probe is accepted.
-- [ ] `pnpm bench:dialects` is within the PGE-01 budget; `pnpm coverage:syntax` within its 4 s budget.
+- [x] `pnpm bench:dialects` is within the PGE-01 budget (parse x1.05, `languageService.analyze` x1.11, `toDatabaseSchema` x1.79 of x2.0); `pnpm coverage:syntax` within its 4 s budget (median 3.55 s).
 - [x] Migrations accept every form the dialect parses before `COMMIT`; the driver allowlist no longer refuses `CREATE` and `ALTER` of types, domains and collations (ADR 0046 Decision 2.1); `PREPARE` stays refused. Tested in `libs/postgresql-driver/tests/types-apply.native.test.ts` (apply, alter, rollback, verification) and `script.test.ts` (allowlist, `PREPARE`); no migration-format refusal remains for these forms.
 - [x] The driver's `inspect` reads collations, domains, composite, range and shell types and typed tables as replay models them; base types stay refused (ADR 0057 Decision 5.10). Tested in `libs/postgresql-driver/tests/types.native.test.ts` and `collations-domains.native.test.ts`.
-- [ ] `libs/postgresql/README.md` covers expressions, type names, types, domains and collations and the known limit of Decision 8.3; `libs/postgresql/DEVELOPMENT.md` and `libs/core/DEVELOPMENT.md` match; the root README is current.
-- [ ] Changesets for each changed package; `.changeset/postgresql-types-expressions-with-postgresql.md` is `major`, with a `Breaking:` line per concern (AST, type model values, core lists, untyped view columns, `COLLATE` resolution, built-in catalog exports).
+- [x] `libs/postgresql/README.md` covers expressions, type names, types, domains and collations and the known limit of Decision 8.3; `libs/postgresql/DEVELOPMENT.md` and `libs/core/DEVELOPMENT.md` match; the root README is current.
+- [x] Changesets for each changed package; `.changeset/postgresql-types-expressions-with-postgresql.md` is `major`, with a `Breaking:` line per concern (AST, type model values, core lists, untyped view columns, `COLLATE` resolution, built-in catalog exports).
 
 **Acceptance:** `pnpm verify` passes; the sections of this roadmap read 100% parsed and 100% modelled in the PostgreSQL report, with the listed exceptions; the report reads about 57.5% parsed and 55.6% modelled.
 **Depends on:** PGE-02, PGE-03, PGE-04, PGE-05, PGE-06, PGE-07, PGE-08, PGE-09, PGE-10
@@ -285,6 +283,9 @@ Planning (2026-12-14): PGE-10-1 lands before PGE-08 and PGE-09, which use its co
 Planning (2026-12-15): pseudo-type columns, domain `NULL NOT NULL` and `RANGE` without `SUBTYPE` are refused at execution, so replay and native tests cover them, not rejection probes (ADR 0057, Refusals mirrored from PostgreSQL).
 Planning (2026-12-15): the harness now shares probe parses between the parse measure and replay; the 3 s budget became 4 s (about 700 more probes, setup replayed per probe; replaying it once is planned later).
 Planning (2026-12-15): the driver reads types, domains and collations to apply and verify migrations that hold them (ADR 0057 Decision 5.10).
+Planning (2026-12-15): by user decision, `toDatabaseSchema` has its own budget of x2.0 against the PGE-01 baseline (parse and `languageService.analyze` keep x1.25), because the typed view columns of PGE-05-4 resolve through `queryResultTypes` and the built-in catalog, which ADR 0057 already expected to cost more. The fixture parse sum is noise between runs (x0.70 to x1.28) and is not a pass/fail measure.
+
+**Status (2026-12-15):** done. The PostgreSQL report reads 57.7% parsed and 55.8% modelled, with all 284 rejection probes refused; budgets checked in `libs/postgresql/DEVELOPMENT.md` (Budget check at PGE-11), `pnpm coverage:syntax` median 3.55 s.
 
 ## Later, out of scope
 

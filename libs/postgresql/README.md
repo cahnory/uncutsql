@@ -495,9 +495,10 @@ network and text search types, `xml`, `jsonpath`, `oid` and the `reg*` types, `x
 refused as column types (`InvalidDataType`), as PostgreSQL refuses them. `CREATE FUNCTION`
 parameters and results may be written `table.column%TYPE`. Range, multirange and `tsvector`
 columns generate as `string`, as do the other new types except `interval`, `oid`, `point`, `circle` and
-arrays, which `pg` returns as numbers or objects and which need a column override. Their literals,
-operators and functions are not supported yet: their values are not interpreted, so a data migration
-that writes them asks for a decision. The types of a declared extension, such as `citext`,
+arrays, which `pg` returns as numbers or objects and which need a column override. Their values are
+not interpreted, so a data migration that writes them asks for a decision. Typed constants
+(`interval '1 day'`, `date '2024-01-01'`, `point '(1,2)'`) and casts to every one of these types
+are read; a cast PostgreSQL has no entry for is `IncompatibleChange`. The types of a declared extension, such as `citext`,
 `hstore` or `vector(1536)`, are described under [Extensions](#extensions).
 
 **Enums.** `CREATE TYPE … AS ENUM`, `ALTER TYPE … ADD VALUE [BEFORE | AFTER]` after it, and
@@ -570,20 +571,35 @@ Limits:
   PostgreSQL. This includes `column = ANY (ARRAY['a'])`, which needs casts
   (`ARRAY['a'::status]`) even with known labels.
 
-**Not supported yet** (rejected with a message naming the form): composite, range and table
-row types and other user-defined types,
-event triggers, indexes on materialized views,
+**Expressions.** Every PostgreSQL 18 expression form is read, typed as PostgreSQL types it and
+written back canonically, wherever an expression is allowed: the lexical forms (`U&'…'` with
+`UESCAPE`, `E'…'`, `B'…'`, `X'…'`, dollar quotes, digit separators, `0x`, `0o` and `0b` numbers),
+every operator (arithmetic, comparison, string and pattern matching, bit string, geometric,
+network address, text search, JSON, array and range, `OPERATOR(schema.op)`), `ROW(…)`, array
+constructors and subscripts, field selection, `AT TIME ZONE`, `COLLATE`, row and array comparisons,
+the special-syntax functions (`EXTRACT`, `SUBSTRING`, `OVERLAY`, `POSITION`, `TRIM`, `NORMALIZE`,
+`COALESCE`, `GREATEST`, `CURRENT_*` and the like), aggregate and window calls with `FILTER`, `OVER`
+and `WITHIN GROUP`, SQL/JSON (`JSON_OBJECT`, `JSON_ARRAY`, `JSON_VALUE`, `JSON_QUERY`,
+`JSON_EXISTS`, `JSON_TABLE`, `IS JSON`, and the others) and XML (`XMLELEMENT`, `XMLTABLE`,
+`XMLEXISTS`, `IS DOCUMENT`, and the others). Signatures come from PostgreSQL 18.7's `pg_catalog`.
+A call or operator with no matching signature is `UndeclaredFunction`, an ambiguous one
+`AmbiguousFunctionCall`, and `COLLATE` on a type that is not collatable `InvalidDataType`, with
+PostgreSQL's messages. A view or materialized view column is typed, so its type is no longer
+unknown; one that cannot be typed is not supported yet, with the hint to add a cast. In a data
+migration a value that cannot be computed statically is opaque, and a fit check never passes
+because a form is unknown.
+
+Known limit: host collations, such as the ICU and libc locales `initdb` imports (`en_US`,
+`und-x-icu`), are kept as written and not checked against the server.
+
+**Not supported yet** (rejected with a message naming the form): event triggers, indexes on materialized views,
 other forms of temporary tables (see **Session and data statements** above),
 function languages other than `sql` and `plpgsql`,
 `VARIADIC` and polymorphic arguments, row types in functions, `CREATE PROCEDURE`,
 `CREATE AGGREGATE`, SQL-standard function bodies (`BEGIN ATOMIC`, `RETURN`), `SET` of parameters
 other than `search_path` in a function, access methods and operator classes outside the built-in
-ones and the supported extensions (such as `rum`), user-defined operator classes, and expression forms
-such as `ANY` / `ALL` after `LIKE` or other non-comparison operators, and
-operators other than the arithmetic, comparison, `||`, `->`, `->>`, `#>`, `@>`, `?`, regular
-expression (`~`, `~*`, `!~`, `!~*`) and `LIKE` / `ILIKE` operator (`~~`, `~~*`, `!~~`, `!~~*`)
-ones, which expressions accept. Every other statement not listed above, such as `DROP ROLE`, is
-not supported yet.
+ones and the supported extensions (such as `rum`), and user-defined operator classes. Every other
+statement not listed above, such as `DROP ROLE`, is not supported yet.
 
 Unquoted names are folded to lower case, as PostgreSQL does. Unqualified names belong to
 `public`.

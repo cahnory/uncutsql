@@ -168,7 +168,7 @@ The key is `tableKey(identity)`. Absent and `[]` are the same value; writers omi
   differ) and, only from the matching map of `ObjectRenames` (before key to after identity),
   `*Renamed`, which also covers changes. Procedures: `Create`, `Drop`, `Alter` and `Rename` of
   `Type`, `Domain` and `Collation`. Comments are carried by the change, not by `CommentTarget`.
-- Not checked by core yet: duplicate names and the shared name space (dialect, PGE-03 onwards).
+- Not checked by core: duplicate names and the shared name space; PostgreSQL's replay checks them (`DuplicateType`, `DuplicateCollation`, `UndeclaredCollation`).
 - SQLite refuses a model that holds any of them (`EncodeError`) and their procedures
   (`UnsupportedTypeObject`); no other dialect in the repository refuses namespaces.
 
@@ -349,7 +349,7 @@ type `StatementOutcomeCode`. Dialects set them and locate them with `statement` 
 every replay diagnostic (ADR 0036 Decision 3.3).
 
 - `NotModelledYet`: the model does not handle the statement yet. The message ends with "not
-  supported yet" (`CREATE DOMAIN public.email: domains are not supported yet`).
+  supported yet" (`CREATE PROCEDURE public.p: procedures are not supported yet`).
 - `OpaqueStatement`: no check can see the statement's effect. The message says what to write
   instead ("write the statements directly").
 - `UnmatchedTransaction`: a precondition failure, a rollback without a matching start.
