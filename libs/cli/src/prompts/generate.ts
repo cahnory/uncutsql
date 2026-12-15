@@ -10,6 +10,7 @@ import type {
   TableMigrationDecision,
   TypeChangeDecision,
   TypeChangeSupport,
+  TypeMigrationDecision,
 } from "@uncutsql/core";
 
 import { describeExternalChange } from "../generate.ts";
@@ -19,7 +20,7 @@ import { style } from "../terminal.ts";
 import { PromptError, promptIO } from "./conversation.ts";
 import type { Conversation } from "./conversation.ts";
 
-type RemovalDecision = TableMigrationDecision | EnumMigrationDecision;
+type RemovalDecision = TableMigrationDecision | EnumMigrationDecision | TypeMigrationDecision;
 const isJson = Schema.is(Schema.Json);
 
 const migrateChoice = {
@@ -139,9 +140,14 @@ const chooseRemovalResolution = (
   ui: Conversation,
 ) => {
   const choices: { label: string; value: RemovalDecision["resolution"] }[] = [];
-  // Enums hold no rows, so there is nothing to guard.
-  const guarded = supportsDropGuards && !("enum" in item);
-  if ("enum" in item) {
+  // Enums and composite types hold no rows, so there is nothing to guard.
+  const guarded = supportsDropGuards && !("enum" in item || "type" in item);
+  if ("type" in item) {
+    choices.push({
+      label: style("red", item.attribute === undefined ? "Drop the type" : "Drop the attribute"),
+      value: { action: "drop" },
+    });
+  } else if ("enum" in item) {
     choices.push({
       label: style("red", item.value === undefined ? "Drop the type" : "Remove the value"),
       value: { action: "drop" },
@@ -168,7 +174,7 @@ const chooseRemovalResolution = (
     });
   }
   // Last, so that the numbers of the other choices do not depend on it.
-  if (!("enum" in item) || item.value !== undefined) {
+  if (!("type" in item) && (!("enum" in item) || item.value !== undefined)) {
     choices.push(migrateChoice);
   }
 
@@ -177,6 +183,11 @@ const chooseRemovalResolution = (
 
 // Two sources of one kind and scope cannot take the same name.
 const claimKey = (item: RemovalDecision, name: string) => {
+  if ("type" in item) {
+    return item.attribute === undefined
+      ? JSON.stringify(["type", tableKey({ ...item.type, name })])
+      : JSON.stringify(["attribute", tableKey(item.type), name]);
+  }
   if ("enum" in item) {
     return item.value === undefined
       ? JSON.stringify(["enum", tableKey({ ...item.enum, name })])

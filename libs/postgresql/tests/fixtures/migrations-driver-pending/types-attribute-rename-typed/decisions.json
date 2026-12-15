@@ -1,0 +1,4 @@
+{
+  "public.pt.label": { "action": "rename", "target": "name" },
+  "public.spot.label": { "action": "rename", "target": "name" }
+}

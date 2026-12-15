@@ -16,11 +16,11 @@ import { escapeRegExp } from "@uncutsql/core/utils";
 import { isEnumDataType } from "../model/data-type.ts";
 import { mapEnumLiterals } from "../model/enum-literals.ts";
 import type { EnumLiteralOwner } from "../model/enum-literals.ts";
-import type { EnumRenameMaps } from "../model/enum-renames.ts";
+import type { EnumRenameMaps, TypeTarget } from "../model/enum-renames.ts";
 import { functionText } from "../model/labels.ts";
 import { isMaterialized } from "../model/views.ts";
 import { physicalConstraints } from "./canonical.ts";
-import { resolvedTableKey } from "./names.ts";
+import { resolvedIdentity, resolvedTableKey } from "./names.ts";
 import type { MigrationDiagnostic, MigrationOperation, MigrationPlanError } from "./plan.ts";
 
 /** The enum type and value renames of a migration. */
@@ -28,8 +28,14 @@ export const enumRenames = (
   procedures: readonly MigrationProcedure[],
 ): Required<EnumRenameMaps> => {
   const enums = new Map<string, string>();
+  const moves = new Map<string, TypeTarget>();
   const values = new Map<string, ReadonlyMap<string, string>>();
   for (const procedure of procedures) {
+    // PostgreSQL follows the rename of a composite type into every column and typed table.
+    if (procedure._tag === "RenameType") {
+      const { name, schema } = resolvedIdentity(procedure.after.identity);
+      moves.set(resolvedTableKey(procedure.before.identity), { name, schema });
+    }
     if (procedure._tag !== "AlterEnum" && procedure._tag !== "RenameEnum") {
       continue;
     }
@@ -42,7 +48,7 @@ export const enumRenames = (
       values.set(key, new Map(labels.map((value) => [value.before, value.after])));
     }
   }
-  return { enums, moves: new Map(), values };
+  return { enums, moves, values };
 };
 
 /** An enum that a migration rebuilds under a new type (ADR 0047 Decision 4). */

@@ -1447,7 +1447,7 @@ export const lowerMigration = (
     // ADR 0028 Decision 4: PostgreSQL carries enum renames into every dependent, so the rest of
     // the plan reads the before model as renamed. Phase 2d runs before anything that names them.
     const carried = enumRenames(migration.procedures);
-    const carries = carried.enums.size > 0 || carried.values.size > 0;
+    const carries = carried.enums.size > 0 || carried.moves.size > 0 || carried.values.size > 0;
     const before = applyRenames(original, { ...carried, tables: new Map() });
     const procedures = carries
       ? carriedProcedures(migration.procedures, before, after)
@@ -1469,7 +1469,7 @@ export const lowerMigration = (
       ...(original.namespaces ?? []).map((namespace) => namespace.name),
     ]);
     const types = yield* typeOperations(procedures, allNamespaces);
-    const typeAlter = yield* typeAlterations(procedures, before);
+    const typeAlter = yield* typeAlterations(procedures, before, migration.typeChanges);
     if (typeAlter.diagnostics.length) {
       return yield* fail(typeAlter.diagnostics);
     }

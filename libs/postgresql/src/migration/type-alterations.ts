@@ -14,6 +14,7 @@ import type {
   MigrationProcedure,
   SchemaValue,
   TableAlteration,
+  TypeChangeAnswer,
 } from "@uncutsql/core";
 
 import type { AlterTypeAction, AlterTypeSet } from "../codecs/create-type.ts";
@@ -24,7 +25,7 @@ import { relationIdentity } from "../model/identity.ts";
 import { ofTypeOf } from "../model/typed-tables.ts";
 import type { TypeAttribute } from "../model/types.ts";
 import { attributesOf, attributeSyntax, ownerKey, ownerOf } from "../model/types.ts";
-import { label, resolvedIdentity } from "./names.ts";
+import { label, resolvedIdentity, resolvedTableKey } from "./names.ts";
 import type { MigrationDiagnostic, MigrationOperation } from "./plan.ts";
 
 type Altered = Extract<MigrationProcedure, { readonly _tag: "AlterType" | "RenameType" }>;
@@ -141,10 +142,12 @@ const alterationOf = (
         definition: yield* baseStatement(after, target),
       });
     } else if (after.kind === "composite") {
-      const changes = yield* attributeActions(before, after, schema);
+      const changes = yield* attributeActions(before, after, schema, procedure.attributeRenames);
       if ("refusal" in changes) {
         return { alter: [], refusal: changes.refusal, rename: [] };
       }
+      // One `RENAME ATTRIBUTE` per statement, before the actions that name the attributes after it.
+      alter.push(...changes.renames);
       if (changes.actions.length > 0) {
         alter.push({
           _tag: "AlterType",
@@ -206,13 +209,22 @@ const attributeActions = (
   before: DatabaseType,
   after: DatabaseType,
   schema: DatabaseSchema,
+  renamed: ReadonlyMap<string, string> = new Map(),
 ): Effect.Effect<
-  | { readonly actions: readonly AlterTypeAction[] }
+  | {
+      readonly actions: readonly AlterTypeAction[];
+      readonly renames: readonly MigrationOperation[];
+    }
   | { readonly refusal: { readonly message: string; readonly property: string } },
   EncodeError
 > =>
   Effect.gen(function* () {
-    const [was, will] = [attributesOf(before), attributesOf(after)];
+    // The reviewer's renames first: the rest reads the attributes under their new names.
+    const was = attributesOf(before).map((item) => ({
+      ...item,
+      name: renamed.get(item.name) ?? item.name,
+    }));
+    const will = attributesOf(after);
     const name = label(before.identity);
     const refusal = (property: string, reason: string) => ({
       refusal: {
@@ -241,6 +253,11 @@ const attributeActions = (
     const holder = schema.tables
       .flatMap((table) => table.columns.map((column) => ({ column, table })))
       .find(({ column }) => typeContains(types, column.dataType, key));
+    const target = resolvedIdentity(after.identity);
+    const renames = [...renamed].map(([attribute, to]): MigrationOperation => ({
+      _tag: "AlterType",
+      statement: { _tag: "AlterTypeRenameAttribute", attribute, target: to, ...target, ...cascade },
+    }));
     const actions: AlterTypeAction[] = [];
     for (const old of was) {
       if (!will.some((item) => item.name === old.name)) {
@@ -277,8 +294,54 @@ const attributeActions = (
         ...cascade,
       });
     }
-    return { actions };
+    return { actions, renames };
   });
+
+/**
+ * A dropped attribute converts the columns that hold the type without a column change to guard or
+ * to carry, so the answers that need one are refused: only `accept_loss` is written (ADR 0057
+ * Decision 6.3).
+ */
+const droppedAttributeDiagnostics = (
+  procedure: Altered,
+  before: DatabaseSchema,
+  typeChanges: readonly TypeChangeAnswer[],
+): readonly MigrationDiagnostic[] => {
+  if (procedure.after.kind !== "composite" || typeChanges.length === 0) {
+    return [];
+  }
+  const renamed = procedure.attributeRenames;
+  const kept = new Set(attributesOf(procedure.after).map((item) => item.name));
+  const dropped = attributesOf(procedure.before).filter(
+    (item) => !kept.has(renamed?.get(item.name) ?? item.name),
+  );
+  if (dropped.length === 0) {
+    return [];
+  }
+  const key = tableKey(procedure.before.identity);
+  const types = new Map((before.types ?? []).map((item) => [tableKey(item.identity), item]));
+  return before.tables.flatMap((table) =>
+    table.columns.flatMap((column): readonly MigrationDiagnostic[] => {
+      const answer = typeChanges.find(
+        (item) =>
+          item.column === column.name &&
+          resolvedTableKey(item.table) === resolvedTableKey(table.identity),
+      );
+      return answer !== undefined &&
+        (answer.loss === "guard" || answer.migrate === true) &&
+        typeContains(types, column.dataType, key)
+        ? [
+            {
+              code: "UnsupportedTypeChange",
+              column: column.name,
+              message: `Dropping ${dropped.map((item) => item.name).join(", ")} of type ${label(procedure.before.identity)} converts column ${label(table.identity)}.${column.name}, and no guard or data migration can check or carry it; answer accept_loss`,
+              table: resolvedIdentity(table.identity),
+            },
+          ]
+        : [];
+    }),
+  );
+};
 
 /**
  * The operations of the `AlterType` and `RenameType` procedures: the ones sorted by type key, each
@@ -287,6 +350,7 @@ const attributeActions = (
 export const typeAlterations = (
   procedures: readonly MigrationProcedure[],
   before: DatabaseSchema,
+  typeChanges: readonly TypeChangeAnswer[] = [],
 ): Effect.Effect<TypeAlterations, EncodeError> =>
   Effect.gen(function* () {
     const alter: MigrationOperation[] = [];
@@ -304,6 +368,7 @@ export const typeAlterations = (
           table: resolvedIdentity(procedure.before.identity),
         });
       }
+      diagnostics.push(...droppedAttributeDiagnostics(procedure, before, typeChanges));
       alter.push(...result.alter);
       rename.push(...result.rename);
     }
@@ -421,6 +486,9 @@ export const withoutTypedColumns = (
             return found.attributes.has(change.column.name) ? [] : [change];
           case "ColumnOrderChanged":
             return [];
+          // The type's `RENAME ATTRIBUTE … CASCADE` renames the column (`ALTER TABLE` refuses it).
+          case "ColumnRenamed":
+            return found.attributes.has(change.before.name) ? [] : [change];
           case "ColumnChanged": {
             if (!found.attributes.has(change.after.name)) {
               return [change];

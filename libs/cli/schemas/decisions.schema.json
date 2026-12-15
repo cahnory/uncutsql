@@ -24,8 +24,12 @@
       "type": "array",
       "items": {
         "oneOf": [
-          { "$ref": "#/definitions/decision" },
-          { "$ref": "#/definitions/typeChangeDecision" }
+          {
+            "$ref": "#/definitions/decision"
+          },
+          {
+            "$ref": "#/definitions/typeChangeDecision"
+          }
         ]
       }
     }
@@ -240,31 +244,41 @@
         "resolution": {
           "type": "object",
           "description": "Review this action before migration generation. Pending decisions cannot be applied."
+        },
+        "type": {
+          "$ref": "#/definitions/identity",
+          "description": "A removed type of the model's type list (composite, range, base or shell), or the kept composite type whose attribute was removed."
+        },
+        "attribute": {
+          "type": "string",
+          "description": "The removed attribute of a kept composite type. Omitted when the type itself is removed."
         }
       },
       "required": ["id", "question", "candidates", "resolution"],
       "additionalProperties": false,
       "if": {
-        "required": ["enum"],
+        "required": ["type"],
         "properties": {
-          "enum": {}
+          "type": {}
         }
       },
       "then": {
         "properties": {
           "table": false,
-          "column": false
+          "column": false,
+          "enum": false,
+          "value": false
         },
         "if": {
-          "required": ["value"],
+          "required": ["attribute"],
           "properties": {
-            "value": {}
+            "attribute": {}
           }
         },
         "then": {
           "properties": {
             "resolution": {
-              "$ref": "#/definitions/enumValueResolution"
+              "$ref": "#/definitions/enumResolution"
             }
           }
         },
@@ -281,30 +295,73 @@
         }
       },
       "else": {
-        "required": ["table"],
         "properties": {
-          "value": false,
-          "table": {}
+          "attribute": false
         },
         "if": {
+          "required": ["enum"],
           "properties": {
-            "candidates": {
-              "type": "array",
-              "minItems": 1
-            }
+            "enum": {}
           }
         },
         "then": {
           "properties": {
-            "resolution": {
-              "$ref": "#/definitions/renameOrDropResolution"
+            "table": false,
+            "column": false,
+            "type": false
+          },
+          "if": {
+            "required": ["value"],
+            "properties": {
+              "value": {}
+            }
+          },
+          "then": {
+            "properties": {
+              "resolution": {
+                "$ref": "#/definitions/enumValueResolution"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "candidates": {
+                "type": "array",
+                "minItems": 1
+              },
+              "resolution": {
+                "$ref": "#/definitions/enumResolution"
+              }
             }
           }
         },
         "else": {
+          "required": ["table"],
           "properties": {
-            "resolution": {
-              "$ref": "#/definitions/dropResolution"
+            "value": false,
+            "table": {},
+            "type": false
+          },
+          "if": {
+            "properties": {
+              "candidates": {
+                "type": "array",
+                "minItems": 1
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "resolution": {
+                "$ref": "#/definitions/renameOrDropResolution"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "resolution": {
+                "$ref": "#/definitions/dropResolution"
+              }
             }
           }
         }
@@ -313,31 +370,51 @@
     "typeChangeDecision": {
       "type": "object",
       "properties": {
-        "id": { "type": "string" },
-        "table": { "$ref": "#/definitions/identity" },
-        "column": { "type": "string" },
-        "kind": { "enum": ["type_change_loss", "type_change_failure"] },
-        "question": { "type": "string" },
-        "resolution": { "type": "object" }
+        "id": {
+          "type": "string"
+        },
+        "table": {
+          "$ref": "#/definitions/identity"
+        },
+        "column": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": ["type_change_loss", "type_change_failure"]
+        },
+        "question": {
+          "type": "string"
+        },
+        "resolution": {
+          "type": "object"
+        }
       },
       "required": ["id", "table", "column", "kind", "question", "resolution"],
       "additionalProperties": false,
       "if": {
         "properties": {
-          "kind": { "const": "type_change_loss" }
+          "kind": {
+            "const": "type_change_loss"
+          }
         }
       },
       "then": {
         "properties": {
-          "resolution": { "$ref": "#/definitions/typeChangeLossResolution" }
+          "resolution": {
+            "$ref": "#/definitions/typeChangeLossResolution"
+          }
         }
       },
       "else": {
         "properties": {
           "resolution": {
             "oneOf": [
-              { "$ref": "#/definitions/typeChangeFailureResolution" },
-              { "$ref": "#/definitions/typeChangeFallbackResolution" }
+              {
+                "$ref": "#/definitions/typeChangeFailureResolution"
+              },
+              {
+                "$ref": "#/definitions/typeChangeFallbackResolution"
+              }
             ]
           }
         }
@@ -346,7 +423,9 @@
     "typeChangeLossResolution": {
       "type": "object",
       "properties": {
-        "action": { "enum": ["pending", "accept_loss", "guard", "migrate"] }
+        "action": {
+          "enum": ["pending", "accept_loss", "guard", "migrate"]
+        }
       },
       "required": ["action"],
       "additionalProperties": false
@@ -354,7 +433,9 @@
     "typeChangeFailureResolution": {
       "type": "object",
       "properties": {
-        "action": { "enum": ["pending", "accept_failure", "migrate"] }
+        "action": {
+          "enum": ["pending", "accept_failure", "migrate"]
+        }
       },
       "required": ["action"],
       "additionalProperties": false
@@ -365,7 +446,9 @@
         "fallback": {
           "type": "object",
           "properties": {
-            "literal": { "$ref": "#/definitions/value" }
+            "literal": {
+              "$ref": "#/definitions/value"
+            }
           },
           "required": ["literal"],
           "additionalProperties": false
@@ -523,11 +606,11 @@
         "action": {
           "type": "string",
           "enum": ["pending", "drop", "rename"],
-          "description": "drop removes the type or the value; dialects may refuse a removed value. rename keeps it under the selected target."
+          "description": "drop removes the type, attribute or value; dialects may refuse a removed value. rename keeps it under the selected target."
         },
         "target": {
           "type": "string",
-          "description": "An added type name or value from candidates. Required only for rename."
+          "description": "An added type name, attribute or value from candidates. Required only for rename."
         }
       },
       "required": ["action"],

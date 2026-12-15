@@ -2,13 +2,14 @@ import { Data } from "effect";
 import type { Effect } from "effect";
 
 import type { DataFlow, StatementFlow } from "./data-flow.ts";
-import type { DiffDiagnostic, EnumRenames } from "./diff.ts";
+import type { AttributeRenames, DiffDiagnostic, EnumRenames } from "./diff.ts";
 import type { DatabaseMigration } from "./migration.ts";
 import type {
   DatabaseColumn,
   DatabaseExternals,
   DatabaseSchema,
   DatabaseTable,
+  DatabaseType,
   SchemaValue,
   TableIdentity,
 } from "./model.ts";
@@ -131,9 +132,13 @@ interface TypeChangeSide {
 
 export interface TypeChange {
   readonly after: TypeChangeSide;
+  /** Accepted attribute renames of composite types (ADR 0057 Decision 6.2). Absent means none. */
+  readonly attributeRenames?: AttributeRenames;
   readonly before: TypeChangeSide;
   /** Accepted enum and label renames before this conversion. Absent means no rename. */
   readonly enumRenames?: EnumRenames;
+  /** Accepted renames of types of the `types` list, key before → identity after. */
+  readonly typeRenames?: ReadonlyMap<string, TableIdentity>;
 }
 
 /** Pure, synchronous operations that describe the dialect's value conversion. */
@@ -146,6 +151,18 @@ export interface TypeChangeSupport {
    */
   readonly conversionKind: (change: TypeChange) => "explicit" | "implicit";
   readonly displayTypes: (change: TypeChange) => { source: string; target: string };
+  /**
+   * The attribute names of a composite type, in order; undefined for any other type. Core never
+   * reads a type's `definition`; it asks the attribute-rename question from these (ADR 0057
+   * Decision 6.2).
+   */
+  readonly typeAttributes?: (type: DatabaseType) => readonly string[] | undefined;
+  /** Whether the column holds a value of the type, directly or inside another type. */
+  readonly usesType?: (
+    column: DatabaseColumn,
+    type: DatabaseType,
+    schema: DatabaseSchema,
+  ) => boolean;
   /** Returns undefined when the literal fits, or the reason it is refused. */
   readonly validateFallback: (change: TypeChange, literal: TypeChangeLiteral) => string | undefined;
 }

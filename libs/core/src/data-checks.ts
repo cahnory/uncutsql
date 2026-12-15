@@ -29,7 +29,7 @@ import type {
   StructureStep,
   ValueExpression,
 } from "./data-flow.ts";
-import type { MigrationDecision } from "./decisions.ts";
+import type { MigrationDecision, TypeMigrationDecision } from "./decisions.ts";
 import type { Dialect, TypeChange, TypeChangeSupport } from "./dialect.ts";
 import type { DiffDiagnostic } from "./diff.ts";
 import { schemaValueEqual, tableKey } from "./model.ts";
@@ -166,19 +166,24 @@ const tableAnswers = (answers: DataChecksInput["answers"]) =>
   answers.filter((answer): answer is LossAnswer => "table" in answer);
 
 const uncheckedMigrations = (answers: DataChecksInput["answers"]) =>
-  answers.filter(isMigrate).map((answer): DiffDiagnostic => {
-    const table = "enum" in answer ? answer.enum : answer.table;
-    const column = "enum" in answer ? undefined : answer.column;
-    const subject =
-      "enum" in answer ? `${label(table)} value '${answer.value}'` : label(table, column);
-    return {
-      code: "StructuralLossUnchecked",
-      ...(column === undefined ? {} : { column }),
-      message: `${subject} is answered migrate, but this dialect cannot check that its data is carried`,
-      side: "after",
-      table,
-    };
-  });
+  answers
+    .filter(
+      (answer): answer is Exclude<(typeof answers)[number], TypeMigrationDecision> =>
+        !("type" in answer) && isMigrate(answer),
+    )
+    .map((answer): DiffDiagnostic => {
+      const table = "enum" in answer ? answer.enum : answer.table;
+      const column = "enum" in answer ? undefined : answer.column;
+      const subject =
+        "enum" in answer ? `${label(table)} value '${answer.value}'` : label(table, column);
+      return {
+        code: "StructuralLossUnchecked",
+        ...(column === undefined ? {} : { column }),
+        message: `${subject} is answered migrate, but this dialect cannot check that its data is carried`,
+        side: "after",
+        table,
+      };
+    });
 
 /** What names refer to after the steps in `earlier`, which the caller grows while it walks. */
 const startingNames = (
@@ -224,7 +229,12 @@ export const invertRenameDecisions = (
   decisions: readonly MigrationDecision[],
 ): readonly MigrationDecision[] =>
   decisions.flatMap((decision) => {
-    if ("enum" in decision || "kind" in decision || decision.resolution.action !== "rename") {
+    if (
+      "enum" in decision ||
+      "type" in decision ||
+      "kind" in decision ||
+      decision.resolution.action !== "rename"
+    ) {
       return [];
     }
     const { column, resolution, table } = decision;

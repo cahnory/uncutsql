@@ -266,9 +266,22 @@ Enum types have questions too:
 
 Their answers are `drop` or `rename`, and `migrate` for a value; `drop_if_empty` does not apply.
 
+PostgreSQL composite, range, base and shell types have questions too, in entries with a `type` (the
+type's identity before the migration) and, for an attribute, an `attribute`:
+
+- a removed type, when its schema has added types of the same kind: drop it, or rename it to one of
+  them (`ALTER TYPE … RENAME TO`);
+- a removed attribute of a kept composite type, when attributes were added too: drop it, or rename
+  it to one of the added attributes (`ALTER TYPE … RENAME ATTRIBUTE`).
+
+Their answers are `drop` or `rename`; `migrate` and `drop_if_empty` do not apply, because a type
+holds no rows. Dropping an attribute of a type that a column uses also asks the `type_change_loss`
+question of that column (see [Column type changes](#column-type-changes)); only `accept_loss` is
+written for it, because no guard can check a dropped attribute.
+
 **Interactively.** `uncutsql generate --interactive` asks each question in the terminal (arrow
-keys and Enter). Choosing a table or enum rename can lead to questions about its columns or
-values.
+keys and Enter). Choosing a table, enum or type rename can lead to questions about its columns, values or
+attributes.
 
 **With a decision file.** Better when someone else reviews the change:
 
@@ -278,8 +291,9 @@ uncutsql generate --write-decisions    # write the questions to uncutsql.decisio
 uncutsql generate                      # reads the answers and writes the migration
 ```
 
-After answering a table or enum rename, run `uncutsql generate --merge-decisions`: it keeps your
-answers and adds the questions about the renamed table's columns or the renamed type's values.
+After answering a table, enum or type rename, run `uncutsql generate --merge-decisions`: it keeps your
+answers and adds the questions about the renamed table's columns or the renamed type's values or
+attributes.
 Run it again whenever you change the schema during the review. `--rewrite-decisions` starts over with every question
 pending. All three flags accept a file path, and `--decisions <file>` reads answers from a
 specific file.

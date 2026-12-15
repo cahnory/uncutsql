@@ -6,15 +6,23 @@ import { test } from "node:test";
 
 import { Effect, Result } from "effect";
 
+import { prepareMigrationDecisions } from "@uncutsql/core";
+
+import { dialect } from "../src/index.ts";
 import { lowerMigration } from "../src/migration/lower.ts";
 import { MigrationPlanError } from "../src/migration/plan.ts";
-import { modelOf, script, upMigration } from "./workflow.ts";
+import type { Resolutions } from "./workflow.ts";
+import { downMigration, modelOf, script, upMigration } from "./workflow.ts";
 
 /** The statements of the up migration, without the transaction. */
-const statements = (beforeSql: string, afterSql: string): readonly string[] => {
+const statements = (
+  beforeSql: string,
+  afterSql: string,
+  resolutions?: Resolutions,
+): readonly string[] => {
   const before = modelOf(beforeSql);
   const after = modelOf(afterSql);
-  return Effect.runSync(script(upMigration(before, after), before, after))
+  return Effect.runSync(script(upMigration(before, after, resolutions), before, after))
     .split("\n")
     .filter((line) => !line.startsWith("--") && line !== "BEGIN;" && line !== "COMMIT;");
 };
@@ -224,5 +232,102 @@ test("a type that moves to another schema is written with ALTER TYPE … SET SCH
       "CREATE SCHEMA a; CREATE SCHEMA b; CREATE TYPE b.q AS (x integer)",
     ),
     ["ALTER TYPE a.pt RENAME TO q;", "ALTER TYPE a.q SET SCHEMA b;"],
+  );
+});
+
+test("a type rename is written with ALTER TYPE … RENAME TO and its columns follow", () => {
+  assert.deepEqual(
+    statements(
+      "CREATE TYPE pt AS (x integer); CREATE TABLE t (p pt, q pt[])",
+      "CREATE TYPE vec AS (x integer); CREATE TABLE t (p vec, q vec[])",
+      { "public.pt": { action: "rename", target: "vec" } },
+    ),
+    ["ALTER TYPE public.pt RENAME TO vec;"],
+  );
+  // A typed table follows the rename of its type.
+  assert.deepEqual(
+    statements(
+      "CREATE TYPE pt AS (x integer); CREATE TABLE t OF pt",
+      "CREATE TYPE vec AS (x integer); CREATE TABLE t OF vec",
+      { "public.pt": { action: "rename", target: "vec" } },
+    ),
+    ["ALTER TYPE public.pt RENAME TO vec;"],
+  );
+});
+
+test("an answered attribute rename is RENAME ATTRIBUTE, CASCADE with typed tables, and down undoes it", () => {
+  const resolutions: Resolutions = { "public.pt.label": { action: "rename", target: "name" } };
+  assert.deepEqual(
+    statements(
+      "CREATE TYPE pt AS (x integer, label text); CREATE TABLE t (p pt)",
+      "CREATE TYPE pt AS (x integer, name text); CREATE TABLE t (p pt)",
+      resolutions,
+    ),
+    ["ALTER TYPE public.pt RENAME ATTRIBUTE label TO name;"],
+  );
+  const [beforeSql, afterSql] = [
+    "CREATE TYPE pt AS (x integer, label text); CREATE TABLE t OF pt",
+    "CREATE TYPE pt AS (x integer, name text, y integer); CREATE TABLE t OF pt",
+  ];
+  // A typed table's column is asked about too, and follows the type's answer.
+  const typed: Resolutions = { ...resolutions, "public.t.label": resolutions["public.pt.label"]! };
+  assert.deepEqual(statements(beforeSql, afterSql, typed), [
+    "ALTER TYPE public.pt RENAME ATTRIBUTE label TO name CASCADE;",
+    "ALTER TYPE public.pt ADD ATTRIBUTE y INTEGER CASCADE;",
+  ]);
+  const [before, after] = [modelOf(beforeSql), modelOf(afterSql)];
+  const down = downMigration(upMigration(before, after, typed));
+  assert.ok(typeof down !== "string");
+  assert.deepEqual(
+    Effect.runSync(script(down, after, before))
+      .split("\n")
+      .filter((line) => line.startsWith("ALTER TYPE")),
+    [
+      "ALTER TYPE public.pt RENAME ATTRIBUTE name TO label CASCADE;",
+      "ALTER TYPE public.pt DROP ATTRIBUTE y CASCADE;",
+    ],
+  );
+});
+
+test("dropping an attribute of a type a column uses asks the loss question; only accept_loss is written", () => {
+  const [beforeSql, afterSql] = [
+    "CREATE TYPE pt AS (x integer, label text); CREATE TABLE t (p pt)",
+    "CREATE TYPE pt AS (x integer); CREATE TABLE t (p pt)",
+  ];
+  const [before, after] = [modelOf(beforeSql), modelOf(afterSql)];
+  const asked = Effect.runSync(prepareMigrationDecisions(before, after, dialect.typeChange));
+  assert.deepEqual(
+    asked.decisions.map((item) => ("kind" in item ? item.kind : "other")),
+    ["type_change_loss"],
+  );
+  const loss = asked.decisions[0]!;
+  assert.match(
+    loss.question,
+    /converting public\.t\.p from public\.pt to public\.pt without pt\.label\?$/,
+  );
+  assert.deepEqual(
+    statements(beforeSql, afterSql, { "type_change_loss:public.t.p": { action: "accept_loss" } }),
+    ["ALTER TYPE public.pt DROP ATTRIBUTE label;"],
+  );
+  // A guard cannot check a dropped attribute, and nothing carries it: both are refused.
+  const guarded = upMigration(before, after, {
+    "type_change_loss:public.t.p": { action: "guard" },
+  });
+  const result = Effect.runSync(Effect.result(lowerMigration(guarded, before, after)));
+  assert.ok(Result.isFailure(result) && result.failure instanceof MigrationPlanError);
+  assert.deepEqual(
+    result.failure.diagnostics.map(({ code }) => code),
+    ["UnsupportedTypeChange"],
+  );
+  // The other rows of the type, and a type no column holds, ask nothing.
+  assert.deepEqual(
+    Effect.runSync(
+      prepareMigrationDecisions(
+        modelOf("CREATE TYPE pt AS (x integer, label text)"),
+        modelOf("CREATE TYPE pt AS (x integer)"),
+        dialect.typeChange,
+      ),
+    ).decisions,
+    [],
   );
 });

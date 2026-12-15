@@ -68,6 +68,35 @@ export const typeContains = (
     : false;
 };
 
+/**
+ * The composite types whose values a column of `value`'s type holds: the type itself, an array of
+ * it, and the composite types of its attributes and of a range's subtype, by key.
+ */
+export const heldComposites = (
+  types: ReadonlyMap<string, DatabaseType>,
+  value: unknown,
+  seen: Map<string, DatabaseType> = new Map(),
+): ReadonlyMap<string, DatabaseType> => {
+  if (!isRecord(value) || !isUserDataType(value)) {
+    return seen;
+  }
+  const own = tableKey(relationIdentity(value.schema, value.name));
+  if (seen.has(own)) {
+    return seen;
+  }
+  const type = types.get(own) ?? rangeOfMultirange(types.values(), own);
+  if (type?.kind === "composite") {
+    seen.set(own, type);
+    for (const attribute of attributesOf(type)) {
+      heldComposites(types, attribute.type, seen);
+    }
+  } else if (type?.kind === "range") {
+    seen.set(own, type);
+    heldComposites(types, type.definition[subtypeKey], seen);
+  }
+  return seen;
+};
+
 /** The columns, as `table.column`, that hold a value of the type `key`, in the structure as it is. */
 export const columnsHolding = (
   state: TypeStructure,

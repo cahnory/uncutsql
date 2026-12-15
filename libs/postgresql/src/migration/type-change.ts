@@ -1,12 +1,14 @@
 import { Effect } from "effect";
 
 import type { EncodeError } from "@uncutsql/codec";
-import { schemaValueEqual } from "@uncutsql/core";
+import { schemaValueEqual, tableKey } from "@uncutsql/core";
 import type {
   DatabaseColumn,
   DatabaseMigration,
   DatabaseSchema,
   DatabaseTable,
+  DatabaseType,
+  SchemaValue,
   TypeChange,
   TypeChangeClassification,
   TypeChangeLiteral,
@@ -17,10 +19,14 @@ import type { Expression } from "../codecs/expression/types.ts";
 import { typeName } from "../codecs/type-name.ts";
 import { quotedIdentifier } from "../lexer/identifier.ts";
 import { encodeStandardString } from "../lexer/strings.ts";
+import { heldComposites, typeContains } from "../model/alter-types.ts";
 import { isEnumDataType, dataTypeLabel as typeLabel } from "../model/data-type.ts";
 import type { DataType, EnumDataType } from "../model/data-type.ts";
+import { renameReferences } from "../model/enum-renames.ts";
+import type { TypeTarget } from "../model/enum-renames.ts";
 import { canonicalDecimal } from "../model/functions.ts";
 import { integerLimits } from "../model/sequences.ts";
+import { attributesOf } from "../model/types.ts";
 import {
   castable,
   enumRetype,
@@ -1569,18 +1575,81 @@ const validateFallback = (change: TypeChange, literal: TypeChangeLiteral): strin
   return undefined;
 };
 
+const typesOf = (schema: DatabaseSchema): ReadonlyMap<string, DatabaseType> =>
+  new Map((schema.types ?? []).map((item) => [tableKey(item.identity), item] as const));
+
+/** The column's declared type as the accepted type renames leave it: PostgreSQL follows a rename. */
+const renamedDataType = ({ before, typeRenames }: TypeChange): SchemaValue => {
+  if (!typeRenames?.size) {
+    return before.column.dataType;
+  }
+  const moves = new Map(
+    [...typeRenames].map(([key, identity]): [string, TypeTarget] => [
+      key,
+      {
+        name: identity.name,
+        ...(identity.schema === undefined ? {} : { schema: identity.schema }),
+      },
+    ]),
+  );
+  return renameReferences(before.column.dataType, moves) as SchemaValue;
+};
+
+/**
+ * The attributes, as `type.attribute`, that a composite type held by the column loses: a dropped
+ * attribute converts the stored values without the dropped part (ADR 0057 Decision 6.3). An
+ * attribute the reviewer renamed is kept.
+ */
+const lostAttributes = (change: TypeChange): readonly string[] => {
+  if (!change.before.schema.types?.length) {
+    return [];
+  }
+  const after = typesOf(change.after.schema);
+  return [...heldComposites(typesOf(change.before.schema), change.before.column.dataType)].flatMap(
+    ([key, type]) => {
+      const target = change.typeRenames?.get(key);
+      const next = after.get(target === undefined ? key : tableKey(target));
+      if (type.kind !== "composite" || next === undefined) {
+        return [];
+      }
+      const renames = change.attributeRenames?.get(key);
+      const kept = new Set(attributesOf(next).map((item) => item.name));
+      return attributesOf(type)
+        .filter((item) => !kept.has(renames?.get(item.name) ?? item.name))
+        .map((item) => `${type.name}.${item.name}`);
+    },
+  );
+};
+
+const sameType = (change: TypeChange): boolean =>
+  schemaValueEqual(renamedDataType(change), change.after.column.dataType);
+
 export const typeChange: TypeChangeSupport = {
-  // An unchanged declared type never converts stored values in PostgreSQL.
+  // An unchanged declared type never converts stored values in PostgreSQL, unless a composite type
+  // it holds loses an attribute.
   classify: (change) =>
-    schemaValueEqual(change.before.column.dataType, change.after.column.dataType)
-      ? undefined
+    sameType(change)
+      ? lostAttributes(change).length > 0
+        ? "may_lose"
+        : undefined
       : typeConversion(change)?.classification,
   // `typeChangeAction` writes `USING` exactly when the conversion is not an assignment one.
   conversionKind: (change) =>
     typeConversion(change)?.assignment === false ? "explicit" : "implicit",
-  displayTypes: ({ after, before }) => ({
-    source: typeLabel(typeOf(before.column)),
-    target: typeLabel(typeOf(after.column)),
-  }),
+  displayTypes: (change) => {
+    const { after, before } = change;
+    const lost = sameType(change) ? lostAttributes(change) : [];
+    return {
+      source: typeLabel(typeOf(before.column)),
+      target:
+        lost.length > 0
+          ? `${typeLabel(typeOf(after.column))} without ${lost.join(", ")}`
+          : typeLabel(typeOf(after.column)),
+    };
+  },
+  typeAttributes: (type) =>
+    type.kind === "composite" ? attributesOf(type).map((item) => item.name) : undefined,
+  usesType: (column, type, schema) =>
+    typeContains(typesOf(schema), column.dataType, tableKey(type.identity)),
   validateFallback,
 };

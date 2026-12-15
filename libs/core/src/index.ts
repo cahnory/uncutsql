@@ -48,6 +48,7 @@ export {
   validateDatabase,
 } from "./diff.ts";
 export type {
+  AttributeRenames,
   CollationChange,
   ColumnPair,
   CommentChange,
@@ -197,6 +198,7 @@ export type {
   MigrationDecisions,
   TableMigrationDecision,
   TypeChangeDecision,
+  TypeMigrationDecision,
 } from "./decisions.ts";
 export {
   completionCandidates,

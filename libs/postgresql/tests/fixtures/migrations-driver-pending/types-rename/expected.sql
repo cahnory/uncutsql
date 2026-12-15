@@ -1,0 +1,3 @@
+BEGIN;
+ALTER TYPE public.pt RENAME TO vec2;
+COMMIT;

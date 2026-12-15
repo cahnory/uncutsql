@@ -253,8 +253,13 @@ const diffObjects = <T extends ObjectEntry>(
   return { added, changed, removed };
 };
 
+/** Renamed attributes of composite types, per type key before the rename: before → after. */
+export type AttributeRenames = ReadonlyMap<string, ReadonlyMap<string, string>>;
+
 /** Type, domain and collation renames of a migration, keyed by the key before the rename. */
 export interface ObjectRenames {
+  /** Per type (key before), each renamed attribute before and after (ADR 0057 Decision 6.2). */
+  readonly attributes?: AttributeRenames;
   readonly collations?: ReadonlyMap<string, TableIdentity>;
   readonly domains?: ReadonlyMap<string, TableIdentity>;
   readonly types?: ReadonlyMap<string, TableIdentity>;
@@ -276,12 +281,40 @@ export const diffTypeObjects = (
   return [
     ...removed.map((item): TypeObjectChange => ({ _tag: "TypeRemoved", type: item })),
     ...added.map((item): TypeObjectChange => ({ _tag: "TypeAdded", type: item })),
-    ...changed.map(([old, item, moved]): TypeObjectChange => ({
-      _tag: moved ? "TypeRenamed" : "TypeChanged",
-      after: item,
-      before: old,
-    })),
+    ...changed.map(([old, item, moved]): TypeObjectChange => {
+      const attributes = renames.attributes?.get(tableKey(old.identity));
+      return {
+        _tag: moved ? "TypeRenamed" : "TypeChanged",
+        after: item,
+        before: old,
+        ...(attributes?.size ? { attributeRenames: attributes } : {}),
+      };
+    }),
   ];
+};
+
+/** The type and attribute renames that undo those of `changes`; undefined when there are none. */
+export const invertedTypeRenames = (
+  changes: readonly TypeObjectChange[],
+): Pick<EnumRenames, "attributes" | "types"> | undefined => {
+  const types = new Map<string, TableIdentity>();
+  const attributes = new Map<string, ReadonlyMap<string, string>>();
+  for (const change of changes) {
+    if (change._tag !== "TypeChanged" && change._tag !== "TypeRenamed") {
+      continue;
+    }
+    const key = tableKey(change.after.identity);
+    if (key !== tableKey(change.before.identity)) {
+      types.set(key, change.before.identity);
+    }
+    if (change.attributeRenames?.size) {
+      attributes.set(
+        key,
+        new Map([...change.attributeRenames].map(([from, to]) => [to, from] as const)),
+      );
+    }
+  }
+  return types.size || attributes.size ? { attributes, types } : undefined;
 };
 
 /** Domain changes, paired by `tableKey`. */
@@ -334,6 +367,8 @@ export type TypeObjectChange =
   | {
       readonly _tag: "TypeChanged" | "TypeRenamed";
       readonly after: DatabaseType;
+      /** Attributes the reviewer renamed, before → after; other differences are additions and drops. */
+      readonly attributeRenames?: ReadonlyMap<string, string>;
       readonly before: DatabaseType;
     };
 
@@ -1146,7 +1181,11 @@ export const diffTriggers = (
 
 /** The enum and value renames of a migration, keyed by the enum's key before the rename. */
 export interface EnumRenames {
+  /** Per composite type (key before), each renamed attribute before and after. */
+  readonly attributes?: AttributeRenames;
   readonly enums: ReadonlyMap<string, TableIdentity>;
+  /** Types of the `types` list renamed (key before → identity after). */
+  readonly types?: ReadonlyMap<string, TableIdentity>;
   /** Per enum, each renamed label before and after. */
   readonly values: ReadonlyMap<string, ReadonlyMap<string, string>>;
 }

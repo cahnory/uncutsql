@@ -513,6 +513,24 @@ identity before the migration. Enum answers are `drop` or `rename`, plus `migrat
   consumers of `MigrationDecision` must narrow the union (`"enum" in decision`) before reading
   `table` or `column`.
 
+`TypeMigrationDecision` (`type`, `attribute?`; [ADR 0057](../../docs/adr/0057-postgresql-types-and-expressions.md)
+Decisions 6.2 and 6.3) covers the `types` list. Ids are `["type", key]` and `["type", key, attribute]`
+(`["type", source, target, attribute]` under a renamed type); answers are `drop` or `rename`.
+
+- A removed type is asked about only when the schema has added types of its kind (the candidates).
+  The answer feeds `ObjectRenames.types`, so `diffTypeObjects` reports `TypeRenamed` and
+  `RenameType` is planned; resolution recomputes the type changes with the accepted renames.
+- A removed attribute of a kept or renamed composite type is asked about only when attributes were
+  added too. Core gets the names from the optional `TypeChangeSupport.typeAttributes`, and never
+  reads `definition`. Accepted renames reach `diffTypeObjects` (`ObjectRenames.attributes`), the
+  `AlterType` and `RenameType` procedures (`attributeRenames`) and `TypeChange.attributeRenames`
+  and `typeRenames`; down inverts them.
+- A kept type's change makes core classify the columns that `TypeChangeSupport.usesType` says hold
+  it, including tables without changes, so a dropped attribute raises the loss question of a column
+  whose declared type is unchanged. Like enum renames, these questions wait for the type answers.
+- Breaking: `MigrationDecision` gains a member; narrow it with `"type" in decision` before reading
+  `table` or `column`. A dialect without the hooks asks nothing about types.
+
 Table renames become RenameTable procedures. Column renames become ColumnRenamed alterations, including separate dataType/constraints
 change fields. The desired schema remains authoritative: rename decisions do not
 rewrite desired CHECK expressions or foreign-key references. Custom transformations, similarity ranking and automatic approval are not provided.

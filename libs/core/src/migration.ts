@@ -52,6 +52,8 @@ export type MigrationProcedure =
   | {
       readonly _tag: "AlterType" | "RenameType";
       readonly after: DatabaseType;
+      /** Attributes the reviewer renamed, before → after (ADR 0057 Decision 6.2). */
+      readonly attributeRenames?: ReadonlyMap<string, string>;
       readonly before: DatabaseType;
     }
   | { readonly _tag: "CreateDomain" | "DropDomain"; readonly domain: DatabaseDomain }
@@ -163,6 +165,7 @@ export const planDatabaseMigration = (diff: DatabaseDiff): DatabaseMigration => 
           _tag: change._tag === "TypeRenamed" ? "RenameType" : "AlterType",
           after: change.after,
           before: change.before,
+          ...(change.attributeRenames ? { attributeRenames: change.attributeRenames } : {}),
         };
       case "DomainAdded":
       case "DomainRemoved":
@@ -417,6 +420,17 @@ export const planDownMigration = (
         break;
       case "AlterType":
       case "RenameType":
+        procedures.push({
+          ...swap(step),
+          ...(step.attributeRenames
+            ? {
+                attributeRenames: new Map(
+                  [...step.attributeRenames].map(([from, to]) => [to, from] as const),
+                ),
+              }
+            : {}),
+        });
+        break;
       case "AlterDomain":
       case "RenameDomain":
       case "AlterCollation":

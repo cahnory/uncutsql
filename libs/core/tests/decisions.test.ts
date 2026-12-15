@@ -12,7 +12,7 @@ import {
 } from "../src/index.ts";
 import type { DatabaseSchema, MigrationDecision } from "../src/index.ts";
 const onTable = (decision: MigrationDecision) => {
-  assert.ok(!("enum" in decision));
+  assert.ok(!("enum" in decision) && !("type" in decision));
   return decision;
 };
 const model = (names: string[], type = "TEXT"): DatabaseSchema => ({

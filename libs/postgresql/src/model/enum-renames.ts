@@ -5,6 +5,7 @@ import type { DatabaseSchema, TableIdentity } from "@uncutsql/core";
 
 import { isUserDataType } from "./data-type.ts";
 import { mapEnumLiterals } from "./enum-literals.ts";
+import { ofTypeEntry, ofTypeOf } from "./typed-tables.ts";
 
 /** The name and, for a move, the schema a type takes. */
 export interface TypeTarget {
@@ -25,7 +26,10 @@ export interface EnumRenameMaps {
 }
 
 /** `value` with every user type reference renamed, and the same object where nothing changes. */
-const renameReferences = (value: unknown, enums: ReadonlyMap<string, TypeTarget>): unknown => {
+export const renameReferences = (
+  value: unknown,
+  enums: ReadonlyMap<string, TypeTarget>,
+): unknown => {
   if (Array.isArray(value)) {
     const items = value.map((item) => renameReferences(item, enums));
     return items.some((item, at) => item !== value[at]) ? items : value;
@@ -103,5 +107,22 @@ export const renameEnums = (
       ? {}
       : { types: relabeled.types.map((item) => ({ ...item, ...identityOf(item) })) }),
   };
-  return renameReferences(declared, moved) as DatabaseSchema;
+  const renamed = renameReferences(declared, moved) as DatabaseSchema;
+  // A typed table follows the rename of its type (PostgreSQL stores the type by OID).
+  return {
+    ...renamed,
+    tables: renamed.tables.map((table) => {
+      const of = ofTypeOf(table);
+      const target = of === undefined ? undefined : moved.get(tableKey(of));
+      return of === undefined || target === undefined
+        ? table
+        : {
+            ...table,
+            options: {
+              ...table.options,
+              ...ofTypeEntry({ name: target.name, schema: target.schema ?? of.schema }),
+            },
+          };
+    }),
+  };
 };
