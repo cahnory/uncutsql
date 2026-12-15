@@ -11,6 +11,7 @@ import type {
   IsUnion,
   Join,
   KeysText,
+  NonEmptyIfFails,
   Operator,
   OrAbsent,
   OrderColumns,
@@ -668,15 +669,15 @@ type RowResult<
 
 /**
  * An update or a delete whose `where` fixes a key writes at most one row: `Row | null`, or `Row`
- * when `onMissing: "fail"` fails the run rather than give no row.
+ * when `onMissing: "fail"` fails the run rather than give no row (a list is then non-empty).
  */
 type RowsOrRow<DB extends GraphSchema, M, TName extends string, Row> = M extends {
   where: infer W;
 }
   ? FixesKey<DB["tables"][TName]["keys"], W> extends true
     ? Row | (M extends { onMissing: "fail" } ? never : null)
-    : Row[]
-  : Row[];
+    : NonEmptyIfFails<M, Row>
+  : NonEmptyIfFails<M, Row>;
 
 /**
  * Without `select`: the number of rows written. A create of one row gives that row (or null when

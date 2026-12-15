@@ -12,6 +12,8 @@ import { schema } from "./generated/schema.ts";
 type Equal<A, B> =
   (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
 const assertType = <T extends true>(): T => true as T;
+// A tuple written inline is not identical to the same tuple built by a generic alias for Equal.
+type NonEmpty<T> = [T, ...T[]];
 
 const db = database(schema);
 
@@ -467,7 +469,7 @@ const removeOrFail = db.mutation({
   where: { eq: ["id", { param: "id" }] },
 });
 assertType<Equal<ResultOf<typeof removeOrFail>, { id: number }>>();
-// A list stays a list (never empty), a count a count.
+// A list is never empty, a count stays a count.
 const likeSomeOrFail = db.mutation({
   onMissing: "fail",
   select: { likes: "likes" },
@@ -475,7 +477,7 @@ const likeSomeOrFail = db.mutation({
   update: "posts",
   where: { gt: ["likes", { param: "min" }] },
 });
-assertType<Equal<ResultOf<typeof likeSomeOrFail>, { likes: number }[]>>();
+assertType<Equal<ResultOf<typeof likeSomeOrFail>, NonEmpty<{ likes: number }>>>();
 const removeCountOrFail = db.mutation({
   delete: "comments",
   onMissing: "fail",
@@ -495,7 +497,7 @@ assertType<Equal<ResultOf<typeof userOrFail>, { user: { id: number } }>>();
 const usersOrFail = db.query({
   users: { from: "users", onMissing: "fail", select: { id: "id" } },
 });
-assertType<Equal<ResultOf<typeof usersOrFail>, { users: { id: number }[] }>>();
+assertType<Equal<ResultOf<typeof usersOrFail>, { users: NonEmpty<{ id: number }> }>>();
 
 // A table without a key: the select reads the written row's columns, which RETURNING gives.
 const catalog = database(catalogSchema);

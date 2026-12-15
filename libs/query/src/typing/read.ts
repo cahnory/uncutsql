@@ -1727,7 +1727,7 @@ type ValidateComparison<
 export type ResultOfField<X, S extends Scope, Id extends string> = X extends { from: string }
   ? NodeScope<X, S, Id> extends Rows<infer Inner extends Scope, infer M, infer N>
     ? M extends true
-      ? RowOf<X, Inner>[]
+      ? NonEmptyIfFails<X, RowOf<X, Inner>>
       : RowOf<X, Inner> | (N extends true ? null : never)
     : never
   : TypeOf<X, S> extends Value<infer V, infer N, infer M, unknown, infer Ts>
@@ -1737,6 +1737,9 @@ export type ResultOfField<X, S extends Scope, Id extends string> = X extends { f
         : Item
       : never
     : never;
+
+/** Rows that `onMissing: "fail"` keeps from being empty: the run fails rather than give none. */
+export type NonEmptyIfFails<X, Row> = X extends { onMissing: "fail" } ? [Row, ...Row[]] : Row[];
 
 export type RowOf<X, Inner extends Scope> = X extends { select: infer Sel }
   ? { -readonly [K in keyof Sel]: ResultOfField<Sel[K], Inner, AliasId<Inner, K & string>> }

@@ -89,7 +89,7 @@ Aggregates: `count`, `countDistinct`, `sum`, `avg` (an approximate `number`), `m
 `exists`.
 
 `onMissing: "fail"` on a node of the query's root fails the run with a `GraphMissingError` when the
-node has no row: the row is then never `null`, the list never empty. Inside a row's fields, a missing
+node has no row: the row is then never `null`, the list never empty (`[Row, ...Row[]]`). Inside a row's fields, a missing
 row would fail all the others: the node is refused there.
 
 ```ts
@@ -336,7 +336,8 @@ db.mutation({
 ```
 
 `onMissing: "fail"` on an update or a delete fails the run with a `GraphMissingError` when no row
-matched, and rolls back the transaction it runs in: the row is then never `null`.
+matched, and rolls back the transaction it runs in: the row is then never `null`, a list never
+empty (`[Row, ...Row[]]`).
 
 ```ts
 db.mutation({
