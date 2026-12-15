@@ -118,6 +118,50 @@ CREATE FUNCTION h() RETURNS int LANGUAGE sql RETURN ex_f(1, 2);`;
   );
 });
 
+const reader = `CREATE TABLE t (a int, b int);
+CREATE FUNCTION f() RETURNS bigint LANGUAGE sql RETURN (SELECT max(a) FROM t);
+CREATE FUNCTION g() RETURNS bigint LANGUAGE sql RETURN f();
+CREATE FUNCTION n() RETURNS bigint LANGUAGE sql RETURN (SELECT count(*) FROM t);`;
+
+const bodyOf = (sql: string, name: string) =>
+  JSON.stringify(convert(sql).functions!.find((fn) => fn.name === name)!.definition["returnBody"]);
+
+test("renames and moves rewrite the bodies that read the table", () => {
+  const renamed = bodyOf(`${reader}\nALTER TABLE t RENAME TO u;`, "f");
+  assert.ok(renamed.includes('"u"') && !renamed.includes('"t"'), renamed);
+  const column = bodyOf(`${reader}\nALTER TABLE t RENAME COLUMN a TO z;`, "f");
+  assert.ok(column.includes('"z"') && !column.includes('"a"'), column);
+  const moved = bodyOf(`CREATE SCHEMA s;\n${reader}\nALTER TABLE t SET SCHEMA s;`, "f");
+  assert.ok(moved.includes('"s"'), moved);
+  assert.ok(
+    bodyOf(`${reader}\nALTER TABLE t RENAME TO u;`, "n").includes('"u"'),
+    "a body that reads the table without a column follows it",
+  );
+});
+
+test("DROP COLUMN and ALTER COLUMN TYPE see the functions that read the column", () => {
+  const dropped = `${reader}\nALTER TABLE t DROP COLUMN a`;
+  assert.deepEqual(codes(`${dropped};`), ["DependentObject"]);
+  assert.deepEqual(messages(`${dropped};`), [
+    "ALTER TABLE public.t DROP COLUMN a: function public.f depends on column a",
+  ]);
+  assert.deepEqual(
+    convert(`${dropped} CASCADE;`)
+      .functions!.map((fn) => fn.name)
+      .sort(),
+    ["n"],
+  );
+  assert.deepEqual(
+    convert(`${reader}\nALTER TABLE t DROP COLUMN b;`)
+      .functions!.map((fn) => fn.name)
+      .sort(),
+    ["f", "g", "n"],
+  );
+  assert.deepEqual(codes(`${reader}\nALTER TABLE t ALTER COLUMN a TYPE bigint;`), [
+    "DependentObject",
+  ]);
+});
+
 test("BEGIN ATOMIC stays refused and RETURN needs LANGUAGE sql", () => {
   assert.throws(() =>
     parse("CREATE FUNCTION f() RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT 1; END;"),

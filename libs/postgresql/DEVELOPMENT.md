@@ -3713,7 +3713,7 @@ Enum changes keep `migration/enum-changes.ts`.
 
 **Model.** The definition holds `returnBody` (the parsed expression) and, when `queryResultTypes` types it, `returnBodyType`, instead of `body`; an argument `mode` may be `variadic`. A name in the body that is not a parameter (bare or qualified by the function name) is `UndeclaredColumn` (42703); the functions, tables and types it reads are resolved at the statement. The body is not checked against `RETURNS` (PGE-05). A `VARIADIC` parameter that is not the last input or not an array is `IncompatibleChange` with PostgreSQL's message (42P13).
 
-**Dependents.** Objects a body reads are dependents of the function, as PostgreSQL records them: dropping one is `DependentObject`, `CASCADE` drops the function (`tests/native/function-bodies.ts`).
+**Dependents.** Objects a body reads are dependents of the function, as PostgreSQL records them: dropping one is `DependentObject`, `CASCADE` drops the function (`tests/native/function-bodies.ts`). Renames and `SET SCHEMA` rewrite bodies (`carry`), and `DROP COLUMN` (`CASCADE` drops the function and its callers) and `ALTER COLUMN TYPE` (`DependentObject`) see the functions that read the column.
 
 **Calls.** `model/function-calls.ts` accepts any number of trailing element-type arguments for a variadic function; the `VARIADIC arr` call syntax is PGE-06.
 

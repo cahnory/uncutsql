@@ -17,6 +17,10 @@ const setup = `CREATE TYPE c AS (a integer, b text);
   CREATE FUNCTION fs() RETURNS bigint LANGUAGE sql RETURN (SELECT count(*) FROM s);
   CREATE FUNCTION fcall() RETURNS integer LANGUAGE sql RETURN f(1, 2);`;
 
+const columnSetup = `CREATE TABLE r (a integer, b integer);
+  CREATE FUNCTION fa() RETURNS integer LANGUAGE sql RETURN (SELECT max(a) FROM r);
+  CREATE FUNCTION fn() RETURNS bigint LANGUAGE sql RETURN (SELECT count(*) FROM r);`;
+
 const refusals: readonly {
   readonly code: string;
   readonly contains: string;
@@ -85,6 +89,20 @@ const refusals: readonly {
     sql: `${setup} DROP TYPE c;`,
     state: "2BP01",
   },
+  {
+    code: "DependentObject",
+    contains: "cannot drop column a of table r because other objects depend on it",
+    replayed: "function public.fa depends on column a",
+    sql: `${columnSetup} ALTER TABLE r DROP COLUMN a;`,
+    state: "2BP01",
+  },
+  {
+    code: "DependentObject",
+    contains: "cannot alter type of a column used by a function or procedure",
+    replayed: "function public.fa depends on column a",
+    sql: `${columnSetup} ALTER TABLE r ALTER COLUMN a TYPE bigint;`,
+    state: "0A000",
+  },
 ];
 
 const names = (snapshot: Awaited<ReturnType<typeof catalogSnapshot>>) =>
@@ -133,6 +151,23 @@ export const functionBodiesTests = (native: Native, server: NativeServer): void 
           assert.deepEqual(rebuilt, remaining);
         }
       },
+    );
+  }
+
+  for (const change of [
+    "ALTER TABLE r RENAME TO q",
+    "ALTER TABLE r RENAME COLUMN a TO z",
+    "CREATE SCHEMA other; ALTER TABLE r SET SCHEMA other",
+  ]) {
+    native(`${change} carries into the bodies as PostgreSQL does`, () =>
+      server.withDatabase(async (client) => {
+        await client.query(`${columnSetup} ${change};`);
+        const expected = await catalogSnapshot(client);
+        await server.withDatabase(async (other) => {
+          await other.query(fromModel(`${columnSetup}\n${change};`));
+          assert.deepEqual(await catalogSnapshot(other), expected);
+        });
+      }),
     );
   }
 

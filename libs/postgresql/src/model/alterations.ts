@@ -1297,9 +1297,10 @@ const dependentLabel = (dependent: FunctionDependent): string => {
  */
 export const dropFunctions = (
   state: Structure & { readonly functions: Map<string, DatabaseFunction> },
-  targets: ReadonlyMap<string, string>,
+  wanted: ReadonlyMap<string, string>,
+  cascade = false,
 ): Refusal | undefined => {
-  for (const [key, written] of targets) {
+  for (const [key, written] of wanted) {
     if (!state.functions.has(key)) {
       return refusal(
         "UndeclaredFunction",
@@ -1318,6 +1319,17 @@ export const dropFunctions = (
     triggers: [...state.triggers.values()],
     views: [...state.views.values()],
   });
+  // With `cascade`, the functions that call a target go too, and those that call them.
+  const targets = new Map(wanted);
+  if (cascade) {
+    for (const key of targets.keys()) {
+      for (const item of dependents.get(key) ?? []) {
+        if (item.function !== undefined && !targets.has(item.function)) {
+          targets.set(item.function, label(state.functions.get(item.function)!.identity));
+        }
+      }
+    }
+  }
   for (const [key, written] of targets) {
     const dependent = dependents
       .get(key)
@@ -1882,6 +1894,18 @@ const carry = (state: Structure, change: RelationChange): Refusal | undefined =>
       `view ${label(blocked.view.identity)} has ${blocked.result.unsupported}, which a rename cannot rewrite yet`,
     );
   }
+  const functions = [...state.functions].map(([functionKey, fn]) => ({
+    fn,
+    functionKey,
+    result: rewriteRelation(fn.definition["returnBody"], change, read),
+  }));
+  const unreadable = functions.find(({ result }) => result.unsupported !== undefined);
+  if (unreadable !== undefined) {
+    return refusal(
+      "IncompatibleChange",
+      `function ${label(unreadable.fn.identity)} has ${unreadable.result.unsupported}, which a rename cannot rewrite yet`,
+    );
+  }
   const next = tableKey({
     ...table.identity,
     ...(change.table === undefined ? {} : { name: change.table }),
@@ -1959,6 +1983,14 @@ const carry = (state: Structure, change: RelationChange): Refusal | undefined =>
   for (const { result, view, viewKey } of views) {
     if (result.node !== view.query) {
       state.views.set(viewKey, { ...view, query: result.node });
+    }
+  }
+  for (const { fn, functionKey, result } of functions) {
+    if (result.node !== fn.definition["returnBody"]) {
+      state.functions.set(functionKey, {
+        ...fn,
+        definition: { ...fn.definition, returnBody: result.node as SchemaValue },
+      });
     }
   }
   state.triggers.clear();
@@ -2100,6 +2132,11 @@ const columnDependents = (state: Structure, key: string, table: DatabaseTable, n
   return {
     change,
     foreign: columnForeignKeys(state, table, name),
+    functions: new Map(
+      [...state.functions]
+        .filter(([, fn]) => rewriteRelation(fn.definition["returnBody"], change, read).used)
+        .map(([functionKey, fn]) => [functionKey, label(fn.identity)] as const),
+    ),
     generated: table.columns.filter(
       (item) =>
         item.name !== name &&
@@ -2180,6 +2217,12 @@ export const dropColumn = (
       found.views.map((view) => tableKey(view.identity)),
     );
     removeForeignKeys(state, found.foreign);
+    if (found.functions.size) {
+      const refused = dropFunctions(state, found.functions, true);
+      if (refused !== undefined) {
+        return refused;
+      }
+    }
     for (const [id, trigger] of found.triggers) {
       state.triggers.delete(id);
       moveComments(state, (kind, owner, item) =>
@@ -2219,6 +2262,10 @@ export const dropColumn = (
   const trigger = found.triggers[0]?.[1];
   if (trigger !== undefined) {
     return depends(`trigger ${trigger.name}`);
+  }
+  const reading = [...found.functions.values()][0];
+  if (reading !== undefined) {
+    return depends(`function ${reading}`);
   }
   const owned: string[] = [];
   for (const [sequenceKey, sequence] of state.sequences) {
@@ -2476,7 +2523,11 @@ const retypeDependent = (
     return `generated column ${generated.name}`;
   }
   const trigger = found.triggers[0]?.[1];
-  return trigger === undefined ? undefined : `trigger ${trigger.name}`;
+  if (trigger !== undefined) {
+    return `trigger ${trigger.name}`;
+  }
+  const reading = [...found.functions.values()][0];
+  return reading === undefined ? undefined : `function ${reading}`;
 };
 
 /** The column after `change`, or why PostgreSQL refuses it. Row-dependent changes are not checked. */
