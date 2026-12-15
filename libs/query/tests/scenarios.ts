@@ -351,6 +351,27 @@ export const scenario = async (executor: GraphExecutor, schema: GraphSchema): Pr
     },
   );
 
+  // avg is an approximate number, NULL over no value.
+  assert.deepEqual(
+    await read(executor, schema, {
+      postList: {
+        from: "posts",
+        orderBy: [{ asc: "id" }],
+        select: {
+          id: "id",
+          meanCommentId: { avg: "comments/id" },
+          none: { avg: "comments/parent_id" },
+        },
+      },
+    }),
+    {
+      postList: [
+        { id: 1, meanCommentId: 1.5, none: 1 },
+        { id: 2, meanCommentId: 3, none: null },
+      ],
+    },
+  );
+
   // An integer beyond 2^53 (SQLite INTEGER is 64-bit) is refused when read, never rounded.
   if (executor.dialect === "sqlite") {
     const big = "9007199254740993";

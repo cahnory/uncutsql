@@ -591,7 +591,7 @@ export type Operator =
   | "in"
   | TextTest;
 type TextTest = "contains" | "endsWith" | "startsWith";
-export type Aggregate = "count" | "countDistinct" | "exists" | "max" | "min" | "sum";
+export type Aggregate = "avg" | "count" | "countDistinct" | "exists" | "max" | "min" | "sum";
 
 type ScalarOfLiteral<V> = V extends null
   ? "null"
@@ -670,18 +670,20 @@ export type TypeOf<X, S extends Scope> = X extends string
               ? Then<TypeOf<A, S>, Value<"boolean", false, false>>
               : X extends { count: infer A } | { countDistinct: infer A }
                 ? Then<TypeOf<A, S>, Value<"number", false, false>>
-                : X extends { sum: infer A }
-                  ? Then<
-                      TypeOf<A, S>,
-                      Value<"number", true, false, never, unknown, RealOf<TypeOf<A, S>>>
-                    >
-                  : X extends { min: infer A } | { max: infer A }
-                    ? TypeOf<A, S> extends infer R
-                      ? R extends Value<infer V, boolean, boolean, unknown, infer Ts, infer Real>
-                        ? Value<V, true, false, never, Ts, Real>
-                        : Then<R, Fail<"min/max takes a set of values">>
-                      : never
-                    : TypeOfCall<X, S>;
+                : X extends { avg: infer A }
+                  ? Then<TypeOf<A, S>, Value<"number", true, false, never, unknown, true>>
+                  : X extends { sum: infer A }
+                    ? Then<
+                        TypeOf<A, S>,
+                        Value<"number", true, false, never, unknown, RealOf<TypeOf<A, S>>>
+                      >
+                    : X extends { min: infer A } | { max: infer A }
+                      ? TypeOf<A, S> extends infer R
+                        ? R extends Value<infer V, boolean, boolean, unknown, infer Ts, infer Real>
+                          ? Value<V, true, false, never, Ts, Real>
+                          : Then<R, Fail<"min/max takes a set of values">>
+                        : never
+                      : TypeOfCall<X, S>;
 
 /** A list of values (`in`): the first known scalar types it, NULL if any item may be NULL. */
 type ListOf<X extends readonly unknown[], S extends Scope> =
@@ -757,6 +759,7 @@ export type Expectation =
   | "field"
   | "known"
   | "number"
+  | "numbers"
   | "ordered"
   | "rows"
   | "set"
@@ -770,6 +773,7 @@ type Expected = {
   field: "a value, a set of values or a node";
   known: "a boolean that is never unknown (NOT unknown stays unknown, the NULL rows would be dropped): compare with isDistinct/isNotDistinct or test isNull";
   number: "a number";
+  numbers: "a set of numbers";
   ordered: "a single value that can be sorted (json cannot)";
   rows: "rows";
   set: "a set of rows or values";
@@ -813,29 +817,33 @@ type Fits<R, E extends Expectation> = E extends "field"
           ? R extends Value<"number" | "unknown", boolean, false, unknown>
             ? true
             : false
-          : E extends "string"
-            ? R extends Value<"string" | "unknown", boolean, false, unknown>
+          : E extends "numbers"
+            ? R extends Value<"number" | "unknown", boolean, true, unknown>
               ? true
               : false
-            : E extends "ordered"
-              ? R extends Value<Exclude<Scalar, "json">, boolean, false, unknown>
+            : E extends "string"
+              ? R extends Value<"string" | "unknown", boolean, false, unknown>
                 ? true
                 : false
-              : E extends "values"
-                ? R extends Value<Scalar, boolean, true, unknown>
+              : E extends "ordered"
+                ? R extends Value<Exclude<Scalar, "json">, boolean, false, unknown>
                   ? true
                   : false
-                : E extends "distinct"
-                  ? R extends Value<Exclude<Scalar, "json">, boolean, true, unknown>
+                : E extends "values"
+                  ? R extends Value<Scalar, boolean, true, unknown>
                     ? true
                     : false
-                  : E extends "set"
-                    ? R extends Rows<Scope, true, boolean> | Value<Scalar, boolean, true, unknown>
+                  : E extends "distinct"
+                    ? R extends Value<Exclude<Scalar, "json">, boolean, true, unknown>
                       ? true
                       : false
-                    : R extends Rows<Scope, boolean, boolean>
-                      ? true
-                      : false;
+                    : E extends "set"
+                      ? R extends Rows<Scope, true, boolean> | Value<Scalar, boolean, true, unknown>
+                        ? true
+                        : false
+                      : R extends Rows<Scope, boolean, boolean>
+                        ? true
+                        : false;
 
 type MismatchText<R, E extends Expectation> = `got ${Describe<R>}, expected ${Expected[E]}`;
 export type Mismatch<R, E extends Expectation> = `✗ ${MismatchText<R, E>}`;
@@ -887,9 +895,11 @@ type Narrow<E extends Expectation, Want extends Scalar> = E extends "boolean" | 
   ? "boolean"
   : E extends "number" | "string"
     ? E
-    : E extends "ordered" | "distinct"
-      ? Exclude<Want, "json">
-      : Want;
+    : E extends "numbers"
+      ? "number"
+      : E extends "ordered" | "distinct"
+        ? Exclude<Want, "json">
+        : Want;
 
 /** The columns of a table whose values are one of the scalars wanted. */
 type Columns<Table, Want extends Scalar> = Table extends { columns: infer C }
@@ -908,7 +918,7 @@ type Columns<Table, Want extends Scalar> = Table extends { columns: infer C }
  */
 type Leads<E extends Expectation> = E extends "rows" | "set"
   ? "rows"
-  : E extends "values" | "distinct"
+  : E extends "values" | "distinct" | "numbers"
     ? "values"
     : E extends "field"
       ? "field"
@@ -1199,6 +1209,7 @@ type BooleanKeys =
 /** What gives a number: arithmetic operands. */
 type NumberKeys =
   | Arithmetic
+  | "avg"
   | "coalesce"
   | "count"
   | "countDistinct"
@@ -1258,7 +1269,9 @@ type ValidateOperator<X, S extends Scope, E extends Expectation, T extends strin
                     ? "rows"
                     : Op extends "countDistinct"
                       ? "distinct"
-                      : "values",
+                      : Op extends "sum" | "avg"
+                        ? "numbers"
+                        : "values",
                 T
               >;
             }

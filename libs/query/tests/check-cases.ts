@@ -397,6 +397,24 @@ export const queryCases: readonly (readonly [unknown, readonly (readonly [string
     [["p.select.x.exists", "✗ 'content': got a single string, expected rows"]],
   ],
   [
+    { p: { from: "posts", select: { x: { sum: "comments/message" } } } },
+    [
+      [
+        "p.select.x.sum",
+        "✗ 'comments/message': got a set of string (the path crosses a 'many' relation), expected a set of numbers",
+      ],
+    ],
+  ],
+  [
+    { p: { from: "posts", select: { x: { avg: "comments/message" } } } },
+    [
+      [
+        "p.select.x.avg",
+        "✗ 'comments/message': got a set of string (the path crosses a 'many' relation), expected a set of numbers",
+      ],
+    ],
+  ],
+  [
     { p: { from: "posts", select: { x: { countDistinct: "comments" } } } },
     [
       [

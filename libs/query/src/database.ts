@@ -118,6 +118,7 @@ interface SugarBooleanObject {
 /** What gives a number: the operands of add, sub, mul, div. */
 interface SugarNumberObject {
   readonly add?: List<SugarNumber>;
+  readonly avg?: SugarValues;
   readonly coalesce?: List<SugarNumber>;
   readonly count?: SugarRows;
   readonly countDistinct?: SugarValues;
@@ -148,6 +149,7 @@ interface SugarStringObject {
 /** A single value to compare or sort: a number or a string. */
 interface SugarOperandObject {
   readonly add?: List<SugarNumber>;
+  readonly avg?: SugarValues;
   readonly coalesce?: List<SugarOperand>;
   readonly concat?: List<SugarOperand>;
   readonly count?: SugarRows;

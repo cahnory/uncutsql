@@ -22,7 +22,15 @@ export const scalarFns = [
  * Functions of a set: `exists` takes rows, `count` rows or values, the others values;
  * `countDistinct` counts the distinct values that are not NULL.
  */
-export const aggregateFns = ["count", "countDistinct", "exists", "sum", "min", "max"] as const;
+export const aggregateFns = [
+  "count",
+  "countDistinct",
+  "exists",
+  "sum",
+  "avg",
+  "min",
+  "max",
+] as const;
 
 export type ScalarFn = (typeof scalarFns)[number];
 export type AggregateFn = (typeof aggregateFns)[number];

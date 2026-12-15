@@ -272,6 +272,8 @@ const commenters = db.query({
   p: { from: "posts", select: { n: { countDistinct: "comments/user_id" } } },
 });
 assertType<Equal<ResultOf<typeof commenters>, { p: { n: number }[] }>>();
+const meanLikes = db.query({ mean: { avg: "posts/likes" } });
+assertType<Equal<ResultOf<typeof meanLikes>, { mean: number | null }>>();
 
 // after: a param takes the type of its orderBy item, NULL when that one may be NULL.
 const nextUsers = db.query({

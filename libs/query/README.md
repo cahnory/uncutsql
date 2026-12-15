@@ -68,7 +68,10 @@ db.query({
   },
   authors: {
     from: "users",
-    select: { name: "first_name" },
+    select: {
+      name: "first_name",
+      meanLikes: { avg: "posts/likes" }, // number | null, approximate
+    },
     where: {
       and: [
         { in: ["id", { param: "ids" }] }, // ids: readonly number[]

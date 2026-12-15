@@ -78,8 +78,10 @@ SQLite and PostgreSQL.
   whole; a boolean reads `true`/`false` in a `concat`, which refuses reals and decimals
   across several targets),
   aggregates
-  `count sum min max`, `countDistinct` (the distinct values that are not NULL, `COUNT(DISTINCT ...)`;
-  json has no equality, it is refused), `exists` (rows: compiled `EXISTS`, never unknown),
+  `count sum min max`, `avg` (`sum` and `avg` take numbers; `avg` is an approximate `number`, NULL
+  over no value: SQLite computes a double, PostgreSQL a `numeric` that the JSON parser reads as a
+  double), `countDistinct` (the distinct values that are not NULL, `COUNT(DISTINCT ...)`; json has
+  no equality, it is refused), `exists` (rows: compiled `EXISTS`, never unknown),
   membership `in`, text tests `startsWith endsWith contains`.
 - `in: [value, set]`: the set is a list (`[1, { param: "a" }]`, empty is false, `null` refused as in
   a comparison), a list param (`{ param: "ids" }`, typed `readonly T[]` from the value; PostgreSQL

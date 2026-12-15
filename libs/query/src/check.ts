@@ -113,6 +113,7 @@ type Expectation =
   | "field"
   | "known"
   | "number"
+  | "numbers"
   | "ordered"
   | "rows"
   | "set"
@@ -127,6 +128,7 @@ const expected: Record<Expectation, string> = {
   known:
     "a boolean that is never unknown (NOT unknown stays unknown, the NULL rows would be dropped): compare with isDistinct/isNotDistinct or test isNull",
   number: "a number",
+  numbers: "a set of numbers",
   ordered: "a single value that can be sorted (json cannot)",
   rows: "rows",
   set: "a set of rows or values",
@@ -204,6 +206,12 @@ const fits = (result: Result, expectation: Expectation): boolean => {
       return result.kind === "value" && result.many;
     case "distinct":
       return result.kind === "value" && result.many && result.type.scalar !== "json";
+    case "numbers":
+      return (
+        result.kind === "value" &&
+        result.many &&
+        (result.type.scalar === "number" || result.type.scalar === "unknown")
+      );
     case "set":
       return (result.kind === "rows" || result.kind === "value") && result.many;
     case "rows":
@@ -706,6 +714,10 @@ export class Checker {
         if (expr.fn === "count" || expr.fn === "countDistinct") {
           return single({ nullable: false, scalar: "number" });
         }
+        if (expr.fn === "avg") {
+          // Not whole, and each database rounds it its own way: an approximate number.
+          return single({ nullable: true, real: true, scalar: "number" });
+        }
         if (expr.fn === "sum") {
           // A sum of integers may go beyond what each one holds.
           const integers = arg.kind === "value" && arg.type.column === "integer";
@@ -912,7 +924,9 @@ export class Checker {
               ? "rows"
               : expr.fn === "countDistinct"
                 ? "distinct"
-                : "values";
+                : expr.fn === "sum" || expr.fn === "avg"
+                  ? "numbers"
+                  : "values";
         return this.validate(expr.arg, scope, of, trail, [...at, expr.fn]);
       }
       case "list":
