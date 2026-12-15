@@ -97,6 +97,32 @@ test("named, mixed and VARIADIC arguments are call arguments", () => {
     ),
   );
   assert.ok(Result.isFailure(bad));
+  roundTrip("f(x => 1, VARIADIC y => a)");
+  roundTrip("f(1, x => 2)");
+  // VARIADIC is last and never with DISTINCT or ALL; no positional argument follows a named one.
+  for (const text of [
+    "f(VARIADIC a, b)",
+    "f(VARIADIC a, VARIADIC b)",
+    "count(DISTINCT VARIADIC a)",
+    "f(ALL VARIADIC a)",
+    "f(a => 1, 2)",
+  ]) {
+    assert.ok(failure(text), text);
+  }
+  const variadic = { _tag: "CallArgument", value: { _tag: "NumericLiteral", value: "1" } } as const;
+  const notLast = run(
+    Effect.result(
+      expression.encode({
+        _tag: "FunctionCall",
+        arguments: [
+          { ...variadic, variadic: true },
+          { _tag: "NumericLiteral", value: "2" },
+        ],
+        name: "f",
+      }),
+    ),
+  );
+  assert.ok(Result.isFailure(notLast));
 });
 
 test("TREAT is a typed node, and TREAT without AS is not a call", () => {

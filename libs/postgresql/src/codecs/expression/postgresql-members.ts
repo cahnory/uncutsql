@@ -1161,6 +1161,68 @@ export const postgresqlExpressionMembers = (
       }),
     encode: expression.encode,
   });
+  const isVariadic = (argument: Expression) =>
+    argument._tag === "CallArgument" && argument.variadic === true;
+  const isNamed = (argument: Expression) =>
+    argument._tag === "CallArgument" && argument.name !== undefined;
+
+  /**
+   * `argument [, …]` of a call. PostgreSQL takes `VARIADIC` on the last argument only and never
+   * after `DISTINCT` or `ALL`, and no positional argument after a named one (gram.y
+   * `func_application`; ParseFuncOrColumn, 42601).
+   */
+  const callArguments = (
+    cursor: Cursor,
+    quantified: boolean,
+  ): Effect.Effect<Read<readonly Expression[]>, ParseError> =>
+    Effect.gen(function* () {
+      const values: Expression[] = [];
+      const nodes: SourceNode[] = [];
+      let next = cursor;
+      while (true) {
+        const previous = values[values.length - 1];
+        const item = yield* expect(callArgument, next);
+        const variadic = isVariadic(item.value);
+        if (previous !== undefined && isVariadic(previous)) {
+          return yield* rejectAt(next, ")");
+        }
+        if (variadic && quantified) {
+          return yield* rejectAt(next, "an argument without VARIADIC");
+        }
+        if (previous !== undefined && values.some(isNamed) && !isNamed(item.value)) {
+          return yield* rejectAt(
+            next,
+            "an argument name (PostgreSQL: positional argument cannot follow named argument)",
+          );
+        }
+        values.push(item.value);
+        nodes.push(...item.nodes);
+        next = item.next;
+        const separator = yield* attempt(comma, next);
+        if (separator === undefined) {
+          return read(values, next, nodes);
+        }
+        next = separator.next;
+      }
+    });
+
+  /** The reason a call's arguments could not be read back, or `undefined`. */
+  const callArgumentsError = (
+    values: readonly Expression[],
+    quantified: boolean,
+  ): string | undefined => {
+    const last = values.length - 1;
+    if (values.some((value, index) => isVariadic(value) && index !== last)) {
+      return "A VARIADIC argument must be the last";
+    }
+    if (quantified && values.some(isVariadic)) {
+      return "VARIADIC cannot follow DISTINCT or ALL";
+    }
+    const firstNamed = values.findIndex(isNamed);
+    return firstNamed >= 0 && values.slice(firstNamed).some((value) => !isNamed(value))
+      ? "A positional argument cannot follow a named argument"
+      : undefined;
+  };
   const CallArgument: ExpressionMember<CallArgument, Expression> = {
     bExpr: true,
     decode: undefined,
@@ -1349,7 +1411,10 @@ export const postgresqlExpressionMembers = (
           const distinctWord = yield* attempt(words.distinct, next);
           distinct = distinctWord !== undefined;
           const allWord = distinctWord === undefined ? yield* attempt(words.all, next) : undefined;
-          const list = yield* decodeList(callArgument, (distinctWord ?? allWord)?.next ?? next);
+          const list = yield* callArguments(
+            (distinctWord ?? allWord)?.next ?? next,
+            (distinctWord ?? allWord) !== undefined,
+          );
           args = list.value;
           nodes = [...nodes, ...list.nodes];
           next = list.next;
@@ -1427,6 +1492,12 @@ export const postgresqlExpressionMembers = (
           }
           text = `${name}(*)`;
         } else {
+          const problem = Array.isArray(value.arguments)
+            ? callArgumentsError(value.arguments, value.distinct !== undefined)
+            : undefined;
+          if (problem !== undefined) {
+            return yield* encodeError(problem);
+          }
           const args = yield* encodeList(
             callArgument,
             value.arguments,
@@ -2583,7 +2654,7 @@ export const postgresqlExpressionMembers = (
   ): Effect.Effect<Read<Expression>, ParseError> =>
     Effect.gen(function* () {
       const empty = yield* attempt(closeParen, open);
-      const list = empty === undefined ? yield* decodeList(callArgument, open) : undefined;
+      const list = empty === undefined ? yield* callArguments(open, false) : undefined;
       const close = list && (yield* expect(closeParen, list.next));
       return built(
         "FunctionCall",
