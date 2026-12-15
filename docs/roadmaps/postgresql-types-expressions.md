@@ -259,8 +259,6 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 **Status (2026-12-15):** done. Collations are parsed, replayed, diffed and generated, up and down; a changed property of a collation in use is `UnsupportedCollationChange`. Review fixes landed (PGE-10-3): schema-qualified column collations, dotted host sources, concurrent index drops before `DROP COLLATION`.
 
-Planning (2026-12-14): PGE-10-1 lands before PGE-08 and PGE-09, which use its collation resolver (ADR 0057 Decision 8.3).
-
 **Acceptance:** the coverage report shows `COLLATION` covered, and modelled except the role-setup probes.
 **Depends on:** PGE-03
 **Design:** ADR 0057 Decision 8 and ADR 0057 settled question 3.
