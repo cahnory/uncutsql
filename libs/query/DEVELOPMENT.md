@@ -397,9 +397,11 @@ for runs the same way.
 ## To optimize
 
 - A sort key that names a selected `$alias` (`orderBy: [{ desc: "$nbComments" }]`) is compiled
-  again next to the row object, so the value is computed twice per row. Reuse it instead: select
-  the row object's fields as columns of the rows' subquery and build the object above it, or read
-  the key back from the object (`o->>'nbComments'`, with its type restored).
+  again next to the row object, so the value is written twice per row. Measured on 10k posts
+  sorted by their comment count, top 50 (2026-12-15): computing it once as a column of a derived
+  table gains nothing (SQLite 5.66 to 5.71 ms, PostgreSQL 44.7 to 44.2 ms: both flatten the derived
+  table again), a fence (`OFFSET 0`) costs more on PostgreSQL (52 ms), and reading the key back
+  from the object (`json_extract`) costs more on SQLite (9.2 ms). Left as it is.
 
 ## Left out of v1
 
