@@ -1486,12 +1486,16 @@ const check = (
       }
       case "BetweenExpression": {
         const value = operand(node.expression);
-        return negate(
+        const inRange = (low: Expression, high: Expression) =>
           logical(
-            compare(value, operand(node.low, matches(node.expression)), ">="),
-            compare(value, operand(node.high, matches(node.expression)), "<="),
+            compare(value, operand(low, matches(node.expression)), ">="),
+            compare(value, operand(high, matches(node.expression)), "<="),
             true,
-          ),
+          );
+        return negate(
+          node.symmetric === true
+            ? logical(inRange(node.low, node.high), inRange(node.high, node.low), false)
+            : inRange(node.low, node.high),
           node.negated,
         );
       }
