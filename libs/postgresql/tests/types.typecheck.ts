@@ -67,6 +67,7 @@ import type {
   FromList,
   Insert,
   Join,
+  JsonTable,
   LockTable,
   Merge,
   PostgresqlColumnConstraintMembers,
@@ -180,7 +181,9 @@ assertType<Equal<typeof grammar.query, Codec<Query>>>();
 assertType<Equal<QueryBody, CompoundSelect | SelectCore | TableBody | ValuesBody>>();
 assertType<Equal<ResultColumn, AllColumns | ExpressionColumn>>();
 assertType<Equal<FromItem, FromList | TableExpression>>();
-assertType<Equal<TableExpression, DerivedTable | Join | TableFunction | TableReference>>();
+assertType<
+  Equal<TableExpression, DerivedTable | Join | JsonTable | TableFunction | TableReference>
+>();
 
 // Tag dispatch is total: every constraint and statement tag has exactly one member.
 assertType<Equal<ColumnConstraint["_tag"], keyof PostgresqlColumnConstraintMembers>>();

@@ -363,6 +363,7 @@ export const opaqueSource = (
     case "TableReference": {
       return item.sample !== undefined || (item.only !== true && descends(item));
     }
+    case "JsonTable":
     case "TableFunction": {
       return true;
     }

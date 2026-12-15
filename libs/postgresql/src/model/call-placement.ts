@@ -282,6 +282,7 @@ export const callPlacementProblem = (node: unknown): string | undefined => {
         walk(value["on"], within(place, "JOIN conditions"));
         return;
       }
+      case "JsonTable":
       case "TableFunction": {
         const denied = within(place, "functions in FROM");
         Object.values(value).forEach((item) => walk(item, denied));

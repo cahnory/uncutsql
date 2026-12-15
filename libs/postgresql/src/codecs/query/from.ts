@@ -27,12 +27,14 @@ import type { Expression, FunctionCall } from "../expression/types.ts";
 import { keyword } from "../lexical.ts";
 import type { PostgresNames } from "../lexical.ts";
 import type { TypeName } from "../type-name.ts";
+import { jsonTableRule, startsJsonTable } from "./json-table.ts";
 import type {
   DerivedTable,
   FromItem,
   FunctionColumnDefinition,
   Join,
   JoinKind,
+  JsonTable,
   Query,
   TableExpression,
   TableFunction,
@@ -53,8 +55,8 @@ export interface FromRules {
 }
 
 /** The name a table function goes by: its alias, else its first function's name. */
-export const functionItemName = ({ alias, functions }: TableFunction): string =>
-  alias ?? functions[0]!.call.name;
+export const functionItemName = (item: JsonTable | TableFunction): string =>
+  item.alias ?? (item._tag === "JsonTable" ? "json_table" : item.functions[0]!.call.name);
 
 const words = {
   as: keyword("AS"),
@@ -476,6 +478,26 @@ export const fromItemRule = (
 ): Codec<FromItem> => {
   const { expression, names } = rules;
   const query = lazy(rules.query);
+  const jsonTable = jsonTableRule(rules);
+
+  /** `[LATERAL] JSON_TABLE(…) [alias]`, from the word. */
+  const decodeJsonTable = (state: Reader, lateral: boolean) =>
+    Effect.gen(function* () {
+      const body = yield* jsonTable.decode(state);
+      const found: JsonTable = {
+        _tag: "JsonTable",
+        ...(yield* decodeAlias(names, state)),
+        ...body,
+        ...(lateral ? { lateral: true as const } : {}),
+      };
+      return found;
+    });
+
+  const encodeJsonTable = (value: JsonTable): Effect.Effect<string, EncodeError> =>
+    Effect.gen(function* () {
+      const lateral = value.lateral === true ? "LATERAL " : "";
+      return `${lateral}${yield* jsonTable.encode(value)}${yield* encodeAlias(names, value)}`;
+    });
 
   /** `[LATERAL] (query) [alias]`, from its parenthesis. */
   const decodeDerived = (state: Reader, lateral: boolean) =>
@@ -560,6 +582,9 @@ export const fromItemRule = (
       }
       if (yield* startsRowsFrom(state)) {
         return yield* takeFunction(state, lateral);
+      }
+      if (yield* startsJsonTable(state)) {
+        return yield* wrapped(state, "JsonTable", decodeJsonTable(state, lateral));
       }
       const found = lateral ? undefined : yield* take(state, table);
       if (found !== undefined) {
@@ -655,6 +680,8 @@ export const fromItemRule = (
         return yield* encodeError("A FROM item must be an object");
       }
       switch (value._tag) {
+        case "JsonTable":
+          return yield* encodeJsonTable(value);
         case "TableFunction":
           return yield* encodeTableFunction(rules, value);
         case "DerivedTable": {
@@ -683,6 +710,7 @@ export const fromItemRule = (
           !(yield* peek(state, names.typeFunctionName)) &&
           !(yield* peek(state, openParen)) &&
           !(yield* peek(state, words.only)) &&
+          !(yield* startsJsonTable(state)) &&
           !(yield* peek(state, words.lateral))
         ) {
           return yield* Effect.fail(parseError(cursor, "a table name"));

@@ -670,6 +670,10 @@ const fromSources = (
       nested(from.functions);
       return;
     }
+    if (from._tag === "JsonTable") {
+      nested(from);
+      return;
+    }
     if (from._tag === "Join") {
       visit(from.left);
       visit(from.right);

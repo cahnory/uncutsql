@@ -11,9 +11,11 @@ import type {
   JsonReturning,
   JsonValue,
 } from "../codecs/expression/types.ts";
-import type { Query } from "../codecs/query/types.ts";
+import type { JsonTable, JsonTableColumn, Query } from "../codecs/query/types.ts";
+import type { TypeName } from "../codecs/type-name.ts";
 import { toDataType } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
+import { jsonTableLeaves } from "./json-table.ts";
 import { castRefusal, textual, typeLabel } from "./type-resolution.ts";
 import type { Typed } from "./type-resolution.ts";
 
@@ -86,12 +88,13 @@ const holdsVariable = (value: unknown): boolean => {
 const allowedBehaviors = {
   JsonExistsCall: ["ERROR", "FALSE", "TRUE", "UNKNOWN"],
   JsonQueryCall: ["DEFAULT", "EMPTY ARRAY", "EMPTY OBJECT", "ERROR", "NULL"],
+  JsonTable: ["EMPTY ARRAY", "ERROR"],
   JsonValueCall: ["DEFAULT", "ERROR", "NULL"],
 } as const;
 
-/** The type of a SQL/JSON call, with the refusals PostgreSQL makes of it. */
-export const jsonType = (expression: Expression, typing: JsonTyping): Typed => {
-  const { columns, problem, typeOf } = typing;
+/** The checks the SQL/JSON forms share, over the typing of the expression they are part of. */
+const jsonChecks = (typing: JsonTyping) => {
+  const { problem, typeOf } = typing;
   const refuse = (message: string) => problem({ code: "IncompatibleChange", message });
 
   const returned = (returning: JsonReturning | undefined): Typed => {
@@ -147,18 +150,20 @@ export const jsonType = (expression: Expression, typing: JsonTyping): Typed => {
     return target ?? json;
   };
 
+  /** `column` is the `JSON_TABLE` column the behavior is of. */
   const checkBehavior = (
     tag: keyof typeof allowedBehaviors,
     behavior: JsonBehavior | undefined,
     on: "EMPTY" | "ERROR",
     target: Typed,
+    column?: string,
   ) => {
     if (behavior === undefined) {
       return;
     }
     const allowed: readonly string[] = allowedBehaviors[tag];
     if (!allowed.includes(behavior.kind)) {
-      refuse(`invalid ON ${on} behavior`);
+      refuse(`invalid ON ${on} behavior${column === undefined ? "" : ` for column "${column}"`}`);
     } else if (behavior.kind === "DEFAULT") {
       if (holdsVariable(behavior.value)) {
         refuse(
@@ -176,30 +181,40 @@ export const jsonType = (expression: Expression, typing: JsonTyping): Typed => {
     }
   };
 
-  /** The context item, the path and the arguments of a query function. */
-  const checkQuery = (call: Extract<Expression, { readonly path: Expression }>) => {
+  /** The context item, the path and the arguments of a query function or `JSON_TABLE`. */
+  const checkQuery = (call: {
+    readonly context: JsonValue;
+    readonly passing?: readonly { readonly value: JsonValue }[];
+    /** Absent: the path is a string constant, which no type refuses. */
+    readonly path?: Expression;
+  }) => {
     const context = call.context;
     const type = typeOf(context.expression);
     encodingOf(context.format, type, false);
-    if (context.format !== undefined) {
-      if (textual(type, true) === false) {
-        refuse("cannot use non-string types with explicit FORMAT JSON clause");
-      }
-    } else if (!isBytea(type)) {
+    // A `bytea` is a document only with `FORMAT JSON`; any other type is cast to `jsonb`.
+    if (context.format === undefined || !isBytea(type)) {
       const refusal = castRefusal(type, named("jsonb"));
       if (refusal !== undefined) {
         refuse(refusal.message);
       }
     }
-    const path = typeOf(call.path);
+    const path = call.path === undefined ? undefined : typeOf(call.path);
     if (path !== undefined && castRefusal(path, named("jsonpath")) !== undefined) {
       refuse(`JSON path expression must be of type jsonpath, not of type ${typeLabel(path)}`);
     }
     for (const item of call.passing ?? []) {
-      typeOf(item.value.expression);
+      encodingOf(item.value.format, typeOf(item.value.expression), false);
     }
   };
 
+  return { checkBehavior, checkConstructed, checkQuery, checkValue, encodingOf, refuse, returned };
+};
+
+/** The type of a SQL/JSON call, with the refusals PostgreSQL makes of it. */
+export const jsonType = (expression: Expression, typing: JsonTyping): Typed => {
+  const { columns, typeOf } = typing;
+  const { checkBehavior, checkConstructed, checkQuery, checkValue, encodingOf, refuse, returned } =
+    jsonChecks(typing);
   switch (expression._tag) {
     case "JsonObjectCall": {
       for (const entry of expression.entries) {
@@ -319,4 +334,78 @@ export const checkIsJson = (type: Typed, problem: JsonTyping["problem"]): void =
       message: `cannot use type ${typeLabel(type)} in IS JSON predicate`,
     });
   }
+};
+
+/**
+ * The columns of a `JSON_TABLE`, named as written and typed by their `COLUMNS` clause (`FOR
+ * ORDINALITY` `integer`, `EXISTS` and the value columns the type written), with the refusals
+ * PostgreSQL makes of the table (parse_jsontable.c). A column is a `JSON_QUERY` when it has a
+ * format, wrapper or quotes clause or a `json` or `jsonb` type, and a `JSON_VALUE` otherwise.
+ */
+export const jsonTableColumns = (
+  item: JsonTable,
+  typing: JsonTyping,
+): readonly (readonly [name: string, type: Typed])[] => {
+  const { checkBehavior, checkQuery, encodingOf, refuse } = jsonChecks(typing);
+  const typed = (type: TypeName): Typed => {
+    const found = toDataType(type);
+    return Result.isSuccess(found) ? found.success : undefined;
+  };
+  if (item.path._tag !== "StringLiteral") {
+    refuse("only string constants are supported in JSON_TABLE path specification");
+  }
+  checkQuery({
+    context: item.context,
+    ...(item.passing === undefined ? {} : { passing: item.passing }),
+  });
+  checkBehavior("JsonTable", item.onError, "ERROR", undefined);
+  const check = (columns: readonly JsonTableColumn[]) => {
+    for (const column of columns) {
+      switch (column._tag) {
+        case "JsonTableNestedPath": {
+          check(column.columns);
+          break;
+        }
+        case "JsonTableExistsColumn": {
+          checkBehavior("JsonExistsCall", column.onError, "ERROR", undefined, column.name);
+          break;
+        }
+        case "JsonTableValueColumn": {
+          const target = typed(column.type);
+          const query =
+            column.format !== undefined ||
+            column.wrapper !== undefined ||
+            column.quotes !== undefined ||
+            (target?.dimensions === undefined &&
+              (target?.name === "json" || target?.name === "jsonb"));
+          if (column.format !== undefined) {
+            if (textual(target, true) === false) {
+              refuse("cannot use JSON format with non-string output types");
+            } else {
+              encodingOf(column.format, target, true);
+            }
+          }
+          if (
+            column.wrapper !== undefined &&
+            column.wrapper !== "WITHOUT" &&
+            column.quotes === "OMIT"
+          ) {
+            refuse("SQL/JSON QUOTES behavior must not be specified when WITH WRAPPER is used");
+          }
+          const tag = query ? "JsonQueryCall" : "JsonValueCall";
+          checkBehavior(tag, column.onEmpty, "EMPTY", target, column.name);
+          checkBehavior(tag, column.onError, "ERROR", target, column.name);
+          break;
+        }
+        default: {
+          break;
+        }
+      }
+    }
+  };
+  check(item.columns);
+  return jsonTableLeaves(item.columns).map((column) => [
+    column.name,
+    column._tag === "JsonTableOrdinalityColumn" ? named("integer") : typed(column.type),
+  ]);
 };

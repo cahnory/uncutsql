@@ -7,8 +7,14 @@ import { isRecord } from "@uncutsql/core/utils";
 
 import type { FunctionCall } from "../codecs/expression/types.ts";
 import { functionItemName } from "../codecs/query/from.ts";
-import type { CommonTableExpression, TableFunction, WithClause } from "../codecs/query/types.ts";
+import type {
+  CommonTableExpression,
+  JsonTable,
+  TableFunction,
+  WithClause,
+} from "../codecs/query/types.ts";
 import type { ResultColumns } from "./builtin-functions.ts";
+import { jsonTableColumnNames, jsonTableDuplicate } from "./json-table.ts";
 import {
   addedColumns,
   cteQuery,
@@ -600,7 +606,7 @@ export const fromLevel = (
   const renamed = (
     entry: Entry,
     aliases: readonly string[] | undefined,
-    label: "join expression" | "table",
+    label: "JSON_TABLE function" | "join expression" | "table",
     available: Columns | undefined = entry.columns,
   ): Entry => {
     if (aliases === undefined) {
@@ -611,7 +617,7 @@ export const fromLevel = (
       report({
         code: "IncompatibleChange",
         name,
-        reason: `${label} "${name}" has ${available.length} columns available but ${aliases.length} columns specified`,
+        reason: `${label === "JSON_TABLE function" ? label : `${label} "${name}"`} has ${available.length} columns available but ${aliases.length} columns specified`,
       });
     }
     return {
@@ -718,6 +724,28 @@ export const fromLevel = (
           node: query === node["query"] ? node : { ...node, query },
           rtable: [entry],
         };
+      }
+      case "JsonTable": {
+        const item = node as unknown as JsonTable;
+        // Like a function, PostgreSQL reads it as LATERAL, written so or not.
+        const reads = within(lateral);
+        const twice = jsonTableDuplicate(item);
+        if (twice !== undefined) {
+          report({
+            code: "DuplicateColumn",
+            column: twice,
+            name: twice,
+            reason: `duplicate JSON_TABLE column or path name: ${twice}`,
+          });
+        }
+        const visited = visit(node, reads);
+        const leaf: Entry = {
+          columns: allNamed(jsonTableColumnNames(item)),
+          name: functionItemName(item),
+        };
+        sources.set(leaf, { node, scope: reads });
+        const entry = renamed(leaf, aliases, "JSON_TABLE function");
+        return { item: entry, named: [entry], node: visited, rtable: [entry] };
       }
       case "TableFunction": {
         const item = node as unknown as TableFunction;

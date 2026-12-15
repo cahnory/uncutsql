@@ -34,7 +34,8 @@ import { extensionFunctions, extensionType } from "./extensions/catalog.ts";
 import { argumentsOf, isProperties } from "./functions.ts";
 import { defaultNamespace, relationIdentity } from "./identity.ts";
 import { specialCall } from "./special-calls.ts";
-import { checkIsJson, jsonColumnNames, jsonTags, jsonType } from "./sql-json.ts";
+import { checkIsJson, jsonColumnNames, jsonTableColumns, jsonTags, jsonType } from "./sql-json.ts";
+import type { JsonTyping } from "./sql-json.ts";
 import {
   castRefusal,
   catalogOutputs,
@@ -856,12 +857,7 @@ const resultRules = (
       }
       default: {
         if (jsonTags.has(expression._tag)) {
-          return jsonType(expression, {
-            columns: (query) =>
-              outputColumns(query as unknown as Record_, env)?.map(([, type]) => type),
-            problem,
-            typeOf: (inner) => typeOf(inner, env),
-          });
+          return jsonType(expression, jsonTyping(env));
         }
         // The special-syntax forms are calls of the catalog function PostgreSQL makes of them, in
         // `pg_catalog` whatever the schemas on the path.
@@ -874,6 +870,13 @@ const resultRules = (
       }
     }
   };
+
+  /** What the typing of an expression lends to the SQL/JSON forms. */
+  const jsonTyping = (env: Environment): JsonTyping => ({
+    columns: (query) => outputColumns(query as unknown as Record_, env)?.map(([, type]) => type),
+    problem,
+    typeOf: (inner) => typeOf(inner, env),
+  });
 
   const operandColumns = (operand: Record_, env: Environment): Columns | undefined =>
     outputColumns(operand["_tag"] === "Query" ? operand : { _tag: "Query", body: operand }, env);
@@ -971,6 +974,8 @@ const resultRules = (
       const fields = base === undefined ? undefined : fieldsOf(base, env);
       return fields?.map(([name, type]) => [name, type]);
     },
+    jsonTable: (item, env) =>
+      jsonTableColumns(item, jsonTyping(env)).map(([name, type]) => [name, type]),
     settle: (columns) => columns.map(([name, type]) => [name, resolved(type)]),
     tableFunction: (item, env) => {
       const parts = item.functions.map((one) =>

@@ -210,7 +210,8 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 - [x] SQL/JSON constructors, predicates and query functions with every clause (`RETURNING`, `FORMAT JSON`, `ENCODING`, `PASSING`, wrapper, quotes, `ON EMPTY`, `ON ERROR`, `WITH UNIQUE KEYS`, `ABSENT ON NULL`), typed as PostgreSQL documents them (Decision 9.2).
       **Status (PGE-07-1):** every `SQL/JSON` form but `JSON_TABLE` is covered and modelled, typed and refused as PostgreSQL does, checked natively (SQL/JSON constructors, predicate and query functions in `libs/postgresql/DEVELOPMENT.md`; breaking: `Expression` gains twelve nodes).
-- [ ] `JSON_TABLE` in `FROM` with every column kind, `NESTED PATH` and `ON ERROR`, in every form PostgreSQL 18 accepts; columns typed and named by the `COLUMNS` clause; rows `opaque` (Decision 9.1). Scopes (`model/scopes.ts`) treat it as a table function item.
+- [x] `JSON_TABLE` in `FROM` with every column kind, `NESTED PATH` and `ON ERROR`, in every form PostgreSQL 18 accepts; columns typed and named by the `COLUMNS` clause; rows `opaque` (Decision 9.1). Scopes (`model/scopes.ts`) treat it as a table function item.
+      **Status (PGE-07-2):** `JSON_TABLE` is covered and modelled (`SQL/JSON` 100%), typed, scoped and refused as PostgreSQL does, checked natively (JSON_TABLE in FROM in `libs/postgresql/DEVELOPMENT.md`; breaking: `TableExpression` gains `JsonTable`).
 - [ ] XML functions and predicates, and `XMLTABLE` with `XMLNAMESPACES`, `FOR ORDINALITY`, `DEFAULT`, `NOT NULL` and `NULL` columns, typed and scoped as `JSON_TABLE`.
 - [ ] Data flow: values `Opaque`, except all-literal constructors (Decision 9.3).
       **Status (PGE-07-1):** done for the SQL/JSON forms (`tests/sql-json.test.ts`); the XML forms are left.

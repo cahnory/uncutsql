@@ -1,5 +1,13 @@
 import type { Delete, Update } from "../data-statements.ts";
-import type { Expression, FunctionCall } from "../expression/types.ts";
+import type { JsonWrapper } from "../expression/json-clauses.ts";
+import type {
+  Expression,
+  FunctionCall,
+  JsonBehavior,
+  JsonFormat,
+  JsonPassing,
+  JsonValue,
+} from "../expression/types.ts";
 import type { Merge } from "../merge.ts";
 import type { Insert } from "../session-data.ts";
 import type { TypeName } from "../type-name.ts";
@@ -128,8 +136,76 @@ export interface TableFunction {
   readonly rowsFrom?: true;
 }
 
+/** `name FOR ORDINALITY`: a row number, `integer`. */
+export interface JsonTableOrdinalityColumn {
+  readonly _tag: "JsonTableOrdinalityColumn";
+  readonly name: string;
+}
+
+/**
+ * `name type [FORMAT JSON [ENCODING …]] [PATH 'path'] [wrapper WRAPPER] [KEEP | OMIT QUOTES]
+ * [behavior ON EMPTY] [behavior ON ERROR]`. The noise words `ARRAY` of a wrapper and
+ * `ON SCALAR STRING` of the quotes are not kept.
+ */
+export interface JsonTableValueColumn {
+  readonly _tag: "JsonTableValueColumn";
+  readonly format?: JsonFormat;
+  readonly name: string;
+  readonly onEmpty?: JsonBehavior;
+  readonly onError?: JsonBehavior;
+  readonly path?: string;
+  readonly quotes?: "KEEP" | "OMIT";
+  readonly type: TypeName;
+  readonly wrapper?: JsonWrapper;
+}
+
+/** `name type EXISTS [PATH 'path'] [behavior ON ERROR]`. */
+export interface JsonTableExistsColumn {
+  readonly _tag: "JsonTableExistsColumn";
+  readonly name: string;
+  readonly onError?: JsonBehavior;
+  readonly path?: string;
+  readonly type: TypeName;
+}
+
+/** `NESTED [PATH] 'path' [AS name] COLUMNS (…)`: its columns join the row of the parent. */
+export interface JsonTableNestedPath {
+  readonly _tag: "JsonTableNestedPath";
+  /** At least one column. */
+  readonly columns: readonly JsonTableColumn[];
+  readonly path: string;
+  readonly pathName?: string;
+}
+
+/** One entry of a `COLUMNS` clause. */
+export type JsonTableColumn =
+  | JsonTableExistsColumn
+  | JsonTableNestedPath
+  | JsonTableOrdinalityColumn
+  | JsonTableValueColumn;
+
+/**
+ * `[LATERAL] JSON_TABLE(context, path [AS name] [PASSING …] COLUMNS (…) [behavior ON ERROR])
+ * [[AS] alias [(column, …)]]`. The path is a string constant (checked when typed), and the
+ * table-level behavior is `ERROR` or `EMPTY ARRAY` (`EMPTY` alone is `EMPTY ARRAY`).
+ */
+export interface JsonTable {
+  readonly _tag: "JsonTable";
+  readonly alias?: string;
+  /** At least one name when present, and then `alias` is present. */
+  readonly columnAliases?: readonly string[];
+  /** At least one column. */
+  readonly columns: readonly JsonTableColumn[];
+  readonly context: JsonValue;
+  readonly lateral?: true;
+  readonly onError?: JsonBehavior;
+  readonly passing?: readonly JsonPassing[];
+  readonly path: Expression;
+  readonly pathName?: string;
+}
+
 /** One item of a FROM list: a table, a derived table, a table function, or a chain of joins. */
-export type TableExpression = DerivedTable | Join | TableFunction | TableReference;
+export type TableExpression = DerivedTable | Join | JsonTable | TableFunction | TableReference;
 
 /** `item, item [, …]`: at least two items. */
 export interface FromList {

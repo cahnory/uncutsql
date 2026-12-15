@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **52.7%**. Of 1856 forms, 973 are covered, 17 partial and 866 missing; 1901 of 3989 probes parse.
+Coverage: **53.2%**. Of 1856 forms, 981 are covered, 17 partial and 858 missing; 1934 of 3989 probes parse.
 
-Modelled: **52.1%**. Of 3989 probes, 1879 are modelled, 0 refused by design, 4 not modelled yet, 18 blocked by setup and 0 defects; 2088 do not parse.
+Modelled: **52.5%**. Of 3989 probes, 1912 are modelled, 0 refused by design, 4 not modelled yet, 18 blocked by setup and 0 defects; 2055 do not parse.
 
 Rejection probes: the dialect refuses 74 of 74.
 
@@ -112,9 +112,9 @@ Model defects: none.
 | [JSON operators](#json-operators) | 100.0% | 14 | 14 | 0 | 0 | 19 / 19 | 100.0% | 19 / 19 | 0 | 0 | 0 | 0 |
 | [Array and range operators](#array-and-range-operators) | 100.0% | 17 | 17 | 0 | 0 | 24 / 24 | 100.0% | 24 / 24 | 0 | 0 | 0 | 0 |
 | [XML functions and predicates](#xml-functions-and-predicates) | 10.5% | 19 | 2 | 0 | 17 | 3 / 42 | 10.5% | 3 / 42 | 0 | 0 | 0 | 0 |
-| [SQL/JSON](#sqljson) | 78.4% | 37 | 29 | 0 | 8 | 106 / 139 | 78.4% | 106 / 139 | 0 | 0 | 0 | 0 |
+| [SQL/JSON](#sqljson) | 100.0% | 37 | 37 | 0 | 0 | 139 / 139 | 100.0% | 139 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 100.0% | 122 | 122 | 0 | 0 | 160 / 160 | 100.0% | 160 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 52.7% | 1856 | 973 | 17 | 866 | 1901 / 3989 | 52.1% | 1879 / 3989 | 0 | 4 | 18 | 0 |
+| **All** | 53.2% | 1856 | 981 | 17 | 858 | 1934 / 3989 | 52.5% | 1912 / 3989 | 0 | 4 | 18 | 0 |
 
 ## CREATE TABLE
 
@@ -4723,52 +4723,14 @@ Model defects: none.
 | [JSON_VALUE](https://www.postgresql.org/docs/18/functions-json.html#SQLJSON-QUERY-FUNCTIONS) | covered | 3 / 3 | modelled | 3 / 3 |
 | [JSON_VALUE … ON EMPTY](https://www.postgresql.org/docs/18/functions-json.html#SQLJSON-QUERY-FUNCTIONS) | covered | 3 / 3 | modelled | 3 / 3 |
 | [JSON_VALUE … ON ERROR](https://www.postgresql.org/docs/18/functions-json.html#SQLJSON-QUERY-FUNCTIONS) | covered | 4 / 4 | modelled | 4 / 4 |
-| [JSON_TABLE](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-SQLJSON-TABLE) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [JSON_TABLE … ON ERROR](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-SQLJSON-TABLE) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [JSON_TABLE column FOR ORDINALITY](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-SQLJSON-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [JSON_TABLE regular column](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-SQLJSON-TABLE) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [JSON_TABLE column wrapper and quotes](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-SQLJSON-TABLE) | missing | 0 / 6 | not modelled | 0 / 6 |
-| [JSON_TABLE column ON EMPTY / ON ERROR](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-SQLJSON-TABLE) | missing | 0 / 6 | not modelled | 0 / 6 |
-| [JSON_TABLE EXISTS column](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-SQLJSON-TABLE) | missing | 0 / 6 | not modelled | 0 / 6 |
-| [JSON_TABLE NESTED PATH](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-SQLJSON-TABLE) | missing | 0 / 3 | not modelled | 0 / 3 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- JSON_TABLE: `CREATE VIEW ex_v AS SELECT * FROM JSON_TABLE(jsonb '[1, 2]', '$[*]' COLUMNS (v int PATH '$'));`
-- JSON_TABLE: `CREATE VIEW ex_v AS SELECT jt.* FROM ex_s, json_table(j, '$[*]' COLUMNS (v int PATH '$')) AS jt;`
-- JSON_TABLE: `CREATE VIEW ex_v AS SELECT * FROM json_table(jsonb '[1, 2]', '$[*]' AS p COLUMNS (v int PATH '$'));`
-- JSON_TABLE: `CREATE VIEW ex_v AS SELECT * FROM json_table(jsonb '[1, 2]', '$[*] ? (@ > $m)' PASSING 1 AS m COLUMNS (v int PATH '$'));`
-- JSON_TABLE … ON ERROR: `CREATE VIEW ex_v AS SELECT * FROM json_table(jsonb '[1]', '$[*]' COLUMNS (v int PATH '$') ERROR ON ERROR);`
-- JSON_TABLE … ON ERROR: `CREATE VIEW ex_v AS SELECT * FROM json_table(jsonb '[1]', '$[*]' COLUMNS (v int PATH '$') EMPTY ON ERROR);`
-- JSON_TABLE … ON ERROR: `CREATE VIEW ex_v AS SELECT * FROM json_table(jsonb '[1]', '$[*]' COLUMNS (v int PATH '$') EMPTY ARRAY ON ERROR);`
-- JSON_TABLE column FOR ORDINALITY: `CREATE VIEW ex_v AS SELECT * FROM json_table(jsonb '[1]', '$[*]' COLUMNS (n FOR ORDINALITY));`
-- JSON_TABLE regular column: `CREATE VIEW ex_v AS SELECT * FROM json_table(jsonb '[{"a": 1}]', '$[*]' COLUMNS (a int));`
-- JSON_TABLE regular column: `CREATE VIEW ex_v AS SELECT * FROM json_table(jsonb '[{"a": 1}]', '$[*]' COLUMNS (v text PATH '$.a'));`
-- JSON_TABLE regular column: `CREATE VIEW ex_v AS SELECT * FROM json_table(jsonb '[{"a": 1}]', '$[*]' COLUMNS (v jsonb FORMAT JSON PATH '$.a'));`
-- JSON_TABLE regular column: `CREATE VIEW ex_v AS SELECT * FROM json_table(jsonb '[{"a": 1}]', '$[*]' COLUMNS (v bytea FORMAT JSON ENCODING UTF8 PATH '$.a'));`
-- JSON_TABLE column wrapper and quotes: `CREATE VIEW ex_v AS SELECT * FROM json_table(jsonb '[{"a": 1}]', '$[*]' COLUMNS (v jsonb PATH '$.a' WITH WRAPPER));`
-- JSON_TABLE column wrapper and quotes: `CREATE VIEW ex_v AS SELECT * FROM json_table(jsonb '[{"a": 1}]', '$[*]' COLUMNS (v jsonb PATH '$.a' WITHOUT ARRAY WRAPPER));`
-- JSON_TABLE column wrapper and quotes: `CREATE VIEW ex_v AS SELECT * FROM json_table(jsonb '[{"a": 1}]', '$[*]' COLUMNS (v jsonb PATH '$.a' WITH CONDITIONAL ARRAY WRAPPER));`
-- JSON_TABLE column wrapper and quotes: `CREATE VIEW ex_v AS SELECT * FROM json_table(jsonb '[{"a": 1}]', '$[*]' COLUMNS (v jsonb PATH '$.a' WITH UNCONDITIONAL WRAPPER));`
-- JSON_TABLE column wrapper and quotes: `CREATE VIEW ex_v AS SELECT * FROM json_table(jsonb '[{"a": 1}]', '$[*]' COLUMNS (v text PATH '$.a' KEEP QUOTES));`
-- JSON_TABLE column wrapper and quotes: `CREATE VIEW ex_v AS SELECT * FROM json_table(jsonb '[{"a": 1}]', '$[*]' COLUMNS (v text PATH '$.a' OMIT QUOTES ON SCALAR STRING));`
-- JSON_TABLE column ON EMPTY / ON ERROR: `CREATE VIEW ex_v AS SELECT * FROM json_table(jsonb '[{"a": 1}]', '$[*]' COLUMNS (v int PATH '$.b' NULL ON EMPTY));`
-- JSON_TABLE column ON EMPTY / ON ERROR: `CREATE VIEW ex_v AS SELECT * FROM json_table(jsonb '[{"a": 1}]', '$[*]' COLUMNS (v int PATH '$.b' DEFAULT 0 ON EMPTY));`
-- JSON_TABLE column ON EMPTY / ON ERROR: `CREATE VIEW ex_v AS SELECT * FROM json_table(jsonb '[{"a": 1}]', '$[*]' COLUMNS (v jsonb PATH '$.b' EMPTY ARRAY ON EMPTY));`
-- JSON_TABLE column ON EMPTY / ON ERROR: `CREATE VIEW ex_v AS SELECT * FROM json_table(jsonb '[{"a": 1}]', '$[*]' COLUMNS (v jsonb PATH '$.b' EMPTY OBJECT ON EMPTY));`
-- JSON_TABLE column ON EMPTY / ON ERROR: `CREATE VIEW ex_v AS SELECT * FROM json_table(jsonb '[{"a": 1}]', '$[*]' COLUMNS (v int PATH '$.a' ERROR ON ERROR));`
-- JSON_TABLE column ON EMPTY / ON ERROR: `CREATE VIEW ex_v AS SELECT * FROM json_table(jsonb '[{"a": 1}]', '$[*]' COLUMNS (v int PATH '$.a' ERROR ON EMPTY DEFAULT -1 ON ERROR));`
-- JSON_TABLE EXISTS column: `CREATE VIEW ex_v AS SELECT * FROM json_table(jsonb '[{"a": 1}]', '$[*]' COLUMNS (a bool EXISTS));`
-- JSON_TABLE EXISTS column: `CREATE VIEW ex_v AS SELECT * FROM json_table(jsonb '[{"a": 1}]', '$[*]' COLUMNS (v bool EXISTS PATH '$.a'));`
-- JSON_TABLE EXISTS column: `CREATE VIEW ex_v AS SELECT * FROM json_table(jsonb '[{"a": 1}]', '$[*]' COLUMNS (v bool EXISTS PATH '$.a' TRUE ON ERROR));`
-- JSON_TABLE EXISTS column: `CREATE VIEW ex_v AS SELECT * FROM json_table(jsonb '[{"a": 1}]', '$[*]' COLUMNS (v bool EXISTS PATH '$.a' FALSE ON ERROR));`
-- JSON_TABLE EXISTS column: `CREATE VIEW ex_v AS SELECT * FROM json_table(jsonb '[{"a": 1}]', '$[*]' COLUMNS (v bool EXISTS PATH '$.a' UNKNOWN ON ERROR));`
-- JSON_TABLE EXISTS column: `CREATE VIEW ex_v AS SELECT * FROM json_table(jsonb '[{"a": 1}]', '$[*]' COLUMNS (v bool EXISTS PATH '$.a' ERROR ON ERROR));`
-- JSON_TABLE NESTED PATH: `CREATE VIEW ex_v AS SELECT * FROM json_table(jsonb '[{"a": [1]}]', '$[*]' COLUMNS (NESTED PATH '$.a[*]' COLUMNS (v int PATH '$')));`
-- JSON_TABLE NESTED PATH: `CREATE VIEW ex_v AS SELECT * FROM json_table(jsonb '[{"a": [1]}]', '$[*]' COLUMNS (NESTED '$.a[*]' COLUMNS (v int PATH '$')));`
-- JSON_TABLE NESTED PATH: `CREATE VIEW ex_v AS SELECT * FROM json_table(jsonb '[{"a": [1]}]', '$[*]' COLUMNS (n FOR ORDINALITY, NESTED PATH '$.a[*]' AS pa COLUMNS (v int PATH '$', NESTED PATH '$' COLUMNS (w int PATH '$'))));`
-
-</details>
+| [JSON_TABLE](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-SQLJSON-TABLE) | covered | 4 / 4 | modelled | 4 / 4 |
+| [JSON_TABLE … ON ERROR](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-SQLJSON-TABLE) | covered | 3 / 3 | modelled | 3 / 3 |
+| [JSON_TABLE column FOR ORDINALITY](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-SQLJSON-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [JSON_TABLE regular column](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-SQLJSON-TABLE) | covered | 4 / 4 | modelled | 4 / 4 |
+| [JSON_TABLE column wrapper and quotes](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-SQLJSON-TABLE) | covered | 6 / 6 | modelled | 6 / 6 |
+| [JSON_TABLE column ON EMPTY / ON ERROR](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-SQLJSON-TABLE) | covered | 6 / 6 | modelled | 6 / 6 |
+| [JSON_TABLE EXISTS column](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-SQLJSON-TABLE) | covered | 6 / 6 | modelled | 6 / 6 |
+| [JSON_TABLE NESTED PATH](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-SQLJSON-TABLE) | covered | 3 / 3 | modelled | 3 / 3 |
 
 ## Data types
 

@@ -13,7 +13,12 @@ import type {
 import { isRecord } from "@uncutsql/core/utils";
 
 import { functionItemName } from "../codecs/query/from.ts";
-import type { CommonTableExpression, TableFunction, WithClause } from "../codecs/query/types.ts";
+import type {
+  CommonTableExpression,
+  JsonTable,
+  TableFunction,
+  WithClause,
+} from "../codecs/query/types.ts";
 import { dataTypeLabel, isEnumDataType } from "./data-type.ts";
 import type { DataType, EnumDataType } from "./data-type.ts";
 import {
@@ -193,6 +198,8 @@ export interface OutputRules {
   ) => readonly [name: string, type: DataType | undefined] | undefined;
   /** The columns of a field expansion `(expr).*`; `undefined`: the columns are not known. */
   readonly expansion?: (item: Record_, environment: Environment) => Columns | undefined;
+  /** The columns of a `JSON_TABLE` in `FROM`, before its column aliases; `undefined`: not known. */
+  readonly jsonTable?: (item: JsonTable, environment: Environment) => Columns | undefined;
   /** The columns of a query that a relation, a CTE or a derived table reads, once complete. */
   readonly settle?: (columns: Columns) => Columns;
   /** The columns a function in `FROM` returns, before its column aliases; `undefined`: not known. */
@@ -359,6 +366,15 @@ const fromEntries = (item: unknown, environment: Environment): readonly Entry[] 
           columnAliases,
         ),
         name: alias ?? "",
+      },
+    ];
+  }
+  if (item["_tag"] === "JsonTable") {
+    const found = item as unknown as JsonTable;
+    return [
+      {
+        columns: renamed(environment.rules?.jsonTable?.(found, environment), columnAliases),
+        name: functionItemName(found),
       },
     ];
   }

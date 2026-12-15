@@ -919,6 +919,46 @@ export const viewColumnCases: readonly QueryResultCase[] = [
       "q6:jsonb",
     ],
   ]),
+  ...group("JSON_TABLE columns", [
+    [
+      "SELECT jt.* FROM s, JSON_TABLE(s.j, '$[*]' COLUMNS (o FOR ORDINALITY, a int PATH '$', b text FORMAT JSON PATH '$.b', e boolean EXISTS PATH '$.e', e2 int EXISTS, q jsonb PATH '$' WITH WRAPPER, v varchar(3) PATH '$' OMIT QUOTES NULL ON EMPTY ERROR ON ERROR, n numeric(5, 1) PATH '$', d date, z bytea FORMAT JSON ENCODING UTF8)) AS jt",
+      "o:integer",
+      "a:integer",
+      "b:text",
+      "e:boolean",
+      "e2:integer",
+      "q:jsonb",
+      "v:character varying(3)",
+      "n:numeric(5,1)",
+      "d:date",
+      "z:bytea",
+    ],
+    [
+      "SELECT * FROM JSON_TABLE(jsonb '1', '$' COLUMNS (a int, NESTED PATH '$.x' COLUMNS (b text, c FOR ORDINALITY), d date, NESTED '$.y' AS p COLUMNS (e boolean EXISTS, NESTED '$.z' COLUMNS (f bigint))))",
+      "a:integer",
+      "d:date",
+      "b:text",
+      "c:integer",
+      "e:boolean",
+      "f:bigint",
+    ],
+    [
+      "SELECT json_table.a, json_table.b AS b2 FROM JSON_TABLE(jsonb '1', '$' COLUMNS (a smallint, b char(3)) EMPTY ON ERROR)",
+      "a:smallint",
+      "b2:character(3)",
+    ],
+    [
+      "SELECT * FROM JSON_TABLE(jsonb '1', '$' PASSING 1 AS x COLUMNS (a int, b text)) AS jt (x)",
+      "x:integer",
+      "b:text",
+    ],
+    [
+      "SELECT jt.a + 1, upper(jt.t) AS u, jt.a IS NULL AS n FROM s, LATERAL JSON_TABLE(s.t FORMAT JSON, '$' COLUMNS (a int, t text)) AS jt",
+      "?column?:integer",
+      "u:text",
+      "n:boolean",
+    ],
+  ]),
   ...group("OPERATOR(schema.op)", [
     [
       "SELECT 3 OPERATOR(pg_catalog.+) 4 AS x1, OPERATOR(pg_catalog.-) i AS x2, i OPERATOR(pg_catalog.=) 4 AS x3 FROM s",

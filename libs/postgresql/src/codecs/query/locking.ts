@@ -136,8 +136,8 @@ const aggregates = (node: unknown, windowed = false): boolean => {
 
 interface Locked {
   readonly cte: boolean;
-  /** A table function, which cannot be locked. */
-  readonly function?: true;
+  /** A function or a table function (`JSON_TABLE`), which cannot be locked. */
+  readonly function?: "function" | "table function";
   /** The alias of a joined table or of its `USING`, which cannot be locked. */
   readonly join?: true;
   /** Absent where `OF` cannot name the item. */
@@ -168,7 +168,9 @@ const lockable = (
     case "DerivedTable":
       return [{ cte: false, name: item.alias, nullable }];
     case "TableFunction":
-      return [{ cte: false, function: true, name: functionItemName(item), nullable }];
+      return [{ cte: false, function: "function", name: functionItemName(item), nullable }];
+    case "JsonTable":
+      return [{ cte: false, function: "table function", name: functionItemName(item), nullable }];
     case "TableReference": {
       const { alias, schema, table } = item;
       return [{ cte: schema === undefined && ctes.has(table), name: alias ?? table, nullable }];
@@ -227,8 +229,9 @@ const lockingError = (query: Query): string | undefined => {
         ? !item.cte && item.join === undefined && item.function === undefined
         : item.name !== undefined && of.includes(item.name),
     );
-    if (targets.some((item) => item.function)) {
-      return `FOR ${strength} cannot be applied to a function`;
+    const function_ = targets.find((item) => item.function !== undefined)?.function;
+    if (function_ !== undefined) {
+      return `FOR ${strength} cannot be applied to a ${function_}`;
     }
     if (targets.some((item) => item.cte)) {
       return `FOR ${strength} cannot be applied to a WITH query`;
