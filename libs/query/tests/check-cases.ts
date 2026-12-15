@@ -1117,6 +1117,14 @@ export const mutationCases: readonly (readonly [
   ],
   [
     {
+      set: { comments: { connect: { limit: 1, where: true } }, message: { value: "m" } },
+      update: "comments",
+      where: { eq: ["id", 1] },
+    },
+    [["set.comments.connect.limit", "✗ connect takes where and onMissing, not 'limit'"]],
+  ],
+  [
+    {
       create: "posts",
       values: [{ comments: { connect: { where: true } }, content: { value: "x" }, user_id: 1 }],
     },

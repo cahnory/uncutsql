@@ -352,7 +352,7 @@ type ValidateLink<
             ? Validate<L[P], RelatedScope<DB, S, K, R["table"], "read">, "boolean", []>
             : [Verb, P] extends ["connect", "onMissing"]
               ? "✗ onMissing takes the connect of a 'one' relation whose foreign key the row holds"
-              : `✗ ${Verb} takes where, not '${P & string}'`;
+              : `✗ ${Verb} takes ${Verb extends "connect" ? "where and onMissing" : "where"}, not '${P & string}'`;
         } & ([Verb, L] extends ["connect", { where: unknown }] | ["disconnect", unknown]
           ? unknown
           : {
@@ -380,7 +380,7 @@ type ValidateConnectOne<
           ? ValidateOneWhere<DB, L[P], R["table"]>
           : P extends "onMissing"
             ? ValidateOneMissing<DB, L[P], K, R, S>
-            : `✗ connect takes where, not '${P & string}'`;
+            : `✗ connect takes where and onMissing, not '${P & string}'`;
       } & (L extends { where: unknown }
         ? unknown
         : { where: `✗ connect needs a where: the row of '${R["table"]}' to connect, by a key` });

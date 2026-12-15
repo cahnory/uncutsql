@@ -462,8 +462,11 @@ class Normalizer {
       return undefined;
     }
     for (const key of Object.keys(value)) {
-      if (key !== "where") {
-        this.fail([...at, key], `${verb} takes where, not '${key}'`);
+      if (key !== "where" && !(verb === "connect" && key === "onMissing")) {
+        this.fail(
+          [...at, key],
+          `${verb} takes ${verb === "connect" ? "where and onMissing" : "where"}, not '${key}'`,
+        );
       }
     }
     return value["where"] === undefined
