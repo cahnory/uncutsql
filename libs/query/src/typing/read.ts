@@ -640,18 +640,18 @@ type GroupedScope<X extends { from: string }, S extends Scope, Id extends string
     S,
     `${Id}/~rows`
   > extends infer R
-    ? R extends Rows<infer Each extends Scope, boolean, boolean>
+    ? R extends Rows<infer GroupRows extends Scope, boolean, boolean>
       ? Rows<
           {
             creating: false;
             db: S["db"];
-            group: { keys: GroupKeys<X>; rows: Each };
+            group: { keys: GroupKeys<X>; rows: GroupRows };
             id: Id;
             parent: S;
             proposed: null;
             root: RootOf<S>;
             select: SelectOf<X>;
-            table: Each["table"];
+            table: GroupRows["table"];
             write: "read";
           },
           true,
@@ -1421,7 +1421,7 @@ type Accept<R, E extends Expectation, Mirror> =
 
 export type IsUnion<T, U = T> = T extends unknown ? ([U] extends [T] ? false : true) : never;
 
-type Each<A, S extends Scope, E extends Expectation, T extends string[], Pos = never> = {
+type ValidateEach<A, S extends Scope, E extends Expectation, T extends string[], Pos = never> = {
   [I in keyof A]: Validate<A[I], S, E, T, Pos>;
 };
 
@@ -1559,27 +1559,27 @@ type ValidateArgs<
     : Op extends TextTest
       ? Arity<Op, A, 2, "exactly two operands"> extends infer Check extends string
         ? Check
-        : Each<A, S, "string", T>
+        : ValidateEach<A, S, "string", T>
       : Op extends "and" | "or"
-        ? Each<A, S, "boolean", T>
+        ? ValidateEach<A, S, "boolean", T>
         : Op extends "not"
           ? Arity<Op, A, 1, "exactly one operand"> extends infer Check extends string
             ? Check
-            : Each<A, S, "known", T>
+            : ValidateEach<A, S, "known", T>
           : Op extends "isNull"
             ? Arity<Op, A, 1, "exactly one operand"> extends infer Check extends string
               ? Check
-              : Each<A, S, "value", T>
+              : ValidateEach<A, S, "value", T>
             : Op extends "concat"
               ? ValidateConcat<A, S, T>
               : Op extends Arithmetic
                 ? A extends readonly [unknown, unknown, ...unknown[]]
-                  ? Each<A, S, "number", T>
+                  ? ValidateEach<A, S, "number", T>
                   : `✗ ${Op} takes at least two operands`
                 : Op extends "required"
                   ? Arity<Op, A, 1, "exactly one operand"> extends infer Check extends string
                     ? Check
-                    : Each<
+                    : ValidateEach<
                         A,
                         S,
                         "value",

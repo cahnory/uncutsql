@@ -54,7 +54,7 @@ type Known<A, S extends Scope> = A extends readonly [infer Head, ...infer Rest]
     : Known<Rest, S>
   : never;
 
-type Each<A, S extends Scope, P> = A extends readonly unknown[]
+type CollectEach<A, S extends Scope, P> = A extends readonly unknown[]
   ? { [I in keyof A]: Collect<A[I], S, P> }[number]
   : never;
 
@@ -85,10 +85,10 @@ type Collect<X, S extends Scope, P> = X extends { param: infer N }
             : R extends readonly unknown[]
               ?
                   | Collect<L, S, Other<"eq", SingleOf<TypeOf<R, S>>>>
-                  | Each<R, S, Other<"eq", TypeOf<L, S>>>
+                  | CollectEach<R, S, Other<"eq", TypeOf<L, S>>>
               : Collect<L, S, Other<"eq", SingleOf<TypeOf<R, S>>>> | Collect<R, S, never>
           : X extends { startsWith: infer A } | { endsWith: infer A } | { contains: infer A }
-            ? Each<A, S, { nullable: false; scalar: "string" }>
+            ? CollectEach<A, S, { nullable: false; scalar: "string" }>
             : keyof X extends infer Op
               ? X[Op & keyof X] extends infer A
                 ? Op extends Comparison
@@ -98,19 +98,19 @@ type Collect<X, S extends Scope, P> = X extends { param: infer N }
                         | Collect<R, S, Other<Op, TypeOf<L, S>>>
                     : never
                   : Op extends "and" | "or" | "not"
-                    ? Each<A, S, Boolean>
+                    ? CollectEach<A, S, Boolean>
                     : Op extends "concat"
-                      ? Each<A, S, { nullable: false; scalar: "string" }>
+                      ? CollectEach<A, S, { nullable: false; scalar: "string" }>
                       : Op extends "add" | "sub" | "mul" | "div"
-                        ? Each<A, S, { nullable: false; scalar: "number" }>
+                        ? CollectEach<A, S, { nullable: false; scalar: "number" }>
                         : Op extends "required"
-                          ? Each<
+                          ? CollectEach<
                               A,
                               S,
                               P extends Position ? { nullable: false; scalar: P["scalar"] } : never
                             >
                           : Op extends "coalesce"
-                            ? Each<
+                            ? CollectEach<
                                 A,
                                 S,
                                 [Known<A, S>] extends [never]
