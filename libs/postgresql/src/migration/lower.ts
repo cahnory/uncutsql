@@ -1162,9 +1162,20 @@ const findKind = (column: DatabaseColumn, kind: string): Constraint | undefined 
   (column.constraints ?? []).find((item) => item.kind === kind);
 
 /** The collation of a column, `undefined` for the type's default. */
-const collationOf = (column: DatabaseColumn): string | undefined => {
-  const collation = findKind(column, collateKind)?.properties["collation"];
-  return typeof collation === "string" && collation !== "default" ? collation : undefined;
+const collationOf = (
+  column: DatabaseColumn,
+): { collation: string; collationSchema?: string } | undefined => {
+  const properties = findKind(column, collateKind)?.properties;
+  const collation = properties?.["collation"];
+  const schema = properties?.["collationSchema"];
+  if (typeof collation !== "string") {
+    return undefined;
+  }
+  const collationSchema = typeof schema === "string" ? schema : undefined;
+  if (collation === "default" && collationSchema === undefined) {
+    return undefined;
+  }
+  return { collation, ...(collationSchema === undefined ? {} : { collationSchema }) };
 };
 
 /** Whether a column is NOT NULL: declared, or implied by a primary key or an identity. */
@@ -2357,7 +2368,10 @@ export const lowerMigration = (
           answer.failure.fallback.literal === null;
         let retypedColumn = false;
         const collation = collationOf(pair.after);
-        const collationChanged = collationOf(pair.renamed) !== collation;
+        const oldCollation = collationOf(pair.renamed);
+        const collationChanged =
+          oldCollation?.collation !== collation?.collation ||
+          oldCollation?.collationSchema !== collation?.collationSchema;
         if (unsupportedType) {
           const dimensions = [beforeType.dimensions ?? 0, afterType.dimensions ?? 0];
           report(
@@ -2406,7 +2420,8 @@ export const lowerMigration = (
               }),
             );
           }
-          const target = collation ?? (collationChanged && !typeChanged ? "default" : undefined);
+          const target =
+            collation?.collation ?? (collationChanged && !typeChanged ? "default" : undefined);
           const identity = afterTable.identity;
           const typeChange =
             guardedConversion &&
@@ -2451,6 +2466,9 @@ export const lowerMigration = (
               _tag: "AlterColumnType",
               column: name,
               ...(target === undefined ? {} : { collation: target }),
+              ...(target === undefined || collation?.collationSchema === undefined
+                ? {}
+                : { collationSchema: collation.collationSchema }),
               type: type.success,
               ...(typeChange === undefined ? {} : { typeChange }),
               ...(using === undefined ? {} : { using }),
@@ -3928,6 +3946,13 @@ export const lowerMigration = (
     const steps = yield* indexSteps({
       after,
       creates: indexCreates.map((operation) => createdIndexInfo.get(operation)!),
+      droppedCollations: new Map(
+        collations.drop.flatMap((operation) =>
+          operation._tag === "DropCollation"
+            ? [[tableKey(operation.collation), operation.collation] as const]
+            : [],
+        ),
+      ),
       droppedExtensions: new Set(
         procedures.flatMap((procedure) =>
           procedure._tag === "DropExtension" ? [procedure.extension.name] : [],

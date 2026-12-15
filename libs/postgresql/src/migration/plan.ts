@@ -231,6 +231,7 @@ export type AlterTableAction =
   | {
       readonly _tag: "AlterColumnType";
       readonly collation?: string;
+      readonly collationSchema?: string;
       readonly column: string;
       readonly type: TypeName;
       readonly typeChange?: TypeChangeAction;

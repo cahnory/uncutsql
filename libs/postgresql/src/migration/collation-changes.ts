@@ -25,6 +25,7 @@ const qualified = ({ name, schema }: TableIdentity): { name: string; schema: str
 const propertyNames: Readonly<Record<string, string>> = {
   deterministic: "determinism",
   from: "source collation",
+  fromSchema: "source collation",
   lcCollate: "LC_COLLATE",
   lcCtype: "LC_CTYPE",
   locale: "locale",

@@ -250,7 +250,12 @@ const fromDefinition = (
       return { problem: { code: "UndeclaredCollation", message: found.message } };
     case "host":
       // The properties of a collation the host provides are not known: the copy records its source.
-      return { definition: { from: collationLabel(from.schema, from.name) } };
+      return {
+        definition: {
+          from: from.name,
+          ...(from.schema === undefined ? {} : { fromSchema: from.schema }),
+        },
+      };
   }
 };
 
@@ -348,6 +353,7 @@ const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
 const known = [
   "deterministic",
   "from",
+  "fromSchema",
   "lcCollate",
   "lcCtype",
   "locale",
@@ -402,16 +408,17 @@ export const collationStatements = (
       };
       if (definition["from"] !== undefined) {
         const source = text("from");
-        const split = source?.split(".");
+        const fromSchema = definition["fromSchema"] === undefined ? undefined : text("fromSchema");
         if (
           source === undefined ||
-          Object.keys(definition).some((key) => !["from", "owner"].includes(key))
+          (definition["fromSchema"] !== undefined && fromSchema === undefined) ||
+          Object.keys(definition).some((key) => !["from", "fromSchema", "owner"].includes(key))
         ) {
           return yield* refuse(`Collation ${label} has a malformed definition`);
         }
         statements.push({
           _tag: "CreateCollationFrom",
-          from: split!.length === 2 ? { name: split![1]!, schema: split![0]! } : { name: source },
+          from: { name: source, ...(fromSchema === undefined ? {} : { schema: fromSchema }) },
           ifNotExists: false,
           ...target,
         });

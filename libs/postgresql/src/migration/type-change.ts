@@ -1352,7 +1352,13 @@ const check = (
     const parsed = temporalValue(type, value);
     return parsed === undefined ? undefined : { temporal: parsed };
   };
-  const collation = constraint(target.column, "Collate")?.properties["collation"];
+  const collateProperties = constraint(target.column, "Collate")?.properties;
+  const collationSchema = collateProperties?.["collationSchema"];
+  // A collation in a user schema is never the built-in C, POSIX or default.
+  const builtinCollation = collationSchema === undefined || collationSchema === "pg_catalog";
+  const collation = builtinCollation
+    ? collateProperties?.["collation"]
+    : `${String(collationSchema)}.${String(collateProperties?.["collation"])}`;
   const binaryCollation = collation === "C" || collation === "POSIX";
   const textOperand = (value: string): CheckValue | undefined => {
     if (labels !== undefined) {

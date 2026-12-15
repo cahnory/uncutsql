@@ -235,7 +235,13 @@ const encodeAction = (
       case "AlterColumnType": {
         const type = yield* grammar.typeName.encode(action.type);
         const collation =
-          action.collation === undefined ? "" : ` COLLATE ${yield* name(action.collation)}`;
+          action.collation === undefined
+            ? ""
+            : ` COLLATE ${
+                action.collationSchema === undefined
+                  ? yield* name(action.collation)
+                  : yield* qualified({ name: action.collation, schema: action.collationSchema })
+              }`;
         const cast =
           action.using === undefined ? undefined : yield* grammar.expression.encode(action.using);
         const using = action.typeChange?.using?.(column, type, cast) ?? cast;

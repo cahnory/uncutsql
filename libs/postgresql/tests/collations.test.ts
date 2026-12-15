@@ -466,3 +466,49 @@ test("a changed property of a collation in use is refused, naming collation and 
   assert.match(failure.diagnostics[0]!.message, /Collation public\.c changes its locale/);
   assert.match(failure.diagnostics[0]!.message, /table public\.t/);
 });
+
+// PGE-10-3: review fixes.
+const alterColumn = (up: string): string =>
+  up.split("\n").find((line) => line.includes("ALTER COLUMN")) ?? up;
+
+test("a column collation keeps its schema in ALTER COLUMN TYPE", () => {
+  const collation = (schema: string) =>
+    `CREATE SCHEMA ${schema}; CREATE COLLATION ${schema}.c (lc_collate = 'C', lc_ctype = 'C');`;
+  const base = `${collation("s1")} ${collation("s2")}`;
+  const plain = upScript(
+    `${base} CREATE TABLE t (a text)`,
+    `${base} CREATE TABLE t (a text COLLATE s1.c)`,
+  );
+  assert.match(alterColumn(plain), /ALTER COLUMN a TYPE TEXT COLLATE s1\.c/);
+  const moved = upScript(
+    `${base} CREATE TABLE t (a text COLLATE s1.c)`,
+    `${base} CREATE TABLE t (a text COLLATE s2.c)`,
+  );
+  assert.match(alterColumn(moved), /ALTER COLUMN a TYPE TEXT COLLATE s2\.c/);
+});
+
+test("a host source is stored whole and written back as written", () => {
+  for (const source of [`"de_DE.utf8"`, `pg_catalog."en_US.utf8"`]) {
+    const sql = `CREATE COLLATION g FROM ${source}`;
+    const found = model(sql);
+    assert.equal(roundTrip(found).trim(), `CREATE COLLATION public.g FROM ${source};`);
+    const up = upScript(`CREATE TABLE t (a integer)`, `${sql}; CREATE TABLE t (a integer)`);
+    assert.ok(up.includes(`CREATE COLLATION public.g FROM ${source};`), up);
+  }
+});
+
+test("an opted-in index that uses a dropped collation is dropped inside the transaction", () => {
+  const collation = `CREATE COLLATION c (lc_collate = 'C', lc_ctype = 'C');`;
+  const table = `CREATE TABLE t (a text)`;
+  const up = upScript(
+    `${collation} ${table}; CREATE INDEX CONCURRENTLY i ON t (a COLLATE c);`,
+    table,
+  );
+  const commit = up.indexOf("COMMIT;");
+  assert.ok(up.indexOf("DROP INDEX public.i") < up.indexOf("DROP COLLATION public.c"), up);
+  assert.ok(up.indexOf("DROP COLLATION public.c") < commit, up);
+  assert.match(
+    up,
+    /WARNING: .*index public\.t\.i.*the migration drops collation public\.c, which it uses/,
+  );
+});
