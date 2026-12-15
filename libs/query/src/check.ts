@@ -803,11 +803,11 @@ export class Checker {
         if (expr.fn === "count" || expr.fn === "countDistinct") {
           return single({ nullable: false, scalar: "number" });
         }
-        if (expr.fn === "avg") {
+        if (expr.fn === "avg" || expr.fn === "avgDistinct") {
           // Not whole, and each database rounds it its own way: an approximate number.
           return single({ nullable: true, real: true, scalar: "number" });
         }
-        if (expr.fn === "sum") {
+        if (expr.fn === "sum" || expr.fn === "sumDistinct") {
           // A sum of integers may go beyond what each one holds.
           const integers = arg.kind === "value" && arg.type.column === "integer";
           return single({
@@ -1013,7 +1013,10 @@ export class Checker {
               ? "rows"
               : expr.fn === "countDistinct"
                 ? "distinct"
-                : expr.fn === "sum" || expr.fn === "avg"
+                : expr.fn === "sum" ||
+                    expr.fn === "avg" ||
+                    expr.fn === "sumDistinct" ||
+                    expr.fn === "avgDistinct"
                   ? "numbers"
                   : "values";
         return this.validate(expr.arg, scope, of, trail, [...at, expr.fn]);

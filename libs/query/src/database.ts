@@ -120,6 +120,7 @@ interface SugarBooleanObject {
 interface SugarNumberObject {
   readonly add?: List<SugarNumber>;
   readonly avg?: SugarValues;
+  readonly avgDistinct?: SugarValues;
   readonly coalesce?: List<SugarNumber>;
   readonly count?: SugarRows;
   readonly countDistinct?: SugarValues;
@@ -132,6 +133,7 @@ interface SugarNumberObject {
   readonly required?: List<SugarNumber>;
   readonly sub?: List<SugarNumber>;
   readonly sum?: SugarValues;
+  readonly sumDistinct?: SugarValues;
   readonly value?: SugarValue;
 }
 
@@ -151,6 +153,7 @@ interface SugarStringObject {
 interface SugarOperandObject {
   readonly add?: List<SugarNumber>;
   readonly avg?: SugarValues;
+  readonly avgDistinct?: SugarValues;
   readonly coalesce?: List<SugarOperand>;
   readonly concat?: List<SugarOperand>;
   readonly count?: SugarRows;
@@ -164,6 +167,7 @@ interface SugarOperandObject {
   readonly required?: List<SugarOperand>;
   readonly sub?: List<SugarNumber>;
   readonly sum?: SugarValues;
+  readonly sumDistinct?: SugarValues;
   readonly value?: SugarValue;
 }
 

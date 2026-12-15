@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 
 import { Effect } from "effect";
 
-import { checkMutation, runMutation } from "../src/index.ts";
+import { checkMutation, checkQuery, runMutation, runQuery } from "../src/index.ts";
 import type { GraphExecutor, GraphSchema } from "../src/index.ts";
 
 export const reads = async (executor: GraphExecutor, schema: GraphSchema): Promise<void> => {
@@ -190,4 +190,22 @@ export const reads = async (executor: GraphExecutor, schema: GraphSchema): Promi
     }),
     { content: "Bob -> Ada", user: 2 },
   );
+
+  // Distinct sums and averages: each value once.
+  const checked = checkQuery(schema, {
+    avg: { avgDistinct: "/comments/user_id" },
+    ids: "/comments/user_id",
+    sum: { sumDistinct: "/comments/user_id" },
+  });
+  assert.deepEqual(checked.issues, []);
+  const { avg, ids, sum } = (await Effect.runPromise(runQuery(executor, checked, {}))) as {
+    readonly avg: number;
+    readonly ids: readonly number[];
+    readonly sum: number;
+  };
+  const distinct = [...new Set(ids)];
+  const total = distinct.reduce((a, b) => a + b, 0);
+  assert.ok(ids.length > distinct.length);
+  assert.equal(sum, total);
+  assert.equal(avg, total / distinct.length);
 };

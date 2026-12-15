@@ -515,6 +515,14 @@ db.mutation({
   },
   values: { content: { value: "x" }, id: { param: "id" }, user_id: 1 },
 });
+// Distinct sums and averages, of numbers only.
+const distinctTotals = db.query({
+  avg: { avgDistinct: "/posts/likes" },
+  sum: { sumDistinct: "/posts/likes" },
+});
+assertType<Equal<ResultOf<typeof distinctTotals>, { avg: number | null; sum: number | null }>>();
+// @ts-expect-error a sum takes numbers
+db.query({ s: { sumDistinct: "/users/email" } });
 // Read on the foreign key it writes: the new author's name.
 db.mutation({
   set: { content: "author/first_name", user_id: { param: "userId" } },

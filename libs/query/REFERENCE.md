@@ -85,8 +85,8 @@ There is no `like`: its case folding and escapes differ between SQLite and Postg
 never rounded: decimals are strings, and an integer that a `number` cannot hold exactly fails the
 read instead of coming back wrong.
 
-Aggregates: `count`, `countDistinct`, `sum`, `avg` (an approximate `number`), `min`, `max`,
-`exists`.
+Aggregates: `count`, `countDistinct`, `sum`, `sumDistinct`, `avg` and `avgDistinct` (an
+approximate `number`), `min`, `max`, `exists`. The `...Distinct` ones take each value once.
 
 `onMissing: "fail"` on a node of the query's root fails the run with a `GraphMissingError` when the
 node has no row: the row is then never `null`, the list never empty (`[Row, ...Row[]]`). Inside a row's fields, a missing

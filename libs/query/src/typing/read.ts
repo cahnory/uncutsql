@@ -765,7 +765,16 @@ export type Operator =
   | "in"
   | TextTest;
 type TextTest = "contains" | "endsWith" | "startsWith";
-export type Aggregate = "avg" | "count" | "countDistinct" | "exists" | "max" | "min" | "sum";
+export type Aggregate =
+  | "avg"
+  | "avgDistinct"
+  | "count"
+  | "countDistinct"
+  | "exists"
+  | "max"
+  | "min"
+  | "sum"
+  | "sumDistinct";
 
 type ScalarOfLiteral<V> = V extends null
   ? "null"
@@ -844,9 +853,9 @@ export type TypeOf<X, S extends Scope> = X extends string
               ? Then<TypeOf<A, S>, Value<"boolean", false, false>>
               : X extends { count: infer A } | { countDistinct: infer A }
                 ? Then<TypeOf<A, S>, Value<"number", false, false>>
-                : X extends { avg: infer A }
+                : X extends { avg: infer A } | { avgDistinct: infer A }
                   ? Then<TypeOf<A, S>, Value<"number", true, false, never, unknown, true>>
-                  : X extends { sum: infer A }
+                  : X extends { sum: infer A } | { sumDistinct: infer A }
                     ? Then<
                         TypeOf<A, S>,
                         Value<"number", true, false, never, unknown, RealOf<TypeOf<A, S>>>
@@ -1455,6 +1464,7 @@ type BooleanKeys =
 type NumberKeys =
   | Arithmetic
   | "avg"
+  | "avgDistinct"
   | "coalesce"
   | "count"
   | "countDistinct"
@@ -1463,6 +1473,7 @@ type NumberKeys =
   | "param"
   | "required"
   | "sum"
+  | "sumDistinct"
   | "value";
 /** What gives a string: concat and text test operands. */
 type StringKeys = "coalesce" | "concat" | "max" | "min" | "param" | "required" | "value";
@@ -1514,7 +1525,7 @@ type ValidateOperator<X, S extends Scope, E extends Expectation, T extends strin
                     ? "rows"
                     : Op extends "countDistinct"
                       ? "distinct"
-                      : Op extends "sum" | "avg"
+                      : Op extends "sum" | "avg" | "sumDistinct" | "avgDistinct"
                         ? "numbers"
                         : "values",
                 T

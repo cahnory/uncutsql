@@ -74,6 +74,8 @@ type Collect<X, S extends Scope, P> = X extends { param: infer N }
             | { exists: infer A }
             | { sum: infer A }
             | { avg: infer A }
+            | { avgDistinct: infer A }
+            | { sumDistinct: infer A }
             | { min: infer A }
             | { max: infer A }
         ? Collect<A, S, never>

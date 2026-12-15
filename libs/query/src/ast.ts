@@ -20,7 +20,8 @@ export const scalarFns = [
 ] as const;
 /**
  * Functions of a set: `exists` takes rows, `count` rows or values, the others values;
- * `countDistinct` counts the distinct values that are not NULL.
+ * `countDistinct` counts the distinct values that are not NULL; `sumDistinct` and `avgDistinct`
+ * add them up and average them.
  */
 export const aggregateFns = [
   "count",
@@ -28,6 +29,8 @@ export const aggregateFns = [
   "exists",
   "sum",
   "avg",
+  "sumDistinct",
+  "avgDistinct",
   "min",
   "max",
 ] as const;

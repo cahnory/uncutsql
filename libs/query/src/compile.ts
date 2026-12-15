@@ -549,7 +549,11 @@ export class Compiler {
           ? `COUNT(${value ?? "*"})`
           : fn === "countDistinct"
             ? `COUNT(DISTINCT ${value})`
-            : `${fn.toUpperCase()}(${value})`;
+            : fn === "sumDistinct"
+              ? `SUM(DISTINCT ${value})`
+              : fn === "avgDistinct"
+                ? `AVG(DISTINCT ${value})`
+                : `${fn.toUpperCase()}(${value})`;
     const text = (fn === "min" || fn === "max") && this.isText(arg, scope);
     const group = scope.group === undefined ? undefined : this.groups.get(scope.id);
     if (group !== undefined) {
