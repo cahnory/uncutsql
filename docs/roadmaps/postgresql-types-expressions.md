@@ -92,6 +92,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class E1,E2,E3,E4,E5,E6,E7,E8,E9,E10 done
+    class E11 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -280,6 +281,7 @@ Planning (2026-12-14): PGE-10-1 lands before PGE-08 and PGE-09, which use its co
 **Acceptance:** `pnpm verify` passes; the sections of this roadmap read 100% parsed and 100% modelled in the PostgreSQL report, with the listed exceptions; the report reads about 57.5% parsed and 55.6% modelled.
 **Depends on:** PGE-02, PGE-03, PGE-04, PGE-05, PGE-06, PGE-07, PGE-08, PGE-09, PGE-10
 **Design:** ADR 0053, ADR 0055, ADR 0057.
+Planning (2026-12-15): pseudo-type columns, domain `NULL NOT NULL` and `RANGE` without `SUBTYPE` are refused at execution, so replay and native tests cover them, not rejection probes (ADR 0057, Refusals mirrored from PostgreSQL).
 
 ## Later, out of scope
 
