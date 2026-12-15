@@ -1297,27 +1297,32 @@ const write = (
         const table = checked.schema.tables[mutation.table]!;
         const counts = countsOf(mutation.children);
         // The rows of its `one` relations whose foreign key it holds come first: they fill it.
-        const fills = new Map<string, unknown>();
-        for (const [name, nested] of Object.entries(mutation.children)) {
-          const relation = table.relations[name]!;
-          if (relation.foreignKey !== "local") {
-            continue;
+        const update = Effect.gen(function* () {
+          const fills = new Map<string, unknown>();
+          for (const [name, nested] of Object.entries(mutation.children)) {
+            const relation = table.relations[name]!;
+            if (relation.foreignKey !== "local") {
+              continue;
+            }
+            const referred = yield* referredRow(
+              execution,
+              checker,
+              scope,
+              new Map(),
+              name,
+              nested,
+              relation,
+              counts,
+            );
+            for (const [local, remote] of relation.on) {
+              fills.set(local, referred?.[remote] ?? null);
+            }
           }
-          const referred = yield* referredRow(
-            execution,
-            checker,
-            scope,
-            new Map(),
-            name,
-            nested,
-            relation,
-            counts,
-          );
-          for (const [local, remote] of relation.on) {
-            fills.set(local, referred?.[remote] ?? null);
-          }
-        }
-        const returned = yield* runStatement({ ...execution, fills }, statement);
+          return yield* runStatement({ ...execution, fills }, statement);
+        });
+        const returned = writesFirst(mutation.children, table)
+          ? yield* withoutOrphans(execution.executor, counts, update, (rows) => rows.length > 0, [])
+          : yield* update;
         const lasts: Last[] = [];
         yield* writeRelations(
           execution,
@@ -1913,6 +1918,60 @@ const createRow = (
   Effect.gen(function* () {
     const { checked, executor } = execution;
     const table = checked.schema.tables[tableName]!;
+    const inserted = insertRow(
+      execution,
+      checker,
+      row,
+      tableName,
+      scope,
+      env,
+      filled,
+      conflict,
+      returning,
+      counts,
+      taken,
+    );
+    // A conflict may keep the row out: the rows written first for it then belong to nothing.
+    const created =
+      conflict !== undefined && writesFirst(row.children, table)
+        ? yield* withoutOrphans(executor, counts, inserted, (row) => row !== undefined, undefined)
+        : yield* inserted;
+    if (created === undefined) {
+      return undefined;
+    }
+    yield* writeRelations(
+      execution,
+      checker,
+      row.children,
+      table,
+      scope,
+      undefined,
+      [{ env, row: created }],
+      counts,
+    );
+    return created;
+  });
+
+/**
+ * The insert of `createRow`, after the rows of its `one` relations whose foreign key it holds: the
+ * row created, the existing one its conflict keeps when `taken`, or `undefined` when none.
+ */
+const insertRow = (
+  execution: Execution<CheckedMutation>,
+  checker: Checker,
+  row: CreateRow,
+  tableName: string,
+  scope: Scope,
+  env: Env,
+  filled: readonly (readonly [string, unknown])[],
+  conflict: Conflict | undefined,
+  returning: ((c: Compiler, nested: boolean) => string) | undefined,
+  counts: Counts | undefined,
+  taken: boolean,
+): Effect.Effect<Row | undefined, GraphExecutionError | GraphMissingError> =>
+  Effect.gen(function* () {
+    const { checked, executor } = execution;
+    const table = checked.schema.tables[tableName]!;
     const nested = Object.entries(row.children).map(
       ([name, children]) => [name, children, table.relations[name]!] as const,
     );
@@ -1954,25 +2013,74 @@ const createRow = (
       `${sql}${onConflict}${returning === undefined ? " RETURNING *" : returning(c, Object.keys(row.children).length > 0)}`,
     );
     const [inserted] = yield* runStatement(execution, statement);
-    const created =
-      inserted === undefined && taken && conflict !== undefined
-        ? yield* existingRow(execution, checker, row, tableName, scope, env, given, conflict)
-        : inserted;
-    if (created === undefined) {
-      return undefined;
-    }
-    yield* writeRelations(
-      execution,
-      checker,
-      row.children,
-      table,
-      scope,
-      undefined,
-      [{ env, row: created }],
-      counts,
-    );
-    return created;
+    return inserted === undefined && taken && conflict !== undefined
+      ? yield* existingRow(execution, checker, row, tableName, scope, env, given, conflict)
+      : inserted;
   });
+
+/** A row's own write wrote nothing: the rows written first for it go with it (see withoutOrphans). */
+class Unwritten extends Data.TaggedError("Unwritten") {}
+
+/**
+ * Whether a row writes rows before itself: those of its `one` relations whose foreign key it holds,
+ * created, or created by a `connect` that finds none.
+ */
+const writesFirst = (children: Readonly<Record<string, Nested>>, table: GraphTable): boolean =>
+  Object.entries(children).some(
+    ([name, nested]) =>
+      table.relations[name]?.foreignKey === "local" &&
+      (nested.create !== undefined || typeof nested.connect?.onMissing === "object"),
+  );
+
+/**
+ * Writes a row after the rows of its `one` relations whose foreign key it holds. When the row
+ * itself is not written (an update that matches none, an insert its conflict keeps out), those rows
+ * would belong to nothing: a savepoint rolls them back, their counts go back to what they were, and
+ * the write gives `nothing`, as it would have without them. A failure rolls back as before.
+ */
+const withoutOrphans = <A, E, R>(
+  executor: GraphExecutor,
+  counts: Counts | undefined,
+  write: Effect.Effect<A, E, R>,
+  written: (result: A) => boolean,
+  nothing: A,
+): Effect.Effect<A, E | GraphExecutionError, R> => {
+  const before = counts === undefined ? undefined : structuredClone(counts);
+  return executor
+    .transaction(
+      Effect.flatMap(write, (result) =>
+        written(result) ? Effect.succeed(result) : Effect.fail(new Unwritten()),
+      ),
+    )
+    .pipe(
+      Effect.catchTag("Unwritten", () => {
+        if (counts !== undefined && before !== undefined) {
+          restoreCounts(counts, before);
+        }
+        return Effect.succeed(nothing);
+      }),
+    );
+};
+
+/** Puts counts back to what they were, in place: the counts above hold them. */
+const restoreCounts = (counts: Counts, before: Counts): void => {
+  for (const [name, operations] of Object.entries(before)) {
+    for (const [operation, count] of Object.entries(operations)) {
+      const now = counts[name]![operation]!;
+      if (typeof count === "number" || typeof now === "number") {
+        counts[name]![operation] = count;
+        continue;
+      }
+      now.count = count.count;
+      if (count.set !== undefined) {
+        restoreCounts(now.set!, count.set);
+      }
+      if (count.values !== undefined) {
+        restoreCounts(now.values!, count.values);
+      }
+    }
+  }
+};
 
 /**
  * The values of a key and of the foreign key that refers to it, as one text that matches across

@@ -13,6 +13,7 @@ import { connect, sqliteExecutor } from "../src/index.ts";
 import type { GraphMutation, GraphQuery } from "../src/index.ts";
 import { graphOf, sqliteSql } from "./fixtures.ts";
 import { locks } from "./locks.ts";
+import { orphans } from "./orphans.ts";
 import { portability, portabilitySeed, portabilitySql } from "./portability.ts";
 import { promises } from "./promises.ts";
 import { reads } from "./reads.ts";
@@ -62,6 +63,13 @@ test("an update's set reads through the row's relations on SQLite", async () => 
   database.exec(sqliteSql);
   database.exec(seedSql);
   await reads(sqliteExecutor(database), graphOf("sqlite", sqliteSql));
+});
+
+test("rolls back the rows written first for a row that is not written, on SQLite", async () => {
+  const database = new DatabaseSync(":memory:");
+  database.exec(sqliteSql);
+  database.exec(seedSql);
+  await orphans(sqliteExecutor(database), graphOf("sqlite", sqliteSql));
 });
 
 test("runs transactions on SQLite", async () => {

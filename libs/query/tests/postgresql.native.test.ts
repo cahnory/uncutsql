@@ -12,6 +12,7 @@ import { runMutation } from "../src/execute.ts";
 import { postgresqlExecutor, postgresqlPoolExecutor } from "../src/index.ts";
 import { graphOf, postgresqlSql } from "./fixtures.ts";
 import { locks } from "./locks.ts";
+import { orphans } from "./orphans.ts";
 import { portability, portabilitySeed, portabilitySql } from "./portability.ts";
 import { promises } from "./promises.ts";
 import { reads } from "./reads.ts";
@@ -94,6 +95,17 @@ CREATE TABLE notes (
       { body: "x", item_id: 2 },
     ]);
   }),
+);
+
+test(
+  "rolls back the rows written first for a row that is not written, on PostgreSQL",
+  { skip: server.skip },
+  () =>
+    server.withDatabase(async (client) => {
+      await client.query(postgresqlSql);
+      await client.query(seedSql);
+      await orphans(postgresqlExecutor(client), graphOf("postgresql", postgresqlSql));
+    }),
 );
 
 test("runs transactions on PostgreSQL", { skip: server.skip }, () =>

@@ -114,6 +114,11 @@ nothing to take. When its `onConflict` leaves the existing row as it is (`set: "
 is a real `UPDATE`, even when it writes the same values: the row's update triggers run, and
 PostgreSQL writes a new version of the row.
 
+A row created first belongs to the row it fills. When that row is not written after all (an
+update whose `where` matches none, a `limit` of 0, an insert its own `onConflict` keeps out), the
+rows created first for it are rolled back with it, in a savepoint: they are not left behind, nor
+counted, and the run gives what it gives when nothing is written.
+
 Such a relation also takes an existing row by any key: `connect: { where }`, whose `where` fixes a
 key of its table. When no row matches, the run fails with a `GraphMissingError`, or `onMissing`
 creates it:
