@@ -224,3 +224,43 @@ test("CASCADE also locks the tables whose foreign keys it drops", () => {
     "lock ACCESS EXCLUSIVE p",
   ]);
 });
+
+test("ALTER DOMAIN scans each table with a column of the domain type (ADR 0057 Decision 7.5)", () => {
+  const before = `CREATE DOMAIN pos AS integer; CREATE DOMAIN big AS pos;
+    CREATE TYPE pair AS (a pos, b integer);
+    CREATE TABLE t (p pos); CREATE TABLE u (b big[]); CREATE TABLE v (c pair); CREATE TABLE w (x integer)`;
+  const scans = (statement: string) => costs(before, statement);
+  const every = [
+    "lock SHARE t",
+    "lock SHARE u",
+    "lock SHARE v",
+    "scan check t",
+    "scan check u",
+    "scan check v",
+  ];
+  assert.deepEqual(scans("ALTER DOMAIN pos ADD CHECK (VALUE > 0)"), [every]);
+  assert.deepEqual(scans("ALTER DOMAIN pos ADD CHECK (VALUE > 0) NOT VALID"), [[]]);
+  assert.deepEqual(scans("ALTER DOMAIN big ADD CHECK (VALUE > 0)"), [
+    ["lock SHARE u", "scan check u"],
+  ]);
+  const notNull = every.map((item) => item.replace("check", "not null"));
+  assert.deepEqual(scans("ALTER DOMAIN pos SET NOT NULL"), [notNull]);
+  assert.deepEqual(scans("ALTER DOMAIN pos ADD NOT NULL"), [notNull]);
+  assert.deepEqual(
+    costs(`${before}; ALTER DOMAIN pos SET NOT NULL`, "ALTER DOMAIN pos SET NOT NULL"),
+    [[]],
+  );
+  assert.deepEqual(scans("ALTER DOMAIN pos DROP NOT NULL"), [[]]);
+  const pending = `${before}; ALTER DOMAIN pos ADD CONSTRAINT p CHECK (VALUE > 0) NOT VALID`;
+  assert.deepEqual(costs(pending, "ALTER DOMAIN pos VALIDATE CONSTRAINT p"), [every]);
+  assert.deepEqual(
+    costs(
+      `${pending}; ALTER DOMAIN pos VALIDATE CONSTRAINT p`,
+      "ALTER DOMAIN pos VALIDATE CONSTRAINT p",
+    ),
+    [[]],
+  );
+  assert.deepEqual(costs("CREATE DOMAIN d AS integer", "ALTER DOMAIN d ADD CHECK (VALUE > 0)"), [
+    [],
+  ]);
+});

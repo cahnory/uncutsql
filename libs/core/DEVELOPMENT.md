@@ -731,7 +731,9 @@ domains and fit outcomes"): `domainOf(value, lookup)` gives a `ValueDomain`,
 `fitsInto(domain, column)` gives `Fits`, `MayNotFit` or `NeverFits`. Tests:
 `tests/value-domain.test.ts`.
 
-A dialect states in `toDataFlow`:
+`ColumnDomain.checks` (ADR 0057 Decision 7.3, PGE-09-2) lists `Condition`s over the written value, which they read as the column `writtenValue`; only PostgreSQL sets it, for domain constraints (table `CHECK` constraints stay out of fit checks, ADR 0048 "Constraint fit (later)"). `fitsInto` evaluates them in SQL's three values over the value domain: a check that is false for every possible value is `NeverFits`, one that is true or NULL for all adds nothing, any other (opaque, other operand, text order, non-finite numbers) is `MayNotFit`. NULL is a scenario of its own, so `VALUE IS NOT NULL` fails it.
+
+A dialect states in `toDataFlow` in `toDataFlow`:
 
 - `Literal.altered`: `{ written, stored }`, printed verbatim in the refusal, when the column would
   store another value than the literal written.

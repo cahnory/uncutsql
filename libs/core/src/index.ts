@@ -126,7 +126,7 @@ export type {
   StructureStep,
   ValueExpression,
 } from "./data-flow.ts";
-export { domainOf, fitsInto } from "./value-domain.ts";
+export { domainOf, fitsInto, writtenValue } from "./value-domain.ts";
 export type { ColumnDomain, FitOutcome, ValueDomain } from "./value-domain.ts";
 export { costPreview } from "./cost-preview.ts";
 export type { CostLine } from "./cost-preview.ts";

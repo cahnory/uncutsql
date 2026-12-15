@@ -82,6 +82,7 @@ import {
   constant,
   converted,
   dataTypeOf,
+  domainFit,
   loweredCondition,
   matchesOnce,
   typeDomain,
@@ -168,8 +169,9 @@ const printed = <A, E>(effect: Effect.Effect<A, E>): A | undefined =>
 const constraintOf = (column: DatabaseColumn, kind: string) =>
   column.constraints.find((item) => item.kind === kind);
 
-/** The enums at the statement, as a schema. */
-const enumSchema = ({ enums, externalEnums }: TypeStructure): DatabaseSchema => ({
+/** The enums and domains at the statement, as a schema. */
+const enumSchema = ({ domains, enums, externalEnums }: TypeStructure): DatabaseSchema => ({
+  domains: [...domains.values()],
   enums: [...enums.values()],
   externals: { enums: externalEnums },
   tables: [],
@@ -1381,9 +1383,13 @@ const valueDomains = (
     if (!found) {
       return undefined;
     }
-    const domain = typeDomain(found.dataType as unknown as DataType, scoped!.schema);
+    const type = found.dataType as unknown as DataType;
+    const domain = typeDomain(type, scoped!.schema);
+    // A domain's NOT NULL and CHECK constraints are enforced on writes, and not assumed of reads.
+    const required = writing ? domainFit(type, scoped!.schema) : undefined;
     return {
-      nullable: !notNull(scoped!.table, found, writing),
+      ...(required && required.checks.length > 0 ? { checks: required.checks } : {}),
+      nullable: !(notNull(scoped!.table, found, writing) || required?.notNull),
       values: domain ? [domain] : ("anything" as const),
     };
   };

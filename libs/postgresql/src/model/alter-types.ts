@@ -6,6 +6,7 @@ import { Result } from "effect";
 import { tableKey } from "@uncutsql/core";
 import type {
   DatabaseColumn,
+  DatabaseDomain,
   DatabaseEnum,
   DatabaseType,
   SchemaValue,
@@ -20,6 +21,7 @@ import type { Refusal } from "./alterations.ts";
 import { collateEntries } from "./collations.ts";
 import { columnTypeMessage, isUserDataType, toDataType } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
+import { baseOf } from "./domains.ts";
 import { relationIdentity } from "./identity.ts";
 import { descendantKeys } from "./inheritance.ts";
 import { partitionKeys } from "./partitions.ts";
@@ -41,12 +43,14 @@ export { ownerKey };
 /**
  * Whether a column of `value`'s type holds a value of the type `key`: the type itself, an array of
  * it, a composite type with an attribute that does, or a range of it (`find_composite_type_dependencies`).
+ * With `domains`, a domain over a type that does holds it too.
  */
 export const typeContains = (
   types: ReadonlyMap<string, DatabaseType>,
   value: unknown,
   key: string,
   seen: Set<string> = new Set(),
+  domains?: ReadonlyMap<string, DatabaseDomain>,
 ): boolean => {
   if (!isRecord(value) || !isUserDataType(value)) {
     return false;
@@ -59,12 +63,18 @@ export const typeContains = (
     return false;
   }
   seen.add(own);
+  const domain = domains?.get(own);
+  if (domain) {
+    return typeContains(types, baseOf(domain), key, seen, domains);
+  }
   const type = types.get(own) ?? rangeOfMultirange(types.values(), own);
   if (type?.kind === "composite") {
-    return attributesOf(type).some((attribute) => typeContains(types, attribute.type, key, seen));
+    return attributesOf(type).some((attribute) =>
+      typeContains(types, attribute.type, key, seen, domains),
+    );
   }
   return type?.kind === "range"
-    ? typeContains(types, type.definition[subtypeKey], key, seen)
+    ? typeContains(types, type.definition[subtypeKey], key, seen, domains)
     : false;
 };
 

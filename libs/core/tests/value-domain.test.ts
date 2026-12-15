@@ -3,9 +3,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { superficiallyEqual } from "../src/data-flow.ts";
-import { domainOf, fitsInto } from "../src/index.ts";
+import { domainOf, fitsInto, writtenValue } from "../src/index.ts";
 import type {
   ColumnDomain,
+  Condition,
   DataFlow,
   SemanticValueDomain,
   ValueDomain,
@@ -378,4 +379,73 @@ test("a non-finite value must be one the column keeps", () => {
   };
   assert.equal(fit(counted, decimal12), fit(counted, numeric("decimal", undefined)));
   assert.equal(fit(counted, decimal12), "Fits");
+});
+
+test("domain checks: a failing literal never fits, a passing one fits, an unknown one may not", () => {
+  const value = { ...writtenValue, _tag: "Column" } as const;
+  const lit = (item: string | number): ValueExpression => ({ _tag: "Literal", value: item });
+  const positive: Condition = { _tag: "Compare", left: value, op: ">", right: lit(0) };
+  const letters = labels("a", "b");
+  const checked = (checks: readonly Condition[], nullable = true): ColumnDomain => ({
+    checks,
+    nullable,
+    values: "anything",
+  });
+  const outcome = (domain: ValueDomain, checks: readonly Condition[], nullable = true) =>
+    fitsInto(domain, checked(checks, nullable))._tag;
+  assert.equal(outcome(of(integer("-1")), [positive]), "NeverFits");
+  assert.equal(outcome(of(integer("0")), [positive]), "NeverFits");
+  assert.equal(outcome(of(integer("5")), [positive]), "Fits");
+  assert.equal(outcome(of(integer("-5", "5")), [positive]), "MayNotFit");
+  assert.equal(outcome({ null: "never", values: "anything" }, [positive]), "MayNotFit");
+  // A literal on the left is the same comparison turned around.
+  assert.equal(
+    outcome(of(integer("5")), [{ _tag: "Compare", left: lit(10), op: ">", right: value }]),
+    "Fits",
+  );
+  assert.equal(
+    outcome(of(integer("50")), [{ _tag: "Compare", left: lit(10), op: ">", right: value }]),
+    "NeverFits",
+  );
+  // An opaque check is never proven.
+  assert.equal(outcome(of(integer("5")), [{ _tag: "OpaqueCondition", reads: [] }]), "MayNotFit");
+  // Every check must pass; one that fails is enough.
+  assert.equal(
+    outcome(of(integer("5")), [positive, { _tag: "OpaqueCondition", reads: [] }]),
+    "MayNotFit",
+  );
+  assert.equal(
+    outcome(of(integer("-5")), [positive, { _tag: "OpaqueCondition", reads: [] }]),
+    "NeverFits",
+  );
+  // Text: equality only.
+  const isA: Condition = { _tag: "Compare", left: value, op: "=", right: lit("a") };
+  assert.equal(outcome(of(labels("a")), [isA]), "Fits");
+  assert.equal(outcome(of(labels("b")), [isA]), "NeverFits");
+  assert.equal(outcome(of(letters), [isA]), "MayNotFit");
+  assert.equal(outcome(of(anyText), [isA]), "MayNotFit");
+  assert.equal(
+    outcome(of(labels("b")), [{ _tag: "Compare", left: value, op: "<", right: lit("a") }]),
+    "MayNotFit",
+  );
+  // NULL passes a comparison but not `IS NOT NULL`.
+  const aNull: ValueDomain = { null: "always", values: [] };
+  assert.equal(outcome(aNull, [positive]), "Fits");
+  assert.equal(outcome(aNull, [{ _tag: "IsNull", negated: true, value }]), "NeverFits");
+  assert.equal(outcome({ null: "maybe", values: [integer("5")] }, [positive]), "Fits");
+  assert.equal(
+    outcome({ null: "maybe", values: [integer("5")] }, [{ _tag: "IsNull", negated: true, value }]),
+    "MayNotFit",
+  );
+  // A failing literal into a column that refuses NULL still never fits; a NULL cannot rescue it.
+  assert.equal(outcome({ null: "maybe", values: [integer("-5")] }, [positive], false), "NeverFits");
+  assert.equal(outcome({ null: "maybe", values: [integer("-5")] }, [positive]), "MayNotFit");
+  // Not, And and Or follow SQL's three values.
+  assert.equal(outcome(of(integer("-1")), [{ _tag: "Not", condition: positive }]), "Fits");
+  assert.equal(
+    outcome(of(integer("-1")), [{ _tag: "Or", conditions: [positive, isA] }]),
+    "MayNotFit",
+  );
+  // No checks: the outcome is the column values' alone.
+  assert.equal(fitsInto(of(integer("-1")), column("anything"))._tag, "Fits");
 });

@@ -2,11 +2,12 @@
 // lowering states about one row. Anything else is left to the caller as unmodeled.
 import { Result } from "effect";
 
-import { tableKey } from "@uncutsql/core";
+import { tableKey, writtenValue } from "@uncutsql/core";
 import type {
   ColumnRef,
   Condition,
   DatabaseColumn,
+  DatabaseDomain,
   DatabaseIndex,
   DatabaseSchema,
   DatabaseTable,
@@ -27,6 +28,7 @@ import { resolveColumnType } from "../semantic/column-type.ts";
 import { collateKind } from "./constraints.ts";
 import { dataTypeLabel, toDataType } from "./data-type.ts";
 import type { DataType, DataTypeName } from "./data-type.ts";
+import { baseOf, domainChecks, notNullOf, throughDomains } from "./domains.ts";
 import { mapChildren } from "./query-nodes.ts";
 import { emptyScope, fromLevel, lookupColumn, originsOf } from "./scopes.ts";
 import type { Entry, Scope } from "./scopes.ts";
@@ -147,6 +149,81 @@ export const typeDomain = (
   ).type;
   const domain = declared.status === "known" ? declared.value : undefined;
   return domain && (domain.kind !== "opaque" || domain.class !== undefined) ? domain : undefined;
+};
+
+/** The base types whose values a domain `CHECK` is compared on exactly. */
+const exactCheckTypes: ReadonlySet<string> = new Set([
+  "bigint",
+  "character varying",
+  "integer",
+  "numeric",
+  "smallint",
+  "text",
+]);
+
+/**
+ * What the domains of `type` require of a written value (ADR 0057 Decision 7.3): whether a `NOT
+ * NULL` refuses `NULL`, and the `CHECK` constraints, valid or not, as conditions over
+ * `writtenValue`. A constraint that the lowering cannot state, or over a base type compared
+ * inexactly (`character` pads, floats have `NaN`, extension types), is an `OpaqueCondition`.
+ * `undefined` when `type` is no domain, or an array of one.
+ */
+export const domainFit = (
+  type: DataType,
+  schema: DatabaseSchema,
+): { readonly checks: readonly Condition[]; readonly notNull: boolean } | undefined => {
+  const chain: DatabaseDomain[] = [];
+  let current: DataType = type;
+  const seen = new Set<string>();
+  while (current.kind === "domain") {
+    const key = tableKey({ name: current.name, schema: current.schema });
+    const found = schema.domains?.find((item) => tableKey(item.identity) === key);
+    if (!found || current.dimensions || seen.has(key)) {
+      return undefined;
+    }
+    seen.add(key);
+    chain.push(found);
+    current = baseOf(found);
+  }
+  if (chain.length === 0 || current.dimensions) {
+    return undefined;
+  }
+  const base = throughDomains(type, schema.domains);
+  const exact = base.schema === undefined && exactCheckTypes.has(base.name);
+  const collated = chain.find((item) => item.definition["postgresql:collation"] !== undefined);
+  const value = {
+    constraints:
+      collated === undefined
+        ? []
+        : [
+            {
+              kind: collateKind,
+              properties: {
+                collation: collated.definition["postgresql:collation"] as SchemaValue,
+                collationSchema: (collated.definition["postgresql:collationSchema"] ??
+                  null) as SchemaValue,
+              },
+            },
+          ],
+    dataType: base,
+    name: "value",
+  };
+  const scoped = {
+    identity: writtenValue.table,
+    schema,
+    table: { columns: [value] },
+  } as unknown as ScopedTable;
+  const reads = () => [];
+  return {
+    checks: chain.flatMap((domain) =>
+      domainChecks(domain).map((check): Condition =>
+        exact
+          ? loweredCondition(check.expression as unknown as Expression, scoped, reads)
+          : { _tag: "OpaqueCondition", reads: [] },
+      ),
+    ),
+    notNull: chain.some((domain) => notNullOf(domain) !== undefined),
+  };
 };
 
 /** The value of a comparison operand of `target`; `undefined` when not modeled. */
@@ -763,7 +840,8 @@ export const assignedValue = (
   column: DatabaseColumn,
   context: ValueContext,
 ): ValueExpression | undefined => {
-  const target = typeOf(column);
+  // A domain column holds the values of its base type (ADR 0057 Decision 7.3).
+  const target = throughDomains(typeOf(column), context.schema.domains);
   if (value._tag === "NullLiteral") {
     return { _tag: "Null" };
   }
