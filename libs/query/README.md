@@ -196,12 +196,12 @@ db.mutation({
 });
 db.mutation({
   create: "users",
-  values: {/* ... */},
+  values: { email: { param: "email" }, first_name: { param: "firstName" } },
   onConflict: { on: ["email"], set: { first_name: "~new/first_name" } },
 });
 db.mutation({
   create: "documents",
-  values: {/* ... */},
+  values: { id: { param: "id" }, body: { param: "body" }, version: { param: "version" } },
   // Updates the existing row only when the proposed one is newer, else keeps it and returns null.
   onConflict: {
     on: ["id"],

@@ -216,6 +216,65 @@ export const schema = {
           "table": "categories"
         }
       }
+    },
+    "documents": {
+      "columns": {
+        "id": {
+          "insert": "optional",
+          "nullable": false,
+          "type": "integer",
+          "update": true,
+          "wide": true
+        },
+        "body": {
+          "insert": "required",
+          "nullable": false,
+          "type": "text",
+          "update": true
+        },
+        "version": {
+          "insert": "required",
+          "nullable": false,
+          "type": "integer",
+          "update": true,
+          "wide": true
+        }
+      },
+      "keys": [
+        [
+          "id"
+        ]
+      ],
+      "relations": {}
+    },
+    "jobs": {
+      "columns": {
+        "id": {
+          "insert": "optional",
+          "nullable": false,
+          "type": "integer",
+          "update": true,
+          "wide": true
+        },
+        "payload": {
+          "insert": "required",
+          "nullable": false,
+          "type": "text",
+          "update": true
+        },
+        "done_at": {
+          "insert": "optional",
+          "nullable": true,
+          "type": "text",
+          "update": true
+        }
+      },
+      "keys": [
+        [
+          "id"
+        ]
+      ],
+      "relations": {}
     }
   }
 } as const satisfies GraphSchema;
