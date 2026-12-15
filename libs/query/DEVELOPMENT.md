@@ -339,6 +339,16 @@ for runs the same way.
 - Several steps in one mutation, a read that feeds a write (`INSERT ... SELECT`, `$step` targets).
 - `~old` in the `select` of an update (needs PostgreSQL 18 `RETURNING old.*`).
 - Nested writes in an update.
+- Views. Both dialects' semantic models leave them out (`status: "unsupported"`, no column facts):
+  the graph needs their columns, types and nullability from the replayed SQL first, a change of
+  the dialects that the other generators would see too. Read only once they come: no key, so no
+  `Row | null` by key, no `offset` or `after`, no relation.
+- A unique index as a key (`CREATE UNIQUE INDEX`), and an `onConflict` on a partial one. The
+  semantic keys hold the primary key and the unique constraints only: such an index is neither a
+  key of `onConflict.on` nor one that makes a node `Row | null`. A partial index would also need its
+  predicate written in each target's SQL for `ON CONFLICT (...) WHERE ...`.
+- Several rows of one create with a `select`, or nested rows, in one `INSERT`: no dialect orders a
+  multi-row `RETURNING`, so each row is written alone (see Compilation).
 - A node without `select` as a field.
 - `groupBy`, `having`, `distinct`: aggregates over relations cover the common needs; they wait for
   a concrete case and a decision record.
