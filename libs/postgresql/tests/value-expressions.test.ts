@@ -213,6 +213,42 @@ test("the forms replay in a view, and an unresolvable call is still refused", ()
   );
 });
 
+test("a(n) of a non-composite argument is not a field selection", () => {
+  const pair = "CREATE TYPE pair AS (a integer, b text);\n";
+  const refused = (sql: string) => diagnostics(`${pair}${sql}`).join("\n");
+  assert.match(refused("CREATE TABLE t (n integer, CHECK (a(n) > 0));"), /UndeclaredFunction/);
+  assert.match(
+    refused("CREATE TABLE t (n integer); ALTER TABLE t ADD CHECK (a(n) > 0);"),
+    /UndeclaredFunction/,
+  );
+  assert.match(
+    refused("CREATE TABLE t (n integer); CREATE VIEW v AS SELECT 1 FROM t WHERE a(n) > 0;"),
+    /UndeclaredFunction/,
+  );
+  // A select-list call is typed, and says what PostgreSQL says.
+  assert.match(
+    refused("CREATE TABLE t (n integer); CREATE VIEW v AS SELECT a(n) FROM t;"),
+    /UndeclaredFunction: .*function a\(integer\) does not exist/,
+  );
+  assert.deepEqual(diagnostics(`${pair}CREATE TABLE t (n integer, p pair, CHECK (a(p) > 0));`), []);
+  assert.deepEqual(
+    diagnostics(
+      `${pair}CREATE TABLE t (n integer); CREATE VIEW v AS SELECT 1 FROM t WHERE a(ROW(1, 'x')::pair) > 0;`,
+    ),
+    [],
+  );
+  assert.deepEqual(
+    diagnostics(`${pair}CREATE TABLE t (n integer, CHECK (a(ROW(1, 'x')::pair) > 0));`),
+    [],
+  );
+  assert.deepEqual(
+    diagnostics(
+      `${pair}CREATE TABLE t (n integer, p pair); CREATE VIEW v AS SELECT 1 FROM t WHERE a(p) > 0;`,
+    ),
+    [],
+  );
+});
+
 test("field expansion is a select-list item only", () => {
   const sql = `${structure}CREATE VIEW v AS SELECT (p).* FROM t;`;
   const [view] = run(document(schema, trivia).decode(sql)).slice(-1) as readonly {

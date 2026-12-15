@@ -299,7 +299,12 @@ import {
   externalTableModel,
   orderExternals,
 } from "./model/externals.ts";
-import { callName, qualifyBuiltinCalls, resolveCalls } from "./model/function-calls.ts";
+import {
+  callName,
+  mayBeComposite,
+  qualifyBuiltinCalls,
+  resolveCalls,
+} from "./model/function-calls.ts";
 import type { CallPosition, CallScope } from "./model/function-calls.ts";
 import {
   argumentsOf,
@@ -1767,6 +1772,29 @@ const replay = (
         ),
       used: (fn) => uses.function(fn),
     };
+    /**
+     * The scope of a call in an expression over `tables`, whose own columns count as in scope; no
+     * table is a scope where the columns are not known.
+     */
+    const scopeOver = (tables: readonly DatabaseTable[]): CallScope => ({
+      ...callScope,
+      fieldNamed: (name, argument) =>
+        callScope.fieldNamed!(name, argument) && mayBeComposite(argument, tables),
+    });
+    /** The tables a view's query reads, none when one is not a table (a view, or not declared). */
+    const readTables = (query: unknown): readonly DatabaseTable[] => {
+      const found = queryRelations(query).map((relation) =>
+        relations.get(
+          tableKey(
+            relationIdentity(
+              relation.schema === "undefined" ? undefined : relation.schema,
+              relation.name,
+            ),
+          ),
+        ),
+      );
+      return found.every((table) => table !== undefined) ? (found as DatabaseTable[]) : [];
+    };
     const excludeProblemsOf: TableHooks["excludeProblems"] = (item, columnTypes) => [
       ...excludeProblems(item, columnTypes).map((message) => ({
         code: "UnsupportedIndexMethodOption",
@@ -1790,7 +1818,13 @@ const replay = (
       column?: string,
       over?: () => DatabaseTable | undefined,
     ): T => {
-      const resolved = resolveCalls(node, position, place, callScope);
+      const owner = over?.();
+      const resolved = resolveCalls(
+        node,
+        position,
+        place,
+        scopeOver(owner !== undefined ? [owner] : position === "view" ? readTables(node) : []),
+      );
       for (const problem of resolved.problems) {
         report(identity, problem.code, problem.message, column);
       }

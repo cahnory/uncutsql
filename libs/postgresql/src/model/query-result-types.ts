@@ -20,6 +20,7 @@ import type {
 import type { Insert, QueryStatement } from "../codecs/session-data.ts";
 import { isRegclass, typeNames } from "../codecs/type-name.ts";
 import type { CastTypeName } from "../codecs/type-name.ts";
+import { builtinFunctions } from "./builtin-catalog.ts";
 import {
   dataTypeLabel,
   isCompositeDataType,
@@ -47,6 +48,7 @@ import {
   literal,
   nullifResult,
   operatorResult,
+  typeLabel,
   typeNamed,
 } from "./type-resolution.ts";
 import type { ArgumentLabel, CallCandidate, Typed } from "./type-resolution.ts";
@@ -479,6 +481,23 @@ const resultRules = (
     const field = first === undefined ? undefined : fieldOf(resolved(first)!, name, env);
     if (field !== undefined && field !== null && written[0]!._tag !== "CallArgument") {
       return field.type;
+    }
+    // `a(value)` of a known, non-composite type, with no function or type `a`, is neither a field
+    // selection nor a call nor a cast.
+    if (
+      first !== undefined &&
+      first !== literal &&
+      (field === undefined || field === null) &&
+      written[0]!._tag !== "CallArgument" &&
+      !builtinFunctions().some((fn) => fn.name === name) &&
+      !functions.some((fn) => fn.name === name) &&
+      extensionFunctions(name).length === 0 &&
+      typeNamed(name) === undefined
+    ) {
+      problem({
+        code: "UndeclaredFunction",
+        message: `function ${name}(${typeLabel(first)}) does not exist`,
+      });
     }
     const types = args.map((argument) => typeOf(argument, env));
     const result = functionResult(

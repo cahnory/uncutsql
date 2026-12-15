@@ -1,8 +1,15 @@
+import { Result } from "effect";
+
 import { functionKey } from "@uncutsql/core";
-import type { DatabaseFunction, DatabaseSchema, TableIdentity } from "@uncutsql/core";
+import type {
+  DatabaseFunction,
+  DatabaseSchema,
+  DatabaseTable,
+  TableIdentity,
+} from "@uncutsql/core";
 import { isRecord } from "@uncutsql/core/utils";
 
-import type { FunctionCall } from "../codecs/expression/types.ts";
+import type { Expression, FunctionCall } from "../codecs/expression/types.ts";
 import {
   builtinFunctionNames,
   builtinResultColumns,
@@ -10,6 +17,7 @@ import {
   internalTriggerFunctions,
 } from "./builtin-functions.ts";
 import type { ResultColumns } from "./builtin-functions.ts";
+import { toDataType } from "./data-type.ts";
 import type { ExtensionFunction } from "./extensions/entry.ts";
 import {
   acceptsExtensionCall,
@@ -67,9 +75,10 @@ export interface CallScope {
   readonly extensions: ExtensionScope;
   /**
    * Whether a declared composite type or table has a field of that name: `name(value)` may then be
-   * the field selection `(value).name`, which PostgreSQL tries before any function.
+   * the field selection `(value).name`, which PostgreSQL tries before any function. False when the
+   * argument cannot be composite, so that the call is a function call.
    */
-  readonly fieldNamed?: (name: string) => boolean;
+  readonly fieldNamed?: (name: string, argument: Expression) => boolean;
   /** Told each declared function that a call resolves to. */
   readonly used?: (fn: DatabaseFunction) => void;
 }
@@ -292,6 +301,60 @@ const positionProblems = (
   return problems;
 };
 
+/** Whether a type (a model data type, or a written one) can hold a composite value: a composite type or a domain. */
+const compositeType = (type: unknown): boolean =>
+  !isRecord(type) ||
+  (type["dimensions"] === undefined && (type["kind"] === "composite" || type["kind"] === "domain"));
+
+/**
+ * Whether `argument` may be composite, so that `name(argument)` may be a field selection: unless
+ * the model can tell it is not. A literal, a cast to a type that is not composite, and a column
+ * that is not composite in each of `tables` (those the qualifier names, when written) are not;
+ * every other form, and a column of an unknown relation, may be.
+ */
+export const mayBeComposite = (argument: Expression, tables: readonly DatabaseTable[]): boolean => {
+  switch (argument._tag) {
+    case "BitStringLiteral":
+    case "BooleanLiteral":
+    case "NullLiteral":
+    case "NumericLiteral":
+    case "StringLiteral": {
+      return false;
+    }
+    case "CallArgument": {
+      return false;
+    }
+    case "CastExpression":
+    case "TypedLiteral": {
+      const type = toDataType(argument.type);
+      // A written user type has no resolved kind yet: only a built-in type is known not to be one.
+      return (
+        Result.isFailure(type) ||
+        (type.success.dimensions === undefined && "kind" in type.success) ||
+        compositeType(type.success)
+      );
+    }
+    case "ColumnReference": {
+      const named = tables.filter(
+        (table) =>
+          (argument.table === undefined || table.identity.name === argument.table) &&
+          (argument.schema === undefined || table.identity.schema === argument.schema),
+      );
+      const found = named.flatMap((table) =>
+        table.columns.filter((column) => column.name === argument.column),
+      );
+      return (
+        argument.database !== undefined ||
+        found.length === 0 ||
+        found.some((column) => compositeType(column.dataType))
+      );
+    }
+    default: {
+      return true;
+    }
+  }
+};
+
 /** What `resolveCalls` makes of a node. */
 export interface ResolvedCalls<T> {
   readonly node: T;
@@ -360,7 +423,7 @@ export const resolveCalls = <T>(
         count === 1 &&
         same.length === 0 &&
         provided.length === 0 &&
-        scope.fieldNamed?.(name) === true
+        scope.fieldNamed?.(name, (call["arguments"] as readonly Expression[])[0]!) === true
       ) {
         return call;
       }
