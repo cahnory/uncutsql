@@ -4,7 +4,9 @@ import assert from "node:assert/strict";
 
 import { Cause, Deferred, Effect, Exit } from "effect";
 
-import { advisoryLock, checkMutation, checkQuery, runMutation, runQuery } from "../src/index.ts";
+import { checkMutation, checkQuery } from "../src/define.ts";
+import { runMutation, runQuery } from "../src/execute.ts";
+import { advisoryLock } from "../src/index.ts";
 import type { GraphExecutionError, GraphExecutor, GraphSchema } from "../src/index.ts";
 
 const failure = (exit: Exit.Exit<unknown, unknown>) =>

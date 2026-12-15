@@ -7,12 +7,9 @@ import pg from "pg";
 
 import { nativeServer } from "@uncutsql/postgresql/native-testing";
 
-import {
-  checkMutation,
-  postgresqlExecutor,
-  postgresqlPoolExecutor,
-  runMutation,
-} from "../src/index.ts";
+import { checkMutation } from "../src/define.ts";
+import { runMutation } from "../src/execute.ts";
+import { postgresqlExecutor, postgresqlPoolExecutor } from "../src/index.ts";
 import { graphOf, postgresqlSql } from "./fixtures.ts";
 import { locks } from "./locks.ts";
 import { portability, portabilitySeed, portabilitySql } from "./portability.ts";

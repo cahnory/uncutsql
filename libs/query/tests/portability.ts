@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 
 import { Effect } from "effect";
 
-import { checkQuery, runQuery } from "../src/index.ts";
+import { checkQuery } from "../src/define.ts";
+import { runQuery } from "../src/execute.ts";
 import type { GraphExecutor, GraphSchema, SqlDialect } from "../src/index.ts";
 
 const table = (collate: string) => `

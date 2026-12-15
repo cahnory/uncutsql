@@ -647,7 +647,7 @@ const fitsParam = (value: unknown, type: ParamType): string | undefined => {
 };
 
 /** Checks the params against their positions; refuses missing and unknown ones. */
-export const checkParams = (
+const checkParams = (
   types: ReadonlyMap<string, ParamType>,
   params: Readonly<Record<string, unknown>>,
 ): readonly GraphIssue[] => {
@@ -898,10 +898,6 @@ const refuse = (issues: readonly GraphIssue[]) =>
       .map(({ location, message }) => `${location.join(".") || "(root)"}: ${message}`)
       .join("\n"),
   });
-
-/** The SQL of a query, for one dialect. */
-export const compileQuery = (checked: CheckedQuery, dialect: SqlDialect): QueryStatement =>
-  compiled(checked, dialect).statement;
 
 const prepare = (
   executor: GraphExecutor,

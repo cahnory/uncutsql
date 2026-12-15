@@ -10,7 +10,9 @@ import { Effect, Result } from "effect";
 import { dialect as sqlite } from "@uncutsql/sqlite";
 
 import { graphSchemaFromSql, renderGraphSchemaModule } from "../src/codegen.ts";
-import { checkMutation, checkQuery, runMutation, runQuery, sqliteExecutor } from "../src/index.ts";
+import { checkMutation, checkQuery } from "../src/define.ts";
+import { runMutation, runQuery } from "../src/execute.ts";
+import { sqliteExecutor } from "../src/index.ts";
 import { sqliteSql } from "./fixtures.ts";
 import { seedSql } from "./scenarios.ts";
 

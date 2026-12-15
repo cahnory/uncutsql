@@ -15,14 +15,9 @@ import ts from "typescript";
 import { nativeServer } from "@uncutsql/postgresql/native-testing";
 
 import type { ParamType } from "../src/check.ts";
-import {
-  checkMutation,
-  checkQuery,
-  postgresqlExecutor,
-  runMutation,
-  runQuery,
-  sqliteExecutor,
-} from "../src/index.ts";
+import { checkMutation, checkQuery } from "../src/define.ts";
+import { runMutation, runQuery } from "../src/execute.ts";
+import { postgresqlExecutor, sqliteExecutor } from "../src/index.ts";
 import type { GraphExecutor, GraphSchema, SqlDialect } from "../src/index.ts";
 import { catalogSql } from "./catalog.ts";
 import { graphOf, postgresqlSql, sqliteSql } from "./fixtures.ts";

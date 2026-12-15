@@ -6,14 +6,9 @@ import { Effect } from "effect";
 
 import { nativeServer } from "@uncutsql/postgresql/native-testing";
 
-import {
-  checkMutation,
-  checkQuery,
-  postgresqlExecutor,
-  runMutation,
-  runQuery,
-  sqliteExecutor,
-} from "../src/index.ts";
+import { checkMutation, checkQuery } from "../src/define.ts";
+import { runMutation, runQuery } from "../src/execute.ts";
+import { postgresqlExecutor, sqliteExecutor } from "../src/index.ts";
 import { catalogScenario, catalogSql } from "./catalog.ts";
 import { graphOf } from "./fixtures.ts";
 

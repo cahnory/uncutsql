@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { checkMutation, checkQuery } from "../src/index.ts";
+import { checkMutation, checkQuery } from "../src/define.ts";
 import { catalogSql } from "./catalog.ts";
 import { mutationCases, portableQueryCases, queryCases } from "./check-cases.ts";
 import { graphOf, sqliteSql } from "./fixtures.ts";

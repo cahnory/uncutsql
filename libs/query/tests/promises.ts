@@ -3,13 +3,8 @@
 // database (see scenarios.ts), on its own.
 import assert from "node:assert/strict";
 
-import {
-  checkMutation,
-  checkQuery,
-  connect,
-  GraphCheckError,
-  GraphExecutionError,
-} from "../src/index.ts";
+import { checkMutation, checkQuery } from "../src/define.ts";
+import { connect, GraphCheckError, GraphExecutionError } from "../src/index.ts";
 import type { GraphExecutor, GraphMutation, GraphQuery, GraphSchema } from "../src/index.ts";
 
 export const promises = async (executor: GraphExecutor, schema: GraphSchema): Promise<void> => {

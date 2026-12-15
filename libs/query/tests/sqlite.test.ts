@@ -7,7 +7,9 @@ import { test } from "node:test";
 
 import { Effect } from "effect";
 
-import { checkMutation, checkQuery, connect, runQuery, sqliteExecutor } from "../src/index.ts";
+import { checkMutation, checkQuery } from "../src/define.ts";
+import { runQuery } from "../src/execute.ts";
+import { connect, sqliteExecutor } from "../src/index.ts";
 import type { GraphMutation, GraphQuery } from "../src/index.ts";
 import { graphOf, sqliteSql } from "./fixtures.ts";
 import { locks } from "./locks.ts";

@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 
 import { Effect, Result } from "effect";
 
-import { checkMutation, checkQuery, runMutation, runQuery } from "../src/index.ts";
+import { checkMutation, checkQuery } from "../src/define.ts";
+import { runMutation, runQuery } from "../src/execute.ts";
 import type { GraphExecutor, GraphSchema } from "../src/index.ts";
 
 export const catalogSql = {
