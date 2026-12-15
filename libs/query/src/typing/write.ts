@@ -80,6 +80,50 @@ type Required<T extends Table, Row, Filled extends string> = Exclude<
 
 type FilledBy<R extends Relation> = R["on"][number][1];
 
+/** The paths written anywhere in a value, its nodes included (see pathsIn in check.ts). */
+type PathsIn<X> = X extends string
+  ? X
+  : X extends readonly unknown[]
+    ? PathsIn<X[number]>
+    : X extends { value: unknown } | { param: unknown } | number | boolean | null
+      ? never
+      : { [P in keyof X]: PathsIn<X[P]> }[keyof X];
+
+/** The first segment of a path that starts at the row, or never (see unreachedRelation). */
+type HeadOf<P extends string> = P extends `./${infer R}`
+  ? HeadOf<R>
+  : P extends `..${string}` | `~${string}`
+    ? never
+    : P extends `${infer H}/${string}`
+      ? H
+      : P;
+
+/** The columns of a relation's foreign key that are not `Given`, in order. */
+type Missing<On, Given> = On extends readonly [
+  readonly [infer Local extends string, unknown],
+  ...infer Rest,
+]
+  ? Local extends Given
+    ? Missing<Rest, Given>
+    : [`'${Local}'`, ...Missing<Rest, Given>]
+  : [];
+
+/**
+ * Why a value of a row being created cannot read through a `one` relation: its foreign key is not
+ * given (see unreachedRelation in check.ts), or never.
+ */
+type Unreached<P, T extends Table, Given> = P extends string
+  ? HeadOf<P> extends infer H extends StringKey<T["relations"]>
+    ? T["relations"][H] extends { cardinality: "one"; on: infer On }
+      ? Missing<On, Given> extends infer M extends string[]
+        ? M extends []
+          ? never
+          : `✗ '${P}' reaches '${H}' through ${Join<M, ", ">}: give it in values`
+        : never
+      : never
+    : never
+  : never;
+
 /** An object of a row's values that is a row to create, not an expression (see isRow in normalize.ts). */
 type IsRowLike<X> = X extends string | number | boolean | null | readonly unknown[]
   ? false
@@ -384,7 +428,11 @@ type ValidateRow<
               ? `✗ '${K}' is filled from the row of '${FillerOf<T, Row, K> & string}'`
               : T["columns"][K]["insert"] extends "forbidden"
                 ? `✗ '${K}' is generated, it cannot be written`
-                : ValidateWrite<Row[K], S, K, T["columns"][K]>
+                : Unreached<PathsIn<Row[K]>, T, keyof Row | Filled | Fills<T, Row>> extends infer U
+                  ? [U] extends [never]
+                    ? ValidateWrite<Row[K], S, K, T["columns"][K]>
+                    : U
+                  : never
         : K extends StringKey<T["relations"]>
           ? T["relations"][K] extends infer R extends Relation
             ? IsRelationWrite<Row[K]> extends true

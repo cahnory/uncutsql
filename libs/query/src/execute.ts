@@ -1698,7 +1698,9 @@ const insertBatches = (
       }
       const scope = checker.creatingScope(mutation.table, null, "");
       const before = c.slotCount;
-      const values = Object.values(row.columns).map((expr) => c.expr(expr, scope, new Map()));
+      const values = Object.values(row.columns).map((expr) =>
+        c.expr(expr, scope, creatingEnv(c, scope, new Map(), row, {})),
+      );
       if (c.slotCount > MAX_SLOTS && tuples.length > 0) {
         // This row's placeholders go past the limit: the rows before it go first, it starts the next.
         c.dropSlots(before);
@@ -1706,7 +1708,7 @@ const insertBatches = (
         names = columns;
         tuples.push(
           `(${Object.values(row.columns)
-            .map((expr) => c.expr(expr, scope, new Map()))
+            .map((expr) => c.expr(expr, scope, creatingEnv(c, scope, new Map(), row, {})))
             .join(", ")})`,
         );
         continue;
@@ -1715,6 +1717,26 @@ const insertBatches = (
     }
     yield* flush();
     return count;
+  });
+
+/**
+ * The env a row being created compiles its values in: the row reaches its `one` relations through
+ * the foreign key it is given, a value of its own (`written`) or one the run has in hand (`given`:
+ * from its parent row, or the row of a relation created first).
+ */
+const creatingEnv = (
+  c: Compiler,
+  scope: Scope,
+  env: Env,
+  row: CreateRow,
+  given: Readonly<Record<string, unknown>>,
+): Env =>
+  new Map(env).set(scope.id, {
+    row: given,
+    written: (column) => {
+      const expr = Object.hasOwn(row.columns, column) ? row.columns[column] : undefined;
+      return expr === undefined ? undefined : c.expr(expr, scope, env);
+    },
   });
 
 /** `ON CONFLICT ...` of an insert into `tableName`, compiled with `c`. */
@@ -1788,9 +1810,10 @@ const createRow = (
     const c = new Compiler(checker, executor.dialect, checked.params, checked.targets);
     const given = [...filled, ...fills];
     const names = [...given.map(([name]) => name), ...Object.keys(row.columns)];
+    const rowEnv = creatingEnv(c, scope, env, row, Object.fromEntries(given));
     const values = [
       ...given.map(([, value]) => c.slot({ kind: "value", value })),
-      ...Object.values(row.columns).map((expr) => c.expr(expr, scope, env)),
+      ...Object.values(row.columns).map((expr) => c.expr(expr, scope, rowEnv)),
     ];
     const target = c.table(tableName);
     const sql =

@@ -125,4 +125,51 @@ export const reads = async (executor: GraphExecutor, schema: GraphSchema): Promi
     }),
     { posts: [{ id: 1, likes: 1 }] },
   );
+
+  // A create's values read through the row's 'one' relations, reached by the foreign key it is
+  // given: in its values, from its parent row, or from the row of a relation created first.
+  assert.deepEqual(
+    await write(
+      {
+        create: "posts",
+        select: { content: "content", replies: { from: "comments", select: { m: "message" } } },
+        values: {
+          comments: {
+            create: [
+              {
+                message: { concat: ["author/first_name", { value: " on " }, "post/content"] },
+                user_id: 2,
+              },
+            ],
+          },
+          content: { concat: ["author/first_name", { value: "'s post" }] },
+          user_id: { param: "userId" },
+        },
+      },
+      { userId: 1 },
+    ),
+    { content: "Ada's post", replies: [{ m: "Bob on Ada's post" }] },
+  );
+  assert.deepEqual(
+    await write({
+      create: "posts",
+      select: { content: "content" },
+      values: {
+        author: { create: { email: { value: "zed@example.com" }, first_name: { value: "Zed" } } },
+        content: "author/first_name",
+      },
+    }),
+    { content: "Zed" },
+  );
+  // Several rows at a time: each reads its own.
+  assert.equal(
+    await write({
+      create: "posts",
+      values: [
+        { content: "author/email", user_id: 1 },
+        { content: "author/email", user_id: 2 },
+      ],
+    }),
+    2,
+  );
 };

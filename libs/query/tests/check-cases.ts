@@ -657,7 +657,28 @@ export const mutationCases: readonly (readonly [
     [
       [
         "values.post_id",
-        "✗ 'parent/post_id': values cannot read other rows in v1, pass it as a param",
+        "✗ 'parent/post_id' reaches 'parent' through 'parent_id': give it in values",
+      ],
+    ],
+  ],
+  [
+    {
+      create: "posts",
+      values: { content: { count: "comments" }, likes: 0, user_id: 1 },
+    },
+    [
+      [
+        "values.content.count",
+        "✗ 'comments': values reads other rows through the 'one' relations of the row only",
+      ],
+    ],
+  ],
+  [
+    { create: "posts", values: { content: "/users/email", user_id: 1 } },
+    [
+      [
+        "values.content",
+        "✗ '/users/email': values reads other rows through the 'one' relations of the row only",
       ],
     ],
   ],

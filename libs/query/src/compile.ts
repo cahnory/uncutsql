@@ -61,7 +61,11 @@ export type RowRef =
        */
       readonly written?: (column: string) => string | undefined;
     }
-  | { readonly row: Readonly<Record<string, unknown>> };
+  | {
+      readonly row: Readonly<Record<string, unknown>>;
+      /** The values a row being created is given, by column (see `written` above). */
+      readonly written?: (column: string) => string | undefined;
+    };
 export type Env = ReadonlyMap<string, RowRef>;
 
 const marker = (index: number) => `\u0000${index}\u0000`;

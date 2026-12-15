@@ -514,7 +514,10 @@ export class Checker {
       }
       const relation = table.relations[head];
       if (relation !== undefined && Object.hasOwn(table.relations, head)) {
-        if (current.write !== "read" && current.write !== "setRead") {
+        if (current.write === "values" && relation.cardinality === "many") {
+          return this.stop(anchor, `'${path}': ${VALUES_ONE}`);
+        }
+        if (current.write !== "read" && current.write !== "setRead" && current.write !== "values") {
           return this.stop(anchor, `'${path}': ${this.noRead(current)}`);
         }
         hops.push({ kind: "relation", relation, table: relation.table });
@@ -578,7 +581,7 @@ export class Checker {
   private noRead(scope: Scope) {
     switch (scope.write) {
       case "values":
-        return "values cannot read other rows in v1, pass it as a param";
+        return VALUES_ONE;
       case "set":
         return "set cannot read other rows in v1, pass it as a param";
       case "setRead":
@@ -607,7 +610,11 @@ export class Checker {
             ...Object.keys(table.columns),
             ...(scope.write === "read" || scope.write === "setRead"
               ? Object.keys(table.relations)
-              : []),
+              : scope.write === "values"
+                ? Object.keys(table.relations).filter(
+                    (name) => table.relations[name]!.cardinality === "one",
+                  )
+                : []),
           ];
     const aliases =
       scope.select === null || scope.write !== "read"
@@ -1862,6 +1869,15 @@ export class Checker {
         this.issue([...at, name], `'${name}' is generated, it cannot be written`);
         continue;
       }
+      const unreached = unreachedRelation(
+        expr,
+        table,
+        (local) => Object.hasOwn(row.columns, local) || filled.has(local) || fills.has(local),
+      );
+      if (unreached !== undefined) {
+        this.issue([...at, name], unreached);
+        continue;
+      }
       this.validateWrite(expr, scope, name, column, [...at, name]);
     }
     for (const [name, column] of Object.entries(table.columns)) {
@@ -2274,6 +2290,34 @@ const literalHint = ' (a string is a path; a string literal is written { value: 
  * written last, by the row's key, after every write through relations (see `deferredIssue`).
  */
 const LAST = "reads through a relation, so it is written last, after the writes through relations";
+
+/** What `values` reads of other rows (see unreachedRelation). */
+const VALUES_ONE = "values reads other rows through the 'one' relations of the row only";
+
+/**
+ * Why a value of a row being created cannot read through one of the row's relations: the relation
+ * is reached through its foreign key, which the row must be given (in its values, from its parent,
+ * or from the row of a relation created first). Decided from the syntax: the first segment of each
+ * path that starts at the row (the types decide it the same way, see UnreachedRelation).
+ */
+const unreachedRelation = (
+  expr: Expr,
+  table: GraphTable,
+  given: (column: string) => boolean,
+): string | undefined => {
+  for (const path of pathsIn(expr)) {
+    const head = path.replace(/^(\.\/)+/, "").split("/")[0]!;
+    if (head.startsWith("..") || head.startsWith("~") || !Object.hasOwn(table.relations, head)) {
+      continue;
+    }
+    const relation = table.relations[head]!;
+    const missing = relation.on.map(([local]) => local).filter((local) => !given(local));
+    if (relation.cardinality === "one" && missing.length > 0) {
+      return `'${path}' reaches '${head}' through ${missing.map((local) => `'${local}'`).join(", ")}: give it in values`;
+    }
+  }
+  return undefined;
+};
 
 /** A path that goes through a relation: a `/` past the `.` and `..` it starts with. */
 const relationPath = (path: string) => path.replace(/^(\.\.?\/)+/, "").includes("/");

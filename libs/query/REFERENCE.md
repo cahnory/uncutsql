@@ -217,7 +217,30 @@ db.mutation({
 });
 ```
 
-- Not in a create's `values` or an `onConflict` (left out of v1).
+- Not in an `onConflict` (left out of v1).
+
+A create's `values` read through the row's `one` relations, reached by the foreign key the row is
+given: in its values, from its parent row, or from the row of a relation created first. A value is
+fixed as the row is created, an order line's price for instance:
+
+```ts
+db.mutation({
+  create: "posts",
+  values: {
+    user_id: { param: "userId" },
+    content: { concat: ["author/first_name", { value: "'s post" }] },
+    comments: {
+      create: [
+        { user_id: { param: "userId" }, message: { concat: [{ value: "re: " }, "post/content"] } },
+      ],
+    },
+  },
+});
+```
+
+A `one` relation whose foreign key the row is not given is refused: it would lead to no row, or to
+the default's. A `many` relation is too (a row being created has no related rows yet), and so is a
+table from the root.
 
 A value kept up to date on every write belongs in a trigger, in the SQL; a value only shown is
 read (`{ count: "comments" }` in a query). Reading through relations in `set` is for recounts and

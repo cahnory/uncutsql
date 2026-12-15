@@ -140,6 +140,13 @@ SQLite and PostgreSQL.
   `setRead`). A relation is joined on the foreign key the `set` writes, compiled again in place
   (`RowRef.written`): the relation as the update leaves the row, its own columns as they were. A
   root table (`/posts`) stays out: what a write reads hangs off the written row.
+- **Reading through the row's relations in a create's `values`.** Only `one` relations: the row
+  reaches them through the foreign key it is given, compiled in place (`creatingEnv`: its own
+  value, or the value its parent row or a relation's row created first gives). A path whose
+  relation's foreign key it is not given is refused, from its syntax (`unreachedRelation`,
+  `Unreached`: the first segment of each path that starts at the row). Values are read as the row
+  is inserted: what is written through its relations after it does not reach the rows of its `one`
+  relations, so nothing is written last.
 - **Columns written last.** In a mutation that writes through relations, such a column would read
   the related rows before those writes, while the common need (recount after adding, removing) is
   after them; a second mutation would have to find the same rows again, which a changed `where` or
@@ -527,7 +534,7 @@ for runs the same way.
 ## Left out of v1
 
 - Several steps in one mutation, a read that feeds a write (`INSERT ... SELECT`, `$step` targets).
-- A path through a relation or an aggregate in a create's `values` or an `onConflict`.
+- A path through a relation in an `onConflict`, a `many` relation or an aggregate in `values`.
 - `..` in a column written last: its `UPDATE` by key joins no row above (writeRelated's
   subquery on `"~parent"` would do it). `~old/...` for the value before the writes through
   relations, in the same mutation.

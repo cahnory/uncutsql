@@ -249,7 +249,7 @@ type TableOf<S extends Scope> = S["table"] extends infer T extends keyof S["db"]
   : never;
 
 type NoRead<S extends Scope> = S["write"] extends "values"
-  ? "values cannot read other rows in v1, pass it as a param"
+  ? "values reads other rows through the 'one' relations of the row only"
   : S["write"] extends "set"
     ? "set cannot read other rows in v1, pass it as a param"
     : S["write"] extends "setRead"
@@ -541,31 +541,33 @@ type WalkSchema<
             >
         : Fail<`'${P}': '${Name}' is a column, the path cannot go further`>
       : Name extends StringKey<Table["relations"]>
-        ? S["write"] extends "read" | "setRead"
-          ? Table["relations"][Name] extends infer Relation extends
-              GraphSchema["tables"][string]["relations"][string]
-            ? Walk<
-                P,
-                Rest,
-                {
-                  creating: false;
-                  db: S["db"];
-                  id: `${S["id"]}/${Name}`;
-                  parent: S;
-                  proposed: null;
-                  root: RootOf<S>;
-                  select: null;
-                  table: Relation["table"];
-                  write: "read";
-                },
-                Or<Many, Relation["cardinality"] extends "many" ? true : false>,
-                Or<Nullable, Relation["nullable"]>,
-                `${Prefix}${Name}/`,
-                true,
-                false
-              >
-            : never
-          : Fail<`'${P}': ${NoRead<S>}`>
+        ? [S["write"], Table["relations"][Name]["cardinality"]] extends ["values", "many"]
+          ? Fail<`'${P}': values reads other rows through the 'one' relations of the row only`>
+          : S["write"] extends "read" | "setRead" | "values"
+            ? Table["relations"][Name] extends infer Relation extends
+                GraphSchema["tables"][string]["relations"][string]
+              ? Walk<
+                  P,
+                  Rest,
+                  {
+                    creating: false;
+                    db: S["db"];
+                    id: `${S["id"]}/${Name}`;
+                    parent: S;
+                    proposed: null;
+                    root: RootOf<S>;
+                    select: null;
+                    table: Relation["table"];
+                    write: "read";
+                  },
+                  Or<Many, Relation["cardinality"] extends "many" ? true : false>,
+                  Or<Nullable, Relation["nullable"]>,
+                  `${Prefix}${Name}/`,
+                  true,
+                  false
+                >
+              : never
+            : Fail<`'${P}': ${NoRead<S>}`>
         : Fail<`'${P}': unknown segment '${Name}'${LiteralHint<Prefix>}`, Hint<Prefix, S>>
     : never;
 
@@ -1111,7 +1113,7 @@ type Candidates<
         : never
       :
           | (To extends "field" | "value" ? Columns<TableOf<S>, Want> : never)
-          | (S["write"] extends "read" | "setRead"
+          | (S["write"] extends "read" | "setRead" | "values"
               ? {
                   // Inline, not an alias: an error message then lists the names.
                   [N in StringKey<TableOf<S>["relations"]>]: [
@@ -1119,7 +1121,12 @@ type Candidates<
                     TableOf<S>["relations"][N],
                   ] extends ["value", { cardinality: "many" }] | ["values", { cardinality: "one" }]
                     ? never
-                    : Goes<N, S["db"]["tables"][TableOf<S>["relations"][N]["table"]], To, Want>;
+                    : [S["write"], TableOf<S>["relations"][N]] extends [
+                          "values",
+                          { cardinality: "many" },
+                        ]
+                      ? never
+                      : Goes<N, S["db"]["tables"][TableOf<S>["relations"][N]["table"]], To, Want>;
                 }[StringKey<TableOf<S>["relations"]>]
               : never))
   | (S["write"] extends "read"

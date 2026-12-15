@@ -488,6 +488,23 @@ db.mutation({
   update: "users",
   where: true,
 });
+// A create's values read through the row's 'one' relations, by the foreign key it is given.
+db.mutation({
+  create: "posts",
+  values: {
+    comments: { create: [{ message: "post/content", user_id: 2 }] },
+    content: "author/first_name",
+    user_id: { param: "userId" },
+  },
+});
+db.mutation({
+  create: "posts",
+  values: {
+    // @ts-expect-error 'author' is reached through 'user_id', which is not given
+    content: "author/first_name",
+    likes: 0,
+  },
+});
 // Read on the foreign key it writes: the new author's name.
 db.mutation({
   set: { content: "author/first_name", user_id: { param: "userId" } },
