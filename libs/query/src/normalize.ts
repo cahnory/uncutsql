@@ -58,8 +58,8 @@ const isRowForColumn = (value: unknown): boolean =>
  * being created has no related row yet: its relations only create.
  */
 const relationKeys = {
-  create: ["create", "onConflict"],
-  update: ["create", "onConflict", "update", "delete"],
+  create: ["create", "onConflict", "connect"],
+  update: ["create", "onConflict", "update", "delete", "connect", "disconnect"],
 } as const;
 type RowContext = keyof typeof relationKeys;
 const allRelationKeys: readonly string[] = relationKeys.update;
@@ -375,9 +375,19 @@ class Normalizer {
         : undefined;
     const remove =
       context === "update" && value["delete"] !== undefined
-        ? this.nestedDelete(value["delete"], [...at, "delete"])
+        ? this.whereOnly(value["delete"], [...at, "delete"], "delete")
+        : undefined;
+    const connect =
+      value["connect"] === undefined
+        ? undefined
+        : this.whereOnly(value["connect"], [...at, "connect"], "connect");
+    const disconnect =
+      context === "update" && value["disconnect"] !== undefined
+        ? this.whereOnly(value["disconnect"], [...at, "disconnect"], "disconnect")
         : undefined;
     return {
+      ...(connect === undefined ? {} : { connect }),
+      ...(disconnect === undefined ? {} : { disconnect }),
       ...(value["create"] === undefined
         ? {}
         : {
@@ -419,15 +429,15 @@ class Normalizer {
     };
   }
 
-  /** `delete: { where }` of a relation: the related rows it deletes. */
-  private nestedDelete(value: unknown, at: Location): NestedDelete | undefined {
+  /** `delete`, `connect` or `disconnect` of a relation: `{ where }`. */
+  private whereOnly(value: unknown, at: Location, verb: string): NestedDelete | undefined {
     if (!isRecord(value)) {
-      this.fail(at, "delete takes where");
+      this.fail(at, `${verb} takes where`);
       return undefined;
     }
     for (const key of Object.keys(value)) {
       if (key !== "where") {
-        this.fail([...at, key], `delete takes where, not '${key}'`);
+        this.fail([...at, key], `${verb} takes where, not '${key}'`);
       }
     }
     return value["where"] === undefined

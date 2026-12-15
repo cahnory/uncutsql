@@ -219,7 +219,10 @@ type CollectRow<DB extends GraphSchema, Row, T extends string, S extends Scope> 
                         ? Collect<W, RelatedScope<DB, S, K & string, Target, "read">, Boolean>
                         : never)
                 : never)
-            | (Row[K] extends { delete: { where: infer W } }
+            | (Row[K] extends
+                | { delete: { where: infer W } }
+                | { connect: { where: infer W } }
+                | { disconnect: { where: infer W } }
                 ? Collect<W, RelatedScope<DB, S, K & string, Target, "read">, Boolean>
                 : never)
         : never

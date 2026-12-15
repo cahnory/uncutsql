@@ -1656,10 +1656,11 @@ const createRow = (
 
 /**
  * What is written through the relations of rows just written (`rows`): for each relation, its
- * `delete`, its `update` (then what its updated rows write through theirs), then its `create`,
- * row by row. A `delete` or an `update` is one statement for all the rows (their keys `IN` a
- * list, cut in chunks), not one per row. The rows created take the key of their row, and `..`
- * reads that row.
+ * `delete`, its `update` (then what its updated rows write through theirs), its `disconnect`, its
+ * `connect`, then its `create`, row by row. A `delete`, an `update` or a `disconnect` is one
+ * statement for all the rows (their keys `IN` a list, cut in chunks), not one per row; a
+ * `connect` has one row (the checker sees to it). The rows created take the key of their row,
+ * and `..` reads that row.
  */
 const writeRelations = (
   execution: Execution<CheckedMutation>,
@@ -1716,6 +1717,37 @@ const writeRelations = (
             { ...setScope, parent: null },
             new Map(),
             updated,
+          );
+        }
+      }
+      if (nested.disconnect !== undefined) {
+        const where = nested.disconnect.where;
+        yield* writeRelated(execution, checker, scope, name, relation, rows, (c, related) =>
+          related.statement(
+            `UPDATE ${c.table(relation.table)} SET ${relation.on.map(([, remote]) => `${quote(remote)} = NULL`).join(", ")} WHERE ${related.match}${related.where(where)}`,
+          ),
+        );
+      }
+      if (nested.connect?.where !== undefined) {
+        const where = nested.connect.where;
+        const { checked, executor } = execution;
+        const child = quote(checked.schema.tables[relation.table]?.name ?? relation.table);
+        const read = checker.relatedScope(scope, name, relation.table, "read");
+        for (const row of rows) {
+          const c = new Compiler(checker, executor.dialect, checked.params, checked.targets);
+          const env: Env = new Map([
+            [read.id, { alias: child }],
+            [scope.id, { row }],
+          ]);
+          const set = relation.on.map(
+            ([local, remote]) =>
+              `${quote(remote)} = ${c.slot({ kind: "value", value: row[local] ?? null })}`,
+          );
+          yield* runStatement(
+            execution,
+            c.finish(
+              `UPDATE ${c.table(relation.table)} SET ${set.join(", ")} WHERE ${c.expr(where, read, env)}`,
+            ),
           );
         }
       }

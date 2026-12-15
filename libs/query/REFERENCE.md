@@ -228,8 +228,8 @@ db.mutation({
 });
 ```
 
-In a relation, `delete` runs first, then `update`, then `create`: an update does not touch the rows
-just created, a delete does not see them. To run them in another order, write separate mutations
+In a relation, `delete` runs first, then `update`, `disconnect`, `connect`, then `create`: an
+update does not touch the rows just created, a delete does not see them. To run them in another order, write separate mutations
 in a transaction. An `update` of related rows writes through their own relations the same way
 (posts of a user, then the comments of those posts); `..` reads the row one level up, not further.
 A `delete` or an `update` is one statement for all the updated rows, not one per row.
@@ -252,6 +252,30 @@ db.mutation({
 A relation whose key the updated row holds takes nothing: write its foreign key. A `delete` has
 no relations of its own: what happens to the rows of a deleted row is the `ON DELETE` of the
 schema.
+
+Through a `many` relation, `connect` gives the key of the row to rows of the relation's table
+that its `where` keeps, among all of them (`..` reads the row); `disconnect` sets the foreign key
+of the related rows its `where` keeps (all when left out) to NULL, which the foreign key must
+take. `connect` needs one row to give its key: an update whose `where` fixes a key, or a create
+of one row (a create takes `connect` too).
+
+```ts
+db.mutation({
+  update: "comments",
+  where: { eq: ["id", { param: "id" }] },
+  set: {
+    message: { param: "message" },
+    comments: {
+      disconnect: { where: { eq: ["user_id", { param: "userId" }] } },
+      connect: { where: { in: ["id", { param: "replies" }] } },
+    },
+  },
+});
+```
+
+To replace the related rows, write `disconnect` without `where`, then `connect`: the order says
+which runs first. Through a `one` relation whose key the row holds, connecting is writing the
+foreign key.
 
 An update may write through its relations only: its rows are then read, not updated (no
 `UPDATE`, no update trigger), and its result is the number of rows found, or their `select`.

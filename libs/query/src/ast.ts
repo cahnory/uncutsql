@@ -145,15 +145,27 @@ export interface NestedDelete {
 }
 
 /**
+ * The rows of a `many` relation's table that `connect` gives the key of one row: `where` keeps
+ * them among all the rows of the table, `..` reads that row. `disconnect` sets the foreign key of
+ * the related rows `where` keeps (all when left out) to NULL.
+ */
+export interface NestedLink {
+  readonly where?: Expr;
+}
+
+/**
  * What is written through a relation of a row: the mutations of the relation's table, without
- * naming it. A create's relation takes `{ create, onConflict }`; an update's takes `update` and
- * `delete` too, run in that order: `delete`, `update`, then `create`.
+ * naming it. A create's relation takes `{ create, onConflict, connect }`; an update's takes
+ * `update`, `delete` and `disconnect` too, run in that order: `delete`, `update`, `disconnect`,
+ * `connect`, then `create`.
  */
 export interface Nested {
   /** Rows written without `{ create }`: the checker refuses them, with what to write instead. */
   readonly bare?: true;
+  readonly connect?: NestedLink;
   readonly create?: NestedCreate;
   readonly delete?: NestedDelete;
+  readonly disconnect?: NestedLink;
   readonly update?: NestedUpdate;
 }
 

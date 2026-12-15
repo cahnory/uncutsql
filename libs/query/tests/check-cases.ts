@@ -679,7 +679,7 @@ export const mutationCases: readonly (readonly [
         user_id: 1,
       },
     },
-    [["values.comments.values", "✗ 'comments' takes create and onConflict, not 'values'"]],
+    [["values.comments.values", "✗ 'comments' takes create, onConflict and connect, not 'values'"]],
   ],
   [
     {
@@ -789,14 +789,14 @@ export const mutationCases: readonly (readonly [
         user_id: 1,
       },
     },
-    [["values.comments.update", "✗ 'comments' takes create and onConflict, not 'update'"]],
+    [["values.comments.update", "✗ 'comments' takes create, onConflict and connect, not 'update'"]],
   ],
   [
     { set: { comments: { create: [], upsert: {} }, likes: 1 }, update: "posts", where: true },
     [
       [
         "set.comments.upsert",
-        "✗ 'comments' takes create, onConflict, update and delete, not 'upsert'",
+        "✗ 'comments' takes create, onConflict, update, delete, connect and disconnect, not 'upsert'",
       ],
     ],
   ],
@@ -866,6 +866,65 @@ export const mutationCases: readonly (readonly [
       [
         "set.author",
         "✗ 'author' gives its key to the updated row: write its foreign key 'user_id'",
+      ],
+    ],
+  ],
+  [
+    {
+      set: { comments: { connect: { where: { eq: ["id", 1] } } }, likes: 1 },
+      update: "posts",
+      where: true,
+    },
+    [
+      [
+        "set.comments.connect",
+        "✗ connect takes one row to connect to: an update whose where fixes a key, or a create of one row",
+      ],
+    ],
+  ],
+  [
+    {
+      set: { comments: { connect: {} }, likes: 1 },
+      update: "posts",
+      where: { eq: ["id", 1] },
+    },
+    [
+      [
+        "set.comments.connect",
+        "✗ connect needs a where: the rows of 'comments' to connect (where: true for all)",
+      ],
+    ],
+  ],
+  [
+    {
+      set: { comments: { disconnect: {} }, likes: 1 },
+      update: "posts",
+      where: { eq: ["id", 1] },
+    },
+    [
+      [
+        "set.comments.disconnect",
+        "✗ 'comments' cannot be disconnected: 'post_id' is NOT NULL, delete its rows instead",
+      ],
+    ],
+  ],
+  [
+    {
+      set: { comments: { disconnect: { limit: 1 } }, message: { value: "m" } },
+      update: "comments",
+      where: { eq: ["id", 1] },
+    },
+    [["set.comments.disconnect.limit", "✗ disconnect takes where, not 'limit'"]],
+  ],
+  [
+    {
+      create: "posts",
+      values: [{ comments: { connect: { where: true } }, content: { value: "x" }, user_id: 1 }],
+    },
+    [
+      [
+        "values.0.comments.connect",
+        "✗ connect takes one row to connect to: an update whose where fixes a key, or a create of one row",
       ],
     ],
   ],

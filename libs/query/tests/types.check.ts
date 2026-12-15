@@ -332,6 +332,32 @@ const comment = db.mutation({
   where: { eq: ["id", { param: "postId" }] },
 });
 assertType<Equal<ParamsOf<typeof comment>, { message: string; postId: number }>>();
+// connect gives the key of one row to rows of a 'many' relation's table; disconnect takes it back.
+const adopt = db.mutation({
+  set: {
+    comments: {
+      connect: { where: { in: ["id", { param: "replies" }] } },
+      disconnect: { where: { eq: ["user_id", { param: "userId" }] } },
+    },
+    message: { param: "message" },
+  },
+  update: "comments",
+  where: { eq: ["id", { param: "id" }] },
+});
+assertType<
+  Equal<
+    ParamsOf<typeof adopt>,
+    { id: number; message: string; replies: readonly number[]; userId: number }
+  >
+>();
+db.mutation({
+  create: "posts",
+  values: {
+    comments: { connect: { where: { eq: ["user_id", "../user_id"] } } },
+    content: { param: "content" },
+    user_id: { param: "userId" },
+  },
+});
 
 // onMissing: "fail" fails the run when no row matches: the row is never null.
 const likeOrFail = db.mutation({

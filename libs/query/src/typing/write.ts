@@ -91,11 +91,11 @@ type IsRowLike<X> = X extends string | number | boolean | null | readonly unknow
  * What a relation of a written row takes: the mutations of its table (see relationKeys). A row
  * being created has no related row yet: its relations only create.
  */
-type RelationKey = "create" | "delete" | "onConflict" | "update";
+type RelationKey = "connect" | "create" | "delete" | "disconnect" | "onConflict" | "update";
 type RowContext = "create" | "update";
 type RelationKeysText<Ctx extends RowContext> = Ctx extends "create"
-  ? "create and onConflict"
-  : "create, onConflict, update and delete";
+  ? "create, onConflict and connect"
+  : "create, onConflict, update, delete, connect and disconnect";
 
 /** An object of a relation's mutations: one of its keys at least (see isRelationWrite). */
 type IsRelationWrite<X> = X extends string | number | boolean | null | readonly unknown[]
@@ -219,6 +219,8 @@ type ValidateRelationWrite<
   R extends Relation,
   S extends Scope,
   Ctx extends RowContext,
+  /** It writes one row at most: `connect` has one row to give the key of. */
+  One extends boolean,
 > = {
   [O in keyof X]: O extends "create"
     ? ValidateNestedRows<DB, X[O], K, R, S>
@@ -226,12 +228,73 @@ type ValidateRelationWrite<
       ? X extends { create: unknown }
         ? ValidateNestedConflict<DB, X[O], K, R>
         : "✗ onConflict needs a create"
-      : [Ctx, O] extends ["update", "update"]
-        ? ValidateNestedUpdate<DB, X[O], K, R, S>
-        : [Ctx, O] extends ["update", "delete"]
-          ? ValidateNestedDelete<DB, X[O], K, R, S>
-          : `✗ '${K}' takes ${RelationKeysText<Ctx>}, not '${O & string}'`;
+      : O extends "connect"
+        ? ValidateLink<
+            DB,
+            X[O],
+            K,
+            R,
+            S,
+            "connect",
+            One extends true
+              ? never
+              : "✗ connect takes one row to connect to: an update whose where fixes a key, or a create of one row"
+          >
+        : [Ctx, O] extends ["update", "disconnect"]
+          ? ValidateLink<
+              DB,
+              X[O],
+              K,
+              R,
+              S,
+              "disconnect",
+              NotNullForeignKey<DB, R> extends infer Column extends string
+                ? `✗ '${K}' cannot be disconnected: '${Column}' is NOT NULL, delete its rows instead`
+                : never
+            >
+          : [Ctx, O] extends ["update", "update"]
+            ? ValidateNestedUpdate<DB, X[O], K, R, S>
+            : [Ctx, O] extends ["update", "delete"]
+              ? ValidateNestedDelete<DB, X[O], K, R, S>
+              : `✗ '${K}' takes ${RelationKeysText<Ctx>}, not '${O & string}'`;
 };
+
+/** The columns of a relation's foreign key, on its rows, that cannot be NULL. */
+type NotNullForeignKey<DB extends GraphSchema, R extends Relation> = {
+  [I in keyof R["on"]]: R["on"][I] extends readonly [string, infer Remote extends string]
+    ? Tables<DB>[R["table"]]["columns"][Remote]["nullable"] extends true
+      ? never
+      : Remote
+    : never;
+}[number];
+
+/**
+ * `connect` or `disconnect` of a `many` relation: `{ where }`, the rows of its table (`connect`) or
+ * the related rows (`disconnect`) it keeps; `..` reads the row. `Problem`: why it cannot be.
+ */
+type ValidateLink<
+  DB extends GraphSchema,
+  L,
+  K extends string,
+  R extends Relation,
+  S extends Scope,
+  Verb extends "connect" | "disconnect",
+  Problem,
+> = R["cardinality"] extends "one"
+  ? `✗ '${K}' is a 'one' relation: ${Verb} takes a 'many' relation`
+  : [Problem] extends [never]
+    ? L extends readonly unknown[] | string | number | boolean | null
+      ? `✗ ${Verb} takes where`
+      : {
+          [P in keyof L]: P extends "where"
+            ? Validate<L[P], RelatedScope<DB, S, K, R["table"], "read">, "boolean", []>
+            : `✗ ${Verb} takes where, not '${P & string}'`;
+        } & ([Verb, L] extends ["connect", { where: unknown }] | ["disconnect", unknown]
+          ? unknown
+          : {
+              where: `✗ connect needs a where: the rows of '${R["table"]}' to connect (where: true for all)`;
+            })
+    : Problem;
 
 /** `update: { set, where }` of a relation: the related rows it updates, `..` their row. */
 type ValidateNestedUpdate<
@@ -282,6 +345,8 @@ type ValidateRow<
   TName extends string,
   S extends Scope,
   Filled extends string,
+  /** It is the only row written: `connect` has one row to give the key of. */
+  One extends boolean = false,
 > = Tables<DB>[TName] extends infer T extends Table
   ? {
       [K in keyof Row]: K extends StringKey<T["columns"]>
@@ -297,7 +362,7 @@ type ValidateRow<
         : K extends StringKey<T["relations"]>
           ? T["relations"][K] extends infer R extends Relation
             ? IsRelationWrite<Row[K]> extends true
-              ? ValidateRelationWrite<DB, Row[K], K, R, S, "create">
+              ? ValidateRelationWrite<DB, Row[K], K, R, S, "create", One>
               : RelationRowsText<K, R>
             : never
           : IsNested<Row[K]> extends true
@@ -352,6 +417,8 @@ type ValidateUpdateSet<
   S extends Scope,
   /** What the rows written through its relations read with `..`. */
   C extends Scope = S,
+  /** It writes one row at most: `connect` has one row to give the key of. */
+  One extends boolean = false,
 > = Tables<DB>[TName] extends infer T extends Table
   ? {
       [K in keyof Set]: K extends StringKey<T["columns"]>
@@ -365,7 +432,7 @@ type ValidateUpdateSet<
             ? R["foreignKey"] extends "local"
               ? UpdateRelationText<K, R>
               : IsRelationWrite<Set[K]> extends true
-                ? ValidateRelationWrite<DB, Set[K], K, R, C, "update">
+                ? ValidateRelationWrite<DB, Set[K], K, R, C, "update", One>
                 : UpdateRelationText<K, R>
             : never
           : IsNested<Set[K]> extends true
@@ -441,7 +508,7 @@ type WhereRequired<M, Verb extends string, TName extends string> = "where" exten
 
 type ValidateValues<DB extends GraphSchema, V, TName extends string> = V extends readonly unknown[]
   ? { [I in keyof V]: ValidateRow<DB, V[I], TName, CreatingScope<DB, TName, null, "">, never> }
-  : ValidateRow<DB, V, TName, CreatingScope<DB, TName, null, "">, never>;
+  : ValidateRow<DB, V, TName, CreatingScope<DB, TName, null, "">, never, true>;
 
 // One homomorphic mapping over the mutation's own keys (a mapping over other keys would make the
 // constraint of `mutation(...)` circular), plus the keys it must have.
@@ -460,7 +527,17 @@ type ValidateVerb<
           undefined extends M[K]
           ? `✗ ${Verb} without where changes every row of '${TName}': write where: true if that is the intent`
           : Validate<M[K], RowScope<DB, TName, null, "read">, "boolean", []>
-      : OrAbsent<M[K], VerbKey<DB, Exclude<M[K], undefined>, K, Verb, TName>>;
+      : OrAbsent<
+          M[K],
+          VerbKey<
+            DB,
+            Exclude<M[K], undefined>,
+            K,
+            Verb,
+            TName,
+            M extends { where: infer W } ? FixesKey<DB["tables"][TName]["keys"], W> : false
+          >
+        >;
 };
 
 /** The mirror of a key of a mutation other than its verb and its where, `undefined` taken out. */
@@ -470,6 +547,8 @@ type VerbKey<
   K,
   Verb extends "create" | "delete" | "update",
   TName extends string,
+  /** Its where fixes a key: `connect` has one row to give the key of. */
+  One extends boolean,
 > = K extends "select"
   ? ValidateSelect<DB, V, TName, Verb extends "delete" ? "returning" : "read">
   : [Verb, K] extends ["create", "values"]
@@ -479,7 +558,14 @@ type VerbKey<
       : [Verb, K] extends ["update", "set"]
         ? WritesNothing<V> extends true
           ? "✗ an update writes at least one column or relation"
-          : ValidateUpdateSet<DB, V, TName, RowScope<DB, TName, null, "set">>
+          : ValidateUpdateSet<
+              DB,
+              V,
+              TName,
+              RowScope<DB, TName, null, "set">,
+              RowScope<DB, TName, null, "set">,
+              One
+            >
         : [Verb, K] extends ["update" | "delete", "onMissing"]
           ? V extends "fail"
             ? V

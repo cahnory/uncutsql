@@ -19,7 +19,13 @@ export const relations = async (executor: GraphExecutor, schema: GraphSchema): P
       c: {
         from: "comments",
         orderBy: [{ asc: "id" }],
-        select: { id: "id", message: "message", post: "post_id", user: "user_id" },
+        select: {
+          id: "id",
+          message: "message",
+          parent: "parent_id",
+          post: "post_id",
+          user: "user_id",
+        },
       },
     });
     assert.deepEqual(checked.issues, []);
@@ -27,6 +33,7 @@ export const relations = async (executor: GraphExecutor, schema: GraphSchema): P
       readonly c: readonly {
         readonly id: number;
         readonly message: string;
+        readonly parent: number | null;
         readonly post: number;
         readonly user: number;
       }[];
@@ -196,6 +203,59 @@ export const relations = async (executor: GraphExecutor, schema: GraphSchema): P
       [1, "second!"],
       [1, "on Hi"],
       [2, "added"],
+    ],
+  );
+
+  // connect gives the key of the one row written to rows of the relation's table; disconnect sets
+  // the foreign key of related rows back to NULL. Comments 5, 6 and 7 become replies to 5, then 6
+  // (by Bob) is taken back.
+  const [first, ...others] = (await comments()).map(({ id }) => id);
+  await write(
+    {
+      set: {
+        comments: { connect: { where: { in: ["id", { param: "replies" }] } } },
+        message: { value: "root" },
+      },
+      update: "comments",
+      where: { eq: ["id", { param: "id" }] },
+    },
+    { id: first, replies: others },
+  );
+  assert.deepEqual(
+    (await comments()).map(({ parent }) => parent),
+    [null, first, first],
+  );
+  await write(
+    {
+      set: {
+        comments: { disconnect: { where: { eq: ["user_id", 2] } } },
+        message: { value: "root" },
+      },
+      update: "comments",
+      where: { eq: ["id", { param: "id" }] },
+    },
+    { id: first },
+  );
+  assert.deepEqual(
+    (await comments()).map(({ parent }) => parent),
+    [null, null, first],
+  );
+  // A create of one row connects rows to it: `..` reads the row created.
+  const created = (await write({
+    create: "posts",
+    select: { id: "id" },
+    values: {
+      comments: { connect: { where: { eq: ["message", "../content"] } } },
+      content: { value: "added" },
+      user_id: 1,
+    },
+  })) as { readonly id: number };
+  assert.deepEqual(
+    (await comments()).map(({ message, post }) => [message, post]),
+    [
+      ["root", 1],
+      ["on Hi", 1],
+      ["added", created.id],
     ],
   );
 };

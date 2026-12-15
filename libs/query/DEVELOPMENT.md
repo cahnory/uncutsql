@@ -157,6 +157,16 @@ SQLite and PostgreSQL.
   root`). An updated related row writes through its own relations the same way (`RETURNING *`
   gives its keys and its columns to them). A delete has no nested operations: the `ON DELETE` of
   the schema says what happens to the rows of a deleted row.
+- **connect and disconnect.** Through a `many` relation (the foreign key on its rows): `connect:
+  { where }` writes the key of the row into the rows of the relation's table its `where` keeps,
+  among all of them (`UPDATE comments SET parent_id = $1 WHERE ...`, `..` reads the row, its
+  values inline); it needs one row to give the key of, an update whose `where` fixes a key or a
+  create of one row, and a `where` (`true` for every row). `disconnect: { where }` sets the foreign
+  key of the related rows to NULL, one statement for all the rows like `update`; a foreign key
+  that cannot be NULL is refused (`delete` its rows instead). No `set` (replace the related rows):
+  `disconnect` then `connect` in one relation writes it, in that order. A `one` relation whose
+  foreign key the row holds is connected by writing that key; a `one` relation on the other side
+  (1–1) would need its old row disconnected first: later, with `set`.
 - **Updates through relations only.** An update whose `set` writes no column, only through its
   relations, reads its rows (`SELECT t.*`, not named: a `*`) instead of updating them: no
   `UPDATE`, so no update trigger, no row version, no lock (`lock` is for that). Its result is the

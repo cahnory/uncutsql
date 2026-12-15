@@ -1770,6 +1770,7 @@ export class Checker {
         scope,
         Array.isArray(mutation.values) ? [...at, index] : at,
         new Set(),
+        !Array.isArray(mutation.values),
       );
     });
     if (mutation.onConflict !== undefined) {
@@ -1810,6 +1811,8 @@ export class Checker {
     scope: Scope,
     at: Location,
     filled: ReadonlySet<string>,
+    /** It is the only row written: `connect` has one row to give the key of. */
+    single = false,
   ) {
     // The columns a `one` relation's row fills: that row is created first, they take its key.
     const fills = new Map<string, string>();
@@ -1865,7 +1868,7 @@ export class Checker {
       }
     }
     for (const [name, nested] of Object.entries(row.children)) {
-      this.checkNested(name, nested, tableName, table, scope, at);
+      this.checkNested(name, nested, tableName, table, scope, at, single);
     }
   }
 
@@ -1877,6 +1880,7 @@ export class Checker {
     table: GraphTable,
     scope: Scope,
     at: Location,
+    single: boolean,
   ) {
     const relation = table.relations[name];
     if (relation === undefined || !Object.hasOwn(table.relations, name)) {
@@ -1893,6 +1897,7 @@ export class Checker {
       return;
     }
     const target = this.schema.tables[relation.table]!;
+    this.checkLinks(name, written, relation, target, scope, at, single);
     if (written.delete?.where !== undefined) {
       this.validate(
         written.delete.where,
@@ -1915,6 +1920,7 @@ export class Checker {
         setScope,
         [...updateAt, "set"],
         { ...setScope, parent: null },
+        false,
       );
       if (update.where !== undefined) {
         this.validate(
@@ -1993,7 +1999,16 @@ export class Checker {
 
   private checkUpdate(mutation: Update, table: GraphTable) {
     const scope = this.rowScope(mutation.table, null, "set");
-    this.checkSet(mutation.set, mutation.children, mutation.table, table, scope, ["set"]);
+    this.checkSet(
+      mutation.set,
+      mutation.children,
+      mutation.table,
+      table,
+      scope,
+      ["set"],
+      scope,
+      mutation.where !== undefined && this.fixesKey(mutation.where, mutation.table),
+    );
     this.checkWhere(mutation);
     this.checkSelectAfterWrite(mutation);
   }
@@ -2008,6 +2023,8 @@ export class Checker {
     at: Location,
     /** What the rows written through its relations read with `..`. */
     childScope: Scope = scope,
+    /** It writes one row at most: `connect` has one row to give the key of. */
+    single = false,
   ) {
     for (const [name, expr] of Object.entries(set)) {
       const relation = Object.hasOwn(table.relations, name) ? table.relations[name] : undefined;
@@ -2027,8 +2044,63 @@ export class Checker {
       if (relation?.foreignKey === "local") {
         this.issue([...at, name], updateRelation(name, relation));
       } else {
-        this.checkNested(name, nested, tableName, table, childScope, at);
+        this.checkNested(name, nested, tableName, table, childScope, at, single);
       }
+    }
+  }
+
+  /** `connect` and `disconnect` of the relation `name`: foreign keys of a `many` relation's rows. */
+  private checkLinks(
+    name: string,
+    written: Nested,
+    relation: GraphRelation,
+    target: GraphTable,
+    scope: Scope,
+    at: Location,
+    single: boolean,
+  ) {
+    for (const verb of ["disconnect", "connect"] as const) {
+      const link = written[verb];
+      if (link === undefined) {
+        continue;
+      }
+      const linkAt: Location = [...at, name, verb];
+      if (relation.cardinality !== "many") {
+        this.issue(linkAt, `'${name}' is a 'one' relation: ${verb} takes a 'many' relation`);
+        continue;
+      }
+      if (verb === "disconnect") {
+        const notNull = relation.on
+          .map(([, remote]) => remote)
+          .find((column) => target.columns[column]?.nullable !== true);
+        if (notNull !== undefined) {
+          this.issue(
+            linkAt,
+            `'${name}' cannot be disconnected: '${notNull}' is NOT NULL, delete its rows instead`,
+          );
+        }
+      } else if (!single) {
+        this.issue(
+          linkAt,
+          "connect takes one row to connect to: an update whose where fixes a key, or a create of one row",
+        );
+      }
+      if (link.where === undefined) {
+        if (verb === "connect") {
+          this.issue(
+            linkAt,
+            `connect needs a where: the rows of '${relation.table}' to connect (where: true for all)`,
+          );
+        }
+        continue;
+      }
+      this.validate(
+        link.where,
+        this.relatedScope(scope, name, relation.table, "read"),
+        "boolean",
+        [],
+        [...linkAt, "where"],
+      );
     }
   }
 
