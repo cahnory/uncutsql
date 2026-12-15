@@ -205,13 +205,13 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 ### PGE-07 — SQL/JSON and XML
 
 - [x] SQL/JSON constructors, predicates and query functions with every clause (`RETURNING`, `FORMAT JSON`, `ENCODING`, `PASSING`, wrapper, quotes, `ON EMPTY`, `ON ERROR`, `WITH UNIQUE KEYS`, `ABSENT ON NULL`), typed as PostgreSQL documents them (Decision 9.2).
-      **Status (PGE-07-1):** every `SQL/JSON` form but `JSON_TABLE` is covered and modelled, typed and refused as PostgreSQL does, checked natively (SQL/JSON constructors, predicate and query functions in `libs/postgresql/DEVELOPMENT.md`; breaking: `Expression` gains twelve nodes).
+      PGE-07-1: every SQL/JSON form but `JSON_TABLE` is modelled, typed and refused as PostgreSQL does (`libs/postgresql/DEVELOPMENT.md`).
 - [x] `JSON_TABLE` in `FROM` with every column kind, `NESTED PATH` and `ON ERROR`, in every form PostgreSQL 18 accepts; columns typed and named by the `COLUMNS` clause; rows `opaque` (Decision 9.1). Scopes (`model/scopes.ts`) treat it as a table function item.
-      **Status (PGE-07-2):** `JSON_TABLE` is covered and modelled (`SQL/JSON` 100%), typed, scoped and refused as PostgreSQL does, checked natively (JSON_TABLE in FROM in `libs/postgresql/DEVELOPMENT.md`; breaking: `TableExpression` gains `JsonTable`).
+      PGE-07-2: `JSON_TABLE` is modelled, typed, scoped and refused as PostgreSQL does (`libs/postgresql/DEVELOPMENT.md`).
 - [x] XML functions and predicates, and `XMLTABLE` with `XMLNAMESPACES`, `FOR ORDINALITY`, `DEFAULT`, `NOT NULL` and `NULL` columns, typed and scoped as `JSON_TABLE`.
-      **Status (PGE-07-3):** `XML functions and predicates` is covered and modelled (100%), typed, scoped and refused as PostgreSQL does, checked natively (XML functions, predicates and XMLTABLE in `libs/postgresql/DEVELOPMENT.md`; breaking: `Expression` gains nine nodes, `TableExpression` gains `XmlTable`).
+      PGE-07-3: XML functions, predicates and `XMLTABLE` are modelled, typed, scoped and refused as PostgreSQL does (`libs/postgresql/DEVELOPMENT.md`).
 - [x] Data flow: values `Opaque`, except all-literal constructors (Decision 9.3).
-      **Status (PGE-07-3):** done for the SQL/JSON forms (`tests/sql-json.test.ts`) and the XML forms (`tests/xml.test.ts`).
+      PGE-07-3: done for SQL/JSON (`tests/sql-json.test.ts`) and XML (`tests/xml.test.ts`).
 
 **Acceptance:** the coverage report shows `SQL/JSON` and `XML functions and predicates` covered and modelled. Native typing cases for each constructor and table column kind.
 **Depends on:** PGE-06
