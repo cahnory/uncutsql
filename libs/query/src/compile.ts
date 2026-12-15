@@ -50,6 +50,18 @@ export type Env = ReadonlyMap<string, RowRef>;
 
 const marker = (index: number) => `\u0000${index}\u0000`;
 
+/**
+ * Text compiled first in a compiler of its own, with what it took from it: compiled once, it
+ * starts the statements of later runs (`Compiler.resuming`) without being compiled again.
+ */
+export interface Fragment {
+  readonly aliases: number;
+  readonly locks: readonly { readonly onLocked: Lock["onLocked"]; readonly table: string }[];
+  readonly slots: readonly Slot[];
+  /** With its placeholders still marked, numbered from 0. */
+  readonly sql: string;
+}
+
 export const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
 
 const literal = (value: boolean | null | number | string) =>
@@ -163,6 +175,29 @@ export class Compiler {
 
   private isTextColumn(table: string | null, column: string): boolean {
     return this.checker.schema.tables[table ?? ""]?.columns[column]?.type === "text";
+  }
+
+  /** `sql`, compiled first in this compiler, as a fragment to start later statements with. */
+  fragment(sql: string): Fragment {
+    return { aliases: this.aliases, locks: [...this.locks], slots: [...this.slots], sql };
+  }
+
+  /**
+   * A compiler that starts with `fragment`, as the compiler it was compiled in was after it: its
+   * placeholders keep their numbers, the aliases it took stay taken.
+   */
+  static resuming(
+    fragment: Fragment,
+    checker: Checker,
+    dialect: SqlDialect,
+    paramTypes: ReadonlyMap<string, ParamType>,
+    targets: readonly SqlDialect[],
+  ): Compiler {
+    const compiler = new Compiler(checker, dialect, paramTypes, targets);
+    compiler.aliases = fragment.aliases;
+    compiler.locks.push(...fragment.locks);
+    compiler.slots.push(...fragment.slots);
+    return compiler;
   }
 
   /** Numbers the placeholders in the order they appear in `sql`. */

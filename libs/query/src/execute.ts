@@ -6,7 +6,7 @@ import type { Conflict, Create, CreateRow, Expr, GraphIssue, Mutation, Nested } 
 import { Checker } from "./check.ts";
 import type { ParamType, Scope } from "./check.ts";
 import { Compiler, quote, shapeOf } from "./compile.ts";
-import type { Env, QueryStatement, Shape, Slot, Statement } from "./compile.ts";
+import type { Env, Fragment, QueryStatement, Shape, Slot, Statement } from "./compile.ts";
 import type { Checked, CheckedMutation, CheckedQuery } from "./define.ts";
 import type { GraphRead, GraphTable, SqlDialect } from "./schema.ts";
 
@@ -1055,6 +1055,7 @@ const keyText = (row: Row, names: readonly string[]) =>
  */
 const readBack = (
   execution: Execution<CheckedMutation>,
+  selected: Selected,
   mutation: Mutation,
   key: readonly string[],
   written: readonly (Row | undefined)[],
@@ -1062,17 +1063,20 @@ const readBack = (
   Effect.gen(function* () {
     const { checked, executor } = execution;
     const checker = new Checker(checked.schema);
-    const scope = checker.rowScope(mutation.table, mutation.select ?? {}, "read");
-    const shape = shapeOf(checker, mutation.select ?? {}, scope);
     const rows = written.filter((row): row is Row => row !== undefined);
     const found = new Map<string, unknown>();
     const size = Math.max(1, Math.min(1000, Math.floor(MAX_SLOTS / Math.max(1, key.length))));
     for (let start = 0; start < rows.length; start += size) {
       const chunk = rows.slice(start, start + size);
-      const compiler = new Compiler(checker, executor.dialect, checked.params, checked.targets);
-      const alias = "w";
-      const env: Env = new Map([[scope.id, { alias }]]);
-      const object = compiler.object(mutation.select ?? {}, scope, env);
+      const compiler = Compiler.resuming(
+        selected.object,
+        checker,
+        executor.dialect,
+        checked.params,
+        checked.targets,
+      );
+      const alias = READ_BACK;
+      const object = selected.object.sql;
       const value = (row: Row, name: string) =>
         compiler.slot({ kind: "value", value: row[name] ?? null });
       const keys = key.map((name, index) => `${alias}.${quote(name)} AS "~k${index}"`);
@@ -1093,7 +1097,9 @@ const readBack = (
     }
     return yield* decoded((problems) =>
       written.map((row) =>
-        row === undefined ? null : decodeObject(found.get(keyText(row, key)), shape, problems),
+        row === undefined
+          ? null
+          : decodeObject(found.get(keyText(row, key)), selected.shape, problems),
       ),
     );
   });
@@ -1111,28 +1117,17 @@ export const runMutation = (
     const mutation = checked.mutation!;
     const table = checked.schema.tables[mutation.table]!;
     const key = table.keys[0] ?? [];
-    const checker = new Checker(checked.schema);
-    // An update or a delete whose where fixes a key writes at most one row: that row, or null.
-    const single =
-      mutation.kind !== "create" &&
-      mutation.where !== undefined &&
-      checker.fixesKey(mutation.where, mutation.table);
-    const keyed = keyedRows(checked, mutation);
-    // A select of the written row's columns comes back with the write (RETURNING), not read back.
-    const direct =
-      keyed === undefined &&
-      mutation.kind !== "delete" &&
-      mutation.select !== undefined &&
-      checker.readsWrittenRow(mutation.select, mutation.table);
+    const plan = planOf(checked, executor.dialect);
+    const { direct, keyed, selected, single } = plan;
     const execution: Execution<CheckedMutation> = { checked, executor, params };
     const body = Effect.gen(function* () {
       if (keyed !== undefined && mutation.kind === "create") {
         const rows = mutation.values as readonly CreateRow[];
-        yield* insertBatches(execution, checker, mutation, rows);
-        const read = yield* readBackKeyed(execution, mutation, keyed);
+        yield* insertBatches(execution, new Checker(checked.schema), mutation, rows);
+        const read = yield* readBackKeyed(execution, selected!, mutation, keyed);
         return read.filter((row) => row !== null);
       }
-      const written = yield* write(execution, mutation, direct);
+      const written = yield* write(execution, plan, mutation);
       if (mutation.kind !== "create" && mutation.onMissing === "fail" && written.count === 0) {
         return yield* Effect.fail(missingError(mutation.table, ""));
       }
@@ -1144,7 +1139,7 @@ export const runMutation = (
       }
       const rows: unknown[] = [];
       if (direct) {
-        const fields = shapeOf(checker, mutation.select, checker.selectScope(mutation));
+        const fields = plan.returned!;
         const returned = written.returned;
         rows.push(
           ...(yield* decoded((problems) =>
@@ -1157,7 +1152,7 @@ export const runMutation = (
         );
       }
       if (!direct) {
-        rows.push(...(yield* readBack(execution, mutation, key, written.returned)));
+        rows.push(...(yield* readBack(execution, selected!, mutation, key, written.returned)));
       }
       if ((mutation.kind === "create" && !Array.isArray(mutation.values)) || single) {
         return rows[0] ?? null;
@@ -1180,31 +1175,12 @@ const SELECTED = "~select";
 
 const write = (
   execution: Execution<CheckedMutation>,
+  plan: MutationPlan,
   mutation: Mutation,
-  direct: boolean,
 ): Effect.Effect<Written, GraphDecodeError | GraphExecutionError> =>
   Effect.gen(function* () {
-    const { checked, executor } = execution;
+    const { checked } = execution;
     const checker = new Checker(checked.schema);
-    const compiler = () => new Compiler(checker, executor.dialect, checked.params, checked.targets);
-    // The written table is named by its SQL name in its own statement: `audit.users` is "users".
-    const target = quote(checked.schema.tables[mutation.table]?.name ?? mutation.table);
-    const run = (statement: Statement) => runStatement(execution, statement);
-    /**
-     * What the write returns: the whole row when rows are created through it or it is read back,
-     * else only its select (compiled into the RETURNING, see runMutation), or a mark that it was
-     * written.
-     */
-    const returning = (c: Compiler, nested: boolean) => {
-      const selected =
-        direct && mutation.select !== undefined
-          ? `${c.object(mutation.select, checker.selectScope(mutation), new Map([["", { alias: target }]]))} AS ${quote(SELECTED)}`
-          : undefined;
-      if (nested || (mutation.select !== undefined && !direct)) {
-        return ` RETURNING *${selected === undefined ? "" : `, ${selected}`}`;
-      }
-      return ` RETURNING ${selected ?? "1 AS written"}`;
-    };
     switch (mutation.kind) {
       case "create": {
         const rows = Array.isArray(mutation.values)
@@ -1227,24 +1203,15 @@ const write = (
               new Map(),
               [],
               mutation.onConflict,
-              returning,
+              returningOf(checker, mutation, plan.direct, targetOf(checked, mutation)),
             ),
           );
         }
         return { count: returned.filter((row) => row !== undefined).length, returned, rows: [] };
       }
       case "update": {
-        const c = compiler();
-        const scope = checker.rowScope(mutation.table, null, "set");
-        const env: Env = new Map([[scope.id, { alias: target }]]);
-        const set = Object.entries(mutation.set).map(
-          ([name, expr]) => `${quote(name)} = ${c.expr(expr, scope, env)}`,
-        );
-        const where = c.expr(mutation.where!, checker.rowScope(mutation.table, null, "read"), env);
-        const statement = c.finish(
-          `UPDATE ${c.table(mutation.table)} SET ${set.join(", ")} WHERE ${where}${returning(c, Object.keys(mutation.children).length > 0)}`,
-        );
-        const returned = yield* run(statement);
+        const { env, scope, statement } = plan.updated!;
+        const returned = yield* runStatement(execution, statement);
         for (const row of returned) {
           yield* createAfter(
             execution,
@@ -1259,19 +1226,8 @@ const write = (
         return { count: returned.length, returned, rows: [] };
       }
       case "delete": {
-        const c = compiler();
-        const scope = checker.rowScope(mutation.table, mutation.select ?? {}, "returning");
-        const env: Env = new Map([[scope.id, { alias: target }]]);
-        const where = c.expr(mutation.where!, checker.rowScope(mutation.table, null, "read"), env);
-        const returning =
-          mutation.select === undefined
-            ? "1 AS result"
-            : `${c.object(mutation.select, scope, env)} AS result`;
-        const statement = c.finish(
-          `DELETE FROM ${c.table(mutation.table)} WHERE ${where} RETURNING ${returning}`,
-        );
-        const deleted = yield* run(statement);
-        const fields = shapeOf(checker, mutation.select ?? {}, scope);
+        const deleted = yield* runStatement(execution, plan.deleted!);
+        const fields = plan.returned!;
         return {
           count: deleted.length,
           returned: [],
@@ -1284,6 +1240,160 @@ const write = (
       }
     }
   });
+
+/** The written table, by its SQL name in its own statement: `audit.users` is "users". */
+const targetOf = (checked: CheckedMutation, mutation: Mutation) =>
+  quote(checked.schema.tables[mutation.table]?.name ?? mutation.table);
+
+/**
+ * What a write returns: the whole row when rows are created through it or it is read back, else
+ * only its select (compiled into the RETURNING, see runMutation), or a mark that it was written.
+ */
+const returningOf =
+  (checker: Checker, mutation: Mutation, direct: boolean, target: string) =>
+  (c: Compiler, nested: boolean) => {
+    const selected =
+      direct && mutation.select !== undefined
+        ? `${c.object(mutation.select, checker.selectScope(mutation), new Map([["", { alias: target }]]))} AS ${quote(SELECTED)}`
+        : undefined;
+    if (nested || (mutation.select !== undefined && !direct)) {
+      return ` RETURNING *${selected === undefined ? "" : `, ${selected}`}`;
+    }
+    return ` RETURNING ${selected ?? "1 AS written"}`;
+  };
+
+/** The alias of a written row read back. */
+const READ_BACK = "w";
+
+/** A mutation's select, compiled once to read written rows back, and the shapes it decodes by. */
+interface Selected {
+  readonly object: Fragment;
+  readonly shape: Readonly<Record<string, Shape>>;
+}
+
+/**
+ * What every run of a mutation on a dialect shares, worked out on the first: what it gives, the
+ * shapes its result is decoded by, the statement of an update or a delete, its select compiled to
+ * read rows back. A create's statements depend on its rows: they are compiled at each run.
+ */
+interface MutationPlan {
+  /** A delete: its statement. */
+  readonly deleted: Named | undefined;
+  /** Its select comes back with the write (`RETURNING`): it reads only the written row's columns. */
+  readonly direct: boolean;
+  /** A list created several rows at a time, then read back by the keys it gives (`keyedRows`). */
+  readonly keyed: readonly string[] | undefined;
+  /** The shapes of a select that comes back with the write, or of a delete's. */
+  readonly returned: Readonly<Record<string, Shape>> | undefined;
+  /** Its select, to read the written rows back after the write. */
+  readonly selected: Selected | undefined;
+  /** An update or a delete whose where fixes a key writes at most one row: that row, or null. */
+  readonly single: boolean;
+  /** An update: its statement, and where the rows it creates are compiled. */
+  readonly updated:
+    | { readonly env: Env; readonly scope: Scope; readonly statement: Named }
+    | undefined;
+}
+
+type Named = Statement & { readonly name?: string };
+
+/**
+ * A statement every run sends as it is, named like a query's, except a `RETURNING *`: its columns
+ * would change under the plan a client keeps when the table does.
+ */
+const named = (statement: Statement): Named =>
+  statement.sql.includes("RETURNING *")
+    ? statement
+    : { ...statement, name: statementName(statement.sql) };
+
+const mutationPlans = new WeakMap<CheckedMutation, Map<SqlDialect, MutationPlan>>();
+
+const planOf = (checked: CheckedMutation, dialect: SqlDialect): MutationPlan => {
+  const byDialect = mutationPlans.get(checked) ?? new Map<SqlDialect, MutationPlan>();
+  mutationPlans.set(checked, byDialect);
+  const cached = byDialect.get(dialect);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const plan = newPlan(checked, dialect);
+  byDialect.set(dialect, plan);
+  return plan;
+};
+
+const newPlan = (checked: CheckedMutation, dialect: SqlDialect): MutationPlan => {
+  const mutation = checked.mutation!;
+  const checker = new Checker(checked.schema);
+  const compiler = () => new Compiler(checker, dialect, checked.params, checked.targets);
+  const single =
+    mutation.kind !== "create" &&
+    mutation.where !== undefined &&
+    checker.fixesKey(mutation.where, mutation.table);
+  const keyed = keyedRows(checked, mutation);
+  const direct =
+    keyed === undefined &&
+    mutation.kind !== "delete" &&
+    mutation.select !== undefined &&
+    checker.readsWrittenRow(mutation.select, mutation.table);
+  const target = targetOf(checked, mutation);
+  const read = checker.rowScope(mutation.table, null, "read");
+  const plan = {
+    deleted: undefined,
+    direct,
+    keyed,
+    returned:
+      direct && mutation.select !== undefined
+        ? shapeOf(checker, mutation.select, checker.selectScope(mutation))
+        : undefined,
+    selected: undefined,
+    single,
+    updated: undefined,
+  };
+  if (mutation.kind === "delete") {
+    const c = compiler();
+    const scope = checker.rowScope(mutation.table, mutation.select ?? {}, "returning");
+    const env: Env = new Map([[scope.id, { alias: target }]]);
+    const where = c.expr(mutation.where!, read, env);
+    const returning =
+      mutation.select === undefined
+        ? "1 AS result"
+        : `${c.object(mutation.select, scope, env)} AS result`;
+    return {
+      ...plan,
+      deleted: named(
+        c.finish(`DELETE FROM ${c.table(mutation.table)} WHERE ${where} RETURNING ${returning}`),
+      ),
+      returned: shapeOf(checker, mutation.select ?? {}, scope),
+    };
+  }
+  const selected =
+    mutation.select === undefined || direct
+      ? undefined
+      : (() => {
+          const scope = checker.rowScope(mutation.table, mutation.select, "read");
+          const c = compiler();
+          const object = c.object(
+            mutation.select,
+            scope,
+            new Map([[scope.id, { alias: READ_BACK }]]),
+          );
+          return { object: c.fragment(object), shape: shapeOf(checker, mutation.select, scope) };
+        })();
+  if (mutation.kind === "create") {
+    return { ...plan, selected };
+  }
+  const c = compiler();
+  const scope = checker.rowScope(mutation.table, null, "set");
+  const env: Env = new Map([[scope.id, { alias: target }]]);
+  const set = Object.entries(mutation.set).map(
+    ([name, expr]) => `${quote(name)} = ${c.expr(expr, scope, env)}`,
+  );
+  const where = c.expr(mutation.where!, read, env);
+  const returning = returningOf(checker, mutation, direct, target);
+  const statement = c.finish(
+    `UPDATE ${c.table(mutation.table)} SET ${set.join(", ")} WHERE ${where}${returning(c, Object.keys(mutation.children).length > 0)}`,
+  );
+  return { ...plan, selected, updated: { env, scope, statement: named(statement) } };
+};
 
 /** The placeholders a statement may hold: SQLite's default limit, under PostgreSQL's. */
 const MAX_SLOTS = 32_766;
@@ -1332,22 +1442,26 @@ const keyedRows = (checked: CheckedMutation, mutation: Mutation): readonly strin
  */
 const readBackKeyed = (
   execution: Execution<CheckedMutation>,
+  selected: Selected,
   mutation: Create,
   key: readonly string[],
 ) =>
   Effect.gen(function* () {
     const { checked, executor } = execution;
     const checker = new Checker(checked.schema);
-    const scope = checker.rowScope(mutation.table, mutation.select ?? {}, "read");
-    const shape = shapeOf(checker, mutation.select ?? {}, scope);
     const rows = mutation.values as readonly CreateRow[];
     const found: unknown[] = Array.from({ length: rows.length }, () => undefined);
     for (let start = 0; start < rows.length; start += MAX_ROWS) {
       const chunk = rows.slice(start, start + MAX_ROWS);
-      const compiler = new Compiler(checker, executor.dialect, checked.params, checked.targets);
-      const alias = "w";
-      const env: Env = new Map([[scope.id, { alias }]]);
-      const object = compiler.object(mutation.select ?? {}, scope, env);
+      const compiler = Compiler.resuming(
+        selected.object,
+        checker,
+        executor.dialect,
+        checked.params,
+        checked.targets,
+      );
+      const alias = READ_BACK;
+      const object = selected.object.sql;
       const creating = checker.creatingScope(mutation.table, null, "");
       const matches = (row: CreateRow) =>
         key
@@ -1365,7 +1479,9 @@ const readBackKeyed = (
       }
     }
     return yield* decoded((problems) =>
-      found.map((result) => (result === undefined ? null : decodeObject(result, shape, problems))),
+      found.map((result) =>
+        result === undefined ? null : decodeObject(result, selected.shape, problems),
+      ),
     );
   });
 

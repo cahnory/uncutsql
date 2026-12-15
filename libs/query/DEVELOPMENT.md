@@ -232,7 +232,14 @@ targets), with
 the shapes its result is decoded by: only its params change between runs. Its statement carries a
 name, a hash of its text, which the PostgreSQL executor gives `pg` (a named statement, parsed and
 planned once per client); `sqliteExecutor` keeps up to 256 prepared statements per connection,
-by text. Only a query's statement is named: a mutation is compiled at each run, and a query built at
+by text. A mutation keeps a plan per definition and dialect, worked out on its first run: whether
+it gives one row, whether its select comes back with the write, whether its list is created
+several rows at a time; the shapes it decodes by; the statement of an update or a delete; its
+select compiled once to read rows back (a `Fragment` that each chunk's statement starts with,
+`Compiler.resuming`, so its placeholders keep their numbers). A create's statements depend on its
+rows and are compiled at each run. An update's or a delete's statement is named like a query's,
+unless it is a `RETURNING *`. On SQLite, in memory: an update 17 to 12 µs, with a read back 30 to
+21 µs, a delete 10 to 8 µs; what is left is Effect, binding and decoding. A query built at
 runtime writes its literals in its text, so naming those would leave a prepared statement per
 text on each PostgreSQL client. A typed definition rebuilt per run with a value written in its
 text (`limit: pageSize`) would too: an executor names 256 texts at most, then runs new ones unnamed.
