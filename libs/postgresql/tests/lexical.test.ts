@@ -13,6 +13,7 @@ import {
   unreservedKeywords,
 } from "../src/lexer/keywords.ts";
 import {
+  anyOperator,
   bitStringValue,
   copyLexicon,
   freezeLexicon,
@@ -21,7 +22,6 @@ import {
   lexeme,
   numberValue,
   operator,
-  operatorOf,
   parameterValue,
   postgresLexicon,
   postgresNames,
@@ -580,31 +580,29 @@ test("operator tokens follow PostgreSQL's longest-run rule", () => {
 test("a<-1 lexes as a, <, - and 1", () => {
   const source = "a<-1";
   assert.equal(value(identifier, source), "a");
-  const comparison = operatorOf(["<", "<=", "=", ">"]);
-  assert.equal(value(comparison, source, 1), "<");
-  assert.equal(end(comparison, source, 1), 2);
+  assert.equal(value(anyOperator, source, 1), "<");
+  assert.equal(end(anyOperator, source, 1), 2);
   assert.equal(end(operator("-"), source, 2), 3);
   assert.equal(value(numberValue, source, 3), "1");
 });
 
-test("an unknown operator token is rejected instead of being split", () => {
-  const comparison = operatorOf(["<", ">", "="]);
-  const error = failure(comparison, "a <@ b", 1);
-  assert.equal(error.committed, true);
-  assert.equal(error.offset, 2);
-  assert.match(error.expected.join(), /<@/);
+test("any operator token is read whole, never split", () => {
+  assert.equal(value(anyOperator, "a <@ b", 1), "<@");
+  assert.equal(value(anyOperator, "a !~~* b", 1), "!~~*");
+  assert.equal(value(anyOperator, "a != b", 1), "<>");
+  assert.equal(failure(anyOperator, "a => b", 1).committed, false);
   assert.equal(failure(operator(">"), ">= b").committed, false);
-  assert.equal(failure(comparison, "a b", 1).committed, false);
+  assert.equal(failure(anyOperator, "a b", 1).committed, false);
 });
 
 test("operator tokens stop before comments", () => {
-  assert.equal(value(operatorOf(["<"]), "a</* c */b", 1), "<");
+  assert.equal(value(anyOperator, "a</* c */b", 1), "<");
   assert.equal(end(operator("*"), "*-- c\n", 0), 1);
 });
 
 test("operator codecs encode their text", () => {
   assert.equal(encode(operator("<="), undefined), "<=");
-  assert.equal(encode(operatorOf(["<", "<="]), "<="), "<=");
-  assert.ok(encodeFails(operatorOf(["<"]), "<@"));
+  assert.equal(encode(anyOperator, "<@"), "<@");
+  assert.ok(encodeFails(anyOperator, "a"));
   assert.throws(() => operator("<-"), TypeError);
 });

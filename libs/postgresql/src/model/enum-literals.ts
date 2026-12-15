@@ -581,7 +581,7 @@ const walker = (visit: VisitEnumLiteral, owner: EnumLiteralOwner) => {
         break;
       }
       case "BinaryExpression": {
-        if (comparisons.has(node["operator"])) {
+        if (comparisons.has(node["operator"]) && node["explicit"] === undefined) {
           const left = columnEnum(node["left"], environment);
           const right = columnEnum(node["right"], environment);
           return mapChildren(node, (item, key) => {

@@ -33,37 +33,6 @@ export const scanOperator = (source: string, offset: number): number => {
 };
 
 /**
- * One operator token from `table`, returned as its text. A token outside the table is a
- * committed error naming it, so an unknown operator such as `@>` is never split into known ones.
- */
-export const operatorToken = (table: readonly string[]): Codec<string> => {
-  const known = new Set(table);
-  const expected = table.map((text) => JSON.stringify(text));
-  return make({
-    decode: (cursor) => {
-      const end = scanOperator(cursor.source, cursor.offset);
-      if (end === cursor.offset) {
-        return Effect.fail(parseError(cursor, expected));
-      }
-      const token = cursor.source.slice(cursor.offset, end);
-      return known.has(token)
-        ? Effect.succeed(read(token, { ...cursor, offset: end }))
-        : Effect.fail(
-            parseError(
-              cursor,
-              `${expected.join(" or ")} (operator ${token} is not supported)`,
-              true,
-            ),
-          );
-    },
-    encode: (value) =>
-      known.has(value)
-        ? Effect.succeed(value)
-        : Effect.fail(new EncodeError({ message: `Unsupported operator: ${String(value)}` })),
-  });
-};
-
-/**
  * Any one operator token, for the places that take an operator by name. `!=` reads as `<>`, as in
  * PostgreSQL's scanner, and `=>` is not an operator.
  */
@@ -85,7 +54,7 @@ export const anyOperatorToken: Codec<string> = make<string>({
 });
 
 /**
- * Exactly the operator token `text`. Unlike `operatorToken`, another token fails uncommitted,
+ * Exactly the operator token `text`. Another token fails uncommitted,
  * so alternatives can try other operators at the same position.
  */
 export const exactOperator = (text: string): Codec<void> => {

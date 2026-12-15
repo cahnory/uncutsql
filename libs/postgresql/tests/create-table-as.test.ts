@@ -148,6 +148,36 @@ test("calls, operators and casts without a match are refused, as PostgreSQL refu
   ]);
 });
 
+test("every operator is resolved by the catalog: no match is refused", () => {
+  const view = (select: string) =>
+    `${source}CREATE VIEW public.v AS SELECT ${select} AS x FROM public.s`;
+  const missing = (signature: string) => [
+    `UndeclaredFunction: CREATE VIEW public.v operator does not exist: ${signature}. No operator matches the given name and argument types. You might need to add explicit type casts.`,
+  ];
+  assert.deepEqual(outcome(view("a === a")), missing("integer === integer"));
+  assert.deepEqual(outcome(view("a @@ c")), missing("integer @@ text"));
+  assert.deepEqual(outcome(view("c ^@ a")), missing("text ^@ integer"));
+  assert.deepEqual(outcome(view("@-@ a")), missing("@-@ integer"));
+  assert.deepEqual(outcome(view("a OPERATOR(pg_catalog.+) c")), missing("integer + text"));
+  assert.deepEqual(outcome(view("OPERATOR(pg_catalog.-) c")), missing("- text"));
+  for (const select of [
+    "c ^@ 'a'",
+    "c ~ 'a'",
+    "c SIMILAR TO 'a%'",
+    "c IS NFC NORMALIZED",
+    "NORMALIZE(c, NFD)",
+    "a OPERATOR(pg_catalog.+) 1",
+    "a ISNULL",
+    "a BETWEEN SYMMETRIC 2 AND 1",
+  ]) {
+    assert.deepEqual(outcome(view(select)), [], select);
+  }
+  // The model does not hold the operators of other schemas: the column is untyped, not refused.
+  assert.deepEqual(outcome(view("a OPERATOR(other.+) c")), [
+    "NotModelledYet: CREATE VIEW public.v column x has a type UncutSQL cannot infer (add a cast, such as x::text); this is not supported yet",
+  ]);
+});
+
 test("a RETURN body needs an assignment cast to the declared result", () => {
   const body = (returns: string, expression: string) =>
     outcome(

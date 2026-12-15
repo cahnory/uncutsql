@@ -352,6 +352,8 @@ export type {
   IsExpression,
   LogicalExpression,
   MergeActionCall,
+  NormalizeCall,
+  NormalizedExpression,
   NotExpression,
   NullLiteral,
   NumericLiteral,

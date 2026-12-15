@@ -1,6 +1,6 @@
 import type { OrderTerm, Query, WindowDefinition } from "../query/types.ts";
 import type { CastTypeName, TypeName } from "../type-name.ts";
-import type { BinaryOperator, LogicalOperator, UnaryOperator } from "./precedence.ts";
+import type { LogicalOperator } from "./precedence.ts";
 
 /**
  * The expression AST of ADR 0003 Decision 4. Optional fields are omitted when absent, never
@@ -186,11 +186,17 @@ export interface CastExpression {
   readonly type: CastTypeName;
 }
 
-/** A prefix operator: the signs `+` and `-`, or `|/`, `||/`, `@` and `~`. */
+/**
+ * A prefix operator: a sign, or any other operator token. `explicit` marks the form
+ * `OPERATOR([schema.]op)`, which the catalog resolves in `schema` (ADR 0057 Decision 2.6).
+ */
 export interface UnaryExpression {
   readonly _tag: "UnaryExpression";
+  readonly explicit?: true;
   readonly operand: Expression;
-  readonly operator: UnaryOperator;
+  /** The operator token; `!=` reads as `<>`. */
+  readonly operator: string;
+  readonly schema?: string;
 }
 
 export interface NotExpression {
@@ -198,12 +204,19 @@ export interface NotExpression {
   readonly operand: Expression;
 }
 
-/** Arithmetic, `||` and comparison operators. */
+/**
+ * An infix operator other than the keyword ones: any operator token, or `OPERATOR([schema.]op)`
+ * (`explicit`, always at the `other` precedence level). The catalog resolves it by name and operand
+ * types.
+ */
 export interface BinaryExpression {
   readonly _tag: "BinaryExpression";
+  readonly explicit?: true;
   readonly left: Expression;
-  readonly operator: BinaryOperator;
+  /** The operator token; `!=` reads as `<>`. */
+  readonly operator: string;
   readonly right: Expression;
+  readonly schema?: string;
 }
 
 export interface LogicalExpression {
@@ -213,12 +226,30 @@ export interface LogicalExpression {
   readonly right: Expression;
 }
 
-/** `IS [NOT] NULL`, `IS [NOT] TRUE` or `IS [NOT] FALSE`. */
+/** `IS [NOT] NULL | TRUE | FALSE | UNKNOWN`; `ISNULL` and `NOTNULL` read as `IS NULL` and `IS NOT NULL`. */
 export interface IsExpression {
   readonly _tag: "IsExpression";
   readonly expression: Expression;
   readonly negated: boolean;
-  readonly test: "FALSE" | "NULL" | "TRUE";
+  readonly test: "FALSE" | "NULL" | "TRUE" | "UNKNOWN";
+}
+
+export const normalForms = Object.freeze(["NFC", "NFD", "NFKC", "NFKD"] as const);
+export type NormalForm = (typeof normalForms)[number];
+
+/** `expr IS [NOT] [form] NORMALIZED`. */
+export interface NormalizedExpression {
+  readonly _tag: "NormalizedExpression";
+  readonly expression: Expression;
+  readonly form?: NormalForm;
+  readonly negated: boolean;
+}
+
+/** `NORMALIZE(expr [, form])`: a call of `normalize` whose form is a key word. */
+export interface NormalizeCall {
+  readonly _tag: "NormalizeCall";
+  readonly expression: Expression;
+  readonly form?: NormalForm;
 }
 
 /** `IS [NOT] DISTINCT FROM`. */
@@ -229,13 +260,14 @@ export interface DistinctExpression {
   readonly right: Expression;
 }
 
-/** `[NOT] BETWEEN low AND high`. */
+/** `[NOT] BETWEEN [SYMMETRIC] low AND high`; `ASYMMETRIC` is the default and is not kept. */
 export interface BetweenExpression {
   readonly _tag: "BetweenExpression";
   readonly expression: Expression;
   readonly high: Expression;
   readonly low: Expression;
   readonly negated: boolean;
+  readonly symmetric?: true;
 }
 
 /** `[NOT] IN (list)`, with at least one item. */
@@ -246,13 +278,13 @@ export interface InExpression {
   readonly negated: boolean;
 }
 
-/** `[NOT] LIKE | ILIKE pattern [ESCAPE escape]`. */
+/** `[NOT] LIKE | ILIKE | SIMILAR TO pattern [ESCAPE escape]`. */
 export interface PatternExpression {
   readonly _tag: "PatternExpression";
   readonly escape?: Expression;
   readonly expression: Expression;
   readonly negated: boolean;
-  readonly operator: "ILIKE" | "LIKE";
+  readonly operator: "ILIKE" | "LIKE" | "SIMILAR TO";
   readonly pattern: Expression;
 }
 
@@ -392,6 +424,8 @@ export type Expression =
   | IsExpression
   | LogicalExpression
   | MergeActionCall
+  | NormalizedExpression
+  | NormalizeCall
   | NotExpression
   | NullLiteral
   | NumericLiteral

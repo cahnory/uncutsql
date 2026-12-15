@@ -296,6 +296,7 @@ const coerced = (
   }
   const signed =
     expression._tag === "UnaryExpression" &&
+    expression.explicit === undefined &&
     (expression.operator === "+" || expression.operator === "-") &&
     expression.operand._tag === "NumericLiteral"
       ? {

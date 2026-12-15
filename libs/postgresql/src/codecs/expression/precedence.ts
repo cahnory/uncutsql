@@ -32,7 +32,12 @@ export const precedence = Object.freeze({
   unary: 13,
 } as const);
 
-/** The binary operators of the subset. `!=` decodes as `<>`, as PostgreSQL's scanner does. */
+/**
+ * The operators with a level of their own. `!=` decodes as `<>`, as PostgreSQL's scanner does;
+ * every other operator token is at the `other` level (`binaryBinding`), and so is any prefix
+ * operator other than the signs: its operand is read above that level, so `|/ 4 + 5` is
+ * `|/ (4 + 5)`.
+ */
 export const binaryPrecedence = Object.freeze({
   "-": precedence.additive,
   "->": precedence.other,
@@ -68,19 +73,6 @@ export const binaryPrecedence = Object.freeze({
 } as const);
 export type BinaryOperator = keyof typeof binaryPrecedence;
 
-/**
- * The prefix operators other than the signs: square root, cube root, absolute value and bitwise
- * NOT. As in `gram.y` (`qual_Op a_expr %prec Op`), the operand is read above the level of the
- * other operators, so `|/ 4 + 5` is `|/ (4 + 5)`; the signs bind tighter (`precedence.unary`).
- */
-export const prefixPrecedence = Object.freeze({
-  "@": precedence.other,
-  "|/": precedence.other,
-  "||/": precedence.other,
-  "~": precedence.other,
-} as const);
-export type UnaryOperator = "+" | "-" | keyof typeof prefixPrecedence;
-
 export const logicalPrecedence = Object.freeze({ AND: precedence.and, OR: precedence.or } as const);
 export type LogicalOperator = keyof typeof logicalPrecedence;
 
@@ -98,3 +90,33 @@ export const nonAssociative: ReadonlySet<number> = new Set([
 /** The precedence an infix node's left operand is written at. */
 export const leftOperand = (binding: number): number =>
   nonAssociative.has(binding) ? binding + 1 : binding;
+
+/**
+ * The precedence of an infix operator token: the fixed levels of `binaryPrecedence`, and the
+ * `other` level for every other operator, as `%left Op OPERATOR` in `gram.y`.
+ */
+export const binaryBinding = (operator: string): number =>
+  Object.hasOwn(binaryPrecedence, operator)
+    ? binaryPrecedence[operator as BinaryOperator]
+    : precedence.other;
+
+/**
+ * The operator tokens `gram.y` returns as themselves or as their own token rather than `Op`:
+ * `qual_Op a_expr` does not take them as a prefix (`+` and `-` are the signs).
+ */
+const notPrefix: ReadonlySet<string> = new Set([
+  "*",
+  "/",
+  "%",
+  "^",
+  "<",
+  ">",
+  "=",
+  "<=",
+  ">=",
+  "<>",
+]);
+
+/** Whether `operator` can be written before its operand (`qual_Op a_expr`). */
+export const isPrefixOperator = (operator: string): boolean =>
+  operator === "+" || operator === "-" || !notPrefix.has(operator);

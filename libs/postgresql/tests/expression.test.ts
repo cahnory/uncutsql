@@ -354,8 +354,9 @@ test("JSON operators -> and ->> bind at the other-operator level", () => {
     encode(binary("+", binary("->", column("a"), column("b")), column("c"))),
     "(a -> b) + c",
   );
-  // Other JSON operators stay rejected.
-  assert.match(failure("data <@ '{}'").message, /operator <@ is not supported/);
+  // Every other operator token is read at the same level.
+  roundTrip("data <@ '{}'");
+  roundTrip("a @@ b -> c", "a @@ b -> c");
 });
 
 test("regular expression and JSON containment operators bind at the other-operator level", () => {
@@ -562,25 +563,13 @@ test("out-of-scope syntax is rejected", () => {
     ["a LIKE ANY (b)", /ANY, ALL and SOME outside/],
     ["a + ALL (b)", /ANY, ALL and SOME outside/],
     ["a = ANY b", /expression|\(/],
-    ["a SIMILAR TO 'x'", /SIMILAR TO/],
-    ["a NOT SIMILAR TO 'x'", /SIMILAR TO/],
-    ["a <@ b", /operator <@ is not supported/],
-    ["a ?| b", /operator \?\| is not supported/],
-    ["a ?& b", /operator \?& is not supported/],
-    ["a @? b", /operator @\? is not supported/],
-    ["a @@ b", /operator @@ is not supported/],
-    ["a #- b", /operator #- is not supported/],
-    ["a #>> '{k}'", /operator #>> is not supported/],
-    ["a ISNULL", /ISNULL and NOTNULL/],
-    ["a notnull", /ISNULL and NOTNULL/],
     ["a AT TIME ZONE 'UTC'", /AT TIME ZONE/],
     ["a AT LOCAL", /AT TIME ZONE/],
     ["extract(year FROM a)", /EXTRACT/],
     ["position('a' IN b)", /POSITION/],
     ["substring(a FROM 1)", /SUBSTRING/],
     ["trim(a)", /TRIM/],
-    ["a BETWEEN SYMMETRIC 1 AND 2", /BETWEEN SYMMETRIC/],
-    ["a IS UNKNOWN", /DISTINCT FROM after IS/],
+    ["a IS 1", /DISTINCT FROM after IS/],
     ["nullif(a)", /two arguments/],
     ["a.b.c.d.e", /at most database.schema.table.column/],
     ["int[] '{}'", /array type/],
@@ -599,10 +588,123 @@ test("encoding rejects nodes outside the AST", () => {
     assert.ok(Result.isFailure(run(Effect.result(expression.encode(value as Expression)))));
   fails({ _tag: "SubqueryExpression" });
   fails(null);
-  fails({ _tag: "BinaryExpression", left: column("a"), operator: "<@", right: column("b") });
+  fails({ _tag: "BinaryExpression", left: column("a"), operator: "a b", right: column("b") });
+  fails({ _tag: "BinaryExpression", left: column("a"), operator: "=>", right: column("b") });
   fails({ _tag: "FunctionCall", arguments: [], distinct: true, name: "f" });
   fails({ _tag: "ConditionalExpression", arguments: [number("1")], function: "NULLIF" });
   fails({ _tag: "CaseExpression", branches: [] });
   fails({ _tag: "ColumnReference", column: "a", schema: "s" });
   fails({ _tag: "TypedLiteral", type: { dimensions: [{}], name: "integer" }, value: "{}" });
+});
+
+test("every operator token is an operator, at PostgreSQL's level for it", () => {
+  for (const operator of [
+    "@@",
+    "@@@",
+    "&&",
+    "<->",
+    "<@",
+    "?|",
+    "?&",
+    "#>>",
+    "#-",
+    "@?",
+    "-|-",
+    "<<=",
+    ">>=",
+    "^@",
+    "##",
+    "?-|",
+    "?||",
+    "&<|",
+    "|&>",
+    "<<|",
+    "|>>",
+    "<^",
+    ">^",
+    "~=",
+    "?#",
+  ]) {
+    roundTrip(`a ${operator} b`);
+    assert.deepEqual(
+      decode(`a ${operator} b = c`),
+      binary("=", binary(operator, column("a"), column("b")), column("c")),
+    );
+  }
+  // `*` and `+` bind tighter than the other operators, `=` and `AND` looser.
+  roundTrip("a + b @@ c * d");
+  assert.deepEqual(
+    decode("a @@ b + c"),
+    binary("@@", column("a"), binary("+", column("b"), column("c"))),
+  );
+  // `!=` reads as `<>`; `=>` is not an operator.
+  assert.deepEqual(decode("a != b"), binary("<>", column("a"), column("b")));
+  assert.ok(failure("a => b"));
+});
+
+test("prefix operators take any operator token but the ones with their own token", () => {
+  for (const operator of ["!!", "@-@", "@@", "#", "?-", "?|", "|/", "||/", "~", "@", "-", "+"]) {
+    roundTrip(`${operator} a`, `${operator}a`);
+  }
+  assert.equal(failure("* a").committed, false);
+  assert.equal(failure("< a").committed, false);
+  assert.deepEqual(decode("!! a + b"), {
+    _tag: "UnaryExpression",
+    operand: binary("+", column("a"), column("b")),
+    operator: "!!",
+  });
+});
+
+test("OPERATOR(schema.op) binds at the other level and prints as written", () => {
+  roundTrip("3 OPERATOR(pg_catalog.+) 4");
+  roundTrip("3 OPERATOR(*) 5");
+  roundTrip("OPERATOR(pg_catalog.-) 4");
+  roundTrip("operator(a.@) 4", "OPERATOR(a.@) 4");
+  assert.deepEqual(decode("a OPERATOR(pg_catalog.+) b"), {
+    _tag: "BinaryExpression",
+    explicit: true,
+    left: column("a"),
+    operator: "+",
+    right: column("b"),
+    schema: "pg_catalog",
+  });
+  // The level is the other-operator one, whatever the operator.
+  assert.deepEqual(decode("a OPERATOR(pg_catalog.*) b + c"), {
+    _tag: "BinaryExpression",
+    explicit: true,
+    left: column("a"),
+    operator: "*",
+    right: binary("+", column("b"), column("c")),
+    schema: "pg_catalog",
+  });
+  roundTrip("a OPERATOR(pg_catalog.*) (b + c)", "a OPERATOR(pg_catalog.*) b + c");
+  assert.equal(decode("operator")._tag, "ColumnReference");
+});
+
+test("ISNULL, NOTNULL, IS UNKNOWN, BETWEEN SYMMETRIC and SIMILAR TO", () => {
+  roundTrip("a ISNULL", "a IS NULL");
+  roundTrip("a notnull", "a IS NOT NULL");
+  roundTrip("a IS UNKNOWN");
+  roundTrip("a IS NOT UNKNOWN");
+  roundTrip("a BETWEEN SYMMETRIC 10 AND 1");
+  roundTrip("a NOT BETWEEN SYMMETRIC 10 AND 1");
+  roundTrip("a BETWEEN ASYMMETRIC 1 AND 10", "a BETWEEN 1 AND 10");
+  roundTrip("a SIMILAR TO 'x'");
+  roundTrip("a NOT SIMILAR TO '%(b|d)%'");
+  roundTrip("a SIMILAR TO 'a#%' ESCAPE '#'");
+  roundTrip("a NOT SIMILAR TO 'a#%' ESCAPE '#'");
+  assert.equal(failure("a SIMILAR 'x'").committed, true);
+});
+
+test("IS [NOT] [form] NORMALIZED and NORMALIZE(…)", () => {
+  roundTrip("t IS NORMALIZED");
+  roundTrip("t IS NOT NORMALIZED");
+  roundTrip("t IS nfc NORMALIZED", "t IS NFC NORMALIZED");
+  roundTrip("t IS NOT NFKD NORMALIZED");
+  roundTrip("normalize(t)", "NORMALIZE(t)");
+  roundTrip("NORMALIZE(t, NFC)");
+  roundTrip("normalize(t, nfkd)", "NORMALIZE(t, NFKD)");
+  // The form is a key word: PostgreSQL has no string form.
+  assert.equal(failure("normalize(t, 'NFC')").committed, true);
+  assert.equal(failure("t IS NORMALIZED NORMALIZED").committed, true);
 });

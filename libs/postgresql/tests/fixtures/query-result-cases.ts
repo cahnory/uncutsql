@@ -23,6 +23,10 @@ CREATE TYPE pair AS (x integer, y text);
 CREATE TABLE sp (p pair, pt point, n integer);
 CREATE TABLE rg (r int4range, mr int4multirange);
 CREATE TABLE vec (bx box, ls lseg, ln line, nm name, v2 int2vector, ov oidvector);
+CREATE TABLE ops (
+  pt point, bx box, ls lseg, ci circle, pa path, pg polygon, ip inet, nw cidr, tv tsvector,
+  tq tsquery, bs bit(3), bv bit varying(8)
+);
 CREATE VIEW sv (x, y) AS SELECT a, v FROM s;
 CREATE FUNCTION two() RETURNS integer LANGUAGE sql AS 'SELECT 2';
 CREATE FUNCTION wide(integer) RETURNS numeric(10, 2) LANGUAGE sql AS 'SELECT 1.5';
@@ -659,6 +663,114 @@ export const viewColumnCases: readonly QueryResultCase[] = [
       "x4:boolean",
       "x5:boolean",
       "x6:int4multirange",
+    ],
+  ]),
+  ...group("logical, comparison and string operators", [
+    [
+      "SELECT i BETWEEN SYMMETRIC 10 AND 1 AS x1, i NOT BETWEEN ASYMMETRIC 1 AND 10 AS x2, i ISNULL AS x3, i NOTNULL AS x4, ok IS UNKNOWN AS x5, ok IS NOT UNKNOWN AS x6 FROM s",
+      ...[1, 2, 3, 4, 5, 6].map((at) => `x${at}:boolean`),
+    ],
+    [
+      "SELECT t ^@ 'a' AS x1, t SIMILAR TO 'a%' AS x2, t NOT SIMILAR TO 'a#%' ESCAPE '#' AS x3, t IS NOT NFC NORMALIZED AS x4, t ~ 'a' AS x5, t !~* 'a' AS x6, t LIKE 'a!%' ESCAPE '!' AS x7, t ILIKE 'a' AS x8, t || t AS x9 FROM s",
+      ...[1, 2, 3, 4, 5, 6, 7, 8].map((at) => `x${at}:boolean`),
+      "x9:text",
+    ],
+    [
+      "SELECT normalize(t) AS x1, NORMALIZE(t, NFKD) AS x2, normalize(t, nfc) FROM s",
+      "x1:text",
+      "x2:text",
+      "normalize:text",
+    ],
+  ]),
+  ...group("bit string operators", [
+    [
+      "SELECT bs & bs AS x1, bs | bs AS x2, bs # bs AS x3, ~bs AS x4, bs << 1 AS x5, bs >> 1 AS x6, bs || bs AS x7 FROM ops",
+      'x1:"bit"',
+      'x2:"bit"',
+      'x3:"bit"',
+      'x4:"bit"',
+      'x5:"bit"',
+      'x6:"bit"',
+      "x7:bit varying",
+    ],
+  ]),
+  ...group("geometric operators", [
+    [
+      "SELECT @-@ ls AS x1, @@ bx AS x2, # pa AS x3, pt ## ls AS x4, pt <-> ci AS x5, pt <@ ci AS x6, bx && bx AS x7, bx &< bx AS x8, bx <<| bx AS x9, bx <^ bx AS x10, ls ?# bx AS x11, ?- ls AS x12, pt ?| pt AS x13, ls ?-| ls AS x14, ls ?|| ls AS x15, pt ~= pt AS x16, bx + pt AS x17 FROM ops",
+      "x1:double precision",
+      "x2:point",
+      "x3:integer",
+      "x4:point",
+      "x5:double precision",
+      ...[6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16].map((at) => `x${at}:boolean`),
+      "x17:box",
+    ],
+  ]),
+  ...group("network address operators", [
+    [
+      "SELECT ip <<= nw AS x1, nw >>= ip AS x2, ip && nw AS x3, ip << nw AS x4, ip + 1 AS x5, ip - ip AS x6, ~ip AS x7, ip & ip AS x8 FROM ops",
+      "x1:boolean",
+      "x2:boolean",
+      "x3:boolean",
+      "x4:boolean",
+      "x5:inet",
+      "x6:bigint",
+      "x7:inet",
+      "x8:inet",
+    ],
+  ]),
+  ...group("text search operators", [
+    [
+      "SELECT tv @@ tq AS x1, tq @@ tv AS x2, t @@ tq AS x3, tv @@@ tq AS x4, tq && tq AS x5, !! tq AS x6, tq <-> tq AS x7, tq <@ tq AS x8, tv || tv AS x9 FROM ops, s",
+      "x1:boolean",
+      "x2:boolean",
+      "x3:boolean",
+      "x4:boolean",
+      "x5:tsquery",
+      "x6:tsquery",
+      "x7:tsquery",
+      "x8:boolean",
+      "x9:tsvector",
+    ],
+  ]),
+  ...group("JSON operators", [
+    [
+      "SELECT j -> 'a' AS x1, j ->> 'a' AS x2, j #> '{a}' AS x3, j #>> '{a,0}' AS x4, '{\"a\":1}' <@ j AS x5, j ?| ARRAY['a', 'b'] AS x6, j ?& ARRAY['a'] AS x7, j #- '{a,0}' AS x8, j @? '$.a[*] ? (@ > 2)' AS x9, j @@ '$.a[*] > 2' AS x10, j || j AS x11, j - 'a' AS x12 FROM s",
+      "x1:jsonb",
+      "x2:text",
+      "x3:jsonb",
+      "x4:text",
+      ...[5, 6, 7].map((at) => `x${at}:boolean`),
+      "x8:jsonb",
+      "x9:boolean",
+      "x10:boolean",
+      "x11:jsonb",
+      "x12:jsonb",
+    ],
+  ]),
+  ...group("array and range operators", [
+    [
+      "SELECT ia @> ia AS x1, ia <@ ia AS x2, ia && ia AS x3, ia || ia AS x4, ia || 1 AS x5 FROM s",
+      "x1:boolean",
+      "x2:boolean",
+      "x3:boolean",
+      "x4:integer[]",
+      "x5:integer[]",
+    ],
+    [
+      "SELECT r @> 1 AS x1, 4 <@ r AS x2, r && r AS x3, r << r AS x4, r &< r AS x5, r -|- r AS x6, r + r AS x7, r * r AS x8, mr && r AS x9 FROM rg",
+      ...[1, 2, 3, 4, 5, 6].map((at) => `x${at}:boolean`),
+      "x7:int4range",
+      "x8:int4range",
+      "x9:boolean",
+    ],
+  ]),
+  ...group("OPERATOR(schema.op)", [
+    [
+      "SELECT 3 OPERATOR(pg_catalog.+) 4 AS x1, OPERATOR(pg_catalog.-) i AS x2, i OPERATOR(pg_catalog.=) 4 AS x3 FROM s",
+      "x1:integer",
+      "x2:integer",
+      "x3:boolean",
     ],
   ]),
 ];

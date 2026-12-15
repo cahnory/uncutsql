@@ -1079,6 +1079,7 @@ export const statesValue = (type: DataType, value: Expression, schema: DatabaseS
     (value._tag === "NumericLiteral"
       ? value.value
       : value._tag === "UnaryExpression" &&
+          value.explicit === undefined &&
           value.operator === "-" &&
           value.operand._tag === "NumericLiteral"
         ? `-${value.operand.value}`
@@ -1438,7 +1439,8 @@ const check = (
       case "NumericLiteral":
         return number(node.value.replaceAll("_", ""));
       case "UnaryExpression":
-        return (node.operator === "+" || node.operator === "-") &&
+        return node.explicit === undefined &&
+          (node.operator === "+" || node.operator === "-") &&
           node.operand._tag === "NumericLiteral"
           ? number(`${node.operator === "-" ? "-" : ""}${node.operand.value.replaceAll("_", "")}`)
           : undefined;
@@ -1460,7 +1462,7 @@ const check = (
         return compare(
           operand(node.left, matches(node.right)),
           operand(node.right, matches(node.left)),
-          node.operator,
+          node.explicit === undefined ? node.operator : "",
         );
       case "LogicalExpression":
         return logical(evaluate(node.left), evaluate(node.right), node.operator === "AND");

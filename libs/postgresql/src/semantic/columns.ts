@@ -243,7 +243,11 @@ const isUsable = (
     case "NumericLiteral":
     case "UnaryExpression": {
       const signed = expression._tag === "UnaryExpression";
-      if (signed && expression["operator"] !== "-" && expression["operator"] !== "+") {
+      if (
+        signed &&
+        (expression["explicit"] !== undefined ||
+          (expression["operator"] !== "-" && expression["operator"] !== "+"))
+      ) {
         return false;
       }
       const operand = signed ? node(expression["operand"]) : expression;

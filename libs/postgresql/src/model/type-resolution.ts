@@ -94,7 +94,10 @@ const elementOf = (ty: Ty): Ty | undefined =>
 const arrayTy = (ty: Ty): Ty | undefined =>
   typeIndex().get(ty)?.array ?? (typeIndex().has(ty) ? undefined : `${ty}[]`);
 
-const isArray = (ty: Ty): boolean => elementOf(ty) !== undefined && ty !== "name" && ty !== "point";
+/** The fixed-length types with an element type (`typelem`) are not arrays: only a varlena one is. */
+const fixedWithElement: ReadonlySet<Ty> = new Set(["box", "line", "lseg", "name", "point"]);
+
+const isArray = (ty: Ty): boolean => elementOf(ty) !== undefined && !fixedWithElement.has(ty);
 
 /** The model type of a resolution type, or `undefined` where the model cannot write it. */
 const dataTypeOf = (ty: Ty): Typed => {
@@ -627,7 +630,7 @@ const operatorCall = (
     args,
     exact.filter((arg): arg is Ty => arg !== "?"),
   );
-  if (found === undefined && refuse !== undefined && candidates.length > 0) {
+  if (found === undefined && refuse !== undefined) {
     const shown = args.map((arg) => (arg === "?" ? arg : showTy(arg)));
     const refusal = refusalOf(
       candidates,

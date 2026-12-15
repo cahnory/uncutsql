@@ -8,6 +8,7 @@ import {
   encodeError,
   exactToken,
   expect,
+  guarded,
   make,
   ParseError,
   parseError,
@@ -19,15 +20,16 @@ import type { Codec, Cursor, EncodeError, Read, Refusal, SourceNode } from "@unc
 import { lowercaseAscii, uppercaseAscii } from "@uncutsql/core/utils";
 
 import { scanWord } from "../../lexer/identifier.ts";
+import { isOperatorCharacter } from "../../lexer/operators.ts";
 import { triviaStep } from "../../lexer/trivia.ts";
 import {
+  anyOperator,
   bitStringValue,
   decodeQualifiedStar,
   keyword,
   lexeme,
   numberValue,
   operator,
-  operatorOf,
   parameterValue,
   punctuation,
   stringValue,
@@ -54,14 +56,15 @@ import type {
   InfixMember,
 } from "./members.ts";
 import {
+  binaryBinding,
   binaryPrecedence,
+  isPrefixOperator,
   leftOperand,
   logicalPrecedence,
   precedence,
-  prefixPrecedence,
 } from "./precedence.ts";
-import type { BinaryOperator, LogicalOperator, UnaryOperator } from "./precedence.ts";
-import { conditionalFunctions, sqlValueFunctions, subqueryTags } from "./types.ts";
+import type { LogicalOperator } from "./precedence.ts";
+import { conditionalFunctions, normalForms, sqlValueFunctions, subqueryTags } from "./types.ts";
 import type {
   ArrayExpression,
   ArraySubquery,
@@ -86,6 +89,9 @@ import type {
   IsExpression,
   LogicalExpression,
   MergeActionCall,
+  NormalForm,
+  NormalizeCall,
+  NormalizedExpression,
   NotExpression,
   NullLiteral,
   NumericLiteral,
@@ -191,9 +197,12 @@ const words = {
   isnull: keyword("ISNULL"),
   like: keyword("LIKE"),
   local: keyword("LOCAL"),
+  normalize: keyword("NORMALIZE"),
+  normalized: keyword("NORMALIZED"),
   not: keyword("NOT"),
   notnull: keyword("NOTNULL"),
   null: keyword("NULL"),
+  operator: keyword("OPERATOR"),
   or: keyword("OR"),
   order: keyword("ORDER"),
   over: keyword("OVER"),
@@ -205,8 +214,10 @@ const words = {
   table: keyword("TABLE"),
   thenKeyword: keyword("THEN"),
   time: keyword("TIME"),
+  to: keyword("TO"),
   treat: keyword("TREAT"),
   true: keyword("TRUE"),
+  unknown: keyword("UNKNOWN"),
   values: keyword("VALUES"),
   variadic: keyword("VARIADIC"),
   when: keyword("WHEN"),
@@ -308,6 +319,13 @@ const unwritten = (): Effect.Effect<never, EncodeError> =>
   encodeError("An operator is written by the member of its node");
 
 const isBoolean = (value: unknown): value is boolean => typeof value === "boolean";
+
+/** An operator as written: its token, and `OPERATOR(schema.op)` when explicit. */
+interface OperatorUse {
+  readonly explicit?: true;
+  readonly operator: string;
+  readonly schema?: string;
+}
 
 /** An operator word, and whether NOT came before it. */
 interface Negated<A extends string> {
@@ -470,10 +488,9 @@ const postgresqlSubqueryMembers = (
     encode: unwritten,
   });
   const atAboveComparison = context.at(precedence.comparison + 1);
-  const quantifiedOperators = ["<", "<=", "<>", "=", ">", ">=", "!="];
-  // Reads any binary operator token (an unsupported one is rejected here as it is by
-  // `BinaryExpression`); only a comparison can be quantified.
-  const quantifiedOperator = operatorOf([...Object.keys(binaryPrecedence), "!="]);
+  const quantifiedOperators = ["<", "<=", "<>", "=", ">", ">="];
+  // Reads any operator token; only a comparison can be quantified.
+  const quantifiedOperator = anyOperator;
   /**
    * `op ANY | SOME | ALL (` after a left operand: an array expression, or a query when `query`
    * says which of the two members reads it. It applies only once the parenthesis is read, so
@@ -494,10 +511,7 @@ const postgresqlSubqueryMembers = (
         if (token === undefined || !quantifiedOperators.includes(token.value)) {
           return undefined;
         }
-        const operator = {
-          ...token,
-          value: (token.value === "!=" ? "<>" : token.value) as QuantifiedOperator,
-        };
+        const operator = { ...token, value: token.value as QuantifiedOperator };
         const found = yield* firstOf(
           [
             [words.any, "ANY"],
@@ -660,6 +674,7 @@ export const postgresqlExpressionMembers = (
   const operands = new Map<number, Codec<Expression>>();
   for (const level of new Set<number>([
     ...Object.values(binaryPrecedence),
+    precedence.other,
     ...Object.values(logicalPrecedence),
   ])) {
     operands.set(level, at(level));
@@ -1470,27 +1485,86 @@ export const postgresqlExpressionMembers = (
     ...refusalOf(words.cast),
   };
 
-  const signOf = (text: UnaryOperator): Codec<UnaryOperator> =>
-    transform(operator(text), { decode: () => text, encode: () => undefined });
-  const sign = alternatives(
-    signOf("-"),
-    signOf("+"),
-    ...(Object.keys(prefixPrecedence) as (keyof typeof prefixPrecedence)[]).map(signOf),
+  /**
+   * An operator as written: a token, or `OPERATOR([schema.]op)`, which binds at the `other` level
+   * whatever the operator is.
+   */
+  const operatorUse = make<OperatorUse>({
+    decode: (cursor) =>
+      Effect.gen(function* () {
+        const explicit = yield* attempt(words.operator, cursor);
+        if (explicit === undefined) {
+          const token = yield* anyOperator.decode(cursor);
+          return read({ operator: token.value }, token.next);
+        }
+        const open = yield* attempt(openParen, explicit.next);
+        if (open === undefined) {
+          return yield* Effect.fail(parseError(cursor, "operator"));
+        }
+        const qualifier = yield* attempt(names.columnId, open.next);
+        const dotted = qualifier && (yield* attempt(dot, qualifier.next));
+        const token = yield* expect(anyOperator, dotted?.next ?? open.next);
+        const close = yield* expect(closeParen, token.next);
+        return read(
+          {
+            explicit: true,
+            operator: token.value,
+            ...(dotted === undefined ? {} : { schema: qualifier!.value }),
+          },
+          close.next,
+        );
+      }),
+    encode: unwritten,
+  });
+  const encodeOperator = (value: OperatorUse): Effect.Effect<string, EncodeError> =>
+    Effect.gen(function* () {
+      const token = yield* anyOperator.encode(value.operator);
+      if (value.explicit !== true) {
+        return token;
+      }
+      const schema =
+        value.schema === undefined ? "" : `${yield* names.columnId.encode(value.schema)}.`;
+      return `OPERATOR(${schema}${token})`;
+    });
+  const operatorBinding = (value: OperatorUse): number =>
+    value.explicit === true ? precedence.other : binaryBinding(value.operator);
+  /** A prefix operator: the signs bind tight, every other operator at the `other` level. */
+  const isSign = (value: OperatorUse): boolean =>
+    value.explicit !== true && (value.operator === "+" || value.operator === "-");
+  /** A prefix operator starts with an operator character or the word `OPERATOR`. */
+  const prefixOperator = lexeme(
+    guarded(
+      (cursor) => {
+        const end = scanWord(cursor.source, cursor.offset);
+        return isOperatorCharacter(cursor.source[cursor.offset]) ||
+          (end !== undefined &&
+            lowercaseAscii(cursor.source.slice(cursor.offset, end)) === "operator")
+          ? undefined
+          : parseError(cursor, "expression");
+      },
+      make<OperatorUse>({
+        decode: (cursor) =>
+          Effect.gen(function* () {
+            const found = yield* operatorUse.decode(cursor);
+            return found.value.explicit !== true && !isPrefixOperator(found.value.operator)
+              ? yield* Effect.fail(parseError(cursor, "expression"))
+              : found;
+          }),
+        encode: unwritten,
+      }),
+    ),
   );
-  const isPrefix = (text: UnaryOperator): text is keyof typeof prefixPrecedence =>
-    Object.hasOwn(prefixPrecedence, text);
-  /** A sign takes a tight operand; the other prefix operators one above the `other` level. */
-  const unaryOperand = (text: UnaryOperator): Codec<Expression> =>
-    isPrefix(text) ? operandAt(prefixPrecedence[text] + 1) : atUnary;
+  const unaryOperand = (value: OperatorUse): Codec<Expression> =>
+    isSign(value) ? atUnary : operandAt(precedence.other + 1);
   const UnaryExpression: ExpressionMember<UnaryExpression, Expression> = {
     bExpr: true,
     decode: (cursor) =>
       Effect.gen(function* () {
-        const found = yield* sign.decode(cursor);
+        const found = yield* prefixOperator.decode(cursor);
         const operand = yield* expect(unaryOperand(found.value), found.next);
         return built(
           "UnaryExpression",
-          { _tag: "UnaryExpression", operand: operand.value, operator: found.value },
+          { _tag: "UnaryExpression", operand: operand.value, ...found.value },
           cursor,
           operand.next,
           operand.nodes,
@@ -1498,18 +1572,15 @@ export const postgresqlExpressionMembers = (
       }),
     encode: (value) =>
       Effect.gen(function* () {
-        if (value.operator !== "+" && value.operator !== "-" && !isPrefix(value.operator)) {
-          return yield* encodeError(`Unknown unary operator: ${String(value.operator)}`);
-        }
-        const operand = yield* unaryOperand(value.operator).encode(value.operand);
+        const written = yield* encodeOperator(value);
+        const operand = yield* unaryOperand(value).encode(value.operand);
         // `- -1` must not become the comment `--1`, nor `-+1` one operator token.
-        return /^[+\-*/<>=~!@#%^&|`?]/.test(operand)
-          ? `${value.operator} ${operand}`
-          : `${value.operator}${operand}`;
+        return value.explicit === true || /^[+\-*/<>=~!@#%^&|`?]/.test(operand)
+          ? `${written} ${operand}`
+          : `${written}${operand}`;
       }),
-    precedence: (value) =>
-      isPrefix(value.operator) ? prefixPrecedence[value.operator] : precedence.unary,
-    ...refusalOf(sign),
+    precedence: (value) => (isSign(value) ? precedence.unary : precedence.other),
+    ...refusalOf(prefixOperator),
   };
 
   const NotExpression: ExpressionMember<NotExpression, Expression> = {
@@ -1531,25 +1602,21 @@ export const postgresqlExpressionMembers = (
     ...refusalOf(words.not),
   };
 
-  const binaryOperator = transform(operatorOf([...Object.keys(binaryPrecedence), "!="]), {
-    decode: (text): BinaryOperator => (text === "!=" ? "<>" : (text as BinaryOperator)),
-    encode: (value: BinaryOperator) => value,
-  });
   const BinaryExpression: InfixMember<BinaryExpression, Expression> = {
     bExpr: true,
-    continuation: infix<Expression, BinaryOperator>({
-      binding: (value) => binaryPrecedence[value],
-      operator: binaryOperator,
+    continuation: infix<Expression, OperatorUse>({
+      binding: operatorBinding,
+      operator: operatorUse,
       postfix: false,
       read: (start, left, found) =>
-        Effect.map(expect(operandAt(binaryPrecedence[found.value] + 1), found.next), (right) =>
+        Effect.map(expect(operandAt(operatorBinding(found.value) + 1), found.next), (right) =>
           built(
             "BinaryExpression",
             {
               _tag: "BinaryExpression",
               left: left.value,
-              operator: found.value,
               right: right.value,
+              ...found.value,
             },
             start,
             right.next,
@@ -1560,15 +1627,13 @@ export const postgresqlExpressionMembers = (
     decode: undefined,
     encode: (value) =>
       Effect.gen(function* () {
-        if (!Object.hasOwn(binaryPrecedence, value.operator)) {
-          return yield* encodeError(`Unsupported binary operator: ${String(value.operator)}`);
-        }
-        const binding = binaryPrecedence[value.operator];
+        const written = yield* encodeOperator(value);
+        const binding = operatorBinding(value);
         const left = yield* operandAt(leftOperand(binding)).encode(value.left);
         const right = yield* operandAt(binding + 1).encode(value.right);
-        return `${left} ${value.operator} ${right}`;
+        return `${left} ${written} ${right}`;
       }),
-    precedence: (value) => binaryPrecedence[value.operator],
+    precedence: operatorBinding,
   };
 
   const logicalOperator = alternatives(word<LogicalOperator>("AND"), word<LogicalOperator>("OR"));
@@ -1618,6 +1683,7 @@ export const postgresqlExpressionMembers = (
             [words.null, "NULL"],
             [words.true, "TRUE"],
             [words.false, "FALSE"],
+            [words.unknown, "UNKNOWN"],
           ],
           not?.next ?? is.next,
         );
@@ -1658,13 +1724,167 @@ export const postgresqlExpressionMembers = (
     decode: undefined,
     encode: (value) =>
       Effect.gen(function* () {
-        if (!["NULL", "TRUE", "FALSE"].includes(value.test) || !isBoolean(value.negated)) {
+        if (
+          !["NULL", "TRUE", "FALSE", "UNKNOWN"].includes(value.test) ||
+          !isBoolean(value.negated)
+        ) {
           return yield* encodeError("Invalid IS test");
         }
         const operand = yield* atAboveIs.encode(value.expression);
         return `${operand} IS ${value.negated ? "NOT " : ""}${value.test}`;
       }),
     precedence: precedence.is,
+  };
+
+  /** `ISNULL` and `NOTNULL`: `IS NULL` and `IS NOT NULL`, written in one word. */
+  const nullShorthand = make<boolean>({
+    decode: (cursor) =>
+      Effect.gen(function* () {
+        const found = yield* firstOf(
+          [
+            [words.isnull, "ISNULL"],
+            [words.notnull, "NOTNULL"],
+          ],
+          cursor,
+        );
+        return found === undefined
+          ? yield* Effect.fail(parseError(cursor, ["ISNULL", "NOTNULL"]))
+          : read(found.value === "NOTNULL", found.next);
+      }),
+    encode: unwritten,
+  });
+  const NullTestShorthand: ExpressionForm<Expression> = {
+    bExpr: false,
+    continuation: infix<Expression, boolean>({
+      binding: () => precedence.is,
+      operator: nullShorthand,
+      postfix: true,
+      read: (start, left, found) =>
+        Effect.succeed(
+          built(
+            "IsExpression",
+            {
+              _tag: "IsExpression",
+              expression: left.value,
+              negated: found.value,
+              test: "NULL",
+            },
+            start,
+            found.next,
+            left.nodes,
+          ),
+        ),
+    }),
+    decode: undefined,
+    encode: absurd,
+    precedence: precedence.is,
+  };
+
+  const normalFormWord = (cursor: Cursor) =>
+    firstOf(
+      normalForms.map((form) => [keyword(form), form] as const),
+      cursor,
+    );
+  const isNormalized = make<{
+    readonly form?: NormalForm;
+    readonly negated: boolean;
+  }>({
+    decode: (cursor) =>
+      Effect.gen(function* () {
+        const is = yield* words.is.decode(cursor);
+        const not = yield* attempt(words.not, is.next);
+        const form = yield* normalFormWord(not?.next ?? is.next);
+        const normalized = yield* attempt(words.normalized, form?.next ?? not?.next ?? is.next);
+        return normalized === undefined
+          ? yield* Effect.fail(parseError(cursor, "IS"))
+          : read(
+              {
+                negated: not !== undefined,
+                ...(form === undefined ? {} : { form: form.value as NormalForm }),
+              },
+              normalized.next,
+            );
+      }),
+    encode: unwritten,
+  });
+  const NormalizedExpression: InfixMember<NormalizedExpression, Expression> = {
+    bExpr: false,
+    continuation: infix<Expression, { readonly form?: NormalForm; readonly negated: boolean }>({
+      binding: () => precedence.is,
+      operator: isNormalized,
+      postfix: true,
+      read: (start, left, found) =>
+        Effect.succeed(
+          built(
+            "NormalizedExpression",
+            {
+              _tag: "NormalizedExpression",
+              expression: left.value,
+              ...(found.value.form === undefined ? {} : { form: found.value.form }),
+              negated: found.value.negated,
+            },
+            start,
+            found.next,
+            left.nodes,
+          ),
+        ),
+    }),
+    decode: undefined,
+    encode: (value) =>
+      Effect.gen(function* () {
+        if (
+          !isBoolean(value.negated) ||
+          (value.form !== undefined && !normalForms.includes(value.form))
+        ) {
+          return yield* encodeError("Invalid IS NORMALIZED");
+        }
+        const operand = yield* atAboveIs.encode(value.expression);
+        return `${operand} IS ${value.negated ? "NOT " : ""}${value.form === undefined ? "" : `${value.form} `}NORMALIZED`;
+      }),
+    precedence: precedence.is,
+  };
+
+  const NormalizeCall: ExpressionMember<NormalizeCall, Expression> = {
+    bExpr: true,
+    decode: (cursor) =>
+      Effect.gen(function* () {
+        const word = yield* words.normalize.decode(cursor);
+        const open = yield* attempt(openParen, word.next);
+        if (open === undefined) {
+          return yield* Effect.fail(parseError(cursor, "expression"));
+        }
+        const operand = yield* expect(expression, open.next);
+        const comma = yield* attempt(punctuation(","), operand.next);
+        let form: Read<string> | undefined;
+        if (comma !== undefined) {
+          form = yield* normalFormWord(comma.next);
+          if (form === undefined) {
+            return yield* rejectAt(comma.next, normalForms.join(" or "));
+          }
+        }
+        const close = yield* expect(closeParen, form?.next ?? operand.next);
+        return built(
+          "NormalizeCall",
+          {
+            _tag: "NormalizeCall",
+            expression: operand.value,
+            ...(form === undefined ? {} : { form: form.value as NormalForm }),
+          },
+          cursor,
+          close.next,
+          operand.nodes,
+        );
+      }),
+    encode: (value) =>
+      Effect.gen(function* () {
+        if (value.form !== undefined && !normalForms.includes(value.form)) {
+          return yield* encodeError("Invalid NORMALIZE form");
+        }
+        const operand = yield* expression.encode(value.expression);
+        return `NORMALIZE(${operand}${value.form === undefined ? "" : `, ${value.form}`})`;
+      }),
+    precedence: precedence.primary,
+    ...refusalOf(words.normalize),
   };
 
   // Any other word after IS [NOT] is an error here, after IsExpression gave way.
@@ -1746,12 +1966,13 @@ export const postgresqlExpressionMembers = (
       postfix: false,
       read: (start, left, found) =>
         Effect.gen(function* () {
-          for (const codec of [words.symmetric, words.asymmetric]) {
-            if ((yield* attempt(codec, found.next)) !== undefined) {
-              return yield* rejectAt(found.next, unsupported("BETWEEN SYMMETRIC"));
-            }
-          }
-          const low = yield* expect(atAbovePredicate, found.next);
+          const symmetric = yield* attempt(words.symmetric, found.next);
+          const asymmetric =
+            symmetric === undefined ? yield* attempt(words.asymmetric, found.next) : undefined;
+          const low = yield* expect(
+            atAbovePredicate,
+            (symmetric ?? asymmetric)?.next ?? found.next,
+          );
           const and = yield* expect(words.and, low.next);
           const high = yield* expect(atAbovePredicate, and.next);
           return built(
@@ -1762,6 +1983,7 @@ export const postgresqlExpressionMembers = (
               high: high.value,
               low: low.value,
               negated: found.value.negated,
+              ...(symmetric === undefined ? {} : { symmetric: true }),
             },
             start,
             high.next,
@@ -1775,7 +1997,7 @@ export const postgresqlExpressionMembers = (
         const operand = yield* atAbovePredicate.encode(value.expression);
         const low = yield* atAbovePredicate.encode(value.low);
         const high = yield* atAbovePredicate.encode(value.high);
-        return `${operand} ${not(value.negated === true)}BETWEEN ${low} AND ${high}`;
+        return `${operand} ${not(value.negated === true)}BETWEEN ${value.symmetric === true ? "SYMMETRIC " : ""}${low} AND ${high}`;
       }),
     precedence: precedence.predicate,
   };
@@ -1816,6 +2038,15 @@ export const postgresqlExpressionMembers = (
     precedence: precedence.predicate,
   };
 
+  const similarTo = make<void>({
+    decode: (cursor) =>
+      Effect.gen(function* () {
+        const similar = yield* words.similar.decode(cursor);
+        const to = yield* expect(words.to, similar.next);
+        return read(undefined, to.next);
+      }),
+    encode: unwritten,
+  });
   const PatternExpression: InfixMember<PatternExpression, Expression> = {
     bExpr: false,
     continuation: infix<Expression, Negated<PatternExpression["operator"]>>({
@@ -1823,6 +2054,7 @@ export const postgresqlExpressionMembers = (
       operator: negatable<PatternExpression["operator"]>([
         [words.like, "LIKE"],
         [words.ilike, "ILIKE"],
+        [similarTo, "SIMILAR TO"],
       ]),
       postfix: false,
       read: (start, left, found) =>
@@ -1850,7 +2082,11 @@ export const postgresqlExpressionMembers = (
     decode: undefined,
     encode: (value) =>
       Effect.gen(function* () {
-        if (value.operator !== "LIKE" && value.operator !== "ILIKE") {
+        if (
+          value.operator !== "LIKE" &&
+          value.operator !== "ILIKE" &&
+          value.operator !== "SIMILAR TO"
+        ) {
           return yield* encodeError(`Unknown pattern operator: ${String(value.operator)}`);
         }
         const operand = yield* atAbovePredicate.encode(value.expression);
@@ -2307,14 +2543,6 @@ export const postgresqlExpressionMembers = (
       }),
     encode: unwritten,
   });
-  const similar = make<void>({
-    decode: (cursor) =>
-      Effect.map(negatable([[words.similar, "SIMILAR"]]).decode(cursor), (found) =>
-        read(undefined, found.next),
-      ),
-    encode: unwritten,
-  });
-
   // Key order is decoding order. Groups separated by a blank line are ordered; forms within a
   // group exclude one another, so their order does not matter.
   return {
@@ -2339,11 +2567,16 @@ export const postgresqlExpressionMembers = (
     // Before the function call, which would read `treat(` as a call.
     TreatExpression,
 
+    // Before the function call and the special syntax, which refuse `normalize(`.
+    NormalizeCall,
+
+    // Before the function call, which would read `OPERATOR(` as a call.
+    UnaryExpression,
+
     FunctionCall,
     NotExpression,
     // Before the special syntax, which refuses the word `ROW`.
     RowExpression,
-    UnaryExpression,
 
     // After the function call: `current_schema()` is a call.
     SqlValueFunction,
@@ -2370,18 +2603,15 @@ export const postgresqlExpressionMembers = (
 
     // `IS [NOT] NULL | TRUE | FALSE` gives way to DISTINCT FROM, which rejects any other word.
     IsExpression,
+    NormalizedExpression,
 
     DistinctExpression,
-    NullTestShorthand: rejection(
-      alternatives(words.isnull, words.notnull),
-      unsupported("ISNULL and NOTNULL (use IS [NOT] NULL)"),
-    ),
+    NullTestShorthand,
 
     BetweenExpression,
     BinaryExpression,
     InExpression,
     LogicalExpression,
     PatternExpression,
-    SimilarTo: rejection(similar, unsupported("SIMILAR TO")),
   };
 };

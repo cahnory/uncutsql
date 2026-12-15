@@ -9,12 +9,7 @@ import { nameToken } from "../lexer/identifier.ts";
 import { copyLexicon, postgresLexicon, quotedOnEncode } from "../lexer/lexicon.ts";
 import type { PostgresLexicon } from "../lexer/lexicon.ts";
 import { numericConstant } from "../lexer/numbers.ts";
-import {
-  anyOperatorToken,
-  exactOperator,
-  isOperatorCharacter,
-  operatorToken,
-} from "../lexer/operators.ts";
+import { anyOperatorToken, exactOperator, isOperatorCharacter } from "../lexer/operators.ts";
 import {
   bitStringConstant,
   functionBodyConstant,
@@ -50,10 +45,6 @@ export const punctuation = (text: string): Codec<void> => {
 
 /** Exactly the operator token `text`; another token fails uncommitted. */
 export const operator = (text: string): Codec<void> => lexeme(exactOperator(text));
-
-/** One operator token from `table`; a token outside it is a committed error. */
-export const operatorOf = (table: readonly string[]): Codec<string> =>
-  lexeme(located("Operator", operatorToken(table)));
 
 /** Any one operator token. */
 export const anyOperator: Codec<string> = lexeme(located("Operator", anyOperatorToken));

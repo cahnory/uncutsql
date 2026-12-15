@@ -17,6 +17,7 @@ import type {
 } from "@uncutsql/core";
 import { isRecord } from "@uncutsql/core/utils";
 
+import { binaryPrecedence } from "../codecs/expression/precedence.ts";
 import { subqueryTags } from "../codecs/expression/types.ts";
 import type { Expression } from "../codecs/expression/types.ts";
 import type { FromItem } from "../codecs/query/types.ts";
@@ -78,7 +79,9 @@ export const constant = (value: Expression): SchemaValue | undefined => {
       const spelling =
         value._tag === "NumericLiteral"
           ? value.value
-          : value.operator === "-" && value.operand._tag === "NumericLiteral"
+          : value.operator === "-" &&
+              value.explicit === undefined &&
+              value.operand._tag === "NumericLiteral"
             ? `-${value.operand.value}`
             : undefined;
       if (spelling === undefined) {
@@ -217,7 +220,8 @@ export const loweredCondition = (
       };
     }
     case "BinaryExpression": {
-      const op = comparisons[value.operator];
+      // `OPERATOR(schema.op)` may name another schema's operator: it is not the comparison.
+      const op = value.explicit === undefined ? comparisons[value.operator] : undefined;
       const columns = [bind(value.left, scope), bind(value.right, scope)] as const;
       const target = columns[0] ?? columns[1];
       // Collations are not modeled: a nondeterministic one equates different values.
@@ -282,7 +286,9 @@ const literalDomain = (
       const decimal =
         written._tag === "StringLiteral" || written._tag === "NumericLiteral"
           ? written.value
-          : written._tag === "UnaryExpression" && written.operand._tag === "NumericLiteral"
+          : written._tag === "UnaryExpression" &&
+              written.explicit === undefined &&
+              written.operand._tag === "NumericLiteral"
             ? `-${written.operand.value}`
             : undefined;
       // The one value is stated, so the type's non-finite values are not its own.
@@ -629,7 +635,7 @@ const lowered = (value: Expression, context: ValueContext): Typed | undefined =>
       return type && clockValue(type, context.schema);
     }
     case "BinaryExpression": {
-      return value.operator === "||"
+      return value.operator === "||" && value.explicit === undefined
         ? call(
             "concat",
             [value.left, value.right].map((item) => textArgument(item, context)?.value),
@@ -736,7 +742,13 @@ const comparesAsKey = (
     }
     case "BinaryExpression": {
       // `^` of integers is a double precision.
-      return (node.operator !== "^" || typed({ name: "double precision" })) && within(converted);
+      // Only the operators of the arithmetic and comparison subset keep the key's comparison.
+      return (
+        node.explicit === undefined &&
+        Object.hasOwn(binaryPrecedence, node.operator) &&
+        (node.operator !== "^" || typed({ name: "double precision" })) &&
+        within(converted)
+      );
     }
     case "SqlValueFunction": {
       return false;
@@ -904,7 +916,11 @@ export const matchesOnce = (
   const equalities: readonly Equality[] = [
     ...pairs,
     ...(where ? operands(where, "AND") : []).flatMap((conjunct): readonly Equality[] => {
-      if (conjunct._tag !== "BinaryExpression" || conjunct.operator !== "=") {
+      if (
+        conjunct._tag !== "BinaryExpression" ||
+        conjunct.operator !== "=" ||
+        conjunct.explicit !== undefined
+      ) {
         return [];
       }
       const [left, right] = [canonical(conjunct.left), canonical(conjunct.right)];

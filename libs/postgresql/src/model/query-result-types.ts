@@ -129,6 +129,7 @@ const booleanTags: ReadonlySet<string> = new Set([
   "InSubquery",
   "IsExpression",
   "LogicalExpression",
+  "NormalizedExpression",
   "NotExpression",
   "PatternExpression",
   "QuantifiedComparison",
@@ -188,6 +189,9 @@ export const figure = (
     }
     case "SqlValueFunction": {
       return [expression.name.toLowerCase(), 2];
+    }
+    case "NormalizeCall": {
+      return ["normalize", 2];
     }
     case "MergeActionCall": {
       return ["merge_action", 2];
@@ -472,6 +476,20 @@ const resultRules = (
   // A declared extension may define operators the catalog does not hold.
   const operatorProblem = declaredExtensions.size === 0 ? problem : undefined;
 
+  /**
+   * What an operator call is. `OPERATOR(schema.op)` names the schema of the operator: the catalog
+   * holds `pg_catalog`'s, so an operator of another schema (an extension's, which the model does
+   * not list) is untyped, and never refused.
+   */
+  const operatorType = (
+    use: { readonly explicit?: true; readonly operator: string; readonly schema?: string },
+    left: Typed | "none",
+    right: Typed,
+  ): Typed =>
+    use.schema !== undefined && use.schema !== "pg_catalog"
+      ? undefined
+      : operatorResult(use.operator, left, right, operatorProblem);
+
   const typeOf = (expression: Expression, env: Environment): Typed => {
     switch (expression._tag) {
       case "NumericLiteral": {
@@ -604,18 +622,19 @@ const resultRules = (
         const { operand } = expression;
         if (
           operand._tag === "NumericLiteral" &&
+          expression.explicit === undefined &&
           (expression.operator === "+" || expression.operator === "-")
         ) {
           return numericLiteral(operand.value, expression.operator === "-");
         }
-        return operatorResult(expression.operator, "none", typeOf(operand, env), operatorProblem);
+        return operatorType(expression, "none", typeOf(operand, env));
       }
       case "BinaryExpression": {
         const { operator } = expression;
         const left = typeOf(expression.left, env);
         const right = typeOf(expression.right, env);
-        const result = operatorResult(operator, left, right, operatorProblem);
-        return comparisons.has(operator) ? boolean : result;
+        const result = operatorType(expression, left, right);
+        return comparisons.has(operator) && expression.schema === undefined ? boolean : result;
       }
       case "ConditionalExpression": {
         const types = expression.arguments.map((argument) => typeOf(argument, env));
@@ -661,6 +680,22 @@ const resultRules = (
       }
       case "FunctionCall": {
         return callResult(expression, env);
+      }
+      case "NormalizeCall": {
+        // `normalize(text [, text])`: the form is a key word, passed as its text.
+        return callResult(
+          {
+            _tag: "FunctionCall",
+            arguments: [
+              expression.expression,
+              ...(expression.form === undefined
+                ? []
+                : [{ _tag: "StringLiteral", value: expression.form } as const]),
+            ],
+            name: "normalize",
+          },
+          env,
+        );
       }
       case "SqlValueFunction": {
         const type = valueFunctionTypes[expression.name];

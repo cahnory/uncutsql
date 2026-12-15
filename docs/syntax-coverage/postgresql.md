@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **46.4%**. Of 1856 forms, 852 are covered, 24 partial and 980 missing; 1646 of 3989 probes parse.
+Coverage: **49.9%**. Of 1856 forms, 917 are covered, 24 partial and 915 missing; 1731 of 3989 probes parse.
 
-Modelled: **45.8%**. Of 3989 probes, 1624 are modelled, 0 refused by design, 4 not modelled yet, 18 blocked by setup and 0 defects; 2343 do not parse.
+Modelled: **49.3%**. Of 3989 probes, 1709 are modelled, 0 refused by design, 4 not modelled yet, 18 blocked by setup and 0 defects; 2258 do not parse.
 
 Rejection probes: the dialect refuses 74 of 74.
 
@@ -99,22 +99,22 @@ Model defects: none.
 | [EXPLAIN](#explain) | 0.0% | 16 | 0 | 0 | 16 | 0 / 49 | 0.0% | 0 / 49 | 0 | 0 | 0 | 0 |
 | [LOCK and REFRESH MATERIALIZED VIEW](#lock-and-refresh-materialized-view) | 1.6% | 8 | 0 | 1 | 7 | 1 / 24 | 1.6% | 1 / 24 | 0 | 0 | 0 | 0 |
 | [Lexical structure](#lexical-structure) | 100.0% | 46 | 46 | 0 | 0 | 131 / 131 | 100.0% | 131 / 131 | 0 | 0 | 0 | 0 |
-| [Value expressions](#value-expressions) | 98.4% | 64 | 63 | 0 | 1 | 125 / 128 | 98.4% | 125 / 128 | 0 | 0 | 0 | 0 |
-| [Logical and comparison operators](#logical-and-comparison-operators) | 74.1% | 27 | 20 | 0 | 7 | 20 / 28 | 74.1% | 20 / 28 | 0 | 0 | 0 | 0 |
+| [Value expressions](#value-expressions) | 100.0% | 64 | 64 | 0 | 0 | 128 / 128 | 100.0% | 128 / 128 | 0 | 0 | 0 | 0 |
+| [Logical and comparison operators](#logical-and-comparison-operators) | 100.0% | 27 | 27 | 0 | 0 | 28 / 28 | 100.0% | 28 / 28 | 0 | 0 | 0 | 0 |
 | [Mathematical operators](#mathematical-operators) | 100.0% | 17 | 17 | 0 | 0 | 17 / 17 | 100.0% | 17 / 17 | 0 | 0 | 0 | 0 |
-| [String and pattern-matching operators](#string-and-pattern-matching-operators) | 70.8% | 24 | 17 | 0 | 7 | 21 / 38 | 70.8% | 21 / 38 | 0 | 0 | 0 | 0 |
+| [String and pattern-matching operators](#string-and-pattern-matching-operators) | 100.0% | 24 | 24 | 0 | 0 | 38 / 38 | 100.0% | 38 / 38 | 0 | 0 | 0 | 0 |
 | [Special-syntax functions](#special-syntax-functions) | 35.3% | 34 | 10 | 4 | 20 | 20 / 77 | 35.3% | 20 / 77 | 0 | 0 | 0 | 0 |
-| [Subquery and row/array comparisons](#subquery-and-rowarray-comparisons) | 63.4% | 20 | 11 | 3 | 6 | 34 / 47 | 63.4% | 34 / 47 | 0 | 0 | 0 | 0 |
+| [Subquery and row/array comparisons](#subquery-and-rowarray-comparisons) | 93.4% | 20 | 17 | 3 | 0 | 40 / 47 | 93.4% | 40 / 47 | 0 | 0 | 0 | 0 |
 | [Bit string operators](#bit-string-operators) | 100.0% | 7 | 7 | 0 | 0 | 7 / 7 | 100.0% | 7 / 7 | 0 | 0 | 0 | 0 |
-| [Geometric operators](#geometric-operators) | 27.6% | 29 | 8 | 0 | 21 | 9 / 32 | 27.6% | 9 / 32 | 0 | 0 | 0 | 0 |
-| [Network address operators](#network-address-operators) | 72.7% | 11 | 8 | 0 | 3 | 9 / 12 | 72.7% | 9 / 12 | 0 | 0 | 0 | 0 |
-| [Text search operators](#text-search-operators) | 33.3% | 9 | 3 | 0 | 6 | 3 / 11 | 33.3% | 3 / 11 | 0 | 0 | 0 | 0 |
-| [JSON operators](#json-operators) | 50.0% | 14 | 7 | 0 | 7 | 12 / 19 | 50.0% | 12 / 19 | 0 | 0 | 0 | 0 |
-| [Array and range operators](#array-and-range-operators) | 58.8% | 17 | 10 | 0 | 7 | 14 / 24 | 58.8% | 14 / 24 | 0 | 0 | 0 | 0 |
+| [Geometric operators](#geometric-operators) | 100.0% | 29 | 29 | 0 | 0 | 32 / 32 | 100.0% | 32 / 32 | 0 | 0 | 0 | 0 |
+| [Network address operators](#network-address-operators) | 100.0% | 11 | 11 | 0 | 0 | 12 / 12 | 100.0% | 12 / 12 | 0 | 0 | 0 | 0 |
+| [Text search operators](#text-search-operators) | 100.0% | 9 | 9 | 0 | 0 | 11 / 11 | 100.0% | 11 / 11 | 0 | 0 | 0 | 0 |
+| [JSON operators](#json-operators) | 100.0% | 14 | 14 | 0 | 0 | 19 / 19 | 100.0% | 19 / 19 | 0 | 0 | 0 | 0 |
+| [Array and range operators](#array-and-range-operators) | 100.0% | 17 | 17 | 0 | 0 | 24 / 24 | 100.0% | 24 / 24 | 0 | 0 | 0 | 0 |
 | [XML functions and predicates](#xml-functions-and-predicates) | 10.5% | 19 | 2 | 0 | 17 | 3 / 42 | 10.5% | 3 / 42 | 0 | 0 | 0 | 0 |
 | [SQL/JSON](#sqljson) | 0.0% | 37 | 0 | 0 | 37 | 0 / 139 | 0.0% | 0 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 100.0% | 122 | 122 | 0 | 0 | 160 / 160 | 100.0% | 160 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 46.4% | 1856 | 852 | 24 | 980 | 1646 / 3989 | 45.8% | 1624 / 3989 | 0 | 4 | 18 | 0 |
+| **All** | 49.9% | 1856 | 917 | 24 | 915 | 1731 / 3989 | 49.3% | 1709 / 3989 | 0 | 4 | 18 | 0 |
 
 ## CREATE TABLE
 
@@ -4313,7 +4313,7 @@ Model defects: none.
 | [Field selection in functional notation](https://www.postgresql.org/docs/18/rowtypes.html#ROWTYPES-USAGE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [Binary operator invocation](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-EXPRESSIONS-OPERATOR-CALLS) | covered | 1 / 1 | modelled | 1 / 1 |
 | [Prefix operator invocation](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-EXPRESSIONS-OPERATOR-CALLS) | covered | 1 / 1 | modelled | 1 / 1 |
-| [OPERATOR(schema.op)](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-EXPRESSIONS-OPERATOR-CALLS) | missing | 0 / 3 | not modelled | 0 / 3 |
+| [OPERATOR(schema.op)](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-EXPRESSIONS-OPERATOR-CALLS) | covered | 3 / 3 | modelled | 3 / 3 |
 | [Function call](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-EXPRESSIONS-FUNCTION-CALLS) | covered | 3 / 3 | modelled | 3 / 3 |
 | [Schema-qualified function call](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-EXPRESSIONS-FUNCTION-CALLS) | covered | 1 / 1 | modelled | 1 / 1 |
 | [Function call in named notation =>](https://www.postgresql.org/docs/18/sql-syntax-calling-funcs.html#SQL-SYNTAX-CALLING-FUNCS-NAMED) | covered | 2 / 2 | modelled | 2 / 2 |
@@ -4358,14 +4358,6 @@ Model defects: none.
 | [Implicit row constructor (…, …)](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-SYNTAX-ROW-CONSTRUCTORS) | covered | 2 / 2 | modelled | 2 / 2 |
 | [Expression evaluation guarded by CASE](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-EXPRESS-EVAL) | covered | 1 / 1 | modelled | 1 / 1 |
 
-<details><summary>Probes not parsed yet</summary>
-
-- OPERATOR(schema.op): `CREATE VIEW ex_v AS SELECT 3 OPERATOR(pg_catalog.+) 4 AS x;`
-- OPERATOR(schema.op): `CREATE VIEW ex_v AS SELECT OPERATOR(pg_catalog.-) 4 AS x;`
-- OPERATOR(schema.op): `CREATE VIEW ex_v AS SELECT 3 OPERATOR(*) 5 AS x;`
-
-</details>
-
 ## Logical and comparison operators
 
 | Form | Status | Parsed | Model | Modelled |
@@ -4382,34 +4374,21 @@ Model defects: none.
 | [!=](https://www.postgresql.org/docs/18/functions-comparison.html#FUNCTIONS-COMPARISON-OP-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [BETWEEN](https://www.postgresql.org/docs/18/functions-comparison.html#FUNCTIONS-COMPARISON-PRED-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [NOT BETWEEN](https://www.postgresql.org/docs/18/functions-comparison.html#FUNCTIONS-COMPARISON-PRED-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
-| [BETWEEN SYMMETRIC](https://www.postgresql.org/docs/18/functions-comparison.html#FUNCTIONS-COMPARISON-PRED-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [NOT BETWEEN SYMMETRIC](https://www.postgresql.org/docs/18/functions-comparison.html#FUNCTIONS-COMPARISON-PRED-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [BETWEEN ASYMMETRIC](https://www.postgresql.org/docs/18/functions-comparison.html#FUNCTIONS-COMPARISON-PRED-TABLE) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [BETWEEN SYMMETRIC](https://www.postgresql.org/docs/18/functions-comparison.html#FUNCTIONS-COMPARISON-PRED-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [NOT BETWEEN SYMMETRIC](https://www.postgresql.org/docs/18/functions-comparison.html#FUNCTIONS-COMPARISON-PRED-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [BETWEEN ASYMMETRIC](https://www.postgresql.org/docs/18/functions-comparison.html#FUNCTIONS-COMPARISON-PRED-TABLE) | covered | 2 / 2 | modelled | 2 / 2 |
 | [IS DISTINCT FROM](https://www.postgresql.org/docs/18/functions-comparison.html#FUNCTIONS-COMPARISON-PRED-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [IS NOT DISTINCT FROM](https://www.postgresql.org/docs/18/functions-comparison.html#FUNCTIONS-COMPARISON-PRED-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [IS NULL](https://www.postgresql.org/docs/18/functions-comparison.html#FUNCTIONS-COMPARISON-PRED-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [IS NOT NULL](https://www.postgresql.org/docs/18/functions-comparison.html#FUNCTIONS-COMPARISON-PRED-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
-| [ISNULL](https://www.postgresql.org/docs/18/functions-comparison.html#FUNCTIONS-COMPARISON-PRED-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [NOTNULL](https://www.postgresql.org/docs/18/functions-comparison.html#FUNCTIONS-COMPARISON-PRED-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [ISNULL](https://www.postgresql.org/docs/18/functions-comparison.html#FUNCTIONS-COMPARISON-PRED-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [NOTNULL](https://www.postgresql.org/docs/18/functions-comparison.html#FUNCTIONS-COMPARISON-PRED-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [IS TRUE](https://www.postgresql.org/docs/18/functions-comparison.html#FUNCTIONS-COMPARISON-PRED-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [IS NOT TRUE](https://www.postgresql.org/docs/18/functions-comparison.html#FUNCTIONS-COMPARISON-PRED-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [IS FALSE](https://www.postgresql.org/docs/18/functions-comparison.html#FUNCTIONS-COMPARISON-PRED-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [IS NOT FALSE](https://www.postgresql.org/docs/18/functions-comparison.html#FUNCTIONS-COMPARISON-PRED-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
-| [IS UNKNOWN](https://www.postgresql.org/docs/18/functions-comparison.html#FUNCTIONS-COMPARISON-PRED-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [IS NOT UNKNOWN](https://www.postgresql.org/docs/18/functions-comparison.html#FUNCTIONS-COMPARISON-PRED-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- BETWEEN SYMMETRIC: `CREATE VIEW ex_v AS SELECT i BETWEEN SYMMETRIC 10 AND 1 AS x FROM ex_s;`
-- NOT BETWEEN SYMMETRIC: `CREATE VIEW ex_v AS SELECT i NOT BETWEEN SYMMETRIC 10 AND 1 AS x FROM ex_s;`
-- BETWEEN ASYMMETRIC: `CREATE VIEW ex_v AS SELECT i BETWEEN ASYMMETRIC 1 AND 10 AS x FROM ex_s;`
-- BETWEEN ASYMMETRIC: `CREATE VIEW ex_v AS SELECT i NOT BETWEEN ASYMMETRIC 1 AND 10 AS x FROM ex_s;`
-- ISNULL: `CREATE VIEW ex_v AS SELECT i ISNULL AS x FROM ex_s;`
-- NOTNULL: `CREATE VIEW ex_v AS SELECT i NOTNULL AS x FROM ex_s;`
-- IS UNKNOWN: `CREATE VIEW ex_v AS SELECT b IS UNKNOWN AS x FROM ex_s;`
-- IS NOT UNKNOWN: `CREATE VIEW ex_v AS SELECT b IS NOT UNKNOWN AS x FROM ex_s;`
-
-</details>
+| [IS UNKNOWN](https://www.postgresql.org/docs/18/functions-comparison.html#FUNCTIONS-COMPARISON-PRED-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [IS NOT UNKNOWN](https://www.postgresql.org/docs/18/functions-comparison.html#FUNCTIONS-COMPARISON-PRED-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 
 ## Mathematical operators
 
@@ -4439,10 +4418,10 @@ Model defects: none.
 | ---- | ------ | ------ | ----- | -------- |
 | [text \|\| text](https://www.postgresql.org/docs/18/functions-string.html#FUNCTIONS-STRING-SQL) | covered | 1 / 1 | modelled | 1 / 1 |
 | [text \|\| anynonarray](https://www.postgresql.org/docs/18/functions-string.html#FUNCTIONS-STRING-SQL) | covered | 2 / 2 | modelled | 2 / 2 |
-| [^@ (starts with)](https://www.postgresql.org/docs/18/functions-string.html#FUNCTIONS-STRING-OTHER) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [IS NORMALIZED](https://www.postgresql.org/docs/18/functions-string.html#FUNCTIONS-STRING-SQL) | missing | 0 / 5 | not modelled | 0 / 5 |
-| [IS NOT NORMALIZED](https://www.postgresql.org/docs/18/functions-string.html#FUNCTIONS-STRING-SQL) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [NORMALIZE](https://www.postgresql.org/docs/18/functions-string.html#FUNCTIONS-STRING-SQL) | missing | 0 / 5 | not modelled | 0 / 5 |
+| [^@ (starts with)](https://www.postgresql.org/docs/18/functions-string.html#FUNCTIONS-STRING-OTHER) | covered | 1 / 1 | modelled | 1 / 1 |
+| [IS NORMALIZED](https://www.postgresql.org/docs/18/functions-string.html#FUNCTIONS-STRING-SQL) | covered | 5 / 5 | modelled | 5 / 5 |
+| [IS NOT NORMALIZED](https://www.postgresql.org/docs/18/functions-string.html#FUNCTIONS-STRING-SQL) | covered | 2 / 2 | modelled | 2 / 2 |
+| [NORMALIZE](https://www.postgresql.org/docs/18/functions-string.html#FUNCTIONS-STRING-SQL) | covered | 5 / 5 | modelled | 5 / 5 |
 | [bytea \|\| bytea](https://www.postgresql.org/docs/18/functions-binarystring.html#FUNCTIONS-BINARYSTRING-SQL) | covered | 1 / 1 | modelled | 1 / 1 |
 | [LIKE](https://www.postgresql.org/docs/18/functions-matching.html#FUNCTIONS-LIKE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [NOT LIKE](https://www.postgresql.org/docs/18/functions-matching.html#FUNCTIONS-LIKE) | covered | 1 / 1 | modelled | 1 / 1 |
@@ -4454,35 +4433,13 @@ Model defects: none.
 | [~~* (ILIKE)](https://www.postgresql.org/docs/18/functions-matching.html#FUNCTIONS-LIKE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [!~~ (NOT LIKE)](https://www.postgresql.org/docs/18/functions-matching.html#FUNCTIONS-LIKE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [!~~* (NOT ILIKE)](https://www.postgresql.org/docs/18/functions-matching.html#FUNCTIONS-LIKE) | covered | 1 / 1 | modelled | 1 / 1 |
-| [SIMILAR TO](https://www.postgresql.org/docs/18/functions-matching.html#FUNCTIONS-SIMILARTO-REGEXP) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [NOT SIMILAR TO](https://www.postgresql.org/docs/18/functions-matching.html#FUNCTIONS-SIMILARTO-REGEXP) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [SIMILAR TO … ESCAPE](https://www.postgresql.org/docs/18/functions-matching.html#FUNCTIONS-SIMILARTO-REGEXP) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [SIMILAR TO](https://www.postgresql.org/docs/18/functions-matching.html#FUNCTIONS-SIMILARTO-REGEXP) | covered | 1 / 1 | modelled | 1 / 1 |
+| [NOT SIMILAR TO](https://www.postgresql.org/docs/18/functions-matching.html#FUNCTIONS-SIMILARTO-REGEXP) | covered | 1 / 1 | modelled | 1 / 1 |
+| [SIMILAR TO … ESCAPE](https://www.postgresql.org/docs/18/functions-matching.html#FUNCTIONS-SIMILARTO-REGEXP) | covered | 2 / 2 | modelled | 2 / 2 |
 | [~ (regex match)](https://www.postgresql.org/docs/18/functions-matching.html#FUNCTIONS-POSIX-REGEXP) | covered | 1 / 1 | modelled | 1 / 1 |
 | [~* (case-insensitive regex match)](https://www.postgresql.org/docs/18/functions-matching.html#FUNCTIONS-POSIX-REGEXP) | covered | 1 / 1 | modelled | 1 / 1 |
 | [!~ (regex non-match)](https://www.postgresql.org/docs/18/functions-matching.html#FUNCTIONS-POSIX-REGEXP) | covered | 1 / 1 | modelled | 1 / 1 |
 | [!~* (case-insensitive regex non-match)](https://www.postgresql.org/docs/18/functions-matching.html#FUNCTIONS-POSIX-REGEXP) | covered | 1 / 1 | modelled | 1 / 1 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- ^@ (starts with): `CREATE VIEW ex_v AS SELECT t ^@ 'a' AS x FROM ex_s;`
-- IS NORMALIZED: `CREATE VIEW ex_v AS SELECT t IS NORMALIZED AS x FROM ex_s;`
-- IS NORMALIZED: `CREATE VIEW ex_v AS SELECT t IS NFC NORMALIZED AS x FROM ex_s;`
-- IS NORMALIZED: `CREATE VIEW ex_v AS SELECT t IS NFD NORMALIZED AS x FROM ex_s;`
-- IS NORMALIZED: `CREATE VIEW ex_v AS SELECT t IS NFKC NORMALIZED AS x FROM ex_s;`
-- IS NORMALIZED: `CREATE VIEW ex_v AS SELECT t IS NFKD NORMALIZED AS x FROM ex_s;`
-- IS NOT NORMALIZED: `CREATE VIEW ex_v AS SELECT t IS NOT NORMALIZED AS x FROM ex_s;`
-- IS NOT NORMALIZED: `CREATE VIEW ex_v AS SELECT t IS NOT NFKD NORMALIZED AS x FROM ex_s;`
-- NORMALIZE: `CREATE VIEW ex_v AS SELECT normalize(t) AS x FROM ex_s;`
-- NORMALIZE: `CREATE VIEW ex_v AS SELECT NORMALIZE(t, NFC) AS x FROM ex_s;`
-- NORMALIZE: `CREATE VIEW ex_v AS SELECT normalize(t, NFD) AS x FROM ex_s;`
-- NORMALIZE: `CREATE VIEW ex_v AS SELECT normalize(t, NFKC) AS x FROM ex_s;`
-- NORMALIZE: `CREATE VIEW ex_v AS SELECT normalize(t, nfkd) AS x FROM ex_s;`
-- SIMILAR TO: `CREATE VIEW ex_v AS SELECT t SIMILAR TO '%(b\|d)%' AS x FROM ex_s;`
-- NOT SIMILAR TO: `CREATE VIEW ex_v AS SELECT t NOT SIMILAR TO '%(b\|d)%' AS x FROM ex_s;`
-- SIMILAR TO … ESCAPE: `CREATE VIEW ex_v AS SELECT t SIMILAR TO 'a#%' ESCAPE '#' AS x FROM ex_s;`
-- SIMILAR TO … ESCAPE: `CREATE VIEW ex_v AS SELECT t NOT SIMILAR TO 'a#%' ESCAPE '#' AS x FROM ex_s;`
-
-</details>
 
 ## Special-syntax functions
 
@@ -4603,12 +4560,12 @@ Model defects: none.
 | [Row constructor IS [NOT] DISTINCT FROM](https://www.postgresql.org/docs/18/functions-comparisons.html#ROW-WISE-COMPARISON) | covered | 2 / 2 | modelled | 2 / 2 |
 | [Row constructor IS [NOT] NULL](https://www.postgresql.org/docs/18/functions-comparisons.html#ROW-WISE-COMPARISON) | covered | 2 / 2 | modelled | 2 / 2 |
 | [Composite type comparison](https://www.postgresql.org/docs/18/functions-comparisons.html#COMPOSITE-TYPE-COMPARISON) | covered | 3 / 3 | modelled | 3 / 3 |
-| [*= (composite binary equality)](https://www.postgresql.org/docs/18/functions-comparisons.html#COMPOSITE-TYPE-COMPARISON) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [*<> (composite binary inequality)](https://www.postgresql.org/docs/18/functions-comparisons.html#COMPOSITE-TYPE-COMPARISON) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [*< (composite binary less than)](https://www.postgresql.org/docs/18/functions-comparisons.html#COMPOSITE-TYPE-COMPARISON) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [*<= (composite binary less or equal)](https://www.postgresql.org/docs/18/functions-comparisons.html#COMPOSITE-TYPE-COMPARISON) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [*> (composite binary greater than)](https://www.postgresql.org/docs/18/functions-comparisons.html#COMPOSITE-TYPE-COMPARISON) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [*>= (composite binary greater or equal)](https://www.postgresql.org/docs/18/functions-comparisons.html#COMPOSITE-TYPE-COMPARISON) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [*= (composite binary equality)](https://www.postgresql.org/docs/18/functions-comparisons.html#COMPOSITE-TYPE-COMPARISON) | covered | 1 / 1 | modelled | 1 / 1 |
+| [*<> (composite binary inequality)](https://www.postgresql.org/docs/18/functions-comparisons.html#COMPOSITE-TYPE-COMPARISON) | covered | 1 / 1 | modelled | 1 / 1 |
+| [*< (composite binary less than)](https://www.postgresql.org/docs/18/functions-comparisons.html#COMPOSITE-TYPE-COMPARISON) | covered | 1 / 1 | modelled | 1 / 1 |
+| [*<= (composite binary less or equal)](https://www.postgresql.org/docs/18/functions-comparisons.html#COMPOSITE-TYPE-COMPARISON) | covered | 1 / 1 | modelled | 1 / 1 |
+| [*> (composite binary greater than)](https://www.postgresql.org/docs/18/functions-comparisons.html#COMPOSITE-TYPE-COMPARISON) | covered | 1 / 1 | modelled | 1 / 1 |
+| [*>= (composite binary greater or equal)](https://www.postgresql.org/docs/18/functions-comparisons.html#COMPOSITE-TYPE-COMPARISON) | covered | 1 / 1 | modelled | 1 / 1 |
 
 <details><summary>Probes not parsed yet</summary>
 
@@ -4619,12 +4576,6 @@ Model defects: none.
 - ANY/SOME (array): `CREATE VIEW ex_v AS SELECT i OPERATOR(pg_catalog.=) ANY (a) AS x FROM ex_s;`
 - ALL (array): `CREATE VIEW ex_v AS SELECT t NOT LIKE ALL (ARRAY['a%']) AS x FROM ex_s;`
 - ALL (array): `CREATE VIEW ex_v AS SELECT t ILIKE ALL (ARRAY['%a%']) AS x FROM ex_s;`
-- *= (composite binary equality): `CREATE VIEW ex_v AS SELECT c *= c AS x FROM ex_s;`
-- *<> (composite binary inequality): `CREATE VIEW ex_v AS SELECT c *<> c AS x FROM ex_s;`
-- *< (composite binary less than): `CREATE VIEW ex_v AS SELECT c *< c AS x FROM ex_s;`
-- *<= (composite binary less or equal): `CREATE VIEW ex_v AS SELECT c *<= c AS x FROM ex_s;`
-- *> (composite binary greater than): `CREATE VIEW ex_v AS SELECT c *> c AS x FROM ex_s;`
-- *>= (composite binary greater or equal): `CREATE VIEW ex_v AS SELECT c *>= c AS x FROM ex_s;`
 
 </details>
 
@@ -4648,69 +4599,41 @@ Model defects: none.
 | [geometric - point (translation)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [geometric * point (scaling/rotation)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [geometric / point (scaling/rotation)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
-| [@-@ (length or circumference)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [@@ (center)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [# (number of points)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [@-@ (length or circumference)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [@@ (center)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [# (number of points)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [# (intersection point)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | covered | 2 / 2 | modelled | 2 / 2 |
-| [## (closest point)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [<-> (distance)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [## (closest point)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [<-> (distance)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [@> (contains)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
-| [<@ (contained in or on)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [&& (overlaps)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [<@ (contained in or on)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [&& (overlaps)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [<< (strictly left of)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [>> (strictly right of)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
-| [&< (does not extend to the right of)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [&> (does not extend to the left of)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [<<\| (strictly below)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [\|>> (strictly above)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [&<\| (does not extend above)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [\|&> (does not extend below)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [<^ (below)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [>^ (above)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [?# (intersects)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [?- (horizontal)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [?\| (vertical)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [?-\| (perpendicular)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [?\|\| (parallel)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [~= (same as)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- @-@ (length or circumference): `CREATE VIEW ex_v AS SELECT @-@ s AS x FROM ex_s;`
-- @@ (center): `CREATE VIEW ex_v AS SELECT @@ bx AS x FROM ex_s;`
-- # (number of points): `CREATE VIEW ex_v AS SELECT # y AS x FROM ex_s;`
-- ## (closest point): `CREATE VIEW ex_v AS SELECT p ## s AS x FROM ex_s;`
-- <-> (distance): `CREATE VIEW ex_v AS SELECT p <-> ci AS x FROM ex_s;`
-- <@ (contained in or on): `CREATE VIEW ex_v AS SELECT p <@ ci AS x FROM ex_s;`
-- && (overlaps): `CREATE VIEW ex_v AS SELECT bx && bx AS x FROM ex_s;`
-- &< (does not extend to the right of): `CREATE VIEW ex_v AS SELECT bx &< bx AS x FROM ex_s;`
-- &> (does not extend to the left of): `CREATE VIEW ex_v AS SELECT bx &> bx AS x FROM ex_s;`
-- <<\| (strictly below): `CREATE VIEW ex_v AS SELECT bx <<\| bx AS x FROM ex_s;`
-- \|>> (strictly above): `CREATE VIEW ex_v AS SELECT bx \|>> bx AS x FROM ex_s;`
-- &<\| (does not extend above): `CREATE VIEW ex_v AS SELECT bx &<\| bx AS x FROM ex_s;`
-- \|&> (does not extend below): `CREATE VIEW ex_v AS SELECT bx \|&> bx AS x FROM ex_s;`
-- <^ (below): `CREATE VIEW ex_v AS SELECT bx <^ bx AS x FROM ex_s;`
-- >^ (above): `CREATE VIEW ex_v AS SELECT bx >^ bx AS x FROM ex_s;`
-- ?# (intersects): `CREATE VIEW ex_v AS SELECT s ?# bx AS x FROM ex_s;`
-- ?- (horizontal): `CREATE VIEW ex_v AS SELECT ?- s AS x FROM ex_s;`
-- ?- (horizontal): `CREATE VIEW ex_v AS SELECT p ?- p AS x FROM ex_s;`
-- ?\| (vertical): `CREATE VIEW ex_v AS SELECT ?\| s AS x FROM ex_s;`
-- ?\| (vertical): `CREATE VIEW ex_v AS SELECT p ?\| p AS x FROM ex_s;`
-- ?-\| (perpendicular): `CREATE VIEW ex_v AS SELECT s ?-\| s AS x FROM ex_s;`
-- ?\|\| (parallel): `CREATE VIEW ex_v AS SELECT s ?\|\| s AS x FROM ex_s;`
-- ~= (same as): `CREATE VIEW ex_v AS SELECT y ~= y AS x FROM ex_s;`
-
-</details>
+| [&< (does not extend to the right of)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [&> (does not extend to the left of)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [<<\| (strictly below)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [\|>> (strictly above)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [&<\| (does not extend above)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [\|&> (does not extend below)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [<^ (below)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [>^ (above)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [?# (intersects)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [?- (horizontal)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | covered | 2 / 2 | modelled | 2 / 2 |
+| [?\| (vertical)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | covered | 2 / 2 | modelled | 2 / 2 |
+| [?-\| (perpendicular)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [?\|\| (parallel)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [~= (same as)](https://www.postgresql.org/docs/18/functions-geometry.html#FUNCTIONS-GEOMETRY-OP-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 
 ## Network address operators
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
 | [inet << inet (strictly contained by)](https://www.postgresql.org/docs/18/functions-net.html#CIDR-INET-OPERATORS-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
-| [inet <<= inet (contained by or equal)](https://www.postgresql.org/docs/18/functions-net.html#CIDR-INET-OPERATORS-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [inet <<= inet (contained by or equal)](https://www.postgresql.org/docs/18/functions-net.html#CIDR-INET-OPERATORS-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [inet >> inet (strictly contains)](https://www.postgresql.org/docs/18/functions-net.html#CIDR-INET-OPERATORS-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
-| [inet >>= inet (contains or equal)](https://www.postgresql.org/docs/18/functions-net.html#CIDR-INET-OPERATORS-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [inet && inet (contains or is contained by)](https://www.postgresql.org/docs/18/functions-net.html#CIDR-INET-OPERATORS-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [inet >>= inet (contains or equal)](https://www.postgresql.org/docs/18/functions-net.html#CIDR-INET-OPERATORS-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [inet && inet (contains or is contained by)](https://www.postgresql.org/docs/18/functions-net.html#CIDR-INET-OPERATORS-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [~ inet (bitwise NOT)](https://www.postgresql.org/docs/18/functions-net.html#CIDR-INET-OPERATORS-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [inet & inet (bitwise AND)](https://www.postgresql.org/docs/18/functions-net.html#CIDR-INET-OPERATORS-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [inet \| inet (bitwise OR)](https://www.postgresql.org/docs/18/functions-net.html#CIDR-INET-OPERATORS-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
@@ -4718,40 +4641,19 @@ Model defects: none.
 | [inet - bigint](https://www.postgresql.org/docs/18/functions-net.html#CIDR-INET-OPERATORS-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [inet - inet](https://www.postgresql.org/docs/18/functions-net.html#CIDR-INET-OPERATORS-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 
-<details><summary>Probes not parsed yet</summary>
-
-- inet <<= inet (contained by or equal): `CREATE VIEW ex_v AS SELECT ip <<= nw AS x FROM ex_s;`
-- inet >>= inet (contains or equal): `CREATE VIEW ex_v AS SELECT nw >>= ip AS x FROM ex_s;`
-- inet && inet (contains or is contained by): `CREATE VIEW ex_v AS SELECT ip && nw AS x FROM ex_s;`
-
-</details>
-
 ## Text search operators
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [tsvector @@ tsquery](https://www.postgresql.org/docs/18/functions-textsearch.html#TEXTSEARCH-OPERATORS-TABLE) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [@@@ (deprecated match)](https://www.postgresql.org/docs/18/functions-textsearch.html#TEXTSEARCH-OPERATORS-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [tsvector @@ tsquery](https://www.postgresql.org/docs/18/functions-textsearch.html#TEXTSEARCH-OPERATORS-TABLE) | covered | 3 / 3 | modelled | 3 / 3 |
+| [@@@ (deprecated match)](https://www.postgresql.org/docs/18/functions-textsearch.html#TEXTSEARCH-OPERATORS-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [tsvector \|\| tsvector](https://www.postgresql.org/docs/18/functions-textsearch.html#TEXTSEARCH-OPERATORS-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
-| [tsquery && tsquery](https://www.postgresql.org/docs/18/functions-textsearch.html#TEXTSEARCH-OPERATORS-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [tsquery && tsquery](https://www.postgresql.org/docs/18/functions-textsearch.html#TEXTSEARCH-OPERATORS-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [tsquery \|\| tsquery](https://www.postgresql.org/docs/18/functions-textsearch.html#TEXTSEARCH-OPERATORS-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
-| [!! tsquery](https://www.postgresql.org/docs/18/functions-textsearch.html#TEXTSEARCH-OPERATORS-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [tsquery <-> tsquery](https://www.postgresql.org/docs/18/functions-textsearch.html#TEXTSEARCH-OPERATORS-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [!! tsquery](https://www.postgresql.org/docs/18/functions-textsearch.html#TEXTSEARCH-OPERATORS-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [tsquery <-> tsquery](https://www.postgresql.org/docs/18/functions-textsearch.html#TEXTSEARCH-OPERATORS-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [tsquery @> tsquery](https://www.postgresql.org/docs/18/functions-textsearch.html#TEXTSEARCH-OPERATORS-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
-| [tsquery <@ tsquery](https://www.postgresql.org/docs/18/functions-textsearch.html#TEXTSEARCH-OPERATORS-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- tsvector @@ tsquery: `CREATE VIEW ex_v AS SELECT tv @@ tq AS x FROM ex_s;`
-- tsvector @@ tsquery: `CREATE VIEW ex_v AS SELECT tq @@ tv AS x FROM ex_s;`
-- tsvector @@ tsquery: `CREATE VIEW ex_v AS SELECT t @@ tq AS x FROM ex_s;`
-- @@@ (deprecated match): `CREATE VIEW ex_v AS SELECT tv @@@ tq AS x FROM ex_s;`
-- tsquery && tsquery: `CREATE VIEW ex_v AS SELECT tq && tq AS x FROM ex_s;`
-- !! tsquery: `CREATE VIEW ex_v AS SELECT !! tq AS x FROM ex_s;`
-- tsquery <-> tsquery: `CREATE VIEW ex_v AS SELECT tq <-> tq AS x FROM ex_s;`
-- tsquery <@ tsquery: `CREATE VIEW ex_v AS SELECT tq <@ tq AS x FROM ex_s;`
-
-</details>
+| [tsquery <@ tsquery](https://www.postgresql.org/docs/18/functions-textsearch.html#TEXTSEARCH-OPERATORS-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 
 ## JSON operators
 
@@ -4760,66 +4662,39 @@ Model defects: none.
 | [-> (element or field)](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-JSON-OP-TABLE) | covered | 3 / 3 | modelled | 3 / 3 |
 | [->> (element or field as text)](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-JSON-OP-TABLE) | covered | 2 / 2 | modelled | 2 / 2 |
 | [#> (at path)](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-JSON-OP-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
-| [#>> (at path as text)](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-JSON-OP-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [#>> (at path as text)](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-JSON-OP-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [jsonb @> jsonb](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-JSONB-OP-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
-| [jsonb <@ jsonb](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-JSONB-OP-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [jsonb <@ jsonb](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-JSONB-OP-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [jsonb ? text](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-JSONB-OP-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
-| [jsonb ?\| text[]](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-JSONB-OP-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [jsonb ?& text[]](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-JSONB-OP-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [jsonb ?\| text[]](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-JSONB-OP-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [jsonb ?& text[]](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-JSONB-OP-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [jsonb \|\| jsonb](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-JSONB-OP-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [jsonb - key or index](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-JSONB-OP-TABLE) | covered | 3 / 3 | modelled | 3 / 3 |
-| [jsonb #- text[]](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-JSONB-OP-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [jsonb @? jsonpath](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-JSONB-OP-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [jsonb @@ jsonpath](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-JSONB-OP-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- #>> (at path as text): `CREATE VIEW ex_v AS SELECT j #>> '{a,0}' AS x FROM ex_s;`
-- jsonb <@ jsonb: `CREATE VIEW ex_v AS SELECT '{"a":1}' <@ j AS x FROM ex_s;`
-- jsonb ?\| text[]: `CREATE VIEW ex_v AS SELECT j ?\| ARRAY['a', 'b'] AS x FROM ex_s;`
-- jsonb ?& text[]: `CREATE VIEW ex_v AS SELECT j ?& ARRAY['a', 'b'] AS x FROM ex_s;`
-- jsonb #- text[]: `CREATE VIEW ex_v AS SELECT j #- '{a,0}' AS x FROM ex_s;`
-- jsonb @? jsonpath: `CREATE VIEW ex_v AS SELECT j @? '$.a[*] ? (@ > 2)' AS x FROM ex_s;`
-- jsonb @@ jsonpath: `CREATE VIEW ex_v AS SELECT j @@ '$.a[*] > 2' AS x FROM ex_s;`
-
-</details>
+| [jsonb #- text[]](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-JSONB-OP-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [jsonb @? jsonpath](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-JSONB-OP-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [jsonb @@ jsonpath](https://www.postgresql.org/docs/18/functions-json.html#FUNCTIONS-JSONB-OP-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 
 ## Array and range operators
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
 | [anyarray @> anyarray](https://www.postgresql.org/docs/18/functions-array.html#ARRAY-OPERATORS-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
-| [anyarray <@ anyarray](https://www.postgresql.org/docs/18/functions-array.html#ARRAY-OPERATORS-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [anyarray && anyarray](https://www.postgresql.org/docs/18/functions-array.html#ARRAY-OPERATORS-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [anyarray <@ anyarray](https://www.postgresql.org/docs/18/functions-array.html#ARRAY-OPERATORS-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [anyarray && anyarray](https://www.postgresql.org/docs/18/functions-array.html#ARRAY-OPERATORS-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [anyarray \|\| anyarray](https://www.postgresql.org/docs/18/functions-array.html#ARRAY-OPERATORS-TABLE) | covered | 2 / 2 | modelled | 2 / 2 |
 | [anyelement \|\| anyarray](https://www.postgresql.org/docs/18/functions-array.html#ARRAY-OPERATORS-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [anyarray \|\| anyelement](https://www.postgresql.org/docs/18/functions-array.html#ARRAY-OPERATORS-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [range @> range or element](https://www.postgresql.org/docs/18/functions-range.html#RANGE-OPERATORS-TABLE) | covered | 3 / 3 | modelled | 3 / 3 |
-| [range <@ range or element](https://www.postgresql.org/docs/18/functions-range.html#RANGE-OPERATORS-TABLE) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [range && range](https://www.postgresql.org/docs/18/functions-range.html#RANGE-OPERATORS-TABLE) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [range <@ range or element](https://www.postgresql.org/docs/18/functions-range.html#RANGE-OPERATORS-TABLE) | covered | 3 / 3 | modelled | 3 / 3 |
+| [range && range](https://www.postgresql.org/docs/18/functions-range.html#RANGE-OPERATORS-TABLE) | covered | 2 / 2 | modelled | 2 / 2 |
 | [range << range](https://www.postgresql.org/docs/18/functions-range.html#RANGE-OPERATORS-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [range >> range](https://www.postgresql.org/docs/18/functions-range.html#RANGE-OPERATORS-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
-| [range &< range](https://www.postgresql.org/docs/18/functions-range.html#RANGE-OPERATORS-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [range &> range](https://www.postgresql.org/docs/18/functions-range.html#RANGE-OPERATORS-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [range -\|- range](https://www.postgresql.org/docs/18/functions-range.html#RANGE-OPERATORS-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [range &< range](https://www.postgresql.org/docs/18/functions-range.html#RANGE-OPERATORS-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [range &> range](https://www.postgresql.org/docs/18/functions-range.html#RANGE-OPERATORS-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [range -\|- range](https://www.postgresql.org/docs/18/functions-range.html#RANGE-OPERATORS-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [range + range](https://www.postgresql.org/docs/18/functions-range.html#RANGE-OPERATORS-TABLE) | covered | 2 / 2 | modelled | 2 / 2 |
 | [range * range](https://www.postgresql.org/docs/18/functions-range.html#RANGE-OPERATORS-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [range - range](https://www.postgresql.org/docs/18/functions-range.html#RANGE-OPERATORS-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- anyarray <@ anyarray: `CREATE VIEW ex_v AS SELECT ARRAY[1] <@ a AS x FROM ex_s;`
-- anyarray && anyarray: `CREATE VIEW ex_v AS SELECT a && ARRAY[1] AS x FROM ex_s;`
-- range <@ range or element: `CREATE VIEW ex_v AS SELECT r <@ r AS x FROM ex_s;`
-- range <@ range or element: `CREATE VIEW ex_v AS SELECT 4 <@ r AS x FROM ex_s;`
-- range <@ range or element: `CREATE VIEW ex_v AS SELECT r <@ mr AS x FROM ex_s;`
-- range && range: `CREATE VIEW ex_v AS SELECT r && r AS x FROM ex_s;`
-- range && range: `CREATE VIEW ex_v AS SELECT mr && r AS x FROM ex_s;`
-- range &< range: `CREATE VIEW ex_v AS SELECT r &< r AS x FROM ex_s;`
-- range &> range: `CREATE VIEW ex_v AS SELECT r &> r AS x FROM ex_s;`
-- range -\|- range: `CREATE VIEW ex_v AS SELECT r -\|- r AS x FROM ex_s;`
-
-</details>
 
 ## XML functions and predicates
 
