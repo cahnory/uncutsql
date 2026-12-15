@@ -9,10 +9,10 @@ the one your SQL declares: no model to keep in sync.
 ## Start
 
 `database(schema)` takes the graph schema of your database: the tables, columns, keys and relations
-your SQL declares, as a generated TypeScript module (`graph-schema.ts` below). It comes from the SQL
-your project already has, never from a model written by hand. A plugin for `uncutsql codegen` is
-not written yet: until it is, two functions derive it, see
-[the reference](REFERENCE.md#the-schema).
+your SQL declares, as a generated TypeScript module (`graph-schema.ts` below). In an UncutSQL
+project, `uncutsql codegen` writes it beside your other generated code, from the same mapper: add
+the generator to your config ([the reference](REFERENCE.md#the-schema) shows how, and how to
+derive it without the CLI).
 
 **1. Definitions, typed by that schema.** A definition is a value: write it in a module, next to
 the code that uses it.

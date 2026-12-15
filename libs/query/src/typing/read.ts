@@ -135,7 +135,7 @@ type GroupKeys<X> = X extends { groupBy: infer G extends readonly unknown[] }
     : never
   : never;
 
-export type GroupKeysText<X> = X extends { groupBy: infer G extends readonly unknown[] }
+type GroupKeysText<X> = X extends { groupBy: infer G extends readonly unknown[] }
   ? {
       [I in keyof G]: G[I] extends `./${infer C}`
         ? `'${C}'`
@@ -233,7 +233,7 @@ export type AliasId<S extends { id: string }, Alias extends string> = `${S["id"]
 
 export type StringKey<T> = Extract<keyof T, string>;
 type Or<A extends boolean, B extends boolean> = A extends true ? true : B;
-export type SelectOf<X> = X extends { select: infer Sel } ? Exclude<Sel, undefined> : null;
+type SelectOf<X> = X extends { select: infer Sel } ? Exclude<Sel, undefined> : null;
 
 /**
  * A key written `undefined` is absent, as at runtime: the rest of its type is what is validated.

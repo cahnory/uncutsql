@@ -13,26 +13,56 @@ rules, how it compiles, and what v1 leaves out.
 
 ## The schema
 
-The graph schema is derived from the SQL, never written by hand. Until a plugin of `uncutsql
-codegen` writes it, replay the schema (or the migrations, in order) and write the module, in a
-script of your build:
+The graph schema is derived from the SQL, never written by hand. In an UncutSQL project, the
+generator of `@uncutsql/query/codegen` writes it with `uncutsql codegen`, from the mapper your other
+generators use:
+
+```json
+{
+  "dialect": "@uncutsql/postgresql",
+  "schema": "./schema",
+  "mappers": { "application": { "plugin": "@uncutsql/typescript" } },
+  "generators": {
+    "db": {
+      "plugin": "@uncutsql/generator-kysely",
+      "mapper": "application",
+      "output": "./generated"
+    },
+    "query": {
+      "plugin": "@uncutsql/query/codegen",
+      "mapper": "application",
+      "output": "./generated"
+    }
+  }
+}
+```
+
+It writes `generated/graph-schema.ts` (`"options": { "fileName": "..." }` names it otherwise). The
+columns are read and written as the mapper decides, so the definitions of `@uncutsql/query` and the
+types of the other generators agree on what each column is: integers as `bigint`, timestamps as
+`Date`, branded keys, literal unions. The generator reads the database's facts the mapper passes
+through ([ADR 0059](../../docs/adr/0059-database-facts-in-the-application-contract.md)): keys,
+foreign keys, each column's declared domain, the dialect (SQLite or PostgreSQL).
+
+Without the CLI, `@uncutsql/query/codegen` derives it in a script:
 
 ```ts
 import { writeFileSync } from "node:fs";
 
 import { Effect } from "effect";
 
-import { graphSchemaFromSql, renderGraphSchemaModule } from "@uncutsql/query";
+import { graphSchemaFromSql, renderGraphSchemaModule } from "@uncutsql/query/codegen";
 import { dialect } from "@uncutsql/sqlite";
 
 const { schema } = Effect.runSync(graphSchemaFromSql(dialect, sql));
 writeFileSync("graph-schema.ts", renderGraphSchemaModule(schema));
 ```
 
-`graphSchemaFromSql(dialect, sql)` replays a schema (or migrations in order) with a dialect and
-returns the graph schema: columns, nullability, defaults, generated columns, keys (the primary key,
-unique constraints, unique indexes without `WHERE`), one relation per side of each foreign key, and
-the dialect it is replayed by (SQLite or PostgreSQL).
+`graphSchemaFromSql(dialect, sql)` replays a schema (or migrations in order) with a dialect, maps
+it with `@uncutsql/typescript` and returns the graph schema: columns, nullability, defaults,
+generated columns, keys (the primary key, unique constraints, unique indexes without `WHERE`), one
+relation per side of each foreign key, and the dialect it is replayed by. Both ways name the same
+way:
 
 - The side that holds the key is named by its constraint (`CONSTRAINT author FOREIGN KEY (user_id)
   ...` gives `author`), or by its column without `_id`; the other side by the table that holds the
@@ -43,9 +73,9 @@ the dialect it is replayed by (SQLite or PostgreSQL).
 `renderGraphSchemaModule(schema)` writes it as the TypeScript module that `database(schema)` types
 its definitions from.
 
-`graphSchemaFromSql(dialect, sql, { typescript: profile })` applies a
-[@uncutsql/typescript](../typescript/README.md) profile, the one the generators use: integers as
-`bigint`, timestamps as `Date`, branded keys, literal unions. Results and params follow it.
+`graphSchemaFromSql(dialect, sql, { typescript: profile })` takes the options of a
+[@uncutsql/typescript](../typescript/README.md) mapper, as codegen takes the project's; without
+them, values come as JSON gives them, without brands. Results and params follow the profile.
 
 ## Reads
 

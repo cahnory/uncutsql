@@ -17,6 +17,7 @@
   "types": "./dist/index.d.cts",
   "exports": {
     ".": "./src/index.ts",
+    "./codegen": "./src/codegen.ts",
     "./package.json": "./package.json"
   },
   "scripts": {

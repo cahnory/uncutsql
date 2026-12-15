@@ -1,14 +1,14 @@
 import { Data } from "effect";
 
+import type { SemanticFact, SemanticValueDomain, TableIdentity } from "@uncutsql/core";
 import type {
-  DatabaseSchema,
-  DatabaseTable,
-  SemanticColumn,
-  SemanticDatabaseSchema,
-  SemanticFact,
-  SemanticValueDomain,
-  TableIdentity,
-} from "@uncutsql/core";
+  TypeScriptApplicationSchema,
+  TypeScriptColumn,
+  TypeScriptNamedType,
+  TypeScriptTable,
+} from "@uncutsql/typescript";
+
+import { readOf } from "./profile.ts";
 
 /**
  * What a column holds, as the graph reads and writes it. It decides the TypeScript type of the
@@ -86,6 +86,8 @@ export interface GraphTable {
 /** The dialects the graph compiles for. */
 export type SqlDialect = "postgresql" | "sqlite";
 
+export const sqlDialects: readonly SqlDialect[] = ["postgresql", "sqlite"];
+
 /** The schema the graph grammar checks and compiles against. Keys are SQL names. */
 export interface GraphSchema {
   /** The dialect whose SQL the schema is replayed from. */
@@ -126,21 +128,46 @@ const safeBounds = (minimum: string | undefined, maximum: string | undefined): b
   BigInt(minimum) >= BigInt(Number.MIN_SAFE_INTEGER) &&
   BigInt(maximum) <= BigInt(Number.MAX_SAFE_INTEGER);
 
-const columnOf = (column: SemanticColumn): GraphColumn => {
-  // Unknown facts are read the cautious way: a column may be NULL, may have to be written, may
-  // be written. The database stays the judge of what is left unknown.
-  const allowed = known(column.insert.allowed) ?? true;
-  const omission = known(column.insert.omission) ?? "required";
-  const domain = known(column.type.declared);
-  return {
-    insert: allowed ? (omission === "allowed" ? "optional" : "required") : "forbidden",
-    nullable: known(column.readNullable) ?? true,
-    type: typeOfDomain(domain),
-    update: known(column.update.allowed) ?? true,
+/**
+ * A column of the contract, as the graph reads and writes it: its writes and nullability from the
+ * mapper's decisions, its type from its declared domain (ADR 0059), its read representation from
+ * the mapper's `select` when the graph applies the profile.
+ */
+const columnOf = (
+  table: string,
+  column: TypeScriptColumn,
+  named: ReadonlyMap<string, TypeScriptNamedType> | undefined,
+  diagnostics: GraphSchemaDiagnostic[],
+): GraphColumn => {
+  const domain = known(column.database.declared);
+  const atoms = column.select.kind === "union" ? column.select.members : [column.select];
+  const type = typeOfDomain(domain);
+  const base: GraphColumn = {
+    insert: column.insert.allowed
+      ? column.insert.omission === "allowed"
+        ? "optional"
+        : "required"
+      : "forbidden",
+    nullable: atoms.some((atom) => atom.kind === "null"),
+    type,
+    update: column.update.allowed,
     ...(domain?.kind === "integer" && !safeBounds(domain.minimum, domain.maximum)
       ? { wide: true as const }
       : {}),
   };
+  // A json value is the parsed JSON: no representation applies to it.
+  if (named === undefined || type === "json") {
+    return base;
+  }
+  const read = readOf(column.select, named);
+  if (typeof read === "string") {
+    diagnostics.push({
+      message: `${table}.${column.propertyName}: the profile gives ${read}, which the graph cannot decode; it reads the column as the JSON value`,
+      severity: "warning",
+    });
+    return base;
+  }
+  return read === undefined ? base : { ...base, read };
 };
 
 const groupBy = <T>(items: readonly T[], keyOf: (item: T) => string): Map<string, T[]> => {
@@ -162,30 +189,6 @@ const stripKey = (name: string): string | undefined => {
   return match?.[1];
 };
 
-/** The names of the foreign key constraints, by their local column keys, from the structural model. */
-const constraintNames = (table: DatabaseTable): Map<string, string> => {
-  const keyOf = (name: string) =>
-    table.columns.find((column) => column.name === name)?.key ??
-    table.columns.find((column) => column.name.toLowerCase() === name.toLowerCase())?.key ??
-    name;
-  const names = new Map<string, string>();
-  for (const constraint of table.constraints) {
-    const { columns, name } = constraint.properties;
-    if (constraint.kind === "ForeignKey" && typeof name === "string" && Array.isArray(columns)) {
-      names.set(JSON.stringify(columns.map((column) => keyOf(String(column)))), name);
-    }
-  }
-  for (const column of table.columns) {
-    for (const constraint of column.constraints) {
-      const { name } = constraint.properties;
-      if (constraint.kind === "References" && typeof name === "string") {
-        names.set(JSON.stringify([column.key]), name);
-      }
-    }
-  }
-  return names;
-};
-
 interface PendingRelation {
   /** For a reverse side, the name of the forward side of the same foreign key. */
   readonly forward?: string;
@@ -196,21 +199,32 @@ interface PendingRelation {
 }
 
 /**
- * The graph schema of a database: its columns and keys from the semantic model, and a relation
- * for each side of each foreign key. The side that holds the key is named after the constraint
- * (`CONSTRAINT author FOREIGN KEY (user_id) ...` gives `author`), or after its column without its
- * `_id` suffix; the other side is named after the table that holds the key. A table is named by
- * its SQL name, or by its namespace and its name (`audit.users`) when several namespaces hold that
- * name. Views and unresolved relations are left out with a warning.
+ * The graph schema of an application contract (`@uncutsql/typescript`, version 4): its columns,
+ * keys and foreign keys, and the representations the mapper decided when `reads` is set. A
+ * relation for each side of each foreign key: the side that holds the key is named after the
+ * constraint (`CONSTRAINT author FOREIGN KEY (user_id) ...` gives `author`), or after its column
+ * without its `_id` suffix; the other side is named after the table that holds the key. A table is
+ * named by its SQL name, or by its namespace and its name (`audit.users`) when several namespaces
+ * hold that name. Views and unresolved relations are left out with a warning.
  */
 export const graphSchemaOf = (
-  dialect: SqlDialect,
-  structural: DatabaseSchema,
-  semantic: SemanticDatabaseSchema,
-): { readonly diagnostics: readonly GraphSchemaDiagnostic[]; readonly schema: GraphSchema } => {
+  contract: TypeScriptApplicationSchema,
+  options: { readonly reads: boolean },
+):
+  | { readonly diagnostics: readonly GraphSchemaDiagnostic[]; readonly schema: GraphSchema }
+  | GraphSchemaError => {
+  const dialect = sqlDialects.find((known) => known === contract.dialect);
+  if (dialect === undefined) {
+    return new GraphSchemaError({
+      message: `the graph compiles for ${sqlDialects.join(" and ")}, not for '${contract.dialect}'`,
+    });
+  }
   const diagnostics: GraphSchemaDiagnostic[] = [];
-  const resolved = semantic.relations.flatMap((relation) => {
-    if (relation.status !== "resolved" || relation.kind !== "table") {
+  const named = options.reads
+    ? new Map(contract.namedTypes.map((type) => [type.id, type]))
+    : undefined;
+  const resolved = contract.relations.flatMap((relation): TypeScriptTable[] => {
+    if (relation.status !== "mapped") {
       diagnostics.push({
         message: `'${relation.name}' is left out: only resolved tables are part of the graph`,
         severity: "warning",
@@ -220,11 +234,11 @@ export const graphSchemaOf = (
     return [relation];
   });
   // A name several namespaces hold is qualified by each one's namespace.
-  const shared = groupBy(resolved, (relation) => relation.name);
-  const graphName = (relation: (typeof resolved)[number]) =>
-    (shared.get(relation.name)?.length ?? 0) > 1 && relation.identity.schema !== undefined
-      ? `${relation.identity.schema}.${relation.name}`
-      : relation.name;
+  const shared = groupBy(resolved, (relation) => relation.propertyName);
+  const graphName = (relation: TypeScriptTable) =>
+    (shared.get(relation.propertyName)?.length ?? 0) > 1 && relation.identity.schema !== undefined
+      ? `${relation.identity.schema}.${relation.propertyName}`
+      : relation.propertyName;
   const nameOfIdentity = (identity: TableIdentity) => {
     const found = resolved.find((relation) => sameTable(relation.identity, identity));
     return found === undefined ? undefined : graphName(found);
@@ -251,51 +265,31 @@ export const graphSchemaOf = (
       });
       continue;
     }
-    const nameOfKey = (key: string) =>
-      relation.columns.find((column) => column.identity.key === key)?.name ?? key;
     const columns = Object.fromEntries(
-      relation.columns.map((column) => [column.name, columnOf(column)]),
+      relation.columns.map((column) => [
+        column.propertyName,
+        columnOf(tableName, column, named, diagnostics),
+      ]),
     );
-    const keys = [...relation.keys]
-      .sort((a, b) => (a.kind === b.kind ? 0 : a.kind === "primary" ? -1 : 1))
-      .map((key) => key.columns.map(nameOfKey));
+    const keys = relation.keys.map((key) => [...key.columns]);
     tables[tableName] = {
       columns,
       keys,
-      ...(tableName === relation.name ? {} : { name: relation.name }),
+      ...(tableName === relation.propertyName ? {} : { name: relation.propertyName }),
       relations: {},
       ...(relation.identity.schema === undefined ? {} : { schema: relation.identity.schema }),
     };
 
-    const table = structural.tables.find((candidate) =>
-      sameTable(candidate.identity, relation.identity),
-    );
-    const names = table === undefined ? new Map<string, string>() : constraintNames(table);
-
     for (const foreignKey of relation.foreignKeys) {
-      if (foreignKey.target.status !== "resolved") {
-        diagnostics.push({
-          message: `a foreign key of '${tableName}' references '${foreignKey.target.name}', which is not resolved: its relations are left out`,
-          severity: "warning",
-        });
-        continue;
-      }
       const targetName = nameOfIdentity(foreignKey.target.table);
-      const target = resolved.find((candidate) =>
-        sameTable(candidate.identity, foreignKey.target.table),
-      );
-      if (targetName === undefined || target === undefined) {
+      if (targetName === undefined) {
         continue;
       }
-      const local = foreignKey.columns.map(nameOfKey);
-      const remote = foreignKey.target.columns.map(
-        (key) => target.columns.find((column) => column.identity.key === key)?.name ?? key,
-      );
+      const local = foreignKey.columns;
+      const remote = foreignKey.target.columns;
       const nullable = local.some((name) => columns[name]?.nullable !== false);
       const forward =
-        names.get(JSON.stringify(foreignKey.columns)) ??
-        (local.length === 1 ? stripKey(local[0]!) : undefined) ??
-        targetName;
+        foreignKey.name ?? (local.length === 1 ? stripKey(local[0]!) : undefined) ?? targetName;
       pending.push({
         name: forward,
         origin: `${tableName}(${local.join(", ")})`,
@@ -315,7 +309,7 @@ export const graphSchemaOf = (
       );
       pending.push({
         forward,
-        name: relation.name,
+        name: relation.propertyName,
         origin: `${tableName}(${local.join(", ")})`,
         relation: {
           cardinality: unique ? "one" : "many",

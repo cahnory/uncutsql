@@ -1,23 +1,15 @@
-// The representations of a @uncutsql/typescript profile, applied to the graph schema: the profile
-// says which JavaScript value each column is read and written as, the graph decodes and encodes it
-// (it is the driver here, so it gives the kinds the mapper leaves without a default a default).
-import { Effect } from "effect";
+// The representations of a @uncutsql/typescript profile, as the graph reads them: the mapper says
+// which JavaScript value each column is read and written as, the graph decodes and encodes it.
+import type { TypeScriptNamedType, TypeScriptValueType } from "@uncutsql/typescript";
 
-import type { SemanticDatabaseSchema } from "@uncutsql/core";
-import type {
-  TypeScriptMapperOptions,
-  TypeScriptNamedType,
-  TypeScriptValueType,
-} from "@uncutsql/typescript";
-
-import type { GraphRead, GraphSchema, GraphSchemaDiagnostic } from "./schema.ts";
-import { GraphSchemaError } from "./schema.ts";
+import type { GraphRead } from "./schema.ts";
 
 /**
- * What the graph decodes when the profile says nothing: the JSON value as it comes. A profile can
- * still choose another representation for each kind (a timestamp as `Date`, an integer as `bigint`).
+ * What `graphSchemaFromSql` gives the kinds the mapper leaves without a default: the JSON value as it
+ * comes (the graph is the driver there). A profile can still choose another representation for each
+ * kind (a timestamp as `Date`, an integer as `bigint`). In codegen, the project's mapper decides.
  */
-const graphDefaults = {
+export const graphDefaults = {
   boolean: { value: "boolean" },
   date: { value: "string" },
   decimal: { value: "string" },
@@ -30,7 +22,7 @@ const graphDefaults = {
 type Atom = Exclude<TypeScriptValueType, { readonly kind: "union" }>;
 
 /** The read representation of a mapped value, or why the graph cannot give it. */
-const readOf = (
+export const readOf = (
   value: TypeScriptValueType,
   named: ReadonlyMap<string, TypeScriptNamedType>,
 ): GraphRead | string | undefined => {
@@ -72,59 +64,3 @@ const readOf = (
       return `a ${atom.kind} type`;
   }
 };
-
-/** The schema with each column's read representation from the profile. */
-export const applyProfile = (
-  schema: GraphSchema,
-  semantic: SemanticDatabaseSchema,
-  options: TypeScriptMapperOptions,
-): Effect.Effect<
-  { readonly diagnostics: readonly GraphSchemaDiagnostic[]; readonly schema: GraphSchema },
-  GraphSchemaError
-> =>
-  Effect.gen(function* () {
-    const { mapper } = yield* Effect.promise(() => import("@uncutsql/typescript"));
-    const withDefaults: TypeScriptMapperOptions = {
-      ...options,
-      types: { ...options.types, byKind: { ...graphDefaults, ...options.types?.byKind } },
-    };
-    const mapped = yield* mapper
-      .map(semantic, withDefaults)
-      .pipe(
-        Effect.mapError(
-          (cause) => new GraphSchemaError({ message: `the TypeScript profile: ${cause.message}` }),
-        ),
-      );
-    const named = new Map(mapped.schema.namedTypes.map((type) => [type.id, type]));
-    const diagnostics: GraphSchemaDiagnostic[] = [];
-    const tables = Object.fromEntries(
-      Object.entries(schema.tables).map(([name, table]) => {
-        const relation = mapped.schema.relations.find(
-          (candidate) => candidate.status === "mapped" && candidate.propertyName === name,
-        );
-        const columns = Object.fromEntries(
-          Object.entries(table.columns).map(([columnName, column]) => {
-            const mappedColumn =
-              relation?.status === "mapped"
-                ? relation.columns.find((candidate) => candidate.propertyName === columnName)
-                : undefined;
-            // A json value is the parsed JSON: no representation applies to it.
-            if (mappedColumn === undefined || column.type === "json") {
-              return [columnName, column];
-            }
-            const read = readOf(mappedColumn.select, named);
-            if (typeof read === "string") {
-              diagnostics.push({
-                message: `${name}.${columnName}: the profile gives ${read}, which the graph cannot decode; it reads the column as the JSON value`,
-                severity: "warning",
-              });
-              return [columnName, column];
-            }
-            return [columnName, read === undefined ? column : { ...column, read }];
-          }),
-        );
-        return [name, { ...table, columns }];
-      }),
-    );
-    return { diagnostics, schema: { dialect: schema.dialect, tables } };
-  });

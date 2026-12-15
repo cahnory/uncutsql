@@ -9,15 +9,8 @@ import { Effect, Result } from "effect";
 
 import { dialect as sqlite } from "@uncutsql/sqlite";
 
-import {
-  checkMutation,
-  checkQuery,
-  graphSchemaFromSql,
-  renderGraphSchemaModule,
-  runMutation,
-  runQuery,
-  sqliteExecutor,
-} from "../src/index.ts";
+import { graphSchemaFromSql, renderGraphSchemaModule } from "../src/codegen.ts";
+import { checkMutation, checkQuery, runMutation, runQuery, sqliteExecutor } from "../src/index.ts";
 import { sqliteSql } from "./fixtures.ts";
 import { seedSql } from "./scenarios.ts";
 

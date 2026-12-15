@@ -14,7 +14,6 @@ export type {
   ResultOf,
   TargetsOf,
 } from "./database.ts";
-export { renderGraphSchemaModule } from "./schema-module.ts";
 export {
   advisoryLock,
   checkParams,
@@ -45,8 +44,6 @@ export type {
   SqliteTransaction,
   TransactionOptions,
 } from "./execute.ts";
-export { graphSchemaFromSql } from "./from-sql.ts";
-export type { GraphSchemaOptions } from "./from-sql.ts";
 export { GraphSchemaError, graphSchemaOf } from "./schema.ts";
 export type {
   GraphColumn,

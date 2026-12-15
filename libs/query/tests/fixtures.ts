@@ -3,7 +3,7 @@ import { Effect } from "effect";
 import { dialect as postgresql } from "@uncutsql/postgresql";
 import { dialect as sqlite } from "@uncutsql/sqlite";
 
-import { graphSchemaFromSql } from "../src/index.ts";
+import { graphSchemaFromSql } from "../src/codegen.ts";
 import type { GraphSchema } from "../src/index.ts";
 
 /** The example schema, as each dialect writes it. Relations are named by their constraints. */

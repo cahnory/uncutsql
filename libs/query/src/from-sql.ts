@@ -1,12 +1,14 @@
-// The graph schema of a SQL script: replayed by a dialect, then given a profile's representations.
+// The graph schema of a SQL script: replayed by a dialect, read through the TypeScript mapper.
 import { Effect } from "effect";
 
 import type { Dialect } from "@uncutsql/core";
+import { mapper } from "@uncutsql/typescript";
 import type { TypeScriptMapperOptions } from "@uncutsql/typescript";
 
-import { applyProfile } from "./profile.ts";
+import { graphDefaults } from "./profile.ts";
 import { GraphSchemaError, graphSchemaOf } from "./schema.ts";
-import type { GraphSchema, GraphSchemaDiagnostic, SqlDialect } from "./schema.ts";
+import { sqlDialects } from "./schema.ts";
+import type { GraphSchema, GraphSchemaDiagnostic } from "./schema.ts";
 
 export interface GraphSchemaOptions {
   /**
@@ -15,8 +17,6 @@ export interface GraphSchemaOptions {
    */
   readonly typescript?: TypeScriptMapperOptions;
 }
-
-const sqlDialects: readonly SqlDialect[] = ["postgresql", "sqlite"];
 
 /**
  * The graph schema of a SQL script, replayed by a dialect: a schema file, or migrations
@@ -41,21 +41,29 @@ export const graphSchemaFromSql = <Ast, E extends Error, R, SE extends Error, SR
         message: "the dialect does not resolve semantic facts: the graph needs them",
       });
     }
-    const name = sqlDialects.find((known) => known === dialect.name);
-    if (name === undefined) {
+    if (!sqlDialects.some((known) => known === dialect.name)) {
       return yield* new GraphSchemaError({
         message: `the graph compiles for ${sqlDialects.join(" and ")}, not for '${dialect.name}'`,
       });
     }
     const structural = yield* dialect.toDatabaseSchema(yield* dialect.parse(sql));
     const semantic = yield* resolve(structural);
-    const graph = graphSchemaOf(name, structural, semantic.schema);
-    if (options.typescript === undefined) {
-      return graph;
+    // The graph reads the facts through the TypeScript mapper, as codegen does (ADR 0059). Without
+    // a profile, no brand and no representation: the values as JSON gives them.
+    const profile = options.typescript ?? { branding: false };
+    const mapped = yield* mapper
+      .map(semantic.schema, {
+        ...profile,
+        types: { ...profile.types, byKind: { ...graphDefaults, ...profile.types?.byKind } },
+      })
+      .pipe(
+        Effect.mapError(
+          (cause) => new GraphSchemaError({ message: `the TypeScript mapping: ${cause.message}` }),
+        ),
+      );
+    const graph = graphSchemaOf(mapped.schema, { reads: options.typescript !== undefined });
+    if (graph instanceof GraphSchemaError) {
+      return yield* graph;
     }
-    const profiled = yield* applyProfile(graph.schema, semantic.schema, options.typescript);
-    return {
-      diagnostics: [...graph.diagnostics, ...profiled.diagnostics],
-      schema: profiled.schema,
-    };
+    return graph;
   });

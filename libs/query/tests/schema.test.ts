@@ -6,7 +6,7 @@ import { Effect, Result } from "effect";
 
 import { dialect as sqlite } from "@uncutsql/sqlite";
 
-import { graphSchemaFromSql, renderGraphSchemaModule } from "../src/index.ts";
+import { graphSchemaFromSql, renderGraphSchemaModule } from "../src/codegen.ts";
 import { catalogSql } from "./catalog.ts";
 import { graphOf, postgresqlSql, sqliteSql } from "./fixtures.ts";
 
