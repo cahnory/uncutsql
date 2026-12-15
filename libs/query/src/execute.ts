@@ -965,46 +965,44 @@ const unbound = (
   return undefined;
 };
 
-const runStatement = (
-  { checked, executor, fills, params }: Execution,
-  statement: Statement & { readonly name?: string },
-) => {
-  const problem = unbound(statement.slots, params, checked.params);
-  return problem === undefined
-    ? executor.all(
-        statement.sql,
-        bind(executor.dialect, statement.slots, params, checked.params, fills),
-        statement.name === undefined ? undefined : { name: statement.name },
-      )
-    : Effect.fail(
-        new GraphExecutionError({
-          cause: undefined,
-          message: `uncutsql bug: ${problem}`,
-          sql: statement.sql,
-        }),
-      );
-};
+/**
+ * Sends a statement with its slots bound, or refuses one whose param slot cannot be bound (see
+ * unbound): `send` is the executor's `all` or `run`.
+ */
+const sending =
+  <A>(
+    send: (
+      executor: GraphExecutor,
+    ) => (
+      sql: string,
+      values: readonly unknown[],
+      options?: StatementOptions,
+    ) => Effect.Effect<A, GraphExecutionError>,
+  ) =>
+  (
+    { checked, executor, fills, params }: Execution,
+    statement: Statement & { readonly name?: string },
+  ): Effect.Effect<A, GraphExecutionError> => {
+    const problem = unbound(statement.slots, params, checked.params);
+    return problem === undefined
+      ? send(executor)(
+          statement.sql,
+          bind(executor.dialect, statement.slots, params, checked.params, fills),
+          statement.name === undefined ? undefined : { name: statement.name },
+        )
+      : Effect.fail(
+          new GraphExecutionError({
+            cause: undefined,
+            message: `uncutsql bug: ${problem}`,
+            sql: statement.sql,
+          }),
+        );
+  };
+
+const runStatement = sending((executor) => executor.all);
 
 /** Runs a statement whose rows are not read: the number of rows it changed. */
-const countStatement = (
-  { checked, executor, fills, params }: Execution,
-  statement: Statement & { readonly name?: string },
-) => {
-  const problem = unbound(statement.slots, params, checked.params);
-  return problem === undefined
-    ? executor.run(
-        statement.sql,
-        bind(executor.dialect, statement.slots, params, checked.params, fills),
-        statement.name === undefined ? undefined : { name: statement.name },
-      )
-    : Effect.fail(
-        new GraphExecutionError({
-          cause: undefined,
-          message: `uncutsql bug: ${problem}`,
-          sql: statement.sql,
-        }),
-      );
-};
+const countStatement = sending((executor) => executor.run);
 
 /**
  * The name of a definition's statement: a hash of its text (FNV-1a, two seeds), so one text has
@@ -2347,7 +2345,7 @@ const writeLast = (
     const table = checked.schema.tables[tableName]!;
     const key = table.keys[0]!;
     const target = quote(table.name ?? tableName);
-    const size = Math.max(1, Math.min(1000, Math.floor(MAX_SLOTS / 2 / key.length)));
+    const size = chunkSize(key.length);
     for (let start = 0; start < rows.length; start += size) {
       const chunk = rows.slice(start, start + size);
       const c = new Compiler(checker, executor.dialect, checked.params, checked.targets);
@@ -2355,19 +2353,31 @@ const writeLast = (
       const columns = Object.entries(set).map(
         ([name, expr]) => `${quote(name)} = ${c.expr(expr, scope, env)}`,
       );
-      const value = (row: Row, name: string) => c.slot({ kind: "value", value: row[name] ?? null });
-      const match =
-        key.length === 1
-          ? `${quote(key[0]!)} IN (${chunk.map((row) => value(row, key[0]!)).join(", ")})`
-          : `(${key.map(quote).join(", ")}) IN (${chunk
-              .map((row) => `(${key.map((name) => value(row, name)).join(", ")})`)
-              .join(", ")})`;
+      const match = valuesIn(c, key.map(quote), chunk, key);
       yield* countStatement(
         execution,
         c.finish(`UPDATE ${c.table(tableName)} SET ${columns.join(", ")} WHERE ${match}`),
       );
     }
   });
+
+/** How many rows of `width` values one statement lists: the slots stay under the limit. */
+const chunkSize = (width: number) => Math.max(1, Math.min(1000, Math.floor(MAX_SLOTS / 2 / width)));
+
+/** `columns` among the values `names` of `rows`: `col IN (...)`, or `(a, b) IN ((...), ...)`. */
+const valuesIn = (
+  c: Compiler,
+  columns: readonly string[],
+  rows: readonly Row[],
+  names: readonly string[],
+) => {
+  const value = (row: Row, name: string) => c.slot({ kind: "value", value: row[name] ?? null });
+  return names.length === 1
+    ? `${columns[0]} IN (${rows.map((row) => value(row, names[0]!)).join(", ")})`
+    : `(${columns.join(", ")}) IN (${rows
+        .map((row) => `(${names.map((name) => value(row, name)).join(", ")})`)
+        .join(", ")})`;
+};
 
 /** The alias of the row a related row belongs to (`..`), and of the rows above it (`../..`, ...). */
 const ancestor = (level: number) => quote(level === 0 ? "~parent" : `~parent_${level}`);
@@ -2439,7 +2449,7 @@ const writeRelated = (
       levels.findLastIndex((_, index) => sql.includes(ancestor(index)));
     const columns = relation.on.map(([, remote]) => `${child}.${quote(remote)}`);
     // The statement's own placeholders (its set, its where) take part of the limit.
-    const size = Math.max(1, Math.min(1000, Math.floor(MAX_SLOTS / 2 / relation.on.length)));
+    const size = chunkSize(relation.on.length);
     const written: Row[] = [];
     let count = 0;
     for (let start = 0; start < rows.length; start += size) {
@@ -2457,14 +2467,12 @@ const writeRelated = (
           .join(" "),
         on: levels[0]!.on,
       });
-      const value = (row: Row, local: string) =>
-        c.slot({ kind: "value", value: row[local] ?? null });
-      const match =
-        relation.on.length === 1
-          ? `${columns[0]} IN (${chunk.map(({ row }) => value(row, relation.on[0]![0])).join(", ")})`
-          : `(${columns.join(", ")}) IN (${chunk
-              .map(({ row }) => `(${relation.on.map(([local]) => value(row, local)).join(", ")})`)
-              .join(", ")})`;
+      const match = valuesIn(
+        c,
+        columns,
+        chunk.map(({ row }) => row),
+        relation.on.map(([local]) => local),
+      );
       const statement = compile(c, {
         alias: child,
         match,

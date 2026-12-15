@@ -517,14 +517,27 @@ export class Compiler {
       }
       return "NULL";
     }
+    const { source, value } = this.walked(resolution, env);
+    return `(SELECT ${value ?? "NULL"}${from(source.items)}${where(source.conds)})`;
+  }
+
+  /**
+   * A path walked from its scope: the rows it goes through, and the value it ends on (a column,
+   * a selected field), or `undefined` when it ends on rows.
+   */
+  private walked(
+    resolution: Resolution,
+    env: Env,
+  ): { readonly source: Source; readonly value: string | undefined } {
     const source = this.walk(resolution, env);
+    const { end } = resolution;
     const value =
       end.kind === "column"
         ? `${source.alias}.${quote(end.name)}`
         : end.kind === "field"
           ? this.expr(end.expr, end.scope, source.env)
-          : "NULL";
-    return `(SELECT ${value}${from(source.items)}${where(source.conds)})`;
+          : undefined;
+    return { source, value };
   }
 
   /** An aggregate over the set an expression gives: rows (count) or values. */
@@ -563,15 +576,7 @@ export class Compiler {
     if (arg.kind !== "ref") {
       return `${call(this.ordered(this.expr(arg, scope, env), text))}`;
     }
-    const resolution = this.checker.resolve(arg.path, scope, []);
-    const source = this.walk(resolution, env);
-    const { end } = resolution;
-    const value =
-      end.kind === "column"
-        ? `${source.alias}.${quote(end.name)}`
-        : end.kind === "field"
-          ? this.expr(end.expr, end.scope, source.env)
-          : undefined;
+    const { source, value } = this.walked(this.checker.resolve(arg.path, scope, []), env);
     return wrap(
       `(SELECT ${call(value === undefined ? undefined : this.ordered(value, text))}${from(source.items)}${where(source.conds)})`,
     );
@@ -579,16 +584,8 @@ export class Compiler {
 
   /** The values a path gives across a `many` relation, as a subquery. */
   private values(path: string, scope: Scope, env: Env): string {
-    const resolution = this.checker.resolve(path, scope, []);
-    const source = this.walk(resolution, env);
-    const { end } = resolution;
-    const value =
-      end.kind === "column"
-        ? `${source.alias}.${quote(end.name)}`
-        : end.kind === "field"
-          ? this.expr(end.expr, end.scope, source.env)
-          : "NULL";
-    return `(SELECT ${value}${from(source.items)}${where(source.conds)})`;
+    const { source, value } = this.walked(this.checker.resolve(path, scope, []), env);
+    return `(SELECT ${value ?? "NULL"}${from(source.items)}${where(source.conds)})`;
   }
 
   /** `in`: a list of values, a list param, or the values of a path. */
@@ -762,15 +759,9 @@ export class Compiler {
    * does not). Rows without a key add the value itself.
    */
   private valuesJson(path: string, field: Expr, scope: Scope, env: Env): string {
-    const resolution = this.checker.resolve(path, scope, []);
-    const source = this.walk(resolution, env);
-    const { end } = resolution;
-    const value =
-      end.kind === "column"
-        ? `${source.alias}.${quote(end.name)}`
-        : end.kind === "field"
-          ? this.expr(end.expr, end.scope, source.env)
-          : "NULL";
+    const walked = this.walked(this.checker.resolve(path, scope, []), env);
+    const { source } = walked;
+    const value = walked.value ?? "NULL";
     const keyed = (source.rows ?? []).map(({ alias, table }) => ({
       alias,
       key: this.checker.schema.tables[table ?? ""]?.keys[0],
