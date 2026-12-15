@@ -6,6 +6,8 @@ out.
 
 - [The schema](schema.md): the graph of your SQL, how it is generated, and its model (tables,
   columns, keys, relations).
+- [The grammar](grammar.md): every key of a definition, object by object: values, paths, nodes,
+  operators, aggregates, mutations, rows and their relations.
 - [Reads](reads.md): nodes, paths, filters, order, pages, groups.
 - [Writes](writes.md): create, update, delete, writes through relations, what a mutation gives.
 - [Running definitions](running.md): `database`, `connect`, `connectEffect`, `run`, and the

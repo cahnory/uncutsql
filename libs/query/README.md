@@ -170,6 +170,7 @@ the same handle with Effects instead of Promises.
 
 ## Further
 
+- [The grammar](docs/grammar.md): every key of a definition, object by object.
 - [The documentation](docs/README.md): the schema and its model, reads, writes, running
   definitions, errors, transactions, executors, dialects and locks, in detail.
 - [DEVELOPMENT.md](DEVELOPMENT.md): the grammar, its rules, how it compiles, and what v1 leaves

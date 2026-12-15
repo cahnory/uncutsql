@@ -10,8 +10,8 @@ use:
   "schema": "./schema",
   "mappers": { "application": { "plugin": "@uncutsql/typescript" } },
   "generators": {
-    "db": {
-      "plugin": "@uncutsql/generator-kysely",
+    "schemas": {
+      "plugin": "@uncutsql/generator-zod",
       "mapper": "application",
       "output": "./generated"
     },
@@ -27,7 +27,8 @@ use:
 It writes `generated/graph-schema.ts` (`"options": { "fileName": "..." }` names it otherwise). The
 columns are read and written as the mapper decides, so the definitions of `@uncutsql/query` and the
 types of the other generators agree on what each column is: integers as `bigint`, timestamps as
-`Date`, branded keys, literal unions. The generator reads the database's facts the mapper passes
+`Date`, branded keys, literal unions. A key that the Zod schemas parse from a request is the key a
+query's params take. The generator reads the database's facts the mapper passes
 through ([ADR 0059](../../../docs/adr/0059-database-facts-in-the-application-contract.md)): keys,
 foreign keys, each column's declared domain, the dialect (SQLite or PostgreSQL).
 
