@@ -7,23 +7,19 @@ import { test } from "node:test";
 
 import { Effect, Result } from "effect";
 
-import { graphSchemaFromSql, renderGraphSchemaModule } from "@uncutsql/generator-query";
-import { dialect as sqlite } from "@uncutsql/sqlite";
-
 import { checkMutation, checkQuery } from "../src/define.ts";
 import { runMutation, runQuery } from "../src/execute.ts";
 import { sqliteExecutor } from "../src/index.ts";
-import { sqliteSql } from "./fixtures.ts";
+import { derivedOf, moduleOf, sqliteSql } from "./fixtures.ts";
 import { seedSql } from "./scenarios.ts";
 
-const profiled = Effect.runSync(
-  graphSchemaFromSql(sqlite, sqliteSql, { typescript: { runtime: "bigint" } }),
-);
+const profile = { runtime: "bigint" } as const;
+const profiled = derivedOf("sqlite", sqliteSql, profile);
 
 test("the generated module of the profiled schema is up to date", () => {
   assert.equal(
     readFileSync(new URL("generated/schema-bigint.ts", import.meta.url), "utf8"),
-    renderGraphSchemaModule(profiled.schema, "../../src/index.ts"),
+    moduleOf("sqlite", sqliteSql, profile),
   );
 });
 

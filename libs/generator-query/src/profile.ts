@@ -50,10 +50,8 @@ export const readOf = (
       const definition = named.get(atom.id);
       return definition === undefined ? "an unknown named type" : readOf(definition.value, named);
     }
-    case "brand": {
-      const base = readOf(atom.base, named);
-      return typeof base === "object" ? { ...base, brand: atom.identity } : base;
-    }
+    case "brand":
+      return readOf(atom.base, named);
     case "primitive":
       return { as: atom.name };
     case "date":

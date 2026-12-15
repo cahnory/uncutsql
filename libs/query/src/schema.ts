@@ -20,13 +20,12 @@ export type GraphColumnType =
 
 /**
  * The JavaScript value a column is read and written as, from a @uncutsql/typescript profile.
- * Absent: the value as JSON gives it (`number`, `string`, `boolean`, ...).
+ * Absent: the value as JSON gives it (`number`, `string`, `boolean`, ...). Its TypeScript type is
+ * the one the generated module gives the column (see `~columns`).
  */
 export interface GraphRead {
   readonly as: "bigint" | "binary" | "boolean" | "date" | "number" | "string";
-  /** A brand identity: the value is `Brand<T, identity>` in the types. */
-  readonly brand?: string;
-  /** The only values the column holds (an enum), as a union of literals in the types. */
+  /** The only values the column holds (an enum): a value outside them is refused. */
   readonly literals?: readonly (number | string)[];
 }
 
@@ -79,6 +78,13 @@ export type SqlDialect = "postgresql" | "sqlite";
 
 /** The schema the graph grammar checks and compiles against. Keys are SQL names. */
 export interface GraphSchema {
+  /**
+   * The TypeScript type of each column read with a representation, by table and column: the
+   * types the project's mapper gives them (brands, literal unions, `bigint`, `Date`), without
+   * `null`. Carried by the type of the generated `schema` alone, never at runtime: the package
+   * takes the types as they are. A column without one is typed after its `type`.
+   */
+  readonly "~columns"?: { readonly [table: string]: { readonly [column: string]: unknown } };
   /** The dialect whose SQL the schema is replayed from. */
   readonly dialect: SqlDialect;
   readonly tables: { readonly [name: string]: GraphTable };

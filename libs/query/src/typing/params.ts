@@ -189,7 +189,7 @@ type CollectRow<DB extends GraphSchema, Row, T extends string, S extends Scope> 
         {
           nullable: Columns<DB, T>[K]["nullable"];
           scalar: ScalarOfColumn<Columns<DB, T>[K]["type"]>;
-          ts: ColumnTs<Columns<DB, T>[K]>;
+          ts: ColumnTs<DB, T, K>;
         }
       >
     : K extends StringKey<DB["tables"][T]["relations"]>
@@ -267,7 +267,7 @@ type CollectSet<DB extends GraphSchema, Set, T extends string, S extends Scope> 
         {
           nullable: Columns<DB, T>[K]["nullable"];
           scalar: ScalarOfColumn<Columns<DB, T>[K]["type"]>;
-          ts: ColumnTs<Columns<DB, T>[K]>;
+          ts: ColumnTs<DB, T, K>;
         }
       >
     : never;

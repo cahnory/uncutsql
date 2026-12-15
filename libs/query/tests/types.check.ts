@@ -1,12 +1,11 @@
 // Compile-only: the result and param types the types infer from literal definitions.
 import { Effect } from "effect";
 
-import type { Brand } from "@uncutsql/typescript";
-
 import { advisoryLock, connect, connectEffect, database, run } from "../src/index.ts";
 import type { GraphExecutor, ParamsOf, ResultOf } from "../src/index.ts";
 import { schema as catalogSchema } from "./generated/catalog.ts";
 import { schema as bigintSchema } from "./generated/schema-bigint.ts";
+import type { PostsId as PostId, UsersId as UserId } from "./generated/schema-bigint.ts";
 import { schema } from "./generated/schema.ts";
 
 type Equal<A, B> =
@@ -110,8 +109,6 @@ const post = profiled.query({
     where: { eq: ["id", { param: "id" }] },
   },
 });
-type UserId = Brand<bigint, '["column",null,"main",null,"users","id"]'>;
-type PostId = Brand<bigint, '["column",null,"main",null,"posts","id"]'>;
 assertType<
   Equal<
     ResultOf<typeof post>,

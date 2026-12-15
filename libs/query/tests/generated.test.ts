@@ -4,20 +4,19 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { renderGraphSchemaModule } from "@uncutsql/generator-query";
-
 import { catalogSql } from "./catalog.ts";
-import { graphOf, sqliteSql } from "./fixtures.ts";
+import { moduleOf, sqliteSql } from "./fixtures.ts";
 
 test("the generated schema module of the tests is up to date", () => {
-  const expected = renderGraphSchemaModule(graphOf("sqlite", sqliteSql), "../../src/index.ts");
-  assert.equal(readFileSync(new URL("generated/schema.ts", import.meta.url), "utf8"), expected);
+  assert.equal(
+    readFileSync(new URL("generated/schema.ts", import.meta.url), "utf8"),
+    moduleOf("sqlite", sqliteSql),
+  );
 });
 
 test("the generated catalog module of the tests is up to date", () => {
-  const expected = renderGraphSchemaModule(
-    graphOf("sqlite", catalogSql.sqlite),
-    "../../src/index.ts",
+  assert.equal(
+    readFileSync(new URL("generated/catalog.ts", import.meta.url), "utf8"),
+    moduleOf("sqlite", catalogSql.sqlite),
   );
-  assert.equal(readFileSync(new URL("generated/catalog.ts", import.meta.url), "utf8"), expected);
 });

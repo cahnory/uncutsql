@@ -5,8 +5,6 @@
 // and a trail argument would make every reference to an alias a new instantiation that retypes
 // its whole definition. The trail lives in a separate, syntactic cycle walk (`CyclePath`), which
 // only runs to name a cycle once a path fails; resolution is guarded by `CycleAt`.
-import type { Brand } from "@uncutsql/typescript";
-
 import type { GraphSchema } from "../schema.ts";
 
 // ---------------------------------------------------------------------------
@@ -69,27 +67,16 @@ type RealLiteral<V> = V extends number
     : false
   : false;
 
-/** The TypeScript type a profile gives a column (see GraphRead), `unknown` without one. */
-export type ColumnTs<C> = C extends { read: infer R } ? ReadTs<R> : unknown;
-
-type ReadBase<As> = As extends "bigint"
-  ? bigint
-  : As extends "binary"
-    ? Uint8Array
-    : As extends "boolean"
-      ? boolean
-      : As extends "date"
-        ? Date
-        : As extends "number"
-          ? number
-          : string;
-
-type ReadTs<R> = R extends { as: infer As }
-  ? (R extends { literals: readonly (infer L)[] } ? L : ReadBase<As>) extends infer Base
-    ? R extends { brand: infer B extends string }
-      ? Brand<Base, B>
-      : Base
-    : never
+/**
+ * The TypeScript type the generated module gives a column (see `~columns` in GraphSchema),
+ * `unknown` without one: the type of its scalar.
+ */
+export type ColumnTs<DB, T, C> = DB extends { "~columns"?: infer Columns }
+  ? T extends keyof NonNullable<Columns>
+    ? C extends keyof NonNullable<Columns>[T]
+      ? NonNullable<Columns>[T][C]
+      : unknown
+    : unknown
   : unknown;
 
 export type Rows<S extends Scope, M extends boolean, N extends boolean> = {
@@ -538,7 +525,7 @@ type WalkSchema<
               Or<Table["columns"][Name]["nullable"], Nullable>,
               Many,
               never,
-              ColumnTs<Table["columns"][Name]>,
+              ColumnTs<S["db"], S["table"], Name>,
               Table["columns"][Name]["type"] extends "decimal" | "real" ? true : false
             >
         : Fail<`'${P}': '${Name}' is a column, the path cannot go further`>

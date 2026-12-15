@@ -6,6 +6,7 @@ export type { GraphSchemaOptions } from "./from-sql.ts";
 export { renderGraphSchemaModule } from "./schema-module.ts";
 export { GraphSchemaError, graphSchemaOf } from "./schema.ts";
 export type {
+  DerivedGraphSchema,
   GraphColumn,
   GraphColumnType,
   GraphRead,
@@ -13,5 +14,6 @@ export type {
   GraphSchema,
   GraphSchemaDiagnostic,
   GraphTable,
+  GraphTypes,
   SqlDialect,
 } from "./graph.ts";

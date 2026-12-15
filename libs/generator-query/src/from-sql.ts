@@ -6,7 +6,7 @@ import { mapper } from "@uncutsql/typescript";
 import type { TypeScriptMapperOptions } from "@uncutsql/typescript";
 
 import { sqlDialects } from "./graph.ts";
-import type { GraphSchema, GraphSchemaDiagnostic } from "./graph.ts";
+import type { DerivedGraphSchema } from "./graph.ts";
 import { graphDefaults } from "./profile.ts";
 import { GraphSchemaError, graphSchemaOf } from "./schema.ts";
 
@@ -23,11 +23,6 @@ type SqlDialectOf<Ast, E extends Error, R, SE extends Error, SR> = Pick<
   "name" | "parse" | "resolveSemanticSchema" | "toDatabaseSchema"
 >;
 
-type Derived = {
-  readonly diagnostics: readonly GraphSchemaDiagnostic[];
-  readonly schema: GraphSchema;
-};
-
 /**
  * The graph schema of a SQL script, replayed by a dialect: a schema file, or migrations
  * concatenated in order. SQL stays the source of truth: nothing is declared beside it. The facts
@@ -37,7 +32,7 @@ export const graphSchemaFromSql = <Ast, E extends Error, R, SE extends Error, SR
   dialect: SqlDialectOf<Ast, E, R, SE, SR>,
   sql: string,
   options: GraphSchemaOptions = {},
-): Effect.Effect<Derived, E | GraphSchemaError | SE, R | SR> =>
+): Effect.Effect<DerivedGraphSchema, E | GraphSchemaError | SE, R | SR> =>
   Effect.gen(function* () {
     const resolve = dialect.resolveSemanticSchema;
     if (resolve === undefined) {

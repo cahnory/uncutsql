@@ -6,14 +6,16 @@ import type {
   TypeScriptColumn,
   TypeScriptNamedType,
   TypeScriptTable,
+  TypeScriptValueType,
 } from "@uncutsql/typescript";
 
 import type {
+  DerivedGraphSchema,
   GraphColumn,
   GraphColumnType,
   GraphRelation,
-  GraphSchema,
   GraphSchemaDiagnostic,
+  GraphTypes,
 } from "./graph.ts";
 import { sqlDialects } from "./graph.ts";
 import { readOf } from "./profile.ts";
@@ -88,6 +90,15 @@ const columnOf = (
   return read === undefined ? base : { ...base, read };
 };
 
+/** A value without its `null`: the graph says whether a column is nullable on its own. */
+const present = (value: TypeScriptValueType): TypeScriptValueType => {
+  if (value.kind !== "union") {
+    return value;
+  }
+  const [first, second, ...rest] = value.members.filter((member) => member.kind !== "null");
+  return second === undefined ? first! : { ...value, members: [first!, second, ...rest] };
+};
+
 const groupBy = <T>(items: readonly T[], keyOf: (item: T) => string): Map<string, T[]> => {
   const groups = new Map<string, T[]>();
   for (const item of items) {
@@ -123,14 +134,13 @@ interface PendingRelation {
  * constraint (`CONSTRAINT author FOREIGN KEY (user_id) ...` gives `author`), or after its column
  * without its `_id` suffix; the other side is named after the table that holds the key. A table is
  * named by its SQL name, or by its namespace and its name (`audit.users`) when several namespaces
- * hold that name. Views and unresolved relations are left out with a warning.
+ * hold that name. Views and unresolved relations are left out with a warning. With `reads`, the
+ * types of the columns read with a representation come with it (see GraphTypes).
  */
 export const graphSchemaOf = (
   contract: TypeScriptApplicationSchema,
   options: { readonly reads: boolean },
-):
-  | { readonly diagnostics: readonly GraphSchemaDiagnostic[]; readonly schema: GraphSchema }
-  | GraphSchemaError => {
+): DerivedGraphSchema | GraphSchemaError => {
   const dialect = sqlDialects.find((known) => known === contract.dialect);
   if (dialect === undefined) {
     return new GraphSchemaError({
@@ -173,6 +183,7 @@ export const graphSchemaOf = (
     }
   > = {};
   const pending: PendingRelation[] = [];
+  const typed: GraphTypes["columns"][number][] = [];
 
   for (const relation of resolved) {
     const tableName = graphName(relation);
@@ -189,6 +200,15 @@ export const graphSchemaOf = (
         columnOf(tableName, column, named, diagnostics),
       ]),
     );
+    for (const column of relation.columns) {
+      if (columns[column.propertyName]?.read !== undefined) {
+        typed.push({
+          column: column.propertyName,
+          table: tableName,
+          value: present(column.select),
+        });
+      }
+    }
     const keys = relation.keys.map((key) => [...key.columns]);
     tables[tableName] = {
       columns,
@@ -265,7 +285,11 @@ export const graphSchemaOf = (
     }
   }
 
-  return { diagnostics, schema: { dialect, tables } };
+  return {
+    diagnostics,
+    schema: { dialect, tables },
+    types: { brand: contract.brand, columns: typed, namedTypes: contract.namedTypes },
+  };
 };
 
 /** The dialect cannot give the semantic facts the graph schema is made of. */

@@ -36,9 +36,6 @@
     "test": "node ../../scripts/node-test.ts --test-global-setup=tests/global-setup.ts --test-reporter=../../scripts/test-reporter.ts tests/*.test.ts",
     "check:types": "tsc --noEmit -p tsconfig.json"
   },
-  "dependencies": {
-    "@uncutsql/typescript": "workspace:*"
-  },
   "devDependencies": {
     "@types/pg": "8.23.1",
     "@uncutsql/generator-query": "workspace:*",

@@ -23,7 +23,7 @@ const base = makeTypeScriptFileGenerator({
   defaultFileName: "graph-schema.ts",
   displayName: "query",
   name: "query",
-  render: (schema) => Result.map(graphOf(schema), (graph) => renderGraphSchemaModule(graph.schema)),
+  render: (schema) => Result.flatMap(graphOf(schema), (graph) => renderGraphSchemaModule(graph)),
 });
 
 /**

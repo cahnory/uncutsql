@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
 
 import { generator, graphSchemaFromSql, renderGraphSchemaModule } from "@uncutsql/generator-query";
 import type { GraphSchema } from "@uncutsql/query";
@@ -26,8 +26,10 @@ CREATE TABLE orders (
 
 const check = `
 import { database } from "@uncutsql/query";
+import type { ParamsOf } from "@uncutsql/query";
 
 import { schema } from "./graph-schema.ts";
+import type { AccountsId } from "./graph-schema.ts";
 
 const db = database(schema);
 export const orders = db.query({
@@ -40,6 +42,15 @@ export const orders = db.query({
 });
 // @ts-expect-error A column the table does not have.
 db.query({ a: { from: "accounts", select: { name: "name" } } });
+
+// The params take the mapper's types: the branded key, not a plain bigint.
+const byId = db.query({
+  a: { from: "accounts", select: { email: "email" }, where: { eq: ["id", { param: "id" }] } },
+});
+declare const id: AccountsId;
+export const params: ParamsOf<typeof byId> = { id };
+// @ts-expect-error A plain bigint is not an account key.
+export const plain: ParamsOf<typeof byId> = { id: 1n };
 `;
 
 test("the query generator writes the graph schema module graphSchemaFromSql derives", async (t) => {
@@ -57,7 +68,7 @@ test("the query generator writes the graph schema module graphSchemaFromSql deri
   const derived = await Effect.runPromise(
     graphSchemaFromSql(dialect, sql, { typescript: profile }),
   );
-  assert.equal(artifact.content, renderGraphSchemaModule(derived.schema));
+  assert.equal(artifact.content, Result.getOrThrow(renderGraphSchemaModule(derived)));
   // The generator describes the schema it writes without depending on @uncutsql/query: the schema
   // must still be the input the package takes.
   const input: GraphSchema = derived.schema;

@@ -6,6 +6,7 @@ import { Effect, Result } from "effect";
 import { dialect as sqlite } from "@uncutsql/sqlite";
 
 import { graphSchemaFromSql } from "../src/from-sql.ts";
+import { renderGraphSchemaModule } from "../src/schema-module.ts";
 import { derive, graphOf, postgresqlSql, sqliteSql } from "./fixtures.ts";
 
 for (const [dialect, sql] of [
@@ -123,10 +124,32 @@ test("a profile gives each column its representation", () => {
   const { posts } = profiled.schema.tables;
   assert.equal(posts?.columns["likes"]?.read?.as, "bigint");
   assert.equal(posts?.columns["content"]?.read?.as, "string");
-  // Keys are branded, and a foreign key shares the brand of the key it references.
-  const brand = posts?.columns["id"]?.read?.brand;
-  assert.ok(brand !== undefined);
-  assert.equal(profiled.schema.tables["comments"]?.columns["post_id"]?.read?.brand, brand);
+  // The types are the mapper's: keys are branded, and a foreign key shares the brand of the key
+  // it references; a nullable column's type leaves its null to the schema.
+  const typeOf = (table: string, column: string) =>
+    profiled.types.columns.find((typed) => typed.table === table && typed.column === column)?.value;
+  assert.deepEqual(typeOf("posts", "id"), typeOf("comments", "post_id"));
+  assert.deepEqual(typeOf("users", "nickname"), { kind: "primitive", name: "string" });
+  assert.deepEqual(profiled.types.brand, { kind: "string", name: "~uncutsql/brand" });
+});
+
+test("the module declares Brand, the mapper's types and the columns' types beside the schema", () => {
+  const module = Result.getOrThrow(
+    renderGraphSchemaModule(derive("sqlite", sqliteSql, { runtime: "bigint" })),
+  );
+  assert.match(
+    module,
+    /\nexport type Brand<Base, Identity extends string> = Base & \{ readonly "~uncutsql\/brand": Identity; \};\n/,
+  );
+  assert.match(module, /\n {2}readonly "posts": \{\n {4}readonly "id": PostsId;\n/);
+  assert.match(module, /\n {4}readonly "likes": bigint;\n/);
+  assert.match(
+    module,
+    /\nexport const schema: typeof graph & \{ readonly "~columns"\?: Columns \} = graph;\n$/,
+  );
+  // Without a profile, nothing is read with a representation: the schema alone.
+  const plain = Result.getOrThrow(renderGraphSchemaModule(derive("sqlite", sqliteSql)));
+  assert.doesNotMatch(plain, /Columns|Brand/);
 });
 
 test("a dialect the graph does not compile for is refused", () => {

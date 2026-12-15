@@ -28,7 +28,7 @@ const boundaries = {
   "postgresql-driver": ["conformance", "core", "postgresql"],
   // The consumer of the graph schema: it receives the schema the generator writes, never derives
   // it, so it never knows the generator, its mapper or a dialect beyond its tests.
-  query: ["typescript"],
+  query: [],
   sqlite: ["codec", "conformance", "core"],
   "sqlite-driver": ["conformance", "core", "sqlite"],
   typescript: ["core"],

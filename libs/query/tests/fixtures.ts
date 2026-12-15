@@ -1,6 +1,7 @@
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
 
-import { graphSchemaFromSql } from "@uncutsql/generator-query";
+import { graphSchemaFromSql, renderGraphSchemaModule } from "@uncutsql/generator-query";
+import type { GraphSchemaOptions } from "@uncutsql/generator-query";
 import { dialect as postgresql } from "@uncutsql/postgresql";
 import { dialect as sqlite } from "@uncutsql/sqlite";
 
@@ -60,7 +61,26 @@ CREATE TABLE comments (
  * the package only ever receives the schema the generator gives it.
  */
 export const graphOf = (dialect: "postgresql" | "sqlite", sql: string): GraphSchema =>
-  (dialect === "sqlite"
-    ? Effect.runSync(graphSchemaFromSql(sqlite, sql))
-    : Effect.runSync(graphSchemaFromSql(postgresql, sql))
-  ).schema;
+  derivedOf(dialect, sql).schema;
+
+/** The generator's derivation of `sql`: the schema, and the types of its columns with a profile. */
+export const derivedOf = (
+  dialect: "postgresql" | "sqlite",
+  sql: string,
+  typescript?: GraphSchemaOptions["typescript"],
+) => {
+  const options = typescript === undefined ? {} : { typescript };
+  return dialect === "sqlite"
+    ? Effect.runSync(graphSchemaFromSql(sqlite, sql, options))
+    : Effect.runSync(graphSchemaFromSql(postgresql, sql, options));
+};
+
+/** The module the generator writes for `sql`, importing the package from its sources. */
+export const moduleOf = (
+  dialect: "postgresql" | "sqlite",
+  sql: string,
+  typescript?: GraphSchemaOptions["typescript"],
+): string =>
+  Result.getOrThrow(
+    renderGraphSchemaModule(derivedOf(dialect, sql, typescript), "../../src/index.ts"),
+  );
