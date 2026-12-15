@@ -224,7 +224,8 @@ written); without `select`, every mutation gives the number of rows written.
 
 `onMissing: "fail"` (a node of the query's root, an update, a delete) takes the `null` out: no row
 fails the run with a `GraphMissingError`, after the statement, so a mutation's transaction rolls
-back with it. A list stays `Row[]` (a non-empty tuple type would cost instantiations for little).
+back with it. A list is typed non-empty, `[Row, ...Row[]]`: the run already guarantees it, and the
+type lets `rows[0]` be a row without a check.
 The name follows `onConflict` and `onLocked`: it says what happens when no row matches, and the
 `where` already says whether one row or several were expected, so no `"one"` / `"some"` count is
 needed. A value rather than a boolean: `connect` may take `{ create }` later (connectOrCreate).
@@ -508,11 +509,14 @@ for runs the same way.
 
 ## Left out of v1
 
-- Several steps in one mutation, a read that feeds a write (`INSERT ... SELECT`, `$step` targets).
+- Several steps in one mutation, a read that feeds a write (`INSERT ... SELECT`, `$step` targets,
+  a path through a relation or an aggregate in `set` or `values`).
 - `~old` in the `select` of an update (needs PostgreSQL 18 `RETURNING old.*`).
-- Nested updates and deletes, and an update that only creates rows (no column written): the
-  rows of an update's relations are created, never changed or removed (`connect`, `disconnect` and
-  `set` of other ORMs). Writing the foreign key does `connect` and `disconnect` of a `one` relation.
+- `connect` and `disconnect` of a `one` relation on the other side (1–1), and `connect` resolving
+  a row by another unique key than the foreign key's (see Grammar, connect and disconnect). A
+  `one` relation whose foreign key the row holds is connected by writing that key.
+- `connectOrCreate` (`connect` with a `{ create }` fallback): today an upsert with
+  `onConflict.set` writes the existing row to take it.
 - Views. Both dialects' semantic models leave them out (`status: "unsupported"`, no column facts):
   the graph needs their columns, types and nullability from the replayed SQL first, a change of
   the dialects that the other generators would see too. Read only once they come: no key, so no
