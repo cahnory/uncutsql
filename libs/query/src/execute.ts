@@ -97,13 +97,20 @@ export type Row = Readonly<Record<string, unknown>>;
  * under the same name every time, so a driver can prepare it once (PostgreSQL's named statements).
  */
 export interface StatementOptions {
-  /** Only the number of rows it changed is used: a driver may run it without reading rows. */
+  /**
+   * Only the number of rows it changed is used: a driver may run it without reading rows, and must
+   * give that number in `changes`.
+   */
   readonly changes?: boolean;
   readonly name?: string;
 }
 
 /** What a statement gave: its rows, and the number of rows it inserted, updated or deleted. */
 export interface Ran {
+  /**
+   * The rows it inserted, updated or deleted, when `changes: true` asked for it; read only then
+   * (`sqliteExecutor` gives the number of rows returned otherwise).
+   */
   readonly changes: number;
   readonly rows: readonly Row[];
 }
@@ -1505,7 +1512,12 @@ const limitedWhere = (
   const inner: Env = new Map([[read.id, { alias: LIMITED }]]);
   const columns = (alias: string) => key.map((name) => `${alias}.${quote(name)}`).join(", ");
   const kept = `SELECT ${columns(LIMITED)} FROM ${c.table(mutation.table)} AS ${LIMITED} WHERE ${c.expr(mutation.where!, read, inner)}${c.limited(mutation.orderBy ?? [], mutation.limit, read, inner)}`;
-  return key.length === 1 ? `${columns(target)} IN (${kept})` : `(${columns(target)}) IN (${kept})`;
+  // The where again outside: a concurrent transaction that took a kept row first changes it, and
+  // PostgreSQL checks the outer condition again on the row it waited for, not the subquery.
+  const outer = c.expr(mutation.where!, read, env);
+  return key.length === 1
+    ? `${outer} AND ${columns(target)} IN (${kept})`
+    : `${outer} AND (${columns(target)}) IN (${kept})`;
 };
 
 /** The placeholders a statement may hold: SQLite's default limit, under PostgreSQL's. */
@@ -1777,6 +1789,17 @@ const createRow = (
   });
 
 /**
+ * The values of a key and of the foreign key that refers to it, as one text that matches across
+ * their representations: an `int4` key and an `int8` foreign key come from pg as `1` and `"1"`.
+ */
+const linkText = (values: readonly unknown[]) =>
+  JSON.stringify(
+    values.map((value) =>
+      typeof value === "number" || typeof value === "bigint" ? String(value) : (value ?? null),
+    ),
+  );
+
+/**
  * What a mutation wrote through its relations, where its definition writes it: per relation, per
  * operation, the rows it wrote, or `{ count, set }` / `{ count, values }` for an operation that
  * writes through relations itself. Built with every operation at 0, then counted as they run.
@@ -1946,15 +1969,14 @@ const writeRelations = (
         bump(operations, "update", count);
         if (deeper) {
           // Each updated row reads the row it belongs to, and the rows above that one.
-          const locals = relation.on.map(([local]) => local);
-          const parents = new Map(rows.map((written) => [keyText(written.row, locals), written]));
+          const parents = new Map(
+            rows.map((written) => [
+              linkText(relation.on.map(([local]) => written.row[local])),
+              written,
+            ]),
+          );
           const below = updated.flatMap((row): WrittenRow[] => {
-            const parent = parents.get(
-              keyText(
-                Object.fromEntries(relation.on.map(([local, remote]) => [local, row[remote]])),
-                locals,
-              ),
-            );
+            const parent = parents.get(linkText(relation.on.map(([, remote]) => row[remote])));
             return parent === undefined
               ? []
               : [{ env: new Map(parent.env).set(scope.id, { row: parent.row }), row }];

@@ -312,13 +312,32 @@ type ValidateNestedUpdate<
       [P in keyof U]: P extends "set"
         ? WritesNothing<U[P]> extends true
           ? "✗ an update writes at least one column or relation"
-          : ValidateUpdateSet<DB, U[P], R["table"], RelatedScope<DB, S, K, R["table"], "set">>
+          : MovedKey<
+              ValidateUpdateSet<DB, U[P], R["table"], RelatedScope<DB, S, K, R["table"], "set">>,
+              U[P],
+              K,
+              R
+            >
         : P extends "where"
           ? Validate<U[P], RelatedScope<DB, S, K, R["table"], "read">, "boolean", []>
           : `✗ update takes set and where, not '${P & string}'`;
     } & (U extends { set: unknown }
       ? unknown
       : { set: "✗ an update writes at least one column or relation" });
+
+/**
+ * The foreign key of related rows written beside writes through their own relations: they are
+ * matched to their row by that key, as written (see movedKey in check.ts).
+ */
+type MovedKey<V, Set, K extends string, R extends Relation> = true extends {
+  [P in keyof Set]: IsRelationWrite<Set[P]>;
+}[keyof Set]
+  ? {
+      [P in keyof V]: P extends R["on"][number][1]
+        ? `✗ '${P & string}' ties the rows of '${K}' to their row: an update that writes through their relations cannot write it (connect or disconnect them instead)`
+        : V[P];
+    }
+  : V;
 
 /** `delete: { where }` of a relation: the related rows it deletes. */
 type ValidateNestedDelete<

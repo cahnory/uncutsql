@@ -152,7 +152,11 @@ SQLite and PostgreSQL.
   same join; a correlated subquery runs the same on both databases, where `UPDATE ... FROM` and
   `DELETE ... USING` differ, and a `RETURNING *` beside a `FROM` would give the joined table's
   columns too. Their scope is `relatedScope`: its parent is the row, whose own parents stay, so
-  `../..` reads the row above it, and so on up to the updated row at the root. The statement joins
+  `../..` reads the row above it, and so on up to the updated row at the root. A related row's
+  foreign key cannot be written by an update that writes through the related rows' own relations:
+  they are matched to their row by that key, as written (`connect`/`disconnect` move them); the
+  match compares the values as text, so an `int4` key and an `int8` foreign key (pg: `1` and `"1"`)
+  match. The statement joins
   the rows above as far as the value or the where reads (`JOIN users AS "~parent_1" ON
   "~parent_1".id = "~parent".user_id`, `"~parent_2"`, ...), through the relations that reached
   each level (`Up`), only when it reads them. An updated related row writes through its own
@@ -177,8 +181,10 @@ SQLite and PostgreSQL.
   needed for that count, so the `SELECT` stays even when the where fixes a key. A related row that
   writes through its own relations only is read the same way.
 - **limit on updates and deletes.** `orderBy` and `limit` keep the first rows of the `where`:
-  `WHERE key IN (SELECT key FROM t AS "~limited" WHERE ... ORDER BY ... LIMIT n)`, a row value for
-  a key of several columns. PostgreSQL has no `UPDATE ... LIMIT`, SQLite only with a compile-time
+  `WHERE <where> AND key IN (SELECT key FROM t AS "~limited" WHERE <where> ORDER BY ... LIMIT
+  n)`, a row value for a key of several columns. The where again outside: PostgreSQL checks the
+  outer condition again on a row it waited for, not the subquery, so a concurrent transaction that
+  took a kept row first makes the second write nothing, rather than write it again. PostgreSQL has no `UPDATE ... LIMIT`, SQLite only with a compile-time
   option. The `orderBy` covers a key, as for `offset`: rows with equal sort keys would make the
   rows written depend on the database. `orderBy` without `limit` orders nothing and is refused.
 - **Counts per operation.** Without `select`, a mutation that writes through relations gives `{

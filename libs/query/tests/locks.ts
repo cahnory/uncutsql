@@ -208,5 +208,44 @@ export const locks = async (
     const failed = skew.filter((exit) => Exit.isFailure(exit));
     assert.equal(failed.length, 1);
     assert.deepEqual(contention(failed[0]!), { kind: "serialization" });
+
+    // Two transactions take the first row a limit keeps at once: the second finds it changed by
+    // the first, and writes nothing rather than write it again.
+    const take = checkMutation(schema, {
+      limit: 1,
+      orderBy: [{ asc: "id" }],
+      set: { likes: 100_000 },
+      update: "posts",
+      where: { lt: ["likes", 100_000] },
+    });
+    assert.deepEqual(take.issues, []);
+    const taken = await Effect.runPromise(
+      Effect.gen(function* () {
+        const held = yield* Deferred.make<void>();
+        const done = yield* Deferred.make<void>();
+        const first = a.transaction(
+          Effect.gen(function* () {
+            const count = yield* runMutation(a, take, {});
+            yield* Deferred.succeed(held, undefined);
+            yield* Deferred.await(done);
+            return count;
+          }),
+        );
+        const second = Effect.andThen(
+          Deferred.await(held),
+          b.transaction(runMutation(b, take, {})),
+        );
+        // The second waits for the row the first holds, then the first commits.
+        const release = Effect.andThen(
+          Deferred.await(held),
+          Effect.andThen(Effect.sleep("200 millis"), Deferred.succeed(done, undefined)),
+        );
+        const [one, other] = yield* Effect.all([first, second, release], {
+          concurrency: "unbounded",
+        });
+        return [one, other];
+      }),
+    );
+    assert.deepEqual(taken, [1, 0]);
   }
 };

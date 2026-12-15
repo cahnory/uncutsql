@@ -1607,10 +1607,6 @@ export class Checker {
   }
 
   /**
-   * A row being created: its own columns cannot be read in its values, its parent's can (`..`),
-   * which is the row created just before it.
-   */
-  /**
    * The rows of the relation `name` of the rows of `parent`, updated or deleted through it: `..`
    * reads the row they belong to, `../..` the one above it (their statement joins them).
    */
@@ -1626,6 +1622,10 @@ export class Checker {
     };
   }
 
+  /**
+   * A row being created: its own columns cannot be read in its values, its parent's can (`..`),
+   * which is the row created just before it.
+   */
   creatingScope(table: string, parent: Scope | null, id: string): Scope {
     const readable = (scope: Scope): Scope => {
       const { creating: _, ...rest } = scope;
@@ -1911,6 +1911,14 @@ export class Checker {
       const update = written.update;
       const updateAt: Location = [...at, name, "update"];
       const setScope = this.relatedScope(scope, name, relation.table, "set");
+      // Its rows are matched to the row they belong to by that key, as written.
+      if (Object.keys(update.children).length > 0) {
+        for (const [, remote] of relation.on) {
+          if (Object.hasOwn(update.set, remote)) {
+            this.issue([...updateAt, "set", remote], movedKey(remote, name));
+          }
+        }
+      }
       this.checkSet(
         update.set,
         update.children,
@@ -2178,6 +2186,10 @@ const updateRelation = (name: string, relation: GraphRelation) =>
   relation.foreignKey === "local"
     ? `'${name}' gives its key to the updated row: write its foreign key ${relation.on.map(([local]) => `'${local}'`).join(", ")}`
     : relationRows(name, relation);
+
+/** A foreign key written by an update of related rows that also writes through their relations. */
+const movedKey = (column: string, name: string) =>
+  `'${column}' ties the rows of '${name}' to their row: an update that writes through their relations cannot write it (connect or disconnect them instead)`;
 
 /** A `one` relation given a value: it takes its foreign key's columns, or the row to create. */
 const oneRelation = (name: string, relation: GraphRelation) =>

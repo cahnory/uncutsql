@@ -470,8 +470,8 @@ with a `pg` client. What runs outside its transaction waits for it to end, so it
 writes before the commit. `postgresqlPoolExecutor(pool)` takes a `pg` pool instead: each
 transaction holds a client of its own until it ends, and what runs outside it runs beside it on
 other clients. `graphExecutor(dialect, statement)` adapts any other driver as one connection: the
-statement gives `{ rows, changes }`, its rows and the number of rows it inserted, updated or
-deleted (`changes: true` in its options says only that number is used). It must return integers
+statement gives `{ rows, changes }`: its rows, and, when its options say `changes: true`, the
+number of rows it inserted, updated or deleted (only that number is used then). It must return integers
 exactly (a bigint, or a string, beyond 2^53), as `sqliteExecutor` and `pg` do.
 
 A definition is compiled the first time it runs on an executor of a dialect, not for each of its

@@ -951,6 +951,26 @@ export const mutationCases: readonly (readonly [
     ],
   ],
   [
+    {
+      set: {
+        nickname: { value: "n" },
+        posts: {
+          update: {
+            set: { comments: { create: [{ message: { value: "m" }, user_id: 1 }] }, user_id: 2 },
+          },
+        },
+      },
+      update: "users",
+      where: true,
+    },
+    [
+      [
+        "set.posts.update.set.user_id",
+        "✗ 'user_id' ties the rows of 'posts' to their row: an update that writes through their relations cannot write it (connect or disconnect them instead)",
+      ],
+    ],
+  ],
+  [
     { set: {}, update: "posts", where: true },
     [["set", "✗ an update writes at least one column or relation"]],
   ],
