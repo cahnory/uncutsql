@@ -212,9 +212,12 @@ Decisions that keep the types fast and correct:
   trail argument made every reference to an alias retype its whole definition (~1100
   instantiations per reference in the sketch, ~90 now). The trail lives in a syntactic cycle walk
   (`CyclePath`), which only runs to name a cycle once a path fails; resolution is guarded by
-  `CycleAt`, keyed by scope and alias. The guard is quadratic in the depth of an alias chain; a
-  linear one (the set of safe aliases computed once per definition) is the next step if long chains
-  show up.
+  `CycleAt`, keyed by scope and alias. The walk carries the aliases it already proved free of a
+  cycle (`Done<visited>`), so an alias read through several paths is walked once: twelve aliases
+  that each read every one before them cost 305k instantiations without it, 46k with it. A chain
+  stays quadratic (32 aliases: 121k), and its depth is bounded by TypeScript's (about 40 aliases
+  chained one after the other, 48 before the visited set). A set of safe aliases computed once per
+  definition would make it linear; nothing has needed it.
 - **Scalars, not TypeScript types, in the walk.** Values carry the checker's scalar (`string`,
   `number`, ...), so messages match; TypeScript types are only produced for results.
 - **Mutations are validated through a homomorphic mirror** (`[K in keyof M]`): a conditional or

@@ -266,14 +266,24 @@ export type Split<P extends string> = P extends `${infer Head}/${infer Rest}`
 // Cycle walk: alias references only, syntactically, with the trail.
 
 type Ok = { kind: "ok" };
+/**
+ * A walk that found no cycle, with the aliases it proved free of one (`AliasId`s): a later step of
+ * the same walk skips them. Without it, an alias read through several paths was walked once per
+ * path, and a select whose aliases each read several earlier ones cost exponentially.
+ */
+type Done<V extends string> = { kind: "ok"; visited: V };
+type VisitedOf<R> = [R] extends [Done<infer V extends string>] ? V : never;
 type CScope = { id: string; parent: unknown; root: unknown; select: unknown };
 type CRoot<S extends CScope> = S["root"] extends infer R extends CScope ? R : S;
-type Chain<P extends string, R> =
-  R extends Fail<infer Message, unknown> ? Fail<`'${P}' → ${Message}`> : R;
 
-type CyclePath<P extends string, S extends CScope, T extends string[]> = P extends `/${infer Rest}`
-  ? CycleWalk<P, Split<Rest>, CRoot<S>, T, false>
-  : CycleWalk<P, Split<P>, S, T, false>;
+type CyclePath<
+  P extends string,
+  S extends CScope,
+  T extends string[],
+  V extends string = never,
+> = P extends `/${infer Rest}`
+  ? CycleWalk<P, Split<Rest>, CRoot<S>, T, false, V>
+  : CycleWalk<P, Split<P>, S, T, false, V>;
 
 type CycleWalk<
   P extends string,
@@ -281,19 +291,20 @@ type CycleWalk<
   S extends CScope,
   T extends string[],
   Descended extends boolean,
+  V extends string,
 > = Segments extends [infer Head extends string, ...infer Rest extends string[]]
   ? Head extends "."
-    ? CycleWalk<P, Rest, S, T, Descended>
+    ? CycleWalk<P, Rest, S, T, Descended, V>
     : Head extends ".."
       ? Descended extends false
         ? S["parent"] extends infer Up extends CScope
-          ? CycleWalk<P, Rest, Up, T, false>
-          : Ok
-        : Ok
+          ? CycleWalk<P, Rest, Up, T, false, V>
+          : Done<V>
+        : Done<V>
       : Head extends `$${infer Alias}`
-        ? CycleAlias<P, Alias, Rest, S, T>
-        : Ok
-  : Ok;
+        ? CycleAlias<P, Alias, Rest, S, T, V>
+        : Done<V>
+  : Done<V>;
 
 type CycleAlias<
   P extends string,
@@ -301,39 +312,58 @@ type CycleAlias<
   Rest extends string[],
   S extends CScope,
   T extends string[],
+  V extends string,
 > =
   Alias extends StringKey<S["select"]>
     ? AliasId<S, Alias> extends T[number]
       ? Fail<`'${P}': cycle ${Join<[...T, AliasId<S, Alias>]>}`>
       : S["select"][Alias] extends infer Field
         ? Field extends { from: string }
-          ? Chain<
-              P,
-              CycleRows<Field, S, AliasId<S, Alias>, [...T, AliasId<S, Alias>]>
-            > extends infer R extends Fail<string, unknown>
-            ? R
-            : CycleWalk<
-                P,
-                Rest,
-                { id: AliasId<S, Alias>; parent: S; root: CRoot<S>; select: SelectOf<Field> },
-                T,
-                true
-              >
+          ? (
+              AliasId<S, Alias> extends V
+                ? Done<V>
+                : CycleRows<Field, S, AliasId<S, Alias>, [...T, AliasId<S, Alias>], V>
+            ) extends infer R
+            ? R extends Fail<infer Message, unknown>
+              ? Fail<`'${P}' → ${Message}`>
+              : CycleWalk<
+                  P,
+                  Rest,
+                  { id: AliasId<S, Alias>; parent: S; root: CRoot<S>; select: SelectOf<Field> },
+                  T,
+                  true,
+                  VisitedOf<R> | AliasId<S, Alias>
+                >
+            : never
           : Rest extends []
-            ? Chain<P, CycleExpr<Field, S, [...T, AliasId<S, Alias>]>>
-            : Ok
+            ? AliasId<S, Alias> extends V
+              ? Done<V>
+              : CycleExpr<Field, S, [...T, AliasId<S, Alias>], V> extends infer R
+                ? R extends Fail<infer Message, unknown>
+                  ? Fail<`'${P}' → ${Message}`>
+                  : Done<VisitedOf<R> | AliasId<S, Alias>>
+                : never
+            : Done<V>
         : never
-    : Ok;
+    : Done<V>;
 
 type CycleRows<
   X extends { from: string },
   S extends CScope,
   Id extends string,
   T extends string[],
+  V extends string,
 > =
-  CyclePath<X["from"], S, T> extends infer R extends Fail<string, unknown>
-    ? R
-    : CycleEach<Depends<X>, { id: Id; parent: S; root: CRoot<S>; select: SelectOf<X> }, T>;
+  CyclePath<X["from"], S, T, V> extends infer R
+    ? R extends Fail<string, unknown>
+      ? R
+      : CycleEach<
+          Depends<X>,
+          { id: Id; parent: S; root: CRoot<S>; select: SelectOf<X> },
+          T,
+          VisitedOf<R>
+        >
+    : never;
 
 /** What a node's rows depend on: its `where`, and its sort keys when it is cut. */
 type Depends<X> = [
@@ -349,30 +379,40 @@ type OrderExprs<O extends readonly unknown[]> = {
   [I in keyof O]: O[I] extends { asc: infer E } | { desc: infer E } ? E : never;
 };
 
-type CycleExpr<X, S extends CScope, T extends string[]> = X extends string
-  ? CyclePath<X, S, T>
+type CycleExpr<X, S extends CScope, T extends string[], V extends string> = X extends string
+  ? CyclePath<X, S, T, V>
   : X extends boolean | null | number | { value: unknown } | { param: unknown }
-    ? Ok
+    ? Done<V>
     : X extends { from: string }
-      ? CycleRows<X, S, `${S["id"]}/~inline`, T>
+      ? CycleRows<X, S, `${S["id"]}/~inline`, T, V>
       : X[keyof X] extends infer A
         ? A extends readonly unknown[]
-          ? CycleEach<A, S, T>
-          : CycleExpr<A, S, T>
+          ? CycleEach<A, S, T, V>
+          : CycleExpr<A, S, T, V>
         : never;
 
 type CycleEach<
   A extends readonly unknown[],
   S extends CScope,
   T extends string[],
+  V extends string,
 > = A extends readonly [infer Head, ...infer Rest]
-  ? CycleExpr<Head, S, T> extends infer R extends Fail<string, unknown>
-    ? R
-    : CycleEach<Rest, S, T>
-  : Ok;
+  ? CycleExpr<Head, S, T, V> extends infer R
+    ? R extends Fail<string, unknown>
+      ? R
+      : CycleEach<Rest, S, T, VisitedOf<R>>
+    : never
+  : Done<V>;
 
 /** Is this alias on a cycle, or does it lead to one? Keyed by scope and alias only. */
-type CycleAt<S extends Scope, Alias extends string> = CycleAlias<`$${Alias}`, Alias, [], S, []>;
+type CycleAt<S extends Scope, Alias extends string> = CycleAlias<
+  `$${Alias}`,
+  Alias,
+  [],
+  S,
+  [],
+  never
+>;
 
 // ---------------------------------------------------------------------------
 // Path walk

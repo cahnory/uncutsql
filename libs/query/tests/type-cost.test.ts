@@ -15,6 +15,27 @@ import ts from "typescript";
 const here = fileURLToPath(new URL(".", import.meta.url));
 
 const definitions = {
+  // Aliases that each read every one before them: the cycle guard walks each alias once, not once
+  // per path (it was exponential: 305k instantiations for these twelve).
+  aliases: `db.query({
+    p: {
+      from: "posts",
+      select: {
+        a1: "likes",
+        a2: { add: ["$a1", 1] },
+        a3: { add: ["$a1", "$a2", 1] },
+        a4: { add: ["$a1", "$a2", "$a3", 1] },
+        a5: { add: ["$a1", "$a2", "$a3", "$a4", 1] },
+        a6: { add: ["$a1", "$a2", "$a3", "$a4", "$a5", 1] },
+        a7: { add: ["$a1", "$a2", "$a3", "$a4", "$a5", "$a6", 1] },
+        a8: { add: ["$a1", "$a2", "$a3", "$a4", "$a5", "$a6", "$a7", 1] },
+        a9: { add: ["$a1", "$a2", "$a3", "$a4", "$a5", "$a6", "$a7", "$a8", 1] },
+        a10: { add: ["$a1", "$a2", "$a3", "$a4", "$a5", "$a6", "$a7", "$a8", "$a9", 1] },
+        a11: { add: ["$a1", "$a2", "$a3", "$a4", "$a5", "$a6", "$a7", "$a8", "$a9", "$a10", 1] },
+        a12: { add: ["$a1", "$a2", "$a3", "$a4", "$a5", "$a6", "$a7", "$a8", "$a9", "$a10", "$a11", 1] },
+      },
+    },
+  });`,
   // A create with nested rows and a select.
   create: `db.mutation({
     create: "posts",
@@ -62,6 +83,7 @@ const definitions = {
 } as const;
 
 const budgets: Readonly<Record<keyof typeof definitions | "library", number>> = {
+  aliases: 58_000,
   create: 4_800,
   feed: 15_500,
   grouped: 10_000,
