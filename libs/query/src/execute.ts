@@ -6,7 +6,7 @@ import type { Conflict, Create, CreateRow, GraphIssue, Mutation, Nested } from "
 import { Checker } from "./check.ts";
 import type { ParamType, Scope } from "./check.ts";
 import { Compiler, quote, shapeOf } from "./compile.ts";
-import type { Env, Shape, Slot, Statement } from "./compile.ts";
+import type { Env, QueryStatement, Shape, Slot, Statement } from "./compile.ts";
 import type { Checked, CheckedMutation, CheckedQuery } from "./define.ts";
 import type { GraphRead, GraphTable, SqlDialect } from "./schema.ts";
 
@@ -58,10 +58,19 @@ export type Row = Readonly<Record<string, unknown>>;
  * One connection, as the graph uses it. `sqliteExecutor` and `postgresqlExecutor` adapt drivers,
  * `graphExecutor` any other.
  */
+/**
+ * How a statement may be run: `name` is given to the statement of a definition, the same text
+ * under the same name every time, so a driver can prepare it once (PostgreSQL's named statements).
+ */
+export interface StatementOptions {
+  readonly name?: string;
+}
+
 export interface GraphExecutor<D extends SqlDialect = SqlDialect> {
   readonly all: (
     sql: string,
     params: readonly unknown[],
+    options?: StatementOptions,
   ) => Effect.Effect<readonly Row[], GraphExecutionError>;
   readonly dialect: D;
   /** Whether the current fiber is inside a transaction of this executor. */
@@ -255,8 +264,8 @@ const executorOf = <D extends SqlDialect>(
 ): GraphExecutor<D> => {
   const executor = {};
   const current = Effect.map(Levels, (levels) => levels.get(executor) ?? outside);
-  const all: Run = (sql, params) =>
-    Effect.flatMap(current, (level) => taking(level.turn, level.statement(sql, params)));
+  const all: Run = (sql, params, options) =>
+    Effect.flatMap(current, (level) => taking(level.turn, level.statement(sql, params, options)));
   const transaction = <A, E, R>(
     body: Effect.Effect<A, E, R>,
     options: Readonly<Record<string, unknown>> = {},
@@ -331,6 +340,9 @@ export interface SqliteConnection {
   };
 }
 
+/** The statements a SQLite connection keeps prepared. */
+const PREPARED = 256;
+
 /** An integer a number holds exactly becomes a number; one beyond 2^53 stays a bigint. */
 const exactInteger = (value: unknown): unknown =>
   typeof value === "bigint" &&
@@ -343,13 +355,30 @@ const exactInteger = (value: unknown): unknown =>
  * Integers are read as bigints, then as numbers when they fit: a key beyond 2^53 that a create
  * returns fills the foreign keys of its nested rows exactly, where a number would round it.
  */
-export const sqliteExecutor = (connection: SqliteConnection): GraphExecutor<"sqlite"> =>
-  graphExecutor("sqlite", (sql, params) =>
+export const sqliteExecutor = (connection: SqliteConnection): GraphExecutor<"sqlite"> => {
+  // Prepared once per text: a definition's statement is the same from one run to the next. The
+  // least recently used goes first past the limit (savepoints, for one, are named each time).
+  const prepared = new Map<string, ReturnType<SqliteConnection["prepare"]>>();
+  const statementOf = (sql: string) => {
+    const cached = prepared.get(sql);
+    if (cached !== undefined) {
+      prepared.delete(sql);
+      prepared.set(sql, cached);
+      return cached;
+    }
+    const statement = connection.prepare(sql);
+    statement.setReadBigInts(true);
+    prepared.set(sql, statement);
+    if (prepared.size > PREPARED) {
+      prepared.delete(prepared.keys().next().value!);
+    }
+    return statement;
+  };
+  return graphExecutor("sqlite", (sql, params) =>
     Effect.try({
       catch: executionError(sql),
       try: () => {
-        const statement = connection.prepare(sql);
-        statement.setReadBigInts(true);
+        const statement = statementOf(sql);
         const rows = statement.all(...(params as never[])) as Record<string, unknown>[];
         // The driver's rows are its own, fresh: their integers are made numbers in place.
         for (const row of rows) {
@@ -363,23 +392,51 @@ export const sqliteExecutor = (connection: SqliteConnection): GraphExecutor<"sql
       },
     }),
   );
+};
 
-/** A `pg` `Client`, or anything with the same `query(text, values)`. */
+/** A `pg` `Client`, or anything with the same `query({ name, text, values })`. */
 export interface PostgresqlConnection {
-  readonly query: (text: string, values: unknown[]) => Promise<{ readonly rows: unknown[] }>;
+  readonly query: (config: {
+    readonly name?: string;
+    readonly text: string;
+    readonly values: unknown[];
+  }) => Promise<{ readonly rows: unknown[] }>;
 }
 
+/** The statement names an executor gives `pg`, past which a new text runs unnamed. */
+const NAMED = 256;
+
+/**
+ * A named statement is prepared once per client, then only bound and run; a client keeps it until
+ * it closes. `names` bounds them per executor: a definition rebuilt with values written in its text
+ * (`limit: pageSize`) would otherwise prepare one more statement at each new value.
+ */
 const postgresqlStatement =
-  (connection: PostgresqlConnection): Run =>
-  (sql, params) =>
-    Effect.tryPromise({
+  (connection: PostgresqlConnection, names: Set<string>): Run =>
+  (sql, params, options) => {
+    const name =
+      options?.name !== undefined && (names.has(options.name) || names.size < NAMED)
+        ? options.name
+        : undefined;
+    if (name !== undefined) {
+      names.add(name);
+    }
+    return Effect.tryPromise({
       catch: executionError(sql),
-      try: async () => (await connection.query(sql, [...params])).rows as Row[],
+      try: async () =>
+        (
+          await connection.query({
+            ...(name === undefined ? {} : { name }),
+            text: sql,
+            values: [...params],
+          })
+        ).rows as Row[],
     });
+  };
 
 /** One PostgreSQL connection: its statements take turns (see `graphExecutor`). */
 export const postgresqlExecutor = (connection: PostgresqlConnection): GraphExecutor<"postgresql"> =>
-  graphExecutor("postgresql", postgresqlStatement(connection));
+  graphExecutor("postgresql", postgresqlStatement(connection, new Set()));
 
 /** A `pg` `Pool`, or anything with the same `query`, and `connect` that lends a client. */
 export interface PostgresqlPool extends PostgresqlConnection {
@@ -390,17 +447,19 @@ export interface PostgresqlPool extends PostgresqlConnection {
  * A PostgreSQL pool: a transaction holds a client of its own until it ends, other statements run
  * on any client. Fibers outside a transaction do not wait for it.
  */
-export const postgresqlPoolExecutor = (pool: PostgresqlPool): GraphExecutor<"postgresql"> =>
-  executorOf(
+export const postgresqlPoolExecutor = (pool: PostgresqlPool): GraphExecutor<"postgresql"> => {
+  const names = new Set<string>();
+  return executorOf(
     "postgresql",
-    { depth: 0, statement: postgresqlStatement(pool), turn: undefined },
+    { depth: 0, statement: postgresqlStatement(pool, names), turn: undefined },
     (use) =>
       Effect.acquireUseRelease(
         Effect.tryPromise({ catch: executionError("connect"), try: () => pool.connect() }),
-        (client) => use(postgresqlStatement(client)),
+        (client) => use(postgresqlStatement(client, names)),
         (client) => Effect.sync(() => client.release()),
       ),
   );
+};
 
 // ---------------------------------------------------------------------------
 // Params
@@ -719,10 +778,8 @@ const refuse = (issues: readonly GraphIssue[]) =>
   });
 
 /** The SQL of a query, for one dialect. */
-export const compileQuery = (checked: CheckedQuery, dialect: SqlDialect): Statement => {
-  const checker = new Checker(checked.schema);
-  return new Compiler(checker, dialect, checked.params, checked.targets).query(checked.query);
-};
+export const compileQuery = (checked: CheckedQuery, dialect: SqlDialect): QueryStatement =>
+  compiled(checked, dialect).statement;
 
 const prepare = (
   executor: GraphExecutor,
@@ -752,10 +809,64 @@ const prepare = (
 
 const runStatement = (
   executor: GraphExecutor,
-  statement: Statement,
+  statement: Statement & { readonly name?: string },
   params: Readonly<Record<string, unknown>>,
   types: ReadonlyMap<string, ParamType>,
-) => executor.all(statement.sql, bind(executor.dialect, statement.slots, params, types));
+) =>
+  executor.all(
+    statement.sql,
+    bind(executor.dialect, statement.slots, params, types),
+    statement.name === undefined ? undefined : { name: statement.name },
+  );
+
+/**
+ * The name of a definition's statement: a hash of its text (FNV-1a, two seeds), so one text has
+ * one name in every client. Only a definition's statement is named: a statement built at runtime
+ * with its literals inline would leave one prepared statement per text on each client.
+ */
+const statementName = (sql: string) => {
+  const hash = (seed: number) => {
+    let value = seed;
+    for (let index = 0; index < sql.length; index += 1) {
+      value = Math.imul(value ^ sql.charCodeAt(index), 0x01000193) >>> 0;
+    }
+    return value.toString(16).padStart(8, "0");
+  };
+  return `uncutsql_${hash(0x811c9dc5)}${hash(0x01000193)}`;
+};
+
+/**
+ * A query's statement and the shapes its result is decoded by, compiled once per definition and
+ * dialect: a definition is a value, only its params change from one run to the next.
+ */
+const queries = new WeakMap<
+  CheckedQuery,
+  Map<
+    SqlDialect,
+    {
+      readonly shapes: Readonly<Record<string, Shape>>;
+      readonly statement: QueryStatement & { readonly name: string };
+    }
+  >
+>();
+
+const compiled = (checked: CheckedQuery, dialect: SqlDialect) => {
+  const byDialect = queries.get(checked) ?? new Map();
+  queries.set(checked, byDialect);
+  const cached = byDialect.get(dialect);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const checker = new Checker(checked.schema);
+  const query = new Compiler(checker, dialect, checked.params, checked.targets).query(
+    checked.query,
+  );
+  const statement = { ...query, name: statementName(query.sql) };
+  const shapes = shapeOf(checker, checked.query, checker.queryScope(checked.query));
+  const entry = { shapes, statement };
+  byDialect.set(dialect, entry);
+  return entry;
+};
 
 export const runQuery = (
   executor: GraphExecutor,
@@ -767,13 +878,7 @@ export const runQuery = (
 > =>
   Effect.gen(function* () {
     yield* prepare(executor, checked, params);
-    const checker = new Checker(checked.schema);
-    const statement = new Compiler(
-      checker,
-      executor.dialect,
-      checked.params,
-      checked.targets,
-    ).query(checked.query);
+    const { shapes, statement } = compiled(checked, executor.dialect);
     if (statement.locks !== undefined) {
       if (!(yield* executor.inTransaction)) {
         return yield* Effect.fail(refuse([{ location: [], message: LOCK_OUTSIDE }]));
@@ -783,7 +888,6 @@ export const runQuery = (
       }
     }
     const rows = yield* runStatement(executor, statement, params, checked.params);
-    const shapes = shapeOf(checker, checked.query, checker.queryScope(checked.query));
     const root = statement.rows === undefined ? undefined : shapes[statement.rows];
     if (statement.rows === undefined || root?.kind !== "object") {
       return yield* decoded((problems) => decodeObject(rows[0]?.["result"], shapes, problems));
@@ -796,7 +900,6 @@ export const runQuery = (
     }));
   });
 
-/** Reads the written row back by its key, with the read grammar. */
 /** A row's key as one text, to find it again among the rows read back. */
 const keyText = (row: Row, names: readonly string[]) =>
   JSON.stringify(

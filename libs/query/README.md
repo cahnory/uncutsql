@@ -355,7 +355,9 @@ outside its transaction waits for it to end, so they never read its writes befor
 `postgresqlPoolExecutor(pool)` takes a `pg` pool instead. Each transaction holds a client of its
 own until it ends, and what runs outside it runs beside it on other clients. `graphExecutor(dialect,
 statement)` adapts any other driver as one connection; it must return integers exactly (a bigint, or
-a string, beyond 2^53), as `sqliteExecutor` and `pg` do.
+a string, beyond 2^53), as `sqliteExecutor` and `pg` do. A definition is compiled once per dialect, and its
+statement is prepared once per connection: `sqliteExecutor` keeps its prepared statements, and
+`pg` prepares a definition's statement under a name the first time a client runs it.
 
 A node locks the rows it reads until the transaction ends:
 

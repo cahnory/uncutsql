@@ -205,6 +205,18 @@ Decisions that keep the types fast and correct:
 
 ## Compilation
 
+A query is compiled once per definition and dialect (a `WeakMap` on the checked definition), with
+the shapes its result is decoded by: only its params change between runs. Its statement carries a
+name, a hash of its text, which the PostgreSQL executor gives `pg` (a named statement, parsed and
+planned once per client); `sqliteExecutor` keeps up to 256 prepared statements per connection,
+by text. Only a query's statement is named: a mutation is compiled at each run, and a query built at
+runtime writes its literals in its text, so naming those would leave a prepared statement per
+text on each PostgreSQL client. A typed definition rebuilt per run with a value written in its
+text (`limit: pageSize`) would too: an executor names 256 texts at most, then runs new ones unnamed.
+The names are never given to a `RETURNING *`, whose columns would
+change under a cached plan when the table does. A small query on the test data: 87 to 19 µs on
+SQLite, 197 to 155 µs on PostgreSQL.
+
 A grouped node compiles in two levels: a derived table of its rows (its `from` and `where`), whose
 columns are the values it groups by (`k1`, ...) and the arguments of its aggregates (`a1`, ...),
 each compiled as for a row; then `GROUP BY` on those columns, `HAVING` (with `after`), the order,
