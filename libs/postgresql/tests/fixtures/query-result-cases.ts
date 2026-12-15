@@ -41,6 +41,30 @@ const group = (rule: string, entries: readonly (readonly [string, ...string[]])[
   entries.map(([sql, ...expected]): QueryResultCase => ({ expected, rule, sql }));
 
 export const queryResultCases: readonly QueryResultCase[] = [
+  ...group("aggregate and window calls", [
+    [
+      "SELECT sum(i), count(*) FILTER (WHERE i > 0) AS c, array_agg(DISTINCT i ORDER BY i) AS arr, string_agg(t, ',' ORDER BY t) AS sa FROM s",
+      "sum:bigint",
+      "c:bigint",
+      "arr:integer[]",
+      "sa:text",
+    ],
+    [
+      "SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY dp) AS pc, mode() WITHIN GROUP (ORDER BY i) AS mo, rank(1) WITHIN GROUP (ORDER BY i) AS rk, percentile_disc(0.5) WITHIN GROUP (ORDER BY i) AS pd FROM s",
+      "pc:double precision",
+      "mo:integer",
+      "rk:bigint",
+      "pd:integer",
+    ],
+    [
+      "SELECT row_number() OVER (ORDER BY i) AS rn, sum(i) OVER (PARTITION BY t ROWS BETWEEN 1 PRECEDING AND CURRENT ROW EXCLUDE TIES) AS sm, lag(t) OVER w AS lg, ntile(2) OVER () AS nt, rank() OVER w AS rk FROM s WINDOW w AS (ORDER BY i)",
+      "rn:bigint",
+      "sm:bigint",
+      "lg:text",
+      "nt:integer",
+      "rk:bigint",
+    ],
+  ]),
   ...group("subscripts, slices and field selection", [
     [
       "SELECT ia[1], ia[1][2] AS deep, (ia)[1] AS paren FROM s",

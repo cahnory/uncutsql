@@ -543,7 +543,7 @@ function languages other than `sql` and `plpgsql`,
 `CREATE AGGREGATE`, SQL-standard function bodies (`BEGIN ATOMIC`, `RETURN`), `SET` of parameters
 other than `search_path` in a function, access methods and operator classes outside the built-in
 ones and the supported extensions (such as `rum`), user-defined operator classes, and expression forms
-such as `ANY` / `ALL` after `LIKE` or other non-comparison operators, aggregate `FILTER`, and
+such as `ANY` / `ALL` after `LIKE` or other non-comparison operators, and
 operators other than the arithmetic, comparison, `||`, `->`, `->>`, `#>`, `@>`, `?`, regular
 expression (`~`, `~*`, `!~`, `!~*`) and `LIKE` / `ILIKE` operator (`~~`, `~~*`, `!~~`, `!~~*`)
 ones, which expressions accept. Every other statement not listed above, such as `DROP ROLE`, is

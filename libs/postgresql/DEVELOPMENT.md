@@ -3859,8 +3859,22 @@ Every form below is read where PostgreSQL reads it and decodes to its value. Not
 
 **Replay and views.** A view with `(c).*` is not automatically updatable here (`Views containing a field expansion are not automatically updatable.`: PostgreSQL makes only the expanded columns not updatable); `SELECT … (c).*` columns are unknown to `column-uses`, `scopes` and the enum walk, so they are skipped, never guessed. A rename of a table rewrites the table of a `WholeRowReference`.
 
-**Not here.** `OPERATOR(schema.op)` and the aggregate and window forms of the section (PGE-06-2 and following).
+**Not here.** `OPERATOR(schema.op)` (open).
 
 **Tests.** `tests/value-expressions.test.ts` (round trips, replay, the data flow of a subscripted assignment: `Opaque`, and the verdict of the array column), `tests/row-constructor.test.ts`, the `value expressions` group of `tests/fixtures/query-result-cases.ts` (checked against `pg_attribute` in `tests/native/query-result-types.ts`).
 
 **Breaking changes:** `Expression` gains `CallArgument`, `TreatExpression` and `WholeRowReference`; `ColumnReference` gains `database` and four-part names no longer fail; `RowExpression` gains `implicit`, `ArrayExpression` gains `nested`; `ResultColumn` stays and `SelectCore.columns` is `SelectColumn[]` (`FieldExpansion`); `(a, b)`, `t.*` arguments, `name => v`, `VARIADIC`, `TREAT`, `ARRAY[[…]]` and `(query)[i]` no longer fail to parse, and their messages (`supported syntax (a row constructor is not supported)`, `supported syntax (the TREAT(…) syntax is not supported)` for `TREAT(x AS t)`, `end of column reference (at most schema.table.column)`) are gone or changed; a `ROW(…)` column is named `row` through a cast; the refusal of an unresolved call with named or `VARIADIC` arguments prints them (`g(z => integer)`).
+
+### Aggregate and window calls (PGE-06-2)
+
+**Parse** (`codecs/expression/postgresql-members.ts`). `FunctionCall` gains `orderBy` (`ORDER BY` inside the call), `withinGroup`, `filter` (`FILTER (WHERE …)`), `over` (`OVER (definition)`) and `window` (`OVER name`; `OVER (w)` is `over: { existing: "w" }`, a copy, not the same thing). `ALL` is the default and not kept. The definition is the `codecs/query/window.ts` one (`windowDefinitionRule`), with every `ROWS`/`RANGE`/`GROUPS` frame and `EXCLUDE`. `FILTER` is a clause only when `(` follows.
+
+**Placement** (`model/call-placement.ts`, run on every replayed statement in `database.ts`). PostgreSQL's refusals, in its words, as `IncompatibleChange`: calls in `WHERE`, `GROUP BY`, `JOIN` conditions, `HAVING` (windows), window definitions, frame offsets and `FILTER`; nested aggregate and window calls; a window function without `OVER`; `FILTER` or `OVER` on a function that cannot take it; an unknown `OVER name`; the frame rules of an inline window (`windowError`); `DISTINCT`/`ORDER BY` with `OVER`; `WITHIN GROUP` with `ORDER BY`, `DISTINCT` or `OVER`, and an ordered-set aggregate without it. The first problem of a statement is reported. Not covered: aggregates and windows in a place outside a query (`UPDATE SET`, `CHECK`, `DEFAULT`, …) and the "must appear in the GROUP BY clause" check. The built-in ordered-set aggregates are `orderedSetAggregates` (`model/builtin-catalog.ts`), asserted against `pg_aggregate` natively.
+
+**Typing.** `callResult` types a call through the catalog: `functionResult` takes `kinds` (`aggregate`/`window` with `OVER`, `aggregate`/`function` without) and `WITHIN GROUP` terms join the arguments, as PostgreSQL does (`rank(1) WITHIN GROUP (ORDER BY i)` is `rank("any", "any")`; `sum(i) WITHIN GROUP (…)` is the unresolved `sum(integer, integer)`).
+
+**Data flow.** `reshapesRows` treats a call with `over`, `window`, `filter`, `orderBy` or `withinGroup` as reshaping (`readsOneRow`), so a source holding a window call has `Opaque` rows and its values are `Opaque`; `functionValue` and `comparesAsKey` never lower such a call. Views with window calls are not automatically updatable (`Views that return window functions are not automatically updatable.`), and `FOR UPDATE` with them is refused (`FOR UPDATE is not allowed with window functions`).
+
+**Tests.** `tests/aggregate-window-calls.test.ts` (round trips, placement refusals, the fit test of a window call), `tests/native/aggregate-window-calls.ts` (accepted forms, refusals with the engine's messages and codes, `pg_aggregate`), the `aggregate and window calls` group of `tests/fixtures/query-result-cases.ts`.
+
+**Breaking changes:** `FunctionCall` gains the five fields above; `FILTER`, `OVER`, `WITHIN GROUP` and an aggregate `ORDER BY` no longer fail to parse, and their messages (`supported syntax (a window function is not supported)` and the like) are gone. `Extras` of `functionResult` gains `kinds`.

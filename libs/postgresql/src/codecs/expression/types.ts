@@ -1,4 +1,4 @@
-import type { Query } from "../query/types.ts";
+import type { OrderTerm, Query, WindowDefinition } from "../query/types.ts";
 import type { CastTypeName, TypeName } from "../type-name.ts";
 import type { BinaryOperator, LogicalOperator, UnaryOperator } from "./precedence.ts";
 
@@ -117,15 +117,28 @@ export interface CallArgument {
   readonly variadic?: true;
 }
 
-/** `[schema.]name(args)`, `name(*)` or `name(DISTINCT args)`. */
+/**
+ * `[schema.]name([ALL | DISTINCT] args [ORDER BY …])` or `name(*)`, then `WITHIN GROUP (ORDER BY …)`,
+ * `FILTER (WHERE …)` and `OVER window | (definition)`. `ALL` is the default and is not kept.
+ */
 export interface FunctionCall {
   readonly _tag: "FunctionCall";
   /** `"*"` for `count(*)`; otherwise the arguments, possibly none. */
   readonly arguments: "*" | readonly Expression[];
   /** `DISTINCT` before the arguments; requires at least one argument. */
   readonly distinct?: true;
+  /** `FILTER (WHERE condition)`. */
+  readonly filter?: Expression;
   readonly name: string;
+  /** `ORDER BY` inside the call, after the arguments: at least one term when present. */
+  readonly orderBy?: readonly OrderTerm[];
+  /** `OVER (definition)`; never with `window`. */
+  readonly over?: WindowDefinition;
   readonly schema?: string;
+  /** `OVER name`, the window of the `WINDOW` clause by itself; never with `over`. */
+  readonly window?: string;
+  /** `WITHIN GROUP (ORDER BY …)`: at least one term when present. */
+  readonly withinGroup?: readonly OrderTerm[];
 }
 
 export const conditionalFunctions = Object.freeze([

@@ -33,7 +33,9 @@ import {
   stringValue,
 } from "../lexical.ts";
 import type { PostgresNames } from "../lexical.ts";
-import type { Query } from "../query/types.ts";
+import { orderTermRule } from "../query/order-limit.ts";
+import type { OrderTerm, Query, WindowDefinition } from "../query/types.ts";
+import { windowDefinitionRule } from "../query/window.ts";
 import {
   castTarget,
   decodeIntervalFields,
@@ -170,6 +172,7 @@ const words = {
   asymmetric: keyword("ASYMMETRIC"),
   at: keyword("AT"),
   between: keyword("BETWEEN"),
+  by: keyword("BY"),
   case: keyword("CASE"),
   cast: keyword("CAST"),
   collate: keyword("COLLATE"),
@@ -181,6 +184,7 @@ const words = {
   false: keyword("FALSE"),
   filter: keyword("FILTER"),
   from: keyword("FROM"),
+  group: keyword("GROUP"),
   ilike: keyword("ILIKE"),
   in: keyword("IN"),
   is: keyword("IS"),
@@ -206,6 +210,7 @@ const words = {
   values: keyword("VALUES"),
   variadic: keyword("VARIADIC"),
   when: keyword("WHEN"),
+  where: keyword("WHERE"),
   with: keyword("WITH"),
   within: keyword("WITHIN"),
 };
@@ -1134,6 +1139,53 @@ export const postgresqlExpressionMembers = (
     ...refusalOf(words.treat),
   };
 
+  const orderTerm = orderTermRule(expression, names);
+  const windowDefinition = windowDefinitionRule({ expression, names, orderTerm });
+
+  /** `term [, …]`, what `ORDER BY` lists. */
+  const termList = (cursor: Cursor): Effect.Effect<Read<readonly OrderTerm[]>, ParseError> =>
+    Effect.gen(function* () {
+      const terms: OrderTerm[] = [];
+      const nodes: SourceNode[] = [];
+      let next = cursor;
+      while (true) {
+        const term = yield* expect(orderTerm, next);
+        terms.push(term.value);
+        nodes.push(...term.nodes);
+        next = term.next;
+        const separator = yield* attempt(comma, next);
+        if (separator === undefined) {
+          return read(terms, next, nodes);
+        }
+        next = separator.next;
+      }
+    });
+
+  /** `ORDER BY term [, …]`, or `undefined` without `ORDER`. */
+  const orderByClause = (
+    cursor: Cursor,
+  ): Effect.Effect<Read<readonly OrderTerm[]> | undefined, ParseError> =>
+    Effect.gen(function* () {
+      const order = yield* attempt(words.order, cursor);
+      if (order === undefined) {
+        return undefined;
+      }
+      const by = yield* expect(words.by, order.next);
+      return yield* termList(by.next);
+    });
+
+  const encodeTerms = (terms: readonly OrderTerm[]): Effect.Effect<string, EncodeError> =>
+    Effect.gen(function* () {
+      if (!Array.isArray(terms) || terms.length === 0) {
+        return yield* encodeError("Expected at least one ORDER BY term");
+      }
+      const parts: string[] = [];
+      for (const term of terms) {
+        parts.push(yield* orderTerm.encode(term));
+      }
+      return `ORDER BY ${parts.join(", ")}`;
+    });
+
   const FunctionCall: ExpressionMember<FunctionCall, Expression> = {
     bExpr: true,
     decode: (cursor) =>
@@ -1144,6 +1196,7 @@ export const postgresqlExpressionMembers = (
         }
         let args: FunctionCall["arguments"] = [];
         let distinct = false;
+        let orderBy: readonly OrderTerm[] | undefined;
         let nodes: readonly SourceNode[] = functionNameNode(head.names);
         let next = head.next;
         const all = yield* attempt(star, next);
@@ -1153,22 +1206,58 @@ export const postgresqlExpressionMembers = (
         } else if ((yield* attempt(closeParen, next)) === undefined) {
           const distinctWord = yield* attempt(words.distinct, next);
           distinct = distinctWord !== undefined;
-          const list = yield* decodeList(callArgument, distinctWord?.next ?? next);
+          const allWord = distinctWord === undefined ? yield* attempt(words.all, next) : undefined;
+          const list = yield* decodeList(callArgument, (distinctWord ?? allWord)?.next ?? next);
           args = list.value;
           nodes = [...nodes, ...list.nodes];
           next = list.next;
-          if ((yield* attempt(words.order, next)) !== undefined) {
-            return yield* rejectAt(next, unsupported("an aggregate ORDER BY"));
+          const ordered = yield* orderByClause(next);
+          if (ordered !== undefined) {
+            orderBy = ordered.value;
+            nodes = [...nodes, ...ordered.nodes];
+            next = ordered.next;
           }
         }
         const close = yield* expect(closeParen, next);
-        for (const [codec, what] of [
-          [words.filter, "FILTER"],
-          [words.over, "a window function"],
-          [words.within, "WITHIN GROUP"],
-        ] as const) {
-          if ((yield* attempt(codec, close.next)) !== undefined) {
-            return yield* rejectAt(close.next, unsupported(what));
+        next = close.next;
+        let withinGroup: readonly OrderTerm[] | undefined;
+        const within = yield* attempt(words.within, next);
+        if (within !== undefined) {
+          const group = yield* expect(words.group, within.next);
+          const open = yield* expect(openParen, group.next);
+          const ordered = yield* orderByClause(open.next);
+          if (ordered === undefined) {
+            return yield* rejectAt(open.next, "ORDER BY");
+          }
+          const end = yield* expect(closeParen, ordered.next);
+          withinGroup = ordered.value;
+          nodes = [...nodes, ...ordered.nodes];
+          next = end.next;
+        }
+        let filter: Expression | undefined;
+        const filterWord = yield* attempt(words.filter, next);
+        const filterOpen = filterWord && (yield* attempt(openParen, filterWord.next));
+        if (filterOpen !== undefined) {
+          const where = yield* expect(words.where, filterOpen.next);
+          const condition = yield* expect(expression, where.next);
+          const end = yield* expect(closeParen, condition.next);
+          filter = condition.value;
+          nodes = [...nodes, ...condition.nodes];
+          next = end.next;
+        }
+        let over: WindowDefinition | undefined;
+        let window: string | undefined;
+        const overWord = yield* attempt(words.over, next);
+        if (overWord !== undefined) {
+          if ((yield* attempt(openParen, overWord.next)) === undefined) {
+            const named = yield* expect(names.columnId, overWord.next);
+            window = named.value;
+            next = named.next;
+          } else {
+            const definition = yield* expect(windowDefinition, overWord.next);
+            over = definition.value;
+            nodes = [...nodes, ...definition.nodes];
+            next = definition.next;
           }
         }
         return built(
@@ -1177,11 +1266,16 @@ export const postgresqlExpressionMembers = (
             _tag: "FunctionCall",
             arguments: args,
             ...(distinct ? { distinct: true as const } : {}),
+            ...(filter === undefined ? {} : { filter }),
             name: head.name,
+            ...(orderBy === undefined ? {} : { orderBy }),
+            ...(over === undefined ? {} : { over }),
             ...(head.schema === undefined ? {} : { schema: head.schema }),
+            ...(window === undefined ? {} : { window }),
+            ...(withinGroup === undefined ? {} : { withinGroup }),
           },
           cursor,
-          close.next,
+          next,
           nodes,
         );
       }),
@@ -1191,17 +1285,38 @@ export const postgresqlExpressionMembers = (
           value.schema === undefined
             ? yield* names.typeFunctionName.encode(value.name)
             : `${yield* names.columnId.encode(value.schema)}.${yield* names.columnLabel.encode(value.name)}`;
+        let text: string;
         if (value.arguments === "*") {
-          return value.distinct === undefined
-            ? `${name}(*)`
-            : yield* encodeError("DISTINCT needs arguments");
+          if (value.distinct !== undefined || value.orderBy !== undefined) {
+            return yield* encodeError("DISTINCT and ORDER BY need arguments");
+          }
+          text = `${name}(*)`;
+        } else {
+          const args = yield* encodeList(
+            callArgument,
+            value.arguments,
+            value.distinct === undefined && value.orderBy === undefined ? 0 : 1,
+          );
+          const inside = value.orderBy === undefined ? "" : ` ${yield* encodeTerms(value.orderBy)}`;
+          text = `${name}(${value.distinct === undefined ? "" : "DISTINCT "}${args}${inside})`;
         }
-        const args = yield* encodeList(
-          callArgument,
-          value.arguments,
-          value.distinct === undefined ? 0 : 1,
-        );
-        return `${name}(${value.distinct === undefined ? "" : "DISTINCT "}${args})`;
+        if (value.over !== undefined && value.window !== undefined) {
+          return yield* encodeError("A call has OVER (definition) or OVER name, not both");
+        }
+        const parts = [text];
+        if (value.withinGroup !== undefined) {
+          parts.push(`WITHIN GROUP (${yield* encodeTerms(value.withinGroup)})`);
+        }
+        if (value.filter !== undefined) {
+          parts.push(`FILTER (WHERE ${yield* expression.encode(value.filter)})`);
+        }
+        if (value.over !== undefined) {
+          parts.push(`OVER ${yield* windowDefinition.encode(value.over)}`);
+        }
+        if (value.window !== undefined) {
+          parts.push(`OVER ${yield* names.columnId.encode(value.window)}`);
+        }
+        return parts.join(" ");
       }),
     precedence: precedence.primary,
     ...firstOfRefusal([names.columnId, names.typeFunctionName], "function call"),

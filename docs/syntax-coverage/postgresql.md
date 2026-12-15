@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **45.5%**. Of 1856 forms, 834 are covered, 25 partial and 997 missing; 1595 of 3989 probes parse.
+Coverage: **46.4%**. Of 1856 forms, 852 are covered, 24 partial and 980 missing; 1646 of 3989 probes parse.
 
-Modelled: **44.8%**. Of 3989 probes, 1573 are modelled, 0 refused by design, 4 not modelled yet, 18 blocked by setup and 0 defects; 2394 do not parse.
+Modelled: **45.8%**. Of 3989 probes, 1624 are modelled, 0 refused by design, 4 not modelled yet, 18 blocked by setup and 0 defects; 2343 do not parse.
 
 Rejection probes: the dialect refuses 74 of 74.
 
@@ -99,7 +99,7 @@ Model defects: none.
 | [EXPLAIN](#explain) | 0.0% | 16 | 0 | 0 | 16 | 0 / 49 | 0.0% | 0 / 49 | 0 | 0 | 0 | 0 |
 | [LOCK and REFRESH MATERIALIZED VIEW](#lock-and-refresh-materialized-view) | 1.6% | 8 | 0 | 1 | 7 | 1 / 24 | 1.6% | 1 / 24 | 0 | 0 | 0 | 0 |
 | [Lexical structure](#lexical-structure) | 100.0% | 46 | 46 | 0 | 0 | 131 / 131 | 100.0% | 131 / 131 | 0 | 0 | 0 | 0 |
-| [Value expressions](#value-expressions) | 71.9% | 64 | 46 | 0 | 18 | 75 / 128 | 71.9% | 75 / 128 | 0 | 0 | 0 | 0 |
+| [Value expressions](#value-expressions) | 98.4% | 64 | 63 | 0 | 1 | 125 / 128 | 98.4% | 125 / 128 | 0 | 0 | 0 | 0 |
 | [Logical and comparison operators](#logical-and-comparison-operators) | 74.1% | 27 | 20 | 0 | 7 | 20 / 28 | 74.1% | 20 / 28 | 0 | 0 | 0 | 0 |
 | [Mathematical operators](#mathematical-operators) | 100.0% | 17 | 17 | 0 | 0 | 17 / 17 | 100.0% | 17 / 17 | 0 | 0 | 0 | 0 |
 | [String and pattern-matching operators](#string-and-pattern-matching-operators) | 70.8% | 24 | 17 | 0 | 7 | 21 / 38 | 70.8% | 21 / 38 | 0 | 0 | 0 | 0 |
@@ -111,10 +111,10 @@ Model defects: none.
 | [Text search operators](#text-search-operators) | 33.3% | 9 | 3 | 0 | 6 | 3 / 11 | 33.3% | 3 / 11 | 0 | 0 | 0 | 0 |
 | [JSON operators](#json-operators) | 50.0% | 14 | 7 | 0 | 7 | 12 / 19 | 50.0% | 12 / 19 | 0 | 0 | 0 | 0 |
 | [Array and range operators](#array-and-range-operators) | 58.8% | 17 | 10 | 0 | 7 | 14 / 24 | 58.8% | 14 / 24 | 0 | 0 | 0 | 0 |
-| [XML functions and predicates](#xml-functions-and-predicates) | 7.9% | 19 | 1 | 1 | 17 | 2 / 42 | 7.9% | 2 / 42 | 0 | 0 | 0 | 0 |
+| [XML functions and predicates](#xml-functions-and-predicates) | 10.5% | 19 | 2 | 0 | 17 | 3 / 42 | 10.5% | 3 / 42 | 0 | 0 | 0 | 0 |
 | [SQL/JSON](#sqljson) | 0.0% | 37 | 0 | 0 | 37 | 0 / 139 | 0.0% | 0 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 100.0% | 122 | 122 | 0 | 0 | 160 / 160 | 100.0% | 160 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 45.5% | 1856 | 834 | 25 | 997 | 1595 / 3989 | 44.8% | 1573 / 3989 | 0 | 4 | 18 | 0 |
+| **All** | 46.4% | 1856 | 852 | 24 | 980 | 1646 / 3989 | 45.8% | 1624 / 3989 | 0 | 4 | 18 | 0 |
 
 ## CREATE TABLE
 
@@ -4321,25 +4321,25 @@ Model defects: none.
 | [Function call in mixed notation](https://www.postgresql.org/docs/18/sql-syntax-calling-funcs.html#SQL-SYNTAX-CALLING-FUNCS-MIXED) | covered | 1 / 1 | modelled | 1 / 1 |
 | [VARIADIC argument](https://www.postgresql.org/docs/18/xfunc-sql.html#XFUNC-SQL-VARIADIC-FUNCTIONS) | covered | 3 / 3 | modelled | 3 / 3 |
 | [Aggregate call](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-AGGREGATES) | covered | 1 / 1 | modelled | 1 / 1 |
-| [Aggregate call with ALL](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-AGGREGATES) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [Aggregate call with ALL](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-AGGREGATES) | covered | 1 / 1 | modelled | 1 / 1 |
 | [Aggregate call with DISTINCT](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-AGGREGATES) | covered | 2 / 2 | modelled | 2 / 2 |
 | [Aggregate call with *](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-AGGREGATES) | covered | 1 / 1 | modelled | 1 / 1 |
-| [Aggregate call with ORDER BY](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-AGGREGATES) | missing | 0 / 5 | not modelled | 0 / 5 |
-| [Aggregate call with FILTER (WHERE …)](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-AGGREGATES) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [Ordered-set aggregate WITHIN GROUP](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-AGGREGATES) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [Window call OVER ()](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-WINDOW-FUNCTIONS) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [Window call OVER window_name](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-WINDOW-FUNCTIONS) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [Window call OVER (existing_window_name …)](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-WINDOW-FUNCTIONS) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [Window PARTITION BY](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-WINDOW-FUNCTIONS) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [Window ORDER BY](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-WINDOW-FUNCTIONS) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [Window frame ROWS](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-WINDOW-FUNCTIONS) | missing | 0 / 8 | not modelled | 0 / 8 |
-| [Window frame RANGE](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-WINDOW-FUNCTIONS) | missing | 0 / 7 | not modelled | 0 / 7 |
-| [Window frame GROUPS](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-WINDOW-FUNCTIONS) | missing | 0 / 5 | not modelled | 0 / 5 |
-| [Window frame EXCLUDE CURRENT ROW](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-WINDOW-FUNCTIONS) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [Window frame EXCLUDE GROUP](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-WINDOW-FUNCTIONS) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [Window frame EXCLUDE TIES](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-WINDOW-FUNCTIONS) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [Window frame EXCLUDE NO OTHERS](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-WINDOW-FUNCTIONS) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [Window call with FILTER](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-WINDOW-FUNCTIONS) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [Aggregate call with ORDER BY](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-AGGREGATES) | covered | 5 / 5 | modelled | 5 / 5 |
+| [Aggregate call with FILTER (WHERE …)](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-AGGREGATES) | covered | 2 / 2 | modelled | 2 / 2 |
+| [Ordered-set aggregate WITHIN GROUP](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-AGGREGATES) | covered | 4 / 4 | modelled | 4 / 4 |
+| [Window call OVER ()](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-WINDOW-FUNCTIONS) | covered | 2 / 2 | modelled | 2 / 2 |
+| [Window call OVER window_name](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-WINDOW-FUNCTIONS) | covered | 1 / 1 | modelled | 1 / 1 |
+| [Window call OVER (existing_window_name …)](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-WINDOW-FUNCTIONS) | covered | 3 / 3 | modelled | 3 / 3 |
+| [Window PARTITION BY](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-WINDOW-FUNCTIONS) | covered | 2 / 2 | modelled | 2 / 2 |
+| [Window ORDER BY](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-WINDOW-FUNCTIONS) | covered | 4 / 4 | modelled | 4 / 4 |
+| [Window frame ROWS](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-WINDOW-FUNCTIONS) | covered | 8 / 8 | modelled | 8 / 8 |
+| [Window frame RANGE](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-WINDOW-FUNCTIONS) | covered | 7 / 7 | modelled | 7 / 7 |
+| [Window frame GROUPS](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-WINDOW-FUNCTIONS) | covered | 5 / 5 | modelled | 5 / 5 |
+| [Window frame EXCLUDE CURRENT ROW](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-WINDOW-FUNCTIONS) | covered | 2 / 2 | modelled | 2 / 2 |
+| [Window frame EXCLUDE GROUP](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-WINDOW-FUNCTIONS) | covered | 1 / 1 | modelled | 1 / 1 |
+| [Window frame EXCLUDE TIES](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-WINDOW-FUNCTIONS) | covered | 1 / 1 | modelled | 1 / 1 |
+| [Window frame EXCLUDE NO OTHERS](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-WINDOW-FUNCTIONS) | covered | 1 / 1 | modelled | 1 / 1 |
+| [Window call with FILTER](https://www.postgresql.org/docs/18/sql-expressions.html#SYNTAX-WINDOW-FUNCTIONS) | covered | 1 / 1 | modelled | 1 / 1 |
 | [Type cast CAST(… AS type)](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-SYNTAX-TYPE-CASTS) | covered | 2 / 2 | modelled | 2 / 2 |
 | [Type cast ::](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-SYNTAX-TYPE-CASTS) | covered | 3 / 3 | modelled | 3 / 3 |
 | [Type cast in function-like syntax](https://www.postgresql.org/docs/18/sql-expressions.html#SQL-SYNTAX-TYPE-CASTS) | covered | 2 / 2 | modelled | 2 / 2 |
@@ -4363,56 +4363,6 @@ Model defects: none.
 - OPERATOR(schema.op): `CREATE VIEW ex_v AS SELECT 3 OPERATOR(pg_catalog.+) 4 AS x;`
 - OPERATOR(schema.op): `CREATE VIEW ex_v AS SELECT OPERATOR(pg_catalog.-) 4 AS x;`
 - OPERATOR(schema.op): `CREATE VIEW ex_v AS SELECT 3 OPERATOR(*) 5 AS x;`
-- Aggregate call with ALL: `CREATE VIEW ex_v AS SELECT sum(ALL i) AS x FROM ex_s;`
-- Aggregate call with ORDER BY: `CREATE VIEW ex_v AS SELECT string_agg(t, ',' ORDER BY t) AS x FROM ex_s;`
-- Aggregate call with ORDER BY: `CREATE VIEW ex_v AS SELECT array_agg(i ORDER BY k DESC, i ASC) AS x FROM ex_s;`
-- Aggregate call with ORDER BY: `CREATE VIEW ex_v AS SELECT array_agg(i ORDER BY i NULLS FIRST) AS x FROM ex_s;`
-- Aggregate call with ORDER BY: `CREATE VIEW ex_v AS SELECT array_agg(i ORDER BY i USING >) AS x FROM ex_s;`
-- Aggregate call with ORDER BY: `CREATE VIEW ex_v AS SELECT array_agg(DISTINCT i ORDER BY i) AS x FROM ex_s;`
-- Aggregate call with FILTER (WHERE …): `CREATE VIEW ex_v AS SELECT count(*) FILTER (WHERE i > 0) AS x FROM ex_s;`
-- Aggregate call with FILTER (WHERE …): `CREATE VIEW ex_v AS SELECT sum(i) FILTER (WHERE b) AS x FROM ex_s;`
-- Ordered-set aggregate WITHIN GROUP: `CREATE VIEW ex_v AS SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY f) AS x FROM ex_s;`
-- Ordered-set aggregate WITHIN GROUP: `CREATE VIEW ex_v AS SELECT mode() WITHIN GROUP (ORDER BY i DESC) AS x FROM ex_s;`
-- Ordered-set aggregate WITHIN GROUP: `CREATE VIEW ex_v AS SELECT rank(1) WITHIN GROUP (ORDER BY i) AS x FROM ex_s;`
-- Ordered-set aggregate WITHIN GROUP: `CREATE VIEW ex_v AS SELECT percentile_disc(0.5) WITHIN GROUP (ORDER BY i) FILTER (WHERE i > 0) AS x FROM ex_s;`
-- Window call OVER (): `CREATE VIEW ex_v AS SELECT row_number() OVER () AS x FROM ex_s;`
-- Window call OVER (): `CREATE VIEW ex_v AS SELECT sum(i) OVER () AS x FROM ex_s;`
-- Window call OVER window_name: `CREATE VIEW ex_v AS SELECT rank() OVER w AS x FROM ex_s WINDOW w AS (ORDER BY i);`
-- Window call OVER (existing_window_name …): `CREATE VIEW ex_v AS SELECT rank() OVER (w) AS x FROM ex_s WINDOW w AS (ORDER BY i);`
-- Window call OVER (existing_window_name …): `CREATE VIEW ex_v AS SELECT rank() OVER (w ORDER BY i) AS x FROM ex_s WINDOW w AS (PARTITION BY k);`
-- Window call OVER (existing_window_name …): `CREATE VIEW ex_v AS SELECT sum(i) OVER (w ROWS UNBOUNDED PRECEDING) AS x FROM ex_s WINDOW w AS (ORDER BY i);`
-- Window PARTITION BY: `CREATE VIEW ex_v AS SELECT sum(i) OVER (PARTITION BY k) AS x FROM ex_s;`
-- Window PARTITION BY: `CREATE VIEW ex_v AS SELECT sum(i) OVER (PARTITION BY k, t) AS x FROM ex_s;`
-- Window ORDER BY: `CREATE VIEW ex_v AS SELECT rank() OVER (ORDER BY i) AS x FROM ex_s;`
-- Window ORDER BY: `CREATE VIEW ex_v AS SELECT rank() OVER (ORDER BY i DESC NULLS LAST, k ASC) AS x FROM ex_s;`
-- Window ORDER BY: `CREATE VIEW ex_v AS SELECT rank() OVER (ORDER BY i USING <) AS x FROM ex_s;`
-- Window ORDER BY: `CREATE VIEW ex_v AS SELECT rank() OVER (PARTITION BY k ORDER BY i) AS x FROM ex_s;`
-- Window frame ROWS: `CREATE VIEW ex_v AS SELECT sum(i) OVER (ORDER BY i ROWS UNBOUNDED PRECEDING) AS x FROM ex_s;`
-- Window frame ROWS: `CREATE VIEW ex_v AS SELECT sum(i) OVER (ORDER BY i ROWS 2 PRECEDING) AS x FROM ex_s;`
-- Window frame ROWS: `CREATE VIEW ex_v AS SELECT sum(i) OVER (ORDER BY i ROWS CURRENT ROW) AS x FROM ex_s;`
-- Window frame ROWS: `CREATE VIEW ex_v AS SELECT sum(i) OVER (ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) AS x FROM ex_s;`
-- Window frame ROWS: `CREATE VIEW ex_v AS SELECT sum(i) OVER (ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING) AS x FROM ex_s;`
-- Window frame ROWS: `CREATE VIEW ex_v AS SELECT sum(i) OVER (ROWS BETWEEN CURRENT ROW AND 2 FOLLOWING) AS x FROM ex_s;`
-- Window frame ROWS: `CREATE VIEW ex_v AS SELECT sum(i) OVER (ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING) AS x FROM ex_s;`
-- Window frame ROWS: `CREATE VIEW ex_v AS SELECT sum(i) OVER (ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS x FROM ex_s;`
-- Window frame RANGE: `CREATE VIEW ex_v AS SELECT sum(i) OVER (ORDER BY i RANGE UNBOUNDED PRECEDING) AS x FROM ex_s;`
-- Window frame RANGE: `CREATE VIEW ex_v AS SELECT sum(i) OVER (ORDER BY i RANGE 2 PRECEDING) AS x FROM ex_s;`
-- Window frame RANGE: `CREATE VIEW ex_v AS SELECT sum(i) OVER (ORDER BY i RANGE CURRENT ROW) AS x FROM ex_s;`
-- Window frame RANGE: `CREATE VIEW ex_v AS SELECT sum(i) OVER (ORDER BY i RANGE BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) AS x FROM ex_s;`
-- Window frame RANGE: `CREATE VIEW ex_v AS SELECT sum(i) OVER (ORDER BY i RANGE BETWEEN 1 PRECEDING AND 1 FOLLOWING) AS x FROM ex_s;`
-- Window frame RANGE: `CREATE VIEW ex_v AS SELECT sum(i) OVER (ORDER BY i RANGE BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING) AS x FROM ex_s;`
-- Window frame RANGE: `CREATE VIEW ex_v AS SELECT sum(i) OVER (ORDER BY ts RANGE BETWEEN '1 day' PRECEDING AND CURRENT ROW) AS x FROM ex_s;`
-- Window frame GROUPS: `CREATE VIEW ex_v AS SELECT sum(i) OVER (ORDER BY i GROUPS UNBOUNDED PRECEDING) AS x FROM ex_s;`
-- Window frame GROUPS: `CREATE VIEW ex_v AS SELECT sum(i) OVER (ORDER BY i GROUPS 1 PRECEDING) AS x FROM ex_s;`
-- Window frame GROUPS: `CREATE VIEW ex_v AS SELECT sum(i) OVER (ORDER BY i GROUPS CURRENT ROW) AS x FROM ex_s;`
-- Window frame GROUPS: `CREATE VIEW ex_v AS SELECT sum(i) OVER (ORDER BY i GROUPS BETWEEN 1 PRECEDING AND 1 FOLLOWING) AS x FROM ex_s;`
-- Window frame GROUPS: `CREATE VIEW ex_v AS SELECT sum(i) OVER (ORDER BY i GROUPS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING) AS x FROM ex_s;`
-- Window frame EXCLUDE CURRENT ROW: `CREATE VIEW ex_v AS SELECT sum(i) OVER (ORDER BY i ROWS UNBOUNDED PRECEDING EXCLUDE CURRENT ROW) AS x FROM ex_s;`
-- Window frame EXCLUDE CURRENT ROW: `CREATE VIEW ex_v AS SELECT sum(i) OVER (ORDER BY i ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING EXCLUDE CURRENT ROW) AS x FROM ex_s;`
-- Window frame EXCLUDE GROUP: `CREATE VIEW ex_v AS SELECT sum(i) OVER (ORDER BY i RANGE UNBOUNDED PRECEDING EXCLUDE GROUP) AS x FROM ex_s;`
-- Window frame EXCLUDE TIES: `CREATE VIEW ex_v AS SELECT sum(i) OVER (ORDER BY i GROUPS UNBOUNDED PRECEDING EXCLUDE TIES) AS x FROM ex_s;`
-- Window frame EXCLUDE NO OTHERS: `CREATE VIEW ex_v AS SELECT sum(i) OVER (ORDER BY i ROWS UNBOUNDED PRECEDING EXCLUDE NO OTHERS) AS x FROM ex_s;`
-- Window call with FILTER: `CREATE VIEW ex_v AS SELECT count(*) FILTER (WHERE i > 0) OVER (PARTITION BY k) AS x FROM ex_s;`
 
 </details>
 
@@ -4882,7 +4832,7 @@ Model defects: none.
 | [XMLFOREST](https://www.postgresql.org/docs/18/functions-xml.html#FUNCTIONS-PRODUCING-XML-XMLFOREST) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [XMLPI](https://www.postgresql.org/docs/18/functions-xml.html#FUNCTIONS-PRODUCING-XML-XMLPI) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [XMLROOT](https://www.postgresql.org/docs/18/functions-xml.html#FUNCTIONS-PRODUCING-XML-XMLROOT) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [XMLAGG](https://www.postgresql.org/docs/18/functions-xml.html#FUNCTIONS-XML-XMLAGG) | partial | 1 / 2 | partial | 1 / 2 |
+| [XMLAGG](https://www.postgresql.org/docs/18/functions-xml.html#FUNCTIONS-XML-XMLAGG) | covered | 2 / 2 | modelled | 2 / 2 |
 | [IS DOCUMENT](https://www.postgresql.org/docs/18/functions-xml.html#FUNCTIONS-PRODUCING-XML-IS-DOCUMENT) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [IS NOT DOCUMENT](https://www.postgresql.org/docs/18/functions-xml.html#FUNCTIONS-PRODUCING-XML-IS-NOT-DOCUMENT) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [XMLEXISTS](https://www.postgresql.org/docs/18/functions-xml.html#XML-EXISTS) | missing | 0 / 5 | not modelled | 0 / 5 |
@@ -4910,7 +4860,6 @@ Model defects: none.
 - XMLROOT: `CREATE VIEW ex_v AS SELECT xmlroot(xmlparse(document '<b/>'), version no value) AS x;`
 - XMLROOT: `CREATE VIEW ex_v AS SELECT xmlroot(xmlparse(document '<c/>'), version '1.0', standalone no) AS x;`
 - XMLROOT: `CREATE VIEW ex_v AS SELECT xmlroot(xmlparse(document '<d/>'), version '1.0', standalone no value) AS x;`
-- XMLAGG: `CREATE VIEW ex_v AS SELECT xmlagg(x ORDER BY i DESC) AS x FROM ex_s;`
 - IS DOCUMENT: `CREATE VIEW ex_v AS SELECT x IS DOCUMENT AS x FROM ex_s;`
 - IS NOT DOCUMENT: `CREATE VIEW ex_v AS SELECT x IS NOT DOCUMENT AS x FROM ex_s;`
 - XMLEXISTS: `CREATE VIEW ex_v AS SELECT XMLEXISTS('//town' PASSING x) AS x FROM ex_s;`

@@ -18,7 +18,7 @@ import type {
   WithClause,
 } from "../codecs/query/types.ts";
 import { isCteWrite } from "../codecs/query/types.ts";
-import { scalarFunctions } from "./data-flow-values.ts";
+import { readsOneRow, scalarFunctions } from "./data-flow-values.ts";
 import {
   mapChildren,
   orderedCtes,
@@ -169,7 +169,10 @@ export const reshapesRows = (query: Query, core: SelectCore): boolean =>
   groups(core) ||
   query.locking?.some((clause) => clause.wait === "SKIP LOCKED") === true ||
   taggedNodes(core.columns, "FunctionCall").some(
-    (call) => call["schema"] !== undefined || !scalarFunctions.has(call["name"] as string),
+    (call) =>
+      call["schema"] !== undefined ||
+      !scalarFunctions.has(call["name"] as string) ||
+      !readsOneRow(call),
   );
 
 /** Both conditions; either may be absent. */

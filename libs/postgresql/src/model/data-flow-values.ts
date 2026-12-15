@@ -35,6 +35,23 @@ export const dataTypeOf = (type: unknown): DataType | undefined =>
 
 const typeOf = (column: DatabaseColumn) => column.dataType as unknown as DataType;
 
+/**
+ * Whether a call is of one row alone: an aggregate clause or a window makes it read other rows
+ * (ADR 0057 Decision 3.3), so no scalar rule applies to it.
+ */
+export const readsOneRow = (call: {
+  readonly filter?: unknown;
+  readonly orderBy?: unknown;
+  readonly over?: unknown;
+  readonly window?: unknown;
+  readonly withinGroup?: unknown;
+}): boolean =>
+  call.filter === undefined &&
+  call.orderBy === undefined &&
+  call.over === undefined &&
+  call.window === undefined &&
+  call.withinGroup === undefined;
+
 /** Functions of one row, one value: another may aggregate, multiply or be volatile. */
 export const scalarFunctions: ReadonlySet<string> = new Set([
   "btrim",
@@ -411,7 +428,12 @@ const functionValue = (
   context: ValueContext,
 ): Typed | undefined => {
   const { arguments: args, distinct, name, schema } = value;
-  if (args === "*" || distinct || (schema !== undefined && schema !== "pg_catalog")) {
+  if (
+    args === "*" ||
+    distinct ||
+    !readsOneRow(value) ||
+    (schema !== undefined && schema !== "pg_catalog")
+  ) {
     return undefined;
   }
   if (name === "now" && args.length === 0) {
@@ -702,7 +724,12 @@ const comparesAsKey = (
       return typed(dataTypeOf(node.type));
     }
     case "FunctionCall": {
-      return node.schema === undefined && scalarFunctions.has(node.name) && within(true);
+      return (
+        node.schema === undefined &&
+        readsOneRow(node) &&
+        scalarFunctions.has(node.name) &&
+        within(true)
+      );
     }
     case "CollateExpression": {
       return collates(node.collation) && within(converted);

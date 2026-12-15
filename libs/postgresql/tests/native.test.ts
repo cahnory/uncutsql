@@ -55,6 +55,7 @@ import { resolveTableColumns } from "../src/semantic/columns.ts";
 import { trivia } from "../src/tokens.ts";
 import { commented, defaultComments, quotedComments } from "./fixtures/comment-cases.ts";
 import { rejectedTriggers, triggerSetup } from "./fixtures/trigger-cases.ts";
+import { aggregateWindowCallTests } from "./native/aggregate-window-calls.ts";
 import { alterIndexTests } from "./native/alter-index.ts";
 import { alterTableActionsTests } from "./native/alter-table-actions.ts";
 import { alterTableIndexPropertiesTests } from "./native/alter-table-index-properties.ts";
@@ -1994,6 +1995,7 @@ mergeTests(native, server);
 withTests(native, server);
 queryResultTypesTests(native, server);
 lexicalFormsTests(native, server);
+aggregateWindowCallTests(native, server);
 
 // The dialect side of `extract` (ADR 0031 Decisions 5 and 6): H1 and H2.
 extractTests(

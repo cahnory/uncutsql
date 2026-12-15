@@ -171,6 +171,7 @@ import {
   validateConstraint,
 } from "./model/alterations.ts";
 import type { ColumnAlteration, Refusal } from "./model/alterations.ts";
+import { callPlacementProblem } from "./model/call-placement.ts";
 import { definedEntries } from "./model/column-properties.ts";
 import { unresolvedNames } from "./model/column-uses.ts";
 import {
@@ -6083,6 +6084,13 @@ const replay = (
           "IncompatibleChange",
           `there is no parameter $${stray}`,
         );
+        locate(before, position);
+        continue;
+      }
+      // Where PostgreSQL refuses an aggregate or a window call (ADR 0057 Decision 2).
+      const misplaced = callPlacementProblem(statement);
+      if (misplaced !== undefined) {
+        report(statementIdentity(statement), "IncompatibleChange", misplaced);
         locate(before, position);
         continue;
       }

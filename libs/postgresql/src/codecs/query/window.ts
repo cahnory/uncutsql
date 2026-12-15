@@ -93,7 +93,7 @@ const frameError = ({ end, start }: WindowFrame): string | undefined => {
  * Why PostgreSQL refuses the last window of `windows` after the ones before it, in its words:
  * names, what a copy of an existing window may add, and what a frame needs of `ORDER BY`.
  */
-const windowError = (windows: readonly NamedWindow[]): string | undefined => {
+export const windowError = (windows: readonly NamedWindow[]): string | undefined => {
   /** The number of `ORDER BY` terms of each window, its own or the copied ones. */
   const ordered = new Map<string, number>();
   const framed = new Set<string>();
@@ -151,7 +151,7 @@ const takeOne = <A>(
  * Builds `( [existing_window_name] [PARTITION BY expr [, …]] [ORDER BY term [, …]] [frame] )`.
  * `EXCLUDE NO OTHERS` is the default and is not kept.
  */
-const windowDefinitionRule = ({
+export const windowDefinitionRule = ({
   expression,
   names,
   orderTerm,

@@ -11,7 +11,7 @@ import {
   builtinOperators,
   builtinTypes,
 } from "./builtin-catalog.ts";
-import type { BuiltinFunction } from "./builtin-catalog.ts";
+import type { BuiltinFunction, FunctionKind } from "./builtin-catalog.ts";
 import { dataTypeLabel } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
 
@@ -811,6 +811,8 @@ export interface Extras {
   /** Whether the catalog functions are visible (no schema, or `pg_catalog`). */
   readonly catalog: boolean;
   readonly declared: readonly CallCandidate<unknown>[];
+  /** The kinds of catalog function the call can be; any when absent. */
+  readonly kinds?: readonly FunctionKind[];
   readonly name: string;
   /** The schema as written, for the message of a refusal. */
   readonly schema?: string;
@@ -832,7 +834,7 @@ export const functionResult = (
   const labeled = labels?.some((label) => label.name !== undefined || label.variadic === true);
   const catalog = extras.catalog
     ? builtinFunctions().flatMap((fn) => {
-        if (fn.name !== extras.name) {
+        if (fn.name !== extras.name || extras.kinds?.includes(fn.kind) === false) {
           return [];
         }
         if (labeled === true) {

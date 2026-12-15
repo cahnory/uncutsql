@@ -52,7 +52,10 @@ export type ViewPath =
     };
 
 /** Whether the columns or `ORDER BY` of a query call a function `matches`, outside subqueries. */
-const calls = (node: unknown, matches: (name: string, schema?: string) => boolean): boolean => {
+const calls = (
+  node: unknown,
+  matches: (name: string, schema: string | undefined, call: Record<string, unknown>) => boolean,
+): boolean => {
   if (Array.isArray(node)) {
     return node.some((item) => calls(item, matches));
   }
@@ -61,7 +64,7 @@ const calls = (node: unknown, matches: (name: string, schema?: string) => boolea
   }
   return (
     (node["_tag"] === "FunctionCall" &&
-      matches(node["name"] as string, node["schema"] as string | undefined)) ||
+      matches(node["name"] as string, node["schema"] as string | undefined, node)) ||
     Object.values(node).some((item) => calls(item, matches))
   );
 };
@@ -97,8 +100,19 @@ const notUpdatable = (state: Structure, query: Query): string | undefined => {
   }
   const outputs = [core?.columns, query.orderBy];
   const builtin = (schema?: string) => schema === undefined || schema === "pg_catalog";
-  if (calls(outputs, (name, schema) => builtin(schema) && builtinAggregateNames().has(name))) {
+  const windowed = (call: Record<string, unknown>) =>
+    call["over"] !== undefined || call["window"] !== undefined;
+  if (
+    calls(
+      outputs,
+      (name, schema, call) =>
+        builtin(schema) && builtinAggregateNames().has(name) && !windowed(call),
+    )
+  ) {
     return why("that return aggregate functions");
+  }
+  if (calls(outputs, (_name, _schema, call) => windowed(call))) {
+    return why("that return window functions");
   }
   const declared = [...state.functions.values(), ...state.declaredExternalFunctions];
   const sets = (name: string, schema?: string) =>

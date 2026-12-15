@@ -163,7 +163,7 @@ test("restoreDefinitions refuses each rejected text and drops its object", () =>
       {
         name: "v",
         schema: "public",
-        text: " SELECT count(*) FILTER (WHERE (t.a > 0)) AS a\n   FROM public.t;",
+        text: " SELECT XMLELEMENT(NAME a) AS a\n   FROM public.t;",
       },
     ],
   });
@@ -182,7 +182,7 @@ test("restoreDefinitions refuses each rejected text and drops its object", () =>
   );
   const lines = formatExtractOmissions(refusals);
   for (const line of [
-    "unsupported view definition public.v (FILTER is not supported)",
+    "unsupported view definition public.v (the XMLELEMENT(…) syntax is not supported)",
     'unsupported check constraint public.bad_check.k (Expected a CHECK constraint without DEFERRABLE at 1:17, found "DEFERRABLE")',
     "unsupported index definition public.i (index access method rum is not supported)",
     "unsupported generated column expression public.bad_generated.b (no definition was read)",

@@ -175,3 +175,28 @@ export const builtinFunctionNames = (): ReadonlySet<string> =>
 /** The names of the aggregates, which a trigger condition and a recursive term cannot call. */
 export const builtinAggregateNames = (): ReadonlySet<string> =>
   (aggregateNames ??= namesOf(functionsRows, "a"));
+
+let windowNames: ReadonlySet<string> | undefined;
+let plainNames: ReadonlySet<string> | undefined;
+
+/** The names of the window functions (`prokind = 'w'`). */
+export const builtinWindowNames = (): ReadonlySet<string> =>
+  (windowNames ??= namesOf(functionsRows, "w"));
+
+/** The names of the ordinary functions and procedures. */
+export const builtinPlainNames = (): ReadonlySet<string> =>
+  (plainNames ??= namesOf(functionsRows, "fp"));
+
+/**
+ * The built-in ordered-set and hypothetical-set aggregates (`aggkind` of `o` and `h` in
+ * `pg_aggregate`, which the generated catalog does not hold); a native test asserts them.
+ */
+export const orderedSetAggregates: ReadonlySet<string> = new Set([
+  "cume_dist",
+  "dense_rank",
+  "mode",
+  "percent_rank",
+  "percentile_cont",
+  "percentile_disc",
+  "rank",
+]);

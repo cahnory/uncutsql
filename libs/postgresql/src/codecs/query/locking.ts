@@ -112,19 +112,25 @@ export const lockingClauseRule = (names: PostgresNames): Codec<LockingClause> =>
     }),
   );
 
-/** Whether `node` calls a built-in aggregate at this query level. */
-const aggregates = (node: unknown): boolean => {
+const isWindowed = (call: Record<string, unknown>): boolean =>
+  call["over"] !== undefined || call["window"] !== undefined;
+
+/** Whether `node` calls a built-in aggregate (or, with `windowed`, a window call) at this level. */
+const aggregates = (node: unknown, windowed = false): boolean => {
   if (Array.isArray(node)) {
-    return node.some(aggregates);
+    return node.some((item) => aggregates(item, windowed));
   }
   if (!isRecord(node) || node["_tag"] === "Query") {
     return false;
   }
   return (
     (node["_tag"] === "FunctionCall" &&
-      (node["schema"] === undefined || node["schema"] === "pg_catalog") &&
-      builtinAggregateNames().has(node["name"] as string)) ||
-    Object.values(node).some(aggregates)
+      (windowed
+        ? isWindowed(node)
+        : !isWindowed(node) &&
+          (node["schema"] === undefined || node["schema"] === "pg_catalog") &&
+          builtinAggregateNames().has(node["name"] as string))) ||
+    Object.values(node).some((item) => aggregates(item, windowed))
   );
 };
 
@@ -206,6 +212,9 @@ const lockingError = (query: Query): string | undefined => {
     }
     if (aggregates([body.columns, query.orderBy])) {
       return `${clause} is not allowed with aggregate functions`;
+    }
+    if (aggregates([body.columns, query.orderBy], true)) {
+      return `${clause} is not allowed with window functions`;
     }
   }
   const from = body._tag === "TableBody" ? body.relation : (body as { from?: FromItem }).from;

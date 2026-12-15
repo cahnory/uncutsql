@@ -367,7 +367,11 @@ const resultRules = (
     if (call.arguments === "*" && name !== "count") {
       return undefined;
     }
-    const written = call.arguments === "*" ? [] : call.arguments;
+    // The aggregated arguments of an ordered-set aggregate follow its direct ones.
+    const written = [
+      ...(call.arguments === "*" ? [] : call.arguments),
+      ...(call.withinGroup?.map((term) => term.expression) ?? []),
+    ];
     // `name => value` and `VARIADIC value` label their argument; the value is what is typed.
     const labels = written.map((argument): ArgumentLabel =>
       argument._tag === "CallArgument"
@@ -424,7 +428,14 @@ const resultRules = (
         : [];
     });
     // A single argument of composite type selects the field of that name first (`a(c)` is `(c).a`).
-    const first = args.length === 1 && schema === undefined ? typeOf(args[0]!, env) : undefined;
+    const first =
+      args.length === 1 &&
+      schema === undefined &&
+      call.withinGroup === undefined &&
+      call.over === undefined &&
+      call.window === undefined
+        ? typeOf(args[0]!, env)
+        : undefined;
     const field = first === undefined ? undefined : fieldOf(resolved(first)!, name, env);
     if (field !== undefined && field !== null && written[0]!._tag !== "CallArgument") {
       return field.type;
@@ -434,6 +445,11 @@ const resultRules = (
       {
         catalog: schema === undefined || schema === "pg_catalog",
         declared: [...declared, ...provided],
+        // A call with `OVER` is a window function or an aggregate; one without is not a window function.
+        kinds:
+          call.over !== undefined || call.window !== undefined
+            ? ["aggregate", "window"]
+            : ["aggregate", "function"],
         name,
         // The model qualifies a declared function with `public`, which the call did not write.
         ...(schema === undefined || schema === defaultNamespace ? {} : { schema }),
