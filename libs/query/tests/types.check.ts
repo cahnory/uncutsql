@@ -471,6 +471,23 @@ db.mutation({
   update: "users",
   where: { eq: ["id", { param: "id" }] },
 });
+// Beside writes through relations: written last, reading itself and other late columns as they were.
+const recountAfter = db.mutation({
+  set: {
+    comments: { delete: { where: { eq: ["user_id", { param: "banned" }] } } },
+    content: { concat: ["author/first_name", "content"] },
+    likes: { count: "comments" },
+    user_id: { param: "userId" },
+  },
+  update: "posts",
+  where: { eq: ["id", { param: "id" }] },
+});
+assertType<Equal<ParamsOf<typeof recountAfter>, { banned: number; id: number; userId: number }>>();
+db.mutation({
+  set: { posts: { update: { set: { likes: { count: "comments" } } } } },
+  update: "users",
+  where: true,
+});
 // Read on the foreign key it writes: the new author's name.
 db.mutation({
   set: { content: "author/first_name", user_id: { param: "userId" } },
@@ -526,6 +543,18 @@ assertType<Equal<ResultOf<typeof usersOrFail>, { users: NonEmpty<{ id: number }>
 
 // A table without a key: the select reads the written row's columns, which RETURNING gives.
 const catalog = database(catalogSchema);
+catalog.mutation({
+  set: {
+    readings: {
+      update: {
+        // @ts-expect-error 'readings' has no key to write 'note' last by
+        set: { note: "article/title" },
+      },
+    },
+  },
+  update: "articles",
+  where: true,
+});
 const logged = catalog.mutation({
   create: "events",
   select: { name: "name", twice: { mul: ["amount", 2] } },

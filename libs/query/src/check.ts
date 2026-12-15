@@ -64,7 +64,7 @@ export interface Scope {
   readonly root: Scope | null;
   readonly select: Readonly<Record<string, Expr>> | null;
   readonly table: string | null;
-  readonly write: "beside" | "read" | "returning" | "set" | "setRead" | "values" | "written";
+  readonly write: "read" | "returning" | "set" | "setRead" | "values" | "written";
 }
 
 export type Hop =
@@ -583,8 +583,6 @@ export class Checker {
         return "set cannot read other rows in v1, pass it as a param";
       case "setRead":
         return "set reads other rows through the row's relations only";
-      case "beside":
-        return BESIDE;
       case "written":
         return `'${scope.table ?? ""}' has no key: the select of a create or an update reads the columns of the written row only`;
       default:
@@ -1934,10 +1932,11 @@ export class Checker {
         update.children,
         relation.table,
         target,
-        setScope,
+        this.relatedScope(scope, name, relation.table, "setRead"),
         [...updateAt, "set"],
         setScope,
         false,
+        true,
       );
       if (update.where !== undefined) {
         this.validate(
@@ -1996,6 +1995,8 @@ export class Checker {
     table: GraphTable,
     scope: Scope,
     at: Location,
+    /** The columns of a `set` written last (see `LAST`), or none. */
+    last?: Readonly<Record<string, Expr>>,
   ) {
     const column = table.columns[name];
     if (column === undefined || !Object.hasOwn(table.columns, name)) {
@@ -2011,19 +2012,17 @@ export class Checker {
       this.issue(at, `'${name}' is generated, it cannot be written`);
       return;
     }
+    const late = last === undefined ? undefined : lastIssue(name, expr, tableName, table, last);
+    if (late !== undefined) {
+      this.issue(at, late);
+      return;
+    }
     this.validateWrite(expr, scope, name, column, at);
   }
 
-  /**
-   * The scope of an update's own columns: they read through the row's relations, in the same
-   * statement, unless the update writes through its relations too (see BESIDE).
-   */
+  /** The scope of an update's own columns: they read through the row's relations. */
   updateScope(mutation: Update): Scope {
-    return this.rowScope(
-      mutation.table,
-      null,
-      Object.keys(mutation.children).length === 0 ? "setRead" : "beside",
-    );
+    return this.rowScope(mutation.table, null, "setRead");
   }
 
   private checkUpdate(mutation: Update, table: GraphTable) {
@@ -2037,6 +2036,7 @@ export class Checker {
       ["set"],
       this.rowScope(mutation.table, null, "set"),
       mutation.where !== undefined && this.fixesKey(mutation.where, mutation.table),
+      Object.keys(mutation.children).length > 0,
     );
     this.checkWhere(mutation);
     this.checkLimit(mutation, table);
@@ -2055,11 +2055,21 @@ export class Checker {
     childScope: Scope = scope,
     /** It writes one row at most: `connect` has one row to give the key of. */
     single = false,
+    /** The mutation writes through relations: what its columns read through one is written last. */
+    late = false,
   ) {
     for (const [name, expr] of Object.entries(set)) {
       const relation = Object.hasOwn(table.relations, name) ? table.relations[name] : undefined;
       if (relation === undefined || Object.hasOwn(table.columns, name)) {
-        this.checkSetColumn(name, expr, tableName, table, scope, [...at, name]);
+        this.checkSetColumn(
+          name,
+          expr,
+          tableName,
+          table,
+          scope,
+          [...at, name],
+          late ? set : undefined,
+        );
       } else {
         this.issue([...at, name], updateRelation(name, relation));
       }
@@ -2260,8 +2270,99 @@ const BEFORE =
 const literalHint = ' (a string is a path; a string literal is written { value: "..." })';
 
 /**
- * An update that writes through its relations runs them after its own statement: a column read
- * through a relation in that statement would see the related rows before them (left out of v1).
+ * In a mutation that writes through relations, a column of an update read through a relation is
+ * written last, by the row's key, after every write through relations (see `deferredIssue`).
  */
-const BESIDE =
-  "set reads through a relation only in an update that writes none through its relations, in v1: update it in a second mutation of the same transaction";
+const LAST = "reads through a relation, so it is written last, after the writes through relations";
+
+/** A path that goes through a relation: a `/` past the `.` and `..` it starts with. */
+const relationPath = (path: string) => path.replace(/^(\.\.?\/)+/, "").includes("/");
+
+/**
+ * Whether a column's value reads through a relation, from its syntax: a path through one, an
+ * aggregate, a node (the types decide it the same way, see ReadsRelation).
+ */
+export const readsRelation = (expr: Expr): boolean => {
+  switch (expr.kind) {
+    case "ref":
+      return relationPath(expr.path);
+    case "aggregate":
+    case "node":
+      return true;
+    case "call":
+      return expr.args.some(readsRelation);
+    case "list":
+      return expr.items.some(readsRelation);
+    default:
+      return false;
+  }
+};
+
+/** The paths written anywhere in a value, a node's included (its `from`, its where, ...). */
+const pathsIn = (value: unknown): string[] => {
+  if (Array.isArray(value)) {
+    return value.flatMap(pathsIn);
+  }
+  if (typeof value !== "object" || value === null) {
+    return [];
+  }
+  const record = value as Readonly<Record<string, unknown>>;
+  if (record["kind"] === "ref" && typeof record["path"] === "string") {
+    return [record["path"]];
+  }
+  if (record["kind"] === "value" || record["kind"] === "param") {
+    return [];
+  }
+  return [
+    ...(record["kind"] === "node" && typeof record["from"] === "string" ? [record["from"]] : []),
+    ...Object.values(record).flatMap(pathsIn),
+  ];
+};
+
+/** The columns of the row a value reads, outside its nodes (a node reads its own rows). */
+const ownColumns = (expr: Expr): string[] => {
+  switch (expr.kind) {
+    case "ref": {
+      const path = expr.path.replace(/^(\.\/)+/, "");
+      return path.includes("/") || path.startsWith("..") ? [] : [path];
+    }
+    case "aggregate":
+      return ownColumns(expr.arg);
+    case "call":
+      return expr.args.flatMap(ownColumns);
+    case "list":
+      return expr.items.flatMap(ownColumns);
+    default:
+      return [];
+  }
+};
+
+/**
+ * Why a column of an update's `set` that reads through a relation cannot be written last: it is
+ * written by the row's key, after the writes through relations, in its own statement. It cannot
+ * read `..` (that statement does not join the rows above), nor a column the row's first statement
+ * writes (it would read it as written, where the other columns read it as it was).
+ */
+const lastIssue = (
+  name: string,
+  expr: Expr,
+  tableName: string,
+  table: GraphTable,
+  set: Readonly<Record<string, Expr>>,
+): string | undefined => {
+  if (!readsRelation(expr)) {
+    return undefined;
+  }
+  if (table.keys.length === 0) {
+    return `'${name}' ${LAST}, by the row's key: '${tableName}' has none`;
+  }
+  if (pathsIn(expr).some((path) => path === ".." || path.startsWith("../"))) {
+    return `'${name}' ${LAST}: it cannot read '..' in v1`;
+  }
+  // The columns of its row's own statement: those written last read each other as they were.
+  const first = (column: string) => Object.hasOwn(set, column) && !readsRelation(set[column]!);
+  if (ownColumns(expr).some(first)) {
+    return `'${name}' ${LAST}: it cannot read a column this set writes, it would read it as written`;
+  }
+  return undefined;
+};

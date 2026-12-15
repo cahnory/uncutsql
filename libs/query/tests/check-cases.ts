@@ -741,14 +741,38 @@ export const mutationCases: readonly (readonly [
   ],
   [
     {
-      set: { comments: { delete: { where: true } }, content: "author/first_name" },
+      set: {
+        comments: { delete: { where: true } },
+        content: { concat: ["author/first_name", "content"] },
+        likes: { add: ["likes", 1] },
+        user_id: { add: ["likes", { count: "comments" }] },
+      },
       update: "posts",
       where: true,
     },
     [
       [
-        "set.content",
-        "✗ 'author/first_name': set reads through a relation only in an update that writes none through its relations, in v1: update it in a second mutation of the same transaction",
+        "set.user_id",
+        "✗ 'user_id' reads through a relation, so it is written last, after the writes through relations: it cannot read a column this set writes, it would read it as written",
+      ],
+    ],
+  ],
+  [
+    {
+      set: {
+        posts: {
+          update: {
+            set: { likes: { count: { from: "comments", where: { eq: ["user_id", "../id"] } } } },
+          },
+        },
+      },
+      update: "users",
+      where: true,
+    },
+    [
+      [
+        "set.posts.update.set.likes",
+        "✗ 'likes' reads through a relation, so it is written last, after the writes through relations: it cannot read '..' in v1",
       ],
     ],
   ],

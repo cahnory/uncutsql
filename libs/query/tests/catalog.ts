@@ -44,6 +44,10 @@ CREATE TABLE jobs (
   payload TEXT NOT NULL,
   done_at TEXT
 );
+CREATE TABLE readings (
+  article_id INTEGER NOT NULL CONSTRAINT article REFERENCES articles (id),
+  note TEXT NOT NULL
+);
 `,
   sqlite: `
 CREATE TABLE events (
@@ -79,6 +83,10 @@ CREATE TABLE jobs (
   id INTEGER PRIMARY KEY,
   payload TEXT NOT NULL,
   done_at TEXT
+) STRICT;
+CREATE TABLE readings (
+  article_id INTEGER NOT NULL CONSTRAINT article REFERENCES articles (id),
+  note TEXT NOT NULL
 ) STRICT;
 `,
 };

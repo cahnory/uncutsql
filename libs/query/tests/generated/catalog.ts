@@ -214,6 +214,18 @@ export const schema = {
             ]
           ],
           "table": "categories"
+        },
+        "readings": {
+          "cardinality": "many",
+          "foreignKey": "target",
+          "nullable": false,
+          "on": [
+            [
+              "id",
+              "article_id"
+            ]
+          ],
+          "table": "readings"
         }
       }
     },
@@ -275,6 +287,38 @@ export const schema = {
         ]
       ],
       "relations": {}
+    },
+    "readings": {
+      "columns": {
+        "article_id": {
+          "insert": "required",
+          "nullable": false,
+          "type": "integer",
+          "update": true,
+          "wide": true
+        },
+        "note": {
+          "insert": "required",
+          "nullable": false,
+          "type": "text",
+          "update": true
+        }
+      },
+      "keys": [],
+      "relations": {
+        "article": {
+          "cardinality": "one",
+          "foreignKey": "local",
+          "nullable": false,
+          "on": [
+            [
+              "article_id",
+              "id"
+            ]
+          ],
+          "table": "articles"
+        }
+      }
     }
   }
 } as const satisfies GraphSchema;

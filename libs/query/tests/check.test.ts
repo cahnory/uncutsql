@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { checkMutation, checkQuery } from "../src/index.ts";
+import { catalogSql } from "./catalog.ts";
 import { mutationCases, portableQueryCases, queryCases } from "./check-cases.ts";
 import { graphOf, sqliteSql } from "./fixtures.ts";
 
@@ -67,4 +68,19 @@ test("params are typed by their position", () => {
     },
   });
   assert.deepEqual(both.params.get("n"), { column: "text", nullable: false, scalar: "string" });
+});
+
+test("a column written last needs the key of its rows", () => {
+  const catalog = graphOf("sqlite", catalogSql.sqlite);
+  const checked = checkMutation(catalog, {
+    set: { readings: { update: { set: { note: "article/title" } } } },
+    update: "articles",
+    where: true,
+  });
+  assert.deepEqual(issuesOf(checked.issues), [
+    [
+      "set.readings.update.set.note",
+      "✗ 'note' reads through a relation, so it is written last, after the writes through relations, by the row's key: 'readings' has none",
+    ],
+  ]);
 });

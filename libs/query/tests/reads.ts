@@ -1,6 +1,7 @@
 // An update's set that reads through the row's relations, on SQLite and PostgreSQL: a 'one'
-// relation's value, an aggregate of a 'many' one, the foreign key the same set writes. Runs on the
-// scenario's database (see scenarios.ts), on its own.
+// relation's value, an aggregate of a 'many' one, the foreign key the same set writes, and beside
+// writes through relations, as the mutation leaves them. Runs on the scenario's database (see
+// scenarios.ts), on its own.
 import assert from "node:assert/strict";
 
 import { Effect } from "effect";
@@ -77,5 +78,51 @@ export const reads = async (executor: GraphExecutor, schema: GraphSchema): Promi
       where: { eq: ["id", 2] },
     }),
     { author: "Bob", content: "Bob after Bob: World", likes: 2 },
+  );
+
+  // Beside writes through relations: written last, after them, by the rows' keys. Post 1 now has
+  // comments 1 (Ada) and 2 (Bob), post 2 has 3 (Ada).
+  assert.deepEqual(
+    await write(
+      {
+        select: { id: "id", likes: "likes" },
+        set: {
+          comments: {
+            create: [{ message: { value: "new" }, user_id: 1 }],
+            delete: { where: { eq: ["user_id", { param: "banned" }] } },
+          },
+          content: { value: "Recounted" },
+          likes: { count: "comments" },
+        },
+        update: "posts",
+        where: true,
+      },
+      { banned: 2 },
+    ),
+    [
+      { id: 1, likes: 2 },
+      { id: 2, likes: 2 },
+    ],
+  );
+
+  // Through a relation's update, a level down: its rows' own columns, after the writes below them
+  // (Ada's post 1 has comments 1 and "new").
+  assert.deepEqual(
+    await write({
+      select: { posts: { from: "posts", select: { id: "id", likes: "likes" } } },
+      set: {
+        posts: {
+          update: {
+            set: {
+              comments: { delete: { where: { eq: ["message", { value: "new" }] } } },
+              likes: { count: "comments" },
+            },
+          },
+        },
+      },
+      update: "users",
+      where: { eq: ["id", 1] },
+    }),
+    { posts: [{ id: 1, likes: 1 }] },
   );
 };

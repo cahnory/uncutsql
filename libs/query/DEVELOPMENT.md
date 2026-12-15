@@ -139,9 +139,19 @@ SQLite and PostgreSQL.
   an aggregate of a `many` one compiles to a correlated subquery in the `UPDATE` itself (scope
   `setRead`). A relation is joined on the foreign key the `set` writes, compiled again in place
   (`RowRef.written`): the relation as the update leaves the row, its own columns as they were. A
-  root table (`/posts`) stays out: what a write reads hangs off the written row. Beside writes
-  through relations (scope `beside`), the subquery would run before them and read the related rows
-  as they were: refused until the last `UPDATE` (see Left out of v1).
+  root table (`/posts`) stays out: what a write reads hangs off the written row.
+- **Columns written last.** In a mutation that writes through relations, such a column would read
+  the related rows before those writes, while the common need (recount after adding, removing) is
+  after them; a second mutation would have to find the same rows again, which a changed `where` or
+  a `limit` makes hard. So it is left out of the row's statement and written last: one `UPDATE` by
+  the written rows' keys (`writeLast`), once every write through relations is done, the deepest
+  level first, before the select reads the rows back (no direct `RETURNING` then). A `set` with
+  only such columns reads its rows first: the row is written once. Whether a column reads through
+  a relation is decided from its syntax (`readsRelation`, `ReadsRelation`): a path with a `/`, an
+  aggregate, a node. It reads the row's columns as they were, so it cannot read one the first
+  statement writes (`lastIssue`): it would read it as written. The rows below read it with `..` as
+  it was: they run before it, and refusing it would cost the types a walk of every level below.
+  The "before" value stays easy: a mutation or a query before it, with the same `where`.
 - **Rows created by an update.** In the `set` of an update, the relations that take the row's key
   (a `many` relation, a `one` relation whose foreign key is the target's) take `{ create,
   onConflict }` as in `values`. They are created for each updated row, after the `UPDATE`,
@@ -517,11 +527,10 @@ for runs the same way.
 ## Left out of v1
 
 - Several steps in one mutation, a read that feeds a write (`INSERT ... SELECT`, `$step` targets).
-- A path through a relation or an aggregate in a create's `values`, an `onConflict`, a nested
-  update's `set`, or the `set` of an update that writes through its relations. The decision for
-  the last ones: they read the related rows as the whole mutation leaves them, through a last
-  `UPDATE` of the written rows by their keys, after every write through relations, deepest level
-  first. A last `UPDATE` would not read the columns its first one writes (they would read new).
+- A path through a relation or an aggregate in a create's `values` or an `onConflict`.
+- `..` in a column written last: its `UPDATE` by key joins no row above (writeRelated's
+  subquery on `"~parent"` would do it). `~old/...` for the value before the writes through
+  relations, in the same mutation.
 - `~old` in the `select` of an update (needs PostgreSQL 18 `RETURNING old.*`).
 - `connect` and `disconnect` of a `one` relation on the other side (1–1), and `connect` resolving
   a row by another unique key than the foreign key's (see Grammar, connect and disconnect). A

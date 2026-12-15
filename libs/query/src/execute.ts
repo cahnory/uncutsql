@@ -13,7 +13,7 @@ import type {
   Nested,
   Update,
 } from "./ast.ts";
-import { Checker } from "./check.ts";
+import { Checker, readsRelation } from "./check.ts";
 import type { ParamType, Scope } from "./check.ts";
 import { Compiler, quote, shapeOf } from "./compile.ts";
 import type { Env, Fragment, QueryStatement, Shape, Slot, Statement } from "./compile.ts";
@@ -1294,6 +1294,7 @@ const write = (
         const { env, scope, statement } = plan.updated!;
         const returned = yield* runStatement(execution, statement);
         const counts = countsOf(mutation.children);
+        const lasts: Last[] = [];
         yield* writeRelations(
           execution,
           checker,
@@ -1303,7 +1304,23 @@ const write = (
           undefined,
           returned.map((row) => ({ env, row })),
           counts,
+          lasts,
         );
+        // What reads through relations, as they leave the rows: the deepest level first.
+        for (const last of lasts.toSorted((a, b) => b.depth - a.depth)) {
+          yield* last.write;
+        }
+        const late = lastColumns(mutation.set, mutation.children);
+        if (late !== undefined) {
+          yield* writeLast(
+            execution,
+            checker,
+            mutation.table,
+            checker.updateScope(mutation),
+            late,
+            returned,
+          );
+        }
         return {
           count: returned.length,
           ...(counts === undefined ? {} : { counts }),
@@ -1415,12 +1432,19 @@ const newPlan = (checked: CheckedMutation, dialect: SqlDialect): MutationPlan =>
     mutation.where !== undefined &&
     checker.fixesKey(mutation.where, mutation.table);
   const keyed = keyedRows(checked, mutation);
+  // The columns it writes in its own statement: those that read through relations beside writes
+  // through relations are written last (see writeLast).
+  const now =
+    mutation.kind === "update"
+      ? firstColumns(mutation.set, mutation.children)
+      : ({} as Readonly<Record<string, Expr>>);
   // An update that writes through its relations only reads its rows: no RETURNING to select from.
-  const readOnly = mutation.kind === "update" && Object.keys(mutation.set).length === 0;
+  const readOnly = mutation.kind === "update" && Object.keys(now).length === 0;
   const direct =
     keyed === undefined &&
     mutation.kind !== "delete" &&
     !readOnly &&
+    (mutation.kind !== "update" || lastColumns(mutation.set, mutation.children) === undefined) &&
     mutation.select !== undefined &&
     checker.readsWrittenRow(mutation.select, mutation.table);
   const target = targetOf(checked, mutation);
@@ -1480,7 +1504,7 @@ const newPlan = (checked: CheckedMutation, dialect: SqlDialect): MutationPlan =>
     return expr === undefined ? undefined : c.expr(expr, columns, env);
   };
   const setEnv: Env = new Map([[scope.id, { alias: target, written }]]);
-  const set = Object.entries(mutation.set).map(
+  const set = Object.entries(now).map(
     ([name, expr]) => `${quote(name)} = ${c.expr(expr, columns, setEnv)}`,
   );
   const where = limitedWhere(c, checked, mutation, read, env, target);
@@ -1938,6 +1962,10 @@ const writeRelations = (
   rows: readonly WrittenRow[],
   /** What they write is counted in. */
   counts: Counts | undefined,
+  /** The columns their updates read through relations, written once every write is done. */
+  lasts: Last[] = [],
+  /** How many relations below the mutation's rows these rows are. */
+  depth = 0,
 ): Effect.Effect<void, GraphExecutionError> =>
   Effect.gen(function* () {
     for (const [name, nested] of Object.entries(children)) {
@@ -1962,18 +1990,36 @@ const writeRelations = (
       const update = nested.update;
       if (update !== undefined) {
         const deeper = Object.keys(update.children).length > 0;
-        const { count, rows: updated } = yield* related(deeper ? "rows" : "count", (c, at) => {
-          const set = Object.entries(update.set).map(
-            ([column, expr]) => `${quote(column)} = ${at.value(expr)}`,
-          );
-          // An update that writes through their relations only reads the related rows.
-          return at.statement(
-            set.length === 0
-              ? `SELECT ${at.alias}.* FROM ${c.table(relation.table)} WHERE ${at.match}${at.where(update.where)}`
-              : `UPDATE ${c.table(relation.table)} SET ${set.join(", ")} WHERE ${at.match}${at.where(update.where)}${deeper ? " RETURNING *" : ""}`,
-          );
-        });
+        // A relation's update is beside writes through relations: always written last.
+        const late = lastColumns(update.set, { [name]: nested });
+        const { count, rows: updated } = yield* related(
+          deeper || late !== undefined ? "rows" : "count",
+          (c, at) => {
+            const set = Object.entries(firstColumns(update.set, { [name]: nested })).map(
+              ([column, expr]) => `${quote(column)} = ${at.value(expr)}`,
+            );
+            // An update that writes through their relations only reads the related rows.
+            return at.statement(
+              set.length === 0
+                ? `SELECT ${at.alias}.* FROM ${c.table(relation.table)} WHERE ${at.match}${at.where(update.where)}`
+                : `UPDATE ${c.table(relation.table)} SET ${set.join(", ")} WHERE ${at.match}${at.where(update.where)}${deeper || late !== undefined ? " RETURNING *" : ""}`,
+            );
+          },
+        );
         bump(operations, "update", count);
+        if (late !== undefined) {
+          lasts.push({
+            depth: depth + 1,
+            write: writeLast(
+              execution,
+              checker,
+              relation.table,
+              checker.relatedScope(scope, name, relation.table, "setRead"),
+              late,
+              updated,
+            ),
+          });
+        }
         if (deeper) {
           // Each updated row reads the row it belongs to, and the rows above that one.
           const parents = new Map(
@@ -1997,6 +2043,8 @@ const writeRelations = (
             { relation, scope, up },
             below,
             belowOf(operations, "update", "set"),
+            lasts,
+            depth + 1,
           );
         }
       }
@@ -2066,6 +2114,78 @@ const writeRelations = (
           }
         }
       }
+    }
+  });
+
+/** Columns of an update's `set` written last, once every write through relations is done. */
+interface Last {
+  readonly depth: number;
+  readonly write: Effect.Effect<void, GraphExecutionError>;
+}
+
+/**
+ * The columns of a `set` that read through a relation, in a mutation that writes through
+ * relations (`children`, or a relation's update): written last, or none.
+ */
+const lastColumns = (
+  set: Readonly<Record<string, Expr>>,
+  children: Readonly<Record<string, unknown>>,
+): Readonly<Record<string, Expr>> | undefined => {
+  if (Object.keys(children).length === 0) {
+    return undefined;
+  }
+  const late = Object.entries(set).filter(([, expr]) => readsRelation(expr));
+  return late.length === 0 ? undefined : Object.fromEntries(late);
+};
+
+/** The columns of a `set` written in its own statement: those not written last. */
+const firstColumns = (
+  set: Readonly<Record<string, Expr>>,
+  children: Readonly<Record<string, unknown>>,
+): Readonly<Record<string, Expr>> => {
+  const late = lastColumns(set, children);
+  return late === undefined
+    ? set
+    : Object.fromEntries(Object.entries(set).filter(([name]) => !Object.hasOwn(late, name)));
+};
+
+/**
+ * Writes the columns that read through relations once every write through relations is done:
+ * one `UPDATE` of the rows written, by their key (cut in chunks), the relations read as the
+ * mutation leaves them (see lastIssue in check.ts).
+ */
+const writeLast = (
+  execution: Execution<CheckedMutation>,
+  checker: Checker,
+  tableName: string,
+  scope: Scope,
+  set: Readonly<Record<string, Expr>>,
+  rows: readonly Row[],
+): Effect.Effect<void, GraphExecutionError> =>
+  Effect.gen(function* () {
+    const { checked, executor } = execution;
+    const table = checked.schema.tables[tableName]!;
+    const key = table.keys[0]!;
+    const target = quote(table.name ?? tableName);
+    const size = Math.max(1, Math.min(1000, Math.floor(MAX_SLOTS / 2 / key.length)));
+    for (let start = 0; start < rows.length; start += size) {
+      const chunk = rows.slice(start, start + size);
+      const c = new Compiler(checker, executor.dialect, checked.params, checked.targets);
+      const env: Env = new Map([[scope.id, { alias: target }]]);
+      const columns = Object.entries(set).map(
+        ([name, expr]) => `${quote(name)} = ${c.expr(expr, scope, env)}`,
+      );
+      const value = (row: Row, name: string) => c.slot({ kind: "value", value: row[name] ?? null });
+      const match =
+        key.length === 1
+          ? `${quote(key[0]!)} IN (${chunk.map((row) => value(row, key[0]!)).join(", ")})`
+          : `(${key.map(quote).join(", ")}) IN (${chunk
+              .map((row) => `(${key.map((name) => value(row, name)).join(", ")})`)
+              .join(", ")})`;
+      yield* countStatement(
+        execution,
+        c.finish(`UPDATE ${c.table(tableName)} SET ${columns.join(", ")} WHERE ${match}`),
+      );
     }
   });
 

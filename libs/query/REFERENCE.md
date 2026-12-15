@@ -200,8 +200,24 @@ db.mutation({
 - A number that may not be whole (`avg`, a real or a decimal column) is refused in an integer
   column: each database would round it or refuse it its own way.
 - Only through the row's relations: not a table from the root (`/posts`).
-- Not in an update that also writes through its relations (left out of v1): run a second mutation
-  in the same transaction. Nor in a create's `values`, an `onConflict`, or a nested update's `set`.
+- Beside writes through relations (its own, or an update of related rows), a column read through a
+  relation sees them done: it is written last, by the row's key, once every write through relations
+  of the mutation is done, the deepest level first. Such a column reads the row's other columns as
+  they were, so it cannot read one that the row's own statement writes, nor `..` (left out of v1);
+  the rows written through relations read it, with `..`, as it was. Its table needs a key.
+
+```ts
+db.mutation({
+  update: "posts",
+  where: { eq: ["id", { param: "id" }] },
+  set: {
+    comments: { delete: { where: { eq: ["user_id", { param: "banned" }] } } },
+    likes: { count: "comments" }, // counted after the delete
+  },
+});
+```
+
+- Not in a create's `values` or an `onConflict` (left out of v1).
 
 A value kept up to date on every write belongs in a trigger, in the SQL; a value only shown is
 read (`{ count: "comments" }` in a query). Reading through relations in `set` is for recounts and
@@ -259,7 +275,8 @@ db.mutation({
 ```
 
 In a relation, `delete` runs first, then `update`, `disconnect`, `connect`, then `create`: an
-update does not touch the rows just created, a delete does not see them. To run them in another order, write separate mutations
+update does not touch the rows just created, a delete does not see them. The columns read through
+relations come last (see Reading through the row's relations). To run them in another order, write separate mutations
 in a transaction. An `update` of related rows writes through their own relations the same way
 (posts of a user, then the comments of those posts); `..` reads the row one level up, `../..` the
 one above it.

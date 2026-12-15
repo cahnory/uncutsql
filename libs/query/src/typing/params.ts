@@ -212,7 +212,7 @@ type CollectRow<DB extends GraphSchema, Row, T extends string, S extends Scope> 
                             DB,
                             Set,
                             Target,
-                            RelatedScope<DB, S, K & string, Target, "set">
+                            RelatedScope<DB, S, K & string, Target, "setRead">
                           >
                         : never)
                     | (U extends { where: infer W }

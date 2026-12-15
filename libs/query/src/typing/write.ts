@@ -316,7 +316,15 @@ type ValidateNestedUpdate<
         ? WritesNothing<U[P]> extends true
           ? "✗ an update writes at least one column or relation"
           : MovedKey<
-              ValidateUpdateSet<DB, U[P], R["table"], RelatedScope<DB, S, K, R["table"], "set">>,
+              ValidateUpdateSet<
+                DB,
+                U[P],
+                R["table"],
+                RelatedScope<DB, S, K, R["table"], "setRead">,
+                RelatedScope<DB, S, K, R["table"], "set">,
+                false,
+                true
+              >,
               U[P],
               K,
               R
@@ -437,6 +445,8 @@ type ValidateUpdateSet<
   C extends Scope = S,
   /** It writes one row at most: `connect` has one row to give the key of. */
   One extends boolean = false,
+  /** The mutation writes through relations: what its columns read through one is written last. */
+  Late extends boolean = false,
 > = Tables<DB>[TName] extends infer T extends Table
   ? {
       [K in keyof Set]: K extends StringKey<T["columns"]>
@@ -444,7 +454,13 @@ type ValidateUpdateSet<
           ? `✗ '${K}' is a column: it takes one value, not ${Set[K] extends readonly unknown[] ? "a list" : "a row"}`
           : T["columns"][K]["update"] extends false
             ? `✗ '${K}' is generated, it cannot be written`
-            : ValidateWrite<Set[K], S, K, T["columns"][K]>
+            : [Late, ReadsRelation<Set[K]>] extends [true, true]
+              ? LastIssue<Set[K], K, TName, T, FirstColumns<Set, T>> extends infer Issue
+                ? [Issue] extends [never]
+                  ? ValidateWrite<Set[K], S, K, T["columns"][K]>
+                  : Issue
+                : never
+              : ValidateWrite<Set[K], S, K, T["columns"][K]>
         : K extends StringKey<T["relations"]>
           ? T["relations"][K] extends infer R extends Relation
             ? R["foreignKey"] extends "local"
@@ -459,9 +475,91 @@ type ValidateUpdateSet<
     }
   : never;
 
+/** A path through a relation: a `/` past the `.` and `..` it starts with (see relationPath). */
+type RelationPath<P extends string> = P extends `./${infer R}` | `../${infer R}`
+  ? RelationPath<R>
+  : P extends `${string}/${string}`
+    ? true
+    : false;
+
+/** Whether a value reads through a relation, from its syntax (see readsRelation in check.ts). */
+type ReadsRelation<X> = X extends string
+  ? RelationPath<X>
+  : X extends readonly unknown[]
+    ? true extends ReadsRelation<X[number]>
+      ? true
+      : false
+    : X extends { value: unknown } | { param: unknown } | number | boolean | null
+      ? false
+      : [Extract<keyof X, Aggregate | "from">] extends [never]
+        ? true extends { [P in keyof X]: ReadsRelation<X[P]> }[keyof X]
+          ? true
+          : false
+        : true;
+
+/** Whether a value reads `..`, its nodes included (see pathsIn in check.ts). */
+type ReadsAbove<X> = X extends string
+  ? X extends ".." | `../${string}`
+    ? true
+    : false
+  : X extends readonly unknown[]
+    ? true extends ReadsAbove<X[number]>
+      ? true
+      : false
+    : X extends { value: unknown } | { param: unknown } | number | boolean | null
+      ? false
+      : true extends { [P in keyof X]: ReadsAbove<X[P]> }[keyof X]
+        ? true
+        : false;
+
+/** Whether a value reads one of `Columns` of its row, outside its nodes (see ownColumns). */
+type ReadsOwn<X, Columns extends string> = X extends string
+  ? (X extends `./${infer R}` ? R : X) extends Columns
+    ? true
+    : false
+  : X extends readonly unknown[]
+    ? true extends ReadsOwn<X[number], Columns>
+      ? true
+      : false
+    : X extends
+          | { value: unknown }
+          | { param: unknown }
+          | { from: unknown }
+          | number
+          | boolean
+          | null
+      ? false
+      : true extends { [P in keyof X]: ReadsOwn<X[P], Columns> }[keyof X]
+        ? true
+        : false;
+
+/** The columns of a `set` its row's first statement writes: those that read no relation. */
+type FirstColumns<Set, T extends Table> = {
+  [K in keyof Set]: K extends StringKey<T["columns"]>
+    ? ReadsRelation<Set[K]> extends true
+      ? never
+      : K
+    : never;
+}[keyof Set];
+
+/** Why a column written last cannot be (see lastIssue in check.ts), or nothing. */
+type LastIssue<
+  X,
+  K extends string,
+  TName extends string,
+  T extends Table,
+  Written extends string,
+> = T["keys"] extends readonly []
+  ? `✗ '${K}' reads through a relation, so it is written last, after the writes through relations, by the row's key: '${TName}' has none`
+  : ReadsAbove<X> extends true
+    ? `✗ '${K}' reads through a relation, so it is written last, after the writes through relations: it cannot read '..' in v1`
+    : ReadsOwn<X, Written> extends true
+      ? `✗ '${K}' reads through a relation, so it is written last, after the writes through relations: it cannot read a column this set writes, it would read it as written`
+      : never;
+
 /**
- * Whether a `set` writes through relations: its columns then read none (see updateScope in
- * check.ts).
+ * Whether a `set` writes through relations: its columns that read through one are then written
+ * last (see LastIssue).
  */
 type WritesRelations<Set> = true extends { [P in keyof Set]: IsRelationWrite<Set[P]> }[keyof Set]
   ? true
@@ -621,9 +719,10 @@ type VerbKey<
               DB,
               V,
               TName,
-              RowScope<DB, TName, null, WritesRelations<V> extends true ? "beside" : "setRead">,
+              RowScope<DB, TName, null, "setRead">,
               RowScope<DB, TName, null, "set">,
-              One
+              One,
+              WritesRelations<V>
             >
         : [Verb, K] extends ["update" | "delete", "onMissing"]
           ? V extends "fail"

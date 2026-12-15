@@ -119,7 +119,7 @@ export type Scope = {
   root: Scope | null;
   select: unknown;
   table: string | null;
-  write: "beside" | "read" | "returning" | "set" | "setRead" | "values" | "written";
+  write: "read" | "returning" | "set" | "setRead" | "values" | "written";
 };
 
 type GroupOf = { keys: string; rows: Scope };
@@ -254,11 +254,9 @@ type NoRead<S extends Scope> = S["write"] extends "values"
     ? "set cannot read other rows in v1, pass it as a param"
     : S["write"] extends "setRead"
       ? "set reads other rows through the row's relations only"
-      : S["write"] extends "beside"
-        ? "set reads through a relation only in an update that writes none through its relations, in v1: update it in a second mutation of the same transaction"
-        : S["write"] extends "written"
-          ? `'${S["table"] & string}' has no key: the select of a create or an update reads the columns of the written row only`
-          : "the select of a delete reads the columns of the deleted row only";
+      : S["write"] extends "written"
+        ? `'${S["table"] & string}' has no key: the select of a create or an update reads the columns of the written row only`
+        : "the select of a delete reads the columns of the deleted row only";
 
 export type AliasId<S extends { id: string }, Alias extends string> = `${S["id"]}/$${Alias}`;
 
