@@ -92,6 +92,17 @@ type IsWrapper<X> = X extends { values: unknown }
     : false
   : false;
 
+/** What a column is given that is a row, not a value (see isRowForColumn in normalize.ts). */
+type IsRowForColumn<X> = X extends readonly unknown[]
+  ? true
+  : X extends string | number | boolean | null
+    ? false
+    : X extends { from: unknown }
+      ? false
+      : [keyof X] extends [never]
+        ? true
+        : IsUnion<keyof X>;
+
 /** Rows created through a relation: a list, one row, or a wrapper of them. */
 type IsNested<X> = X extends readonly unknown[]
   ? true
@@ -192,7 +203,7 @@ type ValidateRow<
 > = Tables<DB>[TName] extends infer T extends Table
   ? {
       [K in keyof Row]: K extends StringKey<T["columns"]>
-        ? IsNested<Row[K]> extends true
+        ? IsRowForColumn<Row[K]> extends true
           ? `✗ '${K}' is a column: it takes one value, not ${Row[K] extends readonly unknown[] ? "a list" : "a row"}`
           : K extends Filled
             ? `✗ '${K}' is filled from the parent row`
@@ -270,7 +281,7 @@ type ValidateUpdateSet<
 > = Tables<DB>[TName] extends infer T extends Table
   ? {
       [K in keyof Set]: K extends StringKey<T["columns"]>
-        ? IsNested<Set[K]> extends true
+        ? IsRowForColumn<Set[K]> extends true
           ? `✗ '${K}' is a column: it takes one value, not ${Set[K] extends readonly unknown[] ? "a list" : "a row"}`
           : T["columns"][K]["update"] extends false
             ? `✗ '${K}' is generated, it cannot be written`
@@ -296,9 +307,13 @@ type ValidateUpdateSet<
   : never;
 
 /** Whether a `set` writes no column: it is empty, or each of its keys creates rows. */
-type WritesNoColumn<Set> = [keyof Set] extends [never]
+type WritesNoColumn<Set, T extends Table> = [keyof Set] extends [never]
   ? true
-  : false extends { [K in keyof Set]: IsNested<Set[K]> }[keyof Set]
+  : false extends {
+        [K in keyof Set]: K extends StringKey<T["columns"]>
+          ? IsRowForColumn<Set[K]>
+          : IsNested<Set[K]>;
+      }[keyof Set]
     ? false
     : true;
 
@@ -399,7 +414,7 @@ type VerbKey<
     : [Verb, K] extends ["create", "onConflict"]
       ? ValidateConflict<DB, V, TName>
       : [Verb, K] extends ["update", "set"]
-        ? WritesNoColumn<V> extends true
+        ? WritesNoColumn<V, Tables<DB>[TName]> extends true
           ? "✗ an update writes at least one column"
           : ValidateUpdateSet<DB, V, TName, RowScope<DB, TName, null, "set">>
         : `✗ ${Verb} takes ${Verb extends "create" ? "values, onConflict and select" : Verb extends "update" ? "set, where and select" : "where and select"}, not '${K & string}'`;

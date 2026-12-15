@@ -116,7 +116,12 @@ SQLite and PostgreSQL.
   table without a key.
 - **Nested rows.** In `values`, a relation takes rows: a list for a `many` relation, one row (an
   object that is not an expression: not a node, not one operator key) for a `one` relation, or
-  `{ values, onConflict }` to say what to do with a taken key, as at the root. A `one` relation whose
+  `{ values, onConflict }` to say what to do with a taken key, as at the root. The schema says
+  which key is which: a column takes a value, and an object of one key given to it is an
+  expression, so a misspelled operator (`{ addd: [...] }`) is reported as an unknown operator, not
+  as a row; a list, or an object of several keys, is refused as a row. A key of neither is read by
+  the shape of what it is given. A `{ values }` given to a relation whose table has a `values`
+  column is a row when its `values` is a value. A `one` relation whose
   foreign key the row holds creates its row first: its key fills those columns (writing them too is
   refused, `'user_id' is filled from the row of 'author'`), and its row cannot read `..`, created
   after it. Its `onConflict` must give a row back: a `set` without `where` (`set: { name: "name" }`

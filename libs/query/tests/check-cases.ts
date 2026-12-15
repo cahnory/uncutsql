@@ -836,6 +836,25 @@ export const mutationCases: readonly (readonly [
     [["values.posts.onConflict.on", "✗ 'content' is not a key of 'posts': on needs one (\"id\")"]],
   ],
   [
+    { create: "posts", values: { content: { value: "x" }, likes: { addd: [1, 2] }, user_id: 1 } },
+    [["values.likes", "✗ unknown operator 'addd'"]],
+  ],
+  [
+    { set: { likes: { addd: ["likes", 1] } }, update: "posts", where: true },
+    [["set.likes", "✗ unknown operator 'addd'"]],
+  ],
+  [
+    {
+      create: "posts",
+      values: {
+        comments: [{ message: { value: "m" }, user_id: { addd: [1, 2] } }],
+        content: { value: "x" },
+        user_id: 1,
+      },
+    },
+    [["values.comments.0.user_id", "✗ unknown operator 'addd'"]],
+  ],
+  [
     { create: "users", values: { email: { a: 1, b: 2 }, first_name: { param: "f" } } },
     [["values.email", "✗ 'email' is a column: it takes one value, not a row"]],
   ],

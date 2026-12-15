@@ -73,7 +73,7 @@ export const checkMutation = (
   definition: unknown,
   targets?: readonly SqlDialect[],
 ): CheckedMutation => {
-  const { issues, mutation } = normalizeMutation(definition);
+  const { issues, mutation } = normalizeMutation(definition, schema);
   const dialects = targetsOf(schema, targets);
   const checker = new Checker(schema, dialects.targets);
   if (issues.length === 0 && mutation !== undefined) {

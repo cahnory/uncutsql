@@ -17,6 +17,7 @@ import type {
   Query,
   ScalarFn,
 } from "./ast.ts";
+import type { GraphSchema } from "./schema.ts";
 
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -39,11 +40,22 @@ const isRow = (value: unknown): value is Readonly<Record<string, unknown>> => {
   return keys.length !== 1 || !expressionKeys.includes(keys[0]!);
 };
 
+/**
+ * What a column is given that is not a value: a list, or an object that is no expression (no key,
+ * or several). One key is an expression, whatever its name: a misspelled operator is reported as
+ * one, not as a row.
+ */
+const isRowForColumn = (value: unknown): boolean =>
+  Array.isArray(value) ||
+  (isRecord(value) && !("from" in value) && Object.keys(value).length !== 1);
+
 /** `{ values, onConflict }`: the rows of a relation, with what to do when their key is taken. */
 const isWrapper = (value: unknown): value is Readonly<Record<string, unknown>> =>
   isRecord(value) &&
   "values" in value &&
   Object.keys(value).every((key) => key === "values" || key === "onConflict");
+
+const tableName = (value: unknown) => (typeof value === "string" ? value : undefined);
 
 const LOCK_STRENGTHS = 'lock is "update", "noKeyUpdate", "share" or "keyShare"';
 const LOCK_WAITS = 'onLocked is "wait", "skip" or "fail"';
@@ -68,6 +80,12 @@ const nodeKeysText =
 
 class Normalizer {
   readonly issues: GraphIssue[] = [];
+  /** The schema a mutation is written for: it says which keys of a row are columns or relations. */
+  private readonly schema: GraphSchema | undefined;
+
+  constructor(schema?: GraphSchema) {
+    this.schema = schema;
+  }
 
   fail(location: Location, message: string): Expr {
     this.issues.push({ location, message: `✗ ${message}` });
@@ -262,22 +280,39 @@ class Normalizer {
     );
   }
 
-  row(value: unknown, at: Location): CreateRow {
+  /**
+   * A row to create (or the `set` of an update) of `table`: a key that is a column takes a value, a
+   * key that is a relation takes rows. A key of neither is read by the shape of what it is given.
+   */
+  row(value: unknown, at: Location, table?: string): CreateRow {
     if (!isRecord(value)) {
       this.fail(at, "a row is an object of columns and relations");
       return { children: {}, columns: {} };
     }
     const columns: Record<string, Expr> = {};
     const children: Record<string, Nested> = {};
+    const graphTable = table === undefined ? undefined : this.schema?.tables[table];
     for (const [key, item] of Object.entries(value)) {
-      if (isWrapper(item)) {
+      const isColumn = graphTable !== undefined && Object.hasOwn(graphTable.columns, key);
+      const relation =
+        graphTable !== undefined && Object.hasOwn(graphTable.relations, key)
+          ? graphTable.relations[key]
+          : undefined;
+      const target = relation?.table;
+      if (isColumn) {
+        if (isRowForColumn(item)) {
+          children[key] = { ...this.nested(item, [...at, key], undefined), wrapped: false };
+        } else {
+          columns[key] = this.expr(item, [...at, key]);
+        }
+      } else if (isWrapper(item) && !this.isRowOf(target, item)) {
         children[key] = {
-          ...this.nested(item["values"], [...at, key, "values"]),
+          ...this.nested(item["values"], [...at, key, "values"], target),
           ...this.onConflict(item["onConflict"], [...at, key, "onConflict"]),
           wrapped: true,
         };
       } else if (Array.isArray(item) || isRow(item)) {
-        children[key] = { ...this.nested(item, [...at, key]), wrapped: false };
+        children[key] = { ...this.nested(item, [...at, key], target), wrapped: false };
       } else {
         columns[key] = this.expr(item, [...at, key]);
       }
@@ -285,14 +320,25 @@ class Normalizer {
     return { children, columns };
   }
 
+  /** A `{ values }` that is a row of `target`, whose `values` column is given a value. */
+  private isRowOf(target: string | undefined, item: Readonly<Record<string, unknown>>) {
+    const columns = target === undefined ? undefined : this.schema?.tables[target]?.columns;
+    return (
+      columns !== undefined &&
+      Object.hasOwn(columns, "values") &&
+      !Array.isArray(item["values"]) &&
+      !isRow(item["values"])
+    );
+  }
+
   /** The rows of a relation: a list, or one row. */
-  private nested(value: unknown, at: Location): Omit<Nested, "wrapped"> {
+  private nested(value: unknown, at: Location, table: string | undefined): Omit<Nested, "wrapped"> {
     return Array.isArray(value)
       ? {
-          rows: value.map((child: unknown, index) => this.row(child, [...at, index])),
+          rows: value.map((child: unknown, index) => this.row(child, [...at, index], table)),
           single: false,
         }
-      : { rows: [this.row(value, at)], single: true };
+      : { rows: [this.row(value, at, table)], single: true };
   }
 
   table(value: unknown, at: Location): string {
@@ -324,8 +370,10 @@ class Normalizer {
       this.allowed(value, ["create", "values", "onConflict", "select"], "create");
       const values = value["values"];
       const rows = Array.isArray(values)
-        ? values.map((row: unknown, index) => this.row(row, ["values", index]))
-        : this.row(values, ["values"]);
+        ? values.map((row: unknown, index) =>
+            this.row(row, ["values", index], tableName(value["create"])),
+          )
+        : this.row(values, ["values"], tableName(value["create"]));
       return {
         kind: "create",
         table: this.table(value["create"], ["create"]),
@@ -338,7 +386,7 @@ class Normalizer {
       this.allowed(value, ["update", "set", "where", "select"], "update");
       const set = value["set"] ?? {};
       const { children, columns } = isRecord(set)
-        ? this.row(set, ["set"])
+        ? this.row(set, ["set"], tableName(value["update"]))
         : { children: {}, columns: this.fields(set, ["set"]) };
       return {
         children,
@@ -406,8 +454,9 @@ export const normalizeQuery = (
 
 export const normalizeMutation = (
   value: unknown,
+  schema?: GraphSchema,
 ): { readonly issues: readonly GraphIssue[]; readonly mutation: Mutation | undefined } => {
-  const normalizer = new Normalizer();
+  const normalizer = new Normalizer(schema);
   const mutation = normalizer.mutation(value);
   return { issues: normalizer.issues, mutation };
 };
