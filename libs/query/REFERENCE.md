@@ -262,19 +262,20 @@ db.mutation({
     title: { param: "title" },
     author: { create: { email: { param: "email" }, name: { param: "name" } } }, // created first
     category: {
-      // An existing category of that name is taken: a set that writes nothing new gives it back.
+      // An existing category of that name is taken as it is, or a new one is created.
       create: { name: { param: "category" } },
-      onConflict: { on: ["name"], set: { name: "name" } },
+      onConflict: { on: ["name"], set: "nothing" },
     },
   },
 });
 ```
 
 The row of a `one` relation whose key the row holds must come back, or the foreign key would have
-nothing to take: its `onConflict` is a `set`, without `where`. That `set` is a real `UPDATE`, even
-when it writes the same values: the row's update triggers run (a trigger that maintains an
-`updated_at` moves it), and PostgreSQL writes a new version of the row and locks it until the
-transaction ends. `DO NOTHING` would leave the row alone, but gives no row back.
+nothing to take. When its `onConflict` leaves the existing row as it is (`set: "nothing"`, or a
+`where` that keeps it), that row is read back by the conflict's key, which its values must give:
+`connectOrCreate`, without writing the existing row. A `set` takes it in the same statement, but it
+is a real `UPDATE`, even when it writes the same values: the row's update triggers run, and
+PostgreSQL writes a new version of the row.
 
 ### Through an update's relations
 

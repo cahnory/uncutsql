@@ -247,9 +247,10 @@ export const catalogScenario = async (executor: GraphExecutor, schema: GraphSche
         select: { category: "category/name", categoryId: "category_id" },
         values: {
           account_id: 1,
+          // Taken as it is: DO NOTHING, then read back by the conflict's key.
           category: {
             create: { name: { value: "news" } },
-            onConflict: { on: ["name"], set: { name: "name" } },
+            onConflict: { on: ["name"], set: "nothing" },
           },
           title: { value: "Second" },
         },

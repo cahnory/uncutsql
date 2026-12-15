@@ -129,9 +129,10 @@ SQLite and PostgreSQL.
   it is given. A `one` relation whose
   foreign key the row holds creates its row first: its key fills those columns (writing them too is
   refused, `'user_id' is filled from the row of 'author'`), and its row cannot read `..`, created
-  after it. Its `onConflict` must give a row back: a `set` without `where` (`set: { name: "name" }`
-  takes the existing row as it is: no `DO NOTHING`, which gives no row; it is still an `UPDATE`,
-  so update triggers run and PostgreSQL writes a new row version). The other relations create
+  after it. When its `onConflict` leaves the existing row as it is (`DO NOTHING`, a `where` that
+  keeps it), no row comes back: the row is read back by the conflict's key, which its values must
+  give (`existingRow`, one more statement; a `set` takes it in the same one, but as an `UPDATE`:
+  update triggers run, PostgreSQL writes a new row version). The other relations create
   their rows after the row, their foreign key filled from it. Through a `one` relation and an
   `onConflict` that keeps the existing row, a create takes an existing row by a key or creates it, in
   one statement and without a race (`ON CONFLICT` is atomic on both databases).

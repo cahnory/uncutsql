@@ -1719,6 +1719,37 @@ const insertBatches = (
     return count;
   });
 
+/** The existing row a conflict kept as it was, read by the conflict's key as the row gives it. */
+const existingRow = (
+  execution: Execution<CheckedMutation>,
+  checker: Checker,
+  row: CreateRow,
+  tableName: string,
+  scope: Scope,
+  env: Env,
+  given: readonly (readonly [string, unknown])[],
+  conflict: Conflict,
+): Effect.Effect<Row | undefined, GraphExecutionError> =>
+  Effect.gen(function* () {
+    const { checked, executor } = execution;
+    const c = new Compiler(checker, executor.dialect, checked.params, checked.targets);
+    const rowEnv = creatingEnv(c, scope, env, row, Object.fromEntries(given));
+    const known = new Map(given);
+    const match = conflict.on.map((column) => {
+      const expr = Object.hasOwn(row.columns, column) ? row.columns[column] : undefined;
+      const value =
+        expr === undefined
+          ? c.slot({ kind: "value", value: known.get(column) ?? null })
+          : c.expr(expr, scope, rowEnv);
+      return `${quote(column)} = ${value}`;
+    });
+    const [existing] = yield* runStatement(
+      execution,
+      c.finish(`SELECT * FROM ${c.table(tableName)} WHERE ${match.join(" AND ")}`),
+    );
+    return existing;
+  });
+
 /**
  * The env a row being created compiles its values in: the row reaches its `one` relations through
  * the foreign key it is given, a value of its own (`written`) or one the run has in hand (`given`:
@@ -1775,6 +1806,11 @@ const createRow = (
   returning: ((c: Compiler, nested: boolean) => string) | undefined,
   /** What its relations write is counted in. */
   counts: Counts | undefined,
+  /**
+   * It gives its key to the row it belongs to: when its conflict leaves the existing row as it is
+   * (`set: "nothing"`, a `where` that keeps it), that row is read back by the conflict's key.
+   */
+  taken = false,
 ): Effect.Effect<Row | undefined, GraphExecutionError> =>
   Effect.gen(function* () {
     const { checked, executor } = execution;
@@ -1799,6 +1835,7 @@ const createRow = (
         created.onConflict,
         undefined,
         belowOf(counts?.[name], "create"),
+        true,
       );
       if (referred !== undefined) {
         bump(counts?.[name], "create", 1);
@@ -1825,7 +1862,11 @@ const createRow = (
     const statement = c.finish(
       `${sql}${onConflict}${returning === undefined ? " RETURNING *" : returning(c, Object.keys(row.children).length > 0)}`,
     );
-    const [created] = yield* runStatement(execution, statement);
+    const [inserted] = yield* runStatement(execution, statement);
+    const created =
+      inserted === undefined && taken && conflict !== undefined
+        ? yield* existingRow(execution, checker, row, tableName, scope, env, given, conflict)
+        : inserted;
     if (created === undefined) {
       return undefined;
     }

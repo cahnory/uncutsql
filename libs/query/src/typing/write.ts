@@ -227,26 +227,36 @@ type ValidateNestedRows<
     ? ValidateChildren<DB, Rows, R["table"], NestedScope<DB, S, K, R>, NestedFilled<R>>
     : `✗ '${K}' is a 'many' relation: it takes a list of rows`;
 
-type NestedConflictText<K extends string> =
-  `✗ '${K}' gives its key to the row it belongs to: its onConflict must give a row back, write a set without where (set: { col: "col" } keeps the existing row as it is)`;
+/** The columns of `On` a row does not give, quoted, in order. */
+type NotGiven<On, Given> = On extends readonly [infer Column extends string, ...infer Rest]
+  ? Column extends Given
+    ? NotGiven<Rest, Given>
+    : [`'${Column}'`, ...NotGiven<Rest, Given>]
+  : [];
 
+/**
+ * The onConflict of a relation's row created first: when it keeps the existing row as it is, that
+ * row is read back by the conflict's key, which the row must give (see takenBy in check.ts).
+ */
 type ValidateNestedConflict<
   DB extends GraphSchema,
   C,
   K extends string,
   R extends Relation,
-> = R["foreignKey"] extends "local"
+  Row,
+> = [R["foreignKey"], C] extends ["local", { set: "nothing" } | { where: unknown }]
   ? ValidateConflict<DB, C, R["table"]> extends infer V
     ? {
-        [P in keyof V]: P extends "set"
-          ? C extends { set: "nothing" }
-            ? NestedConflictText<K>
+        [P in keyof V]: P extends "on"
+          ? [V[P], C] extends [readonly string[], { on: infer On }]
+            ? NotGiven<On, keyof Row | Fills<Tables<DB>[R["table"]], Row>> extends infer M extends
+                string[]
+              ? M extends []
+                ? V[P]
+                : `✗ the existing row of '${K}' is read back by ${Join<M, ", ">}: give it in values`
+              : V[P]
             : V[P]
-          : P extends "where"
-            ? C extends { set: "nothing" }
-              ? V[P]
-              : NestedConflictText<K>
-            : V[P];
+          : V[P];
       }
     : never
   : ValidateConflict<DB, C, R["table"]>;
@@ -276,7 +286,7 @@ type ValidateRelationWrite<
     ? ValidateNestedRows<DB, X[O], K, R, S>
     : O extends "onConflict"
       ? X extends { create: unknown }
-        ? ValidateNestedConflict<DB, X[O], K, R>
+        ? ValidateNestedConflict<DB, X[O], K, R, X extends { create: infer Row } ? Row : never>
         : "✗ onConflict needs a create"
       : O extends "connect"
         ? ValidateLink<

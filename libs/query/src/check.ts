@@ -1829,21 +1829,7 @@ export class Checker {
     /** It is the only row written: `connect` has one row to give the key of. */
     single = false,
   ) {
-    // The columns a `one` relation's row fills: that row is created first, they take its key.
-    const fills = new Map<string, string>();
-    for (const [name, written] of Object.entries(row.children)) {
-      const relation = Object.hasOwn(table.relations, name) ? table.relations[name] : undefined;
-      if (
-        relation?.cardinality === "one" &&
-        relation.foreignKey === "local" &&
-        written.create !== undefined &&
-        written.bare !== true
-      ) {
-        for (const [local] of relation.on) {
-          fills.set(local, name);
-        }
-      }
-    }
+    const fills = fillsOf(row, table);
     for (const [name, expr] of Object.entries(row.columns)) {
       const column = table.columns[name];
       if (column === undefined || !Object.hasOwn(table.columns, name)) {
@@ -1981,11 +1967,22 @@ export class Checker {
     if (nested.onConflict !== undefined) {
       const conflictAt: Location = [...at, name, "onConflict"];
       this.checkConflict(nested.onConflict, relation.table, target, conflictAt);
-      if (first && (nested.onConflict.set === "nothing" || nested.onConflict.where !== undefined)) {
-        this.issue(
-          nested.onConflict.set === "nothing" ? [...conflictAt, "set"] : [...conflictAt, "where"],
-          `'${name}' gives its key to the row it belongs to: its onConflict must give a row back, write a set without where (set: { col: "col" } keeps the existing row as it is)`,
+      // The row of a relation created first gives its key: when the conflict leaves the existing
+      // row as it is, that row is read back by the conflict's key, which its values must give.
+      const row = nested.rows[0];
+      const on = nested.onConflict.on;
+      if (
+        first &&
+        row !== undefined &&
+        (nested.onConflict.set === "nothing" || nested.onConflict.where !== undefined) &&
+        target.keys.some((key) => key.length === on.length && key.every((n) => on.includes(n)))
+      ) {
+        const missing = nested.onConflict.on.filter(
+          (column) => !Object.hasOwn(row.columns, column) && !fillsOf(row, target).has(column),
         );
+        if (missing.length > 0) {
+          this.issue([...conflictAt, "on"], takenBy(name, missing));
+        }
       }
     }
     const childFilled = first
@@ -2290,6 +2287,29 @@ const literalHint = ' (a string is a path; a string literal is written { value: 
  * written last, by the row's key, after every write through relations (see `deferredIssue`).
  */
 const LAST = "reads through a relation, so it is written last, after the writes through relations";
+
+/** The columns a `one` relation's row fills: that row is created first, they take its key. */
+const fillsOf = (row: CreateRow, table: GraphTable): Map<string, string> => {
+  const fills = new Map<string, string>();
+  for (const [name, written] of Object.entries(row.children)) {
+    const relation = Object.hasOwn(table.relations, name) ? table.relations[name] : undefined;
+    if (
+      relation?.cardinality === "one" &&
+      relation.foreignKey === "local" &&
+      written.create !== undefined &&
+      written.bare !== true
+    ) {
+      for (const [local] of relation.on) {
+        fills.set(local, name);
+      }
+    }
+  }
+  return fills;
+};
+
+/** The existing row of a relation created first is read back by its onConflict key. */
+const takenBy = (name: string, missing: readonly string[]) =>
+  `the existing row of '${name}' is read back by ${missing.map((column) => `'${column}'`).join(", ")}: give it in values`;
 
 /** What `values` reads of other rows (see unreachedRelation). */
 const VALUES_ONE = "values reads other rows through the 'one' relations of the row only";

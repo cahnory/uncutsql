@@ -1177,15 +1177,15 @@ export const mutationCases: readonly (readonly [
       values: {
         author: {
           create: { email: { param: "e" }, first_name: { param: "f" } },
-          onConflict: { on: ["email"], set: "nothing" },
+          onConflict: { on: ["id"], set: "nothing" },
         },
         content: { value: "x" },
       },
     },
     [
       [
-        "values.author.onConflict.set",
-        "✗ 'author' gives its key to the row it belongs to: its onConflict must give a row back, write a set without where (set: { col: \"col\" } keeps the existing row as it is)",
+        "values.author.onConflict.on",
+        "✗ the existing row of 'author' is read back by 'id': give it in values",
       ],
     ],
   ],
