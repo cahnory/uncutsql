@@ -124,7 +124,6 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] `generate`: a column of a new type is created, retyped and dropped as other columns are; type-change guards use the cast table of PGE-05 when it lands, and refuse with `UnsupportedTypeChange` until then.
 
 **Status (2026-12-14):** done. Type names, pseudo-type refusal, `%TYPE`, the model, value domains, cast failures and `generate` (eleven `types-*` migration fixtures, applied natively; retypes by the cast table of PGE-05-3) are in place; see DEVELOPMENT.md, Type names. Planning decisions D1 to D9 recorded in ADR 0057 (row constructor and function bodies at PGE-03, `$n` subscripts at PGE-04, one cast table, collations before ranges and domains). Review fix PGE-02-5: bit string length changes are refused in generated migrations (`UnsupportedTypeChange`) until PGE-05 states them; replay accepts them (DEVELOPMENT.md, Generate PGE-02-4).
-
 **Acceptance:** the coverage report shows `Data types` covered and modelled. Migration fixtures with a column of each type family, up and down, applied natively.
 **Depends on:** PGE-01
 **Design:** ADR 0057 Decisions 3.5 and 4.
