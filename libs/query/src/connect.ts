@@ -123,6 +123,10 @@ export type Connected<G extends Bound> = G & {
 };
 
 const ENDED = "✗ this transaction has ended: run through the connection, or in a new transaction";
+// The savepoint holds the connection until its body settles: a run through the handle it was opened
+// from would wait for it, and the body for that run.
+const SAVEPOINT_OPEN =
+  "✗ a savepoint of this transaction is open: inside its body, run through the savepoint's own handle";
 
 // Resolves with the success, or rejects with the failure itself (a library error, or what a body
 // rejected with), not a wrapper.
@@ -163,16 +167,19 @@ const transaction = <A>(
 const within = (executor: GraphExecutor, context: Context.Context<never>) => {
   const pending = new Set<Promise<unknown>>();
   let ended = false;
+  let savepoints = 0;
+  const refused = (message: string) =>
+    Effect.fail(new GraphCheckError({ issues: [{ location: [], message }], message }));
   const through = <A, E, B>(
     effect: Effect.Effect<A, E>,
     settled: (effect: Effect.Effect<A, E | GraphCheckError>) => Promise<B>,
+    opening = false,
   ): Promise<B> => {
     if (ended) {
-      return settled(
-        Effect.fail(
-          new GraphCheckError({ issues: [{ location: [], message: ENDED }], message: ENDED }),
-        ),
-      );
+      return settled(refused(ENDED));
+    }
+    if (savepoints > (opening ? 1 : 0)) {
+      return settled(refused(SAVEPOINT_OPEN));
     }
     const running = settled(Effect.provideContext(effect, context));
     const done = () => pending.delete(running);
@@ -193,8 +200,16 @@ const within = (executor: GraphExecutor, context: Context.Context<never>) => {
       through(run<Definition>(executor, definition, ...params), promised),
     safeRun: (definition: Definition, ...params: [never]) =>
       through(run<Definition>(executor, definition, ...params), safely),
-    transaction: <A>(body: (tx: Transaction<SqlDialect>) => Promise<A>) =>
-      through(transaction(executor, body), promised),
+    transaction: <A>(body: (tx: Transaction<SqlDialect>) => Promise<A>) => {
+      // Counted before it opens: its body starts before `through` returns.
+      savepoints += 1;
+      const result = through(transaction(executor, body), promised, true);
+      const close = () => {
+        savepoints -= 1;
+      };
+      result.then(close, close);
+      return result;
+    },
     ...(executor.dialect === "postgresql"
       ? {
           advisoryLock: (key: AdvisoryKey, options?: AdvisoryLockOptions) =>

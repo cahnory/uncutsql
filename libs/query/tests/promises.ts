@@ -76,6 +76,17 @@ export const promises = async (executor: GraphExecutor, schema: GraphSchema): Pr
       }),
       (error) => error === stop,
     );
+    // Inside a savepoint's body, the handle it was opened from is refused: the savepoint holds the
+    // connection, so that run would wait for the body, and the body for the run.
+    await tx.transaction(async (inner) => {
+      await assert.rejects(
+        tx.run(likes),
+        (error) =>
+          error instanceof GraphCheckError &&
+          error.message.includes("a savepoint of this transaction is open"),
+      );
+      await inner.run(likes);
+    });
     // A statement the database refuses: the mutation's own savepoint keeps the transaction going.
     await assert.rejects(tx.run(duplicate), GraphExecutionError);
     // safeRun gives it back instead of rejecting.

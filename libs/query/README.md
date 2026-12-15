@@ -287,7 +287,8 @@ through `tx` takes part in it; what runs through `app` does not, and on one conn
 the transaction to end, so inside the body, run through `tx`. The transaction ends once the body
 and what it started through `tx` have settled; a `tx` kept after that runs nothing.
 `tx.transaction(body)` is a savepoint: its rejection undoes only its own writes, and a mutation
-inside a transaction is one too. `tx.safeRun` gives the error back without rejecting. On
+inside a transaction is one too. `tx.safeRun` gives the error back without rejecting. Inside a savepoint's body, run through the savepoint's handle: the handle it was opened from
+is refused until it ends, as the savepoint holds the connection. On
 PostgreSQL, a query that fails still aborts the transaction, and what follows is refused until it
 rolls back. A mutation that fails does not abort it: its savepoint undoes it alone. To go on after a
 query that may fail, give it a savepoint of its own, and let it reject:
@@ -335,7 +336,8 @@ PostgreSQL may then refuse the commit (`40001`): the application retries. Only t
 transaction takes options. Inside another, a transaction is a savepoint, and options there are
 refused.
 
-An executor is one connection (`sqliteExecutor`, `postgresqlExecutor` with a client). What runs
+An executor is one connection (`sqliteExecutor` with a `node:sqlite` database, `postgresqlExecutor` with
+a `pg` client). What runs
 outside its transaction waits for it to end, so they never read its writes before the commit.
 `postgresqlPoolExecutor(pool)` takes a `pg` pool instead. Each transaction holds a client of its
 own until it ends, and what runs outside it runs beside it on other clients. `graphExecutor(dialect,
