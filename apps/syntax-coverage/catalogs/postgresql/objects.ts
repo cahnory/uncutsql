@@ -1082,10 +1082,23 @@ const collSetup = `CREATE COLLATION obj_coll FROM "C"`;
 
 const collations: Section = {
   items: [
-    item("CREATE COLLATION name ( LOCALE = locale )", coll, [
-      "CREATE COLLATION obj_coll (LOCALE = 'C')",
-      "CREATE COLLATION public.obj_coll (LOCALE = 'C')",
-    ]),
+    item(
+      "CREATE COLLATION name ( LOCALE = locale )",
+      coll,
+      [
+        "CREATE COLLATION obj_coll (LOCALE = 'C')",
+        "CREATE COLLATION public.obj_coll (LOCALE = 'C')",
+      ],
+      {
+        rejects: [
+          "CREATE COLLATION obj_coll ()",
+          "CREATE COLLATION obj_coll (LOCALE = 'C',)",
+          "CREATE COLLATION obj_coll (LOCALE 'C')",
+          "CREATE COLLATION obj_coll LOCALE = 'C'",
+          "CREATE COLLATION obj_coll",
+        ],
+      },
+    ),
     item("CREATE COLLATION IF NOT EXISTS", coll, [
       "CREATE COLLATION IF NOT EXISTS obj_coll (LOCALE = 'C')",
       `CREATE COLLATION IF NOT EXISTS obj_coll FROM "C"`,
@@ -1107,21 +1120,38 @@ const collations: Section = {
     item("CREATE COLLATION … VERSION = version", coll, [
       "CREATE COLLATION obj_coll (PROVIDER = icu, LOCALE = 'und', VERSION = '1')",
     ]),
-    item("CREATE COLLATION … FROM existing_collation", coll, [
-      `CREATE COLLATION obj_coll FROM "C"`,
-      `CREATE COLLATION obj_coll FROM pg_catalog."POSIX"`,
-    ]),
+    item(
+      "CREATE COLLATION … FROM existing_collation",
+      coll,
+      [`CREATE COLLATION obj_coll FROM "C"`, `CREATE COLLATION obj_coll FROM pg_catalog."POSIX"`],
+      {
+        rejects: [
+          `CREATE COLLATION obj_coll FROM`,
+          `CREATE COLLATION obj_coll FROM "C" (LOCALE = 'C')`,
+          `CREATE COLLATION obj_coll FROM "C", "POSIX"`,
+          `CREATE COLLATION IF NOT EXISTS FROM "C"`,
+        ],
+      },
+    ),
     item(
       "ALTER COLLATION … REFRESH VERSION",
       doc("altercollation"),
       ["ALTER COLLATION obj_coll REFRESH VERSION"],
-      { setup: "CREATE COLLATION obj_coll (PROVIDER = icu, LOCALE = 'und')" },
+      {
+        rejects: ["ALTER COLLATION obj_coll REFRESH", "ALTER COLLATION obj_coll VERSION"],
+        setup: "CREATE COLLATION obj_coll (PROVIDER = icu, LOCALE = 'und')",
+      },
     ),
     item(
       "ALTER COLLATION … RENAME TO",
       doc("altercollation"),
       ["ALTER COLLATION obj_coll RENAME TO obj_coll2"],
       {
+        rejects: [
+          "ALTER COLLATION obj_coll RENAME obj_coll2",
+          "ALTER COLLATION obj_coll RENAME TO",
+          "ALTER COLLATION obj_coll RENAME TO obj_coll2, obj_coll3",
+        ],
         setup: collSetup,
       },
     ),
@@ -1151,7 +1181,15 @@ const collations: Section = {
         "DROP COLLATION obj_coll CASCADE",
         "DROP COLLATION obj_coll RESTRICT",
       ],
-      { setup: collSetup },
+      {
+        rejects: [
+          "DROP COLLATION",
+          "DROP COLLATION obj_coll,",
+          "DROP COLLATION obj_coll CASCADE RESTRICT",
+          "DROP COLLATION IF obj_coll",
+        ],
+        setup: collSetup,
+      },
     ),
   ],
   title: "COLLATION",

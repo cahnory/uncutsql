@@ -79,7 +79,207 @@ const subquery = `${docs}functions-subquery.html`;
 const comparisons = `${docs}functions-comparisons.html`;
 const info = `${docs}functions-info.html#FUNCTIONS-INFO-SESSION-TABLE`;
 
-export const expressionSections: Section[] = [
+const jsonTable = (columns: string) =>
+  `CREATE VIEW ex_v AS SELECT * FROM json_table(jsonb '[1]', '$[*]' COLUMNS (${columns}));`;
+
+/**
+ * Rejection probes (ADR 0053 Decision 1.4) by form: statements PostgreSQL 18 refuses, which the
+ * dialect must refuse too. They run after the form's setup.
+ */
+const rejections: ReadonlyMap<string, readonly string[]> = new Map<string, readonly string[]>([
+  ["Aggregate call with ALL", [view("count(ALL *)", true)]],
+  ["Aggregate call with DISTINCT", [view("count(DISTINCT *)", true), view("sum(DISTINCT)", true)]],
+  [
+    "Aggregate call with FILTER (WHERE …)",
+    [view("count(*) FILTER (i > 0)", true), view("count(*) FILTER WHERE i > 0", true)],
+  ],
+  [
+    "Array subscript",
+    [
+      view("ARRAY[1, 2][1]"),
+      view("'abc'[1]"),
+      view("1[1]"),
+      view("a[]", true),
+      view("a[1:2:3]", true),
+    ],
+  ],
+  ["Binary integer constant 0b", ["0b", "0b2"].map((e) => view(e))],
+  ["Bit-string constant B'…'", ["B'102'", "B'1' '2'"].map((e) => view(e))],
+  ["Block comment /* */", [view("1 /* unterminated")]],
+  [
+    "Column-name keyword as a column name",
+    [
+      "CREATE TABLE ex_t (left int);",
+      "CREATE TABLE ex_t (inner int);",
+      "CREATE TABLE ex_t (similar int);",
+      "CREATE TABLE ex_t (overlaps int);",
+    ],
+  ],
+  [
+    "Dollar-quoted string constant",
+    ["$$abc", "$a$b$c$", "$1$a$1$", "$a-b$x$a-b$"].map((e) => view(e)),
+  ],
+  [
+    "Escape string constant E'…'",
+    [String.raw`E'\u12'`, String.raw`E'\U0000004'`].map((e) => view(e)),
+  ],
+  ["EXTRACT(field FROM source)", [view("EXTRACT(YEAR ts)", true), view("EXTRACT(FROM ts)", true)]],
+  ["Hexadecimal bit-string constant X'…'", ["X'1G'"].map((e) => view(e))],
+  ["Hexadecimal integer constant 0x", ["0x", "0xG", "0x1G"].map((e) => view(e))],
+  [
+    "interval",
+    ["interval()", "interval(1, 2)", "interval second(3, 4)", "interval year(2) to month"].map(
+      column,
+    ),
+  ],
+  [
+    "interval DAY TO SECOND",
+    [
+      "interval month to year",
+      "interval day to year",
+      "interval hour to day",
+      "interval minute to hour",
+      "interval second to minute",
+      "interval year to year",
+      "interval day to day",
+      "interval second to second",
+    ].map(column),
+  ],
+  ["IS DISTINCT FROM", [view("i IS DISTINCT k", true), view("i IS DISTINCT FROM", true)]],
+  ["JSON_TABLE NESTED PATH", [jsonTable("NESTED PATH '$' COLUMNS ()")]],
+  [
+    "JSON_TABLE regular column",
+    [
+      jsonTable("a"),
+      jsonTable("a PATH '$'"),
+      jsonTable("a PATH '$.a' int"),
+      jsonTable("a FORMAT JSON PATH '$'"),
+      jsonTable("a int PATH"),
+      jsonTable(""),
+    ],
+  ],
+  [
+    "Keyword as bare column label",
+    [
+      "CREATE VIEW ex_v AS SELECT 1 from;",
+      "CREATE VIEW ex_v AS SELECT 1 where;",
+      "CREATE VIEW ex_v AS SELECT 1 order;",
+      "CREATE VIEW ex_v AS SELECT 1 union;",
+      "CREATE VIEW ex_v AS SELECT 1 limit;",
+      "CREATE VIEW ex_v AS SELECT 1 over;",
+      "CREATE VIEW ex_v AS SELECT 1 filter;",
+    ],
+  ],
+  ["Nested block comment", [view("3 /* outer /* inner */")]],
+  [
+    "Non-reserved keyword as a column name",
+    [
+      "CREATE TABLE ex_t (select int);",
+      "CREATE TABLE ex_t (from int);",
+      "CREATE TABLE ex_t (table int);",
+      "CREATE TABLE ex_t (user int);",
+      "CREATE TABLE ex_t (order int);",
+    ],
+  ],
+  [
+    "Numeric constant with _ separators",
+    [
+      "1_",
+      "1_000_",
+      "1__000",
+      "0x1F_",
+      "0b1_",
+      "0o7__7",
+      "1_.5",
+      "1._5",
+      "1.5_",
+      "1e_5",
+      "1e5_",
+    ].map((e) => view(e)),
+  ],
+  ["Numeric constant with exponent", ["1e", "1e+", "1.5e-"].map((e) => view(e))],
+  ["Octal integer constant 0o", ["0o", "0o8"].map((e) => view(e))],
+  [
+    "Operator precedence",
+    [
+      "1 < 2 < 3",
+      "1 = 2 = 3",
+      "1 < 2 = true",
+      "1 <> 2 <> 3",
+      "1 BETWEEN 0 AND 2 BETWEEN 0 AND 3",
+      "'a' LIKE 'b' LIKE 'c'",
+      "'a' LIKE 'b' ILIKE 'c'",
+      "1 IS NULL IS NULL NOT NULL",
+      "2 ^ ^ 3",
+      "1 + * 2",
+      "1 NOT 2",
+      "1 AND",
+    ].map((e) => view(e)),
+  ],
+  ["OVERLAY(string PLACING … FROM … [FOR …])", [view("OVERLAY(t PLACING u)", true)]],
+  ['Quoted identifier "…"', ['CREATE TABLE ex_t ("" int);', 'CREATE TABLE ex_t ("abc int);']],
+  ["Reserved keyword as AS column label", ["CREATE VIEW ex_v AS SELECT 1 AS ;"]],
+  ["Searched CASE", [view("CASE ELSE 1 END"), view("CASE WHEN i THEN END", true)]],
+  ["Simple CASE", [view("CASE END"), view("CASE i END", true), view("CASE i WHEN 1 END", true)]],
+  ["String constant '…'", [view("'abc")]],
+  [
+    "Type/function-name keyword as a function name",
+    [view("between(1, 2)"), view("select(1)"), view("position(1)")],
+  ],
+  ["Type cast CAST(… AS type)", [view("CAST(i)", true), view("CAST(i AS)", true)]],
+  [
+    "Typed interval constant with fields",
+    [
+      "interval '1' month to year",
+      "interval '1' day to year",
+      "interval '1' hour to day",
+      "interval '1' minute to hour",
+      "interval '1' second to minute",
+      "interval '1' year to year",
+      "interval '1' day to day",
+      "interval '1' year to day",
+      "interval '1' second to second",
+    ].map((e) => view(e)),
+  ],
+  [
+    'Unicode identifier U&"…" UESCAPE',
+    [
+      `CREATE TABLE ex_t (U&"d!0061t" UESCAPE 'a' int);`,
+      `CREATE TABLE ex_t (U&"d+0061t" UESCAPE '+' int);`,
+      `CREATE TABLE ex_t (U&"d!0061t" UESCAPE ' ' int);`,
+      `CREATE TABLE ex_t (U&"d!0061t" UESCAPE '"' int);`,
+      `CREATE TABLE ex_t (U&"d!0061t" UESCAPE '!!' int);`,
+      `CREATE TABLE ex_t (U&"d!0061t" UESCAPE '' int);`,
+    ],
+  ],
+  [
+    "Unicode string constant U&'…'",
+    [String.raw`U&'\00'`, String.raw`U&'\+11FFFF'`, String.raw`U&'\D800'`, String.raw`U&'\zz'`].map(
+      (e) => view(e),
+    ),
+  ],
+  [
+    "Unicode string constant U&'…' UESCAPE",
+    ["'a'", "'F'", "'+'", "' '", "'\"'", "''''", "'!!'", "''"].map((c) =>
+      view(`U&'d!0061t' UESCAPE ${c}`),
+    ),
+  ],
+  ["Window call OVER ()", [view("sum(i) OVER", true)]],
+]);
+
+/** Attaches `rejections` to the forms they name. */
+const withRejections = (list: readonly Section[]): Section[] =>
+  list.map((section) => ({
+    ...section,
+    items: section.items.map((item) => {
+      const rejects = rejections.get(item.form);
+      return rejects === undefined
+        ? item
+        : { ...item, rejects: [...(item.rejects ?? []), ...rejects] };
+    }),
+  }));
+
+const sections: Section[] = [
   {
     items: [
       {
@@ -1860,3 +2060,5 @@ export const expressionSections: Section[] = [
     title: "Data types",
   },
 ];
+
+export const expressionSections: Section[] = withRejections(sections);
