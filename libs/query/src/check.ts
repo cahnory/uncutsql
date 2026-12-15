@@ -2017,8 +2017,9 @@ export class Checker {
         this.issue([...at, name], updateRelation(name, relation));
       }
     }
-    if (Object.keys(set).length === 0) {
-      this.issue(at, "an update writes at least one column");
+    // An update may write through its relations only: its rows are then read, not updated.
+    if (Object.keys(set).length === 0 && Object.keys(children).length === 0) {
+      this.issue(at, "an update writes at least one column or relation");
       return;
     }
     for (const [name, nested] of Object.entries(children)) {

@@ -3,7 +3,7 @@
 // scenario's database (see scenarios.ts), on its own.
 import assert from "node:assert/strict";
 
-import { Effect } from "effect";
+import { Cause, Effect, Exit } from "effect";
 
 import { checkMutation, checkQuery, runMutation, runQuery } from "../src/index.ts";
 import type { GraphExecutor, GraphSchema } from "../src/index.ts";
@@ -149,6 +149,53 @@ export const relations = async (executor: GraphExecutor, schema: GraphSchema): P
       [2, "new"],
       [1, "second!"],
       [1, "on Hi"],
+    ],
+  );
+
+  // An update that writes through its relations only: its rows are read, not updated; the select
+  // reads them after the writes, onMissing fails when there is none.
+  assert.deepEqual(
+    await write(
+      {
+        select: { id: "id", likes: "likes", n: { count: "comments" } },
+        set: { comments: { create: [{ message: { value: "added" }, user_id: 1 }] } },
+        update: "posts",
+        where: { eq: ["id", { param: "id" }] },
+      },
+      { id: 2 },
+    ),
+    { id: 2, likes: 0, n: 2 },
+  );
+  const missing = checkMutation(schema, {
+    onMissing: "fail",
+    set: { comments: { delete: {} } },
+    update: "posts",
+    where: { eq: ["id", 999] },
+  });
+  assert.deepEqual(missing.issues, []);
+  const exit = await Effect.runPromise(Effect.exit(runMutation(executor, missing, {})));
+  assert.ok(Exit.isFailure(exit));
+  assert.equal((Cause.squash(exit.cause) as { _tag: string })._tag, "GraphMissingError");
+  // Through a related row that writes through its own relations only: Bob's posts, then their
+  // comments by Bob.
+  assert.equal(
+    await write({
+      set: {
+        posts: {
+          update: { set: { comments: { delete: { where: { eq: ["user_id", "../user_id"] } } } } },
+        },
+      },
+      update: "users",
+      where: { eq: ["id", 2] },
+    }),
+    1,
+  );
+  assert.deepEqual(
+    (await comments()).map(({ message, post }) => [post, message]),
+    [
+      [1, "second!"],
+      [1, "on Hi"],
+      [2, "added"],
     ],
   );
 };

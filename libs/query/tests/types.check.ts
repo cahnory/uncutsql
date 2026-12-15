@@ -325,6 +325,13 @@ assertType<
   >
 >();
 assertType<Equal<ResultOf<typeof moderate>, number>>();
+// It may write through its relations only: its rows are read, not updated.
+const comment = db.mutation({
+  set: { comments: { create: [{ message: { param: "message" }, user_id: "../user_id" }] } },
+  update: "posts",
+  where: { eq: ["id", { param: "postId" }] },
+});
+assertType<Equal<ParamsOf<typeof comment>, { message: string; postId: number }>>();
 
 // onMissing: "fail" fails the run when no row matches: the row is never null.
 const likeOrFail = db.mutation({

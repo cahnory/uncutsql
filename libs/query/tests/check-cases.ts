@@ -814,7 +814,7 @@ export const mutationCases: readonly (readonly [
   ],
   [
     { set: { comments: { update: { set: {} } }, likes: 1 }, update: "posts", where: true },
-    [["set.comments.update.set", "✗ an update writes at least one column"]],
+    [["set.comments.update.set", "✗ an update writes at least one column or relation"]],
   ],
   [
     {
@@ -870,12 +870,8 @@ export const mutationCases: readonly (readonly [
     ],
   ],
   [
-    {
-      set: { comments: { create: [{ message: { value: "m" }, user_id: 1 }] } },
-      update: "posts",
-      where: true,
-    },
-    [["set", "✗ an update writes at least one column"]],
+    { set: {}, update: "posts", where: true },
+    [["set", "✗ an update writes at least one column or relation"]],
   ],
   [
     {

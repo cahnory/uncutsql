@@ -1327,9 +1327,12 @@ const newPlan = (checked: CheckedMutation, dialect: SqlDialect): MutationPlan =>
     mutation.where !== undefined &&
     checker.fixesKey(mutation.where, mutation.table);
   const keyed = keyedRows(checked, mutation);
+  // An update that writes through its relations only reads its rows: no RETURNING to select from.
+  const readOnly = mutation.kind === "update" && Object.keys(mutation.set).length === 0;
   const direct =
     keyed === undefined &&
     mutation.kind !== "delete" &&
+    !readOnly &&
     mutation.select !== undefined &&
     checker.readsWrittenRow(mutation.select, mutation.table);
   const target = targetOf(checked, mutation);
@@ -1386,6 +1389,11 @@ const newPlan = (checked: CheckedMutation, dialect: SqlDialect): MutationPlan =>
     ([name, expr]) => `${quote(name)} = ${c.expr(expr, scope, env)}`,
   );
   const where = c.expr(mutation.where!, read, env);
+  if (readOnly) {
+    // Not named: the columns of a `*` would change under the plan a client keeps.
+    const statement = c.finish(`SELECT ${target}.* FROM ${c.table(mutation.table)} WHERE ${where}`);
+    return { ...plan, selected, updated: { env, scope, statement } };
+  }
   const returning = returningOf(checker, mutation, direct, target);
   const statement = c.finish(
     `UPDATE ${c.table(mutation.table)} SET ${set.join(", ")} WHERE ${where}${returning(c, Object.keys(mutation.children).length > 0)}`,
@@ -1690,8 +1698,11 @@ const writeRelations = (
             const set = Object.entries(update.set).map(
               ([column, expr]) => `${quote(column)} = ${related.value(expr)}`,
             );
+            // An update that writes through their relations only reads the related rows.
             return related.statement(
-              `UPDATE ${c.table(relation.table)} SET ${set.join(", ")} WHERE ${related.match}${related.where(update.where)} RETURNING ${deeper ? "*" : "1 AS written"}`,
+              set.length === 0
+                ? `SELECT ${related.alias}.* FROM ${c.table(relation.table)} WHERE ${related.match}${related.where(update.where)}`
+                : `UPDATE ${c.table(relation.table)} SET ${set.join(", ")} WHERE ${related.match}${related.where(update.where)} RETURNING ${deeper ? "*" : "1 AS written"}`,
             );
           },
         );
@@ -1738,6 +1749,8 @@ const PARENT = quote("~parent");
 
 /** What compiles the statement that updates or deletes the related rows of a chunk of rows. */
 interface Related {
+  /** The related table's name in the statement. */
+  readonly alias: string;
   /** Keeps the related rows of the chunk: their foreign key is one of the rows' keys. */
   readonly match: string;
   readonly statement: (sql: string) => Statement;
@@ -1791,6 +1804,7 @@ const writeRelated = (
               .join(", ")})`;
       const reads = (sql: string) => sql.includes(PARENT);
       const statement = compile(c, {
+        alias: child,
         match,
         statement: (sql) => c.finish(sql),
         value: (expr) => {

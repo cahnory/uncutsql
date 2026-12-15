@@ -244,8 +244,8 @@ type ValidateNestedUpdate<
   ? "✗ update takes set and where"
   : {
       [P in keyof U]: P extends "set"
-        ? WritesNoColumn<U[P], Tables<DB>[R["table"]]> extends true
-          ? "✗ an update writes at least one column"
+        ? WritesNothing<U[P]> extends true
+          ? "✗ an update writes at least one column or relation"
           : ValidateUpdateSet<
               DB,
               U[P],
@@ -257,7 +257,9 @@ type ValidateNestedUpdate<
         : P extends "where"
           ? Validate<U[P], RelatedScope<DB, S, K, R["table"], "read">, "boolean", []>
           : `✗ update takes set and where, not '${P & string}'`;
-    } & (U extends { set: unknown } ? unknown : { set: "✗ an update writes at least one column" });
+    } & (U extends { set: unknown }
+      ? unknown
+      : { set: "✗ an update writes at least one column or relation" });
 
 /** `delete: { where }` of a relation: the related rows it deletes. */
 type ValidateNestedDelete<
@@ -372,16 +374,11 @@ type ValidateUpdateSet<
     }
   : never;
 
-/** Whether a `set` writes no column: it is empty, or each of its keys creates rows. */
-type WritesNoColumn<Set, T extends Table> = [keyof Set] extends [never]
-  ? true
-  : false extends {
-        [K in keyof Set]: K extends StringKey<T["columns"]>
-          ? IsRowForColumn<Set[K]>
-          : IsNested<Set[K]>;
-      }[keyof Set]
-    ? false
-    : true;
+/**
+ * Whether a `set` writes nothing: no column and no relation. An update may write through its
+ * relations only: its rows are then read, not updated.
+ */
+type WritesNothing<Set> = [keyof Set] extends [never] ? true : false;
 
 type KeyMatches<Keys, On extends readonly string[]> = {
   [I in keyof Keys]: Keys[I] extends readonly string[]
@@ -480,8 +477,8 @@ type VerbKey<
     : [Verb, K] extends ["create", "onConflict"]
       ? ValidateConflict<DB, V, TName>
       : [Verb, K] extends ["update", "set"]
-        ? WritesNoColumn<V, Tables<DB>[TName]> extends true
-          ? "✗ an update writes at least one column"
+        ? WritesNothing<V> extends true
+          ? "✗ an update writes at least one column or relation"
           : ValidateUpdateSet<DB, V, TName, RowScope<DB, TName, null, "set">>
         : [Verb, K] extends ["update" | "delete", "onMissing"]
           ? V extends "fail"
@@ -518,7 +515,9 @@ export type MissingKeys<M> = M extends { create: string }
     : { values: "✗ create needs values" }
   : M extends { update: infer TName extends string }
     ? WhereRequired<M, "update", TName> &
-        (M extends { set: unknown } ? unknown : { set: "✗ an update writes at least one column" })
+        (M extends { set: unknown }
+          ? unknown
+          : { set: "✗ an update writes at least one column or relation" })
     : M extends { delete: infer TName extends string }
       ? WhereRequired<M, "delete", TName>
       : unknown;

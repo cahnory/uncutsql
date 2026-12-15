@@ -141,7 +141,7 @@ SQLite and PostgreSQL.
   their foreign key filled from the row as updated, which `..` reads. A `one` relation whose
   foreign key the row holds is refused (`'author' gives its key to the updated row: write its
   foreign key 'user_id'`): its row would be shared by every updated row, and writing the key says
-  which. The `set` still writes at least one column.
+  which. A `set` writes at least one column or relation.
 - **Related rows updated and deleted.** In the `set` of an update, a relation that takes the
   row's key also takes `update: { set, where }` and `delete: { where }`, of the related rows
   `where` keeps (all when left out: bounded by the updated rows). Per relation, `delete`, then
@@ -157,6 +157,13 @@ SQLite and PostgreSQL.
   root`). An updated related row writes through its own relations the same way (`RETURNING *`
   gives its keys and its columns to them). A delete has no nested operations: the `ON DELETE` of
   the schema says what happens to the rows of a deleted row.
+- **Updates through relations only.** An update whose `set` writes no column, only through its
+  relations, reads its rows (`SELECT t.*`, not named: a `*`) instead of updating them: no
+  `UPDATE`, so no update trigger, no row version, no lock (`lock` is for that). Its result is the
+  number of rows found, or their `select` read back; `onMissing` counts them. The rows found are
+  needed for that count, so the `SELECT` stays even when the where fixes a key: a result per
+  operation (the number of rows each one wrote) would let it go. A related row that writes through
+  its own relations only is read the same way.
 - An optional key written `undefined` is absent, in the checker and in the types. A key whose type
   may be `undefined` is validated for the rest of its type, and the result types take both cases:
   a `where` that may be absent fixes no key, a `select` that may be absent adds `number`, and the

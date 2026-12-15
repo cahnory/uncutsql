@@ -251,7 +251,20 @@ db.mutation({
 
 A relation whose key the updated row holds takes nothing: write its foreign key. A `delete` has
 no relations of its own: what happens to the rows of a deleted row is the `ON DELETE` of the
-schema. The `set` still writes at least one column.
+schema.
+
+An update may write through its relations only: its rows are then read, not updated (no
+`UPDATE`, no update trigger), and its result is the number of rows found, or their `select`.
+`onMissing: "fail"` fails when there is none:
+
+```ts
+db.mutation({
+  update: "posts",
+  where: { eq: ["id", { param: "postId" }] },
+  set: { comments: { create: [{ message: { param: "message" }, user_id: { param: "userId" } }] } },
+  onMissing: "fail",
+});
+```
 
 ### Results and statements
 
