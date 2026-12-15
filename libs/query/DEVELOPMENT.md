@@ -395,6 +395,10 @@ for runs the same way.
 - `distinct` on its own: a `groupBy` without aggregates gives the distinct values.
 - A grouped node over a derived source (the rows of another node), aggregates of a `many` relation
   per group, and a column of a group selected as the list of its values.
+- SQLite integer arithmetic beyond 2^63 (`add`, `sub`, `mul`) gives a REAL, silently. A read
+  refuses it (a wide integer travels as text, and that text is no integer), `sum` fails with
+  `integer overflow`, and a STRICT table refuses to store it; a non-STRICT table stores the rounded
+  REAL. SQLite raises no error from an expression outside a trigger, so the write is not guarded.
 - Without a profile, a non-STRICT SQLite `BOOLEAN` is a number and a wide integer beyond 2^53 is
   refused (a profile with `runtime: "bigint"` reads it).
 - Profile representations the graph cannot decode (external types such as `Buffer`, unions of
