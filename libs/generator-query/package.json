@@ -38,11 +38,12 @@
   },
   "dependencies": {
     "@uncutsql/core": "workspace:*",
-    "@uncutsql/query": "workspace:*",
     "@uncutsql/typescript": "workspace:*",
     "effect": "4.1.4"
   },
   "devDependencies": {
+    "@uncutsql/postgresql": "workspace:*",
+    "@uncutsql/sqlite": "workspace:*",
     "tsdown": "^0.23.2"
   },
   "engines": {

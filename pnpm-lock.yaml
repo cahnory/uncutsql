@@ -571,9 +571,6 @@ importers:
       '@uncutsql/core':
         specifier: workspace:*
         version: link:../core
-      '@uncutsql/query':
-        specifier: workspace:*
-        version: link:../query
       '@uncutsql/typescript':
         specifier: workspace:*
         version: link:../typescript
@@ -581,6 +578,12 @@ importers:
         specifier: 4.1.4
         version: 4.1.4
     devDependencies:
+      '@uncutsql/postgresql':
+        specifier: workspace:*
+        version: link:../postgresql
+      '@uncutsql/sqlite':
+        specifier: workspace:*
+        version: link:../sqlite
       tsdown:
         specifier: ^0.23.2
         version: 0.23.7(typescript@5.9.3)
@@ -809,9 +812,6 @@ importers:
 
   libs/query:
     dependencies:
-      '@uncutsql/core':
-        specifier: workspace:*
-        version: link:../core
       '@uncutsql/typescript':
         specifier: workspace:*
         version: link:../typescript
@@ -819,6 +819,9 @@ importers:
       '@types/pg':
         specifier: 8.23.1
         version: 8.23.1
+      '@uncutsql/generator-query':
+        specifier: workspace:*
+        version: link:../generator-query
       '@uncutsql/postgresql':
         specifier: workspace:*
         version: link:../postgresql

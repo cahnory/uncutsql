@@ -1,10 +1,9 @@
 import { Effect } from "effect";
 
+import { graphSchemaFromSql } from "@uncutsql/generator-query";
 import { dialect as postgresql } from "@uncutsql/postgresql";
 import { dialect as sqlite } from "@uncutsql/sqlite";
-import { mapper } from "@uncutsql/typescript";
 
-import { graphSchemaWith } from "../src/from-sql.ts";
 import type { GraphSchema } from "../src/index.ts";
 
 /** The example schema, as each dialect writes it. Relations are named by their constraints. */
@@ -56,9 +55,12 @@ CREATE TABLE comments (
 );
 `;
 
-/** The graph schema of `sql`, replayed by the dialect: SQL stays the source of truth. */
+/**
+ * The graph schema of `sql`, replayed by the dialect and written by `@uncutsql/generator-query`:
+ * the package only ever receives the schema the generator gives it.
+ */
 export const graphOf = (dialect: "postgresql" | "sqlite", sql: string): GraphSchema =>
   (dialect === "sqlite"
-    ? Effect.runSync(graphSchemaWith(mapper, sqlite, sql))
-    : Effect.runSync(graphSchemaWith(mapper, postgresql, sql))
+    ? Effect.runSync(graphSchemaFromSql(sqlite, sql))
+    : Effect.runSync(graphSchemaFromSql(postgresql, sql))
   ).schema;

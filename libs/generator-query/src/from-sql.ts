@@ -2,12 +2,13 @@
 import { Effect } from "effect";
 
 import type { Dialect } from "@uncutsql/core";
-import type { mapper as typeScriptMapper, TypeScriptMapperOptions } from "@uncutsql/typescript";
+import { mapper } from "@uncutsql/typescript";
+import type { TypeScriptMapperOptions } from "@uncutsql/typescript";
 
+import { sqlDialects } from "./graph.ts";
+import type { GraphSchema, GraphSchemaDiagnostic } from "./graph.ts";
 import { graphDefaults } from "./profile.ts";
 import { GraphSchemaError, graphSchemaOf } from "./schema.ts";
-import { sqlDialects } from "./schema.ts";
-import type { GraphSchema, GraphSchemaDiagnostic } from "./schema.ts";
 
 export interface GraphSchemaOptions {
   /**
@@ -29,23 +30,10 @@ type Derived = {
 
 /**
  * The graph schema of a SQL script, replayed by a dialect: a schema file, or migrations
- * concatenated in order. SQL stays the source of truth: nothing is declared beside it. The
- * TypeScript mapper it reads the facts through is loaded when it runs, not with the package: it
- * brings the TypeScript compiler, which an application that only runs definitions never needs.
+ * concatenated in order. SQL stays the source of truth: nothing is declared beside it. The facts
+ * are read through the TypeScript mapper, as codegen reads them (ADR 0059).
  */
 export const graphSchemaFromSql = <Ast, E extends Error, R, SE extends Error, SR>(
-  dialect: SqlDialectOf<Ast, E, R, SE, SR>,
-  sql: string,
-  options: GraphSchemaOptions = {},
-): Effect.Effect<Derived, E | GraphSchemaError | SE, R | SR> =>
-  Effect.flatMap(
-    Effect.promise(() => import("@uncutsql/typescript")),
-    ({ mapper }) => graphSchemaWith(mapper, dialect, sql, options),
-  );
-
-/** `graphSchemaFromSql` with the mapper given: the tests load it once, and run it synchronously. */
-export const graphSchemaWith = <Ast, E extends Error, R, SE extends Error, SR>(
-  mapper: typeof typeScriptMapper,
   dialect: SqlDialectOf<Ast, E, R, SE, SR>,
   sql: string,
   options: GraphSchemaOptions = {},

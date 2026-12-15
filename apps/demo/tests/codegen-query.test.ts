@@ -10,8 +10,8 @@ import { fileURLToPath } from "node:url";
 
 import { Effect } from "effect";
 
-import { generator } from "@uncutsql/generator-query";
-import { graphSchemaFromSql, renderGraphSchemaModule } from "@uncutsql/query";
+import { generator, graphSchemaFromSql, renderGraphSchemaModule } from "@uncutsql/generator-query";
+import type { GraphSchema } from "@uncutsql/query";
 import { dialect } from "@uncutsql/sqlite";
 import { mapper } from "@uncutsql/typescript";
 
@@ -58,6 +58,10 @@ test("the query generator writes the graph schema module graphSchemaFromSql deri
     graphSchemaFromSql(dialect, sql, { typescript: profile }),
   );
   assert.equal(artifact.content, renderGraphSchemaModule(derived.schema));
+  // The generator describes the schema it writes without depending on @uncutsql/query: the schema
+  // must still be the input the package takes.
+  const input: GraphSchema = derived.schema;
+  assert.equal(input.dialect, "sqlite");
 
   const cwd = mkdtempSync(join(tmpdir(), "uncutsql-query-demo-"));
   t.after(() => rmSync(cwd, { force: true, recursive: true }));

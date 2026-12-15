@@ -2,7 +2,7 @@
 // which JavaScript value each column is read and written as, the graph decodes and encodes it.
 import type { TypeScriptNamedType, TypeScriptValueType } from "@uncutsql/typescript";
 
-import type { GraphRead } from "./schema.ts";
+import type { GraphRead } from "./graph.ts";
 
 /**
  * What `graphSchemaFromSql` gives the kinds the mapper leaves without a default: the JSON value as it

@@ -37,11 +37,11 @@
     "check:types": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
-    "@uncutsql/core": "workspace:*",
     "@uncutsql/typescript": "workspace:*"
   },
   "devDependencies": {
     "@types/pg": "8.23.1",
+    "@uncutsql/generator-query": "workspace:*",
     "@uncutsql/postgresql": "workspace:*",
     "@uncutsql/sqlite": "workspace:*",
     "effect": "4.1.4",

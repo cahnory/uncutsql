@@ -54,19 +54,13 @@ export type {
   TransactionOptions,
 } from "./execute.ts";
 
-// The graph schema: its model, derived from the application contract or replayed from SQL, and
-// the module that holds it.
-export { graphSchemaFromSql } from "./from-sql.ts";
-export type { GraphSchemaOptions } from "./from-sql.ts";
-export { renderGraphSchemaModule } from "./schema-module.ts";
-export { GraphSchemaError, graphSchemaOf } from "./schema.ts";
+// The graph schema the definitions are checked against: `@uncutsql/generator-query` writes it.
 export type {
   GraphColumn,
   GraphColumnType,
   GraphRead,
   GraphRelation,
   GraphSchema,
-  GraphSchemaDiagnostic,
   GraphTable,
   SqlDialect,
 } from "./schema.ts";

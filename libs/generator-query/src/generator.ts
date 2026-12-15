@@ -5,9 +5,11 @@ import { Effect, Result } from "effect";
 
 import { CodegenError } from "@uncutsql/core";
 import type { CodegenDiagnostic, GeneratorPlugin } from "@uncutsql/core";
-import { GraphSchemaError, graphSchemaOf, renderGraphSchemaModule } from "@uncutsql/query";
 import { makeTypeScriptFileGenerator } from "@uncutsql/typescript";
 import type { TypeScriptApplicationSchema } from "@uncutsql/typescript";
+
+import { renderGraphSchemaModule } from "./schema-module.ts";
+import { GraphSchemaError, graphSchemaOf } from "./schema.ts";
 
 /** The graph of the contract, the representations its mapper decided applied. */
 const graphOf = (schema: TypeScriptApplicationSchema) => {

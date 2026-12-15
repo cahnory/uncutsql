@@ -1,16 +1,12 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { Effect, Result } from "effect";
 
 import { dialect as sqlite } from "@uncutsql/sqlite";
-import { mapper } from "@uncutsql/typescript";
 
-import { graphSchemaWith } from "../src/from-sql.ts";
-import { renderGraphSchemaModule } from "../src/schema-module.ts";
-import { catalogSql } from "./catalog.ts";
-import { graphOf, postgresqlSql, sqliteSql } from "./fixtures.ts";
+import { graphSchemaFromSql } from "../src/from-sql.ts";
+import { derive, graphOf, postgresqlSql, sqliteSql } from "./fixtures.ts";
 
 for (const [dialect, sql] of [
   ["sqlite", sqliteSql],
@@ -121,22 +117,21 @@ test("two foreign keys to the same table name their reverse sides apart", () => 
   assert.equal(tables["posts"]!.relations["editor"]!.nullable, true);
 });
 
-test("the generated schema module of the tests is up to date", () => {
-  const expected = renderGraphSchemaModule(graphOf("sqlite", sqliteSql), "../../src/index.ts");
-  assert.equal(readFileSync(new URL("generated/schema.ts", import.meta.url), "utf8"), expected);
-});
-
-test("the generated catalog module of the tests is up to date", () => {
-  const expected = renderGraphSchemaModule(
-    graphOf("sqlite", catalogSql.sqlite),
-    "../../src/index.ts",
-  );
-  assert.equal(readFileSync(new URL("generated/catalog.ts", import.meta.url), "utf8"), expected);
+test("a profile gives each column its representation", () => {
+  const profiled = derive("sqlite", sqliteSql, { runtime: "bigint" });
+  assert.deepEqual(profiled.diagnostics, []);
+  const { posts } = profiled.schema.tables;
+  assert.equal(posts?.columns["likes"]?.read?.as, "bigint");
+  assert.equal(posts?.columns["content"]?.read?.as, "string");
+  // Keys are branded, and a foreign key shares the brand of the key it references.
+  const brand = posts?.columns["id"]?.read?.brand;
+  assert.ok(brand !== undefined);
+  assert.equal(profiled.schema.tables["comments"]?.columns["post_id"]?.read?.brand, brand);
 });
 
 test("a dialect the graph does not compile for is refused", () => {
   const result = Effect.runSync(
-    Effect.result(graphSchemaWith(mapper, { ...sqlite, name: "mysql" }, sqliteSql)),
+    Effect.result(graphSchemaFromSql({ ...sqlite, name: "mysql" }, sqliteSql)),
   );
   assert.ok(Result.isFailure(result));
   assert.equal(

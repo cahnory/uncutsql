@@ -1,6 +1,6 @@
 import { generatedFileHeader } from "@uncutsql/core";
 
-import type { GraphSchema } from "./schema.ts";
+import type { GraphSchema } from "./graph.ts";
 
 /**
  * A TypeScript module that exports the schema as a literal, the input `database(schema)` types its
