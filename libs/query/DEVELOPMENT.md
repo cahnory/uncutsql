@@ -275,8 +275,10 @@ updated row, as the nested rows of a create. The `select` of
 a create or an update that reads only the written row's columns (columns, literals, params and what
 is computed from them: no relation, alias, aggregate or node) comes back with the write, compiled
 into its `RETURNING`: one statement per row written. Any other reads the written rows back by their
-first key, with the read grammar, after the write (and after the nested rows of a create): a
-`RETURNING` subquery would see the database as it was before the statement. A table without a key
+first key, with the read grammar, after the write (and after the nested rows of a create), in one
+statement per thousand rows (`key IN (...)`, a row value for a key of several columns), and puts
+them back in the order they were written: a `RETURNING` subquery would see the database as it was
+before the statement. A table without a key
 has nothing to read back by: its `select` reads the written row's columns only.
 
 ## Read strategies: measured

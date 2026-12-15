@@ -715,30 +715,60 @@ export const runQuery = (
   });
 
 /** Reads the written row back by its key, with the read grammar. */
+/** A row's key as one text, to find it again among the rows read back. */
+const keyText = (row: Row, names: readonly string[]) =>
+  JSON.stringify(
+    names.map((name) => row[name] ?? null),
+    (_, value: unknown) => (typeof value === "bigint" ? `${value}n` : value),
+  );
+
+/**
+ * The written rows read back by their key, with the read grammar, in the order they were written
+ * (`null` for a row not created). One statement per chunk of keys (`IN`, a row value for a key of
+ * several columns), not one per row.
+ */
 const readBack = (
   executor: GraphExecutor,
   checked: CheckedMutation,
   mutation: Mutation,
   key: readonly string[],
-  row: Row,
+  written: readonly (Row | undefined)[],
 ) =>
   Effect.gen(function* () {
     const checker = new Checker(checked.schema);
-    const compiler = new Compiler(checker, executor.dialect, checked.params, checked.targets);
     const scope = checker.rowScope(mutation.table, mutation.select ?? {}, "read");
-    const alias = "w";
-    const env: Env = new Map([[scope.id, { alias }]]);
-    const object = compiler.object(mutation.select ?? {}, scope, env);
-    const conds = key.map(
-      (name) =>
-        `${alias}.${quote(name)} = ${compiler.slot({ kind: "value", value: row[name] ?? null })}`,
-    );
-    const statement = compiler.finish(
-      `SELECT ${object} AS result FROM ${compiler.table(mutation.table)} AS ${alias} WHERE ${conds.join(" AND ")}`,
-    );
-    const rows = yield* runStatement(executor, statement, {}, checked.params);
+    const shape = shapeOf(checker, mutation.select ?? {}, scope);
+    const rows = written.filter((row): row is Row => row !== undefined);
+    const found = new Map<string, unknown>();
+    const size = Math.max(1, Math.min(1000, Math.floor(MAX_SLOTS / Math.max(1, key.length))));
+    for (let start = 0; start < rows.length; start += size) {
+      const chunk = rows.slice(start, start + size);
+      const compiler = new Compiler(checker, executor.dialect, checked.params, checked.targets);
+      const alias = "w";
+      const env: Env = new Map([[scope.id, { alias }]]);
+      const object = compiler.object(mutation.select ?? {}, scope, env);
+      const value = (row: Row, name: string) =>
+        compiler.slot({ kind: "value", value: row[name] ?? null });
+      const keys = key.map((name, index) => `${alias}.${quote(name)} AS "~k${index}"`);
+      const columns = key.map((name) => `${alias}.${quote(name)}`);
+      const matched =
+        key.length === 1
+          ? `${columns[0]} IN (${chunk.map((row) => value(row, key[0]!)).join(", ")})`
+          : `(${columns.join(", ")}) IN (${chunk
+              .map((row) => `(${key.map((name) => value(row, name)).join(", ")})`)
+              .join(", ")})`;
+      const statement = compiler.finish(
+        `SELECT ${object} AS result, ${keys.join(", ")} FROM ${compiler.table(mutation.table)} AS ${alias} WHERE ${matched}`,
+      );
+      for (const row of yield* runStatement(executor, statement, {}, checked.params)) {
+        const named = Object.fromEntries(key.map((name, index) => [name, row[`~k${index}`]]));
+        found.set(keyText(named, key), row["result"]);
+      }
+    }
     return yield* decoded((problems) =>
-      decodeObject(rows[0]?.["result"], shapeOf(checker, mutation.select ?? {}, scope), problems),
+      written.map((row) =>
+        row === undefined ? null : decodeObject(found.get(keyText(row, key)), shape, problems),
+      ),
     );
   });
 
@@ -788,10 +818,8 @@ export const runMutation = (
           )),
         );
       }
-      for (const row of direct ? [] : written.returned) {
-        rows.push(
-          row === undefined ? null : yield* readBack(executor, checked, mutation, key, row),
-        );
+      if (!direct) {
+        rows.push(...(yield* readBack(executor, checked, mutation, key, written.returned)));
       }
       if ((mutation.kind === "create" && !Array.isArray(mutation.values)) || single) {
         return rows[0] ?? null;
