@@ -2,7 +2,7 @@
 // their position before they reach the database, results decoded from the JSON they come back as.
 import { Context, Data, Effect, Exit, Semaphore } from "effect";
 
-import type { Conflict, Create, CreateRow, GraphIssue, Mutation, Nested } from "./ast.ts";
+import type { Conflict, Create, CreateRow, Expr, GraphIssue, Mutation, Nested } from "./ast.ts";
 import { Checker } from "./check.ts";
 import type { ParamType, Scope } from "./check.ts";
 import { Compiler, quote, shapeOf } from "./compile.ts";
@@ -976,12 +976,20 @@ export const runMutation = (
       mutation.kind !== "create" &&
       mutation.where !== undefined &&
       checker.fixesKey(mutation.where, mutation.table);
+    const keyed = keyedRows(checked, mutation);
     // A select of the written row's columns comes back with the write (RETURNING), not read back.
     const direct =
+      keyed === undefined &&
       mutation.kind !== "delete" &&
       mutation.select !== undefined &&
       checker.readsWrittenRow(mutation.select, mutation.table);
     const body = Effect.gen(function* () {
+      if (keyed !== undefined && mutation.kind === "create") {
+        const rows = mutation.values as readonly CreateRow[];
+        yield* insertBatches(executor, checked, checker, mutation, rows, params);
+        const read = yield* readBackKeyed(executor, checked, mutation, keyed, params);
+        return read.filter((row) => row !== null);
+      }
       const written = yield* write(executor, checked, mutation, params, direct);
       if (mutation.select === undefined) {
         return written.count;
@@ -1148,6 +1156,80 @@ const MAX_ROWS = 500;
  * rows, so a select would not know which written row is which; nor can `DO UPDATE` meet the same
  * key twice in one statement, which one row at a time does.
  */
+/**
+ * A list created with a `select`, each row giving its key (a param or a literal for each of its
+ * columns), without nested rows or onConflict: its rows are created several at a time, then read
+ * back by those keys. Gives the key's columns, or `undefined` when one row at a time it is.
+ */
+const keyedRows = (checked: CheckedMutation, mutation: Mutation): readonly string[] | undefined => {
+  if (
+    mutation.kind !== "create" ||
+    mutation.select === undefined ||
+    mutation.onConflict !== undefined ||
+    !Array.isArray(mutation.values) ||
+    mutation.values.length < 2
+  ) {
+    return undefined;
+  }
+  const key = checked.schema.tables[mutation.table]?.keys[0];
+  const rows = mutation.values as readonly CreateRow[];
+  const given = (expr: Expr | undefined) =>
+    expr !== undefined && (expr.kind === "param" || (expr.kind === "value" && expr.value !== null));
+  return key !== undefined &&
+    key.length > 0 &&
+    rows.every(
+      (row) =>
+        Object.keys(row.children).length === 0 && key.every((name) => given(row.columns[name])),
+    )
+    ? key
+    : undefined;
+};
+
+/**
+ * The rows `keyedRows` created, read back in the order they were written. The database finds the
+ * position of each row it reads (`CASE` on the keys written), so a key is compared as the column
+ * compares it (an int8 pg gives as text, a UUID in capitals), not as JavaScript would.
+ */
+const readBackKeyed = (
+  executor: GraphExecutor,
+  checked: CheckedMutation,
+  mutation: Create,
+  key: readonly string[],
+  params: Readonly<Record<string, unknown>>,
+) =>
+  Effect.gen(function* () {
+    const checker = new Checker(checked.schema);
+    const scope = checker.rowScope(mutation.table, mutation.select ?? {}, "read");
+    const shape = shapeOf(checker, mutation.select ?? {}, scope);
+    const rows = mutation.values as readonly CreateRow[];
+    const found: unknown[] = Array.from({ length: rows.length }, () => undefined);
+    for (let start = 0; start < rows.length; start += MAX_ROWS) {
+      const chunk = rows.slice(start, start + MAX_ROWS);
+      const compiler = new Compiler(checker, executor.dialect, checked.params, checked.targets);
+      const alias = "w";
+      const env: Env = new Map([[scope.id, { alias }]]);
+      const object = compiler.object(mutation.select ?? {}, scope, env);
+      const creating = checker.creatingScope(mutation.table, null, "");
+      const matches = (row: CreateRow) =>
+        key
+          .map(
+            (name) =>
+              `${alias}.${quote(name)} = ${compiler.expr(row.columns[name]!, creating, new Map())}`,
+          )
+          .join(" AND ");
+      const position = `CASE ${chunk.map((row, index) => `WHEN ${matches(row)} THEN ${start + index}`).join(" ")} END`;
+      const statement = compiler.finish(
+        `SELECT ${object} AS result, ${position} AS "~position" FROM ${compiler.table(mutation.table)} AS ${alias} WHERE ${chunk.map((row) => `(${matches(row)})`).join(" OR ")}`,
+      );
+      for (const row of yield* runStatement(executor, statement, params, checked.params)) {
+        found[Number(row["~position"])] = row["result"];
+      }
+    }
+    return yield* decoded((problems) =>
+      found.map((result) => (result === undefined ? null : decodeObject(result, shape, problems))),
+    );
+  });
+
 const batches = (mutation: Create, rows: readonly CreateRow[]): boolean =>
   mutation.select === undefined &&
   rows.length > 1 &&

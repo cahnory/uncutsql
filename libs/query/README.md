@@ -284,7 +284,9 @@ the update above) gives that row, or `null` when none matched; any other gives a
 
 A `select` that reads only the written row's columns comes back with the write (`RETURNING`); any
 other reads the rows back after it. A list created without `select` or nested rows is written
-several rows per `INSERT`; with them, one row per `INSERT`, so that the result follows `values`.
+several rows per `INSERT`. With a `select`, so is a list whose rows give their key (ids or UUIDs
+made by the application): it is read back by those keys, in the order of `values`. Otherwise,
+one row per `INSERT`, so that the result follows `values`.
 
 A mutation runs in one transaction. Several definitions share one with `transaction`:
 

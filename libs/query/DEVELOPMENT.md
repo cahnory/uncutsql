@@ -271,7 +271,11 @@ failure aborts the transaction, even through `safeRun`.
 
 A create of a list without `select`, nested rows or `DO UPDATE` writes its rows several at a time:
 consecutive rows that write the same columns share one `INSERT ... VALUES (...), (...)`, cut at 500
-rows and at 32,766 placeholders (SQLite's limit, under PostgreSQL's). Any other create writes one
+rows and at 32,766 placeholders (SQLite's limit, under PostgreSQL's). A list with a `select` whose
+rows each give their key (a param or a literal for each column of the first key), without nested
+rows or `onConflict`, is written the same way, then read back in one `SELECT` per 500 rows: the
+database gives each row read its position in `values` (`CASE WHEN key = $1 THEN 0 ...`), so a key
+is compared as its column compares it, not as JavaScript would. Any other create writes one
 row at a time (`INSERT ... RETURNING *`). A `select` needs it: no dialect says in which order a
 multi-row `RETURNING` gives its rows, so the result could not follow `values`. So does `DO UPDATE`:
 it cannot meet one key twice in a statement (PostgreSQL refuses it), where one row at a time
@@ -418,8 +422,9 @@ for runs the same way.
   key of the table, so not a key of `onConflict.on`, and its predicate would have to be written in
   each target's SQL for `ON CONFLICT (...) WHERE ...`. A unique index without `WHERE` on columns
   is a key like a unique constraint.
-- Several rows of one create with a `select`, or nested rows, in one `INSERT`: no dialect orders a
-  multi-row `RETURNING`, so each row is written alone (see Compilation).
+- Several rows of one create with a `select` whose keys the database makes, or with nested rows,
+  in one `INSERT`: no dialect orders a multi-row `RETURNING`, so each row is written alone (see
+  Compilation). Rows that give their key are not.
 - A node without `select` as a field.
 - `distinct` on its own: a `groupBy` without aggregates gives the distinct values.
 - A grouped node over a derived source (the rows of another node), aggregates of a `many` relation

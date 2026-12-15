@@ -290,6 +290,35 @@ export const catalogScenario = async (executor: GraphExecutor, schema: GraphSche
     { category: { id: 1 } },
   );
 
+  // A list that gives its keys is created in one INSERT and read back in one SELECT, in the order
+  // it was written.
+  statements.length = 0;
+  assert.deepEqual(
+    await write(
+      counted,
+      schema,
+      {
+        create: "documents",
+        select: { body: "body", id: "id", newer: { gt: ["version", 1] } },
+        values: [
+          { body: { value: "c" }, id: 3, version: 2 },
+          { body: { value: "a" }, id: 1, version: 1 },
+          { body: { param: "body" }, id: { param: "id" }, version: 1 },
+        ],
+      },
+      { body: "b", id: 2 },
+    ),
+    [
+      { body: "c", id: 3, newer: true },
+      { body: "a", id: 1, newer: false },
+      { body: "b", id: 2, newer: false },
+    ],
+  );
+  assert.deepEqual(
+    statements.filter((sql) => /^(INSERT|SELECT)/.test(sql)).map((sql) => sql.slice(0, 6)),
+    ["INSERT", "SELECT"],
+  );
+
   // An update creates the rows that take the updated row's key: the profile is upserted, articles
   // are added, `..` reads the row as updated.
   assert.deepEqual(
