@@ -1,7 +1,6 @@
 {
   "name": "@uncutsql/query",
   "version": "0.0.0",
-  "private": true,
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -18,6 +17,17 @@
   "exports": {
     ".": "./src/index.ts",
     "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.cts",
+        "import": "./dist/index.js",
+        "require": "./dist/index.cjs"
+      },
+      "./package.json": "./package.json"
+    },
+    "access": "public"
   },
   "scripts": {
     "build": "tsdown",
