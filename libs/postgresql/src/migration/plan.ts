@@ -22,6 +22,12 @@ import type {
   AlterTableValidateConstraint,
 } from "../codecs/alter-table.ts";
 import type { CommentTarget } from "../codecs/comment.ts";
+import type {
+  AlterCollationOwner,
+  AlterCollationRename,
+  AlterCollationSetSchema,
+  CreateCollationStatement,
+} from "../codecs/create-collation.ts";
 import type { CreateExtension } from "../codecs/create-extension.ts";
 import type { CreateFunction } from "../codecs/create-function.ts";
 import type { NamedCreateIndex } from "../codecs/create-index.ts";
@@ -94,6 +100,16 @@ export type MigrationOperation =
   | { readonly _tag: "CreateExtension"; readonly definition: CreateExtension }
   | { readonly _tag: "UpdateExtension"; readonly name: string; readonly version: string }
   | { readonly _tag: "DropExtension"; readonly name: string } // never CASCADE
+  /**
+   * Collations (ADR 0057 Decision 8.5): created first, dropped last; owner, name and schema changes
+   * are `ALTER COLLATION`. Never `IF EXISTS`, `IF NOT EXISTS` or `CASCADE`.
+   */
+  | { readonly _tag: "CreateCollation"; readonly definition: CreateCollationStatement }
+  | { readonly _tag: "DropCollation"; readonly collation: TableIdentity }
+  | {
+      readonly _tag: "AlterCollation";
+      readonly statement: AlterCollationOwner | AlterCollationRename | AlterCollationSetSchema;
+    }
   /**
    * Enum, composite and shell types (ADR 0028 Decision 4, ADR 0057 Decision 5): never `IF EXISTS`,
    * `IF NOT EXISTS` or `CASCADE`.

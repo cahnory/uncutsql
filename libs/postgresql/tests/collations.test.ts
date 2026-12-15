@@ -11,6 +11,7 @@ import type { DatabaseSchema, DataFlow, SchemaDiffError } from "@uncutsql/core";
 import { dialect, fromDatabaseSchema, schema, toDatabaseSchema } from "../src/index.ts";
 import { orderCollations } from "../src/model/collations.ts";
 import { trivia } from "../src/tokens.ts";
+import { modelOf, script, upMigration } from "./workflow.ts";
 
 const schemaDocument = document(schema, trivia);
 const parse = (sql: string) => Effect.runSync(schemaDocument.decode(sql));
@@ -414,4 +415,54 @@ test("a comparison under a declared collation stays an OpaqueCondition", () => {
   assert.equal(condition(`d = 'x' COLLATE s."C"`), "OpaqueCondition");
   assert.equal(condition(`b = 'x'`), "Compare");
   assert.equal(condition(`c = 'x'`), "Compare");
+});
+
+// ADR 0057 Decision 8.5: diff and generate.
+const upScript = (beforeSql: string, afterSql: string): string => {
+  const before = modelOf(beforeSql);
+  const after = modelOf(afterSql);
+  return Effect.runSync(script(upMigration(before, after), before, after));
+};
+
+test("collations are created before the tables and dropped after them, down included", () => {
+  const collation = `CREATE COLLATION c (lc_collate = 'C', lc_ctype = 'C')`;
+  const before = `CREATE TABLE t (a integer)`;
+  const after = `${collation}; CREATE TABLE t (a integer, b text COLLATE c)`;
+  const up = upScript(before, after);
+  assert.ok(up.indexOf("CREATE COLLATION public.c") < up.indexOf("ADD COLUMN b"), up);
+  const down = upScript(after, before);
+  assert.ok(down.indexOf("DROP COLUMN b") < down.indexOf("DROP COLLATION public.c"), down);
+});
+
+test("a collation that nothing uses is recreated for a changed property", () => {
+  const sql = (locale: string) => `CREATE COLLATION c (provider = icu, locale = '${locale}')`;
+  const up = upScript(sql("und"), sql("en-US"));
+  assert.match(
+    up,
+    /DROP COLLATION public\.c;\nCREATE COLLATION public\.c \(PROVIDER = 'icu', LOCALE = 'en-US'\);/,
+  );
+});
+
+test("a changed owner is written with ALTER COLLATION", () => {
+  const collation = `CREATE COLLATION c (lc_collate = 'C', lc_ctype = 'C')`;
+  const up = upScript(collation, `${collation}; ALTER COLLATION c OWNER TO app`);
+  assert.match(up, /ALTER COLLATION public\.c OWNER TO app;/);
+  assert.doesNotMatch(up, /DROP COLLATION/);
+  const down = upScript(`${collation}; ALTER COLLATION c OWNER TO app`, collation);
+  assert.match(down, /ALTER COLLATION public\.c OWNER TO CURRENT_USER;/);
+});
+
+test("a changed property of a collation in use is refused, naming collation and property", () => {
+  const sql = (locale: string) =>
+    `CREATE COLLATION c (provider = icu, locale = '${locale}'); CREATE TABLE t (a text COLLATE c)`;
+  const before = modelOf(sql("und"));
+  const after = modelOf(sql("en-US"));
+  const result = Effect.runSync(Effect.result(script(upMigration(before, after), before, after)));
+  assert.equal(result._tag, "Failure");
+  const { failure } = result as unknown as {
+    failure: { diagnostics: readonly { code: string; message: string }[] };
+  };
+  assert.equal(failure.diagnostics[0]?.code, "UnsupportedCollationChange");
+  assert.match(failure.diagnostics[0]!.message, /Collation public\.c changes its locale/);
+  assert.match(failure.diagnostics[0]!.message, /table public\.t/);
 });

@@ -105,6 +105,7 @@ import {
   keepsEveryValue,
   outsideClosedList,
 } from "./casts.ts";
+import { collationOperations } from "./collation-changes.ts";
 import { columnPropertyChanges } from "./column-properties.ts";
 import {
   columnSlot,
@@ -1433,10 +1434,15 @@ export const lowerMigration = (
     }
 
     const declared = new Set((after.namespaces ?? []).map((namespace) => namespace.name));
-    const types = yield* typeOperations(
-      procedures,
-      new Set([...declared, ...(original.namespaces ?? []).map((namespace) => namespace.name)]),
-    );
+    const allNamespaces = new Set([
+      ...declared,
+      ...(original.namespaces ?? []).map((namespace) => namespace.name),
+    ]);
+    const types = yield* typeOperations(procedures, allNamespaces);
+    const collations = yield* collationOperations(procedures, original, allNamespaces);
+    if (collations.diagnostics.length) {
+      return yield* fail(collations.diagnostics);
+    }
     const afterTables = new Map(
       after.tables.map((table) => [resolvedTableKey(table.identity), table]),
     );
@@ -4152,6 +4158,8 @@ export const lowerMigration = (
         });
       }
     }
+    // Phase 2a: create collations, before anything that may name them.
+    early.push(...collations.create);
     // Phase 2b: create and update extensions, before anything that may use their objects.
     const extensions = extensionOperations(procedures);
     early.push(...extensions.ensure);
@@ -4638,6 +4646,8 @@ export const lowerMigration = (
     if (tailDrops.length) {
       operations.push(...typeDrops, ...extensions.drop);
     }
+    // Phase 12b: drop collations, once nothing uses them.
+    operations.push(...collations.drop);
     // Phase 13: drop namespaces after every object they contained.
     for (const procedure of procedures) {
       if (procedure._tag === "DropNamespace") {
