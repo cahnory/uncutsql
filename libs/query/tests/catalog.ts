@@ -207,13 +207,15 @@ export const catalogScenario = async (executor: GraphExecutor, schema: GraphSche
     },
     values: {
       author: {
-        email: { param: "email" },
-        name: { param: "name" },
-        profiles: { bio: { param: "bio" } },
+        create: {
+          email: { param: "email" },
+          name: { param: "name" },
+          profiles: { create: { bio: { param: "bio" } } },
+        },
       },
       category: {
+        create: { name: { param: "category" } },
         onConflict: { on: ["name"], set: { name: "name" } },
-        values: { name: { param: "category" } },
       },
       title: { param: "title" },
     },
@@ -238,8 +240,8 @@ export const catalogScenario = async (executor: GraphExecutor, schema: GraphSche
         values: {
           account_id: 1,
           category: {
+            create: { name: { value: "news" } },
             onConflict: { on: ["name"], set: { name: "name" } },
-            values: { name: { value: "news" } },
           },
           title: { value: "Second" },
         },
@@ -261,8 +263,8 @@ export const catalogScenario = async (executor: GraphExecutor, schema: GraphSche
           email: { value: "ada@example.com" },
           name: { value: "Ada L." },
           profiles: {
+            create: { bio: { value: "writes more" } },
             onConflict: { on: ["account_id"], set: { bio: "~new/bio" } },
-            values: { bio: { value: "writes more" } },
           },
         },
       },
@@ -332,14 +334,16 @@ export const catalogScenario = async (executor: GraphExecutor, schema: GraphSche
           titles: { from: "articles", orderBy: [{ asc: "id" }], select: { title: "title" } },
         },
         set: {
-          articles: [
-            { title: { value: "Notes" } },
-            { title: { concat: ["../name", { value: "'s log" }] } },
-          ],
+          articles: {
+            create: [
+              { title: { value: "Notes" } },
+              { title: { concat: ["../name", { value: "'s log" }] } },
+            ],
+          },
           name: { value: "Ada" },
           profiles: {
+            create: { bio: { value: "edits" } },
             onConflict: { on: ["account_id"], set: { bio: "~new/bio" } },
-            values: { bio: { value: "edits" } },
           },
         },
         update: "accounts",

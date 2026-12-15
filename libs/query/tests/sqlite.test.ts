@@ -91,7 +91,7 @@ test("keys beyond 2^53 are written and read exactly, or refused, never rounded",
     checked: checkMutation(schema, {
       create: "posts",
       values: {
-        comments: [{ message: { value: "on the wide post" }, user_id: "../user_id" }],
+        comments: { create: [{ message: { value: "on the wide post" }, user_id: "../user_id" }] },
         content: { value: "wide" },
         user_id: { value: 1 },
       },

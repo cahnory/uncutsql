@@ -119,15 +119,23 @@ export interface Conflict {
 }
 
 /**
- * The rows created through a relation of a row: a list for a `many` relation, one row (`single`) for
- * a `one` relation. A `one` relation whose foreign key the row holds creates its row first.
+ * The rows a relation creates: a list for a `many` relation, one row (`single`) for a `one`
+ * relation. A `one` relation whose foreign key the row holds creates its row first.
  */
-export interface Nested {
+export interface NestedCreate {
   readonly onConflict?: Conflict;
   readonly rows: readonly CreateRow[];
   readonly single: boolean;
-  /** Written as `{ values, onConflict }`: the rows are under `values`. */
-  readonly wrapped: boolean;
+}
+
+/**
+ * What is written through a relation of a row: the mutations of the relation's table, without
+ * naming it (`{ create, onConflict }`).
+ */
+export interface Nested {
+  /** Rows written without `{ create }`: the checker refuses them, with what to write instead. */
+  readonly bare?: true;
+  readonly create?: NestedCreate;
 }
 
 /** One row to create: its columns, and the rows to create through its relations. */

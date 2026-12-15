@@ -1604,18 +1604,19 @@ const createRow = (
     );
     const fills: (readonly [string, unknown])[] = [];
     for (const [name, children, relation] of nested) {
-      if (relation.foreignKey !== "local") {
+      const created = children.create;
+      if (relation.foreignKey !== "local" || created === undefined) {
         continue;
       }
       const referred = yield* createRow(
         execution,
         checker,
-        children.rows[0]!,
+        created.rows[0]!,
         relation.table,
         checker.nestedScope(scope, name, relation),
         env,
         [],
-        children.onConflict,
+        created.onConflict,
         undefined,
       );
       for (const [local, remote] of relation.on) {
@@ -1664,13 +1665,14 @@ const createAfter = (
     const childEnv: Env = new Map(env).set(scope.id, { row: written });
     for (const [name, nested] of Object.entries(children)) {
       const relation = table.relations[name]!;
-      if (relation.foreignKey === "local") {
+      const created = nested.create;
+      if (relation.foreignKey === "local" || created === undefined) {
         continue;
       }
       const childFilled = relation.on.map(
         ([local, remote]) => [remote, written[local] ?? null] as const,
       );
-      for (const child of nested.rows) {
+      for (const child of created.rows) {
         yield* createRow(
           execution,
           checker,
@@ -1679,7 +1681,7 @@ const createAfter = (
           checker.nestedScope(scope, name, relation),
           childEnv,
           childFilled,
-          nested.onConflict,
+          created.onConflict,
           undefined,
         );
       }

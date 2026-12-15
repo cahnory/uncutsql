@@ -115,14 +115,18 @@ SQLite and PostgreSQL.
   (update, delete) and the `select` of a write use the whole read grammar; a delete's `select`
   reads the deleted row's columns only, and so does the `select` of a create or an update of a
   table without a key.
-- **Nested rows.** In `values`, a relation takes rows: a list for a `many` relation, one row (an
-  object that is not an expression: not a node, not one operator key) for a `one` relation, or
-  `{ values, onConflict }` to say what to do with a taken key, as at the root. The schema says
-  which key is which: a column takes a value, and an object of one key given to it is an
-  expression, so a misspelled operator (`{ addd: [...] }`) is reported as an unknown operator, not
-  as a row; a list, or an object of several keys, is refused as a row. A key of neither is read by
-  the shape of what it is given. A `{ values }` given to a relation whose table has a `values`
-  column is a row when its `values` is a value. A `one` relation whose
+- **Nested rows.** A relation in `values` takes the mutations of its table without naming it:
+  `{ create, onConflict }`, as at the root `{ create: table, values, onConflict }` with the values
+  in place of the table. `create` takes a list through a `many` relation, one row through a `one`
+  relation. Always this object, never rows given as they are: in the `set` of an update, rows given
+  as they are would read as an assignment of the relation, where they add rows; one form in both
+  places keeps one rule for the types and the checker, and no column name (`create`, `update`) can
+  be taken for an operation. Rows given as they are are refused with what to write
+  (`'comments' is a 'many' relation: write its rows as { create: [...] }`). The schema says which
+  key is which: a column takes a value, and an object of one key given to it is an expression, so a
+  misspelled operator (`{ addd: [...] }`) is reported as an unknown operator, not as a row; a list,
+  or an object of several keys, is refused as a row. A key of neither is read by the shape of what
+  it is given. A `one` relation whose
   foreign key the row holds creates its row first: its key fills those columns (writing them too is
   refused, `'user_id' is filled from the row of 'author'`), and its row cannot read `..`, created
   after it. Its `onConflict` must give a row back: a `set` without `where` (`set: { name: "name" }`
@@ -132,8 +136,8 @@ SQLite and PostgreSQL.
   `onConflict` that keeps the existing row, a create takes an existing row by a key or creates it, in
   one statement and without a race (`ON CONFLICT` is atomic on both databases).
 - **Rows created by an update.** In the `set` of an update, the relations that take the row's key
-  (a `many` relation, a `one` relation whose foreign key is the target's) take rows as in `values`,
-  `{ values, onConflict }` included. They are created for each updated row, after the `UPDATE`,
+  (a `many` relation, a `one` relation whose foreign key is the target's) take `{ create,
+  onConflict }` as in `values`. They are created for each updated row, after the `UPDATE`,
   their foreign key filled from the row as updated, which `..` reads. A `one` relation whose
   foreign key the row holds is refused (`'author' gives its key to the updated row: write its
   foreign key 'user_id'`): its row would be shared by every updated row, and writing the key says

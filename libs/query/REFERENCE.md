@@ -182,18 +182,19 @@ db.mutation({
 A row is created with the rows of its relations: a list through a `many` relation, one row through
 a `one` relation. The row a `one` relation refers to is created first and its key fills the foreign
 key, so `..` cannot read the row it belongs to; a row that refers to the new one (a `many`
-relation, a profile in a 1–1) is created after it, with the foreign key filled. `{ values,
-onConflict }` gives the rows of a relation what to do when their key is taken:
+relation, a profile in a 1–1) is created after it, with the foreign key filled. A relation takes
+the mutations of its table without naming it: `{ create }`, a list through a `many` relation, one
+row through a `one` relation, and `onConflict` beside it, as at the root beside `values`:
 
 ```ts
 db.mutation({
   create: "articles",
   values: {
     title: { param: "title" },
-    author: { email: { param: "email" }, name: { param: "name" } }, // created first
+    author: { create: { email: { param: "email" }, name: { param: "name" } } }, // created first
     category: {
       // An existing category of that name is taken: a set that writes nothing new gives it back.
-      values: { name: { param: "category" } },
+      create: { name: { param: "category" } },
       onConflict: { on: ["name"], set: { name: "name" } },
     },
   },
@@ -218,7 +219,7 @@ db.mutation({
     name: { param: "name" },
     profiles: {
       // The profile is created, or its bio updated when the account has one.
-      values: { bio: { param: "bio" } },
+      create: { bio: { param: "bio" } },
       onConflict: { on: ["account_id"], set: { bio: "~new/bio" } },
     },
   },

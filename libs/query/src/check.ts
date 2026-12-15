@@ -1797,9 +1797,14 @@ export class Checker {
   ) {
     // The columns a `one` relation's row fills: that row is created first, they take its key.
     const fills = new Map<string, string>();
-    for (const name of Object.keys(row.children)) {
+    for (const [name, written] of Object.entries(row.children)) {
       const relation = Object.hasOwn(table.relations, name) ? table.relations[name] : undefined;
-      if (relation?.cardinality === "one" && relation.foreignKey === "local") {
+      if (
+        relation?.cardinality === "one" &&
+        relation.foreignKey === "local" &&
+        written.create !== undefined &&
+        written.bare !== true
+      ) {
         for (const [local] of relation.on) {
           fills.set(local, name);
         }
@@ -1812,7 +1817,7 @@ export class Checker {
         if (relation !== undefined && relation.cardinality === "one") {
           this.issue([...at, name], oneRelation(name, relation));
         } else if (relation !== undefined) {
-          this.issue([...at, name], `'${name}' is a 'many' relation: it takes a list of rows`);
+          this.issue([...at, name], relationRows(name, relation));
         } else {
           this.issue([...at, name], `unknown column '${name}' of '${tableName}'`);
         }
@@ -1848,10 +1853,10 @@ export class Checker {
     }
   }
 
-  /** The rows created through the relation `name` of a row being created or updated. */
+  /** What is written through the relation `name` of a row being created or updated. */
   private checkNested(
     name: string,
-    nested: Nested,
+    written: Nested,
     tableName: string,
     table: GraphTable,
     scope: Scope,
@@ -1863,11 +1868,19 @@ export class Checker {
         [...at, name],
         table.columns[name] === undefined
           ? `unknown relation '${name}' of '${tableName}'`
-          : `'${name}' is a column: it takes one value, not ${nested.single ? "a row" : "a list"}`,
+          : `'${name}' is a column: it takes one value, not ${written.create?.single === false ? "a list" : "a row"}`,
       );
       return;
     }
-    const base: Location = nested.wrapped ? [...at, name, "values"] : [...at, name];
+    if (written.bare === true) {
+      this.issue([...at, name], relationRows(name, relation));
+      return;
+    }
+    const nested = written.create;
+    if (nested === undefined) {
+      return;
+    }
+    const base: Location = [...at, name, "create"];
     if (relation.cardinality === "one" && !nested.single) {
       this.issue(base, `'${name}' is a 'one' relation: it takes one row, not a list`);
       return;
@@ -1989,15 +2002,19 @@ const AFTER_NULL = "the sort key is never NULL: its after value cannot be null";
 const updateRelation = (name: string, relation: GraphRelation) =>
   relation.foreignKey === "local"
     ? `'${name}' gives its key to the updated row: write its foreign key ${relation.on.map(([local]) => `'${local}'`).join(", ")}`
-    : relation.cardinality === "one"
-      ? `'${name}' is a 'one' relation: it takes the row to create`
-      : `'${name}' is a 'many' relation: it takes a list of rows`;
+    : relationRows(name, relation);
 
 /** A `one` relation given a value: it takes its foreign key's columns, or the row to create. */
 const oneRelation = (name: string, relation: GraphRelation) =>
   relation.foreignKey === "local"
-    ? `'${name}' is a 'one' relation: write its foreign key ${relation.on.map(([local]) => `'${local}'`).join(", ")}, or the row to create`
-    : `'${name}' is a 'one' relation: it takes the row to create`;
+    ? `'${name}' is a 'one' relation: write its foreign key ${relation.on.map(([local]) => `'${local}'`).join(", ")}, or its row as { create: {...} }`
+    : `'${name}' is a 'one' relation: write its row as { create: {...} }`;
+
+/** A relation given rows or a value, where it takes `{ create }`. */
+const relationRows = (name: string, relation: GraphRelation) =>
+  relation.cardinality === "one"
+    ? oneRelation(name, relation)
+    : `'${name}' is a 'many' relation: write its rows as { create: [...] }`;
 
 /** The paths a grouped node groups by, as written without a leading `./`. */
 const groupKeys = (node: NodeExpr): string[] =>

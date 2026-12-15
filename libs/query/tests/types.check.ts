@@ -222,7 +222,7 @@ const publish = db.mutation({
   create: "posts",
   select: { comments: { from: "comments", select: { id: "id" } }, id: "id", slug: "slug" },
   values: {
-    comments: [{ message: { param: "firstComment" }, user_id: "../user_id" }],
+    comments: { create: [{ message: { param: "firstComment" }, user_id: "../user_id" }] },
     content: { param: "content" },
     user_id: { param: "authorId" },
   },
@@ -372,13 +372,15 @@ const publishArticle = catalog.mutation({
   select: { author: "author/name", bio: "author/profiles/bio", id: "id" },
   values: {
     author: {
-      email: { param: "email" },
-      name: { param: "name" },
-      profiles: { bio: { param: "bio" } },
+      create: {
+        email: { param: "email" },
+        name: { param: "name" },
+        profiles: { create: { bio: { param: "bio" } } },
+      },
     },
     category: {
+      create: { name: { param: "category" } },
       onConflict: { on: ["name"], set: { name: "name" } },
-      values: { name: { param: "category" } },
     },
     title: { param: "title" },
   },
@@ -397,7 +399,7 @@ catalog.mutation({
   values: {
     // @ts-expect-error filled from the row of 'author'
     account_id: 1,
-    author: { email: { param: "email" }, name: { param: "name" } },
+    author: { create: { email: { param: "email" }, name: { param: "name" } } },
     title: { param: "title" },
   },
 });
@@ -408,8 +410,8 @@ const renameWithProfile = catalog.mutation({
   set: {
     name: { param: "name" },
     profiles: {
+      create: { bio: { param: "bio" } },
       onConflict: { on: ["account_id"], set: { bio: "~new/bio" } },
-      values: { bio: { param: "bio" } },
     },
   },
   update: "accounts",
@@ -421,7 +423,7 @@ assertType<
 assertType<Equal<ParamsOf<typeof renameWithProfile>, { bio: string; id: number; name: string }>>();
 db.mutation({
   set: {
-    comments: [{ message: { param: "message" }, user_id: "../user_id" }],
+    comments: { create: [{ message: { param: "message" }, user_id: "../user_id" }] },
     likes: { add: ["likes", 1] },
   },
   update: "posts",
@@ -430,7 +432,7 @@ db.mutation({
 catalog.mutation({
   set: {
     // @ts-expect-error the row of 'author' gives its key to the updated row
-    author: { email: { param: "email" }, name: { param: "name" } },
+    author: { create: { email: { param: "email" }, name: { param: "name" } } },
     title: { param: "title" },
   },
   update: "articles",

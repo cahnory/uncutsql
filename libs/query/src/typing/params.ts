@@ -191,13 +191,11 @@ type CollectRow<DB extends GraphSchema, Row, T extends string, S extends Scope> 
       >
     : K extends StringKey<DB["tables"][T]["relations"]>
       ? DB["tables"][T]["relations"][K]["table"] extends infer Target extends string
-        ? Row[K] extends readonly unknown[]
-          ? CollectNested<DB, Row[K], Target, CreatingScope<DB, Target, S, `${S["id"]}/${K}`>>
-          : Row[K] extends { onConflict?: infer C; values: infer Rows }
-            ?
-                | CollectNested<DB, Rows, Target, CreatingScope<DB, Target, S, `${S["id"]}/${K}`>>
-                | CollectConflict<DB, C, Target>
-            : CollectNested<DB, Row[K], Target, CreatingScope<DB, Target, S, `${S["id"]}/${K}`>>
+        ? Row[K] extends { create: infer Rows }
+          ?
+              | CollectNested<DB, Rows, Target, CreatingScope<DB, Target, S, `${S["id"]}/${K}`>>
+              | (Row[K] extends { onConflict: infer C } ? CollectConflict<DB, C, Target> : never)
+          : never
         : never
       : never;
 }[keyof Row];

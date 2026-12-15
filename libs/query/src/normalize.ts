@@ -12,6 +12,7 @@ import type {
   Lock,
   Mutation,
   Nested,
+  NestedCreate,
   NodeExpr,
   OnMissing,
   OrderItem,
@@ -50,11 +51,13 @@ const isRowForColumn = (value: unknown): boolean =>
   Array.isArray(value) ||
   (isRecord(value) && !("from" in value) && Object.keys(value).length !== 1);
 
-/** `{ values, onConflict }`: the rows of a relation, with what to do when their key is taken. */
-const isWrapper = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  isRecord(value) &&
-  "values" in value &&
-  Object.keys(value).every((key) => key === "values" || key === "onConflict");
+/** What a relation of a written row takes: the mutations of its table, without naming it. */
+const relationKeys = ["create", "onConflict"];
+const relationKeysText = "create and onConflict";
+
+/** An object of a relation's mutations: one of its keys at least is one of them. */
+const isRelationWrite = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  isRecord(value) && Object.keys(value).some((key) => relationKeys.includes(key));
 
 const tableName = (value: unknown) => (typeof value === "string" ? value : undefined);
 
@@ -322,18 +325,15 @@ class Normalizer {
       const target = relation?.table;
       if (isColumn) {
         if (isRowForColumn(item)) {
-          children[key] = { ...this.nested(item, [...at, key], undefined), wrapped: false };
+          children[key] = { create: this.nested(item, [...at, key], undefined) };
         } else {
           columns[key] = this.expr(item, [...at, key]);
         }
-      } else if (isWrapper(item) && !this.isRowOf(target, item)) {
-        children[key] = {
-          ...this.nested(item["values"], [...at, key, "values"], target),
-          ...this.onConflict(item["onConflict"], [...at, key, "onConflict"]),
-          wrapped: true,
-        };
+      } else if (isRelationWrite(item)) {
+        children[key] = this.relationWrite(item, [...at, key], key, target);
       } else if (Array.isArray(item) || isRow(item)) {
-        children[key] = { ...this.nested(item, [...at, key], target), wrapped: false };
+        // Rows without `{ create }`, or a key that is neither a column nor a relation.
+        children[key] = { bare: true, create: this.nested(item, [...at, key], target) };
       } else {
         columns[key] = this.expr(item, [...at, key]);
       }
@@ -341,19 +341,34 @@ class Normalizer {
     return { children, columns };
   }
 
-  /** A `{ values }` that is a row of `target`, whose `values` column is given a value. */
-  private isRowOf(target: string | undefined, item: Readonly<Record<string, unknown>>) {
-    const columns = target === undefined ? undefined : this.schema?.tables[target]?.columns;
-    return (
-      columns !== undefined &&
-      Object.hasOwn(columns, "values") &&
-      !Array.isArray(item["values"]) &&
-      !isRow(item["values"])
-    );
+  /** What is written through the relation `name`: `{ create, onConflict }`. */
+  private relationWrite(
+    value: Readonly<Record<string, unknown>>,
+    at: Location,
+    name: string,
+    table: string | undefined,
+  ): Nested {
+    for (const key of Object.keys(value)) {
+      if (!relationKeys.includes(key)) {
+        this.fail([...at, key], `'${name}' takes ${relationKeysText}, not '${key}'`);
+      }
+    }
+    if (value["create"] === undefined) {
+      if (value["onConflict"] !== undefined) {
+        this.fail([...at, "onConflict"], "onConflict needs a create");
+      }
+      return {};
+    }
+    return {
+      create: {
+        ...this.nested(value["create"], [...at, "create"], table),
+        ...this.onConflict(value["onConflict"], [...at, "onConflict"]),
+      },
+    };
   }
 
   /** The rows of a relation: a list, or one row. */
-  private nested(value: unknown, at: Location, table: string | undefined): Omit<Nested, "wrapped"> {
+  private nested(value: unknown, at: Location, table: string | undefined): NestedCreate {
     return Array.isArray(value)
       ? {
           rows: value.map((child: unknown, index) => this.row(child, [...at, index], table)),

@@ -58,7 +58,7 @@ test("tables of one name in two PostgreSQL namespaces", { skip: server.skip }, (
       values: {
         id: 1,
         name: { value: "Ada" },
-        users: [{ action: { value: "signed up" } }],
+        users: { create: [{ action: { value: "signed up" } }] },
       },
     });
     assert.deepEqual(create.issues, []);

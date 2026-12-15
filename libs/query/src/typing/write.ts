@@ -85,12 +85,15 @@ type IsRowLike<X> = X extends string | number | boolean | null | readonly unknow
           ? false
           : true;
 
-/** `{ values, onConflict }`: the rows of a relation, with what to do when their key is taken. */
-type IsWrapper<X> = X extends { values: unknown }
-  ? [Exclude<keyof X, "values" | "onConflict">] extends [never]
-    ? true
-    : false
-  : false;
+/** What a relation of a written row takes: the mutations of its table (see relationKeys). */
+type RelationKey = "create" | "onConflict";
+
+/** An object of a relation's mutations: one of its keys at least (see isRelationWrite). */
+type IsRelationWrite<X> = X extends string | number | boolean | null | readonly unknown[]
+  ? false
+  : [Extract<keyof X, RelationKey>] extends [never]
+    ? false
+    : true;
 
 /** What a column is given that is a row, not a value (see isRowForColumn in normalize.ts). */
 type IsRowForColumn<X> = X extends readonly unknown[]
@@ -103,10 +106,10 @@ type IsRowForColumn<X> = X extends readonly unknown[]
         ? true
         : IsUnion<keyof X>;
 
-/** Rows created through a relation: a list, one row, or a wrapper of them. */
+/** What is written through a key of a row that is not a value: a relation's mutations, or rows. */
 type IsNested<X> = X extends readonly unknown[]
   ? true
-  : IsWrapper<X> extends true
+  : IsRelationWrite<X> extends true
     ? true
     : IsRowLike<X>;
 
@@ -114,7 +117,7 @@ type IsNested<X> = X extends readonly unknown[]
 type Referred<T extends Table, Row> = {
   [K in keyof Row]: K extends StringKey<T["relations"]>
     ? T["relations"][K] extends { cardinality: "one"; foreignKey: "local" }
-      ? IsNested<Row[K]> extends true
+      ? Row[K] extends { create: unknown }
         ? K
         : never
       : never
@@ -191,8 +194,30 @@ type ValidateNestedConflict<
 
 /** A `one` relation given a value: it takes its foreign key's columns, or the row to create. */
 type OneRelationText<K extends string, R extends Relation> = R["foreignKey"] extends "local"
-  ? `✗ '${K}' is a 'one' relation: write its foreign key ${ForeignKeys<R>}, or the row to create`
-  : `✗ '${K}' is a 'one' relation: it takes the row to create`;
+  ? `✗ '${K}' is a 'one' relation: write its foreign key ${ForeignKeys<R>}, or its row as { create: {...} }`
+  : `✗ '${K}' is a 'one' relation: write its row as { create: {...} }`;
+
+/** A relation given rows or a value, where it takes `{ create }` (see relationRows). */
+type RelationRowsText<K extends string, R extends Relation> = R["cardinality"] extends "one"
+  ? OneRelationText<K, R>
+  : `✗ '${K}' is a 'many' relation: write its rows as { create: [...] }`;
+
+/** What is written through the relation `K`: `{ create, onConflict }`. */
+type ValidateRelationWrite<
+  DB extends GraphSchema,
+  X,
+  K extends string,
+  R extends Relation,
+  S extends Scope,
+> = {
+  [O in keyof X]: O extends "create"
+    ? ValidateNestedRows<DB, X[O], K, R, S>
+    : O extends "onConflict"
+      ? X extends { create: unknown }
+        ? ValidateNestedConflict<DB, X[O], K, R>
+        : "✗ onConflict needs a create"
+      : `✗ '${K}' takes create and onConflict, not '${O & string}'`;
+};
 
 type ValidateRow<
   DB extends GraphSchema,
@@ -214,17 +239,9 @@ type ValidateRow<
                 : ValidateWrite<Row[K], S, K, T["columns"][K]>
         : K extends StringKey<T["relations"]>
           ? T["relations"][K] extends infer R extends Relation
-            ? IsNested<Row[K]> extends false
-              ? R["cardinality"] extends "one"
-                ? OneRelationText<K, R>
-                : `✗ '${K}' is a 'many' relation: it takes a list of rows`
-              : IsWrapper<Row[K]> extends true
-                ? {
-                    [W in keyof Row[K]]: W extends "values"
-                      ? ValidateNestedRows<DB, Row[K][W], K, R, S>
-                      : ValidateNestedConflict<DB, Row[K][W], K, R>;
-                  }
-                : ValidateNestedRows<DB, Row[K], K, R, S>
+            ? IsRelationWrite<Row[K]> extends true
+              ? ValidateRelationWrite<DB, Row[K], K, R, S>
+              : RelationRowsText<K, R>
             : never
           : IsNested<Row[K]> extends true
             ? `✗ unknown relation '${K & string}' of '${TName}'`
@@ -265,9 +282,7 @@ type ValidateSet<
 /** The message of a relation of an update's `set` that creates no row through it. */
 type UpdateRelationText<K extends string, R extends Relation> = R["foreignKey"] extends "local"
   ? `✗ '${K}' gives its key to the updated row: write its foreign key ${ForeignKeys<R>}`
-  : R["cardinality"] extends "one"
-    ? `✗ '${K}' is a 'one' relation: it takes the row to create`
-    : `✗ '${K}' is a 'many' relation: it takes a list of rows`;
+  : RelationRowsText<K, R>;
 
 /**
  * The `set` of an update: its columns, and the rows created through the relations that take the
@@ -290,15 +305,9 @@ type ValidateUpdateSet<
           ? T["relations"][K] extends infer R extends Relation
             ? R["foreignKey"] extends "local"
               ? UpdateRelationText<K, R>
-              : IsNested<Set[K]> extends false
-                ? UpdateRelationText<K, R>
-                : IsWrapper<Set[K]> extends true
-                  ? {
-                      [W in keyof Set[K]]: W extends "values"
-                        ? ValidateNestedRows<DB, Set[K][W], K, R, S>
-                        : ValidateNestedConflict<DB, Set[K][W], K, R>;
-                    }
-                  : ValidateNestedRows<DB, Set[K], K, R, S>
+              : IsRelationWrite<Set[K]> extends true
+                ? ValidateRelationWrite<DB, Set[K], K, R, S>
+                : UpdateRelationText<K, R>
             : never
           : IsNested<Set[K]> extends true
             ? `✗ unknown relation '${K & string}' of '${TName}'`

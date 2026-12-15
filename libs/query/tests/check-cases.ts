@@ -623,7 +623,7 @@ export const mutationCases: readonly (readonly [
     [
       [
         "values.author",
-        "✗ 'author' is a 'one' relation: write its foreign key 'user_id', or the row to create",
+        "✗ 'author' is a 'one' relation: write its foreign key 'user_id', or its row as { create: {...} }",
       ],
     ],
   ],
@@ -652,12 +652,45 @@ export const mutationCases: readonly (readonly [
     {
       create: "posts",
       values: {
-        comments: [{ message: { value: "m" }, post_id: 1, user_id: "../user_id" }],
+        comments: { create: [{ message: { value: "m" }, post_id: 1, user_id: "../user_id" }] },
         content: { value: "x" },
         user_id: 1,
       },
     },
-    [["values.comments.0.post_id", "✗ 'post_id' is filled from the parent row"]],
+    [["values.comments.create.0.post_id", "✗ 'post_id' is filled from the parent row"]],
+  ],
+  [
+    {
+      create: "posts",
+      values: {
+        comments: [{ message: { value: "m" }, user_id: "../user_id" }],
+        content: { value: "x" },
+        user_id: 1,
+      },
+    },
+    [["values.comments", "✗ 'comments' is a 'many' relation: write its rows as { create: [...] }"]],
+  ],
+  [
+    {
+      create: "posts",
+      values: {
+        comments: { create: [], values: [] },
+        content: { value: "x" },
+        user_id: 1,
+      },
+    },
+    [["values.comments.values", "✗ 'comments' takes create and onConflict, not 'values'"]],
+  ],
+  [
+    {
+      create: "posts",
+      values: {
+        comments: { onConflict: { on: ["id"], set: "nothing" } },
+        content: { value: "x" },
+        user_id: 1,
+      },
+    },
+    [["values.comments.onConflict", "✗ onConflict needs a create"]],
   ],
   [
     {
@@ -721,22 +754,38 @@ export const mutationCases: readonly (readonly [
   ],
   [
     {
-      set: { comments: { message: { value: "m" }, user_id: 1 }, likes: 1 },
+      set: { comments: { create: { message: { value: "m" }, user_id: 1 } }, likes: 1 },
       update: "posts",
       where: true,
     },
-    [["set.comments", "✗ 'comments' is a 'many' relation: it takes a list of rows"]],
+    [["set.comments.create", "✗ 'comments' is a 'many' relation: it takes a list of rows"]],
   ],
   [
     { set: { comments: 1, likes: 1 }, update: "posts", where: true },
-    [["set.comments", "✗ 'comments' is a 'many' relation: it takes a list of rows"]],
+    [["set.comments", "✗ 'comments' is a 'many' relation: write its rows as { create: [...] }"]],
   ],
   [
-    { set: { comments: [{ message: { value: "m" } }], likes: 1 }, update: "posts", where: true },
-    [["set.comments.0.user_id", "✗ 'user_id' is NOT NULL without default"]],
+    {
+      set: { comments: [{ message: { value: "m" }, user_id: 1 }], likes: 1 },
+      update: "posts",
+      where: true,
+    },
+    [["set.comments", "✗ 'comments' is a 'many' relation: write its rows as { create: [...] }"]],
   ],
   [
-    { set: { comments: [{ message: { value: "m" }, user_id: 1 }] }, update: "posts", where: true },
+    {
+      set: { comments: { create: [{ message: { value: "m" } }] }, likes: 1 },
+      update: "posts",
+      where: true,
+    },
+    [["set.comments.create.0.user_id", "✗ 'user_id' is NOT NULL without default"]],
+  ],
+  [
+    {
+      set: { comments: { create: [{ message: { value: "m" }, user_id: 1 }] } },
+      update: "posts",
+      where: true,
+    },
     [["set", "✗ an update writes at least one column"]],
   ],
   [
@@ -804,7 +853,7 @@ export const mutationCases: readonly (readonly [
     {
       create: "posts",
       values: {
-        author: { email: { param: "e" }, first_name: { param: "f" } },
+        author: { create: { email: { param: "e" }, first_name: { param: "f" } } },
         content: { value: "x" },
         user_id: 1,
       },
@@ -815,11 +864,11 @@ export const mutationCases: readonly (readonly [
     {
       create: "posts",
       values: {
-        author: [{ email: { param: "e" }, first_name: { param: "f" } }],
+        author: { create: [{ email: { param: "e" }, first_name: { param: "f" } }] },
         content: { value: "x" },
       },
     },
-    [["values.author", "✗ 'author' is a 'one' relation: it takes one row, not a list"]],
+    [["values.author.create", "✗ 'author' is a 'one' relation: it takes one row, not a list"]],
   ],
   [
     {
@@ -827,22 +876,22 @@ export const mutationCases: readonly (readonly [
       values: {
         email: { param: "e" },
         first_name: { param: "f" },
-        posts: { content: { value: "x" } },
+        posts: { create: { content: { value: "x" } } },
       },
     },
-    [["values.posts", "✗ 'posts' is a 'many' relation: it takes a list of rows"]],
+    [["values.posts.create", "✗ 'posts' is a 'many' relation: it takes a list of rows"]],
   ],
   [
     {
       create: "posts",
       values: {
-        author: { email: "../content", first_name: { param: "f" } },
+        author: { create: { email: "../content", first_name: { param: "f" } } },
         content: { value: "x" },
       },
     },
     [
       [
-        "values.author.email",
+        "values.author.create.email",
         "✗ '../content': the row of a 'one' relation is created before the row it belongs to, '..' cannot read that row",
       ],
     ],
@@ -852,8 +901,8 @@ export const mutationCases: readonly (readonly [
       create: "posts",
       values: {
         author: {
+          create: { email: { param: "e" }, first_name: { param: "f" } },
           onConflict: { on: ["email"], set: "nothing" },
-          values: { email: { param: "e" }, first_name: { param: "f" } },
         },
         content: { value: "x" },
       },
@@ -872,8 +921,8 @@ export const mutationCases: readonly (readonly [
         email: { param: "e" },
         first_name: { param: "f" },
         posts: {
+          create: [{ content: { value: "x" } }],
           onConflict: { on: ["content"], set: "nothing" },
-          values: [{ content: { value: "x" } }],
         },
       },
     },
@@ -891,12 +940,12 @@ export const mutationCases: readonly (readonly [
     {
       create: "posts",
       values: {
-        comments: [{ message: { value: "m" }, user_id: { addd: [1, 2] } }],
+        comments: { create: [{ message: { value: "m" }, user_id: { addd: [1, 2] } }] },
         content: { value: "x" },
         user_id: 1,
       },
     },
-    [["values.comments.0.user_id", "✗ unknown operator 'addd'"]],
+    [["values.comments.create.0.user_id", "✗ unknown operator 'addd'"]],
   ],
   [
     { create: "users", values: { email: { a: 1, b: 2 }, first_name: { param: "f" } } },

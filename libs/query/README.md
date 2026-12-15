@@ -116,7 +116,7 @@ db.mutation({
   values: {
     content: { param: "content" },
     user_id: { param: "authorId" },
-    comments: [{ message: { param: "firstComment" }, user_id: "../user_id" }], // nested, `..` is the post
+    comments: { create: [{ message: { param: "firstComment" }, user_id: "../user_id" }] }, // `..` is the post
   },
   select: { id: "id", slug: "slug" },
 });

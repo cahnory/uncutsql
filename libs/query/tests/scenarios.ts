@@ -514,7 +514,7 @@ export const scenario = async (executor: GraphExecutor, schema: GraphSchema): Pr
             slug: "slug",
           },
           values: {
-            comments: [{ message: { param: "firstComment" }, user_id: "../user_id" }],
+            comments: { create: [{ message: { param: "firstComment" }, user_id: "../user_id" }] },
             content: { param: "content" },
             user_id: { param: "authorId" },
           },
@@ -707,7 +707,7 @@ export const scenario = async (executor: GraphExecutor, schema: GraphSchema): Pr
     values: {
       email: { value: "dan@example.com" },
       first_name: { value: "Dan" },
-      posts: [{ content: { required: ["../nickname"] } }],
+      posts: { create: [{ content: { required: ["../nickname"] } }] },
     },
   });
   assert.ok(Result.isFailure(failed));
