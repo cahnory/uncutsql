@@ -170,6 +170,10 @@ change it:
   `Brand` from `@uncutsql/typescript` (and re-export it), so the application installs it. A
   symbol cannot be written by hand in an object type, but a cast forges a brand either way.
 
+The `Brand` of this package takes the property as a third parameter, the symbol by default: the
+one the modules use when they import it. With the default string key, the modules' own `Brand`
+is `Brand<Base, Identity, "~uncutsql/brand">`, for code that writes one without them.
+
 All the generators of a project read the choice from the mapper, so their brands always agree.
 
 A brand exists only at compile time: it proves nothing about the row existing. IDs returned by

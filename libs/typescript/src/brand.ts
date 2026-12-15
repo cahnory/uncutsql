@@ -6,11 +6,15 @@ declare const brand: unique symbol;
 export const defaultBrandPropertyName = "~uncutsql/brand";
 
 /**
- * Compile-time identity for a non-null value, carried by a `unique symbol`: the `Brand` of the
- * modules generated with `branding.property: "symbol"`. Represent nullable brands as
- * Brand<Base, Identity> | null.
+ * Compile-time identity for a non-null value, carried by a phantom property `Key`: by default the
+ * `unique symbol` of this package, the `Brand` of the modules generated with
+ * `branding.property: "symbol"`. With the string key of a mapper (`Brand<B, I, "~uncutsql/brand">`
+ * for the default one), it is the `Brand` the generated modules declare. Represent nullable
+ * brands as Brand<Base, Identity> | null.
  */
-export type Brand<Base, Identity extends string> = Base & { readonly [brand]: Identity };
+export type Brand<Base, Identity extends string, Key extends PropertyKey = typeof brand> = Base & {
+  readonly [K in Key]: Identity;
+};
 
 export type TypeScriptBrandSource =
   | {
