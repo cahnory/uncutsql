@@ -1,0 +1,125 @@
+// What the types cost the editor, in TypeScript's type instantiations: the library alone, and each
+// of a few definitions as an application writes them. A change that makes one of them cost more
+// than its budget fails here, where it can be weighed, instead of slowing every editor silently.
+// Budgets are about 25% above what was measured (2026-12-15, TypeScript 5.9); lower them when a
+// change makes the types cheaper.
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+import ts from "typescript";
+
+const here = fileURLToPath(new URL(".", import.meta.url));
+
+const definitions = {
+  // A create with nested rows and a select.
+  create: `db.mutation({
+    create: "posts",
+    values: {
+      content: { param: "content" },
+      user_id: { param: "authorId" },
+      comments: [{ message: { param: "firstComment" }, user_id: "../user_id" }],
+    },
+    select: { id: "id", slug: "slug" },
+  });`,
+  // The README's first query: nodes, a relation, an alias, params, a root aggregate.
+  feed: `db.query({
+    postList: {
+      from: "posts",
+      select: {
+        author: { from: "author", select: { name: "first_name" } },
+        body: "content",
+        comments: { from: "comments", select: { body: "message" }, where: { eq: ["user_id", "../user_id"] } },
+        nbShown: { count: "$comments" },
+      },
+      where: { gt: ["likes", { param: "minLikes" }] },
+      orderBy: [{ desc: "$nbShown" }, { asc: "id" }],
+      limit: 20,
+      offset: { param: "skip" },
+    },
+    nbPosts: { count: "posts" },
+  });`,
+  // A grouped node.
+  grouped: `db.query({
+    byAuthor: {
+      from: "posts",
+      groupBy: ["user_id", "author/first_name"],
+      having: { gt: [{ count: "." }, 1] },
+      orderBy: [{ desc: { sum: "likes" } }],
+      select: { author: "author/first_name", posts: { count: "." }, likes: { sum: "likes" } },
+    },
+  });`,
+  // An update by key, with a select.
+  update: `db.mutation({
+    update: "posts",
+    set: { likes: { add: ["likes", 1] } },
+    where: { eq: ["id", { param: "postId" }] },
+    select: { likes: "likes" },
+  });`,
+} as const;
+
+const budgets: Readonly<Record<keyof typeof definitions | "library", number>> = {
+  create: 4_800,
+  feed: 15_500,
+  grouped: 10_000,
+  library: 150_000,
+  update: 5_800,
+};
+
+test("the types stay within their cost", () => {
+  const directory = mkdtempSync(join(tmpdir(), "graph-type-cost-"));
+  try {
+    const config = ts.getParsedCommandLineOfConfigFile(
+      join(here, "../tsconfig.json"),
+      {},
+      { ...ts.sys, onUnRecoverableConfigFileDiagnostic: () => undefined },
+    );
+    assert.ok(config);
+    const head = [
+      `import { database } from ${JSON.stringify(join(here, "../src/index.ts"))};`,
+      `import { schema } from ${JSON.stringify(join(here, "generated/schema.ts"))};`,
+      "const db = database(schema);",
+    ];
+    let files = 0;
+    // Each program reuses the library's files the one before parsed: only its checker is new.
+    let previous: ts.Program | undefined;
+    const cost = (body: string) => {
+      files += 1;
+      const file = join(directory, `definition-${files}.mts`);
+      writeFileSync(file, [...head, body].join("\n"));
+      const program = ts.createProgram({
+        ...(previous === undefined ? {} : { oldProgram: previous }),
+        options: { ...config.options, noEmit: true },
+        rootNames: [file],
+      });
+      previous = program;
+      const diagnostics = ts
+        .getPreEmitDiagnostics(program)
+        .filter((diagnostic) => diagnostic.file?.fileName === file);
+      assert.deepEqual(
+        diagnostics.map((diagnostic) =>
+          ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n"),
+        ),
+        [],
+      );
+      const checker = program.getTypeChecker() as ts.TypeChecker & {
+        getInstantiationCount: () => number;
+      };
+      return checker.getInstantiationCount();
+    };
+    const library = cost("");
+    const costs: Record<string, number> = { library };
+    for (const [name, body] of Object.entries(definitions)) {
+      costs[name] = cost(body) - library;
+    }
+    const over = Object.entries(costs)
+      .filter(([name, value]) => value > budgets[name as keyof typeof budgets])
+      .map(([name, value]) => `${name}: ${value} > ${budgets[name as keyof typeof budgets]}`);
+    assert.deepEqual(over, [], JSON.stringify(costs));
+  } finally {
+    rmSync(directory, { force: true, recursive: true });
+  }
+});
