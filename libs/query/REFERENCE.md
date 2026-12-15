@@ -288,7 +288,8 @@ transaction holds a client of its own until it ends, and what runs outside it ru
 other clients. `graphExecutor(dialect, statement)` adapts any other driver as one connection; it
 must return integers exactly (a bigint, or a string, beyond 2^53), as `sqliteExecutor` and `pg` do.
 
-A definition is compiled once per dialect, and its statement is prepared once per connection:
+A definition is compiled the first time it runs on an executor of a dialect, not for each of its
+targets ahead of time, and its statement is prepared once per connection:
 `sqliteExecutor` keeps its prepared statements, and `pg` prepares a definition's statement under a
 name the first time a client runs it.
 

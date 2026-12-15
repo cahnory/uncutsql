@@ -205,7 +205,9 @@ Decisions that keep the types fast and correct:
 
 ## Compilation
 
-A query is compiled once per definition and dialect (a `WeakMap` on the checked definition), with
+A query is compiled once per definition and dialect it runs on, the first time it does (a `WeakMap`
+on the checked definition, keyed by the executor's dialect; nothing is compiled ahead for the
+targets), with
 the shapes its result is decoded by: only its params change between runs. Its statement carries a
 name, a hash of its text, which the PostgreSQL executor gives `pg` (a named statement, parsed and
 planned once per client); `sqliteExecutor` keeps up to 256 prepared statements per connection,
