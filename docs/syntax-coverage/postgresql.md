@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **49.9%**. Of 1856 forms, 917 are covered, 24 partial and 915 missing; 1731 of 3989 probes parse.
+Coverage: **51.1%**. Of 1856 forms, 941 are covered, 20 partial and 895 missing; 1788 of 3989 probes parse.
 
-Modelled: **49.3%**. Of 3989 probes, 1709 are modelled, 0 refused by design, 4 not modelled yet, 18 blocked by setup and 0 defects; 2258 do not parse.
+Modelled: **50.4%**. Of 3989 probes, 1766 are modelled, 0 refused by design, 4 not modelled yet, 18 blocked by setup and 0 defects; 2201 do not parse.
 
 Rejection probes: the dialect refuses 74 of 74.
 
@@ -103,7 +103,7 @@ Model defects: none.
 | [Logical and comparison operators](#logical-and-comparison-operators) | 100.0% | 27 | 27 | 0 | 0 | 28 / 28 | 100.0% | 28 / 28 | 0 | 0 | 0 | 0 |
 | [Mathematical operators](#mathematical-operators) | 100.0% | 17 | 17 | 0 | 0 | 17 / 17 | 100.0% | 17 / 17 | 0 | 0 | 0 | 0 |
 | [String and pattern-matching operators](#string-and-pattern-matching-operators) | 100.0% | 24 | 24 | 0 | 0 | 38 / 38 | 100.0% | 38 / 38 | 0 | 0 | 0 | 0 |
-| [Special-syntax functions](#special-syntax-functions) | 35.3% | 34 | 10 | 4 | 20 | 20 / 77 | 35.3% | 20 / 77 | 0 | 0 | 0 | 0 |
+| [Special-syntax functions](#special-syntax-functions) | 100.0% | 34 | 34 | 0 | 0 | 77 / 77 | 100.0% | 77 / 77 | 0 | 0 | 0 | 0 |
 | [Subquery and row/array comparisons](#subquery-and-rowarray-comparisons) | 93.4% | 20 | 17 | 3 | 0 | 40 / 47 | 93.4% | 40 / 47 | 0 | 0 | 0 | 0 |
 | [Bit string operators](#bit-string-operators) | 100.0% | 7 | 7 | 0 | 0 | 7 / 7 | 100.0% | 7 / 7 | 0 | 0 | 0 | 0 |
 | [Geometric operators](#geometric-operators) | 100.0% | 29 | 29 | 0 | 0 | 32 / 32 | 100.0% | 32 / 32 | 0 | 0 | 0 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 10.5% | 19 | 2 | 0 | 17 | 3 / 42 | 10.5% | 3 / 42 | 0 | 0 | 0 | 0 |
 | [SQL/JSON](#sqljson) | 0.0% | 37 | 0 | 0 | 37 | 0 / 139 | 0.0% | 0 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 100.0% | 122 | 122 | 0 | 0 | 160 / 160 | 100.0% | 160 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 49.9% | 1856 | 917 | 24 | 915 | 1731 / 3989 | 49.3% | 1709 / 3989 | 0 | 4 | 18 | 0 |
+| **All** | 51.1% | 1856 | 941 | 20 | 895 | 1788 / 3989 | 50.4% | 1766 / 3989 | 0 | 4 | 18 | 0 |
 
 ## CREATE TABLE
 
@@ -4445,102 +4445,40 @@ Model defects: none.
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [POSITION(substring IN string)](https://www.postgresql.org/docs/18/functions-string.html#FUNCTIONS-STRING-SQL) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [SUBSTRING(string FROM … FOR …)](https://www.postgresql.org/docs/18/functions-string.html#FUNCTIONS-STRING-SQL) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [SUBSTRING(string, start, count)](https://www.postgresql.org/docs/18/functions-string.html#FUNCTIONS-STRING-OTHER) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [SUBSTRING(string FOR … FROM …)](https://www.postgresql.org/docs/18/functions-string.html#FUNCTIONS-STRING-SQL) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [SUBSTRING(string SIMILAR pattern ESCAPE escape)](https://www.postgresql.org/docs/18/functions-string.html#FUNCTIONS-STRING-SQL) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [SUBSTRING(string FROM pattern FOR escape)](https://www.postgresql.org/docs/18/functions-matching.html#FUNCTIONS-SIMILARTO-REGEXP) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [TRIM([LEADING \| TRAILING \| BOTH] [characters] FROM string)](https://www.postgresql.org/docs/18/functions-string.html#FUNCTIONS-STRING-SQL) | missing | 0 / 6 | not modelled | 0 / 6 |
-| [TRIM([LEADING \| TRAILING \| BOTH] [FROM] string [, characters])](https://www.postgresql.org/docs/18/functions-string.html#FUNCTIONS-STRING-SQL) | missing | 0 / 5 | not modelled | 0 / 5 |
-| [OVERLAY(string PLACING … FROM … [FOR …])](https://www.postgresql.org/docs/18/functions-string.html#FUNCTIONS-STRING-SQL) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [OVERLAY(string, newsubstring, start [, count])](https://www.postgresql.org/docs/18/functions-string.html#FUNCTIONS-STRING-SQL) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [COLLATION FOR](https://www.postgresql.org/docs/18/functions-info.html#FUNCTIONS-INFO-CATALOG-TABLE) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [EXTRACT(field FROM source)](https://www.postgresql.org/docs/18/functions-datetime.html#FUNCTIONS-DATETIME-EXTRACT) | missing | 0 / 11 | not modelled | 0 / 11 |
-| [AT TIME ZONE](https://www.postgresql.org/docs/18/functions-datetime.html#FUNCTIONS-DATETIME-ZONECONVERT) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [AT LOCAL](https://www.postgresql.org/docs/18/functions-datetime.html#FUNCTIONS-DATETIME-ZONECONVERT) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [OVERLAPS](https://www.postgresql.org/docs/18/functions-datetime.html#FUNCTIONS-DATETIME-TABLE) | missing | 0 / 3 | not modelled | 0 / 3 |
+| [POSITION(substring IN string)](https://www.postgresql.org/docs/18/functions-string.html#FUNCTIONS-STRING-SQL) | covered | 2 / 2 | modelled | 2 / 2 |
+| [SUBSTRING(string FROM … FOR …)](https://www.postgresql.org/docs/18/functions-string.html#FUNCTIONS-STRING-SQL) | covered | 4 / 4 | modelled | 4 / 4 |
+| [SUBSTRING(string, start, count)](https://www.postgresql.org/docs/18/functions-string.html#FUNCTIONS-STRING-OTHER) | covered | 2 / 2 | modelled | 2 / 2 |
+| [SUBSTRING(string FOR … FROM …)](https://www.postgresql.org/docs/18/functions-string.html#FUNCTIONS-STRING-SQL) | covered | 1 / 1 | modelled | 1 / 1 |
+| [SUBSTRING(string SIMILAR pattern ESCAPE escape)](https://www.postgresql.org/docs/18/functions-string.html#FUNCTIONS-STRING-SQL) | covered | 1 / 1 | modelled | 1 / 1 |
+| [SUBSTRING(string FROM pattern FOR escape)](https://www.postgresql.org/docs/18/functions-matching.html#FUNCTIONS-SIMILARTO-REGEXP) | covered | 1 / 1 | modelled | 1 / 1 |
+| [TRIM([LEADING \| TRAILING \| BOTH] [characters] FROM string)](https://www.postgresql.org/docs/18/functions-string.html#FUNCTIONS-STRING-SQL) | covered | 6 / 6 | modelled | 6 / 6 |
+| [TRIM([LEADING \| TRAILING \| BOTH] [FROM] string [, characters])](https://www.postgresql.org/docs/18/functions-string.html#FUNCTIONS-STRING-SQL) | covered | 5 / 5 | modelled | 5 / 5 |
+| [OVERLAY(string PLACING … FROM … [FOR …])](https://www.postgresql.org/docs/18/functions-string.html#FUNCTIONS-STRING-SQL) | covered | 2 / 2 | modelled | 2 / 2 |
+| [OVERLAY(string, newsubstring, start [, count])](https://www.postgresql.org/docs/18/functions-string.html#FUNCTIONS-STRING-SQL) | covered | 2 / 2 | modelled | 2 / 2 |
+| [COLLATION FOR](https://www.postgresql.org/docs/18/functions-info.html#FUNCTIONS-INFO-CATALOG-TABLE) | covered | 2 / 2 | modelled | 2 / 2 |
+| [EXTRACT(field FROM source)](https://www.postgresql.org/docs/18/functions-datetime.html#FUNCTIONS-DATETIME-EXTRACT) | covered | 11 / 11 | modelled | 11 / 11 |
+| [AT TIME ZONE](https://www.postgresql.org/docs/18/functions-datetime.html#FUNCTIONS-DATETIME-ZONECONVERT) | covered | 3 / 3 | modelled | 3 / 3 |
+| [AT LOCAL](https://www.postgresql.org/docs/18/functions-datetime.html#FUNCTIONS-DATETIME-ZONECONVERT) | covered | 2 / 2 | modelled | 2 / 2 |
+| [OVERLAPS](https://www.postgresql.org/docs/18/functions-datetime.html#FUNCTIONS-DATETIME-TABLE) | covered | 3 / 3 | modelled | 3 / 3 |
 | [CURRENT_DATE](https://www.postgresql.org/docs/18/functions-datetime.html#FUNCTIONS-DATETIME-CURRENT) | covered | 1 / 1 | modelled | 1 / 1 |
-| [CURRENT_TIME](https://www.postgresql.org/docs/18/functions-datetime.html#FUNCTIONS-DATETIME-CURRENT) | partial | 1 / 2 | partial | 1 / 2 |
-| [CURRENT_TIMESTAMP](https://www.postgresql.org/docs/18/functions-datetime.html#FUNCTIONS-DATETIME-CURRENT) | partial | 1 / 2 | partial | 1 / 2 |
-| [LOCALTIME](https://www.postgresql.org/docs/18/functions-datetime.html#FUNCTIONS-DATETIME-CURRENT) | partial | 1 / 2 | partial | 1 / 2 |
-| [LOCALTIMESTAMP](https://www.postgresql.org/docs/18/functions-datetime.html#FUNCTIONS-DATETIME-CURRENT) | partial | 1 / 2 | partial | 1 / 2 |
+| [CURRENT_TIME](https://www.postgresql.org/docs/18/functions-datetime.html#FUNCTIONS-DATETIME-CURRENT) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CURRENT_TIMESTAMP](https://www.postgresql.org/docs/18/functions-datetime.html#FUNCTIONS-DATETIME-CURRENT) | covered | 2 / 2 | modelled | 2 / 2 |
+| [LOCALTIME](https://www.postgresql.org/docs/18/functions-datetime.html#FUNCTIONS-DATETIME-CURRENT) | covered | 2 / 2 | modelled | 2 / 2 |
+| [LOCALTIMESTAMP](https://www.postgresql.org/docs/18/functions-datetime.html#FUNCTIONS-DATETIME-CURRENT) | covered | 2 / 2 | modelled | 2 / 2 |
 | [CURRENT_USER](https://www.postgresql.org/docs/18/functions-info.html#FUNCTIONS-INFO-SESSION-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [SESSION_USER](https://www.postgresql.org/docs/18/functions-info.html#FUNCTIONS-INFO-SESSION-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
-| [USER](https://www.postgresql.org/docs/18/functions-info.html#FUNCTIONS-INFO-SESSION-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CURRENT_ROLE](https://www.postgresql.org/docs/18/functions-info.html#FUNCTIONS-INFO-SESSION-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CURRENT_CATALOG](https://www.postgresql.org/docs/18/functions-info.html#FUNCTIONS-INFO-SESSION-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [USER](https://www.postgresql.org/docs/18/functions-info.html#FUNCTIONS-INFO-SESSION-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CURRENT_ROLE](https://www.postgresql.org/docs/18/functions-info.html#FUNCTIONS-INFO-SESSION-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CURRENT_CATALOG](https://www.postgresql.org/docs/18/functions-info.html#FUNCTIONS-INFO-SESSION-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CURRENT_SCHEMA](https://www.postgresql.org/docs/18/functions-info.html#FUNCTIONS-INFO-SESSION-TABLE) | covered | 2 / 2 | modelled | 2 / 2 |
-| [SYSTEM_USER](https://www.postgresql.org/docs/18/functions-info.html#FUNCTIONS-INFO-SESSION-TABLE) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [SYSTEM_USER](https://www.postgresql.org/docs/18/functions-info.html#FUNCTIONS-INFO-SESSION-TABLE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [Simple CASE](https://www.postgresql.org/docs/18/functions-conditional.html#FUNCTIONS-CASE) | covered | 2 / 2 | modelled | 2 / 2 |
 | [Searched CASE](https://www.postgresql.org/docs/18/functions-conditional.html#FUNCTIONS-CASE) | covered | 2 / 2 | modelled | 2 / 2 |
 | [COALESCE](https://www.postgresql.org/docs/18/functions-conditional.html#FUNCTIONS-COALESCE-NVL-IFNULL) | covered | 2 / 2 | modelled | 2 / 2 |
 | [NULLIF](https://www.postgresql.org/docs/18/functions-conditional.html#FUNCTIONS-NULLIF) | covered | 1 / 1 | modelled | 1 / 1 |
 | [GREATEST](https://www.postgresql.org/docs/18/functions-conditional.html#FUNCTIONS-GREATEST-LEAST) | covered | 2 / 2 | modelled | 2 / 2 |
 | [LEAST](https://www.postgresql.org/docs/18/functions-conditional.html#FUNCTIONS-GREATEST-LEAST) | covered | 2 / 2 | modelled | 2 / 2 |
-| [GROUPING(…)](https://www.postgresql.org/docs/18/functions-aggregate.html#FUNCTIONS-GROUPING-TABLE) | missing | 0 / 2 | not modelled | 0 / 2 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- POSITION(substring IN string): `CREATE VIEW ex_v AS SELECT position('b' IN t) AS x FROM ex_s;`
-- POSITION(substring IN string): `CREATE VIEW ex_v AS SELECT POSITION(u IN t) AS x FROM ex_s;`
-- SUBSTRING(string FROM … FOR …): `CREATE VIEW ex_v AS SELECT substring(t FROM 2 FOR 3) AS x FROM ex_s;`
-- SUBSTRING(string FROM … FOR …): `CREATE VIEW ex_v AS SELECT substring(t FROM 2) AS x FROM ex_s;`
-- SUBSTRING(string FROM … FOR …): `CREATE VIEW ex_v AS SELECT substring(t FOR 3) AS x FROM ex_s;`
-- SUBSTRING(string FROM … FOR …): `CREATE VIEW ex_v AS SELECT substring(t FROM 'o.b') AS x FROM ex_s;`
-- SUBSTRING(string, start, count): `CREATE VIEW ex_v AS SELECT substring(t, 2, 3) AS x FROM ex_s;`
-- SUBSTRING(string, start, count): `CREATE VIEW ex_v AS SELECT substring(t, 2) AS x FROM ex_s;`
-- SUBSTRING(string FOR … FROM …): `CREATE VIEW ex_v AS SELECT substring(t FOR 3 FROM 2) AS x FROM ex_s;`
-- SUBSTRING(string SIMILAR pattern ESCAPE escape): `CREATE VIEW ex_v AS SELECT substring(t SIMILAR '%#"o_b#"%' ESCAPE '#') AS x FROM ex_s;`
-- SUBSTRING(string FROM pattern FOR escape): `CREATE VIEW ex_v AS SELECT substring(t FROM '%#"o_b#"%' FOR '#') AS x FROM ex_s;`
-- TRIM([LEADING \| TRAILING \| BOTH] [characters] FROM string): `CREATE VIEW ex_v AS SELECT trim(LEADING 'x' FROM t) AS x FROM ex_s;`
-- TRIM([LEADING \| TRAILING \| BOTH] [characters] FROM string): `CREATE VIEW ex_v AS SELECT trim(TRAILING 'x' FROM t) AS x FROM ex_s;`
-- TRIM([LEADING \| TRAILING \| BOTH] [characters] FROM string): `CREATE VIEW ex_v AS SELECT trim(BOTH 'x' FROM t) AS x FROM ex_s;`
-- TRIM([LEADING \| TRAILING \| BOTH] [characters] FROM string): `CREATE VIEW ex_v AS SELECT trim('x' FROM t) AS x FROM ex_s;`
-- TRIM([LEADING \| TRAILING \| BOTH] [characters] FROM string): `CREATE VIEW ex_v AS SELECT trim(LEADING FROM t) AS x FROM ex_s;`
-- TRIM([LEADING \| TRAILING \| BOTH] [characters] FROM string): `CREATE VIEW ex_v AS SELECT trim(FROM t) AS x FROM ex_s;`
-- TRIM([LEADING \| TRAILING \| BOTH] [FROM] string [, characters]): `CREATE VIEW ex_v AS SELECT trim(BOTH FROM t, 'xyz') AS x FROM ex_s;`
-- TRIM([LEADING \| TRAILING \| BOTH] [FROM] string [, characters]): `CREATE VIEW ex_v AS SELECT trim(t, 'xyz') AS x FROM ex_s;`
-- TRIM([LEADING \| TRAILING \| BOTH] [FROM] string [, characters]): `CREATE VIEW ex_v AS SELECT trim(t) AS x FROM ex_s;`
-- TRIM([LEADING \| TRAILING \| BOTH] [FROM] string [, characters]): `CREATE VIEW ex_v AS SELECT trim(LEADING t) AS x FROM ex_s;`
-- TRIM([LEADING \| TRAILING \| BOTH] [FROM] string [, characters]): `CREATE VIEW ex_v AS SELECT trim(TRAILING t, 'x') AS x FROM ex_s;`
-- OVERLAY(string PLACING … FROM … [FOR …]): `CREATE VIEW ex_v AS SELECT overlay(t PLACING 'hom' FROM 2 FOR 4) AS x FROM ex_s;`
-- OVERLAY(string PLACING … FROM … [FOR …]): `CREATE VIEW ex_v AS SELECT overlay(t PLACING u FROM 2) AS x FROM ex_s;`
-- OVERLAY(string, newsubstring, start [, count]): `CREATE VIEW ex_v AS SELECT overlay(t, 'hom', 2, 4) AS x FROM ex_s;`
-- OVERLAY(string, newsubstring, start [, count]): `CREATE VIEW ex_v AS SELECT overlay(t, u, 2) AS x FROM ex_s;`
-- COLLATION FOR: `CREATE VIEW ex_v AS SELECT COLLATION FOR (t) AS x FROM ex_s;`
-- COLLATION FOR: `CREATE VIEW ex_v AS SELECT collation for ('a') AS x FROM ex_s;`
-- EXTRACT(field FROM source): `CREATE VIEW ex_v AS SELECT EXTRACT(YEAR FROM ts) AS x FROM ex_s;`
-- EXTRACT(field FROM source): `CREATE VIEW ex_v AS SELECT extract(month FROM d) AS x FROM ex_s;`
-- EXTRACT(field FROM source): `CREATE VIEW ex_v AS SELECT EXTRACT(DAY FROM iv) AS x FROM ex_s;`
-- EXTRACT(field FROM source): `CREATE VIEW ex_v AS SELECT EXTRACT(HOUR FROM tm) AS x FROM ex_s;`
-- EXTRACT(field FROM source): `CREATE VIEW ex_v AS SELECT EXTRACT(MINUTE FROM tz) AS x FROM ex_s;`
-- EXTRACT(field FROM source): `CREATE VIEW ex_v AS SELECT EXTRACT(SECOND FROM ts) AS x FROM ex_s;`
-- EXTRACT(field FROM source): `CREATE VIEW ex_v AS SELECT EXTRACT(EPOCH FROM tz) AS x FROM ex_s;`
-- EXTRACT(field FROM source): `CREATE VIEW ex_v AS SELECT EXTRACT(dow FROM d) AS x FROM ex_s;`
-- EXTRACT(field FROM source): `CREATE VIEW ex_v AS SELECT EXTRACT(century FROM ts) AS x FROM ex_s;`
-- EXTRACT(field FROM source): `CREATE VIEW ex_v AS SELECT EXTRACT(timezone_hour FROM tz) AS x FROM ex_s;`
-- EXTRACT(field FROM source): `CREATE VIEW ex_v AS SELECT EXTRACT('quarter' FROM d) AS x FROM ex_s;`
-- AT TIME ZONE: `CREATE VIEW ex_v AS SELECT ts AT TIME ZONE 'UTC' AS x FROM ex_s;`
-- AT TIME ZONE: `CREATE VIEW ex_v AS SELECT tz AT TIME ZONE 'America/Denver' AS x FROM ex_s;`
-- AT TIME ZONE: `CREATE VIEW ex_v AS SELECT ts AT TIME ZONE INTERVAL '-08:00' AS x FROM ex_s;`
-- AT LOCAL: `CREATE VIEW ex_v AS SELECT tz AT LOCAL AS x FROM ex_s;`
-- AT LOCAL: `CREATE VIEW ex_v AS SELECT ts AT LOCAL AS x FROM ex_s;`
-- OVERLAPS: `CREATE VIEW ex_v AS SELECT (ts, ts) OVERLAPS (tz, tz) AS x FROM ex_s;`
-- OVERLAPS: `CREATE VIEW ex_v AS SELECT (d, iv) OVERLAPS (ts, iv) AS x FROM ex_s;`
-- OVERLAPS: `CREATE VIEW ex_v AS SELECT ROW(d, d) OVERLAPS ROW(d, d) AS x FROM ex_s;`
-- CURRENT_TIME: `CREATE VIEW ex_v AS SELECT current_time(2) AS x;`
-- CURRENT_TIMESTAMP: `CREATE VIEW ex_v AS SELECT current_timestamp(0) AS x;`
-- LOCALTIME: `CREATE VIEW ex_v AS SELECT localtime(3) AS x;`
-- LOCALTIMESTAMP: `CREATE VIEW ex_v AS SELECT localtimestamp(6) AS x;`
-- USER: `CREATE VIEW ex_v AS SELECT USER AS x;`
-- CURRENT_ROLE: `CREATE VIEW ex_v AS SELECT CURRENT_ROLE AS x;`
-- CURRENT_CATALOG: `CREATE VIEW ex_v AS SELECT CURRENT_CATALOG AS x;`
-- SYSTEM_USER: `CREATE VIEW ex_v AS SELECT SYSTEM_USER AS x;`
-- GROUPING(…): `CREATE VIEW ex_v AS SELECT GROUPING(i) AS x FROM ex_s GROUP BY i;`
-- GROUPING(…): `CREATE VIEW ex_v AS SELECT GROUPING(i, k) AS x FROM ex_s GROUP BY i, k;`
-
-</details>
+| [GROUPING(…)](https://www.postgresql.org/docs/18/functions-aggregate.html#FUNCTIONS-GROUPING-TABLE) | covered | 2 / 2 | modelled | 2 / 2 |
 
 ## Subquery and row/array comparisons
 

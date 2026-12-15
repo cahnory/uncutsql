@@ -170,6 +170,13 @@ const isPrimary = (node: Expression): boolean => {
     case "RowExpression":
     case "ScalarSubquery":
     case "SqlValueFunction":
+    case "CollationFor":
+    case "ExtractCall":
+    case "GroupingCall":
+    case "OverlayCall":
+    case "PositionCall":
+    case "SubstringCall":
+    case "TrimCall":
     case "StringLiteral":
     case "TypedLiteral":
       return true;

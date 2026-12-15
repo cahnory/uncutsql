@@ -165,12 +165,113 @@ export const sqlValueFunctions = Object.freeze([
   "CURRENT_USER",
   "SESSION_USER",
   "CURRENT_SCHEMA",
+  "CURRENT_ROLE",
+  "CURRENT_CATALOG",
+  "SYSTEM_USER",
+  "USER",
 ] as const);
+
+/** The SQL value functions that take an optional precision, `CURRENT_TIME(3)`. */
+export const timeValueFunctions: readonly string[] = Object.freeze([
+  "CURRENT_TIME",
+  "CURRENT_TIMESTAMP",
+  "LOCALTIME",
+  "LOCALTIMESTAMP",
+]);
 
 /** An SQL value function written without parentheses, such as `CURRENT_TIMESTAMP`. */
 export interface SqlValueFunction {
   readonly _tag: "SqlValueFunction";
   readonly name: (typeof sqlValueFunctions)[number];
+  /** `CURRENT_TIME(p)` and the other time functions: the fractional digits, as written. */
+  readonly precision?: number;
+}
+
+/** `POSITION(substring IN string)`: a call of `position(string, substring)`. */
+export interface PositionCall {
+  readonly _tag: "PositionCall";
+  readonly string: Expression;
+  readonly substring: Expression;
+}
+
+/**
+ * The special forms of `SUBSTRING`, calls of `substring`: `string FROM from [FOR for]`,
+ * `string FOR for [FROM from]` (`forFirst` when `FOR` is written first, with both) and
+ * `string SIMILAR pattern ESCAPE escape` (`pattern` and `escape`, nothing else). The plain list
+ * `substring(a, b)` is a `FunctionCall`.
+ */
+export interface SubstringCall {
+  readonly _tag: "SubstringCall";
+  readonly escape?: Expression;
+  readonly for?: Expression;
+  readonly forFirst?: true;
+  readonly from?: Expression;
+  readonly pattern?: Expression;
+  readonly string: Expression;
+}
+
+export const trimSides = Object.freeze(["BOTH", "LEADING", "TRAILING"] as const);
+
+/**
+ * `TRIM([side] [characters FROM] string [, …])` and `TRIM([side] FROM string [, …])`: a call of
+ * `btrim` (`BOTH`, or no side), `ltrim` (`LEADING`) or `rtrim` (`TRAILING`) with `arguments`, then
+ * `characters`. `from` marks `FROM` written without `characters`; at least one argument.
+ */
+export interface TrimCall {
+  readonly _tag: "TrimCall";
+  readonly arguments: readonly Expression[];
+  readonly characters?: Expression;
+  readonly from?: true;
+  readonly side?: (typeof trimSides)[number];
+}
+
+/** `OVERLAY(string PLACING placing FROM from [FOR for])`; the plain list is a `FunctionCall`. */
+export interface OverlayCall {
+  readonly _tag: "OverlayCall";
+  readonly for?: Expression;
+  readonly from: Expression;
+  readonly placing: Expression;
+  readonly string: Expression;
+}
+
+/** `COLLATION FOR (expression)`: a call of `pg_collation_for`. */
+export interface CollationFor {
+  readonly _tag: "CollationFor";
+  readonly expression: Expression;
+}
+
+/** `EXTRACT(field FROM source)`: a call of `extract` with the field as a text constant. */
+export interface ExtractCall {
+  readonly _tag: "ExtractCall";
+  /** The field's text, lowercased when written as a bare word (`YEAR` is `year`). */
+  readonly field: string;
+  readonly source: Expression;
+}
+
+/** `expression AT TIME ZONE zone`: a call of `timezone(zone, expression)`. */
+export interface AtTimeZone {
+  readonly _tag: "AtTimeZone";
+  readonly expression: Expression;
+  readonly zone: Expression;
+}
+
+/** `expression AT LOCAL`: a call of `timezone(expression)`. */
+export interface AtLocal {
+  readonly _tag: "AtLocal";
+  readonly expression: Expression;
+}
+
+/** `(a, b) OVERLAPS (c, d)`, each side a row of two: a call of `overlaps(a, b, c, d)`. */
+export interface OverlapsExpression {
+  readonly _tag: "OverlapsExpression";
+  readonly left: RowExpression;
+  readonly right: RowExpression;
+}
+
+/** `GROUPING(expression, …)`: an integer bit mask, with at least one argument. */
+export interface GroupingCall {
+  readonly _tag: "GroupingCall";
+  readonly arguments: readonly Expression[];
 }
 
 /** `merge_action()`, read in the `RETURNING` list of `MERGE` only. */
@@ -405,6 +506,8 @@ export const subqueryTags: ReadonlySet<string> = new Set([
 export type Expression =
   | ArrayExpression
   | ArraySubquery
+  | AtLocal
+  | AtTimeZone
   | BetweenExpression
   | BinaryExpression
   | BitStringLiteral
@@ -413,12 +516,15 @@ export type Expression =
   | CaseExpression
   | CastExpression
   | CollateExpression
+  | CollationFor
   | ColumnReference
   | ConditionalExpression
   | DistinctExpression
   | ExistsExpression
+  | ExtractCall
   | FieldSelection
   | FunctionCall
+  | GroupingCall
   | InExpression
   | InSubquery
   | IsExpression
@@ -429,8 +535,11 @@ export type Expression =
   | NotExpression
   | NullLiteral
   | NumericLiteral
+  | OverlapsExpression
+  | OverlayCall
   | ParameterReference
   | PatternExpression
+  | PositionCall
   | QuantifiedComparison
   | QuantifiedSubquery
   | RowExpression
@@ -438,7 +547,9 @@ export type Expression =
   | SqlValueFunction
   | StringLiteral
   | SubscriptExpression
+  | SubstringCall
   | TreatExpression
+  | TrimCall
   | TypedLiteral
   | UnaryExpression
   | WholeRowReference;

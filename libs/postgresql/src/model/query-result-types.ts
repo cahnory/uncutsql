@@ -33,6 +33,7 @@ import type { Columns, Environment, OutputRules, Record_ } from "./enum-literals
 import { extensionFunctions, extensionType } from "./extensions/catalog.ts";
 import { argumentsOf, isProperties } from "./functions.ts";
 import { defaultNamespace, relationIdentity } from "./identity.ts";
+import { specialCall } from "./special-calls.ts";
 import {
   castRefusal,
   catalogOutputs,
@@ -161,9 +162,11 @@ const typeColumnName = (type: CastTypeName): string => {
     : (internalNames[name] ?? name);
 };
 
-/** The names the SQL value functions give their columns. */
+/** The types of the SQL value functions, as `format_type` names them. */
 const valueFunctionTypes: Readonly<Record<string, string | undefined>> = {
+  CURRENT_CATALOG: "name",
   CURRENT_DATE: "date",
+  CURRENT_ROLE: "name",
   CURRENT_SCHEMA: "name",
   CURRENT_TIME: "time with time zone",
   CURRENT_TIMESTAMP: "timestamp with time zone",
@@ -171,6 +174,8 @@ const valueFunctionTypes: Readonly<Record<string, string | undefined>> = {
   LOCALTIME: "time without time zone",
   LOCALTIMESTAMP: "timestamp without time zone",
   SESSION_USER: "name",
+  SYSTEM_USER: "text",
+  USER: "name",
 };
 
 /**
@@ -186,6 +191,9 @@ export const figure = (
     }
     case "FunctionCall": {
       return [expression.name, 2];
+    }
+    case "GroupingCall": {
+      return ["grouping", 2];
     }
     case "SqlValueFunction": {
       return [expression.name.toLowerCase(), 2];
@@ -241,7 +249,8 @@ export const figure = (
         : [undefined, 0];
     }
     default: {
-      return [undefined, 0];
+      const lowered = specialCall(expression);
+      return lowered === undefined ? [undefined, 0] : [lowered.name, 2];
     }
   }
 };
@@ -699,10 +708,25 @@ const resultRules = (
       }
       case "SqlValueFunction": {
         const type = valueFunctionTypes[expression.name];
-        return type === undefined ? undefined : named(type);
+        // A precision is a type modifier, at most 6 (PostgreSQL warns and reduces it).
+        return type === undefined
+          ? undefined
+          : expression.precision === undefined
+            ? named(type)
+            : ({ modifiers: [Math.min(expression.precision, 6)], name: type } as DataType);
+      }
+      case "GroupingCall": {
+        return named("integer");
       }
       default: {
-        return booleanTags.has(expression._tag) ? boolean : undefined;
+        // The special-syntax forms are calls of the catalog function PostgreSQL makes of them, in
+        // `pg_catalog` whatever the schemas on the path.
+        const lowered = specialCall(expression);
+        return lowered === undefined
+          ? booleanTags.has(expression._tag)
+            ? boolean
+            : undefined
+          : callResult({ _tag: "FunctionCall", ...lowered, schema: "pg_catalog" }, env);
       }
     }
   };

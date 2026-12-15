@@ -107,6 +107,7 @@ import {
   startEmbedded,
 } from "./native/server.ts";
 import { setSchemaTests } from "./native/set-schema.ts";
+import { specialSyntaxTests } from "./native/special-syntax.ts";
 import { tablePropertiesTests } from "./native/table-properties.ts";
 import { tailRecreationTests } from "./native/tail-recreation.ts";
 import { temporalKeyTests } from "./native/temporal-keys.ts";
@@ -1996,6 +1997,7 @@ withTests(native, server);
 queryResultTypesTests(native, server);
 lexicalFormsTests(native, server);
 aggregateWindowCallTests(native, server);
+specialSyntaxTests(native, server);
 
 // The dialect side of `extract` (ADR 0031 Decisions 5 and 6): H1 and H2.
 extractTests(

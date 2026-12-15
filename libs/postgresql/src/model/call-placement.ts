@@ -33,6 +33,15 @@ const within = (place: Place, label: string): Place => ({
 
 const inlineName = "\u0000inline";
 
+/** The nodes of a `GROUP BY` list that group by what they hold, not by themselves. */
+const groupStructure: Readonly<Record<string, true>> = {
+  Cube: true,
+  EmptyGroupingSet: true,
+  GroupingList: true,
+  GroupingSets: true,
+  Rollup: true,
+};
+
 /**
  * The first aggregate or window call of `node` that PostgreSQL refuses, in its words, or
  * `undefined`. Subqueries are their own place; a statement that is not a query has none refused
@@ -159,6 +168,54 @@ export const callPlacementProblem = (node: unknown): string | undefined => {
     for (const item of windows) {
       definition(item.definition, place);
     }
+    groupedArguments(value);
+  };
+
+  /**
+   * The arguments of a `GROUPING` of this query level must be grouping expressions: a column the
+   * `GROUP BY` names, or an expression equal to one of its. A column is matched by its name, so a
+   * qualifier the engine would resolve differently is not told apart.
+   */
+  const groupedArguments = (value: Record<string, unknown>) => {
+    const grouped: string[] = [];
+    const columns = new Set<string>();
+    const collect = (item: unknown): void => {
+      if (Array.isArray(item)) {
+        item.forEach(collect);
+      } else if (isRecord(item)) {
+        if (item["_tag"] === "ColumnReference") {
+          columns.add(item["column"] as string);
+        }
+        if (Object.hasOwn(groupStructure, item["_tag"] as string)) {
+          Object.values(item).forEach(collect);
+        } else {
+          grouped.push(JSON.stringify(item));
+        }
+      }
+    };
+    collect(value["groupBy"]);
+    const check = (item: unknown): void => {
+      if (Array.isArray(item)) {
+        item.forEach(check);
+      } else if (isRecord(item) && item["_tag"] !== "Query" && item["_tag"] !== "SelectCore") {
+        if (item["_tag"] === "GroupingCall") {
+          for (const argument of item["arguments"] as readonly Record<string, unknown>[]) {
+            const named = argument["_tag"] === "ColumnReference";
+            if (
+              named
+                ? !columns.has(argument["column"] as string)
+                : !grouped.includes(JSON.stringify(argument))
+            ) {
+              refuse(
+                "arguments to GROUPING must be grouping expressions of the associated query level",
+              );
+            }
+          }
+        }
+        Object.values(item).forEach(check);
+      }
+    };
+    check([value["columns"], value["having"], value["distinctOn"]]);
   };
 
   const walk = (value: unknown, place: Place): void => {
@@ -190,6 +247,16 @@ export const callPlacementProblem = (node: unknown): string | undefined => {
       }
       case "FunctionCall": {
         call(value, place);
+        return;
+      }
+      case "GroupingCall": {
+        // `GROUPING` is refused where an aggregate is, in the words of parse_agg.c.
+        if (place.aggregate?.startsWith("aggregate functions are not allowed in ")) {
+          refuse(place.aggregate.replace("aggregate functions", "grouping operations"));
+        } else if (Array.isArray(value["arguments"]) && value["arguments"].length > 31) {
+          refuse("GROUPING must have fewer than 32 arguments");
+        }
+        walk(value["arguments"], place);
         return;
       }
       case "Join": {

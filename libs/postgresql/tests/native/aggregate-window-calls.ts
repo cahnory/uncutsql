@@ -138,7 +138,7 @@ const refused: readonly (readonly [sql: string, code: string, message: string])[
 ];
 
 /** The diagnostics, or the parse failure, of the replay of `sql`. */
-const refusals = (sql: string): string => {
+export const refusals = (sql: string): string => {
   const parsed = Effect.runSync(Effect.result(dialect.parse(sql)));
   if (Result.isFailure(parsed)) {
     return String(parsed.failure);

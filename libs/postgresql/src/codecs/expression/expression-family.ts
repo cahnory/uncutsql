@@ -5,6 +5,7 @@ import {
   EncodeError,
   firstContinuation,
   firstPrimary,
+  lazy,
   make,
   memoizeByPrecedence,
   parseError,
@@ -71,6 +72,7 @@ const levelOf = <Node>(member: ExpressionMember<Node, unknown>, value: Node): nu
 const climb = <Self extends ExpressionNode>(
   rules: ExpressionRules<Self>,
   full: ((minimum: number) => Codec<Self>) | undefined,
+  restrictedExpression: () => Codec<Self>,
 ): ((minimum: number) => Codec<Self>) => {
   const restricted = full !== undefined;
 
@@ -125,7 +127,11 @@ const climb = <Self extends ExpressionNode>(
     }),
   );
 
-  const all = rules.members({ at, expression: rules.expression });
+  const all = rules.members({
+    at,
+    expression: rules.expression,
+    restricted: lazy(restrictedExpression),
+  });
   // The same record seen two ways: by node tag, and as forms in key order.
   const members: TaggedExpressionMembers<Self> = all;
   const forms: Readonly<Record<string, ExpressionForm<Self>>> = all;
@@ -163,7 +169,11 @@ const climb = <Self extends ExpressionNode>(
 export const expressionFamily = <Self extends ExpressionNode>(
   rules: ExpressionRules<Self>,
 ): ExpressionFamily<Self> => {
-  const full = climb(rules, undefined);
-  const restricted = climb(rules, full);
+  // The members of both modes read the restricted expression, which exists once both are built.
+  let restrictedCodec: Codec<Self> | undefined;
+  const restrictedExpression = (): Codec<Self> => restrictedCodec!;
+  const full = climb(rules, undefined, restrictedExpression);
+  const restricted = climb(rules, full, restrictedExpression);
+  restrictedCodec = restricted(0);
   return { at: full, defaultExpression: restricted(0), expression: full(0) };
 };

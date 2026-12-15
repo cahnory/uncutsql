@@ -1,8 +1,7 @@
 /**
  * PostgreSQL's operator precedence (`gram.y`, and the table in the documentation, section 4.1.6),
  * as one table that drives both parsing and printing. A larger number binds tighter. `subscript`
- * and `at` hold their place in the table but no form uses them: subscripts and `AT TIME ZONE`
- * are rejected (ADR 0003, Decision 4).
+ * holds its place in the table but no form uses it: a subscript is read with its operand.
  *
  * From highest to lowest: primary forms (17), `.` (16), `::` (15), `[ ]` (14), unary `+` `-`
  * (13), `COLLATE` (12), `AT` (11), `^` (10), `* / %` (9), binary `+` `-` (8), other operators

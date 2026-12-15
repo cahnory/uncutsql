@@ -631,7 +631,8 @@ const lowered = (value: Expression, context: ValueContext): Typed | undefined =>
       return functionValue(value, context);
     }
     case "SqlValueFunction": {
-      const type = clockTypes[value.name];
+      // A precision rounds the clock: the value is not the exact one of the full-precision type.
+      const type = value.precision === undefined ? clockTypes[value.name] : undefined;
       return type && clockValue(type, context.schema);
     }
     case "BinaryExpression": {
@@ -751,6 +752,19 @@ const comparesAsKey = (
       );
     }
     case "SqlValueFunction": {
+      return false;
+    }
+    // A special-syntax call computes a value of its own from its operands.
+    case "AtLocal":
+    case "AtTimeZone":
+    case "CollationFor":
+    case "ExtractCall":
+    case "GroupingCall":
+    case "OverlapsExpression":
+    case "OverlayCall":
+    case "PositionCall":
+    case "SubstringCall":
+    case "TrimCall": {
       return false;
     }
     // A record compares field by field: it is not a key value, whatever its fields read.
