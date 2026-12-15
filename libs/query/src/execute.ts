@@ -807,15 +807,23 @@ const prepare = (
     : Effect.succeed(executor);
 };
 
+/**
+ * One run of a definition: where its statements go, what it was checked into, the params it was
+ * given. Every statement of the run is bound from it, so none can be bound without the params.
+ */
+interface Execution<C extends Checked = Checked> {
+  readonly checked: C;
+  readonly executor: GraphExecutor;
+  readonly params: Readonly<Record<string, unknown>>;
+}
+
 const runStatement = (
-  executor: GraphExecutor,
+  { checked, executor, params }: Execution,
   statement: Statement & { readonly name?: string },
-  params: Readonly<Record<string, unknown>>,
-  types: ReadonlyMap<string, ParamType>,
 ) =>
   executor.all(
     statement.sql,
-    bind(executor.dialect, statement.slots, params, types),
+    bind(executor.dialect, statement.slots, params, checked.params),
     statement.name === undefined ? undefined : { name: statement.name },
   );
 
@@ -887,7 +895,7 @@ export const runQuery = (
         yield* sqliteLock(executor, statement.locks);
       }
     }
-    const rows = yield* runStatement(executor, statement, params, checked.params);
+    const rows = yield* runStatement({ checked, executor, params }, statement);
     const root = statement.rows === undefined ? undefined : shapes[statement.rows];
     if (statement.rows === undefined || root?.kind !== "object") {
       return yield* decoded((problems) => decodeObject(rows[0]?.["result"], shapes, problems));
@@ -913,13 +921,13 @@ const keyText = (row: Row, names: readonly string[]) =>
  * several columns), not one per row.
  */
 const readBack = (
-  executor: GraphExecutor,
-  checked: CheckedMutation,
+  execution: Execution<CheckedMutation>,
   mutation: Mutation,
   key: readonly string[],
   written: readonly (Row | undefined)[],
 ) =>
   Effect.gen(function* () {
+    const { checked, executor } = execution;
     const checker = new Checker(checked.schema);
     const scope = checker.rowScope(mutation.table, mutation.select ?? {}, "read");
     const shape = shapeOf(checker, mutation.select ?? {}, scope);
@@ -945,7 +953,7 @@ const readBack = (
       const statement = compiler.finish(
         `SELECT ${object} AS result, ${keys.join(", ")} FROM ${compiler.table(mutation.table)} AS ${alias} WHERE ${matched}`,
       );
-      for (const row of yield* runStatement(executor, statement, {}, checked.params)) {
+      for (const row of yield* runStatement(execution, statement)) {
         const named = Object.fromEntries(key.map((name, index) => [name, row[`~k${index}`]]));
         found.set(keyText(named, key), row["result"]);
       }
@@ -983,14 +991,15 @@ export const runMutation = (
       mutation.kind !== "delete" &&
       mutation.select !== undefined &&
       checker.readsWrittenRow(mutation.select, mutation.table);
+    const execution: Execution<CheckedMutation> = { checked, executor, params };
     const body = Effect.gen(function* () {
       if (keyed !== undefined && mutation.kind === "create") {
         const rows = mutation.values as readonly CreateRow[];
-        yield* insertBatches(executor, checked, checker, mutation, rows, params);
-        const read = yield* readBackKeyed(executor, checked, mutation, keyed, params);
+        yield* insertBatches(execution, checker, mutation, rows);
+        const read = yield* readBackKeyed(execution, mutation, keyed);
         return read.filter((row) => row !== null);
       }
-      const written = yield* write(executor, checked, mutation, params, direct);
+      const written = yield* write(execution, mutation, direct);
       if (mutation.select === undefined) {
         return written.count;
       }
@@ -1012,7 +1021,7 @@ export const runMutation = (
         );
       }
       if (!direct) {
-        rows.push(...(yield* readBack(executor, checked, mutation, key, written.returned)));
+        rows.push(...(yield* readBack(execution, mutation, key, written.returned)));
       }
       if ((mutation.kind === "create" && !Array.isArray(mutation.values)) || single) {
         return rows[0] ?? null;
@@ -1034,18 +1043,17 @@ interface Written {
 const SELECTED = "~select";
 
 const write = (
-  executor: GraphExecutor,
-  checked: CheckedMutation,
+  execution: Execution<CheckedMutation>,
   mutation: Mutation,
-  params: Readonly<Record<string, unknown>>,
   direct: boolean,
 ): Effect.Effect<Written, GraphDecodeError | GraphExecutionError> =>
   Effect.gen(function* () {
+    const { checked, executor } = execution;
     const checker = new Checker(checked.schema);
     const compiler = () => new Compiler(checker, executor.dialect, checked.params, checked.targets);
     // The written table is named by its SQL name in its own statement: `audit.users` is "users".
     const target = quote(checked.schema.tables[mutation.table]?.name ?? mutation.table);
-    const run = (statement: Statement) => runStatement(executor, statement, params, checked.params);
+    const run = (statement: Statement) => runStatement(execution, statement);
     /**
      * What the write returns: the whole row when rows are created through it or it is read back,
      * else only its select (compiled into the RETURNING, see runMutation), or a mark that it was
@@ -1067,7 +1075,7 @@ const write = (
           ? mutation.values
           : [mutation.values as CreateRow];
         if (batches(mutation, rows)) {
-          const count = yield* insertBatches(executor, checked, checker, mutation, rows, params);
+          const count = yield* insertBatches(execution, checker, mutation, rows);
           return { count, returned: [], rows: [] };
         }
         const returned: (Row | undefined)[] = [];
@@ -1075,15 +1083,13 @@ const write = (
           const scope = checker.creatingScope(mutation.table, null, "");
           returned.push(
             yield* createRow(
-              executor,
-              checked,
+              execution,
               checker,
               row,
               mutation.table,
               scope,
               new Map(),
               [],
-              params,
               mutation.onConflict,
               returning,
             ),
@@ -1105,15 +1111,13 @@ const write = (
         const returned = yield* run(statement);
         for (const row of returned) {
           yield* createAfter(
-            executor,
-            checked,
+            execution,
             checker,
             mutation.children,
             checked.schema.tables[mutation.table]!,
             scope,
             env,
             row,
-            params,
           );
         }
         return { count: returned.length, returned, rows: [] };
@@ -1191,13 +1195,12 @@ const keyedRows = (checked: CheckedMutation, mutation: Mutation): readonly strin
  * compares it (an int8 pg gives as text, a UUID in capitals), not as JavaScript would.
  */
 const readBackKeyed = (
-  executor: GraphExecutor,
-  checked: CheckedMutation,
+  execution: Execution<CheckedMutation>,
   mutation: Create,
   key: readonly string[],
-  params: Readonly<Record<string, unknown>>,
 ) =>
   Effect.gen(function* () {
+    const { checked, executor } = execution;
     const checker = new Checker(checked.schema);
     const scope = checker.rowScope(mutation.table, mutation.select ?? {}, "read");
     const shape = shapeOf(checker, mutation.select ?? {}, scope);
@@ -1221,7 +1224,7 @@ const readBackKeyed = (
       const statement = compiler.finish(
         `SELECT ${object} AS result, ${position} AS "~position" FROM ${compiler.table(mutation.table)} AS ${alias} WHERE ${chunk.map((row) => `(${matches(row)})`).join(" OR ")}`,
       );
-      for (const row of yield* runStatement(executor, statement, params, checked.params)) {
+      for (const row of yield* runStatement(execution, statement)) {
         found[Number(row["~position"])] = row["result"];
       }
     }
@@ -1242,14 +1245,13 @@ const batches = (mutation: Create, rows: readonly CreateRow[]): boolean =>
  * column is created alone (`DEFAULT VALUES`). Gives the number of rows created.
  */
 const insertBatches = (
-  executor: GraphExecutor,
-  checked: CheckedMutation,
+  execution: Execution<CheckedMutation>,
   checker: Checker,
   mutation: Create,
   rows: readonly CreateRow[],
-  params: Readonly<Record<string, unknown>>,
 ): Effect.Effect<number, GraphExecutionError> =>
   Effect.gen(function* () {
+    const { checked, executor } = execution;
     const compiler = () => new Compiler(checker, executor.dialect, checked.params, checked.targets);
     const conflict =
       mutation.onConflict === undefined
@@ -1268,10 +1270,8 @@ const insertBatches = (
           ? `INSERT INTO ${c.table(mutation.table)} DEFAULT VALUES`
           : `INSERT INTO ${c.table(mutation.table)} (${names.map(quote).join(", ")}) VALUES ${tuples.join(", ")}`;
       const created = yield* runStatement(
-        executor,
+        execution,
         c.finish(`${sql}${conflict} RETURNING 1 AS one`),
-        params,
-        checked.params,
       );
       count += created.length;
       c = compiler();
@@ -1333,20 +1333,19 @@ const conflictSql = (c: Compiler, checker: Checker, tableName: string, conflict:
  * is filled from the row the database returned, and `..` reads that row.
  */
 const createRow = (
-  executor: GraphExecutor,
-  checked: CheckedMutation,
+  execution: Execution<CheckedMutation>,
   checker: Checker,
   row: CreateRow,
   tableName: string,
   scope: Scope,
   env: Env,
   filled: readonly (readonly [string, unknown])[],
-  params: Readonly<Record<string, unknown>>,
   conflict: Conflict | undefined,
   /** What the root row's RETURNING also gives (see `write`). */
   returning: ((c: Compiler, nested: boolean) => string) | undefined,
 ): Effect.Effect<Row | undefined, GraphExecutionError> =>
   Effect.gen(function* () {
+    const { checked, executor } = execution;
     const table = checked.schema.tables[tableName]!;
     const nested = Object.entries(row.children).map(
       ([name, children]) => [name, children, table.relations[name]!] as const,
@@ -1357,15 +1356,13 @@ const createRow = (
         continue;
       }
       const referred = yield* createRow(
-        executor,
-        checked,
+        execution,
         checker,
         children.rows[0]!,
         relation.table,
         checker.nestedScope(scope, name, relation),
         env,
         [],
-        params,
         children.onConflict,
         undefined,
       );
@@ -1390,21 +1387,11 @@ const createRow = (
     const statement = c.finish(
       `${sql}${onConflict}${returning === undefined ? " RETURNING *" : returning(c, Object.keys(row.children).length > 0)}`,
     );
-    const [created] = yield* runStatement(executor, statement, params, checked.params);
+    const [created] = yield* runStatement(execution, statement);
     if (created === undefined) {
       return undefined;
     }
-    yield* createAfter(
-      executor,
-      checked,
-      checker,
-      row.children,
-      table,
-      scope,
-      env,
-      created,
-      params,
-    );
+    yield* createAfter(execution, checker, row.children, table, scope, env, created);
     return created;
   });
 
@@ -1413,15 +1400,13 @@ const createRow = (
  * whose foreign key is the target's): their foreign key is filled from it, and `..` reads it.
  */
 const createAfter = (
-  executor: GraphExecutor,
-  checked: CheckedMutation,
+  execution: Execution<CheckedMutation>,
   checker: Checker,
   children: Readonly<Record<string, Nested>>,
   table: GraphTable,
   scope: Scope,
   env: Env,
   written: Row,
-  params: Readonly<Record<string, unknown>>,
 ): Effect.Effect<void, GraphExecutionError> =>
   Effect.gen(function* () {
     const childEnv: Env = new Map(env).set(scope.id, { row: written });
@@ -1435,15 +1420,13 @@ const createAfter = (
       );
       for (const child of nested.rows) {
         yield* createRow(
-          executor,
-          checked,
+          execution,
           checker,
           child,
           relation.table,
           checker.nestedScope(scope, name, relation),
           childEnv,
           childFilled,
-          params,
           nested.onConflict,
           undefined,
         );

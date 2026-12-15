@@ -626,6 +626,34 @@ export const scenario = async (executor: GraphExecutor, schema: GraphSchema): Pr
     // The where fixes the key: one row, or null when none matches.
     { likes: 81, nbComments: 2 },
   );
+  // A select that reads relations is read back after the write, with the run's params.
+  const readBack = success(
+    await write(
+      executor,
+      schema,
+      {
+        select: {
+          id: "id",
+          posts: {
+            from: "posts",
+            select: { id: "id" },
+            where: { gt: ["likes", { param: "minLikes" }] },
+          },
+        },
+        set: { nickname: "nickname" },
+        update: "users",
+        where: { in: ["id", { param: "ids" }] },
+      },
+      { ids: [1, 2], minLikes: 10 },
+    ),
+  ) as readonly { readonly id: number }[];
+  assert.deepEqual(
+    [...readBack].sort((a, b) => a.id - b.id),
+    [
+      { id: 1, posts: [{ id: 1 }] },
+      { id: 2, posts: [] },
+    ],
+  );
   assert.equal(
     success(
       await write(
