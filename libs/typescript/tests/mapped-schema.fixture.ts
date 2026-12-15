@@ -20,6 +20,7 @@ const instant = {
 } as const satisfies TypeScriptNonNullValueType;
 
 export const mappedSchema = {
+  brand: { kind: "string", name: "~uncutsql/brand" },
   contract: typeScriptApplicationContract,
   diagnostics: [
     {

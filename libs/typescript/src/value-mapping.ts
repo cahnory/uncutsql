@@ -581,6 +581,7 @@ export const mapTypeScriptValues = (
       );
     }
     return Effect.succeed({
+      brand: profile.branding.property,
       contract: typeScriptApplicationContract,
       diagnostics,
       dialect: schema.dialect,

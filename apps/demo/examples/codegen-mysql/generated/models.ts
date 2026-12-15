@@ -2,7 +2,7 @@
 
 import { Schema } from "effect";
 import { Model } from "effect/schema";
-import type { Brand } from "@uncutsql/typescript";
+export type Brand<Base, Identity extends string> = Base & { readonly "~uncutsql/brand": Identity; };
 
 const canonicalBrand = <S extends Schema.Constraint, const Id extends string>(base: S, _id: Id) => Schema.refine((_value: S["Type"]): _value is Brand<S["Type"], Id> => true)(base);
 

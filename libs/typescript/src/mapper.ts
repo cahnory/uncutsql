@@ -173,17 +173,12 @@ const renderDescriptionValues = (
         .filter(({ id }) => used.has(id))
         .map((named) => ({ ...named, value: readableBrands(named.value) })),
       values.map(readableBrands),
+      schema.brand,
     ),
     (rendered) => ({
-      // The Brand helper's import says nothing a reader needs; a configured type's import says where it comes from.
+      // The Brand helper says nothing a reader needs; a configured type's import says where it comes from.
       definitions: [
-        ...rendered.imports
-          .filter(
-            ({ moduleSpecifier }) =>
-              !ts.isStringLiteral(moduleSpecifier) ||
-              moduleSpecifier.text !== "@uncutsql/typescript",
-          )
-          .map(printNode),
+        ...rendered.imports.map(printNode),
         ...rendered.namedTypes.map((declaration) => printNode(hoverDeclaration(declaration))),
       ],
       values: rendered.values,

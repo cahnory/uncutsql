@@ -245,6 +245,9 @@ importers:
       '@uncutsql/generator-kysely':
         specifier: workspace:*
         version: link:../../libs/generator-kysely
+      '@uncutsql/generator-query':
+        specifier: workspace:*
+        version: link:../../libs/generator-query
       '@uncutsql/generator-zod':
         specifier: workspace:*
         version: link:../../libs/generator-zod
@@ -272,6 +275,9 @@ importers:
       '@uncutsql/postgresql-driver':
         specifier: workspace:*
         version: link:../../libs/postgresql-driver
+      '@uncutsql/query':
+        specifier: workspace:*
+        version: link:../../libs/query
       '@uncutsql/sqlite-driver':
         specifier: workspace:*
         version: link:../../libs/sqlite-driver
@@ -560,6 +566,28 @@ importers:
         specifier: ^0.23.2
         version: 0.23.7(typescript@5.9.3)
 
+  libs/generator-query:
+    dependencies:
+      '@uncutsql/core':
+        specifier: workspace:*
+        version: link:../core
+      '@uncutsql/typescript':
+        specifier: workspace:*
+        version: link:../typescript
+      effect:
+        specifier: 4.1.4
+        version: 4.1.4
+    devDependencies:
+      '@uncutsql/postgresql':
+        specifier: workspace:*
+        version: link:../postgresql
+      '@uncutsql/sqlite':
+        specifier: workspace:*
+        version: link:../sqlite
+      tsdown:
+        specifier: ^0.23.2
+        version: 0.23.7(typescript@5.9.3)
+
   libs/generator-zod:
     dependencies:
       '@uncutsql/core':
@@ -778,6 +806,33 @@ importers:
       '@uncutsql/conformance':
         specifier: workspace:*
         version: link:../conformance
+      tsdown:
+        specifier: ^0.23.2
+        version: 0.23.7(typescript@5.9.3)
+
+  libs/query:
+    devDependencies:
+      '@types/pg':
+        specifier: 8.23.1
+        version: 8.23.1
+      '@uncutsql/generator-query':
+        specifier: workspace:*
+        version: link:../generator-query
+      '@uncutsql/postgresql':
+        specifier: workspace:*
+        version: link:../postgresql
+      '@uncutsql/sqlite':
+        specifier: workspace:*
+        version: link:../sqlite
+      '@uncutsql/typescript':
+        specifier: workspace:*
+        version: link:../typescript
+      effect:
+        specifier: 4.1.4
+        version: 4.1.4
+      pg:
+        specifier: 8.23.1
+        version: 8.23.1
       tsdown:
         specifier: ^0.23.2
         version: 0.23.7(typescript@5.9.3)

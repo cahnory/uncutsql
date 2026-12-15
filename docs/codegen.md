@@ -146,6 +146,20 @@ export function addAccountFromInput(db: Kysely<DB>, input: unknown) {
 
 The [Zod example](../apps/demo/examples/codegen/zod-input.ts) runs this flow against SQLite and checks the refusals. The [package guide](../libs/generator-zod/README.md) lists every operation, refusal and limitation.
 
+## `@uncutsql/query` quick start
+
+Use the same dialect, schema and mapper. Add the following entry under `generators`.
+
+```json
+"query": {
+  "plugin": "@uncutsql/generator-query",
+  "mapper": "app",
+  "output": "./generated"
+}
+```
+
+Install `@uncutsql/generator-query` as a development dependency, and `@uncutsql/query`, `@uncutsql/typescript` and `effect` in the application. Run `uncutsql codegen query` to write `generated/graph-schema.ts`, the graph schema `database(schema)` types its definitions from: tables, columns with the representations of the mapper's profile, keys and relations. SQLite and PostgreSQL only. The [package guide](../libs/query/README.md) and [its documentation](../libs/query/docs/README.md) describe the queries and mutations.
+
 ## Profiles and schema inputs
 
 The CLI discovers `package.json` configuration before standalone config files. Use `--config` to select a file explicitly. Plugin paths, configured schema paths and output roots resolve relative to the config. Command-line paths resolve from the working directory. Use `--schema -` for stdin. A schema directory collects regular `*.uncut.sql` files recursively in sorted order.

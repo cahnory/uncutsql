@@ -23,6 +23,7 @@ const nullable = (value: Exclude<TypeScriptValueType, { readonly kind: "union" }
   ({ kind: "union", members: [value, nullValue] }) as const;
 
 const schemaWith = (...columns: [string, TypeScriptValueType][]): TypeScriptApplicationSchema => ({
+  brand: { kind: "string", name: "~uncutsql/brand" },
   contract,
   diagnostics: [],
   dialect: "sqlite",

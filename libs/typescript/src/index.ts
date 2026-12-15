@@ -1,6 +1,7 @@
 export { makeTypeScriptFileGenerator } from "./file-generator.ts";
 export { decodeTypeScriptApplicationSchema } from "./decode-schema.ts";
-export { createTypeScriptBrandIdentity } from "./brand.ts";
+export { createTypeScriptBrandIdentity, defaultBrandPropertyName } from "./brand.ts";
+export { brandStatements } from "./brand-declaration.ts";
 export type { Brand, TypeScriptBrandSource } from "./brand.ts";
 export { diagnosticError } from "./diagnostics.ts";
 export {
@@ -26,6 +27,7 @@ export type { ResolvedTypeScriptProfile, TypeScriptMapperOptions } from "./profi
 export { typeScriptApplicationContract } from "./schema.ts";
 export type {
   TypeScriptApplicationSchema,
+  TypeScriptBrandProperty,
   TypeScriptColumn,
   TypeScriptImportReference,
   TypeScriptInsert,

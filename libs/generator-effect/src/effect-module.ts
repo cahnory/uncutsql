@@ -5,6 +5,7 @@ import type { CodegenDiagnostic, CodegenError } from "@uncutsql/core";
 import {
   addJsDocComment,
   basePrimitive,
+  brandStatements,
   computedEntry,
   constStatement,
   decimalPattern,
@@ -352,7 +353,7 @@ export const renderEffectModule = (
       [
         ...(schema.namedTypes.length || hasFields ? [namedImport("Schema", "effect")] : []),
         ...(tables.length ? [namedImport("Model", "effect/schema")] : []),
-        ...(usesBrand ? [namedImport("Brand", "@uncutsql/typescript", true)] : []),
+        ...(usesBrand ? brandStatements(schema.brand) : []),
       ],
       ...(usesBrand ? [[canonicalBrandHelper()]] : []),
       ...(hasFields ? [[sqlFieldHelper()]] : []),

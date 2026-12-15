@@ -20,8 +20,15 @@ import { printNode } from "@uncutsql/typescript";
 import { renderColumnTypes as renderNodes } from "../src/column-types.ts";
 import { generator } from "../src/index.ts";
 
-const renderColumnTypes = (...args: Parameters<typeof renderNodes>) => {
-  const { columns, imports, namedTypes } = Result.getOrThrow(renderNodes(...args));
+/** Brands use the default string property. */
+const renderColumnTypes = (
+  mappedTypes: readonly TypeScriptNamedType[],
+  mappedColumns: readonly TypeScriptColumn[],
+  reservedNames: readonly string[] = [],
+) => {
+  const { columns, imports, namedTypes } = Result.getOrThrow(
+    renderNodes(mappedTypes, mappedColumns, stringBrand, reservedNames),
+  );
   return {
     columns: columns.map(printNode),
     imports: imports.map(printNode),
@@ -29,6 +36,7 @@ const renderColumnTypes = (...args: Parameters<typeof renderNodes>) => {
   };
 };
 
+const stringBrand = { kind: "string", name: "~uncutsql/brand" } as const;
 const string = { kind: "primitive", name: "string" } as const;
 const number = { kind: "primitive", name: "number" } as const;
 const nullValue = { kind: "null" } as const;
@@ -163,6 +171,7 @@ test("strictly compiles mapped column operations against Kysely", (t) => {
       plugin.generate(
         typeScriptApplicationContract,
         {
+          brand: { kind: "string", name: "~uncutsql/brand" },
           contract: typeScriptApplicationContract,
           diagnostics: [],
           dialect: "sqlite",
@@ -196,9 +205,8 @@ test("strictly compiles mapped column operations against Kysely", (t) => {
   writeFileSync(
     join(directory, "consumer.mts"),
     `
-import type { Brand } from "@uncutsql/typescript";
 import type { ColumnType, Insertable, Kysely, Selectable, Updateable } from "kysely";
-import type { AccountId, AccountsTable as Accounts, DB } from "./columns.mjs";
+import type { AccountId, AccountsTable as Accounts, Brand, DB } from "./columns.mjs";
 
 import type { DB as PlainDB } from "./plain.mjs";
 declare const plain: Kysely<PlainDB>;
@@ -302,6 +310,7 @@ test("limits and non-finite numbers leave the generated module unchanged", () =>
       plugin.generate(
         typeScriptApplicationContract,
         {
+          brand: { kind: "string", name: "~uncutsql/brand" },
           contract: typeScriptApplicationContract,
           diagnostics: [],
           dialect: "sqlite",

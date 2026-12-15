@@ -33,6 +33,7 @@ const table = (name: string, ...keys: string[]): TypeScriptTable => {
 const render = (...relations: TypeScriptRelation[]) =>
   Result.getOrThrow(
     renderDatabaseModule({
+      brand: { kind: "string", name: "~uncutsql/brand" },
       contract: typeScriptApplicationContract,
       diagnostics: [],
       dialect: "sqlite",

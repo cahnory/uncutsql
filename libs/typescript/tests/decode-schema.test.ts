@@ -12,6 +12,7 @@ import type { TypeScriptValueType } from "@uncutsql/typescript";
 
 const string = { kind: "primitive", name: "string" } as const;
 const schemaWith = (select: unknown, version: number = typeScriptApplicationContract.version) => ({
+  brand: { kind: "string", name: "~uncutsql/brand" },
   contract: { ...typeScriptApplicationContract, version },
   diagnostics: [],
   dialect: "sqlite",

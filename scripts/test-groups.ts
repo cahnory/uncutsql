@@ -21,6 +21,7 @@ import { root, workspacePackages } from "./release/workspace.ts";
 const named = {
   cli: ["@uncutsql/cli"],
   postgresql: [
+    "@uncutsql/query",
     "@uncutsql/postgresql",
     "@uncutsql/postgresql-driver",
     "@uncutsql/postgresql-corpus",

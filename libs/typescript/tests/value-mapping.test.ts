@@ -1173,6 +1173,7 @@ test("branded limits leave the rendered types unchanged", () => {
       renderValueTypes(
         schema.namedTypes,
         ids.flatMap((id) => [id.select, id.insert, id.update]),
+        schema.brand,
       ),
     );
     return [rendered.imports, rendered.namedTypes, rendered.values].map((nodes) =>
@@ -1315,7 +1316,9 @@ test("a column whose nonFinite differs from the named brand gets an exact inline
     assert.deepEqual(values, [everywhere(rootRef), everywhere(inline)]);
 
     // The type renderer and hovers show the one named type.
-    const rendered = Result.getOrThrow(renderValueTypes(mapped.namedTypes, values.flat()));
+    const rendered = Result.getOrThrow(
+      renderValueTypes(mapped.namedTypes, values.flat(), mapped.brand),
+    );
     assert.deepEqual(
       rendered.values.map(printNode),
       Array.from({ length: 6 }, () => "RootID"),
