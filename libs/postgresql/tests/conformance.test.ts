@@ -208,8 +208,20 @@ const alterType = {
     "alter type t add value 'a' before 'b'",
     `ALTER TYPE s.t RENAME TO "U"`,
     "alter type t rename value 'a' to 'b'",
+    "ALTER TYPE t ADD VALUE IF NOT EXISTS 'a'",
+    "ALTER TYPE t SET SCHEMA s",
+    "alter type t owner to current_user",
+    "ALTER TYPE t RENAME ATTRIBUTE a TO b CASCADE",
+    "ALTER TYPE t ADD ATTRIBUTE a integer, DROP ATTRIBUTE IF EXISTS b, ALTER ATTRIBUTE c SET DATA TYPE text",
+    "ALTER TYPE t SET (receive = f, send = none, storage = main)",
   ],
-  rejected: ["ALTER TYPE t DROP VALUE 'a'", "ALTER TYPE t SET SCHEMA s", "CREATE TABLE t ()"],
+  rejected: [
+    "ALTER TYPE t DROP VALUE 'a'",
+    "ALTER TYPE t SET (input = f)",
+    "ALTER TYPE t SET ()",
+    "ALTER TYPE t ADD ATTRIBUTE a integer, ADD VALUE 'x'",
+    "CREATE TABLE t ()",
+  ],
 };
 const dropType = {
   accepted: [

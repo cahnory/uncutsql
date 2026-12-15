@@ -277,6 +277,10 @@ export const addEnumValue = (
     [statement.label],
   );
   if (target.values.includes(statement.label)) {
+    if (statement.ifNotExists === true) {
+      // PostgreSQL skips the label, whatever its position says.
+      return { problems: [] };
+    }
     return problem(
       "DuplicateEnumValue",
       `${subject} adds label ${JSON.stringify(statement.label)}, which the type already has`,

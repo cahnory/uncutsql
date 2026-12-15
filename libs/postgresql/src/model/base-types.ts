@@ -8,7 +8,7 @@ import { EncodeError } from "@uncutsql/codec";
 import type { DatabaseFunction, DatabaseType, SchemaValue, TableIdentity } from "@uncutsql/core";
 import { isRecord } from "@uncutsql/core/utils";
 
-import type { CreateBaseType } from "../codecs/create-type.ts";
+import type { AlterTypeSet, CreateBaseType } from "../codecs/create-type.ts";
 import { builtinFunctions } from "./builtin-catalog.ts";
 import { columnTypeMessage, fromDataType, toDataType } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
@@ -171,6 +171,19 @@ const lookup = (
 };
 
 /**
+ * Why a subscripting function is refused: the handlers of arrays are for the types PostgreSQL itself
+ * makes (`findTypeSubscriptingFunction`).
+ */
+const arrayHandler = (
+  found: { readonly name: string; readonly schema: string },
+  written: { readonly name: string; readonly schema?: string },
+): string | undefined =>
+  found.schema === "pg_catalog" &&
+  ["array_subscript_handler", "raw_array_subscript_handler"].includes(found.name)
+    ? `user-defined types cannot use subscripting function ${reference(written)}`
+    : undefined;
+
+/**
  * The model of `CREATE TYPE name (…)` and its first problem, if any: PostgreSQL stops at the first
  * error of `DefineType`, so the problems are at most one.
  */
@@ -246,16 +259,10 @@ export const baseModel = (
     if (found.problem !== undefined) {
       return fail(found.problem.code, found.problem.message);
     }
-    // The handlers of arrays are for the types PostgreSQL itself makes (`findTypeSubscriptingFunction`).
-    if (
-      option === "subscript" &&
-      found.ref!.schema === "pg_catalog" &&
-      ["array_subscript_handler", "raw_array_subscript_handler"].includes(found.ref!.name)
-    ) {
-      return fail(
-        "IncompatibleChange",
-        `user-defined types cannot use subscripting function ${reference(statement[option]!)}`,
-      );
+    const handler =
+      option === "subscript" ? arrayHandler(found.ref!, statement[option]!) : undefined;
+    if (handler !== undefined) {
+      return fail("IncompatibleChange", handler);
     }
     definition[key(name)] = found.ref as unknown as SchemaValue;
   }
@@ -352,6 +359,92 @@ export const baseModel = (
     definition[key("collatable")] = true;
   }
   return { problems: [], type: { ...base, definition } };
+};
+
+/** The storage of the types that are not base types, where PostgreSQL's catalog has a fixed one. */
+const fixedStorage: Readonly<Record<string, string>> = {
+  composite: "extended",
+  range: "extended",
+};
+
+/**
+ * `ALTER TYPE … SET ( … )` on `type`, a base type, composite, range or enum type being refused as
+ * PostgreSQL does (`AlterType`): the first problem, as for `CREATE TYPE`, or the type changed. A
+ * repeated property is read once, last; `NONE` removes a function.
+ */
+export const alterBase = (
+  type: DatabaseType,
+  statement: AlterTypeSet,
+  kind: DatabaseType["kind"] | "enum",
+  scope: Pick<BaseScope, "functions" | "used">,
+): { readonly problem?: BaseProblem; readonly type?: DatabaseType } => {
+  const { identity } = type;
+  const subject = `ALTER TYPE ${label(identity)}`;
+  const fail = (code: string, message: string) => ({
+    problem: { code, message: `${subject}: ${message}` },
+  });
+  const definition: { [key: string]: SchemaValue } = { ...type.definition };
+  const { storage } = statement;
+  const current = kind === "base" ? definition[key("storage")] : (fixedStorage[kind] ?? "plain");
+  if (storage !== undefined) {
+    if (!(storages as readonly string[]).includes(storage)) {
+      return fail("IncompatibleChange", `storage "${storage}" not recognized`);
+    }
+    if (storage === "plain" && current !== undefined && current !== "plain") {
+      return fail("IncompatibleChange", "cannot change type's storage to PLAIN");
+    }
+    // An enum is fixed-size (four bytes).
+    if (storage !== "plain" && kind === "enum") {
+      return fail("IncompatibleChange", "fixed-size types must have storage PLAIN");
+    }
+  }
+  if (kind !== "base") {
+    return {
+      problem: {
+        code: "WrongObjectKind",
+        message: `${subject}: ${identity.schema === defaultNamespace ? identity.name : label(identity)} is not a base type`,
+      },
+    };
+  }
+  const own = {
+    label: identity.schema === defaultNamespace ? identity.name : label(identity),
+    type: { kind: "composite", name: identity.name, schema: identity.schema! } as DataType,
+  };
+  for (const [option, name] of functionOptions) {
+    const written = (statement as Partial<Record<FunctionOption, unknown>>)[option] as
+      | { readonly name: string; readonly schema?: string }
+      | "NONE"
+      | undefined;
+    if (written === undefined) {
+      continue;
+    }
+    if (written === "NONE") {
+      delete definition[key(name)];
+      continue;
+    }
+    const found = lookup(written, roles[option], own, { ...scope, shell: true });
+    if (found.problem !== undefined) {
+      return fail(found.problem.code, found.problem.message);
+    }
+    const handler = option === "subscript" ? arrayHandler(found.ref!, written) : undefined;
+    if (handler !== undefined) {
+      return fail("IncompatibleChange", handler);
+    }
+    definition[key(name)] = found.ref as unknown as SchemaValue;
+  }
+  if (storage !== undefined) {
+    // A fixed-size type is plain, unless `LIKE` hides its size.
+    const length = definition[key("internallength")];
+    if (storage !== "plain" && typeof length === "number" && length !== -1) {
+      return fail("IncompatibleChange", "fixed-size types must have storage PLAIN");
+    }
+    if (storage === "plain" && definition[key("like")] === undefined) {
+      delete definition[key("storage")];
+    } else {
+      definition[key("storage")] = storage;
+    }
+  }
+  return { type: { ...type, definition } };
 };
 
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));

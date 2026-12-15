@@ -25,8 +25,13 @@ import type {
   AlterTable,
   AlterTableMoveAll,
   AlterTypeAddValue,
+  AlterTypeAttributes,
+  AlterTypeOwner,
   AlterTypeRename,
+  AlterTypeRenameAttribute,
   AlterTypeRenameValue,
+  AlterTypeSet,
+  AlterTypeSetSchema,
   Begin,
   ColumnConstraint,
   ColumnDefinition,
@@ -135,8 +140,13 @@ assertType<
     | AlterTable
     | AlterTableMoveAll
     | AlterTypeAddValue
+    | AlterTypeAttributes
+    | AlterTypeOwner
     | AlterTypeRename
+    | AlterTypeRenameAttribute
     | AlterTypeRenameValue
+    | AlterTypeSet
+    | AlterTypeSetSchema
     | CommentOn
     | SequencePositionCopy
     | Merge

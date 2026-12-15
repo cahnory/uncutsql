@@ -268,9 +268,15 @@ export type {
 export type { CommentArgument, CommentOn, CommentTarget } from "./codecs/comment.ts";
 export type {
   AlterType,
+  AlterTypeAction,
   AlterTypeAddValue,
+  AlterTypeAttributes,
+  AlterTypeOwner,
   AlterTypeRename,
+  AlterTypeRenameAttribute,
   AlterTypeRenameValue,
+  AlterTypeSet,
+  AlterTypeSetSchema,
   CompositeAttribute,
   CreateBaseType,
   CreateCompositeType,

@@ -41,7 +41,7 @@ import type {
   TableConstraint,
 } from "../codecs/create-table/types.ts";
 import type { CreateTrigger } from "../codecs/create-trigger.ts";
-import type { AlterTypeAddValue, CreateType } from "../codecs/create-type.ts";
+import type { AlterTypeAddValue, AlterTypeOwner, CreateType } from "../codecs/create-type.ts";
 import type { CreateView } from "../codecs/create-view.ts";
 import type { Expression } from "../codecs/expression/types.ts";
 import type { TypeName } from "../codecs/type-name.ts";
@@ -125,6 +125,8 @@ export type MigrationOperation =
     }
   /** `ALTER TYPE … ADD VALUE`, with a `BEFORE` position or none. */
   | { readonly _tag: "AddValue"; readonly definition: AlterTypeAddValue }
+  /** `ALTER TYPE … OWNER TO`, of an enum whose owner is recorded. */
+  | { readonly _tag: "OwnType"; readonly definition: AlterTypeOwner }
   | { readonly _tag: "CreateTable"; readonly definition: CreateTable } // no foreign keys, all constraints named
   | { readonly _tag: "DropTables"; readonly tables: readonly TableIdentity[] }
   | { readonly _tag: "RenameTable"; readonly table: TableIdentity; readonly target: string }

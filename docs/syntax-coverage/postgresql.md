@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **56.2%**. Of 1856 forms, 1037 are covered, 17 partial and 802 missing; 2025 of 3989 probes parse.
+Coverage: **56.6%**. Of 1856 forms, 1046 are covered, 16 partial and 794 missing; 2057 of 3989 probes parse.
 
-Modelled: **54.3%**. Of 3989 probes, 1976 are modelled, 0 refused by design, 4 not modelled yet, 45 blocked by setup and 0 defects; 1964 do not parse.
+Modelled: **54.7%**. Of 3989 probes, 1998 are modelled, 0 refused by design, 2 not modelled yet, 57 blocked by setup and 0 defects; 1932 do not parse.
 
 Rejection probes: the dialect refuses 74 of 74.
 
@@ -34,7 +34,7 @@ Model defects: none.
 | [Sequences](#sequences) | 73.8% | 28 | 19 | 4 | 5 | 41 / 61 | 73.8% | 41 / 61 | 0 | 0 | 0 | 0 |
 | [Schemas](#schemas) | 10.1% | 14 | 1 | 2 | 11 | 3 / 30 | 8.3% | 2 / 30 | 0 | 0 | 1 | 0 |
 | [CREATE TYPE](#create-type) | 100.0% | 30 | 30 | 0 | 0 | 39 / 39 | 30.0% | 14 / 39 | 0 | 0 | 25 | 0 |
-| [ALTER TYPE and DROP TYPE](#alter-type-and-drop-type) | 30.0% | 12 | 3 | 1 | 8 | 12 / 44 | 21.7% | 10 / 44 | 0 | 2 | 0 | 0 |
+| [ALTER TYPE and DROP TYPE](#alter-type-and-drop-type) | 100.0% | 12 | 12 | 0 | 0 | 44 / 44 | 83.3% | 32 / 44 | 0 | 0 | 12 | 0 |
 | [Domains](#domains) | 0.0% | 20 | 0 | 0 | 20 | 0 / 41 | 0.0% | 0 / 41 | 0 | 0 | 0 | 0 |
 | [CREATE FUNCTION](#create-function) | 74.1% | 27 | 20 | 0 | 7 | 40 / 53 | 74.1% | 40 / 53 | 0 | 0 | 0 | 0 |
 | [CREATE PROCEDURE](#create-procedure) | 0.0% | 10 | 0 | 0 | 10 | 0 / 24 | 0.0% | 0 / 24 | 0 | 0 | 0 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 100.0% | 19 | 19 | 0 | 0 | 42 / 42 | 100.0% | 42 / 42 | 0 | 0 | 0 | 0 |
 | [SQL/JSON](#sqljson) | 100.0% | 37 | 37 | 0 | 0 | 139 / 139 | 100.0% | 139 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 100.0% | 122 | 122 | 0 | 0 | 160 / 160 | 100.0% | 160 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 56.2% | 1856 | 1037 | 17 | 802 | 2025 / 3989 | 54.3% | 1976 / 3989 | 0 | 4 | 45 | 0 |
+| **All** | 56.6% | 1856 | 1046 | 16 | 794 | 2057 / 3989 | 54.7% | 1998 / 3989 | 0 | 2 | 57 | 0 |
 
 ## CREATE TABLE
 
@@ -785,60 +785,33 @@ Model defects: none.
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [ALTER TYPE … OWNER TO](https://www.postgresql.org/docs/18/sql-altertype.html) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [ALTER TYPE … RENAME TO](https://www.postgresql.org/docs/18/sql-altertype.html) | covered | 2 / 2 | not modelled | 0 / 2 |
-| [ALTER TYPE … SET SCHEMA](https://www.postgresql.org/docs/18/sql-altertype.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER TYPE … RENAME ATTRIBUTE](https://www.postgresql.org/docs/18/sql-altertype.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [ALTER TYPE … ADD ATTRIBUTE](https://www.postgresql.org/docs/18/sql-altertype.html) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [ALTER TYPE … DROP ATTRIBUTE](https://www.postgresql.org/docs/18/sql-altertype.html) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [ALTER TYPE … ALTER ATTRIBUTE … [ SET DATA ] TYPE](https://www.postgresql.org/docs/18/sql-altertype.html) | missing | 0 / 5 | not modelled | 0 / 5 |
-| [ALTER TYPE … action [, ...]](https://www.postgresql.org/docs/18/sql-altertype.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER TYPE … ADD VALUE](https://www.postgresql.org/docs/18/sql-altertype.html) | partial | 3 / 5 | partial | 3 / 5 |
+| [ALTER TYPE … OWNER TO](https://www.postgresql.org/docs/18/sql-altertype.html) | covered | 4 / 4 | not modelled | 0 / 4 |
+| [ALTER TYPE … RENAME TO](https://www.postgresql.org/docs/18/sql-altertype.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER TYPE … SET SCHEMA](https://www.postgresql.org/docs/18/sql-altertype.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER TYPE … RENAME ATTRIBUTE](https://www.postgresql.org/docs/18/sql-altertype.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ALTER TYPE … ADD ATTRIBUTE](https://www.postgresql.org/docs/18/sql-altertype.html) | covered | 4 / 4 | modelled | 4 / 4 |
+| [ALTER TYPE … DROP ATTRIBUTE](https://www.postgresql.org/docs/18/sql-altertype.html) | covered | 4 / 4 | modelled | 4 / 4 |
+| [ALTER TYPE … ALTER ATTRIBUTE … [ SET DATA ] TYPE](https://www.postgresql.org/docs/18/sql-altertype.html) | covered | 5 / 5 | modelled | 5 / 5 |
+| [ALTER TYPE … action [, ...]](https://www.postgresql.org/docs/18/sql-altertype.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER TYPE … ADD VALUE](https://www.postgresql.org/docs/18/sql-altertype.html) | covered | 5 / 5 | modelled | 5 / 5 |
 | [ALTER TYPE … RENAME VALUE](https://www.postgresql.org/docs/18/sql-altertype.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [ALTER TYPE … SET ( property = value )](https://www.postgresql.org/docs/18/sql-altertype.html) | missing | 0 / 8 | not modelled | 0 / 8 |
+| [ALTER TYPE … SET ( property = value )](https://www.postgresql.org/docs/18/sql-altertype.html) | covered | 8 / 8 | not modelled | 0 / 8 |
 | [DROP TYPE](https://www.postgresql.org/docs/18/sql-droptype.html) | covered | 6 / 6 | modelled | 6 / 6 |
 
-<details><summary>Probes not parsed yet</summary>
+<details><summary>Probes blocked by setup</summary>
 
-- ALTER TYPE … OWNER TO: `ALTER TYPE rel_ty OWNER TO cov_rel_owner`
-- ALTER TYPE … OWNER TO: `ALTER TYPE rel_ty OWNER TO CURRENT_ROLE`
-- ALTER TYPE … OWNER TO: `ALTER TYPE rel_ty OWNER TO CURRENT_USER`
-- ALTER TYPE … OWNER TO: `ALTER TYPE rel_ty OWNER TO SESSION_USER`
-- ALTER TYPE … SET SCHEMA: `ALTER TYPE rel_ty SET SCHEMA rel_s`
-- ALTER TYPE … RENAME ATTRIBUTE: `ALTER TYPE rel_ty RENAME ATTRIBUTE a TO c`
-- ALTER TYPE … RENAME ATTRIBUTE: `ALTER TYPE rel_ty RENAME ATTRIBUTE a TO d CASCADE`
-- ALTER TYPE … RENAME ATTRIBUTE: `ALTER TYPE rel_ty RENAME ATTRIBUTE b TO c RESTRICT`
-- ALTER TYPE … ADD ATTRIBUTE: `ALTER TYPE rel_ty ADD ATTRIBUTE c integer`
-- ALTER TYPE … ADD ATTRIBUTE: `ALTER TYPE rel_ty ADD ATTRIBUTE c text COLLATE "C"`
-- ALTER TYPE … ADD ATTRIBUTE: `ALTER TYPE rel_ty ADD ATTRIBUTE c integer CASCADE`
-- ALTER TYPE … ADD ATTRIBUTE: `ALTER TYPE rel_ty ADD ATTRIBUTE c integer RESTRICT`
-- ALTER TYPE … DROP ATTRIBUTE: `ALTER TYPE rel_ty DROP ATTRIBUTE b`
-- ALTER TYPE … DROP ATTRIBUTE: `ALTER TYPE rel_ty DROP ATTRIBUTE IF EXISTS c`
-- ALTER TYPE … DROP ATTRIBUTE: `ALTER TYPE rel_ty DROP ATTRIBUTE b CASCADE`
-- ALTER TYPE … DROP ATTRIBUTE: `ALTER TYPE rel_ty DROP ATTRIBUTE IF EXISTS b RESTRICT`
-- ALTER TYPE … ALTER ATTRIBUTE … [ SET DATA ] TYPE: `ALTER TYPE rel_ty ALTER ATTRIBUTE a TYPE bigint`
-- ALTER TYPE … ALTER ATTRIBUTE … [ SET DATA ] TYPE: `ALTER TYPE rel_ty ALTER ATTRIBUTE a SET DATA TYPE bigint`
-- ALTER TYPE … ALTER ATTRIBUTE … [ SET DATA ] TYPE: `ALTER TYPE rel_ty ALTER ATTRIBUTE b TYPE text COLLATE "C"`
-- ALTER TYPE … ALTER ATTRIBUTE … [ SET DATA ] TYPE: `ALTER TYPE rel_ty ALTER ATTRIBUTE a TYPE bigint CASCADE`
-- ALTER TYPE … ALTER ATTRIBUTE … [ SET DATA ] TYPE: `ALTER TYPE rel_ty ALTER ATTRIBUTE a SET DATA TYPE numeric RESTRICT`
-- ALTER TYPE … action [, ...]: `ALTER TYPE rel_ty ADD ATTRIBUTE c integer, DROP ATTRIBUTE b, ALTER ATTRIBUTE a TYPE bigint`
-- ALTER TYPE … ADD VALUE: `ALTER TYPE rel_en ADD VALUE IF NOT EXISTS 'x'`
-- ALTER TYPE … ADD VALUE: `ALTER TYPE rel_en ADD VALUE IF NOT EXISTS 'u' AFTER 'y'`
-- ALTER TYPE … SET ( property = value ): `ALTER TYPE rel_base SET (RECEIVE = rel_base_recv)`
-- ALTER TYPE … SET ( property = value ): `ALTER TYPE rel_base SET (SEND = rel_base_send)`
-- ALTER TYPE … SET ( property = value ): `ALTER TYPE rel_base SET (TYPMOD_IN = rel_base_tmin)`
-- ALTER TYPE … SET ( property = value ): `ALTER TYPE rel_base SET (TYPMOD_OUT = rel_base_tmout)`
-- ALTER TYPE … SET ( property = value ): `ALTER TYPE rel_base SET (ANALYZE = rel_base_analyze)`
-- ALTER TYPE … SET ( property = value ): `ALTER TYPE rel_base SET (SUBSCRIPT = rel_base_subscript)`
-- ALTER TYPE … SET ( property = value ): `ALTER TYPE rel_base SET (STORAGE = extended)`
-- ALTER TYPE … SET ( property = value ): `ALTER TYPE rel_base SET (RECEIVE = NONE, SEND = NONE)`
-
-</details>
-
-<details><summary>Probes not modelled yet</summary>
-
-- ALTER TYPE … RENAME TO: `ALTER TYPE rel_ty RENAME TO rel_ty2` — NotModelledYet: ALTER TYPE public.rel_ty RENAME TO: renaming a composite or shell type is not supported yet
-- ALTER TYPE … RENAME TO: `ALTER TYPE public.rel_ty RENAME TO rel_ty3` — NotModelledYet: ALTER TYPE public.rel_ty RENAME TO: renaming a composite or shell type is not supported yet
+- ALTER TYPE … OWNER TO: `ALTER TYPE rel_ty OWNER TO cov_rel_owner` — Expected COLLATION, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER TYPE … OWNER TO: `ALTER TYPE rel_ty OWNER TO CURRENT_ROLE` — Expected COLLATION, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER TYPE … OWNER TO: `ALTER TYPE rel_ty OWNER TO CURRENT_USER` — Expected COLLATION, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER TYPE … OWNER TO: `ALTER TYPE rel_ty OWNER TO SESSION_USER` — Expected COLLATION, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER TYPE … SET ( property = value ): `ALTER TYPE rel_base SET (RECEIVE = rel_base_recv)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
+- ALTER TYPE … SET ( property = value ): `ALTER TYPE rel_base SET (SEND = rel_base_send)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
+- ALTER TYPE … SET ( property = value ): `ALTER TYPE rel_base SET (TYPMOD_IN = rel_base_tmin)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
+- ALTER TYPE … SET ( property = value ): `ALTER TYPE rel_base SET (TYPMOD_OUT = rel_base_tmout)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
+- ALTER TYPE … SET ( property = value ): `ALTER TYPE rel_base SET (ANALYZE = rel_base_analyze)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
+- ALTER TYPE … SET ( property = value ): `ALTER TYPE rel_base SET (SUBSCRIPT = rel_base_subscript)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
+- ALTER TYPE … SET ( property = value ): `ALTER TYPE rel_base SET (STORAGE = extended)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
+- ALTER TYPE … SET ( property = value ): `ALTER TYPE rel_base SET (RECEIVE = NONE, SEND = NONE)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
 
 </details>
 

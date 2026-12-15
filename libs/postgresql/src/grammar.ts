@@ -493,7 +493,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const declareExternalTable = declareExternalTableRule({ names, typeName: type });
   const declareExternalType = declareExternalTypeRule(names);
   const createType = createTypeRule({ names, typeName: type });
-  const alterType = alterTypeRule(names);
+  const alterType = alterTypeRule({ names, typeName: type });
   const commentOn = commentOnRule({ names, typeName: type });
   const statements = Object.freeze(
     postgresqlStatementMembers({

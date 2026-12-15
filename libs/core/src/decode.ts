@@ -262,8 +262,11 @@ const extension = (value: unknown, path: string): Check =>
 const databaseEnum = (value: unknown, path: string): Check =>
   Result.gen(function* () {
     const item = yield* record(value, path);
-    yield* fields(item, ["identity", "name", "values", "comment"], path);
+    yield* fields(item, ["identity", "name", "values", "options", "comment"], path);
     yield* comment(item, path);
+    if (Object.hasOwn(item, "options")) {
+      yield* properties(item.options, `${path}.options`);
+    }
     yield* identity(item.identity, `${path}.identity`);
     yield* text(item.name, `${path}.name`);
     const labels = new Set<unknown>();

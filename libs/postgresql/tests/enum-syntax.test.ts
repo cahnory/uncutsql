@@ -120,31 +120,6 @@ test("a typed literal has no user type form", () => {
 
 /** Each rejected statement with the offset and the expected text of its failure. */
 const rejections: readonly (readonly [string, string, string])[] = [
-  [
-    "ALTER TYPE t SET SCHEMA s",
-    "SET SCHEMA",
-    "supported syntax (ALTER TYPE … SET SCHEMA is not supported yet)",
-  ],
-  [
-    "ALTER TYPE t ADD VALUE IF NOT EXISTS 'a'",
-    "IF",
-    "supported syntax (ALTER TYPE … ADD VALUE IF NOT EXISTS is not supported yet: a schema file declares each label once)",
-  ],
-  [
-    "ALTER TYPE public.t OWNER TO postgres",
-    "OWNER",
-    "supported syntax (ALTER TYPE … OWNER TO is not supported yet)",
-  ],
-  [
-    "ALTER TYPE t OWNER TO CURRENT_USER",
-    "OWNER",
-    "supported syntax (ALTER TYPE … OWNER TO is not supported yet)",
-  ],
-  [
-    "ALTER TYPE t ADD ATTRIBUTE a int",
-    "ADD",
-    "supported syntax (ALTER TYPE … ADD ATTRIBUTE is not supported yet)",
-  ],
   ["ALTER TYPE t DROP VALUE 'a'", "DROP", "ADD VALUE (PostgreSQL cannot drop an enum value)"],
   [
     "CREATE TYPE IF NOT EXISTS t AS ENUM ()",

@@ -45,14 +45,6 @@ test("DROP TYPE and the ALTER TYPE renames round-trip", () => {
   assert.deepEqual(parse(written), ast);
 });
 
-test("forms that are not read end with 'is not supported yet'", () => {
-  for (const source of ["ALTER TYPE s SET SCHEMA app", "ALTER TYPE s RENAME ATTRIBUTE a TO b"]) {
-    const result = Effect.runSync(Effect.result(dialect.parse(source)));
-    assert.ok(Result.isFailure(result), source);
-    assert.match(String(result.failure), /is not supported yet/, source);
-  }
-});
-
 /** A schema that uses the type `name` and its label `label` in every typed position. */
 const using = (name: string, label: string) =>
   lines([

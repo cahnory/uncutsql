@@ -101,6 +101,10 @@ export const declaredNames = (statements: readonly Statement[]) => {
         add(statement.schema, statement.target);
         break;
       }
+      case "AlterTypeSetSchema": {
+        add(statement.target, statement.name);
+        break;
+      }
       case "CreateExtension":
       case "DeclareExternalExtension": {
         extensions.add(statement.name);

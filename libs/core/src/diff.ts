@@ -1215,7 +1215,10 @@ export const diffEnums = (
     const old = oldEnums.get(key);
     if (!old || sources.has(old)) {
       changes.push({ _tag: "EnumAdded", enum: item });
-    } else if (!schemaValueEqual(old.values, item.values)) {
+    } else if (
+      !schemaValueEqual(old.values, item.values) ||
+      !schemaValueEqual(old.options ?? {}, item.options ?? {})
+    ) {
       changes.push({ _tag: "EnumChanged", after: item, before: old, values: valueRenames(old) });
     }
   }

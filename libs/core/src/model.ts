@@ -162,6 +162,12 @@ export interface DatabaseEnum {
   readonly comment?: string;
   readonly identity: TableIdentity;
   readonly name: string;
+  /**
+   * Namespaced keys retain vendor-specific enum properties (PostgreSQL's `postgresql:owner`)
+   * without teaching core their meaning. Absent and `{}` are the same value; writers omit the
+   * field when it would be empty.
+   */
+  readonly options?: { readonly [key: string]: SchemaValue };
   /** Labels in sort order, unique, compared exactly (case and spaces count). May be empty. */
   readonly values: readonly string[];
 }

@@ -31,6 +31,7 @@ import type { Expression } from "../codecs/expression/types.ts";
 import type { TypeName } from "../codecs/type-name.ts";
 import { fromDatabaseSchema } from "../database.ts";
 import { indexUsesColumn, keyUsesColumn, plainIndexProperties } from "../model/alter-index.ts";
+import { ownerKey } from "../model/alter-types.ts";
 import {
   collateKind,
   columnConstraintSyntax,
@@ -739,10 +740,28 @@ const enumOperations = (
   const alterations = ordered.filter((item) => !isRebuilt(item));
   const rebuilds = ordered.filter(isRebuilt);
   const changes = alterations.map(labelChanges);
-  const create = (item: DatabaseEnum): MigrationOperation => ({
-    _tag: "CreateType",
-    definition: { _tag: "CreateEnumType", labels: item.values, ...qualified(item.identity) },
-  });
+  /** `ALTER TYPE … OWNER TO` for the owner an enum records, or none. */
+  const owner = (item: DatabaseEnum, role: unknown): readonly MigrationOperation[] =>
+    typeof role === "string"
+      ? [
+          {
+            _tag: "OwnType",
+            definition: { _tag: "AlterTypeOwner", role, ...qualified(item.identity) },
+          },
+        ]
+      : [];
+  const create = (item: DatabaseEnum): readonly MigrationOperation[] => [
+    {
+      _tag: "CreateType",
+      definition: { _tag: "CreateEnumType", labels: item.values, ...qualified(item.identity) },
+    },
+    ...owner(item, item.options?.[ownerKey]),
+  ];
+  /** A changed owner; an owner removed from the model is the running role again. */
+  const reowned = ({ after, before }: EnumAlteration) =>
+    schemaValueEqual(before.options?.[ownerKey] ?? null, after.options?.[ownerKey] ?? null)
+      ? []
+      : owner(after, after.options?.[ownerKey] ?? "CURRENT_USER");
   return {
     diagnostics: changes.flatMap((change) => change.diagnostics),
     drop: orderEnums(dropped).map((item) => ({ _tag: "DropType", type: qualified(item.identity) })),
@@ -757,7 +776,8 @@ const enumOperations = (
           : [{ _tag: "RenameType", target: after.name, type: qualified(before.identity) }],
       ),
       ...changes.flatMap((change) => change.renames),
-      ...orderEnums([...created, ...rebuilds.map((item) => item.after)]).map(create),
+      ...orderEnums([...created, ...rebuilds.map((item) => item.after)]).flatMap(create),
+      ...alterations.flatMap(reowned),
       ...changes.flatMap((change) => change.adds),
     ],
     renameRebuilt: rebuilds.map(({ before }) => ({

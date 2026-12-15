@@ -23,6 +23,7 @@ import { relationIdentity } from "./identity.ts";
 import {
   canonicalKey,
   collationKey,
+  constructorKey,
   multirangeIdentity,
   multirangeKey,
   opclassKey,
@@ -66,6 +67,22 @@ export const shellModel = (statement: CreateShellType): DatabaseType => {
   return { definition: {}, identity, kind: "shell", name: identity.name };
 };
 
+/** An attribute of the model: the collation is absent at the default one. */
+export const attributeOf = (
+  name: string,
+  type: DataType,
+  {
+    collation,
+    collationSchema,
+  }: { readonly collation?: string; readonly collationSchema?: string },
+): TypeAttribute => ({
+  name,
+  type,
+  ...(collation === undefined || (collation === defaultCollation && collationSchema === undefined)
+    ? {}
+    : { collation, ...(collationSchema === undefined ? {} : { collationSchema }) }),
+});
+
 /** The model of `CREATE TYPE name AS (…)` and its problems. */
 export const compositeModel = (
   statement: CreateCompositeType,
@@ -93,19 +110,7 @@ export const compositeModel = (
       });
       continue;
     }
-    attributes.push({
-      name: attribute.name,
-      type: type.success,
-      ...(attribute.collation === undefined ||
-      (attribute.collation === defaultCollation && attribute.collationSchema === undefined)
-        ? {}
-        : {
-            collation: attribute.collation,
-            ...(attribute.collationSchema === undefined
-              ? {}
-              : { collationSchema: attribute.collationSchema }),
-          }),
-    });
+    attributes.push(attributeOf(attribute.name, type.success, attribute));
   }
   return {
     problems,
@@ -253,6 +258,12 @@ const rangeStatement = (
       multirangeKey,
     ];
     const malformed = () => refuse(`Range type ${label(type.identity)} has a malformed definition`);
+    if (type.definition[constructorKey] !== undefined) {
+      // `ALTER TYPE … RENAME TO | SET SCHEMA` leaves the constructor functions under the old name.
+      return yield* refuse(
+        `Range type ${label(type.identity)} has constructor functions named after an earlier name, which CREATE TYPE cannot write`,
+      );
+    }
     if (Object.keys(type.definition).some((key) => !known.includes(key))) {
       return yield* malformed();
     }

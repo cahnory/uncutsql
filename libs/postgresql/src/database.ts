@@ -79,9 +79,8 @@ import type {
 } from "./codecs/create-table/types.ts";
 import type { CreateTrigger } from "./codecs/create-trigger.ts";
 import type {
+  AlterType,
   AlterTypeAddValue,
-  AlterTypeRename,
-  AlterTypeRenameValue,
   CreateBaseType,
   CreateCompositeType,
   CreateEnumType,
@@ -144,6 +143,13 @@ import {
 } from "./model/alter-index.ts";
 import { applicationOrder, reachedTables } from "./model/alter-order.ts";
 import {
+  alterAttributes,
+  ownedEnum,
+  ownedType,
+  ownerKey,
+  renameAttribute,
+} from "./model/alter-types.ts";
+import {
   addedConstraintProblem,
   addKeyUsingIndex,
   addNotNull,
@@ -180,7 +186,7 @@ import {
   validateConstraint,
 } from "./model/alterations.ts";
 import type { ColumnAlteration, Refusal } from "./model/alterations.ts";
-import { baseModel } from "./model/base-types.ts";
+import { alterBase, baseModel } from "./model/base-types.ts";
 import { callPlacementProblem } from "./model/call-placement.ts";
 import {
   collatableProblem,
@@ -438,7 +444,7 @@ import type { Temporaries } from "./model/temporary-tables.ts";
 import { stateStatements } from "./model/trigger-state-statements.ts";
 import { withTriggerState } from "./model/trigger-states.ts";
 import { orderTriggers, triggerModel, triggerStatements } from "./model/triggers.ts";
-import { dropTypes, renameType, renameValue } from "./model/type-changes.ts";
+import { dropTypes, relocateType, renameValue } from "./model/type-changes.ts";
 import type { TypeStructure } from "./model/type-changes.ts";
 import { lacksAssignment, typeLabel } from "./model/type-resolution.ts";
 import { ofProblem, ofTypeEntry, ofTypeOf, typedDefinition } from "./model/typed-tables.ts";
@@ -5473,6 +5479,15 @@ const replay = (
           });
           return;
         }
+        // PostgreSQL's `DROP TYPE` of a relation's row type: the relation requires it.
+        const row = relations.has(key) ? "table" : views.has(key) ? "view" : undefined;
+        if (row !== undefined) {
+          refused(identity, `DROP TYPE ${identity.schema}.${identity.name}`, {
+            code: "DependentObject",
+            reason: `${row} ${identity.name} requires it`,
+          });
+          return;
+        }
         const found = managedEnum(
           identity,
           `DROP TYPE ${identity.schema}.${identity.name}`,
@@ -5503,8 +5518,11 @@ const replay = (
         enumTypes.removed.add(tableKey(identity));
       }
     };
-    /** `DROP TYPE`, `ALTER TYPE … RENAME TO` and `RENAME VALUE`. */
-    const changeType = (statement: AlterTypeRename | AlterTypeRenameValue | DropType) => {
+    /** `ALTER TYPE` in every form but `ADD VALUE`, and `DROP TYPE`. */
+    const changeType = (
+      statement: Exclude<AlterType, AlterTypeAddValue> | DropType,
+      before: number,
+    ) => {
       if (statement._tag === "DropType") {
         dropTypeStatement(statement);
         return;
@@ -5513,35 +5531,184 @@ const replay = (
       const key = tableKey(identity);
       const name = `${identity.schema}.${identity.name}`;
       const subject = `ALTER TYPE ${name}`;
-      if (statement._tag === "AlterTypeRename" && types.has(key)) {
-        report(
-          identity,
-          NotModelledYet,
-          `${subject} RENAME TO: renaming a composite or shell type is not supported yet`,
-        );
-        return;
-      }
-      const found = managedEnum(identity, subject, "change its DECLARE EXTERNAL TYPE", enumTypes);
-      if ("problem" in found) {
-        reportEnum(found.problem);
-        return;
-      }
-      if (statement._tag === "AlterTypeRenameValue") {
-        const refusal = renameValue(structure, identity, statement.label, statement.target);
-        if (refusal !== undefined) {
-          const verb = `${subject} RENAME VALUE ${JSON.stringify(statement.label)} TO ${JSON.stringify(statement.target)}`;
-          refused(identity, verb, refusal);
+      const kind = enums.has(key) ? "enum" : types.get(key)?.kind;
+      const attributeAction =
+        statement._tag === "AlterTypeAttributes" || statement._tag === "AlterTypeRenameAttribute";
+      if (kind === undefined) {
+        const row = relations.has(key) ? "table" : views.has(key) ? "view" : undefined;
+        if (row !== undefined) {
+          if (statement._tag === "AlterTypeRenameAttribute" && row === "table") {
+            // `ALTER TYPE t RENAME ATTRIBUTE` renames the column of the table `t`.
+            alterTable(
+              {
+                _tag: "AlterTable",
+                actions: [
+                  { _tag: "RenameColumn", column: statement.attribute, target: statement.target },
+                ],
+                schema: statement.schema,
+                table: statement.name,
+              } as AlterTable,
+              before,
+            );
+            return;
+          }
+          report(
+            identity,
+            "WrongObjectKind",
+            attributeAction
+              ? `${subject}: ${JSON.stringify(identity.name)} is not a composite type`
+              : `${subject}: ${identity.name} is a ${row === "table" ? "table" : "view"}'s row type`,
+          );
+          return;
+        }
+        const found = managedEnum(identity, subject, "change its DECLARE EXTERNAL TYPE", enumTypes);
+        if ("problem" in found) {
+          reportEnum(found.problem);
         }
         return;
       }
-      const refusal = renameType(structure, identity, statement.target);
-      if (refusal !== undefined) {
-        refused(identity, `${subject} RENAME TO ${statement.target}`, refusal);
-        return;
+      const onlyShell = () =>
+        report(
+          identity,
+          "UndeclaredType",
+          `${subject}: type ${JSON.stringify(identity.name)} is only a shell`,
+        );
+      switch (statement._tag) {
+        case "AlterTypeOwner": {
+          if (kind === "enum") {
+            const found = managedEnum(
+              identity,
+              subject,
+              "change its DECLARE EXTERNAL TYPE",
+              enumTypes,
+            );
+            if ("problem" in found) {
+              reportEnum(found.problem);
+            } else {
+              enums.set(key, ownedEnum(found.enum, statement.role));
+            }
+            return;
+          }
+          types.set(key, ownedType(types.get(key)!, statement.role));
+          return;
+        }
+        case "AlterTypeRename":
+        case "AlterTypeSetSchema": {
+          if (kind === "shell") {
+            onlyShell();
+            return;
+          }
+          const renamed = statement._tag === "AlterTypeRename";
+          const to = relationIdentity(
+            renamed ? identity.schema : statement.target,
+            renamed ? statement.target : identity.name,
+          );
+          const verb = `${subject} ${renamed ? "RENAME TO" : "SET SCHEMA"} ${statement.target}`;
+          if (!renamed && !namespaces.has(to.schema!)) {
+            report(
+              identity,
+              "UndeclaredNamespace",
+              `${verb}: schema ${to.schema} is not declared by an earlier statement`,
+            );
+            return;
+          }
+          if (!renamed && tableKey(to) === key) {
+            return;
+          }
+          const refusal = relocateType(structure, identity, to);
+          if (refusal !== undefined) {
+            refused(identity, verb, refusal);
+            return;
+          }
+          enumTypes.removed.add(key);
+          enumTypes.removed.delete(tableKey(to));
+          return;
+        }
+        case "AlterTypeRenameValue": {
+          const found = managedEnum(
+            identity,
+            subject,
+            "change its DECLARE EXTERNAL TYPE",
+            enumTypes,
+          );
+          if ("problem" in found) {
+            reportEnum(found.problem);
+            return;
+          }
+          const refusal = renameValue(structure, identity, statement.label, statement.target);
+          if (refusal !== undefined) {
+            const verb = `${subject} RENAME VALUE ${JSON.stringify(statement.label)} TO ${JSON.stringify(statement.target)}`;
+            refused(identity, verb, refusal);
+          }
+          return;
+        }
+        case "AlterTypeSet": {
+          if (kind === "shell") {
+            onlyShell();
+            return;
+          }
+          const found = alterBase(
+            types.get(key) ?? { definition: {}, identity, kind: "shell", name: identity.name },
+            statement,
+            kind,
+            {
+              functions: () => [...functions.values(), ...externalFunctions],
+              used: (fn) => uses.function(fn),
+            },
+          );
+          if (found.problem !== undefined) {
+            report(identity, found.problem.code, found.problem.message);
+          } else if (found.type !== undefined) {
+            types.set(key, found.type);
+          }
+          return;
+        }
+        default: {
+          if (kind !== "composite") {
+            report(
+              identity,
+              "WrongObjectKind",
+              `${subject}: relation ${JSON.stringify(identity.name)} does not exist (${identity.name} is ${kind === "enum" ? "an enum" : kind === "shell" ? "a shell type" : kind === "range" ? "a range type" : "a base type"}, not a composite type)`,
+            );
+            return;
+          }
+          const saved = {
+            comments: new Map(comments),
+            functions: new Map(functions),
+            indexes: new Map(indexes),
+            relations: new Map(relations),
+            sequences: new Map(sequences),
+            tableIndexes: new Map([...tableIndexes].map(([item, list]) => [item, [...list]])),
+            triggers: new Map(triggers),
+            types: new Map(types),
+            views: new Map(views),
+          };
+          const refusal =
+            statement._tag === "AlterTypeRenameAttribute"
+              ? renameAttribute(
+                  structure,
+                  identity,
+                  statement.attribute,
+                  statement.target,
+                  statement.cascade === true,
+                )
+              : alterAttributes(structure, identity, statement.actions, { collateProblem });
+          if (refusal !== undefined) {
+            restoreMap(comments, saved.comments);
+            restoreMap(functions, saved.functions);
+            restoreMap(indexes, saved.indexes);
+            restoreMap(relations, saved.relations);
+            restoreMap(sequences, saved.sequences);
+            restoreMap(tableIndexes, saved.tableIndexes);
+            restoreMap(triggers, saved.triggers);
+            restoreMap(types, saved.types);
+            restoreMap(views, saved.views);
+            refused(identity, subject, refusal);
+          }
+        }
       }
-      enumTypes.removed.add(key);
-      enumTypes.removed.delete(tableKey({ ...identity, name: statement.target }));
     };
+    /** `ALTER TYPE … ADD VALUE`: an existing label with `IF NOT EXISTS` has no effect. */
     const alterType = (statement: AlterTypeAddValue) => {
       const { enum: item, problems } = addEnumValue(statement, enumTypes);
       problems.forEach(reportEnum);
@@ -6511,10 +6678,15 @@ const replay = (
         case "AlterTypeAddValue":
           alterType(statement);
           break;
+        case "AlterTypeAttributes":
+        case "AlterTypeOwner":
         case "AlterTypeRename":
+        case "AlterTypeRenameAttribute":
         case "AlterTypeRenameValue":
+        case "AlterTypeSet":
+        case "AlterTypeSetSchema":
         case "DropType":
-          changeType(statement);
+          changeType(statement, before);
           break;
         case "CreateEnumType":
           createEnumType(statement);
@@ -7199,15 +7371,31 @@ export const fromDatabaseSchema = (
           : []),
       ]),
       ...collationList,
-      ...enums.flatMap((statement) => [
-        statement,
-        ...commentStatements(
-          model.enums!.find(
-            (item) => item.name === statement.name && item.identity.schema === statement.schema,
-          )!.comment,
-          () => ({ kind: "TYPE", name: statement.name, schema: statement.schema! }),
-        ),
-      ]),
+      ...enums.flatMap((statement) => {
+        const item = model.enums!.find(
+          (candidate) =>
+            candidate.name === statement.name && candidate.identity.schema === statement.schema,
+        )!;
+        const owner = item.options?.[ownerKey];
+        return [
+          statement,
+          ...(typeof owner === "string"
+            ? [
+                {
+                  _tag: "AlterTypeOwner" as const,
+                  name: statement.name,
+                  role: owner,
+                  schema: statement.schema!,
+                },
+              ]
+            : []),
+          ...commentStatements(item.comment, () => ({
+            kind: "TYPE",
+            name: statement.name,
+            schema: statement.schema!,
+          })),
+        ];
+      }),
       ...earlyTypes.flatMap(typeWithComment),
       ...externals,
       ...lateTypes.flatMap(typeWithComment),

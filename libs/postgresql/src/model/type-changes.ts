@@ -18,8 +18,13 @@ import { renameEnums } from "./enum-renames.ts";
 import type { EnumRenameMaps } from "./enum-renames.ts";
 import { modelUserTypes } from "./enums.ts";
 import { maxNameBytes, nameTooLong, relationIdentity } from "./identity.ts";
-import { multirangeIdentity, subtypeKey } from "./range-types.ts";
-import { ofTypeOf } from "./typed-tables.ts";
+import {
+  multirangeIdentity,
+  rangeOfMultirange,
+  relocatedRange,
+  subtypeKey,
+} from "./range-types.ts";
+import { ofTypeEntry, ofTypeOf } from "./typed-tables.ts";
 import { attributesKey, attributesOf } from "./types.ts";
 
 /** `Structure` with what else can use a type. Externals are those declared so far. */
@@ -56,6 +61,7 @@ export type TypeUser =
       readonly table: string;
     }
   | { readonly attribute: string; readonly kind: "attribute"; readonly type: string }
+  | { readonly function: DatabaseFunction; readonly kind: "externalFunction" }
   | { readonly key: string; readonly kind: "function" }
   | { readonly kind: "range"; readonly type: string }
   | { readonly kind: "typedTable"; readonly table: string };
@@ -118,7 +124,11 @@ export function* typeUsers(state: TypeStructure): Generator<readonly [string, un
     ];
   }
   for (const fn of state.declaredExternalFunctions) {
-    yield [`external function ${label(fn.identity)}`, [fn.signature, fn.definition]];
+    yield [
+      `external function ${label(fn.identity)}`,
+      [fn.signature, fn.definition],
+      { function: fn, kind: "externalFunction" },
+    ];
   }
 }
 
@@ -159,6 +169,7 @@ export const dropTypes = (
   const functions = new Map<string, string>();
   const attributes: { readonly attribute: string; readonly type: string }[] = [];
   const typedTables = new Set<string>();
+  const externals = new Set<DatabaseFunction>();
   for (const key of keys) {
     for (const [user, value, owner] of typeUsers(state)) {
       if (
@@ -182,6 +193,9 @@ export const dropTypes = (
         functions.set(owner.key, label(state.functions.get(owner.key)!.identity));
       } else if (owner?.kind === "typedTable") {
         typedTables.add(owner.table);
+      } else if (owner?.kind === "externalFunction") {
+        // The engine drops the function too, as it does the input and output functions of a base type.
+        externals.add(owner.function);
       } else {
         return {
           code: "DependentObject",
@@ -215,6 +229,11 @@ export const dropTypes = (
     if (refusedRanges !== undefined) {
       return refusedRanges;
     }
+    state.declaredExternalFunctions.splice(
+      0,
+      Infinity,
+      ...state.declaredExternalFunctions.filter((fn) => !externals.has(fn)),
+    );
     for (const { attribute, type } of attributes) {
       const found = state.types.get(type);
       if (found !== undefined) {
@@ -319,12 +338,32 @@ const carry = (state: TypeStructure, renames: EnumRenameMaps) => {
   );
   state.declaredExternalTables.splice(0, Infinity, ...model.externals!.tables!);
   state.declaredExternalFunctions.splice(0, Infinity, ...model.externals!.functions!);
+  // A typed table records its type by name, which is no type reference of the model.
+  for (const [key, table] of state.relations) {
+    const of = ofTypeOf(table);
+    const from = of === undefined ? undefined : tableKey(relationIdentity(of.schema, of.name));
+    const name = from === undefined ? undefined : renames.enums?.get(from);
+    const to = from === undefined ? undefined : renames.moves?.get(from);
+    if (of !== undefined && (name !== undefined || to !== undefined)) {
+      state.relations.set(key, {
+        ...table,
+        options: {
+          ...table.options,
+          ...ofTypeEntry({ name: to?.name ?? name ?? of.name, schema: to?.schema ?? of.schema }),
+        },
+      });
+    }
+  }
 };
 
 /** What already has the type name `identity`: a type, or a relation through its row type. */
 const typeNameHolder = (state: TypeStructure, identity: TableIdentity): string | undefined => {
   const key = tableKey(identity);
-  if (state.enums.has(key) || state.types.has(key)) {
+  if (
+    state.enums.has(key) ||
+    state.types.has(key) ||
+    rangeOfMultirange(state.types.values(), key) !== undefined
+  ) {
     return "a type";
   }
   if (state.externalEnums.some((item) => tableKey(item.identity) === key)) {
@@ -346,22 +385,38 @@ const tooLong = (code: string, what: string, name: string): Refusal => ({
   reason: `${what} ${JSON.stringify(name)} is longer than ${maxNameBytes} bytes`,
 });
 
-/** `ALTER TYPE … RENAME TO`, which every user of the type follows. */
-export const renameType = (
+/**
+ * `ALTER TYPE … RENAME TO` and `SET SCHEMA`, which every user of the type follows: `to` is the
+ * identity the type takes. A range type keeps its multirange type, as PostgreSQL does.
+ */
+export const relocateType = (
   state: TypeStructure,
   identity: TableIdentity,
-  name: string,
+  to: TableIdentity,
 ): Refusal | undefined => {
-  if (nameTooLong(name)) {
-    return tooLong("NameTooLong", "name", name);
+  const moved = tableKey(identity) !== tableKey(to);
+  if (to.schema === identity.schema && nameTooLong(to.name)) {
+    return tooLong("NameTooLong", "name", to.name);
   }
-  const holder = typeNameHolder(state, { ...identity, name });
+  const holder = typeNameHolder(state, to);
   if (holder !== undefined) {
-    return { code: "DuplicateType", reason: `the name is taken by ${holder}` };
+    return to.schema === identity.schema
+      ? { code: "DuplicateType", reason: `the name is taken by ${holder}` }
+      : {
+          code: "DuplicateType",
+          reason: `type ${JSON.stringify(to.name)} already exists in schema ${JSON.stringify(to.schema)}`,
+        };
   }
   const key = tableKey(identity);
-  carry(state, { enums: new Map([[key, name]]) });
-  moveComment(state, "enum", key, tableKey({ ...identity, name }));
+  const range = state.types.get(key);
+  const target = { name: to.name, schema: to.schema! };
+  carry(state, { moves: new Map([[key, target]]) });
+  if (range?.kind === "range") {
+    state.types.set(tableKey(to), relocatedRange(range, to));
+  }
+  if (moved) {
+    moveComment(state, state.types.has(tableKey(to)) ? "type" : "enum", key, tableKey(to));
+  }
   return undefined;
 };
 

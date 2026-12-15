@@ -1182,8 +1182,13 @@ const walk = (
         return true;
       }
       case "AlterTypeAddValue":
+      case "AlterTypeAttributes":
+      case "AlterTypeOwner":
       case "AlterTypeRename":
-      case "AlterTypeRenameValue": {
+      case "AlterTypeRenameAttribute":
+      case "AlterTypeRenameValue":
+      case "AlterTypeSet":
+      case "AlterTypeSetSchema": {
         // Labels are data.
         const { found, namespace } = useType(
           node.children.find((child) => child.kind === "QualifiedName")!,

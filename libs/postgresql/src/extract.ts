@@ -694,8 +694,13 @@ const assignment = (
       case "CreateRangeType":
       case "CreateShellType":
       case "AlterTypeAddValue":
+      case "AlterTypeAttributes":
+      case "AlterTypeOwner":
       case "AlterTypeRename":
+      case "AlterTypeRenameAttribute":
       case "AlterTypeRenameValue":
+      case "AlterTypeSet":
+      case "AlterTypeSetSchema":
       case "DropType":
         return category("2-types");
       case "DeclareExternalExtension":

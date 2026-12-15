@@ -11,7 +11,7 @@ import type { NativeServer } from "./server.ts";
 import { diagnosticsOf, refusalOf } from "./types.ts";
 
 /** The functions of the type `bt`, in the schema `ext` that the replayed document does not manage. */
-const functions = `CREATE FUNCTION ext.bt_in(cstring) RETURNS bt AS 'int4in' LANGUAGE internal IMMUTABLE STRICT;
+export const functions = `CREATE FUNCTION ext.bt_in(cstring) RETURNS bt AS 'int4in' LANGUAGE internal IMMUTABLE STRICT;
 CREATE FUNCTION ext.bt_in3(cstring, oid, integer) RETURNS bt AS 'int4in' LANGUAGE internal IMMUTABLE STRICT;
 CREATE FUNCTION ext.bt_out(bt) RETURNS cstring AS 'int4out' LANGUAGE internal IMMUTABLE STRICT;
 CREATE FUNCTION ext.bt_recv(internal) RETURNS bt AS 'int4recv' LANGUAGE internal IMMUTABLE STRICT;
@@ -23,10 +23,10 @@ CREATE FUNCTION ext.bt_sub(internal) RETURNS internal AS 'array_subscript_handle
 `;
 
 /** What the engine holds before a statement: the schema, the shell type and the functions. */
-const engine = `CREATE SCHEMA ext;\nCREATE TYPE bt;\n${functions}`;
+export const engine = `CREATE SCHEMA ext;\nCREATE TYPE bt;\n${functions}`;
 
 /** What the replayed document declares in their place. */
-const declarations = `CREATE TYPE bt;
+export const declarations = `CREATE TYPE bt;
 DECLARE EXTERNAL FUNCTION ext.bt_in(cstring) RETURNS bt;
 DECLARE EXTERNAL FUNCTION ext.bt_in3(cstring, oid, integer) RETURNS bt;
 DECLARE EXTERNAL FUNCTION ext.bt_out(bt) RETURNS cstring;
@@ -38,7 +38,7 @@ DECLARE EXTERNAL FUNCTION ext.bt_tout(integer) RETURNS cstring;
 DECLARE EXTERNAL FUNCTION ext.bt_sub(internal) RETURNS internal;
 `;
 
-const io = "INPUT = ext.bt_in, OUTPUT = ext.bt_out";
+export const io = "INPUT = ext.bt_in, OUTPUT = ext.bt_out";
 
 /** What PostgreSQL refuses, with the code and the text of the diagnostic that the replay gives. */
 const refusals: readonly {
@@ -271,7 +271,7 @@ const roundTrips: readonly (readonly [string, string])[] = [
   ],
 ];
 
-const strip = (text: string): string => text.replace(/^DECLARE EXTERNAL\b[^;]*;/gim, "");
+export const strip = (text: string): string => text.replace(/^DECLARE EXTERNAL\b[^;]*;/gim, "");
 
 export const baseTypesTests = (native: Native, server: NativeServer): void => {
   for (const { code, contains, replayed, sql, state } of refusals) {

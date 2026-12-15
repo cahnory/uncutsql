@@ -3,6 +3,7 @@ import { Effect } from "effect";
 import { encodeError, make, parseError } from "@uncutsql/codec";
 import type { Codec, EncodeError, ParseError } from "@uncutsql/codec";
 
+import { encodeRole, roleSpec } from "./alter-table.ts";
 import {
   closeParen,
   comma,
@@ -18,6 +19,7 @@ import {
   reader,
   tagged,
   take,
+  takeDropBehavior,
 } from "./create-table/clauses.ts";
 import type { CollationRef, QualifiedName, Reader } from "./create-table/clauses.ts";
 import { rejectAt, tokenStart } from "./expression/members.ts";
@@ -114,9 +116,11 @@ export type CreateType =
   | CreateRangeType
   | CreateShellType;
 
-/** `ALTER TYPE [schema.]name ADD VALUE 'label' [ {BEFORE | AFTER} 'label' ]`. */
+/** `ALTER TYPE [schema.]name ADD VALUE [IF NOT EXISTS] 'label' [ {BEFORE | AFTER} 'label' ]`. */
 export interface AlterTypeAddValue {
   readonly _tag: "AlterTypeAddValue";
+  /** `IF NOT EXISTS`, written: a label the type has already is skipped. */
+  readonly ifNotExists?: true;
   readonly label: string;
   readonly name: string;
   readonly position?: { readonly kind: "AFTER" | "BEFORE"; readonly label: string };
@@ -140,43 +144,120 @@ export interface AlterTypeRenameValue {
   readonly target: string;
 }
 
+/** `ALTER TYPE [schema.]name OWNER TO role`: a folded name or `CURRENT_ROLE` and the like. */
+export interface AlterTypeOwner {
+  readonly _tag: "AlterTypeOwner";
+  readonly name: string;
+  readonly role: string;
+  readonly schema?: string;
+}
+
+/** `ALTER TYPE [schema.]name SET SCHEMA schema`. */
+export interface AlterTypeSetSchema {
+  readonly _tag: "AlterTypeSetSchema";
+  readonly name: string;
+  readonly schema?: string;
+  readonly target: string;
+}
+
+/** `ALTER TYPE [schema.]name RENAME ATTRIBUTE attribute TO new_name [CASCADE | RESTRICT]`. */
+export interface AlterTypeRenameAttribute {
+  readonly _tag: "AlterTypeRenameAttribute";
+  readonly attribute: string;
+  /** `CASCADE`, written. `RESTRICT` is the default, not kept. */
+  readonly cascade?: true;
+  readonly name: string;
+  readonly schema?: string;
+  readonly target: string;
+}
+
+/** One action of `ALTER TYPE … action [, …]`; `cascade` is `CASCADE`, written (`RESTRICT` is the default). */
+export type AlterTypeAction =
+  | {
+      readonly _tag: "AddAttribute";
+      readonly attribute: CompositeAttribute;
+      readonly cascade?: true;
+    }
+  | {
+      readonly _tag: "AlterAttribute";
+      readonly attribute: string;
+      readonly cascade?: true;
+      readonly collation?: string;
+      readonly collationSchema?: string;
+      readonly type: TypeName;
+    }
+  | {
+      readonly _tag: "DropAttribute";
+      readonly attribute: string;
+      readonly cascade?: true;
+      readonly ifExists?: true;
+    };
+
+/** `ALTER TYPE [schema.]name ADD | DROP | ALTER ATTRIBUTE … [, …]`: at least one action, in order. */
+export interface AlterTypeAttributes {
+  readonly _tag: "AlterTypeAttributes";
+  readonly actions: readonly AlterTypeAction[];
+  readonly name: string;
+  readonly schema?: string;
+}
+
+/** The properties of a base type that `ALTER TYPE … SET ( … )` changes; `NONE` removes a function. */
+export interface AlterTypeSet {
+  readonly _tag: "AlterTypeSet";
+  readonly analyze?: QualifiedName | "NONE";
+  readonly name: string;
+  readonly receive?: QualifiedName | "NONE";
+  readonly schema?: string;
+  readonly send?: QualifiedName | "NONE";
+  readonly storage?: string;
+  readonly subscript?: QualifiedName | "NONE";
+  readonly typmodIn?: QualifiedName | "NONE";
+  readonly typmodOut?: QualifiedName | "NONE";
+}
+
 /** The `ALTER TYPE` statements that are read. */
-export type AlterType = AlterTypeAddValue | AlterTypeRename | AlterTypeRenameValue;
+export type AlterType =
+  | AlterTypeAddValue
+  | AlterTypeAttributes
+  | AlterTypeOwner
+  | AlterTypeRename
+  | AlterTypeRenameAttribute
+  | AlterTypeRenameValue
+  | AlterTypeSet
+  | AlterTypeSetSchema;
 
 /** PostgreSQL stores a label as a name: at most this many UTF-8 bytes. */
 const maxLabelBytes = 63;
 
 const words = {
   add: keyword("ADD"),
+  addAttribute: phrase("ADD ATTRIBUTE"),
+  addValue: phrase("ADD VALUE"),
   after: keyword("AFTER"),
   alter: keyword("ALTER"),
+  alterAttribute: phrase("ALTER ATTRIBUTE"),
   as: keyword("AS"),
+  attribute: keyword("ATTRIBUTE"),
   before: keyword("BEFORE"),
   collate: keyword("COLLATE"),
   create: keyword("CREATE"),
+  dropAttribute: phrase("DROP ATTRIBUTE"),
   dropValue: phrase("DROP VALUE"),
   enum: keyword("ENUM"),
+  ifExists: phrase("IF EXISTS"),
   ifNotExists: phrase("IF NOT EXISTS"),
+  none: keyword("NONE"),
+  ownerTo: phrase("OWNER TO"),
   range: keyword("RANGE"),
   rename: keyword("RENAME"),
+  renameAttribute: phrase("RENAME ATTRIBUTE"),
+  set: keyword("SET"),
+  setData: phrase("SET DATA"),
+  setSchema: phrase("SET SCHEMA"),
   to: keyword("TO"),
   type: keyword("TYPE"),
   value: keyword("VALUE"),
 };
-
-const notYet = (what: string): string => `supported syntax (${what} is not supported yet)`;
-
-/** The `ALTER TYPE` actions outside the subset, with their rejections. */
-const rejectedActions: readonly (readonly [Codec<void>, string])[] = [
-  [phrase("SET SCHEMA"), notYet("ALTER TYPE … SET SCHEMA")],
-  [phrase("OWNER TO"), notYet("ALTER TYPE … OWNER TO")],
-  [phrase("RENAME ATTRIBUTE"), notYet("ALTER TYPE … RENAME ATTRIBUTE")],
-  [phrase("ADD ATTRIBUTE"), notYet("ALTER TYPE … ADD ATTRIBUTE")],
-  [phrase("DROP ATTRIBUTE"), notYet("ALTER TYPE … DROP ATTRIBUTE")],
-  [phrase("ALTER ATTRIBUTE"), notYet("ALTER TYPE … ALTER ATTRIBUTE")],
-  [keyword("SET"), notYet("ALTER TYPE … SET (…)")],
-  [words.dropValue, "ADD VALUE (PostgreSQL cannot drop an enum value)"],
-];
 
 const labelTooLong = (label: string): boolean =>
   new TextEncoder().encode(label).length > maxLabelBytes;
@@ -248,6 +329,45 @@ export const encodeEnumDefinition = (
     return `AS ENUM (${written.join(", ")})`;
   });
 
+/** An optional `COLLATE collation`. */
+const readCollate = (
+  names: PostgresNames,
+  state: Reader,
+): Effect.Effect<CollationRef | undefined, ParseError> =>
+  Effect.gen(function* () {
+    return (yield* take(state, words.collate)) === undefined
+      ? undefined
+      : yield* decodeCollationRef(names, state);
+  });
+
+/** `name type [COLLATE collation]`. */
+const readAttribute = (
+  names: PostgresNames,
+  typeName: Codec<TypeName>,
+  state: Reader,
+): Effect.Effect<CompositeAttribute, ParseError> =>
+  Effect.gen(function* () {
+    const name = yield* need(state, names.columnId);
+    const type = yield* need(state, typeName);
+    return { name, type, ...(yield* readCollate(names, state)) };
+  });
+
+const encodeAttribute = (
+  names: PostgresNames,
+  typeName: Codec<TypeName>,
+  attribute: CompositeAttribute,
+): Effect.Effect<string, EncodeError> =>
+  Effect.gen(function* () {
+    const parts = [
+      yield* names.columnId.encode(attribute.name),
+      yield* typeName.encode(attribute.type),
+    ];
+    if (attribute.collation !== undefined) {
+      parts.push(`COLLATE ${yield* encodeCollationRef(names, attribute as CollationRef)}`);
+    }
+    return parts.join(" ");
+  });
+
 /** The attributes of a composite type, in order. */
 const readAttributes = (
   names: PostgresNames,
@@ -260,13 +380,7 @@ const readAttributes = (
       return attributes;
     }
     do {
-      const name = yield* need(state, names.columnId);
-      const type = yield* need(state, typeName);
-      const collation =
-        (yield* take(state, words.collate)) === undefined
-          ? undefined
-          : yield* decodeCollationRef(names, state);
-      attributes.push({ name, type, ...collation });
+      attributes.push(yield* readAttribute(names, typeName, state));
     } while ((yield* take(state, comma)) !== undefined);
     yield* need(state, closeParen);
     return attributes;
@@ -283,14 +397,7 @@ const encodeAttributes = (
     }
     const written: string[] = [];
     for (const attribute of attributes) {
-      const parts = [
-        yield* names.columnId.encode(attribute.name),
-        yield* typeName.encode(attribute.type),
-      ];
-      if (attribute.collation !== undefined) {
-        parts.push(`COLLATE ${yield* encodeCollationRef(names, attribute as CollationRef)}`);
-      }
-      written.push(parts.join(" "));
+      written.push(yield* encodeAttribute(names, typeName, attribute));
     }
     return `AS (${written.join(", ")})`;
   });
@@ -652,14 +759,27 @@ interface TypeName_ {
   readonly schema?: string;
 }
 
-/** `TO name` or `VALUE 'label' TO 'label'`, after `RENAME`. */
+/** `TO name`, `VALUE 'label' TO 'label'` or `ATTRIBUTE a TO b [CASCADE | RESTRICT]`, after `RENAME`. */
 const readRename = (
   names: PostgresNames,
   state: Reader,
   type: TypeName_,
-): Effect.Effect<AlterTypeRename | AlterTypeRenameValue, ParseError> =>
+): Effect.Effect<AlterTypeRename | AlterTypeRenameAttribute | AlterTypeRenameValue, ParseError> =>
   Effect.gen(function* () {
     if ((yield* take(state, words.value)) === undefined) {
+      if ((yield* take(state, words.attribute)) !== undefined) {
+        const attribute = yield* need(state, names.columnId);
+        yield* need(state, words.to);
+        const target = yield* need(state, names.columnId);
+        const behavior = yield* takeDropBehavior(state);
+        return {
+          _tag: "AlterTypeRenameAttribute" as const,
+          attribute,
+          ...behavior,
+          ...type,
+          target,
+        };
+      }
       yield* need(state, words.to);
       const target = yield* need(state, names.columnId);
       return { _tag: "AlterTypeRename" as const, ...type, target };
@@ -670,7 +790,7 @@ const readRename = (
     return { _tag: "AlterTypeRenameValue" as const, label, ...type, target };
   });
 
-/** `ADD VALUE 'label' [ {BEFORE | AFTER} 'label' ]`. */
+/** `ADD VALUE [IF NOT EXISTS] 'label' [ {BEFORE | AFTER} 'label' ]`. */
 const readAddValue = (
   state: Reader,
   type: TypeName_,
@@ -678,12 +798,7 @@ const readAddValue = (
   Effect.gen(function* () {
     yield* need(state, words.add);
     yield* need(state, words.value);
-    if (yield* peek(state, words.ifNotExists)) {
-      return yield* rejectAt(
-        state.cursor,
-        "supported syntax (ALTER TYPE … ADD VALUE IF NOT EXISTS is not supported yet: a schema file declares each label once)",
-      );
-    }
+    const ifNotExists = (yield* take(state, words.ifNotExists)) !== undefined;
     const label = yield* readLabel(state);
     const kind =
       (yield* take(state, words.before)) !== undefined
@@ -694,35 +809,153 @@ const readAddValue = (
     const position = kind === undefined ? undefined : { kind, label: yield* readLabel(state) };
     return {
       _tag: "AlterTypeAddValue" as const,
+      ...(ifNotExists ? { ifNotExists: true as const } : {}),
       label,
       ...type,
       ...(position === undefined ? {} : { position }),
     };
   });
 
-const encodeAction = (names: PostgresNames, value: AlterType): Effect.Effect<string, EncodeError> =>
+/** One action of `ALTER TYPE … action [, …]`. */
+const readAction = (
+  names: PostgresNames,
+  typeName: Codec<TypeName>,
+  state: Reader,
+): Effect.Effect<AlterTypeAction, ParseError> =>
   Effect.gen(function* () {
-    if (value._tag === "AlterTypeRename") {
-      const target = yield* names.columnId.encode(value.target);
-      return `RENAME TO ${target}`;
+    if ((yield* take(state, words.addAttribute)) !== undefined) {
+      const attribute = yield* readAttribute(names, typeName, state);
+      const behavior = yield* takeDropBehavior(state);
+      return { _tag: "AddAttribute" as const, attribute, ...behavior };
     }
-    if (value._tag === "AlterTypeRenameValue") {
-      const label = yield* encodeLabel(value.label);
-      return `RENAME VALUE ${label} TO ${yield* encodeLabel(value.target)}`;
+    if ((yield* take(state, words.dropAttribute)) !== undefined) {
+      const ifExists = (yield* take(state, words.ifExists)) !== undefined;
+      const attribute = yield* need(state, names.columnId);
+      const behavior = yield* takeDropBehavior(state);
+      return {
+        _tag: "DropAttribute" as const,
+        attribute,
+        ...(ifExists ? { ifExists: true as const } : {}),
+        ...behavior,
+      };
     }
-    const text = `ADD VALUE ${yield* encodeLabel(value.label)}`;
-    const { position } = value;
-    if (position === undefined) {
-      return text;
+    yield* need(state, words.alterAttribute);
+    const attribute = yield* need(state, names.columnId);
+    // `SET DATA` is optional; `TYPE` is not.
+    yield* take(state, words.setData);
+    yield* need(state, words.type);
+    const type = yield* need(state, typeName);
+    const collation = yield* readCollate(names, state);
+    const behavior = yield* takeDropBehavior(state);
+    return { _tag: "AlterAttribute" as const, attribute, ...collation, ...behavior, type };
+  });
+
+const encodeAction = (
+  names: PostgresNames,
+  typeName: Codec<TypeName>,
+  action: AlterTypeAction,
+): Effect.Effect<string, EncodeError> =>
+  Effect.gen(function* () {
+    const behavior = action.cascade === true ? " CASCADE" : "";
+    switch (action._tag) {
+      case "AddAttribute":
+        return `ADD ATTRIBUTE ${yield* encodeAttribute(names, typeName, action.attribute)}${behavior}`;
+      case "DropAttribute":
+        return `DROP ATTRIBUTE ${action.ifExists === true ? "IF EXISTS " : ""}${yield* names.columnId.encode(action.attribute)}${behavior}`;
+      case "AlterAttribute": {
+        const collate =
+          action.collation === undefined
+            ? ""
+            : ` COLLATE ${yield* encodeCollationRef(names, action as CollationRef)}`;
+        return `ALTER ATTRIBUTE ${yield* names.columnId.encode(action.attribute)} TYPE ${yield* typeName.encode(action.type)}${collate}${behavior}`;
+      }
+      default:
+        return yield* encodeError("An ALTER TYPE action adds, drops or alters an attribute");
     }
-    if (position.kind !== "BEFORE" && position.kind !== "AFTER") {
-      return yield* encodeError("A label position is BEFORE or AFTER");
+  });
+
+/** What `ALTER TYPE … SET ( … )` changes, by PostgreSQL's name, the AST field and the kind of value. */
+const setProperties = [
+  ["receive", "receive", "name"],
+  ["send", "send", "name"],
+  ["typmod_in", "typmodIn", "name"],
+  ["typmod_out", "typmodOut", "name"],
+  ["analyze", "analyze", "name"],
+  ["subscript", "subscript", "name"],
+  ["storage", "storage", "word"],
+] as const;
+
+type SetOptions = Omit<AlterTypeSet, "_tag" | "name" | "schema">;
+
+/** The properties of `SET ( … )`, after the parenthesis. A repeated one replaces the earlier. */
+const readSetProperties = (
+  names: PostgresNames,
+  state: Reader,
+): Effect.Effect<SetOptions, ParseError> =>
+  Effect.gen(function* () {
+    const found: Record<string, unknown> = {};
+    do {
+      const at = yield* tokenStart(state.cursor);
+      const written = yield* need(state, names.columnLabel);
+      const lower = written.toLowerCase();
+      const option = lower === "analyse" ? "analyze" : lower;
+      const property = setProperties.find(([name]) => name === option);
+      if (property === undefined) {
+        const known = baseProperties.some(([name]) => name === option);
+        return yield* rejectAt(
+          at,
+          `type attribute (type attribute ${JSON.stringify(option)} ${known ? "cannot be changed" : "is not recognized"})`,
+        );
+      }
+      const [, key, kind] = property;
+      const equals = (yield* take(state, operator("="))) !== undefined;
+      if (kind === "word") {
+        if (!equals) {
+          return yield* rejectAt(at, `= (type attribute ${option} requires a parameter)`);
+        }
+        found[key] = (yield* readText(names, state)).toLowerCase();
+      } else if (!equals || (yield* take(state, words.none)) !== undefined) {
+        found[key] = "NONE";
+      } else {
+        const text = yield* take(state, stringValue);
+        found[key] =
+          text === undefined ? yield* decodeQualifiedName(names, state) : { name: text.value };
+      }
+    } while ((yield* take(state, comma)) !== undefined);
+    yield* need(state, closeParen);
+    return found as SetOptions;
+  });
+
+const encodeSetProperties = (
+  names: PostgresNames,
+  value: AlterTypeSet,
+): Effect.Effect<string, EncodeError> =>
+  Effect.gen(function* () {
+    const written: string[] = [];
+    for (const [option, key, kind] of setProperties) {
+      const item: unknown = value[key];
+      if (item === undefined) {
+        continue;
+      }
+      const name = option.toUpperCase();
+      if (kind === "word") {
+        if (typeof item !== "string") {
+          return yield* encodeError(`${name} is a word`);
+        }
+        written.push(`${name} = ${bareWord.test(item) ? item : yield* stringValue.encode(item)}`);
+      } else {
+        written.push(
+          `${name} = ${item === "NONE" ? "NONE" : yield* encodeQualifiedName(names, item as QualifiedName)}`,
+        );
+      }
     }
-    return `${text} ${position.kind} ${yield* encodeLabel(position.label)}`;
+    return written.length === 0
+      ? yield* encodeError("ALTER TYPE … SET needs at least one property")
+      : `SET (${written.join(", ")})`;
   });
 
 /** `ALTER TYPE …`, without its syntax node. */
-const alterTypeStatement = (names: PostgresNames): Codec<AlterType> =>
+const alterTypeStatement = ({ names, typeName }: CreateTypeRules): Codec<AlterType> =>
   make<AlterType>({
     decode: (cursor) =>
       Effect.gen(function* () {
@@ -734,28 +967,80 @@ const alterTypeStatement = (names: PostgresNames): Codec<AlterType> =>
           return yield* Effect.fail(parseError(cursor, "ALTER TYPE"));
         }
         const { name, schema } = yield* decodeQualifiedName(names, state);
-        for (const [form, expected] of rejectedActions) {
-          if (yield* peek(state, form)) {
-            return yield* rejectAt(state.cursor, expected);
-          }
-        }
         const type = { name, ...(schema === undefined ? {} : { schema }) };
-        const value: AlterType =
-          (yield* take(state, words.rename)) === undefined
-            ? yield* readAddValue(state, type)
-            : yield* readRename(names, state, type);
-        return finish(state, value);
+        if (yield* peek(state, words.dropValue)) {
+          return yield* rejectAt(state.cursor, "ADD VALUE (PostgreSQL cannot drop an enum value)");
+        }
+        if ((yield* take(state, words.ownerTo)) !== undefined) {
+          const role = yield* roleSpec(names, state);
+          return finish(state, { _tag: "AlterTypeOwner" as const, ...type, role });
+        }
+        if ((yield* take(state, words.setSchema)) !== undefined) {
+          const target = yield* need(state, names.columnId);
+          return finish(state, { _tag: "AlterTypeSetSchema" as const, ...type, target });
+        }
+        if ((yield* take(state, words.set)) !== undefined) {
+          yield* need(state, openParen);
+          const properties = yield* readSetProperties(names, state);
+          return finish(state, { _tag: "AlterTypeSet" as const, ...properties, ...type });
+        }
+        if ((yield* take(state, words.rename)) !== undefined) {
+          return finish(state, yield* readRename(names, state, type));
+        }
+        if (yield* peek(state, words.addValue)) {
+          return finish(state, yield* readAddValue(state, type));
+        }
+        const actions: AlterTypeAction[] = [];
+        do {
+          actions.push(yield* readAction(names, typeName, state));
+        } while ((yield* take(state, comma)) !== undefined);
+        return finish(state, { _tag: "AlterTypeAttributes" as const, actions, ...type });
       }),
     encode: (value) =>
       Effect.gen(function* () {
         const target = yield* encodeQualifiedName(names, value);
-        return `ALTER TYPE ${target} ${yield* encodeAction(names, value)}`;
+        const head = `ALTER TYPE ${target}`;
+        switch (value._tag) {
+          case "AlterTypeRename":
+            return `${head} RENAME TO ${yield* names.columnId.encode(value.target)}`;
+          case "AlterTypeRenameValue":
+            return `${head} RENAME VALUE ${yield* encodeLabel(value.label)} TO ${yield* encodeLabel(value.target)}`;
+          case "AlterTypeRenameAttribute":
+            return `${head} RENAME ATTRIBUTE ${yield* names.columnId.encode(value.attribute)} TO ${yield* names.columnId.encode(value.target)}${value.cascade === true ? " CASCADE" : ""}`;
+          case "AlterTypeOwner":
+            return `${head} OWNER TO ${yield* encodeRole(names, value.role)}`;
+          case "AlterTypeSetSchema":
+            return `${head} SET SCHEMA ${yield* names.columnId.encode(value.target)}`;
+          case "AlterTypeSet":
+            return `${head} ${yield* encodeSetProperties(names, value)}`;
+          case "AlterTypeAttributes": {
+            if (!Array.isArray(value.actions) || value.actions.length === 0) {
+              return yield* encodeError("ALTER TYPE needs at least one action");
+            }
+            const written = yield* Effect.forEach(value.actions, (action) =>
+              encodeAction(names, typeName, action),
+            );
+            return `${head} ${written.join(", ")}`;
+          }
+          default: {
+            const text = `ADD VALUE ${value.ifNotExists === true ? "IF NOT EXISTS " : ""}${yield* encodeLabel(value.label)}`;
+            const { position } = value;
+            if (position === undefined) {
+              return `${head} ${text}`;
+            }
+            if (position.kind !== "BEFORE" && position.kind !== "AFTER") {
+              return yield* encodeError("A label position is BEFORE or AFTER");
+            }
+            return `${head} ${text} ${position.kind} ${yield* encodeLabel(position.label)}`;
+          }
+        }
       }),
   });
 
 /**
- * Builds `ALTER TYPE … ADD VALUE`, `RENAME TO` and `RENAME VALUE`; the other actions are rejected
- * by name. The syntax node is named after the statement's tag.
+ * Builds `ALTER TYPE`: `ADD VALUE`, `RENAME TO`, `RENAME VALUE`, `OWNER TO`, `SET SCHEMA`,
+ * `RENAME ATTRIBUTE`, the attribute actions and `SET ( … )`. The syntax node is named after the
+ * statement's tag.
  */
-export const alterTypeRule = (names: PostgresNames): Codec<AlterType> =>
-  tagged(alterTypeStatement(names));
+export const alterTypeRule = (rules: CreateTypeRules): Codec<AlterType> =>
+  tagged(alterTypeStatement(rules));

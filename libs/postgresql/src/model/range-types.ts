@@ -28,6 +28,12 @@ export const canonicalKey = "postgresql:canonical";
 export const subtypeDiffKey = "postgresql:subtype-diff";
 export const multirangeKey = "postgresql:multirange";
 
+/**
+ * The key of the name of the constructor functions of a range type, where it is not the type's own:
+ * PostgreSQL does not rename them with the type, nor move them with its schema.
+ */
+export const constructorKey = "postgresql:constructor";
+
 /** A problem of a range type declaration; `code` is the diagnostic code. */
 export interface RangeProblem {
   readonly code: string;
@@ -65,6 +71,34 @@ export const multirangeIdentity = (type: DatabaseType): TableIdentity => {
   return isRecord(written) && typeof written["name"] === "string"
     ? relationIdentity(written["schema"] as string, written["name"])
     : relationIdentity(type.identity.schema, derivedMultirangeName(type.name));
+};
+
+/** The identity of the range constructor functions of a range type. */
+const constructorIdentity = (type: DatabaseType): TableIdentity => {
+  const written: unknown = type.definition[constructorKey];
+  return isRecord(written) && typeof written["name"] === "string"
+    ? relationIdentity(written["schema"] as string, written["name"])
+    : type.identity;
+};
+
+/**
+ * The range type `type` once it is renamed or moved to `to`: its multirange type and its
+ * constructor functions stay where they are, so the model names them unless the new name derives
+ * them.
+ */
+export const relocatedRange = (type: DatabaseType, to: TableIdentity): DatabaseType => {
+  const multirange = multirangeIdentity(type);
+  const constructors = constructorIdentity(type);
+  const { [constructorKey]: _constructor, [multirangeKey]: _multirange, ...rest } = type.definition;
+  const moved = { ...type, definition: rest, identity: to, name: to.name };
+  const pinned: { [key: string]: SchemaValue } = { ...rest };
+  if (tableKey(multirangeIdentity(moved)) !== tableKey(multirange)) {
+    pinned[multirangeKey] = { name: multirange.name, schema: multirange.schema! };
+  }
+  if (tableKey(constructors) !== tableKey(to)) {
+    pinned[constructorKey] = { name: constructors.name, schema: constructors.schema! };
+  }
+  return { ...moved, definition: pinned };
 };
 
 /** The range type whose multirange type is `key`, if any. */
@@ -318,10 +352,11 @@ export const rangeConstructors = (types: Iterable<DatabaseType>): readonly Datab
     }
     const range = rangeDataType(type.identity);
     const multirange = multirangeIdentity(type);
+    const own = constructorIdentity(type);
     const flags: DataType = { name: "text" };
     return [
-      constructor(type.identity, [{ type: subtype }, { type: subtype }], range),
-      constructor(type.identity, [{ type: subtype }, { type: subtype }, { type: flags }], range),
+      constructor(own, [{ type: subtype }, { type: subtype }], range),
+      constructor(own, [{ type: subtype }, { type: subtype }, { type: flags }], range),
       constructor(multirange, [], rangeDataType(multirange)),
       constructor(multirange, [{ type: range }], rangeDataType(multirange)),
       constructor(

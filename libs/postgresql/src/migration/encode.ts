@@ -311,6 +311,7 @@ const encodeOperation = (operation: MigrationOperation): Effect.Effect<string, E
         return `ALTER TYPE ${yield* qualified(operation.type)} RENAME VALUE ${label} TO ${target}`;
       }
       case "AddValue":
+      case "OwnType":
         return yield* grammar.alterType.encode(operation.definition);
       case "CreateTable":
         return yield* grammar.createTable.encode({ ...operation.definition, ifNotExists: false });

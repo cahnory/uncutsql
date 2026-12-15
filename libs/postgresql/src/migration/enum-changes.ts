@@ -42,7 +42,7 @@ export const enumRenames = (
       values.set(key, new Map(labels.map((value) => [value.before, value.after])));
     }
   }
-  return { enums, values };
+  return { enums, moves: new Map(), values };
 };
 
 /** An enum that a migration rebuilds under a new type (ADR 0047 Decision 4). */

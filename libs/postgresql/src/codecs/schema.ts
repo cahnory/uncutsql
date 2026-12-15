@@ -428,7 +428,16 @@ export const postgresqlStatementMembers = (codecs: {
   ALTER_TYPE: {
     codec: codecs.alterType,
     modifiers: [],
-    tags: { AlterTypeAddValue: true, AlterTypeRename: true, AlterTypeRenameValue: true },
+    tags: {
+      AlterTypeAddValue: true,
+      AlterTypeAttributes: true,
+      AlterTypeOwner: true,
+      AlterTypeRename: true,
+      AlterTypeRenameAttribute: true,
+      AlterTypeRenameValue: true,
+      AlterTypeSet: true,
+      AlterTypeSetSchema: true,
+    },
   },
   COLLATION: {
     codec: codecs.createCollation,

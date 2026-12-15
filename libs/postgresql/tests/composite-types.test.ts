@@ -310,14 +310,10 @@ test("DROP TYPE … CASCADE refuses what the model cannot drop with it", () => {
   );
 });
 
-test("ALTER TYPE on a composite type names what it is", () => {
+test("ADD VALUE on a composite type names what it is", () => {
   assert.deepEqual(refusals("CREATE TYPE c AS (a integer); ALTER TYPE c ADD VALUE 'x';"), [
     ["WrongObjectKind", "ALTER TYPE public.c: c is not an enum (it is a composite type)"],
   ]);
-  assert.equal(
-    refusals("CREATE TYPE c AS (a integer); ALTER TYPE c RENAME TO d;")[0]![0],
-    "NotModelledYet",
-  );
 });
 
 test("extraction writes the types to the types part", () => {
