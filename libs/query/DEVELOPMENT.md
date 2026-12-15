@@ -349,10 +349,10 @@ for runs the same way.
   the graph needs their columns, types and nullability from the replayed SQL first, a change of
   the dialects that the other generators would see too. Read only once they come: no key, so no
   `Row | null` by key, no `offset` or `after`, no relation.
-- A unique index as a key (`CREATE UNIQUE INDEX`), and an `onConflict` on a partial one. The
-  semantic keys hold the primary key and the unique constraints only: such an index is neither a
-  key of `onConflict.on` nor one that makes a node `Row | null`. A partial index would also need its
-  predicate written in each target's SQL for `ON CONFLICT (...) WHERE ...`.
+- An `onConflict` on a partial unique index (`CREATE UNIQUE INDEX ... WHERE ...`): it is not a
+  key of the table, so not a key of `onConflict.on`, and its predicate would have to be written in
+  each target's SQL for `ON CONFLICT (...) WHERE ...`. A unique index without `WHERE` on columns
+  is a key like a unique constraint.
 - Several rows of one create with a `select`, or nested rows, in one `INSERT`: no dialect orders a
   multi-row `RETURNING`, so each row is written alone (see Compilation).
 - A node without `select` as a field.

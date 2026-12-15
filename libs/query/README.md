@@ -136,7 +136,8 @@ its dialect's SQL, and a column can differ between dialects (an SQLite `INTEGER`
 ## The schema comes from the SQL
 
 `graphSchemaFromSql(dialect, sql)` replays a schema (or migrations in order) with a dialect and
-returns the graph schema: columns, nullability, defaults, generated columns, keys, and one relation
+returns the graph schema: columns, nullability, defaults, generated columns, keys (the primary
+key, unique constraints, unique indexes without `WHERE`), and one relation
 per side of each foreign key, and the dialect it is replayed by (SQLite or PostgreSQL). The side that holds the key is named by its constraint
 (`CONSTRAINT author FOREIGN KEY (user_id) ...` gives `author`), or by its column without `_id`; the
 other side by the table that holds the key. A table is named by its SQL name, or by its namespace
