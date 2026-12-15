@@ -59,8 +59,9 @@ test("subscripts and slices round-trip, as one node per chain", () => {
       { index: { _tag: "NumericLiteral", value: "2" }, kind: "index" },
     ],
   });
-  // One slice makes the whole chain slices, as PostgreSQL reads it.
-  roundTrip("a[1:2][3]", "a[1:2][3:3]");
+  // One slice makes the whole chain slices: a plain subscript in it reads as [1:n], as in PostgreSQL.
+  roundTrip("a[1:2][3]", "a[1:2][1:3]");
+  roundTrip("m[2][1:2]", "m[1:2][1:2]");
   // A slice of a slice is a different value, so it keeps its parentheses.
   roundTrip("(a[1:2])[3]");
   assert.match(failure("a[1").message, /"\]"/);

@@ -224,6 +224,11 @@ export const lexicalFormsTests = (native: Native, server: NativeServer): void =>
           sql,
         );
       }
+      // A plain subscript in a sliced chain reads as [1:n]: both spellings select the same elements.
+      const { rows: slices } = await client.query<{ a: string; b: string }>(
+        "SELECT ((ARRAY[[1,2],[3,4]])[1:2][2])::text AS a, ((ARRAY[[1,2],[3,4]])[1:2][1:2])::text AS b",
+      );
+      assert.equal(slices[0]?.a, slices[0]?.b);
     }),
   );
 

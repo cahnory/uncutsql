@@ -804,7 +804,11 @@ export const postgresqlExpressionMembers = (
                 ? subscripts.map((item): Subscript =>
                     item.kind === "slice"
                       ? item
-                      : { kind: "slice", lower: item.index, upper: item.index },
+                      : {
+                          kind: "slice",
+                          lower: { _tag: "NumericLiteral", value: "1" },
+                          upper: item.index,
+                        },
                   )
                 : subscripts,
             },
