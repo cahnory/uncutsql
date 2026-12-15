@@ -5,7 +5,9 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
-import { checkMutation, checkQuery, connect, sqliteExecutor } from "../src/index.ts";
+import { Effect } from "effect";
+
+import { checkMutation, checkQuery, connect, runQuery, sqliteExecutor } from "../src/index.ts";
 import type { GraphMutation, GraphQuery } from "../src/index.ts";
 import { graphOf, sqliteSql } from "./fixtures.ts";
 import { locks } from "./locks.ts";
@@ -19,6 +21,22 @@ test("reads and writes the graph on SQLite", async () => {
   database.exec(sqliteSql);
   database.exec(seedSql);
   await scenario(sqliteExecutor(database), graphOf("sqlite", sqliteSql));
+});
+
+test("a param slot the run cannot bind is refused, never bound as NULL", async () => {
+  const database = new DatabaseSync(":memory:");
+  database.exec(sqliteSql);
+  database.exec(seedSql);
+  const checked = checkQuery(graphOf("sqlite", sqliteSql), {
+    users: { from: "users", select: { id: "id" }, where: { eq: ["id", { param: "id" }] } },
+  });
+  // A checker and a compiler out of step: the statement reads a param its definition lacks.
+  const drifted = { ...checked, params: new Map() };
+  const error = await Effect.runPromise(
+    Effect.flip(runQuery(sqliteExecutor(database), drifted, {})),
+  );
+  assert.equal(error._tag, "GraphExecutionError");
+  assert.match(error.message, /param 'id', which its definition does not have/);
 });
 
 test("gives the results PostgreSQL gives (SQLite)", async () => {

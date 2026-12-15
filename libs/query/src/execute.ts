@@ -817,15 +817,49 @@ interface Execution<C extends Checked = Checked> {
   readonly params: Readonly<Record<string, unknown>>;
 }
 
+/**
+ * Why a statement's param slot cannot be bound, if it cannot: the checker did not type it, or the
+ * run was not given it. The params were checked against their types before the run, so either is a
+ * bug of the compiler or the executor, refused rather than bound as NULL.
+ */
+const unbound = (
+  slots: readonly Slot[],
+  params: Readonly<Record<string, unknown>>,
+  types: ReadonlyMap<string, ParamType>,
+): string | undefined => {
+  for (const slot of slots) {
+    if (slot.kind !== "param") {
+      continue;
+    }
+    if (!types.has(slot.name)) {
+      return `the statement reads param '${slot.name}', which its definition does not have`;
+    }
+    if (!Object.hasOwn(params, slot.name)) {
+      return `the statement reads param '${slot.name}', which its run was not given`;
+    }
+  }
+  return undefined;
+};
+
 const runStatement = (
   { checked, executor, params }: Execution,
   statement: Statement & { readonly name?: string },
-) =>
-  executor.all(
-    statement.sql,
-    bind(executor.dialect, statement.slots, params, checked.params),
-    statement.name === undefined ? undefined : { name: statement.name },
-  );
+) => {
+  const problem = unbound(statement.slots, params, checked.params);
+  return problem === undefined
+    ? executor.all(
+        statement.sql,
+        bind(executor.dialect, statement.slots, params, checked.params),
+        statement.name === undefined ? undefined : { name: statement.name },
+      )
+    : Effect.fail(
+        new GraphExecutionError({
+          cause: undefined,
+          message: `uncutsql bug: ${problem}`,
+          sql: statement.sql,
+        }),
+      );
+};
 
 /**
  * The name of a definition's statement: a hash of its text (FNV-1a, two seeds), so one text has
