@@ -779,9 +779,18 @@ export class Checker {
     if (isIn(arithmetics, fn)) {
       // A division by zero gives NULL: a divisor other than a literal may be zero.
       const byZero = fn === "div" && args.slice(1).some((arg) => !isNonZero(arg));
+      const real = this.anyReal(args, scope, trail);
+      // An integer result is as wide as its widest operand: it travels as text, never rounded.
+      const wide =
+        !real &&
+        args.some((arg) => {
+          const result = this.typeOf(arg, scope, trail);
+          return result.kind === "value" && result.type.wide === true;
+        });
       return single({
         nullable: byZero || this.anyNull(args, scope, trail),
-        ...(this.anyReal(args, scope, trail) ? { real: true } : {}),
+        ...(real ? { real: true } : {}),
+        ...(wide ? { wide: true } : {}),
         scalar: "number",
       });
     }

@@ -209,7 +209,10 @@ db.mutation({
 ```
 
 The row of a `one` relation whose key the row holds must come back, or the foreign key would have
-nothing to take: its `onConflict` is a `set`, without `where`.
+nothing to take: its `onConflict` is a `set`, without `where`. That `set` is a real `UPDATE`, even
+when it writes the same values: the row's update triggers run (a trigger that maintains an
+`updated_at` moves it), and PostgreSQL writes a new version of the row and locks it until the
+transaction ends. `DO NOTHING` would leave the row alone, but gives no row back.
 
 With a `select`, an update or a delete whose `where` fixes a key (`eq` on each of its columns, as
 the update above) gives that row, or `null` when none matched; any other gives a list.
@@ -284,7 +287,8 @@ An executor is one connection (`sqliteExecutor`, `postgresqlExecutor` with a cli
 outside its transaction waits for it to end, so they never read its writes before the commit.
 `postgresqlPoolExecutor(pool)` takes a `pg` pool instead. Each transaction holds a client of its
 own until it ends, and what runs outside it runs beside it on other clients. `graphExecutor(dialect,
-statement)` adapts any other driver as one connection.
+statement)` adapts any other driver as one connection; it must return integers exactly (a bigint, or
+a string, beyond 2^53), as `sqliteExecutor` and `pg` do.
 
 A node locks the rows it reads until the transaction ends:
 

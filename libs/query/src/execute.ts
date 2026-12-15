@@ -243,16 +243,39 @@ export const graphExecutor = <D extends SqlDialect>(
   );
 };
 
-/** A `node:sqlite` `DatabaseSync`, or anything with the same `prepare(sql).all(...)`. */
+/** A `node:sqlite` `DatabaseSync`, or anything with the same `prepare(sql)`. */
 export interface SqliteConnection {
-  readonly prepare: (sql: string) => { readonly all: (...params: never[]) => unknown[] };
+  readonly prepare: (sql: string) => {
+    readonly all: (...params: never[]) => unknown[];
+    readonly setReadBigInts: (enabled: boolean) => void;
+  };
 }
 
+/** An integer a number holds exactly becomes a number; one beyond 2^53 stays a bigint. */
+const exactInteger = (value: unknown): unknown =>
+  typeof value === "bigint" &&
+  value >= BigInt(Number.MIN_SAFE_INTEGER) &&
+  value <= BigInt(Number.MAX_SAFE_INTEGER)
+    ? Number(value)
+    : value;
+
+/**
+ * Integers are read as bigints, then as numbers when they fit: a key beyond 2^53 that a create
+ * returns fills the foreign keys of its nested rows exactly, where a number would round it.
+ */
 export const sqliteExecutor = (connection: SqliteConnection): GraphExecutor<"sqlite"> =>
   graphExecutor("sqlite", (sql, params) =>
     Effect.try({
       catch: executionError(sql),
-      try: () => connection.prepare(sql).all(...(params as never[])) as Row[],
+      try: () => {
+        const statement = connection.prepare(sql);
+        statement.setReadBigInts(true);
+        return (statement.all(...(params as never[])) as Row[]).map((row) =>
+          Object.fromEntries(
+            Object.entries(row).map(([name, value]) => [name, exactInteger(value)]),
+          ),
+        );
+      },
     }),
   );
 

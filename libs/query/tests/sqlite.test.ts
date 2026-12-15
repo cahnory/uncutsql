@@ -1,10 +1,12 @@
+import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
-import { sqliteExecutor } from "../src/index.ts";
+import { checkMutation, checkQuery, connect, sqliteExecutor } from "../src/index.ts";
+import type { GraphMutation, GraphQuery } from "../src/index.ts";
 import { graphOf, sqliteSql } from "./fixtures.ts";
 import { locks } from "./locks.ts";
 import { portability, portabilitySeed, portabilitySql } from "./portability.ts";
@@ -57,4 +59,47 @@ test("locks on SQLite: the database's write lock, between two connections", asyn
     b.close();
     rmSync(directory, { force: true, recursive: true });
   }
+});
+
+test("keys beyond 2^53 are written and read exactly, or refused, never rounded", async () => {
+  const database = new DatabaseSync(":memory:");
+  database.exec(sqliteSql);
+  database.exec(seedSql);
+  // The next post gets 2^53 + 1, which a number rounds to 2^53.
+  database.exec(`INSERT INTO posts (id, user_id, content) VALUES (9007199254740992, 1, 'edge')`);
+  const schema = graphOf("sqlite", sqliteSql);
+  const app = connect({ targets: ["sqlite"] }, sqliteExecutor(database));
+  const create: GraphMutation<unknown, Record<string, never>> = {
+    checked: checkMutation(schema, {
+      create: "posts",
+      values: {
+        comments: [{ message: { value: "on the wide post" }, user_id: "../user_id" }],
+        content: { value: "wide" },
+        user_id: { value: 1 },
+      },
+    }),
+    kind: "mutation",
+  };
+  await app.run(create);
+  const [row] = database
+    .prepare(
+      `SELECT CAST(post_id AS TEXT) AS post FROM comments WHERE message = 'on the wide post'`,
+    )
+    .all();
+  assert.deepEqual({ ...row }, { post: "9007199254740993" });
+
+  // id + 1 beyond 2^53 does not fit a number: refused, where its JSON number would be rounded.
+  const next: GraphQuery<unknown, Record<string, never>> = {
+    checked: checkQuery(schema, {
+      p: {
+        from: "posts",
+        select: { next: { add: ["id", 1] } },
+        where: { eq: ["content", { value: "edge" }] },
+      },
+    }),
+    kind: "query",
+  };
+  const result = await app.safeRun(next);
+  assert.equal(result.success, false);
+  assert.equal(result.success ? undefined : result.error._tag, "GraphDecodeError");
 });
