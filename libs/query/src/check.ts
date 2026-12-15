@@ -242,6 +242,9 @@ const isReal = (result: Result): boolean => result.kind === "value" && result.ty
 
 /** A lock holds the rows a query reads back: a node only counted or tested gives none. */
 const NODE_LOCK = "lock takes the rows of a node selected as a field, not of one counted or tested";
+/** onMissing fails the whole run: a missing row inside a row's fields would fail all the others. */
+const NODE_ON_MISSING =
+  "onMissing takes a node selected at the query's root, not one inside a row, counted or tested";
 
 const boolean = (nullable: boolean): Value => single({ nullable, scalar: "boolean" });
 const fail = (message: string, hint?: Fail["hint"]): Fail =>
@@ -645,7 +648,13 @@ export class Checker {
     return {
       kind: "rows",
       many,
-      nullable: many ? false : node.where !== undefined ? true : result.nullable,
+      // `onMissing: "fail"` fails the run rather than give no row.
+      nullable:
+        many || node.onMissing !== undefined
+          ? false
+          : node.where !== undefined
+            ? true
+            : result.nullable,
       scope: {
         id,
         parent: scope,
@@ -1048,6 +1057,12 @@ export class Checker {
     }
     if (node.lock !== undefined && expectation !== "field") {
       this.issue([...at, "lock"], NODE_LOCK);
+    }
+    if (
+      node.onMissing !== undefined &&
+      (expectation !== "field" || scope.table !== null || scope.parent !== null)
+    ) {
+      this.issue([...at, "onMissing"], NODE_ON_MISSING);
     }
     const nodeTrail = trail.includes(id) ? trail : [...trail, id];
     if (

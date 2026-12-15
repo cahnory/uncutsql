@@ -88,6 +88,21 @@ read instead of coming back wrong.
 Aggregates: `count`, `countDistinct`, `sum`, `avg` (an approximate `number`), `min`, `max`,
 `exists`.
 
+`onMissing: "fail"` on a node of the query's root fails the run with a `GraphMissingError` when the
+node has no row: the row is then never `null`, the list never empty. Inside a row's fields, a missing
+row would fail all the others: the node is refused there.
+
+```ts
+db.query({
+  user: {
+    from: "users",
+    where: { eq: ["id", { param: "id" }] },
+    select: { id: "id", email: "email" },
+    onMissing: "fail",
+  },
+}); // { user: { id: number; email: string } }
+```
+
 ### Pages
 
 A page can start after the last row read instead of an `offset`: `after` takes its sort keys, one
@@ -220,6 +235,19 @@ With a `select`, an update or a delete whose `where` fixes a key (`eq` on each o
 that row, or `null` when none matched; any other gives a list. Without `select`, a mutation gives
 the number of rows written.
 
+`onMissing: "fail"` on an update or a delete fails the run with a `GraphMissingError` when no row
+matched, and rolls back the transaction it runs in: the row is then never `null`.
+
+```ts
+db.mutation({
+  update: "posts",
+  where: { eq: ["id", { param: "id" }] },
+  set: { likes: { add: ["likes", 1] } },
+  select: { likes: "likes" },
+  onMissing: "fail",
+}); // { likes: number }
+```
+
 A `select` that reads only the written row's columns comes back with the write (`RETURNING`); any
 other reads the rows back after it, in one statement. A list created without `select` or nested
 rows is written several rows per `INSERT`. With a `select`, so is a list whose rows give their key
@@ -231,7 +259,7 @@ Otherwise, one row per `INSERT`, so that the result follows `values`.
 A definition is a value, bound to no connection: check it and compile it without a database.
 `connect(db, executor)` binds a database to an executor. `await app.run(definition, params)`
 resolves with the result, and a failure rejects with the library's error: `GraphCheckError`,
-`GraphParamError`, `GraphExecutionError`, `GraphDecodeError`. `app.safeRun(definition, params)`
+`GraphParamError`, `GraphExecutionError`, `GraphDecodeError`, `GraphMissingError`. `app.safeRun(definition, params)`
 resolves with either instead, like Zod's `safeParse`, with the error typed:
 
 ```ts
@@ -239,11 +267,14 @@ const result = await app.safeRun(feed, { minLikes: 10, skip: 0 });
 if (result.success) {
   result.data; // the result of the query
 } else {
-  result.error._tag; // "GraphCheckError" | "GraphParamError" | "GraphExecutionError" | "GraphDecodeError"
+  result.error._tag; // "GraphCheckError" | "GraphParamError" | "GraphExecutionError" | "GraphDecodeError" | "GraphMissingError"
 }
 ```
 
 An unexpected failure, a defect of the driver or of the library, still rejects.
+
+A `GraphMissingError` (`onMissing: "fail"`) names the `table` no row was found in and, for a query,
+the `path` of the node. It does not hold the values searched for: they would end up in the logs.
 
 A statement the database refuses by a constraint gives a `GraphExecutionError` whose `violation`
 says which, as far as the database tells it: `{ kind: "unique", table: "users", columns: ["email"] }`.

@@ -2,6 +2,33 @@
 // The types give the same messages at the same places (see types.test.ts).
 export const queryCases: readonly (readonly [unknown, readonly (readonly [string, string])[]])[] = [
   [
+    { u: { from: "users", onMissing: "skip", select: { id: "id" } } },
+    [["u.onMissing", '✗ onMissing is "fail"']],
+  ],
+  [
+    {
+      p: {
+        from: "posts",
+        select: { author: { from: "author", onMissing: "fail", select: { id: "id" } } },
+      },
+    },
+    [
+      [
+        "p.select.author.onMissing",
+        "✗ onMissing takes a node selected at the query's root, not one inside a row, counted or tested",
+      ],
+    ],
+  ],
+  [
+    { n: { count: { from: "users", onMissing: "fail" } } },
+    [
+      [
+        "n.count.onMissing",
+        "✗ onMissing takes a node selected at the query's root, not one inside a row, counted or tested",
+      ],
+    ],
+  ],
+  [
     { p: { from: "posts", select: { x: "../nope" } } },
     [
       [
@@ -233,7 +260,7 @@ export const queryCases: readonly (readonly [unknown, readonly (readonly [string
     [
       [
         "p.order",
-        "✗ a node holds from, select, where, groupBy, having, orderBy, after, limit, offset, lock and onLocked, not 'order'",
+        "✗ a node holds from, select, where, groupBy, having, orderBy, after, limit, offset, lock, onLocked and onMissing, not 'order'",
       ],
     ],
   ],
@@ -548,6 +575,23 @@ export const mutationCases: readonly (readonly [
   unknown,
   readonly (readonly [string, string])[],
 ])[] = [
+  [
+    {
+      create: "users",
+      onMissing: "fail",
+      values: { email: { value: "e" }, first_name: { value: "f" } },
+    },
+    [["onMissing", "✗ create takes values, onConflict and select, not 'onMissing'"]],
+  ],
+  [{ delete: "posts", onMissing: "skip", where: true }, [["onMissing", '✗ onMissing is "fail"']]],
+  [
+    { limit: 1, set: { likes: 1 }, update: "posts", where: true },
+    [["limit", "✗ update takes set, where, select and onMissing, not 'limit'"]],
+  ],
+  [
+    { delete: "posts", limit: 1, where: true },
+    [["limit", "✗ delete takes where, select and onMissing, not 'limit'"]],
+  ],
   [
     { set: { likes: 1 }, update: "posts" },
     [

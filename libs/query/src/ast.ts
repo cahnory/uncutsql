@@ -70,6 +70,10 @@ export interface Lock {
   readonly strength: (typeof lockStrengths)[number];
 }
 
+/** What a node of the root or an update or a delete does when no row matches. */
+export const onMissings = ["fail"] as const;
+export type OnMissing = (typeof onMissings)[number];
+
 export interface NodeExpr {
   /**
    * The sort keys of the last row read, one per `orderBy` item: the node's rows are those after it
@@ -89,6 +93,11 @@ export interface NodeExpr {
   /** Only on a node selected as a field, run in a transaction. */
   readonly lock?: Lock;
   readonly offset?: Bound;
+  /**
+   * What a node of the query's root does when it has no row: `fail` fails the run
+   * (`GraphMissingError`), and its result is not `null` (one row) or is never empty (a list).
+   */
+  readonly onMissing?: OnMissing;
   readonly orderBy?: readonly OrderItem[];
   /** Null when the node has no `select`: its rows are only counted or walked through. */
   readonly select: Readonly<Record<string, Expr>> | null;
@@ -143,6 +152,8 @@ export interface Update {
    */
   readonly children: Readonly<Record<string, Nested>>;
   readonly kind: "update";
+  /** `fail`: the run fails when no row matches (`GraphMissingError`). */
+  readonly onMissing?: OnMissing;
   readonly select?: Readonly<Record<string, Expr>>;
   /** The columns written. */
   readonly set: Readonly<Record<string, Expr>>;
@@ -153,6 +164,8 @@ export interface Update {
 
 export interface Delete {
   readonly kind: "delete";
+  /** `fail`: the run fails when no row matches (`GraphMissingError`). */
+  readonly onMissing?: OnMissing;
   readonly select?: Readonly<Record<string, Expr>>;
   readonly table: string;
   readonly where?: Expr;

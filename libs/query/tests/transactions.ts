@@ -41,6 +41,23 @@ export const transactions = async (
   assert.ok(Exit.isFailure(failed));
   assert.deepEqual(await Effect.runPromise(read), [80, 3]);
 
+  // Rolled back when an update with onMissing: "fail" finds no row: the writes before it too.
+  const setOrFail = checkMutation(schema, {
+    onMissing: "fail",
+    set: { likes: { param: "likes" } },
+    update: "posts",
+    where: { eq: ["id", { param: "id" }] },
+  });
+  assert.deepEqual(setOrFail.issues, []);
+  const missing = await runExit(
+    executor.transaction(
+      Effect.andThen(set(1, 1), runMutation(executor, setOrFail, { id: 999, likes: 2 })),
+    ),
+  );
+  assert.ok(Exit.isFailure(missing));
+  assert.equal((Cause.squash(missing.cause) as { _tag: string })._tag, "GraphMissingError");
+  assert.deepEqual(await Effect.runPromise(read), [80, 3]);
+
   // Rolled back when it is interrupted.
   assert.ok(
     Exit.isFailure(

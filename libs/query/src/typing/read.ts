@@ -602,9 +602,12 @@ type PlainScope<X extends { from: string }, S extends Scope, Id extends string> 
           ManyOf<X, M, S["db"], Inner["table"]>,
           ManyOf<X, M, S["db"], Inner["table"]> extends true
             ? false
-            : X extends { where: unknown }
-              ? true
-              : N
+            : // `onMissing: "fail"` fails the run rather than give no row.
+              X extends { onMissing: "fail" }
+              ? false
+              : X extends { where: unknown }
+                ? true
+                : N
         >
       : R extends Fail<infer Message, infer H>
         ? Fail<Message, H>
@@ -1142,11 +1145,13 @@ type ValidateNode<
                                       : ValidateLock<D[K & keyof D], E>
                                     : K extends "onLocked"
                                       ? ValidateOnLocked<D>
-                                      : K extends "after"
-                                        ? D extends { groupBy: unknown }
-                                          ? ValidateGroupedAfter<D, Inner>
-                                          : ValidateAfter<D, Inner>
-                                        : `✗ a node holds from, select, where, groupBy, having, orderBy, after, limit, offset, lock and onLocked, not '${K & string}'`
+                                      : K extends "onMissing"
+                                        ? ValidateOnMissing<D[K & keyof D], E, S>
+                                        : K extends "after"
+                                          ? D extends { groupBy: unknown }
+                                            ? ValidateGroupedAfter<D, Inner>
+                                            : ValidateAfter<D, Inner>
+                                          : `✗ a node holds from, select, where, groupBy, having, orderBy, after, limit, offset, lock, onLocked and onMissing, not '${K & string}'`
                 >;
               }
           : {
@@ -1205,6 +1210,13 @@ type ValidateOnLocked<X> = X extends { onLocked: infer W }
       : "✗ onLocked needs a lock"
     : '✗ onLocked is "wait", "skip" or "fail"'
   : never;
+
+// onMissing fails the whole run: a missing row inside a row's fields would fail all the others.
+type ValidateOnMissing<W, E extends Expectation, S extends Scope> = W extends "fail"
+  ? [E, S["table"], S["parent"]] extends ["field", null, null]
+    ? W
+    : "✗ onMissing takes a node selected at the query's root, not one inside a row, counted or tested"
+  : '✗ onMissing is "fail"';
 
 type ValidateBound<B, K extends string> = B extends number | { param: string }
   ? B
@@ -1337,6 +1349,7 @@ type NodeHints = {
   lock?: unknown;
   offset?: unknown;
   onLocked?: unknown;
+  onMissing?: unknown;
   orderBy?: unknown;
   select?: unknown;
   where?: unknown;

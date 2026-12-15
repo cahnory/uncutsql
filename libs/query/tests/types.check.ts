@@ -303,6 +303,52 @@ const removeOne = db.mutation({
 });
 assertType<Equal<ResultOf<typeof removeOne>, { id: number } | null>>();
 
+// onMissing: "fail" fails the run when no row matches: the row is never null.
+const likeOrFail = db.mutation({
+  onMissing: "fail",
+  select: { likes: "likes" },
+  set: { likes: { add: ["likes", 1] } },
+  update: "posts",
+  where: { eq: ["id", { param: "postId" }] },
+});
+assertType<Equal<ResultOf<typeof likeOrFail>, { likes: number }>>();
+const removeOrFail = db.mutation({
+  delete: "comments",
+  onMissing: "fail",
+  select: { id: "id" },
+  where: { eq: ["id", { param: "id" }] },
+});
+assertType<Equal<ResultOf<typeof removeOrFail>, { id: number }>>();
+// A list stays a list (never empty), a count a count.
+const likeSomeOrFail = db.mutation({
+  onMissing: "fail",
+  select: { likes: "likes" },
+  set: { likes: { add: ["likes", 1] } },
+  update: "posts",
+  where: { gt: ["likes", { param: "min" }] },
+});
+assertType<Equal<ResultOf<typeof likeSomeOrFail>, { likes: number }[]>>();
+const removeCountOrFail = db.mutation({
+  delete: "comments",
+  onMissing: "fail",
+  where: { eq: ["id", { param: "id" }] },
+});
+assertType<Equal<ResultOf<typeof removeCountOrFail>, number>>();
+// On a node of the query's root: the row is never null.
+const userOrFail = db.query({
+  user: {
+    from: "users",
+    onMissing: "fail",
+    select: { id: "id" },
+    where: { eq: ["id", { param: "id" }] },
+  },
+});
+assertType<Equal<ResultOf<typeof userOrFail>, { user: { id: number } }>>();
+const usersOrFail = db.query({
+  users: { from: "users", onMissing: "fail", select: { id: "id" } },
+});
+assertType<Equal<ResultOf<typeof usersOrFail>, { users: { id: number }[] }>>();
+
 // A table without a key: the select reads the written row's columns, which RETURNING gives.
 const catalog = database(catalogSchema);
 const logged = catalog.mutation({
@@ -565,7 +611,11 @@ if (safe.success) {
   assertType<
     Equal<
       typeof safe.error._tag,
-      "GraphCheckError" | "GraphDecodeError" | "GraphExecutionError" | "GraphParamError"
+      | "GraphCheckError"
+      | "GraphDecodeError"
+      | "GraphExecutionError"
+      | "GraphMissingError"
+      | "GraphParamError"
     >
   >();
 }

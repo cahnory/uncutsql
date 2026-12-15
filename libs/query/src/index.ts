@@ -22,6 +22,7 @@ export {
   GraphDecodeError,
   GraphExecutionError,
   graphExecutor,
+  GraphMissingError,
   GraphParamError,
   postgresqlExecutor,
   postgresqlPoolExecutor,

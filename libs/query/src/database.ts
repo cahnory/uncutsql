@@ -12,6 +12,7 @@ import type {
   GraphDecodeError,
   GraphExecutionError,
   GraphExecutor,
+  GraphMissingError,
   GraphParamError,
 } from "./execute.ts";
 import type { GraphSchema, SqlDialect } from "./schema.ts";
@@ -178,6 +179,7 @@ interface SugarNode {
   readonly lock?: "keyShare" | "noKeyUpdate" | "share" | "update" | (string & {}) | undefined;
   readonly offset?: SugarValue | undefined;
   readonly onLocked?: "fail" | "skip" | "wait" | (string & {}) | undefined;
+  readonly onMissing?: "fail" | (string & {}) | undefined;
   readonly orderBy?: readonly SugarOrder[] | SugarOrder | SugarScalar | undefined;
   readonly [key: string]: SugarValue | undefined;
   readonly select?: SugarFields | undefined;
@@ -206,10 +208,12 @@ type SugarMutation =
     }
   | {
       readonly delete: string;
+      readonly onMissing?: "fail" | (string & {}) | undefined;
       readonly select?: SugarFields | undefined;
       readonly where?: SugarBoolean | undefined;
     }
   | {
+      readonly onMissing?: "fail" | (string & {}) | undefined;
       readonly select?: SugarFields | undefined;
       // A list: the rows created through a `many` relation.
       readonly set: { readonly [key: string]: SugarBoolean | SugarOperand | readonly unknown[] };
@@ -295,7 +299,12 @@ export type ParamsArgument<P> = keyof P extends never
 
 export type Definition = GraphMutation<unknown, unknown> | GraphQuery<unknown, unknown>;
 
-export type RunError = GraphCheckError | GraphDecodeError | GraphExecutionError | GraphParamError;
+export type RunError =
+  | GraphCheckError
+  | GraphDecodeError
+  | GraphExecutionError
+  | GraphMissingError
+  | GraphParamError;
 
 /** Runs a query, or a mutation in one transaction, on an executor of a dialect it targets. */
 export const run = <D extends Definition>(

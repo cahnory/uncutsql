@@ -29,6 +29,18 @@ export class GraphDecodeError extends Data.TaggedError("GraphDecodeError")<{
   readonly path: string;
 }> {}
 
+/**
+ * A node of the query's root, an update or a delete with `onMissing: "fail"` found no row. In a
+ * transaction, the transaction is rolled back with it.
+ */
+export class GraphMissingError extends Data.TaggedError("GraphMissingError")<{
+  readonly message: string;
+  /** The field of the query's root that has no row; empty for a mutation. */
+  readonly path: string;
+  /** The table no row was found in, by its name in the schema. */
+  readonly table: string;
+}> {}
+
 /** The database refused a statement. */
 /**
  * A constraint the database refused a write by, as far as it says: SQLite names the table and the
@@ -916,7 +928,7 @@ export const runQuery = (
   params: Readonly<Record<string, unknown>>,
 ): Effect.Effect<
   unknown,
-  GraphCheckError | GraphDecodeError | GraphExecutionError | GraphParamError
+  GraphCheckError | GraphDecodeError | GraphExecutionError | GraphMissingError | GraphParamError
 > =>
   Effect.gen(function* () {
     yield* prepare(executor, checked, params);
@@ -931,15 +943,44 @@ export const runQuery = (
     }
     const rows = yield* runStatement({ checked, executor, params }, statement);
     const root = statement.rows === undefined ? undefined : shapes[statement.rows];
-    if (statement.rows === undefined || root?.kind !== "object") {
-      return yield* decoded((problems) => decodeObject(rows[0]?.["result"], shapes, problems));
-    }
     const alias = statement.rows;
-    return yield* decoded((problems) => ({
-      [alias]: rows.map((row, index) =>
-        decodeRow(executor.dialect, row, root.fields, problems, `${alias}.${index}.`),
-      ),
-    }));
+    const result =
+      alias === undefined || root?.kind !== "object"
+        ? yield* decoded((problems) => decodeObject(rows[0]?.["result"], shapes, problems))
+        : yield* decoded((problems) => ({
+            [alias]: rows.map((row, index) =>
+              decodeRow(executor.dialect, row, root.fields, problems, `${alias}.${index}.`),
+            ),
+          }));
+    const missing = missingOf(checked, result);
+    return missing === undefined ? result : yield* Effect.fail(missing);
+  });
+
+/** The first node of the query's root with `onMissing: "fail"` that gave no row, as an error. */
+const missingOf = (checked: CheckedQuery, result: unknown): GraphMissingError | undefined => {
+  const fields = result as Readonly<Record<string, unknown>>;
+  for (const [alias, expr] of Object.entries(checked.query)) {
+    const value = fields[alias];
+    if (
+      expr.kind !== "node" ||
+      expr.onMissing !== "fail" ||
+      (value !== null && !(Array.isArray(value) && value.length === 0))
+    ) {
+      continue;
+    }
+    const checker = new Checker(checked.schema);
+    const rows = checker.nodeScope(expr, checker.queryScope(checked.query), alias, []);
+    const table = (rows.kind === "rows" ? rows.scope.table : null) ?? expr.from;
+    return missingError(table, alias);
+  }
+  return undefined;
+};
+
+const missingError = (table: string, path: string) =>
+  new GraphMissingError({
+    message: `no row of '${table}'${path === "" ? "" : ` for '${path}'`} (onMissing: "fail")`,
+    path,
+    table,
   });
 
 /** A row's key as one text, to find it again among the rows read back. */
@@ -1005,7 +1046,7 @@ export const runMutation = (
   params: Readonly<Record<string, unknown>>,
 ): Effect.Effect<
   unknown,
-  GraphCheckError | GraphDecodeError | GraphExecutionError | GraphParamError
+  GraphCheckError | GraphDecodeError | GraphExecutionError | GraphMissingError | GraphParamError
 > =>
   Effect.gen(function* () {
     yield* prepare(executor, checked, params);
@@ -1034,6 +1075,9 @@ export const runMutation = (
         return read.filter((row) => row !== null);
       }
       const written = yield* write(execution, mutation, direct);
+      if (mutation.kind !== "create" && mutation.onMissing === "fail" && written.count === 0) {
+        return yield* Effect.fail(missingError(mutation.table, ""));
+      }
       if (mutation.select === undefined) {
         return written.count;
       }

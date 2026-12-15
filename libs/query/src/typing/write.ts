@@ -417,7 +417,11 @@ type VerbKey<
         ? WritesNoColumn<V, Tables<DB>[TName]> extends true
           ? "✗ an update writes at least one column"
           : ValidateUpdateSet<DB, V, TName, RowScope<DB, TName, null, "set">>
-        : `✗ ${Verb} takes ${Verb extends "create" ? "values, onConflict and select" : Verb extends "update" ? "set, where and select" : "where and select"}, not '${K & string}'`;
+        : [Verb, K] extends ["update" | "delete", "onMissing"]
+          ? V extends "fail"
+            ? V
+            : '✗ onMissing is "fail"'
+          : `✗ ${Verb} takes ${Verb extends "create" ? "values, onConflict and select" : Verb extends "update" ? "set, where, select and onMissing" : "where, select and onMissing"}, not '${K & string}'`;
 
 type Mirror<DB extends GraphSchema, M> = M extends { create: infer TName extends string }
   ? TName extends TableNames<DB>
@@ -463,12 +467,15 @@ type RowResult<
   W extends Scope["write"],
 > = M extends { select: infer Sel } ? SelectResult<Sel, RowScope<DB, TName, Sel, W>> : never;
 
-/** An update or a delete whose `where` fixes a key writes at most one row: `Row | null`. */
+/**
+ * An update or a delete whose `where` fixes a key writes at most one row: `Row | null`, or `Row`
+ * when `onMissing: "fail"` fails the run rather than give no row.
+ */
 type RowsOrRow<DB extends GraphSchema, M, TName extends string, Row> = M extends {
   where: infer W;
 }
   ? FixesKey<DB["tables"][TName]["keys"], W> extends true
-    ? Row | null
+    ? Row | (M extends { onMissing: "fail" } ? never : null)
     : Row[]
   : Row[];
 

@@ -159,6 +159,15 @@ Such a node is no longer a set: `count` refuses it. A create of one row gives
 `Row | null` when their `where` fixes a key by the same rule (`null`: no row matched, nothing was
 written); without `select`, every mutation gives the number of rows written.
 
+`onMissing: "fail"` (a node of the query's root, an update, a delete) takes the `null` out: no row
+fails the run with a `GraphMissingError`, after the statement, so a mutation's transaction rolls
+back with it. A list stays `Row[]` (a non-empty tuple type would cost instantiations for little).
+The name follows `onConflict` and `onLocked`: it says what happens when no row matches, and the
+`where` already says whether one row or several were expected, so no `"one"` / `"some"` count is
+needed. A value rather than a boolean: `connect` may take `{ create }` later (connectOrCreate).
+Refused on a nested node, where one missing row would fail every other row of the result. The
+error holds the table and the node's path, never the values searched for (they end up in logs).
+
 ## Profiles
 
 The graph schema is derived from the TypeScript application contract (version 4,

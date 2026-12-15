@@ -1,6 +1,6 @@
 // Sugar form → canonical form. Only the shape is checked here (one operator per object, known
 // operators, arrays where arrays go); what the shape means is the checker's job.
-import { aggregateFns, lockStrengths, lockWaits, scalarFns } from "./ast.ts";
+import { aggregateFns, lockStrengths, lockWaits, onMissings, scalarFns } from "./ast.ts";
 import type {
   AggregateFn,
   Bound,
@@ -13,6 +13,7 @@ import type {
   Mutation,
   Nested,
   NodeExpr,
+  OnMissing,
   OrderItem,
   Query,
   ScalarFn,
@@ -59,6 +60,7 @@ const tableName = (value: unknown) => (typeof value === "string" ? value : undef
 
 const LOCK_STRENGTHS = 'lock is "update", "noKeyUpdate", "share" or "keyShare"';
 const LOCK_WAITS = 'onLocked is "wait", "skip" or "fail"';
+const ON_MISSING = 'onMissing is "fail"';
 const GROUP_BY =
   'groupBy lists the paths the rows are grouped by, at least one: the aggregates of every row are read from the root ({ count: "posts" })';
 
@@ -71,12 +73,13 @@ const nodeKeys = [
   "lock",
   "offset",
   "onLocked",
+  "onMissing",
   "orderBy",
   "select",
   "where",
 ];
 const nodeKeysText =
-  "from, select, where, groupBy, having, orderBy, after, limit, offset, lock and onLocked";
+  "from, select, where, groupBy, having, orderBy, after, limit, offset, lock, onLocked and onMissing";
 
 class Normalizer {
   readonly issues: GraphIssue[] = [];
@@ -175,6 +178,7 @@ class Normalizer {
     const limit = this.bound(value["limit"], [...at, "limit"]);
     const offset = this.bound(value["offset"], [...at, "offset"]);
     const lock = this.lock(value, at);
+    const onMissing = this.onMissing(value, at);
     const orderBy =
       value["orderBy"] === undefined
         ? undefined
@@ -208,6 +212,7 @@ class Normalizer {
       ...(limit === undefined ? {} : { limit }),
       ...(lock === undefined ? {} : { lock }),
       ...(offset === undefined ? {} : { offset }),
+      ...onMissing,
       ...(orderBy === undefined ? {} : { orderBy }),
       ...(value["where"] === undefined
         ? {}
@@ -232,6 +237,22 @@ class Normalizer {
       return undefined;
     }
     return { onLocked: isIn(lockWaits, onLocked) ? onLocked : "wait", strength: lock };
+  }
+
+  /** `onMissing`, when written. */
+  private onMissing(
+    value: Readonly<Record<string, unknown>>,
+    at: Location,
+  ): { onMissing?: OnMissing } {
+    const { onMissing } = value;
+    if (onMissing === undefined) {
+      return {};
+    }
+    if (!isIn(onMissings, onMissing)) {
+      this.fail([...at, "onMissing"], ON_MISSING);
+      return {};
+    }
+    return { onMissing };
   }
 
   /** `limit` and `offset`: a non-negative integer, or a param. */
@@ -349,10 +370,13 @@ class Normalizer {
     return value;
   }
 
-  allowed(value: Readonly<Record<string, unknown>>, keys: readonly string[], verb: string): void {
+  /** Refuses the keys of a mutation its verb does not take (`keys`, the verb's own first). */
+  allowed(value: Readonly<Record<string, unknown>>, keys: readonly string[]): void {
+    const [verb, ...taken] = keys;
+    const text = `${taken.slice(0, -1).join(", ")} and ${taken.at(-1)}`;
     for (const key of Object.keys(value)) {
       if (!keys.includes(key)) {
-        this.fail([key], `${verb} takes ${keys.join(", ")}, not '${key}'`);
+        this.fail([key], `${verb} takes ${text}, not '${key}'`);
       }
     }
   }
@@ -367,7 +391,7 @@ class Normalizer {
     const where =
       value["where"] === undefined ? {} : { where: this.expr(value["where"], ["where"]) };
     if ("create" in value) {
-      this.allowed(value, ["create", "values", "onConflict", "select"], "create");
+      this.allowed(value, ["create", "values", "onConflict", "select"]);
       const values = value["values"];
       const rows = Array.isArray(values)
         ? values.map((row: unknown, index) =>
@@ -383,7 +407,7 @@ class Normalizer {
       };
     }
     if ("update" in value) {
-      this.allowed(value, ["update", "set", "where", "select"], "update");
+      this.allowed(value, ["update", "set", "where", "select", "onMissing"]);
       const set = value["set"] ?? {};
       const { children, columns } = isRecord(set)
         ? this.row(set, ["set"], tableName(value["update"]))
@@ -391,6 +415,7 @@ class Normalizer {
       return {
         children,
         kind: "update",
+        ...this.onMissing(value, []),
         set: columns,
         table: this.table(value["update"], ["update"]),
         ...where,
@@ -398,9 +423,10 @@ class Normalizer {
       };
     }
     if ("delete" in value) {
-      this.allowed(value, ["delete", "where", "select"], "delete");
+      this.allowed(value, ["delete", "where", "select", "onMissing"]);
       return {
         kind: "delete",
+        ...this.onMissing(value, []),
         table: this.table(value["delete"], ["delete"]),
         ...where,
         ...select,

@@ -737,4 +737,82 @@ export const scenario = async (executor: GraphExecutor, schema: GraphSchema): Pr
       : [],
     ["✗ param 'email' is not a string", "✗ unknown param 'other'"],
   );
+
+  // onMissing: "fail" gives the row, or fails the run when there is none.
+  const userOrFail = {
+    user: {
+      from: "users",
+      onMissing: "fail",
+      select: { id: "id" },
+      where: { eq: ["id", { param: "id" }] },
+    },
+  };
+  assert.deepEqual(await read(executor, schema, userOrFail, { id: 1 }), { user: { id: 1 } });
+  const missing = async (
+    definition: unknown,
+    params: Readonly<Record<string, unknown>>,
+    kind: "mutation" | "query",
+  ) => {
+    const checked =
+      kind === "query" ? checkQuery(schema, definition) : checkMutation(schema, definition);
+    assert.deepEqual(checked.issues, []);
+    const result = await Effect.runPromise(
+      Effect.result(
+        checked.kind === "query"
+          ? runQuery(executor, checked, params)
+          : runMutation(executor, checked, params),
+      ),
+    );
+    assert.ok(Result.isFailure(result), JSON.stringify(definition));
+    assert.equal(result.failure._tag, "GraphMissingError");
+    return result.failure._tag === "GraphMissingError"
+      ? { message: result.failure.message, path: result.failure.path, table: result.failure.table }
+      : undefined;
+  };
+  assert.deepEqual(await missing(userOrFail, { id: 999 }, "query"), {
+    message: `no row of 'users' for 'user' (onMissing: "fail")`,
+    path: "user",
+    table: "users",
+  });
+  // A list fails when it is empty.
+  assert.deepEqual(
+    await missing(
+      {
+        users: {
+          from: "users",
+          onMissing: "fail",
+          select: { id: "id" },
+          where: { eq: ["email", { value: "nobody@example.com" }] },
+        },
+      },
+      {},
+      "query",
+    ),
+    {
+      message: `no row of 'users' for 'users' (onMissing: "fail")`,
+      path: "users",
+      table: "users",
+    },
+  );
+  const likeOrFail = {
+    onMissing: "fail",
+    select: { id: "id" },
+    set: { likes: { add: ["likes", 1] } },
+    update: "posts",
+    where: { eq: ["id", { param: "id" }] },
+  };
+  assert.deepEqual(success(await write(executor, schema, likeOrFail, { id: 1 })), { id: 1 });
+  assert.deepEqual(await missing(likeOrFail, { id: 999 }, "mutation"), {
+    message: `no row of 'posts' (onMissing: "fail")`,
+    path: "",
+    table: "posts",
+  });
+  assert.deepEqual(
+    await missing(
+      { delete: "comments", onMissing: "fail", where: { eq: ["id", { param: "id" }] } },
+      { id: 999 },
+      "mutation",
+    ),
+    { message: `no row of 'comments' (onMissing: "fail")`, path: "", table: "comments" },
+  );
 };
