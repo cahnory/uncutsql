@@ -33,6 +33,7 @@ import type { Columns, Environment, OutputRules, Record_ } from "./enum-literals
 import { extensionFunctions, extensionType } from "./extensions/catalog.ts";
 import { argumentsOf, isProperties } from "./functions.ts";
 import { defaultNamespace, relationIdentity } from "./identity.ts";
+import { rangeConstructors } from "./range-types.ts";
 import { specialCall } from "./special-calls.ts";
 import { checkIsJson, jsonColumnNames, jsonTableColumns, jsonTags, jsonType } from "./sql-json.ts";
 import type { JsonTyping } from "./sql-json.ts";
@@ -290,7 +291,7 @@ const declaredResult = (fn: DatabaseFunction): Typed => {
     return undefined;
   }
   const typed = type as unknown as DataType;
-  const known = isEnumDataType(typed)
+  const known = isUserDataType(typed)
     ? true
     : typed.schema === undefined
       ? (typeNames as readonly string[]).includes(typed.name)
@@ -359,7 +360,11 @@ const resultRules = (
   const problem = (found: ExpressionProblem) => {
     problems.set(found.message, found);
   };
-  const functions = [...(structure.externals?.functions ?? []), ...(structure.functions ?? [])];
+  const functions = [
+    ...(structure.externals?.functions ?? []),
+    ...(structure.functions ?? []),
+    ...rangeConstructors(structure.types ?? []),
+  ];
   const declaredExtensions = new Map(
     extensionObjects(structure).map((extension) => [extension.name, extension]),
   );

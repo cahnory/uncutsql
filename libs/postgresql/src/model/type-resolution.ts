@@ -80,6 +80,12 @@ const baseTy = (type: DataType): Ty => {
   return label;
 };
 
+/** The `pg_type.typname` of a built-in type without dimensions, or `undefined` for another. */
+export const catalogTypname = (type: DataType): string | undefined => {
+  const name = baseTy(type);
+  return type.dimensions === undefined && typeIndex().has(name) ? name : undefined;
+};
+
 const tyOf = (type: DataType): Ty => {
   const base = baseTy(type);
   if (type.dimensions === undefined) {

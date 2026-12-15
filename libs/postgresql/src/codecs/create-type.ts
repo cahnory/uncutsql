@@ -19,9 +19,9 @@ import {
   tagged,
   take,
 } from "./create-table/clauses.ts";
-import type { CollationRef, Reader } from "./create-table/clauses.ts";
+import type { CollationRef, QualifiedName, Reader } from "./create-table/clauses.ts";
 import { rejectAt, tokenStart } from "./expression/members.ts";
-import { keyword, stringValue } from "./lexical.ts";
+import { keyword, operator, stringValue } from "./lexical.ts";
 import type { PostgresNames } from "./lexical.ts";
 import type { TypeName } from "./type-name.ts";
 
@@ -56,8 +56,25 @@ export interface CreateCompositeType {
   readonly schema?: string;
 }
 
+/**
+ * `CREATE TYPE [schema.]name AS RANGE ( SUBTYPE = type [, option = value …] )`. Each option is
+ * absent unless written; `subtype` is absent when the statement lacks it, which replay refuses. A
+ * repeated or unknown option is a syntax error of the parse.
+ */
+export interface CreateRangeType {
+  readonly _tag: "CreateRangeType";
+  readonly canonical?: QualifiedName;
+  readonly collation?: CollationRef;
+  readonly multirangeTypeName?: QualifiedName;
+  readonly name: string;
+  readonly schema?: string;
+  readonly subtype?: TypeName;
+  readonly subtypeDiff?: QualifiedName;
+  readonly subtypeOpclass?: QualifiedName;
+}
+
 /** The `CREATE TYPE` statements that are read. */
-export type CreateType = CreateCompositeType | CreateEnumType | CreateShellType;
+export type CreateType = CreateCompositeType | CreateEnumType | CreateRangeType | CreateShellType;
 
 /** `ALTER TYPE [schema.]name ADD VALUE 'label' [ {BEFORE | AFTER} 'label' ]`. */
 export interface AlterTypeAddValue {
@@ -240,6 +257,89 @@ const encodeAttributes = (
     return `AS (${written.join(", ")})`;
   });
 
+/** The options of a range type, by the name PostgreSQL gives them. */
+const rangeOptionNames = [
+  "subtype",
+  "subtype_opclass",
+  "collation",
+  "canonical",
+  "subtype_diff",
+  "multirange_type_name",
+] as const;
+
+type RangeOptions = Omit<CreateRangeType, "_tag" | "name" | "schema">;
+
+/** The options of `AS RANGE ( … )`, after the parenthesis. */
+const readRangeOptions = (
+  names: PostgresNames,
+  typeName: Codec<TypeName>,
+  state: Reader,
+): Effect.Effect<RangeOptions, ParseError> =>
+  Effect.gen(function* () {
+    const found: Record<string, unknown> = {};
+    do {
+      const at = yield* tokenStart(state.cursor);
+      const written = yield* need(state, names.columnLabel);
+      const option = rangeOptionNames.find((item) => item === written.toLowerCase());
+      if (option === undefined) {
+        return yield* rejectAt(
+          at,
+          `range option (type attribute ${JSON.stringify(written)} is not recognized)`,
+        );
+      }
+      yield* need(state, operator("="));
+      const key = {
+        canonical: "canonical",
+        collation: "collation",
+        multirange_type_name: "multirangeTypeName",
+        subtype: "subtype",
+        subtype_diff: "subtypeDiff",
+        subtype_opclass: "subtypeOpclass",
+      }[option];
+      if (found[key] !== undefined) {
+        return yield* rejectAt(at, "range option (conflicting or redundant options)");
+      }
+      found[key] =
+        option === "subtype"
+          ? yield* need(state, typeName)
+          : option === "collation"
+            ? yield* decodeCollationRef(names, state)
+            : yield* decodeQualifiedName(names, state);
+    } while ((yield* take(state, comma)) !== undefined);
+    yield* need(state, closeParen);
+    return found as RangeOptions;
+  });
+
+const encodeRangeOptions = (
+  names: PostgresNames,
+  typeName: Codec<TypeName>,
+  value: CreateRangeType,
+): Effect.Effect<string, EncodeError> =>
+  Effect.gen(function* () {
+    const written: string[] = [];
+    if (value.subtype !== undefined) {
+      written.push(`SUBTYPE = ${yield* typeName.encode(value.subtype)}`);
+    }
+    if (value.subtypeOpclass !== undefined) {
+      written.push(`SUBTYPE_OPCLASS = ${yield* encodeQualifiedName(names, value.subtypeOpclass)}`);
+    }
+    if (value.collation !== undefined) {
+      written.push(`COLLATION = ${yield* encodeCollationRef(names, value.collation)}`);
+    }
+    if (value.canonical !== undefined) {
+      written.push(`CANONICAL = ${yield* encodeQualifiedName(names, value.canonical)}`);
+    }
+    if (value.subtypeDiff !== undefined) {
+      written.push(`SUBTYPE_DIFF = ${yield* encodeQualifiedName(names, value.subtypeDiff)}`);
+    }
+    if (value.multirangeTypeName !== undefined) {
+      written.push(
+        `MULTIRANGE_TYPE_NAME = ${yield* encodeQualifiedName(names, value.multirangeTypeName)}`,
+      );
+    }
+    return `AS RANGE (${written.join(", ")})`;
+  });
+
 /** The rules `CREATE TYPE` is built from. */
 export interface CreateTypeRules {
   readonly names: PostgresNames;
@@ -247,7 +347,7 @@ export interface CreateTypeRules {
 }
 
 /**
- * Builds `CREATE TYPE`: a shell type, a composite type or an enum. A range or base type is
+ * Builds `CREATE TYPE`: a shell type, a composite type, a range type or an enum. A base type is
  * rejected by name.
  */
 export const createTypeRule = ({ names, typeName }: CreateTypeRules): Codec<CreateType> =>
@@ -279,8 +379,10 @@ export const createTypeRule = ({ names, typeName }: CreateTypeRules): Codec<Crea
         } else if ((yield* take(state, openParen)) !== undefined) {
           const attributes = yield* readAttributes(names, typeName, state);
           value = { _tag: "CreateCompositeType" as const, attributes, ...target };
-        } else if (yield* peek(state, words.range)) {
-          return yield* rejectAt(state.cursor, notYet("a range type, CREATE TYPE … AS RANGE,"));
+        } else if ((yield* take(state, words.range)) !== undefined) {
+          yield* need(state, openParen);
+          const options = yield* readRangeOptions(names, typeName, state);
+          value = { _tag: "CreateRangeType" as const, ...options, ...target };
         } else {
           yield* need(state, words.enum);
           yield* need(state, openParen);
@@ -303,6 +405,8 @@ export const createTypeRule = ({ names, typeName }: CreateTypeRules): Codec<Crea
             return `CREATE TYPE ${target}`;
           case "CreateCompositeType":
             return `CREATE TYPE ${target} ${yield* encodeAttributes(names, typeName, value.attributes)}`;
+          case "CreateRangeType":
+            return `CREATE TYPE ${target} ${yield* encodeRangeOptions(names, typeName, value)}`;
           default:
             return `CREATE TYPE ${target} ${yield* encodeEnumDefinition(value.labels)}`;
         }

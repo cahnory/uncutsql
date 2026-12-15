@@ -84,6 +84,7 @@ import type {
   AlterTypeRenameValue,
   CreateCompositeType,
   CreateEnumType,
+  CreateRangeType,
   CreateShellType,
 } from "./codecs/create-type.ts";
 import type { CreateView } from "./codecs/create-view.ts";
@@ -380,6 +381,13 @@ import {
 import type { Sibling } from "./model/partitions.ts";
 import { cteQuery } from "./model/query-nodes.ts";
 import { analyseQuery, createTableInsert, selectIntoTable } from "./model/query-result-types.ts";
+import {
+  multirangeIdentity,
+  rangeCollisions,
+  rangeConstructors,
+  rangeModel,
+  rangeOfMultirange,
+} from "./model/range-types.ts";
 import { seedExternals } from "./model/seeded-externals.ts";
 import {
   alteredSequenceModel,
@@ -1674,7 +1682,11 @@ const replay = (
         return found?.kind === "composite" ? attributesOf(found).length : undefined;
       },
       declared: declaredFunctions,
-      earlier: () => [...functions.values(), ...externalFunctions],
+      earlier: () => [
+        ...functions.values(),
+        ...externalFunctions,
+        ...rangeConstructors(types.values()),
+      ],
       extensions: extensionScope,
       fieldNamed: (name) =>
         [...types.values()].some(
@@ -5302,7 +5314,7 @@ const replay = (
         );
         return;
       }
-      if (types.has(key)) {
+      if (types.has(key) || rangeOfMultirange(types.values(), key) !== undefined) {
         report(
           item.identity,
           "DuplicateType",
@@ -5313,12 +5325,42 @@ const replay = (
       enums.set(key, item);
       enumTypes.removed.delete(key);
     };
-    /** `CREATE TYPE name` and `CREATE TYPE name AS (…)`. */
-    const createType = (statement: CreateCompositeType | CreateShellType) => {
+    /** What holds the type name `key`, or none: a type, or the row type of a relation. */
+    const typeHolder = (key: string): string | undefined =>
+      enums.has(key) || types.has(key) || rangeOfMultirange(types.values(), key) !== undefined
+        ? "a type"
+        : relations.has(key)
+          ? "the row type of a table"
+          : views.has(key)
+            ? "the row type of a view"
+            : externalTables.some((table) => tableKey(table.identity) === key)
+              ? "the row type of an external table"
+              : undefined;
+    /** `CREATE TYPE name`, `CREATE TYPE name AS (…)` and `CREATE TYPE name AS RANGE (…)`. */
+    const createType = (statement: CreateCompositeType | CreateRangeType | CreateShellType) => {
       const composite = statement._tag === "CreateCompositeType";
+      const range = statement._tag === "CreateRangeType";
+      const own = tableKey(relationIdentity(statement.schema, statement.name));
+      // A range type completes the shell type of its name.
+      const completes = range && types.get(own)?.kind === "shell";
       const { problems, type: item } = composite
         ? compositeModel(statement)
-        : { problems: [], type: shellModel(statement) };
+        : range
+          ? (() => {
+              const found = rangeModel(statement, {
+                collationProblem: (reference) => collationProblem(reference, collationScope),
+                functions: () => [...functions.values(), ...externalFunctions],
+                shell: completes,
+              });
+              return {
+                problems: found.problems.map((problem) => ({
+                  ...problem,
+                  identity: found.type.identity,
+                })),
+                type: found.type,
+              };
+            })()
+          : { problems: [], type: shellModel(statement) };
       const { identity } = item;
       problems.forEach(reportEnum);
       for (const attribute of composite ? statement.attributes : []) {
@@ -5358,16 +5400,7 @@ const replay = (
       // PostgreSQL's 42710: a type, or the row type of a relation, holds the name. A composite type
       // is a relation itself (42P07) for a sequence or an index that exists already; a relation that
       // comes after it is checked once every statement is read.
-      const holder =
-        enums.has(key) || types.has(key)
-          ? "a type"
-          : relations.has(key)
-            ? "the row type of a table"
-            : views.has(key)
-              ? "the row type of a view"
-              : externalTables.some((table) => tableKey(table.identity) === key)
-                ? "the row type of an external table"
-                : undefined;
+      const holder = completes ? undefined : typeHolder(key);
       const relation = composite && (sequences.has(key) || indexes.has(key));
       if (holder !== undefined || relation) {
         report(
@@ -5378,6 +5411,21 @@ const replay = (
             : `CREATE TYPE ${label}: type ${JSON.stringify(item.name)} already exists${holder === "a type" ? "" : ` (the name is held by ${holder})`}`,
         );
         return;
+      }
+      // The multirange type takes a name of the type name space too.
+      if (range && item.kind === "range") {
+        const multirange = multirangeIdentity(item);
+        if (problems.some(({ code }) => code === "DuplicateType")) {
+          return;
+        }
+        if (typeHolder(tableKey(multirange)) !== undefined) {
+          report(
+            identity,
+            "DuplicateType",
+            `CREATE TYPE ${label}: type ${JSON.stringify(multirange.name)} already exists (it is the name of the multirange type of ${label})`,
+          );
+          return;
+        }
       }
       types.set(key, item);
       enumTypes.removed.delete(key);
@@ -5391,6 +5439,15 @@ const replay = (
         if (types.has(key)) {
           present.push(identity);
           continue;
+        }
+        // A multirange type goes with its range type, never alone.
+        const owner = rangeOfMultirange(types.values(), key);
+        if (owner !== undefined) {
+          refused(identity, `DROP TYPE ${identity.schema}.${identity.name}`, {
+            code: "DependentObject",
+            reason: `type ${owner.identity.schema}.${owner.name} requires it`,
+          });
+          return;
         }
         const found = managedEnum(
           identity,
@@ -6439,6 +6496,7 @@ const replay = (
           createEnumType(statement);
           break;
         case "CreateCompositeType":
+        case "CreateRangeType":
         case "CreateShellType":
           createType(statement);
           break;
@@ -6686,34 +6744,25 @@ const replay = (
         .filter((table) => !seed.isSeeded(table))
         .map((table) => tableKey(table.identity)),
     );
-    enumCollisions(
-      [...enums.values(), ...externalEnums.filter((item) => !seed.isSeeded(item))],
-      (key) =>
-        relations.has(key)
-          ? "a table"
-          : views.has(key)
-            ? isMaterialized(views.get(key)!)
-              ? "a materialized view"
-              : "a view"
-            : external.has(key)
-              ? "an external table"
-              : undefined,
-      [...extensions, ...externalExtensions],
-    ).forEach(reportEnum);
-    typeCollisions([...types.values()], (key) =>
+    /** What holds the name of a row type among the tables, views and external tables. */
+    const rowTypeHolder = (key: string): string | undefined =>
       relations.has(key)
         ? "a table"
         : views.has(key)
           ? isMaterialized(views.get(key)!)
             ? "a materialized view"
             : "a view"
-          : sequences.has(key)
-            ? "a sequence"
-            : indexes.has(key)
-              ? "an index"
-              : external.has(key)
-                ? "an external table"
-                : undefined,
+          : external.has(key)
+            ? "an external table"
+            : undefined;
+    enumCollisions(
+      [...enums.values(), ...externalEnums.filter((item) => !seed.isSeeded(item))],
+      rowTypeHolder,
+      [...extensions, ...externalExtensions],
+    ).forEach(reportEnum);
+    rangeCollisions([...types.values()], rowTypeHolder).forEach(reportEnum);
+    typeCollisions([...types.values()], (key) =>
+      sequences.has(key) ? "a sequence" : indexes.has(key) ? "an index" : rowTypeHolder(key),
     ).forEach(reportEnum);
     // Casts keep their type names while the statements are read; the model holds enum values.
     const declarations = declaredSchema();

@@ -808,6 +808,19 @@ const typeOperations = (
     };
   });
 
+/** The first option of a range type that differs, as `CREATE TYPE` names it. */
+const changedOption = (
+  before: DatabaseType["definition"],
+  after: DatabaseType["definition"],
+): string => {
+  const key = [...new Set([...Object.keys(before), ...Object.keys(after)])]
+    .toSorted()
+    .find((name) => !schemaValueEqual(before[name] ?? null, after[name] ?? null));
+  return key === undefined
+    ? "definition"
+    : key.replace("postgresql:", "").replace("-", "_").toUpperCase();
+};
+
 /**
  * ADR 0057 planning decision D3: a change to an existing composite or shell type is refused until
  * `ALTER TYPE` is written (PGE-08). The diagnostic names the type and the property.
@@ -824,7 +837,9 @@ const typeChangeDiagnostic = (
         : !schemaValueEqual(before.definition, after.definition)
           ? after.kind === "composite"
             ? "attributes"
-            : "definition"
+            : after.kind === "range"
+              ? changedOption(before.definition, after.definition)
+              : "definition"
           : "comment";
   return {
     code: "UnsupportedTypeChange",

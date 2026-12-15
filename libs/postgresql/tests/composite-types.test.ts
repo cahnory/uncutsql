@@ -59,9 +59,8 @@ test("shell and composite types round-trip", () => {
   );
 });
 
-test("range and base types are still refused by name", () => {
+test("base types are still refused by name", () => {
   for (const [sql, message] of [
-    ["CREATE TYPE t AS RANGE (subtype = int4);", /a range type/],
     ["CREATE TYPE t (INPUT = f, OUTPUT = g);", /a base type/],
   ] as const) {
     const result = Effect.runSync(Effect.result(schemaDocument.decode(sql)));

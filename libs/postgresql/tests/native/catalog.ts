@@ -322,14 +322,24 @@ const queries = {
     JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE c.reloftype <> 0 AND ${userSchema("n.nspname")}
     ORDER BY 1, 2`,
-  // Composite types and shell types (ADR 0057 Decision 5): the kind, whether the type is complete and
-  // its storage. The attributes of a composite type are rows of `columns`.
+  // Composite, shell, range and multirange types (ADR 0057 Decision 5): the kind, whether the type
+  // is complete and its storage. The attributes of a composite type are rows of `columns`; a range
+  // type has its `pg_range` row (subtype, collation, operator class, functions, multirange type),
+  // a multirange type the range type it belongs to.
   types: `
     SELECT n.nspname AS schema, t.typname AS name, t.typtype AS kind, t.typisdefined AS defined,
-      t.typstorage AS storage
+      t.typstorage AS storage, r.rngsubtype::regtype::text AS subtype,
+      (SELECT collname FROM pg_collation WHERE oid = r.rngcollation) AS collation,
+      (SELECT opcname FROM pg_opclass WHERE oid = r.rngsubopc) AS opclass,
+      NULLIF(r.rngcanonical::regproc::text, '-') AS canonical,
+      NULLIF(r.rngsubdiff::regproc::text, '-') AS subdiff,
+      (SELECT m.typname FROM pg_type m WHERE m.oid = r.rngmultitypid) AS multirange,
+      (SELECT rt.typname FROM pg_range rr JOIN pg_type rt ON rt.oid = rr.rngtypid
+        WHERE rr.rngmultitypid = t.oid) AS range
     FROM pg_type t
     JOIN pg_namespace n ON n.oid = t.typnamespace
-    WHERE (NOT t.typisdefined OR EXISTS (SELECT 1 FROM pg_class c
+    LEFT JOIN pg_range r ON r.rngtypid = t.oid
+    WHERE (NOT t.typisdefined OR t.typtype IN ('r', 'm') OR EXISTS (SELECT 1 FROM pg_class c
         WHERE c.oid = t.typrelid AND c.relkind = 'c'))
       AND ${userSchema("n.nspname")}
     ORDER BY 1, 2`,

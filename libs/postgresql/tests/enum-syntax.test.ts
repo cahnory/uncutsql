@@ -147,11 +147,6 @@ const rejections: readonly (readonly [string, string, string])[] = [
   ],
   ["ALTER TYPE t DROP VALUE 'a'", "DROP", "ADD VALUE (PostgreSQL cannot drop an enum value)"],
   [
-    "CREATE TYPE t AS RANGE (subtype = int4)",
-    "RANGE",
-    "supported syntax (a range type, CREATE TYPE … AS RANGE, is not supported yet)",
-  ],
-  [
     "CREATE TYPE t (INPUT = f, OUTPUT = g)",
     "(",
     "supported syntax (a base type, CREATE TYPE … (INPUT = …), is not supported yet)",

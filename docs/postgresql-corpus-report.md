@@ -19,18 +19,17 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | Rank | Form                              | Schemas | Occurrences |
 | ---- | --------------------------------- | ------- | ----------- |
 | 1    | `DO`                              | 4       | 115         |
-| 2    | `model: UndeclaredType`           | 2       | 19          |
+| 2    | `model: UndeclaredType`           | 2       | 17          |
 | 3    | `DROP TRIGGER`                    | 2       | 3           |
 | 4    | `model: DuplicateFunction`        | 2       | 3           |
 | 5    | `model: UndeclaredOperatorClass`  | 1       | 14          |
 | 6    | `CREATE FUNCTION`                 | 1       | 2           |
 | 7    | `model: UndeclaredIndex`          | 1       | 2           |
-| 8    | `CREATE TYPE … AS RANGE`          | 1       | 1           |
-| 9    | `DROP FUNCTION`                   | 1       | 1           |
-| 10   | `model: DuplicateTrigger`         | 1       | 1           |
-| 11   | `model: NameTooLong`              | 1       | 1           |
-| 12   | `model: UnboundSequenceReference` | 1       | 1           |
-| 13   | `model: UndeclaredTable`          | 1       | 1           |
+| 8    | `DROP FUNCTION`                   | 1       | 1           |
+| 9    | `model: DuplicateTrigger`         | 1       | 1           |
+| 10   | `model: NameTooLong`              | 1       | 1           |
+| 11   | `model: UnboundSequenceReference` | 1       | 1           |
+| 12   | `model: UndeclaredTable`          | 1       | 1           |
 
 ## Blocking forms: pg_dump
 
@@ -61,7 +60,7 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | ---- | ----------------------------------------- | ------- | ----------- |
 | 1    | `model: NotModelledYet`                   | 5       | 5           |
 | 2    | `DO`                                      | 4       | 115         |
-| 3    | `model: UndeclaredType`                   | 4       | 34          |
+| 3    | `model: UndeclaredType`                   | 4       | 32          |
 | 4    | `CREATE FUNCTION`                         | 2       | 8           |
 | 5    | `model: UndeclaredFunction`               | 2       | 6           |
 | 6    | `DROP TRIGGER`                            | 2       | 3           |
@@ -76,14 +75,13 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | 15   | `CREATE AGGREGATE`                        | 1       | 1           |
 | 16   | `CREATE OPERATOR`                         | 1       | 1           |
 | 17   | `CREATE PUBLICATION`                      | 1       | 1           |
-| 18   | `CREATE TYPE … AS RANGE`                  | 1       | 1           |
-| 19   | `DROP FUNCTION`                           | 1       | 1           |
-| 20   | `model: DuplicateTrigger`                 | 1       | 1           |
-| 21   | `model: NameTooLong`                      | 1       | 1           |
-| 22   | `model: UnboundSequenceReference`         | 1       | 1           |
-| 23   | `model: UndeclaredTable`                  | 1       | 1           |
-| 24   | `model: UnknownExtension`                 | 1       | 1           |
-| 25   | `model: UnsupportedMaterializedViewIndex` | 1       | 1           |
+| 18   | `DROP FUNCTION`                           | 1       | 1           |
+| 19   | `model: DuplicateTrigger`                 | 1       | 1           |
+| 20   | `model: NameTooLong`                      | 1       | 1           |
+| 21   | `model: UnboundSequenceReference`         | 1       | 1           |
+| 22   | `model: UndeclaredTable`                  | 1       | 1           |
+| 23   | `model: UnknownExtension`                 | 1       | 1           |
+| 24   | `model: UnsupportedMaterializedViewIndex` | 1       | 1           |
 
 ## Environment forms
 
@@ -112,7 +110,7 @@ Session and ownership forms (`SET`, `set_config`, `OWNER TO`, `GRANT`, `REVOKE`,
 | feedbin             | pg_dump | rails       | MIT          | unspecified | 345        | 11       | no       | valid on 18.7                                                                                      | omissions on 18.7: 1 unsupported                              |
 | graphile-starter    | pg_dump | other       | MIT          | 13.4        | 289        | 125      | no       | valid on 18.7                                                                                      | omissions on 18.7: 15 unsupported, 23 unmanaged, 30 dependent |
 | harbor              | ddl     | application | Apache-2.0   | 15          | 420        | 30       | no       | invalid on 18.7: harbor/0030_2.0.0_schema.up.sql:22:1: relation "schema_migrations" does not exist | not checked                                                   |
-| hatchet             | ddl     | application | MIT          | 15          | 637        | 3        | no       | valid on 18.7                                                                                      | omissions on 18.7: 181 unsupported, 5 dependent               |
+| hatchet             | ddl     | application | MIT          | 15          | 637        | 2        | no       | valid on 18.7                                                                                      | omissions on 18.7: 181 unsupported, 5 dependent               |
 | hoppscotch          | ddl     | prisma      | MIT          | 15          | 125        | 0        | no       | valid on 18.7                                                                                      | round-trips on 18.7                                           |
 | nextjs-saas-starter | ddl     | drizzle     | MIT          | 16          | 11         | 6        | no       | valid on 18.7                                                                                      | round-trips on 18.7                                           |
 | pagila              | pg_dump | other       | PostgreSQL   | 12.11       | 388        | 30       | no       | unverified on 18.7: extension "vector" not available on the server                                 | not checked                                                   |

@@ -40,6 +40,7 @@ import type {
   CreateExtension,
   CreateFunction,
   CreateIndex,
+  CreateRangeType,
   CreateSchema,
   CreateSequence,
   CreateShellType,
@@ -143,6 +144,7 @@ assertType<
     | DropCollation
     | CreateCompositeType
     | CreateEnumType
+    | CreateRangeType
     | CreateShellType
     | CreateExtension
     | CreateFunction

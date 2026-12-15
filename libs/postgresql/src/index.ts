@@ -274,6 +274,7 @@ export type {
   CompositeAttribute,
   CreateCompositeType,
   CreateEnumType,
+  CreateRangeType,
   CreateShellType,
   CreateType,
 } from "./codecs/create-type.ts";

@@ -63,19 +63,19 @@ Decided 2026-12-12 (Claude, under the user's delegation for the PostgreSQL roadm
 
 ## Milestones
 
-| ID     | Owner             | Depends on     | Deliverable                                                                         | Relative effort | Status     |
-| ------ | ----------------- | -------------- | ----------------------------------------------------------------------------------- | --------------- | ---------- |
-| PGE-01 | Docs              | —              | ADR 0057 accepted, speed budget, tables roadmap hand-over checked                   | Low             | ✅ Done    |
-| PGE-02 | PostgreSQL        | PGE-01         | Type names and built-in column types                                                | Medium          | ✅ Done    |
-| PGE-03 | Core / PostgreSQL | PGE-02         | Type objects in core; composite and shell types; typed tables; setup function forms | High            | ✅ Done    |
-| PGE-04 | PostgreSQL        | PGE-01         | Lexical structure and literals                                                      | Medium          | ✅ Done    |
-| PGE-05 | PostgreSQL        | PGE-02, PGE-04 | Built-in catalog and the typing helper                                              | High            | ✅ Done    |
-| PGE-06 | PostgreSQL        | PGE-03, PGE-05 | Value expressions, operators and special-syntax functions                           | High            | ✅ Done    |
-| PGE-07 | PostgreSQL        | PGE-06         | SQL/JSON and XML                                                                    | Medium–high     | ✅ Done    |
-| PGE-08 | Core / PostgreSQL | PGE-03, PGE-05 | Enum, range and base types; `ALTER TYPE` and `DROP TYPE`                            | High            | ⏳ Pending |
-| PGE-09 | Core / PostgreSQL | PGE-03, PGE-05 | Domains                                                                             | High            | ⏳ Pending |
-| PGE-10 | PostgreSQL        | PGE-03         | Collations                                                                          | Medium          | ✅ Done    |
-| PGE-11 | Harness / all     | PGE-02..10     | Rejection probes, 100%, documentation, release                                      | Medium          | ⏳ Pending |
+| ID     | Owner             | Depends on     | Deliverable                                                                         | Relative effort | Status         |
+| ------ | ----------------- | -------------- | ----------------------------------------------------------------------------------- | --------------- | -------------- |
+| PGE-01 | Docs              | —              | ADR 0057 accepted, speed budget, tables roadmap hand-over checked                   | Low             | ✅ Done        |
+| PGE-02 | PostgreSQL        | PGE-01         | Type names and built-in column types                                                | Medium          | ✅ Done        |
+| PGE-03 | Core / PostgreSQL | PGE-02         | Type objects in core; composite and shell types; typed tables; setup function forms | High            | ✅ Done        |
+| PGE-04 | PostgreSQL        | PGE-01         | Lexical structure and literals                                                      | Medium          | ✅ Done        |
+| PGE-05 | PostgreSQL        | PGE-02, PGE-04 | Built-in catalog and the typing helper                                              | High            | ✅ Done        |
+| PGE-06 | PostgreSQL        | PGE-03, PGE-05 | Value expressions, operators and special-syntax functions                           | High            | ✅ Done        |
+| PGE-07 | PostgreSQL        | PGE-06         | SQL/JSON and XML                                                                    | Medium–high     | ✅ Done        |
+| PGE-08 | Core / PostgreSQL | PGE-03, PGE-05 | Enum, range and base types; `ALTER TYPE` and `DROP TYPE`                            | High            | 🔄 In progress |
+| PGE-09 | Core / PostgreSQL | PGE-03, PGE-05 | Domains                                                                             | High            | ⏳ Pending     |
+| PGE-10 | PostgreSQL        | PGE-03         | Collations                                                                          | Medium          | ✅ Done        |
+| PGE-11 | Harness / all     | PGE-02..10     | Rejection probes, 100%, documentation, release                                      | Medium          | ⏳ Pending     |
 
 ```mermaid
 flowchart TD
@@ -92,6 +92,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class E1,E2,E3,E4,E5,E6,E7,E10 done
+    class E8 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -222,7 +223,8 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 ### PGE-08 — Enum, range and base types; `ALTER TYPE` and `DROP TYPE`
 
-- [ ] Range types: `CREATE TYPE … AS RANGE` with `SUBTYPE`, `SUBTYPE_OPCLASS`, `COLLATION`, `CANONICAL`, `SUBTYPE_DIFF`, `MULTIRANGE_TYPE_NAME`; the multirange type and constructor functions join the catalog (Decision 5.5).
+- [x] Range types: `CREATE TYPE … AS RANGE` with `SUBTYPE`, `SUBTYPE_OPCLASS`, `COLLATION`, `CANONICAL`, `SUBTYPE_DIFF`, `MULTIRANGE_TYPE_NAME`; the multirange type and constructor functions join the catalog (Decision 5.5).
+      **Status (PGE-08-1):** the range forms of `CREATE TYPE` are covered and modelled except the 3 probes blocked by `LANGUAGE internal`; checked natively, with `types-range` fixtures up and down (Range types in `libs/postgresql/DEVELOPMENT.md`; breaking: `Statement` gains `CreateRangeType`, `types` gains kind `range`).
 - [ ] Base types: `CREATE TYPE name (INPUT = …, OUTPUT = …)` with every property, completing a shell type; functions checked by signature (Decision 5.6). Their probes stay blocked until the schema objects roadmap; unit tests and native fixtures cover them.
 - [ ] `ALTER TYPE`: `OWNER TO`, `SET SCHEMA`, `RENAME ATTRIBUTE`, `ADD`, `DROP [IF EXISTS]` and `ALTER ATTRIBUTE … TYPE … [COLLATE]` with `CASCADE` and `RESTRICT`, several actions, `SET (…)` on base types, `ADD VALUE IF NOT EXISTS` (no effect on an existing label) (Decision 6.1). `DROP TYPE` of every kind with its dependents.
 - [ ] Data flow: a dropped or retyped attribute converts the columns of that type (`ColumnConverted`, not lossless) (Decision 6.3).

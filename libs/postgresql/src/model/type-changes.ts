@@ -18,6 +18,7 @@ import { renameEnums } from "./enum-renames.ts";
 import type { EnumRenameMaps } from "./enum-renames.ts";
 import { modelUserTypes } from "./enums.ts";
 import { maxNameBytes, nameTooLong, relationIdentity } from "./identity.ts";
+import { multirangeIdentity, subtypeKey } from "./range-types.ts";
 import { ofTypeOf } from "./typed-tables.ts";
 import { attributesKey, attributesOf } from "./types.ts";
 
@@ -56,6 +57,7 @@ export type TypeUser =
     }
   | { readonly attribute: string; readonly kind: "attribute"; readonly type: string }
   | { readonly key: string; readonly kind: "function" }
+  | { readonly kind: "range"; readonly type: string }
   | { readonly kind: "typedTable"; readonly table: string };
 
 /**
@@ -99,6 +101,15 @@ export function* typeUsers(state: TypeStructure): Generator<readonly [string, un
       ];
     }
   }
+  for (const [key, type] of state.types) {
+    if (type.kind === "range") {
+      yield [
+        `range type ${label(type.identity)}`,
+        type.definition[subtypeKey],
+        { kind: "range", type: key },
+      ];
+    }
+  }
   for (const [key, fn] of state.functions) {
     yield [
       `function ${label(fn.identity)}`,
@@ -133,16 +144,27 @@ export const dropTypes = (
   identities: readonly TableIdentity[],
   cascade = false,
 ): Refusal | undefined => {
-  const keys = [...new Set(identities.map(tableKey))];
+  // A range type goes with its multirange type.
+  const multiranges = identities.flatMap((identity) => {
+    const found = state.types.get(tableKey(identity));
+    return found?.kind === "range" ? [multirangeIdentity(found)] : [];
+  });
+  const keys = [...new Set([...identities, ...multiranges].map(tableKey))];
   const dropped = new Set(keys);
-  const labels = new Map(identities.map((identity) => [tableKey(identity), label(identity)]));
+  const labels = new Map(
+    [...identities, ...multiranges].map((identity) => [tableKey(identity), label(identity)]),
+  );
+  const ranges: TableIdentity[] = [];
   const columns: { readonly column: string; readonly table: string }[] = [];
   const functions = new Map<string, string>();
   const attributes: { readonly attribute: string; readonly type: string }[] = [];
   const typedTables = new Set<string>();
   for (const key of keys) {
     for (const [user, value, owner] of typeUsers(state)) {
-      if (!usesType(value, key) || (owner?.kind === "attribute" && dropped.has(owner.type))) {
+      if (
+        !usesType(value, key) ||
+        ((owner?.kind === "attribute" || owner?.kind === "range") && dropped.has(owner.type))
+      ) {
         continue;
       }
       const reason = `${user} depends on type ${labels.get(key)}`;
@@ -154,6 +176,8 @@ export const dropTypes = (
         columns.push(owner);
       } else if (owner?.kind === "attribute") {
         attributes.push(owner);
+      } else if (owner?.kind === "range") {
+        ranges.push(state.types.get(owner.type)!.identity);
       } else if (owner?.kind === "function") {
         functions.set(owner.key, label(state.functions.get(owner.key)!.identity));
       } else if (owner?.kind === "typedTable") {
@@ -185,6 +209,11 @@ export const dropTypes = (
     const refused = functions.size > 0 ? dropFunctions(state, functions) : undefined;
     if (refused !== undefined) {
       return refused;
+    }
+    // A range type that uses the type goes with what depends on it.
+    const refusedRanges = ranges.length > 0 ? dropTypes(state, ranges, true) : undefined;
+    if (refusedRanges !== undefined) {
+      return refusedRanges;
     }
     for (const { attribute, type } of attributes) {
       const found = state.types.get(type);

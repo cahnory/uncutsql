@@ -512,7 +512,12 @@ export const postgresqlStatementMembers = (codecs: {
   TYPE: {
     codec: codecs.createType,
     modifiers: [],
-    tags: { CreateCompositeType: true, CreateEnumType: true, CreateShellType: true },
+    tags: {
+      CreateCompositeType: true,
+      CreateEnumType: true,
+      CreateRangeType: true,
+      CreateShellType: true,
+    },
   },
   VIEW: {
     codec: codecs.createView,

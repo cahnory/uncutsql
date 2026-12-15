@@ -11,12 +11,22 @@ import { compareCodePoints, isRecord } from "@uncutsql/core/utils";
 import type {
   CompositeAttribute,
   CreateCompositeType,
+  CreateRangeType,
   CreateShellType,
 } from "../codecs/create-type.ts";
 import { isUserTypeName } from "../codecs/type-name.ts";
 import { columnTypeMessage, fromDataType, isCompositeDataType, toDataType } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
 import { relationIdentity } from "./identity.ts";
+import {
+  canonicalKey,
+  collationKey,
+  multirangeIdentity,
+  multirangeKey,
+  opclassKey,
+  subtypeDiffKey,
+  subtypeKey,
+} from "./range-types.ts";
 
 /** A problem of a type declaration; `code` is the diagnostic code. */
 export interface TypeProblem {
@@ -137,6 +147,12 @@ export const subfieldProblem = (
     if (type === undefined) {
       return undefined;
     }
+    if (type.kind === "range") {
+      return {
+        code: "WrongObjectKind",
+        reason: `cannot assign to field "${step.field}" of column "${column}" because its type ${typeLabel(current)} is not a composite type`,
+      };
+    }
     const attribute = attributesOf(type).find((item) => item.name === step.field);
     if (attribute === undefined) {
       return {
@@ -190,17 +206,112 @@ const attributeSyntax = (
   });
 };
 
-/** The `CREATE TYPE` statements of the shell and composite types of a model, ordered by key. */
+type TypeStatement = CreateCompositeType | CreateRangeType | CreateShellType;
+
+const functionRef = (
+  type: DatabaseType,
+  key: string,
+  option: string,
+): Effect.Effect<{ readonly name: string; readonly schema: string } | undefined, EncodeError> => {
+  const value: unknown = type.definition[key];
+  if (value === undefined) {
+    return Effect.succeed(undefined);
+  }
+  if (
+    !isRecord(value) ||
+    typeof value["name"] !== "string" ||
+    typeof value["schema"] !== "string"
+  ) {
+    return refuse(`Range type ${label(type.identity)} has a malformed ${option}`);
+  }
+  // A declared function is written after the types: its range type cannot wait for it.
+  return value["schema"] === "pg_catalog"
+    ? Effect.succeed({ name: value["name"], schema: value["schema"] })
+    : refuse(
+        `Range type ${label(type.identity)} names the declared function ${value["schema"]}.${value["name"]} as its ${option}, which is not generated yet`,
+      );
+};
+
+/** The statement of a range type: the options that differ from the defaults are written. */
+const rangeStatement = (
+  type: DatabaseType,
+  target: { readonly name: string; readonly schema: string },
+): Effect.Effect<CreateRangeType, EncodeError> =>
+  Effect.gen(function* () {
+    const known = [
+      subtypeKey,
+      opclassKey,
+      collationKey,
+      canonicalKey,
+      subtypeDiffKey,
+      multirangeKey,
+    ];
+    const malformed = () => refuse(`Range type ${label(type.identity)} has a malformed definition`);
+    if (Object.keys(type.definition).some((key) => !known.includes(key))) {
+      return yield* malformed();
+    }
+    const subtype = fromDataType(type.definition[subtypeKey]);
+    if (Result.isFailure(subtype)) {
+      return yield* refuse(`Type ${label(type.identity)}: ${subtype.failure.message}`);
+    }
+    const opclass: unknown = type.definition[opclassKey];
+    const collation: unknown = type.definition[collationKey];
+    const multirange: unknown = type.definition[multirangeKey];
+    if (
+      (opclass !== undefined && typeof opclass !== "string") ||
+      (collation !== undefined &&
+        (!isRecord(collation) || typeof collation["name"] !== "string")) ||
+      (multirange !== undefined &&
+        (!isRecord(multirange) ||
+          typeof multirange["name"] !== "string" ||
+          typeof multirange["schema"] !== "string"))
+    ) {
+      return yield* malformed();
+    }
+    const canonical = yield* functionRef(type, canonicalKey, "CANONICAL function");
+    const subtypeDiff = yield* functionRef(type, subtypeDiffKey, "SUBTYPE_DIFF function");
+    return {
+      _tag: "CreateRangeType" as const,
+      ...(canonical === undefined ? {} : { canonical }),
+      ...(isRecord(collation)
+        ? {
+            collation: {
+              collation: collation["name"] as string,
+              ...(typeof collation["schema"] === "string"
+                ? { collationSchema: collation["schema"] }
+                : {}),
+            },
+          }
+        : {}),
+      ...(isRecord(multirange)
+        ? {
+            multirangeTypeName: {
+              name: multirange["name"] as string,
+              schema: multirange["schema"] as string,
+            },
+          }
+        : {}),
+      subtype: subtype.success,
+      ...(subtypeDiff === undefined ? {} : { subtypeDiff }),
+      ...(typeof opclass === "string" ? { subtypeOpclass: { name: opclass } } : {}),
+      ...target,
+    };
+  });
+
+/**
+ * The `CREATE TYPE` statements of the shell, composite and range types of a model, ordered by key
+ * and after the types they use.
+ */
 export const createTypeStatements = (
   model: DatabaseSchema,
   declared: ReadonlySet<string>,
-): Effect.Effect<readonly (CreateCompositeType | CreateShellType)[], EncodeError> =>
+): Effect.Effect<readonly TypeStatement[], EncodeError> =>
   Effect.gen(function* () {
     const types: unknown = model.types ?? [];
     if (!Array.isArray(types) || !types.every(isRecord)) {
       return yield* refuse("Database model contains malformed types");
     }
-    const statements: (CreateCompositeType | CreateShellType)[] = [];
+    const statements: TypeStatement[] = [];
     for (const item of orderTypes(model.types ?? [])) {
       const identity: unknown = item.identity;
       if (
@@ -238,23 +349,42 @@ export const createTypeStatements = (
           ),
           ...target,
         });
+      } else if (item.kind === "range") {
+        statements.push(yield* rangeStatement(item, target));
       } else {
         return yield* refuse(
           `Type ${label(item.identity)} is a ${String(item.kind)} type, which is not written yet`,
         );
       }
     }
-    // A composite type is written after the composite types its attributes use.
+    // A type is written after the types it uses: a composite type its attributes', a range type
+    // its subtype. A multirange type is written with its range type.
     const own = new Set(
       statements.map((item) => tableKey(relationIdentity(item.schema, item.name))),
     );
-    const needs = (item: CreateCompositeType | CreateShellType): readonly string[] =>
+    const ranges = new Map(
+      (model.types ?? []).flatMap((item) =>
+        item.kind === "range"
+          ? [[tableKey(multirangeIdentity(item)), tableKey(item.identity)] as const]
+          : [],
+      ),
+    );
+    const used = (type: unknown): readonly string[] => {
+      if (!isRecord(type) || (!isUserTypeName(type) && typeof type["schema"] !== "string")) {
+        return [];
+      }
+      const key = tableKey(
+        relationIdentity(type["schema"] as string | undefined, type["name"] as string),
+      );
+      return [ranges.get(key) ?? key];
+    };
+    const needs = (item: TypeStatement): readonly string[] =>
       item._tag === "CreateCompositeType"
-        ? item.attributes.flatMap(({ type }) =>
-            isUserTypeName(type) ? [tableKey(relationIdentity(type.schema, type.name))] : [],
-          )
-        : [];
-    const ordered: (CreateCompositeType | CreateShellType)[] = [];
+        ? item.attributes.flatMap(({ type }) => used(type))
+        : item._tag === "CreateRangeType"
+          ? used(item.subtype)
+          : [];
+    const ordered: TypeStatement[] = [];
     const placed = new Set<string>();
     let pending = statements;
     while (pending.length > 0) {

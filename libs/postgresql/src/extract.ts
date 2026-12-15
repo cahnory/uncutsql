@@ -690,6 +690,7 @@ const assignment = (
         return category("1-extensions");
       case "CreateCompositeType":
       case "CreateEnumType":
+      case "CreateRangeType":
       case "CreateShellType":
       case "AlterTypeAddValue":
       case "AlterTypeRename":

@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **54.8%**. Of 1856 forms, 1011 are covered, 17 partial and 828 missing; 1995 of 3989 probes parse.
+Coverage: **55.2%**. Of 1856 forms, 1018 are covered, 17 partial and 821 missing; 2003 of 3989 probes parse.
 
-Modelled: **54.1%**. Of 3989 probes, 1971 are modelled, 0 refused by design, 4 not modelled yet, 20 blocked by setup and 0 defects; 1994 do not parse.
+Modelled: **54.3%**. Of 3989 probes, 1976 are modelled, 0 refused by design, 4 not modelled yet, 23 blocked by setup and 0 defects; 1986 do not parse.
 
 Rejection probes: the dialect refuses 74 of 74.
 
@@ -33,7 +33,7 @@ Model defects: none.
 | [Materialized views](#materialized-views) | 15.4% | 27 | 4 | 1 | 22 | 8 / 57 | 15.4% | 8 / 57 | 0 | 0 | 0 | 0 |
 | [Sequences](#sequences) | 73.8% | 28 | 19 | 4 | 5 | 41 / 61 | 73.8% | 41 / 61 | 0 | 0 | 0 | 0 |
 | [Schemas](#schemas) | 10.1% | 14 | 1 | 2 | 11 | 3 / 30 | 8.3% | 2 / 30 | 0 | 0 | 1 | 0 |
-| [CREATE TYPE](#create-type) | 13.3% | 30 | 4 | 0 | 26 | 9 / 39 | 13.3% | 9 / 39 | 0 | 0 | 0 | 0 |
+| [CREATE TYPE](#create-type) | 36.7% | 30 | 11 | 0 | 19 | 17 / 39 | 30.0% | 14 / 39 | 0 | 0 | 3 | 0 |
 | [ALTER TYPE and DROP TYPE](#alter-type-and-drop-type) | 30.0% | 12 | 3 | 1 | 8 | 12 / 44 | 21.7% | 10 / 44 | 0 | 2 | 0 | 0 |
 | [Domains](#domains) | 0.0% | 20 | 0 | 0 | 20 | 0 / 41 | 0.0% | 0 / 41 | 0 | 0 | 0 | 0 |
 | [CREATE FUNCTION](#create-function) | 74.1% | 27 | 20 | 0 | 7 | 40 / 53 | 74.1% | 40 / 53 | 0 | 0 | 0 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 100.0% | 19 | 19 | 0 | 0 | 42 / 42 | 100.0% | 42 / 42 | 0 | 0 | 0 | 0 |
 | [SQL/JSON](#sqljson) | 100.0% | 37 | 37 | 0 | 0 | 139 / 139 | 100.0% | 139 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 100.0% | 122 | 122 | 0 | 0 | 160 / 160 | 100.0% | 160 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 54.8% | 1856 | 1011 | 17 | 828 | 1995 / 3989 | 54.1% | 1971 / 3989 | 0 | 4 | 20 | 0 |
+| **All** | 55.2% | 1856 | 1018 | 17 | 821 | 2003 / 3989 | 54.3% | 1976 / 3989 | 0 | 4 | 23 | 0 |
 
 ## CREATE TABLE
 
@@ -724,13 +724,13 @@ Model defects: none.
 | [CREATE TYPE … AS ( composite )](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [CREATE TYPE … AS ( attribute … COLLATE )](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE TYPE … AS ENUM](https://www.postgresql.org/docs/18/sql-createtype.html#SQL-CREATETYPE-ENUM) | covered | 3 / 3 | modelled | 3 / 3 |
-| [CREATE TYPE … AS RANGE ( SUBTYPE )](https://www.postgresql.org/docs/18/sql-createtype.html#SQL-CREATETYPE-RANGE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE TYPE … AS RANGE ( SUBTYPE_OPCLASS )](https://www.postgresql.org/docs/18/sql-createtype.html#SQL-CREATETYPE-RANGE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE TYPE … AS RANGE ( COLLATION )](https://www.postgresql.org/docs/18/sql-createtype.html#SQL-CREATETYPE-RANGE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE TYPE … AS RANGE ( CANONICAL )](https://www.postgresql.org/docs/18/sql-createtype.html#SQL-CREATETYPE-RANGE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE TYPE … AS RANGE ( SUBTYPE_DIFF )](https://www.postgresql.org/docs/18/sql-createtype.html#SQL-CREATETYPE-RANGE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE TYPE … AS RANGE ( MULTIRANGE_TYPE_NAME )](https://www.postgresql.org/docs/18/sql-createtype.html#SQL-CREATETYPE-RANGE) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE TYPE … AS RANGE with every option](https://www.postgresql.org/docs/18/sql-createtype.html#SQL-CREATETYPE-RANGE) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [CREATE TYPE … AS RANGE ( SUBTYPE )](https://www.postgresql.org/docs/18/sql-createtype.html#SQL-CREATETYPE-RANGE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE TYPE … AS RANGE ( SUBTYPE_OPCLASS )](https://www.postgresql.org/docs/18/sql-createtype.html#SQL-CREATETYPE-RANGE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE TYPE … AS RANGE ( COLLATION )](https://www.postgresql.org/docs/18/sql-createtype.html#SQL-CREATETYPE-RANGE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE TYPE … AS RANGE ( CANONICAL )](https://www.postgresql.org/docs/18/sql-createtype.html#SQL-CREATETYPE-RANGE) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [CREATE TYPE … AS RANGE ( SUBTYPE_DIFF )](https://www.postgresql.org/docs/18/sql-createtype.html#SQL-CREATETYPE-RANGE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE TYPE … AS RANGE ( MULTIRANGE_TYPE_NAME )](https://www.postgresql.org/docs/18/sql-createtype.html#SQL-CREATETYPE-RANGE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE TYPE … AS RANGE with every option](https://www.postgresql.org/docs/18/sql-createtype.html#SQL-CREATETYPE-RANGE) | covered | 2 / 2 | not modelled | 0 / 2 |
 | [CREATE TYPE … ( INPUT, OUTPUT ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [CREATE TYPE … ( … RECEIVE ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [CREATE TYPE … ( … SEND ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | missing | 0 / 1 | not modelled | 0 / 1 |
@@ -753,14 +753,6 @@ Model defects: none.
 
 <details><summary>Probes not parsed yet</summary>
 
-- CREATE TYPE … AS RANGE ( SUBTYPE ): `CREATE TYPE rel_rng AS RANGE (SUBTYPE = float8)`
-- CREATE TYPE … AS RANGE ( SUBTYPE_OPCLASS ): `CREATE TYPE rel_rng AS RANGE (SUBTYPE = text, SUBTYPE_OPCLASS = text_pattern_ops)`
-- CREATE TYPE … AS RANGE ( COLLATION ): `CREATE TYPE rel_rng AS RANGE (SUBTYPE = text, COLLATION = "C")`
-- CREATE TYPE … AS RANGE ( CANONICAL ): `CREATE TYPE rel_rng AS RANGE (SUBTYPE = integer, CANONICAL = rel_canon)`
-- CREATE TYPE … AS RANGE ( SUBTYPE_DIFF ): `CREATE TYPE rel_rng AS RANGE (SUBTYPE = float8, SUBTYPE_DIFF = float8mi)`
-- CREATE TYPE … AS RANGE ( MULTIRANGE_TYPE_NAME ): `CREATE TYPE rel_rng AS RANGE (SUBTYPE = float8, MULTIRANGE_TYPE_NAME = rel_mrng)`
-- CREATE TYPE … AS RANGE with every option: `CREATE TYPE rel_rng AS RANGE (SUBTYPE = text, SUBTYPE_OPCLASS = text_ops, COLLATION = "C", MULTIRANGE_TYPE_NAME = rel_mrng)`
-- CREATE TYPE … AS RANGE with every option: `CREATE TYPE rel_rng AS RANGE (SUBTYPE = integer, SUBTYPE_OPCLASS = int4_ops, CANONICAL = rel_canon, SUBTYPE_DIFF = int4range_subdiff)`
 - CREATE TYPE … ( INPUT, OUTPUT ) (base type): `CREATE TYPE rel_base (INPUT = rel_base_in, OUTPUT = rel_base_out)`
 - CREATE TYPE … ( … RECEIVE ) (base type): `CREATE TYPE rel_base (INPUT = rel_base_in, OUTPUT = rel_base_out, RECEIVE = rel_base_recv)`
 - CREATE TYPE … ( … SEND ) (base type): `CREATE TYPE rel_base (INPUT = rel_base_in, OUTPUT = rel_base_out, SEND = rel_base_send)`
@@ -783,6 +775,14 @@ Model defects: none.
 - CREATE TYPE … ( … DELIMITER ) (base type): `CREATE TYPE rel_base (INPUT = rel_base_in, OUTPUT = rel_base_out, DELIMITER = ',')`
 - CREATE TYPE … ( … COLLATABLE ) (base type): `CREATE TYPE rel_base (INPUT = rel_base_in, OUTPUT = rel_base_out, COLLATABLE = true)`
 - CREATE TYPE … ( base type with every property ): `CREATE TYPE rel_base ( INPUT = rel_base_in, OUTPUT = rel_base_out, RECEIVE = rel_base_recv, SEND = rel_base_send, TYPMOD_IN = rel_base_tmin, TYPMOD_OUT = rel_base_tmout, ANALYZE = rel_base_analyze, INTERNALLENGTH = VARIABLE, ALIGNMENT = int4, STORAGE = extended, CATEGORY = 'S', PREFERRED = false, DEFAULT = '', DELIMITER = ',', COLLATABLE = true )`
+
+</details>
+
+<details><summary>Probes blocked by setup</summary>
+
+- CREATE TYPE … AS RANGE ( CANONICAL ): `CREATE TYPE rel_rng AS RANGE (SUBTYPE = integer, CANONICAL = rel_canon)` — Expected supported syntax (LANGUAGE internal is not supported yet) at 2:61, found "internal IMMUTAB"
+- CREATE TYPE … AS RANGE with every option: `CREATE TYPE rel_rng AS RANGE (SUBTYPE = text, SUBTYPE_OPCLASS = text_ops, COLLATION = "C", MULTIRANGE_TYPE_NAME = rel_mrng)` — Expected supported syntax (LANGUAGE internal is not supported yet) at 2:61, found "internal IMMUTAB"
+- CREATE TYPE … AS RANGE with every option: `CREATE TYPE rel_rng AS RANGE (SUBTYPE = integer, SUBTYPE_OPCLASS = int4_ops, CANONICAL = rel_canon, SUBTYPE_DIFF = int4range_subdiff)` — Expected supported syntax (LANGUAGE internal is not supported yet) at 2:61, found "internal IMMUTAB"
 
 </details>
 

@@ -27,6 +27,7 @@ import {
   predefinedNamespaces,
   relationIdentity,
 } from "./identity.ts";
+import { rangeOfMultirange } from "./range-types.ts";
 
 /** A problem of an enum declaration or reference; `code` is the diagnostic code. */
 export interface EnumProblem {
@@ -115,6 +116,7 @@ export const enumScope = (
     } else if (
       statement._tag === "CreateEnumType" ||
       statement._tag === "CreateCompositeType" ||
+      statement._tag === "CreateRangeType" ||
       statement._tag === "CreateShellType"
     ) {
       const identity = relationIdentity(statement.schema, statement.name);
@@ -170,7 +172,10 @@ export const resolveUserTypes = <T>(
   const check = (type: UserTypeName, column: string | undefined): UserTypeName => {
     const target = relationIdentity(type.schema, type.name);
     const key = tableKey(target);
-    const own = scope.declared.has(key) ? undefined : scope.types.get(key);
+    // A multirange type resolves to the range type that creates it.
+    const own = scope.declared.has(key)
+      ? undefined
+      : (scope.types.get(key) ?? rangeOfMultirange(scope.types.values(), key));
     if (own !== undefined) {
       if (own.kind === "shell") {
         // PostgreSQL's `typenameType`; a shell type has no array type.
@@ -232,7 +237,7 @@ export const managedEnum = (
       problem: {
         code: "WrongObjectKind",
         identity,
-        message: `${subject}: ${identity.schema === defaultNamespace ? identity.name : label(identity)} is not an enum (it is ${own.kind === "shell" ? "a shell type" : "a composite type"})`,
+        message: `${subject}: ${identity.schema === defaultNamespace ? identity.name : label(identity)} is not an enum (it is ${own.kind === "shell" ? "a shell type" : own.kind === "range" ? "a range type" : "a composite type"})`,
       },
     };
   }
