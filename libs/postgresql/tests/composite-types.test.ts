@@ -59,16 +59,6 @@ test("shell and composite types round-trip", () => {
   );
 });
 
-test("base types are still refused by name", () => {
-  for (const [sql, message] of [
-    ["CREATE TYPE t (INPUT = f, OUTPUT = g);", /a base type/],
-  ] as const) {
-    const result = Effect.runSync(Effect.result(schemaDocument.decode(sql)));
-    assert.ok(Result.isFailure(result), sql);
-    assert.match(String(result.failure), message, sql);
-  }
-});
-
 test("a composite type is modelled with its attributes in order", () => {
   const database = model(`
     CREATE TYPE c AS (b text COLLATE "C", a integer[], d text COLLATE "default");

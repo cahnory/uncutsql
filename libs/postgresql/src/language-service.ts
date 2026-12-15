@@ -63,6 +63,7 @@ const parsedOf = (source: string) => {
 const precedingOf = ({ documents }: SchemaContext) => followingScript(documents, parsedOf);
 
 const kinds: Readonly<Record<string, SchemaSymbolKind>> = {
+  CreateBaseType: "type",
   CreateCollation: "type",
   CreateCollationFrom: "type",
   CreateCompositeType: "type",
@@ -92,6 +93,7 @@ const externalDetails: Readonly<Record<string, string>> = {
 /** The statements that declare what their `QualifiedName` names. */
 const qualifiedDeclarations: ReadonlySet<string> = new Set([
   "CreateCollation",
+  "CreateBaseType",
   "CreateCollationFrom",
   "CreateCompositeType",
   "CreateEnumType",
@@ -1295,7 +1297,9 @@ const walk = (
                 ? "shell type"
                 : outer.kind === "CreateRangeType"
                   ? "range type"
-                  : "enum"
+                  : outer.kind === "CreateBaseType"
+                    ? "base type"
+                    : "enum"
           : written
         : written === undefined
           ? external

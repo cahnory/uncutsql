@@ -519,6 +519,17 @@ uses the type is `DependentObject`, and `CASCADE` drops the columns, functions a
 A name that a type, a table or a view already holds is `DuplicateType`, with PostgreSQL's message.
 `generate` does not write these types yet.
 
+**Base types.** `CREATE TYPE name (INPUT = f, OUTPUT = g, …)` completes the shell type `CREATE TYPE name`
+with any property PostgreSQL 18 accepts (`RECEIVE`, `SEND`, `TYPMOD_IN`, `TYPMOD_OUT`, `ANALYZE`,
+`SUBSCRIPT`, `INTERNALLENGTH`, `PASSEDBYVALUE`, `ALIGNMENT`, `STORAGE`, `LIKE`, `CATEGORY`,
+`PREFERRED`, `DEFAULT`, `ELEMENT`, `DELIMITER`, `COLLATABLE`). The functions must exist with the
+signatures PostgreSQL requires: declare them with `DECLARE EXTERNAL FUNCTION`, which accepts
+pseudo-types such as `cstring` and `internal`, and keep them in a schema the document does not
+manage. An unknown or repeated property is a syntax error (PostgreSQL ignores an unknown one with a
+warning), and the checks of PostgreSQL's `DefineType` are replayed, with its messages. `generate`
+writes the shell type, the external declarations, then the type. A change to an existing base type is
+`UnsupportedTypeChange` for now.
+
 **Collations.** `CREATE COLLATION [IF NOT EXISTS] name (LOCALE | LC_COLLATE | LC_CTYPE | PROVIDER |
 DETERMINISTIC | RULES | VERSION = …)`, `CREATE COLLATION … FROM existing`, `ALTER COLLATION … REFRESH
 VERSION | RENAME TO | OWNER TO | SET SCHEMA` and `DROP COLLATION [IF EXISTS] … [CASCADE | RESTRICT]` are

@@ -5,6 +5,7 @@ import { functionKey, schemaValueEqual } from "@uncutsql/core";
 import type { DatabaseFunction, SchemaValue } from "@uncutsql/core";
 import { isRecord } from "@uncutsql/core/utils";
 
+import { pseudoTypes } from "../codecs/builtin-type-names.ts";
 import { isColumnTypeReference } from "../codecs/create-function.ts";
 import type {
   ColumnTypeReference,
@@ -15,7 +16,7 @@ import type {
   FunctionType,
 } from "../codecs/create-function.ts";
 import type { Expression } from "../codecs/expression/types.ts";
-import { isUserTypeName } from "../codecs/type-name.ts";
+import { isPseudoTypeName, isUserTypeName } from "../codecs/type-name.ts";
 import type { TypeName } from "../codecs/type-name.ts";
 import { stringConstant } from "../lexer/strings.ts";
 import type { FunctionBody } from "../lexer/strings.ts";
@@ -229,6 +230,11 @@ const typeValue = (
   }
   if (isSpecialType(type)) {
     return { name: type.name };
+  }
+  // A pseudo-type reaches here from a declaration of an external function only (Decision 5.6).
+  if (isPseudoTypeName(type as TypeName)) {
+    const dimensions = (type as TypeName).dimensions?.length ?? 0;
+    return { name: type.name, ...(dimensions === 0 ? {} : { dimensions: 1 }) };
   }
   const data = toDataType(type as TypeName);
   if (Result.isFailure(data)) {
@@ -483,6 +489,18 @@ export const typeSyntax = (value: unknown): FunctionType | undefined => {
     isSpecialType(value as { readonly name: string })
   ) {
     return Object.keys(value).length === 1 ? ({ name: value["name"] } as FunctionType) : undefined;
+  }
+  // A pseudo-type of an external function: no schema, no kind, at most one array dimension.
+  if (
+    isRecord(value) &&
+    typeof value["name"] === "string" &&
+    (pseudoTypes as readonly string[]).includes(value["name"]) &&
+    Object.keys(value).every((key) => key === "name" || (key === "dimensions" && value[key] === 1))
+  ) {
+    return {
+      name: value["name"],
+      ...(value["dimensions"] === undefined ? {} : { dimensions: [{}] }),
+    } as FunctionType;
   }
   const type = fromDataType(value);
   return Result.isSuccess(type) ? type.success : undefined;

@@ -256,9 +256,14 @@ const decodeColumnReference = (
 
 /**
  * A function type. `void`, `trigger` and `record` are results only, and `record` only after
- * `SETOF`; pseudo-types are rejected by name.
+ * `SETOF`; pseudo-types are rejected by name, except where `pseudo` is set: a declaration of an
+ * external function accepts them (ADR 0057 Decision 5.6), as the functions of a base type need.
  */
-export const functionType = (base: Codec<TypeName>, position: Position): Codec<FunctionType> =>
+export const functionType = (
+  base: Codec<TypeName>,
+  position: Position,
+  pseudo = false,
+): Codec<FunctionType> =>
   make<FunctionType>({
     decode: (cursor) =>
       Effect.gen(function* () {
@@ -269,7 +274,7 @@ export const functionType = (base: Codec<TypeName>, position: Position): Codec<F
           end === undefined || at.source[end] === "."
             ? undefined
             : lowercaseAscii(at.source.slice(at.offset, end));
-        if (word !== undefined && rejectedPseudoTypes.has(word)) {
+        if (!pseudo && word !== undefined && rejectedPseudoTypes.has(word)) {
           return yield* rejectAt(at, notYet(`the pseudo-type ${word}`));
         }
         if (word !== undefined && specialTypes.has(word)) {

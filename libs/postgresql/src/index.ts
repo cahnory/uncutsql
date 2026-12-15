@@ -272,6 +272,7 @@ export type {
   AlterTypeRename,
   AlterTypeRenameValue,
   CompositeAttribute,
+  CreateBaseType,
   CreateCompositeType,
   CreateEnumType,
   CreateRangeType,

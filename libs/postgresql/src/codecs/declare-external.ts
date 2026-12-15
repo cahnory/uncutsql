@@ -482,9 +482,9 @@ export const declareExternalFunctionRule = ({
   names,
   typeName,
 }: DeclareExternalRules): Codec<DeclareExternalFunction> => {
-  const argumentType = functionType(typeName, "argument");
-  const resultType = functionType(typeName, "result");
-  const setofType = functionType(typeName, "setof");
+  const argumentType = functionType(typeName, "argument", true);
+  const resultType = functionType(typeName, "result", true);
+  const setofType = functionType(typeName, "setof", true);
 
   /** Rejects the forms of a type that a declaration cannot carry. */
   const checkType = (type: FunctionType): string | undefined =>

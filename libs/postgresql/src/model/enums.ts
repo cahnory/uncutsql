@@ -115,6 +115,7 @@ export const enumScope = (
       namespaces.add(statement.name);
     } else if (
       statement._tag === "CreateEnumType" ||
+      statement._tag === "CreateBaseType" ||
       statement._tag === "CreateCompositeType" ||
       statement._tag === "CreateRangeType" ||
       statement._tag === "CreateShellType"
@@ -161,6 +162,7 @@ export const resolveUserTypes = <T>(
   onExternal?: (item: DatabaseEnum) => void,
 ): { readonly problems: readonly EnumProblem[]; readonly statement: T } => {
   const found = new Map<string, EnumProblem>();
+  const onShell = (statement as { readonly _tag?: string })._tag === "DeclareExternalFunction";
   const undefinedType = (message: string, column: string | undefined) => {
     found.set(JSON.stringify([message, column ?? null]), {
       code: "UndeclaredType",
@@ -177,6 +179,11 @@ export const resolveUserTypes = <T>(
       ? undefined
       : (scope.types.get(key) ?? rangeOfMultirange(scope.types.values(), key));
     if (own !== undefined) {
+      // The I/O functions of a base type name its shell type (Decision 5.6), which a declaration
+      // of an external function may do; a shell type has no array type.
+      if (own.kind === "shell" && onShell && !type.dimensions?.length) {
+        return { ...type, kind: "composite" as const, schema: target.schema! };
+      }
       if (own.kind === "shell") {
         // PostgreSQL's `typenameType`; a shell type has no array type.
         const spelled = `${target.name}${"[]".repeat(type.dimensions?.length ?? 0)}`;
@@ -237,7 +244,7 @@ export const managedEnum = (
       problem: {
         code: "WrongObjectKind",
         identity,
-        message: `${subject}: ${identity.schema === defaultNamespace ? identity.name : label(identity)} is not an enum (it is ${own.kind === "shell" ? "a shell type" : own.kind === "range" ? "a range type" : "a composite type"})`,
+        message: `${subject}: ${identity.schema === defaultNamespace ? identity.name : label(identity)} is not an enum (it is ${own.kind === "shell" ? "a shell type" : own.kind === "range" ? "a range type" : own.kind === "base" ? "a base type" : "a composite type"})`,
       },
     };
   }

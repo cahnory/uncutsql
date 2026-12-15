@@ -10,11 +10,13 @@ import { compareCodePoints, isRecord } from "@uncutsql/core/utils";
 
 import type {
   CompositeAttribute,
+  CreateBaseType,
   CreateCompositeType,
   CreateRangeType,
   CreateShellType,
 } from "../codecs/create-type.ts";
 import { isUserTypeName } from "../codecs/type-name.ts";
+import { baseStatement } from "./base-types.ts";
 import { columnTypeMessage, fromDataType, isCompositeDataType, toDataType } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
 import { relationIdentity } from "./identity.ts";
@@ -206,7 +208,11 @@ const attributeSyntax = (
   });
 };
 
-type TypeStatement = CreateCompositeType | CreateRangeType | CreateShellType;
+export type TypeStatement =
+  | CreateBaseType
+  | CreateCompositeType
+  | CreateRangeType
+  | CreateShellType;
 
 const functionRef = (
   type: DatabaseType,
@@ -351,6 +357,9 @@ export const createTypeStatements = (
         });
       } else if (item.kind === "range") {
         statements.push(yield* rangeStatement(item, target));
+      } else if (item.kind === "base") {
+        // The shell comes first: the functions of the type name it (Decision 5.6).
+        statements.push({ _tag: "CreateShellType", ...target }, yield* baseStatement(item, target));
       } else {
         return yield* refuse(
           `Type ${label(item.identity)} is a ${String(item.kind)} type, which is not written yet`,
@@ -358,7 +367,9 @@ export const createTypeStatements = (
       }
     }
     // A type is written after the types it uses: a composite type its attributes', a range type
-    // its subtype. A multirange type is written with its range type.
+    // its subtype, a base type its shell, `LIKE` and element. A multirange type is written with its
+    // range type. A base type is completed after the functions it names, which a schema file
+    // declares after its types: the completion and what uses the type come last (`late`).
     const own = new Set(
       statements.map((item) => tableKey(relationIdentity(item.schema, item.name))),
     );
@@ -378,29 +389,59 @@ export const createTypeStatements = (
       );
       return [ranges.get(key) ?? key];
     };
+    const idOf = (item: TypeStatement): string => {
+      const key = tableKey(relationIdentity(item.schema, item.name));
+      return item._tag === "CreateShellType" && baseKeys.has(key) ? `${key}#shell` : key;
+    };
+    const baseKeys = new Set(
+      statements.flatMap((item) =>
+        item._tag === "CreateBaseType" ? [tableKey(relationIdentity(item.schema, item.name))] : [],
+      ),
+    );
     const needs = (item: TypeStatement): readonly string[] =>
       item._tag === "CreateCompositeType"
         ? item.attributes.flatMap(({ type }) => used(type))
         : item._tag === "CreateRangeType"
           ? used(item.subtype)
-          : [];
+          : item._tag === "CreateBaseType"
+            ? [`${idOf(item)}#shell`, ...used(item.like), ...used(item.element)]
+            : [];
     const ordered: TypeStatement[] = [];
     const placed = new Set<string>();
     let pending = statements;
     while (pending.length > 0) {
       const ready = pending.filter((item) =>
-        needs(item).every((key) => placed.has(key) || !own.has(key)),
+        needs(item).every((key) => placed.has(key) || (!own.has(key) && !key.endsWith("#shell"))),
       );
       if (ready.length === 0) {
         return yield* refuse("Database model contains composite types that use each other");
       }
       for (const item of ready) {
-        placed.add(tableKey(relationIdentity(item.schema, item.name)));
+        placed.add(idOf(item));
         ordered.push(item);
       }
       pending = pending.filter((item) => !ready.includes(item));
     }
-    return ordered;
+    const late = new Set<TypeStatement>();
+    for (let changed = true; changed;) {
+      changed = false;
+      for (const item of ordered) {
+        if (
+          !late.has(item) &&
+          (item._tag === "CreateBaseType" ||
+            needs(item).some((key) =>
+              ordered.some((other) => late.has(other) && idOf(other) === key),
+            ))
+        ) {
+          late.add(item);
+          changed = true;
+        }
+      }
+    }
+    return [
+      ...ordered.filter((item) => !late.has(item)),
+      ...ordered.filter((item) => late.has(item)),
+    ];
   });
 
 /**

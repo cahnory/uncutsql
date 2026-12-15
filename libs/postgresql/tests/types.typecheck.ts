@@ -34,6 +34,7 @@ import type {
   CommentOn,
   Commit,
   CompoundSelect,
+  CreateBaseType,
   CreateCollationStatement,
   CreateCompositeType,
   CreateEnumType,
@@ -140,6 +141,7 @@ assertType<
     | SequencePositionCopy
     | Merge
     | AlterCollation
+    | CreateBaseType
     | CreateCollationStatement
     | DropCollation
     | CreateCompositeType

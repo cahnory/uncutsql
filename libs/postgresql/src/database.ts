@@ -82,6 +82,7 @@ import type {
   AlterTypeAddValue,
   AlterTypeRename,
   AlterTypeRenameValue,
+  CreateBaseType,
   CreateCompositeType,
   CreateEnumType,
   CreateRangeType,
@@ -179,6 +180,7 @@ import {
   validateConstraint,
 } from "./model/alterations.ts";
 import type { ColumnAlteration, Refusal } from "./model/alterations.ts";
+import { baseModel } from "./model/base-types.ts";
 import { callPlacementProblem } from "./model/call-placement.ts";
 import {
   collatableProblem,
@@ -5337,20 +5339,23 @@ const replay = (
               ? "the row type of an external table"
               : undefined;
     /** `CREATE TYPE name`, `CREATE TYPE name AS (…)` and `CREATE TYPE name AS RANGE (…)`. */
-    const createType = (statement: CreateCompositeType | CreateRangeType | CreateShellType) => {
+    const createType = (
+      statement: CreateBaseType | CreateCompositeType | CreateRangeType | CreateShellType,
+    ) => {
       const composite = statement._tag === "CreateCompositeType";
       const range = statement._tag === "CreateRangeType";
       const own = tableKey(relationIdentity(statement.schema, statement.name));
-      // A range type completes the shell type of its name.
-      const completes = range && types.get(own)?.kind === "shell";
+      // A range type or a base type completes the shell type of its name.
+      const completes =
+        (range || statement._tag === "CreateBaseType") && types.get(own)?.kind === "shell";
       const { problems, type: item } = composite
         ? compositeModel(statement)
-        : range
+        : statement._tag === "CreateBaseType"
           ? (() => {
-              const found = rangeModel(statement, {
-                collationProblem: (reference) => collationProblem(reference, collationScope),
+              const found = baseModel(statement, {
                 functions: () => [...functions.values(), ...externalFunctions],
                 shell: completes,
+                used: (fn) => uses.function(fn),
               });
               return {
                 problems: found.problems.map((problem) => ({
@@ -5360,9 +5365,28 @@ const replay = (
                 type: found.type,
               };
             })()
-          : { problems: [], type: shellModel(statement) };
+          : range
+            ? (() => {
+                const found = rangeModel(statement, {
+                  collationProblem: (reference) => collationProblem(reference, collationScope),
+                  functions: () => [...functions.values(), ...externalFunctions],
+                  shell: completes,
+                });
+                return {
+                  problems: found.problems.map((problem) => ({
+                    ...problem,
+                    identity: found.type.identity,
+                  })),
+                  type: found.type,
+                };
+              })()
+            : { problems: [], type: shellModel(statement) };
       const { identity } = item;
-      problems.forEach(reportEnum);
+      // A name that is taken is reported alone, as PostgreSQL does before it looks for a shell.
+      (statement._tag === "CreateBaseType" && !completes && typeHolder(own) !== undefined
+        ? []
+        : problems
+      ).forEach(reportEnum);
       for (const attribute of composite ? statement.attributes : []) {
         const type = toDataType(attribute.type);
         const problem = collateProblem(attribute, Result.isSuccess(type) ? type.success : null);
@@ -6495,6 +6519,7 @@ const replay = (
         case "CreateEnumType":
           createEnumType(statement);
           break;
+        case "CreateBaseType":
         case "CreateCompositeType":
         case "CreateRangeType":
         case "CreateShellType":
@@ -7019,6 +7044,26 @@ export const fromDatabaseSchema = (
     const collationList = yield* collationStatements(model, declared);
     const enums = yield* createEnumStatements(model, declared);
     const typeStatements = yield* createTypeStatements(model, declared);
+    // A base type is completed after the external functions it names (Decision 5.6).
+    const firstLate = typeStatements.findIndex((statement) => statement._tag === "CreateBaseType");
+    const earlyTypes = firstLate < 0 ? typeStatements : typeStatements.slice(0, firstLate);
+    const lateTypes = firstLate < 0 ? [] : typeStatements.slice(firstLate);
+    const typeWithComment = (statement: (typeof typeStatements)[number]) => {
+      const type = model.types!.find(
+        (item) => item.name === statement.name && item.identity.schema === statement.schema,
+      )!;
+      // The shell of a base type is completed later; its comment follows the completion.
+      return [
+        statement,
+        ...(statement._tag === "CreateShellType" && type.kind === "base"
+          ? []
+          : commentStatements(type.comment, () => ({
+              kind: "TYPE",
+              name: statement.name,
+              schema: statement.schema!,
+            }))),
+      ];
+    };
     const externals = yield* externalStatements(model);
     const standalone = (model.sequences ?? []).filter(
       (item) => !serials.sequences.has(tableKey(item.identity)),
@@ -7163,16 +7208,9 @@ export const fromDatabaseSchema = (
           () => ({ kind: "TYPE", name: statement.name, schema: statement.schema! }),
         ),
       ]),
-      ...typeStatements.flatMap((statement) => [
-        statement,
-        ...commentStatements(
-          model.types!.find(
-            (item) => item.name === statement.name && item.identity.schema === statement.schema,
-          )!.comment,
-          () => ({ kind: "TYPE", name: statement.name, schema: statement.schema! }),
-        ),
-      ]),
+      ...earlyTypes.flatMap(typeWithComment),
       ...externals,
+      ...lateTypes.flatMap(typeWithComment),
       ...sequences.flat(),
       ...functions.flat(),
       ...tableGroups.flat(),

@@ -799,12 +799,16 @@ const typeOperations = (
         _tag: "CreateType",
         definition,
       })),
-      drop: (yield* statements(dropped))
+      // A base type is written as its shell and its completion: one drop for the two.
+      drop: [
+        ...new Map(
+          (yield* statements(dropped)).map(
+            ({ name, schema }) => [`${schema}.${name}`, { name, schema: schema! }] as const,
+          ),
+        ).values(),
+      ]
         .toReversed()
-        .map(({ name, schema }): MigrationOperation => ({
-          _tag: "DropType",
-          type: { name, schema: schema! },
-        })),
+        .map((type): MigrationOperation => ({ _tag: "DropType", type })),
     };
   });
 
@@ -822,7 +826,7 @@ const changedOption = (
 };
 
 /**
- * ADR 0057 planning decision D3: a change to an existing composite or shell type is refused until
+ * ADR 0057 planning decision D3: a change to an existing composite, range, base or shell type is refused until
  * `ALTER TYPE` is written (PGE-08). The diagnostic names the type and the property.
  */
 const typeChangeDiagnostic = (
@@ -837,7 +841,7 @@ const typeChangeDiagnostic = (
         : !schemaValueEqual(before.definition, after.definition)
           ? after.kind === "composite"
             ? "attributes"
-            : after.kind === "range"
+            : after.kind === "range" || after.kind === "base"
               ? changedOption(before.definition, after.definition)
               : "definition"
           : "comment";

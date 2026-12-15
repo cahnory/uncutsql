@@ -21,7 +21,7 @@ import {
 } from "./create-table/clauses.ts";
 import type { CollationRef, QualifiedName, Reader } from "./create-table/clauses.ts";
 import { rejectAt, tokenStart } from "./expression/members.ts";
-import { keyword, operator, stringValue } from "./lexical.ts";
+import { keyword, numberValue, operator, stringValue } from "./lexical.ts";
 import type { PostgresNames } from "./lexical.ts";
 import type { TypeName } from "./type-name.ts";
 
@@ -73,8 +73,46 @@ export interface CreateRangeType {
   readonly subtypeOpclass?: QualifiedName;
 }
 
+/**
+ * `CREATE TYPE [schema.]name ( INPUT = function, OUTPUT = function [, property = value …] )`: a base
+ * type. Each property is absent unless written; `input` and `output` are absent when the statement
+ * lacks them, which replay refuses. An unknown or repeated property is a syntax error of the parse.
+ * `alignment` and `storage` keep the word written, lower case, for replay to check; `category`,
+ * `default` and `delimiter` keep the text of their constant.
+ */
+export interface CreateBaseType {
+  readonly _tag: "CreateBaseType";
+  readonly alignment?: string;
+  readonly analyze?: QualifiedName;
+  readonly category?: string;
+  readonly collatable?: boolean;
+  readonly default?: string;
+  readonly delimiter?: string;
+  readonly element?: TypeName;
+  readonly input?: QualifiedName;
+  /** The written length: a number, or `variable` for a variable-length type. */
+  readonly internalLength?: number | "variable";
+  readonly like?: TypeName;
+  readonly name: string;
+  readonly output?: QualifiedName;
+  readonly passedByValue?: boolean;
+  readonly preferred?: boolean;
+  readonly receive?: QualifiedName;
+  readonly schema?: string;
+  readonly send?: QualifiedName;
+  readonly storage?: string;
+  readonly subscript?: QualifiedName;
+  readonly typmodIn?: QualifiedName;
+  readonly typmodOut?: QualifiedName;
+}
+
 /** The `CREATE TYPE` statements that are read. */
-export type CreateType = CreateCompositeType | CreateEnumType | CreateRangeType | CreateShellType;
+export type CreateType =
+  | CreateBaseType
+  | CreateCompositeType
+  | CreateEnumType
+  | CreateRangeType
+  | CreateShellType;
 
 /** `ALTER TYPE [schema.]name ADD VALUE 'label' [ {BEFORE | AFTER} 'label' ]`. */
 export interface AlterTypeAddValue {
@@ -340,6 +378,199 @@ const encodeRangeOptions = (
     return `AS RANGE (${written.join(", ")})`;
   });
 
+type BaseKind = "boolean" | "length" | "name" | "text" | "type" | "word";
+
+type BaseOptions = Omit<CreateBaseType, "_tag" | "name" | "schema">;
+
+/** The properties of a base type in canonical order: PostgreSQL's name, the AST field, the value. */
+const baseProperties: readonly (readonly [string, keyof BaseOptions, BaseKind])[] = [
+  ["input", "input", "name"],
+  ["output", "output", "name"],
+  ["receive", "receive", "name"],
+  ["send", "send", "name"],
+  ["typmod_in", "typmodIn", "name"],
+  ["typmod_out", "typmodOut", "name"],
+  ["analyze", "analyze", "name"],
+  ["subscript", "subscript", "name"],
+  ["internallength", "internalLength", "length"],
+  ["passedbyvalue", "passedByValue", "boolean"],
+  ["alignment", "alignment", "word"],
+  ["storage", "storage", "word"],
+  ["like", "like", "type"],
+  ["category", "category", "text"],
+  ["preferred", "preferred", "boolean"],
+  ["default", "default", "text"],
+  ["element", "element", "type"],
+  ["delimiter", "delimiter", "text"],
+  ["collatable", "collatable", "boolean"],
+];
+
+const booleanWords: Readonly<Record<string, boolean>> = {
+  false: false,
+  off: false,
+  on: true,
+  true: true,
+};
+
+const minus = operator("-");
+const plus = operator("+");
+
+/** A value of `def_arg` as text: a string constant, a signed number or a word. */
+const readText = (names: PostgresNames, state: Reader): Effect.Effect<string, ParseError> =>
+  Effect.gen(function* () {
+    const text = yield* take(state, stringValue);
+    if (text !== undefined) {
+      return text.value;
+    }
+    const negative = (yield* take(state, minus)) !== undefined;
+    const signed = negative || (yield* take(state, plus)) !== undefined;
+    const number = yield* take(state, numberValue);
+    if (number !== undefined) {
+      return negative ? `-${number.value}` : number.value;
+    }
+    return signed
+      ? yield* rejectAt(state.cursor, "a number")
+      : yield* need(state, names.columnLabel);
+  });
+
+const readBaseValue = (
+  names: PostgresNames,
+  typeName: Codec<TypeName>,
+  state: Reader,
+  option: string,
+  kind: BaseKind,
+): Effect.Effect<unknown, ParseError> =>
+  Effect.gen(function* () {
+    const at = yield* tokenStart(state.cursor);
+    if ((yield* take(state, operator("="))) === undefined) {
+      return kind === "boolean"
+        ? true
+        : yield* rejectAt(at, `= (type attribute ${option} requires a parameter)`);
+    }
+    switch (kind) {
+      case "name": {
+        const text = yield* take(state, stringValue);
+        return text === undefined ? yield* decodeQualifiedName(names, state) : { name: text.value };
+      }
+      case "type":
+        return yield* need(state, typeName);
+      case "boolean": {
+        const start = yield* tokenStart(state.cursor);
+        const written = (yield* readText(names, state)).toLowerCase();
+        const value = written === "0" ? false : written === "1" ? true : booleanWords[written];
+        return (
+          value ?? (yield* rejectAt(start, `a Boolean value (${option} requires a Boolean value)`))
+        );
+      }
+      case "length": {
+        const start = yield* tokenStart(state.cursor);
+        const written = yield* readText(names, state);
+        if (written.toLowerCase() === "variable") {
+          return "variable";
+        }
+        if (/^-?[0-9]+$/.test(written)) {
+          const number = Number(written);
+          return Number.isSafeInteger(number) && Math.abs(number) <= 2147483647
+            ? number
+            : yield* rejectAt(start, "an integer of 32 bits");
+        }
+        return yield* rejectAt(
+          start,
+          /^-?[0-9.]+(?:[eE][-+]?[0-9]+)?$/.test(written)
+            ? "an integer (internallength requires an integer value)"
+            : `VARIABLE or an integer (invalid argument for internallength: ${JSON.stringify(written)})`,
+        );
+      }
+      case "word":
+        return (yield* readText(names, state)).toLowerCase();
+      default:
+        return yield* readText(names, state);
+    }
+  });
+
+/** The properties of a base type, after the parenthesis. */
+const readBaseOptions = (
+  names: PostgresNames,
+  typeName: Codec<TypeName>,
+  state: Reader,
+): Effect.Effect<BaseOptions, ParseError> =>
+  Effect.gen(function* () {
+    const found: Record<string, unknown> = {};
+    do {
+      const at = yield* tokenStart(state.cursor);
+      const written = yield* need(state, names.columnLabel);
+      const property = baseProperties.find(
+        ([option]) => option === (written === "analyse" ? "analyze" : written),
+      );
+      if (property === undefined) {
+        return yield* rejectAt(
+          at,
+          `type attribute (type attribute ${JSON.stringify(written)} is not recognized)`,
+        );
+      }
+      const [option, key, kind] = property;
+      if (found[key] !== undefined) {
+        return yield* rejectAt(at, "type attribute (conflicting or redundant options)");
+      }
+      found[key] = yield* readBaseValue(names, typeName, state, option, kind);
+    } while ((yield* take(state, comma)) !== undefined);
+    yield* need(state, closeParen);
+    return found as BaseOptions;
+  });
+
+/** A word that needs no quotes as the value of `ALIGNMENT` or `STORAGE`. */
+const bareWord = /^[a-z][a-z0-9_]*$/;
+
+const encodeBaseOptions = (
+  names: PostgresNames,
+  typeName: Codec<TypeName>,
+  value: CreateBaseType,
+): Effect.Effect<string, EncodeError> =>
+  Effect.gen(function* () {
+    const written: string[] = [];
+    for (const [option, key, kind] of baseProperties) {
+      const item: unknown = value[key];
+      if (item === undefined) {
+        continue;
+      }
+      const name = option.toUpperCase();
+      switch (kind) {
+        case "name":
+          written.push(`${name} = ${yield* encodeQualifiedName(names, item as QualifiedName)}`);
+          break;
+        case "type":
+          written.push(`${name} = ${yield* typeName.encode(item as TypeName)}`);
+          break;
+        case "boolean":
+          if (typeof item !== "boolean") {
+            return yield* encodeError(`${name} is a Boolean`);
+          }
+          written.push(item ? name : `${name} = false`);
+          break;
+        case "length":
+          if (item !== "variable" && !Number.isSafeInteger(item)) {
+            return yield* encodeError("INTERNALLENGTH is an integer or VARIABLE");
+          }
+          written.push(`${name} = ${item === "variable" ? "VARIABLE" : String(item)}`);
+          break;
+        case "word":
+          if (typeof item !== "string") {
+            return yield* encodeError(`${name} is a word`);
+          }
+          written.push(`${name} = ${bareWord.test(item) ? item : yield* stringValue.encode(item)}`);
+          break;
+        default:
+          if (typeof item !== "string") {
+            return yield* encodeError(`${name} is a string`);
+          }
+          written.push(`${name} = ${yield* stringValue.encode(item)}`);
+      }
+    }
+    return written.length === 0
+      ? yield* encodeError("A base type needs at least one property")
+      : `(${written.join(", ")})`;
+  });
+
 /** The rules `CREATE TYPE` is built from. */
 export interface CreateTypeRules {
   readonly names: PostgresNames;
@@ -347,8 +578,7 @@ export interface CreateTypeRules {
 }
 
 /**
- * Builds `CREATE TYPE`: a shell type, a composite type, a range type or an enum. A base type is
- * rejected by name.
+ * Builds `CREATE TYPE`: a shell type, a composite type, a range type, a base type or an enum.
  */
 export const createTypeRule = ({ names, typeName }: CreateTypeRules): Codec<CreateType> =>
   make<CreateType>({
@@ -372,10 +602,12 @@ export const createTypeRule = ({ names, typeName }: CreateTypeRules): Codec<Crea
         const target = { name, ...(schema === undefined ? {} : { schema }) };
         let value: CreateType;
         if ((yield* take(state, words.as)) === undefined) {
-          if (yield* peek(state, openParen)) {
-            return yield* rejectAt(state.cursor, notYet("a base type, CREATE TYPE … (INPUT = …),"));
+          if ((yield* take(state, openParen)) === undefined) {
+            value = { _tag: "CreateShellType" as const, ...target };
+          } else {
+            const options = yield* readBaseOptions(names, typeName, state);
+            value = { _tag: "CreateBaseType" as const, ...options, ...target };
           }
-          value = { _tag: "CreateShellType" as const, ...target };
         } else if ((yield* take(state, openParen)) !== undefined) {
           const attributes = yield* readAttributes(names, typeName, state);
           value = { _tag: "CreateCompositeType" as const, attributes, ...target };
@@ -407,6 +639,8 @@ export const createTypeRule = ({ names, typeName }: CreateTypeRules): Codec<Crea
             return `CREATE TYPE ${target} ${yield* encodeAttributes(names, typeName, value.attributes)}`;
           case "CreateRangeType":
             return `CREATE TYPE ${target} ${yield* encodeRangeOptions(names, typeName, value)}`;
+          case "CreateBaseType":
+            return `CREATE TYPE ${target} ${yield* encodeBaseOptions(names, typeName, value)}`;
           default:
             return `CREATE TYPE ${target} ${yield* encodeEnumDefinition(value.labels)}`;
         }

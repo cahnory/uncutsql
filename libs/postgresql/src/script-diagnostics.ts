@@ -86,6 +86,7 @@ export const declaredNames = (statements: readonly Statement[]) => {
       }
       case "CreateCollation":
       case "CreateCollationFrom":
+      case "CreateBaseType":
       case "CreateCompositeType":
       case "CreateEnumType":
       case "CreateRangeType":

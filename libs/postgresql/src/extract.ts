@@ -688,6 +688,7 @@ const assignment = (
       case "AlterExtensionUpdate":
       case "DropExtension":
         return category("1-extensions");
+      case "CreateBaseType":
       case "CreateCompositeType":
       case "CreateEnumType":
       case "CreateRangeType":

@@ -86,17 +86,17 @@ const subtypeOf = (type: DatabaseType): DataType | undefined => {
   return isRecord(subtype) ? (subtype as unknown as DataType) : undefined;
 };
 
-const withoutModifiers = (type: DataType): DataType => {
+export const withoutModifiers = (type: DataType): DataType => {
   const { modifiers: _modifiers, ...rest } = type as DataType & { modifiers?: unknown };
   return rest as DataType;
 };
 
-const sameType = (left: unknown, right: DataType): boolean =>
+export const sameType = (left: unknown, right: DataType): boolean =>
   isRecord(left) &&
   JSON.stringify(withoutModifiers(left as unknown as DataType)) ===
     JSON.stringify(withoutModifiers(right));
 
-const reference = (written: { readonly name: string; readonly schema?: string }): string =>
+export const reference = (written: { readonly name: string; readonly schema?: string }): string =>
   written.schema === undefined ? written.name : `${written.schema}.${written.name}`;
 
 const signature = (name: string, types: readonly DataType[]): string =>
