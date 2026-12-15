@@ -1,0 +1,328 @@
+# @uncutsql/query reference
+
+What [the README](README.md) shows, in detail. [DEVELOPMENT.md](DEVELOPMENT.md) holds the grammar's
+rules, how it compiles, and what v1 leaves out.
+
+- [The schema](#the-schema)
+- [Reads](#reads)
+- [Writes](#writes)
+- [Running and errors](#running-and-errors)
+- [Transactions](#transactions)
+- [Executors and dialects](#executors-and-dialects)
+- [Locks](#locks)
+
+## The schema
+
+`graphSchemaFromSql(dialect, sql)` replays a schema (or migrations in order) with a dialect and
+returns the graph schema: columns, nullability, defaults, generated columns, keys (the primary key,
+unique constraints, unique indexes without `WHERE`), one relation per side of each foreign key, and
+the dialect it is replayed by (SQLite or PostgreSQL).
+
+- The side that holds the key is named by its constraint (`CONSTRAINT author FOREIGN KEY (user_id)
+  ...` gives `author`), or by its column without `_id`; the other side by the table that holds the
+  key.
+- A table is named by its SQL name, or by its namespace and its name when several PostgreSQL
+  namespaces hold that name (`public.users`, `audit.users`).
+
+`renderGraphSchemaModule(schema)` writes it as the TypeScript module that `database(schema)` types
+its definitions from.
+
+`graphSchemaFromSql(dialect, sql, { typescript: profile })` applies a
+[@uncutsql/typescript](../typescript/README.md) profile, the one the generators use: integers as
+`bigint`, timestamps as `Date`, branded keys, literal unions. Results and params follow it.
+
+## Reads
+
+Rows come in key order unless an orderBy says otherwise, and the key breaks its ties. A `where` that
+fixes a key (`eq` on each of its columns) gives one row or `null`. A division by zero gives `null`.
+There is no `like`: its case folding and escapes differ between SQLite and PostgreSQL. A result is
+never rounded: decimals are strings, and an integer that a `number` cannot hold exactly fails the
+read instead of coming back wrong.
+
+Aggregates: `count`, `countDistinct`, `sum`, `avg` (an approximate `number`), `min`, `max`,
+`exists`.
+
+### Pages
+
+A page can start after the last row read instead of an `offset`: `after` takes its sort keys, one
+per `orderBy` item, and NULL keeps sorting last. Both need an orderBy that covers a key.
+
+```ts
+db.query({
+  users: {
+    from: "users",
+    orderBy: [{ asc: "nickname" }, { asc: "id" }],
+    after: [{ param: "nickname" }, { param: "id" }], // nickname: string | null, id: number
+    limit: 20,
+    select: { id: "id", nickname: "nickname" },
+  },
+});
+```
+
+### Groups
+
+A node can group its rows: its rows are then its groups. A path the `groupBy` lists is a value, `.`
+is the group's rows, any other column is aggregated:
+
+```ts
+db.query({
+  byAuthor: {
+    from: "posts",
+    groupBy: ["user_id", "author/first_name"], // by value: group by the key to group by author
+    having: { gt: [{ count: "." }, 1] },
+    orderBy: [{ desc: { sum: "likes" } }], // then by the groupBy's values
+    select: {
+      author: "author/first_name",
+      posts: { count: "." },
+      likes: { sum: "likes" },
+      // A group has no relation: a node from the root reads its keys with `..`.
+      best: {
+        from: "/posts",
+        where: { eq: ["user_id", "../user_id"] },
+        orderBy: [{ desc: "likes" }, { asc: "id" }],
+        limit: 3,
+        select: { id: "id" },
+      },
+    },
+  },
+});
+// { byAuthor: { author: string; posts: number; likes: number | null; best: { id: number }[] }[] }
+```
+
+`where` keeps rows before they are grouped, `having` keeps groups. The groups come in the order of
+their keys, which also break the orderBy's ties; `offset` and `after` need an orderBy that covers
+every key of the `groupBy`.
+
+### Composing definitions
+
+An optional key written `undefined` is absent, so a definition can be composed with conditions
+(`limit: pageSize`, `where: byId ? ({ eq: [...] } as const) : undefined`). The types follow: a
+`where` that may be absent fixes no key, a `select` that may be absent adds `number` to a mutation's
+result, and the params of such a key are optional. TypeScript keeps literal types through a
+ternary only with `as const`.
+
+## Writes
+
+```ts
+db.mutation({
+  create: "documents",
+  values: { id: { param: "id" }, body: { param: "body" }, version: { param: "version" } },
+  // Updates the existing row only when the proposed one is newer, else keeps it and returns null.
+  onConflict: {
+    on: ["id"],
+    set: { body: "~new/body" },
+    where: { gt: ["~new/version", "version"] },
+  },
+});
+```
+
+### Nested rows
+
+A row is created with the rows of its relations: a list through a `many` relation, one row through
+a `one` relation. The row a `one` relation refers to is created first and its key fills the foreign
+key, so `..` cannot read the row it belongs to; a row that refers to the new one (a `many`
+relation, a profile in a 1–1) is created after it, with the foreign key filled. `{ values,
+onConflict }` gives the rows of a relation what to do when their key is taken:
+
+```ts
+db.mutation({
+  create: "articles",
+  values: {
+    title: { param: "title" },
+    author: { email: { param: "email" }, name: { param: "name" } }, // created first
+    category: {
+      // An existing category of that name is taken: a set that writes nothing new gives it back.
+      values: { name: { param: "category" } },
+      onConflict: { on: ["name"], set: { name: "name" } },
+    },
+  },
+});
+```
+
+The row of a `one` relation whose key the row holds must come back, or the foreign key would have
+nothing to take: its `onConflict` is a `set`, without `where`. That `set` is a real `UPDATE`, even
+when it writes the same values: the row's update triggers run (a trigger that maintains an
+`updated_at` moves it), and PostgreSQL writes a new version of the row and locks it until the
+transaction ends. `DO NOTHING` would leave the row alone, but gives no row back.
+
+### Rows an update creates
+
+An update creates rows the same way, for each row it updates, through the relations that take its
+key; `..` reads the row as updated:
+
+```ts
+db.mutation({
+  update: "accounts",
+  set: {
+    name: { param: "name" },
+    profiles: {
+      // The profile is created, or its bio updated when the account has one.
+      values: { bio: { param: "bio" } },
+      onConflict: { on: ["account_id"], set: { bio: "~new/bio" } },
+    },
+  },
+  where: { eq: ["id", { param: "id" }] },
+});
+```
+
+A relation whose key the updated row holds takes no row: write its foreign key. The `set` still
+writes at least one column.
+
+### Results and statements
+
+With a `select`, an update or a delete whose `where` fixes a key (`eq` on each of its columns) gives
+that row, or `null` when none matched; any other gives a list. Without `select`, a mutation gives
+the number of rows written.
+
+A `select` that reads only the written row's columns comes back with the write (`RETURNING`); any
+other reads the rows back after it, in one statement. A list created without `select` or nested
+rows is written several rows per `INSERT`. With a `select`, so is a list whose rows give their key
+(ids or UUIDs made by the application): it is read back by those keys, in the order of `values`.
+Otherwise, one row per `INSERT`, so that the result follows `values`.
+
+## Running and errors
+
+A definition is a value, bound to no connection: check it and compile it without a database.
+`connect(db, executor)` binds a database to an executor. `await app.run(definition, params)`
+resolves with the result, and a failure rejects with the library's error: `GraphCheckError`,
+`GraphParamError`, `GraphExecutionError`, `GraphDecodeError`. `app.safeRun(definition, params)`
+resolves with either instead, like Zod's `safeParse`, with the error typed:
+
+```ts
+const result = await app.safeRun(feed, { minLikes: 10, skip: 0 });
+if (result.success) {
+  result.data; // the result of the query
+} else {
+  result.error._tag; // "GraphCheckError" | "GraphParamError" | "GraphExecutionError" | "GraphDecodeError"
+}
+```
+
+An unexpected failure, a defect of the driver or of the library, still rejects.
+
+A statement the database refuses by a constraint gives a `GraphExecutionError` whose `violation`
+says which, as far as the database tells it: `{ kind: "unique", table: "users", columns: ["email"] }`.
+`kind` is `"unique"`, `"foreignKey"`, `"notNull"` or `"check"`; PostgreSQL adds the constraint's
+name, SQLite names no table or column for a foreign key. `violationOf(error)` reads the same from
+the error of another driver.
+
+The library is written with [Effect](https://effect.website). `connectEffect(db, executor)` gives
+the same handle with Effects instead of Promises, to compose in an Effect program, and
+`run(executor, definition, params)` runs a definition on any executor as an Effect. The two names
+differ on purpose: awaiting an Effect gives the Effect back, without running anything.
+
+## Transactions
+
+A mutation runs in one transaction. Several definitions share one with `transaction`:
+
+```ts
+await app.transaction(async (tx) => {
+  await tx.run(unlike, { postId: from });
+  await tx.run(like, { postId: to });
+});
+```
+
+- It commits when the body resolves and rolls back when it rejects, with its rejection.
+- What runs through `tx` takes part in it; what runs through `app` does not, and on one connection
+  it waits for the transaction to end, so inside the body, run through `tx`.
+- The transaction ends once the body and what it started through `tx` have settled; a `tx` kept
+  after that runs nothing.
+- `tx.safeRun` gives the error back without rejecting.
+
+`tx.transaction(body)` is a savepoint: its rejection undoes only its own writes, and a mutation
+inside a transaction is one too. Inside a savepoint's body, run through the savepoint's handle: the
+handle it was opened from is refused until it ends, as the savepoint holds the connection.
+
+On PostgreSQL, a query that fails still aborts the transaction, and what follows is refused until
+it rolls back. A mutation that fails does not abort it: its savepoint undoes it alone. To go on
+after a query that may fail, give it a savepoint of its own, and let it reject:
+
+```ts
+await app.transaction(async (tx) => {
+  const found = await tx
+    .transaction((savepoint) => savepoint.run(lookup, { id }))
+    .catch(() => null);
+  await tx.run(insert, { id }); // runs, even when lookup failed
+});
+```
+
+A query gets no savepoint on its own: it would cost two round trips per query. The savepoint's body
+rejects so that it is rolled back to; one that resolves after a failed query releases the
+savepoint, which PostgreSQL refuses.
+
+With Effect, the body is an Effect and the transaction follows its fiber, without a handle:
+
+```ts
+const app = connectEffect(db, executor);
+const move = app.transaction(
+  Effect.gen(function* () {
+    yield* app.run(unlike, { postId: from });
+    yield* app.run(like, { postId: to });
+  }),
+);
+```
+
+It commits when the body succeeds and rolls back when it fails or is interrupted.
+`executor.transaction(body)` does the same without `connectEffect`. What runs on the executor from
+the body's fibers takes part in it, and a transaction inside another is a savepoint.
+
+The options are those of the executor's dialect. On a portable database, only those every target
+has are offered:
+
+| Executor        | Options                                                                                                                          |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| PostgreSQL      | `isolation`: `"read committed"`, `"repeatable read"`, `"serializable"`; `readOnly`                                               |
+| SQLite          | `mode`: `"deferred"`, `"immediate"`, `"exclusive"` (it says when the lock is taken; SQLite transactions are always serializable) |
+| several targets | `isolation: "serializable"`                                                                                                      |
+
+`app.transaction(body, { isolation: "serializable" })` opens a serializable transaction.
+PostgreSQL may then refuse the commit (`40001`): the application retries. Only the outermost
+transaction takes options; inside another, a transaction is a savepoint, and options there are
+refused.
+
+## Executors and dialects
+
+An executor is one connection: `sqliteExecutor` with a `node:sqlite` database, `postgresqlExecutor`
+with a `pg` client. What runs outside its transaction waits for it to end, so it never reads its
+writes before the commit. `postgresqlPoolExecutor(pool)` takes a `pg` pool instead: each
+transaction holds a client of its own until it ends, and what runs outside it runs beside it on
+other clients. `graphExecutor(dialect, statement)` adapts any other driver as one connection; it
+must return integers exactly (a bigint, or a string, beyond 2^53), as `sqliteExecutor` and `pg` do.
+
+A definition is compiled once per dialect, and its statement is prepared once per connection:
+`sqliteExecutor` keeps its prepared statements, and `pg` prepares a definition's statement under a
+name the first time a client runs it.
+
+The schema records the dialect it is replayed from, and its definitions run only on an executor of
+that dialect: running a SQLite schema on PostgreSQL is refused by the types, and by `run`.
+`database(schema, { targets: ["sqlite", "postgresql"] })` names more dialects, to change dialect
+over time or by environment:
+
+- the definitions then run on each of them, and every part of the grammar compiles for every
+  dialect, the same way;
+- text sorts and compares by its bytes on every one (a PostgreSQL index of the column's collation
+  no longer serves those sorts);
+- the targets cover the definitions, not the schema: it stays the one replayed from its dialect's
+  SQL, and a column can differ between dialects (an SQLite `INTEGER` is 64-bit).
+
+## Locks
+
+A node locks the rows it reads until the transaction ends:
+
+```ts
+const nextJob = db.query({
+  job: {
+    from: "jobs",
+    limit: 1,
+    lock: "update", // or "noKeyUpdate", "share", "keyShare"
+    onLocked: "skip", // or "wait" (default), "fail"
+    orderBy: [{ asc: "id" }],
+    select: { id: "id", payload: "payload" },
+    where: { isNull: ["done_at"] },
+  },
+});
+```
+
+PostgreSQL locks the node's rows (`FOR UPDATE OF ... SKIP LOCKED`). SQLite has no row locks, so it
+takes the database's write lock, which covers every row. A query that locks runs in a transaction.
+On PostgreSQL, `tx.advisoryLock(key, { onLocked, shared })` locks a key of the application's until
+the transaction ends (`advisoryLock(executor, key, options)` with Effect).

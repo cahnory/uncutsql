@@ -1,4 +1,4 @@
-// Every definition the type tests and the README write runs: the types accept it, so the checker
+// Every definition the type tests, the README and the reference write runs: the types accept it, so the checker
 // must too, and its SQL must run on SQLite and on PostgreSQL with the same result. A definition the
 // types refuse (`@ts-expect-error`, or a README line marked `✗`) must be refused by the checker.
 // The definitions are read from the source with the TypeScript parser: `types.check.ts` is
@@ -152,19 +152,21 @@ const typeTests = definitionsOf(
 );
 
 /**
- * The README's examples: each block's `db` is a database of the main schema, or of the catalog for
- * the tables only it holds (`articles`, `documents`, ...).
+ * The examples of the README and the reference: each block's `db` is a database of the main schema,
+ * or of the catalog for the tables only it holds (`articles`, `documents`, ...).
  */
-const readme = [
-  ...readFileSync(new URL("../README.md", import.meta.url), "utf8").matchAll(
-    /```ts\n([\s\S]*?)```/g,
-  ),
-].flatMap((match, index) =>
-  definitionsOf(
-    `README.md#${index + 1}`,
-    `const db = database(schema);\n${match[1]!}`,
-    { schema: "main" },
-    true,
+const readme = ["README.md", "REFERENCE.md"].flatMap((name) =>
+  [
+    ...readFileSync(new URL(`../${name}`, import.meta.url), "utf8").matchAll(
+      /```ts\n([\s\S]*?)```/g,
+    ),
+  ].flatMap((match, index) =>
+    definitionsOf(
+      `${name}#${index + 1}`,
+      `const db = database(schema);\n${match[1]!}`,
+      { schema: "main" },
+      true,
+    ),
   ),
 );
 
@@ -253,9 +255,9 @@ END $$`;
 const bothRefusedByData = (a: string | undefined, b: string | undefined) =>
   a !== undefined && b !== undefined && /constraint/i.test(a) && /constraint/i.test(b);
 
-test("the definitions are read from the type tests and the README", () => {
+test("the definitions are read from the type tests, the README and the reference", () => {
   assert.ok(typeTests.length > 30, `${typeTests.length} definitions in types.check.ts`);
-  assert.ok(readme.length > 10, `${readme.length} definitions in the README`);
+  assert.ok(readme.length > 10, `${readme.length} definitions in the README and the reference`);
 });
 
 test("the checker accepts what the types accept, and refuses what they refuse", () => {
