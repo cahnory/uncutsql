@@ -2354,9 +2354,30 @@ const BEFORE =
 
 const literalHint = ' (a string is a path; a string literal is written { value: "..." })';
 
+/** `onMissing` of a `connect`: the row of a `one` relation to create when none matches. */
+const ONE_MISSING =
+  "onMissing takes the connect of a 'one' relation whose foreign key the row holds";
+
+const connectOrCreate = (name: string) =>
+  `'${name}' connects a row or creates one, not both: create it when none matches with connect: { where, onMissing: { create: {...} } }`;
+
+const oneConnect = (table: string, keys: readonly (readonly string[])[]) =>
+  `connect takes one row of '${table}': its where fixes a key (${quoteKeys(keys)})`;
+
+/** The existing row of a relation created first is read back by its onConflict key. */
+const takenBy = (name: string, missing: readonly string[]) =>
+  `the existing row of '${name}' is read back by ${missing.map((column) => `'${column}'`).join(", ")}: give it in values`;
+
+/** What `values` reads of other rows (see unreachedRelation). */
+const VALUES_ONE = "values reads other rows through the 'one' relations of the row only";
+
+// ---------------------------------------------------------------------------
+// What a written row reads and fills, decided from the syntax of its values (the types decide it
+// the same way, in typing/write.ts).
+
 /**
  * In a mutation that writes through relations, a column of an update read through a relation is
- * written last, by the row's key, after every write through relations (see `deferredIssue`).
+ * written last, by the row's key, after every write through relations (see `lastIssue`).
  */
 const LAST = "reads through a relation, so it is written last, after the writes through relations";
 
@@ -2393,29 +2414,12 @@ const takesItsRow = (nested: Nested) =>
  * Whether rows are written through relations after the row: the relations whose foreign key the
  * row holds are written before it, and fill that key.
  */
-export const writesThrough = (children: Readonly<Record<string, Nested>>, table: GraphTable) =>
+const writesThrough = (children: Readonly<Record<string, Nested>>, table: GraphTable) =>
   Object.keys(children).some((name) => table.relations[name]?.foreignKey !== "local");
 
 /** The columns `fills` fills, as columns a `set` writes with no relation read. */
 const filledBy = (fills: ReadonlyMap<string, string>): Record<string, Expr> =>
   Object.fromEntries([...fills.keys()].map((column) => [column, { kind: "value", value: null }]));
-
-/** `onMissing` of a `connect`: the row of a `one` relation to create when none matches. */
-const ONE_MISSING =
-  "onMissing takes the connect of a 'one' relation whose foreign key the row holds";
-
-const connectOrCreate = (name: string) =>
-  `'${name}' connects a row or creates one, not both: create it when none matches with connect: { where, onMissing: { create: {...} } }`;
-
-const oneConnect = (table: string, keys: readonly (readonly string[])[]) =>
-  `connect takes one row of '${table}': its where fixes a key (${quoteKeys(keys)})`;
-
-/** The existing row of a relation created first is read back by its onConflict key. */
-const takenBy = (name: string, missing: readonly string[]) =>
-  `the existing row of '${name}' is read back by ${missing.map((column) => `'${column}'`).join(", ")}: give it in values`;
-
-/** What `values` reads of other rows (see unreachedRelation). */
-const VALUES_ONE = "values reads other rows through the 'one' relations of the row only";
 
 /**
  * Why a value of a row being created cannot read through one of the row's relations: the relation
