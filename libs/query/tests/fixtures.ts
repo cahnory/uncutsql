@@ -4,6 +4,7 @@ import { graphSchemaFromSql, renderGraphSchemaModule } from "@uncutsql/generator
 import type { GraphSchemaOptions } from "@uncutsql/generator-query";
 import { dialect as postgresql } from "@uncutsql/postgresql";
 import { dialect as sqlite } from "@uncutsql/sqlite";
+import { mapper } from "@uncutsql/typescript";
 
 import type { GraphSchema } from "../src/index.ts";
 
@@ -69,7 +70,7 @@ export const derivedOf = (
   sql: string,
   typescript?: GraphSchemaOptions["typescript"],
 ) => {
-  const options = typescript === undefined ? {} : { typescript };
+  const options = typescript === undefined ? { mapper } : { mapper, typescript };
   return dialect === "sqlite"
     ? Effect.runSync(graphSchemaFromSql(sqlite, sql, options))
     : Effect.runSync(graphSchemaFromSql(postgresql, sql, options));

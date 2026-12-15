@@ -2,8 +2,7 @@
 import { Effect } from "effect";
 
 import type { Dialect } from "@uncutsql/core";
-import { mapper } from "@uncutsql/typescript";
-import type { TypeScriptMapperOptions } from "@uncutsql/typescript";
+import type { mapper, TypeScriptMapperOptions } from "@uncutsql/typescript";
 
 import { sqlDialects } from "./graph.ts";
 import type { DerivedGraphSchema } from "./graph.ts";
@@ -11,6 +10,12 @@ import { graphDefaults } from "./profile.ts";
 import { GraphSchemaError, graphSchemaOf } from "./schema.ts";
 
 export interface GraphSchemaOptions {
+  /**
+   * The `mapper` of `@uncutsql/typescript`, which the facts are read through: given by the
+   * caller, as a project's configuration gives it to the CLI, so the generator reads the contract
+   * alone and never runs a mapper of its own.
+   */
+  readonly mapper: Pick<typeof mapper, "map">;
   /**
    * A @uncutsql/typescript profile: the representation of each column (`bigint` integers, `Date`
    * timestamps, branded keys, literal unions), as the generators give it.
@@ -31,7 +36,7 @@ type SqlDialectOf<Ast, E extends Error, R, SE extends Error, SR> = Pick<
 export const graphSchemaFromSql = <Ast, E extends Error, R, SE extends Error, SR>(
   dialect: SqlDialectOf<Ast, E, R, SE, SR>,
   sql: string,
-  options: GraphSchemaOptions = {},
+  options: GraphSchemaOptions,
 ): Effect.Effect<DerivedGraphSchema, E | GraphSchemaError | SE, R | SR> =>
   Effect.gen(function* () {
     const resolve = dialect.resolveSemanticSchema;
@@ -50,7 +55,7 @@ export const graphSchemaFromSql = <Ast, E extends Error, R, SE extends Error, SR
     // The graph reads the facts through the TypeScript mapper, as codegen does (ADR 0059). Without
     // a profile, no brand and no representation: the values as JSON gives them.
     const profile = options.typescript ?? { branding: false };
-    const mapped = yield* mapper
+    const mapped = yield* options.mapper
       .map(semantic.schema, {
         ...profile,
         types: { ...profile.types, byKind: { ...graphDefaults, ...profile.types?.byKind } },

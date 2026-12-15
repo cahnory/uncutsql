@@ -2,6 +2,7 @@ import { Effect } from "effect";
 
 import { dialect as postgresql } from "@uncutsql/postgresql";
 import { dialect as sqlite } from "@uncutsql/sqlite";
+import { mapper } from "@uncutsql/typescript";
 import type { TypeScriptMapperOptions } from "@uncutsql/typescript";
 
 import { graphSchemaFromSql } from "../src/from-sql.ts";
@@ -66,7 +67,7 @@ export const derive = (
   sql: string,
   typescript?: TypeScriptMapperOptions,
 ) => {
-  const options = typescript === undefined ? {} : { typescript };
+  const options = typescript === undefined ? { mapper } : { mapper, typescript };
   return dialect === "sqlite"
     ? Effect.runSync(graphSchemaFromSql(sqlite, sql, options))
     : Effect.runSync(graphSchemaFromSql(postgresql, sql, options));

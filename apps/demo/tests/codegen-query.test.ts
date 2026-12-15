@@ -66,7 +66,7 @@ test("the query generator writes the graph schema module graphSchemaFromSql deri
   const [artifact] = generated.artifacts;
   assert.equal(artifact?.path, "graph-schema.ts");
   const derived = await Effect.runPromise(
-    graphSchemaFromSql(dialect, sql, { typescript: profile }),
+    graphSchemaFromSql(dialect, sql, { mapper, typescript: profile }),
   );
   assert.equal(artifact.content, Result.getOrThrow(renderGraphSchemaModule(derived)));
   // The generator describes the schema it writes without depending on @uncutsql/query: the schema

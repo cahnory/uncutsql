@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { Effect, Result } from "effect";
 
 import { dialect as sqlite } from "@uncutsql/sqlite";
+import { mapper } from "@uncutsql/typescript";
 
 import { graphSchemaFromSql } from "../src/from-sql.ts";
 import { renderGraphSchemaModule } from "../src/schema-module.ts";
@@ -154,7 +155,7 @@ test("the module declares Brand, the mapper's types and the columns' types besid
 
 test("a dialect the graph does not compile for is refused", () => {
   const result = Effect.runSync(
-    Effect.result(graphSchemaFromSql({ ...sqlite, name: "mysql" }, sqliteSql)),
+    Effect.result(graphSchemaFromSql({ ...sqlite, name: "mysql" }, sqliteSql, { mapper })),
   );
   assert.ok(Result.isFailure(result));
   assert.equal(

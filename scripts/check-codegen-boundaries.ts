@@ -34,14 +34,13 @@ const boundaries = {
   typescript: ["core"],
 } as const;
 // Edges only the tests may take: devDependencies, imported from tests/ alone. The generator replays
-// SQL with real dialects in its tests; the consumer's tests take their schemas from the generator.
+// SQL with real dialects in its tests; the consumer's tests take their schemas from the generator,
+// giving it the mapper, as an application's configuration does.
 const testOnly: Record<string, readonly string[]> = {
   "generator-query": ["postgresql", "sqlite"],
-  query: ["generator-query", "postgresql", "sqlite"],
+  query: ["generator-query", "postgresql", "sqlite", "typescript"],
 };
 const conformancePackage = "@uncutsql/conformance";
-// Sources that run the mapper themselves: the graph schema of a SQL script without the CLI.
-const mapperRunners = new Set([resolve("libs/generator-query/src/from-sql.ts")]);
 const libs = resolve("libs");
 const errors: string[] = [];
 for (const [owner, allowed] of Object.entries(boundaries)) {
@@ -139,9 +138,7 @@ for (const [owner, allowed] of Object.entries(boundaries)) {
           !ts.isNamedImports(bindings) ||
           bindings.elements.some(
             (item) =>
-              !item.isTypeOnly &&
-              !contractExports.has((item.propertyName ?? item.name).text) &&
-              !(mapperRunners.has(path) && (item.propertyName ?? item.name).text === "mapper"),
+              !item.isTypeOnly && !contractExports.has((item.propertyName ?? item.name).text),
           )
         ) {
           errors.push(`${path}: use the public application contract from the generator`);

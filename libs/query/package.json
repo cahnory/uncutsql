@@ -41,6 +41,7 @@
     "@uncutsql/generator-query": "workspace:*",
     "@uncutsql/postgresql": "workspace:*",
     "@uncutsql/sqlite": "workspace:*",
+    "@uncutsql/typescript": "workspace:*",
     "effect": "4.1.4",
     "pg": "8.23.1",
     "tsdown": "^0.23.2"
