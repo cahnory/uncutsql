@@ -310,7 +310,7 @@ Reading the live schema back through `fromDatabaseSchema`/`parse` was rejected. 
 - relations other than ordinary tables, views, indexes and identity-owned sequences;
 - non-internal triggers and rules other than view rules;
 - policies or row-level security, inheritance or partitioning (amended: the driver reads inheritance and partitioning since [ADR 0056](0056-postgresql-tables.md) Decisions 4.6 and 5.11);
-- user functions, types and domains.
+- user functions, types and domains (amended: the driver reads composite, range and shell types, domains and collations since [ADR 0057](0057-postgresql-types-and-expressions.md) Decision 5.10; base types stay refused).
 
 Ownership, grants and comments are outside the model and ignored.
 

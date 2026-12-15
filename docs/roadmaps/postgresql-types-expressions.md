@@ -275,6 +275,7 @@ Planning (2026-12-14): PGE-10-1 lands before PGE-08 and PGE-09, which use its co
 - [x] The sections of this roadmap read 100% parsed and 100% modelled, except the probes blocked by setups of later roadmaps listed in Goal and scope; no rejection probe is accepted.
 - [ ] `pnpm bench:dialects` is within the PGE-01 budget; `pnpm coverage:syntax` within its 3 s budget.
 - [ ] Migrations accept every form the dialect parses before `COMMIT`; the driver allowlist no longer refuses `CREATE` and `ALTER` of types, domains and collations (ADR 0046 Decision 2.1); `PREPARE` stays refused.
+- [ ] The driver's `inspect` reads collations, domains, composite, range and shell types and typed tables as replay models them; base types stay refused (ADR 0057 Decision 5.10).
 - [ ] `libs/postgresql/README.md` covers expressions, type names, types, domains and collations and the known limit of Decision 8.3; `libs/postgresql/DEVELOPMENT.md` and `libs/core/DEVELOPMENT.md` match; the root README is current.
 - [ ] Changesets for each changed package; `.changeset/postgresql-types-expressions-with-postgresql.md` is `major`, with a `Breaking:` line per concern (AST, type model values, core lists, untyped view columns, `COLLATE` resolution, built-in catalog exports).
 
@@ -282,6 +283,7 @@ Planning (2026-12-14): PGE-10-1 lands before PGE-08 and PGE-09, which use its co
 **Depends on:** PGE-02, PGE-03, PGE-04, PGE-05, PGE-06, PGE-07, PGE-08, PGE-09, PGE-10
 **Design:** ADR 0053, ADR 0055, ADR 0057.
 Planning (2026-12-15): pseudo-type columns, domain `NULL NOT NULL` and `RANGE` without `SUBTYPE` are refused at execution, so replay and native tests cover them, not rejection probes (ADR 0057, Refusals mirrored from PostgreSQL).
+Planning (2026-12-15): the driver reads types, domains and collations to apply and verify migrations that hold them (ADR 0057 Decision 5.10).
 
 ## Later, out of scope
 
