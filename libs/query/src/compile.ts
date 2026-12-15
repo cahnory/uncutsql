@@ -102,8 +102,20 @@ interface NodeRows extends Source {
   readonly order: () => readonly Key[];
 }
 
+/**
+ * A grouped node being compiled: its rows' keys and aggregate arguments become the columns of a
+ * derived table (`k1...`, `a1...`) that the outer query groups by and aggregates.
+ */
+interface Group {
+  readonly alias: string;
+  readonly args: string[];
+  readonly rows: Scope;
+  readonly rowsEnv: Env;
+}
+
 export class Compiler {
   private aliases = 0;
+  private readonly groups = new Map<string, Group>();
   private readonly slots: Slot[] = [];
   private readonly locks: { onLocked: Lock["onLocked"]; table: string }[] = [];
 
@@ -419,6 +431,10 @@ export class Compiler {
   private path(path: string, scope: Scope, env: Env): string {
     const resolution = this.checker.resolve(path, scope, []);
     const { end } = resolution;
+    if (end.kind === "key") {
+      const group = this.groups.get(resolution.anchor.id);
+      return group === undefined ? "NULL" : `${group.alias}.k${end.index + 1}`;
+    }
     if (resolution.hops.length === 0) {
       if (end.kind === "column") {
         return this.column(env.get(resolution.anchor.id), end.name);
@@ -449,6 +465,18 @@ export class Compiler {
             ? `COUNT(DISTINCT ${value})`
             : `${fn.toUpperCase()}(${value})`;
     const text = (fn === "min" || fn === "max") && this.isText(arg, scope);
+    const group = scope.group === undefined ? undefined : this.groups.get(scope.id);
+    if (group !== undefined) {
+      // Over a group: `.` is its rows, any other path a column of the derived table.
+      const rows = this.checker.typeOf(arg, scope, []).kind === "rows";
+      if (rows) {
+        return fn === "exists" ? "TRUE" : "COUNT(*)";
+      }
+      const path = arg.kind === "ref" ? arg.path.replace(/^(\.\/)+/, "") : "";
+      group.args.push(this.expr({ kind: "ref", path }, group.rows, group.rowsEnv));
+      const column = `${group.alias}.a${group.args.length}`;
+      return fn === "exists" ? `(COUNT(${column}) > 0)` : call(this.ordered(column, text));
+    }
     // `exists` stops at the first row instead of counting them all.
     const wrap = (select: string) => (fn === "exists" ? `EXISTS ${select}` : select);
     if (arg.kind === "node") {
@@ -713,6 +741,9 @@ export class Compiler {
 
   /** A selected node: an array of objects (`many`), or one object or NULL (`one`). */
   nodeJson(node: NodeExpr, scope: Scope, id: string, env: Env): string {
+    if (node.groupBy !== undefined) {
+      return this.groupedJson(node, node.groupBy, scope, id, env);
+    }
     const rows = this.nodeRows(node, scope, id, env);
     const inner = this.checker.nodeScope(node, scope, id, []);
     if (inner.kind !== "rows") {
@@ -740,6 +771,88 @@ export class Compiler {
   }
 
   /**
+   * A grouped node: its rows (from, where) with the values it groups by and aggregates as the
+   * columns of a derived table, grouped, kept by `having` and `after`, sorted by its orderBy then by
+   * its keys, cut by limit and offset, as a JSON array.
+   */
+  private groupedJson(
+    node: NodeExpr,
+    groupBy: readonly Expr[],
+    scope: Scope,
+    id: string,
+    env: Env,
+  ): string {
+    const inner = this.checker.nodeScope(node, scope, id, []);
+    if (inner.kind !== "rows" || inner.scope.group === undefined) {
+      return "NULL";
+    }
+    const each = inner.scope.group.rows;
+    const rows = this.nodeRows(
+      {
+        from: node.from,
+        kind: "node",
+        select: null,
+        ...(node.where === undefined ? {} : { where: node.where }),
+      },
+      scope,
+      each.id,
+      env,
+    );
+    const alias = this.fresh();
+    const group: Group = { alias, args: [], rows: each, rowsEnv: rows.env };
+    this.groups.set(id, group);
+    const keys = groupBy.map((key) => this.expr(key, each, rows.env));
+    const groupEnv = new Map(env).set(id, { alias });
+    const object = this.object(node.select, inner.scope, groupEnv);
+    const kept = [
+      ...(node.having === undefined ? [] : [this.expr(node.having, inner.scope, groupEnv)]),
+      ...(node.after === undefined ? [] : [this.after(node, node.after, inner.scope, groupEnv)]),
+    ];
+    const written = (node.orderBy ?? []).filter((item) => item.expr.kind !== "value");
+    const sorted = new Set(
+      written.flatMap((item) =>
+        item.expr.kind === "ref" ? [item.expr.path.replace(/^(\.\/)+/, "")] : [],
+      ),
+    );
+    const order: Key[] = [
+      ...written.map((item): Key => ({
+        direction: item.direction === "asc" ? "ASC" : "DESC",
+        sql: this.ordered(
+          this.expr(item.expr, inner.scope, groupEnv),
+          this.isText(item.expr, inner.scope),
+        ),
+      })),
+      ...inner.scope.group.keys.flatMap((key, index): Key[] =>
+        sorted.has(key)
+          ? []
+          : [
+              {
+                direction: "ASC",
+                sql: this.ordered(`${alias}.k${index + 1}`, this.isText(groupBy[index]!, each)),
+              },
+            ],
+      ),
+    ];
+    // The columns are named once the outer query is compiled: its aggregates add their arguments.
+    const columns = [
+      ...keys.map((sql, index) => `${sql} AS k${index + 1}`),
+      ...group.args.map((sql, index) => `${sql} AS a${index + 1}`),
+    ];
+    const derived = `(SELECT ${columns.join(", ")}${from(rows.items)}${where(rows.conds)}) AS ${alias}`;
+    const grouping = ` GROUP BY ${keys.map((_, index) => `${alias}.k${index + 1}`).join(", ")}`;
+    const having = kept.length === 0 ? "" : ` HAVING ${kept.join(" AND ")}`;
+    const named = order.map((key, index) => ({ ...key, sql: `s${index + 1}` }));
+    const sorts = order.map((key, index) => `, ${key.sql} AS s${index + 1}`).join("");
+    const cut = isCut(node) ? `${orderBy(named)}${this.bounds(node)}` : "";
+    const outer = this.fresh();
+    const groupsSql = `(SELECT ${object} AS o${sorts} FROM ${derived}${grouping}${having}${cut}) AS ${outer}`;
+    const aggregateOrder = orderBy(named.map((key) => ({ ...key, sql: `${outer}.${key.sql}` })));
+    return this.dialect === "sqlite"
+      ? `(SELECT json_group_array(json(${outer}.o)${aggregateOrder}) FROM ${groupsSql})`
+      : `(SELECT COALESCE(json_agg(${outer}.o${aggregateOrder}), '[]'::json) FROM ${groupsSql})`;
+  }
+
+  /**
    * A query of one root node reads its rows as rows: aggregating the outer level into one JSON
    * value only costs (see DEVELOPMENT.md, read strategies). Any other query is one JSON object.
    */
@@ -759,7 +872,7 @@ export class Compiler {
     const id = `${scope.id}/$${alias}`;
     const inner = this.checker.nodeScope(node, scope, id, []);
     const fields = Object.entries(node.select ?? {});
-    if (inner.kind !== "rows" || !inner.many || fields.length === 0) {
+    if (inner.kind !== "rows" || !inner.many || fields.length === 0 || node.groupBy !== undefined) {
       return undefined;
     }
     const rows = this.nodeRows(node, scope, id, new Map());

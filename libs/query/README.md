@@ -98,6 +98,34 @@ db.query({
 });
 ```
 
+A node can group its rows: its rows are then its groups. A path the `groupBy` lists is a value, `.`
+is the group's rows, any other column is aggregated:
+
+```ts
+db.query({
+  byAuthor: {
+    from: "posts",
+    groupBy: ["user_id", "author/first_name"], // by value: group by the key to group by author
+    having: { gt: [{ count: "." }, 1] },
+    orderBy: [{ desc: { sum: "likes" } }], // then by the groupBy's values
+    select: {
+      author: "author/first_name",
+      posts: { count: "." },
+      likes: { sum: "likes" },
+      // A group has no relation: a node from the root reads its keys with `..`.
+      best: {
+        from: "/posts",
+        where: { eq: ["user_id", "../user_id"] },
+        orderBy: [{ desc: "likes" }, { asc: "id" }],
+        limit: 3,
+        select: { id: "id" },
+      },
+    },
+  },
+});
+// { byAuthor: { author: string; posts: number; likes: number | null; best: { id: number }[] }[] }
+```
+
 Rows come in key order unless an orderBy says otherwise, and the key breaks its ties. A division
 by zero gives `null`. There is no `like`: its case folding and escapes differ between SQLite and
 PostgreSQL. A result is never rounded: decimals are strings, and an integer that a `number` cannot

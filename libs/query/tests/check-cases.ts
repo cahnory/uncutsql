@@ -233,7 +233,7 @@ export const queryCases: readonly (readonly [unknown, readonly (readonly [string
     [
       [
         "p.order",
-        "✗ a node holds from, select, where, orderBy, after, limit, offset, lock and onLocked, not 'order'",
+        "✗ a node holds from, select, where, groupBy, having, orderBy, after, limit, offset, lock and onLocked, not 'order'",
       ],
     ],
   ],
@@ -395,6 +395,71 @@ export const queryCases: readonly (readonly [unknown, readonly (readonly [string
   [
     { p: { from: "posts", select: { x: { exists: "content" } } } },
     [["p.select.x.exists", "✗ 'content': got a single string, expected rows"]],
+  ],
+  [
+    { p: { from: "posts", groupBy: [], select: { n: { count: "." } } } },
+    [
+      [
+        "p.groupBy",
+        '✗ groupBy lists the paths the rows are grouped by, at least one: the aggregates of every row are read from the root ({ count: "posts" })',
+      ],
+    ],
+  ],
+  [
+    { p: { from: "posts", groupBy: [{ add: ["likes", 1] }], select: { n: { count: "." } } } },
+    [["p.groupBy.0", "✗ groupBy lists paths: columns, or columns through 'one' relations"]],
+  ],
+  [
+    { p: { from: "posts", groupBy: ["user_id"], select: { c: "content" } } },
+    [
+      [
+        "p.select.c",
+        "✗ 'content': a group holds several values of it: aggregate it ({ max: ... }) or add it to the groupBy",
+      ],
+    ],
+  ],
+  [
+    { p: { from: "posts", groupBy: ["user_id"], select: { n: { count: "comments" } } } },
+    [
+      [
+        "p.select.n.count",
+        "✗ 'comments': a group reads the columns of its rows and of their 'one' relations: count its rows with { count: \".\" }",
+      ],
+    ],
+  ],
+  [
+    { p: { from: "posts", having: { gt: ["likes", 1] }, select: { id: "id" } } },
+    [["p.having", "✗ having keeps groups: it needs a groupBy"]],
+  ],
+  [
+    {
+      p: {
+        from: "posts",
+        groupBy: ["user_id"],
+        offset: 1,
+        orderBy: [{ desc: { count: "." } }],
+        select: { n: { count: "." } },
+      },
+    },
+    [
+      [
+        "p.offset",
+        "✗ offset needs an orderBy that covers the groupBy ('user_id'): groups with equal sort keys would move between pages",
+      ],
+    ],
+  ],
+  [
+    { p: { from: "posts", groupBy: ["user_id"], lock: "update", select: { n: { count: "." } } } },
+    [["p.lock", "✗ a grouped node locks no row: its rows are groups"]],
+  ],
+  [
+    { p: { from: "users", select: { n: { count: { from: "posts", groupBy: ["user_id"] } } } } },
+    [
+      [
+        "p.select.n.count.groupBy",
+        "✗ a grouped node is selected as a field: its groups are selected, not counted, tested or walked through",
+      ],
+    ],
   ],
   [
     { p: { from: "posts", select: { x: { sum: "comments/message" } } } },

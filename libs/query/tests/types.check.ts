@@ -391,6 +391,43 @@ catalog.mutation({
   where: { eq: ["id", { param: "id" }] },
 });
 
+// groupBy: a key is a value, `.` the group's rows, any other column a set to aggregate.
+const byAuthor = db.query({
+  byAuthor: {
+    from: "comments",
+    groupBy: ["user_id", "author/first_name"],
+    having: { gt: [{ count: "." }, { param: "min" }] },
+    orderBy: [{ desc: { count: "." } }],
+    select: {
+      author: "author/first_name",
+      ids: { from: "/comments", select: { id: "id" }, where: { eq: ["user_id", "../user_id"] } },
+      last: { max: "id" },
+      mean: { avg: "post_id" },
+      n: { count: "." },
+    },
+    where: { neq: ["message", { param: "skip" }] },
+  },
+});
+assertType<
+  Equal<
+    ResultOf<typeof byAuthor>,
+    {
+      byAuthor: {
+        author: string;
+        ids: { id: number }[];
+        last: number | null;
+        mean: number | null;
+        n: number;
+      }[];
+    }
+  >
+>();
+assertType<Equal<ParamsOf<typeof byAuthor>, { min: number; skip: string }>>();
+db.query({
+  // @ts-expect-error a group holds several values of a column it does not group by
+  p: { from: "posts", groupBy: ["user_id"], select: { c: "content" } },
+});
+
 // A key written undefined is absent, as at runtime: definitions compose with conditions.
 declare const pageSize: number | undefined;
 declare const byId: boolean;

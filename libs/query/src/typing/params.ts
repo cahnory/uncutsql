@@ -128,7 +128,16 @@ type CollectNode<X extends { from: string }, S extends Scope, Id extends string>
   Defined<X> extends infer D extends { from: string }
     ? NodeScope<D, S, Id> extends Rows<infer Inner extends Scope, boolean, boolean>
       ?
-          | Optional<X, "where", D extends { where: infer W } ? Collect<W, Inner, Boolean> : never>
+          | Optional<
+              X,
+              "where",
+              D extends { where: infer W } ? Collect<W, RowsScope<Inner>, Boolean> : never
+            >
+          | Optional<
+              X,
+              "having",
+              D extends { having: infer H } ? Collect<H, Inner, Boolean> : never
+            >
           | Optional<
               X,
               "select",
@@ -149,6 +158,9 @@ type CollectNode<X extends { from: string }, S extends Scope, Id extends string>
             >
       : never
     : never;
+
+/** The scope a grouped node's rows are read in; a node's own otherwise. */
+type RowsScope<S extends Scope> = S extends { group: { rows: infer R extends Scope } } ? R : S;
 
 /** The params of a key that may be `undefined`: optional, as the key may not be written. */
 type Optional<X, K extends string, E> = X extends { [P in K]: infer V }

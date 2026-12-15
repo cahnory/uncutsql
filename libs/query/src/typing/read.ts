@@ -111,6 +111,8 @@ export type Then<R, Out> = R extends Fail<string, unknown> ? R : Out;
 export type Scope = {
   creating: boolean;
   db: GraphSchema;
+  /** A grouped node (see Scope.group in check.ts): its keys, and the scope of its rows. */
+  group?: GroupOf;
   id: string;
   parent: Scope | null;
   proposed: Scope | null;
@@ -119,6 +121,43 @@ export type Scope = {
   table: string | null;
   write: "read" | "returning" | "set" | "values" | "written";
 };
+
+type GroupOf = { keys: string; rows: Scope };
+
+/** The paths a grouped node groups by, as written without a leading `./`. */
+type GroupKeys<X> = X extends { groupBy: infer G extends readonly unknown[] }
+  ? G[number] extends infer K
+    ? K extends `./${infer C}`
+      ? C
+      : K extends string
+        ? K
+        : never
+    : never
+  : never;
+
+export type GroupKeysText<X> = X extends { groupBy: infer G extends readonly unknown[] }
+  ? {
+      [I in keyof G]: G[I] extends `./${infer C}`
+        ? `'${C}'`
+        : G[I] extends string
+          ? `'${G[I]}'`
+          : never;
+    } extends infer Texts extends readonly string[]
+    ? Join<Texts, ", ">
+    : never
+  : never;
+
+/** A path read from a group: a key's value, or the set of its rows' values (see resolveInGroup). */
+type ResolveInGroup<P extends string, Rest extends string, G extends GroupOf> =
+  ResolvePath<Rest, G["rows"]> extends infer R
+    ? R extends Fail<string, unknown>
+      ? R
+      : Rest extends G["keys"]
+        ? R
+        : R extends Value<infer V, infer N, false, infer Pm, infer Ts, infer Real>
+          ? Value<V, N, true, Pm, Ts, Real>
+          : Fail<`'${P}': a group reads the columns of its rows and of their 'one' relations: count its rows with { count: "." }`>
+    : never;
 
 export type QueryScope<DB extends GraphSchema, Q> = {
   creating: false;
@@ -376,8 +415,12 @@ type Walk<
           ? S["write"] extends "read"
             ? WalkAlias<P, Alias, Rest, S, Many, Nullable, Prefix, Descended>
             : Fail<`'${P}': ${NoRead<S>}`>
-          : WalkSchema<P, Head, Rest, S, Many, Nullable, Prefix, Self>
-  : Rows<S, Many, Nullable>;
+          : [Descended, S] extends [false, { group: infer G extends GroupOf }]
+            ? ResolveInGroup<P, Join<[Head, ...Rest], "/">, G>
+            : WalkSchema<P, Head, Rest, S, Many, Nullable, Prefix, Self>
+  : [Descended, S] extends [false, { group: infer G extends GroupOf }]
+    ? Rows<G["rows"], true, false>
+    : Rows<S, Many, Nullable>;
 
 type WalkSchema<
   P extends string,
@@ -476,37 +519,72 @@ type WalkAlias<
       : CycleAt<S, Alias> extends Fail<infer Message, unknown>
         ? Fail<`'${P}' → ${Message}`, Hint<Prefix, S>>
         : S["select"][Alias] extends infer Field
-          ? Field extends { from: string }
-            ? NodeOf<Field, S, AliasId<S, Alias>> extends infer R
-              ? R extends Rows<infer Inner extends Scope, infer M, infer N>
-                ? Walk<
-                    P,
-                    Rest,
-                    Inner,
-                    Or<Many, M>,
-                    Or<Nullable, N>,
-                    `${Prefix}$${Alias}/`,
-                    true,
-                    false
-                  >
-                : R extends Fail<infer Message, unknown>
-                  ? Fail<`'${P}' → ${Message}`, Hint<Prefix, S>>
-                  : never
-              : never
-            : Rest extends []
-              ? TypeOf<Field, S> extends infer R
-                ? R extends Value<infer V, infer N, false, unknown, infer Ts, infer Real>
-                  ? Value<V, Or<N, Nullable>, Many, never, Ts, Real>
+          ? Field extends { from: string; groupBy: unknown }
+            ? Fail<`'${P}': '$${Alias}' is a grouped node: its groups are selected, not counted, tested or walked through`>
+            : Field extends { from: string }
+              ? NodeOf<Field, S, AliasId<S, Alias>> extends infer R
+                ? R extends Rows<infer Inner extends Scope, infer M, infer N>
+                  ? Walk<
+                      P,
+                      Rest,
+                      Inner,
+                      Or<Many, M>,
+                      Or<Nullable, N>,
+                      `${Prefix}$${Alias}/`,
+                      true,
+                      false
+                    >
                   : R extends Fail<infer Message, unknown>
                     ? Fail<`'${P}' → ${Message}`, Hint<Prefix, S>>
-                    : Fail<`'${P}': '$${Alias}' is not a single value`>
+                    : never
                 : never
-              : Fail<`'${P}': '$${Alias}' is a value, the path cannot go further`>
+              : Rest extends []
+                ? TypeOf<Field, S> extends infer R
+                  ? R extends Value<infer V, infer N, false, unknown, infer Ts, infer Real>
+                    ? Value<V, Or<N, Nullable>, Many, never, Ts, Real>
+                    : R extends Fail<infer Message, unknown>
+                      ? Fail<`'${P}' → ${Message}`, Hint<Prefix, S>>
+                      : Fail<`'${P}': '$${Alias}' is not a single value`>
+                  : never
+                : Fail<`'${P}': '$${Alias}' is a value, the path cannot go further`>
           : never
     : Fail<`'${P}': unknown segment '$${Alias}'`, Hint<Prefix, S>>;
 
 // A node's `from` is resolved in the scope around it. A filtered `one` node becomes nullable.
-export type NodeScope<X extends { from: string }, S extends Scope, Id extends string> =
+export type NodeScope<X extends { from: string }, S extends Scope, Id extends string> = X extends {
+  groupBy: unknown;
+}
+  ? GroupedScope<X, S, Id>
+  : PlainScope<X, S, Id>;
+
+/** A grouped node: its groups, over the scope of its rows (`from`, `where`). */
+type GroupedScope<X extends { from: string }, S extends Scope, Id extends string> =
+  PlainScope<
+    { from: X["from"] } & (X extends { where: infer W } ? { where: W } : unknown),
+    S,
+    `${Id}/~rows`
+  > extends infer R
+    ? R extends Rows<infer Each extends Scope, boolean, boolean>
+      ? Rows<
+          {
+            creating: false;
+            db: S["db"];
+            group: { keys: GroupKeys<X>; rows: Each };
+            id: Id;
+            parent: S;
+            proposed: null;
+            root: RootOf<S>;
+            select: SelectOf<X>;
+            table: Each["table"];
+            write: "read";
+          },
+          true,
+          false
+        >
+      : R
+    : never;
+
+type PlainScope<X extends { from: string }, S extends Scope, Id extends string> =
   ResolvePath<X["from"], S> extends infer R
     ? R extends Rows<infer Inner extends Scope, infer M, infer N>
       ? Rows<
@@ -1008,14 +1086,16 @@ type ValidatePath<
       ?
           | (CyclePath<P, S, T> extends Fail<infer Cycle, unknown> ? `✗ ${Cycle}` : `✗ ${Message}`)
           | Suggest<H, T, E, Want>
-      : Fits<R, E> extends true
-        ? P
-        :
-            | `✗ '${P}': ${MismatchText<R, E>}`
-            // Rows where a value is wanted: the path goes on (`author` → `author/first_name`).
-            | (R extends Rows<infer Inner extends Scope, boolean, boolean>
-                ? Suggest<{ prefix: `${P}/`; scope: Inner }, T, E, Want>
-                : never)
+      : [E, S, R] extends ["field", { group: GroupOf }, Value<Scalar, boolean, true, unknown>]
+        ? `✗ '${P}': a group holds several values of it: aggregate it ({ max: ... }) or add it to the groupBy`
+        : Fits<R, E> extends true
+          ? P
+          :
+              | `✗ '${P}': ${MismatchText<R, E>}`
+              // Rows where a value is wanted: the path goes on (`author` → `author/first_name`).
+              | (R extends Rows<infer Inner extends Scope, boolean, boolean>
+                  ? Suggest<{ prefix: `${P}/`; scope: Inner }, T, E, Want>
+                  : never)
     : never;
 
 type ValidateNode<
@@ -1037,22 +1117,34 @@ type ValidateNode<
                   K extends "select"
                     ? ValidateFields<D[K & keyof D], Inner>
                     : K extends "where"
-                      ? Validate<D[K & keyof D], Inner, "boolean", NodeTrail>
-                      : K extends "orderBy"
-                        ? ValidateOrderBy<D[K & keyof D], Inner, NodeTrail>
-                        : K extends "offset"
-                          ? ValidateOffset<D, Inner>
-                          : K extends "limit"
-                            ? ValidateBound<D[K & keyof D], K>
-                            : K extends "from"
-                              ? X[K]
-                              : K extends "lock"
-                                ? ValidateLock<D[K & keyof D], E>
-                                : K extends "onLocked"
-                                  ? ValidateOnLocked<D>
-                                  : K extends "after"
-                                    ? ValidateAfter<D, Inner>
-                                    : `✗ a node holds from, select, where, orderBy, after, limit, offset, lock and onLocked, not '${K & string}'`
+                      ? Validate<D[K & keyof D], RowsOf<Inner>, "boolean", NodeTrail>
+                      : K extends "groupBy"
+                        ? ValidateGroupBy<D[K & keyof D], RowsOf<Inner>, E, NodeTrail>
+                        : K extends "having"
+                          ? D extends { groupBy: unknown }
+                            ? Validate<D[K & keyof D], Inner, "boolean", NodeTrail>
+                            : "✗ having keeps groups: it needs a groupBy"
+                          : K extends "orderBy"
+                            ? ValidateOrderBy<D[K & keyof D], Inner, NodeTrail>
+                            : K extends "offset"
+                              ? D extends { groupBy: unknown }
+                                ? ValidateGroupedOffset<D>
+                                : ValidateOffset<D, Inner>
+                              : K extends "limit"
+                                ? ValidateBound<D[K & keyof D], K>
+                                : K extends "from"
+                                  ? X[K]
+                                  : K extends "lock"
+                                    ? D extends { groupBy: unknown }
+                                      ? "✗ a grouped node locks no row: its rows are groups"
+                                      : ValidateLock<D[K & keyof D], E>
+                                    : K extends "onLocked"
+                                      ? ValidateOnLocked<D>
+                                      : K extends "after"
+                                        ? D extends { groupBy: unknown }
+                                          ? ValidateGroupedAfter<D, Inner>
+                                          : ValidateAfter<D, Inner>
+                                        : `✗ a node holds from, select, where, groupBy, having, orderBy, after, limit, offset, lock and onLocked, not '${K & string}'`
                 >;
               }
           : {
@@ -1064,6 +1156,37 @@ type ValidateNode<
       : never
     : never
   : `✗ got a node, expected ${Expected[E]}`;
+
+/** The scope a grouped node's rows are read in (`where`, `groupBy`); a node's own otherwise. */
+type RowsOf<S extends Scope> = S extends { group: infer G extends GroupOf } ? G["rows"] : S;
+
+type ValidateGroupBy<
+  G,
+  S extends Scope,
+  E extends Expectation,
+  T extends string[],
+> = E extends "field"
+  ? G extends readonly [unknown, ...unknown[]]
+    ? {
+        [I in keyof G]: G[I] extends string
+          ? Validate<G[I], S, "ordered", T>
+          : "✗ groupBy lists paths: columns, or columns through 'one' relations";
+      }
+    : '✗ groupBy lists the paths the rows are grouped by, at least one: the aggregates of every row are read from the root ({ count: "posts" })'
+  : "✗ a grouped node is selected as a field: its groups are selected, not counted, tested or walked through";
+
+type CoversGroupBy<X> = [GroupKeys<X>] extends [OrderColumns<OrderOf<X>>] ? true : false;
+
+type ValidateGroupedOffset<X> =
+  CoversGroupBy<X> extends true
+    ? ValidateBound<X["offset" & keyof X], "offset">
+    : `✗ offset needs an orderBy that covers the groupBy (${GroupKeysText<X>}): groups with equal sort keys would move between pages`;
+
+type ValidateGroupedAfter<X, S extends Scope> = X extends { offset: unknown }
+  ? "✗ after and offset both skip rows: write one of them"
+  : CoversGroupBy<X> extends true
+    ? AfterItems<X["after" & keyof X], OrderOf<X>, S>
+    : `✗ after needs an orderBy that covers the groupBy (${GroupKeysText<X>}): a group that ties with the cursor would be skipped or read twice`;
 
 type LockStrength = "keyShare" | "noKeyUpdate" | "share" | "update";
 
@@ -1206,6 +1329,8 @@ type Each<A, S extends Scope, E extends Expectation, T extends string[], Pos = n
 type NodeHints = {
   after?: unknown;
   from?: unknown;
+  groupBy?: unknown;
+  having?: unknown;
   limit?: unknown;
   lock?: unknown;
   offset?: unknown;

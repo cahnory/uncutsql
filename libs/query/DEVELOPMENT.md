@@ -68,6 +68,19 @@ SQLite and PostgreSQL.
   cursor on that key, NULL comes after any value, and its equality is NULL-safe. A literal item of
   the orderBy sorts nothing and is skipped. `after` replaces `offset` (both are refused together).
   To page backwards, reverse the orderBy and the page.
+- **Groups.** `groupBy` lists paths (columns, or columns through `one` relations, not json): the
+  node's rows are then its groups, one per distinct value of those paths (NULL is one value, as in
+  SQL), always a list. In a grouped node, a path its `groupBy` lists is that value; `.` is the
+  group's rows (`{ count: "." }`); any other column of the rows is the set of the group's values, to
+  aggregate (`{ max: "likes" }`), and selecting it alone is refused. A `many` relation is refused
+  there: aggregated per group, a row would count once per related row. `where` keeps rows before
+  they are grouped, `having` keeps groups (it reads keys and aggregates). The groups come in the
+  order of the keys unless an orderBy says otherwise, and the keys break its ties; `offset` and
+  `after` need an orderBy that covers every key, as a key for rows. A group has no key and no
+  relation: a node in its `select` starts from the root and reads the group's keys with `..`
+  (`{ from: "/posts", where: { eq: ["user_id", "../user_id"] } }`). A grouped node is selected as a
+  field only (not counted, tested, walked through by `$alias`, nor locked). `groupBy: []` is
+  refused: the aggregates of every row are root fields (`{ count: "posts" }`).
 - Path segments: `name` (column or relation), `$alias` (a field of the selection), `.` (current
   row, optional), `..` (parent row, only at the start), leading `/` (the root: tables), `~new` (the
   row proposed to an upsert, only in `onConflict.set` and `onConflict.where`). `..` and a `one`
@@ -186,6 +199,13 @@ Decisions that keep the types fast and correct:
   `KeyMatches`): a mapping over `keyof X["prop"]` is not homomorphic and maps `length` too.
 
 ## Compilation
+
+A grouped node compiles in two levels: a derived table of its rows (its `from` and `where`), whose
+columns are the values it groups by (`k1`, ...) and the arguments of its aggregates (`a1`, ...),
+each compiled as for a row; then `GROUP BY` on those columns, `HAVING` (with `after`), the order,
+the bounds and the JSON aggregate of a node. Grouping by plain columns keeps a key through a `one`
+relation (a correlated subquery per row) out of `GROUP BY`, where PostgreSQL would have to match
+expressions.
 
 A node is a correlated subquery that aggregates its rows as JSON (SQLite `json_group_array` /
 `json_object`, PostgreSQL `json_agg` / `json_build_object`). A query of one root node reads that
@@ -372,8 +392,9 @@ for runs the same way.
 - Several rows of one create with a `select`, or nested rows, in one `INSERT`: no dialect orders a
   multi-row `RETURNING`, so each row is written alone (see Compilation).
 - A node without `select` as a field.
-- `groupBy`, `having`, `distinct`: aggregates over relations cover the common needs; they wait for
-  a concrete case and a decision record.
+- `distinct` on its own: a `groupBy` without aggregates gives the distinct values.
+- A grouped node over a derived source (the rows of another node), aggregates of a `many` relation
+  per group, and a column of a group selected as the list of its values.
 - Without a profile, a non-STRICT SQLite `BOOLEAN` is a number and a wide integer beyond 2^53 is
   refused (a profile with `runtime: "bigint"` reads it).
 - Profile representations the graph cannot decode (external types such as `Buffer`, unions of

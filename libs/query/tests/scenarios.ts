@@ -351,6 +351,79 @@ export const scenario = async (executor: GraphExecutor, schema: GraphSchema): Pr
     },
   );
 
+  // groupBy: the node's rows are its groups. A key is a value, `.` the group's rows, any other
+  // column a set of values to aggregate. A node from the root reads the group's keys with `..`.
+  assert.deepEqual(
+    await read(executor, schema, {
+      byAuthor: {
+        from: "comments",
+        groupBy: ["user_id", "author/first_name"],
+        having: { gt: [{ count: "." }, 0] },
+        orderBy: [{ desc: { count: "." } }],
+        select: {
+          author: "author/first_name",
+          ids: {
+            from: "/comments",
+            orderBy: [{ asc: "id" }],
+            select: { id: "id" },
+            where: { eq: ["user_id", "../user_id"] },
+          },
+          last: { max: "id" },
+          n: { count: "." },
+        },
+      },
+    }),
+    {
+      byAuthor: [
+        { author: "Ada", ids: [{ id: 1 }, { id: 3 }], last: 3, n: 2 },
+        { author: "Bob", ids: [{ id: 2 }], last: 2, n: 1 },
+      ],
+    },
+  );
+  // Groups in a node, and pages of groups.
+  assert.deepEqual(
+    await read(
+      executor,
+      schema,
+      {
+        pages: {
+          after: [{ param: "user" }],
+          from: "comments",
+          groupBy: ["user_id"],
+          limit: 1,
+          orderBy: [{ asc: "user_id" }],
+          select: { mean: { avg: "post_id" }, user: "user_id" },
+        },
+        postList: {
+          from: "posts",
+          orderBy: [{ asc: "id" }],
+          select: {
+            byUser: {
+              from: "comments",
+              groupBy: ["user_id"],
+              select: { n: { count: "." }, user: "user_id" },
+            },
+            id: "id",
+          },
+        },
+      },
+      { user: 1 },
+    ),
+    {
+      pages: [{ mean: 1, user: 2 }],
+      postList: [
+        {
+          byUser: [
+            { n: 1, user: 1 },
+            { n: 1, user: 2 },
+          ],
+          id: 1,
+        },
+        { byUser: [{ n: 1, user: 1 }], id: 2 },
+      ],
+    },
+  );
+
   // avg is an approximate number, NULL over no value.
   assert.deepEqual(
     await read(executor, schema, {

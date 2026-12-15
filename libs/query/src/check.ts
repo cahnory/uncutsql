@@ -52,6 +52,11 @@ export interface ValueType {
  */
 export interface Scope {
   readonly creating?: true;
+  /**
+   * A grouped node: its rows are groups. A path that a key names is that key's value, `.` is the
+   * group's rows, any other path is the set of its rows' values (read in `rows`).
+   */
+  readonly group?: { readonly keys: readonly string[]; readonly rows: Scope };
   readonly id: string;
   readonly parent: Scope | null;
   /** `~new` is the row proposed to an upsert (`EXCLUDED`). */
@@ -70,6 +75,8 @@ export type Hop =
 
 export type End =
   | { readonly column: GraphColumn; readonly kind: "column"; readonly name: string }
+  /** A key of a grouped node: the value it groups by. */
+  | { readonly index: number; readonly kind: "key" }
   | { readonly expr: Expr; readonly kind: "field"; readonly scope: Scope }
   | { readonly kind: "rows" };
 
@@ -328,6 +335,12 @@ export class Checker {
       }
       break;
     }
+    if (anchor.group !== undefined && !path.startsWith("/")) {
+      const rest = segments.slice(index).filter((segment) => segment !== ".");
+      if (rest[0]?.startsWith("$") !== true) {
+        return this.resolveInGroup(path, anchor, anchor.group, rest.join("/"), trail);
+      }
+    }
     const hops: Hop[] = [];
     let current = anchor;
     let many = false;
@@ -381,6 +394,9 @@ export class Checker {
           });
         }
         if (field.kind === "node") {
+          if (field.groupBy !== undefined) {
+            return this.stop(anchor, `'${path}': '${head}' is a grouped node: ${GROUP_SELECTED}`);
+          }
           if (isCut(field) && hops.length > 0) {
             // Its rows would depend on the row before it: that needs LATERAL, left out of v1.
             return this.stop(
@@ -526,6 +542,36 @@ export class Checker {
     };
   }
 
+  /** A path read from a group (see `Scope.group`). */
+  private resolveInGroup(
+    path: string,
+    anchor: Scope,
+    group: NonNullable<Scope["group"]>,
+    rest: string,
+    trail: readonly string[],
+  ): Resolution {
+    if (rest === "") {
+      return {
+        anchor,
+        end: { kind: "rows" },
+        hops: [],
+        result: { kind: "rows", many: true, nullable: false, scope: group.rows },
+      };
+    }
+    const inner = this.resolve(rest, group.rows, trail);
+    if (inner.result.kind === "fail") {
+      return { ...inner, anchor };
+    }
+    const index = group.keys.indexOf(rest);
+    if (index >= 0) {
+      return { anchor, end: { index, kind: "key" }, hops: [], result: inner.result };
+    }
+    if (inner.result.kind !== "value" || inner.result.many) {
+      return this.stop(anchor, `'${path}': ${GROUP_VALUES}`);
+    }
+    return { ...inner, result: { ...inner.result, many: true } };
+  }
+
   private noRead(scope: Scope) {
     switch (scope.write) {
       case "values":
@@ -574,6 +620,24 @@ export class Checker {
     }
     if (result.kind !== "rows") {
       return fail(`'${node.from}': 'from' must lead to rows, not to a value`);
+    }
+    if (node.groupBy !== undefined) {
+      const { groupBy: _, having: __, ...plain } = node;
+      const rows = this.nodeScope({ ...plain, select: null }, scope, `${id}/~rows`, trail);
+      if (rows.kind !== "rows") {
+        return rows;
+      }
+      return {
+        kind: "rows",
+        many: true,
+        nullable: false,
+        scope: {
+          ...rows.scope,
+          group: { keys: groupKeys(node), rows: rows.scope },
+          id,
+          select: node.select,
+        },
+      };
     }
     // A where that fixes a whole key leaves at most one row: the node is a nullable `one`.
     const many =
@@ -956,6 +1020,15 @@ export class Checker {
       );
       return;
     }
+    if (
+      expectation === "field" &&
+      scope.group !== undefined &&
+      result.kind === "value" &&
+      result.many
+    ) {
+      this.issue(at, `'${path}': ${GROUP_FIELD}`);
+      return;
+    }
     if (!fits(result, expectation)) {
       this.issue(at, `'${path}': ${mismatch(result, expectation)}`);
     }
@@ -986,9 +1059,12 @@ export class Checker {
       this.issue(at, mismatch(rows, expectation));
       return;
     }
+    this.checkGroup(node, rows.scope, expectation, nodeTrail, at);
     this.validateFields(node.select, rows.scope, [...at, "select"]);
     if (node.where !== undefined) {
-      this.validate(node.where, rows.scope, "boolean", nodeTrail, [...at, "where"]);
+      // `where` keeps rows, before they are grouped.
+      const each = rows.scope.group?.rows ?? rows.scope;
+      this.validate(node.where, each, "boolean", nodeTrail, [...at, "where"]);
     }
     node.orderBy?.forEach((item, index) =>
       this.validate(item.expr, rows.scope, "ordered", nodeTrail, [
@@ -1029,6 +1105,13 @@ export class Checker {
       return;
     }
     const table = this.table(scope.table);
+    if (node.groupBy !== undefined && table !== undefined && !this.coversKey(node, table)) {
+      this.issue(
+        at,
+        `after needs an orderBy that covers the groupBy (${groupKeysText(node)}): a group that ties with the cursor would be skipped or read twice`,
+      );
+      return;
+    }
     if (table !== undefined && !this.coversKey(node, table)) {
       this.issue(
         at,
@@ -1087,20 +1170,67 @@ export class Checker {
     });
   }
 
-  /** Whether the orderBy sorts on every column of a key, written as columns (`"id"`, `"./id"`). */
+  /**
+   * Whether the orderBy sorts on every column of a key, written as columns (`"id"`, `"./id"`); of
+   * a grouped node, on every path of its groupBy.
+   */
   private coversKey(node: NodeExpr, table: GraphTable): boolean {
     const columns = new Set(
       (node.orderBy ?? []).flatMap(({ expr }) =>
         expr.kind === "ref" ? [expr.path.replace(/^\.\//, "")] : [],
       ),
     );
-    return table.keys.some((key) => key.every((name) => columns.has(name)));
+    return node.groupBy === undefined
+      ? table.keys.some((key) => key.every((name) => columns.has(name)))
+      : groupKeys(node).every((name) => columns.has(name));
+  }
+
+  /** The rules of a grouped node, and `having` only with one. */
+  private checkGroup(
+    node: NodeExpr,
+    scope: Scope,
+    expectation: Expectation,
+    trail: readonly string[],
+    at: Location,
+  ) {
+    if (node.groupBy === undefined) {
+      if (node.having !== undefined) {
+        this.issue([...at, "having"], "having keeps groups: it needs a groupBy");
+      }
+      return;
+    }
+    if (expectation !== "field") {
+      this.issue([...at, "groupBy"], `a grouped node is selected as a field: ${GROUP_SELECTED}`);
+    }
+    if (node.lock !== undefined) {
+      this.issue([...at, "lock"], "a grouped node locks no row: its rows are groups");
+    }
+    const rows = scope.group?.rows ?? scope;
+    node.groupBy.forEach((item, index) => {
+      if (item.kind !== "ref") {
+        this.issue([...at, "groupBy", index], GROUP_PATHS);
+        return;
+      }
+      this.validate(item, rows, "ordered", trail, [...at, "groupBy", index]);
+    });
+    if (node.having !== undefined) {
+      this.validate(node.having, scope, "boolean", trail, [...at, "having"]);
+    }
   }
 
   // Rows with equal sort keys have no order between them: a page boundary could split them anywhere.
   private checkOffset(node: NodeExpr, scope: Scope, at: Location) {
     const table = this.table(scope.table);
     if (table === undefined) {
+      return;
+    }
+    if (node.groupBy !== undefined) {
+      if (!this.coversKey(node, table)) {
+        this.issue(
+          at,
+          `offset needs an orderBy that covers the groupBy (${groupKeysText(node)}): groups with equal sort keys would move between pages`,
+        );
+      }
       return;
     }
     if (table.keys.length === 0) {
@@ -1847,6 +1977,24 @@ const oneRelation = (name: string, relation: GraphRelation) =>
   relation.foreignKey === "local"
     ? `'${name}' is a 'one' relation: write its foreign key ${relation.on.map(([local]) => `'${local}'`).join(", ")}, or the row to create`
     : `'${name}' is a 'one' relation: it takes the row to create`;
+
+/** The paths a grouped node groups by, as written without a leading `./`. */
+const groupKeys = (node: NodeExpr): string[] =>
+  (node.groupBy ?? []).flatMap((item) =>
+    item.kind === "ref" ? [item.path.replace(/^(\.\/)+/, "")] : [],
+  );
+
+const groupKeysText = (node: NodeExpr) =>
+  groupKeys(node)
+    .map((key) => `'${key}'`)
+    .join(", ");
+
+const GROUP_SELECTED = "its groups are selected, not counted, tested or walked through";
+const GROUP_FIELD =
+  "a group holds several values of it: aggregate it ({ max: ... }) or add it to the groupBy";
+const GROUP_PATHS = "groupBy lists paths: columns, or columns through 'one' relations";
+const GROUP_VALUES =
+  "a group reads the columns of its rows and of their 'one' relations: count its rows with { count: \".\" }";
 
 /** `where` decides whether the existing row is updated: with `"nothing"`, it never is. */
 const WHERE_NOTHING =

@@ -77,6 +77,13 @@ export interface NodeExpr {
    */
   readonly after?: readonly Expr[];
   readonly from: string;
+  /**
+   * The paths the rows are grouped by: the node's rows are then its groups, one per distinct value
+   * of those paths. A column the groupBy does not list is a set of values, to aggregate.
+   */
+  readonly groupBy?: readonly Expr[];
+  /** The groups kept: a boolean over the groupBy's values and the aggregates of the group. */
+  readonly having?: Expr;
   readonly kind: "node";
   readonly limit?: Bound;
   /** Only on a node selected as a field, run in a transaction. */

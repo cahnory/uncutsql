@@ -47,10 +47,14 @@ const isWrapper = (value: unknown): value is Readonly<Record<string, unknown>> =
 
 const LOCK_STRENGTHS = 'lock is "update", "noKeyUpdate", "share" or "keyShare"';
 const LOCK_WAITS = 'onLocked is "wait", "skip" or "fail"';
+const GROUP_BY =
+  'groupBy lists the paths the rows are grouped by, at least one: the aggregates of every row are read from the root ({ count: "posts" })';
 
 const nodeKeys = [
   "after",
   "from",
+  "groupBy",
+  "having",
   "limit",
   "lock",
   "offset",
@@ -59,7 +63,8 @@ const nodeKeys = [
   "select",
   "where",
 ];
-const nodeKeysText = "from, select, where, orderBy, after, limit, offset, lock and onLocked";
+const nodeKeysText =
+  "from, select, where, groupBy, having, orderBy, after, limit, offset, lock and onLocked";
 
 class Normalizer {
   readonly issues: GraphIssue[] = [];
@@ -160,11 +165,25 @@ class Normalizer {
     if (after !== undefined && !Array.isArray(after)) {
       this.fail([...at, "after"], "after lists the sort keys of the last row read");
     }
+    const groupBy = value["groupBy"];
+    if (groupBy !== undefined && (!Array.isArray(groupBy) || groupBy.length === 0)) {
+      this.fail([...at, "groupBy"], GROUP_BY);
+    }
     return {
       ...(Array.isArray(after)
         ? { after: after.map((item: unknown, index) => this.expr(item, [...at, "after", index])) }
         : {}),
       from,
+      ...(Array.isArray(groupBy) && groupBy.length > 0
+        ? {
+            groupBy: groupBy.map((item: unknown, index) =>
+              this.expr(item, [...at, "groupBy", index]),
+            ),
+          }
+        : {}),
+      ...(value["having"] === undefined
+        ? {}
+        : { having: this.expr(value["having"], [...at, "having"]) }),
       kind: "node",
       select:
         value["select"] === undefined ? null : this.fields(value["select"], [...at, "select"]),
