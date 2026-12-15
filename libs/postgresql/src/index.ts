@@ -103,6 +103,7 @@ export type { ReplayOptions } from "./database.ts";
 export { dialect } from "./dialect.ts";
 export { restoreDefinitions, schemaParts } from "./extract.ts";
 export type {
+  CollationProperties,
   DefinitionRefusal,
   DeparsedDefinition,
   ExtractDefinitions,

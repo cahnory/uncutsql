@@ -86,13 +86,13 @@ test(
       invalid: undefined,
       managed: {
         detail:
-          "1 unsupported, 1 unmanaged: unsupported domain public.positive; unmanaged policy public.accounts.everyone",
+          "1 unsupported, 1 unmanaged: unsupported composite type public.positive; unmanaged policy public.accounts.everyone",
         server: "18.7",
         status: "omissions",
       },
       omissions: {
         detail:
-          "2 unsupported, 1 unmanaged: unsupported domain other.code; unsupported domain public.positive; unmanaged policy public.accounts.everyone",
+          "2 unsupported, 1 unmanaged: unsupported composite type other.code; unsupported composite type public.positive; unmanaged policy public.accounts.everyone",
         server: "18.7",
         status: "omissions",
       },

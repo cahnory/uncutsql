@@ -135,7 +135,20 @@ export const unaccounted = (
       key(item.identity.schema, item.name),
     ),
   ]);
-  const types = new Set((model.enums ?? []).map((item) => key(item.identity.schema, item.name)));
+  const types = new Set(
+    [...(model.enums ?? []), ...(model.domains ?? [])].map((item) =>
+      key(item.identity.schema, item.name),
+    ),
+  );
+  const domainChecks = new Map(
+    (model.domains ?? []).map((item) => [
+      key(item.identity.schema, item.name),
+      (Array.isArray(item.definition["postgresql:checks"])
+        ? (item.definition["postgresql:checks"] as readonly { readonly name?: unknown }[])
+        : []
+      ).map((check) => check.name),
+    ]),
+  );
   const triggers = new Set(
     (model.triggers ?? []).map((item) =>
       key(item.target.schema, `${item.target.name}.${item.name}`),
@@ -178,6 +191,7 @@ export const unaccounted = (
             .get(owner!)
             ?.constraints.some((item) => item.properties["name"] === object.name) ??
             false) ||
+          (domainChecks.get(owner!)?.includes(object.name) ?? false) ||
           named(sub)
         );
       case "index":

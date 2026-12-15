@@ -367,3 +367,34 @@ test("a table that inherits is written in the part of the parent that loads last
 test("schemaParts leaves out empty parts: an empty schema has none", () => {
   assert.deepEqual(partsOf(dialect.emptyDatabaseSchema!), []);
 });
+
+test("restoreDefinitions restores domain defaults and CHECK texts and collation properties", () => {
+  const sql = `CREATE COLLATION c1 (provider = icu, locale = 'und', deterministic = false, rules = '&a<b');
+    CREATE COLLATION c2 (locale = 'C');
+    CREATE DOMAIN d AS integer DEFAULT 1 NOT NULL CONSTRAINT pos CHECK (value > 0);
+    ALTER DOMAIN d ADD CONSTRAINT lim CHECK (value < 10) NOT VALID`;
+  const properties = { collate: null, ctype: null, deterministic: true, locale: null, rules: null };
+  const text = written(sql, {
+    collations: [
+      {
+        ...properties,
+        deterministic: false,
+        locale: "und",
+        name: "c1",
+        provider: "icu",
+        rules: "&a<b",
+        schema: "public",
+      },
+      { ...properties, collate: "C", ctype: "C", name: "c2", provider: "libc", schema: "public" },
+    ],
+    domainChecks: [
+      { constraint: "pos", name: "d", schema: "public", text: "CHECK ((VALUE > 0))" },
+      { constraint: "lim", name: "d", schema: "public", text: "CHECK ((VALUE < 10)) NOT VALID" },
+    ],
+    domainDefaults: [{ name: "d", schema: "public", text: "1" }],
+  });
+  assert.match(text, /CREATE COLLATION public.c1 \(.*DETERMINISTIC = false/is);
+  assert.match(text, /CREATE DOMAIN public.d AS INTEGER DEFAULT 1/);
+  const { refusals } = restore(sql, {});
+  assert.equal(refusals.length, 5);
+});

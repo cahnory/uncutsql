@@ -4,7 +4,9 @@ import { EncodeError } from "@uncutsql/codec";
 import { functionKey, schemaValueEqual, triggerKey } from "@uncutsql/core";
 import type {
   Constraint,
+  DatabaseCollation,
   DatabaseColumn,
+  DatabaseDomain,
   DatabaseFunction,
   DatabaseIndex,
   DatabaseNamespace,
@@ -18,7 +20,9 @@ import type {
 } from "@uncutsql/core";
 import { compareCodePoints, isRecord, stringList } from "@uncutsql/core/utils";
 
+import { collationStatements, orderCollations } from "../model/collations.ts";
 import { collateKind, columnPropertyEntries } from "../model/constraints.ts";
+import { defaultKey, domainChecks, domainStatements, orderDomains } from "../model/domains.ts";
 import { renameEnums } from "../model/enum-renames.ts";
 import type { EnumRenameMaps } from "../model/enum-renames.ts";
 import { createEnumStatements, orderEnums } from "../model/enums.ts";
@@ -897,6 +901,38 @@ const canonicalTrigger = (trigger: DatabaseTrigger): DatabaseTrigger => {
   };
 };
 
+/**
+ * A domain without its owner, with its `DEFAULT` reduced to its presence and each `CHECK` to its
+ * name and validity, sorted by name (PostgreSQL checks them in that order), as the catalog deparses
+ * the expressions in its own spelling. A collation schema that an unqualified name finds anyway
+ * (`pg_catalog`, `public`) is not written (ADR 0057 Decision 5.10).
+ */
+const canonicalDomain = (domain: DatabaseDomain): DatabaseDomain => {
+  const {
+    "postgresql:collationSchema": collationSchema,
+    "postgresql:owner": _owner,
+    ...definition
+  } = domain.definition;
+  const checks = domainChecks(domain)
+    .map(({ name, notValid }) => ({ name, ...(notValid === true ? { notValid } : {}) }))
+    .toSorted((left, right) => compareCodePoints(left.name, right.name));
+  return {
+    ...commentOf(domain),
+    definition: {
+      ...definition,
+      ...(collationSchema === undefined ||
+      collationSchema === defaultNamespace ||
+      collationSchema === "pg_catalog"
+        ? {}
+        : { "postgresql:collationSchema": collationSchema }),
+      ...(definition[defaultKey] === undefined ? {} : { [defaultKey]: true }),
+      ...(checks.length ? { "postgresql:checks": checks } : {}),
+    },
+    identity: { name: domain.name, schema: domain.identity.schema! },
+    name: domain.name,
+  };
+};
+
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
 
 /**
@@ -906,6 +942,9 @@ const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
  * - namespaces as declared, sorted by name;
  * - enums sorted by key, with their labels exactly, in order (ADR 0028);
  * - sequences sorted by identity, with their definition and owner (ADR 0022 Decision 5);
+ * - collations sorted by identity, reduced to identity, name and comment, with an empty definition,
+ *   and domains sorted by identity without their owner, with `default` reduced to `true` and each
+ *   check to its name and validity (ADR 0057 Decision 5.10); both lists are omitted when empty;
  * - tables sorted by identity, with columns in order and their data types;
  * - per column, in this order: `Collate` (unless `default`), `NotNull` (explicit or implied by a
  *   primary key or identity), `Default` (presence only), `Identity` (generation and options,
@@ -957,6 +996,15 @@ export const canonicalDatabaseSchema = (
     // Checks the shape of every enum before it is read.
     yield* createEnumStatements(model, declared);
     yield* createTypeStatements(model, declared);
+    yield* collationStatements(model, declared);
+    yield* domainStatements(model, declared);
+    const collations = orderCollations(model.collations ?? []).map((item): DatabaseCollation => ({
+      ...commentOf(item),
+      definition: {},
+      identity: { name: item.name, schema: item.identity.schema! },
+      name: item.name,
+    }));
+    const domains = orderDomains(model.domains ?? []).map(canonicalDomain);
     const types = orderTypes(model.types ?? []).map((item) => ({
       definition: item.definition,
       identity: { name: item.name, schema: item.identity.schema! },
@@ -1026,6 +1074,8 @@ export const canonicalDatabaseSchema = (
       ...(extensions.length ? { extensions } : {}),
       ...(enums.length ? { enums } : {}),
       ...(types.length ? { types } : {}),
+      ...(collations.length ? { collations } : {}),
+      ...(domains.length ? { domains } : {}),
       ...(functions.length ? { functions } : {}),
       ...(sequences.length ? { sequences } : {}),
       tables: canonicalTables,

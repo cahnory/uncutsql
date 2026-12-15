@@ -215,7 +215,7 @@ native("every object adopt cannot manage is listed in one message", async () => 
     ALTER TABLE accounts ENABLE ROW LEVEL SECURITY;
     CREATE POLICY owner_only ON accounts FOR SELECT USING (true);
     CREATE RULE keep AS ON DELETE TO accounts DO INSTEAD NOTHING;
-    CREATE DOMAIN public.positive AS integer CHECK (VALUE > 0)`,
+    CREATE TYPE public.positive AS (a integer)`,
     async (client, url) => {
       await assert.rejects(
         client.query("CREATE UNIQUE INDEX CONCURRENTLY accounts_name_key ON accounts (name)"),
@@ -225,7 +225,7 @@ native("every object adopt cannot manage is listed in one message", async () => 
         [
           "Cannot adopt: the managed schemas hold objects UncutSQL cannot manage:",
           "unsupported index public.accounts_name_key (is invalid (a failed or interrupted concurrent build or drop): drop it with DROP INDEX CONCURRENTLY, or rebuild it with REINDEX INDEX CONCURRENTLY)",
-          "unsupported domain public.positive",
+          "unsupported composite type public.positive",
           "unmanaged row-level security public.accounts (enabled)",
           "unmanaged rule public.accounts.keep",
           "unmanaged policy public.accounts.owner_only",

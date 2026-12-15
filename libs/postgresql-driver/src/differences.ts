@@ -30,6 +30,9 @@ const relationKinds: Readonly<Record<string, string>> = {
 
 const constraintKinds: Readonly<Record<string, string>> = {
   c: "check constraint",
+  cl: "collation",
+  dc: "domain check constraint",
+  dd: "domain default",
   f: "foreign key",
   n: "not-null constraint",
   p: "primary key",

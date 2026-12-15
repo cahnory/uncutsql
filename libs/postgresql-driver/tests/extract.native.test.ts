@@ -38,7 +38,7 @@ const names = (items: readonly { readonly name: string }[] | undefined) =>
 
 /** Test 3: every kind of omission that a table, an index or a comment can have. */
 const omissions = `
-  CREATE DOMAIN public.pos AS integer CHECK (VALUE > 0);
+  CREATE TYPE public.pos AS (a integer);
   CREATE TABLE public.events (id integer PRIMARY KEY, mood public.pos);
   CREATE TABLE public.event_tags (event integer REFERENCES public.events);
   CREATE VIEW public.event_ids AS SELECT id FROM public.events;
@@ -66,7 +66,7 @@ native("test 3: refused units and their dependents are omitted", () =>
       "unsupported storage parameter fillfactor public.orders",
       "unsupported index public.orders_code (is invalid (a failed or interrupted concurrent build or drop): drop it with DROP INDEX CONCURRENTLY, or rebuild it with REINDEX INDEX CONCURRENTLY)",
       "unsupported comment on index public.orders_pkey (cannot be represented: it is the index of constraint orders_pkey; remove the comment, or comment on the constraint)",
-      "unsupported domain public.pos",
+      "unsupported composite type public.pos",
       "dependent view public.compared (depends on operator public.===)",
       "dependent index public.counts_id (depends on column type pos public.counts.n)",
       "dependent view public.event_ids (depends on column type pos public.events.mood)",

@@ -330,14 +330,8 @@ const unsupportedCases: readonly (readonly [string, string])[] = [
   // A range type is named through its constructor functions, which are read first.
   ["CREATE TYPE span AS RANGE (subtype = integer)", "function public.span in language internal"],
   ["CREATE TYPE shell", "type public.shell"],
-  ["CREATE TYPE mood AS ENUM ('ok'); CREATE DOMAIN good AS mood", "domain public.good"],
-  [
-    "CREATE SCHEMA app; CREATE TYPE app.mood AS ENUM ('ok'); CREATE DOMAIN app.good AS app.mood",
-    "domain app.good",
-  ],
-  ["CREATE DOMAIN positive AS integer CHECK (VALUE > 0)", "domain public.positive"],
-  [`CREATE COLLATION c2 FROM "C"`, "collation public.c2"],
-  ["CREATE DOMAIN d AS integer; CREATE TABLE t (a d)", "domain public.d"],
+  // A composite type is still refused as a relation, whatever uses it (PGE-11-2-c).
+  ["CREATE TYPE pair AS (a integer); CREATE DOMAIN d AS pair", "composite type public.pair"],
   [
     // An access method outside the six built-in ones, as an extension would add.
     `${table} CREATE ACCESS METHOD hash2 TYPE INDEX HANDLER hashhandler;

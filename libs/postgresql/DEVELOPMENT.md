@@ -3485,6 +3485,12 @@ ADR 0056 Decisions 4.3, 4.4 and 5.4, on the machinery of "Inheritance" (Reads, W
 
 **Breaking changes:** `ExtractDefinitions` gains `partitionKeys`; the canonical model reduces the partition key terms.
 
+### Domains and collations: driver (PGE-11-2-b)
+
+`canonicalDatabaseSchema` holds `collations` (identity, name and comment, an empty `definition`) and `domains` (no `postgresql:owner`, `postgresql:default` as `true`, `postgresql:checks` as `{ name, notValid? }` sorted by name, a `postgresql:collationSchema` of `public` or `pg_catalog` dropped); both lists are omitted when empty. `ExtractDefinitions` gains `domainChecks` (`pg_get_constraintdef`, by domain and constraint), `domainDefaults` (`pg_get_expr(typdefaultbin, 0)`) and `collations` (`CollationProperties`); `restoreDefinitions` puts the parsed expressions and the collation properties into the model, refusing a domain whose text is missing or unreadable.
+
+**Breaking changes:** `ExtractDefinitions` gains `domainChecks`, `domainDefaults` and `collations`; the canonical model gains `collations` and `domains`.
+
 ### Partitions: generate (PGT-08-10)
 
 ADR 0056 Decisions 6.1, 6.2, 6.4 and 6.5. `planInheritance` (`migration/inheritance.ts`) also plans partitions; a model with none skips it.

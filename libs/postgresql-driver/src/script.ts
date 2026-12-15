@@ -244,6 +244,9 @@ const allowed = (tokens: readonly Token[]): boolean => {
           fourth === "table") ||
         // ADR 0028 Decision 4: enum types are created, altered and dropped.
         second === "type" ||
+        // ADR 0046 Decision 2.1: domains and collations, as the dialect parses them.
+        second === "domain" ||
+        second === "collation" ||
         second === "view" ||
         // ADR 0027 Decision 4: triggers are created and dropped, never with OR REPLACE.
         second === "trigger" ||
@@ -262,6 +265,8 @@ const allowed = (tokens: readonly Token[]): boolean => {
         second === "sequence" ||
         second === "table" ||
         second === "type" ||
+        second === "domain" ||
+        second === "collation" ||
         second === "view" ||
         second === "function" ||
         second === "trigger" ||
@@ -275,7 +280,9 @@ const allowed = (tokens: readonly Token[]): boolean => {
         second === "index" ||
         (second === "table" && !detachesConcurrently(tokens)) ||
         second === "sequence" ||
-        second === "type"
+        second === "type" ||
+        second === "domain" ||
+        second === "collation"
       );
     case "lock":
       return second === "table";

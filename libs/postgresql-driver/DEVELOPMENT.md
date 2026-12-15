@@ -775,6 +775,27 @@ Layout: `extract` writes a table that inherits into the part of the parent that 
 - A migration with `DETACH PARTITION … CONCURRENTLY` or `… FINALIZE` is refused by the script check.
 - `canonicalDatabaseSchema` reduces the terms of `postgresql:partitionBy` as it does index terms (`{ expression: null }` for an expression).
 
+## Types, domains and collations (ADR 0057 Decision 5.10)
+
+`inspectDatabase` and `inspectForExtract` read collations and domains into the model replay builds, in the canonical form (`libs/postgresql/DEVELOPMENT.md`):
+
+- **Collations.** One entry per managed collation that no extension owns: identity, name and comment, with an empty `definition` (a copy `FROM` a host collation and the version depend on the server).
+- **Domains.** `postgresql:type` is the base type as a column's is (`format_type(typbasetype, typtypmod)`, `typndims`; an enum or a domain base is a reference read by `enumTypeOf` and `domainTypeOf`, which share `typeOfKind` in `src/inspect.ts`). `postgresql:collation` and `postgresql:collationSchema` appear when `typcollation` differs from the base type's; the schema is left out for `pg_catalog` and `public`, as the canonical form leaves it out. `postgresql:default` is `true` for a `typdefaultbin`; `postgresql:notNull` is `{ name }` of the `pg_constraint` row of kind `n`; `postgresql:checks` are `{ name, notValid? }` sorted by name (PostgreSQL checks them in that order). A domain `NOT NULL` that is not valid is refused as `domain NOT NULL constraint not valid`.
+- **Columns.** A column of a domain, or of an array of one, is `{ kind: "domain", schema, name, dimensions? }`, a domain over a domain likewise. A domain owned by an extension is not one of the model (it is ignored, as before).
+- **Still refused:** base, composite, range and shell types (`type s.t`, a composite type as a relation), as before; a domain over such a type (`domain type …`).
+- **Fingerprint.** No new entry: the `constraints` entry gains rows of type `dc` (a domain `CHECK`: `pg_get_constraintdef`), `dd` (a domain default, named `default`: `pg_get_expr(typdefaultbin, 0)`) and `cl` (a collation, named `properties`: provider, locale, `LC_COLLATE`, `LC_CTYPE`, determinism and ICU rules, never the version), with the domain or collation in `table`. A database without them has the same fingerprint, and the differences read "domain check constraint", "domain default" and "collation".
+- **Extract.** `ExtractDefinitions` gains `domainChecks`, `domainDefaults` and `collations` (`CollationProperties`); `restoreDefinitions` parses the texts into the model and writes the properties as replay does (`lcCollate` and `lcCtype` for libc, `locale` and `provider` otherwise, `deterministic: false`, `rules`). Collations go in `1-collations`, domains in `2-types`; `omitDependents` treats both as units, and the self-check compares them.
+- **Script.** `CREATE`, `ALTER` and `DROP` of `DOMAIN` and `COLLATION` are allowed; `PREPARE`, `EXECUTE`, `DEALLOCATE` and `COMMENT ON DOMAIN|COLLATION` stay refused.
+
+**Tests.** `tests/collations-domains.native.test.ts`: inspect equals the canonical replay for ICU, libc, builtin, nondeterministic (`RULES`) and `FROM` collations and for domains with a default, `NOT NULL`, named, derived and `NOT VALID` checks, over a domain, over an array, with a collation, over an enum and as a column type; comments; a hand-made `ALTER DOMAIN` and a changed collation are drift; a database without them keeps its fingerprint keys; extract writes and replays them; `apply` runs them and refuses `PREPARE`. Known limits: a domain `DEFAULT NULL` is no default in the catalog, and `COLLATE "default"` equals the base type's, so neither reads back as replay writes it; a collation `FROM` a host collation is read by its properties.
+
+### Breaking changes
+
+- `inspectDatabase` reads domains and collations instead of refusing them (`domain`, `collation`); columns of a domain type read as `kind: "domain"`.
+- `ExtractDefinitions` gains `domainChecks`, `domainDefaults` and `collations`; `extract` writes collations and domains.
+- The `constraints` entry of the catalog fingerprint holds rows of types `dc`, `dd` and `cl`.
+- The script check allows `CREATE|ALTER|DROP DOMAIN|COLLATION`.
+
 ## Targets
 
 The target is a `postgres://` or `postgresql://` URI, parsed by `pg`'s connection-string support:
@@ -819,7 +840,9 @@ statements must start with an allowed form
 `CREATE [GLOBAL | LOCAL] TEMP|TEMPORARY TABLE`, `CREATE UNLOGGED TABLE` (ADR 0046 Decision 2.1),
 `CREATE OR REPLACE FUNCTION`,
 `DROP SCHEMA|SEQUENCE|TABLE|VIEW|MATERIALIZED VIEW|INDEX|FUNCTION`, `ALTER TABLE|SEQUENCE|INDEX`,
-`CREATE|ALTER|DROP EXTENSION`, `CREATE [CONSTRAINT] TRIGGER`, `DROP TRIGGER`, `LOCK TABLE`, the
+`CREATE|ALTER|DROP EXTENSION`, `CREATE|ALTER|DROP TYPE|DOMAIN|COLLATION` (ADR 0046 Decision 2.1;
+`PREPARE`, `EXECUTE` and `DEALLOCATE` stay refused, as do `COMMENT ON DOMAIN|COLLATION`),
+`CREATE [CONSTRAINT] TRIGGER`, `DROP TRIGGER`, `LOCK TABLE`, the
 query and data statements (ADR 0046 Decision 2.1: every query and data statement form the dialect
 parses: `SELECT`, `VALUES`, `TABLE`, `(`, `WITH` including data-modifying CTEs, `SELECT … INTO`,
 `INSERT`, `UPDATE`, `DELETE` with `RETURNING`, `MERGE`, every `TRUNCATE` form; finalize's parse is

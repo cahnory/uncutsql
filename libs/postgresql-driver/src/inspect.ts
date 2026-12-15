@@ -6,7 +6,9 @@ import { Data, Effect } from "effect";
 import { functionKey, triggerKey } from "@uncutsql/core";
 import type {
   Constraint,
+  DatabaseCollation,
   DatabaseColumn,
+  DatabaseDomain,
   DatabaseEnum,
   DatabaseFunction,
   DatabaseIndex,
@@ -158,17 +160,31 @@ export const extensionTypeOf = (oid: string): string => `(SELECT json_build_obje
     AND ${owningExtension("pg_type", "base.oid", "ex.oid")} IS NOT NULL)`;
 
 /**
- * The enum behind the type `oid`, or NULL: the type itself, or the element (`typelem`) of an array
- * type, when it is an enum (ADR 0028 Decision 5). Names come from `pg_type`, so they do not depend
- * on `search_path`.
+ * The type of kind `typtype` behind the type `oid`, or NULL: the type itself, or the element
+ * (`typelem`) of an array type. Names come from `pg_type`, so they do not depend on
+ * `search_path`.
  */
-export const enumTypeOf = (oid: string): string => `(SELECT json_build_object(
+const typeOfKind = (
+  oid: string,
+  typtype: string,
+  also = "true",
+): string => `(SELECT json_build_object(
     'schema', tn.nspname, 'name', base.typname, 'array', base.oid <> declared.oid)
   FROM pg_type declared
   LEFT JOIN pg_type element ON element.oid = declared.typelem AND element.typarray = declared.oid
   JOIN pg_type base ON base.oid = COALESCE(element.oid, declared.oid)
   JOIN pg_namespace tn ON tn.oid = base.typnamespace
-  WHERE declared.oid = ${oid} AND base.typtype = 'e')`;
+  WHERE declared.oid = ${oid} AND base.typtype = '${typtype}' AND ${also})`;
+
+/** The enum behind the type `oid`, or NULL (ADR 0028 Decision 5). */
+export const enumTypeOf = (oid: string): string => typeOfKind(oid, "e");
+
+/**
+ * The domain behind the type `oid`, or NULL (ADR 0057 Decision 5.10). A domain of an extension is
+ * not one of the model.
+ */
+const domainTypeOf = (oid: string): string =>
+  typeOfKind(oid, "d", notExtensionOwned("pg_type", "base.oid"));
 
 /**
  * The address of the unit (ADR 0031 Decision 3) that the row `oid` of the catalog `catalog`
@@ -185,12 +201,21 @@ export const constraintIndexTable = (
   WHERE x.indexrelid = ${relation}.oid LIMIT 1)`;
 
 const queries = (scope: readonly string[]) => ({
+  // ADR 0057 Decision 5.10: the canonical form keeps a collation's identity and comment only.
+  collations: `
+    SELECT ${unitAddress("pg_collation", "co.oid")} AS unit, n.nspname AS schema,
+      co.collname AS name, ${description("pg_collation", "co.oid")} AS comment
+    FROM pg_collation co
+    JOIN pg_namespace n ON n.oid = co.collnamespace
+    WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_collation", "co.oid")}
+    ORDER BY n.nspname, co.collname`,
   columns: `
     SELECT ${unitAddress("pg_class", "c.oid")} AS unit,
       n.nspname AS schema, c.relname AS "table", a.attname AS name,
       format_type(a.atttypid, a.atttypmod) AS type, a.attndims AS dimensions,
       ${extensionTypeOf("a.atttypid")} AS "extensionType",
       ${enumTypeOf("a.atttypid")} AS "enumType",
+      ${domainTypeOf("a.atttypid")} AS "domainType",
       a.attnotnull AS "notNull", nn.convalidated AS "notNullValidated",
       nn.connoinherit AS "notNullNoInherit", nn.coninhcount AS "notNullInherited",
       nn.conislocal AS "notNullLocal", nn.conname AS "notNullName", a.attinhcount AS "inheritCount", a.attislocal AS "isLocal",
@@ -280,6 +305,31 @@ const queries = (scope: readonly string[]) => ({
     WHERE con.contype NOT IN ('n', 't') AND ${managedNamespace("n", scope)} AND ${notHistory("n", "c")}
       AND ${notExtensionRelation("c")}
     ORDER BY n.nspname, c.relname, con.conname`,
+  // ADR 0057 Decision 5.10: a domain has its base type, an optional collation of its own, its
+  // default and its constraints. `NOT NULL` is a `pg_constraint` row of kind `n`.
+  domains: `
+    SELECT ${unitAddress("pg_type", "t.oid")} AS unit, n.nspname AS schema, t.typname AS name,
+      format_type(t.typbasetype, t.typtypmod) AS type, t.typndims AS dimensions,
+      ${extensionTypeOf("t.typbasetype")} AS "extensionType",
+      ${enumTypeOf("t.typbasetype")} AS "enumType",
+      ${domainTypeOf("t.typbasetype")} AS "domainType",
+      CASE WHEN t.typcollation = bt.typcollation THEN NULL ELSE co.collname END AS collation,
+      CASE WHEN t.typcollation = bt.typcollation THEN NULL ELSE cn.nspname END AS "collationSchema",
+      t.typdefaultbin IS NOT NULL AS "hasDefault",
+      (SELECT json_build_object('name', k.conname, 'validated', k.convalidated)
+        FROM pg_constraint k WHERE k.contypid = t.oid AND k.contype = 'n') AS "notNullConstraint",
+      (SELECT COALESCE(json_agg(json_build_object('name', k.conname, 'validated', k.convalidated)
+          ORDER BY k.conname COLLATE "C"), '[]'::json)
+        FROM pg_constraint k WHERE k.contypid = t.oid AND k.contype = 'c') AS checks,
+      ${description("pg_type", "t.oid")} AS comment
+    FROM pg_type t
+    JOIN pg_namespace n ON n.oid = t.typnamespace
+    JOIN pg_type bt ON bt.oid = t.typbasetype
+    LEFT JOIN pg_collation co ON co.oid = t.typcollation
+    LEFT JOIN pg_namespace cn ON cn.oid = co.collnamespace
+    WHERE t.typtype = 'd' AND ${managedNamespace("n", scope)}
+      AND ${notExtensionOwned("pg_type", "t.oid")}
+    ORDER BY n.nspname, t.typname`,
   // ADR 0028 Decision 5. `enumsortorder` is fractional after `BEFORE` and `AFTER`; the outer join
   // keeps empty enums.
   enums: `
@@ -528,21 +578,16 @@ const queries = (scope: readonly string[]) => ({
     WHERE NOT t.tgisinternal AND ${managedNamespace("n", scope)} AND ${notHistory("n", "c")}
       AND ${notExtensionRelation("c")}
     ORDER BY n.nspname, c.relname, t.tgname`,
-  // Composite types are relations (kind `c`), enums are modeled and array types are reported
-  // through their element.
+  // Composite types are relations (kind `c`), enums, domains and collations are modeled and array
+  // types are reported through their element.
   types: `
     SELECT n.nspname AS schema, t.typname AS name, t.typtype::text AS kind,
       ${unitAddress("pg_type", "t.oid")} AS unit
     FROM pg_type t
     JOIN pg_namespace n ON n.oid = t.typnamespace
-    WHERE t.typtype NOT IN ('c', 'e') AND ${managedNamespace("n", scope)}
+    WHERE t.typtype NOT IN ('c', 'e', 'd') AND ${managedNamespace("n", scope)}
       AND ${notExtensionOwned("pg_type", "t.oid")}
       AND NOT EXISTS (SELECT 1 FROM pg_type e WHERE e.typarray = t.oid)
-    UNION ALL
-    SELECT n.nspname, co.collname, 'collation', ${unitAddress("pg_collation", "co.oid")}
-    FROM pg_collation co
-    JOIN pg_namespace n ON n.oid = co.collnamespace
-    WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_collation", "co.oid")}
     ORDER BY 1, 2`,
   unmodeled: `${unmodeledCatalogs
     .map(
@@ -874,7 +919,7 @@ interface ExtensionTypeRow {
   readonly schema: string;
 }
 
-/** The enum behind a live type, as `enumTypeOf` reads it. */
+/** The enum or domain behind a live type, as `enumTypeOf` and `domainTypeOf` read it. */
 interface EnumTypeRow {
   readonly array: boolean;
   readonly name: string;
@@ -895,11 +940,12 @@ export const liveType = (
   dimensions: number,
   found: unknown,
   enumeration: unknown,
+  domain?: unknown,
 ): DataType | undefined => {
-  const referenced = (enumeration ?? undefined) as EnumTypeRow | undefined;
+  const referenced = (enumeration ?? domain ?? undefined) as EnumTypeRow | undefined;
   if (referenced !== undefined) {
     return {
-      kind: "enum",
+      kind: enumeration === null || enumeration === undefined ? "domain" : "enum",
       name: referenced.name,
       schema: referenced.schema,
       ...(referenced.array ? { dimensions: Math.max(dimensions, 1) } : {}),
@@ -1006,15 +1052,20 @@ const checkDefault = (
   );
 };
 
+/** The data type of a row of `columns` or `domains`. */
+const rowType = (row: Row): DataType | undefined =>
+  liveType(
+    text(row["type"]),
+    Number(row["dimensions"]),
+    row["extensionType"],
+    row["enumType"],
+    row["domainType"],
+  );
+
 const columnModel = (row: Row): Effect.Effect<DatabaseColumn, RefusalError> =>
   Effect.gen(function* () {
     const name = text(row["name"]);
-    const type = liveType(
-      text(row["type"]),
-      Number(row["dimensions"]),
-      row["extensionType"],
-      row["enumType"],
-    );
+    const type = rowType(row);
     if (type === undefined) {
       return yield* unsupported(
         `column type ${text(row["type"])}`,
@@ -1086,6 +1137,61 @@ const columnModel = (row: Row): Effect.Effect<DatabaseColumn, RefusalError> =>
       });
     }
     return { constraints, dataType: dataType as unknown as SchemaValue, key: name, name };
+  });
+
+// ---------------------------------------------------------------------------
+// Domains (ADR 0057 Decision 5.10).
+
+/** The order of canonical collations and domains: by schema, then name. */
+const byModelIdentity = (
+  left: { readonly identity: { readonly name: string; readonly schema?: string } },
+  right: { readonly identity: { readonly name: string; readonly schema?: string } },
+): number =>
+  compareCodePoints(left.identity.schema ?? "", right.identity.schema ?? "") ||
+  compareCodePoints(left.identity.name, right.identity.name);
+
+/** The schemas whose collations an unqualified `COLLATE` name finds: they are not written. */
+const searchedSchemas = ["pg_catalog", "public"];
+
+/**
+ * The model of a live domain in the shape of `canonicalDatabaseSchema`: its base type, the
+ * collation it does not take from the base type, a default as presence, `NOT NULL` and its
+ * `CHECK`s by name and validity, sorted by name.
+ */
+const domainModel = (row: Row): Effect.Effect<DatabaseDomain, RefusalError> =>
+  Effect.gen(function* () {
+    const type = rowType(row);
+    if (type === undefined) {
+      return yield* unsupported(`domain type ${text(row["type"])}`, row["schema"], row["name"]);
+    }
+    const notNull = row["notNullConstraint"] as { name: string; validated: boolean } | null;
+    if (notNull !== null && !notNull.validated) {
+      return yield* unsupported("domain NOT NULL constraint not valid", row["schema"], row["name"]);
+    }
+    const checks = (row["checks"] as readonly { name: string; validated: boolean }[]).map(
+      (check) => ({ name: check.name, ...(check.validated ? {} : { notValid: true }) }),
+    );
+    const collation = row["collation"];
+    const collationSchema = row["collationSchema"];
+    return {
+      ...commentOf(row),
+      definition: {
+        "postgresql:type": type as unknown as SchemaValue,
+        ...(typeof collation === "string"
+          ? {
+              "postgresql:collation": collation,
+              ...(typeof collationSchema === "string" && !searchedSchemas.includes(collationSchema)
+                ? { "postgresql:collationSchema": collationSchema }
+                : {}),
+            }
+          : {}),
+        ...(row["hasDefault"] === true ? { "postgresql:default": true } : {}),
+        ...(notNull === null ? {} : { "postgresql:notNull": { name: notNull.name } }),
+        ...(checks.length ? { "postgresql:checks": checks } : {}),
+      },
+      identity: { name: text(row["name"]), schema: text(row["schema"]) },
+      name: text(row["name"]),
+    };
   });
 
 // ---------------------------------------------------------------------------
@@ -1852,15 +1958,8 @@ const refuseUnsupported = (
       );
     }
     for (const row of rows.types) {
-      const kind = text(row["kind"]);
       yield* attempt(collection, row, () =>
-        Effect.fail(
-          unsupported(
-            kind === "collation" ? "collation" : kind === "d" ? "domain" : "type",
-            row["schema"],
-            row["name"],
-          ),
-        ),
+        Effect.fail(unsupported("type", row["schema"], row["name"])),
       );
     }
     return functions;
@@ -2218,9 +2317,31 @@ const buildModel = (
         };
         return unitOf(collection, row, "enum", model, row["schema"], row["name"]);
       });
+    const collations = rows.collations
+      .filter((row) => !isOmitted(collection, row))
+      .map((row) => {
+        const model: DatabaseCollation = {
+          ...commentOf(row),
+          definition: {},
+          identity: { name: text(row["name"]), schema: text(row["schema"]) },
+          name: text(row["name"]),
+        };
+        return unitOf(collection, row, "collation", model, row["schema"], row["name"]);
+      })
+      .toSorted(byModelIdentity);
+    const domains: DatabaseDomain[] = [];
+    for (const row of rows.domains.filter((row) => !isOmitted(collection, row))) {
+      const model = yield* attempt(collection, row, () => domainModel(row));
+      if (model !== undefined) {
+        domains.push(unitOf(collection, row, "domain", model, row["schema"], row["name"]));
+      }
+    }
+    domains.sort(byModelIdentity);
     return {
       ...(extensions.length ? { extensions } : {}),
       ...(enums.length ? { enums } : {}),
+      ...(collations.length ? { collations } : {}),
+      ...(domains.length ? { domains } : {}),
       ...(functions.length ? { functions } : {}),
       namespaces,
       ...(sequences.length ? { sequences } : {}),

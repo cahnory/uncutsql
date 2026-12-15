@@ -106,15 +106,42 @@ const queries = (scope: readonly string[]) => ({
     ) found
     WHERE comment IS NOT NULL
     ORDER BY kind COLLATE "C", schema COLLATE "C", name COLLATE "C", sub COLLATE "C"`,
+  // ADR 0057 Decision 5.10: the texts the canonical model drops from domains and collations are
+  // rows of this entry, of the types `dc` (a domain `CHECK`), `dd` (a domain default, named
+  // `default`) and `cl` (the properties of a collation, named `properties`, never its version),
+  // so that a database without them keeps its fingerprint. `table` is the domain or collation.
   constraints: `
-    SELECT n.nspname AS schema, c.relname AS "table", con.conname AS name, con.contype AS type,
-      pg_get_constraintdef(con.oid) AS definition
-    FROM pg_constraint con
-    JOIN pg_class c ON c.oid = con.conrelid
-    JOIN pg_namespace n ON n.oid = c.relnamespace
-    WHERE ${managedNamespace("n", scope)} AND ${notHistory("n", "c")}
-      AND ${notExtensionRelation("c")}
-    ORDER BY 1, 2, 3`,
+    SELECT * FROM (
+      SELECT n.nspname AS schema, c.relname AS "table", con.conname AS name,
+        con.contype::text AS type, pg_get_constraintdef(con.oid) AS definition
+      FROM pg_constraint con
+      JOIN pg_class c ON c.oid = con.conrelid
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE ${managedNamespace("n", scope)} AND ${notHistory("n", "c")}
+        AND ${notExtensionRelation("c")}
+      UNION ALL
+      SELECT n.nspname, t.typname, con.conname, 'dc', pg_get_constraintdef(con.oid)
+      FROM pg_constraint con
+      JOIN pg_type t ON t.oid = con.contypid
+      JOIN pg_namespace n ON n.oid = t.typnamespace
+      WHERE con.contype = 'c' AND ${managedNamespace("n", scope)}
+        AND ${notExtensionOwned("pg_type", "t.oid")}
+      UNION ALL
+      SELECT n.nspname, t.typname, 'default'::name, 'dd', pg_get_expr(t.typdefaultbin, 0)
+      FROM pg_type t
+      JOIN pg_namespace n ON n.oid = t.typnamespace
+      WHERE t.typtype = 'd' AND t.typdefaultbin IS NOT NULL AND ${managedNamespace("n", scope)}
+        AND ${notExtensionOwned("pg_type", "t.oid")}
+      UNION ALL
+      SELECT n.nspname, co.collname, 'properties'::name, 'cl',
+        concat_ws(', ', 'provider ' || co.collprovider::text, 'locale ' || co.colllocale,
+          'lc_collate ' || co.collcollate, 'lc_ctype ' || co.collctype,
+          'deterministic ' || co.collisdeterministic::text, 'rules ' || co.collicurules)
+      FROM pg_collation co
+      JOIN pg_namespace n ON n.oid = co.collnamespace
+      WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_collation", "co.oid")}
+    ) found
+    ORDER BY 1, 2, 3, 4`,
   // ADR 0028 Decision 5: no OIDs nor `enumsortorder` values, so equal orders compare equal. The
   // labels are one JSON array in sort order, empty for an empty enum.
   enums: `
