@@ -1,5 +1,21 @@
 # @uncutsql/postgresql-driver
 
+## 0.10.0
+
+### Minor Changes
+
+- 0ca29e5: **Breaking:** `inspect` reads collations, domains, composite, range and shell types and typed tables from a live database as replay models them, and migration scripts accept `CREATE` and `ALTER` of types, domains and collations before `COMMIT`; `PREPARE` stays refused.
+
+  - Breaking: `ExtractDefinitions` gains `domainChecks`, `domainDefaults` and `collations`, and the canonical model gains `collations` and `domains`.
+  - Breaking: `inspectDatabase` no longer refuses these types, domains and collations; base types stay refused.
+
+### Patch Changes
+
+- Updated dependencies [0ca29e5]
+- Updated dependencies [0ca29e5]
+  - @uncutsql/core@0.17.0
+  - @uncutsql/postgresql@0.12.0
+
 ## 0.9.1
 
 ### Patch Changes

@@ -1,5 +1,16 @@
 # @uncutsql/sqlite
 
+## 0.12.0
+
+### Minor Changes
+
+- 0ca29e5: A model that holds types, domains or collations, and a migration that creates, alters or drops them, are refused by name (`UnsupportedTypeObject`) instead of being ignored.
+
+### Patch Changes
+
+- Updated dependencies [0ca29e5]
+  - @uncutsql/core@0.17.0
+
 ## 0.11.0
 
 ### Minor Changes
