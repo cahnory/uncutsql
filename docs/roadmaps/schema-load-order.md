@@ -115,7 +115,6 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] Amend ADR 0056 Decision 4.8 and the `extract` sentence of Decision 5.11, and ADR 0031 Decisions 5 (layout table, "Load order", replacing the ADR 0056 amendment) and 6 (self-check), each with a note naming ADR 0062.
 
 **Status:** ✅ Done (2026-12-16). CLI read-back test in `libs/cli/tests/extract.test.ts`; ADR 0056 and ADR 0031 amended as listed above.
-
 **Acceptance:** `pnpm verify` and the native PostgreSQL suite pass; an extracted inheritance child and partition are each in their own file; the directory and the single file both load.
 **Depends on:** SLO-02
 **Design:** ADR 0062 Decision 5, ADR 0031, ADR 0056.
