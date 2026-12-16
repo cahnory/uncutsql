@@ -914,7 +914,7 @@ files, without the empty ones:
 | `4-sequences.uncut.sql`               | Standalone sequences                                             |
 | `5-functions.uncut.sql`               | Functions                                                        |
 | `6-tables/<schema>/<table>.uncut.sql` | One table with its indexes, triggers, comments and sequences     |
-| `7-views.uncut.sql`                   | Views and materialized views, with their triggers                |
+| `8-views.uncut.sql`                   | Views and materialized views, with their triggers                |
 
 A schema or table name that is not a portable file name, or that differs from another only by
 case, becomes `~` and a hash of the name. The

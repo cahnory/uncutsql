@@ -819,7 +819,7 @@ Puts deparsed texts, read under `search_path = pg_catalog`, into a canonical mod
 
 Runs `fromDatabaseSchema` and assigns each statement to the part of the Decision 5 table. Each
 part is `{ name, path, sql }`, formatted by `dialect.format`; empty parts are absent. Parts are in
-load order, table parts in code-point order of `path`. A table that inherits is in the part of the parent that loads last (recursively), after its parents. Constraints are inline, foreign keys
+load order: the parts sorted by `path` and ordered by `orderSchemaDocuments` (ADR 0062 Decision 5). Every table, child and partition has its own part; the `late` and `only` indexes of a partitioned table, their comments and their `ATTACH PARTITION` statements are in `7-partition-indexes/<schema>/<root>`, one part per partition tree. Constraints are inline, foreign keys
 included, so the files are declarations and PostgreSQL may not run them in file order. The model
 holds no `NOT NULL` constraint names, so PostgreSQL names those constraints itself.
 
@@ -3510,7 +3510,7 @@ ADR 0056 Decisions 4.3, 4.4 and 5.4, on the machinery of "Inheritance" (Reads, W
 
 ### Partitions: driver (PGT-08-9)
 
-`canonicalDatabaseSchema` reduces the terms of `postgresql:partitionBy` as index terms (`{ column }` or `{ expression: null }`), so a model that `inspect` reads compares with a replayed one. `restoreDefinitions` takes `partitionKeys` (`pg_get_partkeydef`) and puts the expressions back into the key; `schemaParts` places a partition in the part of its parent; the write-back compares the constraints of a partition without their order, and `extract` gives a key clone no name where it is the derived one. The rest is in `libs/postgresql-driver/DEVELOPMENT.md`, "Partitions".
+`canonicalDatabaseSchema` reduces the terms of `postgresql:partitionBy` as index terms (`{ column }` or `{ expression: null }`), so a model that `inspect` reads compares with a replayed one. `restoreDefinitions` takes `partitionKeys` (`pg_get_partkeydef`) and puts the expressions back into the key; `schemaParts` writes a partition in its own part; the write-back compares the constraints of a partition without their order, and `extract` gives a key clone no name where it is the derived one. The rest is in `libs/postgresql-driver/DEVELOPMENT.md`, "Partitions".
 
 **Breaking changes:** `ExtractDefinitions` gains `partitionKeys`; the canonical model reduces the partition key terms.
 

@@ -350,7 +350,7 @@ native("test 2: every supported kind is extracted, reads back and replays", () =
       "5-functions",
       "6-tables/app/books",
       "6-tables/public/authors",
-      "7-views",
+      "8-views",
     ]);
     for (const { sql } of result.parts) {
       assert.equal(await formatted(sql), sql);
