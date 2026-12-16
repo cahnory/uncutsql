@@ -277,10 +277,7 @@ Review (2026-12-15): function calls in a domain's CHECK and DEFAULT are resolved
 **Acceptance:** `pnpm verify` passes; the sections of this roadmap read 100% parsed and 100% modelled in the PostgreSQL report, with the listed exceptions; the report reads about 57.5% parsed and 55.6% modelled.
 **Depends on:** PGE-02, PGE-03, PGE-04, PGE-05, PGE-06, PGE-07, PGE-08, PGE-09, PGE-10
 **Design:** ADR 0053, ADR 0055, ADR 0057.
-Planning (2026-12-15): pseudo-type columns, domain `NULL NOT NULL` and `RANGE` without `SUBTYPE` are refused at execution, so replay and native tests cover them, not rejection probes (ADR 0057, Refusals mirrored from PostgreSQL).
-Planning (2026-12-15): the harness now shares probe parses between the parse measure and replay; the 3 s budget became 4 s (about 700 more probes, setup replayed per probe; replaying it once is planned later).
-Planning (2026-12-15): the driver reads types, domains and collations to apply and verify migrations that hold them (ADR 0057 Decision 5.10).
-Planning (2026-12-15): by user decision, `toDatabaseSchema` has its own budget of x2.0 against the PGE-01 baseline (parse and `languageService.analyze` keep x1.25), because the typed view columns of PGE-05-4 resolve through `queryResultTypes` and the built-in catalog, which ADR 0057 already expected to cost more. The fixture parse sum is noise between runs (x0.70 to x1.28) and is not a pass/fail measure.
+Planning (2026-12-15): by user decision, `toDatabaseSchema` budget is x2.0 of the PGE-01 baseline (parse and `languageService.analyze` keep x1.25) since PGE-05-4 typed view columns resolve through the built-in catalog; the `pnpm coverage:syntax` budget went from 3 s to 4 s; the fixture parse sum is noise, not a pass/fail measure.
 
 **Status (2026-12-15):** done. The PostgreSQL report reads 57.7% parsed and 55.8% modelled, with all 284 rejection probes refused; budgets checked in `libs/postgresql/DEVELOPMENT.md` (Budget check at PGE-11), `pnpm coverage:syntax` median 3.55 s.
 
