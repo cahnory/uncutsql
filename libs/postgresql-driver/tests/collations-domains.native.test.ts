@@ -10,7 +10,7 @@ import { Effect } from "effect";
 import type pg from "pg";
 
 import { migrationSource } from "@uncutsql/conformance";
-import { diffStructures } from "@uncutsql/core";
+import { diffDatabases, diffStructures } from "@uncutsql/core";
 import type { DatabaseSchema, MigrationSource } from "@uncutsql/core";
 import { canonicalDatabaseSchema, dialect } from "@uncutsql/postgresql";
 import { nativeServer } from "@uncutsql/postgresql/native-testing";
@@ -239,7 +239,14 @@ const source = (id: number, ...statements: readonly string[]): MigrationSource =
     up: ["BEGIN", ...statements, "COMMIT"].map((statement) => `${statement};\n`).join(""),
   });
 
-const accept = (_actual: DatabaseSchema, _expected: DatabaseSchema, _stage: string) => Effect.void;
+const verify = (actual: DatabaseSchema, expected: DatabaseSchema, stage: string) =>
+  Effect.flatMap(Effect.orDie(diffDatabases(expected, actual)), (diff) =>
+    diff.changes.length
+      ? Effect.fail(
+          new Error(`Database schema differs (${stage}): ${JSON.stringify(diff.changes)}`),
+        )
+      : Effect.void,
+  );
 
 native("apply runs domains and collations, and refuses PREPARE before anything runs", async () => {
   await server.withDatabase(async (client) => {
@@ -259,7 +266,7 @@ native("apply runs domains and collations, and refuses PREPARE before anything r
           ),
         ],
         model,
-        accept,
+        verify,
       ),
     );
     const { rows } = await client.query("SELECT 1 FROM pg_type WHERE typname = 'word'");
@@ -270,7 +277,7 @@ native("apply runs domains and collations, and refuses PREPARE before anything r
     const migrations = [source(1, "CREATE SCHEMA app", "PREPARE p AS SELECT 1")];
     await assert.rejects(
       Effect.runPromise(
-        applyMigrations(url, migrations, await replayedModel("CREATE SCHEMA app;"), accept),
+        applyMigrations(url, migrations, await replayedModel("CREATE SCHEMA app;"), verify),
       ),
       /statement 3 is not allowed in a migration: PREPARE p AS SELECT 1/,
     );

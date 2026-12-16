@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { Effect } from "effect";
 
 import { migrationSource } from "@uncutsql/conformance";
+import { diffDatabases } from "@uncutsql/core";
 import type { DatabaseSchema, MigrationSource } from "@uncutsql/core";
 import { dialect } from "@uncutsql/postgresql";
 import { nativeServer } from "@uncutsql/postgresql/native-testing";
@@ -73,10 +74,16 @@ native("types, domains and collations are applied, altered and rolled back", asy
   await server.withDatabase(async (client) => {
     const url = (await server.cluster()).url(client.database!);
     const stages: string[] = [];
-    const verify = (_actual: DatabaseSchema, _expected: DatabaseSchema, stage: string) =>
-      Effect.sync(() => {
-        stages.push(stage);
-      });
+    const verify = (actual: DatabaseSchema, expected: DatabaseSchema, stage: string) =>
+      Effect.flatMap(Effect.orDie(diffDatabases(expected, actual)), (diff) =>
+        diff.changes.length
+          ? Effect.fail(
+              new Error(`Database schema differs (${stage}): ${JSON.stringify(diff.changes)}`),
+            )
+          : Effect.sync(() => {
+              stages.push(stage);
+            }),
+      );
     const applied = await Effect.runPromise(applyMigrations(url, migrations, models[1]!, verify));
     assert.deepEqual(applied, { appliedIds: [1, 2], lastAppliedId: 2 });
     assert.ok(stages.includes("applied"), stages.join());
@@ -89,9 +96,10 @@ native("types, domains and collations are applied, altered and rolled back", asy
     const collation = await client.query("SELECT 1 FROM pg_collation WHERE collname = 'reserve'");
     assert.equal(collation.rows.length, 1);
 
-    const down = () => Effect.runPromise(rollbackMigration(url, migrations, models[1]!, verify));
-    assert.equal((await down()).rolledBackId, 2);
-    assert.equal((await down()).rolledBackId, 1);
+    const down = (desired: DatabaseSchema) =>
+      Effect.runPromise(rollbackMigration(url, migrations, desired, verify));
+    assert.equal((await down(models[0]!)).rolledBackId, 2);
+    assert.equal((await down(dialect.emptyDatabaseSchema!)).rolledBackId, 1);
     const left = await client.query(
       "SELECT 1 FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace WHERE n.nspname = 'app'",
     );
