@@ -303,12 +303,19 @@ const nameOf = (identity: TableIdentity): string => `${identity.schema}.${identi
 
 /**
  * Where the objects `schema` holds use the collation `target`: a `COLLATE` written in a column,
- * attribute, index term, partition key or expression. An unqualified name is the predefined
- * collation of that name or one of `public`.
+ * attribute, index term, partition key or expression, the `COLLATE` of a domain and the
+ * `collation` option of a range type. An unqualified name is the predefined collation of that
+ * name or one of `public`.
  */
+// The keys are those of model/domains.ts (`domainCollationKey`, `domainCollationSchemaKey`) and
+// model/range-types.ts (`collationKey`), which import this module: literals avoid the cycle.
+const domainCollationKey = "postgresql:collation";
+const domainCollationSchemaKey = "postgresql:collationSchema";
+const rangeCollationKey = "postgresql:collation";
+
 export const collationUsers = (
   target: TableIdentity,
-  schema: Pick<DatabaseSchema, "tables" | "types" | "views">,
+  schema: Pick<DatabaseSchema, "tables" | "types" | "views" | "domains">,
 ): readonly string[] => {
   const users: string[] = [];
   const uses = (name: unknown, written: unknown): boolean =>
@@ -339,8 +346,22 @@ export const collationUsers = (
   for (const table of schema.tables) {
     walk(table, `table ${nameOf(table.identity)}`);
   }
+  for (const domain of schema.domains ?? []) {
+    const place = `domain ${nameOf(domain.identity)}`;
+    if (uses(domain.definition[domainCollationKey], domain.definition[domainCollationSchemaKey])) {
+      users.push(place);
+    } else {
+      walk(domain.definition, place);
+    }
+  }
   for (const type of schema.types ?? []) {
-    walk(type.definition, `type ${nameOf(type.identity)}`);
+    const place = `type ${nameOf(type.identity)}`;
+    const range = type.definition[rangeCollationKey];
+    if (isRecord(range) && uses(range["name"], range["schema"])) {
+      users.push(place);
+    } else {
+      walk(type.definition, place);
+    }
   }
   for (const view of schema.views ?? []) {
     walk(view, `view ${nameOf(view.identity)}`);

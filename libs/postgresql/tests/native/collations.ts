@@ -156,6 +156,20 @@ const refusals: readonly {
     sql: "CREATE COLLATION e1 (locale = 'C'); CREATE TABLE t (a text COLLATE e1); DROP COLLATION e1;",
     state: "2BP01",
   },
+  {
+    code: "DependentObject",
+    contains: "cannot drop collation e2 because other objects depend on it",
+    replayed: "collation public.e2 is used by domain public.d",
+    sql: "CREATE COLLATION e2 (locale = 'C'); CREATE DOMAIN d text COLLATE e2; DROP COLLATION e2;",
+    state: "2BP01",
+  },
+  {
+    code: "DependentObject",
+    contains: "cannot drop collation e3 because other objects depend on it",
+    replayed: "collation public.e3 is used by type public.r",
+    sql: "CREATE COLLATION e3 (locale = 'C'); CREATE TYPE r AS RANGE (subtype = text, collation = e3); DROP COLLATION e3;",
+    state: "2BP01",
+  },
 ];
 
 /** A schema that uses every form of the statements, and the catalog it gives. */

@@ -467,6 +467,53 @@ test("a changed property of a collation in use is refused, naming collation and 
   assert.match(failure.diagnostics[0]!.message, /table public\.t/);
 });
 
+test("a domain or a range type that uses a collation keeps it from a drop, rename or move", () => {
+  const prefix = `CREATE SCHEMA s; CREATE COLLATION c (locale = 'C'); CREATE COLLATION s.q (locale = 'C');`;
+  const cases: readonly [string, string, string][] = [
+    [`CREATE DOMAIN d text COLLATE c`, `DROP COLLATION c`, "domain public.d"],
+    [`CREATE DOMAIN d text COLLATE c`, `ALTER COLLATION c RENAME TO z`, "domain public.d"],
+    [`CREATE DOMAIN d text COLLATE s.q`, `DROP COLLATION s.q`, "domain public.d"],
+    [`CREATE DOMAIN d text CHECK (VALUE COLLATE c > 'a')`, `DROP COLLATION c`, "domain public.d"],
+    [`CREATE TYPE r AS RANGE (subtype = text, collation = c)`, `DROP COLLATION c`, "type public.r"],
+    [
+      `CREATE TYPE r AS RANGE (subtype = text, collation = c)`,
+      `ALTER COLLATION c SET SCHEMA s`,
+      "type public.r",
+    ],
+    [
+      `CREATE TYPE r AS RANGE (subtype = text, collation = s.q)`,
+      `DROP COLLATION s.q`,
+      "type public.r",
+    ],
+  ];
+  for (const [user, statement, place] of cases) {
+    const found = refusals(`${prefix} ${user}; ${statement};`)[0];
+    assert.equal(found?.[0], "DependentObject", `${user}; ${statement}`);
+    assert.ok(found?.[1].includes(place), found?.[1]);
+  }
+  // Another collation of the name is not a user.
+  model(`${prefix} CREATE DOMAIN d text COLLATE s.q; DROP COLLATION c;`);
+});
+
+test("a changed property of a collation that only a domain or a range uses is refused", () => {
+  for (const user of [
+    `CREATE DOMAIN d text COLLATE c`,
+    `CREATE TYPE r AS RANGE (subtype = text, collation = c)`,
+  ]) {
+    const sql = (locale: string) =>
+      `CREATE COLLATION c (provider = icu, locale = '${locale}'); ${user}`;
+    const before = modelOf(sql("und"));
+    const after = modelOf(sql("en-US"));
+    const result = Effect.runSync(Effect.result(script(upMigration(before, after), before, after)));
+    assert.equal(result._tag, "Failure", user);
+    const { failure } = result as unknown as {
+      failure: { diagnostics: readonly { code: string; message: string }[] };
+    };
+    assert.equal(failure.diagnostics[0]?.code, "UnsupportedCollationChange");
+    assert.match(failure.diagnostics[0]!.message, /(domain public\.d|type public\.r) uses it/);
+  }
+});
+
 // PGE-10-3: review fixes.
 const alterColumn = (up: string): string =>
   up.split("\n").find((line) => line.includes("ALTER COLUMN")) ?? up;

@@ -236,6 +236,7 @@ export const indexSteps = (input: IndexStepInput): Effect.Effect<IndexSteps, Mig
       const collation = [...input.droppedCollations.values()].find(
         (identity) =>
           collationUsers(identity, {
+            domains: [],
             tables: [
               {
                 columns: [],
