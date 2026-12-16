@@ -3867,6 +3867,34 @@ and ADR 0057 already expected it to do more work. The fixture parse sum is noise
 
 All budgeted measures are within budget.
 
+## Parser speed budget (PostgreSQL schema objects roadmap, ADR 0061)
+
+Baseline of the [PostgreSQL schema objects roadmap](../../docs/roadmaps/postgresql-schema-objects.md), from
+`pnpm bench:dialects` (default parameters), at PGO-01 (2026-12-16):
+
+- command: `pnpm bench:dialects --runs 30 --warmup 5 --tables 200 --synthetic-runs 3 --synthetic-warmup 0 --postgresql-tables 25`
+- commit: 998ed3a9 (PGO-01 baseline; only documentation and one catalog change after it)
+- node: v24.22.3
+- os: darwin 25.6.0 arm64
+- cpu: Apple M1 Pro (10 logical cores)
+
+| Measure (ms, median)                                      | Baseline |
+| --------------------------------------------------------- | -------- |
+| PostgreSQL synthetic (25 tables), parse                   | 55.425   |
+| PostgreSQL synthetic (25 tables), languageService.analyze | 83.826   |
+| PostgreSQL synthetic (25 tables), toDatabaseSchema        | 17.494   |
+| Sum of `parse` over the 33 fixtures                       | 52.869   |
+
+The fixtures are the 33 files of `tests/fixtures/schema/valid`, which stand for the demo files. Only
+a comparison of two commits in one session is meaningful (the machine was at load 3 during this run).
+
+Budget: at PGO-13, run `pnpm bench:dialects` with default parameters on the PGO-01 commit and on the
+final commit, on the same machine, in the same session, on an idle machine. The PostgreSQL synthetic
+(25 tables) `parse`, `languageService.analyze` and `toDatabaseSchema` medians may each be at most 25%
+higher on the final commit (ratio at most 1.25). The sum of the fixtures' `parse` medians is for
+reference only, not pass/fail: PGE-11 measured it as noise (ratios 0.70 to 1.28). Above budget,
+PGO-13 does not close until the parser is brought back within it.
+
 ## Built-in catalog (ADR 0057 Decision 2.3, PGE-05-1)
 
 `model/builtin-catalog-data.ts` is generated from PostgreSQL 18.7's `pg_catalog`; `model/builtin-catalog.ts` decodes it on first use (`builtinFunctions()`, `builtinOperators()`, `builtinCasts()`, `builtinTypes()`, `builtinFunctionNames()`, `builtinAggregateNames()`), so loading the dialect and `toDatabaseSchema` pay nothing for the 266 KB of rows. It holds, with `pg_type.typname` type names:

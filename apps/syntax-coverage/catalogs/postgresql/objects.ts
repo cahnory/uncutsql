@@ -1950,8 +1950,13 @@ const rules: Section = {
 
 const policy = doc("createpolicy");
 const policyRole = roles("cov_obj_pol");
-const policySetup = join("CREATE TABLE obj_tab (a int)", policyRole.setup);
-const policyExisting = join(policySetup, "CREATE POLICY obj_pol ON obj_tab USING (true)");
+const policyTable = "CREATE TABLE obj_tab (a int)";
+const policyCreate = "CREATE POLICY obj_pol ON obj_tab USING (true)";
+// Only the two `TO` forms name the role; the other forms do not need it.
+const policyRoleSetup = join(policyTable, policyRole.setup);
+const policyRoleExisting = join(policyRoleSetup, policyCreate);
+const policySetup = policyTable;
+const policyExisting = join(policyTable, policyCreate);
 
 const policies: Section = {
   items: [
@@ -1959,7 +1964,7 @@ const policies: Section = {
       "CREATE POLICY … ON table_name",
       policy,
       ["CREATE POLICY obj_pol ON obj_tab", "CREATE POLICY obj_pol ON public.obj_tab"],
-      { cleanup: policyRole.cleanup, setup: policySetup },
+      { setup: policySetup },
     ),
     item(
       "CREATE POLICY … AS { PERMISSIVE | RESTRICTIVE }",
@@ -1968,7 +1973,7 @@ const policies: Section = {
         "CREATE POLICY obj_pol ON obj_tab AS PERMISSIVE",
         "CREATE POLICY obj_pol ON obj_tab AS RESTRICTIVE",
       ],
-      { cleanup: policyRole.cleanup, setup: policySetup },
+      { setup: policySetup },
     ),
     item(
       "CREATE POLICY … FOR { ALL | SELECT | INSERT | UPDATE | DELETE }",
@@ -1980,7 +1985,7 @@ const policies: Section = {
         "CREATE POLICY obj_pol ON obj_tab FOR UPDATE",
         "CREATE POLICY obj_pol ON obj_tab FOR DELETE",
       ],
-      { cleanup: policyRole.cleanup, setup: policySetup },
+      { setup: policySetup },
     ),
     item(
       "CREATE POLICY … TO { role_name | PUBLIC | CURRENT_ROLE | CURRENT_USER | SESSION_USER } [, ...]",
@@ -1993,13 +1998,13 @@ const policies: Section = {
         "CREATE POLICY obj_pol ON obj_tab TO SESSION_USER",
         "CREATE POLICY obj_pol ON obj_tab TO cov_obj_pol, CURRENT_USER",
       ],
-      { cleanup: policyRole.cleanup, setup: policySetup },
+      { cleanup: policyRole.cleanup, setup: policyRoleSetup },
     ),
     item(
       "CREATE POLICY … USING ( using_expression )",
       policy,
       ["CREATE POLICY obj_pol ON obj_tab USING (a > 0)"],
-      { cleanup: policyRole.cleanup, setup: policySetup },
+      { setup: policySetup },
     ),
     item(
       "CREATE POLICY … WITH CHECK ( check_expression )",
@@ -2008,13 +2013,13 @@ const policies: Section = {
         "CREATE POLICY obj_pol ON obj_tab FOR INSERT WITH CHECK (a > 0)",
         "CREATE POLICY obj_pol ON obj_tab AS RESTRICTIVE FOR UPDATE TO PUBLIC USING (a > 0) WITH CHECK (a > 1)",
       ],
-      { cleanup: policyRole.cleanup, setup: policySetup },
+      { setup: policySetup },
     ),
     item(
       "ALTER POLICY … RENAME TO",
       doc("alterpolicy"),
       ["ALTER POLICY obj_pol ON obj_tab RENAME TO obj_pol2"],
-      { cleanup: policyRole.cleanup, setup: policyExisting },
+      { setup: policyExisting },
     ),
     item(
       "ALTER POLICY … [ TO … ] [ USING ( … ) ] [ WITH CHECK ( … ) ]",
@@ -2026,7 +2031,7 @@ const policies: Section = {
         "ALTER POLICY obj_pol ON obj_tab WITH CHECK (a > 2)",
         "ALTER POLICY obj_pol ON public.obj_tab TO CURRENT_ROLE USING (a > 2) WITH CHECK (a > 3)",
       ],
-      { cleanup: policyRole.cleanup, setup: policyExisting },
+      { cleanup: policyRole.cleanup, setup: policyRoleExisting },
     ),
     item(
       "DROP POLICY",
@@ -2037,7 +2042,7 @@ const policies: Section = {
         "DROP POLICY obj_pol ON obj_tab CASCADE",
         "DROP POLICY obj_pol ON obj_tab RESTRICT",
       ],
-      { cleanup: policyRole.cleanup, setup: policyExisting },
+      { setup: policyExisting },
     ),
   ],
   title: "POLICY",
