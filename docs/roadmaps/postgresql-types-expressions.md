@@ -241,7 +241,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] Fit checks: domain `NOT NULL` on targets, reads `null: maybe`, domain `CHECK` as ADR 0057 settled question 4 settles (proposed: `ColumnDomain.checks` in core, domain constraints only); `NOT VALID` not assumed for existing rows (Decision 7.3). Done: `ColumnDomain.checks` (core) set from the domain chain's valid and `NOT VALID` checks and `NOT NULL` on targets only; libs/postgresql/DEVELOPMENT.md, Domains.
 - [x] Cost preview: scans for `ADD CHECK`, `SET NOT NULL` and `VALIDATE` over every column of the domain type; none for `NOT VALID` (Decision 7.5). Done: `structureCosts` scans and `SHARE`-locks each table holding the domain type.
 - [x] `diff` and `generate`: domains created after their types and before tables, changes as `ALTER DOMAIN`, refusals as Decision 7.4. Codegen and the Zod generator type a domain column as its base type.
-      **Status (PGE-09-3):** domains are created after the types they read and before the tables, dropped after them, and changed with `ALTER DOMAIN`; a changed base type, or a changed collation of a domain in use, is `UnsupportedTypeChange`. Native fixtures `domains-*`; codegen and Zod type a domain column as its base type (`libs/postgresql/DEVELOPMENT.md`, Domains).
+      Done (PGE-09-3): a changed base type, or a changed collation of a domain in use, is `UnsupportedTypeChange`; native fixtures `domains-*`.
 
 **Acceptance:** the coverage report shows `Domains` covered, and modelled except the role-setup probes. Fit tests for a literal that fails a domain `CHECK` (`NeverFits`), one that passes, and an opaque value (`MayNotFit`).
 **Depends on:** PGE-03, PGE-05
