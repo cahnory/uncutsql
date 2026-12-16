@@ -1,9 +1,9 @@
 -- Self-written fixture: objects that extract omits, one of them outside `public`.
 CREATE SCHEMA other;
 
-CREATE TYPE other.code AS (name text);
+CREATE UNLOGGED TABLE other.code (id integer);
 
-CREATE TYPE public.positive AS (value integer);
+CREATE UNLOGGED TABLE public.positive (id integer);
 
 CREATE TABLE public.accounts (id integer PRIMARY KEY);
 

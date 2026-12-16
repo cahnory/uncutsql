@@ -85,12 +85,14 @@ test(
     assert.deepEqual(Object.fromEntries([...results].map(([id, result]) => [id, result.extract])), {
       invalid: undefined,
       managed: {
-        detail: "1 unmanaged: unmanaged policy public.accounts.everyone",
+        detail:
+          "1 unsupported, 1 unmanaged: unsupported unlogged table public.positive; unmanaged policy public.accounts.everyone",
         server: "18.7",
         status: "omissions",
       },
       omissions: {
-        detail: "1 unmanaged: unmanaged policy public.accounts.everyone",
+        detail:
+          "2 unsupported, 1 unmanaged: unsupported unlogged table other.code; unsupported unlogged table public.positive; unmanaged policy public.accounts.everyone",
         server: "18.7",
         status: "omissions",
       },
