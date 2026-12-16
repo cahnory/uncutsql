@@ -936,16 +936,18 @@ After `adopt`, `apply` continues at the next migration. The managed schemas are 
 `public` alone without [`managedSchemas`](#managed-schemas). A directory destination gets these
 files, without the empty ones:
 
-| File                                  | Content                                                          |
-| ------------------------------------- | ---------------------------------------------------------------- |
-| `0-schemas.uncut.sql`                 | Schemas and their comments                                       |
-| `1-extensions.uncut.sql`              | Extensions                                                       |
-| `2-types.uncut.sql`                   | Enum types                                                       |
-| `3-externals.uncut.sql`               | `DECLARE EXTERNAL` for the objects of other schemas that you use |
-| `4-sequences.uncut.sql`               | Standalone sequences                                             |
-| `5-functions.uncut.sql`               | Functions                                                        |
-| `6-tables/<schema>/<table>.uncut.sql` | One table with its indexes, triggers, comments and sequences     |
-| `8-views.uncut.sql`                   | Views and materialized views, with their triggers                |
+| File                                            | Content                                                                                                                                                                 |
+| ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `0-schemas.uncut.sql`                           | Schemas and their comments                                                                                                                                              |
+| `1-extensions.uncut.sql`                        | Extensions                                                                                                                                                              |
+| `2-types.uncut.sql`                             | Enum types                                                                                                                                                              |
+| `3-externals.uncut.sql`                         | `DECLARE EXTERNAL` for the objects of other schemas that you use                                                                                                        |
+| `4-sequences.uncut.sql`                         | Standalone sequences                                                                                                                                                    |
+| `5-functions.uncut.sql`                         | Functions                                                                                                                                                               |
+| `6-tables/<schema>/<table>.uncut.sql`           | One table with its indexes, triggers, comments and sequences                                                                                                            |
+| `7-partition-indexes/<schema>/<root>.uncut.sql` | The `late` and `only` indexes of a partitioned table, their comments and the `ALTER INDEX … ATTACH PARTITION` statements, one per partition tree, after every partition |
+| `8-views.uncut.sql`                             | Views and materialized views, with their triggers                                                                                                                       |
+| `9-late-functions.uncut.sql`                    | Functions whose `RETURN` body reads a table or view                                                                                                                     |
 
 A schema or table name that is not a portable file name, or that differs from another only by
 case, becomes `~` and a hash of the name. The
