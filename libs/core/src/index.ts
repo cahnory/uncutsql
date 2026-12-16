@@ -140,6 +140,8 @@ export type {
   StatementRisk,
 } from "./data-checks.ts";
 export { StatementEditError } from "./dialect.ts";
+export { orderSchemaDocuments, SchemaFileCycle } from "./schema-order.ts";
+export type { SchemaCycleStep } from "./schema-order.ts";
 export { statementCarrier, statementEditor } from "./statement-edits.ts";
 export type { StatementEditing } from "./statement-edits.ts";
 export type {
@@ -148,10 +150,13 @@ export type {
   DataStatementSet,
   DataStatementUse,
   Dialect,
+  DocumentDependencies,
   ExternalUse,
   FitGuardAnswer,
   FitGuardRequest,
   InPlaceCarry,
+  SchemaKey,
+  SchemaNeed,
   StatementEdit,
   TypeChange,
   TypeChangeClassification,

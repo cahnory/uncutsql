@@ -141,13 +141,44 @@ There is no command-line option.
 A schema is either:
 
 - a **single file** of any name, such as `schema.uncut.sql`; or
-- a **directory**: every `*.uncut.sql` file inside it, recursively, read in sorted path order.
-  Split it the way you like, for example `users.uncut.sql` and `blog/posts.uncut.sql`. A table
-  can reference a table declared in another file.
+- a **directory**: every `*.uncut.sql` file inside it, recursively. The files load in dependency
+  order, and in sorted path order where nothing orders them. Split it the way you like, for example
+  `users.uncut.sql` and `blog/posts.uncut.sql`. A table can reference a table declared in another
+  file.
 
 Each file holds complete `CREATE` statements separated by semicolons; the last semicolon is
 optional. An empty file is an empty schema. Wherever a schema is expected, `-` reads it from
 standard input.
+
+**Dependency order (PostgreSQL).** A file comes after the files that declare what its statements
+need. Among the files that can come next, the first in path order goes first. So for these, the
+file names do not matter:
+
+- a table `INHERITS` or `PARTITION OF` a table, `LIKE` a table or view, or `OF` a type;
+- the table that any `ALTER TABLE` changes, and the parent of `ALTER TABLE … INHERIT` or the
+  partition of `ATTACH PARTITION`;
+- both indexes of an `ALTER INDEX … ATTACH PARTITION`;
+- a user type used by a column (added or changed), a cast, a composite attribute, a domain or a
+  routine signature;
+- a schema, when another file's object is in it.
+
+Foreign keys do not order files, and a function, sequence or extension used by a file is not
+ordered either: name the file that uses it so that it sorts after the file that declares it, as
+before. Migrations are never reordered, because their order is the order they run. SQLite,
+libSQL and D1 keep path order.
+
+If two files need each other, every command that reads the directory refuses it and names the
+statement and file of each step:
+
+```text
+schema: the files need each other, so no load order declares everything before its use:
+  schema/a.uncut.sql statement 2 needs table public.b_parent, declared in schema/b.uncut.sql
+  schema/b.uncut.sql statement 4 needs table public.a_parent, declared in schema/a.uncut.sql
+Move one of these statements into the other file, or split a file so that no two files need each other.
+```
+
+Move one of the statements into the other file, or split a file. A statement that names a table no
+file declares is reported as before (`UndeclaredTable`), in its own file.
 
 ## Commands
 
@@ -865,8 +896,10 @@ If the extracted schema declares external objects, the first `generate` needs
 [`--confirm-externals`](#confirm-external-objects), and `extract` says so (with a `dialect`
 configured).
 
-`extract` groups each table with its indexes and triggers. Use a file name such as
-`schema.sql` to get a single file, or `-` to print it. It reads declarations only, never rows.
+`extract` writes each table with its indexes and triggers in a file of its own. For PostgreSQL,
+partitioned-table indexes, views and late functions have files of their own too. Use a file name such as
+`schema.sql` to get a single file, or `-` to print it; its parts are in load order, so it reads
+back as one document. It reads declarations only, never rows.
 
 If a driver cannot extract some objects, `extract` writes nothing, lists them and exits with
 status 1:
@@ -905,16 +938,18 @@ After `adopt`, `apply` continues at the next migration. The managed schemas are 
 `public` alone without [`managedSchemas`](#managed-schemas). A directory destination gets these
 files, without the empty ones:
 
-| File                                  | Content                                                          |
-| ------------------------------------- | ---------------------------------------------------------------- |
-| `0-schemas.uncut.sql`                 | Schemas and their comments                                       |
-| `1-extensions.uncut.sql`              | Extensions                                                       |
-| `2-types.uncut.sql`                   | Enum types                                                       |
-| `3-externals.uncut.sql`               | `DECLARE EXTERNAL` for the objects of other schemas that you use |
-| `4-sequences.uncut.sql`               | Standalone sequences                                             |
-| `5-functions.uncut.sql`               | Functions                                                        |
-| `6-tables/<schema>/<table>.uncut.sql` | One table with its indexes, triggers, comments and sequences     |
-| `7-views.uncut.sql`                   | Views and materialized views, with their triggers                |
+| File                                            | Content                                                                                                                                                                 |
+| ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `0-schemas.uncut.sql`                           | Schemas and their comments                                                                                                                                              |
+| `1-extensions.uncut.sql`                        | Extensions                                                                                                                                                              |
+| `2-types.uncut.sql`                             | Enum types                                                                                                                                                              |
+| `3-externals.uncut.sql`                         | `DECLARE EXTERNAL` for the objects of other schemas that you use                                                                                                        |
+| `4-sequences.uncut.sql`                         | Standalone sequences                                                                                                                                                    |
+| `5-functions.uncut.sql`                         | Functions                                                                                                                                                               |
+| `6-tables/<schema>/<table>.uncut.sql`           | One table with its indexes, triggers, comments and sequences                                                                                                            |
+| `7-partition-indexes/<schema>/<root>.uncut.sql` | The `late` and `only` indexes of a partitioned table, their comments and the `ALTER INDEX … ATTACH PARTITION` statements, one per partition tree, after every partition |
+| `8-views.uncut.sql`                             | Views and materialized views, with their triggers                                                                                                                       |
+| `9-late-functions.uncut.sql`                    | Functions whose `RETURN` body reads a table or view                                                                                                                     |
 
 A schema or table name that is not a portable file name, or that differs from another only by
 case, becomes `~` and a hash of the name. The

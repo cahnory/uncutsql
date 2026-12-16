@@ -180,13 +180,15 @@ export function createMapping(options: {
       const { installation } = project;
       const run = installation.runPromise;
       const parts: unknown[] = [];
+      const paths: string[] = [];
       for (const entry of entries) {
+        paths.push(entry.path);
         // Only a service that never sets `ast` falls back to the dialect's parser.
         parts.push(
           entry.analysis.ast ?? (await run(dialect.parse(entry.textBetween(0, Infinity)))),
         );
       }
-      const ast = await run(installation.combineSchemaParts(dialect, parts));
+      const ast = await run(installation.combineSchemaParts(dialect, parts, paths));
       const semantic = await run(
         installation.resolveConfiguredSchema(dialect, ast, config.config.managedSchemas),
       );

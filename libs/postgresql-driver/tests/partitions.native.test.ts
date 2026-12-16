@@ -1,7 +1,7 @@
 // Partitions in the driver (ADR 0056 Decisions 5.6 and 5.11, PGT-08-9): `inspectDatabase` reads
 // partitioned tables, partitions, partitioned indexes and the clones of keys, foreign keys and row
-// triggers into the model the replay of the same SQL builds; `extract` writes a partition in the
-// part of its parent; a baseline reads each table with `ONLY`; `DETACH … CONCURRENTLY` and
+// triggers into the model the replay of the same SQL builds; `extract` writes each partition in its
+// own part; a baseline reads each table with `ONLY`; `DETACH … CONCURRENTLY` and
 // `FINALIZE` are refused before anything runs. The environment variables of `native.test.ts` apply.
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -285,29 +285,51 @@ const extractTree = `${triggerFunction}
   CREATE INDEX ex_root_region ON ONLY ex_root (region);
   CREATE INDEX ex_a_region ON ex_a (region);
   ALTER INDEX ex_root_region ATTACH PARTITION ex_a_region;
+  CREATE INDEX ex_b_region ON ONLY ex_b (region);
+  CREATE INDEX ex_b_lo_region ON ex_b_lo (region);
+  ALTER INDEX ex_b_region ATTACH PARTITION ex_b_lo_region;
+  ALTER INDEX ex_root_region ATTACH PARTITION ex_b_region;
   ALTER TABLE ex_root ADD FOREIGN KEY (owner_id) REFERENCES ex_owner (id);
   CREATE TRIGGER ex_touch BEFORE INSERT ON ex_root FOR EACH ROW EXECUTE FUNCTION touch();
   INSERT INTO ex_owner VALUES (1);
   INSERT INTO ex_root VALUES (1, 'a', 1), (2, 'b', 1), (12, 'b', 1), (3, 'x', NULL)`;
 
-native("extract writes a partition in the part of its parent, and it replays", () =>
+native("extract writes each partition in its own part, and it replays", () =>
   server.withDatabase(async (client) => {
     await client.query(extractTree);
     const url = (await server.cluster()).url(client.database!);
     const result = await Effect.runPromise(extractOperation(url, { managedSchemas: ["public"] }));
-    assert.deepEqual(
-      result.parts.map(({ name }) => name),
-      ["functions", "public.ex_owner", "public.ex_root"],
-    );
-    const root = result.parts.find(({ name }) => name === "public.ex_root")!.sql;
+    const paths = result.parts.map(({ path }) => path!.join("/"));
+    assert.deepEqual(paths.toSorted(), [
+      "5-functions",
+      "6-tables/public/ex_a",
+      "6-tables/public/ex_b",
+      "6-tables/public/ex_b_hi",
+      "6-tables/public/ex_b_lo",
+      "6-tables/public/ex_owner",
+      "6-tables/public/ex_root",
+      "6-tables/public/ex_z",
+      "7-partition-indexes/public/ex_root",
+    ]);
+    // Every parent is declared before its partitions, and the indexes follow the whole tree.
     for (const [before, after] of [
-      ["CREATE TABLE public.ex_root", "CREATE TABLE public.ex_a "],
-      ["CREATE TABLE public.ex_b ", "CREATE TABLE public.ex_b_lo"],
-      ["CREATE TABLE public.ex_root", "CREATE TABLE public.ex_z"],
+      ["ex_root", "ex_a"],
+      ["ex_root", "ex_b"],
+      ["ex_b", "ex_b_lo"],
+      ["ex_b", "ex_b_hi"],
+      ["ex_root", "ex_z"],
     ] as const) {
-      assert.ok(root.indexOf(before) >= 0 && root.indexOf(before) < root.indexOf(after), after);
+      assert.ok(
+        paths.indexOf(`6-tables/public/${before}`) < paths.indexOf(`6-tables/public/${after}`),
+        after,
+      );
     }
+    assert.equal(paths.at(-1), "7-partition-indexes/public/ex_root");
+    const indexes = result.parts.find(({ path }) => path![0] === "7-partition-indexes")!.sql;
+    assert.match(indexes, /CREATE INDEX ex_root_region ON ONLY public\.ex_root/i);
+    assert.match(indexes, /CREATE INDEX ex_b_region ON ONLY public\.ex_b /i);
     await server.withDatabase(async (replayed) => {
+      // The single file: the parts joined in `parts` order.
       await replayed.query(result.parts.map(({ sql }) => sql).join("\n"));
       assert.deepEqual(await inspectedModel(replayed), await inspectedModel(client));
     });

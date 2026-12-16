@@ -87,7 +87,7 @@ try {
   await cp(join(import.meta.dirname, "fixtures/postgresql"), join(directory, "postgresql"), {
     recursive: true,
   });
-  for (const name of ["sqlite-script", "postgresql-script"]) {
+  for (const name of ["sqlite-script", "postgresql-script", "postgresql-order"]) {
     await cp(join(import.meta.dirname, "fixtures", name), join(directory, name), {
       recursive: true,
     });
@@ -178,6 +178,7 @@ try {
         "postgresql",
         "sqlite-script",
         "postgresql-script",
+        "postgresql-order",
         "codegen",
         "broken-mapper",
         "loose",

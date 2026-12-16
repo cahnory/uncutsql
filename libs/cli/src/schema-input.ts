@@ -2,10 +2,10 @@ import { readFile, stat } from "node:fs/promises";
 import { basename } from "node:path";
 import type { Readable } from "node:stream";
 
-import { Data, Effect } from "effect";
+import { Data, Effect, Result } from "effect";
 
 import { ParseError } from "@uncutsql/codec";
-import { checkManagedScope, SchemaDiffError } from "@uncutsql/core";
+import { checkManagedScope, orderSchemaDocuments, SchemaDiffError } from "@uncutsql/core";
 import type { Dialect } from "@uncutsql/core";
 
 import type { PluginSelection } from "./config.ts";
@@ -92,7 +92,42 @@ const readFileWith = (dialect: Dialect<unknown, unknown>, filename: string, stdi
 const multipartUnsupported = (dialect: Dialect<unknown, unknown>) =>
   new InputError({ message: `Dialect ${dialect.name} does not support multipart schemas` });
 
-export const combineSchemaParts = (dialect: Dialect<unknown, unknown>, parts: readonly unknown[]) =>
+/**
+ * ADR 0062 Decisions 1 and 4: the load order of the documents of a schema directory, as document
+ * indexes. Fails with the cycle message when the files need each other. Without `paths`, files are
+ * named `document 1`, `document 2` in the order given. Migrations are never ordered.
+ */
+export const orderSchemaParts = (
+  dialect: Dialect<unknown, unknown>,
+  parts: readonly unknown[],
+  paths?: readonly string[],
+) => {
+  const result = orderSchemaDocuments(dialect, parts);
+  if (Result.isSuccess(result)) {
+    return Effect.succeed(result.success);
+  }
+  const name = (index: number) => paths?.[index] ?? `document ${index + 1}`;
+  const lines = result.failure.steps.map(
+    (step) =>
+      `  ${name(step.document)} statement ${step.statement + 1} needs ${step.label}, declared in ${name(step.declaredBy)}`,
+  );
+  return Effect.fail(
+    new InputError({
+      message: [
+        "schema: the files need each other, so no load order declares everything before its use:",
+        ...lines,
+        "Move one of these statements into the other file, or split a file so that no two files need each other.",
+      ].join("\n"),
+    }),
+  );
+};
+
+/** Orders the parts by their dependencies (`orderSchemaParts`), then combines them. */
+export const combineSchemaParts = (
+  dialect: Dialect<unknown, unknown>,
+  parts: readonly unknown[],
+  paths?: readonly string[],
+) =>
   Effect.gen(function* () {
     if (parts.length === 1) {
       return parts[0];
@@ -100,7 +135,8 @@ export const combineSchemaParts = (dialect: Dialect<unknown, unknown>, parts: re
     if (!dialect.combineSchemas) {
       return yield* multipartUnsupported(dialect);
     }
-    return dialect.combineSchemas(parts);
+    const order = yield* orderSchemaParts(dialect, parts, paths);
+    return dialect.combineSchemas(order.map((index) => parts[index]));
   });
 
 /** The parsed schema, with its files in the order of their documents. */
@@ -128,8 +164,13 @@ export const readSchemaDocuments = (
       return yield* multipartUnsupported(dialect);
     }
     const parts = yield* Effect.forEach(files, (file) => readFileWith(dialect, file, stdin));
-    const ast = yield* combineSchemaParts(dialect, parts);
-    return { ast, files: files.map((file) => ({ path: file })) };
+    if (parts.length === 1) {
+      return { ast: parts[0], files: [{ path: files[0]! }] };
+    }
+    // Parts and files take the same permutation, so diagnostics name the file of their statement.
+    const order = yield* orderSchemaParts(dialect, parts, files);
+    const ast = dialect.combineSchemas!(order.map((index) => parts[index]));
+    return { ast, files: order.map((index) => ({ path: files[index]! })) };
   });
 
 export const readSchemaWith = (dialect: Dialect<unknown, unknown>, path: string, stdin: Readable) =>

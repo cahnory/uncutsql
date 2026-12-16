@@ -191,6 +191,29 @@ export type FitGuardAnswer =
   /** The engine may alter the value without a trace; `coercion` says how. */
   | { readonly _tag: "NoGuardPossible"; readonly coercion: string };
 
+/** A name a schema document declares or needs; `kind` is the dialect's name space. */
+export interface SchemaKey {
+  /** Folded identity: `tableKey` for a relation or type, the schema name for a schema. */
+  readonly key: string;
+  /** PostgreSQL: `relation`, `type`, `schema`. */
+  readonly kind: string;
+}
+
+/** What one statement resolves at replay time and another document may declare. */
+export interface SchemaNeed {
+  readonly key: SchemaKey;
+  /** For messages, for example `table public.base_log`. */
+  readonly label: string;
+  /** 0-based index of the statement in its document, as `DiffDiagnostic.statement`. */
+  readonly statement: number;
+}
+
+/** What one document declares and needs, for ordering the documents of a schema directory. */
+export interface DocumentDependencies {
+  readonly declares: readonly SchemaKey[];
+  readonly needs: readonly SchemaNeed[];
+}
+
 /** Dialect capabilities. The caller owns comparison and logical planning. */
 export interface Dialect<
   Ast,
@@ -259,6 +282,16 @@ export interface Dialect<
   readonly resolveSemanticSchema?: (
     schema: DatabaseSchema,
   ) => Effect.Effect<SemanticSchemaResolution, SemanticError, SemanticServices>;
+  /**
+   * What one parsed document declares and needs, to load the documents of a schema directory in
+   * dependency order (ADR 0062 Decisions 2.2 and 2.5). Pure and synchronous; per document, so a
+   * caller can cache it per file. A need lists what replay resolves at statement time and never
+   * over-approximates: an extra edge can refuse a directory that loads today. The dialect leaves
+   * out a need that an earlier statement of the same document declares. An edge exists from every
+   * other document that declares the need's key. A key that no other document declares adds no
+   * edge, and replay reports it as today. Absent: path order is kept.
+   */
+  readonly schemaDependencies?: (document: Ast) => DocumentDependencies;
   /**
    * When `true`, `lowerMigration` turns every `DatabaseMigration.dropGuards` entry into a check
    * that runs before any other statement of the migration. If the table has a row, or the column

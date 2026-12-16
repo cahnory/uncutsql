@@ -291,7 +291,7 @@ test("schemaParts writes the parts of ADR 0031 Decision 5 in load order", () => 
       ["public.teams", ["6-tables", "public", "teams"], ["CreateTable"]],
       [
         "views",
-        ["7-views"],
+        ["8-views"],
         [
           "CreateView",
           "COMMENT view",
@@ -308,17 +308,14 @@ test("schemaParts writes the parts of ADR 0031 Decision 5 in load order", () => 
   assert.doesNotMatch(parts.map((part) => part.sql).join("\n"), /ALTER TABLE/);
 });
 
-test("every part is a fixed point, and both concatenation orders read back", () => {
+test("every part is a fixed point, and the parts joined in order read back", () => {
   const { model } = restoredLayout();
   // The order of tables in the input does not change the parts.
   const parts = partsOf({ ...model, tables: model.tables.toReversed() });
   for (const part of parts) {
     assert.equal(run(dialect.format(run(schemaDocument.decode(part.sql)))), part.sql);
   }
-  const sorted = parts.toSorted((left, right) =>
-    left.path.join("/") < right.path.join("/") ? -1 : 1,
-  );
-  assert.deepEqual(sorted, parts);
+  assert.deepEqual(parts, partsOf(model));
   assertReadsBack(parts.map((part) => part.sql).join("\n"), canonicalOf(layout));
 });
 
@@ -335,9 +332,11 @@ test("schemaParts writes externals in their own part", () => {
   );
 });
 
-test("a table that inherits is written in the part of the parent that loads last, parents first", () => {
-  // `m` inherits from `z` and `a`; `b` inherits from `m` and sorts before both; `other.c` is in
-  // a schema that loads before `public`, and goes with its parent `a`.
+const createdTables = (part: SchemaPart) => part.sql.match(/CREATE TABLE \S+/g);
+
+test("a table that inherits is written in its own part, parents first", () => {
+  // `m` inherits from `z` and `a`; `b` inherits from `m` and sorts before all of them;
+  // `other.c` is in a schema that loads before `public`.
   const sql = `CREATE SCHEMA other;
     CREATE TABLE a (x integer);
     CREATE TABLE z (y integer);
@@ -348,20 +347,96 @@ test("a table that inherits is written in the part of the parent that loads last
   const model = canonicalOf(sql);
   const parts = partsOf(model);
   assert.deepEqual(
-    parts.map((part) => [part.name, part.sql.match(/CREATE TABLE \S+/g)]),
+    parts.map((part) => [part.name, createdTables(part)]),
     [
       ["schemas", null],
-      ["public.a", ["CREATE TABLE public.a", "CREATE TABLE other.c"]],
-      ["public.z", ["CREATE TABLE public.z", "CREATE TABLE public.m", "CREATE TABLE public.b"]],
+      ["public.a", ["CREATE TABLE public.a"]],
+      ["other.c", ["CREATE TABLE other.c"]],
+      ["public.z", ["CREATE TABLE public.z"]],
+      ["public.m", ["CREATE TABLE public.m"]],
+      ["public.b", ["CREATE TABLE public.b"]],
     ],
   );
-  const home = parts.find((part) => part.name === "public.z")!;
-  assert.match(
-    home.sql,
-    /CREATE TABLE public\.m[^]*COMMENT ON TABLE public\.m IS .merged.[^]*CREATE TABLE public\.b/i,
+  assert.deepEqual(
+    parts.map((part) => part.path),
+    [
+      ["0-schemas"],
+      ["6-tables", "public", "a"],
+      ["6-tables", "other", "c"],
+      ["6-tables", "public", "z"],
+      ["6-tables", "public", "m"],
+      ["6-tables", "public", "b"],
+    ],
   );
-  // Loading the parts in name order declares each parent before its child.
+  assert.match(parts[4]!.sql, /COMMENT ON TABLE public\.m IS .merged./i);
   assertReadsBack(parts.map((part) => part.sql).join("\n"), model);
+});
+
+test("a grandchild that sorts before its parents comes after them", () => {
+  const model = canonicalOf(`CREATE TABLE z (a integer);
+    CREATE TABLE m () INHERITS (z);
+    CREATE TABLE b () INHERITS (m);`);
+  const parts = partsOf(model);
+  assert.deepEqual(
+    parts.map((part) => part.path.at(-1)),
+    ["z", "m", "b"],
+  );
+  assertReadsBack(parts.map((part) => part.sql).join("\n"), model);
+});
+
+const partitionTree = `CREATE TABLE p (id integer, k integer) PARTITION BY RANGE (id);
+  CREATE TABLE p1 PARTITION OF p FOR VALUES FROM (0) TO (10) PARTITION BY RANGE (k);
+  CREATE TABLE p1a PARTITION OF p1 FOR VALUES FROM (0) TO (5);
+  CREATE TABLE a0 PARTITION OF p FOR VALUES FROM (10) TO (20);
+  CREATE INDEX p_k ON ONLY p (k);
+  COMMENT ON INDEX p_k IS 'root';
+  CREATE INDEX p1_k ON ONLY p1 (k);
+  CREATE INDEX p1a_k ON p1a (k);
+  CREATE INDEX a0_k ON a0 (k);
+  ALTER INDEX p1_k ATTACH PARTITION p1a_k;
+  ALTER INDEX p_k ATTACH PARTITION p1_k;
+  ALTER INDEX p_k ATTACH PARTITION a0_k;`;
+
+test("each partition is in its own part, and the partition indexes are in the part of the root", () => {
+  const text = (name: string, table: string) => ({
+    name,
+    schema: "public",
+    text: `CREATE INDEX ${name} ON public.${table} USING btree (k)`,
+  });
+  const { model, refusals } = restore(partitionTree, {
+    indexes: [text("p_k", "p"), text("p1_k", "p1"), text("p1a_k", "p1a"), text("a0_k", "a0")],
+    partitionKeys: [
+      { name: "p", schema: "public", text: "RANGE (id)" },
+      { name: "p1", schema: "public", text: "RANGE (k)" },
+    ],
+  });
+  assert.deepEqual(refusals, []);
+  const parts = partsOf(model);
+  assert.deepEqual(
+    parts.map((part) => part.path.join("/")),
+    [
+      "6-tables/public/p",
+      "6-tables/public/a0",
+      "6-tables/public/p1",
+      "6-tables/public/p1a",
+      "7-partition-indexes/public/p",
+    ],
+  );
+  const indexes = parts.find((part) => part.path[0] === "7-partition-indexes")!;
+  assert.deepEqual(heads(indexes), [
+    "CreateIndex",
+    "COMMENT root",
+    "AlterIndexAttach",
+    "CreateIndex",
+    "AlterIndexAttach",
+    "AlterIndexAttach",
+  ]);
+  assert.match(indexes.sql, /CREATE INDEX p_k ON ONLY public\.p/i);
+  assert.match(indexes.sql, /CREATE INDEX p1_k ON ONLY public\.p1/i);
+  // The plain indexes of the leaves stay in their tables.
+  assert.match(parts[1]!.sql, /CREATE INDEX a0_k/i);
+  assert.match(parts[3]!.sql, /CREATE INDEX p1a_k/i);
+  assertReadsBack(parts.map((part) => part.sql).join("\n"), canonicalOf(partitionTree));
 });
 
 test("schemaParts leaves out empty parts: an empty schema has none", () => {

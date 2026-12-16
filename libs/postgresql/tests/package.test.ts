@@ -69,6 +69,7 @@ test("the dialect record exposes migration hooks and the semantic resolver", asy
     "normalizeSchema",
     "parse",
     "resolveSemanticSchema",
+    "schemaDependencies",
     "supportsDropGuards",
     "supportsExternals",
     "supportsManagedSchemas",

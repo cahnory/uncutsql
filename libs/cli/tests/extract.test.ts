@@ -12,15 +12,17 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Readable } from "node:stream";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { Effect } from "effect";
 
-import type { ExtractResult } from "@uncutsql/core";
+import type { DatabaseSchema, Dialect, ExtractedPart, ExtractResult } from "@uncutsql/core";
 
 import { writeExtractedSchema } from "../src/extract.ts";
+import { readSchemaDocuments } from "../src/schema-input.ts";
 
 const cli = fileURLToPath(new URL("../src/index.ts", import.meta.url));
 const effect = JSON.stringify(import.meta.resolve("effect"));
@@ -202,6 +204,70 @@ test("path parts nest, and colliding stems are hashed in any order", async (t) =
   await Effect.runPromise(writeExtractedSchema("target", reversed, nested.toReversed()));
   assert.deepEqual(tree(reversed), expected);
   assert.match(f.invoke("schema").stderr, /Refusing to overwrite/);
+});
+
+test("a directory of extracted parts reads back to the model of the single file", async (t) => {
+  // The CLI does not depend on @uncutsql/postgresql, so the dialect is loaded from its source. The
+  // module is untyped here: the values that TypeScript cannot infer from it are annotated below.
+  const postgresql = await import(new URL("../../postgresql/src/index.ts", import.meta.url).href);
+  const { canonicalDatabaseSchema, dialect, restoreDefinitions, schemaParts, toDatabaseSchema } =
+    postgresql;
+  const cliDialect = dialect as Dialect<unknown, unknown>;
+  const f = fixture(t);
+  const sql = [
+    "CREATE TABLE z_parent (id integer);",
+    "CREATE TABLE m_child (b integer) INHERITS (z_parent);",
+    "CREATE TABLE a_grand (c integer) INHERITS (m_child);",
+    "CREATE TABLE z_events (day integer, id integer) PARTITION BY RANGE (day);",
+    "CREATE TABLE m_year PARTITION OF z_events FOR VALUES FROM (0) TO (100) PARTITION BY RANGE (id);",
+    "CREATE TABLE a_part PARTITION OF m_year FOR VALUES FROM (1) TO (10);",
+    "CREATE INDEX z_events_id_idx ON ONLY z_events (id);",
+    "CREATE INDEX m_year_id_idx ON ONLY m_year (id);",
+    "CREATE INDEX a_part_id_idx ON a_part (id);",
+    "ALTER INDEX m_year_id_idx ATTACH PARTITION a_part_id_idx;",
+    "ALTER INDEX z_events_id_idx ATTACH PARTITION m_year_id_idx;",
+  ].join("\n");
+  // `readSchemaDocuments` hands back its statements as `unknown`; they are the dialect's own.
+  const modelOf = (ast: unknown): Effect.Effect<DatabaseSchema> =>
+    Effect.flatMap(toDatabaseSchema(ast), canonicalDatabaseSchema);
+  const model: DatabaseSchema = await Effect.runPromise(
+    Effect.flatMap(cliDialect.parse(sql), modelOf),
+  );
+  // Extract restores the index definitions the database reports before it writes the parts.
+  const index = (name: string, table: string, column: string) => ({
+    name,
+    schema: "public",
+    text: `CREATE INDEX ${name} ON public.${table} USING btree (${column})`,
+  });
+  const restored: { readonly model: DatabaseSchema; readonly refusals: unknown[] } =
+    await Effect.runPromise(
+      restoreDefinitions(model, {
+        indexes: [
+          index("z_events_id_idx", "z_events", "id"),
+          index("m_year_id_idx", "m_year", "id"),
+          index("a_part_id_idx", "a_part", "id"),
+        ],
+        partitionKeys: [
+          { name: "z_events", schema: "public", text: "RANGE (day)" },
+          { name: "m_year", schema: "public", text: "RANGE (id)" },
+        ],
+      }),
+    );
+  assert.deepEqual(restored.refusals, []);
+  const parts: readonly ExtractedPart[] = await Effect.runPromise(schemaParts(restored.model));
+  const directory = join(f.cwd, "schema");
+  await Effect.runPromise(writeExtractedSchema("target", directory, parts));
+  const single = join(f.cwd, "single.uncut.sql");
+  writeFileSync(single, parts.map((part) => part.sql).join("\n"));
+  const read = (path: string) =>
+    Effect.runPromise(
+      Effect.flatMap(readSchemaDocuments(cliDialect, path, Readable.from([])), ({ ast }) =>
+        modelOf(ast),
+      ),
+    );
+  assert.ok(tree(directory).length > 3, "each table has its own file");
+  assert.deepEqual(await read(directory), await read(single));
+  assert.deepEqual(await read(directory), model);
 });
 
 test("a failed write removes the new files and directories", async (t) => {
