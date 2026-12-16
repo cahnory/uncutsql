@@ -100,7 +100,6 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] Editor test (the extension host suite, `apps/vscode/tests/run.ts` and `host.cjs`, with a fixture folder under `apps/vscode/tests/fixtures/postgresql`): the mapping status of a project whose child file sorts before its parent is computed, not stale; a cycle keeps the last status.
 
 **Status:** ✅ Done (2026-12-16). Tests in `libs/cli/tests/schema-load-order.test.ts`; the editor passes its paths to `combineSchemaParts`, tested in the extension host suite (`postgresql-order` fixture).
-
 **Acceptance:** `pnpm verify` passes; the misnamed directories load in every command and in the editor's status; migrations and SQLite are unchanged.
 **Depends on:** SLO-02
 **Design:** ADR 0062 Decisions 1, 3.3 to 3.5 and 4.
