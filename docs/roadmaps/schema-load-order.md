@@ -38,13 +38,13 @@ Ordering runs on every directory read, in the CLI and in the editor, so it must 
 
 ## Milestones
 
-| ID     | Owner                     | Depends on     | Deliverable                                             | Relative effort | Status         |
-| ------ | ------------------------- | -------------- | ------------------------------------------------------- | --------------- | -------------- |
-| SLO-01 | Docs                      | —              | ADR 0062 accepted, call sites checked, speed baseline   | Low             | ✅ Done        |
-| SLO-02 | Core / PostgreSQL         | SLO-01         | Dependencies hook and the sort                          | Medium          | ✅ Done        |
-| SLO-03 | CLI / editor              | SLO-02         | Every schema directory reader loads in dependency order | Medium          | ✅ Done        |
-| SLO-04 | PostgreSQL / driver / CLI | SLO-02         | `extract`: one part per table, load order               | Medium–high     | 🚧 In progress |
-| SLO-05 | All                       | SLO-03, SLO-04 | Documentation, speed budget, release                    | Low             | ⏳ Pending     |
+| ID     | Owner                     | Depends on     | Deliverable                                             | Relative effort | Status     |
+| ------ | ------------------------- | -------------- | ------------------------------------------------------- | --------------- | ---------- |
+| SLO-01 | Docs                      | —              | ADR 0062 accepted, call sites checked, speed baseline   | Low             | ✅ Done    |
+| SLO-02 | Core / PostgreSQL         | SLO-01         | Dependencies hook and the sort                          | Medium          | ✅ Done    |
+| SLO-03 | CLI / editor              | SLO-02         | Every schema directory reader loads in dependency order | Medium          | ✅ Done    |
+| SLO-04 | PostgreSQL / driver / CLI | SLO-02         | `extract`: one part per table, load order               | Medium–high     | ✅ Done    |
+| SLO-05 | All                       | SLO-03, SLO-04 | Documentation, speed budget, release                    | Low             | ⏳ Pending |
 
 ```mermaid
 flowchart TD
@@ -54,8 +54,7 @@ flowchart TD
     L3 & L4 --> L5[SLO-05 Docs, budget, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class L1,L2,L3 done
-    class L4 active
+    class L1,L2,L3,L4 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -111,9 +110,11 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] `schemaParts` sorts the parts by `byPath`, then orders them with `orderSchemaDocuments` and the dialect's `schemaDependencies`, and returns them in that order (Decision 5.3). Correct `ExtractResult.parts`' comment in `libs/core/src/executor.ts` (Decision 5.5).
 - [x] `checkReadBack` (`libs/postgresql-driver/src/extract.ts`) keeps reading the parts joined in `parts` order; its comment says the order is the directory reader's (Decision 5.4).
 - [x] Unit tests (`libs/postgresql/tests/extract.test.ts`): replace "a table that inherits is written in the part of the parent that loads last" and the "sorted by path" assertion of "every part is a fixed point, and both concatenation orders read back" with: one part per table for multi-level and multiple inheritance and a two-level partition tree, a grandchild whose name sorts before its parents, the partition-index part; parts joined in `parts` order read back.
-- [ ] CLI test: `writeExtractedSchema` writes such parts as a directory, and `readSchemaDocuments` reads it back to the same model as the single file.
+- [x] CLI test: `writeExtractedSchema` writes such parts as a directory, and `readSchemaDocuments` reads it back to the same model as the single file.
 - [x] Native tests (`libs/postgresql-driver/tests/partitions.native.test.ts`, `inheritance.native.test.ts`): replace "extract writes a partition in the part of its parent, and it replays" by "extract writes each partition in its own part, and it replays", with the `extractTree` fixture plus a two-level `ON ONLY` index; add the same for inheritance with a child that sorts before its parent. Each replays natively from the single file and gives the inspected model. Done in SLO-04-1: the partition-index part is identified from `indexWritings`; a cycle between parts fails with an `EncodeError` naming them.
-- [ ] Amend ADR 0056 Decision 4.8 and the `extract` sentence of Decision 5.11, and ADR 0031 Decisions 5 (layout table, "Load order", replacing the ADR 0056 amendment) and 6 (self-check), each with a note naming ADR 0062.
+- [x] Amend ADR 0056 Decision 4.8 and the `extract` sentence of Decision 5.11, and ADR 0031 Decisions 5 (layout table, "Load order", replacing the ADR 0056 amendment) and 6 (self-check), each with a note naming ADR 0062.
+
+**Status:** ✅ Done (2026-12-16). CLI read-back test in `libs/cli/tests/extract.test.ts`; ADR 0056 and ADR 0031 amended as listed above.
 
 **Acceptance:** `pnpm verify` and the native PostgreSQL suite pass; an extracted inheritance child and partition are each in their own file; the directory and the single file both load.
 **Depends on:** SLO-02
