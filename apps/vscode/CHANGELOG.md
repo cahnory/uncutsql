@@ -1,5 +1,11 @@
 # uncutsql-vscode
 
+## 0.12.1
+
+### Patch Changes
+
+- 6b91c8e: The extension starts again: it bundled the UMD build of `jsonc-parser`, which loads `./impl/*` files the bundle does not have, and now bundles its ESM build.
+
 ## 0.12.0
 
 ### Minor Changes
