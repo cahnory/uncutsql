@@ -19,14 +19,13 @@ import type {
   DomainQualifier,
 } from "../codecs/create-domain.ts";
 import type { Expression } from "../codecs/expression/types.ts";
+import { domainCollationKey, domainCollationSchemaKey } from "./collation-keys.ts";
 import type { CollationProblem, CollationReference } from "./collations.ts";
 import { fromDataType } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
 import { relationIdentity } from "./identity.ts";
 
 const typeKey = "postgresql:type";
-export const domainCollationKey = "postgresql:collation";
-export const domainCollationSchemaKey = "postgresql:collationSchema";
 export const defaultKey = "postgresql:default";
 const notNullKey = "postgresql:notNull";
 const checksKey = "postgresql:checks";

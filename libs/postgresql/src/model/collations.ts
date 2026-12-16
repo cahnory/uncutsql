@@ -19,6 +19,11 @@ import type {
   CreateCollation,
   CreateCollationFrom,
 } from "../codecs/create-collation.ts";
+import {
+  domainCollationKey,
+  domainCollationSchemaKey,
+  rangeCollationKey,
+} from "./collation-keys.ts";
 import { collateKind } from "./constraints.ts";
 import { dataTypeLabel } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
@@ -307,11 +312,6 @@ const nameOf = (identity: TableIdentity): string => `${identity.schema}.${identi
  * `collation` option of a range type. An unqualified name is the predefined collation of that
  * name or one of `public`.
  */
-// The keys are those of model/domains.ts (`domainCollationKey`, `domainCollationSchemaKey`) and
-// model/range-types.ts (`collationKey`), which import this module: literals avoid the cycle.
-const domainCollationKey = "postgresql:collation";
-const domainCollationSchemaKey = "postgresql:collationSchema";
-const rangeCollationKey = "postgresql:collation";
 
 export const collationUsers = (
   target: TableIdentity,

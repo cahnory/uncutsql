@@ -9,6 +9,7 @@ import { isRecord } from "@uncutsql/core/utils";
 
 import type { CreateRangeType } from "../codecs/create-type.ts";
 import { builtinFunctions } from "./builtin-catalog.ts";
+import { rangeCollationKey } from "./collation-keys.ts";
 import { collatableProblem } from "./collations.ts";
 import type { CollationProblem, CollationReference } from "./collations.ts";
 import { columnTypeMessage, dataTypeLabel, toDataType } from "./data-type.ts";
@@ -23,7 +24,6 @@ import { catalogTypname } from "./type-resolution.ts";
 
 export const subtypeKey = "postgresql:subtype";
 export const opclassKey = "postgresql:subtype-opclass";
-export const collationKey = "postgresql:collation";
 export const canonicalKey = "postgresql:canonical";
 export const subtypeDiffKey = "postgresql:subtype-diff";
 export const multirangeKey = "postgresql:multirange";
@@ -257,7 +257,7 @@ export const rangeModel = (
           `${subject}: range collation specified but subtype does not support collation`,
         );
       } else if (!(collation.collation === "default" && collation.collationSchema === undefined)) {
-        definition[collationKey] = {
+        definition[rangeCollationKey] = {
           name: collation.collation,
           ...(collation.collationSchema === undefined ? {} : { schema: collation.collationSchema }),
         };

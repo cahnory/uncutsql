@@ -17,12 +17,12 @@ import type {
 } from "../codecs/create-type.ts";
 import { isUserTypeName } from "../codecs/type-name.ts";
 import { baseStatement } from "./base-types.ts";
+import { rangeCollationKey } from "./collation-keys.ts";
 import { columnTypeMessage, fromDataType, isCompositeDataType, toDataType } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
 import { relationIdentity } from "./identity.ts";
 import {
   canonicalKey,
-  collationKey,
   constructorKey,
   multirangeIdentity,
   multirangeKey,
@@ -267,7 +267,7 @@ const rangeStatement = (
     const known = [
       subtypeKey,
       opclassKey,
-      collationKey,
+      rangeCollationKey,
       canonicalKey,
       subtypeDiffKey,
       multirangeKey,
@@ -287,7 +287,7 @@ const rangeStatement = (
       return yield* refuse(`Type ${label(type.identity)}: ${subtype.failure.message}`);
     }
     const opclass: unknown = type.definition[opclassKey];
-    const collation: unknown = type.definition[collationKey];
+    const collation: unknown = type.definition[rangeCollationKey];
     const multirange: unknown = type.definition[multirangeKey];
     if (
       (opclass !== undefined && typeof opclass !== "string") ||

@@ -18,12 +18,11 @@ import { isRecord } from "@uncutsql/core/utils";
 
 import type { AlterDomain, CreateDomain, DomainCheck } from "../codecs/create-domain.ts";
 import type { Expression } from "../codecs/expression/types.ts";
+import { domainCollationKey, domainCollationSchemaKey } from "../model/collation-keys.ts";
 import {
   baseOf,
   defaultKey,
   domainChecks,
-  domainCollationKey,
-  domainCollationSchemaKey,
   domainOwner,
   domainStatements,
   notNullOf,
