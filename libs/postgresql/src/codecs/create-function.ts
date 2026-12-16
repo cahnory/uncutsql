@@ -30,6 +30,7 @@ import {
   stringValue,
 } from "./lexical.ts";
 import type { PostgresNames } from "./lexical.ts";
+import type { Statement } from "./schema.ts";
 import { isUserTypeName } from "./type-name.ts";
 import type { TypeName } from "./type-name.ts";
 
@@ -86,8 +87,22 @@ export interface FunctionSettingValue {
 /** The spellings of the null-input option. */
 export type FunctionStrictness = "CALLED ON NULL INPUT" | "RETURNS NULL ON NULL INPUT" | "STRICT";
 
+/** `RETURN expression` as a statement of a `BEGIN ATOMIC` body (`ReturnStmt`). */
+export interface ReturnStatement {
+  readonly _tag: "ReturnStatement";
+  readonly expression: Expression;
+}
+
+/** A statement of a `BEGIN ATOMIC` body: any statement of the dialect, or `RETURN`. */
+export type AtomicStatement = ReturnStatement | Statement;
+
 /** A function option, in its written spelling. */
 export type FunctionOption =
+  | {
+      readonly _tag: "AtomicBody";
+      /** `BEGIN ATOMIC stmt; … END`, the statements in order; none for an empty body. */
+      readonly statements: readonly AtomicStatement[];
+    }
   | {
       readonly _tag: "As";
       readonly body: FunctionBody;
@@ -139,6 +154,8 @@ export interface CreateFunction {
 export interface CreateFunctionRules {
   /** The expression of a `RETURN` body, which may hold subqueries. */
   readonly bodyExpression: Codec<Expression>;
+  /** A statement of a `BEGIN ATOMIC` body, without its `;`. */
+  readonly bodyStatement: Codec<Statement>;
   readonly defaultExpression: Codec<Expression>;
   readonly names: PostgresNames;
   readonly typeName: Codec<TypeName>;
@@ -146,11 +163,13 @@ export interface CreateFunctionRules {
 
 const words = {
   as: keyword("AS"),
+  atomic: phrase("BEGIN ATOMIC"),
   calledOnNull: phrase("CALLED ON NULL INPUT"),
   cost: keyword("COST"),
   create: keyword("CREATE"),
   default: keyword("DEFAULT"),
   definer: keyword("DEFINER"),
+  end: keyword("END"),
   external: keyword("EXTERNAL"),
   false: keyword("FALSE"),
   for: keyword("FOR"),
@@ -193,10 +212,7 @@ const words = {
 
 const equals = operator("=");
 
-/** Options and forms outside the subset, rejected by name when they start an option. */
-const rejectedOptions: readonly (readonly [Codec<void>, string])[] = [
-  [keyword("BEGIN"), "BEGIN ATOMIC bodies"],
-];
+const semicolon = punctuation(";");
 
 const specialTypes: ReadonlySet<string> = new Set(["record", "trigger", "void"]);
 
@@ -375,6 +391,7 @@ const optionGroup = (option: FunctionOption): string | undefined =>
 
 const groupLabel: Readonly<Record<string, string>> = {
   As: "AS",
+  AtomicBody: "BEGIN ATOMIC",
   Cost: "COST",
   Language: "LANGUAGE",
   Leakproof: "LEAKPROOF",
@@ -408,6 +425,7 @@ export const isCanonicalSettingNumber = (text: string): boolean =>
  * argument, option and body readers (ADR 0061 Decision 7.7); the forms outside ADR 0023 Decision 3 are rejected by name. */
 export const createFunctionRule = ({
   bodyExpression,
+  bodyStatement,
   defaultExpression,
   names,
   typeName,
@@ -557,12 +575,29 @@ export const createFunctionRule = ({
       return { _tag: "Set" as const, name, operator: written, values };
     });
 
+  /** `stmt; … END` after `BEGIN ATOMIC`: PostgreSQL's `routine_body_stmt_list`. */
+  const decodeAtomicBody = (state: Reader): Effect.Effect<FunctionOption, ParseError> =>
+    Effect.gen(function* () {
+      const statements: AtomicStatement[] = [];
+      while ((yield* take(state, words.end)) === undefined) {
+        // An empty statement is a bare `;`.
+        if ((yield* take(state, semicolon)) !== undefined) {
+          continue;
+        }
+        statements.push(
+          (yield* take(state, words.return)) === undefined
+            ? yield* need(state, bodyStatement)
+            : { _tag: "ReturnStatement" as const, expression: yield* need(state, bodyExpression) },
+        );
+        yield* need(state, semicolon);
+      }
+      return { _tag: "AtomicBody" as const, statements };
+    });
+
   const decodeOption = (state: Reader): Effect.Effect<FunctionOption | undefined, ParseError> =>
     Effect.gen(function* () {
-      for (const [form, what] of rejectedOptions) {
-        if (yield* peek(state, form)) {
-          return yield* rejectAt(state.cursor, notYet(what));
-        }
+      if ((yield* take(state, words.atomic)) !== undefined) {
+        return yield* decodeAtomicBody(state);
       }
       if ((yield* take(state, words.return)) !== undefined) {
         return { _tag: "Return" as const, expression: yield* need(state, bodyExpression) };
@@ -727,6 +762,23 @@ export const createFunctionRule = ({
             : `AS ${yield* functionBodyValue.encode(option.body)}, ${yield* functionBodyValue.encode(option.linkSymbol)}`;
         case "Return":
           return `RETURN ${yield* bodyExpression.encode(option.expression)}`;
+        case "AtomicBody": {
+          if (!Array.isArray(option.statements)) {
+            return yield* encodeError("BEGIN ATOMIC needs a statement list");
+          }
+          const parts = ["BEGIN ATOMIC"];
+          for (const item of option.statements) {
+            parts.push(
+              `${
+                item._tag === "ReturnStatement"
+                  ? `RETURN ${yield* bodyExpression.encode(item.expression)}`
+                  : yield* bodyStatement.encode(item)
+              };`,
+            );
+          }
+          parts.push("END");
+          return parts.join(" ");
+        }
         case "Cost":
         case "Rows":
           return /^\d+(?:\.\d*)?$|^\.\d+$/.test(option.value)
@@ -869,6 +921,10 @@ export const createFunctionRule = ({
             }
             groups.add(group);
             options.push(option);
+            // The body ends the statement: PostgreSQL's `opt_routine_body` is the last clause.
+            if (option._tag === "AtomicBody") {
+              break;
+            }
           }
           const language = options.find((option) => option._tag === "Language");
           if (!procedure && returns === undefined && !hasOutput) {
@@ -883,23 +939,27 @@ export const createFunctionRule = ({
               "OUT and INOUT arguments are not allowed with RETURNS TABLE",
             );
           }
-          if (groups.has("As") && groups.has("Return")) {
+          const standard = groups.has("Return") || groups.has("AtomicBody");
+          if (
+            (groups.has("As") && standard) ||
+            (groups.has("Return") && groups.has("AtomicBody"))
+          ) {
             return yield* rejectAt(
               cursor,
               "InvalidFunctionDefinition: duplicate function body specified",
             );
           }
           // A SQL-standard body is LANGUAGE sql, which it may leave out.
-          if (language === undefined && !groups.has("Return")) {
+          if (language === undefined && !standard) {
             return yield* rejectAt(cursor, "LANGUAGE (a function needs a LANGUAGE option)");
           }
-          if (language !== undefined && groups.has("Return") && language.name !== "sql") {
+          if (language !== undefined && standard && language.name !== "sql") {
             return yield* rejectAt(
               cursor,
               "InvalidFunctionDefinition: inline SQL function body only valid for language SQL",
             );
           }
-          if (!groups.has("As") && !groups.has("Return")) {
+          if (!groups.has("As") && !standard) {
             return yield* rejectAt(cursor, "AS (a function needs a body)");
           }
           const written =

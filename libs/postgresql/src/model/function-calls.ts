@@ -27,7 +27,7 @@ import {
   useExtensions,
 } from "./extensions/functions.ts";
 import type { ExtensionScope } from "./extensions/types.ts";
-import { callableFunctions, declaredResultColumns, isProcedure } from "./functions.ts";
+import { callableFunctions, declaredResultColumns, isProcedure, sqlBody } from "./functions.ts";
 import { defaultNamespace } from "./identity.ts";
 import { isMaterialized } from "./views.ts";
 
@@ -784,7 +784,7 @@ export const functionDependents = (
         });
       }
     });
-    add(fn.definition["returnBody"], {
+    add(sqlBody(fn), {
       function: functionKey(fn),
       identity: fn.identity,
       kind: "function body",

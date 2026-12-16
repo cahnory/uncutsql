@@ -272,18 +272,22 @@ test("excluded forms are rejected by name as not supported yet", () => {
       /SET search_path = DEFAULT is not supported yet/,
     ],
     [
-      sql(`) RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT 1; END`),
-      /BEGIN ATOMIC bodies is not supported yet/,
+      sql(`) RETURNS int LANGUAGE plpgsql BEGIN ATOMIC SELECT 1; END`),
+      /inline SQL function body only valid for language SQL/,
     ],
+    [
+      sql(`) RETURNS int LANGUAGE sql AS 'x' BEGIN ATOMIC SELECT 1; END`),
+      /duplicate function body specified/,
+    ],
+    [sql(`) RETURNS int BEGIN ATOMIC SELECT 1 END`), /Expected ";"/],
+    [sql(`) RETURNS int BEGIN ATOMIC SELECT 1; END LANGUAGE sql`), /Expected/],
+    [sql(`) RETURNS int BEGIN ATOMIC SELECT 1;`), /Expected/],
     [
       sql(`) RETURNS int LANGUAGE plpgsql RETURN 1`),
       /inline SQL function body only valid for language SQL/,
     ],
     [sql(`) RETURNS int LANGUAGE sql AS 'x' RETURN 1`), /duplicate function body specified/],
-    [
-      "CREATE PROCEDURE p() LANGUAGE sql BEGIN ATOMIC SELECT 1; END",
-      /BEGIN ATOMIC bodies is not supported yet/,
-    ],
+    ["CREATE PROCEDURE p() BEGIN ATOMIC CALL q(); END", /CALL statement/],
     ["CREATE AGGREGATE a(int) (SFUNC = f, STYPE = int)", /CREATE AGGREGATE is not supported yet/],
     [
       "CREATE EVENT TRIGGER t ON ddl_command_start EXECUTE FUNCTION f()",

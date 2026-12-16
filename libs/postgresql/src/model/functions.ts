@@ -8,6 +8,7 @@ import { isRecord } from "@uncutsql/core/utils";
 import { pseudoTypes } from "../codecs/builtin-type-names.ts";
 import { isCanonicalSettingNumber, isColumnTypeReference } from "../codecs/create-function.ts";
 import type {
+  AtomicStatement,
   ColumnTypeReference,
   CreateFunction,
   FunctionArgument,
@@ -584,6 +585,7 @@ export const functionModel = (statement: CreateFunction, bodyType?: Properties):
   let language = "sql";
   let body: string | undefined = "";
   let returnBody: Expression | undefined;
+  let atomicBody: readonly unknown[] | undefined;
   let cost: { readonly name: string; readonly value: string } | undefined;
   for (const option of statement.options) {
     switch (option._tag) {
@@ -668,6 +670,10 @@ export const functionModel = (statement: CreateFunction, bodyType?: Properties):
         returnBody = option.expression;
         body = undefined;
         break;
+      case "AtomicBody":
+        atomicBody = option.statements;
+        body = undefined;
+        break;
       case "As": {
         const value = bodyValue(option.body);
         if (value === undefined) {
@@ -700,7 +706,8 @@ export const functionModel = (statement: CreateFunction, bodyType?: Properties):
   }
   // A declaration, a drop and a comment target carry no language: only a created function is checked.
   const created = statement.options.some(
-    (option) => option._tag === "Language" || option._tag === "Return",
+    (option) =>
+      option._tag === "Language" || option._tag === "Return" || option._tag === "AtomicBody",
   );
   if (created) {
     pseudoTypeProblems(language, arguments_, modes, returns, problems);
@@ -729,12 +736,14 @@ export const functionModel = (statement: CreateFunction, bodyType?: Properties):
         language,
         ...(procedure ? {} : { returns }),
         ...definition,
-        ...(returnBody === undefined
-          ? { body: body ?? "" }
-          : {
-              returnBody: returnBody as unknown as SchemaValue,
-              ...(bodyType === undefined ? {} : { returnBodyType: bodyType }),
-            }),
+        ...(atomicBody !== undefined
+          ? { atomicBody: atomicBody as unknown as SchemaValue }
+          : returnBody === undefined
+            ? { body: body ?? "" }
+            : {
+                returnBody: returnBody as unknown as SchemaValue,
+                ...(bodyType === undefined ? {} : { returnBodyType: bodyType }),
+              }),
       },
       identity,
       name: identity.name,
@@ -786,6 +795,7 @@ const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
 
 const definitionKeys: readonly string[] = [
   "arguments",
+  "atomicBody",
   "body",
   "cost",
   "kind",
@@ -874,7 +884,18 @@ export const functionSyntax = (
       return yield* refuse(`Function ${label} has an unsupported language`);
     }
     const returnBody = definition["returnBody"];
-    if (returnBody === undefined ? typeof definition["body"] !== "string" : "body" in definition) {
+    const atomicBody = definition["atomicBody"];
+    if (returnBody !== undefined && atomicBody !== undefined) {
+      return yield* refuse(`Function ${label} has two SQL-standard bodies`);
+    }
+    if (atomicBody !== undefined && !Array.isArray(atomicBody)) {
+      return yield* refuse(`Function ${label} has a malformed BEGIN ATOMIC body`);
+    }
+    if (
+      returnBody === undefined && atomicBody === undefined
+        ? typeof definition["body"] !== "string"
+        : "body" in definition
+    ) {
       return yield* refuse(`Function ${label} has a non-text body`);
     }
     const body = typeof definition["body"] === "string" ? definition["body"] : "";
@@ -1082,21 +1103,23 @@ export const functionSyntax = (
       return yield* refuse(`Function ${label} has a link symbol outside a C function`);
     }
     options.push(
-      returnBody === undefined
-        ? {
-            _tag: "As",
-            body: { quoting: "dollar", tag: dollarTagFor(body), text: body },
-            ...(linkSymbol === undefined
-              ? {}
-              : {
-                  linkSymbol: {
-                    quoting: "dollar",
-                    tag: dollarTagFor(linkSymbol),
-                    text: linkSymbol,
-                  },
-                }),
-          }
-        : { _tag: "Return", expression: returnBody as Expression },
+      atomicBody !== undefined
+        ? { _tag: "AtomicBody", statements: atomicBody as readonly AtomicStatement[] }
+        : returnBody === undefined
+          ? {
+              _tag: "As",
+              body: { quoting: "dollar", tag: dollarTagFor(body), text: body },
+              ...(linkSymbol === undefined
+                ? {}
+                : {
+                    linkSymbol: {
+                      quoting: "dollar",
+                      tag: dollarTagFor(linkSymbol),
+                      text: linkSymbol,
+                    },
+                  }),
+            }
+          : { _tag: "Return", expression: returnBody as Expression },
     );
     return {
       _tag: "CreateFunction",
@@ -1109,6 +1132,23 @@ export const functionSyntax = (
       schema: identity["schema"],
     };
   });
+
+/**
+ * The node of a routine's SQL-standard body, the one place that tells the two forms apart: the
+ * `RETURN` expression, or the list of statements of `BEGIN ATOMIC` (an empty list for an empty
+ * body). `undefined` for a string body. Dependencies, renames and the diff read bodies here.
+ */
+export const sqlBody = (fn: DatabaseFunction): unknown =>
+  fn.definition["returnBody"] ?? fn.definition["atomicBody"];
+
+/** The routine with `node`, a rewrite of {@link sqlBody}, stored back under the same key. */
+export const withSqlBody = (fn: DatabaseFunction, node: unknown): DatabaseFunction => ({
+  ...fn,
+  definition: {
+    ...fn.definition,
+    [fn.definition["atomicBody"] === undefined ? "returnBody" : "atomicBody"]: node as SchemaValue,
+  },
+});
 
 /** The key of the functions an expression calls, in `schema.name` form, in document order. */
 const calledNames = (node: unknown): readonly string[] => {
@@ -1145,13 +1185,11 @@ export const lateFunctionKeys = (functions: readonly DatabaseFunction[]): Readon
       const defaults = Array.isArray(args)
         ? args.map((argument) => (isRecord(argument) ? argument["default"] : undefined))
         : [];
-      return [fn, new Set(calledNames([defaults, fn.definition["returnBody"]]))] as const;
+      return [fn, new Set(calledNames([defaults, sqlBody(fn)]))] as const;
     }),
   );
   const late = new Set(
-    functions
-      .filter((fn) => queryRelations(fn.definition["returnBody"]).length > 0)
-      .map(functionKey),
+    functions.filter((fn) => queryRelations(sqlBody(fn)).length > 0).map(functionKey),
   );
   for (let grown = true; grown;) {
     grown = false;
@@ -1202,7 +1240,7 @@ export const orderFunctions = (
       ...(Array.isArray(args)
         ? args.map((argument) => (isRecord(argument) ? argument["default"] : undefined))
         : []),
-      fn.definition["returnBody"],
+      sqlBody(fn),
     ];
     for (const name of new Set(calledNames(defaults))) {
       for (const callee of byName.get(name) ?? []) {

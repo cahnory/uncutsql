@@ -63,6 +63,7 @@ import type { CreateExtension } from "./codecs/create-extension.ts";
 import type { AlterExtensionUpdate } from "./codecs/create-extension.ts";
 import { isColumnTypeReference } from "./codecs/create-function.ts";
 import type {
+  AtomicStatement,
   ColumnTypeReference,
   CreateFunction,
   FunctionType,
@@ -217,6 +218,7 @@ import {
 import type { CollationProblem, CollationReference, CollationScope } from "./model/collations.ts";
 import { definedEntries } from "./model/column-properties.ts";
 import { unresolvedNames } from "./model/column-uses.ts";
+import { commandTag } from "./model/command-tags.ts";
 import {
   applyComments,
   commentStatements,
@@ -270,7 +272,7 @@ import {
   visitDataEnumLiterals,
   visitInsertEnumLiterals,
 } from "./model/enum-literals.ts";
-import type { VisitEnumLiteral } from "./model/enum-literals.ts";
+import type { Columns, VisitEnumLiteral } from "./model/enum-literals.ts";
 import {
   addEnumValue,
   createEnumStatements,
@@ -1285,6 +1287,46 @@ const columnChangeTags: ReadonlySet<string> = new Set<ColumnChangeAction["_tag"]
 /** The table of parameters a `RETURN` body is typed against; no statement can name it. */
 const parametersIdentity: TableIdentity = { name: "parameters", schema: "pg_function_body" };
 
+/**
+ * Why a statement of a `BEGIN ATOMIC` body is refused where the function is created, or
+ * `undefined` when it is modelled. PostgreSQL 18.7 refuses a statement that parse analysis turns
+ * into a utility command with 0A000 `%s is not yet supported in unquoted SQL function body`, and
+ * `SELECT … INTO` with 42601; the data statements are not modelled in a body yet.
+ */
+const atomicRefusal = (
+  item: AtomicStatement,
+): { readonly code: string; readonly message: string } | undefined => {
+  switch (item._tag) {
+    case "ReturnStatement":
+      return undefined;
+    case "QueryStatement":
+      if (selectIntoTable(item) !== undefined) {
+        return { code: "IncompatibleChange", message: "SELECT ... INTO is not allowed here" };
+      }
+      return (["Delete", "Insert", "Merge", "Update"] as const).some(
+        (tag) => taggedNodes(item, tag).length > 0,
+      )
+        ? {
+            code: NotModelledYet,
+            message: "a data-modifying WITH in a BEGIN ATOMIC body is not supported yet",
+          }
+        : undefined;
+    case "Delete":
+    case "Insert":
+    case "Merge":
+    case "Update":
+      return {
+        code: NotModelledYet,
+        message: `${commandTag(item)} in a BEGIN ATOMIC body is not supported yet`,
+      };
+    default:
+      return {
+        code: "IncompatibleChange",
+        message: `${commandTag(item)} is not yet supported in unquoted SQL function body`,
+      };
+  }
+};
+
 const isColumnChange = (action: AlterTableStatementAction): action is ColumnChangeAction =>
   columnChangeTags.has(action._tag);
 
@@ -1520,7 +1562,12 @@ const strayParameter = (statement: Statement): number | undefined => {
   }
   const held =
     statement._tag === "CreateFunction"
-      ? { ...statement, options: statement.options.filter((option) => option._tag !== "Return") }
+      ? {
+          ...statement,
+          options: statement.options.filter(
+            (option) => option._tag !== "Return" && option._tag !== "AtomicBody",
+          ),
+        }
       : statement;
   return taggedNodes(held, "ParameterReference")[0]?.["index"] as number | undefined;
 };
@@ -2635,6 +2682,27 @@ const replayWalk = (
           }
           return { ...option, schema: support.schema };
         }
+        if (option._tag === "AtomicBody") {
+          return {
+            ...option,
+            statements: option.statements.map((item): AtomicStatement => {
+              if (item._tag === "ReturnStatement") {
+                return {
+                  ...item,
+                  expression: resolveQuery(
+                    calls(identity, "function body", bodyPlace, item.expression),
+                  ),
+                };
+              }
+              return item._tag === "QueryStatement"
+                ? {
+                    ...item,
+                    query: resolveQuery(calls(identity, "function body", bodyPlace, item.query)),
+                  }
+                : item;
+            }),
+          };
+        }
         return option._tag === "Return"
           ? {
               ...option,
@@ -2644,6 +2712,20 @@ const replayWalk = (
             }
           : option;
       });
+      const atomic = options.find((option) => option._tag === "AtomicBody");
+      // PostgreSQL's parse analysis refuses a utility statement in the body (functioncmds.c); the
+      // data statements are not modelled in a body yet.
+      let refusedBody = false;
+      for (const item of atomic?.statements ?? []) {
+        const refusal = atomicRefusal(item);
+        if (refusal !== undefined) {
+          report(identity, refusal.code, `${noun} ${label}: ${refusal.message}`);
+          refusedBody = true;
+        }
+      }
+      if (refusedBody) {
+        return;
+      }
       const resolved: CreateFunction = {
         ...statement,
         arguments: statement.arguments.map((argument) => ({
@@ -2667,41 +2749,13 @@ const replayWalk = (
             }),
       };
       let modelled = functionModel(resolved);
-      const body = options.find((option) => option._tag === "Return");
-      if (body !== undefined) {
+      const returned = options.find((option) => option._tag === "Return");
+      if (returned !== undefined || atomic !== undefined) {
         const inputs = argumentsOf(modelled.function).filter(
           (argument) => argument["mode"] !== "out" && typeof argument["name"] === "string",
         );
-        for (const column of new Set(
-          undeclaredBodyColumns(
-            body.expression,
-            new Set(inputs.map((argument) => argument["name"] as string)),
-            statement.name,
-          ),
-        )) {
-          report(
-            identity,
-            "UndeclaredColumn",
-            `${noun} ${label}: column ${JSON.stringify(column)} does not exist in ${bodyPlace}`,
-          );
-        }
-        for (const relation of queryRelations(body.expression)) {
-          uses.relation(relation);
-          const key = tableKey(relation);
-          if (
-            !relations.has(key) &&
-            !views.has(key) &&
-            externalTable(structure, key) === undefined
-          ) {
-            report(
-              identity,
-              "UndeclaredTable",
-              `${noun} ${label}: relation ${JSON.stringify(`${relation.schema}.${relation.name}`)} in ${bodyPlace} does not exist`,
-            );
-          }
-        }
-        // The body is typed over the parameters as the columns of a table without rows; it is not
-        // checked against RETURNS here.
+        const inputNames = new Set(inputs.map((argument) => argument["name"] as string));
+        // The body is typed over the parameters as the columns of a table without rows.
         const parameters: DatabaseTable = {
           columns: inputs.map((argument) => ({
             constraints: [],
@@ -2720,66 +2774,179 @@ const replayWalk = (
           .map((argument) =>
             isRecord(argument["type"]) ? (argument["type"] as unknown as DataType) : undefined,
           );
-        for (const index of new Set(
-          taggedNodes(body.expression, "ParameterReference").map((node) => node["index"] as number),
-        )) {
-          if (index < 1 || index > positional.length) {
+        const undeclared = (node: unknown) => {
+          for (const column of new Set(undeclaredBodyColumns(node, inputNames, statement.name))) {
+            report(
+              identity,
+              "UndeclaredColumn",
+              `${noun} ${label}: column ${JSON.stringify(column)} does not exist in ${bodyPlace}`,
+            );
+          }
+        };
+        /** The relations and `$n` that a node of the body reads must exist. */
+        const reads = (node: unknown) => {
+          for (const relation of queryRelations(node)) {
+            uses.relation(relation);
+            const key = tableKey(relation);
+            if (
+              !relations.has(key) &&
+              !views.has(key) &&
+              externalTable(structure, key) === undefined
+            ) {
+              report(
+                identity,
+                "UndeclaredTable",
+                `${noun} ${label}: relation ${JSON.stringify(`${relation.schema}.${relation.name}`)} in ${bodyPlace} does not exist`,
+              );
+            }
+          }
+          for (const index of new Set(
+            taggedNodes(node, "ParameterReference").map((item) => item["index"] as number),
+          )) {
+            if (index < 1 || index > positional.length) {
+              report(
+                identity,
+                "IncompatibleChange",
+                `${noun} ${label}: there is no parameter $${index}`,
+              );
+            }
+          }
+        };
+        /** The columns a typed query gives, its problems reported. */
+        const typed = (analysis: ReturnType<typeof analysed>) => {
+          for (const found of analysis.problems) {
+            report(identity, found.code, `${noun} ${label}: ${found.message}`);
+          }
+          return analysis.columns;
+        };
+        /** `RETURN expression`: typed as the one column of a query over the parameters. */
+        const returnColumn = (expression: Expression) => {
+          undeclared(expression);
+          reads(expression);
+          return typed(
+            analysed(
+              {
+                _tag: "Query",
+                body: {
+                  _tag: "SelectCore",
+                  columns: [{ _tag: "ExpressionColumn", expression }],
+                  distinct: false,
+                  ...(inputs.length === 0
+                    ? {}
+                    : {
+                        from: {
+                          _tag: "TableReference",
+                          schema: parametersIdentity.schema!,
+                          table: parametersIdentity.name,
+                        },
+                      }),
+                },
+              },
+              parameters,
+              positional,
+            ),
+          )?.[0]?.type;
+        };
+        const { returns } = modelled.function.definition as { readonly returns?: unknown };
+        const procedure = isProcedure(modelled.function);
+        const declaredType =
+          isRecord(returns) && returns["setOf"] !== true ? returns["type"] : null;
+        const hasOutput = argumentsOf(modelled.function).some(
+          (argument) => argument["mode"] === "out" || argument["mode"] === "inout",
+        );
+        if (returned !== undefined) {
+          const result = returnColumn(returned.expression);
+          // The body is not checked against RETURNS here beyond the assignment of its type.
+          if (
+            result !== undefined &&
+            result !== "untyped" &&
+            isRecord(declaredType) &&
+            typeof declaredType["name"] === "string" &&
+            !hasOutput &&
+            lacksAssignment(result, declaredType as unknown as DataType)
+          ) {
             report(
               identity,
               "IncompatibleChange",
-              `${noun} ${label}: there is no parameter $${index}`,
+              `${noun} ${label}: return type mismatch in function declared to return ${typeLabel(declaredType as unknown as DataType)}. Actual return type is ${typeLabel(result)}.`,
             );
           }
+          if (result !== undefined && result !== "untyped") {
+            const { modifiers: _modifiers, ...bare } = result as typeof result & {
+              modifiers?: unknown;
+            };
+            modelled = functionModel(resolved, bare as unknown as Properties);
+          }
         }
-        const analysis = analysed(
-          {
-            _tag: "Query",
-            body: {
-              _tag: "SelectCore",
-              columns: [{ _tag: "ExpressionColumn", expression: body.expression }],
-              distinct: false,
-              ...(inputs.length === 0
-                ? {}
-                : {
-                    from: {
-                      _tag: "TableReference",
-                      schema: parametersIdentity.schema!,
-                      table: parametersIdentity.name,
-                    },
-                  }),
-            },
-          },
-          parameters,
-          positional,
-        );
-        for (const found of analysis.problems) {
-          report(identity, found.code, `${noun} ${label}: ${found.message}`);
-        }
-        const typed = analysis.columns?.[0]?.type;
-        const { returns } = modelled.function.definition as { readonly returns?: unknown };
-        const declaredType =
-          isRecord(returns) && returns["setOf"] !== true ? returns["type"] : null;
-        if (
-          typed !== undefined &&
-          typed !== "untyped" &&
-          isRecord(declaredType) &&
-          typeof declaredType["name"] === "string" &&
-          !argumentsOf(modelled.function).some(
-            (argument) => argument["mode"] === "out" || argument["mode"] === "inout",
-          ) &&
-          lacksAssignment(typed, declaredType as unknown as DataType)
-        ) {
-          report(
-            identity,
-            "IncompatibleChange",
-            `${noun} ${label}: return type mismatch in function declared to return ${typeLabel(declaredType as unknown as DataType)}. Actual return type is ${typeLabel(typed)}.`,
-          );
-        }
-        if (typed !== undefined && typed !== "untyped") {
-          const { modifiers: _modifiers, ...bare } = typed as typeof typed & {
-            modifiers?: unknown;
+        if (atomic !== undefined) {
+          // A query statement reads the arguments as the columns of a relation outside it.
+          const outer = {
+            columns: inputs.map(
+              (argument) =>
+                [
+                  argument["name"] as string,
+                  isRecord(argument["type"])
+                    ? (argument["type"] as unknown as DataType)
+                    : undefined,
+                ] as const,
+            ),
+            name: statement.name,
           };
-          modelled = functionModel(resolved, bare as unknown as Properties);
+          let last: readonly { readonly type: unknown }[] | undefined;
+          for (const item of atomic.statements) {
+            if (item._tag === "ReturnStatement") {
+              const type = returnColumn(item.expression);
+              last = type === undefined ? undefined : [{ type }];
+            } else if (item._tag === "QueryStatement") {
+              const core = isRecord(item.query.body) ? item.query.body : undefined;
+              if (core?.["_tag"] === "SelectCore" && core["from"] === undefined) {
+                undeclared(
+                  Object.entries(core)
+                    .filter(([key]) => key !== "_tag")
+                    .map(([, value]) => value),
+                );
+              }
+              reads(item.query);
+              last = typed(analysed(item.query, undefined, positional, outer));
+            }
+          }
+          // PostgreSQL's check_sql_fn_retval: the last statement gives the result. A procedure,
+          // `void`, a record or a table result are not checked against its columns.
+          const name = isRecord(declaredType) ? declaredType["name"] : undefined;
+          const mismatch = (detail: string) =>
+            report(
+              identity,
+              "IncompatibleChange",
+              `${noun} ${label}: return type mismatch in function declared to return ${
+                isRecord(declaredType) ? typeLabel(declaredType as unknown as DataType) : "record"
+              }. ${detail}`,
+            );
+          if (!procedure && name !== "void") {
+            const finalStatement = atomic.statements.at(-1);
+            if (finalStatement === undefined) {
+              mismatch(
+                "Function's final statement must be SELECT or INSERT/UPDATE/DELETE/MERGE RETURNING.",
+              );
+            } else if (
+              isRecord(declaredType) &&
+              name !== "record" &&
+              !hasOutput &&
+              last !== undefined
+            ) {
+              if (last.length !== 1) {
+                mismatch(
+                  `Final statement returns too ${last.length === 0 ? "few" : "many"} columns.`,
+                );
+              } else if (
+                last[0]!.type !== "untyped" &&
+                lacksAssignment(last[0]!.type as DataType, declaredType as unknown as DataType)
+              ) {
+                mismatch(
+                  `Final statement returns ${typeLabel(last[0]!.type as DataType)} instead of ${typeLabel(declaredType as unknown as DataType)} at column 1.`,
+                );
+              }
+            }
+          }
         }
       }
       const { function: fn, problems } = modelled;
@@ -3300,6 +3467,7 @@ const replayWalk = (
       source: Query,
       parameters?: DatabaseTable,
       positional?: readonly (DataType | undefined)[],
+      outer?: { readonly columns: Columns; readonly name: string },
     ) => {
       const schema = modelUserTypes<DatabaseSchema>(declaredSchema());
       return analyseQuery(
@@ -3324,6 +3492,7 @@ const replayWalk = (
           ],
         },
         positional,
+        outer,
       );
     };
     const resultTypes = (source: Query, parameters?: DatabaseTable) =>

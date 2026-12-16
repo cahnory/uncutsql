@@ -1059,11 +1059,15 @@ export const queryResultTypes = (
 /**
  * {@link queryResultTypes} with what PostgreSQL refuses in the expressions it types: a subscript
  * of a type that has none, a field a composite type lacks. `parameters` types `$1`, `$2`, ….
+ * `outer` is a relation that stands outside the query, as the arguments of a routine stand outside
+ * the statements of its body: its columns are read by name, or qualified by `name`, after the
+ * columns of the query.
  */
 export const analyseQuery = (
   query: Query,
   structure: DatabaseSchema,
   parameters?: readonly (DataType | undefined)[],
+  outer?: { readonly columns: Columns; readonly name: string },
 ): {
   readonly columns: readonly QueryResultColumn[] | undefined;
   readonly problems: readonly ExpressionProblem[];
@@ -1072,6 +1076,7 @@ export const analyseQuery = (
   const rules = resultRules(structure, problems);
   const columns = outputColumns(resolveQuery(query) as unknown as Record_, {
     ctes: new Map(),
+    ...(outer === undefined ? {} : { levels: [[outer]] }),
     ...(parameters === undefined ? {} : { parameters }),
     relation: modelRelation(structure, rules),
     rules,

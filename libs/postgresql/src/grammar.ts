@@ -459,8 +459,11 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     }),
     typeName: type,
   });
+  // A `BEGIN ATOMIC` body reads the dialect's full statement rule, tied here once.
+  const bodyStatement: Codec<Statement> = lazy(() => statement);
   const createFunction = createFunctionRule({
     bodyExpression: expression,
+    bodyStatement,
     defaultExpression,
     names,
     typeName: type,

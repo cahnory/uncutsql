@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **60.5%**. Of 1856 forms, 1120 are covered, 8 partial and 728 missing; 2224 of 3989 probes parse.
+Coverage: **60.6%**. Of 1856 forms, 1122 are covered, 8 partial and 726 missing; 2229 of 3989 probes parse.
 
-Modelled: **59.2%**. Of 3989 probes, 2167 are modelled, 0 refused by design, 3 not modelled yet, 54 blocked by setup and 0 defects; 1765 do not parse.
+Modelled: **59.3%**. Of 3989 probes, 2172 are modelled, 0 refused by design, 3 not modelled yet, 54 blocked by setup and 0 defects; 1760 do not parse.
 
 Rejection probes: the dialect refuses 284 of 284.
 
@@ -36,8 +36,8 @@ Model defects: none.
 | [CREATE TYPE](#create-type) | 100.0% | 30 | 30 | 0 | 0 | 39 / 39 | 100.0% | 39 / 39 | 0 | 0 | 0 | 0 |
 | [ALTER TYPE and DROP TYPE](#alter-type-and-drop-type) | 100.0% | 12 | 12 | 0 | 0 | 44 / 44 | 91.7% | 40 / 44 | 0 | 0 | 4 | 0 |
 | [Domains](#domains) | 100.0% | 20 | 20 | 0 | 0 | 41 / 41 | 95.0% | 37 / 41 | 0 | 0 | 4 | 0 |
-| [CREATE FUNCTION](#create-function) | 96.3% | 27 | 26 | 0 | 1 | 50 / 53 | 92.6% | 48 / 53 | 0 | 0 | 2 | 0 |
-| [CREATE PROCEDURE](#create-procedure) | 90.0% | 10 | 9 | 0 | 1 | 22 / 24 | 80.0% | 21 / 24 | 0 | 0 | 1 | 0 |
+| [CREATE FUNCTION](#create-function) | 100.0% | 27 | 27 | 0 | 0 | 53 / 53 | 96.3% | 51 / 53 | 0 | 0 | 2 | 0 |
+| [CREATE PROCEDURE](#create-procedure) | 100.0% | 10 | 10 | 0 | 0 | 24 / 24 | 90.0% | 23 / 24 | 0 | 0 | 1 | 0 |
 | [ALTER FUNCTION](#alter-function) | 0.8% | 18 | 0 | 1 | 17 | 1 / 47 | 0.8% | 1 / 47 | 0 | 0 | 0 | 0 |
 | [ALTER PROCEDURE](#alter-procedure) | 0.0% | 11 | 0 | 0 | 11 | 0 / 24 | 0.0% | 0 / 24 | 0 | 0 | 0 | 0 |
 | [ALTER ROUTINE](#alter-routine) | 0.0% | 6 | 0 | 0 | 6 | 0 / 29 | 0.0% | 0 / 29 | 0 | 0 | 0 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 100.0% | 19 | 19 | 0 | 0 | 42 / 42 | 100.0% | 42 / 42 | 0 | 0 | 0 | 0 |
 | [SQL/JSON](#sqljson) | 100.0% | 37 | 37 | 0 | 0 | 139 / 139 | 100.0% | 139 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 100.0% | 122 | 122 | 0 | 0 | 160 / 160 | 100.0% | 160 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 60.5% | 1856 | 1120 | 8 | 728 | 2224 / 3989 | 59.2% | 2167 / 3989 | 0 | 3 | 54 | 0 |
+| **All** | 60.6% | 1856 | 1122 | 8 | 726 | 2229 / 3989 | 59.3% | 2172 / 3989 | 0 | 3 | 54 | 0 |
 
 ## CREATE TABLE
 
@@ -770,16 +770,8 @@ Model defects: none.
 | [CREATE FUNCTION … AS 'definition'](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [CREATE FUNCTION … AS 'obj_file', 'link_symbol'](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE FUNCTION … sql_body RETURN expression](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [CREATE FUNCTION … sql_body BEGIN ATOMIC … END](https://www.postgresql.org/docs/18/sql-createfunction.html) | missing | 0 / 3 | not modelled | 0 / 3 |
+| [CREATE FUNCTION … sql_body BEGIN ATOMIC … END](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [CREATE FUNCTION … options in any order](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 1 / 1 | modelled | 1 / 1 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- CREATE FUNCTION … sql_body BEGIN ATOMIC … END: `CREATE FUNCTION obj_f() RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT 1; END`
-- CREATE FUNCTION … sql_body BEGIN ATOMIC … END: `CREATE FUNCTION obj_f() RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT 1; SELECT 2; END`
-- CREATE FUNCTION … sql_body BEGIN ATOMIC … END: `CREATE FUNCTION obj_f() RETURNS void LANGUAGE sql BEGIN ATOMIC END`
-
-</details>
 
 <details><summary>Probes blocked by setup</summary>
 
@@ -801,14 +793,7 @@ Model defects: none.
 | [CREATE PROCEDURE … SET configuration_parameter { TO value \| = value \| FROM CURRENT }](https://www.postgresql.org/docs/18/sql-createprocedure.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [CREATE PROCEDURE … AS 'definition'](https://www.postgresql.org/docs/18/sql-createprocedure.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [CREATE PROCEDURE … AS 'obj_file', 'link_symbol'](https://www.postgresql.org/docs/18/sql-createprocedure.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [CREATE PROCEDURE … sql_body BEGIN ATOMIC … END](https://www.postgresql.org/docs/18/sql-createprocedure.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- CREATE PROCEDURE … sql_body BEGIN ATOMIC … END: `CREATE PROCEDURE obj_p() LANGUAGE sql BEGIN ATOMIC SELECT 1; END`
-- CREATE PROCEDURE … sql_body BEGIN ATOMIC … END: `CREATE PROCEDURE obj_p() BEGIN ATOMIC SELECT 1; SELECT 2; END`
-
-</details>
+| [CREATE PROCEDURE … sql_body BEGIN ATOMIC … END](https://www.postgresql.org/docs/18/sql-createprocedure.html) | covered | 2 / 2 | modelled | 2 / 2 |
 
 <details><summary>Probes blocked by setup</summary>
 

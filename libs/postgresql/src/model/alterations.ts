@@ -70,6 +70,7 @@ import { dataTypeLabel } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
 import { calledFunctionKeys, functionDependents, functionResultColumns } from "./function-calls.ts";
 import type { FunctionDependent } from "./function-calls.ts";
+import { sqlBody, withSqlBody } from "./functions.ts";
 import { maxNameBytes, nameTooLong, relationIdentity } from "./identity.ts";
 import {
   inReplicaIdentity,
@@ -329,7 +330,7 @@ export const bodyReadersOf = (state: Structure, key: string): ReadonlyMap<string
   new Map(
     [...state.functions]
       .filter(([, fn]) =>
-        queryRelations(fn.definition["returnBody"]).some((relation) => tableKey(relation) === key),
+        queryRelations(sqlBody(fn)).some((relation) => tableKey(relation) === key),
       )
       .map(([name, fn]) => [name, label(fn.identity)]),
   );
@@ -1669,7 +1670,7 @@ const carryView = (state: Structure, key: string, change: ViewChange): Refusal |
   const functions = [...state.functions].map(([functionKey, fn]) => ({
     fn,
     functionKey,
-    result: rewriteRelation(fn.definition["returnBody"], moved, read),
+    result: rewriteRelation(sqlBody(fn), moved, read),
   }));
   const unreadable = functions.find(({ result }) => result.unsupported !== undefined);
   if (unreadable !== undefined) {
@@ -1713,11 +1714,8 @@ const carryView = (state: Structure, key: string, change: ViewChange): Refusal |
   state.views.clear();
   views.forEach(([viewKey, item]) => state.views.set(viewKey, item));
   for (const { fn, functionKey, result } of functions) {
-    if (result.node !== fn.definition["returnBody"]) {
-      state.functions.set(functionKey, {
-        ...fn,
-        definition: { ...fn.definition, returnBody: result.node as SchemaValue },
-      });
+    if (result.node !== sqlBody(fn)) {
+      state.functions.set(functionKey, withSqlBody(fn, result.node));
     }
   }
   const entries = ["old", "new"].map((name) => ({
@@ -2241,7 +2239,7 @@ const carry = (state: Structure, change: RelationChange): Refusal | undefined =>
   const functions = [...state.functions].map(([functionKey, fn]) => ({
     fn,
     functionKey,
-    result: rewriteRelation(fn.definition["returnBody"], change, read),
+    result: rewriteRelation(sqlBody(fn), change, read),
   }));
   const unreadable = functions.find(({ result }) => result.unsupported !== undefined);
   if (unreadable !== undefined) {
@@ -2330,11 +2328,8 @@ const carry = (state: Structure, change: RelationChange): Refusal | undefined =>
     }
   }
   for (const { fn, functionKey, result } of functions) {
-    if (result.node !== fn.definition["returnBody"]) {
-      state.functions.set(functionKey, {
-        ...fn,
-        definition: { ...fn.definition, returnBody: result.node as SchemaValue },
-      });
+    if (result.node !== sqlBody(fn)) {
+      state.functions.set(functionKey, withSqlBody(fn, result.node));
     }
   }
   state.triggers.clear();
@@ -2478,7 +2473,7 @@ const columnDependents = (state: Structure, key: string, table: DatabaseTable, n
     foreign: columnForeignKeys(state, table, name),
     functions: new Map(
       [...state.functions]
-        .filter(([, fn]) => rewriteRelation(fn.definition["returnBody"], change, read).used)
+        .filter(([, fn]) => rewriteRelation(sqlBody(fn), change, read).used)
         .map(([functionKey, fn]) => [functionKey, label(fn.identity)] as const),
     ),
     generated: table.columns.filter(
