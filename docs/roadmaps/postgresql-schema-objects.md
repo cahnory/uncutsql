@@ -72,21 +72,21 @@ Decided 2026-12-12 (Claude, under the user's delegation for the PostgreSQL roadm
 
 ## Milestones
 
-| ID     | Owner               | Depends on                     | Deliverable                                                          | Relative effort | Status         |
-| ------ | ------------------- | ------------------------------ | -------------------------------------------------------------------- | --------------- | -------------- |
-| PGO-01 | Docs                | —                              | ADR 0061 accepted, speed budget, tables and types roadmaps hand-over | Low             | ✅ Done        |
-| PGO-02 | Core / harness      | PGO-01                         | Probe replay reuses the shared setup                                 | Medium          | 🚧 In progress |
-| PGO-03 | Core / PostgreSQL   | PGO-02                         | Schemas and sequences                                                | Medium          | ⏳ Pending     |
-| PGO-04 | PostgreSQL          | PGO-02                         | Views and writes through views                                       | Medium–high     | ⏳ Pending     |
-| PGO-05 | PostgreSQL / driver | PGO-04                         | Materialized views, their indexes and `REFRESH`                      | Medium          | ⏳ Pending     |
-| PGO-06 | Core / PostgreSQL   | PGO-02                         | Functions, procedures and routines                                   | High            | ⏳ Pending     |
-| PGO-07 | PostgreSQL          | PGO-04, PGO-06                 | Aggregates and calls in the data-flow model                          | Medium–high     | ⏳ Pending     |
-| PGO-08 | Core / PostgreSQL   | PGO-06                         | Triggers and event triggers                                          | Medium          | ⏳ Pending     |
-| PGO-09 | Core / PostgreSQL   | PGO-04, PGO-07                 | Rules and their rewrite                                              | High            | ⏳ Pending     |
-| PGO-10 | Core / PostgreSQL   | PGO-07                         | Policies and row-level security                                      | Medium–high     | ⏳ Pending     |
-| PGO-11 | PostgreSQL          | PGO-03, PGO-05, PGO-07, PGO-08 | Extensions                                                           | Medium–high     | ⏳ Pending     |
-| PGO-12 | Core / PostgreSQL   | PGO-09, PGO-10, PGO-11         | Comments and extended statistics                                     | Medium          | ⏳ Pending     |
-| PGO-13 | Harness / all       | PGO-02..12                     | Rejection probes, 100%, documentation, release                       | Medium          | ⏳ Pending     |
+| ID     | Owner               | Depends on                     | Deliverable                                                          | Relative effort | Status     |
+| ------ | ------------------- | ------------------------------ | -------------------------------------------------------------------- | --------------- | ---------- |
+| PGO-01 | Docs                | —                              | ADR 0061 accepted, speed budget, tables and types roadmaps hand-over | Low             | ✅ Done    |
+| PGO-02 | Core / harness      | PGO-01                         | Probe replay reuses the shared setup                                 | Medium          | ✅ Done    |
+| PGO-03 | Core / PostgreSQL   | PGO-02                         | Schemas and sequences                                                | Medium          | ⏳ Pending |
+| PGO-04 | PostgreSQL          | PGO-02                         | Views and writes through views                                       | Medium–high     | ⏳ Pending |
+| PGO-05 | PostgreSQL / driver | PGO-04                         | Materialized views, their indexes and `REFRESH`                      | Medium          | ⏳ Pending |
+| PGO-06 | Core / PostgreSQL   | PGO-02                         | Functions, procedures and routines                                   | High            | ⏳ Pending |
+| PGO-07 | PostgreSQL          | PGO-04, PGO-06                 | Aggregates and calls in the data-flow model                          | Medium–high     | ⏳ Pending |
+| PGO-08 | Core / PostgreSQL   | PGO-06                         | Triggers and event triggers                                          | Medium          | ⏳ Pending |
+| PGO-09 | Core / PostgreSQL   | PGO-04, PGO-07                 | Rules and their rewrite                                              | High            | ⏳ Pending |
+| PGO-10 | Core / PostgreSQL   | PGO-07                         | Policies and row-level security                                      | Medium–high     | ⏳ Pending |
+| PGO-11 | PostgreSQL          | PGO-03, PGO-05, PGO-07, PGO-08 | Extensions                                                           | Medium–high     | ⏳ Pending |
+| PGO-12 | Core / PostgreSQL   | PGO-09, PGO-10, PGO-11         | Comments and extended statistics                                     | Medium          | ⏳ Pending |
+| PGO-13 | Harness / all       | PGO-02..12                     | Rejection probes, 100%, documentation, release                       | Medium          | ⏳ Pending |
 
 ```mermaid
 flowchart TD
@@ -104,8 +104,7 @@ flowchart TD
     O12 --> O13[PGO-13 Rejection probes, 100%, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class O1 done
-    class O2 active
+    class O1,O2 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -137,10 +136,10 @@ The syntax coverage measure replays each probe on a fresh `[setup, probe]` docum
 
 Decided 2026-12-16 (planner): the helper is `replayProbesAfter` and relies on the optional `Dialect.replayAfter`, whose result is the combined replay's (ADR 0061 Decision 16); SQLite keeps the per-probe fallback.
 
-- [x] Core: replay a setup once and each probe on top of the resulting state, as ADR 0061 Decision 16 states (a helper next to `replayProbe` in `libs/core`, exported; `replayProbe` keeps its result for a single probe). Amend ADR 0055 where it describes how the measure replays. Status: `replayProbesAfter` and `Dialect.replayAfter` are in `libs/core` with tests; the ADR 0055 amendment waits for the measure change. PGO-02-3: PostgreSQL implements `replayAfter`, equal to the combined replay for every parsed catalog probe ([record](../../libs/postgresql/DEVELOPMENT.md#replay-after-a-setup-adr-0061-decision-16-pgo-02-3)).
-- [ ] `apps/syntax-coverage`: group probes by setup text and use the helper, beyond the existing `replayFor` cache; dialects without a setup are unchanged.
-- [ ] The regenerated `docs/syntax-coverage/sqlite.md` and `docs/syntax-coverage/postgresql.md` are byte-identical before and after (same outcomes, same diagnostics).
-- [ ] Record `pnpm coverage:syntax --check` (three runs, before and after) in `apps/syntax-coverage/DEVELOPMENT.md`. Lower the budget only if the new median leaves at least 25% margin.
+- [x] Core: replay a setup once and each probe on top of the resulting state, as ADR 0061 Decision 16 states (a helper next to `replayProbe` in `libs/core`, exported; `replayProbe` keeps its result for a single probe). Amend ADR 0055 where it describes how the measure replays. Status: `replayProbesAfter` and `Dialect.replayAfter` are in `libs/core` with tests; the ADR 0055 amendment is in its Decision 2. PGO-02-3: PostgreSQL implements `replayAfter`, equal to the combined replay for every parsed catalog probe ([record](../../libs/postgresql/DEVELOPMENT.md#replay-after-a-setup-adr-0061-decision-16-pgo-02-3)).
+- [x] `apps/syntax-coverage`: group probes by setup text and use the helper, beyond the existing `replayFor` cache; dialects without a setup are unchanged. Done 2026-12-16: `replayFor` keys by setup text and one-document flag and replays through `replayProbesAfter`; PostgreSQL uses `replayAfter`, SQLite falls back per probe.
+- [x] The regenerated `docs/syntax-coverage/sqlite.md` and `docs/syntax-coverage/postgresql.md` are byte-identical before and after (same outcomes, same diagnostics). Done 2026-12-16: `git diff --exit-code` on both is clean.
+- [x] Record `pnpm coverage:syntax --check` (three runs, before and after) in `apps/syntax-coverage/DEVELOPMENT.md`. Lower the budget only if the new median leaves at least 25% margin. Done 2026-12-16: median 3.08 s before, 2.38 s after; budget lowered to 3 s ([record](../../apps/syntax-coverage/DEVELOPMENT.md#time-budget)).
 
 **Acceptance:** identical reports, a faster run, the helper documented in ADR 0061 Decision 16 and ADR 0055.
 **Depends on:** PGO-01.

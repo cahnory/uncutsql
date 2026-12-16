@@ -1,6 +1,6 @@
 import { Effect, Result } from "effect";
 
-import { NotModelledYet, OpaqueStatement, replayProbe } from "@uncutsql/core";
+import { NotModelledYet, OpaqueStatement, replayProbesAfter } from "@uncutsql/core";
 import type { Dialect, ProbeReplay } from "@uncutsql/core";
 import { dialect as postgresql } from "@uncutsql/postgresql";
 import { dialect as sqlite } from "@uncutsql/sqlite";
@@ -74,16 +74,18 @@ const parsers = {
   sqlite: memoParse((sql: string) => sqlite.parse(sql)),
 };
 
-/** The effect of replaying `probe` after `setup`, by the entry point of the dialect. */
-type Replay = (
+/** Replays the probes after one setup: `replayer(setup, options)(probe)` is `replayProbe`'s result for both. */
+type Replayer = (
   setup: string,
-  probe: string,
   options?: { readonly oneDocument?: boolean },
-) => Effect.Effect<ProbeReplay, Error>;
+) => (probe: string) => Effect.Effect<ProbeReplay, Error>;
+
+type ProbeReplayer = ReturnType<Replayer>;
 
 /**
- * `dialect` with its setup work memoised for the probes of one form: `replayProbe` parses the
- * setup, combines it alone and replays that for every probe. Results are the same, computed once.
+ * `dialect` with its setup work memoised for the probes that go through `replayProbe` (SQLite, and
+ * the one-document path): `replayProbe` parses the setup, combines it alone and replays that for
+ * every probe. Results are the same, computed once.
  */
 const withSetupCache = <Ast, Plan, E extends Error, R>(
   dialect: Dialect<Ast, Plan, E, R>,
@@ -133,17 +135,20 @@ const withSetupCache = <Ast, Plan, E extends Error, R>(
   };
 };
 
-/** A replay for the probes of one form: its setup work is done once. */
+/**
+ * A replayer for the forms of one dialect. PostgreSQL replays each setup once through `replayAfter`;
+ * SQLite has none and replays each probe with `replayProbe`.
+ */
 const replayers = {
   postgresql: () => {
     const cached = withSetupCache(postgresql, parsers.postgresql);
-    return (setup, probe, options) => replayProbe(cached, setup, probe, options);
+    return (setup, options) => replayProbesAfter(cached, setup, options);
   },
   sqlite: () => {
     const cached = withSetupCache(sqlite, parsers.sqlite);
-    return (setup, probe, options) => replayProbe(cached, setup, probe, options);
+    return (setup, options) => replayProbesAfter(cached, setup, options);
   },
-} satisfies Record<Catalog["dialect"], () => Replay>;
+} satisfies Record<Catalog["dialect"], () => Replayer>;
 
 const failureOf = (error: unknown): ProbeModel => {
   const tag = (error as { _tag?: unknown } | null)?._tag;
@@ -190,31 +195,33 @@ const classify = (replay: ProbeReplay): ProbeModel => {
 };
 
 /** Replays one probe; a failure or a defect is its outcome, so one probe never stops a run. */
-const replayOutcome = (replay: Replay, item: Item, probe: string): ProbeModel => {
+const replayOutcome = (replay: ProbeReplayer, probe: string): ProbeModel => {
   try {
-    const result = Effect.runSync(
-      Effect.result(
-        replay(item.setup ?? "", probe, item.openTransaction ? { oneDocument: true } : undefined),
-      ),
-    );
+    const result = Effect.runSync(Effect.result(replay(probe)));
     return Result.isSuccess(result) ? classify(result.success) : failureOf(result.failure);
   } catch (error) {
     return failureOf(error);
   }
 };
 
-/** Replays by setup text, so forms that share a setup (the expression setup) do its work once. */
-const replaysBySetup = new WeakMap<() => Replay, Map<string, Replay>>();
+/**
+ * Replayers by setup text and one-document flag, so forms that share a setup (the expression setup)
+ * replay it once; the flag is the first line of the key.
+ */
+const replaysBySetup = new WeakMap<() => Replayer, Map<string, ProbeReplayer>>();
 
-const replayFor = (setup: string, newReplay: () => Replay): Replay => {
-  const bySetup = replaysBySetup.get(newReplay) ?? new Map<string, Replay>();
+const replayFor = (item: Item, newReplay: () => Replayer): ProbeReplayer => {
+  const setup = item.setup ?? "";
+  const oneDocument = item.openTransaction === true;
+  const bySetup = replaysBySetup.get(newReplay) ?? new Map<string, ProbeReplayer>();
   replaysBySetup.set(newReplay, bySetup);
-  const hit = bySetup.get(setup);
+  const key = `${oneDocument}\n${setup}`;
+  const hit = bySetup.get(key);
   if (hit) {
     return hit;
   }
-  const created = newReplay();
-  bySetup.set(setup, created);
+  const created = newReplay()(setup, oneDocument ? { oneDocument: true } : undefined);
+  bySetup.set(key, created);
   return created;
 };
 
@@ -222,9 +229,9 @@ const replayFor = (setup: string, newReplay: () => Replay): Replay => {
 const modelOf = (
   item: Item,
   parsed: readonly boolean[],
-  newReplay: () => Replay,
+  newReplay: () => Replayer,
 ): readonly ProbeModel[] => {
-  const replay = replayFor(item.setup ?? "", newReplay);
+  const replay = replayFor(item, newReplay);
   let blocked: ProbeModel | undefined;
   return item.probes.map((probe, index) => {
     if (!parsed[index]) {
@@ -233,7 +240,7 @@ const modelOf = (
     if (blocked) {
       return blocked;
     }
-    const model = replayOutcome(replay, item, probe);
+    const model = replayOutcome(replay, probe);
     if (model.outcome === "blocked by setup") {
       blocked = model;
     }
