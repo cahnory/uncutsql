@@ -104,6 +104,7 @@ import { rangeTypesTests } from "./native/range-types.ts";
 import { returningTests } from "./native/returning.ts";
 import { rowComparisonTests } from "./native/row-comparisons.ts";
 import { sequencePersistenceTests } from "./native/sequence-persistence.ts";
+import { sequenceTests } from "./native/sequences.ts";
 import {
   externalCluster,
   leftoverAction,
@@ -1970,6 +1971,7 @@ dropsTests(native, server);
 createSchemaTests(native, server);
 dropCascadeTests(native, server);
 alterSchemaTests(native, server);
+sequenceTests(native, server);
 typesTests(native, server);
 baseTypesTests(native, server);
 baseTypeAlterationsTests(native, server);

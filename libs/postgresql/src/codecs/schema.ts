@@ -453,8 +453,8 @@ export const postgresqlStatementMembers = (codecs: {
     codec: codecs.alterSequence,
     modifiers: [],
     tags: {
-      AlterSequence: true,
       AlterSequenceOptions: true,
+      AlterSequenceOwner: true,
       AlterSequenceRename: true,
       AlterSequenceSetPersistence: true,
       AlterSequenceSetSchema: true,

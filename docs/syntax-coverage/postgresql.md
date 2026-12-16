@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **58.4%**. Of 1856 forms, 1079 are covered, 14 partial and 763 missing; 2125 of 3989 probes parse.
+Coverage: **58.8%**. Of 1856 forms, 1088 are covered, 10 partial and 758 missing; 2145 of 3989 probes parse.
 
-Modelled: **56.1%**. Of 3989 probes, 2046 are modelled, 0 refused by design, 3 not modelled yet, 76 blocked by setup and 0 defects; 1864 do not parse.
+Modelled: **56.5%**. Of 3989 probes, 2062 are modelled, 0 refused by design, 3 not modelled yet, 80 blocked by setup and 0 defects; 1844 do not parse.
 
 Rejection probes: the dialect refuses 284 of 284.
 
@@ -31,7 +31,7 @@ Model defects: none.
 | [ALTER INDEX and DROP INDEX](#alter-index-and-drop-index) | 100.0% | 12 | 12 | 0 | 0 | 25 / 25 | 91.7% | 23 / 25 | 0 | 0 | 2 | 0 |
 | [Views](#views) | 12.0% | 18 | 2 | 1 | 15 | 5 / 47 | 12.0% | 5 / 47 | 0 | 0 | 0 | 0 |
 | [Materialized views](#materialized-views) | 15.4% | 27 | 4 | 1 | 22 | 8 / 57 | 15.4% | 8 / 57 | 0 | 0 | 0 | 0 |
-| [Sequences](#sequences) | 73.8% | 28 | 19 | 4 | 5 | 41 / 61 | 73.8% | 41 / 61 | 0 | 0 | 0 | 0 |
+| [Sequences](#sequences) | 100.0% | 28 | 28 | 0 | 0 | 61 / 61 | 96.4% | 57 / 61 | 0 | 0 | 4 | 0 |
 | [Schemas](#schemas) | 100.0% | 14 | 14 | 0 | 0 | 30 / 30 | 57.1% | 13 / 30 | 0 | 1 | 16 | 0 |
 | [CREATE TYPE](#create-type) | 100.0% | 30 | 30 | 0 | 0 | 39 / 39 | 30.0% | 14 / 39 | 0 | 0 | 25 | 0 |
 | [ALTER TYPE and DROP TYPE](#alter-type-and-drop-type) | 100.0% | 12 | 12 | 0 | 0 | 44 / 44 | 83.3% | 32 / 44 | 0 | 0 | 12 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 100.0% | 19 | 19 | 0 | 0 | 42 / 42 | 100.0% | 42 / 42 | 0 | 0 | 0 | 0 |
 | [SQL/JSON](#sqljson) | 100.0% | 37 | 37 | 0 | 0 | 139 / 139 | 100.0% | 139 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 100.0% | 122 | 122 | 0 | 0 | 160 / 160 | 100.0% | 160 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 58.4% | 1856 | 1079 | 14 | 763 | 2125 / 3989 | 56.1% | 2046 / 3989 | 0 | 3 | 76 | 0 |
+| **All** | 58.8% | 1856 | 1088 | 10 | 758 | 2145 / 3989 | 56.5% | 2062 / 3989 | 0 | 3 | 80 | 0 |
 
 ## CREATE TABLE
 
@@ -606,8 +606,8 @@ Model defects: none.
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
 | [CREATE SEQUENCE](https://www.postgresql.org/docs/18/sql-createsequence.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [CREATE { TEMPORARY \| TEMP } SEQUENCE](https://www.postgresql.org/docs/18/sql-createsequence.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE UNLOGGED SEQUENCE](https://www.postgresql.org/docs/18/sql-createsequence.html) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [CREATE { TEMPORARY \| TEMP } SEQUENCE](https://www.postgresql.org/docs/18/sql-createsequence.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE UNLOGGED SEQUENCE](https://www.postgresql.org/docs/18/sql-createsequence.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE SEQUENCE IF NOT EXISTS](https://www.postgresql.org/docs/18/sql-createsequence.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE SEQUENCE … AS data_type](https://www.postgresql.org/docs/18/sql-createsequence.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [CREATE SEQUENCE … INCREMENT [ BY ]](https://www.postgresql.org/docs/18/sql-createsequence.html) | covered | 3 / 3 | modelled | 3 / 3 |
@@ -617,45 +617,29 @@ Model defects: none.
 | [CREATE SEQUENCE … START [ WITH ]](https://www.postgresql.org/docs/18/sql-createsequence.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [CREATE SEQUENCE … CACHE](https://www.postgresql.org/docs/18/sql-createsequence.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE SEQUENCE … OWNED BY](https://www.postgresql.org/docs/18/sql-createsequence.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [CREATE SEQUENCE with every option](https://www.postgresql.org/docs/18/sql-createsequence.html) | partial | 1 / 2 | partial | 1 / 2 |
-| [ALTER SEQUENCE … AS data_type](https://www.postgresql.org/docs/18/sql-altersequence.html) | partial | 1 / 2 | partial | 1 / 2 |
+| [CREATE SEQUENCE with every option](https://www.postgresql.org/docs/18/sql-createsequence.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER SEQUENCE … AS data_type](https://www.postgresql.org/docs/18/sql-altersequence.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER SEQUENCE … INCREMENT [ BY ]](https://www.postgresql.org/docs/18/sql-altersequence.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER SEQUENCE … MINVALUE \| NO MINVALUE](https://www.postgresql.org/docs/18/sql-altersequence.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER SEQUENCE … MAXVALUE \| NO MAXVALUE](https://www.postgresql.org/docs/18/sql-altersequence.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER SEQUENCE … [ NO ] CYCLE](https://www.postgresql.org/docs/18/sql-altersequence.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER SEQUENCE … START [ WITH ]](https://www.postgresql.org/docs/18/sql-altersequence.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [ALTER SEQUENCE … RESTART [ [ WITH ] restart ]](https://www.postgresql.org/docs/18/sql-altersequence.html) | missing | 0 / 3 | not modelled | 0 / 3 |
+| [ALTER SEQUENCE … RESTART [ [ WITH ] restart ]](https://www.postgresql.org/docs/18/sql-altersequence.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [ALTER SEQUENCE … CACHE](https://www.postgresql.org/docs/18/sql-altersequence.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER SEQUENCE … OWNED BY](https://www.postgresql.org/docs/18/sql-altersequence.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [ALTER SEQUENCE with several options](https://www.postgresql.org/docs/18/sql-altersequence.html) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [ALTER SEQUENCE with several options](https://www.postgresql.org/docs/18/sql-altersequence.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER SEQUENCE … SET { LOGGED \| UNLOGGED }](https://www.postgresql.org/docs/18/sql-altersequence.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [ALTER SEQUENCE … OWNER TO](https://www.postgresql.org/docs/18/sql-altersequence.html) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [ALTER SEQUENCE … RENAME TO](https://www.postgresql.org/docs/18/sql-altersequence.html) | partial | 1 / 2 | partial | 1 / 2 |
+| [ALTER SEQUENCE … OWNER TO](https://www.postgresql.org/docs/18/sql-altersequence.html) | covered | 4 / 4 | not modelled | 0 / 4 |
+| [ALTER SEQUENCE … RENAME TO](https://www.postgresql.org/docs/18/sql-altersequence.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER SEQUENCE … SET SCHEMA](https://www.postgresql.org/docs/18/sql-altersequence.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [DROP SEQUENCE](https://www.postgresql.org/docs/18/sql-dropsequence.html) | partial | 1 / 6 | partial | 1 / 6 |
+| [DROP SEQUENCE](https://www.postgresql.org/docs/18/sql-dropsequence.html) | covered | 6 / 6 | modelled | 6 / 6 |
 
-<details><summary>Probes not parsed yet</summary>
+<details><summary>Probes blocked by setup</summary>
 
-- CREATE { TEMPORARY \| TEMP } SEQUENCE: `CREATE TEMPORARY SEQUENCE rel_seq`
-- CREATE { TEMPORARY \| TEMP } SEQUENCE: `CREATE TEMP SEQUENCE rel_seq`
-- CREATE UNLOGGED SEQUENCE: `CREATE UNLOGGED SEQUENCE rel_seq`
-- CREATE SEQUENCE with every option: `CREATE TEMP SEQUENCE IF NOT EXISTS rel_seq AS integer INCREMENT BY 1 MINVALUE 1 MAXVALUE 100 NO CYCLE START WITH 1 CACHE 1 OWNED BY NONE`
-- ALTER SEQUENCE … AS data_type: `ALTER SEQUENCE IF EXISTS rel_seq AS smallint`
-- ALTER SEQUENCE … RESTART [ [ WITH ] restart ]: `ALTER SEQUENCE rel_seq RESTART`
-- ALTER SEQUENCE … RESTART [ [ WITH ] restart ]: `ALTER SEQUENCE rel_seq RESTART 5`
-- ALTER SEQUENCE … RESTART [ [ WITH ] restart ]: `ALTER SEQUENCE rel_seq RESTART WITH 5`
-- ALTER SEQUENCE with several options: `ALTER SEQUENCE IF EXISTS rel_seq AS bigint INCREMENT BY 2 NO MINVALUE MAXVALUE 1000 CYCLE START WITH 1 RESTART WITH 1 CACHE 1 OWNED BY NONE`
-- ALTER SEQUENCE with several options: `ALTER SEQUENCE IF EXISTS rel_missing_seq RESTART`
-- ALTER SEQUENCE … OWNER TO: `ALTER SEQUENCE rel_seq OWNER TO cov_rel_owner`
-- ALTER SEQUENCE … OWNER TO: `ALTER SEQUENCE rel_seq OWNER TO CURRENT_ROLE`
-- ALTER SEQUENCE … OWNER TO: `ALTER SEQUENCE rel_seq OWNER TO CURRENT_USER`
-- ALTER SEQUENCE … OWNER TO: `ALTER SEQUENCE IF EXISTS rel_seq OWNER TO SESSION_USER`
-- ALTER SEQUENCE … RENAME TO: `ALTER SEQUENCE IF EXISTS rel_seq RENAME TO rel_seq3`
-- DROP SEQUENCE: `DROP SEQUENCE rel_seq`
-- DROP SEQUENCE: `DROP SEQUENCE public.rel_seq, rel_seq2`
-- DROP SEQUENCE: `DROP SEQUENCE IF EXISTS rel_seq`
-- DROP SEQUENCE: `DROP SEQUENCE IF EXISTS rel_missing_seq, rel_seq`
-- DROP SEQUENCE: `DROP SEQUENCE rel_seq CASCADE`
+- ALTER SEQUENCE … OWNER TO: `ALTER SEQUENCE rel_seq OWNER TO cov_rel_owner` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER SEQUENCE … OWNER TO: `ALTER SEQUENCE rel_seq OWNER TO CURRENT_ROLE` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER SEQUENCE … OWNER TO: `ALTER SEQUENCE rel_seq OWNER TO CURRENT_USER` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER SEQUENCE … OWNER TO: `ALTER SEQUENCE IF EXISTS rel_seq OWNER TO SESSION_USER` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
 
 </details>
 

@@ -2268,12 +2268,13 @@ export const flowLowering = (statements: readonly Statement[]) => {
         const table = structure.relations.get(key);
         return table ? [table.identity] : [];
       }
-      case "AlterSequence": {
-        const { owner } = statement;
-        const named =
-          owner === undefined || owner === "NONE"
-            ? []
-            : [relationIdentity(owner.schema, owner.table)];
+      case "AlterSequenceOptions": {
+        const owned = statement.options.find((option) => option._tag === "OwnedBy");
+        if (owned === undefined) {
+          return [];
+        }
+        const { owner } = owned;
+        const named = owner === "NONE" ? [] : [relationIdentity(owner.schema, owner.table)];
         return [...ownerOf(statement), ...named];
       }
       case "AlterSequenceRename":

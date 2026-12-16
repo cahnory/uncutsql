@@ -44,8 +44,15 @@ export const declaredNames = (statements: readonly Statement[]) => {
   };
   for (const statement of statements) {
     switch (statement._tag) {
+      case "CreateSequence": {
+        if (statement.persistence === "TEMPORARY") {
+          add("pg_temp", statement.name);
+        } else {
+          relation(statement.schema, statement.name);
+        }
+        break;
+      }
       case "CreateIndex":
-      case "CreateSequence":
       case "CreateTable":
       case "CreateView":
       case "DeclareExternalTable": {

@@ -1,7 +1,7 @@
 // Temporary tables and data statements of static replay (ADR 0036 Decisions 3 and 4). A temporary
 // table is kept apart from the structure, which never holds it.
 import { tableKey } from "@uncutsql/core";
-import type { DatabaseTable } from "@uncutsql/core";
+import type { DatabaseSequence, DatabaseTable } from "@uncutsql/core";
 
 import type { Statement } from "../codecs/schema.ts";
 import type { LockTable } from "../codecs/session-data.ts";
@@ -21,6 +21,27 @@ export interface TemporaryTable {
 
 /** The temporary tables that exist at a statement, by name. */
 export type Temporaries = Map<string, TemporaryTable>;
+
+/**
+ * A temporary sequence (ADR 0061 Decision 6.3): kept apart from the structure, as the temporary
+ * tables are. It shares their `pg_temp` name space. `owner` is the temporary table column that
+ * owns it, which takes it away when the table goes.
+ */
+export interface TemporarySequence {
+  readonly definition: DatabaseSequence["definition"];
+  readonly owner?: { readonly column: string; readonly table: string };
+}
+
+/** The temporary sequences that exist at a statement, by name. */
+export type TemporarySequences = Map<string, TemporarySequence>;
+
+/** The temporary sequence `[schema.]name` names: `pg_temp` is searched before `public`. */
+export const temporarySequenceOf = (
+  sequences: TemporarySequences,
+  schema: string | undefined,
+  name: string,
+): TemporarySequence | undefined =>
+  schema === undefined || schema === temporarySchema ? sequences.get(name) : undefined;
 
 /** The `onCommit` field of an entry for what is written: `PRESERVE ROWS` is the default. */
 export const onCommitOf = (

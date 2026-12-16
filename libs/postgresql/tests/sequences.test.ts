@@ -68,9 +68,6 @@ test("CREATE SEQUENCE options are read in any order and formatted as a fixed poi
 
 test("CREATE SEQUENCE rejects the forms outside the subset by name", () => {
   for (const [sql, what] of [
-    ["CREATE TEMP SEQUENCE s", "TEMPORARY"],
-    ["CREATE TEMPORARY SEQUENCE s", "TEMPORARY"],
-    ["CREATE UNLOGGED SEQUENCE s", "UNLOGGED"],
     ["CREATE SEQUENCE s SEQUENCE NAME x", "SEQUENCE NAME"],
     ["CREATE SEQUENCE s RESTART", "RESTART"],
     ["CREATE SEQUENCE s RESTART WITH 3", "RESTART"],
@@ -462,4 +459,100 @@ test("fromDatabaseSchema refuses sequence models the subset cannot write", () =>
   // A default naming a sequence the model does not declare.
   const table = convert("CREATE SEQUENCE s; CREATE TABLE t (a bigint DEFAULT nextval('s'))");
   refused({ ...table, sequences: [] }, /public\.s|sequence/);
+});
+
+test("CREATE TEMPORARY and UNLOGGED SEQUENCE read, format and replay", () => {
+  for (const [sql, expected] of [
+    ["create temp sequence s", "CREATE TEMPORARY SEQUENCE s;"],
+    ["CREATE LOCAL TEMPORARY SEQUENCE s", "CREATE TEMPORARY SEQUENCE s;"],
+    [
+      "CREATE GLOBAL TEMP SEQUENCE IF NOT EXISTS pg_temp.s AS int",
+      "CREATE TEMPORARY SEQUENCE IF NOT EXISTS pg_temp.s AS INTEGER;",
+    ],
+    ["create unlogged sequence a.s cache 2", "CREATE UNLOGGED SEQUENCE a.s CACHE 2;"],
+  ] as const) {
+    assert.equal(format(sql), expected, sql);
+    assert.equal(format(expected), expected, sql);
+  }
+  assert.deepEqual(parse("CREATE TEMP SEQUENCE s")[0], {
+    _tag: "CreateSequence",
+    ifNotExists: false,
+    name: "s",
+    options: [],
+    persistence: "TEMPORARY",
+  });
+  assert.match(parseError("CREATE LOCAL SEQUENCE s"), /TEMPORARY or TEMP/);
+  assert.match(parseError("CREATE TEMP UNLOGGED SEQUENCE s"), /SEQUENCE/);
+  // An unlogged sequence has the persistence `SET UNLOGGED` gives; a temporary one is no part of the model.
+  assert.deepEqual(definition("CREATE UNLOGGED SEQUENCE s"), {
+    dataType: "bigint",
+    unlogged: true,
+  });
+  assert.deepEqual(
+    convert("CREATE UNLOGGED SEQUENCE s"),
+    convert("CREATE SEQUENCE s; ALTER SEQUENCE s SET UNLOGGED"),
+  );
+  assert.deepEqual(convert("CREATE TEMP SEQUENCE s"), convert(""));
+  assert.equal(write(convert("CREATE UNLOGGED SEQUENCE s")).includes("SET UNLOGGED"), true);
+});
+
+test("temporary sequences live in pg_temp, outside the structure", () => {
+  // The name may repeat a permanent relation's.
+  assert.deepEqual(
+    convert("CREATE SEQUENCE s; CREATE TEMP SEQUENCE s"),
+    convert("CREATE SEQUENCE s"),
+  );
+  assert.deepEqual(convert("CREATE TEMP SEQUENCE s; DROP SEQUENCE s"), convert(""));
+  assert.deepEqual(convert("CREATE TEMP SEQUENCE s; DROP SEQUENCE pg_temp.s CASCADE"), convert(""));
+  // pg_temp is searched first: the bare name drops the temporary one.
+  assert.deepEqual(
+    convert("CREATE SEQUENCE s; CREATE TEMP SEQUENCE s; DROP SEQUENCE s"),
+    convert("CREATE SEQUENCE s"),
+  );
+  assert.deepEqual(
+    convert("CREATE SEQUENCE s; CREATE TEMP SEQUENCE s; DROP SEQUENCE public.s"),
+    convert(""),
+  );
+  assert.deepEqual(
+    convert("CREATE TEMP SEQUENCE IF NOT EXISTS s; CREATE TEMP SEQUENCE IF NOT EXISTS s"),
+    convert(""),
+  );
+  assert.deepEqual(codes("CREATE TEMP SEQUENCE s; CREATE TEMP SEQUENCE s"), [
+    "RelationNameCollision",
+  ]);
+  assert.deepEqual(codes("CREATE TEMP SEQUENCE s; CREATE TEMP SEQUENCE IF NOT EXISTS s CACHE 3"), [
+    "IgnoredIfNotExists",
+  ]);
+  assert.deepEqual(codes("CREATE TEMP TABLE s (a integer); CREATE TEMP SEQUENCE s"), [
+    "RelationNameCollision",
+  ]);
+  assert.deepEqual(codes("CREATE TEMP SEQUENCE s; CREATE TEMP TABLE s (a integer)"), [
+    "RelationNameCollision",
+  ]);
+  assert.deepEqual(codes("CREATE TEMP SEQUENCE public.s"), ["InvalidTemporaryTable"]);
+  assert.deepEqual(codes("CREATE TEMP SEQUENCE s INCREMENT 0"), ["InvalidSequenceOptions"]);
+  assert.deepEqual(codes("CREATE TEMP SEQUENCE s; DROP SEQUENCE s; DROP SEQUENCE s"), [
+    "UndeclaredSequence",
+  ]);
+  assert.deepEqual(codes("CREATE TEMP SEQUENCE s; ALTER SEQUENCE s CACHE 2"), [
+    "UnsupportedTemporaryTable",
+  ]);
+  // A temporary sequence is owned by a temporary table, and goes with it.
+  assert.deepEqual(
+    convert(
+      "CREATE TEMP TABLE t (a integer); CREATE TEMP SEQUENCE s OWNED BY t.a; DROP TABLE t; CREATE TEMP SEQUENCE s",
+    ),
+    convert(""),
+  );
+  assert.deepEqual(codes("CREATE TABLE t (a integer); CREATE TEMP SEQUENCE s OWNED BY t.a"), [
+    "SequenceOwnerSchema",
+  ]);
+  assert.deepEqual(codes("CREATE TEMP TABLE t (a integer); CREATE TEMP SEQUENCE s OWNED BY t.z"), [
+    "UndeclaredColumn",
+  ]);
+  // The script is a model with its permanent objects only.
+  assert.deepEqual(
+    convert("CREATE TEMP SEQUENCE s; CREATE TABLE t (a integer)"),
+    convert("CREATE TABLE t (a integer)"),
+  );
 });

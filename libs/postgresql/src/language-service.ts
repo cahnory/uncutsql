@@ -244,8 +244,12 @@ const otherRelations = (statements: readonly Statement[]) =>
         name === undefined ? [] : [{ name, schema: schema ?? defaultNamespace }],
       );
     switch (statement._tag) {
+      case "CreateSequence": {
+        return found(statement.persistence === "TEMPORARY" ? "pg_temp" : statement.schema, [
+          statement.name,
+        ]);
+      }
       case "CreateIndex":
-      case "CreateSequence":
       case "CreateView": {
         return found(statement.schema, [statement.name]);
       }
@@ -1236,15 +1240,18 @@ const walk = (
       }
       continue;
     }
-    if (outer.kind === "AlterSequence") {
+    if (outer.kind === "AlterSequenceOptions") {
       // `OWNED BY NONE`, a rename and options reference no table.
-      const { owner: written } = parsed.success.value[position] as { readonly owner?: unknown };
+      const { options } = parsed.success.value[position] as {
+        readonly options?: readonly { readonly _tag: string; readonly owner?: unknown }[];
+      };
+      const written = options?.find((option) => option._tag === "OwnedBy")?.owner;
       if (completing || typeof written !== "object") {
         continue;
       }
       // The owner table and column are references, as a foreign key's. The statement declares and
       // outlines nothing: the sequence is not an outline kind.
-      const node = outer.children.find((child) => child.kind === outer.kind) ?? outer;
+      const node = outer.children.find((child) => child.kind === "AlterSequence") ?? outer;
       const owner = identifiers(node);
       const column = owner.at(-1)!;
       const table = owner.at(-2)!;

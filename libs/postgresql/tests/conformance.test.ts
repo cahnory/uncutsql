@@ -312,13 +312,14 @@ const alterExtension = {
   rejected: ["ALTER EXTENSION e UPDATE", "ALTER EXTENSION e SET SCHEMA s", "ALTER TABLE e"],
 };
 const dropSequence = {
-  accepted: ["DROP SEQUENCE s RESTRICT", `drop sequence a."S", t restrict`],
-  rejected: [
+  accepted: [
+    "DROP SEQUENCE s RESTRICT",
+    `drop sequence a."S", t restrict`,
     "DROP SEQUENCE s",
     "DROP SEQUENCE s CASCADE",
     "DROP SEQUENCE IF EXISTS s RESTRICT",
-    "DROP VIEW v",
   ],
+  rejected: ["DROP SEQUENCE", "DROP SEQUENCE s CASCADE RESTRICT", "DROP VIEW v"],
 };
 const dropFunction = {
   accepted: [
@@ -566,15 +567,21 @@ const postgresqlCorpus: RuleCorpus = {
       "ALTER SEQUENCE s OWNED BY NONE",
       'alter sequence a.s rename to "R"',
       "ALTER SEQUENCE s AS smallint INCREMENT -2 NO MINVALUE MAXVALUE 5 start 1 CACHE 3 NO CYCLE",
+      "ALTER SEQUENCE s RESTART",
+      "ALTER SEQUENCE IF EXISTS s OWNED BY t.c",
+      "ALTER SEQUENCE s OWNED BY t.c RESTART WITH 3 cache 2",
+      "ALTER SEQUENCE IF EXISTS s OWNER TO CURRENT_USER",
+      "ALTER SEQUENCE s OWNER TO app",
+      "ALTER SEQUENCE IF EXISTS s RENAME TO r",
     ],
     rejected: [
       "ALTER SEQUENCE s",
       "ALTER SEQUENCE s OWNED BY t",
       "ALTER SEQUENCE s RENAME TO r CYCLE",
+      "ALTER SEQUENCE s OWNER TO app CYCLE",
       "ALTER SEQUENCE s CYCLE NO CYCLE",
-      "ALTER SEQUENCE s RESTART",
-      "ALTER SEQUENCE IF EXISTS s OWNED BY t.c",
-      "ALTER SEQUENCE s OWNED BY t.c RESTART",
+      "ALTER SEQUENCE s RESTART RESTART 3",
+      "ALTER SEQUENCE s RESTART WITH",
       "ALTER TABLE t ADD CHECK (a > 0)",
     ],
   },
@@ -871,11 +878,14 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE SEQUENCE s NO MINVALUE NO MAXVALUE CACHE 1 NO CYCLE OWNED BY app.t.id",
       "CREATE SEQUENCE s OWNED BY NONE",
       "CREATE SEQUENCE s AS numeric",
+      "CREATE TEMP SEQUENCE s",
+      "create local temporary sequence if not exists pg_temp.s cache 2",
+      "CREATE UNLOGGED SEQUENCE s",
     ],
     rejected: [
       "CREATE SEQUENCE",
-      "CREATE TEMP SEQUENCE s",
-      "CREATE UNLOGGED SEQUENCE s",
+      "CREATE TEMP UNLOGGED SEQUENCE s",
+      "CREATE LOCAL SEQUENCE s",
       "CREATE SEQUENCE s SEQUENCE NAME x",
       "CREATE SEQUENCE s RESTART",
       "CREATE SEQUENCE s LOGGED",
@@ -1121,7 +1131,7 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.ALTER_SCHEMA.codec": alterSchema,
   "statements.ALTER_SEQUENCE.codec": {
     accepted: ["ALTER SEQUENCE s OWNED BY t.c", "ALTER SEQUENCE a.s OWNED BY a.t.c"],
-    rejected: ["CREATE SEQUENCE s", "ALTER SEQUENCE s RESTART"],
+    rejected: ["CREATE SEQUENCE s", "ALTER SEQUENCE s RESTART RESTART"],
   },
   "statements.ALTER_TABLE.codec": {
     accepted: [

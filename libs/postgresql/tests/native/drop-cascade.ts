@@ -105,6 +105,18 @@ const cases: readonly Case[] = [
       CREATE TABLE c (q text REFERENCES p (code), r text);`,
   },
   {
+    drop: "DROP SEQUENCE s CASCADE",
+    name: "DROP SEQUENCE drops the defaults that use it",
+    setup: `CREATE SEQUENCE s; CREATE TABLE t (a bigint NOT NULL DEFAULT nextval('s'), b integer);`,
+  },
+  {
+    drop: "DROP SEQUENCE IF EXISTS missing, s, r CASCADE",
+    name: "DROP SEQUENCE drops a list, the views that read it and their readers",
+    setup: `CREATE SEQUENCE s; CREATE SEQUENCE r; CREATE SEQUENCE keep;
+      CREATE VIEW v AS SELECT last_value FROM s; CREATE VIEW w AS SELECT last_value FROM v;
+      CREATE TABLE t (a bigint DEFAULT nextval('r'), b bigint DEFAULT nextval('keep'));`,
+  },
+  {
     drop: "DROP SCHEMA s CASCADE",
     name: "DROP SCHEMA drops its tables, views, sequences, types, functions and comments",
     setup: `CREATE SCHEMA s; COMMENT ON SCHEMA s IS 'x';

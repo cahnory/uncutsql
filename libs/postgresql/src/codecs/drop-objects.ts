@@ -84,9 +84,13 @@ export interface DropType {
   readonly types: readonly DroppedType[];
 }
 
-/** `DROP SEQUENCE [schema.]name [, …] RESTRICT`. */
+/** `DROP SEQUENCE [IF EXISTS] [schema.]name [, …] [CASCADE | RESTRICT]`. */
 export interface DropSequence {
   readonly _tag: "DropSequence";
+  /** `CASCADE`, written. `RESTRICT` is the default, not kept. */
+  readonly cascade?: true;
+  /** `IF EXISTS`, written: a missing sequence is skipped. */
+  readonly ifExists?: true;
   /** At least one sequence, in written order. */
   readonly sequences: readonly { readonly name: string; readonly schema?: string }[];
 }
@@ -367,16 +371,28 @@ export const dropSequenceRule = (names: PostgresNames): Codec<DropSequence> =>
           ) {
             return yield* Effect.fail(parseError(cursor, "DROP SEQUENCE"));
           }
-          yield* rejectIfExists(state, "DROP SEQUENCE");
+          const ifExists = (yield* take(state, words.ifExists)) !== undefined;
           const sequences = [yield* decodeQualifiedName(names, state)];
           while ((yield* take(state, comma)) !== undefined) {
             sequences.push(yield* decodeQualifiedName(names, state));
           }
-          yield* readRestrict(state, "DROP SEQUENCE");
-          return finish(state, { _tag: "DropSequence" as const, sequences });
+          // RESTRICT is the default behavior: it is read and not kept.
+          const behavior = yield* takeDropBehavior(state);
+          return finish(state, {
+            _tag: "DropSequence" as const,
+            ...behavior,
+            ...(ifExists ? { ifExists: true as const } : {}),
+            sequences,
+          });
         }),
       encode: (value) =>
         Effect.gen(function* () {
+          if (value.ifExists !== undefined && value.ifExists !== true) {
+            return yield* encodeError("A sequence drop's ifExists flag is true when present");
+          }
+          if (value.cascade !== undefined && value.cascade !== true) {
+            return yield* encodeError("A sequence drop's cascade flag is true when present");
+          }
           if (!Array.isArray(value.sequences) || value.sequences.length === 0) {
             return yield* encodeError("A DROP SEQUENCE names at least one sequence");
           }
@@ -384,7 +400,7 @@ export const dropSequenceRule = (names: PostgresNames): Codec<DropSequence> =>
             value.sequences as DropSequence["sequences"],
             (item) => encodeQualifiedName(names, item),
           );
-          return `DROP SEQUENCE ${written.join(", ")} RESTRICT`;
+          return `DROP SEQUENCE ${value.ifExists === true ? "IF EXISTS " : ""}${written.join(", ")}${value.cascade === true ? " CASCADE" : ""}`;
         }),
     }),
   );

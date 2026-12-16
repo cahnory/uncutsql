@@ -41,6 +41,7 @@ import { compareCodePoints, isRecord, taggedNodes } from "@uncutsql/core/utils";
 import type { AlterIndexAction, AlterIndexStatement } from "./codecs/alter-index.ts";
 import type { AlterSchema } from "./codecs/alter-schema.ts";
 import type { AlterSequence } from "./codecs/alter-sequence.ts";
+import { isOwnerWord } from "./codecs/alter-table.ts";
 import type {
   AlterTable,
   AlterTableAddColumn,
@@ -323,6 +324,7 @@ import {
   maxNameBytes,
   namespaceModel,
   nameTooLong,
+  ownerOption,
   predefinedNamespaces,
   relationIdentity,
   reservedNamespaceName,
@@ -466,10 +468,16 @@ import {
   onCommitOf,
   temporaryOf,
   temporarySchema,
+  temporarySequenceOf,
   temporaryTarget,
   undeclared,
 } from "./model/temporary-tables.ts";
-import type { Temporaries, TemporaryTable } from "./model/temporary-tables.ts";
+import type {
+  Temporaries,
+  TemporarySequence,
+  TemporarySequences,
+  TemporaryTable,
+} from "./model/temporary-tables.ts";
 import { stateStatements } from "./model/trigger-state-statements.ts";
 import { withTriggerState } from "./model/trigger-states.ts";
 import { orderTriggers, triggerModel, triggerStatements } from "./model/triggers.ts";
@@ -1892,6 +1900,7 @@ interface ReplayCopy {
   readonly sequences: ReadonlyMap<string, DatabaseSequence>;
   readonly tableIndexes: ReadonlyMap<string, readonly DatabaseIndex[]>;
   readonly temporaries: ReadonlyMap<string, TemporaryTable>;
+  readonly temporarySequences: ReadonlyMap<string, TemporarySequence>;
   readonly triggers: ReadonlyMap<string, DatabaseTrigger>;
   readonly types: ReadonlyMap<string, DatabaseType>;
   readonly unresolved: readonly { readonly at: number; readonly statement: CommentOn }[];
@@ -2271,12 +2280,24 @@ const replayWalk = (
         verb += ` SET ${statement.unlogged ? "UNLOGGED" : "LOGGED"}`;
       } else if (statement._tag === "AlterSequenceSetSchema") {
         verb += ` SET SCHEMA ${statement.target}`;
-      } else if (statement._tag === "AlterSequence") {
-        const { owner } = statement;
-        verb +=
-          owner === "NONE"
-            ? " OWNED BY NONE"
-            : ` OWNED BY ${owner.schema === undefined ? "" : `${owner.schema}.`}${owner.table}.${owner.column}`;
+      } else if (statement._tag === "AlterSequenceOwner") {
+        verb += ` OWNER TO ${statement.role}`;
+      } else {
+        const written = statement.options.find((option) => option._tag === "OwnedBy")?.owner;
+        if (written !== undefined) {
+          verb +=
+            written === "NONE"
+              ? " OWNED BY NONE"
+              : ` OWNED BY ${written.schema === undefined ? "" : `${written.schema}.`}${written.table}.${written.column}`;
+        }
+      }
+      if (temporarySequenceOf(temporarySequences, statement.schema, statement.name) !== undefined) {
+        report(
+          { name: statement.name, schema: temporarySchema },
+          "UnsupportedTemporaryTable",
+          `ALTER SEQUENCE on temporary sequence ${temporarySchema}.${statement.name} is not supported yet`,
+        );
+        return;
       }
       for (const name of [statement.schema, statement.name]) {
         if (name !== undefined && nameTooLong(name)) {
@@ -2303,6 +2324,10 @@ const replayWalk = (
           setSequencePersistence(structure, key, statement.unlogged);
           return;
         }
+        if (owned !== undefined && statement._tag === "AlterSequenceOwner") {
+          refused(identity, verb, linkedSequenceOwner(identity, owned.table));
+          return;
+        }
         if (owned !== undefined && statement._tag === "AlterSequenceSetSchema") {
           // PostgreSQL refuses an owned sequence before it looks the schema up.
           const refusal = moveSequence(structure, key, statement.target);
@@ -2312,7 +2337,7 @@ const replayWalk = (
           return;
         }
         // `IF EXISTS` on a missing relation has no effect, as for `ALTER TABLE IF EXISTS`.
-        if (other === undefined && "ifExists" in statement && statement.ifExists) {
+        if (other === undefined && statement.ifExists) {
           return;
         }
         refused(
@@ -2353,25 +2378,42 @@ const replayWalk = (
         }
         return;
       }
-      if (statement._tag === "AlterSequenceOptions") {
-        const { definition, problems } = alteredSequenceModel(
-          sequence.definition as Parameters<typeof alteredSequenceModel>[0],
-          statement,
-        );
-        for (const problem of problems) {
-          report(identity, "InvalidSequenceOptions", `${verb}: ${problem}`);
+      if (statement._tag === "AlterSequenceOwner") {
+        if (sequence.owner !== undefined) {
+          refused(identity, verb, linkedSequenceOwner(identity, sequence.owner.table));
+          return;
         }
-        if (!problems.length) {
-          sequences.set(key, { ...sequence, definition });
-        }
+        const { [ownerOption]: _owner, ...rest } = sequence.definition as Record<string, unknown>;
+        sequences.set(key, {
+          ...sequence,
+          definition: (isOwnerWord(statement.role)
+            ? rest
+            : { ...rest, [ownerOption]: statement.role }) as DatabaseSequence["definition"],
+        });
         return;
       }
-      if (statement.owner === "NONE") {
+      // The options apply together, in PostgreSQL's order: the values, then `OWNED BY`.
+      const { definition, problems } = alteredSequenceModel(
+        sequence.definition as Parameters<typeof alteredSequenceModel>[0],
+        statement,
+      );
+      for (const problem of problems) {
+        report(identity, "InvalidSequenceOptions", `${verb}: ${problem}`);
+      }
+      if (problems.length) {
+        return;
+      }
+      const written = statement.options.find((option) => option._tag === "OwnedBy")?.owner;
+      if (written === undefined) {
+        sequences.set(key, { ...sequence, definition });
+        return;
+      }
+      if (written === "NONE") {
         const { owner: _owner, ...unowned } = sequence;
-        sequences.set(key, unowned);
+        sequences.set(key, { ...unowned, definition });
         return;
       }
-      const owner = sequenceOwner(identity, statement.owner, verb);
+      const owner = sequenceOwner(identity, written, verb);
       if (owner === undefined) {
         return;
       }
@@ -2380,19 +2422,46 @@ const replayWalk = (
           identity,
           "DuplicateSequenceOwner",
           `${verb}: the sequence is already owned by ${sequence.owner.table.schema}.${sequence.owner.table.name}.${sequence.owner.column}`,
-          statement.owner.column,
+          written.column,
         );
         return;
       }
-      sequences.set(key, { ...sequence, owner });
+      sequences.set(key, { ...sequence, definition, owner });
     };
+    /** `ALTER SEQUENCE … OWNER TO` of a sequence that a column owns (tablecmds.c, ATExecChangeOwner). */
+    const linkedSequenceOwner = (identity: TableIdentity, table: TableIdentity): Refusal => ({
+      code: "IncompatibleChange",
+      reason: `cannot change owner of sequence ${JSON.stringify(identity.name)}: the sequence is linked to table ${JSON.stringify(table.name)}`,
+    });
     const dropSequence = (statement: DropSequence) => {
-      const targets = statement.sequences.map((item) => relationIdentity(item.schema, item.name));
-      const verb = `DROP SEQUENCE ${targets.map((item) => `${item.schema}.${item.name}`).join(", ")}`;
-      const refusal = dropSequences(structure, targets);
+      // Names read `pg_temp` first; a statement drops all its sequences or none.
+      const temporary = statement.sequences.filter(
+        (item) => temporarySequenceOf(temporarySequences, item.schema, item.name) !== undefined,
+      );
+      const targets = statement.sequences
+        .filter((item) => !temporary.includes(item))
+        .map((item) => relationIdentity(item.schema, item.name));
+      const verb = `DROP SEQUENCE ${statement.sequences
+        .map((item) =>
+          temporary.includes(item)
+            ? `${temporarySchema}.${item.name}`
+            : `${relationIdentity(item.schema, item.name).schema}.${item.name}`,
+        )
+        .join(", ")}`;
+      const refusal =
+        targets.length === 0
+          ? undefined
+          : dropSequences(
+              structure,
+              targets,
+              statement.ifExists === true,
+              statement.cascade === true,
+            );
       if (refusal !== undefined) {
         refused(targets[0]!, verb, refusal);
+        return;
       }
+      temporary.forEach((item) => temporarySequences.delete(item.name));
     };
     const dropFunction = (statement: DropFunction) => {
       const targets = new Map<string, string>();
@@ -2687,7 +2756,79 @@ const replayWalk = (
         }
       }
     };
+    /** `CREATE TEMPORARY SEQUENCE`: kept outside the structure, with the temporary tables. */
+    const createTemporarySequence = (statement: CreateSequence) => {
+      const identity = relationIdentity(statement.schema ?? temporarySchema, statement.name);
+      const label = `${temporarySchema}.${statement.name}`;
+      if (identity.schema !== temporarySchema) {
+        report(
+          identity,
+          "InvalidTemporaryTable",
+          `Temporary sequence ${identity.schema}.${identity.name} cannot be in schema ${identity.schema}; PostgreSQL creates it in ${temporarySchema}`,
+        );
+        return;
+      }
+      if (nameTooLong(statement.name)) {
+        report(
+          identity,
+          "NameTooLong",
+          `Name ${JSON.stringify(statement.name)} in sequence ${label} is longer than ${maxNameBytes} bytes; PostgreSQL would truncate it`,
+        );
+      }
+      const { definition, problems } = sequenceModel(statement);
+      for (const problem of problems) {
+        report(identity, "InvalidSequenceOptions", `Sequence ${label}: ${problem}`);
+      }
+      const written = ownedByOf(statement);
+      let owner: TemporarySequence["owner"];
+      if (written !== undefined) {
+        const subject = `Sequence ${label} is owned by ${written.schema === undefined ? "" : `${written.schema}.`}${written.table}.${written.column}`;
+        const table = temporaryOf(temporaries, written.schema, written.table);
+        if (table === undefined) {
+          const persistent = relations.has(
+            tableKey(relationIdentity(written.schema, written.table)),
+          );
+          report(
+            identity,
+            persistent ? "SequenceOwnerSchema" : "UndeclaredTable",
+            persistent
+              ? `${subject}, which is in another schema: PostgreSQL requires the same schema`
+              : `${subject}, whose table no earlier CREATE TABLE declares`,
+          );
+        } else if (!table.table.columns.some((column) => column.name === written.column)) {
+          report(
+            identity,
+            "UndeclaredColumn",
+            `${subject}, but the table does not declare column ${written.column}`,
+            written.column,
+          );
+        } else {
+          owner = { column: written.column, table: written.table };
+        }
+      }
+      const created: TemporarySequence = { definition, ...(owner === undefined ? {} : { owner }) };
+      const existing = temporarySequences.get(statement.name);
+      if (existing === undefined && !temporaries.has(statement.name)) {
+        temporarySequences.set(statement.name, created);
+      } else if (
+        !statement.ifNotExists ||
+        existing === undefined ||
+        !schemaValueEqual(existing as unknown as SchemaValue, created as unknown as SchemaValue)
+      ) {
+        report(
+          identity,
+          statement.ifNotExists ? "IgnoredIfNotExists" : "RelationNameCollision",
+          statement.ifNotExists
+            ? `CREATE SEQUENCE IF NOT EXISTS ${label} differs from the existing relation and would be skipped`
+            : `Temporary sequence ${label} is declared twice`,
+        );
+      }
+    };
     const createSequence = (statement: CreateSequence) => {
+      if (statement.persistence === "TEMPORARY") {
+        createTemporarySequence(statement);
+        return;
+      }
       const identity = relationIdentity(statement.schema, statement.name);
       for (const name of [statement.schema, statement.name]) {
         if (name !== undefined && nameTooLong(name)) {
@@ -6782,6 +6923,15 @@ const replayWalk = (
     };
     // Temporary tables are never part of the resulting structure (ADR 0036 Decision 4).
     const temporaries: Temporaries = new Map(from?.temporaries);
+    const temporarySequences: TemporarySequences = new Map(from?.temporarySequences);
+    /** A temporary sequence goes with the temporary table that owns it. */
+    const dropOwnedTemporarySequences = () => {
+      for (const [name, { owner }] of temporarySequences) {
+        if (owner !== undefined && !temporaries.has(owner.table)) {
+          temporarySequences.delete(name);
+        }
+      }
+    };
     const createTemporaryTable = (statement: CreateTemporaryTable) => {
       const identity = relationIdentity(
         statement.table.schema ?? temporarySchema,
@@ -6891,7 +7041,7 @@ const replayWalk = (
         }
         seen.add(name);
       }
-      if (temporaries.has(definition.name)) {
+      if (temporaries.has(definition.name) || temporarySequences.has(definition.name)) {
         report(identity, "RelationNameCollision", `Temporary table ${label} is declared twice`);
         return;
       }
@@ -6920,6 +7070,7 @@ const replayWalk = (
           );
           temporaries.delete(item.name);
         }
+        dropOwnedTemporarySequences();
       }
     };
     /** What the data statements read and write, told at the end of the replay. */
@@ -7481,6 +7632,7 @@ const replayWalk = (
           break;
         case "Commit":
           endTransaction(temporaries);
+          dropOwnedTemporarySequences();
           break;
         case "CreateTemporaryTable":
           createTemporaryTable(statement);
@@ -7553,7 +7705,7 @@ const replayWalk = (
         case "DeclareExternalType":
           declareExternalType(statement);
           break;
-        case "AlterSequence":
+        case "AlterSequenceOwner":
         case "AlterSequenceOptions":
         case "AlterSequenceRename":
         case "AlterSequenceSetPersistence":
@@ -7712,6 +7864,7 @@ const replayWalk = (
       sequences,
       tableIndexes,
       temporaries,
+      temporarySequences,
       triggers,
       types,
       unresolved,
@@ -8332,9 +8485,9 @@ export const fromDatabaseSchema = (
         ];
       }),
     );
-    const owners = (yield* Effect.forEach(standalone, alterSequenceSyntax)).filter(
-      (item) => item !== undefined,
-    );
+    const owners = (yield* Effect.forEach(standalone, alterSequenceSyntax))
+      .filter((item) => item !== undefined)
+      .map(({ statement }) => statement);
     const viewGroups = yield* Effect.forEach(views, (view) =>
       Effect.map(viewSyntax(view, declared), (created) => [created, ...viewComments(view)]),
     );

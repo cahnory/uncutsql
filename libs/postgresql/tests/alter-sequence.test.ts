@@ -56,9 +56,10 @@ const unsupported = (source: string, what: string) => {
 
 test("ALTER SEQUENCE … OWNED BY keeps qualification and formats as a fixed point", () => {
   assert.deepEqual(roundTrip("alter sequence s owned by t.c", "ALTER SEQUENCE s OWNED BY t.c"), {
-    _tag: "AlterSequence",
+    _tag: "AlterSequenceOptions",
+    ifExists: false,
     name: "s",
-    owner: { column: "c", table: "t" },
+    options: [{ _tag: "OwnedBy", owner: { column: "c", table: "t" } }],
   });
   assert.deepEqual(
     roundTrip(
@@ -66,9 +67,10 @@ test("ALTER SEQUENCE … OWNED BY keeps qualification and formats as a fixed poi
       'ALTER SEQUENCE public."T_id_seq" OWNED BY public."T"."Id"',
     ),
     {
-      _tag: "AlterSequence",
+      _tag: "AlterSequenceOptions",
+      ifExists: false,
       name: "T_id_seq",
-      owner: { column: "Id", schema: "public", table: "T" },
+      options: [{ _tag: "OwnedBy", owner: { column: "Id", schema: "public", table: "T" } }],
       schema: "public",
     },
   );
@@ -88,19 +90,11 @@ test("ALTER SEQUENCE … OWNED BY keeps qualification and formats as a fixed poi
 
 test("every other ALTER SEQUENCE action is rejected under the corpus key", () => {
   const cases: readonly (readonly [string, string])[] = [
-    ["ALTER SEQUENCE s RESTART", "ALTER SEQUENCE … RESTART"],
-    ["ALTER SEQUENCE s RESTART WITH 5", "ALTER SEQUENCE … RESTART"],
-    ["ALTER SEQUENCE s INCREMENT 2 RESTART", "ALTER SEQUENCE … RESTART"],
     ["ALTER SEQUENCE s SET ACCESS METHOD x", "ALTER SEQUENCE … SET ACCESS"],
-    ["ALTER SEQUENCE IF EXISTS s RENAME TO r", "ALTER SEQUENCE IF EXISTS"],
-    ["ALTER SEQUENCE IF EXISTS s AS smallint", "ALTER SEQUENCE IF EXISTS"],
-    ["ALTER SEQUENCE IF EXISTS s RESTART", "ALTER SEQUENCE IF EXISTS"],
-    ["ALTER SEQUENCE s OWNER TO me", "ALTER SEQUENCE … OWNER TO"],
-    ["ALTER SEQUENCE IF EXISTS s OWNED BY t.c", "ALTER SEQUENCE IF EXISTS"],
     ["ALTER SEQUENCE s RENAME TO r CYCLE", "multiple ALTER SEQUENCE options"],
-    ["ALTER SEQUENCE s CYCLE OWNED BY t.c", "multiple ALTER SEQUENCE options"],
-    ["ALTER SEQUENCE s OWNED BY t.c RESTART", "multiple ALTER SEQUENCE options"],
-    ["ALTER SEQUENCE s OWNED BY t.c INCREMENT 2", "multiple ALTER SEQUENCE options"],
+    ["ALTER SEQUENCE s OWNER TO me CYCLE", "multiple ALTER SEQUENCE options"],
+    ["ALTER SEQUENCE s SEQUENCE NAME x", "SEQUENCE NAME"],
+    ["ALTER SEQUENCE s UNLOGGED", "UNLOGGED"],
   ];
   for (const [source, what] of cases) {
     unsupported(source, what);
@@ -115,10 +109,157 @@ test("every other ALTER SEQUENCE action is rejected under the corpus key", () =>
   );
 });
 
-test("an AlterSequence without an owner fails to encode", () => {
-  const bad = { _tag: "AlterSequence", name: "s" };
+test("an AlterSequenceOptions without an option fails to encode", () => {
+  const bad = { _tag: "AlterSequenceOptions", ifExists: false, name: "s", options: [] };
   assert.ok(
     Result.isFailure(run(Effect.result(statements.encode(bad as unknown as AlterSequence)))),
+  );
+});
+
+test("ALTER SEQUENCE reads every option in any order, with IF EXISTS on each action", () => {
+  assert.deepEqual(
+    roundTrip(
+      "alter sequence if exists s owned by none restart cache 3 as bigint no cycle increment 2 start 1",
+      "ALTER SEQUENCE IF EXISTS s OWNED BY NONE RESTART CACHE 3 AS BIGINT NO CYCLE INCREMENT BY 2 START WITH 1",
+    ),
+    {
+      _tag: "AlterSequenceOptions",
+      ifExists: true,
+      name: "s",
+      options: [
+        { _tag: "OwnedBy", owner: "NONE" },
+        { _tag: "Restart" },
+        { _tag: "Cache", value: "3" },
+        { _tag: "As", type: { name: "bigint" } },
+        { _tag: "Cycle", cycle: false },
+        { _tag: "Increment", value: "2" },
+        { _tag: "Start", value: "1" },
+      ],
+    },
+  );
+  roundTrip("ALTER SEQUENCE s RESTART 5", "ALTER SEQUENCE s RESTART WITH 5");
+  roundTrip("ALTER SEQUENCE s RESTART WITH -5 CYCLE", "ALTER SEQUENCE s RESTART WITH -5 CYCLE");
+  assert.deepEqual(
+    roundTrip(
+      "ALTER SEQUENCE IF EXISTS s OWNER TO CURRENT_USER",
+      "ALTER SEQUENCE IF EXISTS s OWNER TO CURRENT_USER",
+    ),
+    {
+      _tag: "AlterSequenceOwner",
+      ifExists: true,
+      name: "s",
+      role: "CURRENT_USER",
+    },
+  );
+  roundTrip("alter sequence s owner to Me", "ALTER SEQUENCE s OWNER TO me");
+  roundTrip("ALTER SEQUENCE IF EXISTS a.s RENAME TO r", "ALTER SEQUENCE IF EXISTS a.s RENAME TO r");
+  for (const source of [
+    "ALTER SEQUENCE s RESTART RESTART",
+    "ALTER SEQUENCE s RESTART WITH",
+    "ALTER SEQUENCE s CYCLE NO CYCLE",
+    "ALTER SEQUENCE s OWNED BY NONE OWNED BY t.c",
+  ]) {
+    failure(statements, source);
+  }
+});
+
+const sequenceOf = (sql: string, name = "s") =>
+  convert(sql).sequences!.find((item) => item.name === name)!;
+
+test("several options apply together, in any order", () => {
+  const altered = convert(
+    "CREATE SEQUENCE s AS integer; ALTER SEQUENCE s CACHE 5 MAXVALUE 100 INCREMENT 2 AS bigint RESTART WITH 3",
+  );
+  assert.deepEqual(
+    altered,
+    convert("CREATE SEQUENCE s AS bigint INCREMENT 2 MAXVALUE 100 CACHE 5"),
+  );
+  // OWNED BY and the values change together; nothing applies when one fails.
+  const table = "CREATE TABLE t (a integer);";
+  assert.deepEqual(
+    sequenceOf(`${table} CREATE SEQUENCE s; ALTER SEQUENCE s OWNED BY t.a CACHE 4`).owner,
+    { column: "a", table: { name: "t", schema: "public" } },
+  );
+  assert.deepEqual(codes(`${table} CREATE SEQUENCE s; ALTER SEQUENCE s CACHE 4 OWNED BY t.z`), [
+    "UndeclaredSequenceOwner",
+  ]);
+});
+
+test("RESTART has no effect on the model and its value is checked against the bounds", () => {
+  const base = convert("CREATE SEQUENCE s MINVALUE 1 MAXVALUE 10");
+  assert.deepEqual(
+    convert("CREATE SEQUENCE s MINVALUE 1 MAXVALUE 10; ALTER SEQUENCE s RESTART"),
+    base,
+  );
+  assert.deepEqual(
+    convert("CREATE SEQUENCE s MINVALUE 1 MAXVALUE 10; ALTER SEQUENCE s RESTART WITH 10"),
+    base,
+  );
+  assert.deepEqual(
+    messages("CREATE SEQUENCE s MINVALUE 1 MAXVALUE 10; ALTER SEQUENCE s RESTART 0"),
+    [
+      "InvalidSequenceOptions: ALTER SEQUENCE public.s: RESTART value (0) cannot be less than MINVALUE (1)",
+    ],
+  );
+  assert.deepEqual(
+    messages("CREATE SEQUENCE s MINVALUE 1 MAXVALUE 10; ALTER SEQUENCE s RESTART 11"),
+    [
+      "InvalidSequenceOptions: ALTER SEQUENCE public.s: RESTART value (11) cannot be greater than MAXVALUE (10)",
+    ],
+  );
+  // The bounds are the new ones.
+  assert.deepEqual(
+    convert("CREATE SEQUENCE s MAXVALUE 10; ALTER SEQUENCE s MAXVALUE 100 RESTART 50"),
+    convert("CREATE SEQUENCE s MAXVALUE 100"),
+  );
+  assert.deepEqual(codes("CREATE SEQUENCE s AS smallint; ALTER SEQUENCE s RESTART 40000"), [
+    "InvalidSequenceOptions",
+  ]);
+});
+
+test("OWNER TO sets postgresql:owner, and a role word removes it", () => {
+  const owner = (sql: string) => sequenceOf(sql).definition["postgresql:owner"];
+  assert.equal(owner("CREATE SEQUENCE s; ALTER SEQUENCE s OWNER TO app"), "app");
+  assert.equal(
+    owner(
+      "CREATE SEQUENCE s; ALTER SEQUENCE s OWNER TO app; ALTER SEQUENCE s OWNER TO CURRENT_USER",
+    ),
+    undefined,
+  );
+  assert.deepEqual(
+    sequenceOf("CREATE SEQUENCE s; ALTER SEQUENCE s OWNER TO CURRENT_ROLE"),
+    sequenceOf("CREATE SEQUENCE s"),
+  );
+  // The owner stays through other options.
+  assert.equal(
+    owner("CREATE SEQUENCE s; ALTER SEQUENCE s OWNER TO app; ALTER SEQUENCE s CACHE 3"),
+    "app",
+  );
+  // An owned sequence cannot change owner by itself.
+  assert.deepEqual(
+    codes(
+      "CREATE TABLE t (a integer); CREATE SEQUENCE s OWNED BY t.a; ALTER SEQUENCE s OWNER TO app",
+    ),
+    ["IncompatibleChange"],
+  );
+  assert.deepEqual(codes("CREATE TABLE t (id serial); ALTER SEQUENCE t_id_seq OWNER TO app"), [
+    "IncompatibleChange",
+  ]);
+  assert.deepEqual(codes("ALTER SEQUENCE s OWNER TO app"), ["UndeclaredSequence"]);
+});
+
+test("IF EXISTS on a missing sequence has no effect for every action", () => {
+  const base = convert("CREATE TABLE t (id integer)");
+  for (const action of ["RESTART", "AS smallint", "OWNER TO app", "RENAME TO r", "OWNED BY t.id"]) {
+    assert.deepEqual(
+      convert(`CREATE TABLE t (id integer); ALTER SEQUENCE IF EXISTS missing ${action}`),
+      base,
+      action,
+    );
+  }
+  assert.deepEqual(
+    convert("CREATE SEQUENCE s; ALTER SEQUENCE IF EXISTS s RENAME TO r"),
+    convert("CREATE SEQUENCE r"),
   );
 });
 

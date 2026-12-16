@@ -175,11 +175,13 @@ export type {
 } from "./codecs/alter-index.ts";
 export type {
   AlterSequence,
+  AlterSequenceOption,
   AlterSequenceOptions,
   AlterSequenceOwner,
   AlterSequenceRename,
   AlterSequenceSetPersistence,
   AlterSequenceSetSchema,
+  SequenceRestart,
 } from "./codecs/alter-sequence.ts";
 export type {
   AlterIdentityChange,

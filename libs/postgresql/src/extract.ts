@@ -841,11 +841,13 @@ const assignment = (
         return table(statement.table, statement.schema);
       case "DropTable":
         return table(statement.tables[0]!.name, statement.tables[0]!.schema);
-      case "AlterSequence":
-        return statement.owner === "NONE"
+      case "AlterSequenceOptions": {
+        const owned = statement.options.find((option) => option._tag === "OwnedBy");
+        return owned === undefined || owned.owner === "NONE"
           ? category("4-sequences")
-          : table(statement.owner.table, statement.owner.schema);
-      case "AlterSequenceOptions":
+          : table(owned.owner.table, owned.owner.schema);
+      }
+      case "AlterSequenceOwner":
       case "AlterSequenceRename":
       case "AlterSequenceSetPersistence":
       case "AlterSequenceSetSchema":

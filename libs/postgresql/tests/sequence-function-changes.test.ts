@@ -38,8 +38,9 @@ const fails = (sql: string, code: string, message: RegExp) => {
 
 test("the sequence and function forms round-trip", () => {
   const source = [
-    "DROP SEQUENCE s RESTRICT",
-    'DROP SEQUENCE a.s, "T" RESTRICT',
+    "DROP SEQUENCE s",
+    'DROP SEQUENCE a.s, "T"',
+    "DROP SEQUENCE IF EXISTS s, a.r CASCADE",
     "ALTER SEQUENCE s RENAME TO r",
     'ALTER SEQUENCE a.s RENAME TO "R"',
     "ALTER SEQUENCE s OWNED BY NONE",
@@ -61,9 +62,6 @@ test("the sequence and function forms round-trip", () => {
 
 test("forms that are not read end with 'is not supported yet'", () => {
   for (const source of [
-    "DROP SEQUENCE s",
-    "DROP SEQUENCE s CASCADE",
-    "DROP SEQUENCE IF EXISTS s RESTRICT",
     "DROP FUNCTION f()",
     "DROP FUNCTION f RESTRICT",
     "DROP FUNCTION f(a integer) RESTRICT",
@@ -254,4 +252,71 @@ test("DROP FUNCTION is refused by a missing signature and by each dependent", ()
     "DependentObject",
     /index i of table public\.t/,
   );
+});
+
+test("DROP SEQUENCE takes lists, IF EXISTS and CASCADE", () => {
+  const ast = parse("DROP SEQUENCE IF EXISTS a.s, t CASCADE; DROP SEQUENCE u RESTRICT");
+  assert.deepEqual(ast[0], {
+    _tag: "DropSequence",
+    cascade: true,
+    ifExists: true,
+    sequences: [{ name: "s", schema: "a" }, { name: "t" }],
+  });
+  assert.deepEqual(ast[1], { _tag: "DropSequence", sequences: [{ name: "u" }] });
+  equal("CREATE SEQUENCE s; CREATE SEQUENCE r; DROP SEQUENCE s, r", "");
+  // IF EXISTS skips what nothing has, and drops the rest.
+  equal("CREATE SEQUENCE r; DROP SEQUENCE IF EXISTS missing, r", "");
+  equal("CREATE SEQUENCE r; DROP SEQUENCE IF EXISTS missing", "CREATE SEQUENCE r");
+  // It does not skip another kind of relation, or an identity's sequence.
+  fails(
+    "CREATE TABLE t (a integer); DROP SEQUENCE IF EXISTS t",
+    "WrongObjectKind",
+    /public\.t is a table/,
+  );
+  fails(
+    "CREATE TABLE t (a integer GENERATED ALWAYS AS IDENTITY); DROP SEQUENCE IF EXISTS t_a_seq",
+    "UndeclaredSequence",
+    /sequence public\.t_a_seq/,
+  );
+  // A name the statement drops twice is dropped once.
+  equal("CREATE SEQUENCE s; DROP SEQUENCE s, s", "");
+});
+
+test("DROP SEQUENCE CASCADE drops the defaults and the views that use the sequence", () => {
+  const dependents = `CREATE SEQUENCE s;
+    CREATE TABLE t (id bigint NOT NULL DEFAULT nextval('s'), n integer);
+    CREATE VIEW v AS SELECT last_value FROM s;
+    CREATE VIEW w AS SELECT last_value FROM v;`;
+  fails(`${dependents} DROP SEQUENCE s`, "DependentObject", /depends on sequence public\.s/);
+  fails(`${dependents} DROP SEQUENCE s RESTRICT`, "DependentObject", /depends on sequence/);
+  equal(`${dependents} DROP SEQUENCE s CASCADE`, "CREATE TABLE t (id bigint NOT NULL, n integer)");
+  // A comment of a dropped view goes with it; an unrelated default stays.
+  equal(
+    `${dependents} CREATE SEQUENCE r; ALTER TABLE t ALTER COLUMN n SET DEFAULT nextval('r'); DROP SEQUENCE s CASCADE`,
+    `CREATE SEQUENCE r; CREATE TABLE t (id bigint NOT NULL, n integer DEFAULT nextval('r'))`,
+  );
+  // An owned sequence is dropped directly; the column keeps no default.
+  equal(
+    "CREATE TABLE t (id integer); CREATE SEQUENCE s OWNED BY t.id; DROP SEQUENCE s",
+    "CREATE TABLE t (id integer)",
+  );
+  // A sequence of an identity column keeps its refusal, even with CASCADE.
+  fails(
+    "CREATE TABLE t (id integer GENERATED ALWAYS AS IDENTITY); DROP SEQUENCE t_id_seq CASCADE",
+    "UndeclaredSequence",
+    /sequence public\.t_id_seq/,
+  );
+});
+
+test("a failing DROP SEQUENCE of a list drops none, temporary ones included", () => {
+  for (const sql of [
+    "CREATE SEQUENCE s; CREATE TABLE t (a bigint DEFAULT nextval('s')); CREATE SEQUENCE r; DROP SEQUENCE r, s; DROP SEQUENCE r",
+    "CREATE SEQUENCE s; CREATE TEMP SEQUENCE q; DROP SEQUENCE q, missing; DROP SEQUENCE q",
+  ]) {
+    assert.deepEqual(
+      diagnosticsOf(sql).map((item) => item.statement),
+      [sql.includes("TEMP") ? 2 : 3],
+      sql,
+    );
+  }
 });

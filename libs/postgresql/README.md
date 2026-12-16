@@ -287,18 +287,22 @@ To apply those migrations, also install
   `CREATE SEQUENCE … OWNED BY`. The table must be in the sequence's schema. A sequence that
   already has an owner (from `OWNED BY`, an earlier `ALTER SEQUENCE` or a `serial` column) is an
   error: an owner is never replaced; write `OWNED BY NONE` first.
-- **`ALTER SEQUENCE sequence`** with `OWNED BY NONE`, `RENAME TO name` or
-  `[AS type] option …` (the options of `CREATE SEQUENCE`), and
-  **`DROP SEQUENCE a [, …] RESTRICT`**. They apply where they are written. Options change the
-  sequence as PostgreSQL does and are checked as in `CREATE SEQUENCE`; a renamed sequence is renamed
-  in the defaults and views that use it. A drop is refused (`DependentObject`) while a default or a
-  view uses the sequence, and a list applies whole or not at all. `ALTER SEQUENCE [IF EXISTS] …
-  SET LOGGED | UNLOGGED` and `SET SCHEMA` are accepted too; `SET SCHEMA` only for a sequence no
-  column owns (an identity or owned sequence stays in its table's schema, as PostgreSQL requires).
-  `generate` writes a persistence change in place (`ALTER SEQUENCE … SET LOGGED | UNLOGGED`), and
-  drops and re-creates an unowned sequence that moved schema, with the `SequenceDataLoss` warning.
-  `RESTART`, `OWNER TO`, several actions, `CASCADE` and `DROP SEQUENCE` without `RESTRICT` are
-  not supported yet.
+- **`ALTER SEQUENCE [IF EXISTS] sequence`** with `RENAME TO name`, `OWNER TO role`, or any options of
+  `CREATE SEQUENCE` plus `OWNED BY` and `RESTART [[WITH] n]`, in any order, each once, and
+  **`DROP SEQUENCE [IF EXISTS] a [, …] [CASCADE | RESTRICT]`**. They apply where they are written.
+  Options apply together, change the sequence as PostgreSQL does and are checked as in
+  `CREATE SEQUENCE`; `RESTART` changes the position, which is data, so only its value is checked,
+  against the new bounds. A renamed sequence is renamed in the defaults and views that use it.
+  `IF EXISTS` on a missing sequence does nothing. A drop is refused (`DependentObject`) while a
+  default or a view uses the sequence, unless `CASCADE` drops them with it (the default only, not
+  its column), and a list applies whole or not at all. `OWNER TO` is refused for a sequence that a
+  column owns, as PostgreSQL does; a role name is kept as `postgresql:owner` of the sequence and
+  `CURRENT_ROLE`, `CURRENT_USER` and `SESSION_USER` leave it out, and `generate` does not write the
+  owner yet. `SET LOGGED | UNLOGGED` and `SET SCHEMA` are accepted too; `SET SCHEMA` only for a
+  sequence no column owns (an identity or owned sequence stays in its table's schema, as PostgreSQL
+  requires). `generate` writes a persistence change in place (`ALTER SEQUENCE … SET LOGGED |
+  UNLOGGED`), and drops and re-creates an unowned sequence that moved schema, with the
+  `SequenceDataLoss` warning.
 - **`DROP FUNCTION f(type, …) [, …] RESTRICT`**, each function named by its input argument types.
   It is refused (`DependentObject`) while a trigger, default, check, generated column, index or view
   uses the function, unless the dependent is an argument default of a function dropped with it.
@@ -397,8 +401,12 @@ To apply those migrations, also install
   PostgreSQL's defaults change nothing (`NO MINVALUE NO MAXVALUE CACHE 1`, as `pg_dump` writes
   them, is the same sequence as none). Values PostgreSQL rejects (another `AS` type, `INCREMENT 0`,
   `MINVALUE` not below `MAXVALUE`, a bound outside the type, `START` outside the bounds,
-  `CACHE` below 1) are errors naming the option. `TEMP`, `UNLOGGED`, `SEQUENCE NAME`, `RESTART` and
-  `LOGGED` are not supported yet. A sequence shares its name space with tables, views and indexes.
+  `CACHE` below 1) are errors naming the option. `CREATE UNLOGGED SEQUENCE` is an unlogged
+  sequence, as `SET UNLOGGED` makes it. `CREATE [LOCAL | GLOBAL] TEMPORARY | TEMP SEQUENCE` is kept
+  outside the schema, with the temporary tables: the name is read in `pg_temp` first, `DROP SEQUENCE`
+  drops it, and it goes with the temporary table that owns it; `ALTER SEQUENCE` on it is not
+  supported yet. `SEQUENCE NAME`, `RESTART` and `LOGGED` are not accepted here, as in PostgreSQL.
+  A sequence shares its name space with tables, views and indexes.
 - **`DEFAULT nextval('name')`** (also `nextval('name'::regclass)`, `nextval(CAST('name' AS
   regclass))` and `pg_catalog.nextval(…)`, in `CREATE TABLE` and `ALTER TABLE … SET DEFAULT`)
   when the whole default is the call. The sequence must be declared earlier; all spellings are the

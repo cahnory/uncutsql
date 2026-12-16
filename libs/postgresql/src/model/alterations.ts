@@ -897,22 +897,40 @@ const notDroppable = (
       );
 };
 
-/** `DROP SEQUENCE`: all or none, and no default or view may use a dropped sequence. */
+/**
+ * `DROP SEQUENCE`: all or none. `ifExists` skips a name nothing has, not a name another relation
+ * has. A default or view that uses a dropped sequence refuses the drop, or with `cascade` goes with
+ * it (`releaseSequence`).
+ */
 export const dropSequences = (
   state: Structure,
   identities: readonly TableIdentity[],
+  ifExists = false,
+  cascade = false,
 ): Refusal | undefined => {
+  const found: string[] = [];
   for (const identity of identities) {
     const key = tableKey(identity);
     if (!state.sequences.has(key)) {
+      if (
+        ifExists &&
+        holderOfName(state, identity) === undefined &&
+        identitySequenceOf(state.relations.values(), key) === undefined
+      ) {
+        continue;
+      }
       return notDroppable(state, identity, "sequence", "UndeclaredSequence");
     }
-    const user = sequenceUser(state, key, () => false);
+    const user = cascade ? undefined : sequenceUser(state, key, () => false);
     if (user !== undefined) {
       return refusal("DependentObject", `${user} depends on sequence ${label(identity)}`);
     }
+    found.push(key);
   }
-  const dropped = new Set(identities.map(tableKey));
+  const dropped = new Set(found);
+  if (cascade) {
+    dropped.forEach((key) => releaseSequence(state, key));
+  }
   dropped.forEach((key) => state.sequences.delete(key));
   moveComments(state, (kind, owner, name) =>
     kind === "sequence" && dropped.has(owner) ? undefined : slot(kind, owner, name),

@@ -283,7 +283,7 @@ test("schemaParts writes the parts of ADR 0031 Decision 5 in load order", () => 
           "COMMENT serial",
           "CreateIndex",
           "COMMENT index",
-          "AlterSequence",
+          "AlterSequenceOptions",
           "CreateTrigger",
           "COMMENT table trigger",
         ],
