@@ -182,6 +182,35 @@ test("the allowlist accepts the forms of Decision 3 and the guard forms of Decis
   );
 });
 
+test("the allowlist accepts types, domains and collations and refuses PREPARE (ADR 0046 Decision 2.1)", () => {
+  const accepted = [
+    'CREATE TYPE app.pair AS (a integer, b text COLLATE "C")',
+    "CREATE TYPE app.span AS RANGE (subtype = integer)",
+    "ALTER TYPE app.pair ADD ATTRIBUTE c integer CASCADE",
+    "DROP TYPE IF EXISTS app.pair, app.span CASCADE",
+    "CREATE DOMAIN app.positive AS integer CONSTRAINT positive_check CHECK (VALUE > 0)",
+    "ALTER DOMAIN app.positive SET DEFAULT 1",
+    "ALTER DOMAIN app.positive ADD CONSTRAINT lt CHECK (VALUE < 10) NOT VALID",
+    "DROP DOMAIN IF EXISTS app.positive RESTRICT",
+    "CREATE COLLATION IF NOT EXISTS app.german (provider = icu, locale = 'de-u-co-phonebk')",
+    'CREATE COLLATION app.other FROM "C"',
+    "ALTER COLLATION app.german RENAME TO german2",
+    "DROP COLLATION IF EXISTS app.german2 CASCADE",
+  ];
+  assert.deepEqual(
+    body(wrap(...accepted.map((statement) => `${statement};`))).map(({ sql }) => sql),
+    accepted,
+  );
+  for (const statement of [
+    "PREPARE p AS SELECT 1",
+    "PREPARE p (integer) AS INSERT INTO app.t VALUES ($1)",
+    "EXECUTE p",
+    "DEALLOCATE p",
+  ]) {
+    assert.match(failure(wrap(`${statement};`)), /not allowed in a migration/, statement);
+  }
+});
+
 test("COMMENT ON is accepted for the twelve target kinds of ADR 0029", () => {
   const statements = [
     "COLUMN app.t.a",

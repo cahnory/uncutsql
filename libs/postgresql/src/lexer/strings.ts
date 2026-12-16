@@ -1,61 +1,131 @@
 import { Effect } from "effect";
 
-import { EncodeError, guarded, make, parseError, read } from "@uncutsql/codec";
-import type { Codec, Cursor, ParseError } from "@uncutsql/codec";
+import { EncodeError, guarded, make, ParseError, parseError, read } from "@uncutsql/codec";
+import type { Codec, Cursor } from "@uncutsql/codec";
 
-import { isDigit } from "./characters.ts";
+import { identifierPart, identifierStart, isDigit } from "./characters.ts";
 import { skipPostgresTrivia } from "./trivia.ts";
 
-const dollarQuoteMessage = "dollar-quoted strings outside function bodies are not supported yet";
-const parameterMessage = "positional parameters ($n) are not supported";
-const unicodeEscapeMessage = "Unicode escape literals (U&) are not supported";
-const bitStringMessage = "bit-string constants (B'' and X'') are not supported";
-const adjacentStringMessage = "adjacent string literals are not supported";
+/** The largest parameter number PostgreSQL's scanner reads (`PG_INT32_MAX`). */
+const maxParameter = 2147483647;
 
 /**
- * The reason a token starting at `offset` is out of scope, or `undefined`. Every lexeme checks
- * this after its trivia, so these forms fail with a committed, precise error in any position.
+ * A positional parameter, `$n`: its number. PostgreSQL's scanner reads `$` and digits, refuses a
+ * number past int4 ("parameter number too large") and a word right after it ("trailing junk after
+ * parameter"). `$0` is a token; the parse analysis refuses it.
  */
-export const unsupportedTokenStart = (source: string, offset: number): string | undefined => {
-  const char = source[offset];
-  if (char === "$") {
-    return isDigit(source[offset + 1]) ? parameterMessage : dollarQuoteMessage;
-  }
-  if ((char === "U" || char === "u") && source[offset + 1] === "&") {
-    const quote = source[offset + 2];
-    return quote === "'" || quote === '"' ? unicodeEscapeMessage : undefined;
-  }
-  if (
-    (char === "B" || char === "b" || char === "X" || char === "x") &&
-    source[offset + 1] === "'"
-  ) {
-    return bitStringMessage;
-  }
-  return undefined;
-};
+export const parameterConstant: Codec<number> = guarded(
+  (cursor) =>
+    cursor.source[cursor.offset] === "$" && isDigit(cursor.source[cursor.offset + 1])
+      ? undefined
+      : parseError(cursor, "positional parameter"),
+  make<number>({
+    decode: (cursor) => {
+      const { source } = cursor;
+      let end = cursor.offset + 1;
+      while (isDigit(source[end])) {
+        end++;
+      }
+      const value = Number(source.slice(cursor.offset + 1, end));
+      if (value > maxParameter) {
+        return Effect.fail(fail(cursor, cursor.offset, "parameter number too large"));
+      }
+      if (identifierStart.test(source[end] ?? " ")) {
+        return Effect.fail(fail(cursor, end, "trailing junk after parameter"));
+      }
+      return Effect.succeed(read(value, { ...cursor, offset: end }));
+    },
+    encode: (value) =>
+      Number.isInteger(value) && value >= 0 && value <= maxParameter
+        ? Effect.succeed(`$${value}`)
+        : Effect.fail(new EncodeError({ message: "A parameter number is an int4" })),
+  }),
+);
 
 /** Whether `E'` or `e'` opens an escape string at `offset`. */
-export const opensEscapeString = (source: string, offset: number): boolean =>
+const opensEscapeString = (source: string, offset: number): boolean =>
   (source[offset] === "E" || source[offset] === "e") && source[offset + 1] === "'";
 
-const fail = (cursor: Cursor, offset: number, expected: string): Effect.Effect<never, ParseError> =>
-  Effect.fail(parseError({ ...cursor, offset }, expected, true));
+/** Whether `U&'` or `U&"` opens a Unicode string or identifier at `offset`. */
+const opensUnicode = (source: string, offset: number, quote: string): boolean =>
+  (source[offset] === "U" || source[offset] === "u") &&
+  source[offset + 1] === "&" &&
+  source[offset + 2] === quote;
+
+/** Whether `B'` or `X'` opens a bit string at `offset`. */
+const opensBitString = (source: string, offset: number): boolean =>
+  /[BbXx]/.test(source[offset] ?? " ") && source[offset + 1] === "'";
 
 /**
- * PostgreSQL joins two string constants separated by whitespace that contains a newline.
- * That form is out of scope, so the second literal is rejected instead of misread.
+ * Whether a letter prefix and a quote start a literal here (`E'`, `B'`, `X'`, `U&'`, `U&"`): a
+ * word that PostgreSQL's scanner never reads as a name.
  */
-const rejectContinuation = (cursor: Cursor, end: number): ParseError | undefined => {
-  const next = skipPostgresTrivia(cursor.source, end);
-  return cursor.source[next] === "'" && /[\n\r]/.test(cursor.source.slice(end, next))
-    ? parseError({ ...cursor, offset: next }, adjacentStringMessage, true)
-    : undefined;
+export const opensPrefixedLiteral = (source: string, offset: number): boolean =>
+  opensEscapeString(source, offset) ||
+  opensBitString(source, offset) ||
+  opensUnicode(source, offset, "'") ||
+  opensUnicode(source, offset, '"');
+
+/** Whether `U&"` opens a Unicode identifier at `offset`. */
+export const opensUnicodeIdentifier = (source: string, offset: number): boolean =>
+  opensUnicode(source, offset, '"');
+
+const fail = (cursor: Cursor, offset: number, expected: string): ParseError =>
+  parseError({ ...cursor, offset }, expected, true);
+
+/**
+ * The offset of the quote that continues a string constant ended at `end`: PostgreSQL joins two
+ * constants separated by whitespace that holds a newline, and `--` comments. A block comment does
+ * not continue a string.
+ */
+const continuationQuote = (source: string, end: number): number | undefined => {
+  const lineComment = (from: number): number => {
+    let offset = from;
+    while (offset < source.length && source[offset] !== "\n" && source[offset] !== "\r") {
+      offset++;
+    }
+    return offset;
+  };
+  let offset = end;
+  for (;;) {
+    const char = source[offset];
+    if (char === " " || char === "\t" || char === "\f") {
+      offset++;
+    } else if (source.startsWith("--", offset)) {
+      offset = lineComment(offset);
+    } else {
+      break;
+    }
+  }
+  if (source[offset] !== "\n" && source[offset] !== "\r") {
+    return undefined;
+  }
+  offset++;
+  for (;;) {
+    const char = source[offset];
+    if (char !== undefined && " \t\n\r\f\v".includes(char)) {
+      offset++;
+    } else if (source.startsWith("--", offset)) {
+      offset = lineComment(offset);
+      if (source[offset] === undefined) {
+        return undefined;
+      }
+      offset++;
+    } else {
+      return char === "'" ? offset : undefined;
+    }
+  }
 };
 
-/** `'…'` with `''` as the escape. `cursor` is at the opening quote. */
-const scanStandard = (cursor: Cursor): Effect.Effect<Scanned, ParseError> => {
+interface Scanned {
+  readonly end: number;
+  readonly value: string;
+}
+
+/** `'…'` with `''` as the escape, and its continuations. `quote` is the opening quote. */
+const scanStandard = (cursor: Cursor, quote: number): Scanned | ParseError => {
   const { source } = cursor;
-  let offset = cursor.offset + 1;
+  let offset = quote + 1;
   let value = "";
   while (offset < source.length) {
     const char = source[offset]!;
@@ -68,18 +138,18 @@ const scanStandard = (cursor: Cursor): Effect.Effect<Scanned, ParseError> => {
         offset += 2;
         continue;
       }
-      return Effect.succeed({ end: offset + 1, value });
+      const next = continuationQuote(source, offset + 1);
+      if (next === undefined) {
+        return { end: offset + 1, value };
+      }
+      offset = next + 1;
+      continue;
     }
     value += char;
     offset++;
   }
   return fail(cursor, offset, "closing '");
 };
-
-interface Scanned {
-  readonly end: number;
-  readonly value: string;
-}
 
 const utf8 = new TextEncoder();
 const strictUtf8 = new TextDecoder("utf-8", { fatal: true });
@@ -105,10 +175,10 @@ const isHighSurrogate = (code: number) => code >= 0xd800 && code <= 0xdbff;
 const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
 
 /**
- * `E'…'` with backslash escapes, decoded to bytes like PostgreSQL then validated as UTF-8.
- * `cursor` is at the `E`.
+ * `E'…'` with backslash escapes, decoded to bytes like PostgreSQL then validated as UTF-8, and its
+ * continuations. `cursor` is at the `E`.
  */
-const scanEscape = (cursor: Cursor): Effect.Effect<Scanned, ParseError> => {
+const scanEscape = (cursor: Cursor): Scanned | ParseError => {
   const { source } = cursor;
   const bytes: number[] = [];
   const pushText = (text: string) => {
@@ -125,11 +195,16 @@ const scanEscape = (cursor: Cursor): Effect.Effect<Scanned, ParseError> => {
         offset += 2;
         continue;
       }
+      const next = continuationQuote(source, offset + 1);
+      if (next !== undefined) {
+        offset = next + 1;
+        continue;
+      }
       if (bytes.includes(0)) {
         return fail(cursor, cursor.offset, "text without NUL");
       }
       try {
-        return Effect.succeed({ end: offset + 1, value: strictUtf8.decode(new Uint8Array(bytes)) });
+        return { end: offset + 1, value: strictUtf8.decode(new Uint8Array(bytes)) };
       } catch {
         return fail(cursor, cursor.offset, "escape string with valid UTF-8");
       }
@@ -191,6 +266,211 @@ const scanEscape = (cursor: Cursor): Effect.Effect<Scanned, ParseError> => {
   return fail(cursor, source.length, "closing '");
 };
 
+/** `$tag$`: the tag is empty or an identifier without `$`, as PostgreSQL's scanner reads it. */
+const dollarOpening = /\$(?:[A-Za-z_\u0080-￿][A-Za-z0-9_\u0080-￿]*)?\$/y;
+const dollarTag = /^(?:[A-Za-z_\u0080-￿][A-Za-z0-9_\u0080-￿]*)?$/;
+
+/** The `$tag$` that opens a dollar-quoted string at `offset`, or `undefined`. */
+const dollarOpeningAt = (source: string, offset: number): string | undefined => {
+  dollarOpening.lastIndex = offset;
+  return dollarOpening.exec(source)?.[0];
+};
+
+/** `$tag$…$tag$`: the first occurrence of the opening tag closes it. Tags are case-sensitive. */
+const scanDollar = (cursor: Cursor): Scanned | ParseError => {
+  const { offset, source } = cursor;
+  const opening = dollarOpeningAt(source, offset) ?? "$$";
+  const close = source.indexOf(opening, offset + opening.length);
+  if (close < 0) {
+    return fail(cursor, offset, `closing ${opening}`);
+  }
+  const value = source.slice(offset + opening.length, close);
+  return value.includes("\0")
+    ? fail(cursor, offset, "text without NUL")
+    : { end: close + opening.length, value };
+};
+
+type StringForm = "dollar" | "escape" | "standard" | "unicode";
+
+/** The form of the string constant that starts at `offset`, if one does. */
+const stringForm = (source: string, offset: number): StringForm | undefined => {
+  if (source[offset] === "'") {
+    return "standard";
+  }
+  if (source[offset] === "$") {
+    return dollarOpeningAt(source, offset) === undefined ? undefined : "dollar";
+  }
+  if (opensEscapeString(source, offset)) {
+    return "escape";
+  }
+  return opensUnicode(source, offset, "'") ? "unicode" : undefined;
+};
+
+const scanPlain = (cursor: Cursor, form: StringForm): Scanned | ParseError => {
+  switch (form) {
+    case "dollar":
+      return scanDollar(cursor);
+    case "escape":
+      return scanEscape(cursor);
+    default:
+      return scanStandard(cursor, cursor.offset);
+  }
+};
+
+const unicodeProblem = "invalid Unicode escape: Unicode escapes must be \\XXXX or \\+XXXXXX";
+const surrogateProblem = "invalid Unicode surrogate pair";
+const valueProblem = "invalid Unicode escape value";
+
+/** `escape` as a `UESCAPE` character: one byte, not a hexadecimal digit, `+`, a quote or a space. */
+const validEscapeCharacter = (escape: string): boolean =>
+  utf8.encode(escape).length === 1 && !/[0-9A-Fa-f+'"\s]/.test(escape);
+
+interface EscapeClause {
+  readonly end: number;
+  readonly escape: string;
+}
+
+/**
+ * The escape character of the Unicode literal that ends at `end`: a backslash, or `c` of a
+ * `UESCAPE 'c'` that follows, with PostgreSQL's checks of that string.
+ */
+const escapeClause = (cursor: Cursor, end: number): EscapeClause | ParseError => {
+  const { source } = cursor;
+  const word = skipPostgresTrivia(source, end);
+  if (
+    source.slice(word, word + 7).toLowerCase() !== "uescape" ||
+    identifierPart.test(source[word + 7] ?? "")
+  ) {
+    return { end, escape: "\\" };
+  }
+  const at = skipPostgresTrivia(source, word + 7);
+  const form = stringForm(source, at);
+  if (form === undefined || form === "unicode") {
+    return fail(cursor, at, "UESCAPE must be followed by a simple string literal");
+  }
+  const literal = scanPlain({ ...cursor, offset: at }, form);
+  if (literal instanceof ParseError) {
+    return literal;
+  }
+  return validEscapeCharacter(literal.value)
+    ? { end: literal.end, escape: literal.value }
+    : fail(cursor, at, "invalid Unicode escape character");
+};
+
+/** The code point of the escape digits at `at` (`XXXX` or `+XXXXXX`) and where they end. */
+const escapeDigits = (
+  raw: string,
+  at: number,
+): { readonly code: number; readonly next: number } | undefined => {
+  const plus = raw[at] === "+";
+  const length = plus ? 6 : 4;
+  const digits = raw.slice(at + (plus ? 1 : 0), at + (plus ? 1 : 0) + length);
+  return digits.length === length && /^[0-9A-Fa-f]+$/.test(digits)
+    ? { code: Number.parseInt(digits, 16), next: at + (plus ? 1 : 0) + length }
+    : undefined;
+};
+
+/** Decodes the Unicode escapes of `raw` as PostgreSQL's `str_udeescape` does, or names the problem. */
+const unescapeUnicode = (
+  raw: string,
+  escape: string,
+): { readonly value: string } | { readonly problem: string } => {
+  let value = "";
+  let at = 0;
+  while (at < raw.length) {
+    if (raw[at] !== escape) {
+      value += raw[at];
+      at++;
+      continue;
+    }
+    if (raw[at + 1] === escape) {
+      value += escape;
+      at += 2;
+      continue;
+    }
+    const first = escapeDigits(raw, at + 1);
+    if (first === undefined) {
+      return { problem: unicodeProblem };
+    }
+    let { code } = first;
+    at = first.next;
+    if (isHighSurrogate(code)) {
+      const second = raw[at] === escape ? escapeDigits(raw, at + 1) : undefined;
+      if (second === undefined || !isLowSurrogate(second.code)) {
+        return { problem: surrogateProblem };
+      }
+      code = 0x10000 + ((code - 0xd800) << 10) + (second.code - 0xdc00);
+      at = second.next;
+    } else if (isLowSurrogate(code)) {
+      return { problem: surrogateProblem };
+    }
+    if (code <= 0 || code > 0x10ffff) {
+      return { problem: valueProblem };
+    }
+    value += String.fromCodePoint(code);
+  }
+  return { value };
+};
+
+/**
+ * `U&'…'` or `U&"…"` with its optional `UESCAPE`, decoded to its value; `quote` is the one that
+ * follows `U&`.
+ */
+const scanUnicode = (cursor: Cursor, quote: "'" | '"'): Scanned | ParseError => {
+  let raw: Scanned | ParseError;
+  if (quote === "'") {
+    raw = scanStandard(cursor, cursor.offset + 2);
+  } else {
+    raw = scanDoubleQuoted(cursor, cursor.offset + 3);
+  }
+  if (raw instanceof ParseError) {
+    return raw;
+  }
+  const clause = escapeClause(cursor, raw.end);
+  if (clause instanceof ParseError) {
+    return clause;
+  }
+  const decoded = unescapeUnicode(raw.value, clause.escape);
+  if ("problem" in decoded) {
+    return fail(cursor, cursor.offset, decoded.problem);
+  }
+  return quote === '"' && decoded.value === ""
+    ? fail(cursor, cursor.offset, "non-empty quoted identifier")
+    : { end: clause.end, value: decoded.value };
+};
+
+/** `"…"` with `""` as the escape, from the first character after the opening quote. Strings join; identifiers do not. */
+const scanDoubleQuoted = (cursor: Cursor, from: number): Scanned | ParseError => {
+  const { source } = cursor;
+  let offset = from;
+  let value = "";
+  while (offset < source.length) {
+    const char = source[offset]!;
+    if (char === "\0") {
+      return fail(cursor, offset, "text without NUL");
+    }
+    if (char === '"') {
+      if (source[offset + 1] !== '"') {
+        return { end: offset + 1, value };
+      }
+      offset++;
+    }
+    value += char;
+    offset++;
+  }
+  return fail(cursor, offset, 'closing "');
+};
+
+/** Scans the `U&"…"` identifier at `cursor`: its name and where it ends. */
+export const scanUnicodeIdentifier = (cursor: Cursor): Scanned | ParseError =>
+  scanUnicode(cursor, '"');
+
+/** One string constant of any form at the cursor, decoded. */
+const scanString = (cursor: Cursor): Scanned | ParseError => {
+  const form = stringForm(cursor.source, cursor.offset);
+  return form === "unicode" ? scanUnicode(cursor, "'") : scanPlain(cursor, form ?? "standard");
+};
+
 /** Writes a standard string, assuming `standard_conforming_strings = on`. */
 export const encodeStandardString = (value: string): Effect.Effect<string, EncodeError> =>
   value.includes("\0")
@@ -198,26 +478,21 @@ export const encodeStandardString = (value: string): Effect.Effect<string, Encod
     : Effect.succeed(`'${value.replaceAll("'", "''")}'`);
 
 /**
- * A string constant: `'…'` or `E'…'`, decoded to its value. Encoding always writes a standard
- * string. Trivia and out-of-scope token forms are the lexeme operator's concern.
+ * A string constant: `'…'`, `E'…'`, `U&'…'` with `UESCAPE`, or `$tag$…$tag$`, with adjacent
+ * constants joined, decoded to its value. Encoding always writes a standard string. Trivia and
+ * out-of-scope token forms are the lexeme operator's concern.
  */
 export const stringConstant: Codec<string> = guarded(
   (cursor) =>
-    opensEscapeString(cursor.source, cursor.offset) || cursor.source[cursor.offset] === "'"
-      ? undefined
-      : parseError(cursor, "string constant"),
+    stringForm(cursor.source, cursor.offset) === undefined
+      ? parseError(cursor, "string constant")
+      : undefined,
   make<string>({
     decode: (cursor) => {
-      const escape = opensEscapeString(cursor.source, cursor.offset);
-      return Effect.flatMap(
-        escape ? scanEscape(cursor) : scanStandard(cursor),
-        ({ end, value }) => {
-          const continuation = rejectContinuation(cursor, end);
-          return continuation === undefined
-            ? Effect.succeed(read(value, { ...cursor, offset: end }))
-            : Effect.fail(continuation);
-        },
-      );
+      const scan = scanString(cursor);
+      return scan instanceof ParseError
+        ? Effect.fail(scan)
+        : Effect.succeed(read(scan.value, { ...cursor, offset: scan.end }));
     },
     encode: (value) =>
       typeof value === "string"
@@ -226,18 +501,64 @@ export const stringConstant: Codec<string> = guarded(
   }),
 );
 
+/** Binary digits of a hexadecimal bit string, four per digit. */
+const hexBits = (digit: string): string => Number.parseInt(digit, 16).toString(2).padStart(4, "0");
+
+/**
+ * A bit-string constant, `B'…'` or `X'…'`, with adjacent constants joined, decoded to its bits
+ * (`X'1F'` is `00011111`). Encoding writes `B'…'`.
+ */
+export const bitStringConstant: Codec<string> = guarded(
+  (cursor) =>
+    opensBitString(cursor.source, cursor.offset) ? undefined : parseError(cursor, "bit string"),
+  make<string>({
+    decode: (cursor) => {
+      const { source } = cursor;
+      const hex = /[Xx]/.test(source[cursor.offset]!);
+      let digits = "";
+      let from = cursor.offset + 2;
+      for (;;) {
+        const close = source.indexOf("'", from);
+        if (close < 0) {
+          return Effect.fail(fail(cursor, source.length, "closing '"));
+        }
+        digits += source.slice(from, close);
+        const next = continuationQuote(source, close + 1);
+        if (next === undefined) {
+          from = close + 1;
+          break;
+        }
+        from = next + 1;
+      }
+      const wrong = [...digits].find((digit) => !(hex ? /[0-9A-Fa-f]/ : /[01]/).test(digit));
+      return wrong === undefined
+        ? Effect.succeed(
+            read(hex ? [...digits].map(hexBits).join("") : digits, { ...cursor, offset: from }),
+          )
+        : Effect.fail(
+            fail(
+              cursor,
+              cursor.offset,
+              `"${wrong}" is not a valid ${hex ? "hexadecimal" : "binary"} digit`,
+            ),
+          );
+    },
+    encode: (value) =>
+      typeof value === "string" && /^[01]*$/.test(value)
+        ? Effect.succeed(`B'${value}'`)
+        : Effect.fail(new EncodeError({ message: "A bit string constant needs binary digits" })),
+  }),
+);
+
 /**
  * A function body as written (ADR 0023 Decision 2): the raw text between the delimiters, with
- * its quoting. `text` is never decoded, so formatting writes the body back unchanged.
+ * its quoting. `text` is never decoded, so formatting writes the body back unchanged. A body of
+ * adjacent constants or a `U&'…'` string is its decoded value in a standard string.
  */
 export type FunctionBody =
   | { readonly quoting: "dollar"; readonly tag: string; readonly text: string }
   | { readonly quoting: "escape"; readonly text: string }
   | { readonly quoting: "standard"; readonly text: string };
-
-/** `$tag$`: the tag is empty or an identifier without `$`, as the driver's splitter reads it. */
-const dollarOpening = /\$(?:[A-Za-z_\u0080-￿][A-Za-z0-9_\u0080-￿]*)?\$/y;
-const dollarTag = /^(?:[A-Za-z_\u0080-￿][A-Za-z0-9_\u0080-￿]*)?$/;
 
 /** The offset of the closing quote of a body: `''` is an escaped quote, and so is `\x` in `E'…'`. */
 const quotedBodyEnd = (source: string, from: number, backslash: boolean): number | undefined => {
@@ -262,22 +583,21 @@ const badBody = (message: string) => Effect.fail(new EncodeError({ message }));
 
 /**
  * A function body token: `$tag$…$tag$` (tags are case-sensitive and the first occurrence of the
- * opening tag closes it), `'…'` or `E'…'`. Trivia and the out-of-scope token starts are the
- * caller's concern.
+ * opening tag closes it), `'…'`, `E'…'` or `U&'…'`. Trivia and the out-of-scope token starts are
+ * the caller's concern.
  */
 export const functionBodyConstant: Codec<FunctionBody> = make<FunctionBody>({
   decode: (cursor) => {
     const { source } = cursor;
     const start = cursor.offset;
     if (source[start] === "$") {
-      dollarOpening.lastIndex = start;
-      const opening = dollarOpening.exec(source)?.[0];
+      const opening = dollarOpeningAt(source, start);
       if (opening === undefined) {
-        return fail(cursor, start, isDigit(source[start + 1]) ? parameterMessage : "$tag$");
+        return Effect.fail(fail(cursor, start, "$tag$"));
       }
       const close = source.indexOf(opening, start + opening.length);
       if (close < 0) {
-        return fail(cursor, start, `closing ${opening}`);
+        return Effect.fail(fail(cursor, start, `closing ${opening}`));
       }
       return Effect.succeed(
         read(
@@ -291,27 +611,35 @@ export const functionBodyConstant: Codec<FunctionBody> = make<FunctionBody>({
       );
     }
     const escape = opensEscapeString(source, start);
-    if (!escape && source[start] !== "'") {
+    if (!escape && source[start] !== "'" && !opensUnicode(source, start, "'")) {
       return Effect.fail(parseError(cursor, "function body"));
     }
-    const from = start + (escape ? 2 : 1);
-    const close = quotedBodyEnd(source, from, escape);
-    if (close === undefined) {
-      return fail(cursor, source.length, "closing '");
+    const close =
+      source[start] === "'" || escape
+        ? quotedBodyEnd(source, start + (escape ? 2 : 1), escape)
+        : undefined;
+    if (close !== undefined && continuationQuote(source, close + 1) === undefined) {
+      const from = start + (escape ? 2 : 1);
+      return Effect.succeed(
+        read(
+          {
+            quoting: escape ? ("escape" as const) : ("standard" as const),
+            text: source.slice(from, close),
+          },
+          { ...cursor, offset: close + 1 },
+        ),
+      );
     }
-    const continuation = rejectContinuation(cursor, close + 1);
-    if (continuation !== undefined) {
-      return Effect.fail(continuation);
-    }
-    return Effect.succeed(
-      read(
-        {
-          quoting: escape ? ("escape" as const) : ("standard" as const),
-          text: source.slice(from, close),
-        },
-        { ...cursor, offset: close + 1 },
-      ),
-    );
+    // Joined constants and Unicode strings have no raw text: they are written as their value.
+    const scan = scanString(cursor);
+    return scan instanceof ParseError
+      ? Effect.fail(scan)
+      : Effect.succeed(
+          read(
+            { quoting: "standard" as const, text: scan.value.replaceAll("'", "''") },
+            { ...cursor, offset: scan.end },
+          ),
+        );
   },
   encode: (body) => {
     switch (body?.quoting) {

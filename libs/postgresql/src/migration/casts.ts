@@ -1,87 +1,46 @@
+import { closedTypeNames, intervalFullPrecision, modelTypeName } from "../codecs/type-name.ts";
+import { builtinCasts } from "../model/builtin-catalog.ts";
 import { isEnumDataType } from "../model/data-type.ts";
 import type { DataType, DataTypeName } from "../model/data-type.ts";
 
 /*
- * The implicit (`i`) and assignment (`a`) casts of PostgreSQL 18's `pg_cast` between the types of
- * the closed type list (ADR 0003 Decision 3), by `format_type` name. Self-casts are the length
- * coercions of types with modifiers. Automatic I/O conversion casts, which `pg_cast` does not
- * list, are left out. A native test asserts that this table equals `pg_cast` (ADR 0004
- * Decision 7, item 4). `ALTER COLUMN TYPE` without `USING` applies these casts (Decision 1).
+ * The implicit (`i`) and assignment (`a`) casts of PostgreSQL 18's `pg_cast`, between the types
+ * the model holds, by `format_type` name: a view of the generated built-in catalog (ADR 0057
+ * planning decision D6), with no list of its own. Self-casts are the length coercions of types
+ * with modifiers. Automatic I/O conversion casts, which `pg_cast` does not list, are left out. A
+ * native test asserts that this table equals `pg_cast` (ADR 0004 Decision 7, item 4).
+ * `ALTER COLUMN TYPE` without `USING` applies these casts (Decision 1).
  */
 
 export type CastContext = "a" | "i";
 
-/** `[source, target, context]`, sorted by source then target. */
-export const casts: readonly (readonly [DataTypeName, DataTypeName, CastContext])[] = [
-  ["bigint", "double precision", "i"],
-  ["bigint", "integer", "a"],
-  ["bigint", "numeric", "i"],
-  ["bigint", "real", "i"],
-  ["bigint", "smallint", "a"],
-  ["boolean", "character", "a"],
-  ["boolean", "character varying", "a"],
-  ["boolean", "text", "a"],
-  ["character", "character", "i"],
-  ["character", "character varying", "i"],
-  ["character", "text", "i"],
-  ["character varying", "character", "i"],
-  ["character varying", "character varying", "i"],
-  ["character varying", "text", "i"],
-  ["date", "timestamp with time zone", "i"],
-  ["date", "timestamp without time zone", "i"],
-  ["double precision", "bigint", "a"],
-  ["double precision", "integer", "a"],
-  ["double precision", "numeric", "a"],
-  ["double precision", "real", "a"],
-  ["double precision", "smallint", "a"],
-  ["integer", "bigint", "i"],
-  ["integer", "double precision", "i"],
-  ["integer", "numeric", "i"],
-  ["integer", "real", "i"],
-  ["integer", "smallint", "a"],
-  ["interval", "interval", "i"],
-  ["interval", "time without time zone", "a"],
-  ["json", "jsonb", "a"],
-  ["jsonb", "json", "a"],
-  ["numeric", "bigint", "a"],
-  ["numeric", "double precision", "i"],
-  ["numeric", "integer", "a"],
-  ["numeric", "numeric", "i"],
-  ["numeric", "real", "i"],
-  ["numeric", "smallint", "a"],
-  ["real", "bigint", "a"],
-  ["real", "double precision", "i"],
-  ["real", "integer", "a"],
-  ["real", "numeric", "a"],
-  ["real", "smallint", "a"],
-  ["smallint", "bigint", "i"],
-  ["smallint", "double precision", "i"],
-  ["smallint", "integer", "i"],
-  ["smallint", "numeric", "i"],
-  ["smallint", "real", "i"],
-  ["text", "character", "i"],
-  ["text", "character varying", "i"],
-  ["time with time zone", "time with time zone", "i"],
-  ["time with time zone", "time without time zone", "a"],
-  ["time without time zone", "interval", "i"],
-  ["time without time zone", "time with time zone", "i"],
-  ["time without time zone", "time without time zone", "i"],
-  ["timestamp with time zone", "date", "a"],
-  ["timestamp with time zone", "time with time zone", "a"],
-  ["timestamp with time zone", "time without time zone", "a"],
-  ["timestamp with time zone", "timestamp with time zone", "i"],
-  ["timestamp with time zone", "timestamp without time zone", "a"],
-  ["timestamp without time zone", "date", "a"],
-  ["timestamp without time zone", "time without time zone", "a"],
-  ["timestamp without time zone", "timestamp with time zone", "i"],
-  ["timestamp without time zone", "timestamp without time zone", "i"],
-];
+let castRows: readonly (readonly [DataTypeName, DataTypeName, CastContext])[] | undefined;
+let castContexts: ReadonlyMap<string, CastContext> | undefined;
 
-const castKeys = new Set(casts.map(([source, target]) => `${source}→${target}`));
+/** `[source, target, context]`, sorted by source then target; decoded on first use. */
+export const casts = (): readonly (readonly [DataTypeName, DataTypeName, CastContext])[] =>
+  (castRows ??= builtinCasts()
+    .flatMap((cast) => {
+      const source = modelTypeName(cast.source) as DataTypeName | undefined;
+      const target = modelTypeName(cast.target) as DataTypeName | undefined;
+      return source === undefined || target === undefined || cast.context === "explicit"
+        ? []
+        : [[source, target, cast.context === "implicit" ? "i" : "a"] as const];
+    })
+    .toSorted(([a, b], [c, d]) => (a === c ? (b < d ? -1 : b > d ? 1 : 0) : a < c ? -1 : 1)));
+
+/** The name `pg_cast` knows a model type by: `bpchar` is `character`, `"bit"` is `bit`. */
+const catalogName = (name: string): string =>
+  name === "bpchar" ? "character" : name === '"bit"' ? "bit" : name;
+
+const contextOf = (source: string, target: string): CastContext | undefined =>
+  (castContexts ??= new Map(
+    casts().map(([from, to, context]) => [`${from}→${to}`, context] as const),
+  )).get(`${catalogName(source)}→${catalogName(target)}`);
 
 /** Whether PostgreSQL 18 has an implicit or assignment cast from `source` to `target`. */
 const hasAssignmentCast = (source: DataTypeName, target: DataTypeName): boolean =>
-  castKeys.has(`${source}→${target}`);
+  contextOf(source, target) !== undefined;
 
 /**
  * Whether `ALTER COLUMN TYPE` without `USING` can retype `before` to `after`: the same array
@@ -90,10 +49,46 @@ const hasAssignmentCast = (source: DataTypeName, target: DataTypeName): boolean 
  */
 export const castable = (before: DataType, after: DataType): boolean =>
   (before.dimensions ?? 0) === (after.dimensions ?? 0) &&
+  // Interval fields drop the smaller units silently: a change of fields is not a cast the model
+  // retypes.
+  !(
+    (hasIntervalFields(before) || hasIntervalFields(after)) &&
+    JSON.stringify(before.modifiers) !== JSON.stringify(after.modifiers)
+  ) &&
   (sameBase(before, after) ||
     (before.schema === undefined &&
       after.schema === undefined &&
-      hasAssignmentCast(before.name, after.name)));
+      hasAssignmentCast(before.name as DataTypeName, after.name as DataTypeName)));
+
+/**
+ * Whether an assignment changes the length of a built-in bit string in a way PostgreSQL rejects on
+ * every such row: `bit(n)` to another length, or `bit varying` to a shorter or bounded length.
+ * An unbounded `bit` is `bit(1)`. Arrays apply the cast per element, so dimensions do not matter.
+ */
+const bitLengthChange = (before: DataType, after: DataType): boolean => {
+  if (before.schema !== undefined || after.schema !== undefined || before.name !== after.name) {
+    return false;
+  }
+  if (before.name === "bit") {
+    return (before.modifiers?.[0] ?? 1) !== (after.modifiers?.[0] ?? 1);
+  }
+  if (before.name === "bit varying") {
+    return (
+      after.modifiers?.[0] !== undefined &&
+      (before.modifiers?.[0] === undefined || before.modifiers[0] > after.modifiers[0])
+    );
+  }
+  return false;
+};
+
+/**
+ * `castable`, minus the bit string changes that PostgreSQL rejects on every non-null row. An
+ * assignment to `bit(n)` of another length, or to a shorter `bit varying(n)`, raises 22026 or
+ * 22001. The generator refuses them until the cast table of PGE-05 states them; replay accepts
+ * them, as PostgreSQL does.
+ */
+export const migrationCastable = (before: DataType, after: DataType): boolean =>
+  castable(before, after) && !bitLengthChange(before, after);
 
 /**
  * Whether both types have one base type, so only modifiers differ. An extension type is the same
@@ -102,6 +97,43 @@ export const castable = (before: DataType, after: DataType): boolean =>
  */
 const sameBase = (before: DataType, after: DataType): boolean =>
   before.name === after.name && before.schema === after.schema;
+
+const closedNames: ReadonlySet<string> = new Set(closedTypeNames);
+
+/** Whether `type` is a built-in type outside the closed type list of ADR 0003 Decision 3. */
+export const outsideClosedList = (type: DataType): boolean =>
+  type.kind === undefined &&
+  type.schema === undefined &&
+  !closedNames.has(type.name) &&
+  !(type.name === "bpchar" && closedNames.has("character"));
+
+/**
+ * The implicit casts that keep every value, by catalog name. Every other implicit or assignment
+ * cast may alter or reject values (`integer` to `oid`, `text` to `name`, `macaddr8` to `macaddr`),
+ * so a retype across it is refused.
+ */
+const valuePreserving: ReadonlySet<string> = new Set([
+  "cidr→inet",
+  "macaddr→macaddr8",
+  "bit→bit varying",
+]);
+
+/**
+ * Whether a castable retype involving a type outside the closed list keeps every value: the same
+ * base (only modifiers change), or one of the `valuePreserving` implicit casts to a type without
+ * modifiers. Any other cast may fail or alter a value, and no guard checks it for these types yet,
+ * so the change is refused.
+ */
+export const keepsEveryValue = (before: DataType, after: DataType): boolean => {
+  if (sameBase(before, after)) {
+    // A change of modifiers alone is written as it always was; PostgreSQL checks the values.
+    return true;
+  }
+  return (
+    after.modifiers === undefined &&
+    valuePreserving.has(`${catalogName(before.name)}→${catalogName(after.name)}`)
+  );
+};
 
 /** Whether the change involves an extension type. */
 export const involvesExtensionType = (before: DataType, after: DataType): boolean =>
@@ -165,8 +197,17 @@ const wideningTargets: Readonly<Partial<Record<DataTypeName, readonly DataTypeNa
 /** The length of a character type, `undefined` when unbounded. */
 const lengthOf = (type: DataType): number | undefined => type.modifiers?.[0];
 
+/** Whether `type` is an `interval` with fields, whose modifiers are `[range mask, precision]`. */
+const hasIntervalFields = (type: DataType): boolean =>
+  type.name === "interval" && type.schema === undefined && type.modifiers?.length === 2;
+
 /** The fractional-second precision of a time type, 6 when absent. */
-export const precisionOf = (type: DataType): number => type.modifiers?.[0] ?? 6;
+export const precisionOf = (type: DataType): number =>
+  hasIntervalFields(type)
+    ? type.modifiers![1] === intervalFullPrecision
+      ? 6
+      : type.modifiers![1]!
+    : (type.modifiers?.[0] ?? 6);
 
 /**
  * Conservative widening rules. Migration guards classify casts in `type-change.ts`.
@@ -192,6 +233,13 @@ export const lossless = (before: DataType, after: DataType): boolean => {
         const source = lengthOf(before);
         return target === undefined || (source !== undefined && target >= source);
       }
+      case "bit":
+        return (before.modifiers?.[0] ?? 1) === (after.modifiers?.[0] ?? 1);
+      case "bit varying": {
+        const target = lengthOf(after);
+        const source = lengthOf(before);
+        return target === undefined || (source !== undefined && target >= source);
+      }
       case "numeric": {
         if (after.modifiers === undefined) {
           return true;
@@ -207,13 +255,17 @@ export const lossless = (before: DataType, after: DataType): boolean => {
       case "time with time zone":
       case "timestamp without time zone":
       case "timestamp with time zone":
-      case "interval":
         return precisionOf(after) >= precisionOf(before);
+      case "interval":
+        // Fields (`[range mask, precision]`) narrow the values: only the same ones keep them all.
+        return hasIntervalFields(after)
+          ? JSON.stringify(before.modifiers) === JSON.stringify(after.modifiers)
+          : precisionOf(after) >= precisionOf(before);
       default:
         return true;
     }
   }
-  if (!(wideningTargets[before.name] ?? []).includes(after.name)) {
+  if (!(wideningTargets[before.name as DataTypeName] ?? []).includes(after.name as DataTypeName)) {
     return false;
   }
   if (after.name === "numeric") {
@@ -224,6 +276,21 @@ export const lossless = (before: DataType, after: DataType): boolean => {
 
 const integers: readonly string[] = ["smallint", "integer", "bigint"];
 const fractions: readonly string[] = ["numeric", "real", "double precision"];
+/** The 32-bit unsigned identifier types an `integer` converts to by its bits. */
+const oidTypes: readonly string[] = [
+  "oid",
+  "regclass",
+  "regcollation",
+  "regconfig",
+  "regdictionary",
+  "regnamespace",
+  "regoper",
+  "regoperator",
+  "regproc",
+  "regprocedure",
+  "regrole",
+  "regtype",
+];
 const temporals: readonly string[] = [
   "date",
   "interval",
@@ -262,6 +329,42 @@ export const silentlyAlters = (
   }
   if (source.schema !== undefined || target.schema !== undefined) {
     return false;
+  }
+  const bitStrings = ["bit", "bit varying"];
+  if (target.name === "bit" || target.name === "bit varying") {
+    // An assignment to `bit(n)` or `bit varying(n)` of another length raises; the explicit cast pads
+    // or truncates.
+    const limit = target.modifiers?.[0];
+    const held = source.modifiers?.[0];
+    return (
+      explicit &&
+      limit !== undefined &&
+      // A text is read without the length, then padded or truncated like a bit string.
+      (!bitStrings.includes(source.name) ||
+        (target.name === "bit"
+          ? !(source.name === "bit" && held === limit)
+          : held === undefined || held > limit))
+    );
+  }
+  if (target.name === "interval" && hasIntervalFields(target)) {
+    // The fields drop the smaller units, on input from text and on a cast from another interval.
+    return true;
+  }
+  if (target.name === "name" || target.name === '"char"') {
+    // `name` keeps 63 bytes and `"char"` the first byte of a text, whichever the context.
+    return textLike(source) || isEnumDataType(source);
+  }
+  if (target.name === "cidr") {
+    // `inet` into `cidr` zeroes the host bits.
+    return source.name === "inet";
+  }
+  if (target.name === "money") {
+    // Cents: a numeric or a text with more digits is rounded.
+    return fractions.includes(source.name) || textLike(source);
+  }
+  if (oidTypes.includes(target.name)) {
+    // `integer` and `smallint` into an object identifier wrap a negative number around.
+    return integers.slice(0, 2).includes(source.name);
   }
   // `jsonb` drops duplicate keys and normalizes key order and whitespace.
   if (source.name === "json" && target.name === "jsonb") {

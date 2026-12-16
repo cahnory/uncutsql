@@ -1,5 +1,13 @@
 import type { Delete, Update } from "../data-statements.ts";
-import type { Expression, FunctionCall } from "../expression/types.ts";
+import type { JsonWrapper } from "../expression/json-clauses.ts";
+import type {
+  Expression,
+  FunctionCall,
+  JsonBehavior,
+  JsonFormat,
+  JsonPassing,
+  JsonValue,
+} from "../expression/types.ts";
 import type { Merge } from "../merge.ts";
 import type { Insert } from "../session-data.ts";
 import type { TypeName } from "../type-name.ts";
@@ -23,8 +31,20 @@ export interface ExpressionColumn {
   readonly label?: string;
 }
 
+/**
+ * `(expression).*`: the fields of a composite value, each a result column. The columns are the
+ * fields of the expression's type, which only typing knows.
+ */
+export interface FieldExpansion {
+  readonly _tag: "FieldExpansion";
+  readonly expression: Expression;
+}
+
 /** One result column of a SELECT core. */
 export type ResultColumn = AllColumns | ExpressionColumn;
+
+/** One result column of a `SELECT`: `RETURNING` has no field expansion. */
+export type SelectColumn = FieldExpansion | ResultColumn;
 
 /** `method (argument [, …]) [REPEATABLE (seed)]` after `TABLESAMPLE`; at least one argument. */
 export interface TableSample {
@@ -116,8 +136,135 @@ export interface TableFunction {
   readonly rowsFrom?: true;
 }
 
+/** `name FOR ORDINALITY`: a row number, `integer`. */
+export interface JsonTableOrdinalityColumn {
+  readonly _tag: "JsonTableOrdinalityColumn";
+  readonly name: string;
+}
+
+/**
+ * `name type [FORMAT JSON [ENCODING …]] [PATH 'path'] [wrapper WRAPPER] [KEEP | OMIT QUOTES]
+ * [behavior ON EMPTY] [behavior ON ERROR]`. The noise words `ARRAY` of a wrapper and
+ * `ON SCALAR STRING` of the quotes are not kept.
+ */
+export interface JsonTableValueColumn {
+  readonly _tag: "JsonTableValueColumn";
+  readonly format?: JsonFormat;
+  readonly name: string;
+  readonly onEmpty?: JsonBehavior;
+  readonly onError?: JsonBehavior;
+  readonly path?: string;
+  readonly quotes?: "KEEP" | "OMIT";
+  readonly type: TypeName;
+  readonly wrapper?: JsonWrapper;
+}
+
+/** `name type EXISTS [PATH 'path'] [behavior ON ERROR]`. */
+export interface JsonTableExistsColumn {
+  readonly _tag: "JsonTableExistsColumn";
+  readonly name: string;
+  readonly onError?: JsonBehavior;
+  readonly path?: string;
+  readonly type: TypeName;
+}
+
+/** `NESTED [PATH] 'path' [AS name] COLUMNS (…)`: its columns join the row of the parent. */
+export interface JsonTableNestedPath {
+  readonly _tag: "JsonTableNestedPath";
+  /** At least one column. */
+  readonly columns: readonly JsonTableColumn[];
+  readonly path: string;
+  readonly pathName?: string;
+}
+
+/** One entry of a `COLUMNS` clause. */
+export type JsonTableColumn =
+  | JsonTableExistsColumn
+  | JsonTableNestedPath
+  | JsonTableOrdinalityColumn
+  | JsonTableValueColumn;
+
+/**
+ * `[LATERAL] JSON_TABLE(context, path [AS name] [PASSING …] COLUMNS (…) [behavior ON ERROR])
+ * [[AS] alias [(column, …)]]`. The path is a string constant (checked when typed), and the
+ * table-level behavior is `ERROR` or `EMPTY ARRAY` (`EMPTY` alone is `EMPTY ARRAY`).
+ */
+export interface JsonTable {
+  readonly _tag: "JsonTable";
+  readonly alias?: string;
+  /** At least one name when present, and then `alias` is present. */
+  readonly columnAliases?: readonly string[];
+  /** At least one column. */
+  readonly columns: readonly JsonTableColumn[];
+  readonly context: JsonValue;
+  readonly lateral?: true;
+  readonly onError?: JsonBehavior;
+  readonly passing?: readonly JsonPassing[];
+  readonly path: Expression;
+  readonly pathName?: string;
+}
+
+/** `name FOR ORDINALITY`. */
+export interface XmlTableOrdinalityColumn {
+  readonly _tag: "XmlTableOrdinalityColumn";
+  readonly name: string;
+}
+
+/**
+ * An option of an `XMLTABLE` column, as written and in order. PostgreSQL refuses an option written
+ * twice, `NULL` with `NOT NULL`, and any `OPTION` (`name value`) when the table is typed.
+ */
+export type XmlTableOption =
+  | { readonly kind: "DEFAULT"; readonly value: Expression }
+  | { readonly kind: "NOT NULL" }
+  | { readonly kind: "NULL" }
+  | { readonly kind: "OPTION"; readonly name: string; readonly value: Expression }
+  | { readonly kind: "PATH"; readonly value: Expression };
+
+/** `name type [option …]`. */
+export interface XmlTableValueColumn {
+  readonly _tag: "XmlTableValueColumn";
+  readonly name: string;
+  /** At least one option when present. */
+  readonly options?: readonly XmlTableOption[];
+  readonly type: TypeName;
+}
+
+/** One entry of the `COLUMNS` clause of `XMLTABLE`. */
+export type XmlTableColumn = XmlTableOrdinalityColumn | XmlTableValueColumn;
+
+/** `uri AS name`, or `DEFAULT uri` (no `name`), of `XMLNAMESPACES`. */
+export interface XmlNamespace {
+  readonly name?: string;
+  readonly uri: Expression;
+}
+
+/**
+ * `[LATERAL] XMLTABLE([XMLNAMESPACES(…),] path PASSING value COLUMNS …) [[AS] alias [(column, …)]]`.
+ * The noise words `BY REF` and `BY VALUE` of `PASSING` are not kept.
+ */
+export interface XmlTable {
+  readonly _tag: "XmlTable";
+  readonly alias?: string;
+  /** At least one name when present, and then `alias` is present. */
+  readonly columnAliases?: readonly string[];
+  /** At least one column. */
+  readonly columns: readonly XmlTableColumn[];
+  readonly lateral?: true;
+  /** At least one namespace when present. */
+  readonly namespaces?: readonly XmlNamespace[];
+  readonly passing: Expression;
+  readonly path: Expression;
+}
+
 /** One item of a FROM list: a table, a derived table, a table function, or a chain of joins. */
-export type TableExpression = DerivedTable | Join | TableFunction | TableReference;
+export type TableExpression =
+  | DerivedTable
+  | Join
+  | JsonTable
+  | TableFunction
+  | TableReference
+  | XmlTable;
 
 /** `item, item [, …]`: at least two items. */
 export interface FromList {
@@ -193,7 +340,7 @@ export interface IntoClause {
  */
 export interface SelectCore {
   readonly _tag: "SelectCore";
-  readonly columns: readonly ResultColumn[];
+  readonly columns: readonly SelectColumn[];
   readonly distinct: boolean;
   /** At least one expression when present, and then `distinct` is true. */
   readonly distinctOn?: readonly Expression[];

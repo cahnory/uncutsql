@@ -10,6 +10,12 @@ import type { AlterSequence } from "./alter-sequence.ts";
 import { startsMoveAll } from "./alter-table.ts";
 import type { AlterTable, AlterTableMoveAll } from "./alter-table.ts";
 import type { CommentOn } from "./comment.ts";
+import type {
+  AlterCollation,
+  CreateCollationStatement,
+  DropCollation,
+} from "./create-collation.ts";
+import type { AlterDomain, CreateDomain, DropDomain } from "./create-domain.ts";
 import type { AlterExtensionUpdate, CreateExtension } from "./create-extension.ts";
 import type { CreateFunction } from "./create-function.ts";
 import { rejectedCreateForms } from "./create-function.ts";
@@ -19,7 +25,7 @@ import type { CreateSequence } from "./create-sequence.ts";
 import type { CreateTable, CreateTableAs, CreateTemporaryTable } from "./create-table/types.ts";
 import { rejectAlterTrigger } from "./create-trigger.ts";
 import type { CreateTrigger } from "./create-trigger.ts";
-import type { AlterType, CreateEnumType } from "./create-type.ts";
+import type { AlterType, CreateType } from "./create-type.ts";
 import { createViewModifiers } from "./create-view.ts";
 import type { CreateView } from "./create-view.ts";
 import { doRefusal } from "./data-statements.ts";
@@ -48,6 +54,8 @@ import type {
   Commit,
   Insert,
   LockTable,
+  Preparable,
+  Prepare,
   QueryStatement,
   SequencePositionCopy,
 } from "./session-data.ts";
@@ -76,6 +84,8 @@ class UnsupportedStatementError extends ParseError {
 
 /** A schema statement. */
 export type Statement =
+  | AlterCollation
+  | AlterDomain
   | AlterExtensionUpdate
   | AlterIndexStatement
   | AlterSequence
@@ -85,7 +95,11 @@ export type Statement =
   | Begin
   | CommentOn
   | Commit
-  | CreateEnumType
+  | CreateType
+  | CreateCollationStatement
+  | CreateDomain
+  | DropCollation
+  | DropDomain
   | CreateExtension
   | CreateFunction
   | CreateIndex
@@ -113,6 +127,7 @@ export type Statement =
   | Insert
   | LockTable
   | Merge
+  | Prepare
   | QueryStatement
   | SequencePositionCopy
   | Truncate
@@ -130,6 +145,10 @@ export interface StatementMember<A extends { readonly _tag: string }> {
 
 /** The PostgreSQL statement kinds, under the key word that follows `CREATE`. */
 export interface PostgresqlStatementMembers {
+  /** Under `ALTER_COLLATION`, the key of the statements read after `ALTER COLLATION`. */
+  readonly ALTER_COLLATION: StatementMember<AlterCollation>;
+  /** Under `ALTER_DOMAIN`, the key of the statements read after `ALTER DOMAIN`. */
+  readonly ALTER_DOMAIN: StatementMember<AlterDomain>;
   /** Under `ALTER_EXTENSION`, the key of the statements read after `ALTER EXTENSION`. */
   readonly ALTER_EXTENSION: StatementMember<AlterExtensionUpdate>;
   /** Under `ALTER_INDEX`, the key of the statements read after `ALTER INDEX`. */
@@ -140,6 +159,8 @@ export interface PostgresqlStatementMembers {
   readonly ALTER_TABLE: StatementMember<AlterTable | AlterTableMoveAll>;
   /** Under `ALTER_TYPE`, the key of the statements read after `ALTER TYPE`. */
   readonly ALTER_TYPE: StatementMember<AlterType>;
+  /** Under `COLLATION`, the key of the statements read after `CREATE COLLATION`. */
+  readonly COLLATION: StatementMember<CreateCollationStatement>;
   /** Under `COMMENT_ON`, the key of the statements that start with `COMMENT`. */
   readonly COMMENT_ON: StatementMember<CommentOn>;
   /** Under `DECLARE_EXTENSION`, the key of the statements read after `DECLARE EXTERNAL EXTENSION`. */
@@ -150,6 +171,12 @@ export interface PostgresqlStatementMembers {
   readonly DECLARE_TABLE: StatementMember<DeclareExternalTable>;
   /** Under `DECLARE_TYPE`, the key of the statements read after `DECLARE EXTERNAL TYPE`. */
   readonly DECLARE_TYPE: StatementMember<DeclareExternalType>;
+  /** Under `DOMAIN`, the key of the statements read after `CREATE DOMAIN`. */
+  readonly DOMAIN: StatementMember<CreateDomain>;
+  /** Under `DROP_COLLATION`, the key of the statements read after `DROP COLLATION`. */
+  readonly DROP_COLLATION: StatementMember<DropCollation>;
+  /** Under `DROP_DOMAIN`, the key of the statements read after `DROP DOMAIN`. */
+  readonly DROP_DOMAIN: StatementMember<DropDomain>;
   /** Under `DROP_EXTENSION`, the key of the statements read after `DROP EXTENSION`. */
   readonly DROP_EXTENSION: StatementMember<DropExtension>;
   /** Under `DROP_FUNCTION`, the key of the statements read after `DROP FUNCTION`. */
@@ -179,6 +206,7 @@ export interface PostgresqlStatementMembers {
   readonly STATEMENT_INSERT: StatementMember<Insert>;
   readonly STATEMENT_LOCK: StatementMember<LockTable>;
   readonly STATEMENT_MERGE: StatementMember<Merge>;
+  readonly STATEMENT_PREPARE: StatementMember<Prepare>;
   /**
    * Queries, also read under the leading words `VALUES`, `TABLE`, `WITH` and `(`, and the identity
    * position copy.
@@ -189,7 +217,7 @@ export interface PostgresqlStatementMembers {
   /** `CREATE TABLE`, `CREATE TEMPORARY TABLE` and `CREATE TABLE … AS`. */
   readonly TABLE: StatementMember<CreateTable | CreateTableAs | CreateTemporaryTable>;
   readonly TRIGGER: StatementMember<CreateTrigger>;
-  readonly TYPE: StatementMember<CreateEnumType>;
+  readonly TYPE: StatementMember<CreateType>;
   readonly VIEW: StatementMember<CreateView>;
 }
 
@@ -277,8 +305,49 @@ const selectRule = (
   });
 };
 
+/**
+ * The statement of PostgreSQL's `PreparableStmt`: a query or a data statement, read from the word
+ * that starts it (after a `WITH` clause, from the word that follows it).
+ */
+export const preparableRule = (codecs: {
+  readonly delete: Codec<Delete>;
+  readonly insert: Codec<Insert>;
+  readonly merge: Codec<Merge>;
+  readonly queryStatement: Codec<QueryStatement>;
+  readonly update: Codec<Update>;
+  readonly withClause: Codec<WithClause>;
+}): Codec<Preparable> => {
+  // Each write codec reads and writes its own statement kind: the tag of a value picks it.
+  const writes = {
+    delete: codecs.delete,
+    insert: codecs.insert,
+    merge: codecs.merge,
+    update: codecs.update,
+  } as unknown as Readonly<Record<string, Codec<Preparable>>>;
+  return make<Preparable>({
+    decode: (cursor) =>
+      Effect.gen(function* () {
+        const start = (yield* trivia.decode(cursor)).next;
+        const first = word(start)?.word;
+        const after =
+          first === "with"
+            ? word((yield* trivia.decode((yield* codecs.withClause.decode(start)).next)).next)?.word
+            : first;
+        const write =
+          after !== undefined && Object.hasOwn(writes, after) ? writes[after] : undefined;
+        return yield* (write ?? codecs.queryStatement).decode(start);
+      }),
+    encode: (value) =>
+      value._tag === "QueryStatement"
+        ? codecs.queryStatement.encode(value)
+        : writes[value._tag.toLowerCase()]!.encode(value),
+  });
+};
+
 /** Builds the statement kinds of the subset. Keys are tried in record order. */
 export const postgresqlStatementMembers = (codecs: {
+  readonly alterCollation: Codec<AlterCollation>;
+  readonly alterDomain: Codec<AlterDomain>;
   readonly alterExtension: Codec<AlterExtensionUpdate>;
   readonly alterIndex: Codec<AlterIndexStatement>;
   readonly alterSequence: Codec<AlterSequence>;
@@ -288,7 +357,8 @@ export const postgresqlStatementMembers = (codecs: {
   readonly begin: Codec<Begin>;
   readonly commentOn: Codec<CommentOn>;
   readonly commit: Codec<Commit>;
-  readonly createEnumType: Codec<CreateEnumType>;
+  readonly createCollation: Codec<CreateCollationStatement>;
+  readonly createDomain: Codec<CreateDomain>;
   readonly createExtension: Codec<CreateExtension>;
   readonly createFunction: Codec<CreateFunction>;
   readonly createIndex: Codec<CreateIndex>;
@@ -298,12 +368,15 @@ export const postgresqlStatementMembers = (codecs: {
   readonly createTableAs: Codec<CreateTableAs>;
   readonly createTemporaryTable: Codec<CreateTemporaryTable>;
   readonly createTrigger: Codec<CreateTrigger>;
+  readonly createType: Codec<CreateType>;
   readonly createView: Codec<CreateView>;
   readonly declareExternalExtension: Codec<DeclareExternalExtension>;
   readonly declareExternalFunction: Codec<DeclareExternalFunction>;
   readonly declareExternalTable: Codec<DeclareExternalTable>;
   readonly declareExternalType: Codec<DeclareExternalType>;
   readonly deleteStatement: Codec<Delete>;
+  readonly dropCollation: Codec<DropCollation>;
+  readonly dropDomain: Codec<DropDomain>;
   readonly dropExtension: Codec<DropExtension>;
   readonly dropFunction: Codec<DropFunction>;
   readonly dropIndex: Codec<DropIndex>;
@@ -316,12 +389,40 @@ export const postgresqlStatementMembers = (codecs: {
   readonly insert: Codec<Insert>;
   readonly lockTable: Codec<LockTable>;
   readonly merge: Codec<Merge>;
+  readonly prepare: Codec<Prepare>;
   readonly queryStatement: Codec<QueryStatement>;
   readonly sequencePositionCopy: Codec<SequencePositionCopy>;
   readonly truncate: Codec<Truncate>;
   readonly update: Codec<Update>;
   readonly withClause: Codec<WithClause>;
 }): PostgresqlStatementMembers => ({
+  ALTER_COLLATION: {
+    codec: codecs.alterCollation,
+    modifiers: [],
+    tags: {
+      AlterCollationOwner: true,
+      AlterCollationRefreshVersion: true,
+      AlterCollationRename: true,
+      AlterCollationSetSchema: true,
+    },
+  },
+  ALTER_DOMAIN: {
+    codec: codecs.alterDomain,
+    modifiers: [],
+    tags: {
+      AlterDomainAddConstraint: true,
+      AlterDomainDropConstraint: true,
+      AlterDomainDropDefault: true,
+      AlterDomainDropNotNull: true,
+      AlterDomainOwner: true,
+      AlterDomainRename: true,
+      AlterDomainRenameConstraint: true,
+      AlterDomainSetDefault: true,
+      AlterDomainSetNotNull: true,
+      AlterDomainSetSchema: true,
+      AlterDomainValidateConstraint: true,
+    },
+  },
   ALTER_EXTENSION: {
     codec: codecs.alterExtension,
     modifiers: [],
@@ -357,7 +458,21 @@ export const postgresqlStatementMembers = (codecs: {
   ALTER_TYPE: {
     codec: codecs.alterType,
     modifiers: [],
-    tags: { AlterTypeAddValue: true, AlterTypeRename: true, AlterTypeRenameValue: true },
+    tags: {
+      AlterTypeAddValue: true,
+      AlterTypeAttributes: true,
+      AlterTypeOwner: true,
+      AlterTypeRename: true,
+      AlterTypeRenameAttribute: true,
+      AlterTypeRenameValue: true,
+      AlterTypeSet: true,
+      AlterTypeSetSchema: true,
+    },
+  },
+  COLLATION: {
+    codec: codecs.createCollation,
+    modifiers: [],
+    tags: { CreateCollation: true, CreateCollationFrom: true },
   },
   COMMENT_ON: { codec: codecs.commentOn, modifiers: [], tags: { CommentOn: true } },
   DECLARE_EXTENSION: {
@@ -380,6 +495,9 @@ export const postgresqlStatementMembers = (codecs: {
     modifiers: [],
     tags: { DeclareExternalType: true },
   },
+  DOMAIN: { codec: codecs.createDomain, modifiers: [], tags: { CreateDomain: true } },
+  DROP_COLLATION: { codec: codecs.dropCollation, modifiers: [], tags: { DropCollation: true } },
+  DROP_DOMAIN: { codec: codecs.dropDomain, modifiers: [], tags: { DropDomain: true } },
   DROP_EXTENSION: { codec: codecs.dropExtension, modifiers: [], tags: { DropExtension: true } },
   DROP_FUNCTION: { codec: codecs.dropFunction, modifiers: [], tags: { DropFunction: true } },
   DROP_INDEX: { codec: codecs.dropIndex, modifiers: [], tags: { DropIndex: true } },
@@ -409,6 +527,7 @@ export const postgresqlStatementMembers = (codecs: {
   STATEMENT_INSERT: { codec: codecs.insert, modifiers: [], tags: { Insert: true } },
   STATEMENT_LOCK: { codec: codecs.lockTable, modifiers: [], tags: { LockTable: true } },
   STATEMENT_MERGE: { codec: codecs.merge, modifiers: [], tags: { Merge: true } },
+  STATEMENT_PREPARE: { codec: codecs.prepare, modifiers: [], tags: { Prepare: true } },
   STATEMENT_SELECT: {
     codec: selectRule(codecs.sequencePositionCopy, codecs.queryStatement, codecs.withClause, {
       delete: codecs.deleteStatement,
@@ -431,7 +550,17 @@ export const postgresqlStatementMembers = (codecs: {
     modifiers: ["constraint", "or", "replace"],
     tags: { CreateTrigger: true },
   },
-  TYPE: { codec: codecs.createEnumType, modifiers: [], tags: { CreateEnumType: true } },
+  TYPE: {
+    codec: codecs.createType,
+    modifiers: [],
+    tags: {
+      CreateBaseType: true,
+      CreateCompositeType: true,
+      CreateEnumType: true,
+      CreateRangeType: true,
+      CreateShellType: true,
+    },
+  },
   VIEW: {
     codec: codecs.createView,
     // Rejected by the CREATE VIEW codec with a message naming them.

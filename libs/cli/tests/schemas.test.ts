@@ -195,6 +195,49 @@ test("decisions schema validates enum and value questions", () => {
   assert.equal(validate(answered({ action: "drop" }, { column: "a" })), false);
 });
 
+test("decisions schema validates type and attribute questions", () => {
+  const validate = compile("decisions");
+  const type = { name: "pt", schema: "public" };
+  const document = (...decisions: object[]) => ({
+    after: { tables: [] },
+    before: { tables: [] },
+    decisions: decisions.map((item) => ({
+      candidates: ["vec"],
+      id: "id",
+      question: "Drop it, or rename it?",
+      resolution: { action: "pending" },
+      type,
+      ...item,
+    })),
+    kind: "generate",
+    version: 1,
+  });
+  // A removed type and a removed attribute: drop or rename, never migrate or drop_if_empty.
+  for (const extra of [{}, { attribute: "label" }]) {
+    assert.equal(validate(document(extra)), true, JSON.stringify(validate.errors));
+    for (const resolution of [{ action: "drop" }, { action: "rename", target: "vec" }]) {
+      assert.equal(validate(document({ ...extra, resolution })), true);
+    }
+    for (const resolution of [
+      { action: "migrate" },
+      { action: "drop_if_empty" },
+      { action: "rename" },
+    ]) {
+      assert.equal(validate(document({ ...extra, resolution })), false);
+    }
+    assert.equal(validate(document({ ...extra, table: { name: "t" } })), false);
+    assert.equal(validate(document({ ...extra, column: "c" })), false);
+    assert.equal(validate(document({ ...extra, enum: type })), false);
+  }
+  // The type itself is asked only with a rename to choose; an attribute names its type.
+  assert.equal(validate(document({ candidates: [] })), false);
+  assert.equal(validate(document({ attribute: "label", candidates: [] })), true);
+  assert.equal(validate(document({ type: undefined })), false);
+  // Entries without a type keep their shape.
+  assert.equal(validate(document({ table: type, type: undefined })), true);
+  assert.equal(validate(document({ attribute: "a", table: type, type: undefined })), false);
+});
+
 test("decisions schema enforces type-change kind and resolution pairs", () => {
   const validate = compile("decisions");
   const item = { column: "c", id: "change", question: "Convert t.c?", table: { name: "t" } };

@@ -53,12 +53,23 @@ test("dollar-quoted bodies keep their tag and raw text", () => {
 test("a body token follows its own quoting rules", () => {
   assert.deepEqual(bodyOf("'it''s'"), { quoting: "standard", text: "it''s" });
   assert.deepEqual(bodyOf("E'a\\'b\\\\'"), { quoting: "escape", text: "a\\'b\\\\" });
-  assert.match(bodyFailure("$1"), /positional parameters/);
+  assert.match(bodyFailure("$1"), /\$tag\$/);
   assert.match(bodyFailure("$a"), /\$tag\$/);
-  assert.match(bodyFailure("$1a$ x $1a$"), /positional parameters/);
+  assert.match(bodyFailure("$1a$ x $1a$"), /\$tag\$/);
   assert.match(bodyFailure("$a$ x $b$"), /closing \$a\$/);
   assert.match(bodyFailure("'open"), /closing '/);
   assert.match(bodyFailure("x"), /function body/);
+});
+
+test("joined constants and Unicode strings are bodies of their value", () => {
+  assert.deepEqual(bodyOf("'SELECT '\n' 1'"), { quoting: "standard", text: "SELECT  1" });
+  assert.deepEqual(bodyOf("E'a\\n'\n'it''s'"), { quoting: "standard", text: "a\nit''s" });
+  assert.deepEqual(bodyOf("U&'a\\0027b'"), { quoting: "standard", text: "a''b" });
+  assert.deepEqual(bodyOf("'a' 'b'".slice(0, 3)), { quoting: "standard", text: "a" });
+  assert.match(
+    format("CREATE FUNCTION f() RETURNS INTEGER LANGUAGE sql AS 'SELECT '\n'1'"),
+    /AS 'SELECT 1'/,
+  );
 });
 
 test("an unterminated dollar quote is a committed error at its opening", () => {
@@ -69,17 +80,16 @@ test("an unterminated dollar quote is a committed error at its opening", () => {
   assert.equal(error.offset, 2);
 });
 
-test("dollar quotes outside function bodies keep the named rejection", () => {
-  for (const sql of [
-    "CREATE TABLE t (a text DEFAULT $$x$$)",
-    "CREATE VIEW v AS SELECT $$x$$",
-    "CREATE FUNCTION f() RETURNS int LANGUAGE sql SET search_path TO $x$ AS $y$",
-  ]) {
-    assert.match(
-      failure(sql),
-      /dollar-quoted strings outside function bodies are not supported yet/,
-    );
-  }
+test("dollar-quoted strings read in every string position", () => {
+  assert.equal(
+    format("CREATE TABLE t (a text DEFAULT $$x$$)"),
+    "CREATE TABLE t (\n  a TEXT DEFAULT 'x'\n);",
+  );
+  assert.equal(format("CREATE VIEW v AS SELECT $q$it's$q$"), "CREATE VIEW v AS SELECT 'it''s';");
+  assert.match(
+    failure("CREATE FUNCTION f() RETURNS int LANGUAGE sql SET search_path TO $x$ AS $y$"),
+    /closing \$x\$/,
+  );
 });
 
 test("a$b stays one identifier", () => {
@@ -253,15 +263,17 @@ test("excluded forms are rejected by name as not supported yet", () => {
   const cases: readonly (readonly [string, RegExp])[] = [
     [`${sql(") RETURNS int LANGUAGE c AS $$x$$")}`, /LANGUAGE c is not supported yet/],
     [`${sql(") RETURNS int LANGUAGE plpython3u AS $$x$$")}`, /plpython3u/],
-    [sql(`VARIADIC a integer[]) RETURNS int ${tail}`), /VARIADIC arguments is not supported yet/],
     [sql(`IN VARIADIC a integer[]) RETURNS int ${tail}`), /VARIADIC/],
     [sql(`a anyelement) RETURNS int ${tail}`), /pseudo-type anyelement is not supported yet/],
     [sql(`a anyarray) RETURNS int ${tail}`), /anyarray/],
     [sql(`) RETURNS anyelement ${tail}`), /anyelement/],
     [sql(`) RETURNS event_trigger ${tail}`), /event_trigger/],
     [sql(`a record) RETURNS int ${tail}`), /record as an argument type is not supported yet/],
-    [sql(`a t%ROWTYPE) RETURNS int ${tail}`), /%TYPE and %ROWTYPE are not supported yet/],
-    [sql(`) RETURNS s.t.c%TYPE ${tail}`), /three-part type name is not supported yet/],
+    [sql(`a t%ROWTYPE) RETURNS int ${tail}`), /table.column before %TYPE/],
+    [sql(`) RETURNS c%TYPE ${tail}`), /table.column before %TYPE/],
+    [sql(`) RETURNS d.s.t.c%TYPE ${tail}`), /cross-database references are not implemented/],
+    [sql(`) RETURNS e.d.s.t.c%TYPE ${tail}`), /too many dotted names/],
+    [sql(`a t.c%TYPE[]) RETURNS int ${tail}`), /Expected , or \)|Expected/],
     [sql(`) RETURNS select ${tail}`), /Expected type name/],
     [sql(`) RETURNS int WINDOW ${tail}`), /WINDOW is not supported yet/],
     [sql(`) RETURNS int LEAKPROOF ${tail}`), /LEAKPROOF is not supported yet/],
@@ -284,7 +296,11 @@ test("excluded forms are rejected by name as not supported yet", () => {
       sql(`) RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT 1; END`),
       /BEGIN ATOMIC bodies is not supported yet/,
     ],
-    [sql(`) RETURNS int LANGUAGE sql RETURN 1`), /RETURN expression bodies is not supported yet/],
+    [
+      sql(`) RETURNS int LANGUAGE plpgsql RETURN 1`),
+      /inline SQL function body only valid for language SQL/,
+    ],
+    [sql(`) RETURNS int LANGUAGE sql AS 'x' RETURN 1`), /duplicate function body specified/],
     [sql(`) RETURNS int LANGUAGE c AS 'obj', 'sym'`), /LANGUAGE c/],
     [sql(`) RETURNS int LANGUAGE sql AS 'obj', 'sym'`), /link_symbol' is not supported yet/],
     ["CREATE PROCEDURE p() LANGUAGE sql AS $$x$$", /CREATE PROCEDURE is not supported yet/],

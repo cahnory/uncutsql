@@ -9,11 +9,13 @@ import {
   closeParen,
   comma,
   decodeAttributes,
+  decodeCollationRef,
   decodeColumnSetting,
   decodeDeferrability,
   decodeIdentityOption,
   decodeQualifiedName,
   decodeRelationExpr,
+  encodeCollationRef,
   encodeColumnSetting,
   encodeDeferrability,
   encodeEnforcement,
@@ -34,7 +36,7 @@ import {
   unsupported,
   wrapNodes,
 } from "./create-table/clauses.ts";
-import type { QualifiedName, Reader } from "./create-table/clauses.ts";
+import type { CollationRef, QualifiedName, Reader } from "./create-table/clauses.ts";
 import { storageClauseCodecs } from "./create-table/storage-clauses.ts";
 import type {
   ColumnDefinition,
@@ -101,6 +103,7 @@ export interface AlterTableSetExpression extends AlterColumn {
 export interface AlterTableColumnType extends AlterColumn {
   readonly _tag: "AlterColumnType";
   readonly collation?: string;
+  readonly collationSchema?: string;
   readonly type: TypeName;
   readonly using?: Expression;
 }
@@ -498,7 +501,7 @@ const words = {
 const ownerKeywords = ownerWords.map((word) => [word, keyword(word)] as const);
 
 /** `role_spec`: `CURRENT_ROLE`, `CURRENT_USER`, `SESSION_USER` or a role name. */
-const roleSpec = (names: PostgresNames, state: Reader) =>
+export const roleSpec = (names: PostgresNames, state: Reader) =>
   Effect.gen(function* () {
     for (const [word, codec] of ownerKeywords) {
       if ((yield* take(state, codec)) !== undefined) {
@@ -508,7 +511,7 @@ const roleSpec = (names: PostgresNames, state: Reader) =>
     return yield* need(state, names.columnId);
   });
 
-const encodeRole = (names: PostgresNames, role: string) =>
+export const encodeRole = (names: PostgresNames, role: string) =>
   isOwnerWord(role) ? Effect.succeed(role) : names.columnId.encode(role);
 
 /** Words that start a table constraint after `ADD`; the corpus classifier reads the same list. */
@@ -910,7 +913,7 @@ export const alterTableRule = ({
           const collation =
             (yield* take(state, words.collate)) === undefined
               ? undefined
-              : yield* need(state, names.columnId);
+              : yield* decodeCollationRef(names, state);
           const using =
             (yield* take(state, words.using)) === undefined
               ? undefined
@@ -919,7 +922,7 @@ export const alterTableRule = ({
             _tag: tag,
             ...base,
             type,
-            ...(collation === undefined ? {} : { collation }),
+            ...collation,
             ...(using === undefined ? {} : { using }),
           };
         }
@@ -1186,7 +1189,7 @@ export const alterTableRule = ({
         case "AlterColumnType": {
           const parts = [`${head} TYPE ${yield* typeName.encode(action.type)}`];
           if (action.collation !== undefined) {
-            parts.push(`COLLATE ${yield* names.columnId.encode(action.collation)}`);
+            parts.push(`COLLATE ${yield* encodeCollationRef(names, action as CollationRef)}`);
           }
           if (action.using !== undefined) {
             parts.push(`USING ${yield* usingExpression.encode(action.using)}`);

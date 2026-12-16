@@ -312,6 +312,37 @@ test("range, multirange and tsvector values are text of any content under their 
   assert.equal(pair("uuid", "tsvector"), "MayNotFit");
 });
 
+test("a typed constant is a Literal; it carries a domain only for a checked type", () => {
+  const typed = (type: string, written: string) => {
+    const extension = type === "citext" ? "CREATE EXTENSION citext; " : "";
+    const statement = lastFlow(
+      `${extension}CREATE TABLE u (v ${type}); UPDATE u SET v = ${written};`,
+    );
+    const { value } = statement.assignments[0]!;
+    return value._tag === "Literal"
+      ? [value.domain, verdict(statement, "v")]
+      : [value._tag, verdict(statement, "v")];
+  };
+  // A checked domain keeps the rule: valid input that prints back equal.
+  assert.deepEqual(typed("uuid", "uuid 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11'"), [
+    { class: "postgresql:uuid", kind: "text", values: ["a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"] },
+    "Fits",
+  ]);
+  // Input that does not print back equal is a conversion, which does not fit.
+  assert.equal(typed("uuid", "uuid 'A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11'")[0], "Convert");
+  // A type whose input the dialect does not check (an extension type): a Literal without domain,
+  // so no fit is proven from it (its own column holds anything).
+  assert.equal(typed("citext", "citext 'A'")[0], undefined);
+  // Bit strings and intervals have a label, not a value domain: the text is converted, never a
+  // proven Literal.
+  for (const [type, written] of [
+    ["bit varying", "bit varying '101'"],
+    ["interval day", "interval '1' day"],
+  ] as const) {
+    assert.equal(typed(type, written)[0], "Convert", written);
+  }
+});
+
 test("time, timestamp and uuid literals state their class and digits", () => {
   const literal = (type: string, written: string) => {
     const statement = lastFlow(`CREATE TABLE u (v ${type}); UPDATE u SET v = '${written}';`);
@@ -515,4 +546,48 @@ test("a NOT VALID NOT NULL is not assumed of existing rows but checks new ones (
     ["never", false],
   );
   assert.deepEqual(nullable(""), ["maybe", true]);
+});
+
+test("a domain CHECK is a fit check on literals, and an opaque value may not fit (ADR 0057 7.3)", () => {
+  const setup = `CREATE DOMAIN pos AS integer CHECK (VALUE > 0);
+    CREATE DOMAIN code AS text CHECK (VALUE = 'a' OR VALUE = 'b');
+    CREATE DOMAIN odd AS integer CHECK (VALUE % 2 = 1);
+    CREATE DOMAIN req AS integer NOT NULL;
+    CREATE DOMAIN big AS pos CHECK (VALUE < 100);
+    CREATE TABLE d (id integer, p pos, c code, o odd, r req, b big, n integer, p2 pos[]);\n`;
+  const into = (column: string, value: string) =>
+    verdict(lastFlow(`${setup}UPDATE d SET ${column} = ${value};`), column);
+  assert.equal(into("p", "-1"), "NeverFits");
+  assert.equal(into("p", "0"), "NeverFits");
+  assert.equal(into("p", "5"), "Fits");
+  assert.equal(into("p", "n"), "MayNotFit");
+  assert.equal(into("p", "NULL"), "Fits");
+  assert.equal(into("c", "'a'"), "Fits");
+  assert.equal(into("c", "'z'"), "NeverFits");
+  assert.equal(into("c", "'a' || 'b'"), "MayNotFit");
+  // A constraint that is not lowered is never proven, and never refuses.
+  assert.equal(into("o", "3"), "MayNotFit");
+  assert.equal(into("o", "4"), "MayNotFit");
+  // The checks of a domain over a domain add up.
+  assert.equal(into("b", "150"), "NeverFits");
+  assert.equal(into("b", "-1"), "NeverFits");
+  assert.equal(into("b", "50"), "Fits");
+  // NOT NULL refuses NULL on targets only.
+  assert.equal(into("r", "NULL"), "NeverFits");
+  assert.equal(into("r", "n"), "MayNotFit");
+  assert.equal(into("r", "1"), "Fits");
+  // A column of a plain type and an array of a domain are not checked.
+  assert.equal(into("n", "-1"), "Fits");
+  assert.equal(into("p2", "'{-1}'"), "Fits");
+  const read = lastFlow(`${setup}UPDATE d SET n = r;`).domains!.reads;
+  assert.equal(read[0]!.holds.null, "maybe");
+});
+
+test("a NOT VALID domain CHECK still checks new values", () => {
+  const setup = `CREATE DOMAIN pos AS integer; CREATE TABLE d (p pos);
+    ALTER DOMAIN pos ADD CHECK (VALUE > 0) NOT VALID;\n`;
+  assert.equal(verdict(lastFlow(`${setup}UPDATE d SET p = -1;`), "p"), "NeverFits");
+  assert.equal(verdict(lastFlow(`${setup}UPDATE d SET p = 1;`), "p"), "Fits");
+  const read = lastFlow(`${setup}UPDATE d SET p = p;`).domains!.reads[0]!;
+  assert.equal(read.holds.values === "anything" || read.holds.null === "maybe", true);
 });

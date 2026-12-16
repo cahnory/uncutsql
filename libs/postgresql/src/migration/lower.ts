@@ -15,6 +15,7 @@ import type {
   DatabaseSequence,
   DatabaseTable,
   DatabaseTrigger,
+  DatabaseType,
   DatabaseView,
   MigrationProcedure,
   SchemaDiffError,
@@ -30,6 +31,7 @@ import type { Expression } from "../codecs/expression/types.ts";
 import type { TypeName } from "../codecs/type-name.ts";
 import { fromDatabaseSchema } from "../database.ts";
 import { indexUsesColumn, keyUsesColumn, plainIndexProperties } from "../model/alter-index.ts";
+import { ownerKey } from "../model/alter-types.ts";
 import {
   collateKind,
   columnConstraintSyntax,
@@ -39,6 +41,8 @@ import {
 } from "../model/constraints.ts";
 import { dataTypeLabel, fromDataType, isEnumDataType } from "../model/data-type.ts";
 import type { DataType } from "../model/data-type.ts";
+import { dependencyOrder, referencedTypes } from "../model/domains.ts";
+import type { CreationGroup } from "../model/domains.ts";
 import { enumTypeSyntax, orderEnums } from "../model/enums.ts";
 import { extensionByName } from "../model/extensions/catalog.ts";
 import { orderExtensions } from "../model/extensions/declarations.ts";
@@ -48,6 +52,7 @@ import {
   argumentsOf,
   functionSyntax,
   isProperties,
+  lateFunctionKeys,
   orderFunctions,
   replaceableInPlace,
   typeSyntax,
@@ -86,6 +91,8 @@ import {
   triggerStatements,
   withoutUnreproducibleStates,
 } from "../model/triggers.ts";
+import { ofTypeOf } from "../model/typed-tables.ts";
+import { createTypeStatements, ownerOf } from "../model/types.ts";
 import { isMaterialized, rewriteReferences, viewSyntax } from "../model/views.ts";
 import {
   applyRenames,
@@ -94,7 +101,15 @@ import {
   sameDefinition,
   sameIndexDefinition,
 } from "./canonical.ts";
-import { castable, enumRetype, involvesExtensionType } from "./casts.ts";
+import {
+  castable,
+  enumRetype,
+  involvesExtensionType,
+  keepsEveryValue,
+  migrationCastable,
+  outsideClosedList,
+} from "./casts.ts";
+import { collationOperations } from "./collation-changes.ts";
 import { columnPropertyChanges } from "./column-properties.ts";
 import {
   columnSlot,
@@ -105,6 +120,7 @@ import {
 } from "./comments.ts";
 import { indexSteps, inTransaction, optedIn } from "./concurrent.ts";
 import type { AddedForeignKey, IndexCreate, IndexDrop } from "./concurrent.ts";
+import { domainOperations, placeDomains } from "./domain-changes.ts";
 import {
   bodyNames,
   carriedProcedures,
@@ -131,11 +147,14 @@ import {
   expressionColumns,
   identitySequenceNameOf,
   implicitSequenceCollisions,
+  label,
   namedConstraints,
   notNullName,
   primaryKeyColumns,
   primaryKeyName,
+  resolvedIdentity,
   resolvedTableKey,
+  schemaOf,
   sequencePersistenceProperty,
   tableConstraintNames,
   uniqueName,
@@ -164,6 +183,7 @@ import type {
 import { namedIndex, propertyChanges } from "./table-properties.ts";
 import { columnNumberWarnings, copyColumn, tailNames } from "./tail.ts";
 import { triggerStateOperations } from "./trigger-states.ts";
+import { typeAlterations, withoutTypedColumns } from "./type-alterations.ts";
 import { generatedReaders, typeChangeAction, typeConversion } from "./type-change.ts";
 
 /*
@@ -181,17 +201,6 @@ import { generatedReaders, typeChangeAction, typeConversion } from "./type-chang
 
 /** Names reserved for the history table and the drop guard (Decisions 4 and 5). */
 const reservedPrefix = "__uncutsql_";
-
-const schemaOf = (identity: TableIdentity): string => identity.schema ?? defaultNamespace;
-
-const qualified = (
-  identity: TableIdentity,
-): { readonly name: string; readonly schema: string } => ({
-  name: identity.name,
-  schema: schemaOf(identity),
-});
-
-const label = (identity: TableIdentity): string => `${schemaOf(identity)}.${identity.name}`;
 
 /**
  * The relations a view reads: every FROM table reference, always schema-qualified in a model. A
@@ -321,7 +330,7 @@ const reservedNames = (model: DatabaseSchema): readonly MigrationDiagnostic[] =>
     }
   }
   for (const table of model.tables) {
-    const identity = qualified(table.identity);
+    const identity = resolvedIdentity(table.identity);
     if (reserved(table.name)) {
       report(identity, "Table", table.name);
     }
@@ -338,12 +347,12 @@ const reservedNames = (model: DatabaseSchema): readonly MigrationDiagnostic[] =>
   }
   for (const view of model.views ?? []) {
     if (reserved(view.name)) {
-      report(qualified(view.identity), "View", view.name);
+      report(resolvedIdentity(view.identity), "View", view.name);
     }
   }
   for (const item of model.enums ?? []) {
     if (reserved(item.name)) {
-      report(qualified(item.identity), "Type", item.name);
+      report(resolvedIdentity(item.identity), "Type", item.name);
     }
   }
   return diagnostics;
@@ -381,7 +390,7 @@ const sequenceOwnerDiagnostics = (
     if (owner === undefined || skip.has(resolvedTableKey(sequence.identity))) {
       return [];
     }
-    const identity = qualified(sequence.identity);
+    const identity = resolvedIdentity(sequence.identity);
     const ownerLabel = `${label(owner.table)}.${owner.column}`;
     if (schemaOf(owner.table) !== identity.schema) {
       return [
@@ -546,7 +555,7 @@ const functionDiagnostics = (fn: DatabaseFunction): readonly MigrationDiagnostic
   return problems.map((problem) => ({
     code: "UnsupportedFunction" as const,
     message: `Function ${functionText(fn)} ${problem}`,
-    table: qualified(fn.identity),
+    table: resolvedIdentity(fn.identity),
   }));
 };
 
@@ -574,7 +583,7 @@ const functionSignature = (fn: DatabaseFunction): Effect.Effect<FunctionSignatur
       }
       types.push(type.success);
     }
-    return { identity: qualified(fn.identity), types };
+    return { identity: resolvedIdentity(fn.identity), types };
   });
 
 /**
@@ -640,7 +649,7 @@ const labelChanges = ({
   readonly diagnostics: readonly MigrationDiagnostic[];
   readonly renames: readonly MigrationOperation[];
 } => {
-  const identity = qualified(after.identity);
+  const identity = resolvedIdentity(after.identity);
   const targets = new Map(values.map((value) => [value.before, value.after]));
   /** The before labels, as they are once renamed. */
   const mapped = before.values.map((value) => targets.get(value) ?? value);
@@ -652,7 +661,7 @@ const labelChanges = ({
       ? undefined
       : "UnsupportedEnumValueOrder";
   if (code !== undefined) {
-    const old = qualified(before.identity);
+    const old = resolvedIdentity(before.identity);
     return {
       adds: [],
       diagnostics: [
@@ -728,34 +737,160 @@ const enumOperations = (
   const alterations = ordered.filter((item) => !isRebuilt(item));
   const rebuilds = ordered.filter(isRebuilt);
   const changes = alterations.map(labelChanges);
-  const create = (item: DatabaseEnum): MigrationOperation => ({
-    _tag: "CreateType",
-    definition: { _tag: "CreateEnumType", labels: item.values, ...qualified(item.identity) },
-  });
+  /** `ALTER TYPE … OWNER TO` for the owner an enum records, or none. */
+  const owner = (item: DatabaseEnum, role: unknown): readonly MigrationOperation[] =>
+    typeof role === "string"
+      ? [
+          {
+            _tag: "OwnType",
+            definition: { _tag: "AlterTypeOwner", role, ...resolvedIdentity(item.identity) },
+          },
+        ]
+      : [];
+  const create = (item: DatabaseEnum): readonly MigrationOperation[] => [
+    {
+      _tag: "CreateType",
+      definition: {
+        _tag: "CreateEnumType",
+        labels: item.values,
+        ...resolvedIdentity(item.identity),
+      },
+    },
+    ...owner(item, item.options?.[ownerKey]),
+  ];
+  /** A changed owner; an owner removed from the model is the running role again. */
+  const reowned = ({ after, before }: EnumAlteration) =>
+    schemaValueEqual(before.options?.[ownerKey] ?? null, after.options?.[ownerKey] ?? null)
+      ? []
+      : owner(after, after.options?.[ownerKey] ?? "CURRENT_USER");
   return {
     diagnostics: changes.flatMap((change) => change.diagnostics),
-    drop: orderEnums(dropped).map((item) => ({ _tag: "DropType", type: qualified(item.identity) })),
+    drop: orderEnums(dropped).map((item) => ({
+      _tag: "DropType",
+      type: resolvedIdentity(item.identity),
+    })),
     dropRebuilt: rebuilds.map(({ before }) => {
-      const type = qualified(before.identity);
+      const type = resolvedIdentity(before.identity);
       return { _tag: "DropType", type: { ...type, name: temporaryName(type.name) } };
     }),
     ensure: [
       ...alterations.flatMap(({ after, before }): MigrationOperation[] =>
         tableKey(before.identity) === tableKey(after.identity)
           ? []
-          : [{ _tag: "RenameType", target: after.name, type: qualified(before.identity) }],
+          : [{ _tag: "RenameType", target: after.name, type: resolvedIdentity(before.identity) }],
       ),
       ...changes.flatMap((change) => change.renames),
-      ...orderEnums([...created, ...rebuilds.map((item) => item.after)]).map(create),
+      ...orderEnums([...created, ...rebuilds.map((item) => item.after)]).flatMap(create),
+      ...alterations.flatMap(reowned),
       ...changes.flatMap((change) => change.adds),
     ],
     renameRebuilt: rebuilds.map(({ before }) => ({
       _tag: "RenameType",
       target: temporaryName(before.identity.name),
-      type: qualified(before.identity),
+      type: resolvedIdentity(before.identity),
     })),
   };
 };
+/**
+ * The composite and shell type operations of a migration (ADR 0057 Decisions 5 and 6.2): `create`
+ * (phase 2d, after the enums, a composite type after the ones its attributes use) and `drop`
+ * (phase 9c, before the enums, the reverse order). Their statements are `fromDatabaseSchema`'s.
+ */
+const typeOperations = (
+  procedures: readonly MigrationProcedure[],
+  declared: ReadonlySet<string>,
+): Effect.Effect<
+  {
+    readonly create: readonly MigrationOperation[];
+    /** The creations by type, with the types each reads: where domains are placed among them. */
+    readonly createGroups: readonly CreationGroup<MigrationOperation>[];
+    readonly drop: readonly MigrationOperation[];
+    /** The drops by type in creation order, with the types each reads. */
+    readonly dropGroups: readonly CreationGroup<MigrationOperation>[];
+  },
+  EncodeError
+> =>
+  Effect.gen(function* () {
+    const created: DatabaseType[] = [];
+    const dropped: DatabaseType[] = [];
+    for (const procedure of procedures) {
+      if (procedure._tag === "CreateType") {
+        created.push(procedure.type);
+      } else if (procedure._tag === "DropType") {
+        dropped.push(procedure.type);
+      }
+    }
+    const statements = (types: readonly DatabaseType[]) =>
+      createTypeStatements({ tables: [], types }, declared);
+    /** The owner a created type records, written after its completion. */
+    const owners = new Map(
+      created.flatMap((type) => {
+        const role = ownerOf(type);
+        return role === undefined ? [] : [[tableKey(type.identity), role] as const];
+      }),
+    );
+    const createdStatements = yield* statements(created);
+    const operationsOf = (definition: (typeof createdStatements)[number]): MigrationOperation[] => {
+      const role = owners.get(tableKey({ name: definition.name, schema: definition.schema! }));
+      return [
+        { _tag: "CreateType", definition },
+        ...(role === undefined ||
+        (definition._tag === "CreateShellType" &&
+          created.some(
+            (type) =>
+              type.kind === "base" &&
+              type.name === definition.name &&
+              type.identity.schema === definition.schema,
+          ))
+          ? []
+          : [
+              {
+                _tag: "OwnType" as const,
+                definition: {
+                  _tag: "AlterTypeOwner" as const,
+                  name: definition.name,
+                  role,
+                  schema: definition.schema!,
+                },
+              },
+            ]),
+      ];
+    };
+    const createGroups = new Map<string, CreationGroup<MigrationOperation>>();
+    for (const definition of createdStatements) {
+      const key = `${definition.schema}.${definition.name}`;
+      const found = createGroups.get(key);
+      createGroups.set(key, {
+        items: [...(found?.items ?? []), ...operationsOf(definition)],
+        key,
+        refs: new Set([...(found?.refs ?? []), ...referencedTypes(definition)]),
+      });
+    }
+    // A base type is written as its shell and its completion: one drop for the two.
+    const droppedGroups = new Map(
+      (yield* statements(dropped)).map(
+        (statement) =>
+          [
+            `${statement.schema}.${statement.name}`,
+            {
+              refs: referencedTypes(statement),
+              type: { name: statement.name, schema: statement.schema! },
+            },
+          ] as const,
+      ),
+    );
+    const dropGroups = [...droppedGroups].map(([key, { refs, type }]) => ({
+      items: [{ _tag: "DropType", type } as MigrationOperation],
+      key,
+      refs,
+    }));
+    return {
+      create: createdStatements.flatMap(operationsOf),
+      createGroups: [...createGroups.values()],
+      drop: dropGroups.toReversed().flatMap((group) => group.items),
+      dropGroups,
+    };
+  });
 
 // ---------------------------------------------------------------------------
 // Triggers (ADR 0027 Decision 4).
@@ -774,7 +909,7 @@ const triggerDiagnostics = (trigger: DatabaseTrigger): readonly MigrationDiagnos
         {
           code: "UnsupportedTrigger",
           message: `Trigger ${label(trigger.identity)} cannot be migrated: ${result.failure.message}; correct the model or remove the trigger`,
-          table: qualified(trigger.identity),
+          table: resolvedIdentity(trigger.identity),
         },
       ];
 };
@@ -888,7 +1023,7 @@ const optionDiagnostics = (
   unsupportedOptionKeys(options).map((key) => ({
     code: "UnsupportedTableOption",
     message: `Table ${label(identity)} has option ${key}, which a PostgreSQL table does not have; remove the option or use a table property (${propertyKeys})`,
-    table: qualified(identity),
+    table: resolvedIdentity(identity),
   }));
 
 /**
@@ -922,7 +1057,7 @@ const partitionDiagnostics = (
         {
           code: "UnsupportedTableOption",
           message: `Table ${label(identity)} ${change} (property ${partitionByOption}), which PostgreSQL cannot do in place; re-create the table and migrate its data`,
-          table: qualified(identity),
+          table: resolvedIdentity(identity),
         },
       ];
 };
@@ -991,7 +1126,7 @@ const procedureDiagnostics = (
       return optionDiagnostics(procedure.table.identity, procedure.table.options);
     case "RenameTable":
     case "AlterTable": {
-      const table = qualified(procedure.after.identity);
+      const table = resolvedIdentity(procedure.after.identity);
       return procedure.changes.flatMap((change): readonly MigrationDiagnostic[] => {
         switch (change._tag) {
           case "TableOptionsChanged":
@@ -1027,9 +1162,20 @@ const findKind = (column: DatabaseColumn, kind: string): Constraint | undefined 
   (column.constraints ?? []).find((item) => item.kind === kind);
 
 /** The collation of a column, `undefined` for the type's default. */
-const collationOf = (column: DatabaseColumn): string | undefined => {
-  const collation = findKind(column, collateKind)?.properties["collation"];
-  return typeof collation === "string" && collation !== "default" ? collation : undefined;
+const collationOf = (
+  column: DatabaseColumn,
+): { collation: string; collationSchema?: string } | undefined => {
+  const properties = findKind(column, collateKind)?.properties;
+  const collation = properties?.["collation"];
+  const schema = properties?.["collationSchema"];
+  if (typeof collation !== "string") {
+    return undefined;
+  }
+  const collationSchema = typeof schema === "string" ? schema : undefined;
+  if (collation === "default" && collationSchema === undefined) {
+    return undefined;
+  }
+  return { collation, ...(collationSchema === undefined ? {} : { collationSchema }) };
 };
 
 /** Whether a column is NOT NULL: declared, or implied by a primary key or an identity. */
@@ -1158,7 +1304,12 @@ const conversionOf = (before: DatabaseColumn, after: DatabaseColumn) => {
     typeChanged,
     unsupported:
       typeChanged &&
-      (involvesEnum ? conversion === undefined || generatedEnum : !castable(beforeType, afterType)),
+      (involvesEnum
+        ? conversion === undefined || generatedEnum
+        : !migrationCastable(beforeType, afterType) ||
+          // No guard checks a cast that may fail or alter the values of these types.
+          ((outsideClosedList(beforeType) || outsideClosedList(afterType)) &&
+            !keepsEveryValue(beforeType, afterType))),
   };
 };
 
@@ -1271,10 +1422,15 @@ export const lowerMigration = (
       Effect.fail(new MigrationPlanError({ diagnostics }));
     // ADR 0056 Decision 6: a table is lowered by what it declares, without what its parents give.
     const inheritance = planInheritance(logical.procedures, originalModel, afterModel);
-    const migration =
-      inheritance === undefined ? logical : { ...logical, procedures: inheritance.procedures };
-    const original = inheritance?.before ?? originalModel;
-    const after = inheritance?.after ?? afterModel;
+    // A typed table takes the attribute changes of its type, which `ALTER TYPE … CASCADE` carries.
+    const typed = withoutTypedColumns(
+      inheritance?.procedures ?? logical.procedures,
+      inheritance?.before ?? originalModel,
+      inheritance?.after ?? afterModel,
+    );
+    const migration = { ...logical, procedures: typed.procedures };
+    const original = typed.before;
+    const after = typed.after;
     // How the indexes of partitioned tables are written (ADR 0056 Decision 6.6).
     const writings = afterModel.tables.some(isPartitioned)
       ? yield* indexWritings(afterModel.tables)
@@ -1333,7 +1489,7 @@ export const lowerMigration = (
     // ADR 0028 Decision 4: PostgreSQL carries enum renames into every dependent, so the rest of
     // the plan reads the before model as renamed. Phase 2d runs before anything that names them.
     const carried = enumRenames(migration.procedures);
-    const carries = carried.enums.size > 0 || carried.values.size > 0;
+    const carries = carried.enums.size > 0 || carried.moves.size > 0 || carried.values.size > 0;
     const before = applyRenames(original, { ...carried, tables: new Map() });
     const procedures = carries
       ? carriedProcedures(migration.procedures, before, after)
@@ -1350,6 +1506,23 @@ export const lowerMigration = (
     }
 
     const declared = new Set((after.namespaces ?? []).map((namespace) => namespace.name));
+    const allNamespaces = new Set([
+      ...declared,
+      ...(original.namespaces ?? []).map((namespace) => namespace.name),
+    ]);
+    const types = yield* typeOperations(procedures, allNamespaces);
+    const typeAlter = yield* typeAlterations(procedures, before, migration.typeChanges);
+    if (typeAlter.diagnostics.length) {
+      return yield* fail(typeAlter.diagnostics);
+    }
+    const collations = yield* collationOperations(procedures, original, allNamespaces);
+    if (collations.diagnostics.length) {
+      return yield* fail(collations.diagnostics);
+    }
+    const domains = yield* domainOperations(procedures, original, before, after, allNamespaces);
+    if (domains.diagnostics.length) {
+      return yield* fail(domains.diagnostics);
+    }
     const afterTables = new Map(
       after.tables.map((table) => [resolvedTableKey(table.identity), table]),
     );
@@ -1365,7 +1538,7 @@ export const lowerMigration = (
       if (procedure._tag === "CreateTable") {
         created.add(resolvedTableKey(procedure.table.identity));
       } else if (procedure._tag === "DropTable") {
-        dropped.push(qualified(procedure.table.identity));
+        dropped.push(resolvedIdentity(procedure.table.identity));
       }
     }
     const droppedKeys = new Set(dropped.map(resolvedTableKey));
@@ -1492,7 +1665,7 @@ export const lowerMigration = (
             code: "RetainedForeignKey",
             ...(column === undefined ? {} : { column }),
             message: `A foreign key of ${label(table.identity)} still references ${label(target)}, which is scheduled for removal or renamed; update REFERENCES in the desired schema, then refresh decisions with --merge-decisions`,
-            table: qualified(table.identity),
+            table: resolvedIdentity(table.identity),
           });
         }
       }
@@ -1528,7 +1701,8 @@ export const lowerMigration = (
     const dependents = functionDependents(before);
     const argumentDefaultCallers = (key: string): readonly string[] =>
       (dependents.get(key) ?? []).flatMap((dependent) =>
-        dependent.kind === "function argument default" && dependent.function !== undefined
+        (dependent.kind === "function argument default" || dependent.kind === "function body") &&
+        dependent.function !== undefined
           ? [dependent.function]
           : [],
       );
@@ -1596,6 +1770,25 @@ export const lowerMigration = (
         }
       }
     };
+    // ADR 0057 Decision 7.6: the parts of domains that call functions this migration writes or drops.
+    const placedDomains = placeDomains(domains, {
+      after: [...afterFunctions.values()],
+      before: beforeFunctions,
+      gone: goneFunctions,
+      rebuilding: rebuildingFunctions,
+      written: new Set([
+        ...addedFunctions.map(functionKey),
+        ...recreatedFunctions,
+        ...[...replacedInPlace].filter(([, rebuild]) => rebuild).map(([key]) => key),
+      ]),
+    });
+    for (const { keys, text } of placedDomains.rebuilt) {
+      noteRebuilt(keys, text);
+    }
+    // Decision 7.4: a domain follows the types it reads and precedes the types that read it.
+    const typesAndDomains = placedDomains.create.length
+      ? dependencyOrder([...types.createGroups, ...placedDomains.create])
+      : types.create;
     /** Phase 6a: generation releases (`DROP NOT NULL`, `SET EXPRESSION AS (NULL::type)`). */
     const generationReleases: MigrationOperation[] = [];
     /** Phase 6a: removed columns whose default or generation calls a function phase 7c drops. */
@@ -1703,8 +1896,8 @@ export const lowerMigration = (
       ]),
     );
     for (const { after: afterTable, before: beforeTable, changes, renamed } of surviving) {
-      const oldId = qualified(beforeTable.identity);
-      const newId = qualified(afterTable.identity);
+      const oldId = resolvedIdentity(beforeTable.identity);
+      const newId = resolvedIdentity(afterTable.identity);
       const oldKey = resolvedTableKey(oldId);
       const newKey = resolvedTableKey(newId);
       const on = (
@@ -2190,7 +2383,10 @@ export const lowerMigration = (
           answer.failure.fallback.literal === null;
         let retypedColumn = false;
         const collation = collationOf(pair.after);
-        const collationChanged = collationOf(pair.renamed) !== collation;
+        const oldCollation = collationOf(pair.renamed);
+        const collationChanged =
+          oldCollation?.collation !== collation?.collation ||
+          oldCollation?.collationSchema !== collation?.collationSchema;
         if (unsupportedType) {
           const dimensions = [beforeType.dimensions ?? 0, afterType.dimensions ?? 0];
           report(
@@ -2203,7 +2399,9 @@ export const lowerMigration = (
                   ? `Column ${name} of ${label(newId)}: changing ${typeLabel(beforeType)} to ${typeLabel(afterType)} is not supported, because an enum converts only to or from another enum, text, character varying or character; add a new column, copy the data outside uncutsql, then remove the old column`
                   : involvesExtensionType(beforeType, afterType)
                     ? `Column ${name} of ${label(newId)}: changing ${typeLabel(beforeType)} to ${typeLabel(afterType)} is not supported, because the casts of extension types are not known yet; add a new column, copy the data outside uncutsql, then remove the old column`
-                    : `Column ${name} of ${label(newId)}: no assignment cast from ${typeLabel(beforeType)} to ${typeLabel(afterType)}; add a new column, copy the data outside uncutsql, then remove the old column`,
+                    : castable(beforeType, afterType)
+                      ? `Column ${name} of ${label(newId)}: changing ${typeLabel(beforeType)} to ${typeLabel(afterType)} is not supported, because PostgreSQL may fail on or alter a value in this conversion and no guard checks it for these types; add a new column, copy the data outside uncutsql, then remove the old column`
+                      : `Column ${name} of ${label(newId)}: no assignment cast from ${typeLabel(beforeType)} to ${typeLabel(afterType)}; add a new column, copy the data outside uncutsql, then remove the old column`,
             name,
           );
         } else if (
@@ -2237,7 +2435,8 @@ export const lowerMigration = (
               }),
             );
           }
-          const target = collation ?? (collationChanged && !typeChanged ? "default" : undefined);
+          const target =
+            collation?.collation ?? (collationChanged && !typeChanged ? "default" : undefined);
           const identity = afterTable.identity;
           const typeChange =
             guardedConversion &&
@@ -2282,6 +2481,9 @@ export const lowerMigration = (
               _tag: "AlterColumnType",
               column: name,
               ...(target === undefined ? {} : { collation: target }),
+              ...(target === undefined || collation?.collationSchema === undefined
+                ? {}
+                : { collationSchema: collation.collationSchema }),
               type: type.success,
               ...(typeChange === undefined ? {} : { typeChange }),
               ...(using === undefined ? {} : { using }),
@@ -2985,6 +3187,17 @@ export const lowerMigration = (
         gone: (name) => droppedIndexes.has(name) || goneKeys.has(name),
         recreated: (name) => createdIndexes.has(indexSlot(newId, name)) || addedKeys.has(name),
       });
+      // A typed table changes its type with `OF` and stops being typed with `NOT OF`, which runs
+      // before the column work that a typed table refuses.
+      const [was, will] = [ofTypeOf(beforeTable), ofTypeOf(afterTable)];
+      if (!schemaValueEqual(was ?? null, will ?? null)) {
+        if (was !== undefined) {
+          releasedProperties.push(on(oldId, { _tag: "NotOf" }));
+        }
+        if (will !== undefined) {
+          storageProperties.push(on(newId, { _tag: "Of", type: will }));
+        }
+      }
       releasedProperties.push(...found.released.map((action) => on(oldId, action)));
       storageProperties.push(...found.storage.map((action) => on(newId, action)));
       indexedProperties.push(...found.indexed.map((action) => on(newId, action)));
@@ -3254,7 +3467,7 @@ export const lowerMigration = (
                 ownerKeyOf(item) === ownerKeyOf(sequence),
             )
           ) {
-            const identity = qualified(sequence.identity);
+            const identity = resolvedIdentity(sequence.identity);
             tailRestrictions.push(
               { _tag: "AlterSequence", action: { _tag: "OwnedBy" }, sequence: identity },
               {
@@ -3401,16 +3614,16 @@ export const lowerMigration = (
       // An owner that the migration releases and sets again later does not own the sequence here.
       const owner =
         old.owner !== undefined && next.owner !== undefined && ownerKeyOf(old) === ownerKeyOf(next)
-          ? tableChange(qualified(next.owner.table))
+          ? tableChange(resolvedIdentity(next.owner.table))
           : undefined;
       setPersistence(
-        qualified(next.identity),
+        resolvedIdentity(next.identity),
         owner === undefined ? sequenceUnlogged(old) : owner.persistence === "UNLOGGED",
         sequenceUnlogged(next),
       );
     }
     for (const { after: afterTable, renamed } of surviving) {
-      const newId = qualified(afterTable.identity);
+      const newId = resolvedIdentity(afterTable.identity);
       const unloggedTable = (table: DatabaseTable) => table.options?.[unloggedOption] === true;
       const changed = tableChange(newId);
       for (const column of afterTable.columns) {
@@ -3461,7 +3674,7 @@ export const lowerMigration = (
           foreignKeyDrops.push({
             _tag: "AlterTable",
             action: { _tag: "DropConstraint", name: String(item.properties["name"]) },
-            table: qualified(table.identity),
+            table: resolvedIdentity(table.identity),
           });
         }
       }
@@ -3487,7 +3700,7 @@ export const lowerMigration = (
             message: afterSequenceKeys.has(key)
               ? `View ${label(view.identity)} reads sequence ${label(reference)}, which migrations do not support yet; remove it from the view query`
               : `View ${label(view.identity)} reads ${label(reference)}, which the desired schema does not declare; update the view query`,
-            table: qualified(view.identity),
+            table: resolvedIdentity(view.identity),
           });
         }
       }
@@ -3509,7 +3722,7 @@ export const lowerMigration = (
           diagnostics.push({
             code: "ViewCycle",
             message: `Views read each other in a cycle (${cycle.join(" → ")}); break the cycle`,
-            table: qualified(view.identity),
+            table: resolvedIdentity(view.identity),
           });
           return;
         }
@@ -3687,7 +3900,7 @@ export const lowerMigration = (
         triggerDrops.push({
           _tag: "DropTrigger",
           name: trigger.name,
-          table: qualified(trigger.target),
+          table: resolvedIdentity(trigger.target),
         });
         const kept = triggerKey(renamed);
         if (!removed.has(key) && !changed.has(key) && afterTriggers.has(kept)) {
@@ -3704,7 +3917,7 @@ export const lowerMigration = (
     for (const table of createdTables) {
       for (const constraint of yield* physicalConstraints(table, after)) {
         if (constraint.kind === "ForeignKey") {
-          createdForeignKeys.push({ constraint, table: qualified(table.identity) });
+          createdForeignKeys.push({ constraint, table: resolvedIdentity(table.identity) });
         }
       }
     }
@@ -3748,6 +3961,13 @@ export const lowerMigration = (
     const steps = yield* indexSteps({
       after,
       creates: indexCreates.map((operation) => createdIndexInfo.get(operation)!),
+      droppedCollations: new Map(
+        collations.drop.flatMap((operation) =>
+          operation._tag === "DropCollation"
+            ? [[tableKey(operation.collation), operation.collation] as const]
+            : [],
+        ),
+      ),
       droppedExtensions: new Set(
         procedures.flatMap((procedure) =>
           procedure._tag === "DropExtension" ? [procedure.extension.name] : [],
@@ -3763,8 +3983,8 @@ export const lowerMigration = (
     // renamed under its new schema, and nothing is written when only the schema differs.
     const sequenceRenameOps: readonly MigrationOperation[] = renamedSequences.flatMap(
       ({ after: next, before: old }): readonly MigrationOperation[] => {
-        const from = qualified(old.identity);
-        const to = qualified(next.identity);
+        const from = resolvedIdentity(old.identity);
+        const to = resolvedIdentity(next.identity);
         if (from.schema === to.schema) {
           return [
             {
@@ -3797,7 +4017,7 @@ export const lowerMigration = (
         createdPersistenceOps.push({
           _tag: "AlterSequence",
           action: { _tag: "SetPersistence", unlogged: true },
-          sequence: qualified(sequence.identity),
+          sequence: resolvedIdentity(sequence.identity),
         });
       }
     }
@@ -3816,7 +4036,7 @@ export const lowerMigration = (
         createTableOps.push({
           _tag: "AlterTable",
           action: { _tag: "AddConstraint", constraint },
-          table: qualified(table.identity),
+          table: resolvedIdentity(table.identity),
         });
       }
     }
@@ -3837,6 +4057,7 @@ export const lowerMigration = (
           retyped: retypedColumns,
           tail: tailColumns,
           taken: takenNames([
+            ...typeAlter.rename,
             ...enums.ensure,
             ...tableRenameOps,
             ...sequenceRenameOps,
@@ -3851,7 +4072,7 @@ export const lowerMigration = (
     if (temporary !== undefined) {
       diagnostics.push(...temporary.diagnostics);
       for (const table of createdTables) {
-        const identity = qualified(table.identity);
+        const identity = resolvedIdentity(table.identity);
         for (const column of namedTable(table).columns) {
           const notNull = findKind(column, "NotNull");
           if (notNull !== undefined && findKind(column, "Identity") === undefined) {
@@ -3907,7 +4128,7 @@ export const lowerMigration = (
             findKind(column, "Generated")?.properties["expression"],
           ],
           `Adding column ${column.name} to ${label(table.identity)}`,
-          qualified(table.identity),
+          resolvedIdentity(table.identity),
         );
       }
       for (const [key, fn] of afterFunctions) {
@@ -3919,7 +4140,7 @@ export const lowerMigration = (
             callsRecreated(
               argumentsOf(fn),
               `Writing function ${functionText(fn)}`,
-              qualified(fn.identity),
+              resolvedIdentity(fn.identity),
             );
           }
         }
@@ -3950,17 +4171,17 @@ export const lowerMigration = (
         ]);
         for (const fn of beforeFunctions) {
           if (usesEnum([fn.signature, fn.definition], rebuiltKeys) || bodyNames(fn, typeNames)) {
-            refuse(`function ${functionText(fn)}`, qualified(fn.identity));
+            refuse(`function ${functionText(fn)}`, resolvedIdentity(fn.identity));
           }
         }
         for (const table of before.externals?.tables ?? []) {
           if (usesEnum(table.columns, rebuiltKeys)) {
-            refuse(`external table ${label(table.identity)}`, qualified(table.identity));
+            refuse(`external table ${label(table.identity)}`, resolvedIdentity(table.identity));
           }
         }
         for (const [key, view] of beforeViews) {
           if (!viewDrops.includes(key) && usesEnum(view.query, rebuiltKeys)) {
-            refuse(`view ${label(view.identity)}`, qualified(view.identity));
+            refuse(`view ${label(view.identity)}`, resolvedIdentity(view.identity));
           }
         }
         for (const trigger of before.triggers ?? []) {
@@ -3973,7 +4194,7 @@ export const lowerMigration = (
           if (!dropped && usesEnum(trigger.definition, rebuiltKeys)) {
             refuse(
               `trigger ${trigger.name} on ${label(trigger.target)}`,
-              qualified(trigger.target),
+              resolvedIdentity(trigger.target),
             );
           }
         }
@@ -4028,7 +4249,7 @@ export const lowerMigration = (
         guard.column === undefined || beforeKeys.has(key) ? undefined : procedureByAfter.get(key);
       return {
         ...(guard.column === undefined ? {} : { column: guard.column }),
-        table: qualified(procedure === undefined ? guard.table : procedure.before.identity),
+        table: resolvedIdentity(procedure === undefined ? guard.table : procedure.before.identity),
       };
     });
     const locked = new Set<string>();
@@ -4051,6 +4272,8 @@ export const lowerMigration = (
         });
       }
     }
+    // Phase 2a: create collations, before anything that may name them.
+    early.push(...collations.create);
     // Phase 2b: create and update extensions, before anything that may use their objects.
     const extensions = extensionOperations(procedures);
     early.push(...extensions.ensure);
@@ -4060,14 +4283,23 @@ export const lowerMigration = (
     // Removed tables answered `migrate` leave their name before anything takes it.
     early.push(...(temporary?.renames ?? []));
     // Phase 2d: rename, create and extend enum types, before anything that may use them.
-    early.push(...enums.renameRebuilt, ...enums.ensure);
+    // Types that are kept follow: renamed first, altered once the types they use exist.
+    early.push(
+      ...enums.renameRebuilt,
+      ...typeAlter.rename,
+      ...domains.rename,
+      ...enums.ensure,
+      ...typesAndDomains,
+      ...typeAlter.alter,
+      ...placedDomains.alter,
+    );
     // Phase 3: drop affected views.
     for (const key of viewDrops) {
       const view = beforeViews.get(key)!;
       operations.push({
         _tag: "DropView",
         ...(isMaterialized(view) ? { materialized: true as const } : {}),
-        view: qualified(view.identity),
+        view: resolvedIdentity(view.identity),
       });
     }
     // Decision 6.7: the old parents go before any change would recurse to them or drop them.
@@ -4078,18 +4310,45 @@ export const lowerMigration = (
     // reading a removed sequence, owners of surviving sequences that are dropped or change, and
     // identities removed from surviving columns (ADR 0022 Decision 5); then the generations that
     // call a function phase 7c drops, and the removed columns that call one (ADR 0023 Decision 6).
-    drop([...defaultReleases, ...generationReleases]);
+    drop([...defaultReleases, ...generationReleases, ...placedDomains.released]);
     for (const { after: next, before: old } of alteredSequences) {
       if (
         old.owner !== undefined &&
         renamedOwners.get(resolvedTableKey(old.identity)) !== ownerKeyOf(next)
       ) {
         drop([
-          { _tag: "AlterSequence", action: { _tag: "OwnedBy" }, sequence: qualified(old.identity) },
+          {
+            _tag: "AlterSequence",
+            action: { _tag: "OwnedBy" },
+            sequence: resolvedIdentity(old.identity),
+          },
         ]);
       }
     }
     drop([...identityDrops, ...earlyColumnDrops]);
+    // The functions whose body reads a relation are dropped before phase 7 drops the tables, and
+    // created after phase 12 creates them (`lateFunctionKeys`).
+    const lateFunctions = lateFunctionKeys(beforeFunctions);
+    const droppedFunctions = new Set<string>();
+    const dropFunctions = (keys: ReadonlySet<string>) =>
+      Effect.gen(function* () {
+        const listed = beforeFunctions.filter(
+          (fn) => keys.has(functionKey(fn)) && !droppedFunctions.has(functionKey(fn)),
+        );
+        if (listed.length) {
+          listed.forEach((fn) => droppedFunctions.add(functionKey(fn)));
+          const ordered = (orderFunctions(listed) ?? listed).toReversed();
+          operations.push({
+            _tag: "DropFunctions",
+            functions: yield* Effect.forEach(ordered, functionSignature),
+          });
+        }
+      });
+    yield* dropFunctions(
+      new Set(
+        [...earlyFunctionDrops, ...lateFunctionDrops].filter((key) => lateFunctions.has(key)),
+      ),
+    );
     // Phase 7: drop tables in one statement; self-references and cycles need no special case.
     if (dropped.length) {
       drop([{ _tag: "DropTables", tables: dropped }]);
@@ -4113,11 +4372,11 @@ export const lowerMigration = (
     if (explicitDrops.length) {
       operations.push({
         _tag: "DropSequences",
-        sequences: explicitDrops.map((sequence) => qualified(sequence.identity)),
+        sequences: explicitDrops.map((sequence) => resolvedIdentity(sequence.identity)),
       });
     }
     for (const sequence of droppedSequences) {
-      const identity = qualified(sequence.identity);
+      const identity = resolvedIdentity(sequence.identity);
       warnings.push({
         code: "SequenceDataLoss",
         message: `Sequence ${label(identity)} is dropped: its current value is lost.`,
@@ -4131,31 +4390,20 @@ export const lowerMigration = (
         warnings.push({
           code: "SequenceRestarted",
           message: `Sequence ${label(identity)} moves to ${label(moved.identity)}: it is dropped and created, so numbering restarts at START (${resolvedSequence(moved.definition)?.start}); declare START WITH above the current value to continue it.`,
-          table: qualified(moved.identity),
+          table: resolvedIdentity(moved.identity),
         });
       }
     }
     // Phase 7c: drop the recreated functions and the removed functions whose argument defaults call
     // them, dependents through argument defaults first (ADR 0023 Decision 6). After phase 7, whose
     // tables may hold a dependent.
-    const dropFunctions = (keys: ReadonlySet<string>) =>
-      Effect.gen(function* () {
-        const listed = beforeFunctions.filter((fn) => keys.has(functionKey(fn)));
-        if (listed.length) {
-          const ordered = (orderFunctions(listed) ?? listed).toReversed();
-          operations.push({
-            _tag: "DropFunctions",
-            functions: yield* Effect.forEach(ordered, functionSignature),
-          });
-        }
-      });
     yield* dropFunctions(earlyFunctionDrops);
     for (const fn of beforeFunctions) {
       if (recreatedFunctions.has(functionKey(fn))) {
         warnings.push({
           code: "FunctionRecreated",
           message: `Function ${functionText(fn)} is dropped and created: privileges and ownership set outside uncutsql are lost`,
-          table: qualified(fn.identity),
+          table: resolvedIdentity(fn.identity),
         });
       }
     }
@@ -4179,7 +4427,7 @@ export const lowerMigration = (
       if (schemaValueEqual(old.definition, next.definition)) {
         continue;
       }
-      const identity = qualified(next.identity);
+      const identity = resolvedIdentity(next.identity);
       const change = sequenceChange(old.definition, next.definition);
       if (change.type === undefined && !change.options.length) {
         continue;
@@ -4206,6 +4454,12 @@ export const lowerMigration = (
     // and phase 10's tables call them (ADR 0023 Decision 6). `CREATE OR REPLACE` resets every
     // attribute it does not state, so the definition is always complete.
     const writtenFunctions = new Set<string>();
+    // Created after the views, in the order of `orderFunctions`.
+    const lateCreates: MigrationOperation[] = [];
+    const lateAfter = lateFunctionKeys([...afterFunctions.values()]);
+    // Decision 7.6: the domain parts follow the last function they call, in the list it is written to.
+    const listOf = new Map<string, MigrationOperation[]>();
+    const waiting = placedDomains.deferred.map((part) => ({ ...part, left: new Set(part.calls) }));
     {
       const written = [
         ...addedFunctions,
@@ -4216,19 +4470,33 @@ export const lowerMigration = (
       for (const fn of orderFunctions(written) ?? written) {
         const key = functionKey(fn);
         writtenFunctions.add(key);
-        (recreatedFunctions.has(key) ? operations : early).push({
+        const list = lateAfter.has(key)
+          ? lateCreates
+          : recreatedFunctions.has(key)
+            ? operations
+            : early;
+        list.push({
           _tag: "CreateFunction",
           definition: {
             ...(yield* functionSyntax(fn, declared)),
             orReplace: replacedInPlace.has(key),
           },
         });
+        listOf.set(key, list);
+        for (const part of waiting) {
+          if (part.left.delete(key) && part.left.size === 0) {
+            // The latest list wins: the late functions come last, then the contract ones.
+            const lists = [...part.calls].map((call) => listOf.get(call)!);
+            const last = [lateCreates, operations, early].find((item) => lists.includes(item))!;
+            last.push(...part.operations);
+          }
+        }
         const rebuilt = rebuiltDependents.get(key);
         if (rebuilt !== undefined && (recreatedFunctions.has(key) || replacedInPlace.get(key))) {
           warnings.push({
             code: "FunctionDependentsRebuilt",
             message: `Function ${functionText(fn)} ${recreatedFunctions.has(key) ? "is dropped and created" : "changes in place"}, so its dependents are rebuilt: ${rebuilt.join(", ")}${recomputing.has(key) ? "; recomputing a stored generated column rewrites its table" : ""}`,
-            table: qualified(fn.identity),
+            table: resolvedIdentity(fn.identity),
           });
         }
       }
@@ -4243,7 +4511,11 @@ export const lowerMigration = (
     yield* dropFunctions(new Set(lateFunctionDrops));
     // Phase 9c: drop the removed and rebuilt enum types, once phases 3 to 9b removed their
     // dependents. The old columns of a tail are among them, so these drops follow theirs.
-    const typeDrops = [...enums.drop, ...enums.dropRebuilt];
+    // Decision 7.4: domains are dropped after the tables, in the order the types they read allow.
+    const droppedTypes = domains.drop.length
+      ? dependencyOrder([...types.dropGroups, ...domains.drop]).toReversed()
+      : types.drop;
+    const typeDrops = [...droppedTypes, ...enums.drop, ...enums.dropRebuilt];
     if (!tailDrops.length) {
       operations.push(...typeDrops);
     }
@@ -4280,10 +4552,10 @@ export const lowerMigration = (
             _tag: "OwnedBy",
             owner: {
               column: sequence.owner.column,
-              table: qualified(sequence.owner.table),
+              table: resolvedIdentity(sequence.owner.table),
             },
           },
-          sequence: qualified(sequence.identity),
+          sequence: resolvedIdentity(sequence.identity),
         });
       }
     }
@@ -4298,16 +4570,16 @@ export const lowerMigration = (
             _tag: "OwnedBy",
             owner: {
               column: next.owner.column,
-              table: qualified(next.owner.table),
+              table: resolvedIdentity(next.owner.table),
             },
           },
-          sequence: qualified(next.identity),
+          sequence: resolvedIdentity(next.identity),
         });
       }
     }
     // Phase 12: indexes, then views with their dependencies first.
     for (const table of createdTables) {
-      const identity = qualified(table.identity);
+      const identity = resolvedIdentity(table.identity);
       for (const index of table.indexes ?? []) {
         // A new table is empty and invisible until COMMIT: its indexes are built here.
         const writing = writingOf(table, index);
@@ -4443,11 +4715,12 @@ export const lowerMigration = (
             message: recreated
               ? `Materialized view ${label(view.identity)} is recreated: its contents are recomputed by the new query inside the migration transaction`
               : `Materialized view ${label(view.identity)} is created: its contents are computed by its query inside the migration transaction`,
-            table: qualified(view.identity),
+            table: resolvedIdentity(view.identity),
           });
         }
       }
     }
+    operations.push(...lateCreates);
     // Phase 12a: create triggers, once their relations, columns and functions are final. The
     // statements of `fromDatabaseSchema` are canonical and ordered by target, then name.
     for (const statement of afterStatements) {
@@ -4521,6 +4794,8 @@ export const lowerMigration = (
     if (tailDrops.length) {
       operations.push(...typeDrops, ...extensions.drop);
     }
+    // Phase 12b: drop collations, once nothing uses them.
+    operations.push(...collations.drop);
     // Phase 13: drop namespaces after every object they contained.
     for (const procedure of procedures) {
       if (procedure._tag === "DropNamespace") {

@@ -8,6 +8,18 @@ import { alterTableMoveAllRule, alterTableRule } from "./codecs/alter-table.ts";
 import type { AlterTable } from "./codecs/alter-table.ts";
 import { commentOnRule } from "./codecs/comment.ts";
 import type { CommentOn } from "./codecs/comment.ts";
+import {
+  alterCollationRule,
+  createCollationRule,
+  dropCollationRule,
+} from "./codecs/create-collation.ts";
+import type {
+  AlterCollation,
+  CreateCollationStatement,
+  DropCollation,
+} from "./codecs/create-collation.ts";
+import { alterDomainRule, createDomainRule, dropDomainRule } from "./codecs/create-domain.ts";
+import type { AlterDomain, CreateDomain, DropDomain } from "./codecs/create-domain.ts";
 import { alterExtensionRule, createExtensionRule } from "./codecs/create-extension.ts";
 import type { AlterExtensionUpdate, CreateExtension } from "./codecs/create-extension.ts";
 import { createFunctionRule } from "./codecs/create-function.ts";
@@ -45,8 +57,8 @@ import type {
 } from "./codecs/create-table/types.ts";
 import { createTriggerRule } from "./codecs/create-trigger.ts";
 import type { CreateTrigger } from "./codecs/create-trigger.ts";
-import { alterTypeRule, createEnumTypeRule } from "./codecs/create-type.ts";
-import type { AlterType, CreateEnumType } from "./codecs/create-type.ts";
+import { alterTypeRule, createTypeRule } from "./codecs/create-type.ts";
+import type { AlterType, CreateType } from "./codecs/create-type.ts";
 import { createViewRule } from "./codecs/create-view.ts";
 import type { CreateView } from "./codecs/create-view.ts";
 import { deleteRule, returningRule, truncateRule, updateRule } from "./codecs/data-statements.ts";
@@ -91,6 +103,7 @@ import {
   postgresqlExpressionMembers,
   withoutSubqueries,
 } from "./codecs/expression/postgresql-members.ts";
+import { precedence } from "./codecs/expression/precedence.ts";
 import type { Expression } from "./codecs/expression/types.ts";
 import { postgresNames } from "./codecs/lexical.ts";
 import type { PostgresNames } from "./codecs/lexical.ts";
@@ -102,13 +115,19 @@ import { bareLabelRule, resultColumnRule } from "./codecs/query/result-columns.t
 import type { CteWrite, Query, TableExpression } from "./codecs/query/types.ts";
 import { placed } from "./codecs/query/with-placement.ts";
 import { withRule } from "./codecs/query/with.ts";
-import { postgresqlStatementMembers, schemaRule, statementRule } from "./codecs/schema.ts";
+import {
+  postgresqlStatementMembers,
+  preparableRule,
+  schemaRule,
+  statementRule,
+} from "./codecs/schema.ts";
 import type { PostgresqlStatementMembers, Statement } from "./codecs/schema.ts";
 import {
   beginRule,
   commitRule,
   insertRule,
   lockTableRule,
+  prepareRule,
   queryStatementRule,
   sequencePositionCopyRule,
 } from "./codecs/session-data.ts";
@@ -117,6 +136,7 @@ import type {
   Commit,
   Insert,
   LockTable,
+  Prepare,
   SequencePositionCopy,
 } from "./codecs/session-data.ts";
 import { typeName as typeNameRule } from "./codecs/type-name.ts";
@@ -127,6 +147,10 @@ import type { PostgresLexicon } from "./lexer/lexicon.ts";
 /** The codecs of one PostgreSQL grammar. Each `postgresqlGrammar()` call builds its own. */
 export interface PostgresqlGrammar {
   /** `ALTER TYPE [schema.]name` with `ADD VALUE`, `RENAME TO` or `RENAME VALUE`. */
+  /** `ALTER COLLATION [schema.]name` with one action. */
+  readonly alterCollation: Codec<AlterCollation>;
+  /** `ALTER DOMAIN [schema.]name` with one action. */
+  readonly alterDomain: Codec<AlterDomain>;
   readonly alterExtension: Codec<AlterExtensionUpdate>;
   /** `ALTER SEQUENCE [schema.]name` with `OWNED BY`, `RENAME TO` or options. */
   readonly alterSequence: Codec<AlterSequence>;
@@ -145,8 +169,10 @@ export interface PostgresqlGrammar {
   readonly commentOn: Codec<CommentOn>;
   /** `COMMIT`. */
   readonly commit: Codec<Commit>;
-  /** `CREATE TYPE [schema.]name AS ENUM ( [ 'label' [, …] ] )`. */
-  readonly createEnumType: Codec<CreateEnumType>;
+  /** `CREATE COLLATION [IF NOT EXISTS] name (options)` or `FROM existing`. */
+  readonly createCollation: Codec<CreateCollationStatement>;
+  /** `CREATE DOMAIN [schema.]name [AS] type [COLLATE c] [DEFAULT e] [constraint …]`. */
+  readonly createDomain: Codec<CreateDomain>;
   /** `CREATE EXTENSION [IF NOT EXISTS] name [WITH] [SCHEMA schema] [VERSION version]`. */
   readonly createExtension: Codec<CreateExtension>;
   /**
@@ -171,6 +197,8 @@ export interface PostgresqlGrammar {
   readonly createTemporaryTable: Codec<CreateTemporaryTable>;
   /** `CREATE [OR REPLACE] [CONSTRAINT] TRIGGER name …`: the syntax of ADR 0027 Decision 1. */
   readonly createTrigger: Codec<CreateTrigger>;
+  /** `CREATE TYPE [schema.]name AS ENUM ( [ 'label' [, …] ] )`. */
+  readonly createType: Codec<CreateType>;
   /** `CREATE VIEW [schema.]name [(column [, …])] AS query`. */
   readonly createView: Codec<CreateView>;
   /** `DECLARE EXTERNAL EXTENSION name [WITH] SCHEMA schema [VERSION version]`. */
@@ -190,6 +218,10 @@ export interface PostgresqlGrammar {
   readonly defaultExpression: Codec<Expression>;
   /** `DELETE FROM [ONLY] [schema.]name [[AS] alias] [USING item] [WHERE condition]`. */
   readonly deleteStatement: Codec<Delete>;
+  /** `DROP COLLATION [IF EXISTS] name [, …] [CASCADE | RESTRICT]`. */
+  readonly dropCollation: Codec<DropCollation>;
+  /** `DROP DOMAIN [IF EXISTS] name [, …] [CASCADE | RESTRICT]`. */
+  readonly dropDomain: Codec<DropDomain>;
   /** `DROP EXTENSION name`. */
   readonly dropExtension: Codec<DropExtension>;
   /** `DROP FUNCTION [schema.]name(types) [, …] RESTRICT`. */
@@ -219,6 +251,7 @@ export interface PostgresqlGrammar {
   /** `MERGE INTO target USING source ON condition when … [RETURNING …]`. */
   readonly merge: Codec<Merge>;
   readonly names: PostgresNames;
+  readonly prepare: Codec<Prepare>;
   /**
    * The query of ADR 0003 Decision 4, used by views and statements: SELECT cores, `VALUES`,
    * `TABLE`, joins, set operators, then `ORDER BY`, `LIMIT` and `OFFSET`. It reads expressions, whose subqueries read it back.
@@ -280,7 +313,17 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     members: (context) => rules.expressionMembers(context, lexical, subquery),
   });
   const write: Codec<CteWrite> = lazy(() => cteWrite);
-  const query = rules.query({ expression, lexicon, names, typeName: type, write });
+  const bExpression = family.defaultExpression;
+  const primary = family.at(precedence.primary);
+  const query = rules.query({
+    bExpression,
+    expression,
+    lexicon,
+    names,
+    primary,
+    typeName: type,
+    write,
+  });
   // Statements: each member record is built once, a plain record inside the assembly. PostgreSQL
   // forbids subqueries outside views, so every DDL position reads a guarded expression.
   const checkExpression = withoutSubqueries(expression, "CHECK constraints");
@@ -342,7 +385,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const dataRules = {
     expression,
     from: fromItemRule(
-      { expression, names, query: () => query, typeName: type },
+      { bExpression, expression, names, primary, query: () => query, typeName: type },
       tableReferenceRule({ expression, names }),
     ),
     names,
@@ -359,9 +402,11 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       rules.expressionMembers(context, { ...lexical, mergeAction: true }, mergeSubquery),
   });
   const mergeQuery = rules.query({
+    bExpression: mergeFamily.defaultExpression,
     expression: mergeOutput,
     lexicon,
     names,
+    primary: mergeFamily.at(precedence.primary),
     typeName: type,
     write,
   });
@@ -373,7 +418,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       output: resultColumnRule({ bareLabel, expression: mergeOutput, names }),
     }),
     source: fromItemRule(
-      { expression, names, query: () => query, typeName: type },
+      { bExpression, expression, names, primary, query: () => query, typeName: type },
       tableReferenceRule({ expression, names }),
       { single: true },
     ) as Codec<TableExpression>,
@@ -395,7 +440,24 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const lockTable = lockTableRule(names);
   const sequencePositionCopy = sequencePositionCopyRule({ expression, names });
   const queryStatement = placed(queryStatementRule(query));
-  const createFunction = createFunctionRule({ defaultExpression, names, typeName: type });
+  const prepare = prepareRule({
+    names,
+    statement: preparableRule({
+      delete: deleteStatement,
+      insert,
+      merge,
+      queryStatement,
+      update: updateStatement,
+      withClause,
+    }),
+    typeName: type,
+  });
+  const createFunction = createFunctionRule({
+    bodyExpression: expression,
+    defaultExpression,
+    names,
+    typeName: type,
+  });
   const createIndex = createIndexRule({
     expression: indexExpression,
     names,
@@ -410,6 +472,13 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const dropIndex = dropIndexRule(names);
   const dropTrigger = dropTriggerRule(names);
   const dropType = dropTypeRule(names);
+  const alterCollation = alterCollationRule(names);
+  const createCollation = createCollationRule(names);
+  const dropCollation = dropCollationRule(names);
+  const domainRules = { checkExpression, defaultExpression, names, typeName: type };
+  const alterDomain = alterDomainRule(domainRules);
+  const createDomain = createDomainRule(domainRules);
+  const dropDomain = dropDomainRule(names);
   const dropSchema = dropSchemaRule(names);
   const dropExtension = dropExtensionRule(names);
   const alterExtension = alterExtensionRule(names);
@@ -435,11 +504,13 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const declareExternalFunction = declareExternalFunctionRule({ names, typeName: type });
   const declareExternalTable = declareExternalTableRule({ names, typeName: type });
   const declareExternalType = declareExternalTypeRule(names);
-  const createEnumType = createEnumTypeRule(names);
-  const alterType = alterTypeRule(names);
+  const createType = createTypeRule({ names, typeName: type });
+  const alterType = alterTypeRule({ names, typeName: type });
   const commentOn = commentOnRule({ names, typeName: type });
   const statements = Object.freeze(
     postgresqlStatementMembers({
+      alterCollation,
+      alterDomain,
       alterExtension,
       alterIndex,
       alterSequence,
@@ -449,7 +520,8 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       begin,
       commentOn,
       commit,
-      createEnumType,
+      createCollation,
+      createDomain,
       createExtension,
       createFunction,
       createIndex,
@@ -459,12 +531,15 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       createTableAs,
       createTemporaryTable,
       createTrigger,
+      createType,
       createView,
       declareExternalExtension,
       declareExternalFunction,
       declareExternalTable,
       declareExternalType,
       deleteStatement,
+      dropCollation,
+      dropDomain,
       dropExtension,
       dropFunction,
       dropIndex,
@@ -477,6 +552,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       insert,
       lockTable,
       merge,
+      prepare,
       queryStatement,
       sequencePositionCopy,
       truncate,
@@ -486,6 +562,8 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   );
   const statement = statementRule(statements);
   return Object.freeze({
+    alterCollation,
+    alterDomain,
     alterExtension,
     alterSequence,
     alterTable,
@@ -496,7 +574,8 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     columnDefinition,
     commentOn,
     commit,
-    createEnumType,
+    createCollation,
+    createDomain,
     createExtension,
     createFunction,
     createIndex,
@@ -506,6 +585,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     createTableAs,
     createTemporaryTable,
     createTrigger,
+    createType,
     createView,
     declareExternalExtension,
     declareExternalFunction,
@@ -513,6 +593,8 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     declareExternalType,
     defaultExpression,
     deleteStatement,
+    dropCollation,
+    dropDomain,
     dropExtension,
     dropFunction,
     dropIndex,
@@ -528,6 +610,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     lockTable,
     merge,
     names,
+    prepare,
     query,
     schema: schemaRule(statement),
     sequencePositionCopy,
@@ -577,6 +660,7 @@ export const sequencePositionCopy: Codec<SequencePositionCopy> = grammar.sequenc
 
 /** `LOCK TABLE` of the default grammar. */
 export const lockTable: Codec<LockTable> = grammar.lockTable;
+export const prepare: Codec<Prepare> = grammar.prepare;
 
 /** `ALTER SEQUENCE` of the default grammar. */
 export const alterSequence: Codec<AlterSequence> = grammar.alterSequence;
@@ -599,6 +683,24 @@ export const dropExtension: Codec<DropExtension> = grammar.dropExtension;
 /** `ALTER EXTENSION … UPDATE TO` of the default grammar. */
 export const alterExtension: Codec<AlterExtensionUpdate> = grammar.alterExtension;
 
+/** `ALTER COLLATION` of the default grammar. */
+export const alterCollation: Codec<AlterCollation> = grammar.alterCollation;
+
+/** `CREATE COLLATION` of the default grammar. */
+export const createCollation: Codec<CreateCollationStatement> = grammar.createCollation;
+
+/** `ALTER DOMAIN` of the default grammar. */
+export const alterDomain: Codec<AlterDomain> = grammar.alterDomain;
+
+/** `CREATE DOMAIN` of the default grammar. */
+export const createDomain: Codec<CreateDomain> = grammar.createDomain;
+
+/** `DROP DOMAIN` of the default grammar. */
+export const dropDomain: Codec<DropDomain> = grammar.dropDomain;
+
+/** `DROP COLLATION` of the default grammar. */
+export const dropCollation: Codec<DropCollation> = grammar.dropCollation;
+
 /** `DROP TYPE` of the default grammar. */
 export const dropType: Codec<DropType> = grammar.dropType;
 
@@ -609,7 +711,7 @@ export const alterType: Codec<AlterType> = grammar.alterType;
 export const commentOn: Codec<CommentOn> = grammar.commentOn;
 
 /** `CREATE TYPE … AS ENUM` of the default grammar. */
-export const createEnumType: Codec<CreateEnumType> = grammar.createEnumType;
+export const createType: Codec<CreateType> = grammar.createType;
 
 /** `DECLARE EXTERNAL TYPE` of the default grammar. */
 export const declareExternalType: Codec<DeclareExternalType> = grammar.declareExternalType;

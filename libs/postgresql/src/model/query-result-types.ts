@@ -4,24 +4,55 @@
 // with these output rules in place of its own.
 import { Result } from "effect";
 
-import { extensionObjects } from "@uncutsql/core";
-import type { DatabaseFunction, DatabaseSchema } from "@uncutsql/core";
+import { extensionObjects, tableKey } from "@uncutsql/core";
+import type { DatabaseDomain, DatabaseFunction, DatabaseSchema } from "@uncutsql/core";
 import { isRecord } from "@uncutsql/core/utils";
 
 import type { CreateTableAs } from "../codecs/create-table/types.ts";
 import type { Expression } from "../codecs/expression/types.ts";
-import type { IntoClause, Query, QueryBody, QueryOperand } from "../codecs/query/types.ts";
+import type {
+  IntoClause,
+  Query,
+  QueryBody,
+  QueryOperand,
+  TableFunctionCall,
+} from "../codecs/query/types.ts";
 import type { Insert, QueryStatement } from "../codecs/session-data.ts";
 import { isRegclass, typeNames } from "../codecs/type-name.ts";
 import type { CastTypeName } from "../codecs/type-name.ts";
-import { dataTypeLabel, isEnumDataType, toDataType } from "./data-type.ts";
+import { builtinFunctions } from "./builtin-catalog.ts";
+import {
+  dataTypeLabel,
+  isCompositeDataType,
+  isEnumDataType,
+  isUserDataType,
+  toDataType,
+} from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
+import { throughDomains } from "./domains.ts";
 import { columnType, modelRelation, outputColumns } from "./enum-literals.ts";
 import type { Columns, Environment, OutputRules, Record_ } from "./enum-literals.ts";
 import { extensionFunctions, extensionType } from "./extensions/catalog.ts";
-import { acceptsExtensionCall } from "./extensions/functions.ts";
 import { argumentsOf, isProperties } from "./functions.ts";
-import { defaultNamespace } from "./identity.ts";
+import { defaultNamespace, relationIdentity } from "./identity.ts";
+import { rangeConstructors } from "./range-types.ts";
+import { specialCall } from "./special-calls.ts";
+import { checkIsJson, jsonColumnNames, jsonTableColumns, jsonTags, jsonType } from "./sql-json.ts";
+import type { JsonTyping } from "./sql-json.ts";
+import { checkIsDocument, xmlColumnNames, xmlTableColumns, xmlTags, xmlType } from "./sql-xml.ts";
+import {
+  castRefusal,
+  catalogOutputs,
+  commonType,
+  functionResult,
+  literal,
+  nullifResult,
+  operatorResult,
+  typeLabel,
+  typeNamed,
+} from "./type-resolution.ts";
+import type { ArgumentLabel, CallCandidate, Typed } from "./type-resolution.ts";
+import { attributesOf } from "./types.ts";
 import { resolveQuery } from "./views.ts";
 
 /** A result column's type, or `untyped` when the dialect cannot give it as PostgreSQL does. */
@@ -33,15 +64,7 @@ export interface QueryResultColumn {
   readonly type: QueryResultType;
 }
 
-/**
- * The type of a bare string literal or `NULL`, until a context resolves it: the other operands of
- * a union, or `text`. Compared by identity.
- */
-const literal: DataType = Object.freeze({ name: "text" as const });
 const text: DataType = { name: "text" };
-
-/** A type, `literal`, or `undefined` for one the dialect cannot give. */
-type Typed = DataType | undefined;
 
 const resolved = (type: Typed): Typed => (type === literal ? text : type);
 
@@ -58,70 +81,11 @@ const plain = (type: Typed, names: readonly string[]): boolean =>
 
 const numerics = ["smallint", "integer", "bigint", "numeric", "real", "double precision"];
 const strings = ["text", "character varying", "character"];
-const integers = numerics.slice(0, 3);
 const dateTimes = ["date", "timestamp without time zone", "timestamp with time zone"];
 const families: readonly (readonly string[])[] = [
   dateTimes,
   ["time without time zone", "time with time zone"],
 ];
-/** Groups whose members have a cross-type `=` operator, so `NULLIF` keeps its left type. */
-const crossEqual: readonly (readonly string[])[] = [
-  integers,
-  ["real", "double precision"],
-  dateTimes,
-];
-
-const same = (left: DataType, right: DataType): boolean =>
-  dataTypeLabel(bare(left)) === dataTypeLabel(bare(right));
-
-/**
- * The type PostgreSQL's union resolution (`select_common_type`) keeps of two: the same base type,
- * the wider of two numbers or two date and time types, or the first of two strings (they convert
- * both ways); `undefined` where it fails.
- */
-const pairType = (first: DataType, second: DataType): Typed => {
-  if (same(first, second)) {
-    return first;
-  }
-  if (plain(first, numerics) && plain(second, numerics)) {
-    return numerics.indexOf(second.name) > numerics.indexOf(first.name) ? second : first;
-  }
-  if (plain(first, strings) && plain(second, strings)) {
-    return first;
-  }
-  const family = families.find((names) => plain(first, names) && plain(second, names));
-  return family === undefined
-    ? undefined
-    : family.indexOf(second.name) > family.indexOf(first.name)
-      ? second
-      : first;
-};
-
-/**
- * `CASE`, `GREATEST`, `LEAST`, set operations and `VALUES` columns: one type for all the inputs.
- * Unknown inputs take the other type; the modifiers stay only when every input has the same type
- * and modifiers; `undefined` where PostgreSQL fails or an input is not typed.
- */
-const union = (inputs: readonly Typed[]): Typed => {
-  if (inputs.includes(undefined)) {
-    return undefined;
-  }
-  const known = inputs.filter((input) => input !== literal) as DataType[];
-  const [first, ...others] = known;
-  if (first === undefined) {
-    return literal;
-  }
-  let chosen: Typed = first;
-  for (const next of others) {
-    chosen = chosen && pairType(chosen, next);
-  }
-  if (chosen === undefined) {
-    return undefined;
-  }
-  const exact = inputs.every((input) => dataTypeLabel(input!) === dataTypeLabel(chosen));
-  // A bare `character` is `bpchar`, which a model type cannot write.
-  return exact ? chosen : chosen.name === "character" ? undefined : bare(chosen);
-};
 
 /** The built-in type, with no modifier. */
 const named = (name: string): DataType => ({ name }) as DataType;
@@ -146,31 +110,6 @@ const numericLiteral = (written: string, negative: boolean): DataType => {
   return named("numeric");
 };
 
-/** The number `left op right` is: the wider integer, `numeric`, `real` or `double precision`. */
-const arithmetic = (operator: string, left: Typed, right: Typed): Typed => {
-  const [one, other] =
-    left === literal ? [right, right] : right === literal ? [left, left] : [left, right];
-  if (!plain(one, numerics) || !plain(other, numerics)) {
-    return undefined;
-  }
-  const ranks = [one!, other!].map((type) => numerics.indexOf(type.name));
-  const widest = Math.max(...ranks);
-  const lowest = Math.min(...ranks);
-  if (operator === "^") {
-    return widest === 3 && ranks.every((rank) => rank <= 3)
-      ? named("numeric")
-      : named("double precision");
-  }
-  if (widest <= 3) {
-    return named(numerics[widest]!);
-  }
-  // `real` with `real` stays `real`; with an integer or `double precision` it is `double precision`.
-  if (widest === 5 || lowest === 4) {
-    return named(lowest === 4 && widest === 4 ? "real" : "double precision");
-  }
-  return lowest === 3 ? undefined : named("double precision");
-};
-
 const comparisons: ReadonlySet<string> = new Set([
   "<",
   "<=",
@@ -190,6 +129,19 @@ const comparisons: ReadonlySet<string> = new Set([
   "~~*",
 ]);
 
+/** The operators that compare two rows entry by entry. */
+const rowOperators: ReadonlySet<string> = new Set(["<", "<=", "<>", "=", ">", ">="]);
+
+/** The operators PostgreSQL makes of the quantified `LIKE` and `ILIKE`. */
+const likeOperators: Readonly<Record<string, string | undefined>> = {
+  ILIKE: "~~*",
+  LIKE: "~~",
+  "NOT ILIKE": "!~~*",
+  "NOT LIKE": "!~~",
+};
+
+const queryTags: ReadonlySet<string> = new Set(["CompoundSelect", "Query", "SelectCore", "Values"]);
+
 const booleanTags: ReadonlySet<string> = new Set([
   "BetweenExpression",
   "DistinctExpression",
@@ -198,6 +150,7 @@ const booleanTags: ReadonlySet<string> = new Set([
   "InSubquery",
   "IsExpression",
   "LogicalExpression",
+  "NormalizedExpression",
   "NotExpression",
   "PatternExpression",
   "QuantifiedComparison",
@@ -229,13 +182,20 @@ const typeColumnName = (type: CastTypeName): string => {
     : (internalNames[name] ?? name);
 };
 
-/** The names the SQL value functions give their columns. */
+/** The types of the SQL value functions, as `format_type` names them. */
 const valueFunctionTypes: Readonly<Record<string, string | undefined>> = {
+  CURRENT_CATALOG: "name",
   CURRENT_DATE: "date",
+  CURRENT_ROLE: "name",
+  CURRENT_SCHEMA: "name",
   CURRENT_TIME: "time with time zone",
   CURRENT_TIMESTAMP: "timestamp with time zone",
+  CURRENT_USER: "name",
   LOCALTIME: "time without time zone",
   LOCALTIMESTAMP: "timestamp without time zone",
+  SESSION_USER: "name",
+  SYSTEM_USER: "text",
+  USER: "name",
 };
 
 /**
@@ -252,14 +212,28 @@ export const figure = (
     case "FunctionCall": {
       return [expression.name, 2];
     }
+    case "GroupingCall": {
+      return ["grouping", 2];
+    }
     case "SqlValueFunction": {
       return [expression.name.toLowerCase(), 2];
+    }
+    case "NormalizeCall": {
+      return ["normalize", 2];
     }
     case "MergeActionCall": {
       return ["merge_action", 2];
     }
-    case "CollateExpression": {
+    case "CollateExpression":
+    case "SubscriptExpression": {
       return figure(expression.expression);
+    }
+    case "TreatExpression": {
+      // `TREAT(x AS type)` is a call of the function named after the type.
+      return [typeColumnName(expression.type), 2];
+    }
+    case "FieldSelection": {
+      return [expression.field, 2];
     }
     case "CastExpression": {
       const inner = figure(expression.expression);
@@ -279,6 +253,9 @@ export const figure = (
     case "ArraySubquery": {
       return ["array", 1];
     }
+    case "RowExpression": {
+      return ["row", 2];
+    }
     case "ExistsExpression": {
       return ["exists", 1];
     }
@@ -292,15 +269,21 @@ export const figure = (
         : [undefined, 0];
     }
     default: {
-      return [undefined, 0];
+      const lowered = specialCall(expression);
+      const written = jsonColumnNames[expression._tag] ?? xmlColumnNames[expression._tag];
+      return written !== undefined
+        ? [written, 2]
+        : lowered === undefined
+          ? [undefined, 0]
+          : [lowered.name, 2];
     }
   }
 };
 
 /** What a declared function returns: its type without modifiers, as a call gives it. */
-const declaredResult = (fn: DatabaseFunction): Typed => {
+const declaredResult = (fn: DatabaseFunction, domains?: readonly DatabaseDomain[]): Typed => {
   const { returns } = fn.definition as { readonly returns?: unknown };
-  if (!isProperties(returns) || returns["setOf"] === true || returns["table"] !== undefined) {
+  if (!isProperties(returns) || returns["table"] !== undefined) {
     return undefined;
   }
   if (
@@ -312,8 +295,8 @@ const declaredResult = (fn: DatabaseFunction): Typed => {
   if (!isRecord(type) || typeof type["name"] !== "string") {
     return undefined;
   }
-  const typed = type as unknown as DataType;
-  const known = isEnumDataType(typed)
+  const typed = throughDomains(type as unknown as DataType, domains);
+  const known = isUserDataType(typed)
     ? true
     : typed.schema === undefined
       ? (typeNames as readonly string[]).includes(typed.name)
@@ -322,69 +305,349 @@ const declaredResult = (fn: DatabaseFunction): Typed => {
   return known && typed.name !== "character" ? bare(typed) : undefined;
 };
 
-/** The one type all of `types` are, or `undefined`. */
-const agreed = (types: readonly Typed[]): Typed =>
-  types.length > 0 && types.every((type) => type !== undefined && same(type, types[0]!))
-    ? types[0]
-    : undefined;
+/** What PostgreSQL refuses in an expression when it types it (ADR 0057 Settled question 2). */
+export interface ExpressionProblem {
+  readonly code:
+    | "AmbiguousFunctionCall"
+    | "IncompatibleChange"
+    | "UndeclaredColumn"
+    | "UndeclaredFunction";
+  readonly message: string;
+}
 
-const resultRules = (structure: DatabaseSchema): OutputRules => {
-  const functions = [...(structure.externals?.functions ?? []), ...(structure.functions ?? [])];
+/** The built-in types without a subscript handler: `cannot subscript type …` (42804). */
+/** The element types of the types that subscript without being arrays (`typsubscript`). */
+const subscripted: Readonly<Record<string, DataType>> = {
+  box: named("point"),
+  int2vector: named("smallint"),
+  line: named("double precision"),
+  lseg: named("point"),
+  name: named('"char"'),
+  oidvector: named("oid"),
+  point: named("double precision"),
+};
+
+const unsubscriptable: readonly string[] = [
+  ...numerics,
+  ...strings,
+  ...dateTimes,
+  ...families.flat(),
+  "boolean",
+  "bytea",
+  "interval",
+  "json",
+  "uuid",
+];
+
+const withoutDimensions = (type: DataType): DataType => {
+  const { dimensions: _dimensions, ...rest } = type as DataType & { dimensions?: number };
+  return rest as DataType;
+};
+
+/** A type of an extension function as `format_type` writes it, or `undefined` when not modelled. */
+const extensionTypeOf = (written: string, schema: string): DataType | undefined => {
+  const array = written.endsWith("[]");
+  const base = array ? written.slice(0, -2) : written;
+  const type: DataType | undefined =
+    (typeNames as readonly string[]).includes(base) && base !== "float"
+      ? ({ name: base } as DataType)
+      : extensionType(base) === undefined
+        ? undefined
+        : { name: base, schema };
+  return type && (array ? { ...type, dimensions: 1 } : type);
+};
+
+const resultRules = (
+  structure: DatabaseSchema,
+  problems: Map<string, ExpressionProblem>,
+): OutputRules => {
+  const types = new Map((structure.types ?? []).map((type) => [tableKey(type.identity), type]));
+  const problem = (found: ExpressionProblem) => {
+    problems.set(found.message, found);
+  };
+  const functions = [
+    ...(structure.externals?.functions ?? []),
+    ...(structure.functions ?? []),
+    ...rangeConstructors(structure.types ?? []),
+  ];
   const declaredExtensions = new Map(
     extensionObjects(structure).map((extension) => [extension.name, extension]),
   );
 
+  /**
+   * The type of `field` of a composite type: `null` when the type has no such field, `undefined`
+   * when `base` is not composite or its fields are not known.
+   */
+  const fieldOf = (
+    base: DataType,
+    field: string,
+    env: Environment,
+  ): { readonly type: Typed } | null | undefined => {
+    const fields = fieldsOf(base, env);
+    const found = fields?.find(([name]) => name === field);
+    return fields === undefined ? undefined : found === undefined ? null : { type: found[1] };
+  };
+
+  /** The fields of a composite type, a table's or a view's row type included. */
+  const fieldsOf = (base: DataType, env: Environment): Columns | undefined => {
+    if (!isCompositeDataType(base) || base.dimensions !== undefined) {
+      return undefined;
+    }
+    const declared = types.get(tableKey(relationIdentity(base.schema, base.name)));
+    if (declared !== undefined) {
+      return attributesOf(declared).map((item) => [item.name, item.type] as const);
+    }
+    return base.schema === undefined ? undefined : env.relation(base.schema, base.name);
+  };
+
+  /** The model's functions named `name` that a call can reach, as candidates of its resolution. */
   const callResult = (
     call: Extract<Expression, { _tag: "FunctionCall" }>,
     env: Environment,
   ): Typed => {
     const { name, schema } = call;
-    const args = call.arguments === "*" ? [] : call.arguments;
-    const count = call.arguments === "*" ? undefined : args.length;
-    const types = () => args.map((argument) => typeOf(argument, env));
-    const catalog = schema === undefined || schema === "pg_catalog";
-    const declared = functions.filter(
-      (fn) =>
-        fn.name === name &&
-        fn.identity.schema === (schema ?? defaultNamespace) &&
-        count !== undefined &&
-        argumentsOf(fn).filter((argument) => argument["mode"] !== "out").length >= count &&
-        argumentsOf(fn).filter(
-          (argument) => argument["mode"] !== "out" && argument["default"] === undefined,
-        ).length <= count,
+    if (call.arguments === "*" && name !== "count") {
+      return undefined;
+    }
+    // The aggregated arguments of an ordered-set aggregate follow its direct ones.
+    const written = [
+      ...(call.arguments === "*" ? [] : call.arguments),
+      ...(call.withinGroup?.map((term) => term.expression) ?? []),
+    ];
+    // `name => value` and `VARIADIC value` label their argument; the value is what is typed.
+    const labels = written.map((argument): ArgumentLabel =>
+      argument._tag === "CallArgument"
+        ? {
+            ...(argument.name === undefined ? {} : { name: argument.name }),
+            ...(argument.variadic === true ? { variadic: true } : {}),
+          }
+        : {},
     );
-    const builtinResult = catalog ? builtinCall(name, call, types) : undefined;
-    if (builtinResult !== undefined || (catalog && builtinNames.has(name))) {
-      // A function of the same name in `public` could be the one called.
-      return declared.length === 0 ? builtinResult : undefined;
-    }
-    if (declared.length > 0) {
-      return agreed(declared.map(declaredResult));
-    }
+    const args = written.map((argument) =>
+      argument._tag === "CallArgument" ? argument.value : argument,
+    );
+    const where = schema ?? defaultNamespace;
+    const declared = functions
+      .filter((fn) => fn.name === name && fn.identity.schema === where)
+      .map((fn): CallCandidate<unknown> => {
+        // An external function declares its input types only, as its signature.
+        const written = argumentsOf(fn);
+        const inputs = (
+          written.length === 0 && fn.signature.length > 0
+            ? fn.signature.map((type) => ({ type }) as Record<string, unknown>)
+            : written
+        ).filter((argument) => argument["mode"] !== "out" && argument["mode"] !== "table");
+        return {
+          defaults: inputs.filter((argument) => argument["default"] !== undefined).length,
+          names: inputs.map((argument) =>
+            typeof argument["name"] === "string" ? argument["name"] : undefined,
+          ),
+          parameters: inputs.map((argument) => {
+            const type = argument["type"];
+            return argument["mode"] === "variadic" ||
+              !isRecord(type) ||
+              typeof type["name"] !== "string"
+              ? "any"
+              : throughDomains(type as unknown as DataType, structure.domains);
+          }),
+          result: declaredResult(fn, structure.domains),
+          value: fn,
+          variadic: inputs.some((argument) => argument["mode"] === "variadic"),
+        };
+      });
     const provided = extensionFunctions(name).flatMap(({ extension, value }) => {
       const found = declaredExtensions.get(extension.name);
-      return found !== undefined &&
-        (found.schema ?? defaultNamespace) === (schema ?? defaultNamespace) &&
-        acceptsExtensionCall(value, count)
-        ? [{ schema: found.schema ?? defaultNamespace, value }]
+      return found !== undefined && (found.schema ?? defaultNamespace) === where
+        ? [
+            {
+              defaults: value.defaults ?? 0,
+              parameters: value.arguments.map((argument) => extensionTypeOf(argument, where)),
+              result: extensionTypeOf(value.result, where),
+              value,
+              variadic: value.variadic === true,
+            } satisfies CallCandidate<unknown>,
+          ]
         : [];
     });
-    return agreed(
-      provided.map(({ schema: where, value }): Typed => {
-        if ((typeNames as readonly string[]).includes(value.result) && value.result !== "float") {
-          return named(value.result);
-        }
-        return extensionType(value.result) === undefined
-          ? undefined
-          : { name: value.result, schema: where };
-      }),
+    // A single argument of composite type selects the field of that name first (`a(c)` is `(c).a`).
+    const first =
+      args.length === 1 &&
+      schema === undefined &&
+      call.withinGroup === undefined &&
+      call.over === undefined &&
+      call.window === undefined
+        ? typeOf(args[0]!, env)
+        : undefined;
+    const field = first === undefined ? undefined : fieldOf(resolved(first)!, name, env);
+    if (field !== undefined && field !== null && written[0]!._tag !== "CallArgument") {
+      return field.type;
+    }
+    // `a(value)` of a known, non-composite type, with no function or type `a`, is neither a field
+    // selection nor a call nor a cast.
+    if (
+      first !== undefined &&
+      first !== literal &&
+      (field === undefined || field === null) &&
+      written[0]!._tag !== "CallArgument" &&
+      !builtinFunctions().some((fn) => fn.name === name) &&
+      !functions.some((fn) => fn.name === name) &&
+      extensionFunctions(name).length === 0 &&
+      typeNamed(name) === undefined
+    ) {
+      problem({
+        code: "UndeclaredFunction",
+        message: `function ${name}(${typeLabel(first)}) does not exist`,
+      });
+    }
+    const types = args.map((argument) => typeOf(argument, env));
+    const result = functionResult(
+      {
+        catalog: schema === undefined || schema === "pg_catalog",
+        declared: [...declared, ...provided],
+        // A call with `OVER` is a window function or an aggregate; one without is not a window function.
+        kinds:
+          call.over !== undefined || call.window !== undefined
+            ? ["aggregate", "window"]
+            : ["aggregate", "function"],
+        name,
+        // The model qualifies a declared function with `public`, which the call did not write.
+        ...(schema === undefined || schema === defaultNamespace ? {} : { schema }),
+      },
+      types,
+      problem,
+      labels,
     );
+    // `type(value)`, when no function of that name matches, casts.
+    return (
+      result ??
+      (args.length === 1 &&
+      written[0]!._tag !== "CallArgument" &&
+      (schema === undefined || schema === "pg_catalog")
+        ? typeNamed(name)
+        : undefined)
+    );
+  };
+
+  // A declared extension may define operators the catalog does not hold.
+  const operatorProblem = declaredExtensions.size === 0 ? problem : undefined;
+
+  /**
+   * What an operator call is. `OPERATOR(schema.op)` names the schema of the operator: the catalog
+   * holds `pg_catalog`'s, so an operator of another schema (an extension's, which the model does
+   * not list) is untyped, and never refused.
+   */
+  const operatorType = (
+    use: { readonly explicit?: true; readonly operator: string; readonly schema?: string },
+    left: Typed | "none",
+    right: Typed,
+  ): Typed =>
+    use.schema !== undefined && use.schema !== "pg_catalog"
+      ? undefined
+      : operatorResult(use.operator, left, right, operatorProblem);
+
+  /**
+   * The types of the operands of a comparison. Two row constructors have as many entries each, and
+   * a row constructor compared with a subquery has as many columns as entries (the subquery is
+   * then a row, not a scalar).
+   */
+  const compared = (
+    left: Expression,
+    right: Expression,
+    env: Environment,
+    rows: boolean,
+  ): readonly [Typed, Typed] => {
+    if (rows && left._tag === "RowExpression" && right._tag === "RowExpression") {
+      if (left.elements.length !== right.elements.length) {
+        problem({
+          code: "IncompatibleChange",
+          message: "unequal number of entries in row expressions",
+        });
+      }
+    }
+    const operand = (side: Expression, other: Expression): Typed => {
+      if (rows && side._tag === "ScalarSubquery" && other._tag === "RowExpression") {
+        const columns = outputColumns(side.query as unknown as Record_, env);
+        if (columns !== undefined && columns.length !== other.elements.length) {
+          problem({
+            code: "IncompatibleChange",
+            message: `subquery has too ${columns.length > other.elements.length ? "many" : "few"} columns`,
+          });
+        }
+        return undefined;
+      }
+      return typeOf(side, env);
+    };
+    return [operand(left, right), operand(right, left)];
+  };
+
+  /**
+   * The checks of `x IN (query)` and `x op ANY | SOME | ALL (array | query)`: the right side has
+   * the shape the operator needs, and the operator resolves over the element type and yields
+   * boolean.
+   */
+  const quantifiedTypes = (
+    expression: Extract<
+      Expression,
+      { _tag: "InSubquery" | "QuantifiedComparison" | "QuantifiedSubquery" }
+    >,
+    env: Environment,
+  ): void => {
+    const left = typeOf(expression.expression, env);
+    const row = expression.expression;
+    const width = row._tag === "RowExpression" ? row.elements.length : 1;
+    let element: Typed;
+    if (expression._tag === "QuantifiedComparison") {
+      const array = typeOf(expression.array, env);
+      if (array !== undefined && array !== literal) {
+        if (array.dimensions !== undefined) {
+          element = withoutDimensions(array);
+        } else if (!isUserDataType(array)) {
+          problem({
+            code: "IncompatibleChange",
+            message: "op ANY/ALL (array) requires array on right side",
+          });
+        }
+      }
+    } else {
+      const columns = outputColumns(expression.query as unknown as Record_, env);
+      if (columns !== undefined && columns.length !== width) {
+        problem({
+          code: "IncompatibleChange",
+          message: `subquery has too ${columns.length > width ? "many" : "few"} columns`,
+        });
+      } else if (columns?.length === 1) {
+        element = resolved(columns[0]![1]);
+      }
+    }
+    if (element === undefined || width !== 1) {
+      return;
+    }
+    const written = expression._tag === "InSubquery" ? "=" : expression.operator;
+    const use =
+      expression._tag === "InSubquery"
+        ? { operator: written }
+        : {
+            ...(expression.explicit === undefined ? {} : { explicit: true as const }),
+            operator: likeOperators[written] ?? written,
+            ...(expression.schema === undefined ? {} : { schema: expression.schema }),
+          };
+    const result = resolved(operatorType(use, left, element));
+    if (result !== undefined && !plain(result, ["boolean"])) {
+      problem({
+        code: "IncompatibleChange",
+        message: "op ANY/ALL (array) requires operator to yield boolean",
+      });
+    }
   };
 
   const typeOf = (expression: Expression, env: Environment): Typed => {
     switch (expression._tag) {
       case "NumericLiteral": {
         return numericLiteral(expression.value, false);
+      }
+      case "BitStringLiteral": {
+        // The constant carries no length: PostgreSQL types it `bit` without a modifier.
+        return named("bit");
       }
       case "StringLiteral":
       case "NullLiteral": {
@@ -399,106 +662,165 @@ const resultRules = (structure: DatabaseSchema): OutputRules => {
           return undefined;
         }
         const type = toDataType(expression.type);
-        return Result.isSuccess(type) ? type.success : undefined;
+        if (!Result.isSuccess(type)) {
+          return undefined;
+        }
+        if (expression._tag === "CastExpression") {
+          const refusal = castRefusal(typeOf(expression.expression, env), type.success);
+          if (refusal !== undefined) {
+            problem(refusal);
+          }
+        }
+        return type.success;
       }
       case "ColumnReference": {
         return resolved(columnType(expression, env));
+      }
+      case "ParameterReference": {
+        return env.parameters?.[expression.index - 1];
+      }
+      case "SubscriptExpression": {
+        const base = resolved(typeOf(expression.expression, env));
+        if (base === undefined) {
+          return undefined;
+        }
+        const slice = expression.subscripts.some((item) => item.kind === "slice");
+        if (base.dimensions !== undefined) {
+          // A slice keeps the array type; an element is its element type, whatever the depth.
+          return slice ? base : withoutDimensions(base);
+        }
+        const element = Object.keys(subscripted).find((name) => plain(base, [name]));
+        if (element !== undefined) {
+          return slice ? undefined : subscripted[element];
+        }
+        if (plain(base, ["jsonb"])) {
+          return slice ? undefined : base;
+        }
+        if (plain(base, unsubscriptable) || isUserDataType(base)) {
+          problem({
+            code: "IncompatibleChange",
+            message: `cannot subscript type ${base.name} because it does not support subscripting`,
+          });
+        }
+        return undefined;
+      }
+      case "FieldSelection": {
+        const { expression: operand } = expression;
+        if (operand._tag === "FunctionCall" && operand.arguments !== "*") {
+          // A catalog function with output parameters returns them as the fields of a record.
+          const output =
+            operand.schema === undefined || operand.schema === "pg_catalog"
+              ? catalogOutputs(operand.name, operand.arguments.length)
+              : undefined;
+          const found = output?.find(([name]) => name === expression.field);
+          if (found !== undefined) {
+            return found[1];
+          }
+        }
+        const base = resolved(typeOf(expression.expression, env));
+        const found = base === undefined ? undefined : fieldOf(base, expression.field, env);
+        if (found === null) {
+          problem({
+            code: "UndeclaredColumn",
+            message: `column ${JSON.stringify(expression.field)} not found in data type ${base!.name}`,
+          });
+          return undefined;
+        }
+        return found?.type;
+      }
+      case "WholeRowReference": {
+        // The row type of the table the name stands for in the innermost level that has it.
+        for (const level of env.levels ?? []) {
+          const entries = level.filter(
+            (entry) =>
+              entry.name === expression.table &&
+              (expression.schema === undefined || entry.schema === expression.schema),
+          );
+          if (entries.length > 0) {
+            return entries.length === 1 ? entries[0]!.row : undefined;
+          }
+        }
+        return undefined;
+      }
+      case "TreatExpression": {
+        // A call of the function named after the type, which has no modifiers or dimensions: it
+        // resolves as the explicit cast does.
+        const type =
+          isRegclass(expression.type) || expression.type.dimensions !== undefined
+            ? undefined
+            : toDataType(expression.type);
+        if (type === undefined || !Result.isSuccess(type)) {
+          return undefined;
+        }
+        const target = bare(type.success);
+        const from = typeOf(expression.expression, env);
+        const refusal = castRefusal(from, target);
+        if (refusal !== undefined) {
+          problem(refusal);
+        }
+        // An operand of the type itself is returned as it is, modifiers included.
+        return from !== undefined &&
+          from !== literal &&
+          dataTypeLabel(bare(from)) === dataTypeLabel(target)
+          ? from
+          : target;
       }
       case "CollateExpression": {
         return resolved(typeOf(expression.expression, env));
       }
       case "UnaryExpression": {
         const { operand } = expression;
-        if (operand._tag === "NumericLiteral") {
+        if (
+          operand._tag === "NumericLiteral" &&
+          expression.explicit === undefined &&
+          (expression.operator === "+" || expression.operator === "-")
+        ) {
           return numericLiteral(operand.value, expression.operator === "-");
         }
-        const type = typeOf(operand, env);
-        return plain(type, numerics) ? bare(type!) : undefined;
+        return operatorType(expression, "none", typeOf(operand, env));
       }
       case "BinaryExpression": {
         const { operator } = expression;
-        if (comparisons.has(operator)) {
-          return boolean;
-        }
-        const left = typeOf(expression.left, env);
-        const right = typeOf(expression.right, env);
-        if (operator === "||") {
-          // An unknown literal takes the type of a bytea or jsonb operand: the exact operator.
-          if (left === literal && plain(right, ["bytea", "jsonb"])) {
-            return right;
-          }
-          if (right === literal && plain(left, ["bytea", "jsonb"])) {
-            return left;
-          }
-          const both = [left, right];
-          if (
-            both.every(
-              (type) => type === literal || plain(type, ["text", "character varying", "character"]),
-            )
-          ) {
-            return text;
-          }
-          if (
-            both.every((type) => plain(type, ["bytea"])) ||
-            both.every((type) => plain(type, ["jsonb"]))
-          ) {
-            return left;
-          }
-          // `text || anynonarray` and `anynonarray || text` are text too.
-          const scalar = (type: Typed) =>
-            type !== undefined && type !== literal && type.dimensions === undefined;
-          return (plain(left, strings) && scalar(right)) || (scalar(left) && plain(right, strings))
-            ? text
-            : undefined;
-        }
-        if (operator === "->" || operator === "#>") {
-          return plain(left, ["json", "jsonb"]) ? left : undefined;
-        }
-        if (operator === "->>") {
-          return plain(left, ["json", "jsonb"]) ? text : undefined;
-        }
-        return arithmetic(operator, left, right);
+        const [left, right] = compared(
+          expression.left,
+          expression.right,
+          env,
+          expression.explicit === undefined && rowOperators.has(operator),
+        );
+        const result = operatorType(expression, left, right);
+        return comparisons.has(operator) && expression.schema === undefined ? boolean : result;
       }
       case "ConditionalExpression": {
         const types = expression.arguments.map((argument) => typeOf(argument, env));
         if (expression.function === "NULLIF") {
-          const [left, right] = types;
-          if (left === undefined || right === undefined || left === literal) {
-            return left === literal && right === literal ? literal : undefined;
-          }
-          if (crossEqual.some((names) => plain(left, names) && plain(right, names))) {
-            return left;
-          }
-          const common = right === literal ? left : pairType(left, right);
-          if (common === undefined) {
-            return undefined;
-          }
-          if (plain(left, strings)) {
-            return left.name === "character" ? undefined : text;
-          }
-          return same(common, left) ? left : bare(common);
+          return nullifResult(types[0], types[1]);
         }
         if (expression.function === "COALESCE") {
           // A `NULL` argument is dropped before the types are resolved.
-          return union(
+          return commonType(
             expression.arguments.flatMap((argument, at) =>
               argument._tag === "NullLiteral" ? [] : [types[at]],
             ),
           );
         }
-        return union(types);
+        return commonType(types);
       }
       case "CaseExpression": {
         // PostgreSQL resolves the `ELSE` (an implicit `NULL`) first, then the branches in order.
-        return union([
+        return commonType([
           expression.else === undefined ? literal : typeOf(expression.else, env),
           ...expression.branches.map((branch) => typeOf(branch.result, env)),
         ]);
       }
       case "ArrayExpression": {
-        const element = union(expression.elements.map((item) => typeOf(item, env)));
+        const element = commonType(expression.elements.map((item) => typeOf(item, env)));
         const type = resolved(element);
         return type && arrayOf(type);
+      }
+      case "RowExpression": {
+        // The explicit row constructor is an anonymous record; its cast to a composite type is typed
+        // by the cast (ADR 0057 planning decision D1).
+        return named("record");
       }
       case "ArraySubquery": {
         const columns = outputColumns(expression.query as unknown as Record_, env);
@@ -508,132 +830,169 @@ const resultRules = (structure: DatabaseSchema): OutputRules => {
       }
       case "ScalarSubquery": {
         const columns = outputColumns(expression.query as unknown as Record_, env);
+        if (columns !== undefined && columns.length > 1) {
+          problem({
+            code: "IncompatibleChange",
+            message: "subquery must return only one column",
+          });
+        }
         return columns?.length === 1 ? resolved(columns[0]![1]) : undefined;
+      }
+      case "DistinctExpression": {
+        compared(expression.left, expression.right, env, true);
+        return boolean;
+      }
+      case "InSubquery":
+      case "QuantifiedComparison":
+      case "QuantifiedSubquery": {
+        quantifiedTypes(expression, env);
+        return boolean;
       }
       case "FunctionCall": {
         return callResult(expression, env);
       }
+      case "NormalizeCall": {
+        // `normalize(text [, text])`: the form is a key word, passed as its text.
+        return callResult(
+          {
+            _tag: "FunctionCall",
+            arguments: [
+              expression.expression,
+              ...(expression.form === undefined
+                ? []
+                : [{ _tag: "StringLiteral", value: expression.form } as const]),
+            ],
+            name: "normalize",
+          },
+          env,
+        );
+      }
       case "SqlValueFunction": {
         const type = valueFunctionTypes[expression.name];
-        return type === undefined ? undefined : named(type);
+        // A precision is a type modifier, at most 6 (PostgreSQL warns and reduces it).
+        return type === undefined
+          ? undefined
+          : expression.precision === undefined
+            ? named(type)
+            : ({ modifiers: [Math.min(expression.precision, 6)], name: type } as DataType);
+      }
+      case "GroupingCall": {
+        return named("integer");
+      }
+      case "IsJsonExpression": {
+        checkIsJson(typeOf(expression.expression, env), problem);
+        return boolean;
+      }
+      case "IsDocumentExpression": {
+        checkIsDocument(expression.expression, jsonTyping(env));
+        return boolean;
       }
       default: {
-        return booleanTags.has(expression._tag) ? boolean : undefined;
+        if (jsonTags.has(expression._tag)) {
+          return jsonType(expression, jsonTyping(env));
+        }
+        if (xmlTags.has(expression._tag)) {
+          return xmlType(expression, jsonTyping(env));
+        }
+        // The special-syntax forms are calls of the catalog function PostgreSQL makes of them, in
+        // `pg_catalog` whatever the schemas on the path.
+        const lowered = specialCall(expression);
+        if (lowered === undefined && booleanTags.has(expression._tag)) {
+          // The operands of a boolean form are typed for what PostgreSQL refuses in them; the
+          // forms with a subquery or a pattern of their own keep their own checks.
+          for (const operand of Object.values(expression as unknown as Record_)) {
+            for (const item of Array.isArray(operand) ? operand : [operand]) {
+              if (
+                isRecord(item) &&
+                typeof item["_tag"] === "string" &&
+                !queryTags.has(item["_tag"])
+              ) {
+                typeOf(item as unknown as Expression, env);
+              }
+            }
+          }
+        }
+        return lowered === undefined
+          ? booleanTags.has(expression._tag)
+            ? boolean
+            : undefined
+          : callResult({ _tag: "FunctionCall", ...lowered, schema: "pg_catalog" }, env);
       }
     }
   };
 
-  /** The functions of the dialect's function table, aggregates and clock values. */
-  const builtinCall = (
-    name: string,
-    call: Extract<Expression, { _tag: "FunctionCall" }>,
-    types: () => readonly Typed[],
-  ): Typed => {
-    if (call.arguments === "*") {
-      return name === "count" ? named("bigint") : undefined;
-    }
-    if (name === "now") {
-      return call.arguments.length === 0 ? named("timestamp with time zone") : undefined;
-    }
-    if (name === "count") {
-      return call.arguments.length === 1 ? named("bigint") : undefined;
-    }
-    const [first, second] = types();
-    const isText = (type: Typed) => type === literal || plain(type, strings);
-    switch (name) {
-      case "lower":
-      case "upper":
-      case "btrim":
-      case "ltrim":
-      case "rtrim":
-      case "substr":
-      case "substring": {
-        return isText(first) ? text : undefined;
-      }
-      case "length":
-      case "char_length": {
-        return isText(first) || (name === "length" && plain(first, ["bytea"]))
-          ? integer
-          : undefined;
-      }
-      case "sum": {
-        return first === undefined || !builtin(first) || first.dimensions !== undefined
-          ? undefined
-          : first.name === "smallint" || first.name === "integer"
-            ? named("bigint")
-            : first.name === "bigint" || first.name === "numeric"
-              ? named("numeric")
-              : plain(first, ["real", "double precision", "interval"])
-                ? bare(first)
-                : undefined;
-      }
-      case "avg": {
-        return plain(first, integers)
-          ? named("numeric")
-          : plain(first, ["real", "double precision"])
-            ? named("double precision")
-            : plain(first, ["numeric", "interval"])
-              ? bare(first!)
-              : undefined;
-      }
-      case "min":
-      case "max": {
-        return plain(first, strings.slice(0, 2))
-          ? text
-          : plain(first, [...numerics, "interval", ...families.flat()])
-            ? bare(first!)
-            : first !== undefined && isEnumDataType(first) && first.dimensions === undefined
-              ? first
-              : undefined;
-      }
-      case "bool_and":
-      case "bool_or":
-      case "every": {
-        return plain(first, ["boolean"]) ? boolean : undefined;
-      }
-      case "string_agg": {
-        return isText(first) && isText(second)
-          ? text
-          : plain(first, ["bytea"]) && plain(second, ["bytea"])
-            ? first
-            : undefined;
-      }
-      case "array_agg": {
-        const type = resolved(first);
-        return type !== undefined && (builtin(type) || isEnumDataType(type))
-          ? arrayOf(bare(type))
-          : undefined;
-      }
-      default: {
-        return undefined;
-      }
-    }
-  };
-  const builtinNames: ReadonlySet<string> = new Set([
-    "array_agg",
-    "avg",
-    "bool_and",
-    "bool_or",
-    "btrim",
-    "char_length",
-    "count",
-    "every",
-    "length",
-    "lower",
-    "ltrim",
-    "max",
-    "min",
-    "now",
-    "rtrim",
-    "string_agg",
-    "substr",
-    "substring",
-    "sum",
-    "upper",
-  ]);
+  /** What the typing of an expression lends to the SQL/JSON forms. */
+  const jsonTyping = (env: Environment): JsonTyping => ({
+    columns: (query) => outputColumns(query as unknown as Record_, env)?.map(([, type]) => type),
+    problem,
+    typeOf: (inner) => typeOf(inner, env),
+  });
 
   const operandColumns = (operand: Record_, env: Environment): Columns | undefined =>
     outputColumns(operand["_tag"] === "Query" ? operand : { _tag: "Query", body: operand }, env);
+
+  /** The columns of a function in `FROM`: those of its definition list or of its outputs. */
+  const functionColumns = (
+    { call, definitions }: TableFunctionCall,
+    env: Environment,
+    alone: boolean,
+    alias: string | undefined,
+  ): Columns | undefined => {
+    if (definitions !== undefined) {
+      const columns = definitions.map(({ name, type }) => {
+        const found = toDataType(type);
+        return Result.isSuccess(found) ? ([name, found.success] as const) : undefined;
+      });
+      return columns.every((column) => column !== undefined) ? columns : undefined;
+    }
+    const count = call.arguments === "*" ? 0 : call.arguments.length;
+    const where = call.schema ?? defaultNamespace;
+    const declared = functions.filter(
+      (fn) => fn.name === call.name && fn.identity.schema === where,
+    );
+    // The name of a scalar function's column: the alias of a lone function, else the function's.
+    const scalar = (type: Typed): Columns | undefined =>
+      type === undefined ? undefined : [[alone && alias !== undefined ? alias : call.name, type]];
+    if (declared.length > 0) {
+      const [fn] = declared;
+      if (declared.length !== 1 || fn === undefined) {
+        return undefined;
+      }
+      const { returns } = fn.definition as { readonly returns?: unknown };
+      if (!isProperties(returns)) {
+        return undefined;
+      }
+      const table = returns["table"];
+      const outputs = argumentsOf(fn).filter(
+        (argument) => argument["mode"] === "out" || argument["mode"] === "inout",
+      );
+      const listed = Array.isArray(table) ? (table as readonly unknown[]) : outputs;
+      if (listed.length > 0) {
+        const columns = listed.map((column) =>
+          isRecord(column) && typeof column["name"] === "string" && isRecord(column["type"])
+            ? ([column["name"], column["type"] as unknown as DataType] as const)
+            : undefined,
+        );
+        return columns.every((column) => column !== undefined) ? columns : undefined;
+      }
+      const type = returns["type"];
+      return isRecord(type) && typeof type["name"] === "string"
+        ? scalar(
+            (typeNames as readonly string[]).includes(type["name"]) || isEnumDataType(type as never)
+              ? bare(type as unknown as DataType)
+              : undefined,
+          )
+        : undefined;
+    }
+    const outputs =
+      call.schema === undefined || call.schema === "pg_catalog"
+        ? catalogOutputs(call.name, count)
+        : undefined;
+    if (outputs !== undefined) {
+      return outputs.length === 1 ? [outputs[0]!] : outputs;
+    }
+    return scalar(resolved(callResult(call, env)));
+  };
 
   return {
     body: (body, env) => {
@@ -642,13 +1001,13 @@ const resultRules = (structure: DatabaseSchema): OutputRules => {
         const right = operandColumns(body["right"] as Record_, env);
         return left === undefined || right === undefined || left.length !== right.length
           ? undefined
-          : left.map(([name, type], at) => [name, union([type, right[at]![1]])]);
+          : left.map(([name, type], at) => [name, commonType([type, right[at]![1]])]);
       }
       if (body["_tag"] === "ValuesBody") {
         const rows = body["rows"] as readonly (readonly Expression[])[];
         return rows[0]!.map((_, at) => [
           `column${at + 1}`,
-          resolved(union(rows.map((row) => typeOf(row[at]!, env)))),
+          resolved(commonType(rows.map((row) => typeOf(row[at]!, env)))),
         ]);
       }
       return undefined;
@@ -660,7 +1019,27 @@ const resultRules = (structure: DatabaseSchema): OutputRules => {
         typeOf(expression, env),
       ];
     },
+    expansion: (item, env) => {
+      const base = resolved(typeOf(item["expression"] as Expression, env));
+      const fields = base === undefined ? undefined : fieldsOf(base, env);
+      return fields?.map(([name, type]) => [name, type]);
+    },
+    jsonTable: (item, env) =>
+      jsonTableColumns(item, jsonTyping(env)).map(([name, type]) => [name, type]),
     settle: (columns) => columns.map(([name, type]) => [name, resolved(type)]),
+    tableFunction: (item, env) => {
+      const parts = item.functions.map((one) =>
+        functionColumns(one, env, item.functions.length === 1, item.alias),
+      );
+      return parts.some((part) => part === undefined)
+        ? undefined
+        : [
+            ...parts.flatMap((part) => part!),
+            ...(item.ordinality ? [["ordinality", named("bigint")] as const] : []),
+          ];
+    },
+    xmlTable: (item, env) =>
+      xmlTableColumns(item, jsonTyping(env)).map(([name, type]) => [name, type]),
   };
 };
 
@@ -674,14 +1053,33 @@ const resultRules = (structure: DatabaseSchema): OutputRules => {
 export const queryResultTypes = (
   query: Query,
   structure: DatabaseSchema,
-): readonly QueryResultColumn[] | undefined => {
-  const rules = resultRules(structure);
+  parameters?: readonly (DataType | undefined)[],
+): readonly QueryResultColumn[] | undefined => analyseQuery(query, structure, parameters).columns;
+
+/**
+ * {@link queryResultTypes} with what PostgreSQL refuses in the expressions it types: a subscript
+ * of a type that has none, a field a composite type lacks. `parameters` types `$1`, `$2`, ….
+ */
+export const analyseQuery = (
+  query: Query,
+  structure: DatabaseSchema,
+  parameters?: readonly (DataType | undefined)[],
+): {
+  readonly columns: readonly QueryResultColumn[] | undefined;
+  readonly problems: readonly ExpressionProblem[];
+} => {
+  const problems = new Map<string, ExpressionProblem>();
+  const rules = resultRules(structure, problems);
   const columns = outputColumns(resolveQuery(query) as unknown as Record_, {
     ctes: new Map(),
+    ...(parameters === undefined ? {} : { parameters }),
     relation: modelRelation(structure, rules),
     rules,
   });
-  return columns?.map(([name, type]) => ({ name, type: resolved(type) ?? "untyped" }));
+  return {
+    columns: columns?.map(([name, type]) => ({ name, type: resolved(type) ?? "untyped" })),
+    problems: [...problems.values()],
+  };
 };
 
 /**

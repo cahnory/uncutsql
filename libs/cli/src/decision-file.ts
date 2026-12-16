@@ -72,6 +72,7 @@ export const migrationDecisionFile = (
     const tableHint = document.decisions.some(
       (item) =>
         !("enum" in item) &&
+        !("type" in item) &&
         !("kind" in item) &&
         item.column === undefined &&
         item.candidates.length,
@@ -81,7 +82,12 @@ export const migrationDecisionFile = (
     const enumHint = document.decisions.some((item) => "enum" in item && item.value === undefined)
       ? hint("an enum", "values")
       : "";
-    return `Wrote ${path}. Review pending resolutions.${tableHint}${enumHint} When all choices are complete, rerun without ${flag} (use --decisions with this path if it differs from the configured/default file).\n`;
+    const typeHint = document.decisions.some(
+      (item) => "type" in item && item.attribute === undefined,
+    )
+      ? hint("a type", "attributes")
+      : "";
+    return `Wrote ${path}. Review pending resolutions.${tableHint}${enumHint}${typeHint} When all choices are complete, rerun without ${flag} (use --decisions with this path if it differs from the configured/default file).\n`;
   },
 });
 

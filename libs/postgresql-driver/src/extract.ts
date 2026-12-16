@@ -73,11 +73,28 @@ const definitionQueries = (scope: readonly string[]) => {
         c.relname AS "table", k.conname AS name, pg_get_constraintdef(k.oid) AS text
       FROM pg_constraint k ${relation("k.conrelid")}
       WHERE k.contype = 'c' AND ${managed}`,
+    collations: `SELECT n.nspname AS schema, co.collname AS name,
+        CASE co.collprovider WHEN 'c' THEN 'libc' WHEN 'i' THEN 'icu' WHEN 'b' THEN 'builtin' END
+          AS provider,
+        co.colllocale AS locale, co.collcollate AS collate, co.collctype AS ctype,
+        co.collisdeterministic AS deterministic, co.collicurules AS rules
+      FROM pg_collation co JOIN pg_namespace n ON n.oid = co.collnamespace
+      WHERE ${managed} AND ${notExtensionOwned("pg_collation", "co.oid")}`,
     columns: `SELECT ${unitAddress("pg_class", "c.oid")} AS unit, n.nspname AS schema,
         c.relname AS "table", a.attname AS column, pg_get_expr(d.adbin, d.adrelid) AS text
       FROM pg_attrdef d
       JOIN pg_attribute a ON a.attrelid = d.adrelid AND a.attnum = d.adnum ${relation("d.adrelid")}
       WHERE ${managed}`,
+    domainChecks: `SELECT ${unitAddress("pg_type", "t.oid")} AS unit, n.nspname AS schema,
+        t.typname AS name, k.conname AS constraint, pg_get_constraintdef(k.oid) AS text
+      FROM pg_constraint k
+      JOIN pg_type t ON t.oid = k.contypid
+      JOIN pg_namespace n ON n.oid = t.typnamespace
+      WHERE k.contype = 'c' AND ${managed}`,
+    domainDefaults: `SELECT ${unitAddress("pg_type", "t.oid")} AS unit, n.nspname AS schema,
+        t.typname AS name, pg_get_expr(t.typdefaultbin, 0) AS text
+      FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
+      WHERE t.typtype = 'd' AND ${managed}`,
     functions: `SELECT ${unitAddress("pg_proc", "p.oid")} AS unit,
         pg_get_expr(p.proargdefaults, 0) AS text
       FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
@@ -127,7 +144,10 @@ const readDefinitions = (
     );
     return {
       checks: yield* read<Items<"checks">>("checks"),
+      collations: yield* read<Items<"collations">>("collations"),
       columns: yield* read<Items<"columns">>("columns"),
+      domainChecks: yield* read<Items<"domainChecks">>("domainChecks"),
+      domainDefaults: yield* read<Items<"domainDefaults">>("domainDefaults"),
       functions,
       indexes: yield* read<Items<"indexes">>("indexes"),
       partitionKeys: yield* read<Items<"partitionKeys">>("partitionKeys"),
@@ -168,6 +188,9 @@ const entriesOf = (
   add("schema", model.namespaces, named, named);
   add("extension", model.extensions, named, named);
   add("type", model.enums, identified, qualified);
+  add("collation", model.collations, identified, qualified);
+  add("domain", model.domains, identified, qualified);
+  add("type", model.types, identified, qualified);
   add("sequence", model.sequences, identified, qualified);
   add("function", model.functions, functionKey, qualified);
   add("table", model.tables, identified, qualified);

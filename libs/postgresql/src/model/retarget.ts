@@ -5,7 +5,7 @@ import type { DiffDiagnostic, TableIdentity } from "@uncutsql/core";
 import { isRecord } from "@uncutsql/core/utils";
 
 import { functionItemName } from "../codecs/query/from.ts";
-import type { TableFunction } from "../codecs/query/types.ts";
+import type { JsonTable, TableFunction, XmlTable } from "../codecs/query/types.ts";
 import type { Statement } from "../codecs/schema.ts";
 import { relationIdentity } from "./identity.ts";
 import { fromOperands, renameLocked } from "./query-nodes.ts";
@@ -51,8 +51,12 @@ const sources = (rename: Rename, item: unknown, ctes: ReadonlySet<string>): read
   if (item["_tag"] === "DerivedTable") {
     return [{ aliased: true, isTarget: false, name: alias ?? "" }];
   }
-  if (item["_tag"] === "TableFunction") {
-    const name = functionItemName(item as unknown as TableFunction);
+  if (
+    item["_tag"] === "TableFunction" ||
+    item["_tag"] === "JsonTable" ||
+    item["_tag"] === "XmlTable"
+  ) {
+    const name = functionItemName(item as unknown as JsonTable | TableFunction | XmlTable);
     return [{ aliased: true, isTarget: false, name }];
   }
   return [

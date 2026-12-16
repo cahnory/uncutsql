@@ -5,6 +5,7 @@
 import { tableKey } from "@uncutsql/core";
 import type {
   Constraint,
+  DatabaseDomain,
   DatabaseSchema,
   DatabaseView,
   SchemaValue,
@@ -13,9 +14,16 @@ import type {
 import { isRecord } from "@uncutsql/core/utils";
 
 import { functionItemName } from "../codecs/query/from.ts";
-import type { CommonTableExpression, TableFunction, WithClause } from "../codecs/query/types.ts";
+import type {
+  CommonTableExpression,
+  JsonTable,
+  TableFunction,
+  WithClause,
+  XmlTable,
+} from "../codecs/query/types.ts";
 import { dataTypeLabel, isEnumDataType } from "./data-type.ts";
 import type { DataType, EnumDataType } from "./data-type.ts";
+import { throughDomains } from "./domains.ts";
 import {
   addedColumns,
   cteQuery,
@@ -173,6 +181,8 @@ export type Columns = readonly (readonly [name: string, type: DataType | undefin
 interface Entry {
   readonly columns: Columns | undefined;
   readonly name: string;
+  /** The row type of a table or view, which its name stands for as a whole row. */
+  readonly row?: DataType;
   /** The schema a qualified reference can name; absent for an alias, a CTE, `old` and `new`. */
   readonly schema?: string;
 }
@@ -189,14 +199,24 @@ export interface OutputRules {
     item: Record_,
     environment: Environment,
   ) => readonly [name: string, type: DataType | undefined] | undefined;
+  /** The columns of a field expansion `(expr).*`; `undefined`: the columns are not known. */
+  readonly expansion?: (item: Record_, environment: Environment) => Columns | undefined;
+  /** The columns of a `JSON_TABLE` in `FROM`, before its column aliases; `undefined`: not known. */
+  readonly jsonTable?: (item: JsonTable, environment: Environment) => Columns | undefined;
   /** The columns of a query that a relation, a CTE or a derived table reads, once complete. */
   readonly settle?: (columns: Columns) => Columns;
+  /** The columns a function in `FROM` returns, before its column aliases; `undefined`: not known. */
+  readonly tableFunction?: (item: TableFunction, environment: Environment) => Columns | undefined;
+  /** The columns of an `XMLTABLE` in `FROM`, before its column aliases; `undefined`: not known. */
+  readonly xmlTable?: (item: XmlTable, environment: Environment) => Columns | undefined;
 }
 
 export interface Environment {
   readonly ctes: ReadonlyMap<string, Columns | undefined>;
   /** The relations in scope, innermost first; absent where comparisons are not typed. */
   readonly levels?: readonly (readonly Entry[])[];
+  /** The types of `$1`, `$2`, …; a parameter past the list, or `undefined` in it, is untyped. */
+  readonly parameters?: readonly (DataType | undefined)[];
   /** The columns of a table or view of the model, by schema and name. */
   readonly relation: (schema: string, name: string) => Columns | undefined;
   /** Absent: {@link enumRules}. */
@@ -213,11 +233,24 @@ const scalarEnum = (type: unknown): EnumName | undefined => {
 
 const tableColumns = (
   columns: readonly { readonly dataType: unknown; readonly name: string }[],
+  domains?: readonly DatabaseDomain[],
 ): Columns =>
   columns.map((column) => [
     column.name,
-    (isRecord(column.dataType) ? column.dataType : undefined) as DataType | undefined,
+    isRecord(column.dataType)
+      ? throughDomains(column.dataType as unknown as DataType, domains)
+      : undefined,
   ]);
+
+/** The system columns of a table and their types. */
+const systemColumns: Readonly<Record<string, string>> = {
+  cmax: "cid",
+  cmin: "cid",
+  ctid: "tid",
+  tableoid: "oid",
+  xmax: "xid",
+  xmin: "xid",
+};
 
 /** The type of the column that `expression` names, when it names one that is typed. */
 export const columnType = (expression: unknown, environment: Environment): DataType | undefined => {
@@ -241,6 +274,18 @@ export const columnType = (expression: unknown, environment: Environment): DataT
     }
     const found = entries.flatMap((entry) => entry.columns!.filter(([name]) => name === column));
     if (found.length === 0) {
+      const [only] = entries;
+      if (typeof column === "string" && entries.length === 1 && only !== undefined) {
+        // The system columns of a table, and the whole row a table name stands for.
+        if (Object.hasOwn(systemColumns, column)) {
+          return { name: systemColumns[column]! } as DataType;
+        }
+      }
+      const row =
+        table === undefined ? entries.find((entry) => entry.name === column)?.row : undefined;
+      if (row !== undefined) {
+        return row;
+      }
       if (table === undefined) {
         continue;
       }
@@ -276,19 +321,48 @@ const fromEntries = (item: unknown, environment: Environment): readonly Entry[] 
   };
   const operands = fromOperands(item);
   if (operands !== undefined) {
-    const entries = operands.flatMap((operand) => fromEntries(operand, environment));
+    // A later item may read the earlier ones (`LATERAL`).
+    const entries = operands.reduce<readonly Entry[]>(
+      (before, operand) => [
+        ...before,
+        ...fromEntries(
+          operand,
+          before.length === 0
+            ? environment
+            : { ...environment, levels: [before, ...(environment.levels ?? [])] },
+        ),
+      ],
+      [],
+    );
+    const { usingAlias } = item as { usingAlias?: string };
+    const merged =
+      item["_tag"] === "Join" && (alias !== undefined || usingAlias !== undefined)
+        ? joinColumns(item, environment)
+        : undefined;
     // An aliased join is one relation with the columns of its items.
-    return alias === undefined
-      ? entries
-      : [
-          {
-            columns: renamed(
-              hasUsing(item) || entries.some((entry) => entry.columns === undefined)
+    if (alias !== undefined) {
+      return [
+        {
+          columns: renamed(
+            item["_tag"] === "Join"
+              ? merged
+              : entries.some((entry) => entry.columns === undefined)
                 ? undefined
                 : entries.flatMap((entry) => entry.columns!),
-              columnAliases,
-            ),
-            name: alias,
+            columnAliases,
+          ),
+          name: alias,
+        },
+      ];
+    }
+    // `USING (…) AS j` names the merged columns only.
+    return usingAlias === undefined
+      ? entries
+      : [
+          ...entries,
+          {
+            columns: merged?.filter(([name]) => (item["using"] as string[]).includes(name)),
+            name: usingAlias,
           },
         ];
   }
@@ -303,18 +377,82 @@ const fromEntries = (item: unknown, environment: Environment): readonly Entry[] 
       },
     ];
   }
-  if (item["_tag"] === "TableFunction") {
-    return [{ columns: undefined, name: functionItemName(item as unknown as TableFunction) }];
+  if (item["_tag"] === "JsonTable") {
+    const found = item as unknown as JsonTable;
+    return [
+      {
+        columns: renamed(environment.rules?.jsonTable?.(found, environment), columnAliases),
+        name: functionItemName(found),
+      },
+    ];
   }
+  if (item["_tag"] === "XmlTable") {
+    const found = item as unknown as XmlTable;
+    return [
+      {
+        columns: renamed(environment.rules?.xmlTable?.(found, environment), columnAliases),
+        name: functionItemName(found),
+      },
+    ];
+  }
+  if (item["_tag"] === "TableFunction") {
+    const found = item as unknown as TableFunction;
+    return [
+      {
+        columns: renamed(environment.rules?.tableFunction?.(found, environment), columnAliases),
+        name: functionItemName(found),
+      },
+    ];
+  }
+  const columns =
+    schema === undefined ? environment.ctes.get(table) : environment.relation(schema, table);
   return [
     {
-      columns: renamed(
-        schema === undefined ? environment.ctes.get(table) : environment.relation(schema, table),
-        columnAliases,
-      ),
+      columns: renamed(columns, columnAliases),
       name: alias ?? table,
+      ...(schema !== undefined && columns !== undefined && columnAliases === undefined
+        ? { row: { kind: "composite", name: table, schema } as DataType }
+        : {}),
       ...(alias === undefined && schema !== undefined ? { schema } : {}),
     },
+  ];
+};
+
+/**
+ * The columns of a join: those of a `USING` or `NATURAL` join merged first (the left one's type,
+ * untyped when the two differ), then the others of the left item and of the right item.
+ */
+const joinColumns = (join: Record_, environment: Environment): Columns | undefined => {
+  const [left, right] = [join["left"], join["right"]].map((operand) => {
+    const entries = fromEntries(operand, environment);
+    return entries.some((entry) => entry.columns === undefined)
+      ? undefined
+      : entries.flatMap((entry) => entry.columns!);
+  });
+  if (left === undefined || right === undefined) {
+    return undefined;
+  }
+  const names =
+    (join["using"] as readonly string[] | undefined) ??
+    (join["natural"] === true
+      ? left.map(([name]) => name).filter((name) => right.some(([other]) => other === name))
+      : []);
+  const merged: (readonly [string, DataType | undefined])[] = [];
+  for (const name of names) {
+    const [one, other] = [left, right].map((columns) => columns.find(([item]) => item === name));
+    if (one === undefined || other === undefined) {
+      return undefined;
+    }
+    const same =
+      one[1] !== undefined &&
+      other[1] !== undefined &&
+      dataTypeLabel(one[1]) === dataTypeLabel(other[1]);
+    merged.push([name, same ? one[1] : undefined]);
+  }
+  return [
+    ...merged,
+    ...left.filter(([name]) => !names.includes(name)),
+    ...right.filter(([name]) => !names.includes(name)),
   ];
 };
 
@@ -388,6 +526,14 @@ export const outputColumns = (query: Record_, environment: Environment): Columns
         return undefined;
       }
       columns.push(...entries.flatMap((entry) => entry.columns!));
+      continue;
+    }
+    if (item["_tag"] === "FieldExpansion") {
+      const expanded = rules.expansion?.(item, inner);
+      if (expanded === undefined) {
+        return undefined;
+      }
+      columns.push(...expanded);
       continue;
     }
     const column = rules.column(item, inner);
@@ -468,7 +614,7 @@ const walker = (visit: VisitEnumLiteral, owner: EnumLiteralOwner) => {
         break;
       }
       case "BinaryExpression": {
-        if (comparisons.has(node["operator"])) {
+        if (comparisons.has(node["operator"]) && node["explicit"] === undefined) {
           const left = columnEnum(node["left"], environment);
           const right = columnEnum(node["right"], environment);
           return mapChildren(node, (item, key) => {
@@ -563,7 +709,7 @@ export const modelRelation = (
     const key = tableKey({ name, schema });
     const table = tables.get(key);
     if (table !== undefined) {
-      return tableColumns(table.columns ?? []);
+      return tableColumns(table.columns ?? [], database.domains);
     }
     const view = views.get(key);
     if (view === undefined || outputs.has(key)) {
@@ -602,7 +748,7 @@ export const mapEnumLiterals = (
     const { identity } = table;
     const label = `table ${identity.schema}.${identity.name}`;
     const environment = over({
-      columns: tableColumns(table.columns ?? []),
+      columns: tableColumns(table.columns ?? [], database.domains),
       name: identity.name,
       schema: identity.schema!,
     });
@@ -695,7 +841,8 @@ export const mapEnumLiterals = (
           const trigger = value as NonNullable<DatabaseSchema["triggers"]>[number];
           const { name, schema } = trigger.target;
           const table = tables.get(tableKey(trigger.target));
-          const columns = table === undefined ? undefined : tableColumns(table.columns ?? []);
+          const columns =
+            table === undefined ? undefined : tableColumns(table.columns ?? [], database.domains);
           const environment = over({ columns, name: "old" }, { columns, name: "new" });
           const owner = {
             identity: trigger.target,
@@ -791,7 +938,7 @@ export const visitInsertEnumLiterals = (
   const items =
     isRecord(body) && body["_tag"] === "SelectCore" ? (body["columns"] as readonly Record_[]) : [];
   // A `*` shifts the positions: only a list of expressions maps onto the target columns.
-  if (!items.some((item) => item["_tag"] === "AllColumns")) {
+  if (!items.some((item) => item["_tag"] === "AllColumns" || item["_tag"] === "FieldExpansion")) {
     for (const [at, item] of items.entries()) {
       const type = scalarEnum(target[at]?.dataType);
       if (type !== undefined && isRecord(item["expression"])) {

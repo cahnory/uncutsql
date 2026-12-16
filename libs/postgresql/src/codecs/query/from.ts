@@ -27,25 +27,33 @@ import type { Expression, FunctionCall } from "../expression/types.ts";
 import { keyword } from "../lexical.ts";
 import type { PostgresNames } from "../lexical.ts";
 import type { TypeName } from "../type-name.ts";
+import { jsonTableRule, startsJsonTable } from "./json-table.ts";
 import type {
   DerivedTable,
   FromItem,
   FunctionColumnDefinition,
   Join,
   JoinKind,
+  JsonTable,
   Query,
   TableExpression,
   TableFunction,
   TableFunctionCall,
   TableReference,
   TableSample,
+  XmlTable,
 } from "./types.ts";
+import { startsXmlTable, xmlTableRule } from "./xml-table.ts";
 
 /** The codecs FROM is built from. */
 export interface FromRules {
+  /** The restricted expression (`b_expr`) of `XMLTABLE` options. */
+  readonly bExpression: Codec<Expression>;
   /** The expression of `ON`, `TABLESAMPLE` and the calls of table functions. */
   readonly expression: Codec<Expression>;
   readonly names: PostgresNames;
+  /** The expression of the path and document of `XMLTABLE` (`c_expr`). */
+  readonly primary: Codec<Expression>;
   /** The query of a derived table. It holds this FROM, so it is read lazily. */
   readonly query: () => Codec<Query>;
   /** The types of column definition lists. */
@@ -53,11 +61,17 @@ export interface FromRules {
 }
 
 /** The name a table function goes by: its alias, else its first function's name. */
-export const functionItemName = ({ alias, functions }: TableFunction): string =>
-  alias ?? functions[0]!.call.name;
+export const functionItemName = (item: JsonTable | TableFunction | XmlTable): string =>
+  item.alias ??
+  (item._tag === "JsonTable"
+    ? "json_table"
+    : item._tag === "XmlTable"
+      ? "xmltable"
+      : item.functions[0]!.call.name);
 
 const words = {
   as: keyword("AS"),
+  formatJson: phrase("FORMAT JSON"),
   join: keyword("JOIN"),
   lateral: keyword("LATERAL"),
   natural: keyword("NATURAL"),
@@ -140,7 +154,10 @@ const decodeAlias = (names: PostgresNames, state: Reader): Effect.Effect<Alias, 
     const alias =
       (yield* take(state, words.as)) !== undefined
         ? yield* need(state, names.columnId)
-        : (yield* take(state, names.columnId))?.value;
+        : // `FORMAT JSON` ends the query of `JSON_ARRAY(query FORMAT JSON)`: it is no alias.
+          (yield* peek(state, words.formatJson))
+          ? undefined
+          : (yield* take(state, names.columnId))?.value;
     if (alias === undefined) {
       return {};
     }
@@ -472,6 +489,46 @@ export const fromItemRule = (
 ): Codec<FromItem> => {
   const { expression, names } = rules;
   const query = lazy(rules.query);
+  const jsonTable = jsonTableRule(rules);
+  const xmlTable = xmlTableRule(rules);
+
+  /** `[LATERAL] XMLTABLE(…) [alias]`, from the word. */
+  const decodeXmlTable = (state: Reader, lateral: boolean) =>
+    Effect.gen(function* () {
+      const body = yield* xmlTable.decode(state);
+      const found: XmlTable = {
+        _tag: "XmlTable",
+        ...(yield* decodeAlias(names, state)),
+        ...body,
+        ...(lateral ? { lateral: true as const } : {}),
+      };
+      return found;
+    });
+
+  const encodeXmlTable = (value: XmlTable): Effect.Effect<string, EncodeError> =>
+    Effect.gen(function* () {
+      const lateral = value.lateral === true ? "LATERAL " : "";
+      return `${lateral}${yield* xmlTable.encode(value)}${yield* encodeAlias(names, value)}`;
+    });
+
+  /** `[LATERAL] JSON_TABLE(…) [alias]`, from the word. */
+  const decodeJsonTable = (state: Reader, lateral: boolean) =>
+    Effect.gen(function* () {
+      const body = yield* jsonTable.decode(state);
+      const found: JsonTable = {
+        _tag: "JsonTable",
+        ...(yield* decodeAlias(names, state)),
+        ...body,
+        ...(lateral ? { lateral: true as const } : {}),
+      };
+      return found;
+    });
+
+  const encodeJsonTable = (value: JsonTable): Effect.Effect<string, EncodeError> =>
+    Effect.gen(function* () {
+      const lateral = value.lateral === true ? "LATERAL " : "";
+      return `${lateral}${yield* jsonTable.encode(value)}${yield* encodeAlias(names, value)}`;
+    });
 
   /** `[LATERAL] (query) [alias]`, from its parenthesis. */
   const decodeDerived = (state: Reader, lateral: boolean) =>
@@ -556,6 +613,12 @@ export const fromItemRule = (
       }
       if (yield* startsRowsFrom(state)) {
         return yield* takeFunction(state, lateral);
+      }
+      if (yield* startsJsonTable(state)) {
+        return yield* wrapped(state, "JsonTable", decodeJsonTable(state, lateral));
+      }
+      if (yield* startsXmlTable(state)) {
+        return yield* wrapped(state, "XmlTable", decodeXmlTable(state, lateral));
       }
       const found = lateral ? undefined : yield* take(state, table);
       if (found !== undefined) {
@@ -651,6 +714,10 @@ export const fromItemRule = (
         return yield* encodeError("A FROM item must be an object");
       }
       switch (value._tag) {
+        case "JsonTable":
+          return yield* encodeJsonTable(value);
+        case "XmlTable":
+          return yield* encodeXmlTable(value);
         case "TableFunction":
           return yield* encodeTableFunction(rules, value);
         case "DerivedTable": {
@@ -679,6 +746,8 @@ export const fromItemRule = (
           !(yield* peek(state, names.typeFunctionName)) &&
           !(yield* peek(state, openParen)) &&
           !(yield* peek(state, words.only)) &&
+          !(yield* startsJsonTable(state)) &&
+          !(yield* startsXmlTable(state)) &&
           !(yield* peek(state, words.lateral))
         ) {
           return yield* Effect.fail(parseError(cursor, "a table name"));

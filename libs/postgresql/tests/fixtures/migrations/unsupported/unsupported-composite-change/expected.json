@@ -1,0 +1,4 @@
+[
+  { "code": "UnsupportedTypeChange", "table": { "name": "gone", "schema": "public" } },
+  { "code": "UnsupportedTypeChange", "table": { "name": "pt", "schema": "public" } }
+]

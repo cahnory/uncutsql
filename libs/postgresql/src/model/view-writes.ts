@@ -6,7 +6,7 @@ import { isRecord } from "@uncutsql/core/utils";
 
 import { subqueryTags } from "../codecs/expression/types.ts";
 import type { Expression } from "../codecs/expression/types.ts";
-import type { Query, ResultColumn, TableReference } from "../codecs/query/types.ts";
+import type { Query, ResultColumn, SelectColumn, TableReference } from "../codecs/query/types.ts";
 import { viewColumnRefusal, viewMergeRefusal, viewRefusal } from "./alterations.ts";
 import type { Refusal, Structure } from "./alterations.ts";
 import { builtinAggregateNames, builtinSetReturningNames } from "./builtin-functions.ts";
@@ -52,7 +52,10 @@ export type ViewPath =
     };
 
 /** Whether the columns or `ORDER BY` of a query call a function `matches`, outside subqueries. */
-const calls = (node: unknown, matches: (name: string, schema?: string) => boolean): boolean => {
+const calls = (
+  node: unknown,
+  matches: (name: string, schema: string | undefined, call: Record<string, unknown>) => boolean,
+): boolean => {
   if (Array.isArray(node)) {
     return node.some((item) => calls(item, matches));
   }
@@ -61,7 +64,7 @@ const calls = (node: unknown, matches: (name: string, schema?: string) => boolea
   }
   return (
     (node["_tag"] === "FunctionCall" &&
-      matches(node["name"] as string, node["schema"] as string | undefined)) ||
+      matches(node["name"] as string, node["schema"] as string | undefined, node)) ||
     Object.values(node).some((item) => calls(item, matches))
   );
 };
@@ -75,6 +78,10 @@ const notUpdatable = (state: Structure, query: Query): string | undefined => {
   const core = selectBody(query);
   if (core?.distinct) {
     return why("containing DISTINCT");
+  }
+  // The columns of `(c).*` are the fields of a type: the outputs are not the ones written.
+  if (core?.columns.some((item) => item._tag === "FieldExpansion") === true) {
+    return why("containing a field expansion");
   }
   if (core?.groupBy !== undefined) {
     return why("containing GROUP BY");
@@ -93,8 +100,19 @@ const notUpdatable = (state: Structure, query: Query): string | undefined => {
   }
   const outputs = [core?.columns, query.orderBy];
   const builtin = (schema?: string) => schema === undefined || schema === "pg_catalog";
-  if (calls(outputs, (name, schema) => builtin(schema) && builtinAggregateNames.has(name))) {
+  const windowed = (call: Record<string, unknown>) =>
+    call["over"] !== undefined || call["window"] !== undefined;
+  if (
+    calls(
+      outputs,
+      (name, schema, call) =>
+        builtin(schema) && builtinAggregateNames().has(name) && !windowed(call),
+    )
+  ) {
     return why("that return aggregate functions");
+  }
+  if (calls(outputs, (_name, _schema, call) => windowed(call))) {
+    return why("that return window functions");
   }
   const declared = [...state.functions.values(), ...state.declaredExternalFunctions];
   const sets = (name: string, schema?: string) =>
@@ -125,6 +143,10 @@ const baseOf = (
   const key = tableKey(base);
   return { base, table: state.relations.get(key) ?? externalTable(state, key) };
 };
+
+/** The columns of a view that is not refused for a field expansion. */
+const plainColumns = (columns: readonly SelectColumn[]): readonly ResultColumn[] =>
+  columns.filter((item): item is ResultColumn => item._tag !== "FieldExpansion");
 
 /** The result columns of an updatable view over `from`, whose relation has `table` if a table. */
 const outputsOf = (
@@ -202,7 +224,9 @@ const viewNames = (
         : table.columns.map((column) => column.name);
     if (below !== undefined) {
       const names = renamed(below, from.columnAliases);
-      return outputsOf(view, core!.columns, from, names, table).map((output) => output.name);
+      return outputsOf(view, plainColumns(core!.columns), from, names, table).map(
+        (output) => output.name,
+      );
     }
   }
   return columnsOf(identity.schema!, identity.name);
@@ -259,7 +283,7 @@ export const viewPath = (
     table?.columns.map((column) => column.name) ?? viewNames(state, columnsOf, base) ?? [],
     from.columnAliases,
   );
-  const outputs = outputsOf(view, core.columns, from, names, table);
+  const outputs = outputsOf(view, plainColumns(core.columns), from, names, table);
   const positions: number[] = [];
   for (const column of written) {
     const found = outputs.find((output) => output.name === column);

@@ -84,6 +84,11 @@ export interface ExpressionContext<Self> {
   readonly at: (minimum: number) => Codec<Self>;
   /** The whole expression, for nested positions: parentheses, arguments, CASE, CAST, ARRAY. */
   readonly expression: Codec<Self>;
+  /**
+   * The restricted expression (`b_expr`): what `POSITION(a IN b)` reads, where `IN` must not be
+   * taken as an operator. Request it while building the record.
+   */
+  readonly restricted: Codec<Self>;
 }
 
 /** The cursor of the next token, after trivia. */
@@ -121,15 +126,4 @@ export const infix = <Self, Operator>(spec: {
         read: (start: Cursor) => spec.read(start, left, operator),
       };
     }),
-});
-
-/** A continuation that never applies: it rejects its operator with a committed error. */
-export const rejectedInfix = <Self>(
-  operator: Codec<void>,
-  expected: string,
-): InfixContinuation<Self> => ({
-  match: (left) =>
-    Effect.flatMap(attempt(operator, left.next), (found) =>
-      found === undefined ? Effect.succeed(undefined) : rejectAt(left.next, expected),
-    ),
 });

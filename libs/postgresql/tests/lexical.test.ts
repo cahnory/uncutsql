@@ -13,6 +13,8 @@ import {
   unreservedKeywords,
 } from "../src/lexer/keywords.ts";
 import {
+  anyOperator,
+  bitStringValue,
   copyLexicon,
   freezeLexicon,
   identifier,
@@ -20,7 +22,7 @@ import {
   lexeme,
   numberValue,
   operator,
-  operatorOf,
+  parameterValue,
   postgresLexicon,
   postgresNames,
   punctuation,
@@ -172,12 +174,19 @@ test("an unterminated quoted identifier is a committed error", () => {
   assert.equal(failure(identifier, '"abc').committed, true);
 });
 
-test('U&"…" identifiers are rejected with a committed error', () => {
-  for (const source of ['U&"d\\0061t"', 'u&"x"']) {
-    const error = failure(identifier, source);
-    assert.equal(error.committed, true);
-    assert.match(error.expected.join(), /Unicode escape/);
-  }
+test('U&"…" identifiers decode to their name and are written quoted', () => {
+  assert.equal(value(identifier, 'U&"d\\0061t"'), "dat");
+  assert.equal(value(identifier, 'u&"x"'), "x");
+  assert.equal(value(identifier, "U&\"d!0061t\" UESCAPE '!'"), "dat");
+  assert.equal(value(identifier, 'U&"a""b"'), 'a"b');
+  assert.equal(value(identifier, 'U&"\\+01F600"'), "😀");
+  assert.equal(encode(identifier, "dat"), "dat");
+  assert.equal(encode(identifier, "Data"), '"Data"');
+  assert.equal(failure(identifier, 'U&""').committed, true);
+  assert.equal(failure(identifier, 'U&"\\00"').committed, true);
+  assert.equal(failure(identifier, "U&\"x\" UESCAPE '+'").committed, true);
+  // Without a quote after the ampersand, `u` is an ordinary identifier.
+  assert.equal(end(identifier, "u&x"), 1);
 });
 
 test("ColId accepts unreserved and column-name keywords bare, and rejects the others", () => {
@@ -313,22 +322,31 @@ test("lexeme propagates an unterminated block comment as a committed error", () 
   assert.equal(error.offset, 1);
 });
 
-test("a $ at the start of a token is a committed dollar-quote error", () => {
-  for (const source of ["$$body$$", "$tag$x$tag$", " $x"]) {
-    for (const codec of [identifier, stringValue, punctuation("(")] as Codec<unknown>[]) {
-      const error = failure(codec, source);
-      assert.equal(error.committed, true);
-      assert.deepEqual(error.expected, [
-        "dollar-quoted strings outside function bodies are not supported yet",
-      ]);
+test("a $ at the start of a token opens a dollar-quoted string or nothing", () => {
+  assert.equal(value(stringValue, "$$body$$"), "body");
+  assert.equal(value(stringValue, " $tag$x$tag$"), "x");
+  assert.equal(value(stringValue, "$a$ $b$ $a$"), " $b$ ");
+  assert.equal(value(stringValue, "$é$x$é$"), "x");
+  assert.equal(value(stringValue, "$$$$"), "");
+  for (const source of ["$x", "$ 1", "$$"]) {
+    for (const codec of [identifier, punctuation("(")] as Codec<unknown>[]) {
+      assert.equal(failure(codec, source).committed, false, source);
     }
   }
+  assert.equal(failure(stringValue, "$x").committed, false);
+  assert.equal(failure(stringValue, "$$").committed, true);
+  assert.deepEqual(failure(stringValue, "$a$b$A$").expected, ["closing $a$"]);
+  assert.equal(failure(stringValue, "$$a\0b$$").committed, true);
+  assert.equal(encode(stringValue, "it's"), "'it''s'");
 });
 
-test("$n parameters are rejected", () => {
-  const error = failure(identifier, "$1");
-  assert.equal(error.committed, true);
-  assert.match(error.expected.join(), /parameters/);
+test("$n is a parameter token, and a name does not start with it", () => {
+  assert.equal(failure(identifier, "$1").committed, false);
+  assert.equal(value(parameterValue, " $12"), 12);
+  assert.equal(encode(parameterValue, 3), "$3");
+  assert.match(failure(parameterValue, "$99999999999").expected.join(), /too large/);
+  assert.match(failure(parameterValue, "$1a").expected.join(), /trailing junk after parameter/);
+  assert.equal(failure(parameterValue, "$a").committed, false);
 });
 
 test("$ inside an identifier is an ordinary character", () => {
@@ -395,17 +413,87 @@ test("an unterminated string is a committed error", () => {
   assert.equal(failure(stringValue, "'abc").committed, true);
 });
 
-test("adjacent string literals across a newline are rejected", () => {
-  const error = failure(stringValue, "'a'\n'b'");
-  assert.equal(error.committed, true);
-  assert.equal(error.offset, 4);
+test("adjacent string literals across a newline are joined", () => {
+  assert.equal(value(stringValue, "'a'\n'b'"), "ab");
+  assert.equal(value(stringValue, "'a'\r\n  \t'b'\n\n'c'"), "abc");
+  assert.equal(value(stringValue, "'a' -- note\n  -- more\n 'b'"), "ab");
+  assert.equal(value(stringValue, "E'a\\n'\n'b'"), "a\nb");
+  assert.equal(value(stringValue, "'a'\nE'b'"), "a");
+  assert.equal(end(stringValue, "'a'\nE'b'"), 3);
+  // Joining stops at the first constant without a newline before it, and at a block comment.
   assert.equal(end(stringValue, "'a' 'b'"), 3);
+  assert.equal(end(stringValue, "'a' /* c */\n'b'"), 3);
+  assert.equal(end(stringValue, "'a'\n/* c */ 'b'"), 3);
+  assert.equal(end(stringValue, "'a'\n$$b$$"), 3);
+  assert.equal(value(stringValue, "U&'a'\n'\\0062'"), "ab");
+  assert.equal(value(stringValue, "'a'\n''''"), "a'");
+  assert.equal(failure(stringValue, "'a'\n'b").committed, true);
 });
 
-test("U&'…', B'…' and X'…' strings are rejected", () => {
-  for (const source of ["U&'x'", "B'101'", "b'1'", "X'1F'", "x'1f'"]) {
-    assert.equal(failure(stringValue, source).committed, true, source);
+test("U&'…' strings decode their Unicode escapes and an optional UESCAPE", () => {
+  assert.equal(value(stringValue, "U&'\\0041\\+000042'"), "AB");
+  assert.equal(value(stringValue, "u&'d\\0061t\\+000061'"), "data");
+  assert.equal(value(stringValue, "U&'\\\\'"), "\\");
+  assert.equal(value(stringValue, "U&'\\D83D\\DE00'"), "😀");
+  assert.equal(value(stringValue, "U&'\\D83D\\+00DE00'"), "😀");
+  assert.equal(value(stringValue, "U&'a''b'"), "a'b");
+  assert.equal(value(stringValue, "U&'!0041' UESCAPE '!'"), "A");
+  assert.equal(value(stringValue, "U&'d!!x\\' UESCAPE '!'"), "d!x\\");
+  assert.equal(value(stringValue, "U&'!0041' uescape\n/* c */ E'!'"), "A");
+  assert.equal(value(stringValue, "U&'!0041' UESCAPE $$!$$"), "A");
+  assert.equal(end(stringValue, "U&'x' UESCAPEx"), 5);
+  assert.equal(encode(stringValue, "A😀"), "'A😀'");
+});
+
+test("invalid Unicode strings are committed errors with PostgreSQL's messages", () => {
+  const cases: readonly (readonly [string, string])[] = [
+    ["U&'\\D83D'", "invalid Unicode surrogate pair"],
+    ["U&'\\DE00'", "invalid Unicode surrogate pair"],
+    ["U&'\\D83D\\0041'", "invalid Unicode surrogate pair"],
+    ["U&'\\0000'", "invalid Unicode escape value"],
+    ["U&'\\+110000'", "invalid Unicode escape value"],
+    ["U&'\\00'", "invalid Unicode escape: Unicode escapes must be \\XXXX or \\+XXXXXX"],
+    ["U&'a\\z'", "invalid Unicode escape: Unicode escapes must be \\XXXX or \\+XXXXXX"],
+    ["U&'x' UESCAPE 'ab'", "invalid Unicode escape character"],
+    ["U&'x' UESCAPE ''", "invalid Unicode escape character"],
+    ["U&'x' UESCAPE 'é'", "invalid Unicode escape character"],
+    ["U&'x' UESCAPE 'a'", "invalid Unicode escape character"],
+    ["U&'x' UESCAPE '7'", "invalid Unicode escape character"],
+    ["U&'x' UESCAPE '+'", "invalid Unicode escape character"],
+    ["U&'x' UESCAPE ' '", "invalid Unicode escape character"],
+    ["U&'x' UESCAPE '\"'", "invalid Unicode escape character"],
+    ["U&'x' UESCAPE ''''", "invalid Unicode escape character"],
+    ["U&'x' UESCAPE 5", "UESCAPE must be followed by a simple string literal"],
+    ["U&'x' UESCAPE U&'!'", "UESCAPE must be followed by a simple string literal"],
+    ["U&'x", "closing '"],
+  ];
+  for (const [source, message] of cases) {
+    const error = failure(stringValue, source);
+    assert.equal(error.committed, true, source);
+    assert.deepEqual(error.expected, [message], source);
   }
+});
+
+test("B'…' and X'…' read to their binary digits and are written as B'…'", () => {
+  assert.equal(value(bitStringValue, "B'101'"), "101");
+  assert.equal(value(bitStringValue, "b''"), "");
+  assert.equal(value(bitStringValue, "X'1F'"), "00011111");
+  assert.equal(value(bitStringValue, "x'aF0'"), "101011110000");
+  assert.equal(value(bitStringValue, "B'01'\n'10'"), "0110");
+  assert.equal(value(bitStringValue, "X'1'\n-- c\n'F'"), "00011111");
+  assert.equal(end(bitStringValue, "B'1' 'x'"), 4);
+  assert.equal(encode(bitStringValue, "0110"), "B'0110'");
+  assert.equal(encode(bitStringValue, ""), "B''");
+  assert.ok(encodeFails(bitStringValue, "012"));
+  assert.deepEqual(failure(bitStringValue, "B'102'").expected, ['"2" is not a valid binary digit']);
+  assert.deepEqual(failure(bitStringValue, "X'1g'").expected, [
+    '"g" is not a valid hexadecimal digit',
+  ]);
+  assert.equal(failure(bitStringValue, "B'1").committed, true);
+  assert.equal(failure(bitStringValue, "'1'").committed, false);
+  assert.equal(failure(stringValue, "B'1'").committed, false);
+  // `b` and `x` before a quote are never names.
+  assert.equal(failure(identifier, "b'1'").committed, false);
 });
 
 // Numbers
@@ -421,14 +509,57 @@ test("numeric constants read decimal integers, decimals and exponents", () => {
   assert.equal(failure(numberValue, "-1").committed, false);
 });
 
-test("hexadecimal, octal and binary integers and digit separators are rejected", () => {
-  for (const source of ["0x1F", "0o17", "0b101", "0X1f", "1_000", "1.5_0", "1e", "1e+", "12abc"]) {
-    assert.equal(failure(numberValue, source).committed, true, source);
+test("hexadecimal, octal and binary integers and digit separators read to decimal", () => {
+  const cases: readonly (readonly [string, string])[] = [
+    ["0x1F", "31"],
+    ["0X1f", "31"],
+    ["0o17", "15"],
+    ["0O_1_755", "1005"],
+    ["0b101", "5"],
+    ["0B1_0", "2"],
+    ["0x_f", "15"],
+    ["0xFFFFFFFFFFFFFFFF", "18446744073709551615"],
+    ["1_000", "1000"],
+    ["1_000e1_0", "1000e10"],
+    ["1_0.0_1e+1_0", "10.01e+10"],
+    ["1.5_0", "1.50"],
+    [".5_5", ".55"],
+    ["0_0", "00"],
+  ];
+  for (const [source, expected] of cases) {
+    assert.equal(value(numberValue, source), expected, source);
+    assert.equal(end(numberValue, source), source.length, source);
   }
-  assert.match(failure(numberValue, "0x1F").expected.join(), /0x/);
-  assert.match(failure(numberValue, "1_000").expected.join(), /separators/);
+  assert.equal(end(numberValue, "0x1F.5"), 4);
+  assert.equal(end(numberValue, "1_0..2"), 3);
   assert.ok(encodeFails(numberValue, "0x1F"));
+  assert.ok(encodeFails(numberValue, "1_000"));
   assert.ok(encodeFails(numberValue, "-1"));
+});
+
+test("malformed numbers are committed errors with PostgreSQL's messages", () => {
+  const junk = "trailing junk after numeric literal";
+  const cases: readonly (readonly [string, string])[] = [
+    ["1_", junk],
+    ["1__0", junk],
+    ["1._5", junk],
+    ["0b1_", junk],
+    ["0xg", junk],
+    ["0b2", junk],
+    ["0o8", junk],
+    ["12abc", junk],
+    ["0x", "invalid hexadecimal integer"],
+    ["0x_", "invalid hexadecimal integer"],
+    ["0o", "invalid octal integer"],
+    ["0b", "invalid binary integer"],
+    ["1e", "exponent digits"],
+    ["1e+", "exponent digits"],
+  ];
+  for (const [source, message] of cases) {
+    const error = failure(numberValue, source);
+    assert.equal(error.committed, true, source);
+    assert.deepEqual(error.expected, [message], source);
+  }
 });
 
 // Operators
@@ -449,31 +580,29 @@ test("operator tokens follow PostgreSQL's longest-run rule", () => {
 test("a<-1 lexes as a, <, - and 1", () => {
   const source = "a<-1";
   assert.equal(value(identifier, source), "a");
-  const comparison = operatorOf(["<", "<=", "=", ">"]);
-  assert.equal(value(comparison, source, 1), "<");
-  assert.equal(end(comparison, source, 1), 2);
+  assert.equal(value(anyOperator, source, 1), "<");
+  assert.equal(end(anyOperator, source, 1), 2);
   assert.equal(end(operator("-"), source, 2), 3);
   assert.equal(value(numberValue, source, 3), "1");
 });
 
-test("an unknown operator token is rejected instead of being split", () => {
-  const comparison = operatorOf(["<", ">", "="]);
-  const error = failure(comparison, "a <@ b", 1);
-  assert.equal(error.committed, true);
-  assert.equal(error.offset, 2);
-  assert.match(error.expected.join(), /<@/);
+test("any operator token is read whole, never split", () => {
+  assert.equal(value(anyOperator, "a <@ b", 1), "<@");
+  assert.equal(value(anyOperator, "a !~~* b", 1), "!~~*");
+  assert.equal(value(anyOperator, "a != b", 1), "<>");
+  assert.equal(failure(anyOperator, "a => b", 1).committed, false);
   assert.equal(failure(operator(">"), ">= b").committed, false);
-  assert.equal(failure(comparison, "a b", 1).committed, false);
+  assert.equal(failure(anyOperator, "a b", 1).committed, false);
 });
 
 test("operator tokens stop before comments", () => {
-  assert.equal(value(operatorOf(["<"]), "a</* c */b", 1), "<");
+  assert.equal(value(anyOperator, "a</* c */b", 1), "<");
   assert.equal(end(operator("*"), "*-- c\n", 0), 1);
 });
 
 test("operator codecs encode their text", () => {
   assert.equal(encode(operator("<="), undefined), "<=");
-  assert.equal(encode(operatorOf(["<", "<="]), "<="), "<=");
-  assert.ok(encodeFails(operatorOf(["<"]), "<@"));
+  assert.equal(encode(anyOperator, "<@"), "<@");
+  assert.ok(encodeFails(anyOperator, "a"));
   assert.throws(() => operator("<-"), TypeError);
 });

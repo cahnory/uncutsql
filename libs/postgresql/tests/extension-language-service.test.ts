@@ -29,7 +29,7 @@ const uses = [
   "CREATE INDEX t_embedding ON t USING hnsw (embedding vector_cosine_ops);",
   "CREATE INDEX t_email ON t USING gin (email public.gin_trgm_ops);",
   "ALTER TABLE t ALTER COLUMN id SET DEFAULT extensions.uuid_generate_v4();",
-  "CREATE VIEW v AS SELECT similarity(email, 'a') FROM t;",
+  "CREATE VIEW v AS SELECT similarity(email, 'a')::real FROM t;",
   "CREATE FUNCTION f(a citext) RETURNS citext LANGUAGE sql AS 'select a';",
   "DECLARE EXTERNAL TABLE auth.users (email citext);",
 ].join("\n");

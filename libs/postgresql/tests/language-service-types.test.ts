@@ -192,3 +192,69 @@ test("a type position is not a completion site", () => {
   const sql = "CREATE TYPE status AS ENUM ('a');\nCREATE TABLE t (a sta";
   assert.equal(languageService.complete!(sql, sql.length), undefined);
 });
+
+test("composite and shell types are declarations, and a DROP TYPE list references each type", () => {
+  const sql = [
+    "CREATE TYPE pair AS (a integer, b text);",
+    "CREATE TYPE pending;",
+    "CREATE TYPE wide AS (p pair, q pair[]);",
+    "CREATE TABLE t (x pair, y wide, z integer);",
+    "DROP TYPE IF EXISTS wide, pair CASCADE;",
+  ].join("\n");
+  const found = analyze(sql);
+  assert.deepEqual(found.diagnostics, []);
+  // A dropped type is a new instance of its key after the drop.
+  const spelled = (key: string) =>
+    found.references.filter((item) => item.key.startsWith(key)).map((item) => text(sql, item));
+  assert.deepEqual(spelled('["pg_type","public","pair"]'), ["pair", "pair", "pair", "pair"]);
+  assert.deepEqual(spelled('["pg_type","public","wide"]'), ["wide", "wide"]);
+  const declared = sql.slice(0, sql.lastIndexOf("DROP TYPE"));
+  assert.deepEqual(
+    analyze(declared)
+      .declarations.filter((item) => item.kind === "type")
+      .map((item) => text(declared, item.selection)),
+    ["pair", "pending", "wide"],
+  );
+});
+
+test("collations are outlined with detail collation and declare no type name", () => {
+  const sql = [
+    "CREATE SCHEMA app;",
+    "CREATE COLLATION app.nocase (provider = icu, locale = 'und-u-ks-level2');",
+    "CREATE COLLATION copy FROM app.nocase;",
+    "ALTER COLLATION copy REFRESH VERSION;",
+    "DROP COLLATION copy;",
+    "CREATE TABLE t (a text COLLATE app.nocase);",
+  ].join("\n");
+  const found = analyze(sql);
+  assert.deepEqual(
+    found.symbols.map(({ detail, kind, name }) => ({ detail, kind, name })),
+    [
+      { detail: undefined, kind: "namespace", name: "app" },
+      { detail: "collation", kind: "type", name: "nocase" },
+      { detail: "collation", kind: "type", name: "copy" },
+      { detail: undefined, kind: "table", name: "t" },
+    ].map((item) => (item.kind === "table" ? { ...item, detail: found.symbols[3]?.detail } : item)),
+  );
+});
+
+test("domains are outlined with detail domain and declare a type name", () => {
+  const sql = [
+    "CREATE DOMAIN positive AS integer CHECK (VALUE > 0);",
+    "CREATE TABLE t (a positive, b integer);",
+    "ALTER DOMAIN positive SET DEFAULT 1;",
+    "DROP DOMAIN positive CASCADE;",
+  ].join("\n");
+  const found = analyze(sql);
+  assert.deepEqual(found.diagnostics, []);
+  assert.deepEqual(
+    found.symbols.slice(0, 1).map(({ detail, kind, name }) => ({ detail, kind, name })),
+    [{ detail: "domain", kind: "type", name: "positive" }],
+  );
+  assert.deepEqual(
+    found.declarations
+      .filter((item) => item.kind === "type")
+      .map((item) => text(sql, item.selection)),
+    ["positive"],
+  );
+});

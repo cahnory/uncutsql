@@ -7,6 +7,7 @@ import { document } from "@uncutsql/codec";
 import type { DatabaseSchema } from "@uncutsql/core";
 
 import { query, schema, toDatabaseSchema } from "../../src/index.ts";
+import { dataTypeLabel } from "../../src/model/data-type.ts";
 import type { DataType } from "../../src/model/data-type.ts";
 import { queryResultTypes } from "../../src/model/query-result-types.ts";
 import { trivia } from "../../src/tokens.ts";
@@ -18,10 +19,21 @@ CREATE TABLE s (
   dp double precision, ok boolean, j jsonb, ia integer[]
 );
 CREATE TABLE u (a integer, z varchar(9));
+CREATE TABLE xm (x xml, t text, i integer);
+CREATE TYPE pair AS (x integer, y text);
+CREATE TABLE sp (p pair, pt point, n integer);
+CREATE TABLE rg (r int4range, mr int4multirange);
+CREATE TABLE vec (bx box, ls lseg, ln line, nm name, v2 int2vector, ov oidvector);
+CREATE TABLE ops (
+  pt point, bx box, ls lseg, ci circle, pa path, pg polygon, ip inet, nw cidr, tv tsvector,
+  tq tsquery, bs bit(3), bv bit varying(8)
+);
 CREATE VIEW sv (x, y) AS SELECT a, v FROM s;
 CREATE FUNCTION two() RETURNS integer LANGUAGE sql AS 'SELECT 2';
 CREATE FUNCTION wide(integer) RETURNS numeric(10, 2) LANGUAGE sql AS 'SELECT 1.5';
-CREATE FUNCTION rows() RETURNS SETOF integer LANGUAGE sql AS 'SELECT 1';`;
+CREATE FUNCTION rows() RETURNS SETOF integer LANGUAGE sql AS 'SELECT 1';
+CREATE FUNCTION named(a integer, b integer DEFAULT 1) RETURNS bigint LANGUAGE sql AS 'SELECT 1';
+CREATE FUNCTION vsum(VARIADIC v integer[]) RETURNS integer LANGUAGE sql AS 'SELECT 1';`;
 
 /** `name:type` of each result column, `type` as `format_type` writes it, or `untyped`. */
 export interface QueryResultCase {
@@ -34,6 +46,48 @@ const group = (rule: string, entries: readonly (readonly [string, ...string[]])[
   entries.map(([sql, ...expected]): QueryResultCase => ({ expected, rule, sql }));
 
 export const queryResultCases: readonly QueryResultCase[] = [
+  ...group("aggregate and window calls", [
+    [
+      "SELECT sum(i), count(*) FILTER (WHERE i > 0) AS c, array_agg(DISTINCT i ORDER BY i) AS arr, string_agg(t, ',' ORDER BY t) AS sa FROM s",
+      "sum:bigint",
+      "c:bigint",
+      "arr:integer[]",
+      "sa:text",
+    ],
+    [
+      "SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY dp) AS pc, mode() WITHIN GROUP (ORDER BY i) AS mo, rank(1) WITHIN GROUP (ORDER BY i) AS rk, percentile_disc(0.5) WITHIN GROUP (ORDER BY i) AS pd FROM s",
+      "pc:double precision",
+      "mo:integer",
+      "rk:bigint",
+      "pd:integer",
+    ],
+    [
+      "SELECT row_number() OVER (ORDER BY i) AS rn, sum(i) OVER (PARTITION BY t ROWS BETWEEN 1 PRECEDING AND CURRENT ROW EXCLUDE TIES) AS sm, lag(t) OVER w AS lg, ntile(2) OVER () AS nt, rank() OVER w AS rk FROM s WINDOW w AS (ORDER BY i)",
+      "rn:bigint",
+      "sm:bigint",
+      "lg:text",
+      "nt:integer",
+      "rk:bigint",
+    ],
+  ]),
+  ...group("subscripts, slices and field selection", [
+    [
+      "SELECT ia[1], ia[1][2] AS deep, (ia)[1] AS paren FROM s",
+      "ia:integer",
+      "deep:integer",
+      "paren:integer",
+    ],
+    [
+      "SELECT ia[1:2], ia[:2] AS a, ia[2:] AS b, ia[:] AS c FROM s",
+      "ia:integer[]",
+      "a:integer[]",
+      "b:integer[]",
+      "c:integer[]",
+    ],
+    ["SELECT (ARRAY[1, 2])[1], (ARRAY['a'])[1:1] AS s FROM s", "array:integer", "s:text[]"],
+    ["SELECT (p).x, (sp.p).y AS why FROM sp", "x:integer", "why:text"],
+    ["SELECT pt[0], pt[1] AS second FROM sp", "pt:double precision", "second:double precision"],
+  ]),
   ...group("column names", [
     [
       "SELECT a, b AS bee, a + 1 AS plus FROM s",
@@ -80,6 +134,88 @@ export const queryResultCases: readonly QueryResultCase[] = [
       "localtimestamp:timestamp without time zone",
       "current_time:time with time zone",
       "current_timestamp:timestamp with time zone",
+    ],
+  ]),
+  ...group("special-syntax functions", [
+    [
+      "SELECT position('b' IN t), substring(t FROM 2 FOR 3), trim(LEADING 'x' FROM t), overlay(t PLACING 'a' FROM 2 FOR 1), COLLATION FOR (t), EXTRACT(YEAR FROM ts) FROM s",
+      "position:integer",
+      "substring:text",
+      "ltrim:text",
+      "overlay:text",
+      "pg_collation_for:text",
+      "extract:numeric",
+    ],
+    [
+      "SELECT substring(t FROM 2) AS a1, substring(t FOR 3) AS a2, substring(t FOR 3 FROM 2) AS a3, substring(t SIMILAR '%#\"o_b#\"%' ESCAPE '#') AS a4, substring(t FROM 'o.b') AS a5, substring(t FROM '%#\"o_b#\"%' FOR '#') AS a6, substring(t, 2, 3) AS a7, substring(t, 2) AS a8, substring(c FROM 2) AS a9 FROM s",
+      "a1:text",
+      "a2:text",
+      "a3:text",
+      "a4:text",
+      "a5:text",
+      "a6:text",
+      "a7:text",
+      "a8:text",
+      "a9:text",
+    ],
+    [
+      "SELECT trim(t) AS a1, trim(BOTH 'x' FROM t) AS a2, trim('x' FROM t) AS a3, trim(FROM t) AS a4, trim(TRAILING FROM t) AS a5, trim(BOTH FROM t, 'xyz') AS a6, trim(t, 'xyz') AS a7, trim(TRAILING t, 'x') AS a8, trim(LEADING 'x' FROM c) AS a9 FROM s",
+      "a1:text",
+      "a2:text",
+      "a3:text",
+      "a4:text",
+      "a5:text",
+      "a6:text",
+      "a7:text",
+      "a8:text",
+      "a9:text",
+    ],
+    [
+      "SELECT overlay(t PLACING t FROM 2) AS a1, overlay(t, 'hom', 2, 4) AS a2, overlay(t, t, 2) AS a3, position(t IN t) AS a4, COLLATION FOR ('a') AS a5 FROM s",
+      "a1:text",
+      "a2:text",
+      "a3:text",
+      "a4:integer",
+      "a5:text",
+    ],
+    [
+      "SELECT EXTRACT(MONTH FROM d) AS a1, extract(dow FROM d) AS a2, EXTRACT(HOUR FROM tz) AS a3, EXTRACT(EPOCH FROM ts) AS a4, EXTRACT('quarter' FROM d) AS a5, EXTRACT(DAY FROM INTERVAL '3 days') AS a6, EXTRACT(SECOND FROM ts) AS a7, EXTRACT(timezone_hour FROM tz) AS a8 FROM s",
+      "a1:numeric",
+      "a2:numeric",
+      "a3:numeric",
+      "a4:numeric",
+      "a5:numeric",
+      "a6:numeric",
+      "a7:numeric",
+      "a8:numeric",
+    ],
+    [
+      "SELECT ts AT TIME ZONE 'UTC' AS a1, tz AT TIME ZONE 'America/Denver' AS a2, ts AT TIME ZONE INTERVAL '-08:00' AS a3, tz AT LOCAL AS a4, ts AT LOCAL AS a5, (ts, ts) OVERLAPS (tz, tz) AS a6, (d, INTERVAL '1 day') OVERLAPS (ts, INTERVAL '1 day') AS a7, ROW(d, d) OVERLAPS ROW(d, d) AS a8 FROM s",
+      "a1:timestamp with time zone",
+      "a2:timestamp without time zone",
+      "a3:timestamp with time zone",
+      "a4:timestamp without time zone",
+      "a5:timestamp with time zone",
+      "a6:boolean",
+      "a7:boolean",
+      "a8:boolean",
+    ],
+    [
+      "SELECT current_time(2) AS a1, current_timestamp(0) AS a2, localtime(3) AS a3, localtimestamp(6) AS a4, CURRENT_TIMESTAMP(9) AS a5, USER, CURRENT_ROLE, CURRENT_CATALOG, SYSTEM_USER",
+      "a1:time(2) with time zone",
+      "a2:timestamp(0) with time zone",
+      "a3:time(3) without time zone",
+      "a4:timestamp(6) without time zone",
+      "a5:timestamp(6) with time zone",
+      "user:name",
+      "current_role:name",
+      "current_catalog:name",
+      "system_user:text",
+    ],
+    [
+      "SELECT GROUPING(i) AS a1, GROUPING(i, bi) AS a2 FROM s GROUP BY i, bi",
+      "a1:integer",
+      "a2:integer",
     ],
   ]),
   ...group("column references keep their modifiers", [
@@ -151,6 +287,18 @@ export const queryResultCases: readonly QueryResultCase[] = [
   ]),
   ...group("literals", [
     [
+      "SELECT pg_catalog.int4 '1' AS x1, numeric(5,2) '1.5' AS x2, timestamp with time zone '2026-01-01' AS x3, time(2) without time zone '01:02:03' AS x4, bit varying '101' AS x5, interval '1' day AS x6, interval '1-2' year to month AS x7, interval(2) '1.234 s' AS x8, interval '1.234' second(2) AS x9",
+      "x1:integer",
+      "x2:numeric(5,2)",
+      "x3:timestamp with time zone",
+      "x4:time(2) without time zone",
+      "x5:bit varying",
+      "x6:interval day",
+      "x7:interval year to month",
+      "x8:interval(2)",
+      "x9:interval second(2)",
+    ],
+    [
       "SELECT 1 AS x1, 2147483647 AS x2, 2147483648 AS x3, 9223372036854775807 AS x4, 9223372036854775808 AS x5, -2147483648 AS x6, -9223372036854775808 AS x7, +1 AS x8",
       "x1:integer",
       "x2:integer",
@@ -171,6 +319,29 @@ export const queryResultCases: readonly QueryResultCase[] = [
       "x2:text",
       "x3:boolean",
       "x4:boolean",
+    ],
+    [
+      "SELECT 0x10 AS x1, 0x7FFFFFFF AS x2, 0x80000000 AS x3, 0x7FFFFFFFFFFFFFFF AS x4, 0xFFFFFFFFFFFFFFFF AS x5, 1_000 AS x6, 1_000.5 AS x7, 0b101 AS x8, 0o17 AS x9, 1_000e1_0 AS x10, -0x80000000 AS x11",
+      "x1:integer",
+      "x2:integer",
+      "x3:bigint",
+      "x4:bigint",
+      "x5:numeric",
+      "x6:integer",
+      "x7:numeric",
+      "x8:integer",
+      "x9:integer",
+      "x10:numeric",
+      "x11:integer",
+    ],
+    [
+      "SELECT $$t$$ AS x1, U&'x' AS x2, 'a'\n'b' AS x3, B'101' AS x4, X'1F' AS x5, B'' AS x6",
+      "x1:text",
+      "x2:text",
+      "x3:text",
+      'x4:"bit"',
+      'x5:"bit"',
+      'x6:"bit"',
     ],
   ]),
   ...group("operators", [
@@ -332,18 +503,534 @@ export const queryResultCases: readonly QueryResultCase[] = [
       "x24:bigint",
     ],
   ]),
+  ...group("operator resolution: exact match, unknown literals, implicit casts, preferred types", [
+    [
+      "SELECT i + i AS x1, si + si AS x2, i + '1' AS x3, '1' || t AS x4, si + bi AS x5 FROM s",
+      "x1:integer",
+      "x2:smallint",
+      "x3:integer",
+      "x4:text",
+      "x5:bigint",
+    ],
+    [
+      "SELECT i + r AS x1, i * 1.5 AS x2, i ^ i AS x3, bi % si AS x4, r * r AS x5, r + dp AS x6 FROM s",
+      "x1:double precision",
+      "x2:numeric",
+      "x3:double precision",
+      "x4:bigint",
+      "x5:real",
+      "x6:double precision",
+    ],
+    [
+      "SELECT d + i AS x1, d - d AS x2, ts - ts AS x3, tz + interval '1 day' AS x4, d + interval '1 day' AS x5 FROM s",
+      "x1:date",
+      "x2:integer",
+      "x3:interval",
+      "x4:timestamp with time zone",
+      "x5:timestamp without time zone",
+    ],
+    [
+      "SELECT t || i AS x1, i || t AS x2, ia || i AS x3, i || ia AS x4, ia || ia AS x5, v || w AS x6 FROM s",
+      "x1:text",
+      "x2:text",
+      "x3:integer[]",
+      "x4:integer[]",
+      "x5:integer[]",
+      "x6:text",
+    ],
+    [
+      "SELECT j -> 'a' AS x1, j ->> 'a' AS x2, j #> '{a}' AS x3, j -> 1 AS x4 FROM s",
+      "x1:jsonb",
+      "x2:text",
+      "x3:jsonb",
+      "x4:jsonb",
+    ],
+  ]),
+  ...group("mathematical operators", [
+    [
+      "SELECT |/ 25.0 AS x1, ||/ 64.0 AS x2, @ -5.0 AS x3, @ si AS x4, |/ i AS x5, ||/ dp AS x6 FROM s",
+      "x1:double precision",
+      "x2:double precision",
+      "x3:numeric",
+      "x4:smallint",
+      "x5:double precision",
+      "x6:double precision",
+    ],
+    [
+      "SELECT 91 & 15 AS x1, 32 | 3 AS x2, 17 # 5 AS x3, ~ 1 AS x4, 1 << 4 AS x5, 8 >> 2 AS x6 FROM s",
+      "x1:integer",
+      "x2:integer",
+      "x3:integer",
+      "x4:integer",
+      "x5:integer",
+      "x6:integer",
+    ],
+    [
+      "SELECT i & si AS x1, bi | 1 AS x2, si # si AS x3, ~ bi AS x4, bi << 2 AS x5, - si AS x6 FROM s",
+      "x1:integer",
+      "x2:bigint",
+      "x3:smallint",
+      "x4:bigint",
+      "x5:bigint",
+      "x6:smallint",
+    ],
+    [
+      "SELECT |/ 4 + 5 AS x1, @ -i * 2 AS x2, - ~ i AS x3 FROM s",
+      "x1:double precision",
+      "x2:integer",
+      "x3:integer",
+    ],
+  ]),
+  ...group("function resolution: exact, unknown literals, implicit casts, preferred types", [
+    [
+      "SELECT abs(i) AS x1, abs(r) AS x2, abs(a) AS x3, abs(-1.5) AS x4, round(a) AS x5, round(dp) AS x6, round(a, 1) AS x7, round(i) AS x8, power(i, 2) AS x9 FROM s",
+      "x1:integer",
+      "x2:real",
+      "x3:numeric",
+      "x4:numeric",
+      "x5:numeric",
+      "x6:double precision",
+      "x7:numeric",
+      "x8:double precision",
+      "x9:double precision",
+    ],
+    [
+      "SELECT length('abc') AS x1, upper('x') AS x2, lower(v) AS x3, left(t, 1) AS x4, md5(t) AS x5, date_trunc('day', ts) AS x6, date_part('year', ts) AS x7 FROM s",
+      "x1:integer",
+      "x2:text",
+      "x3:text",
+      "x4:text",
+      "x5:text",
+      "x6:timestamp without time zone",
+      "x7:double precision",
+    ],
+    [
+      "SELECT now() AS x1, random() AS x2, pi() AS x3, make_interval() AS x4, make_interval(1, 2) AS x5 FROM s",
+      "x1:timestamp with time zone",
+      "x2:double precision",
+      "x3:double precision",
+      "x4:interval",
+      "x5:interval",
+    ],
+  ]),
+  ...group("function resolution: polymorphic, variadic and default arguments", [
+    [
+      "SELECT array_append(ia, i) AS x1, array_prepend(i, ia) AS x2, array_cat(ia, ia) AS x3, array_position(ia, i) AS x4, array_to_string(ia, ',') AS x5, cardinality(ia) AS x6, array_fill(i, ARRAY[2]) AS x7 FROM s",
+      "x1:integer[]",
+      "x2:integer[]",
+      "x3:integer[]",
+      "x4:integer",
+      "x5:text",
+      "x6:integer",
+      "x7:integer[]",
+    ],
+    [
+      "SELECT array_append(ia, bi) AS x1, array_append(ia, 1) AS x2 FROM s",
+      "x1:bigint[]",
+      "x2:integer[]",
+    ],
+    ["SELECT unnest(ia) AS x1, unnest(ARRAY['a', 'b']) AS x2 FROM s", "x1:integer", "x2:text"],
+    [
+      "SELECT concat(t, i, d) AS x1, concat_ws(',', t, i) AS x2, format('%s', t) AS x3, num_nulls(i, t) AS x4, json_build_object('a', i) AS x5, jsonb_build_array(i, t) AS x6, jsonb_extract_path(j, 'a', 'b') AS x7 FROM s",
+      "x1:text",
+      "x2:text",
+      "x3:text",
+      "x4:integer",
+      "x5:json",
+      "x6:jsonb",
+      "x7:jsonb",
+    ],
+    [
+      "SELECT max(m) AS x1, min(ia) AS x2, array_agg(ia) AS x3, array_agg(m) AS x4, json_agg(i) AS x5, jsonb_agg(t) AS x6, bit_and(i) AS x7, stddev(i) AS x8 FROM s",
+      "x1:mood",
+      "x2:integer[]",
+      "x3:integer[]",
+      "x4:mood[]",
+      "x5:json",
+      "x6:jsonb",
+      "x7:integer",
+      "x8:numeric",
+    ],
+  ]),
+];
+
+/** The forms the view columns need typed (ADR 0057 Decision 2.4). */
+export const viewColumnCases: readonly QueryResultCase[] = [
+  ...group("value functions, set-returning calls and system columns", [
+    [
+      "SELECT current_user AS x1, current_schema AS x2, session_user AS x3, rows() AS x4 FROM s",
+      "x1:name",
+      "x2:name",
+      "x3:name",
+      "x4:integer",
+    ],
+    ["SELECT ctid AS x1, tableoid AS x2, xmin AS x3 FROM s", "x1:tid", "x2:oid", "x3:xid"],
+    ["SELECT (pg_control_system()).pg_control_version AS x FROM s", "x:integer"],
+    ['SELECT "text"(i) AS x1, "int8"(i) AS x2 FROM s', "x1:text", "x2:bigint"],
+  ]),
+  ...group("functions in FROM", [
+    ["SELECT g FROM generate_series(1, 2) AS g", "g:integer"],
+    ["SELECT * FROM generate_series(1, 2)", "generate_series:integer"],
+    [
+      "SELECT g.n, g.o FROM generate_series(1, 3) WITH ORDINALITY AS g (n, o)",
+      "n:integer",
+      "o:bigint",
+    ],
+    ["SELECT key, value FROM s, jsonb_each(j)", "key:text", "value:jsonb"],
+    ["SELECT r.x FROM json_to_record('{\"x\": 1}') AS r (x integer, y text)", "x:integer"],
+    ["SELECT r.o FROM ROWS FROM (generate_series(1, 3)) WITH ORDINALITY AS r (n, o)", "o:bigint"],
+    ["SELECT g FROM s, LATERAL generate_series(1, s.i) AS g", "g:integer"],
+  ]),
+  ...group("value expressions: whole rows, subscripts, fields, calls, TREAT, rows and arrays", [
+    ["SELECT count(sp.*) AS c FROM sp", "c:bigint"],
+    ["SELECT to_json(sp.*) AS j, to_json(ROW(sp.*, 1)) AS r FROM sp", "j:json", "r:json"],
+    [
+      "SELECT bx[0] AS a, ls[1] AS b, ln[2] AS c, nm[0] AS d, v2[0] AS e, ov[0] AS f FROM vec",
+      "a:point",
+      "b:point",
+      "c:double precision",
+      'd:"char"',
+      "e:smallint",
+      "f:oid",
+    ],
+    [
+      "SELECT (SELECT ARRAY[1, 2])[1] AS x, (SELECT ia FROM s LIMIT 1)[1:2] AS y, (SELECT p FROM sp LIMIT 1).y AS z",
+      "x:integer",
+      "y:integer[]",
+      "z:text",
+    ],
+    [
+      "SELECT ARRAY[[1, 2], [3, 4]] AS m, ARRAY[[1.5]] AS n, (ARRAY[[1, 2], [3, 4]])[1][2] AS e",
+      "m:integer[]",
+      "n:numeric[]",
+      "e:integer",
+    ],
+    ["SELECT (p).* FROM sp", "x:integer", "y:text"],
+    ["SELECT (sp).n AS n, x(p) AS fx, y(p) FROM sp", "n:integer", "fx:integer", "y:text"],
+    [
+      "SELECT named(a => 1, b => 2) AS x1, named(b => 2, a => 1) AS x2, named(1, b => 2) AS x3, named(a := 3) AS x4",
+      ...[1, 2, 3, 4].map((at) => `x${at}:bigint`),
+    ],
+    [
+      "SELECT make_date(year => 2020, month => 1, day => 1) AS d, make_interval(days => 2) AS i, make_interval(1, secs => 1.5) AS j",
+      "d:date",
+      "i:interval",
+      "j:interval",
+    ],
+    [
+      "SELECT vsum(VARIADIC ARRAY[1, 2]) AS a, vsum(VARIADIC v => ARRAY[3]) AS b, vsum(1, 2) AS c, concat_ws(',', VARIADIC ARRAY['a', 'b']) AS d, jsonb_build_object(VARIADIC ARRAY['a', 'b']) AS e",
+      "a:integer",
+      "b:integer",
+      "c:integer",
+      "d:text",
+      "e:jsonb",
+    ],
+    [
+      "SELECT TREAT(i AS bigint), TREAT(t AS text) AS tt, TREAT(a AS numeric(10, 2)) AS n FROM s",
+      "int8:bigint",
+      "tt:text",
+      "n:numeric(10,2)",
+    ],
+    ["SELECT (1, 'a')::pair AS c, ROW(i, t)::pair FROM s", "c:pair", "row:pair"],
+    ["SELECT (i, t)::pair FROM s", "row:pair"],
+  ]),
+  ...group("USING joins and subscripts of jsonb and ranges", [
+    ["SELECT j.a FROM (u AS u1 JOIN u AS u2 USING (a)) AS j", "a:integer"],
+    ["SELECT j.a FROM u AS u1 JOIN u AS u2 USING (a) AS j", "a:integer"],
+    ["SELECT j['a']['b'] AS x1, j[0] AS x2 FROM s", "x1:jsonb", "x2:jsonb"],
+    [
+      "SELECT r + r AS x1, r * r AS x2, r - r AS x3, r << r AS x4, r >> r AS x5, mr + mr AS x6 FROM rg",
+      "x1:int4range",
+      "x2:int4range",
+      "x3:int4range",
+      "x4:boolean",
+      "x5:boolean",
+      "x6:int4multirange",
+    ],
+  ]),
+  ...group("logical, comparison and string operators", [
+    [
+      "SELECT i BETWEEN SYMMETRIC 10 AND 1 AS x1, i NOT BETWEEN ASYMMETRIC 1 AND 10 AS x2, i ISNULL AS x3, i NOTNULL AS x4, ok IS UNKNOWN AS x5, ok IS NOT UNKNOWN AS x6 FROM s",
+      ...[1, 2, 3, 4, 5, 6].map((at) => `x${at}:boolean`),
+    ],
+    [
+      "SELECT t ^@ 'a' AS x1, t SIMILAR TO 'a%' AS x2, t NOT SIMILAR TO 'a#%' ESCAPE '#' AS x3, t IS NOT NFC NORMALIZED AS x4, t ~ 'a' AS x5, t !~* 'a' AS x6, t LIKE 'a!%' ESCAPE '!' AS x7, t ILIKE 'a' AS x8, t || t AS x9 FROM s",
+      ...[1, 2, 3, 4, 5, 6, 7, 8].map((at) => `x${at}:boolean`),
+      "x9:text",
+    ],
+    [
+      "SELECT normalize(t) AS x1, NORMALIZE(t, NFKD) AS x2, normalize(t, nfc) FROM s",
+      "x1:text",
+      "x2:text",
+      "normalize:text",
+    ],
+  ]),
+  ...group("bit string operators", [
+    [
+      "SELECT bs & bs AS x1, bs | bs AS x2, bs # bs AS x3, ~bs AS x4, bs << 1 AS x5, bs >> 1 AS x6, bs || bs AS x7 FROM ops",
+      'x1:"bit"',
+      'x2:"bit"',
+      'x3:"bit"',
+      'x4:"bit"',
+      'x5:"bit"',
+      'x6:"bit"',
+      "x7:bit varying",
+    ],
+  ]),
+  ...group("geometric operators", [
+    [
+      "SELECT @-@ ls AS x1, @@ bx AS x2, # pa AS x3, pt ## ls AS x4, pt <-> ci AS x5, pt <@ ci AS x6, bx && bx AS x7, bx &< bx AS x8, bx <<| bx AS x9, bx <^ bx AS x10, ls ?# bx AS x11, ?- ls AS x12, pt ?| pt AS x13, ls ?-| ls AS x14, ls ?|| ls AS x15, pt ~= pt AS x16, bx + pt AS x17 FROM ops",
+      "x1:double precision",
+      "x2:point",
+      "x3:integer",
+      "x4:point",
+      "x5:double precision",
+      ...[6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16].map((at) => `x${at}:boolean`),
+      "x17:box",
+    ],
+  ]),
+  ...group("network address operators", [
+    [
+      "SELECT ip <<= nw AS x1, nw >>= ip AS x2, ip && nw AS x3, ip << nw AS x4, ip + 1 AS x5, ip - ip AS x6, ~ip AS x7, ip & ip AS x8 FROM ops",
+      "x1:boolean",
+      "x2:boolean",
+      "x3:boolean",
+      "x4:boolean",
+      "x5:inet",
+      "x6:bigint",
+      "x7:inet",
+      "x8:inet",
+    ],
+  ]),
+  ...group("text search operators", [
+    [
+      "SELECT tv @@ tq AS x1, tq @@ tv AS x2, t @@ tq AS x3, tv @@@ tq AS x4, tq && tq AS x5, !! tq AS x6, tq <-> tq AS x7, tq <@ tq AS x8, tv || tv AS x9 FROM ops, s",
+      "x1:boolean",
+      "x2:boolean",
+      "x3:boolean",
+      "x4:boolean",
+      "x5:tsquery",
+      "x6:tsquery",
+      "x7:tsquery",
+      "x8:boolean",
+      "x9:tsvector",
+    ],
+  ]),
+  ...group("JSON operators", [
+    [
+      "SELECT j -> 'a' AS x1, j ->> 'a' AS x2, j #> '{a}' AS x3, j #>> '{a,0}' AS x4, '{\"a\":1}' <@ j AS x5, j ?| ARRAY['a', 'b'] AS x6, j ?& ARRAY['a'] AS x7, j #- '{a,0}' AS x8, j @? '$.a[*] ? (@ > 2)' AS x9, j @@ '$.a[*] > 2' AS x10, j || j AS x11, j - 'a' AS x12 FROM s",
+      "x1:jsonb",
+      "x2:text",
+      "x3:jsonb",
+      "x4:text",
+      ...[5, 6, 7].map((at) => `x${at}:boolean`),
+      "x8:jsonb",
+      "x9:boolean",
+      "x10:boolean",
+      "x11:jsonb",
+      "x12:jsonb",
+    ],
+  ]),
+  ...group("array and range operators", [
+    [
+      "SELECT ia @> ia AS x1, ia <@ ia AS x2, ia && ia AS x3, ia || ia AS x4, ia || 1 AS x5 FROM s",
+      "x1:boolean",
+      "x2:boolean",
+      "x3:boolean",
+      "x4:integer[]",
+      "x5:integer[]",
+    ],
+    [
+      "SELECT r @> 1 AS x1, 4 <@ r AS x2, r && r AS x3, r << r AS x4, r &< r AS x5, r -|- r AS x6, r + r AS x7, r * r AS x8, mr && r AS x9 FROM rg",
+      ...[1, 2, 3, 4, 5, 6].map((at) => `x${at}:boolean`),
+      "x7:int4range",
+      "x8:int4range",
+      "x9:boolean",
+    ],
+  ]),
+  ...group("SQL/JSON constructors", [
+    [
+      "SELECT json_object('a' VALUE i, 'b': t), json_object() AS o2, json_object(RETURNING jsonb) AS o3, json_object('a' VALUE i RETURNING varchar(3)) AS o4, json_object('a' VALUE i RETURNING bytea FORMAT JSON ENCODING UTF8) AS o5, json_object('{a,b}') AS o6 FROM s",
+      "json_object:json",
+      "o2:json",
+      "o3:jsonb",
+      "o4:character varying(3)",
+      "o5:bytea",
+      "o6:json",
+    ],
+    [
+      "SELECT json_array(i, t), json_array() AS a2, json_array(RETURNING jsonb) AS a3, json_array(SELECT i FROM s) AS a4, json_array(SELECT t FROM s FORMAT JSON RETURNING text) AS a5 FROM s",
+      "json_array:json",
+      "a2:json",
+      "a3:jsonb",
+      "a4:json",
+      "a5:text",
+    ],
+    [
+      "SELECT json_objectagg(t VALUE i), json_arrayagg(i) AS g2, json_arrayagg(i ORDER BY i ABSENT ON NULL RETURNING jsonb) AS g3, json_objectagg(t VALUE i RETURNING text) AS g4 FROM s",
+      "json_objectagg:json",
+      "g2:json",
+      "g3:jsonb",
+      "g4:text",
+    ],
+    [
+      "SELECT json_arrayagg(i) OVER (ORDER BY k) AS w1, json_objectagg(t VALUE i) FILTER (WHERE i > 0) OVER () AS w2 FROM (SELECT i, 1 AS k, t FROM s) AS q",
+      "w1:json",
+      "w2:json",
+    ],
+    [
+      "SELECT json(t), json_scalar(i) AS s2, json_serialize(j) AS s3, json_serialize(t FORMAT JSON RETURNING varchar(4)) AS s4, json_serialize(j RETURNING bytea) AS s5, json_serialize(j RETURNING char(3)) AS s6 FROM s",
+      "json:json",
+      "s2:json",
+      "s3:text",
+      "s4:character varying(4)",
+      "s5:bytea",
+      "s6:character(3)",
+    ],
+  ]),
+  ...group("SQL/JSON predicate and query functions", [
+    [
+      "SELECT t IS JSON, t IS NOT JSON OBJECT WITH UNIQUE KEYS AS p2, j IS JSON ARRAY AS p3, 'x' IS JSON SCALAR AS p4 FROM s",
+      "?column?:boolean",
+      "p2:boolean",
+      "p3:boolean",
+      "p4:boolean",
+    ],
+    [
+      "SELECT json_exists(j, '$.a'), json_exists(t, '$.a' PASSING i AS x ERROR ON ERROR) AS e2 FROM s",
+      "json_exists:boolean",
+      "e2:boolean",
+    ],
+    [
+      "SELECT json_value(j, '$.a'), json_value(j, '$.a' RETURNING int) AS v2, json_value(j, '$.a' RETURNING varchar(3)) AS v3, json_value(j, '$.a' RETURNING numeric(5, 1) DEFAULT 1 ON ERROR) AS v4, json_value(j, '$.a' RETURNING char(3)) AS v5, json_value(j, '$.a' RETURNING int[]) AS v6 FROM s",
+      "json_value:text",
+      "v2:integer",
+      "v3:character varying(3)",
+      "v4:numeric(5,1)",
+      "v5:character(3)",
+      "v6:integer[]",
+    ],
+    [
+      "SELECT json_query(j, '$.a'), json_query(j, '$.a' RETURNING text) AS q2, json_query(j, '$.a' RETURNING json FORMAT JSON) AS q3, json_query(j, '$.a' RETURNING int WITH WRAPPER) AS q4, json_query(j, '$.a' RETURNING varchar(3) OMIT QUOTES) AS q5, json_query(j, '$.a' EMPTY OBJECT ON ERROR) AS q6 FROM s",
+      "json_query:jsonb",
+      "q2:text",
+      "q3:json",
+      "q4:integer",
+      "q5:character varying(3)",
+      "q6:jsonb",
+    ],
+  ]),
+  ...group("JSON_TABLE columns", [
+    [
+      "SELECT jt.* FROM s, JSON_TABLE(s.j, '$[*]' COLUMNS (o FOR ORDINALITY, a int PATH '$', b text FORMAT JSON PATH '$.b', e boolean EXISTS PATH '$.e', e2 int EXISTS, q jsonb PATH '$' WITH WRAPPER, v varchar(3) PATH '$' OMIT QUOTES NULL ON EMPTY ERROR ON ERROR, n numeric(5, 1) PATH '$', d date, z bytea FORMAT JSON ENCODING UTF8)) AS jt",
+      "o:integer",
+      "a:integer",
+      "b:text",
+      "e:boolean",
+      "e2:integer",
+      "q:jsonb",
+      "v:character varying(3)",
+      "n:numeric(5,1)",
+      "d:date",
+      "z:bytea",
+    ],
+    [
+      "SELECT * FROM JSON_TABLE(jsonb '1', '$' COLUMNS (a int, NESTED PATH '$.x' COLUMNS (b text, c FOR ORDINALITY), d date, NESTED '$.y' AS p COLUMNS (e boolean EXISTS, NESTED '$.z' COLUMNS (f bigint))))",
+      "a:integer",
+      "d:date",
+      "b:text",
+      "c:integer",
+      "e:boolean",
+      "f:bigint",
+    ],
+    [
+      "SELECT json_table.a, json_table.b AS b2 FROM JSON_TABLE(jsonb '1', '$' COLUMNS (a smallint, b char(3)) EMPTY ON ERROR)",
+      "a:smallint",
+      "b2:character(3)",
+    ],
+    [
+      "SELECT * FROM JSON_TABLE(jsonb '1', '$' PASSING 1 AS x COLUMNS (a int, b text)) AS jt (x)",
+      "x:integer",
+      "b:text",
+    ],
+    [
+      "SELECT jt.a + 1, upper(jt.t) AS u, jt.a IS NULL AS n FROM s, LATERAL JSON_TABLE(s.t FORMAT JSON, '$' COLUMNS (a int, t text)) AS jt",
+      "?column?:integer",
+      "u:text",
+      "n:boolean",
+    ],
+  ]),
+  ...group("XML constructors", [
+    [
+      "SELECT xmlelement(name e, xmlattributes(t, i AS n), 'a') AS e, xmlforest(t, i) AS f, xmlconcat(x, '<b/>') AS c, xmlpi(name p, t) AS p, xmlroot(x, version '1.0', standalone yes) AS r, xmlparse(document t) AS pa FROM xm",
+      "e:xml",
+      "f:xml",
+      "c:xml",
+      "p:xml",
+      "r:xml",
+      "pa:xml",
+    ],
+    [
+      "SELECT xmlelement(name e), xmlforest(t), xmlconcat(x), xmlpi(name p), xmlroot(x, version no value), xmlparse(content t), xmlserialize(document x AS text), xmlexists('//a' PASSING x), x IS DOCUMENT, x IS NOT DOCUMENT AS nd FROM xm",
+      "xmlelement:xml",
+      "xmlforest:xml",
+      "xmlconcat:xml",
+      "xmlpi:xml",
+      "xmlroot:xml",
+      "xmlparse:xml",
+      "xmlserialize:text",
+      "xmlexists:boolean",
+      "?column?:boolean",
+      "nd:boolean",
+    ],
+    [
+      "SELECT xmlserialize(content x AS varchar(10) INDENT) AS a, xmlserialize(document x AS character(3) NO INDENT) AS b, xmlserialize(document x AS name) AS c, xmlserialize(document x AS pg_catalog.text) AS d FROM xm",
+      "a:character varying(10)",
+      "b:character(3)",
+      "c:name",
+      "d:text",
+    ],
+    ["SELECT xmlcomment(t) AS a, xmltext(t) AS b FROM xm", "a:xml", "b:xml"],
+    ["SELECT xmlagg(x) AS c FROM xm", "c:xml"],
+  ]),
+  ...group("XMLTABLE columns", [
+    [
+      "SELECT xt.* FROM xm, XMLTABLE(XMLNAMESPACES('http://e.x' AS e), '/e:r' PASSING xm.x COLUMNS o FOR ORDINALITY, a int PATH '@a' DEFAULT 0 NOT NULL, b text, c numeric(5, 1) PATH 'c', d date NULL, e xml PATH '.', f varchar(3), g int[]) AS xt",
+      "o:integer",
+      "a:integer",
+      "b:text",
+      "c:numeric(5,1)",
+      "d:date",
+      "e:xml",
+      "f:character varying(3)",
+      "g:integer[]",
+    ],
+    [
+      "SELECT * FROM XMLTABLE('/r' PASSING '<r/>' COLUMNS a smallint, b char(3)) AS xt (p)",
+      "p:smallint",
+      "b:character(3)",
+    ],
+    [
+      "SELECT xmltable.a + 1, upper(xmltable.b) AS u FROM xm, LATERAL XMLTABLE('/r' PASSING x COLUMNS a int, b text)",
+      "?column?:integer",
+      "u:text",
+    ],
+  ]),
+  ...group("OPERATOR(schema.op)", [
+    [
+      "SELECT 3 OPERATOR(pg_catalog.+) 4 AS x1, OPERATOR(pg_catalog.-) i AS x2, i OPERATOR(pg_catalog.=) 4 AS x3 FROM s",
+      "x1:integer",
+      "x2:integer",
+      "x3:boolean",
+    ],
+  ]),
 ];
 
 /** Queries whose types the helper does not give: untyped, PostgreSQL's function or `char` result. */
 export const untypedCases: readonly QueryResultCase[] = group("untyped", [
-  [
-    "SELECT abs(i) AS x1, i + d AS x2, ts - ts AS x3, current_user AS x4, rows() AS x5 FROM s",
-    ...[1, 2, 3, 4, 5].map((at) => `x${at}:untyped`),
-  ],
-  ["SELECT max(c) AS x1, stddev(i) AS x2 FROM s", ...[1, 2].map((at) => `x${at}:untyped`)],
+  ["SELECT max(c) AS x1, array_agg(c) AS x2 FROM s", ...[1, 2].map((at) => `x${at}:untyped`)],
   ["SELECT a FROM s JOIN u USING (a)", "a:untyped"],
   ["SELECT c FROM s UNION SELECT t FROM s", "c:untyped"],
-  ["SELECT g FROM generate_series(1, 2) AS g", "g:untyped"],
 ]);
 
 /** Queries PostgreSQL rejects, where the helper gives `untyped` as well. */
@@ -354,10 +1041,17 @@ export const rejectedCases: readonly QueryResultCase[] = group("failures", [
 
 const formatType = (type: DataType): string => {
   const { dimensions = 0, modifiers, name } = type;
+  // An interval with fields (`[range mask, precision]`) is spelled by the model's own label.
+  if (name === "interval" && modifiers?.length === 2) {
+    return dataTypeLabel(type);
+  }
   const [word, ...rest] = name.split(" ");
+  // `format_type` quotes a `bit` without a length, which a bit-string constant has.
   const written =
     modifiers === undefined
-      ? name
+      ? name === "bit"
+        ? '"bit"'
+        : name
       : /^time|^interval/.test(name)
         ? [`${word}(${modifiers.join(",")})`, ...rest].join(" ")
         : `${name}(${modifiers.join(",")})`;

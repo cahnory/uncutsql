@@ -12,8 +12,10 @@ import type { SerialTypeName, TypeName } from "../type-name.ts";
 import {
   closeParen,
   comma,
+  decodeCollationRef,
   decodeColumnSetting,
   decodeQualifiedName,
+  encodeCollationRef,
   encodeColumnSetting,
   encodeQualifiedName,
   finish,
@@ -24,7 +26,7 @@ import {
   rejectForms,
   take,
 } from "./clauses.ts";
-import type { Reader } from "./clauses.ts";
+import type { CollationRef, Reader } from "./clauses.ts";
 import { storageClauseCodecs } from "./storage-clauses.ts";
 import type { StorageClauseCodecs } from "./storage-clauses.ts";
 import type {
@@ -111,7 +113,7 @@ export const columnDefinitionRule = ({
           const collation =
             (yield* take(state, words.collate)) === undefined
               ? undefined
-              : yield* need(state, names.columnId);
+              : yield* decodeCollationRef(names, state);
           const constraints: ColumnConstraint[] = [];
           while (true) {
             const constraint = yield* take(state, columnConstraint);
@@ -122,7 +124,7 @@ export const columnDefinitionRule = ({
           }
           return finish(state, {
             _tag: "ColumnDefinition" as const,
-            ...(collation === undefined ? {} : { collation }),
+            ...collation,
             ...(compression === undefined ? {} : { compression }),
             constraints,
             name,
@@ -148,7 +150,7 @@ export const columnDefinitionRule = ({
             parts.push(`COMPRESSION ${yield* encodeColumnSetting(names, value.compression, true)}`);
           }
           if (value.collation !== undefined) {
-            parts.push(`COLLATE ${yield* names.columnId.encode(value.collation)}`);
+            parts.push(`COLLATE ${yield* encodeCollationRef(names, value as CollationRef)}`);
           }
           for (const constraint of value.constraints) {
             parts.push(yield* columnConstraint.encode(constraint));
@@ -342,6 +344,9 @@ const partitionByRule = (term: Codec<IndexTerm>): Codec<PartitionBy> =>
             }
             key.push({
               ...(element.collation === undefined ? {} : { collation: element.collation }),
+              ...(element.collationSchema === undefined
+                ? {}
+                : { collationSchema: element.collationSchema }),
               expression: element.expression,
               ...(element.opclass === undefined ? {} : { opclass: element.opclass }),
             });

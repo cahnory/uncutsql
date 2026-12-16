@@ -9,6 +9,8 @@ import type {
   AlterTableDetachPartition,
   AlterTableInherit,
   AlterTableNoInherit,
+  AlterTableNotOf,
+  AlterTableOf,
   AlterTablePropertyAction,
   AlterTableSetTriggerState,
 } from "../codecs/alter-table.ts";
@@ -47,6 +49,8 @@ const propertyTags: ReadonlySet<string> = new Set<
   | AlterTableConstraintPropertyAction["_tag"]
   | AlterTableInherit["_tag"]
   | AlterTableNoInherit["_tag"]
+  | AlterTableNotOf["_tag"]
+  | AlterTableOf["_tag"]
   | AlterTableAttachPartition["_tag"]
   | AlterTableDetachPartition["_tag"]
 >([
@@ -54,6 +58,8 @@ const propertyTags: ReadonlySet<string> = new Set<
   "DetachPartition",
   "Inherit",
   "NoInherit",
+  "NotOf",
+  "Of",
   "AlterConstraint",
   "SetConstraintInheritance",
   "ValidateConstraint",
@@ -173,6 +179,8 @@ const isPropertyAction = (
   | AlterTableConstraintPropertyAction
   | AlterTableInherit
   | AlterTableNoInherit
+  | AlterTableNotOf
+  | AlterTableOf
   | AlterTableAttachPartition
   | AlterTableDetachPartition
   | AlterTableSetTriggerState => propertyTags.has(action._tag);
@@ -186,6 +194,10 @@ const encodeAction = (
     | AlterTableConstraintPropertyAction
     | AlterTableInherit
     | AlterTableNoInherit
+    | AlterTableNotOf
+    | AlterTableOf
+    | AlterTableNotOf
+    | AlterTableOf
     | AlterTableAttachPartition
     | AlterTableDetachPartition
     | AlterTableSetTriggerState
@@ -223,7 +235,13 @@ const encodeAction = (
       case "AlterColumnType": {
         const type = yield* grammar.typeName.encode(action.type);
         const collation =
-          action.collation === undefined ? "" : ` COLLATE ${yield* name(action.collation)}`;
+          action.collation === undefined
+            ? ""
+            : ` COLLATE ${
+                action.collationSchema === undefined
+                  ? yield* name(action.collation)
+                  : yield* qualified({ name: action.collation, schema: action.collationSchema })
+              }`;
         const cast =
           action.using === undefined ? undefined : yield* grammar.expression.encode(action.using);
         const using = action.typeChange?.using?.(column, type, cast) ?? cast;
@@ -281,8 +299,14 @@ const encodeOperation = (operation: MigrationOperation): Effect.Effect<string, E
       }
       case "DropExtension":
         return `DROP EXTENSION ${yield* name(operation.name)}`;
+      case "CreateCollation":
+        return yield* grammar.createCollation.encode(operation.definition);
+      case "DropCollation":
+        return `DROP COLLATION ${yield* qualified(operation.collation)}`;
+      case "AlterCollation":
+        return yield* grammar.alterCollation.encode(operation.statement);
       case "CreateType":
-        return yield* grammar.createEnumType.encode(operation.definition);
+        return yield* grammar.createType.encode(operation.definition);
       case "DropType":
         return `DROP TYPE ${yield* qualified(operation.type)}`;
       case "RenameType":
@@ -293,7 +317,16 @@ const encodeOperation = (operation: MigrationOperation): Effect.Effect<string, E
         return `ALTER TYPE ${yield* qualified(operation.type)} RENAME VALUE ${label} TO ${target}`;
       }
       case "AddValue":
+      case "OwnType":
         return yield* grammar.alterType.encode(operation.definition);
+      case "AlterType":
+        return yield* grammar.alterType.encode(operation.statement);
+      case "CreateDomain":
+        return yield* grammar.createDomain.encode(operation.definition);
+      case "DropDomain":
+        return `DROP DOMAIN ${yield* qualified(operation.domain)}`;
+      case "AlterDomain":
+        return yield* grammar.alterDomain.encode(operation.statement);
       case "CreateTable":
         return yield* grammar.createTable.encode({ ...operation.definition, ifNotExists: false });
       case "DropTables": {

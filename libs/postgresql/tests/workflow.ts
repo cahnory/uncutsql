@@ -86,7 +86,11 @@ export const caseResolutions = (directory: URL): Resolutions | undefined => {
 
 const decisionKey = (decision: MigrationDecision): string => {
   const [{ name, schema }, part] =
-    "enum" in decision ? [decision.enum, decision.value] : [decision.table, decision.column];
+    "type" in decision
+      ? [decision.type, decision.attribute]
+      : "enum" in decision
+        ? [decision.enum, decision.value]
+        : [decision.table, decision.column];
   const key = [schema, name, ...(part === undefined ? [] : [part])].join(".");
   return "kind" in decision ? `${decision.kind}:${key}` : key;
 };
@@ -105,9 +109,8 @@ export const upMigration = (
       if (resolutions === undefined) {
         return planDatabaseMigration(yield* diffDatabases(before, after));
       }
-      const typeChange = Object.keys(resolutions).some((key) => key.startsWith("type_change_"))
-        ? dialect.typeChange
-        : undefined;
+      // The type questions (attributes, dropped attributes of held types) need the dialect's hooks.
+      const typeChange = dialect.typeChange;
       const pending = yield* prepareMigrationDecisions(before, after, typeChange);
       const answer = (file: typeof pending) => ({
         ...file,
@@ -118,8 +121,8 @@ export const upMigration = (
       });
       // Merge accepted renames before answering the enum value or type-change questions they reveal.
       const asked =
-        typeChange ||
-        pending.decisions.some((decision) => "enum" in decision) ||
+        pending.decisions.some((decision) => "enum" in decision || "type" in decision) ||
+        Object.keys(resolutions).some((key) => key.startsWith("type_change_")) ||
         Object.values(resolutions).some((resolution) => resolution?.action === "rename")
           ? yield* mergeMigrationDecisions(pending, answer(pending), typeChange)
           : pending;

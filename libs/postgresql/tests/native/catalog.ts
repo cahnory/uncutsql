@@ -8,6 +8,16 @@ const userSchema = (column: string) =>
   `${column} NOT LIKE 'pg\\_%' AND ${column} <> 'information_schema'`;
 
 const queries = {
+  // Collations (ADR 0057 Decision 8): provider, locale and the options, not the version, which is
+  // the server's.
+  collations: `
+    SELECT n.nspname AS schema, c.collname AS name, c.collprovider AS provider,
+      c.collisdeterministic AS deterministic, c.collcollate AS "lcCollate", c.collctype AS "lcCtype",
+      c.colllocale AS locale, c.collicurules AS rules
+    FROM pg_collation c
+    JOIN pg_namespace n ON n.oid = c.collnamespace
+    WHERE ${userSchema("n.nspname")}
+    ORDER BY 1, 2`,
   columns: `
     SELECT n.nspname AS schema, c.relname AS relation,
       -- Ordinal, not attnum: a table with a dropped column equals a fresh one.
@@ -34,7 +44,8 @@ const queries = {
     LEFT JOIN pg_collation co ON co.oid = a.attcollation
     LEFT JOIN pg_namespace cn ON cn.oid = co.collnamespace
     LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
-    WHERE a.attnum > 0 AND NOT a.attisdropped AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+    -- Composite types (relkind c) keep their attributes in pg_attribute too (ADR 0057 Decision 5).
+    WHERE a.attnum > 0 AND NOT a.attisdropped AND c.relkind IN ('r', 'p', 'v', 'm', 'f', 'c')
       AND ${userSchema("n.nspname")}
     ORDER BY 1, 2, 3`,
   constraints: `
@@ -59,6 +70,24 @@ const queries = {
     JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE ${userSchema("n.nspname")}
     ORDER BY 1, 2, 3`,
+  // Domains (ADR 0057 Decision 7): base type, collation, default, NOT NULL and each constraint with
+  // its validity, from pg_type and pg_constraint (the NOT NULL constraint is a row of type n).
+  domains: `
+    SELECT n.nspname AS schema, t.typname AS name,
+      format_type(t.typbasetype, t.typtypmod) AS "baseType", t.typnotnull AS "notNull",
+      CASE WHEN t.typcollation = b.typcollation THEN NULL
+        ELSE quote_ident(cn.nspname) || '.' || quote_ident(co.collname) END AS collation,
+      pg_get_expr(t.typdefaultbin, 0) AS "default",
+      ARRAY(SELECT json_build_object('name', c.conname, 'type', c.contype, 'valid', c.convalidated,
+          'definition', pg_get_constraintdef(c.oid))::text
+        FROM pg_constraint c WHERE c.contypid = t.oid ORDER BY c.conname COLLATE "C") AS constraints
+    FROM pg_type t
+    JOIN pg_type b ON b.oid = t.typbasetype
+    JOIN pg_namespace n ON n.oid = t.typnamespace
+    LEFT JOIN pg_collation co ON co.oid = t.typcollation
+    LEFT JOIN pg_namespace cn ON cn.oid = co.collnamespace
+    WHERE t.typtype = 'd' AND ${userSchema("n.nspname")}
+    ORDER BY 1, 2`,
   // Enum types with their labels in sort order.
   enums: `
     SELECT n.nspname AS schema, t.typname AS name,
@@ -304,6 +333,48 @@ const queries = {
     JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE NOT t.tgisinternal AND ${userSchema("n.nspname")}
     ORDER BY 1, 2, 3`,
+  // The typed tables and the composite type each one is of (ADR 0057 Decision 5.8).
+  typedTables: `
+    SELECT n.nspname AS schema, c.relname AS name, c.reloftype::regtype::text AS type
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE c.reloftype <> 0 AND ${userSchema("n.nspname")}
+    ORDER BY 1, 2`,
+  // Composite, shell, range, multirange and base types (ADR 0057 Decision 5): the kind, whether the
+  // type is complete and its storage. The attributes of a composite type are rows of `columns`; a
+  // range type has its `pg_range` row (subtype, collation, operator class, functions, multirange
+  // type), a multirange type the range type it belongs to; a base type its `base` properties (an
+  // extension's base types are not the schema's, and an array type belongs to its element).
+  types: `
+    SELECT n.nspname AS schema, t.typname AS name, t.typtype AS kind, t.typisdefined AS defined,
+      t.typstorage AS storage, r.rngsubtype::regtype::text AS subtype,
+      (SELECT collname FROM pg_collation WHERE oid = r.rngcollation) AS collation,
+      (SELECT opcname FROM pg_opclass WHERE oid = r.rngsubopc) AS opclass,
+      NULLIF(r.rngcanonical::regproc::text, '-') AS canonical,
+      NULLIF(r.rngsubdiff::regproc::text, '-') AS subdiff,
+      (SELECT m.typname FROM pg_type m WHERE m.oid = r.rngmultitypid) AS multirange,
+      (SELECT rt.typname FROM pg_range rr JOIN pg_type rt ON rt.oid = rr.rngtypid
+        WHERE rr.rngmultitypid = t.oid) AS range,
+      CASE WHEN t.typtype = 'b' THEN json_build_object('length', t.typlen, 'byvalue', t.typbyval,
+        'align', t.typalign, 'category', t.typcategory, 'preferred', t.typispreferred,
+        'default', t.typdefault, 'delimiter', t.typdelim, 'collatable', t.typcollation <> 0,
+        'element', t.typelem::regtype::text, 'input', t.typinput::regproc::text,
+        'output', t.typoutput::regproc::text, 'receive', NULLIF(t.typreceive::regproc::text, '-'),
+        'send', NULLIF(t.typsend::regproc::text, '-'),
+        'typmodin', NULLIF(t.typmodin::regproc::text, '-'),
+        'typmodout', NULLIF(t.typmodout::regproc::text, '-'),
+        'analyze', NULLIF(t.typanalyze::regproc::text, '-'),
+        'subscript', NULLIF(t.typsubscript::regproc::text, '-'),
+        'array', t.typarray::regtype::text) END AS base
+    FROM pg_type t
+    JOIN pg_namespace n ON n.oid = t.typnamespace
+    LEFT JOIN pg_range r ON r.rngtypid = t.oid
+    WHERE (NOT t.typisdefined OR t.typtype IN ('r', 'm') OR EXISTS (SELECT 1 FROM pg_class c
+        WHERE c.oid = t.typrelid AND c.relkind = 'c')
+        OR (t.typtype = 'b' AND t.typarray <> 0 AND NOT EXISTS (SELECT 1 FROM pg_depend d
+          WHERE d.objid = t.oid AND d.deptype = 'e')))
+      AND ${userSchema("n.nspname")}
+    ORDER BY 1, 2`,
   views: `
     SELECT n.nspname AS schema, c.relname AS name, pg_get_viewdef(c.oid) AS definition
     FROM pg_class c

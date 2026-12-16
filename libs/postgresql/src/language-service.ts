@@ -63,11 +63,18 @@ const parsedOf = (source: string) => {
 const precedingOf = ({ documents }: SchemaContext) => followingScript(documents, parsedOf);
 
 const kinds: Readonly<Record<string, SchemaSymbolKind>> = {
+  CreateBaseType: "type",
+  CreateCollation: "type",
+  CreateCollationFrom: "type",
+  CreateCompositeType: "type",
+  CreateDomain: "type",
   CreateEnumType: "type",
   CreateExtension: "extension",
   CreateFunction: "function",
   CreateIndex: "index",
+  CreateRangeType: "type",
   CreateSchema: "namespace",
+  CreateShellType: "type",
   CreateTable: "table",
   CreateView: "view",
   DeclareExternalExtension: "extension",
@@ -86,8 +93,15 @@ const externalDetails: Readonly<Record<string, string>> = {
 
 /** The statements that declare what their `QualifiedName` names. */
 const qualifiedDeclarations: ReadonlySet<string> = new Set([
+  "CreateCollation",
+  "CreateBaseType",
+  "CreateCollationFrom",
+  "CreateCompositeType",
+  "CreateDomain",
   "CreateEnumType",
   "CreateFunction",
+  "CreateRangeType",
+  "CreateShellType",
   "CreateTable",
   "CreateView",
   "DeclareExternalFunction",
@@ -1061,10 +1075,28 @@ const walk = (
   const other = (outer: SourceNode, value: Statement, statement: number): boolean => {
     const node = outer.children.find((child) => child.kind === outer.kind) ?? outer;
     const applies = !failed.has(statement);
+    /** The use of the type that `target` names, with the live declaration of its name. */
+    const useType = (target: SourceNode) => {
+      const { name, schema } = qualified(target);
+      const namespace = schema ?? defaultNamespace;
+      const base = typeKeyOf(namespace, nameOf(name));
+      const known = names.types.at(base, statement);
+      typeUses.push({
+        ...(known === undefined ? {} : { bound: names.namedKey(names.types, base, statement) }),
+        context: "type",
+        name,
+        schema,
+        span: target,
+        statement,
+      });
+      return { found: names.types.live(base), namespace };
+    };
     switch (value._tag) {
+      case "Prepare":
       case "QueryStatement": {
-        // A query declares and outlines nothing. Its FROM tables are references and completion
-        // sites; its other names stay unresolved, so rename refuses them.
+        // A query declares and outlines nothing, and neither does `PREPARE` (the prepared name is
+        // no schema object). Its FROM tables are references and completion sites; its other names
+        // stay unresolved, so rename refuses them.
         addRelations(node, value, statement, true);
         addCalls(node, statement);
         if (!completing) {
@@ -1142,26 +1174,28 @@ const walk = (
         }
         return true;
       }
-      case "AlterTypeAddValue":
-      case "AlterTypeRename":
-      case "AlterTypeRenameValue":
       case "DropType": {
+        for (const target of node.children.filter((child) => child.kind === "QualifiedName")) {
+          const { found } = useType(target);
+          if (applies && found !== undefined) {
+            names.end(found, statement);
+          }
+        }
+        return true;
+      }
+      case "AlterTypeAddValue":
+      case "AlterTypeAttributes":
+      case "AlterTypeOwner":
+      case "AlterTypeRename":
+      case "AlterTypeRenameAttribute":
+      case "AlterTypeRenameValue":
+      case "AlterTypeSet":
+      case "AlterTypeSetSchema": {
         // Labels are data.
-        const target = node.children.find((child) => child.kind === "QualifiedName")!;
-        const { name, schema } = qualified(target);
-        const namespace = schema ?? defaultNamespace;
-        const base = typeKeyOf(namespace, nameOf(name));
-        const known = names.types.at(base, statement);
-        typeUses.push({
-          ...(known === undefined ? {} : { bound: names.namedKey(names.types, base, statement) }),
-          context: "type",
-          name,
-          schema,
-          span: target,
-          statement,
-        });
-        const found = names.types.live(base);
-        if (!applies || (value._tag !== "AlterTypeRename" && value._tag !== "DropType")) {
+        const { found, namespace } = useType(
+          node.children.find((child) => child.kind === "QualifiedName")!,
+        );
+        if (!applies || value._tag !== "AlterTypeRename") {
           return true;
         }
         if (found !== undefined) {
@@ -1262,7 +1296,19 @@ const walk = (
     const detail =
       external === undefined
         ? kind === "type"
-          ? "enum"
+          ? outer.kind === "CreateCollation" || outer.kind === "CreateCollationFrom"
+            ? "collation"
+            : outer.kind === "CreateCompositeType"
+              ? "composite type"
+              : outer.kind === "CreateDomain"
+                ? "domain"
+                : outer.kind === "CreateShellType"
+                  ? "shell type"
+                  : outer.kind === "CreateRangeType"
+                    ? "range type"
+                    : outer.kind === "CreateBaseType"
+                      ? "base type"
+                      : "enum"
           : written
         : written === undefined
           ? external
@@ -1283,6 +1329,10 @@ const walk = (
       declareNamed(names.extensions, extensionKeyOf(symbol.name), position, {
         selection: symbol.selection,
       });
+      continue;
+    }
+    if (outer.kind === "CreateCollation" || outer.kind === "CreateCollationFrom") {
+      // A collation is no type: it is in the outline and offers no type name.
       continue;
     }
     if (kind === "type") {
@@ -1448,7 +1498,7 @@ const walk = (
       report("comment", [call.name]);
     } else if (
       call.schema !== "pg_catalog" &&
-      !(call.schema === undefined && builtinFunctionNames.has(called))
+      !(call.schema === undefined && builtinFunctionNames().has(called))
     ) {
       const providers = extensionFunctions(called).map(({ extension }) => extension.name);
       const provider =

@@ -30,6 +30,8 @@ interface Case {
   readonly second?: readonly Outcome[];
   /** One row each, as the SQL value of `v`; a constant expression has one row without it. */
   readonly seeds?: readonly string[];
+  /** Statements that precede the table, such as the domains of `target`. */
+  readonly setup?: string;
   /** The type and constraints of the source column `v`; absent for a constant expression. */
   readonly source?: string;
   /** The type and constraints of the target column `w`. */
@@ -78,6 +80,19 @@ const families: Readonly<Record<string, readonly Case[]>> = {
     { expression: "v", outcomes: ["kept", "kept"], seeds: ["'A'", "U&'e\\0301'"], source: "text COLLATE nd", target: "text", verdict: "Fits" },
     // The collation equates `A` with `a`.
     { expression: "nullif(v, 'a')", outcomes: ["kept", "23502"], seeds: ["'b'", "'A'"], source: "text COLLATE nd NOT NULL", target: required, verdict: "MayNotFit" },
+  ],
+  // A domain's CHECK and NOT NULL are fit checks on literals (ADR 0057 Decision 7.3).
+  "domain checks": [
+    { expression: "-1", outcomes: ["23514"], setup: "CREATE DOMAIN d AS integer CHECK (VALUE > 0);", target: "d", verdict: "NeverFits" },
+    { expression: "5", outcomes: ["kept"], setup: "CREATE DOMAIN d AS integer CHECK (VALUE > 0);", target: "d", verdict: "Fits" },
+    { expression: "v", outcomes: ["kept", "23514"], seeds: ["1", "-1"], setup: "CREATE DOMAIN d AS integer CHECK (VALUE > 0);", source: "integer", target: "d", verdict: "MayNotFit" },
+    { expression: "'z'", outcomes: ["23514"], setup: "CREATE DOMAIN d AS text CHECK (VALUE = 'a' OR VALUE = 'b');", target: "d", verdict: "NeverFits" },
+    { expression: "'a'", outcomes: ["kept"], setup: "CREATE DOMAIN d AS text CHECK (VALUE = 'a' OR VALUE = 'b');", target: "d", verdict: "Fits" },
+    { expression: "150", outcomes: ["23514"], setup: "CREATE DOMAIN p AS integer CHECK (VALUE > 0); CREATE DOMAIN d AS p CHECK (VALUE < 100);", target: "d", verdict: "NeverFits" },
+    { conservative: "the check is not lowered", expression: "3", outcomes: ["kept"], setup: "CREATE DOMAIN d AS integer CHECK (VALUE % 2 = 1);", target: "d", verdict: "MayNotFit" },
+    { expression: "NULL", outcomes: ["23502"], setup: "CREATE DOMAIN d AS integer NOT NULL;", target: "d DEFAULT 1", verdict: "NeverFits" },
+    { expression: "NULL", outcomes: ["kept"], setup: "CREATE DOMAIN d AS integer CHECK (VALUE > 0);", target: "d", verdict: "Fits" },
+    { expression: "-1", outcomes: ["23514"], setup: "CREATE DOMAIN d AS integer; ALTER DOMAIN d ADD CHECK (VALUE > 0) NOT VALID;", target: "d", verdict: "NeverFits" },
   ],
   enums: [
     { expression: "'off'", outcomes: ["kept"], target: "e", verdict: "Fits" },
@@ -197,8 +212,9 @@ const families: Readonly<Record<string, readonly Case[]>> = {
   ],
 };
 
-const structureOf = ({ source, target }: Case) =>
+const structureOf = ({ setup = "", source, target }: Case) =>
   `CREATE TYPE e AS ENUM ('on', 'off');
+${setup}
 CREATE TABLE t (id integer PRIMARY KEY${source ? `, v ${source}` : ""}, w ${target});`;
 
 /** Whether the value stored in `w` is the one the expression had before the assignment. */

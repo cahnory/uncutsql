@@ -75,7 +75,19 @@ export const dependentUnits = (
 const without = (model: DatabaseSchema, omitted: ReadonlySet<object>): DatabaseSchema => {
   const kept = <A extends object>(items: readonly A[]) =>
     items.filter((item) => !omitted.has(item));
-  const { enums, extensions, functions, namespaces, sequences, tables, triggers, views } = model;
+  const {
+    collations,
+    domains,
+    enums,
+    extensions,
+    functions,
+    namespaces,
+    sequences,
+    tables,
+    triggers,
+    types,
+    views,
+  } = model;
   const optional = <K extends string, A extends object>(
     key: K,
     items: readonly A[] | undefined,
@@ -86,6 +98,9 @@ const without = (model: DatabaseSchema, omitted: ReadonlySet<object>): DatabaseS
   return {
     ...optional("extensions", extensions),
     ...optional("enums", enums),
+    ...optional("collations", collations),
+    ...optional("domains", domains),
+    ...optional("types", types),
     ...optional("functions", functions),
     ...(namespaces === undefined ? {} : { namespaces }),
     ...optional("sequences", sequences),

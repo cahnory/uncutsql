@@ -2,11 +2,12 @@
 // lowering states about one row. Anything else is left to the caller as unmodeled.
 import { Result } from "effect";
 
-import { tableKey } from "@uncutsql/core";
+import { tableKey, writtenValue } from "@uncutsql/core";
 import type {
   ColumnRef,
   Condition,
   DatabaseColumn,
+  DatabaseDomain,
   DatabaseIndex,
   DatabaseSchema,
   DatabaseTable,
@@ -17,6 +18,7 @@ import type {
 } from "@uncutsql/core";
 import { isRecord } from "@uncutsql/core/utils";
 
+import { binaryPrecedence } from "../codecs/expression/precedence.ts";
 import { subqueryTags } from "../codecs/expression/types.ts";
 import type { Expression } from "../codecs/expression/types.ts";
 import type { FromItem } from "../codecs/query/types.ts";
@@ -26,6 +28,7 @@ import { resolveColumnType } from "../semantic/column-type.ts";
 import { collateKind } from "./constraints.ts";
 import { dataTypeLabel, toDataType } from "./data-type.ts";
 import type { DataType, DataTypeName } from "./data-type.ts";
+import { baseOf, domainChecks, notNullOf, throughDomains } from "./domains.ts";
 import { mapChildren } from "./query-nodes.ts";
 import { emptyScope, fromLevel, lookupColumn, originsOf } from "./scopes.ts";
 import type { Entry, Scope } from "./scopes.ts";
@@ -34,6 +37,23 @@ export const dataTypeOf = (type: unknown): DataType | undefined =>
   Result.getOrUndefined(toDataType(type as Parameters<typeof toDataType>[0]));
 
 const typeOf = (column: DatabaseColumn) => column.dataType as unknown as DataType;
+
+/**
+ * Whether a call is of one row alone: an aggregate clause or a window makes it read other rows
+ * (ADR 0057 Decision 3.3), so no scalar rule applies to it.
+ */
+export const readsOneRow = (call: {
+  readonly filter?: unknown;
+  readonly orderBy?: unknown;
+  readonly over?: unknown;
+  readonly window?: unknown;
+  readonly withinGroup?: unknown;
+}): boolean =>
+  call.filter === undefined &&
+  call.orderBy === undefined &&
+  call.over === undefined &&
+  call.window === undefined &&
+  call.withinGroup === undefined;
 
 /** Functions of one row, one value: another may aggregate, multiply or be volatile. */
 export const scalarFunctions: ReadonlySet<string> = new Set([
@@ -61,7 +81,9 @@ export const constant = (value: Expression): SchemaValue | undefined => {
       const spelling =
         value._tag === "NumericLiteral"
           ? value.value
-          : value.operator === "-" && value.operand._tag === "NumericLiteral"
+          : value.operator === "-" &&
+              value.explicit === undefined &&
+              value.operand._tag === "NumericLiteral"
             ? `-${value.operand.value}`
             : undefined;
       if (spelling === undefined) {
@@ -120,12 +142,88 @@ export const typeDomain = (
   type: DataType,
   schema: DatabaseSchema,
 ): SemanticValueDomain | undefined => {
-  const { declared } = resolveColumnType(type, [
-    ...(schema.enums ?? []),
-    ...(schema.externals?.enums ?? []),
-  ]).type;
+  const { declared } = resolveColumnType(
+    type,
+    [...(schema.enums ?? []), ...(schema.externals?.enums ?? [])],
+    schema.domains ?? [],
+  ).type;
   const domain = declared.status === "known" ? declared.value : undefined;
   return domain && (domain.kind !== "opaque" || domain.class !== undefined) ? domain : undefined;
+};
+
+/** The base types whose values a domain `CHECK` is compared on exactly. */
+const exactCheckTypes: ReadonlySet<string> = new Set([
+  "bigint",
+  "character varying",
+  "integer",
+  "numeric",
+  "smallint",
+  "text",
+]);
+
+/**
+ * What the domains of `type` require of a written value (ADR 0057 Decision 7.3): whether a `NOT
+ * NULL` refuses `NULL`, and the `CHECK` constraints, valid or not, as conditions over
+ * `writtenValue`. A constraint that the lowering cannot state, or over a base type compared
+ * inexactly (`character` pads, floats have `NaN`, extension types), is an `OpaqueCondition`.
+ * `undefined` when `type` is no domain, or an array of one.
+ */
+export const domainFit = (
+  type: DataType,
+  schema: DatabaseSchema,
+): { readonly checks: readonly Condition[]; readonly notNull: boolean } | undefined => {
+  const chain: DatabaseDomain[] = [];
+  let current: DataType = type;
+  const seen = new Set<string>();
+  while (current.kind === "domain") {
+    const key = tableKey({ name: current.name, schema: current.schema });
+    const found = schema.domains?.find((item) => tableKey(item.identity) === key);
+    if (!found || current.dimensions || seen.has(key)) {
+      return undefined;
+    }
+    seen.add(key);
+    chain.push(found);
+    current = baseOf(found);
+  }
+  if (chain.length === 0 || current.dimensions) {
+    return undefined;
+  }
+  const base = throughDomains(type, schema.domains);
+  const exact = base.schema === undefined && exactCheckTypes.has(base.name);
+  const collated = chain.find((item) => item.definition["postgresql:collation"] !== undefined);
+  const value = {
+    constraints:
+      collated === undefined
+        ? []
+        : [
+            {
+              kind: collateKind,
+              properties: {
+                collation: collated.definition["postgresql:collation"] as SchemaValue,
+                collationSchema: (collated.definition["postgresql:collationSchema"] ??
+                  null) as SchemaValue,
+              },
+            },
+          ],
+    dataType: base,
+    name: "value",
+  };
+  const scoped = {
+    identity: writtenValue.table,
+    schema,
+    table: { columns: [value] },
+  } as unknown as ScopedTable;
+  const reads = () => [];
+  return {
+    checks: chain.flatMap((domain) =>
+      domainChecks(domain).map((check): Condition =>
+        exact
+          ? loweredCondition(check.expression as unknown as Expression, scoped, reads)
+          : { _tag: "OpaqueCondition", reads: [] },
+      ),
+    ),
+    notNull: chain.some((domain) => notNullOf(domain) !== undefined),
+  };
 };
 
 /** The value of a comparison operand of `target`; `undefined` when not modeled. */
@@ -149,10 +247,22 @@ const typedValue = (
     : undefined;
 };
 
-const collationOf = (column: DatabaseColumn) =>
-  column.constraints.find((item) => item.kind === collateKind)?.properties["collation"] as
-    | string
-    | undefined;
+/**
+ * The collation of a column as written: a name qualified with a schema other than `pg_catalog`
+ * is a declared or host collation, which is never one of the byte-for-byte ones below.
+ */
+const collationLabel = (name: string | undefined, schema: unknown) =>
+  name === undefined || schema === undefined || schema === "pg_catalog"
+    ? name
+    : `${String(schema)}.${name}`;
+
+const collationOf = (column: DatabaseColumn) => {
+  const properties = column.constraints.find((item) => item.kind === collateKind)?.properties;
+  return collationLabel(
+    properties?.["collation"] as string | undefined,
+    properties?.["collationSchema"],
+  );
+};
 
 /** Whether the collation compares byte for byte, or is the database's: both are deterministic. */
 const deterministic = (collation: string | undefined) =>
@@ -200,7 +310,8 @@ export const loweredCondition = (
       };
     }
     case "BinaryExpression": {
-      const op = comparisons[value.operator];
+      // `OPERATOR(schema.op)` may name another schema's operator: it is not the comparison.
+      const op = value.explicit === undefined ? comparisons[value.operator] : undefined;
       const columns = [bind(value.left, scope), bind(value.right, scope)] as const;
       const target = columns[0] ?? columns[1];
       // Collations are not modeled: a nondeterministic one equates different values.
@@ -265,7 +376,9 @@ const literalDomain = (
       const decimal =
         written._tag === "StringLiteral" || written._tag === "NumericLiteral"
           ? written.value
-          : written._tag === "UnaryExpression" && written.operand._tag === "NumericLiteral"
+          : written._tag === "UnaryExpression" &&
+              written.explicit === undefined &&
+              written.operand._tag === "NumericLiteral"
             ? `-${written.operand.value}`
             : undefined;
       // The one value is stated, so the type's non-finite values are not its own.
@@ -411,7 +524,12 @@ const functionValue = (
   context: ValueContext,
 ): Typed | undefined => {
   const { arguments: args, distinct, name, schema } = value;
-  if (args === "*" || distinct || (schema !== undefined && schema !== "pg_catalog")) {
+  if (
+    args === "*" ||
+    distinct ||
+    !readsOneRow(value) ||
+    (schema !== undefined && schema !== "pg_catalog")
+  ) {
     return undefined;
   }
   if (name === "now" && args.length === 0) {
@@ -497,6 +615,37 @@ const castValue = (
   };
 };
 
+/**
+ * `type 'text'` is the input function of `type` on the text (ADR 0057 Decision 3.4). A type with a
+ * checked domain keeps today's rule: a `Literal` when the text is valid input that prints back
+ * equal, else the explicit conversion of the text. A type whose input the dialect does not check
+ * gives a `Literal` without `domain`, from which no fit is proven.
+ */
+const typedLiteralValue = (
+  value: Extract<Expression, { readonly _tag: "TypedLiteral" }>,
+  context: ValueContext,
+): Typed | undefined => {
+  const type = dataTypeOf(value.type);
+  if (!type) {
+    return undefined;
+  }
+  const text: Expression = { _tag: "StringLiteral", value: value.value };
+  if (typeDomain(type, context.schema) === undefined) {
+    return { type, value: { _tag: "Literal", value: value.value } };
+  }
+  const exact = stated(text, type, context.schema);
+  if (exact) {
+    return { type, value: exact };
+  }
+  const found = stated(text, textType, context.schema);
+  return (
+    found && {
+      type,
+      value: converted(found, textType, type, "explicit", context.schema),
+    }
+  );
+};
+
 /** A `Convert` with PostgreSQL's failure behavior and the target's domain. */
 export const converted = (
   value: ValueExpression,
@@ -519,6 +668,85 @@ export const converted = (
   };
 };
 
+/**
+ * The operands of a SQL/JSON constructor, or `undefined` for any other node. The query functions
+ * and the aggregates read rows and are not constructors.
+ */
+const jsonOperands = (value: Expression): readonly Expression[] | undefined => {
+  switch (value._tag) {
+    case "JsonObjectCall": {
+      return value.entries.flatMap((entry) => [entry.key, entry.value.expression]);
+    }
+    case "JsonArrayCall": {
+      return value.elements.map((item) => item.expression);
+    }
+    case "JsonParseCall": {
+      return [value.value.expression];
+    }
+    case "JsonScalarCall": {
+      return [value.expression];
+    }
+    case "JsonSerializeCall": {
+      return [value.value.expression];
+    }
+    case "XmlElementCall": {
+      return [...(value.attributes ?? []).map((item) => item.expression), ...(value.content ?? [])];
+    }
+    case "XmlForestCall": {
+      return value.items.map((item) => item.expression);
+    }
+    case "XmlConcatCall": {
+      return value.arguments;
+    }
+    case "XmlPiCall": {
+      return value.content === undefined ? [] : [value.content];
+    }
+    case "XmlRootCall": {
+      return [value.xml, ...(value.version === "NO VALUE" ? [] : [value.version])];
+    }
+    case "XmlParseCall":
+    case "XmlSerializeCall": {
+      return [value.expression];
+    }
+    default: {
+      return undefined;
+    }
+  }
+};
+
+/**
+ * A SQL/JSON constructor of literals only is a `Literal` without `domain` (ADR 0057 Decision 9.3):
+ * the document is a fixed value, but the dialect does not print it, so no fit is proven. Its value
+ * is the node itself, equal when the call is written equal. Any other SQL/JSON call is not modeled,
+ * so that its value is `Opaque` over what it reads.
+ */
+const jsonLiteralValue = (value: Expression): Typed | undefined => {
+  const operands = jsonOperands(value);
+  if (operands === undefined || !operands.every((item) => constant(item) !== undefined)) {
+    return undefined;
+  }
+  const returning =
+    value._tag === "JsonScalarCall" || value._tag === "JsonParseCall"
+      ? undefined
+      : value._tag === "XmlSerializeCall"
+        ? { type: value.type }
+        : (value as { readonly returning?: { readonly type: unknown } }).returning;
+  const type =
+    returning === undefined
+      ? {
+          name:
+            value._tag === "JsonSerializeCall"
+              ? "text"
+              : value._tag.startsWith("Xml")
+                ? "xml"
+                : "json",
+        }
+      : dataTypeOf(returning.type);
+  return (
+    type && { type: type as DataType, value: { _tag: "Literal", value: JSON.stringify(value) } }
+  );
+};
+
 /** An expression with its type; `undefined` when not modeled. */
 const lowered = (value: Expression, context: ValueContext): Typed | undefined => {
   const { reads, scoped } = context;
@@ -529,6 +757,9 @@ const lowered = (value: Expression, context: ValueContext): Typed | undefined =>
     }
     case "CastExpression": {
       return castValue(value, context);
+    }
+    case "TypedLiteral": {
+      return typedLiteralValue(value, context);
     }
     case "CaseExpression": {
       const results = alike(
@@ -569,11 +800,26 @@ const lowered = (value: Expression, context: ValueContext): Typed | undefined =>
       return functionValue(value, context);
     }
     case "SqlValueFunction": {
-      const type = clockTypes[value.name];
+      // A precision rounds the clock: the value is not the exact one of the full-precision type.
+      const type = value.precision === undefined ? clockTypes[value.name] : undefined;
       return type && clockValue(type, context.schema);
     }
+    case "JsonArrayCall":
+    case "JsonObjectCall":
+    case "JsonParseCall":
+    case "JsonScalarCall":
+    case "JsonSerializeCall":
+    case "XmlConcatCall":
+    case "XmlElementCall":
+    case "XmlForestCall":
+    case "XmlParseCall":
+    case "XmlPiCall":
+    case "XmlRootCall":
+    case "XmlSerializeCall": {
+      return jsonLiteralValue(value);
+    }
     case "BinaryExpression": {
-      return value.operator === "||"
+      return value.operator === "||" && value.explicit === undefined
         ? call(
             "concat",
             [value.left, value.right].map((item) => textArgument(item, context)?.value),
@@ -594,7 +840,8 @@ export const assignedValue = (
   column: DatabaseColumn,
   context: ValueContext,
 ): ValueExpression | undefined => {
-  const target = typeOf(column);
+  // A domain column holds the values of its base type (ADR 0057 Decision 7.3).
+  const target = throughDomains(typeOf(column), context.schema.domains);
   if (value._tag === "NullLiteral") {
     return { _tag: "Null" };
   }
@@ -658,7 +905,8 @@ const comparesAsKey = (
       );
     }
     // The result has the written type, whatever the operand reads.
-    case "CastExpression": {
+    case "CastExpression":
+    case "TreatExpression": {
       return (
         typed(dataTypeOf(node.type)) && comparesAsKey(node.expression, key, matched, scope, true)
       );
@@ -667,16 +915,71 @@ const comparesAsKey = (
       return typed(dataTypeOf(node.type));
     }
     case "FunctionCall": {
-      return node.schema === undefined && scalarFunctions.has(node.name) && within(true);
+      return (
+        node.schema === undefined &&
+        readsOneRow(node) &&
+        scalarFunctions.has(node.name) &&
+        within(true)
+      );
     }
     case "CollateExpression": {
-      return collates(node.collation) && within(converted);
+      return collates(collationLabel(node.collation, node.schema)) && within(converted);
     }
     case "BinaryExpression": {
       // `^` of integers is a double precision.
-      return (node.operator !== "^" || typed({ name: "double precision" })) && within(converted);
+      // Only the operators of the arithmetic and comparison subset keep the key's comparison.
+      return (
+        node.explicit === undefined &&
+        Object.hasOwn(binaryPrecedence, node.operator) &&
+        (node.operator !== "^" || typed({ name: "double precision" })) &&
+        within(converted)
+      );
     }
     case "SqlValueFunction": {
+      return false;
+    }
+    // A special-syntax call computes a value of its own from its operands.
+    case "AtLocal":
+    case "AtTimeZone":
+    case "CollationFor":
+    case "ExtractCall":
+    case "GroupingCall":
+    case "IsDocumentExpression":
+    case "IsJsonExpression":
+    case "JsonArrayAggCall":
+    case "JsonArrayCall":
+    case "JsonExistsCall":
+    case "JsonObjectAggCall":
+    case "JsonObjectCall":
+    case "JsonParseCall":
+    case "JsonQueryCall":
+    case "JsonScalarCall":
+    case "JsonSerializeCall":
+    case "JsonValueCall":
+    case "OverlapsExpression":
+    case "OverlayCall":
+    case "PositionCall":
+    case "SubstringCall":
+    case "TrimCall":
+    case "XmlConcatCall":
+    case "XmlElementCall":
+    case "XmlExistsCall":
+    case "XmlForestCall":
+    case "XmlParseCall":
+    case "XmlPiCall":
+    case "XmlRootCall":
+    case "XmlSerializeCall": {
+      return false;
+    }
+    // A record compares field by field: it is not a key value, whatever its fields read.
+    case "RowExpression":
+    case "WholeRowReference": {
+      return false;
+    }
+    // A selected element or field is not the operand's value, and a parameter is no row's.
+    case "FieldSelection":
+    case "ParameterReference":
+    case "SubscriptExpression": {
       return false;
     }
     default: {
@@ -831,7 +1134,11 @@ export const matchesOnce = (
   const equalities: readonly Equality[] = [
     ...pairs,
     ...(where ? operands(where, "AND") : []).flatMap((conjunct): readonly Equality[] => {
-      if (conjunct._tag !== "BinaryExpression" || conjunct.operator !== "=") {
+      if (
+        conjunct._tag !== "BinaryExpression" ||
+        conjunct.operator !== "=" ||
+        conjunct.explicit !== undefined
+      ) {
         return [];
       }
       const [left, right] = [canonical(conjunct.left), canonical(conjunct.right)];

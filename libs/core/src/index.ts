@@ -17,7 +17,9 @@ export type {
   CommentObject,
   CommentTarget,
   Constraint,
+  DatabaseCollation,
   DatabaseColumn,
+  DatabaseDomain,
   DatabaseEnum,
   DatabaseExtension,
   DatabaseExternals,
@@ -28,6 +30,7 @@ export type {
   DatabaseSequence,
   DatabaseTable,
   DatabaseTrigger,
+  DatabaseType,
   DatabaseView,
   EnumObject,
   ExternalObject,
@@ -45,10 +48,13 @@ export {
   validateDatabase,
 } from "./diff.ts";
 export type {
+  AttributeRenames,
+  CollationChange,
   ColumnPair,
   CommentChange,
   DatabaseDiff,
   DiffDiagnostic,
+  DomainChange,
   DropGuard,
   EnumChange,
   EnumRenames,
@@ -60,11 +66,13 @@ export type {
   MigratedTableSubject,
   MissingObject,
   NamespaceChange,
+  ObjectRenames,
   SequenceChange,
   TableAlteration,
   TableChange,
   TriggerChange,
   TypeChangeAnswer,
+  TypeObjectChange,
   ViewChange,
 } from "./diff.ts";
 export { planDatabaseMigration, planDownMigration } from "./migration.ts";
@@ -118,7 +126,7 @@ export type {
   StructureStep,
   ValueExpression,
 } from "./data-flow.ts";
-export { domainOf, fitsInto } from "./value-domain.ts";
+export { domainOf, fitsInto, writtenValue } from "./value-domain.ts";
 export type { ColumnDomain, FitOutcome, ValueDomain } from "./value-domain.ts";
 export { costPreview } from "./cost-preview.ts";
 export type { CostLine } from "./cost-preview.ts";
@@ -190,6 +198,7 @@ export type {
   MigrationDecisions,
   TableMigrationDecision,
   TypeChangeDecision,
+  TypeMigrationDecision,
 } from "./decisions.ts";
 export {
   completionCandidates,

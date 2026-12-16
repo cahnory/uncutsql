@@ -51,10 +51,28 @@ const parses = (parse: (sql: string) => Effect.Effect<unknown, unknown>, sql: st
   }
 };
 
+const fromResult = <A, F>(result: Result.Result<A, F>) =>
+  Result.isSuccess(result) ? Effect.succeed(result.success) : Effect.fail(result.failure);
+
+/** `parse` memoised by source text: one parse per text, shared by the parse measure and the replay. */
+const memoParse = <A, E>(parse: (sql: string) => Effect.Effect<A, E>) => {
+  const memo = new Map<string, Result.Result<A, E>>();
+  return (sql: string): Effect.Effect<A, E> => {
+    const hit = memo.get(sql);
+    if (hit) {
+      return fromResult(hit);
+    }
+    return Effect.flatMap(Effect.result(parse(sql)), (result) => {
+      memo.set(sql, result);
+      return fromResult(result);
+    });
+  };
+};
+
 const parsers = {
-  postgresql: (sql: string) => postgresql.parse(sql),
-  sqlite: (sql: string) => sqlite.parse(sql),
-} satisfies Record<Catalog["dialect"], (sql: string) => Effect.Effect<unknown, unknown>>;
+  postgresql: memoParse((sql: string) => postgresql.parse(sql)),
+  sqlite: memoParse((sql: string) => sqlite.parse(sql)),
+};
 
 /** The effect of replaying `probe` after `setup`, by the entry point of the dialect. */
 type Replay = (
@@ -69,10 +87,8 @@ type Replay = (
  */
 const withSetupCache = <Ast, Plan, E extends Error, R>(
   dialect: Dialect<Ast, Plan, E, R>,
+  parse: (source: string) => Effect.Effect<Ast, E>,
 ): Dialect<Ast, Plan, E, R> => {
-  const parsed = new Map<string, Result.Result<Ast, E>>();
-  const fromResult = <A, F>(result: Result.Result<A, F>) =>
-    Result.isSuccess(result) ? Effect.succeed(result.success) : Effect.fail(result.failure);
   const combined = new WeakMap<object, Ast>();
   const structure = new WeakMap<object, Result.Result<unknown, unknown>>();
   const flows = new WeakMap<object, Result.Result<unknown, unknown>>();
@@ -105,16 +121,7 @@ const withSetupCache = <Ast, Plan, E extends Error, R>(
       }
       return combined.get(part)!;
     },
-    parse: (source) => {
-      const hit = parsed.get(source);
-      if (hit) {
-        return fromResult(hit);
-      }
-      return Effect.flatMap(Effect.result(dialect.parse(source)), (result) => {
-        parsed.set(source, result);
-        return fromResult(result);
-      });
-    },
+    parse: (source) => parse(source) as ReturnType<typeof dialect.parse>,
     toDatabaseSchema: (ast, side, options) =>
       cached(structure, ast, () => dialect.toDatabaseSchema(ast, side, options)),
     ...(dialect.toDataFlow
@@ -129,11 +136,11 @@ const withSetupCache = <Ast, Plan, E extends Error, R>(
 /** A replay for the probes of one form: its setup work is done once. */
 const replayers = {
   postgresql: () => {
-    const cached = withSetupCache(postgresql);
+    const cached = withSetupCache(postgresql, parsers.postgresql);
     return (setup, probe, options) => replayProbe(cached, setup, probe, options);
   },
   sqlite: () => {
-    const cached = withSetupCache(sqlite);
+    const cached = withSetupCache(sqlite, parsers.sqlite);
     return (setup, probe, options) => replayProbe(cached, setup, probe, options);
   },
 } satisfies Record<Catalog["dialect"], () => Replay>;
@@ -196,13 +203,28 @@ const replayOutcome = (replay: Replay, item: Item, probe: string): ProbeModel =>
   }
 };
 
+/** Replays by setup text, so forms that share a setup (the expression setup) do its work once. */
+const replaysBySetup = new WeakMap<() => Replay, Map<string, Replay>>();
+
+const replayFor = (setup: string, newReplay: () => Replay): Replay => {
+  const bySetup = replaysBySetup.get(newReplay) ?? new Map<string, Replay>();
+  replaysBySetup.set(newReplay, bySetup);
+  const hit = bySetup.get(setup);
+  if (hit) {
+    return hit;
+  }
+  const created = newReplay();
+  bySetup.set(setup, created);
+  return created;
+};
+
 /** Model outcomes of the probes of one form; a setup that does not replay blocks all of them. */
 const modelOf = (
   item: Item,
   parsed: readonly boolean[],
   newReplay: () => Replay,
 ): readonly ProbeModel[] => {
-  const replay = newReplay();
+  const replay = replayFor(item.setup ?? "", newReplay);
   let blocked: ProbeModel | undefined;
   return item.probes.map((probe, index) => {
     if (!parsed[index]) {

@@ -196,7 +196,7 @@ test("enum literals follow FROM column aliases, aliased joins and derived tables
     rename(view("SELECT 1 FROM (SELECT a FROM t) AS d (c) WHERE d.c = 'p'")),
     /"value":"pp"/,
   );
-  assert.doesNotMatch(
+  assert.match(
     rename(view("SELECT 1 FROM (t JOIN u USING (id)) AS j WHERE j.a = 'p'")),
     /"value":"pp"/,
   );

@@ -12,6 +12,7 @@ import type {
 } from "@uncutsql/core";
 
 import type { Expression } from "../codecs/expression/types.ts";
+import { collationUsers } from "../model/collations.ts";
 import { hasOwnIndex } from "../model/constraints.ts";
 import { accessMethodExtension, extensionOperatorClass } from "../model/extensions/catalog.ts";
 import { defaultNamespace } from "../model/identity.ts";
@@ -146,6 +147,8 @@ export interface IndexStepInput {
   readonly after: DatabaseSchema;
   /** Every `CREATE INDEX` of a surviving table, in phase 12 order. */
   readonly creates: readonly IndexCreate[];
+  /** The collations the migration drops, by `tableKey` of their identity. */
+  readonly droppedCollations: ReadonlyMap<string, TableIdentity>;
   readonly droppedExtensions: ReadonlySet<string>;
   /** Every `DROP INDEX`, in phase 4 order. */
   readonly drops: readonly IndexDrop[];
@@ -230,11 +233,32 @@ export const indexSteps = (input: IndexStepInput): Effect.Effect<IndexSteps, Mig
         continue;
       }
       const extension = droppedExtensionOf(index, input.droppedExtensions);
+      const collation = [...input.droppedCollations.values()].find(
+        (identity) =>
+          collationUsers(identity, {
+            domains: [],
+            tables: [
+              {
+                columns: [],
+                constraints: [],
+                identity: table,
+                indexes: [index],
+                name: table.name,
+                options: {},
+              },
+            ],
+            types: [],
+            views: [],
+          }).length > 0,
+      );
       const reason =
         item.reason ??
         (extension === undefined
           ? undefined
           : `the migration drops extension ${extension}, which it uses`) ??
+        (collation === undefined
+          ? undefined
+          : `the migration drops collation ${collation.schema}.${collation.name}, which it uses`) ??
         (foreignKeys.some(({ constraint }) => {
           const { columns, key } = referenceOf(constraint);
           return key === resolvedTableKey(table) && isKeyOn(index, columns);

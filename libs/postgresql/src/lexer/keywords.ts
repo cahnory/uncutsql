@@ -61,3 +61,14 @@ unconditional unencrypted unknown unlisten unlogged until update vacuum valid va
 value varying version view views virtual volatile whitespace within without work wrapper write xml
 year yes zone
 `);
+
+/**
+ * The key words that are not BARE_LABEL in kwlist.h (`AS_LABEL`): a result column takes them as a
+ * label only after `AS`. Every other key word is a bare label (`SELECT 1 abort`). It is the set
+ * `pg_get_keywords()` reports with `barelabel = false`.
+ */
+export const asLabelOnlyKeywords = words(`
+array as char character create day except fetch filter for from grant group having hour intersect
+into isnull limit minute month notnull offset on order over overlaps precision returning second to
+union varying where window with within without year
+`);

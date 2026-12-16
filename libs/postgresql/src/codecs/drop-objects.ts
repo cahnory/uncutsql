@@ -1,8 +1,8 @@
 // The `DROP` statements of every object but tables, as migrations write them (ADR 0036). Views,
-// triggers, types, schemas and extensions are dropped one at a time, without a drop behavior;
-// sequences and functions in lists that end with `RESTRICT`; indexes in lists, with `IF EXISTS` and
-// an optional `CASCADE` or `RESTRICT` (ADR 0056 Decision 9). Elsewhere `CASCADE` is a committed
-// error.
+// triggers, schemas and extensions are dropped one at a time, without a drop behavior; sequences and
+// functions in lists that end with `RESTRICT`; indexes and types in lists, with `IF EXISTS` and an
+// optional `CASCADE` or `RESTRICT` (ADR 0056 Decision 9, ADR 0057 Decision 5.9). Elsewhere
+// `CASCADE` is a committed error.
 import { Effect } from "effect";
 
 import { encodeError, located, make, parseError } from "@uncutsql/codec";
@@ -67,11 +67,21 @@ export interface DropTrigger {
   readonly table: string;
 }
 
-/** `DROP TYPE [schema.]name`. */
-export interface DropType {
-  readonly _tag: "DropType";
+/** `[schema.]name` of a dropped type. */
+export interface DroppedType {
   readonly name: string;
   readonly schema?: string;
+}
+
+/** `DROP TYPE [IF EXISTS] [schema.]name [, …] [CASCADE | RESTRICT]`. */
+export interface DropType {
+  readonly _tag: "DropType";
+  /** `CASCADE`, written. `RESTRICT` is the default, not kept. */
+  readonly cascade?: true;
+  /** `IF EXISTS`, written: a missing type is skipped. */
+  readonly ifExists?: true;
+  /** At least one type, in written order. */
+  readonly types: readonly DroppedType[];
 }
 
 /** `DROP SEQUENCE [schema.]name [, …] RESTRICT`. */
@@ -145,15 +155,35 @@ export const dropTypeRule = (names: PostgresNames): Codec<DropType> =>
           ) {
             return yield* Effect.fail(parseError(cursor, "DROP TYPE"));
           }
-          yield* rejectIfExists(state, "DROP TYPE");
-          const type = yield* decodeQualifiedName(names, state);
-          yield* rejectTail(state, "DROP TYPE");
-          return finish(state, { _tag: "DropType" as const, ...type });
+          const ifExists = (yield* take(state, words.ifExists)) !== undefined;
+          const types: DroppedType[] = [yield* decodeQualifiedName(names, state)];
+          while ((yield* take(state, comma)) !== undefined) {
+            types.push(yield* decodeQualifiedName(names, state));
+          }
+          // RESTRICT is the default behavior: it is read and not kept.
+          const behavior = yield* takeDropBehavior(state);
+          return finish(state, {
+            _tag: "DropType" as const,
+            ...behavior,
+            ...(ifExists ? { ifExists: true as const } : {}),
+            types,
+          });
         }),
       encode: (value) =>
         Effect.gen(function* () {
-          const type = yield* encodeQualifiedName(names, target(value.name, value.schema));
-          return `DROP TYPE ${type}`;
+          if (value.ifExists !== undefined && value.ifExists !== true) {
+            return yield* encodeError("A type drop's ifExists flag is true when present");
+          }
+          if (value.cascade !== undefined && value.cascade !== true) {
+            return yield* encodeError("A type drop's cascade flag is true when present");
+          }
+          if (!Array.isArray(value.types) || value.types.length === 0) {
+            return yield* encodeError("A DROP TYPE names at least one type");
+          }
+          const written = yield* Effect.forEach(value.types as readonly DroppedType[], (item) =>
+            encodeQualifiedName(names, target(item.name, item.schema)),
+          );
+          return `DROP TYPE ${value.ifExists === true ? "IF EXISTS " : ""}${written.join(", ")}${value.cascade === true ? " CASCADE" : ""}`;
         }),
     }),
   );

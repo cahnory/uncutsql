@@ -317,3 +317,24 @@ test("canonicalDatabaseSchema keeps enums by key, with their labels in order", (
   ]);
   assert.equal(canonical.externals, undefined);
 });
+
+test("an enum owner is replayed, written on creation and changed in place", () => {
+  const owned = `${status("a")} ALTER TYPE status OWNER TO bob;`;
+  assert.deepEqual(modelOf(owned).enums![0]!.options, { "postgresql:owner": "bob" });
+  assert.equal(
+    modelOf(`${status("a")} ALTER TYPE status OWNER TO CURRENT_USER;`).enums![0]!.options,
+    undefined,
+  );
+  assert.deepEqual(statementsOf("", owned), [
+    "CREATE TYPE public.status AS ENUM ('a');",
+    "ALTER TYPE public.status OWNER TO bob;",
+  ]);
+  assert.deepEqual(statementsOf(status("a"), owned), ["ALTER TYPE public.status OWNER TO bob;"]);
+  assert.deepEqual(statementsOf(owned, status("a")), [
+    "ALTER TYPE public.status OWNER TO CURRENT_USER;",
+  ]);
+  assert.deepEqual(statementsOf(owned, `${status("a")} ALTER TYPE status OWNER TO carol;`), [
+    "ALTER TYPE public.status OWNER TO carol;",
+  ]);
+  assert.deepEqual(statementsOf(owned, owned), []);
+});

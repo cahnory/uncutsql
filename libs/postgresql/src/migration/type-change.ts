@@ -1,12 +1,14 @@
 import { Effect } from "effect";
 
 import type { EncodeError } from "@uncutsql/codec";
-import { schemaValueEqual } from "@uncutsql/core";
+import { schemaValueEqual, tableKey } from "@uncutsql/core";
 import type {
   DatabaseColumn,
   DatabaseMigration,
   DatabaseSchema,
   DatabaseTable,
+  DatabaseType,
+  SchemaValue,
   TypeChange,
   TypeChangeClassification,
   TypeChangeLiteral,
@@ -17,11 +19,22 @@ import type { Expression } from "../codecs/expression/types.ts";
 import { typeName } from "../codecs/type-name.ts";
 import { quotedIdentifier } from "../lexer/identifier.ts";
 import { encodeStandardString } from "../lexer/strings.ts";
+import { heldComposites, typeContains } from "../model/alter-types.ts";
 import { isEnumDataType, dataTypeLabel as typeLabel } from "../model/data-type.ts";
 import type { DataType, EnumDataType } from "../model/data-type.ts";
+import { renameReferences } from "../model/enum-renames.ts";
+import type { TypeTarget } from "../model/enum-renames.ts";
 import { canonicalDecimal } from "../model/functions.ts";
 import { integerLimits } from "../model/sequences.ts";
-import { castable, enumRetype, involvesExtensionType, precisionOf } from "./casts.ts";
+import { attributesOf } from "../model/types.ts";
+import {
+  enumRetype,
+  involvesExtensionType,
+  keepsEveryValue,
+  migrationCastable,
+  outsideClosedList,
+  precisionOf,
+} from "./casts.ts";
 import { expressionColumns, primaryKeyColumns, resolvedTableKey } from "./names.ts";
 
 const typeOf = (column: DatabaseColumn): DataType => column.dataType as unknown as DataType;
@@ -448,7 +461,7 @@ export const typeConversion = ({
     schemaValueEqual(currentSource, target) ||
     (isEnumDataType(source) || isEnumDataType(target)
       ? enumConversion === undefined || assignment
-      : !castable(source, target) ||
+      : !migrationCastable(source, target) ||
         (involvesExtensionType(source, target) && !isPgvector(target))) ||
     generatedReaders(before.table, before.column.name).length !== 0
   ) {
@@ -571,6 +584,12 @@ export const typeConversion = ({
       sourceLabels,
       isEnumDataType(target) ? enumLabels(after.schema, target) : undefined,
     ));
+  } else if (
+    (outsideClosedList(source) || outsideClosedList(target)) &&
+    (source.name !== target.name || source.schema !== target.schema) &&
+    keepsEveryValue(source, target)
+  ) {
+    // PostgreSQL converts every value without `USING`; nothing fails or is lost.
   } else {
     return undefined;
   }
@@ -1066,6 +1085,7 @@ export const statesValue = (type: DataType, value: Expression, schema: DatabaseS
     (value._tag === "NumericLiteral"
       ? value.value
       : value._tag === "UnaryExpression" &&
+          value.explicit === undefined &&
           value.operator === "-" &&
           value.operand._tag === "NumericLiteral"
         ? `-${value.operand.value}`
@@ -1332,7 +1352,13 @@ const check = (
     const parsed = temporalValue(type, value);
     return parsed === undefined ? undefined : { temporal: parsed };
   };
-  const collation = constraint(target.column, "Collate")?.properties["collation"];
+  const collateProperties = constraint(target.column, "Collate")?.properties;
+  const collationSchema = collateProperties?.["collationSchema"];
+  // A collation in a user schema is never the built-in C, POSIX or default.
+  const builtinCollation = collationSchema === undefined || collationSchema === "pg_catalog";
+  const collation = builtinCollation
+    ? collateProperties?.["collation"]
+    : `${String(collationSchema)}.${String(collateProperties?.["collation"])}`;
   const binaryCollation = collation === "C" || collation === "POSIX";
   const textOperand = (value: string): CheckValue | undefined => {
     if (labels !== undefined) {
@@ -1425,7 +1451,9 @@ const check = (
       case "NumericLiteral":
         return number(node.value.replaceAll("_", ""));
       case "UnaryExpression":
-        return node.operand._tag === "NumericLiteral"
+        return node.explicit === undefined &&
+          (node.operator === "+" || node.operator === "-") &&
+          node.operand._tag === "NumericLiteral"
           ? number(`${node.operator === "-" ? "-" : ""}${node.operand.value.replaceAll("_", "")}`)
           : undefined;
       case "BooleanLiteral":
@@ -1446,7 +1474,7 @@ const check = (
         return compare(
           operand(node.left, matches(node.right)),
           operand(node.right, matches(node.left)),
-          node.operator,
+          node.explicit === undefined ? node.operator : "",
         );
       case "LogicalExpression":
         return logical(evaluate(node.left), evaluate(node.right), node.operator === "AND");
@@ -1464,12 +1492,16 @@ const check = (
       }
       case "BetweenExpression": {
         const value = operand(node.expression);
-        return negate(
+        const inRange = (low: Expression, high: Expression) =>
           logical(
-            compare(value, operand(node.low, matches(node.expression)), ">="),
-            compare(value, operand(node.high, matches(node.expression)), "<="),
+            compare(value, operand(low, matches(node.expression)), ">="),
+            compare(value, operand(high, matches(node.expression)), "<="),
             true,
-          ),
+          );
+        return negate(
+          node.symmetric === true
+            ? logical(inRange(node.low, node.high), inRange(node.high, node.low), false)
+            : inRange(node.low, node.high),
           node.negated,
         );
       }
@@ -1553,18 +1585,81 @@ const validateFallback = (change: TypeChange, literal: TypeChangeLiteral): strin
   return undefined;
 };
 
+const typesOf = (schema: DatabaseSchema): ReadonlyMap<string, DatabaseType> =>
+  new Map((schema.types ?? []).map((item) => [tableKey(item.identity), item] as const));
+
+/** The column's declared type as the accepted type renames leave it: PostgreSQL follows a rename. */
+const renamedDataType = ({ before, typeRenames }: TypeChange): SchemaValue => {
+  if (!typeRenames?.size) {
+    return before.column.dataType;
+  }
+  const moves = new Map(
+    [...typeRenames].map(([key, identity]): [string, TypeTarget] => [
+      key,
+      {
+        name: identity.name,
+        ...(identity.schema === undefined ? {} : { schema: identity.schema }),
+      },
+    ]),
+  );
+  return renameReferences(before.column.dataType, moves) as SchemaValue;
+};
+
+/**
+ * The attributes, as `type.attribute`, that a composite type held by the column loses: a dropped
+ * attribute converts the stored values without the dropped part (ADR 0057 Decision 6.3). An
+ * attribute the reviewer renamed is kept.
+ */
+const lostAttributes = (change: TypeChange): readonly string[] => {
+  if (!change.before.schema.types?.length) {
+    return [];
+  }
+  const after = typesOf(change.after.schema);
+  return [...heldComposites(typesOf(change.before.schema), change.before.column.dataType)].flatMap(
+    ([key, type]) => {
+      const target = change.typeRenames?.get(key);
+      const next = after.get(target === undefined ? key : tableKey(target));
+      if (type.kind !== "composite" || next === undefined) {
+        return [];
+      }
+      const renames = change.attributeRenames?.get(key);
+      const kept = new Set(attributesOf(next).map((item) => item.name));
+      return attributesOf(type)
+        .filter((item) => !kept.has(renames?.get(item.name) ?? item.name))
+        .map((item) => `${type.name}.${item.name}`);
+    },
+  );
+};
+
+const sameType = (change: TypeChange): boolean =>
+  schemaValueEqual(renamedDataType(change), change.after.column.dataType);
+
 export const typeChange: TypeChangeSupport = {
-  // An unchanged declared type never converts stored values in PostgreSQL.
+  // An unchanged declared type never converts stored values in PostgreSQL, unless a composite type
+  // it holds loses an attribute.
   classify: (change) =>
-    schemaValueEqual(change.before.column.dataType, change.after.column.dataType)
-      ? undefined
+    sameType(change)
+      ? lostAttributes(change).length > 0
+        ? "may_lose"
+        : undefined
       : typeConversion(change)?.classification,
   // `typeChangeAction` writes `USING` exactly when the conversion is not an assignment one.
   conversionKind: (change) =>
     typeConversion(change)?.assignment === false ? "explicit" : "implicit",
-  displayTypes: ({ after, before }) => ({
-    source: typeLabel(typeOf(before.column)),
-    target: typeLabel(typeOf(after.column)),
-  }),
+  displayTypes: (change) => {
+    const { after, before } = change;
+    const lost = sameType(change) ? lostAttributes(change) : [];
+    return {
+      source: typeLabel(typeOf(before.column)),
+      target:
+        lost.length > 0
+          ? `${typeLabel(typeOf(after.column))} without ${lost.join(", ")}`
+          : typeLabel(typeOf(after.column)),
+    };
+  },
+  typeAttributes: (type) =>
+    type.kind === "composite" ? attributesOf(type).map((item) => item.name) : undefined,
+  usesType: (column, type, schema) =>
+    typeContains(typesOf(schema), column.dataType, tableKey(type.identity)),
   validateFallback,
 };

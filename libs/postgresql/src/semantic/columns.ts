@@ -2,6 +2,7 @@ import { Result } from "effect";
 
 import type {
   Constraint,
+  DatabaseDomain,
   DatabaseEnum,
   DatabaseSchema,
   DatabaseTable,
@@ -243,7 +244,11 @@ const isUsable = (
     case "NumericLiteral":
     case "UnaryExpression": {
       const signed = expression._tag === "UnaryExpression";
-      if (signed && expression["operator"] !== "-" && expression["operator"] !== "+") {
+      if (
+        signed &&
+        (expression["explicit"] !== undefined ||
+          (expression["operator"] !== "-" && expression["operator"] !== "+"))
+      ) {
         return false;
       }
       const operand = signed ? node(expression["operand"]) : expression;
@@ -376,6 +381,7 @@ export const resolveTableColumns = (
   keys: readonly SemanticKey[],
   extensionCalls: ReadonlySet<string> = new Set(),
   enums: readonly DatabaseEnum[] = [],
+  domains: readonly DatabaseDomain[] = [],
 ): TableColumnsResolution => {
   const primary = new Set<string>(keys.find(({ kind }) => kind === "primary")?.columns ?? []);
   for (const item of table.constraints ?? []) {
@@ -398,7 +404,7 @@ export const resolveTableColumns = (
       identity: { key: column.key, table: table.identity },
       kind: "column",
     } as const;
-    const resolution = resolveColumnType(column.dataType, enums);
+    const resolution = resolveColumnType(column.dataType, enums, domains);
     for (const diagnostic of resolution.diagnostics) {
       diagnostics.push({ ...diagnostic, subjects: [subject] });
     }

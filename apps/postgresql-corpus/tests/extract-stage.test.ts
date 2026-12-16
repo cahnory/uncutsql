@@ -196,3 +196,30 @@ test("writes extract after native, and removes it when the entry no longer loads
     rmSync(directory, { force: true, recursive: true });
   }
 });
+
+test("completeness accepts a domain and its checks that the model holds", () => {
+  const model = {
+    domains: [
+      {
+        definition: { "postgresql:checks": [{ name: "d_check" }] },
+        identity: { name: "d", schema: "s" },
+        name: "d",
+      },
+    ],
+    tables: [],
+  } as unknown as DatabaseSchema;
+  const object = (kind: CatalogObject["kind"], name: string, owner: string | null) => ({
+    kind,
+    name,
+    owner,
+    schema: "s",
+  });
+  assert.deepEqual(
+    unaccounted(
+      [object("type", "d", null), object("constraint", "d_check", "d"), object("type", "e", null)],
+      model,
+      [],
+    ),
+    ["type s.e"],
+  );
+});

@@ -14,7 +14,9 @@ import {
 import type {
   CommentTarget,
   Constraint,
+  DatabaseCollation,
   DatabaseColumn,
+  DatabaseDomain,
   DatabaseEnum,
   DatabaseExtension,
   DatabaseFunction,
@@ -24,6 +26,7 @@ import type {
   DatabaseSequence,
   DatabaseTable,
   DatabaseTrigger,
+  DatabaseType,
   DatabaseView,
   SchemaValue,
   TableIdentity,
@@ -201,7 +204,190 @@ export type EnumChange =
       readonly values: readonly EnumValueRename[];
     };
 
+interface ObjectEntry {
+  readonly comment?: string;
+  readonly definition: { readonly [key: string]: SchemaValue };
+  readonly identity: TableIdentity;
+  readonly kind?: string;
+}
+
+/** Added, removed and renamed or changed entries of a definition list, paired like enums. */
+const diffObjects = <T extends ObjectEntry>(
+  before: readonly T[] | undefined,
+  after: readonly T[] | undefined,
+  renames: ReadonlyMap<string, TableIdentity>,
+): {
+  readonly added: readonly T[];
+  readonly changed: readonly (readonly [T, T, boolean])[];
+  readonly removed: readonly T[];
+} => {
+  const oldItems = new Map((before ?? []).map((item) => [tableKey(item.identity), item]));
+  const newItems = new Map((after ?? []).map((item) => [tableKey(item.identity), item]));
+  const renamed = new Map<string, T>();
+  for (const [key, item] of oldItems) {
+    const target = renames.get(key);
+    if (target && tableKey(target) !== key && newItems.has(tableKey(target))) {
+      renamed.set(tableKey(target), item);
+    }
+  }
+  const sources = new Set(renamed.values());
+  const removed = [...oldItems].flatMap(([key, item]) =>
+    !sources.has(item) && (!newItems.has(key) || renamed.has(key)) ? [item] : [],
+  );
+  const added: T[] = [];
+  const changed: (readonly [T, T, boolean])[] = [];
+  for (const [key, item] of newItems) {
+    const source = renamed.get(key);
+    const old = source ?? oldItems.get(key);
+    if (!old || (!source && sources.has(old))) {
+      added.push(item);
+    } else if (
+      source ||
+      old.kind !== item.kind ||
+      old.comment !== item.comment ||
+      !schemaValueEqual(old.definition, item.definition)
+    ) {
+      changed.push([old, item, source !== undefined]);
+    }
+  }
+  return { added, changed, removed };
+};
+
+/** Renamed attributes of composite types, per type key before the rename: before → after. */
+export type AttributeRenames = ReadonlyMap<string, ReadonlyMap<string, string>>;
+
+/** Type, domain and collation renames of a migration, keyed by the key before the rename. */
+export interface ObjectRenames {
+  /** Per type (key before), each renamed attribute before and after (ADR 0057 Decision 6.2). */
+  readonly attributes?: AttributeRenames;
+  readonly collations?: ReadonlyMap<string, TableIdentity>;
+  readonly domains?: ReadonlyMap<string, TableIdentity>;
+  readonly types?: ReadonlyMap<string, TableIdentity>;
+}
+
+const noRenames: ReadonlyMap<string, TableIdentity> = new Map();
+
+/** Type object changes (composite, range, base, shell), paired by `tableKey`. */
+export const diffTypeObjects = (
+  before: DatabaseSchema,
+  after: DatabaseSchema,
+  renames: ObjectRenames = {},
+): readonly TypeObjectChange[] => {
+  const { added, changed, removed } = diffObjects(
+    before.types,
+    after.types,
+    renames.types ?? noRenames,
+  );
+  return [
+    ...removed.map((item): TypeObjectChange => ({ _tag: "TypeRemoved", type: item })),
+    ...added.map((item): TypeObjectChange => ({ _tag: "TypeAdded", type: item })),
+    ...changed.map(([old, item, moved]): TypeObjectChange => {
+      const attributes = renames.attributes?.get(tableKey(old.identity));
+      return {
+        _tag: moved ? "TypeRenamed" : "TypeChanged",
+        after: item,
+        before: old,
+        ...(attributes?.size ? { attributeRenames: attributes } : {}),
+      };
+    }),
+  ];
+};
+
+/** The type and attribute renames that undo those of `changes`; undefined when there are none. */
+export const invertedTypeRenames = (
+  changes: readonly TypeObjectChange[],
+): Pick<EnumRenames, "attributes" | "types"> | undefined => {
+  const types = new Map<string, TableIdentity>();
+  const attributes = new Map<string, ReadonlyMap<string, string>>();
+  for (const change of changes) {
+    if (change._tag !== "TypeChanged" && change._tag !== "TypeRenamed") {
+      continue;
+    }
+    const key = tableKey(change.after.identity);
+    if (key !== tableKey(change.before.identity)) {
+      types.set(key, change.before.identity);
+    }
+    if (change.attributeRenames?.size) {
+      attributes.set(
+        key,
+        new Map([...change.attributeRenames].map(([from, to]) => [to, from] as const)),
+      );
+    }
+  }
+  return types.size || attributes.size ? { attributes, types } : undefined;
+};
+
+/** Domain changes, paired by `tableKey`. */
+export const diffDomains = (
+  before: DatabaseSchema,
+  after: DatabaseSchema,
+  renames: ObjectRenames = {},
+): readonly DomainChange[] => {
+  const { added, changed, removed } = diffObjects(
+    before.domains,
+    after.domains,
+    renames.domains ?? noRenames,
+  );
+  return [
+    ...removed.map((item): DomainChange => ({ _tag: "DomainRemoved", domain: item })),
+    ...added.map((item): DomainChange => ({ _tag: "DomainAdded", domain: item })),
+    ...changed.map(([old, item, moved]): DomainChange => ({
+      _tag: moved ? "DomainRenamed" : "DomainChanged",
+      after: item,
+      before: old,
+    })),
+  ];
+};
+
+/** Collation changes, paired by `tableKey`. */
+export const diffCollations = (
+  before: DatabaseSchema,
+  after: DatabaseSchema,
+  renames: ObjectRenames = {},
+): readonly CollationChange[] => {
+  const { added, changed, removed } = diffObjects(
+    before.collations,
+    after.collations,
+    renames.collations ?? noRenames,
+  );
+  return [
+    ...removed.map((item): CollationChange => ({ _tag: "CollationRemoved", collation: item })),
+    ...added.map((item): CollationChange => ({ _tag: "CollationAdded", collation: item })),
+    ...changed.map(([old, item, moved]): CollationChange => ({
+      _tag: moved ? "CollationRenamed" : "CollationChanged",
+      after: item,
+      before: old,
+    })),
+  ];
+};
+
 /** An extension that changes both its version and its schema has one change of each. */
+export type TypeObjectChange =
+  | { readonly _tag: "TypeAdded" | "TypeRemoved"; readonly type: DatabaseType }
+  | {
+      readonly _tag: "TypeChanged" | "TypeRenamed";
+      readonly after: DatabaseType;
+      /** Attributes the reviewer renamed, before → after; other differences are additions and drops. */
+      readonly attributeRenames?: ReadonlyMap<string, string>;
+      readonly before: DatabaseType;
+    };
+
+export type DomainChange =
+  | { readonly _tag: "DomainAdded" | "DomainRemoved"; readonly domain: DatabaseDomain }
+  | {
+      readonly _tag: "DomainChanged" | "DomainRenamed";
+      readonly after: DatabaseDomain;
+      readonly before: DatabaseDomain;
+    };
+
+export type CollationChange =
+  | { readonly _tag: "CollationAdded" | "CollationRemoved"; readonly collation: DatabaseCollation }
+  | {
+      readonly _tag: "CollationChanged" | "CollationRenamed";
+      readonly after: DatabaseCollation;
+      readonly before: DatabaseCollation;
+    };
+
 export type ExtensionChange =
   | { readonly _tag: "ExtensionAdded" | "ExtensionRemoved"; readonly extension: DatabaseExtension }
   | {
@@ -267,6 +453,9 @@ export interface DatabaseDiff {
   readonly changes: readonly (
     | NamespaceChange
     | EnumChange
+    | TypeObjectChange
+    | DomainChange
+    | CollationChange
     | ExtensionChange
     | TableChange
     | ViewChange
@@ -300,11 +489,17 @@ export const describeChange = (change: DatabaseDiff["changes"][number]): string 
                   ? change.function.identity
                   : "enum" in change
                     ? change.enum.identity
-                    : "extension" in change
-                      ? { name: change.extension.name }
-                      : "identity" in change.after
-                        ? change.after.identity
-                        : { name: change.after.name };
+                    : "type" in change
+                      ? change.type.identity
+                      : "domain" in change
+                        ? change.domain.identity
+                        : "collation" in change
+                          ? change.collation.identity
+                          : "extension" in change
+                            ? { name: change.extension.name }
+                            : "identity" in change.after
+                              ? change.after.identity
+                              : { name: change.after.name };
   return `${change._tag} ${JSON.stringify(identity)}`;
 };
 
@@ -986,7 +1181,11 @@ export const diffTriggers = (
 
 /** The enum and value renames of a migration, keyed by the enum's key before the rename. */
 export interface EnumRenames {
+  /** Per composite type (key before), each renamed attribute before and after. */
+  readonly attributes?: AttributeRenames;
   readonly enums: ReadonlyMap<string, TableIdentity>;
+  /** Types of the `types` list renamed (key before → identity after). */
+  readonly types?: ReadonlyMap<string, TableIdentity>;
   /** Per enum, each renamed label before and after. */
   readonly values: ReadonlyMap<string, ReadonlyMap<string, string>>;
 }
@@ -1055,7 +1254,10 @@ export const diffEnums = (
     const old = oldEnums.get(key);
     if (!old || sources.has(old)) {
       changes.push({ _tag: "EnumAdded", enum: item });
-    } else if (!schemaValueEqual(old.values, item.values)) {
+    } else if (
+      !schemaValueEqual(old.values, item.values) ||
+      !schemaValueEqual(old.options ?? {}, item.options ?? {})
+    ) {
       changes.push({ _tag: "EnumChanged", after: item, before: old, values: valueRenames(old) });
     }
   }
@@ -1302,6 +1504,9 @@ export const diffDatabases = (
     }
     changes.push(...diffExtensions(before, after));
     changes.push(...diffEnums(before, after));
+    changes.push(...diffCollations(before, after));
+    changes.push(...diffTypeObjects(before, after));
+    changes.push(...diffDomains(before, after));
     const previous = new Map(before.tables.map((table) => [tableKey(table.identity), table]));
     const next = new Map(after.tables.map((table) => [tableKey(table.identity), table]));
     for (const [key, table] of previous) {

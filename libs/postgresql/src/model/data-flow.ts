@@ -38,6 +38,11 @@ import type {
   AlterTableColumnType,
   AlterTableStatementAction,
 } from "../codecs/alter-table.ts";
+import type {
+  AlterTypeAction,
+  AlterTypeAttributes,
+  AlterTypeRenameAttribute,
+} from "../codecs/create-type.ts";
 import { assignedColumns } from "../codecs/data-statements.ts";
 import type { AssignedColumn, SetClause, SetTarget } from "../codecs/data-statements.ts";
 import type { Expression } from "../codecs/expression/types.ts";
@@ -66,6 +71,7 @@ import {
 } from "../migration/type-change.ts";
 import { trivia } from "../tokens.ts";
 import { applicationOrder, reachedTables } from "./alter-order.ts";
+import { columnsHolding, typedTablesOf } from "./alter-types.ts";
 import { skippedAction } from "./alterations.ts";
 import { builtinAggregateNames } from "./builtin-functions.ts";
 import { foreignKeyReferences } from "./constraints.ts";
@@ -76,6 +82,7 @@ import {
   constant,
   converted,
   dataTypeOf,
+  domainFit,
   loweredCondition,
   matchesOnce,
   typeDomain,
@@ -117,7 +124,9 @@ import { nextvalDefault } from "./sequences.ts";
 import { externalTable, temporaryOf, temporarySchema } from "./temporary-tables.ts";
 import type { Temporaries } from "./temporary-tables.ts";
 import { firesOnlyOutsideOrigin } from "./trigger-states.ts";
+import { columnsUsingTypes } from "./type-changes.ts";
 import type { TypeStructure } from "./type-changes.ts";
+import { attributesOf } from "./types.ts";
 import { rewriteReferences } from "./views.ts";
 
 /** The replay's state. It is the structure before the statement until the statement applies. */
@@ -160,8 +169,9 @@ const printed = <A, E>(effect: Effect.Effect<A, E>): A | undefined =>
 const constraintOf = (column: DatabaseColumn, kind: string) =>
   column.constraints.find((item) => item.kind === kind);
 
-/** The enums at the statement, as a schema. */
-const enumSchema = ({ enums, externalEnums }: TypeStructure): DatabaseSchema => ({
+/** The enums and domains at the statement, as a schema. */
+const enumSchema = ({ domains, enums, externalEnums }: TypeStructure): DatabaseSchema => ({
+  domains: [...domains.values()],
   enums: [...enums.values()],
   externals: { enums: externalEnums },
   tables: [],
@@ -511,6 +521,139 @@ const alterSteps = (
     ]);
 };
 
+/**
+ * The steps of `ALTER TYPE … ADD | DROP | ALTER | RENAME ATTRIBUTE` on a composite type (ADR 0057
+ * Decision 6.3), read from the structure before and after the statement. A column that holds the
+ * type loses the attribute a drop removes, so each such column is converted (`may_lose`); the typed
+ * tables that `CASCADE` reaches get the column change of their own.
+ */
+const attributeSteps = (
+  statement: AlterTypeAttributes | AlterTypeRenameAttribute,
+  state: ReplayState,
+): (() => readonly StructureStep[]) => {
+  const { structure } = state;
+  const identity = relationIdentity(statement.schema, statement.name);
+  const key = tableKey(identity);
+  const before = structure.types.get(key);
+  if (before?.kind !== "composite") {
+    return () => [];
+  }
+  const attributesBefore = attributesOf(before);
+  const holders = columnsHolding(structure, key);
+  const typed = new Map(
+    typedTablesOf(structure, identity).all.map((table) => [table, structure.relations.get(table)!]),
+  );
+  const actions: readonly (AlterTypeAction | { readonly _tag: "RenameAttribute" })[] =
+    statement._tag === "AlterTypeAttributes" ? statement.actions : [{ _tag: "RenameAttribute" }];
+  return () => {
+    const after = structure.types.get(key);
+    if (after === undefined) {
+      return [];
+    }
+    const names = new Set(attributesOf(after).map((item) => item.name));
+    const steps: StructureStep[] = [];
+    for (const action of actions) {
+      const tables = [...typed].map(
+        ([table, from]) => [from, structure.relations.get(table)] as const,
+      );
+      switch (action._tag) {
+        case "AddAttribute": {
+          const added = action.attribute.name;
+          if (attributesBefore.some((item) => item.name === added) || !names.has(added)) {
+            break;
+          }
+          for (const [from, table] of tables) {
+            const column = columnOf(table, added);
+            if (table !== undefined && column !== undefined) {
+              steps.push({
+                _tag: "ColumnAdded",
+                column: added,
+                content: content(column, table, enumSchema(structure)),
+                table: from.identity,
+              });
+            }
+          }
+          break;
+        }
+        case "DropAttribute": {
+          if (
+            !attributesBefore.some((item) => item.name === action.attribute) ||
+            names.has(action.attribute)
+          ) {
+            break;
+          }
+          for (const [from] of tables) {
+            if (columnOf(from, action.attribute) !== undefined) {
+              steps.push({ _tag: "ColumnDropped", column: action.attribute, table: from.identity });
+            }
+          }
+          for (const { column, table } of holders) {
+            steps.push({
+              _tag: "ColumnConverted",
+              classification: "may_lose",
+              column: column.name,
+              table,
+              value: opaque(columnRefs([{ column: column.name, table }])),
+            });
+          }
+          break;
+        }
+        case "AlterAttribute": {
+          const was = attributesBefore.find((item) => item.name === action.attribute);
+          const now = attributesOf(after).find((item) => item.name === action.attribute);
+          if (
+            was === undefined ||
+            now === undefined ||
+            schemaValueEqual(was as unknown as SchemaValue, now as unknown as SchemaValue)
+          ) {
+            break;
+          }
+          for (const [from, table] of tables) {
+            const column = columnOf(from, action.attribute);
+            const retyped = columnOf(table, action.attribute);
+            if (column === undefined || retyped === undefined) {
+              continue;
+            }
+            const change = changeOf(state, from, column, retyped);
+            const classification = typeChange.classify(change);
+            steps.push({
+              _tag: "ColumnConverted",
+              column: column.name,
+              table: from.identity,
+              value: conversionValue(
+                change,
+                { _tag: "AlterColumnType", column: column.name } as unknown as AlterTableColumnType,
+                { _tag: "AlterColumnType", column: column.name } as unknown as AlterTableColumnType,
+              ),
+              ...(classification === undefined ? {} : { classification }),
+            });
+          }
+          break;
+        }
+        default: {
+          const rename = statement as AlterTypeRenameAttribute;
+          if (
+            !attributesBefore.some((item) => item.name === rename.attribute) ||
+            !names.has(rename.target) ||
+            names.has(rename.attribute)
+          ) {
+            break;
+          }
+          for (const [from] of tables) {
+            steps.push({
+              _tag: "ColumnRenamed",
+              from: rename.attribute,
+              table: from.identity,
+              to: rename.target,
+            });
+          }
+        }
+      }
+    }
+    return steps;
+  };
+};
+
 /** The content steps of a structural statement, to call once it applied. */
 const structureSteps = (
   statement: Statement,
@@ -603,11 +746,46 @@ const structureSteps = (
       return () => steps;
     }
     case "DropType": {
-      const type = relationIdentity(statement.schema, statement.name);
-      return () => [{ _tag: "TypeDropped", type }];
+      // The columns that `CASCADE` drops are those of the structure before the statement.
+      const keys = statement.types.map((item) =>
+        tableKey(relationIdentity(item.schema, item.name)),
+      );
+      const present = keys.filter(
+        (key) => state.structure.enums.has(key) || state.structure.types.has(key),
+      );
+      const columns =
+        statement.cascade === true
+          ? columnsUsingTypes(state.structure, present).map(({ column, table }): StructureStep => ({
+              _tag: "ColumnDropped",
+              column,
+              table,
+            }))
+          : [];
+      // `CASCADE` drops the typed tables of a composite type whole.
+      const tables =
+        statement.cascade === true
+          ? present.flatMap((key) => {
+              const type = state.structure.types.get(key);
+              return type === undefined || type.kind !== "composite"
+                ? []
+                : typedTablesOf(state.structure, type.identity).all.map((table): StructureStep => ({
+                    _tag: "TableDropped",
+                    table: state.structure.relations.get(table)!.identity,
+                  }));
+            })
+          : [];
+      const dropped = [...new Set(present)].map((key): StructureStep => ({
+        _tag: "TypeDropped",
+        type: (state.structure.types.get(key) ?? state.structure.enums.get(key)!).identity,
+      }));
+      return () => [...columns, ...tables, ...dropped];
     }
     case "AlterTable": {
       return alterSteps(statement, written as AlterTable, state);
+    }
+    case "AlterTypeAttributes":
+    case "AlterTypeRenameAttribute": {
+      return attributeSteps(statement, state);
     }
     default: {
       return () => [];
@@ -649,6 +827,10 @@ const fromSources = (
   const visit = (from: FromItem) => {
     if (from._tag === "TableFunction") {
       nested(from.functions);
+      return;
+    }
+    if (from._tag === "JsonTable" || from._tag === "XmlTable") {
+      nested(from);
       return;
     }
     if (from._tag === "Join") {
@@ -807,7 +989,7 @@ const grouped = (core: SelectCore) =>
   core.groupBy !== undefined ||
   core.having !== undefined ||
   taggedNodes(core.columns, "FunctionCall").some((call) =>
-    builtinAggregateNames.has(call["name"] as string),
+    builtinAggregateNames().has(call["name"] as string),
   );
 
 /**
@@ -1201,9 +1383,13 @@ const valueDomains = (
     if (!found) {
       return undefined;
     }
-    const domain = typeDomain(found.dataType as unknown as DataType, scoped!.schema);
+    const type = found.dataType as unknown as DataType;
+    const domain = typeDomain(type, scoped!.schema);
+    // A domain's NOT NULL and CHECK constraints are enforced on writes, and not assumed of reads.
+    const required = writing ? domainFit(type, scoped!.schema) : undefined;
     return {
-      nullable: !notNull(scoped!.table, found, writing),
+      ...(required && required.checks.length > 0 ? { checks: required.checks } : {}),
+      nullable: !(notNull(scoped!.table, found, writing) || required?.notNull),
       values: domain ? [domain] : ("anything" as const),
     };
   };

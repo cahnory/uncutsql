@@ -20,6 +20,7 @@ import type {
   Truncate,
   Update,
 } from "../codecs/data-statements.ts";
+import type { Indirection } from "../codecs/data-statements.ts";
 import type { Expression } from "../codecs/expression/types.ts";
 import type { Merge, MergeAction, MergeWhen } from "../codecs/merge.ts";
 import { resultCount } from "../codecs/query/result-count.ts";
@@ -54,6 +55,7 @@ import {
   undeclared,
 } from "./temporary-tables.ts";
 import type { Temporaries } from "./temporary-tables.ts";
+import { subfieldProblem } from "./types.ts";
 import { viewPath, writtenViewColumns } from "./view-writes.ts";
 import type { ViewLevel, ViewOperation, ViewPath } from "./view-writes.ts";
 import { isMaterialized, resolveQuery, rewriteReferences } from "./views.ts";
@@ -413,6 +415,27 @@ export const resolveDataStatement = (
     }
     return { identity, table };
   };
+  /** The refusals of the subfield targets in `items`, against the composite type of each column. */
+  const checkFields = (
+    place: Target,
+    verb: string,
+    items: readonly { readonly column: string; readonly path?: readonly Indirection[] }[],
+  ) => {
+    for (const { column, path } of items) {
+      const dataType = place.table?.columns.find((item) => item.name === column)?.dataType;
+      const problem =
+        path === undefined || dataType === undefined
+          ? undefined
+          : subfieldProblem(state.types, column, dataType, path);
+      if (problem !== undefined) {
+        refusals.push({
+          identity: place.identity,
+          refusal: { code: problem.code, column, reason: problem.reason },
+          verb,
+        });
+      }
+    }
+  };
   /** The column names of a target, when all are known. */
   const columnNames = ({ table, view }: Target): readonly string[] | undefined =>
     table?.columns.map((column) => column.name) ??
@@ -719,6 +742,7 @@ export const resolveDataStatement = (
     const items = assignedColumns(clauses);
     const names = [...new Set(items.map((item) => item.column))];
     checkColumns(place, verb, names);
+    checkFields(place, verb, items);
     for (const { column, path } of items) {
       if (path !== undefined && own[0] !== undefined) {
         onColumn(statementReads, own[0], column);
@@ -888,6 +912,7 @@ export const resolveDataStatement = (
       scope = { entries: [...own, ...excluded] };
       const updated = setColumns(place, where, own, onConflict?.update?.assignments ?? []);
       if (statement.columns !== undefined) {
+        checkFields(place, where, statement.columns);
         resolveNodes(place, where, [statement.columns.map((item) => item.path)], { entries: [] });
       }
       if (statement.query !== undefined) {

@@ -5,9 +5,11 @@ import { Effect, Result } from "effect";
 import { EncodeError } from "@uncutsql/codec";
 import { tableKey } from "@uncutsql/core";
 import type {
+  DatabaseDomain,
   DatabaseEnum,
   DatabaseExtension,
   DatabaseSchema,
+  DatabaseType,
   TableIdentity,
 } from "@uncutsql/core";
 import { compareCodePoints, isRecord } from "@uncutsql/core/utils";
@@ -26,6 +28,7 @@ import {
   predefinedNamespaces,
   relationIdentity,
 } from "./identity.ts";
+import { rangeOfMultirange } from "./range-types.ts";
 
 /** A problem of an enum declaration or reference; `code` is the diagnostic code. */
 export interface EnumProblem {
@@ -40,7 +43,7 @@ const label = ({ name, schema }: TableIdentity): string => `${schema}.${name}`;
 const externalHint = "declare objects that another tool owns with DECLARE EXTERNAL";
 
 /** The `NameTooLong` and `InvalidEnumValue` problems of a declaration's names and labels. */
-const spellingProblems = (
+export const spellingProblems = (
   identity: TableIdentity,
   names: readonly (string | undefined)[],
   labels: readonly string[],
@@ -86,6 +89,8 @@ export interface EnumScope {
   readonly all: readonly TableIdentity[];
   /** The enums declared before the statement, by table key. */
   readonly declared: ReadonlyMap<string, DatabaseEnum>;
+  /** The domains declared before the statement, by table key. */
+  readonly domains: ReadonlyMap<string, DatabaseDomain>;
   /** The external enums of the whole document, by table key. */
   readonly external: ReadonlyMap<string, DatabaseEnum>;
   /** The keys of every `CREATE TYPE` of the document. */
@@ -94,12 +99,16 @@ export interface EnumScope {
   readonly namespaces: ReadonlySet<string>;
   /** The keys of the types that an earlier statement dropped or renamed away. */
   readonly removed: Set<string>;
+  /** The composite and shell types declared before the statement, by table key. */
+  readonly types: ReadonlyMap<string, DatabaseType>;
 }
 
 /** The enum scope of a document; `declared` is filled as the statements are read. */
 export const enumScope = (
   statements: readonly Statement[],
   declared: ReadonlyMap<string, DatabaseEnum>,
+  types: ReadonlyMap<string, DatabaseType>,
+  domains: ReadonlyMap<string, DatabaseDomain>,
 ): EnumScope => {
   const external = new Map<string, DatabaseEnum>();
   const managed = new Set<string>();
@@ -108,7 +117,14 @@ export const enumScope = (
   for (const statement of statements) {
     if (statement._tag === "CreateSchema") {
       namespaces.add(statement.name);
-    } else if (statement._tag === "CreateEnumType") {
+    } else if (
+      statement._tag === "CreateEnumType" ||
+      statement._tag === "CreateBaseType" ||
+      statement._tag === "CreateCompositeType" ||
+      statement._tag === "CreateDomain" ||
+      statement._tag === "CreateRangeType" ||
+      statement._tag === "CreateShellType"
+    ) {
       const identity = relationIdentity(statement.schema, statement.name);
       managed.add(tableKey(identity));
       all.push(identity);
@@ -118,7 +134,7 @@ export const enumScope = (
       all.push(item.identity);
     }
   }
-  return { all, declared, external, managed, namespaces, removed: new Set() };
+  return { all, declared, domains, external, managed, namespaces, removed: new Set(), types };
 };
 
 /** Why no enum of that identity can be named here, after `subject`. */
@@ -151,20 +167,48 @@ export const resolveUserTypes = <T>(
   onExternal?: (item: DatabaseEnum) => void,
 ): { readonly problems: readonly EnumProblem[]; readonly statement: T } => {
   const found = new Map<string, EnumProblem>();
+  const onShell = (statement as { readonly _tag?: string })._tag === "DeclareExternalFunction";
+  const undefinedType = (message: string, column: string | undefined) => {
+    found.set(JSON.stringify([message, column ?? null]), {
+      code: "UndeclaredType",
+      identity,
+      message,
+      ...(column === undefined ? {} : { column }),
+    });
+  };
   const check = (type: UserTypeName, column: string | undefined): UserTypeName => {
     const target = relationIdentity(type.schema, type.name);
     const key = tableKey(target);
+    const domain = scope.declared.has(key) ? undefined : scope.domains.get(key);
+    if (domain !== undefined) {
+      return { ...type, kind: "domain" as const, schema: target.schema! };
+    }
+    // A multirange type resolves to the range type that creates it.
+    const own = scope.declared.has(key)
+      ? undefined
+      : (scope.types.get(key) ?? rangeOfMultirange(scope.types.values(), key));
+    if (own !== undefined) {
+      // The I/O functions of a base type name its shell type (Decision 5.6), which a declaration
+      // of an external function may do; a shell type has no array type.
+      if (own.kind === "shell" && onShell && !type.dimensions?.length) {
+        return { ...type, kind: "composite" as const, schema: target.schema! };
+      }
+      if (own.kind === "shell") {
+        // PostgreSQL's `typenameType`; a shell type has no array type.
+        const spelled = `${target.name}${"[]".repeat(type.dimensions?.length ?? 0)}`;
+        const message = type.dimensions?.length
+          ? `type ${JSON.stringify(spelled)} does not exist`
+          : `type ${JSON.stringify(target.name)} is only a shell`;
+        undefinedType(message, column);
+        return { ...type, schema: target.schema! };
+      }
+      return { ...type, kind: "composite" as const, schema: target.schema! };
+    }
     const external = scope.declared.has(key) ? undefined : scope.external.get(key);
     if (external !== undefined) {
       onExternal?.(external);
     } else if (!scope.declared.has(key)) {
-      const message = undeclared(target, `Type ${label(target)}`, scope);
-      found.set(JSON.stringify([message, column ?? null]), {
-        code: "UndeclaredType",
-        identity,
-        message,
-        ...(column === undefined ? {} : { column }),
-      });
+      undefinedType(undeclared(target, `Type ${label(target)}`, scope), column);
     }
     return { ...type, schema: target.schema! };
   };
@@ -202,6 +246,26 @@ export const managedEnum = (
   if (found !== undefined) {
     return { enum: found };
   }
+  if (scope.domains.has(key)) {
+    return {
+      problem: {
+        code: "WrongObjectKind",
+        identity,
+        message: `${subject}: ${identity.schema === defaultNamespace ? identity.name : label(identity)} is not an enum (it is a domain)`,
+      },
+    };
+  }
+  const own = scope.types.get(key);
+  if (own !== undefined) {
+    // PostgreSQL: `"t" is not an enum` (42809). Renaming and dropping them is `DROP TYPE`'s.
+    return {
+      problem: {
+        code: "WrongObjectKind",
+        identity,
+        message: `${subject}: ${identity.schema === defaultNamespace ? identity.name : label(identity)} is not an enum (it is ${own.kind === "shell" ? "a shell type" : own.kind === "range" ? "a range type" : own.kind === "base" ? "a base type" : "a composite type"})`,
+      },
+    };
+  }
   const message =
     !scope.managed.has(key) && scope.external.has(key)
       ? `${subject} targets an external type, which another tool owns; ${remedy}`
@@ -231,6 +295,10 @@ export const addEnumValue = (
     [statement.label],
   );
   if (target.values.includes(statement.label)) {
+    if (statement.ifNotExists === true) {
+      // PostgreSQL skips the label, whatever its position says.
+      return { problems: [] };
+    }
     return problem(
       "DuplicateEnumValue",
       `${subject} adds label ${JSON.stringify(statement.label)}, which the type already has`,
@@ -289,7 +357,9 @@ export const enumCollisions = (
   });
 
 /** `ShadowedTypeName` for an unqualified `CREATE TYPE` named like a `pg_catalog` type. */
-export const shadowedTypeName = (statement: CreateEnumType): EnumProblem | undefined =>
+export const shadowedTypeName = (
+  statement: Pick<CreateEnumType, "name" | "schema">,
+): EnumProblem | undefined =>
   statement.schema === undefined && isCatalogTypeName(statement.name)
     ? {
         code: "ShadowedTypeName",
@@ -327,7 +397,11 @@ export const enumTypeSyntax = <T>(value: T): T => {
   }
   return Object.fromEntries(
     Object.entries(value).map(([key, item]) => {
-      if (key === "type" && isRecord(item) && item["kind"] === "enum") {
+      if (
+        key === "type" &&
+        isRecord(item) &&
+        (item["kind"] === "enum" || item["kind"] === "composite" || item["kind"] === "domain")
+      ) {
         const type = fromDataType(item);
         return [key, Result.isSuccess(type) ? type.success : item];
       }

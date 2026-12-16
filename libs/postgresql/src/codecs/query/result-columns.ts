@@ -4,13 +4,15 @@ import { attempt, encodeError, located, make, parseError, read } from "@uncutsql
 import type { Codec, Cursor, ParseError, Read } from "@uncutsql/codec";
 
 import { nameToken } from "../../lexer/identifier.ts";
+import { asLabelOnlyKeywords } from "../../lexer/keywords.ts";
 import { quotedOnEncode } from "../../lexer/lexicon.ts";
 import type { PostgresLexicon } from "../../lexer/lexicon.ts";
+import { skipPostgresTrivia } from "../../lexer/trivia.ts";
 import { dot, encodeQualifiedName, finish, need, reader, take } from "../create-table/clauses.ts";
 import type { Expression } from "../expression/types.ts";
-import { keyword, lexeme, operator } from "../lexical.ts";
+import { decodeQualifiedStar, keyword, lexeme, operator } from "../lexical.ts";
 import type { PostgresNames } from "../lexical.ts";
-import type { ResultColumn } from "./types.ts";
+import type { ResultColumn, SelectColumn } from "./types.ts";
 
 /** The codecs a result column is built from. */
 export interface ResultColumnRules {
@@ -21,21 +23,45 @@ export interface ResultColumnRules {
 }
 
 /**
- * The label of a result column written without `AS`. PostgreSQL accepts an identifier or a
- * `BARE_LABEL` key word there; most key words are bare labels, but a few unreserved ones (`DAY`,
- * `FILTER`, `OVER`, …) are not. The subset keeps to the safe side: a quoted name or a word that is
- * no key word at all. A key word label needs `AS`, after which every key word is accepted
- * (`ColLabel`). Built once per assembly from its lexicon.
+ * The label of a result column written without `AS`: an identifier or a `BARE_LABEL` key word,
+ * which is every key word but the `AS_LABEL` ones (`FROM`, `DAY`, `OVER`, …). Those need `AS`,
+ * after which every key word is accepted (`ColLabel`). Built once per assembly from its lexicon.
  */
-export const bareLabelRule = (lexicon: PostgresLexicon): Codec<string> => {
-  const keywords = new Set<string>([
-    ...lexicon.columnName,
-    ...lexicon.reserved,
-    ...lexicon.typeFunctionName,
-    ...lexicon.unreserved,
-  ]);
-  return lexeme(located("Identifier", nameToken(keywords, quotedOnEncode(lexicon))));
-};
+export const bareLabelRule = (lexicon: PostgresLexicon): Codec<string> =>
+  lexeme(located("Identifier", nameToken(new Set(asLabelOnlyKeywords), quotedOnEncode(lexicon))));
+
+/**
+ * The expression of a result column, giving way to a label that PostgreSQL's LALR parser reads
+ * where an operator keyword has no operand: `SELECT 1 between` and `SELECT 1 and FROM t` label
+ * the column `between` and `and`. When the expression fails right after a bare-label word, the
+ * expression is read again up to that word, which is left for the label.
+ */
+const expressionOrLabel = (expression: Codec<Expression>): Codec<Expression> =>
+  make<Expression>({
+    decode: (cursor) =>
+      Effect.catch(expression.decode(cursor), (error: ParseError) => {
+        const before = cursor.source.slice(cursor.offset, error.offset);
+        const word = /[A-Za-z_]+(?=\s*$)/.exec(before);
+        if (
+          word === null ||
+          error.offset <= cursor.offset ||
+          asLabelOnlyKeywords.includes(word[0].toLowerCase())
+        ) {
+          return Effect.fail(error);
+        }
+        const end = cursor.offset + word.index;
+        const shorter = { ...cursor, source: cursor.source.slice(0, end) };
+        return Effect.matchEffect(expression.decode(shorter), {
+          onFailure: () => Effect.fail(error),
+          onSuccess: (found) =>
+            skipPostgresTrivia(shorter.source, found.next.offset) === end
+              ? Effect.succeed({ ...found, next: { ...found.next, source: cursor.source } })
+              : Effect.fail(error),
+        });
+      }),
+    encode: expression.encode,
+    ...(expression.refuse === undefined ? {} : { refuse: expression.refuse }),
+  });
 
 const star = operator("*");
 const as = keyword("AS");
@@ -48,34 +74,50 @@ const decodeTableStar = (
   names: PostgresNames,
   cursor: Cursor,
 ): Effect.Effect<Read<readonly string[]> | undefined, ParseError> =>
-  Effect.gen(function* () {
-    const parts: string[] = [];
-    let next = cursor;
-    while (parts.length < 2) {
-      const part = yield* attempt(parts.length === 0 ? names.columnId : names.columnLabel, next);
-      const separator = part && (yield* attempt(dot, part.next));
-      if (part === undefined || separator === undefined) {
-        return undefined;
-      }
-      parts.push(part.value);
-      const found = yield* attempt(star, separator.next);
-      if (found !== undefined) {
-        return read(parts, found.next);
-      }
-      next = separator.next;
-    }
-    return undefined;
-  });
+  decodeQualifiedStar(names, cursor, 2);
+
+/** `.*` after a parenthesized operand: what makes a result column a field expansion. */
+const expansionSuffix = make<void>({
+  decode: (cursor) =>
+    Effect.gen(function* () {
+      const separator = yield* attempt(dot, cursor);
+      const found = separator && (yield* attempt(star, separator.next));
+      return found === undefined
+        ? yield* Effect.fail(parseError(cursor, "a result column"))
+        : read(undefined, found.next);
+    }),
+  encode: () => Effect.succeed(".*"),
+});
+
+/** The nodes `(…).*` expands: PostgreSQL's `c_expr` forms that take an indirection. */
+const expandable: ReadonlySet<string> = new Set([
+  "ColumnReference",
+  "FieldSelection",
+  "FunctionCall",
+  "ParameterReference",
+  "ScalarSubquery",
+  "SubscriptExpression",
+]);
+
+/**
+ * Builds one result column of a `SELECT`: `*`, `[schema.]table.*`, `(expr).*` or
+ * `expr [[AS] label]`.
+ */
+export const selectColumnRule = (rules: ResultColumnRules): Codec<SelectColumn> =>
+  columnRule(rules, true);
 
 /** Builds one result column: `*`, `[schema.]table.*` or `expr [[AS] label]`. */
-export const resultColumnRule = ({
-  bareLabel,
-  expression,
-  names,
-}: ResultColumnRules): Codec<ResultColumn> =>
-  located(
+export const resultColumnRule = (rules: ResultColumnRules): Codec<ResultColumn> =>
+  columnRule(rules, false) as Codec<ResultColumn>;
+
+const columnRule = (
+  { bareLabel, expression, names }: ResultColumnRules,
+  expansion: boolean,
+): Codec<SelectColumn> => {
+  const operand = expressionOrLabel(expression);
+  return located(
     "ResultColumn",
-    make<ResultColumn>({
+    make<SelectColumn>({
       decode: (cursor) =>
         Effect.gen(function* () {
           const state = reader(cursor);
@@ -88,9 +130,16 @@ export const resultColumnRule = ({
             const star = second === undefined ? { table: first } : { schema: first, table: second };
             return read({ _tag: "AllColumns" as const, ...star }, tableStar.next);
           }
-          const value = yield* take(state, expression);
+          const value = yield* take(state, operand);
           if (value === undefined) {
             return yield* Effect.fail(parseError(cursor, "a result column"));
+          }
+          if (expansion && (yield* take(state, expansionSuffix)) !== undefined) {
+            // `(c).*`: the operand is parenthesized, so it is one of the forms that take `.*`.
+            const start = skipPostgresTrivia(cursor.source, cursor.offset);
+            return cursor.source[start] === "(" && expandable.has(value.value._tag)
+              ? finish(state, { _tag: "FieldExpansion" as const, expression: value.value })
+              : yield* Effect.fail(parseError(cursor, "a result column"));
           }
           const label =
             (yield* take(state, as)) !== undefined
@@ -119,6 +168,10 @@ export const resultColumnRule = ({
               );
               return `${name}.*`;
             }
+            case "FieldExpansion": {
+              const value = yield* expression.encode(column.expression);
+              return column.expression._tag === "ScalarSubquery" ? `${value}.*` : `(${value}).*`;
+            }
             case "ExpressionColumn": {
               const value = yield* expression.encode(column.expression);
               return column.label === undefined
@@ -133,3 +186,4 @@ export const resultColumnRule = ({
         }),
     }),
   );
+};

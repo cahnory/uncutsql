@@ -22,7 +22,7 @@ import type {
   ExternalTableElement,
 } from "../codecs/declare-external.ts";
 import type { TypeName } from "../codecs/type-name.ts";
-import { fromDataType, toDataType } from "./data-type.ts";
+import { columnTypeMessage, fromDataType, toDataType } from "./data-type.ts";
 import { externalEnumStatements, orderEnums } from "./enums.ts";
 import { functionModel, isSpecialType, typeSyntax } from "./functions.ts";
 import { maxNameBytes, nameTooLong, relationIdentity } from "./identity.ts";
@@ -85,7 +85,7 @@ export const externalTableModel = (
       typeProblems.push({
         code: "InvalidDataType",
         column: element.name,
-        message: `Column ${element.name}: ${dataType.failure.message}`,
+        message: columnTypeMessage(element.name, dataType.failure),
       });
     }
     columns.push({

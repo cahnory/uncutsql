@@ -1,8 +1,15 @@
+import { Result } from "effect";
+
 import { functionKey } from "@uncutsql/core";
-import type { DatabaseFunction, DatabaseSchema, TableIdentity } from "@uncutsql/core";
+import type {
+  DatabaseFunction,
+  DatabaseSchema,
+  DatabaseTable,
+  TableIdentity,
+} from "@uncutsql/core";
 import { isRecord } from "@uncutsql/core/utils";
 
-import type { FunctionCall } from "../codecs/expression/types.ts";
+import type { Expression, FunctionCall } from "../codecs/expression/types.ts";
 import {
   builtinFunctionNames,
   builtinResultColumns,
@@ -10,6 +17,8 @@ import {
   internalTriggerFunctions,
 } from "./builtin-functions.ts";
 import type { ResultColumns } from "./builtin-functions.ts";
+import { toDataType } from "./data-type.ts";
+import { defaultKey, domainChecks } from "./domains.ts";
 import type { ExtensionFunction } from "./extensions/entry.ts";
 import {
   acceptsExtensionCall,
@@ -36,6 +45,7 @@ export type CallPosition =
   | "argument default"
   | "check"
   | "default"
+  | "function body"
   | "generated"
   | "index expression"
   | "index predicate"
@@ -56,27 +66,70 @@ export interface CallProblem {
  * declared before the call.
  */
 export interface CallScope {
+  /** How many attributes the composite type `schema.name` has, when it is declared. */
+  readonly compositeFields?: (schema: string, name: string) => number | undefined;
   /** How many functions the whole document declares, by `callName(schema, name)`. */
   readonly declared: ReadonlyMap<string, number>;
   /** The functions declared before the statement being read. */
   readonly earlier: () => Iterable<DatabaseFunction>;
   /** The extensions, whose catalog functions calls reach too (ADR 0026 Decision 3). */
   readonly extensions: ExtensionScope;
+  /**
+   * Whether a declared composite type or table has a field of that name: `name(value)` may then be
+   * the field selection `(value).name`, which PostgreSQL tries before any function. False when the
+   * argument cannot be composite, so that the call is a function call.
+   */
+  readonly fieldNamed?: (name: string, argument: Expression) => boolean;
   /** Told each declared function that a call resolves to. */
   readonly used?: (fn: DatabaseFunction) => void;
 }
 
 type Record_ = Readonly<Record<string, unknown>>;
 
+/**
+ * The problem of `ROW(…)::type` and `CAST(ROW(…) AS type)` when `type` is a composite type with
+ * another number of fields than the row (PostgreSQL's `coerce_record_to_complex`, 42846).
+ */
+const rowCastProblem = (
+  node: Record_,
+  scope: CallScope,
+  place: string,
+): CallProblem | undefined => {
+  const row = node["expression"];
+  const type = node["type"];
+  if (
+    node["_tag"] !== "CastExpression" ||
+    !isRecord(row) ||
+    row["_tag"] !== "RowExpression" ||
+    !Array.isArray(row["elements"]) ||
+    !isRecord(type) ||
+    type["kind"] !== "composite" ||
+    typeof type["name"] !== "string"
+  ) {
+    return undefined;
+  }
+  const schema = typeof type["schema"] === "string" ? type["schema"] : defaultNamespace;
+  const fields = scope.compositeFields?.(schema, type["name"]);
+  if (fields === undefined || fields === row["elements"].length) {
+    return undefined;
+  }
+  return {
+    code: "IncompatibleChange",
+    message: `Cast in ${place}: cannot cast type record to ${type["name"]}. Input has too ${row["elements"].length < fields ? "few" : "many"} columns.`,
+  };
+};
+
 /** The key of a function name in `CallScope.declared`. */
 export const callName = (schema: string, name: string): string => JSON.stringify([schema, name]);
 
 /** The input arguments of a function: their count and how many have a default. */
-const inputsOf = (fn: DatabaseFunction): { readonly defaults: number; readonly total: number } => {
+const inputsOf = (
+  fn: DatabaseFunction,
+): { readonly defaults: number; readonly total: number; readonly variadic: boolean } => {
   const args: unknown = fn.definition["arguments"];
   // An external function declares its input types only, as its signature.
   if (!Array.isArray(args)) {
-    return { defaults: 0, total: fn.signature.length };
+    return { defaults: 0, total: fn.signature.length, variadic: false };
   }
   const inputs = (args as unknown[]).filter(
     (argument) => !isRecord(argument) || argument["mode"] !== "out",
@@ -85,6 +138,7 @@ const inputsOf = (fn: DatabaseFunction): { readonly defaults: number; readonly t
     defaults: inputs.filter((argument) => isRecord(argument) && argument["default"] !== undefined)
       .length,
     total: inputs.length,
+    variadic: inputs.some((argument) => isRecord(argument) && argument["mode"] === "variadic"),
   };
 };
 
@@ -93,8 +147,10 @@ const accepts = (fn: DatabaseFunction, count: number | undefined): boolean => {
   if (count === undefined) {
     return false;
   }
-  const { defaults, total } = inputsOf(fn);
-  return total - defaults <= count && count <= total;
+  const { defaults, total, variadic } = inputsOf(fn);
+  // PostgreSQL 18 (`FuncnameGetCandidates`): a variadic function takes at least as many arguments
+  // as it has parameters without a default, and any number more.
+  return variadic ? total - defaults <= count : total - defaults <= count && count <= total;
 };
 
 const argumentCount = (call: Record_): number | undefined =>
@@ -151,7 +207,7 @@ export const functionResultColumns =
   (call: FunctionCall): ResultColumns => {
     const { name, schema } = call;
     const count = call.arguments === "*" ? undefined : call.arguments.length;
-    if (schema === "pg_catalog" || (schema === undefined && builtinFunctionNames.has(name))) {
+    if (schema === "pg_catalog" || (schema === undefined && builtinFunctionNames().has(name))) {
       return name === "unnest" && count !== 1 ? undefined : builtinResultColumns.get(name);
     }
     const [first, ...others] = candidates(functions(), schema ?? defaultNamespace, name, count).map(
@@ -205,7 +261,7 @@ const positionProblems = (
     });
   }
   const sets = found.filter((item) => item.setReturning);
-  if (sets.length && position !== "view") {
+  if (sets.length && position !== "view" && position !== "function body") {
     problems.push({
       code: "SetReturningFunctionCall",
       message: `${call} in ${place} calls ${names(sets)}, which returns a set: PostgreSQL does not accept a set-returning function there`,
@@ -246,6 +302,60 @@ const positionProblems = (
   return problems;
 };
 
+/** Whether a type (a model data type, or a written one) can hold a composite value: a composite type or a domain. */
+const compositeType = (type: unknown): boolean =>
+  !isRecord(type) ||
+  (type["dimensions"] === undefined && (type["kind"] === "composite" || type["kind"] === "domain"));
+
+/**
+ * Whether `argument` may be composite, so that `name(argument)` may be a field selection: unless
+ * the model can tell it is not. A literal, a cast to a type that is not composite, and a column
+ * that is not composite in each of `tables` (those the qualifier names, when written) are not;
+ * every other form, and a column of an unknown relation, may be.
+ */
+export const mayBeComposite = (argument: Expression, tables: readonly DatabaseTable[]): boolean => {
+  switch (argument._tag) {
+    case "BitStringLiteral":
+    case "BooleanLiteral":
+    case "NullLiteral":
+    case "NumericLiteral":
+    case "StringLiteral": {
+      return false;
+    }
+    case "CallArgument": {
+      return false;
+    }
+    case "CastExpression":
+    case "TypedLiteral": {
+      const type = toDataType(argument.type);
+      // A written user type has no resolved kind yet: only a built-in type is known not to be one.
+      return (
+        Result.isFailure(type) ||
+        (type.success.dimensions === undefined && "kind" in type.success) ||
+        compositeType(type.success)
+      );
+    }
+    case "ColumnReference": {
+      const named = tables.filter(
+        (table) =>
+          (argument.table === undefined || table.identity.name === argument.table) &&
+          (argument.schema === undefined || table.identity.schema === argument.schema),
+      );
+      const found = named.flatMap((table) =>
+        table.columns.filter((column) => column.name === argument.column),
+      );
+      return (
+        argument.database !== undefined ||
+        found.length === 0 ||
+        found.some((column) => compositeType(column.dataType))
+      );
+    }
+    default: {
+      return true;
+    }
+  }
+};
+
 /** What `resolveCalls` makes of a node. */
 export interface ResolvedCalls<T> {
   readonly node: T;
@@ -270,7 +380,7 @@ export const resolveCalls = <T>(
     const written = call["schema"] as string | undefined;
     const count = argumentCount(call);
     const text = `${written === undefined ? "" : `${written}.`}${name} with ${plural(count)}`;
-    const builtin = builtinFunctionNames.has(name);
+    const builtin = builtinFunctionNames().has(name);
     const declaredInPublic = (scope.declared.get(callName(defaultNamespace, name)) ?? 0) > 0;
     if (written === "pg_catalog") {
       if (!builtin) {
@@ -308,6 +418,16 @@ export const resolveCalls = <T>(
     const found = [...declared.map(declaredCandidate), ...accepted.map(extensionCandidate(schema))];
     if (found.length === 0) {
       const same = earlier.filter((fn) => fn.identity.schema === schema && fn.name === name);
+      // `a(c)` of one argument is `(c).a` when the argument has a field `a`; its typing decides.
+      if (
+        written === undefined &&
+        count === 1 &&
+        same.length === 0 &&
+        provided.length === 0 &&
+        scope.fieldNamed?.(name, (call["arguments"] as readonly Expression[])[0]!) === true
+      ) {
+        return call;
+      }
       const total = scope.declared.get(callName(schema, name)) ?? 0;
       const overloads = [
         ...same.map(label),
@@ -341,6 +461,10 @@ export const resolveCalls = <T>(
     const mapped = Object.fromEntries(
       Object.entries(value).map(([key, item]) => [key, walk(item)]),
     );
+    const mismatch = rowCastProblem(value, scope, place);
+    if (mismatch !== undefined) {
+      problems.push(mismatch);
+    }
     return value["_tag"] === "FunctionCall" && typeof value["name"] === "string"
       ? resolve(mapped)
       : mapped;
@@ -365,7 +489,7 @@ export const resolveTriggerFunction = (
   scope: CallScope,
 ): ResolvedTriggerFunction => {
   const { name } = written;
-  const builtin = builtinFunctionNames.has(name);
+  const builtin = builtinFunctionNames().has(name);
   const declaredInPublic = (scope.declared.get(callName(defaultNamespace, name)) ?? 0) > 0;
   const resolved = (schema: string, ...problems: CallProblem[]): ResolvedTriggerFunction => ({
     function: { name, schema },
@@ -461,7 +585,7 @@ export const qualifyBuiltinCalls = <T>(node: T, declaredInPublic: ReadonlySet<st
     return value["_tag"] === "FunctionCall" &&
       value["schema"] === undefined &&
       typeof value["name"] === "string" &&
-      builtinFunctionNames.has(value["name"]) &&
+      builtinFunctionNames().has(value["name"]) &&
       declaredInPublic.has(value["name"])
       ? { ...mapped, schema: "pg_catalog" }
       : mapped;
@@ -475,7 +599,10 @@ export const qualifyBuiltinCalls = <T>(node: T, declaredInPublic: ReadonlySet<st
 export type FunctionDependentKind =
   | "check constraint"
   | "column default"
+  | "domain constraint"
+  | "domain default"
   | "function argument default"
+  | "function body"
   | "generated column"
   | "index"
   | "materialized view"
@@ -488,11 +615,11 @@ export interface FunctionDependent {
   readonly argument?: number;
   /** The column of a default or generated column, or of a column CHECK. */
   readonly column?: string;
-  /** The name of a CHECK constraint, when it has one. */
+  /** The name of a CHECK constraint, when it has one; of a domain constraint. */
   readonly constraint?: string;
-  /** The key of the function whose argument default calls, for a `function argument default`. */
+  /** The key of the function whose argument default or body calls, for a function dependent. */
   readonly function?: string;
-  /** The table, view or function that holds the reference; the target of a trigger. */
+  /** The table, view, domain or function that holds the reference; the target of a trigger. */
   readonly identity: TableIdentity;
   /** The name of an index. */
   readonly index?: string;
@@ -546,7 +673,8 @@ export const calledFunctionKeys = (
 /**
  * The objects that call each declared function, by function key: views and materialized views,
  * indexes (expressions and predicates), CHECK constraints, column defaults, generated columns,
- * the argument defaults of functions and triggers (the executed function and the `WHEN` calls). A
+ * the argument defaults of functions, domain CHECK constraints and defaults, and triggers (the
+ * executed function and the `WHEN` calls). A
  * call with several candidates depends on all of them. Built-in calls and calls to functions the
  * model does not declare have no entry.
  */
@@ -600,6 +728,13 @@ export const functionDependents = (
       });
     }
   }
+  for (const domain of model.domains ?? []) {
+    const { identity } = domain;
+    for (const check of domainChecks(domain)) {
+      add(check.expression, { constraint: check.name, identity, kind: "domain constraint" });
+    }
+    add(domain.definition[defaultKey], { identity, kind: "domain default" });
+  }
   for (const view of model.views ?? []) {
     add(view.query, {
       identity: view.identity,
@@ -633,6 +768,11 @@ export const functionDependents = (
           kind: "function argument default",
         });
       }
+    });
+    add(fn.definition["returnBody"], {
+      function: functionKey(fn),
+      identity: fn.identity,
+      kind: "function body",
     });
   }
   return result;

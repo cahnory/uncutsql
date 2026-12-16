@@ -31,7 +31,13 @@ export const resolveSemanticSchema = (
       (table, index): SemanticRelation => {
         // Key resolution returns one entry per structural table in the same order.
         const { foreignKeys, keys } = tables[index]!;
-        const resolution = resolveTableColumns(table, keys, extensionCalls, enums);
+        const resolution = resolveTableColumns(
+          table,
+          keys,
+          extensionCalls,
+          enums,
+          schema.domains ?? [],
+        );
         diagnostics.push(...resolution.diagnostics);
         if (table.identity.schema !== defaultNamespace) {
           const namespace = JSON.stringify(table.identity.schema);

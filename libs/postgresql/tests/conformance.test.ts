@@ -54,6 +54,7 @@ const directories = [
   "valid-triggers",
   "valid-enums",
   "valid-concurrent",
+  "valid-functions",
   "rejected/invalid",
   "rejected/out-of-scope",
 ] as const;
@@ -108,11 +109,13 @@ const isolation = captureIsolation({ corpus: () => formatCorpus(), sharedState }
 // The corpus: inputs for every rule of the grammar.
 
 // `valid-concurrent` stays out of `valid` too: migrations refuse the `CONCURRENTLY` opt-in.
+// `valid-functions` too: the driver does not read SQL-standard function bodies or composite types yet.
 const valid = [
   ...filesOf("valid"),
   ...filesOf("valid-triggers"),
   ...filesOf("valid-enums"),
   ...filesOf("valid-concurrent"),
+  ...filesOf("valid-functions"),
 ];
 const rejected = [...filesOf("rejected/invalid"), ...filesOf("rejected/out-of-scope")];
 
@@ -167,18 +170,108 @@ const parsesButInvalid = new Set([
 
 const table = `CREATE TABLE IF NOT EXISTS app.t (id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY, a text NOT NULL DEFAULT 'x', CONSTRAINT ck CHECK (a <> ''))`;
 
+const createCollation = {
+  accepted: [
+    "CREATE COLLATION c (LOCALE = 'C')",
+    "create collation if not exists s.c (provider = icu, locale = 'und', deterministic = false)",
+    "CREATE COLLATION c (LC_COLLATE = 'C', LC_CTYPE = 'C', RULES = '&a < g', VERSION = '1')",
+    'CREATE COLLATION c FROM pg_catalog."POSIX"',
+  ],
+  rejected: [
+    "CREATE COLLATION c",
+    "CREATE COLLATION c ()",
+    "CREATE COLLATION c (what = 1)",
+    "CREATE COLLATION c (locale = 'C', locale = 'D')",
+    "CREATE TABLE t ()",
+  ],
+};
+const alterCollation = {
+  accepted: [
+    "ALTER COLLATION c REFRESH VERSION",
+    "alter collation s.c rename to d",
+    "ALTER COLLATION c OWNER TO CURRENT_ROLE",
+    "ALTER COLLATION c SET SCHEMA s",
+  ],
+  rejected: ["ALTER COLLATION c", "ALTER COLLATION c RENAME d", "ALTER TYPE c REFRESH VERSION"],
+};
+const dropCollation = {
+  accepted: [
+    "DROP COLLATION c",
+    "drop collation if exists a, s.b cascade",
+    "DROP COLLATION c RESTRICT",
+  ],
+  rejected: ["DROP COLLATION", "DROP COLLATION a,", "DROP COLLATION IF c", "DROP TYPE c"],
+};
+const createDomain = {
+  accepted: [
+    "CREATE DOMAIN d AS integer",
+    "create domain s.d text collate \"C\" default 'x' not null check (value <> '') constraint c check (length(value) < 10) null",
+    "CREATE DOMAIN d integer[]",
+  ],
+  rejected: [
+    "CREATE DOMAIN d",
+    "CREATE DOMAIN d AS integer CHECK (VALUE > 0) NOT VALID",
+    "CREATE DOMAIN d AS integer DEFAULT (SELECT 1)",
+    "CREATE DOMAIN d AS integer CONSTRAINT c",
+    "CREATE TABLE t ()",
+  ],
+};
+const alterDomain = {
+  accepted: [
+    "ALTER DOMAIN d SET DEFAULT 0",
+    "alter domain s.d drop default",
+    "ALTER DOMAIN d SET NOT NULL",
+    "ALTER DOMAIN d DROP NOT NULL",
+    "ALTER DOMAIN d ADD CONSTRAINT c CHECK (VALUE > 0) NOT VALID",
+    "ALTER DOMAIN d ADD NOT NULL",
+    "ALTER DOMAIN d DROP CONSTRAINT IF EXISTS c CASCADE",
+    "ALTER DOMAIN d RENAME CONSTRAINT c TO e",
+    "ALTER DOMAIN d VALIDATE CONSTRAINT c",
+    "ALTER DOMAIN d OWNER TO CURRENT_ROLE",
+    "ALTER DOMAIN d RENAME TO e",
+    "ALTER DOMAIN d SET SCHEMA s",
+  ],
+  rejected: [
+    "ALTER DOMAIN d",
+    "ALTER DOMAIN d ADD NULL",
+    "ALTER DOMAIN d ADD NOT NULL NOT VALID",
+    "ALTER DOMAIN d RENAME CONSTRAINT c e",
+    "ALTER TYPE d SET DEFAULT 0",
+  ],
+};
+const dropDomain = {
+  accepted: ["DROP DOMAIN d", "drop domain if exists a, s.b cascade", "DROP DOMAIN d RESTRICT"],
+  rejected: ["DROP DOMAIN", "DROP DOMAIN a,", "DROP DOMAIN IF d", "DROP TYPE"],
+};
 const alterType = {
   accepted: [
     "ALTER TYPE s.t ADD VALUE 'a'",
     "alter type t add value 'a' before 'b'",
     `ALTER TYPE s.t RENAME TO "U"`,
     "alter type t rename value 'a' to 'b'",
+    "ALTER TYPE t ADD VALUE IF NOT EXISTS 'a'",
+    "ALTER TYPE t SET SCHEMA s",
+    "alter type t owner to current_user",
+    "ALTER TYPE t RENAME ATTRIBUTE a TO b CASCADE",
+    "ALTER TYPE t ADD ATTRIBUTE a integer, DROP ATTRIBUTE IF EXISTS b, ALTER ATTRIBUTE c SET DATA TYPE text",
+    "ALTER TYPE t SET (receive = f, send = none, storage = main)",
   ],
-  rejected: ["ALTER TYPE t DROP VALUE 'a'", "ALTER TYPE t SET SCHEMA s", "CREATE TABLE t ()"],
+  rejected: [
+    "ALTER TYPE t DROP VALUE 'a'",
+    "ALTER TYPE t SET (input = f)",
+    "ALTER TYPE t SET ()",
+    "ALTER TYPE t ADD ATTRIBUTE a integer, ADD VALUE 'x'",
+    "CREATE TABLE t ()",
+  ],
 };
 const dropType = {
-  accepted: ["DROP TYPE t", `drop type s."T"`],
-  rejected: ["DROP TYPE", "DROP TYPE IF EXISTS t", "DROP TYPE t CASCADE", "DROP VIEW v"],
+  accepted: [
+    "DROP TYPE t",
+    `drop type s."T"`,
+    "DROP TYPE IF EXISTS a, s.b CASCADE",
+    "DROP TYPE t RESTRICT",
+  ],
+  rejected: ["DROP TYPE", "DROP TYPE a,", "DROP TYPE IF t", "DROP VIEW v"],
 };
 const dropSchema = {
   accepted: ["DROP SCHEMA s", `drop schema "S"`],
@@ -377,6 +470,24 @@ const lockTable = {
     "LOCK TABLE t IN ACCESS EXCLUSIVE MODE NOWAIT",
   ],
 };
+const prepare = {
+  accepted: [
+    "PREPARE p AS SELECT 1",
+    "prepare p (int, text) as select $1, $2",
+    "PREPARE p (int[]) AS SELECT $1[1]",
+    "PREPARE p (int) AS INSERT INTO t (a) VALUES ($1)",
+    "PREPARE p (int) AS DELETE FROM t WHERE a = $1",
+    "PREPARE p (int) AS WITH c AS (SELECT $1 AS n) SELECT n FROM c",
+  ],
+  rejected: [
+    "PREPARE AS SELECT 1",
+    "PREPARE p () AS SELECT 1",
+    "PREPARE p SELECT 1",
+    "PREPARE p AS",
+    "PREPARE p AS CREATE TABLE t (a int)",
+    "PREPARE p (int,) AS SELECT 1",
+  ],
+};
 const sequencePositionCopy = {
   accepted: [
     "SELECT setval('t_c_seq', last_value, is_called) FROM old",
@@ -396,9 +507,20 @@ const commentOn = {
   ],
   rejected: ["COMMENT ON TABLE t IS ''", "COMMENT ON RULE r ON t IS 'x'", "CREATE TABLE t ()"],
 };
-const createEnumType = {
-  accepted: ["CREATE TYPE s.t AS ENUM ('a', 'b')", "create type t as enum ()"],
-  rejected: ["CREATE TYPE t", "CREATE TYPE t AS ENUM ('a', 'a')", "CREATE TABLE t ()"],
+const createType = {
+  accepted: [
+    "CREATE TYPE s.t AS ENUM ('a', 'b')",
+    "create type t as enum ()",
+    "CREATE TYPE t",
+    "CREATE TYPE s.t AS ()",
+    'CREATE TYPE t AS (a integer, "B" text COLLATE "C")',
+  ],
+  rejected: [
+    "CREATE TYPE t AS ENUM ('a', 'a')",
+    "CREATE TABLE t ()",
+    "CREATE TYPE t AS (a)",
+    "CREATE TYPE t AS (a integer,)",
+  ],
 };
 const declareExternalType = {
   accepted: ["DECLARE EXTERNAL TYPE s.t AS ENUM ('a')"],
@@ -406,6 +528,8 @@ const declareExternalType = {
 };
 
 const postgresqlCorpus: RuleCorpus = {
+  alterCollation,
+  alterDomain,
   alterExtension,
   alterSequence: {
     accepted: [
@@ -633,7 +757,8 @@ const postgresqlCorpus: RuleCorpus = {
   },
   commentOn,
   commit,
-  createEnumType,
+  createCollation,
+  createDomain,
   createExtension: {
     accepted: [
       "CREATE EXTENSION citext",
@@ -646,6 +771,8 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE FUNCTION f() RETURNS integer LANGUAGE sql AS 'SELECT 1'",
       "create or replace function s.f(a int, out b text, c text = 'x') returns record language plpgsql stable strict security definer as $f$ begin end $f$",
       "CREATE FUNCTION f() RETURNS TABLE (a integer, b text) AS E'SELECT 1, 2' LANGUAGE 'sql' ROWS 5 SET search_path TO app, 'x y'",
+      "CREATE FUNCTION f(a int) RETURNS integer LANGUAGE sql RETURN a + 1",
+      "CREATE FUNCTION f(VARIADIC a int[]) RETURNS integer LANGUAGE sql AS 'x'",
     ],
     rejected: [
       "CREATE FUNCTION f() RETURNS integer LANGUAGE sql",
@@ -653,7 +780,8 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE FUNCTION f() LANGUAGE sql AS 'x'",
       "CREATE FUNCTION f() RETURNS integer LANGUAGE sql IMMUTABLE VOLATILE AS 'x'",
       "CREATE FUNCTION f() RETURNS trigger LANGUAGE sql AS 'x'",
-      "CREATE FUNCTION f(VARIADIC a int[]) RETURNS integer LANGUAGE sql AS 'x'",
+      "CREATE FUNCTION f() RETURNS integer LANGUAGE sql AS 'x' RETURN 1",
+      "CREATE FUNCTION f() RETURNS integer LANGUAGE plpgsql RETURN 1",
       "CREATE FUNCTION f() RETURNS integer LANGUAGE sql AS $a$ x $b$",
     ],
   },
@@ -776,6 +904,7 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE TABLE t ()",
     ],
   },
+  createType,
   createView: {
     accepted: [
       "CREATE VIEW v AS SELECT 1",
@@ -835,6 +964,8 @@ const postgresqlCorpus: RuleCorpus = {
     rejected: ["a AND b", "a IS NULL", "1 +", "(SELECT 1)"],
   },
   deleteStatement,
+  dropCollation,
+  dropDomain,
   dropExtension,
   dropFunction,
   dropIndex,
@@ -868,6 +999,7 @@ const postgresqlCorpus: RuleCorpus = {
     accepted: ["a", "left", `"Quoted"`],
     rejected: ["select", "1a", "between"],
   },
+  prepare,
   query: {
     accepted: [
       "SELECT 1",
@@ -936,6 +1068,8 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE UNIQUE TABLE t ()",
     ],
   },
+  "statements.ALTER_COLLATION.codec": alterCollation,
+  "statements.ALTER_DOMAIN.codec": alterDomain,
   "statements.ALTER_EXTENSION.codec": alterExtension,
   "statements.ALTER_INDEX.codec": {
     accepted: [
@@ -966,6 +1100,7 @@ const postgresqlCorpus: RuleCorpus = {
     rejected: ["CREATE TABLE t ()", "ALTER TABLE t SET SCHEMA u, OWNER TO v"],
   },
   "statements.ALTER_TYPE.codec": alterType,
+  "statements.COLLATION.codec": createCollation,
   "statements.COMMENT_ON.codec": commentOn,
   "statements.DECLARE_EXTENSION.codec": {
     accepted: ["DECLARE EXTERNAL EXTENSION citext SCHEMA extensions"],
@@ -980,6 +1115,9 @@ const postgresqlCorpus: RuleCorpus = {
     rejected: ["CREATE TABLE t ()", "DECLARE EXTERNAL TABLE t"],
   },
   "statements.DECLARE_TYPE.codec": declareExternalType,
+  "statements.DOMAIN.codec": createDomain,
+  "statements.DROP_COLLATION.codec": dropCollation,
+  "statements.DROP_DOMAIN.codec": dropDomain,
   "statements.DROP_EXTENSION.codec": dropExtension,
   "statements.DROP_FUNCTION.codec": dropFunction,
   "statements.DROP_INDEX.codec": dropIndex,
@@ -1022,6 +1160,7 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.STATEMENT_INSERT.codec": insert,
   "statements.STATEMENT_LOCK.codec": lockTable,
   "statements.STATEMENT_MERGE.codec": merge,
+  "statements.STATEMENT_PREPARE.codec": prepare,
   "statements.STATEMENT_SELECT.codec": {
     accepted: [
       ...sequencePositionCopy.accepted,
@@ -1045,7 +1184,7 @@ const postgresqlCorpus: RuleCorpus = {
     accepted: ["CREATE CONSTRAINT TRIGGER t AFTER INSERT ON a FOR EACH ROW EXECUTE FUNCTION f()"],
     rejected: ["CREATE TABLE t ()", "CREATE TRIGGER t BEFORE INSERT ON a EXECUTE f()"],
   },
-  "statements.TYPE.codec": createEnumType,
+  "statements.TYPE.codec": createType,
   "statements.VIEW.codec": {
     accepted: ["CREATE VIEW v AS SELECT 1", "CREATE VIEW s.v (a) AS SELECT a FROM t ORDER BY a"],
     rejected: ["CREATE TABLE t ()", "CREATE VIEW v AS SELECT a FROM t WITH CHECK OPTION"],
@@ -1137,7 +1276,7 @@ const postgresqlCorpus: RuleCorpus = {
   truncate,
   typeName: {
     accepted: ["integer", "varchar(10)", "timestamp with time zone[]"],
-    rejected: ["serial", "pg_catalog.integer", "money"],
+    rejected: ["serial", "pg_catalog.integer", "pg_catalog.nothing"],
   },
   update,
 };

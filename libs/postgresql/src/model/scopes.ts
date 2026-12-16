@@ -7,8 +7,15 @@ import { isRecord } from "@uncutsql/core/utils";
 
 import type { FunctionCall } from "../codecs/expression/types.ts";
 import { functionItemName } from "../codecs/query/from.ts";
-import type { CommonTableExpression, TableFunction, WithClause } from "../codecs/query/types.ts";
+import type {
+  CommonTableExpression,
+  JsonTable,
+  TableFunction,
+  WithClause,
+  XmlTable,
+} from "../codecs/query/types.ts";
 import type { ResultColumns } from "./builtin-functions.ts";
+import { jsonTableColumnNames, jsonTableDuplicate } from "./json-table.ts";
 import {
   addedColumns,
   cteQuery,
@@ -16,6 +23,7 @@ import {
   tableBodyCore,
   valuesColumns,
 } from "./query-nodes.ts";
+import { xmlTableColumnNames, xmlTableDuplicate } from "./xml-table.ts";
 
 type Record_ = Readonly<Record<string, unknown>>;
 
@@ -498,6 +506,9 @@ const outputList = (query: Record_, scope: Scope, columnsOf: ColumnsOf): Columns
       names.push(...entries.flatMap((entry) => entry.columns!));
       continue;
     }
+    if (item["_tag"] === "FieldExpansion") {
+      return undefined;
+    }
     names.push((item["label"] as string | undefined) ?? namingColumn(item["expression"]));
   }
   return names;
@@ -597,7 +608,7 @@ export const fromLevel = (
   const renamed = (
     entry: Entry,
     aliases: readonly string[] | undefined,
-    label: "join expression" | "table",
+    label: "JSON_TABLE function" | "join expression" | "table" | "XMLTABLE function",
     available: Columns | undefined = entry.columns,
   ): Entry => {
     if (aliases === undefined) {
@@ -608,7 +619,7 @@ export const fromLevel = (
       report({
         code: "IncompatibleChange",
         name,
-        reason: `${label} "${name}" has ${available.length} columns available but ${aliases.length} columns specified`,
+        reason: `${label === "JSON_TABLE function" || label === "XMLTABLE function" ? label : `${label} "${name}"`} has ${available.length} columns available but ${aliases.length} columns specified`,
       });
     }
     return {
@@ -715,6 +726,50 @@ export const fromLevel = (
           node: query === node["query"] ? node : { ...node, query },
           rtable: [entry],
         };
+      }
+      case "JsonTable": {
+        const item = node as unknown as JsonTable;
+        // Like a function, PostgreSQL reads it as LATERAL, written so or not.
+        const reads = within(lateral);
+        const twice = jsonTableDuplicate(item);
+        if (twice !== undefined) {
+          report({
+            code: "DuplicateColumn",
+            column: twice,
+            name: twice,
+            reason: `duplicate JSON_TABLE column or path name: ${twice}`,
+          });
+        }
+        const visited = visit(node, reads);
+        const leaf: Entry = {
+          columns: allNamed(jsonTableColumnNames(item)),
+          name: functionItemName(item),
+        };
+        sources.set(leaf, { node, scope: reads });
+        const entry = renamed(leaf, aliases, "JSON_TABLE function");
+        return { item: entry, named: [entry], node: visited, rtable: [entry] };
+      }
+      case "XmlTable": {
+        const item = node as unknown as XmlTable;
+        // Like a function, PostgreSQL reads it as LATERAL, written so or not.
+        const reads = within(lateral);
+        const twice = xmlTableDuplicate(item);
+        if (twice !== undefined) {
+          report({
+            code: "DuplicateColumn",
+            column: twice,
+            name: twice,
+            reason: `column name "${twice}" is not unique`,
+          });
+        }
+        const visited = visit(node, reads);
+        const leaf: Entry = {
+          columns: allNamed(xmlTableColumnNames(item)),
+          name: functionItemName(item),
+        };
+        sources.set(leaf, { node, scope: reads });
+        const entry = renamed(leaf, aliases, "XMLTABLE function");
+        return { item: entry, named: [entry], node: visited, rtable: [entry] };
       }
       case "TableFunction": {
         const item = node as unknown as TableFunction;

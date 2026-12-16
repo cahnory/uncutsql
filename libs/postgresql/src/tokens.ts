@@ -1,12 +1,14 @@
 export { skipPostgresTrivia, trivia } from "./lexer/trivia.ts";
 export {
+  anyOperator,
+  bitStringValue,
   functionBodyValue,
   identifier,
   keyword,
   lexeme,
   numberValue,
   operator,
-  operatorOf,
+  parameterValue,
   postgresNames,
   punctuation,
   stringValue,

@@ -7,7 +7,9 @@ import type { Codec, EncodeError, ParseError } from "@uncutsql/codec";
 import { functionKey, tableKey } from "@uncutsql/core";
 import type {
   Constraint,
+  DatabaseCollation,
   DatabaseColumn,
+  DatabaseDomain,
   DatabaseFunction,
   DatabaseIndex,
   DatabaseSchema,
@@ -32,6 +34,7 @@ import type { DataType } from "./model/data-type.ts";
 import { modelUserTypes } from "./model/enums.ts";
 import { resolveExtensionTypes } from "./model/extensions/types.ts";
 import type { ExtensionScope } from "./model/extensions/types.ts";
+import { lateFunctionKeys } from "./model/functions.ts";
 import { defaultNamespace, relationIdentity } from "./model/identity.ts";
 import { indexModel } from "./model/indexes.ts";
 import { parentsOf } from "./model/inheritance.ts";
@@ -69,9 +72,16 @@ interface MemberName extends RelationName {
 export interface ExtractDefinitions {
   /** `pg_get_constraintdef` of each `CHECK` constraint; `name` is the constraint. */
   readonly checks?: readonly (DeparsedDefinition & MemberName)[];
+  /** The properties of each collation (ADR 0057 Decision 5.10), as `pg_collation` states them. */
+  readonly collations?: readonly (CollationProperties & RelationName)[];
   /** `pg_get_expr(adbin, adrelid)` of each column default or generated expression. */
   readonly columns?: readonly (DeparsedDefinition &
     Omit<MemberName, "name"> & { readonly column: string })[];
+  /** `pg_get_constraintdef` of each domain `CHECK` constraint; `name` is the domain. */
+  readonly domainChecks?: readonly (DeparsedDefinition &
+    RelationName & { readonly constraint: string })[];
+  /** `pg_get_expr(typdefaultbin, 0)` of each domain with a default; `name` is the domain. */
+  readonly domainDefaults?: readonly (DeparsedDefinition & RelationName)[];
   /**
    * `pg_get_expr(proargdefaults, 0)` of each function with argument defaults, by the `functionKey`
    * of the function in the model.
@@ -85,6 +95,19 @@ export interface ExtractDefinitions {
   readonly triggers?: readonly (DeparsedDefinition & MemberName)[];
   /** `pg_get_viewdef` of each view and materialized view. */
   readonly views?: readonly (DeparsedDefinition & RelationName)[];
+}
+
+/**
+ * What `pg_collation` holds of a collation: the provider as a word, the locale of `icu` and
+ * `builtin`, `LC_COLLATE` and `LC_CTYPE` of `libc`, determinism and ICU rules.
+ */
+export interface CollationProperties {
+  readonly collate: string | null;
+  readonly ctype: string | null;
+  readonly deterministic: boolean;
+  readonly locale: string | null;
+  readonly provider: "builtin" | "icu" | "libc";
+  readonly rules: string | null;
 }
 
 /** A definition that the subset rejects; an `ExtractOmission` of core with the caller's `unit`. */
@@ -125,10 +148,12 @@ const parse = <A>(codec: Codec<A>, text: string): Effect.Effect<Parsed<A>> =>
       ),
     );
 
-const argumentDefaults: Codec<readonly Expression[]> = repeat(
-  withoutSubqueries(grammar.defaultExpression, "DEFAULT expressions"),
-  { min: 1, separator: punctuation(",") },
-);
+const defaultExpression = withoutSubqueries(grammar.defaultExpression, "DEFAULT expressions");
+
+const argumentDefaults: Codec<readonly Expression[]> = repeat(defaultExpression, {
+  min: 1,
+  separator: punctuation(","),
+});
 
 /** The sequence functions of `node`, which only a whole column default can call (ADR 0022). */
 const sequenceProblem = (node: unknown): string | undefined => {
@@ -481,11 +506,92 @@ export const restoreDefinitions = (
           : { ...trigger, definition: { ...properties, when: value(statement.when) } };
       });
 
+    const domainDefaultTexts = byName(definitions.domainDefaults, (item) =>
+      relationKey(item.schema, item.name),
+    );
+    const domainCheckTexts = byName(definitions.domainChecks, (item) =>
+      memberKey(item.schema, item.name, item.constraint),
+    );
+    const collationProperties = byName(definitions.collations, (item) =>
+      relationKey(item.schema, item.name),
+    );
+
+    /** The domain with its default and `CHECK` expressions, or `undefined` once refused. */
+    const restoreDomain = (domain: DatabaseDomain): Effect.Effect<DatabaseDomain | undefined> =>
+      Effect.gen(function* () {
+        const schemaName = domain.identity.schema!;
+        const names = [schemaName, domain.name];
+        const properties = { ...domain.definition } as Properties;
+        let refused = false;
+        if (properties["postgresql:default"] !== undefined) {
+          const expression = yield* read(
+            "domain default",
+            names,
+            domainDefaultTexts.get(relationKey(schemaName, domain.name)),
+            defaultExpression,
+          );
+          refused ||= expression === undefined;
+          properties["postgresql:default"] = value(expression ?? true);
+        }
+        const checks = properties["postgresql:checks"];
+        if (Array.isArray(checks)) {
+          const restored: SchemaValue[] = [];
+          for (const check of checks as readonly Properties[]) {
+            const name = String(check["name"]);
+            const item = yield* read(
+              "domain check constraint",
+              [...names, name],
+              domainCheckTexts.get(memberKey(schemaName, domain.name, name)),
+              grammar.tableConstraint,
+            );
+            if (item?._tag !== "Check") {
+              if (item !== undefined) {
+                refuse(
+                  "domain check constraint",
+                  [...names, name],
+                  "it is not a CHECK constraint",
+                  undefined,
+                );
+              }
+              refused = true;
+              restored.push(value(check));
+            } else {
+              restored.push(value({ ...check, expression: item.expression }));
+            }
+          }
+          properties["postgresql:checks"] = restored;
+        }
+        return refused ? undefined : { ...domain, definition: properties };
+      });
+
+    /** The collation with the properties the catalog states, or `undefined` once refused. */
+    const restoreCollation = (collation: DatabaseCollation): DatabaseCollation | undefined => {
+      const names = [collation.identity.schema!, collation.name];
+      const found = collationProperties.get(relationKey(names[0]!, collation.name));
+      if (found === undefined) {
+        return refuse("collation properties", names, missing, undefined);
+      }
+      return {
+        ...collation,
+        definition: {
+          ...(found.provider === "libc"
+            ? { lcCollate: found.collate ?? "", lcCtype: found.ctype ?? "" }
+            : { locale: found.locale ?? "", provider: found.provider }),
+          ...(found.deterministic ? {} : { deterministic: false }),
+          ...(found.rules === null ? {} : { rules: found.rules }),
+        },
+      };
+    };
+
     const tables = present(yield* Effect.forEach(model.tables, restoreTable));
+    const domains = present(yield* Effect.forEach(model.domains ?? [], restoreDomain));
+    const collations = present((model.collations ?? []).map(restoreCollation));
     const views = present(yield* Effect.forEach(model.views ?? [], restoreView));
     const functions = present(yield* Effect.forEach(model.functions ?? [], restoreFunction));
     const triggers = present(yield* Effect.forEach(model.triggers ?? [], restoreTrigger));
     const {
+      collations: _collations,
+      domains: _domains,
       functions: _functions,
       triggers: _triggers,
       views: _views,
@@ -494,6 +600,8 @@ export const restoreDefinitions = (
     return {
       model: {
         ...rest,
+        ...(collations.length ? { collations } : {}),
+        ...(domains.length ? { domains } : {}),
         ...(functions.length ? { functions } : {}),
         tables,
         ...(views.length ? { views } : {}),
@@ -536,15 +644,21 @@ export interface SchemaPart {
   readonly sql: string;
 }
 
-/** The category files; their prefixes give the load order, with `6-tables` between the last two. */
+/**
+ * The category files; their prefixes give the load order, with `6-tables` between `5-functions` and
+ * `7-views`. `8-late-functions` holds the functions whose `RETURN` body reads a relation
+ * (`lateFunctionKeys`), after the tables and views they read.
+ */
 type Category =
   | "0-schemas"
+  | "1-collations"
   | "1-extensions"
   | "2-types"
   | "3-externals"
   | "4-sequences"
   | "5-functions"
-  | "7-views";
+  | "7-views"
+  | "8-late-functions";
 
 const byPath = (left: readonly string[], right: readonly string[]): number => {
   const index = left.findIndex((segment, position) => segment !== right[position]);
@@ -627,6 +741,12 @@ const assignment = (
       ),
     ),
   );
+  const lateKeys = lateFunctionKeys(model.functions ?? []);
+  const lateFunctions = new Set(
+    (model.functions ?? [])
+      .filter((item) => lateKeys.has(functionKey(item)))
+      .map((item) => key(item.name, item.identity.schema)),
+  );
   const serials = serialColumns(model).sequences;
   const serialOwners = new Map(
     (model.sequences ?? [])
@@ -637,6 +757,10 @@ const assignment = (
       ]),
   );
   const category = (name: Category): readonly string[] => [name];
+  const functionCategory = (name: string, schemaName: string | undefined): readonly string[] =>
+    lateFunctions.has(key(name, schemaName))
+      ? category("8-late-functions")
+      : category("5-functions");
   return (statement) => {
     switch (statement._tag) {
       case "CreateSchema":
@@ -652,21 +776,52 @@ const assignment = (
       case "Insert":
       case "LockTable":
       case "Merge":
+      case "Prepare":
       case "QueryStatement":
       case "SequencePositionCopy":
       case "Update":
       case "Delete":
       case "Truncate":
         return category("0-schemas");
+      case "CreateCollation":
+      case "CreateCollationFrom":
+      case "AlterCollationOwner":
+      case "AlterCollationRefreshVersion":
+      case "AlterCollationRename":
+      case "AlterCollationSetSchema":
+      case "DropCollation":
+        return category("1-collations");
       case "CreateExtension":
       case "AlterExtensionUpdate":
       case "DropExtension":
         return category("1-extensions");
+      case "CreateBaseType":
+      case "CreateCompositeType":
       case "CreateEnumType":
+      case "CreateRangeType":
+      case "CreateShellType":
       case "AlterTypeAddValue":
+      case "AlterTypeAttributes":
+      case "AlterTypeOwner":
       case "AlterTypeRename":
+      case "AlterTypeRenameAttribute":
       case "AlterTypeRenameValue":
+      case "AlterTypeSet":
+      case "AlterTypeSetSchema":
       case "DropType":
+      case "CreateDomain":
+      case "AlterDomainAddConstraint":
+      case "AlterDomainDropConstraint":
+      case "AlterDomainDropDefault":
+      case "AlterDomainDropNotNull":
+      case "AlterDomainOwner":
+      case "AlterDomainRename":
+      case "AlterDomainRenameConstraint":
+      case "AlterDomainSetDefault":
+      case "AlterDomainSetNotNull":
+      case "AlterDomainSetSchema":
+      case "AlterDomainValidateConstraint":
+      case "DropDomain":
         return category("2-types");
       case "DeclareExternalExtension":
       case "DeclareExternalFunction":
@@ -676,7 +831,7 @@ const assignment = (
       case "CreateSequence":
         return category("4-sequences");
       case "CreateFunction":
-        return category("5-functions");
+        return functionCategory(statement.name, statement.schema);
       case "CreateTable":
         return table(statement.name, statement.schema);
       case "CreateIndex":
@@ -729,7 +884,7 @@ const assignment = (
           case "SEQUENCE":
             return serialOwners.get(key(target.name, target.schema)) ?? category("4-sequences");
           case "FUNCTION":
-            return category("5-functions");
+            return functionCategory(target.name, target.schema);
           case "TABLE":
             return table(target.name, target.schema);
           case "INDEX":

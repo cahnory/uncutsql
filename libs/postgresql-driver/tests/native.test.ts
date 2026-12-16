@@ -48,6 +48,7 @@ import { emptyFingerprint } from "../src/history.ts";
 import { applyMigrations, executor, rollbackMigration } from "../src/index.ts";
 import { inspectDatabase, listUserNamespaces } from "../src/inspect.ts";
 import { parseScript } from "../src/script.ts";
+import { baseTypeSql } from "./base-type.ts";
 
 const server = nativeServer();
 
@@ -238,7 +239,7 @@ const unsupportedCases: readonly (readonly [string, string])[] = [
     "CREATE TABLE t (a bigint); CREATE SEQUENCE s; ALTER TABLE t ALTER a SET DEFAULT nextval('s') + nextval('s')",
     "default reading a sequence public.t.a",
   ],
-  ["CREATE TYPE pair AS (a integer, b integer)", "composite type public.pair"],
+  [baseTypeSql("base"), "type public.base"],
   ["CREATE UNLOGGED TABLE u (a integer)", "unlogged table public.u"],
   [`${triggered} ALTER TABLE t DISABLE TRIGGER x`, "disabled trigger public.t.x"],
   [`${triggered} ALTER TABLE t ENABLE REPLICA TRIGGER x`, "replica trigger public.t.x"],
@@ -303,8 +304,8 @@ const unsupportedCases: readonly (readonly [string, string])[] = [
     "function public.f with result type t",
   ],
   [
-    "CREATE FUNCTION f() RETURNS TABLE (a inet) LANGUAGE sql AS 'SELECT NULL::inet'",
-    "function public.f with result type inet",
+    "CREATE DOMAIN d AS integer; CREATE FUNCTION f() RETURNS TABLE (a d) LANGUAGE sql AS 'SELECT 1::d'",
+    "function public.f with result type d",
   ],
   [
     "CREATE FUNCTION f() RETURNS record LANGUAGE sql AS 'SELECT 1'",
@@ -327,18 +328,6 @@ const unsupportedCases: readonly (readonly [string, string])[] = [
     "CREATE TYPE mood AS ENUM ('ok'); ALTER EXTENSION plpgsql ADD TYPE mood",
     "type public.mood is owned by extension plpgsql",
   ],
-  // A range type is named through its constructor functions, which are read first.
-  ["CREATE TYPE span AS RANGE (subtype = integer)", "function public.span in language internal"],
-  ["CREATE TYPE shell", "type public.shell"],
-  ["CREATE TYPE mood AS ENUM ('ok'); CREATE DOMAIN good AS mood", "domain public.good"],
-  [
-    "CREATE SCHEMA app; CREATE TYPE app.mood AS ENUM ('ok'); CREATE DOMAIN app.good AS app.mood",
-    "domain app.good",
-  ],
-  ["CREATE DOMAIN positive AS integer CHECK (VALUE > 0)", "domain public.positive"],
-  [`CREATE COLLATION c2 FROM "C"`, "collation public.c2"],
-  ["CREATE TABLE t (a inet)", "column type inet public.t.a"],
-  ["CREATE TABLE t (a interval year)", "column type interval year public.t.a"],
   [
     // An access method outside the six built-in ones, as an extension would add.
     `${table} CREATE ACCESS METHOD hash2 TYPE INDEX HANDLER hashhandler;

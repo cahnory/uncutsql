@@ -153,6 +153,25 @@ keeps `formatVersion: 2`.
 - Language service: `SchemaSymbolKind` has `extension` (ADR 0026 Decision 8), a language service
   contract change, not semantic contract data. Breaking for exhaustive consumers of the union.
 
+### Types, domains and collations
+
+`DatabaseSchema.types`, `.domains` and `.collations`
+([ADR 0057](../../docs/adr/0057-postgresql-types-and-expressions.md) Decision 5.1) hold
+`DatabaseType { comment?, definition, identity, kind: "base" | "composite" | "range" | "shell", name }`,
+`DatabaseDomain` and `DatabaseCollation` (the same without `kind`). `definition` is dialect-normalized,
+compared with `schemaValueEqual` and never interpreted by core, as `DatabaseSequence.definition`.
+The key is `tableKey(identity)`. Absent and `[]` are the same value; writers omit empty lists.
+
+- Decoding refuses unknown fields, a `kind` outside the four, and a non-record `definition`.
+- Diff: `diffTypeObjects`, `diffDomains` and `diffCollations` (`TypeObjectChange`, `DomainChange`,
+  `CollationChange`) pair by key: `*Added`, `*Removed`, `*Changed` (definition, `kind` or comment
+  differ) and, only from the matching map of `ObjectRenames` (before key to after identity),
+  `*Renamed`, which also covers changes. Procedures: `Create`, `Drop`, `Alter` and `Rename` of
+  `Type`, `Domain` and `Collation`. Comments are carried by the change, not by `CommentTarget`.
+- Not checked by core: duplicate names and the shared name space; PostgreSQL's replay checks them (`DuplicateType`, `DuplicateCollation`, `UndeclaredCollation`).
+- SQLite refuses a model that holds any of them (`EncodeError`) and their procedures
+  (`UnsupportedTypeObject`); no other dialect in the repository refuses namespaces.
+
 ### Enums
 
 `DatabaseSchema.enums` and `DatabaseExternals.enums`
@@ -330,7 +349,7 @@ type `StatementOutcomeCode`. Dialects set them and locate them with `statement` 
 every replay diagnostic (ADR 0036 Decision 3.3).
 
 - `NotModelledYet`: the model does not handle the statement yet. The message ends with "not
-  supported yet" (`CREATE DOMAIN public.email: domains are not supported yet`).
+  supported yet" (`CREATE PROCEDURE public.p: procedures are not supported yet`).
 - `OpaqueStatement`: no check can see the statement's effect. The message says what to write
   instead ("write the statements directly").
 - `UnmatchedTransaction`: a precondition failure, a rollback without a matching start.
@@ -493,6 +512,24 @@ identity before the migration. Enum answers are `drop` or `rename`, plus `migrat
 - Breaking: a CLI older than this change refuses a decision file with an enum decision. TypeScript
   consumers of `MigrationDecision` must narrow the union (`"enum" in decision`) before reading
   `table` or `column`.
+
+`TypeMigrationDecision` (`type`, `attribute?`; [ADR 0057](../../docs/adr/0057-postgresql-types-and-expressions.md)
+Decisions 6.2 and 6.3) covers the `types` list. Ids are `["type", key]` and `["type", key, attribute]`
+(`["type", source, target, attribute]` under a renamed type); answers are `drop` or `rename`.
+
+- A removed type is asked about only when the schema has added types of its kind (the candidates).
+  The answer feeds `ObjectRenames.types`, so `diffTypeObjects` reports `TypeRenamed` and
+  `RenameType` is planned; resolution recomputes the type changes with the accepted renames.
+- A removed attribute of a kept or renamed composite type is asked about only when attributes were
+  added too. Core gets the names from the optional `TypeChangeSupport.typeAttributes`, and never
+  reads `definition`. Accepted renames reach `diffTypeObjects` (`ObjectRenames.attributes`), the
+  `AlterType` and `RenameType` procedures (`attributeRenames`) and `TypeChange.attributeRenames`
+  and `typeRenames`; down inverts them.
+- A kept type's change makes core classify the columns that `TypeChangeSupport.usesType` says hold
+  it, including tables without changes, so a dropped attribute raises the loss question of a column
+  whose declared type is unchanged. Like enum renames, these questions wait for the type answers.
+- Breaking: `MigrationDecision` gains a member; narrow it with `"type" in decision` before reading
+  `table` or `column`. A dialect without the hooks asks nothing about types.
 
 Table renames become RenameTable procedures. Column renames become ColumnRenamed alterations, including separate dataType/constraints
 change fields. The desired schema remains authoritative: rename decisions do not
@@ -694,7 +731,9 @@ domains and fit outcomes"): `domainOf(value, lookup)` gives a `ValueDomain`,
 `fitsInto(domain, column)` gives `Fits`, `MayNotFit` or `NeverFits`. Tests:
 `tests/value-domain.test.ts`.
 
-A dialect states in `toDataFlow`:
+`ColumnDomain.checks` (ADR 0057 Decision 7.3, PGE-09-2) lists `Condition`s over the written value, which they read as the column `writtenValue`; only PostgreSQL sets it, for domain constraints (table `CHECK` constraints stay out of fit checks, ADR 0048 "Constraint fit (later)"). `fitsInto` evaluates them in SQL's three values over the value domain: a check that is false for every possible value is `NeverFits`, one that is true or NULL for all adds nothing, any other (opaque, other operand, text order, non-finite numbers) is `MayNotFit`. NULL is a scenario of its own, so `VALUE IS NOT NULL` fails it.
+
+A dialect states in `toDataFlow` in `toDataFlow`:
 
 - `Literal.altered`: `{ written, stored }`, printed verbatim in the refusal, when the column would
   store another value than the literal written.

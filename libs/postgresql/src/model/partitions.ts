@@ -295,7 +295,10 @@ const coerced = (
     return undefined;
   }
   const signed =
-    expression._tag === "UnaryExpression" && expression.operand._tag === "NumericLiteral"
+    expression._tag === "UnaryExpression" &&
+    expression.explicit === undefined &&
+    (expression.operator === "+" || expression.operator === "-") &&
+    expression.operand._tag === "NumericLiteral"
       ? {
           ...expression.operand,
           value: `${expression.operator === "-" ? "-" : ""}${expression.operand.value}`,

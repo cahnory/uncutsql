@@ -123,7 +123,7 @@ const inspectCondition = (condition: unknown) => {
       } else if (
         tag === "FunctionCall" &&
         (value["schema"] === undefined || value["schema"] === "pg_catalog") &&
-        builtinAggregateNames.has(value["name"] as string)
+        builtinAggregateNames().has(value["name"] as string)
       ) {
         aggregate = true;
       }

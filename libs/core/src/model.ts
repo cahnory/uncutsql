@@ -162,8 +162,54 @@ export interface DatabaseEnum {
   readonly comment?: string;
   readonly identity: TableIdentity;
   readonly name: string;
+  /**
+   * Namespaced keys retain vendor-specific enum properties (PostgreSQL's `postgresql:owner`)
+   * without teaching core their meaning. Absent and `{}` are the same value; writers omit the
+   * field when it would be empty.
+   */
+  readonly options?: { readonly [key: string]: SchemaValue };
   /** Labels in sort order, unique, compared exactly (case and spaces count). May be empty. */
   readonly values: readonly string[];
+}
+
+/** A named type object other than an enum: composite, range, base or shell. */
+export interface DatabaseType {
+  /** Documentation text: non-empty, compared exactly. Absent: no comment. */
+  readonly comment?: string;
+  /**
+   * Dialect-normalized definition. Core compares it with `schemaValueEqual` and never interprets
+   * its keys.
+   */
+  readonly definition: { readonly [key: string]: SchemaValue };
+  readonly identity: TableIdentity;
+  readonly kind: "base" | "composite" | "range" | "shell";
+  readonly name: string;
+}
+
+/** A named domain. */
+export interface DatabaseDomain {
+  /** Documentation text: non-empty, compared exactly. Absent: no comment. */
+  readonly comment?: string;
+  /**
+   * Dialect-normalized definition. Core compares it with `schemaValueEqual` and never interprets
+   * its keys.
+   */
+  readonly definition: { readonly [key: string]: SchemaValue };
+  readonly identity: TableIdentity;
+  readonly name: string;
+}
+
+/** A named collation. */
+export interface DatabaseCollation {
+  /** Documentation text: non-empty, compared exactly. Absent: no comment. */
+  readonly comment?: string;
+  /**
+   * Dialect-normalized definition. Core compares it with `schemaValueEqual` and never interprets
+   * its keys.
+   */
+  readonly definition: { readonly [key: string]: SchemaValue };
+  readonly identity: TableIdentity;
+  readonly name: string;
 }
 
 export interface DatabaseExternals {
@@ -178,6 +224,10 @@ export interface DatabaseExternals {
 }
 
 export interface DatabaseSchema {
+  /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
+  readonly collations?: readonly DatabaseCollation[];
+  /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
+  readonly domains?: readonly DatabaseDomain[];
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
   readonly enums?: readonly DatabaseEnum[];
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
@@ -195,6 +245,8 @@ export interface DatabaseSchema {
   readonly sequences?: readonly DatabaseSequence[];
   readonly tables: readonly DatabaseTable[];
   readonly triggers?: readonly DatabaseTrigger[];
+  /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
+  readonly types?: readonly DatabaseType[];
   readonly views?: readonly DatabaseView[];
 }
 

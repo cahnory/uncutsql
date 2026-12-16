@@ -26,6 +26,8 @@ export const inheritsOption = "postgresql:inherits";
 export const partitionByOption = "postgresql:partitionBy";
 /** The parent and bound of a partition (ADR 0056 Decision 5.7). */
 export const partitionOfOption = "postgresql:partitionOf";
+/** The composite type of a typed table, `{ name, schema }` (ADR 0057 Decision 5.8). */
+export const ofTypeOption = "postgresql:ofType";
 
 /** The access method and tablespace PostgreSQL uses when none is written. */
 const defaultAccessMethod = "heap";
@@ -81,6 +83,7 @@ export const knownKeys = [
   inheritsOption,
   partitionByOption,
   partitionOfOption,
+  ofTypeOption,
 ] as const;
 
 /**
@@ -316,7 +319,13 @@ export const isTableOption = (key: string): boolean =>
 const nonEmpty = (value: SchemaValue | undefined): boolean =>
   typeof value === "string" && value !== "";
 
-const partitionTermKeys = new Set(["collation", "expression", "opclass", "opclassSchema"]);
+const partitionTermKeys = new Set([
+  "collation",
+  "collationSchema",
+  "expression",
+  "opclass",
+  "opclassSchema",
+]);
 
 /** Whether `value` has the shape of the `postgresql:partitionBy` option: a strategy and a key of index terms. */
 export const hasPartitionByShape = (value: SchemaValue | undefined): boolean =>
@@ -404,6 +413,13 @@ const hasPropertyShape = (key: string, value: SchemaValue | undefined): boolean 
       return hasPartitionByShape(value);
     case partitionOfOption:
       return hasPartitionOfShape(value);
+    case ofTypeOption:
+      return (
+        isRecord(value) &&
+        Object.keys(value).length === 2 &&
+        nonEmpty(value["name"] as SchemaValue) &&
+        nonEmpty(value["schema"] as SchemaValue)
+      );
     case ownerOption:
       return nonEmpty(value) && !isOwnerWord(value as string);
     case replicaIdentityOption:

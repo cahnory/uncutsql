@@ -10,6 +10,7 @@ import {
   resultLabels,
   structure,
   untypedCases,
+  viewColumnCases,
 } from "../fixtures/query-result-cases.ts";
 import type { Native } from "./expand-contract.ts";
 import type { NativeServer } from "./server.ts";
@@ -20,7 +21,7 @@ export const queryResultTypesTests = (native: Native, server: NativeServer): voi
       await client.query(structure);
       const model = modelOf(structure);
       let count = 0;
-      for (const { expected, rule, sql } of queryResultCases) {
+      for (const { expected, rule, sql } of [...queryResultCases, ...viewColumnCases]) {
         const table = `result_${(count += 1)}`;
         await client.query(`CREATE TABLE ${table} AS ${sql}`);
         const { rows } = await client.query<{ attname: string; type: string }>(

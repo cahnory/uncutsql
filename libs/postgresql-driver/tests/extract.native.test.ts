@@ -17,6 +17,7 @@ import { checkReadBack } from "../src/extract.ts";
 import { applyMigrations, extract as extractOperation } from "../src/index.ts";
 import { inspectDatabase, inspectForExtract } from "../src/inspect.ts";
 import { omitDependents } from "../src/omissions.ts";
+import { baseTypeSql } from "./base-type.ts";
 import { applyExtracted } from "./first-migration.ts";
 
 const server = nativeServer();
@@ -38,7 +39,7 @@ const names = (items: readonly { readonly name: string }[] | undefined) =>
 
 /** Test 3: every kind of omission that a table, an index or a comment can have. */
 const omissions = `
-  CREATE DOMAIN public.pos AS integer CHECK (VALUE > 0);
+  ${baseTypeSql("pos")};
   CREATE TABLE public.events (id integer PRIMARY KEY, mood public.pos);
   CREATE TABLE public.event_tags (event integer REFERENCES public.events);
   CREATE VIEW public.event_ids AS SELECT id FROM public.events;
@@ -66,7 +67,7 @@ native("test 3: refused units and their dependents are omitted", () =>
       "unsupported storage parameter fillfactor public.orders",
       "unsupported index public.orders_code (is invalid (a failed or interrupted concurrent build or drop): drop it with DROP INDEX CONCURRENTLY, or rebuild it with REINDEX INDEX CONCURRENTLY)",
       "unsupported comment on index public.orders_pkey (cannot be represented: it is the index of constraint orders_pkey; remove the comment, or comment on the constraint)",
-      "unsupported domain public.pos",
+      "unsupported type public.pos",
       "dependent view public.compared (depends on operator public.===)",
       "dependent index public.counts_id (depends on column type pos public.counts.n)",
       "dependent view public.event_ids (depends on column type pos public.events.mood)",
@@ -371,17 +372,13 @@ native("test 3: refused definitions and their dependents are omitted", () =>
   server.withDatabase(async (client) => {
     await client.query(`
       CREATE TABLE public.t (id integer PRIMARY KEY);
-      CREATE VIEW public.filtered AS SELECT count(*) FILTER (WHERE id > 0) AS n FROM public.t;
-      CREATE VIEW public.reader AS SELECT n FROM public.filtered;
-      CREATE TABLE public.padded (c character(2) CHECK (c <> 'a'));
-      CREATE INDEX padded_c ON public.padded (c)`);
+      CREATE VIEW public.filtered AS SELECT id::regclass AS n FROM public.t;
+      CREATE VIEW public.reader AS SELECT n FROM public.filtered`);
     const { omitted, parts } = await run(client);
     const lines = formatExtractOmissions(omitted);
-    assert.equal(lines.length, 4, lines.join("\n"));
+    assert.equal(lines.length, 2, lines.join("\n"));
     assert.match(lines[0]!, /^unsupported view definition public\.filtered \(.+\)$/);
-    assert.match(lines[1]!, /^unsupported check constraint public\.padded\.padded_c_check \(.+\)$/);
-    assert.deepEqual(lines.slice(2), [
-      "dependent index public.padded_c (depends on check constraint public.padded.padded_c_check)",
+    assert.deepEqual(lines.slice(1), [
       "dependent view public.reader (depends on view definition public.filtered)",
     ]);
     assert.deepEqual(paths(parts), ["6-tables/public/t"]);

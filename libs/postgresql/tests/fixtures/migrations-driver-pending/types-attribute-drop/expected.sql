@@ -1,0 +1,3 @@
+BEGIN;
+ALTER TYPE public.pt DROP ATTRIBUTE label;
+COMMIT;

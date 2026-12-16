@@ -12,6 +12,8 @@ import type {
   AlterTableDetachPartition,
   AlterTableInherit,
   AlterTableNoInherit,
+  AlterTableNotOf,
+  AlterTableOf,
   AlterTablePropertyAction,
   AlterTableSetCompression,
   AlterTableSetStatistics,
@@ -20,6 +22,13 @@ import type {
   AlterTableValidateConstraint,
 } from "../codecs/alter-table.ts";
 import type { CommentTarget } from "../codecs/comment.ts";
+import type {
+  AlterCollationOwner,
+  AlterCollationRename,
+  AlterCollationSetSchema,
+  CreateCollationStatement,
+} from "../codecs/create-collation.ts";
+import type { AlterDomain, CreateDomain } from "../codecs/create-domain.ts";
 import type { CreateExtension } from "../codecs/create-extension.ts";
 import type { CreateFunction } from "../codecs/create-function.ts";
 import type { NamedCreateIndex } from "../codecs/create-index.ts";
@@ -33,7 +42,15 @@ import type {
   TableConstraint,
 } from "../codecs/create-table/types.ts";
 import type { CreateTrigger } from "../codecs/create-trigger.ts";
-import type { AlterTypeAddValue, CreateEnumType } from "../codecs/create-type.ts";
+import type {
+  AlterTypeAddValue,
+  AlterTypeAttributes,
+  AlterTypeOwner,
+  AlterTypeRenameAttribute,
+  AlterTypeSet,
+  AlterTypeSetSchema,
+  CreateType,
+} from "../codecs/create-type.ts";
 import type { CreateView } from "../codecs/create-view.ts";
 import type { Expression } from "../codecs/expression/types.ts";
 import type { TypeName } from "../codecs/type-name.ts";
@@ -92,8 +109,22 @@ export type MigrationOperation =
   | { readonly _tag: "CreateExtension"; readonly definition: CreateExtension }
   | { readonly _tag: "UpdateExtension"; readonly name: string; readonly version: string }
   | { readonly _tag: "DropExtension"; readonly name: string } // never CASCADE
-  /** Enum types (ADR 0028 Decision 4): never `IF EXISTS`, `IF NOT EXISTS` or `CASCADE`. */
-  | { readonly _tag: "CreateType"; readonly definition: CreateEnumType }
+  /**
+   * Collations (ADR 0057 Decision 8.5): created first, dropped last; owner, name and schema changes
+   * are `ALTER COLLATION`. Never `IF EXISTS`, `IF NOT EXISTS` or `CASCADE`.
+   */
+  | { readonly _tag: "CreateCollation"; readonly definition: CreateCollationStatement }
+  | { readonly _tag: "DropCollation"; readonly collation: TableIdentity }
+  | {
+      readonly _tag: "AlterCollation";
+      readonly statement: AlterCollationOwner | AlterCollationRename | AlterCollationSetSchema;
+    }
+  /**
+   * Enum, composite, range, base and shell types (ADR 0028 Decision 4, ADR 0057 Decisions 5 and 6):
+   * never `IF EXISTS` or `IF NOT EXISTS`, and `CASCADE` only on the attribute actions of a type that
+   * typed tables use.
+   */
+  | { readonly _tag: "CreateType"; readonly definition: CreateType }
   | { readonly _tag: "DropType"; readonly type: TableIdentity }
   | { readonly _tag: "RenameType"; readonly target: string; readonly type: TableIdentity }
   | {
@@ -104,6 +135,24 @@ export type MigrationOperation =
     }
   /** `ALTER TYPE … ADD VALUE`, with a `BEFORE` position or none. */
   | { readonly _tag: "AddValue"; readonly definition: AlterTypeAddValue }
+  /** `ALTER TYPE … OWNER TO`, of a type whose owner is recorded. */
+  | { readonly _tag: "OwnType"; readonly definition: AlterTypeOwner }
+  /** The other `ALTER TYPE` forms: attributes, `RENAME ATTRIBUTE`, `SET SCHEMA` and `SET (…)`. */
+  | {
+      readonly _tag: "AlterType";
+      readonly statement:
+        | AlterTypeAttributes
+        | AlterTypeRenameAttribute
+        | AlterTypeSet
+        | AlterTypeSetSchema;
+    }
+  /**
+   * Domains (ADR 0057 Decision 7.4): created after the types they use and before the tables,
+   * dropped after the tables. Never `IF EXISTS`, `IF NOT EXISTS` or `CASCADE`.
+   */
+  | { readonly _tag: "CreateDomain"; readonly definition: CreateDomain }
+  | { readonly _tag: "DropDomain"; readonly domain: TableIdentity }
+  | { readonly _tag: "AlterDomain"; readonly statement: AlterDomain }
   | { readonly _tag: "CreateTable"; readonly definition: CreateTable } // no foreign keys, all constraints named
   | { readonly _tag: "DropTables"; readonly tables: readonly TableIdentity[] }
   | { readonly _tag: "RenameTable"; readonly table: TableIdentity; readonly target: string }
@@ -182,6 +231,7 @@ export type AlterTableAction =
   | {
       readonly _tag: "AlterColumnType";
       readonly collation?: string;
+      readonly collationSchema?: string;
       readonly column: string;
       readonly type: TypeName;
       readonly typeChange?: TypeChangeAction;
@@ -215,6 +265,9 @@ export type AlterTableAction =
   /** `INHERIT` and `NO INHERIT` of a table (ADR 0056 Decision 6.7), written by the codec of `ALTER TABLE`. */
   | AlterTableInherit
   | AlterTableNoInherit
+  /** `OF type` and `NOT OF` of a typed table (ADR 0057 Decision 5.8), written by the codec of `ALTER TABLE`. */
+  | AlterTableOf
+  | AlterTableNotOf
   /** `ATTACH PARTITION` and `DETACH PARTITION` (ADR 0056 Decision 6.2), written by the codec of `ALTER TABLE`. */
   | AlterTableAttachPartition
   | AlterTableDetachPartition
@@ -251,6 +304,7 @@ export type MigrationDiagnosticCode =
   | "UnresolvedReference"
   | "UnresolvedTypeChange"
   | "UnsatisfiableOrder"
+  | "UnsupportedCollationChange"
   | "UnsupportedColumnOrder"
   | "UnsupportedColumnPosition"
   | "UnsupportedEnumValueOrder"

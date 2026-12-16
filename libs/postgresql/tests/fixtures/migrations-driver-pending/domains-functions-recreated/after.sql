@@ -1,0 +1,4 @@
+CREATE FUNCTION is_positive(a integer) RETURNS boolean LANGUAGE sql STABLE AS 'SELECT a > 0';
+CREATE FUNCTION one() RETURNS bigint LANGUAGE sql IMMUTABLE AS 'SELECT 1';
+CREATE DOMAIN positive AS integer DEFAULT one() CONSTRAINT positive_only CHECK (is_positive(VALUE));
+CREATE TABLE item (id integer PRIMARY KEY, qty positive);

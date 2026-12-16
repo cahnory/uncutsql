@@ -420,7 +420,18 @@ export interface NameCollision {
   readonly table: TableIdentity;
 }
 
-const schemaOf = (identity: TableIdentity): string => identity.schema ?? defaultNamespace;
+export const schemaOf = (identity: TableIdentity): string => identity.schema ?? defaultNamespace;
+
+/** An identity with its schema resolved. */
+export const resolvedIdentity = (
+  identity: TableIdentity,
+): { readonly name: string; readonly schema: string } => ({
+  name: identity.name,
+  schema: schemaOf(identity),
+});
+
+/** `schema.name`, as the diagnostics name an object. */
+export const label = (identity: TableIdentity): string => `${schemaOf(identity)}.${identity.name}`;
 
 /** Counts names per namespace: `count(schema, name)`. */
 const counter = () => {

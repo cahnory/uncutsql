@@ -153,6 +153,27 @@ const sequence = (value: unknown, path: string): Check =>
       yield* identity(owner.table, `${path}.owner.table`);
     }
   });
+const definitionObject =
+  (kinds?: readonly string[]) =>
+  (value: unknown, path: string): Check =>
+    Result.gen(function* () {
+      const item = yield* record(value, path);
+      yield* fields(
+        item,
+        ["identity", "name", "definition", "comment", ...(kinds ? ["kind"] : [])],
+        path,
+      );
+      yield* comment(item, path);
+      yield* identity(item.identity, `${path}.identity`);
+      yield* text(item.name, `${path}.name`);
+      yield* properties(item.definition, `${path}.definition`);
+      if (kinds && !kinds.includes(item.kind as string)) {
+        yield* fail(`${path}.kind`, kinds.map((kind) => JSON.stringify(kind)).join(" or "));
+      }
+    });
+const databaseType = definitionObject(["base", "composite", "range", "shell"]);
+const databaseDomain = definitionObject();
+const databaseCollation = definitionObject();
 const databaseFunction = (value: unknown, path: string): Check =>
   Result.gen(function* () {
     const item = yield* record(value, path);
@@ -241,8 +262,11 @@ const extension = (value: unknown, path: string): Check =>
 const databaseEnum = (value: unknown, path: string): Check =>
   Result.gen(function* () {
     const item = yield* record(value, path);
-    yield* fields(item, ["identity", "name", "values", "comment"], path);
+    yield* fields(item, ["identity", "name", "values", "options", "comment"], path);
     yield* comment(item, path);
+    if (Object.hasOwn(item, "options")) {
+      yield* properties(item.options, `${path}.options`);
+    }
     yield* identity(item.identity, `${path}.identity`);
     yield* text(item.name, `${path}.name`);
     const labels = new Set<unknown>();
@@ -290,9 +314,21 @@ const database = (value: unknown): Result.Result<DatabaseSchema, SchemaModelErro
         "externals",
         "extensions",
         "enums",
+        "types",
+        "domains",
+        "collations",
       ],
       "$database",
     );
+    if (Object.hasOwn(database, "types")) {
+      yield* array(database.types, "$database.types", databaseType);
+    }
+    if (Object.hasOwn(database, "domains")) {
+      yield* array(database.domains, "$database.domains", databaseDomain);
+    }
+    if (Object.hasOwn(database, "collations")) {
+      yield* array(database.collations, "$database.collations", databaseCollation);
+    }
     if (Object.hasOwn(database, "enums")) {
       yield* array(database.enums, "$database.enums", databaseEnum);
     }

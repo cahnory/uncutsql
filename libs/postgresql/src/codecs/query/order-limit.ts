@@ -158,6 +158,7 @@ const isPrimary = (node: Expression): boolean => {
   switch (node._tag) {
     case "ArrayExpression":
     case "ArraySubquery":
+    case "BitStringLiteral":
     case "BooleanLiteral":
     case "CaseExpression":
     case "ColumnReference":
@@ -166,15 +167,46 @@ const isPrimary = (node: Expression): boolean => {
     case "FunctionCall":
     case "NullLiteral":
     case "NumericLiteral":
+    case "RowExpression":
     case "ScalarSubquery":
     case "SqlValueFunction":
+    case "CollationFor":
+    case "ExtractCall":
+    case "GroupingCall":
+    case "JsonArrayAggCall":
+    case "JsonArrayCall":
+    case "JsonArraySubquery":
+    case "JsonExistsCall":
+    case "JsonObjectAggCall":
+    case "JsonObjectCall":
+    case "JsonParseCall":
+    case "JsonQueryCall":
+    case "JsonScalarCall":
+    case "JsonSerializeCall":
+    case "JsonValueCall":
+    case "OverlayCall":
+    case "PositionCall":
+    case "SubstringCall":
+    case "TrimCall":
+    case "XmlConcatCall":
+    case "XmlElementCall":
+    case "XmlExistsCall":
+    case "XmlForestCall":
+    case "XmlParseCall":
+    case "XmlPiCall":
+    case "XmlRootCall":
+    case "XmlSerializeCall":
     case "StringLiteral":
     case "TypedLiteral":
       return true;
     case "CastExpression":
       return node.syntax === "CAST";
     case "UnaryExpression":
-      return node.operand._tag === "NumericLiteral";
+      return (
+        node.explicit === undefined &&
+        (node.operator === "+" || node.operator === "-") &&
+        node.operand._tag === "NumericLiteral"
+      );
     default:
       return false;
   }

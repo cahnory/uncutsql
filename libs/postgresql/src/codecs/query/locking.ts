@@ -112,26 +112,32 @@ export const lockingClauseRule = (names: PostgresNames): Codec<LockingClause> =>
     }),
   );
 
-/** Whether `node` calls a built-in aggregate at this query level. */
-const aggregates = (node: unknown): boolean => {
+const isWindowed = (call: Record<string, unknown>): boolean =>
+  call["over"] !== undefined || call["window"] !== undefined;
+
+/** Whether `node` calls a built-in aggregate (or, with `windowed`, a window call) at this level. */
+const aggregates = (node: unknown, windowed = false): boolean => {
   if (Array.isArray(node)) {
-    return node.some(aggregates);
+    return node.some((item) => aggregates(item, windowed));
   }
   if (!isRecord(node) || node["_tag"] === "Query") {
     return false;
   }
   return (
     (node["_tag"] === "FunctionCall" &&
-      (node["schema"] === undefined || node["schema"] === "pg_catalog") &&
-      builtinAggregateNames.has(node["name"] as string)) ||
-    Object.values(node).some(aggregates)
+      (windowed
+        ? isWindowed(node)
+        : !isWindowed(node) &&
+          (node["schema"] === undefined || node["schema"] === "pg_catalog") &&
+          builtinAggregateNames().has(node["name"] as string))) ||
+    Object.values(node).some((item) => aggregates(item, windowed))
   );
 };
 
 interface Locked {
   readonly cte: boolean;
-  /** A table function, which cannot be locked. */
-  readonly function?: true;
+  /** A function or a table function (`JSON_TABLE`), which cannot be locked. */
+  readonly function?: "function" | "table function";
   /** The alias of a joined table or of its `USING`, which cannot be locked. */
   readonly join?: true;
   /** Absent where `OF` cannot name the item. */
@@ -162,7 +168,10 @@ const lockable = (
     case "DerivedTable":
       return [{ cte: false, name: item.alias, nullable }];
     case "TableFunction":
-      return [{ cte: false, function: true, name: functionItemName(item), nullable }];
+      return [{ cte: false, function: "function", name: functionItemName(item), nullable }];
+    case "JsonTable":
+    case "XmlTable":
+      return [{ cte: false, function: "table function", name: functionItemName(item), nullable }];
     case "TableReference": {
       const { alias, schema, table } = item;
       return [{ cte: schema === undefined && ctes.has(table), name: alias ?? table, nullable }];
@@ -207,6 +216,9 @@ const lockingError = (query: Query): string | undefined => {
     if (aggregates([body.columns, query.orderBy])) {
       return `${clause} is not allowed with aggregate functions`;
     }
+    if (aggregates([body.columns, query.orderBy], true)) {
+      return `${clause} is not allowed with window functions`;
+    }
   }
   const from = body._tag === "TableBody" ? body.relation : (body as { from?: FromItem }).from;
   const ctes = new Set((query.with ?? []).map((cte) => cte.name));
@@ -218,8 +230,9 @@ const lockingError = (query: Query): string | undefined => {
         ? !item.cte && item.join === undefined && item.function === undefined
         : item.name !== undefined && of.includes(item.name),
     );
-    if (targets.some((item) => item.function)) {
-      return `FOR ${strength} cannot be applied to a function`;
+    const function_ = targets.find((item) => item.function !== undefined)?.function;
+    if (function_ !== undefined) {
+      return `FOR ${strength} cannot be applied to a ${function_}`;
     }
     if (targets.some((item) => item.cte)) {
       return `FOR ${strength} cannot be applied to a WITH query`;

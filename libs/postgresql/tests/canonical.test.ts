@@ -460,3 +460,58 @@ test("applyRenames moves a table, its references, trigger and owned sequence to 
   assert.ok(!text.includes('"schema":"a"'), text);
   assert.ok(text.includes('"sequence":{"name":"t_id_seq","schema":"b"}'), text);
 });
+
+test("collations and domains are canonical: identity only, no owner, defaults and checks reduced (ADR 0057 Decision 5.10)", () => {
+  const model = canonicalOf(`CREATE SCHEMA s;
+    CREATE COLLATION s.z (provider = icu, locale = 'und', deterministic = false);
+    CREATE COLLATION a (locale = 'C');
+    CREATE DOMAIN s.d AS text COLLATE "C" DEFAULT 'x' NOT NULL CHECK (length(value) > 1);
+    ALTER DOMAIN s.d ADD CONSTRAINT lim CHECK (length(value) < 9) NOT VALID;
+    ALTER DOMAIN s.d OWNER TO CURRENT_USER;
+    CREATE DOMAIN b AS s.d`);
+  assert.deepEqual(
+    model.collations?.map((item) => [item.identity, item.definition]),
+    [
+      [{ name: "a", schema: "public" }, {}],
+      [{ name: "z", schema: "s" }, {}],
+    ],
+  );
+  assert.deepEqual(
+    model.domains?.map((item) => [item.identity, item.definition]),
+    [
+      [
+        { name: "b", schema: "public" },
+        { "postgresql:type": { kind: "domain", name: "d", schema: "s" } },
+      ],
+      [
+        { name: "d", schema: "s" },
+        {
+          "postgresql:checks": [{ name: "d_check" }, { name: "lim", notValid: true }],
+          "postgresql:collation": "C",
+          "postgresql:default": true,
+          "postgresql:notNull": { name: "d_not_null" },
+          "postgresql:type": { name: "text" },
+        },
+      ],
+    ],
+  );
+  const plain = canonicalOf("CREATE TABLE t (a integer)");
+  assert.ok(!("collations" in plain) && !("domains" in plain));
+});
+
+test("canonical types drop the owner and keep the rest (ADR 0057 Decision 5.10)", () => {
+  const model = canonicalOf(`CREATE TYPE pair AS (a integer, b text COLLATE "C");
+    ALTER TYPE pair OWNER TO CURRENT_USER;
+    CREATE TYPE span AS RANGE (subtype = integer);
+    ALTER TYPE span OWNER TO CURRENT_USER;
+    CREATE TYPE shelly`);
+  assert.deepEqual(
+    model.types?.map((item) => [item.name, item.kind, Object.keys(item.definition).toSorted()]),
+    [
+      ["pair", "composite", ["postgresql:attributes"]],
+      ["shelly", "shell", []],
+      ["span", "range", ["postgresql:subtype"]],
+    ],
+  );
+  assert.ok(!("types" in canonicalOf("CREATE TABLE t (a integer)")));
+});

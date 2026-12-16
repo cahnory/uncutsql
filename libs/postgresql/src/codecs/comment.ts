@@ -22,7 +22,7 @@ import {
 } from "./create-table/clauses.ts";
 import type { QualifiedName, Reader } from "./create-table/clauses.ts";
 import { rejectAt, tokenStart } from "./expression/members.ts";
-import { commentString, keyword } from "./lexical.ts";
+import { keyword, stringValue } from "./lexical.ts";
 import type { PostgresNames } from "./lexical.ts";
 import type { TypeName } from "./type-name.ts";
 
@@ -353,11 +353,10 @@ export const commentOnRule = ({ names, typeName }: CommentOnRules): Codec<Commen
           const target = yield* decodeTarget(state);
           yield* need(state, words.is);
           const at = yield* tokenStart(state.cursor);
-          // A key word rejects a `$` token, which only the comment string reads.
-          if (at.source[at.offset] !== "$" && (yield* take(state, words.null)) !== undefined) {
+          if ((yield* take(state, words.null)) !== undefined) {
             return finish(state, { _tag: "CommentOn" as const, target });
           }
-          const text = yield* need(state, commentString);
+          const text = yield* need(state, stringValue);
           if (text === "") {
             return yield* rejectAt(at, emptyComment);
           }
@@ -369,7 +368,7 @@ export const commentOnRule = ({ names, typeName }: CommentOnRules): Codec<Commen
             return yield* encodeError("A comment is not empty");
           }
           const target = yield* encodeTarget(value.target);
-          const text = value.text === undefined ? "NULL" : yield* commentString.encode(value.text);
+          const text = value.text === undefined ? "NULL" : yield* stringValue.encode(value.text);
           return `COMMENT ON ${value.target.kind} ${target} IS ${text}`;
         }),
     }),

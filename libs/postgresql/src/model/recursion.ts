@@ -105,7 +105,7 @@ const aggregates = (node: unknown): boolean => {
   return (
     (node["_tag"] === "FunctionCall" &&
       node["over"] === undefined &&
-      builtinAggregateNames.has(node["name"] as string)) ||
+      builtinAggregateNames().has(node["name"] as string)) ||
     Object.values(node).some(aggregates)
   );
 };

@@ -95,6 +95,8 @@ export const takenNames = (operations: readonly MigrationOperation[]): readonly 
         return take("creating sequence", identityOf(operation.definition), ["relation"]);
       case "CreateType":
         return take("creating type", identityOf(operation.definition), ["type"]);
+      case "CreateDomain":
+        return take("creating domain", identityOf(operation.definition), ["type"]);
       case "RenameType":
         return take(
           "renaming a type to",

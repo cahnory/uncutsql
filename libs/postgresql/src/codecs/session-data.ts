@@ -15,6 +15,7 @@ import {
   encodeQualifiedName,
   finish,
   need,
+  nonEmpty,
   openParen,
   peek,
   phrase,
@@ -37,13 +38,15 @@ import {
   valueRule,
   valuesRule,
 } from "./data-statements.ts";
-import type { OnConflict, Returning, SetTarget, Value } from "./data-statements.ts";
+import type { Delete, OnConflict, Returning, SetTarget, Update, Value } from "./data-statements.ts";
 import { rejectAt } from "./expression/members.ts";
 import type { Expression } from "./expression/types.ts";
 import { keyword } from "./lexical.ts";
 import type { PostgresNames } from "./lexical.ts";
+import type { Merge } from "./merge.ts";
 import type { Query, WithClause } from "./query/types.ts";
 import { encodeWith, optionalWith } from "./query/with.ts";
+import type { TypeName } from "./type-name.ts";
 
 /** `BEGIN`. */
 export interface Begin {
@@ -157,6 +160,7 @@ const words = {
     sequence("(VALUES (", [openParen, keyword("VALUES"), openParen]),
     sequence("((", [openParen, openParen]),
   ],
+  prepare: keyword("PREPARE"),
   queryContinuations: [
     "UNION",
     "INTERSECT",
@@ -446,3 +450,65 @@ export const insertRule = ({
     }),
   );
 };
+
+/** The statements PostgreSQL's `PreparableStmt` takes. */
+export type Preparable = Delete | Insert | Merge | QueryStatement | Update;
+
+/**
+ * `PREPARE name [(type, …)] AS statement` (ADR 0057 Settled question 2): an operational statement
+ * (ADR 0053 Decision 5). `$n` in the statement is typed by the n-th type, or is untyped.
+ */
+export interface Prepare {
+  readonly _tag: "Prepare";
+  readonly name: string;
+  readonly statement: Preparable;
+  /** At least one type when present. */
+  readonly types?: readonly TypeName[];
+}
+
+export const prepareRule = ({
+  names,
+  statement,
+  typeName,
+}: {
+  readonly names: PostgresNames;
+  readonly statement: Codec<Preparable>;
+  readonly typeName: Codec<TypeName>;
+}): Codec<Prepare> =>
+  located(
+    "Prepare",
+    make<Prepare>({
+      decode: (cursor) =>
+        Effect.gen(function* () {
+          const state = reader(cursor);
+          if ((yield* take(state, words.prepare)) === undefined) {
+            return yield* Effect.fail(parseError(cursor, "PREPARE"));
+          }
+          const name = yield* need(state, names.columnId);
+          const types: TypeName[] = [];
+          if ((yield* take(state, openParen)) !== undefined) {
+            do {
+              types.push(yield* need(state, typeName));
+            } while ((yield* take(state, comma)) !== undefined);
+            yield* need(state, closeParen);
+          }
+          yield* need(state, words.as);
+          const prepared = yield* need(state, statement);
+          return finish(state, {
+            _tag: "Prepare" as const,
+            name,
+            statement: prepared,
+            ...(types.length === 0 ? {} : { types }),
+          });
+        }),
+      encode: (value) =>
+        Effect.gen(function* () {
+          const name = yield* names.columnId.encode(value.name);
+          const types =
+            value.types === undefined
+              ? ""
+              : ` (${(yield* Effect.forEach(yield* nonEmpty(value.types, "type"), (item) => typeName.encode(item))).join(", ")})`;
+          return `PREPARE ${name}${types} AS ${yield* statement.encode(value.statement)}`;
+        }),
+    }),
+  );

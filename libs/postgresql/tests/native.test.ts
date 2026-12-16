@@ -13,11 +13,12 @@ import { document } from "@uncutsql/codec";
 import type { DatabaseSchema, TableIdentity } from "@uncutsql/core";
 
 import {
-  supportedBuiltinTypes,
-  unsupportedBuiltinTypes,
+  columnBuiltinTypes,
+  pseudoBuiltinTypes,
+  typesWithoutArray,
 } from "../src/codecs/builtin-type-names.ts";
 import { indexMethods } from "../src/codecs/create-index.ts";
-import { typeNames } from "../src/codecs/type-name.ts";
+import { closedTypeNames, typeNames } from "../src/codecs/type-name.ts";
 import {
   createTrigger,
   extensionByName,
@@ -54,16 +55,23 @@ import { resolveTableColumns } from "../src/semantic/columns.ts";
 import { trivia } from "../src/tokens.ts";
 import { commented, defaultComments, quotedComments } from "./fixtures/comment-cases.ts";
 import { rejectedTriggers, triggerSetup } from "./fixtures/trigger-cases.ts";
+import { aggregateWindowCallTests } from "./native/aggregate-window-calls.ts";
 import { alterIndexTests } from "./native/alter-index.ts";
 import { alterTableActionsTests } from "./native/alter-table-actions.ts";
 import { alterTableIndexPropertiesTests } from "./native/alter-table-index-properties.ts";
+import { alterTypesTests } from "./native/alter-types.ts";
 import { arbiterTests } from "./native/arbiters.ts";
+import { baseTypeAlterationsTests } from "./native/base-type-alterations.ts";
+import { baseTypesTests } from "./native/base-types.ts";
+import { builtinCatalogTests } from "./native/builtin-catalog.ts";
 import { catalogSnapshot } from "./native/catalog.ts";
 import { collationTests } from "./native/collations.ts";
 import { columnPropertiesTests } from "./native/column-properties.ts";
+import { columnTypesTests } from "./native/column-types.ts";
 import { constraintIndexParametersTests } from "./native/constraint-index-parameters.ts";
 import { constraintValidityTests } from "./native/constraint-validity.ts";
 import { createTableLikeTests } from "./native/create-table-like.ts";
+import { domainTests } from "./native/domains.ts";
 import { dropCascadeTests } from "./native/drop-cascade.ts";
 import { dropsTests } from "./native/drops.ts";
 import { excludeTests } from "./native/exclude.ts";
@@ -73,11 +81,14 @@ import { extractTests } from "./native/extract.ts";
 import { fitDifferentialTests } from "./native/fit-differential.ts";
 import { foldedGuardTests } from "./native/folded-guard.ts";
 import { fromScopeTests } from "./native/from-scopes.ts";
+import { functionBodiesTests } from "./native/function-bodies.ts";
 import { identityOptionsTests } from "./native/identity-options.ts";
 import { indexNamesTests, nullTreatmentTests } from "./native/index-names.ts";
 import { indexPropertiesTests } from "./native/index-properties.ts";
 import { inheritanceWritesTests } from "./native/inheritance-writes.ts";
 import { inheritanceTests } from "./native/inheritance.ts";
+import { jsonTableTests } from "./native/json-table.ts";
+import { lexicalFormsTests } from "./native/lexical-forms.ts";
 import { mergeTests } from "./native/merge.ts";
 import { migrationTests } from "./native/migrations.ts";
 import { partitionCloneTests } from "./native/partition-clones.ts";
@@ -87,7 +98,9 @@ import { partitionedTableTests } from "./native/partitioned-tables.ts";
 import { partitionTests } from "./native/partitions.ts";
 import { queryResultTypesTests } from "./native/query-result-types.ts";
 import { queryTailTests } from "./native/query-tail.ts";
+import { rangeTypesTests } from "./native/range-types.ts";
 import { returningTests } from "./native/returning.ts";
+import { rowComparisonTests } from "./native/row-comparisons.ts";
 import { sequencePersistenceTests } from "./native/sequence-persistence.ts";
 import {
   externalCluster,
@@ -101,15 +114,21 @@ import {
   startEmbedded,
 } from "./native/server.ts";
 import { setSchemaTests } from "./native/set-schema.ts";
+import { specialSyntaxTests } from "./native/special-syntax.ts";
+import { sqlJsonTests } from "./native/sql-json.ts";
 import { tablePropertiesTests } from "./native/table-properties.ts";
 import { tailRecreationTests } from "./native/tail-recreation.ts";
 import { temporalKeyTests } from "./native/temporal-keys.ts";
 import { triggerStateTests } from "./native/trigger-state.ts";
 import { truncateTests } from "./native/truncate.ts";
+import { typedTablesTests } from "./native/typed-tables.ts";
+import { typesTests } from "./native/types.ts";
 import { usingIndexTests } from "./native/using-index.ts";
+import { valueFailureTests } from "./native/value-failures.ts";
 import { viewWriteTests } from "./native/view-writes.ts";
 import { windowTests } from "./native/windows.ts";
 import { withTests } from "./native/with.ts";
+import { xmlTests } from "./native/xml.ts";
 import { modelOf, script, upMigration } from "./workflow.ts";
 import type { Resolutions } from "./workflow.ts";
 
@@ -326,7 +345,12 @@ test("configuration: leftover clusters are stopped or removed only when their te
 
 // `valid-external` holds the fixtures with externals, which other packages' checks of `valid`
 // cannot run without a setup.
-const valid = [...filesOf("valid"), ...filesOf("valid-external"), ...filesOf("valid-concurrent")];
+const valid = [
+  ...filesOf("valid"),
+  ...filesOf("valid-external"),
+  ...filesOf("valid-concurrent"),
+  ...filesOf("valid-functions"),
+];
 const invalid = filesOf("rejected/invalid");
 const outOfScope = filesOf("rejected/out-of-scope");
 
@@ -589,7 +613,7 @@ for (const file of valid.filter((name) => /CREATE (OR REPLACE )?FUNCTION/i.test(
         type?: unknown;
       };
       return {
-        body: fn.definition["body"],
+        body: fn.definition["body"] ?? "",
         name: fn.name,
         result:
           returns.table === undefined
@@ -842,7 +866,7 @@ native(
   async () => {
     // Every supported column type, and arrays, under every method.
     const types = [
-      ...typeNames.filter((name) => name !== "float"),
+      ...closedTypeNames.filter((name) => name !== "float"),
       "integer[]",
       "text[]",
       "uuid[]",
@@ -908,7 +932,7 @@ native(
 native("PostgreSQL picks and omits the extension default operator classes (ADR 0026)", async () => {
   const names = ["btree_gin", "btree_gist", "citext", "hstore"];
   const types = [
-    ...typeNames.filter((name) => name !== "float"),
+    ...closedTypeNames.filter((name) => name !== "float"),
     "integer[]",
     "text[]",
     "citext",
@@ -1013,10 +1037,10 @@ native("PostgreSQL assigns derived names truncated on a UTF-8 character boundary
 
 // ---------------------------------------------------------------------------
 // 6. Cast table (ADR 0004 Decision 7, item 4): `casts.ts` equals `pg_cast` (contexts `i` and `a`)
-// restricted to the closed type list.
+// restricted to the types the model names.
 
 native(
-  "casts.ts equals pg_cast's implicit and assignment casts over the closed type list",
+  "casts.ts equals pg_cast's implicit and assignment casts over the model's type names",
   async () => {
     const names = typeNames.filter((name) => name !== "float");
     const rows = await server.withDatabase(
@@ -1043,7 +1067,9 @@ native(
     ) => (key(left) < key(right) ? -1 : key(left) > key(right) ? 1 : 0);
     assert.deepEqual(
       rows.map((row) => [row.source, row.target, row.context] as const).toSorted(byKey),
-      casts.map((item) => [...item] as const).toSorted(byKey),
+      casts()
+        .map((item) => [...item] as const)
+        .toSorted(byKey),
     );
   },
 );
@@ -1060,7 +1086,7 @@ native("builtin-functions.ts equals the distinct proname of pg_catalog", async (
   );
   const native = rows.map((row) => row.proname).toSorted();
   assert.equal(native.length, 2788);
-  assert.deepEqual([...builtinFunctionNames].toSorted(), native);
+  assert.deepEqual([...builtinFunctionNames()].toSorted(), native);
 });
 
 // ADR 0028 Decision 1: `builtin-type-names.ts` equals the types of `pg_catalog`.
@@ -1068,16 +1094,30 @@ native("builtin-type-names.ts equals the type names of pg_catalog", async () => 
   const rows = await server.withDatabase(
     async (client) =>
       (
-        await client.query<{ array: boolean; typname: string }>(
-          `SELECT t.typname, EXISTS (SELECT 1 FROM pg_type e WHERE e.typarray = t.oid) AS "array"
+        await client.query<{ array: boolean; pseudo: boolean; typname: string }>(
+          `SELECT t.typname, t.typtype = 'p' AS pseudo,
+                  EXISTS (SELECT 1 FROM pg_type e WHERE e.typarray = t.oid) AS "array"
              FROM pg_type t WHERE t.typnamespace = 'pg_catalog'::regnamespace`,
         )
       ).rows,
   );
   const names = rows.filter((row) => !row.array).map((row) => row.typname);
+  // ADR 0057 Decision 4.1: every type that is not a pseudo-type is a column type.
+  assert.deepEqual([...columnBuiltinTypes, ...pseudoBuiltinTypes].toSorted(), names.toSorted());
   assert.deepEqual(
-    [...supportedBuiltinTypes, ...unsupportedBuiltinTypes].toSorted(),
-    names.toSorted(),
+    [...pseudoBuiltinTypes].toSorted(),
+    rows
+      .filter((row) => !row.array && row.pseudo)
+      .map((row) => row.typname)
+      .toSorted(),
+  );
+  // PostgreSQL has no array type for these, and refuses `pg_node_tree[]` and `void[]`.
+  const arrays = new Set(rows.filter((row) => row.array).map((row) => row.typname));
+  assert.deepEqual(
+    [...columnBuiltinTypes, ...pseudoBuiltinTypes]
+      .filter((name) => !arrays.has(`_${name}`))
+      .toSorted(),
+    [...typesWithoutArray].toSorted(),
   );
   // The codec reads every array type as `_` and a listed name.
   const listed = new Set(names);
@@ -1102,7 +1142,7 @@ native("the built-in trigger functions and aggregates equal those of pg_proc", a
       await names("prorettype = 'trigger'::regtype AND pronargs = 0"),
       [...builtinTriggerFunctions, ...internalTriggerFunctions].toSorted(),
     );
-    assert.deepEqual(await names("prokind = 'a'"), [...builtinAggregateNames].toSorted());
+    assert.deepEqual(await names("prokind = 'a'"), [...builtinAggregateNames()].toSorted());
   });
 });
 
@@ -1920,10 +1960,19 @@ expandFillContractTests(native, server);
 tailRecreationTests(native, server);
 foldedGuardTests(native, server);
 collationTests(native, server);
+domainTests(native, server);
 fitDifferentialTests(native, server);
+valueFailureTests(native, server);
 truncateTests(native, server);
 dropsTests(native, server);
 dropCascadeTests(native, server);
+typesTests(native, server);
+baseTypesTests(native, server);
+baseTypeAlterationsTests(native, server);
+rangeTypesTests(native, server);
+typedTablesTests(native, server);
+alterTypesTests(native, server);
+functionBodiesTests(native, server);
 tablePropertiesTests(native, server);
 inheritanceTests(native, server);
 createTableLikeTests(native, server);
@@ -1931,6 +1980,7 @@ partitionedTableTests(native, server);
 partitionTests(native, server);
 partitionedIndexTests(native, server);
 partitionCloneTests(native, server);
+columnTypesTests(native, server);
 inheritanceWritesTests(native, server);
 partitionWritesTests(native, server);
 columnPropertiesTests(native, server);
@@ -1951,6 +2001,7 @@ indexPropertiesTests(native, server);
 setSchemaTests(native, server);
 viewWriteTests(native, server);
 arbiterTests(native, server);
+builtinCatalogTests(native, server);
 windowTests(native, server);
 queryTailTests(native, server);
 fromScopeTests(native, server);
@@ -1958,6 +2009,13 @@ returningTests(native, server);
 mergeTests(native, server);
 withTests(native, server);
 queryResultTypesTests(native, server);
+lexicalFormsTests(native, server);
+aggregateWindowCallTests(native, server);
+specialSyntaxTests(native, server);
+sqlJsonTests(native, server);
+jsonTableTests(native, server);
+xmlTests(native, server);
+rowComparisonTests(native, server);
 
 // The dialect side of `extract` (ADR 0031 Decisions 5 and 6): H1 and H2.
 extractTests(

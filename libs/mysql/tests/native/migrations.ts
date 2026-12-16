@@ -85,7 +85,11 @@ export const caseResolutions = (directory: URL): Resolutions | undefined => {
 
 const decisionKey = (decision: MigrationDecision): string => {
   const [{ name, schema }, part] =
-    "enum" in decision ? [decision.enum, decision.value] : [decision.table, decision.column];
+    "type" in decision
+      ? [decision.type, decision.attribute]
+      : "enum" in decision
+        ? [decision.enum, decision.value]
+        : [decision.table, decision.column];
   return [schema, name, part].filter((item) => item !== undefined).join(".");
 };
 

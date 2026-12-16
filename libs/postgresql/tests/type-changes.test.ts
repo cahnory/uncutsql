@@ -9,6 +9,7 @@ import { diffStructures } from "@uncutsql/core";
 import type { DatabaseSchema, DiffDiagnostic } from "@uncutsql/core";
 
 import { dialect } from "../src/index.ts";
+import { modelOf } from "./workflow.ts";
 
 const parse = (sql: string) => Effect.runSync(dialect.parse(sql));
 
@@ -43,21 +44,6 @@ test("DROP TYPE and the ALTER TYPE renames round-trip", () => {
   const written = Effect.runSync(dialect.format(ast));
   assert.equal(written, source);
   assert.deepEqual(parse(written), ast);
-});
-
-test("forms that are not read end with 'is not supported yet'", () => {
-  for (const source of [
-    "DROP TYPE IF EXISTS s",
-    "DROP TYPE s, t",
-    "DROP TYPE s CASCADE",
-    "DROP TYPE s RESTRICT",
-    "ALTER TYPE s SET SCHEMA app",
-    "ALTER TYPE s RENAME ATTRIBUTE a TO b",
-  ]) {
-    const result = Effect.runSync(Effect.result(dialect.parse(source)));
-    assert.ok(Result.isFailure(result), source);
-    assert.match(String(result.failure), /is not supported yet/, source);
-  }
 });
 
 /** A schema that uses the type `name` and its label `label` in every typed position. */
@@ -220,5 +206,28 @@ test("the old label is unknown after RENAME VALUE", () => {
   assert.deepEqual(
     found.map((item) => item.code),
     ["UnknownEnumValue"],
+  );
+});
+
+test("a fallback is checked against BETWEEN SYMMETRIC as PostgreSQL evaluates it", () => {
+  const before = modelOf("CREATE TABLE t (n text)");
+  const validate = (check: string, literal: number) => {
+    const after = modelOf(`CREATE TABLE t (n integer CHECK (${check}))`);
+    return dialect.typeChange.validateFallback(
+      {
+        after: { column: after.tables[0]!.columns[0]!, schema: after, table: after.tables[0]! },
+        before: { column: before.tables[0]!.columns[0]!, schema: before, table: before.tables[0]! },
+      },
+      literal,
+    );
+  };
+  assert.equal(validate("n BETWEEN SYMMETRIC 10 AND 1", 5), undefined);
+  assert.equal(
+    validate("n NOT BETWEEN SYMMETRIC 10 AND 1", 5),
+    "The fallback literal violates a CHECK constraint.",
+  );
+  assert.equal(
+    validate("n BETWEEN 10 AND 1", 5),
+    "The fallback literal violates a CHECK constraint.",
   );
 });

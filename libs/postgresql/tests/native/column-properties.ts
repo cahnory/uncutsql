@@ -8,6 +8,7 @@ import { Effect } from "effect";
 
 import type { CostItem, SchemaDiffError } from "@uncutsql/core";
 
+import { typesWithoutArray } from "../../src/codecs/builtin-type-names.ts";
 import { dialect } from "../../src/index.ts";
 import { typeStorage } from "../../src/model/column-properties.ts";
 import { catalogSnapshot } from "./catalog.ts";
@@ -241,6 +242,48 @@ const builtinTypes = [
   "tstzmultirange",
   "datemultirange",
   "tsvector",
+  "bpchar",
+  '"char"',
+  "name",
+  "money",
+  "bit(8)",
+  "bit varying(8)",
+  "point",
+  "line",
+  "lseg",
+  "box",
+  "path",
+  "polygon",
+  "circle",
+  "inet",
+  "cidr",
+  "macaddr",
+  "macaddr8",
+  "tsquery",
+  "xml",
+  "jsonpath",
+  "oid",
+  "regclass",
+  "regtype",
+  "xid",
+  "xid8",
+  "cid",
+  "tid",
+  "pg_lsn",
+  "pg_snapshot",
+  "txid_snapshot",
+  "aclitem",
+  "gtsvector",
+  "int2vector",
+  "oidvector",
+  "pg_node_tree",
+  "pg_ndistinct",
+  "pg_dependencies",
+  "pg_mcv_list",
+  "pg_brin_bloom_summary",
+  "pg_brin_minmax_multi_summary",
+  "refcursor",
+  "pg_class",
 ];
 
 const labelOf = (item: CostItem) =>
@@ -299,7 +342,9 @@ export const columnPropertiesTests = (native: Native, server: NativeServer): voi
       const extensions = ["citext", "hstore", "gtrgm", "gbtreekey4", "gbtreekey_var", "ghstore"];
       const types = [
         ...builtinTypes,
-        ...builtinTypes.map((type) => `${type.replace(/\(.*\)/, "")}[]`),
+        ...builtinTypes
+          .filter((type) => !typesWithoutArray.includes(type))
+          .map((type) => `${type.replace(/\(.*\)/, "")}[]`),
         "mood",
         "mood[]",
         ...extensions,

@@ -16,6 +16,7 @@ import { binaryCoercible } from "../migration/casts.ts";
 import { derivedIndexName, namedConstraints } from "../migration/names.ts";
 import { indexTablespaceOf, movedIndexes } from "./alter-index.ts";
 import { applicationOrder, reachedTables } from "./alter-order.ts";
+import { typeContains } from "./alter-types.ts";
 import {
   columnForeignKeys,
   constraintForeignKeys,
@@ -25,6 +26,7 @@ import {
 import { foreignKeyReferences } from "./constraints.ts";
 import { constant } from "./data-flow-values.ts";
 import type { DataType } from "./data-type.ts";
+import { domainChecks, notNullOf } from "./domains.ts";
 import { defaultNamespace, relationIdentity } from "./identity.ts";
 import { isPartitioned } from "./partitioning.ts";
 import { partitionKeys, partitionLinkOf } from "./partitions.ts";
@@ -428,6 +430,28 @@ const alterCosts = (
 };
 
 /**
+ * The costs of an `ALTER DOMAIN` that validates: a SHARE lock and a scan of each table with a
+ * column of the domain type (`validateDomainCheckConstraint`, `validateDomainNotNullConstraint`).
+ */
+const domainScans = (
+  structure: TypeStructure,
+  key: string,
+  reason: "check" | "not null",
+): readonly CostItem[] => {
+  const tables = [...structure.relations.values()]
+    .filter((table) =>
+      table.columns.some((column) =>
+        typeContains(structure.types, column.dataType, key, new Set(), structure.domains),
+      ),
+    )
+    .map((table) => table.identity);
+  return [
+    ...locks(tables.map((table) => [table, "SHARE"] as const)),
+    ...tables.map((table): CostItem => ({ _tag: "Scan", reason, table })),
+  ];
+};
+
+/**
  * Reads `statement` before it applies; the returned function gives its costs once it applied, from
  * its content steps. Temporary tables cost nothing: no other session sees them.
  */
@@ -517,6 +541,34 @@ export const structureCosts = (
         ...locks(moved.map((table) => [table, "ACCESS EXCLUSIVE"] as const)),
         ...moved.map((table) => ({ _tag: "Rewrite", table }) as const),
       ];
+    }
+    // Each domain action that adds a constraint to rows scans the columns of its type under SHARE
+    // (PostgreSQL 18.7 `domaincmds.c`). `NOT VALID` scans nothing; a constraint that is valid, or
+    // a `NOT NULL` already there, returns before the scan.
+    case "AlterDomainAddConstraint": {
+      const key = keyOf(statement.schema, statement.name);
+      if (statement.constraint._tag === "DomainCheck") {
+        return () => (statement.notValid ? [] : domainScans(structure, key, "check"));
+      }
+      const domain = structure.domains.get(key);
+      return () =>
+        domain === undefined || notNullOf(domain) ? [] : domainScans(structure, key, "not null");
+    }
+    case "AlterDomainSetNotNull": {
+      const key = keyOf(statement.schema, statement.name);
+      const domain = structure.domains.get(key);
+      return () =>
+        domain === undefined || notNullOf(domain) ? [] : domainScans(structure, key, "not null");
+    }
+    case "AlterDomainValidateConstraint": {
+      const key = keyOf(statement.schema, statement.name);
+      const domain = structure.domains.get(key);
+      const pending = domain
+        ? domainChecks(domain).some(
+            (item) => item.name === statement.constraint && item.notValid === true,
+          )
+        : false;
+      return () => (pending ? domainScans(structure, key, "check") : []);
     }
     case "CreateTable": {
       const key = keyOf(statement.schema, statement.name);

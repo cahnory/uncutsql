@@ -1,15 +1,7 @@
 import { Effect } from "effect";
 
-import {
-  exactToken,
-  keywordToken,
-  lexemeOf,
-  located,
-  make,
-  parseError,
-  read,
-} from "@uncutsql/codec";
-import type { Codec } from "@uncutsql/codec";
+import { attempt, exactToken, keywordToken, lexemeOf, located, read } from "@uncutsql/codec";
+import type { Codec, Cursor, ParseError, Read, SourceNode } from "@uncutsql/codec";
 import { uppercaseAscii } from "@uncutsql/core/utils";
 
 import { identifierPart } from "../lexer/characters.ts";
@@ -17,21 +9,18 @@ import { nameToken } from "../lexer/identifier.ts";
 import { copyLexicon, postgresLexicon, quotedOnEncode } from "../lexer/lexicon.ts";
 import type { PostgresLexicon } from "../lexer/lexicon.ts";
 import { numericConstant } from "../lexer/numbers.ts";
+import { anyOperatorToken, exactOperator, isOperatorCharacter } from "../lexer/operators.ts";
 import {
-  anyOperatorToken,
-  exactOperator,
-  isOperatorCharacter,
-  operatorToken,
-} from "../lexer/operators.ts";
-import { functionBodyConstant, stringConstant, unsupportedTokenStart } from "../lexer/strings.ts";
+  bitStringConstant,
+  functionBodyConstant,
+  parameterConstant,
+  stringConstant,
+} from "../lexer/strings.ts";
 import type { FunctionBody } from "../lexer/strings.ts";
-import { trivia, triviaStep } from "../lexer/trivia.ts";
+import { triviaStep } from "../lexer/trivia.ts";
 
-/**
- * Skips leading trivia, then rejects out-of-scope token starts (`$`, `U&`, `B'`, `X'`) with a
- * committed error before running `codec`. Spans stay on the token itself.
- */
-export const lexeme = lexemeOf(triviaStep, unsupportedTokenStart);
+/** Skips leading trivia, then runs `codec` at the token, so spans stay on the token itself. */
+export const lexeme = lexemeOf(triviaStep);
 
 /** One key word, matched case-insensitively and written in upper case. */
 export const keyword = (text: string): Codec<void> => {
@@ -57,46 +46,28 @@ export const punctuation = (text: string): Codec<void> => {
 /** Exactly the operator token `text`; another token fails uncommitted. */
 export const operator = (text: string): Codec<void> => lexeme(exactOperator(text));
 
-/** One operator token from `table`; a token outside it is a committed error. */
-export const operatorOf = (table: readonly string[]): Codec<string> =>
-  lexeme(located("Operator", operatorToken(table)));
-
 /** Any one operator token. */
 export const anyOperator: Codec<string> = lexeme(located("Operator", anyOperatorToken));
 
-/** A string constant, `'…'` or `E'…'`, written as a standard string. */
+/**
+ * A string constant, `'…'`, `E'…'`, `U&'…'` or `$tag$…$tag$`, with adjacent constants joined,
+ * written as a standard string.
+ */
 export const stringValue: Codec<string> = lexeme(located("String", stringConstant));
 
-/**
- * A function body: `$tag$…$tag$`, `'…'` or `E'…'`, kept raw with its quoting. It is the only
- * place a dollar-quoted string is accepted, so it skips trivia itself instead of using `lexeme`.
- */
-export const functionBodyValue: Codec<FunctionBody> = make<FunctionBody>({
-  decode: (cursor) =>
-    Effect.flatMap(trivia.decode(cursor), ({ next }) =>
-      located("String", functionBodyConstant).decode(next),
-    ),
-  encode: functionBodyConstant.encode,
-});
+/** A bit-string constant, `B'…'` or `X'…'`, as its binary digits, written as `B'…'`. */
+export const bitStringValue: Codec<string> = lexeme(located("BitString", bitStringConstant));
+
+/** A positional parameter, `$n`: its number. */
+export const parameterValue: Codec<number> = lexeme(located("Parameter", parameterConstant));
 
 /**
- * The string of `COMMENT ON … IS`: `'…'`, `E'…'`, `$$…$$` or `$tag$…$tag$`, decoded to its text
- * and written as a standard string.
+ * A function body: `$tag$…$tag$`, `'…'`, `E'…'` or `U&'…'`, kept raw with its quoting where it has
+ * one.
  */
-export const commentString: Codec<string> = make<string>({
-  decode: (cursor) =>
-    Effect.flatMap(trivia.decode(cursor), ({ next }) => {
-      if (next.source[next.offset] !== "$") {
-        return stringValue.decode(next);
-      }
-      return Effect.flatMap(functionBodyValue.decode(next), (found) =>
-        found.value.text.includes("\0")
-          ? Effect.fail(parseError(next, "text without NUL", true))
-          : Effect.succeed(read(found.value.text, found.next, found.nodes)),
-      );
-    }),
-  encode: (value) => stringValue.encode(value),
-});
+export const functionBodyValue: Codec<FunctionBody> = lexeme(
+  located("String", functionBodyConstant),
+);
 
 /** An unsigned numeric constant kept as its source text. */
 export const numberValue: Codec<string> = lexeme(located("Number", numericConstant));
@@ -143,3 +114,34 @@ const defaultNames = postgresNames(postgresLexicon);
 
 /** An object or column name (`ColId`) under PostgreSQL 18's key words. */
 export const identifier: Codec<string> = defaultNames.columnId;
+
+/**
+ * `a.b.*` with at most `limit` names before the star (`[[database.]schema.]table.*`), read
+ * without committing: the names and their tokens, or `undefined` when the text is not that. The
+ * first name is a `ColId`, the others labels.
+ */
+export const decodeQualifiedStar = (
+  names: PostgresNames,
+  cursor: Cursor,
+  limit: number,
+): Effect.Effect<Read<readonly string[]> | undefined, ParseError> =>
+  Effect.gen(function* () {
+    const parts: string[] = [];
+    const tokens: SourceNode[] = [];
+    let next = cursor;
+    while (parts.length < limit) {
+      const part = yield* attempt(parts.length === 0 ? names.columnId : names.columnLabel, next);
+      const separator = part && (yield* attempt(punctuation("."), part.next));
+      if (part === undefined || separator === undefined) {
+        return undefined;
+      }
+      parts.push(part.value);
+      tokens.push(...part.nodes);
+      const found = yield* attempt(operator("*"), separator.next);
+      if (found !== undefined) {
+        return read(parts, found.next, tokens);
+      }
+      next = separator.next;
+    }
+    return undefined;
+  });

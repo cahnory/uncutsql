@@ -1,5 +1,5 @@
-// Typed tables (ADR 0056 Decision 11.1, PGT-09): CREATE TABLE … OF, ALTER TABLE … OF and NOT OF
-// parse and print canonically; replay refuses them with NotModelledYet and applies nothing.
+// Typed tables (ADR 0057 Decision 5.8): CREATE TABLE … OF, ALTER TABLE … OF and NOT OF parse and
+// print canonically, replay as tables whose columns are the type's attributes, and write back.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
@@ -7,7 +7,7 @@ import { Effect, Result } from "effect";
 
 import { document } from "@uncutsql/codec";
 
-import { dialect, schema } from "../src/index.ts";
+import { dialect, fromDatabaseSchema, schema, toDatabaseSchema } from "../src/index.ts";
 import type { AlterTable, CreateTable, CreateTemporaryTable } from "../src/index.ts";
 import { trivia } from "../src/tokens.ts";
 
@@ -99,30 +99,160 @@ test("ALTER TABLE … OF and NOT OF parse and print", () => {
   ]);
 });
 
-test("replay refuses a typed CREATE TABLE and applies nothing", () => {
-  for (const sql of [
-    "CREATE TABLE t OF ty",
-    "CREATE TABLE t OF ty (a WITH OPTIONS NOT NULL)",
-    "CREATE TEMP TABLE t OF ty",
-  ]) {
-    const found = diagnostics(sql);
-    assert.equal(found.length, 1, sql);
-    assert.match(
-      found[0]!,
-      /^NotModelledYet: CREATE TABLE .*t OF ty: typed tables are not modelled yet/,
-    );
-  }
-  // Nothing is declared: a later use of the table does not find it.
-  const later = diagnostics("CREATE TABLE t OF ty; ALTER TABLE t ADD COLUMN b integer");
-  assert.equal(later.filter((item) => item.startsWith("NotModelledYet")).length, 1);
-  assert.ok(later.length >= 2);
+const pair = 'CREATE TYPE ty AS (a integer, b text COLLATE "C");';
+
+const model = (sql: string) => {
+  const result = replay(sql);
+  assert.ok(Result.isSuccess(result), `${sql} fails: ${JSON.stringify(result)}`);
+  return result.success;
+};
+
+const tableOf = (sql: string, name = "t") => model(sql).tables.find((item) => item.name === name)!;
+
+const written = (sql: string) =>
+  Effect.runSync(
+    Effect.gen(function* () {
+      const value = yield* toDatabaseSchema(yield* documentCodec.decode(sql));
+      return (yield* documentCodec.encode(yield* fromDatabaseSchema(value))).trim();
+    }),
+  );
+
+test("a typed table has the attributes of its type as columns, with its own options", () => {
+  const table = tableOf(
+    `${pair} CREATE TABLE t OF ty (b WITH OPTIONS DEFAULT 'x' NOT NULL, CONSTRAINT k PRIMARY KEY (a))`,
+  );
+  assert.deepEqual(
+    table.columns.map((column) => [column.name, column.dataType]),
+    [
+      ["a", { name: "integer" }],
+      ["b", { name: "text" }],
+    ],
+  );
+  assert.deepEqual(table.options?.["postgresql:ofType"], { name: "ty", schema: "public" });
+  const kinds = table.columns[1]!.constraints.map((item) => item.kind);
+  assert.deepEqual(kinds, ["Collate", "Default", "NotNull"]);
+  assert.equal(table.constraints?.length, 1);
 });
 
-test("replay refuses a whole ALTER TABLE that holds OF or NOT OF", () => {
-  const of = diagnostics("CREATE TABLE t (a integer); ALTER TABLE t ADD COLUMN b integer, OF ty");
-  assert.equal(of.length, 1);
-  assert.match(of[0]!, /^NotModelledYet: .*OF ty: typed tables are not modelled yet/);
-  const notOf = diagnostics("CREATE TABLE t (a integer); ALTER TABLE t NOT OF");
-  assert.equal(notOf.length, 1);
-  assert.match(notOf[0]!, /^NotModelledYet: .*NOT OF: typed tables are not modelled yet/);
+test("a typed table is a table of its type in every form PostgreSQL accepts", () => {
+  for (const sql of [
+    `${pair} CREATE UNLOGGED TABLE t OF ty (a WITH OPTIONS) USING heap WITH (fillfactor = 70)`,
+    `${pair} CREATE TABLE t OF ty PARTITION BY LIST (a)`,
+    `${pair} CREATE TABLE t OF ty (CONSTRAINT k CHECK (a > 0))`,
+    `${pair} CREATE TABLE IF NOT EXISTS t OF ty`,
+  ]) {
+    assert.ok(tableOf(sql).options?.["postgresql:ofType"] !== undefined, sql);
+  }
+  const partitioned = tableOf(`${pair} CREATE TABLE t OF ty PARTITION BY LIST (a)`);
+  assert.equal(partitioned.options?.["postgresql:partitionBy"] !== undefined, true);
+});
+
+test("a typed table is written back with OF and only the options it adds", () => {
+  assert.equal(
+    written(`${pair} CREATE TABLE t OF ty (b WITH OPTIONS DEFAULT 'x', a WITH OPTIONS);`)
+      .split("\n")
+      .filter((line) => !line.includes("CREATE TYPE"))
+      .join("\n"),
+    "CREATE TABLE public.t OF public.ty (\n  b WITH OPTIONS DEFAULT 'x'\n);",
+  );
+  assert.match(written(`${pair} CREATE TABLE t OF ty;`), /CREATE TABLE public\.t OF public\.ty;/);
+});
+
+test("a typed table refuses what PostgreSQL refuses, naming the cause", () => {
+  assert.match(
+    diagnostics("CREATE TABLE t OF nothing")[0]!,
+    /^UndeclaredType: .*"nothing" does not exist/,
+  );
+  assert.match(
+    diagnostics("CREATE TYPE s; CREATE TABLE t OF s")[0]!,
+    /^UndeclaredType: .*"s" is only a shell/,
+  );
+  assert.match(
+    diagnostics("CREATE TYPE e AS ENUM ('a'); CREATE TABLE t OF e")[0]!,
+    /^WrongObjectKind: .*type e is not a composite type/,
+  );
+  assert.match(
+    diagnostics("CREATE TABLE r (a integer); CREATE TABLE t OF r")[0]!,
+    /^WrongObjectKind: .*type r is the row type of another table/,
+  );
+  assert.match(
+    diagnostics(`${pair} CREATE TABLE t OF ty (x WITH OPTIONS)`)[0]!,
+    /^UndeclaredColumn: .*column "x" does not exist/,
+  );
+  assert.match(
+    diagnostics(`${pair} CREATE TABLE t OF ty (a WITH OPTIONS, a WITH OPTIONS)`)[0]!,
+    /^DuplicateColumn: .*column "a" specified more than once/,
+  );
+  // Nothing is declared: a later use of the table does not find it.
+  assert.ok(diagnostics("CREATE TABLE t OF ty; ALTER TABLE t ADD COLUMN b integer").length >= 2);
+});
+
+test("a temporary typed table replays", () => {
+  assert.ok(Result.isSuccess(replay(`${pair} CREATE TEMP TABLE t OF ty`)));
+});
+
+test("ALTER TABLE … OF checks the columns as PostgreSQL does, and NOT OF clears the link", () => {
+  const found = (columns: string) =>
+    diagnostics(`${pair} CREATE TABLE t (${columns}); ALTER TABLE t OF ty`);
+  assert.match(found("a integer")[0]!, /^IncompatibleChange: .*table is missing column "b"/);
+  assert.match(found("a integer, x text")[0]!, /table has column "x" where type requires "b"/);
+  assert.match(found("a integer, b integer")[0]!, /table "t" has different type for column "b"/);
+  assert.match(found("a integer, b text")[0]!, /table "t" has different type for column "b"/);
+  assert.match(found('a integer, b text COLLATE "C", c integer')[0]!, /table has extra column "c"/);
+  assert.match(
+    diagnostics(
+      `${pair} CREATE TABLE p (a integer); CREATE TABLE t (a integer, b text COLLATE "C") INHERITS (p); ALTER TABLE t OF ty`,
+    )[0]!,
+    /typed tables cannot inherit/,
+  );
+  const linked = `${pair} CREATE TABLE t (a integer DEFAULT 1, b text COLLATE "C"); ALTER TABLE t OF ty`;
+  assert.deepEqual(tableOf(linked).options?.["postgresql:ofType"], {
+    name: "ty",
+    schema: "public",
+  });
+  assert.equal(
+    tableOf(`${linked}; ALTER TABLE t NOT OF`).options?.["postgresql:ofType"],
+    undefined,
+  );
+  assert.match(
+    diagnostics("CREATE TABLE t (a integer); ALTER TABLE t NOT OF")[0]!,
+    /^WrongObjectKind: .*"t" is not a typed table/,
+  );
+  // The whole statement applies or none of it does.
+  assert.equal(
+    diagnostics(
+      `${pair} CREATE TABLE t (a integer, b text); ALTER TABLE t ADD COLUMN z integer, OF ty`,
+    ).length,
+    1,
+  );
+});
+
+test("a typed table takes no change of its columns or its inheritance", () => {
+  for (const [action, reason] of [
+    ["ADD COLUMN x integer", "cannot add column to typed table"],
+    ["DROP COLUMN a", "cannot drop column from typed table"],
+    ["ALTER COLUMN a TYPE bigint", "cannot alter column type of typed table"],
+    ["RENAME COLUMN a TO z", "cannot rename column of typed table"],
+    ["INHERIT p", "cannot change inheritance of typed table"],
+  ] as const) {
+    const found = diagnostics(
+      `${pair} CREATE TABLE p (a integer, b text); CREATE TABLE t OF ty; ALTER TABLE t ${action}`,
+    );
+    assert.equal(found.length, 1, action);
+    assert.match(found[0]!, new RegExp(`^WrongObjectKind: .*${reason}`));
+  }
+});
+
+test("DROP TYPE refuses a type with typed tables, and CASCADE drops them", () => {
+  const setup = `${pair} CREATE TABLE t OF ty; CREATE TABLE keep (a integer);`;
+  assert.match(
+    diagnostics(`${setup} DROP TYPE ty`)[0]!,
+    /^DependentObject: .*table public\.t depends on type public\.ty/,
+  );
+  const remaining = model(`${setup} DROP TYPE ty CASCADE`);
+  assert.deepEqual(
+    remaining.tables.map((item) => item.name),
+    ["keep"],
+  );
+  assert.equal(remaining.types, undefined);
 });

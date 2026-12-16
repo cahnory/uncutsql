@@ -4,12 +4,14 @@ import { schemaValueEqual, tableKey } from "@uncutsql/core";
 import type {
   Constraint,
   DatabaseColumn,
+  DatabaseDomain,
   DatabaseEnum,
   DatabaseFunction,
   DatabaseIndex,
   DatabaseSequence,
   DatabaseTable,
   DatabaseTrigger,
+  DatabaseType,
   DatabaseView,
   MissingObject,
   SchemaValue,
@@ -43,6 +45,7 @@ import {
   tableConstraintNames,
 } from "../migration/names.ts";
 import type { NamedConstraint } from "../migration/names.ts";
+import { collateEntries } from "./collations.ts";
 import {
   compressionEntry,
   optionsEntry,
@@ -132,16 +135,20 @@ export interface Structure {
   readonly comments: Map<string, string>;
   /** The external functions declared so far. */
   readonly declaredExternalFunctions: readonly DatabaseFunction[];
+  /** The domains, where the statement reads them (`TypeStructure`). */
+  readonly domains?: ReadonlyMap<string, DatabaseDomain>;
   readonly enums: ReadonlyMap<string, DatabaseEnum>;
   /** Every external table of the document (ADR 0024 Decision 3). */
   readonly externalTables: readonly DatabaseTable[];
-  readonly functions: ReadonlyMap<string, DatabaseFunction>;
+  readonly functions: Map<string, DatabaseFunction>;
   readonly indexes: Map<string, { readonly index: DatabaseIndex; readonly table: string }>;
   readonly relations: Map<string, DatabaseTable>;
   readonly sequences: Map<string, DatabaseSequence>;
   readonly tableIndexes: Map<string, DatabaseIndex[]>;
   /** By `JSON.stringify([target table key, name])`. */
   readonly triggers: Map<string, DatabaseTrigger>;
+  /** The composite and shell types, where the statement reads them (`TypeStructure`). */
+  readonly types?: ReadonlyMap<string, DatabaseType>;
   readonly views: Map<string, DatabaseView>;
 }
 
@@ -312,6 +319,19 @@ const readersOf = (state: Structure, key: string, except?: string): DatabaseView
     (view) =>
       tableKey(view.identity) !== except &&
       queryRelations(view.query).some((relation) => tableKey(relation) === key),
+  );
+
+/**
+ * The functions whose SQL-standard `RETURN` body reads the relation `key`, by key and as messages
+ * name them: PostgreSQL records the dependency (ADR 0057 Settled question 1).
+ */
+const bodyReadersOf = (state: Structure, key: string): ReadonlyMap<string, string> =>
+  new Map(
+    [...state.functions]
+      .filter(([, fn]) =>
+        queryRelations(fn.definition["returnBody"]).some((relation) => tableKey(relation) === key),
+      )
+      .map(([name, fn]) => [name, label(fn.identity)]),
   );
 
 /** A view that reads the relation `key`, other than the view `except`. */
@@ -762,6 +782,7 @@ export const dropTables = (
   const dropped = new Set(keys);
   const owned: string[] = [];
   const readers: string[] = [];
+  const bodyReaders = new Map<string, string>();
   const foreignKeys: ForeignKeyOf[] = [];
   for (const key of keys) {
     const table = state.relations.get(key)!;
@@ -772,6 +793,11 @@ export const dropTables = (
       return depends(`view ${label(views[0]!.identity)}`);
     }
     readers.push(...views.map((view) => tableKey(view.identity)));
+    const bodies = bodyReadersOf(state, key);
+    if (bodies.size && !cascade) {
+      return depends(`function ${[...bodies.values()][0]}`);
+    }
+    bodies.forEach((written, name) => bodyReaders.set(name, written));
     const foreign = referencing(state, key).filter(
       (item) => !dropped.has(tableKey(item.table.identity)),
     );
@@ -815,6 +841,12 @@ export const dropTables = (
   }
   if (cascade) {
     removeViews(state, readers);
+    if (bodyReaders.size) {
+      const refused = dropFunctions(state, bodyReaders);
+      if (refused !== undefined) {
+        return refused;
+      }
+    }
     removeForeignKeys(state, foreignKeys);
     owned.forEach((key) => releaseSequence(state, key));
   }
@@ -1253,8 +1285,14 @@ const dependentLabel = (dependent: FunctionDependent): string => {
       return `${dependent.constraint === undefined ? "a check constraint" : `check constraint ${dependent.constraint}`} of table ${of}`;
     case "index":
       return `index ${dependent.index} of table ${of}`;
+    case "domain constraint":
+      return `check constraint ${dependent.constraint} of domain ${of}`;
+    case "domain default":
+      return `the default of domain ${of}`;
     case "function argument default":
       return `an argument default of function ${of}`;
+    case "function body":
+      return `function ${of}`;
     default:
       return `${dependent.kind} ${of}`;
   }
@@ -1266,9 +1304,10 @@ const dependentLabel = (dependent: FunctionDependent): string => {
  */
 export const dropFunctions = (
   state: Structure & { readonly functions: Map<string, DatabaseFunction> },
-  targets: ReadonlyMap<string, string>,
+  wanted: ReadonlyMap<string, string>,
+  cascade = false,
 ): Refusal | undefined => {
-  for (const [key, written] of targets) {
+  for (const [key, written] of wanted) {
     if (!state.functions.has(key)) {
       return refusal(
         "UndeclaredFunction",
@@ -1278,6 +1317,7 @@ export const dropFunctions = (
     }
   }
   const dependents = functionDependents({
+    domains: [...(state.domains?.values() ?? [])],
     functions: [...state.functions.values()],
     namespaces: [],
     tables: [...state.relations].map(([key, table]) => ({
@@ -1287,6 +1327,17 @@ export const dropFunctions = (
     triggers: [...state.triggers.values()],
     views: [...state.views.values()],
   });
+  // With `cascade`, the functions that call a target go too, and those that call them.
+  const targets = new Map(wanted);
+  if (cascade) {
+    for (const key of targets.keys()) {
+      for (const item of dependents.get(key) ?? []) {
+        if (item.function !== undefined && !targets.has(item.function)) {
+          targets.set(item.function, label(state.functions.get(item.function)!.identity));
+        }
+      }
+    }
+  }
   for (const [key, written] of targets) {
     const dependent = dependents
       .get(key)
@@ -1441,6 +1492,10 @@ export const dropView = (
       "DependentObject",
       `view ${label(reading.identity)} depends on view ${label(identity)}`,
     );
+  }
+  const body = [...bodyReadersOf(state, key).values()][0];
+  if (body !== undefined) {
+    return refusal("DependentObject", `function ${body} depends on view ${label(identity)}`);
   }
   removeViews(state, [key]);
   return undefined;
@@ -1847,6 +1902,18 @@ const carry = (state: Structure, change: RelationChange): Refusal | undefined =>
       `view ${label(blocked.view.identity)} has ${blocked.result.unsupported}, which a rename cannot rewrite yet`,
     );
   }
+  const functions = [...state.functions].map(([functionKey, fn]) => ({
+    fn,
+    functionKey,
+    result: rewriteRelation(fn.definition["returnBody"], change, read),
+  }));
+  const unreadable = functions.find(({ result }) => result.unsupported !== undefined);
+  if (unreadable !== undefined) {
+    return refusal(
+      "IncompatibleChange",
+      `function ${label(unreadable.fn.identity)} has ${unreadable.result.unsupported}, which a rename cannot rewrite yet`,
+    );
+  }
   const next = tableKey({
     ...table.identity,
     ...(change.table === undefined ? {} : { name: change.table }),
@@ -1924,6 +1991,14 @@ const carry = (state: Structure, change: RelationChange): Refusal | undefined =>
   for (const { result, view, viewKey } of views) {
     if (result.node !== view.query) {
       state.views.set(viewKey, { ...view, query: result.node });
+    }
+  }
+  for (const { fn, functionKey, result } of functions) {
+    if (result.node !== fn.definition["returnBody"]) {
+      state.functions.set(functionKey, {
+        ...fn,
+        definition: { ...fn.definition, returnBody: result.node as SchemaValue },
+      });
     }
   }
   state.triggers.clear();
@@ -2065,6 +2140,11 @@ const columnDependents = (state: Structure, key: string, table: DatabaseTable, n
   return {
     change,
     foreign: columnForeignKeys(state, table, name),
+    functions: new Map(
+      [...state.functions]
+        .filter(([, fn]) => rewriteRelation(fn.definition["returnBody"], change, read).used)
+        .map(([functionKey, fn]) => [functionKey, label(fn.identity)] as const),
+    ),
     generated: table.columns.filter(
       (item) =>
         item.name !== name &&
@@ -2145,6 +2225,12 @@ export const dropColumn = (
       found.views.map((view) => tableKey(view.identity)),
     );
     removeForeignKeys(state, found.foreign);
+    if (found.functions.size) {
+      const refused = dropFunctions(state, found.functions, true);
+      if (refused !== undefined) {
+        return refused;
+      }
+    }
     for (const [id, trigger] of found.triggers) {
       state.triggers.delete(id);
       moveComments(state, (kind, owner, item) =>
@@ -2184,6 +2270,10 @@ export const dropColumn = (
   const trigger = found.triggers[0]?.[1];
   if (trigger !== undefined) {
     return depends(`trigger ${trigger.name}`);
+  }
+  const reading = [...found.functions.values()][0];
+  if (reading !== undefined) {
+    return depends(`function ${reading}`);
   }
   const owned: string[] = [];
   for (const [sequenceKey, sequence] of state.sequences) {
@@ -2295,6 +2385,7 @@ export type ColumnAlteration =
   | {
       readonly _tag: "AlterColumnType";
       readonly collation?: string;
+      readonly collationSchema?: string;
       readonly dataType: DataType;
       readonly using?: Expression;
     }
@@ -2440,7 +2531,11 @@ const retypeDependent = (
     return `generated column ${generated.name}`;
   }
   const trigger = found.triggers[0]?.[1];
-  return trigger === undefined ? undefined : `trigger ${trigger.name}`;
+  if (trigger !== undefined) {
+    return `trigger ${trigger.name}`;
+  }
+  const reading = [...found.functions.values()][0];
+  return reading === undefined ? undefined : `function ${reading}`;
 };
 
 /** The column after `change`, or why PostgreSQL refuses it. Row-dependent changes are not checked. */
@@ -2667,9 +2762,13 @@ const alteredColumn = (
       return {
         ...column,
         constraints: [
-          ...(change.collation === undefined || change.collation === "default"
+          ...(change.collation === undefined ||
+          (change.collation === "default" && change.collationSchema === undefined)
             ? []
-            : [{ kind: collateKind, properties: { collation: change.collation } }]),
+            : collateEntries({
+                collation: change.collation,
+                collationSchema: change.collationSchema,
+              })),
           ...column.constraints.filter(
             (item) =>
               item.kind !== collateKind &&

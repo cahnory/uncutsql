@@ -2,28 +2,43 @@
 // (ADR 0036 Decisions 3 and 4.5). Each change checks every precondition first, then applies whole.
 import { functionKey, tableKey } from "@uncutsql/core";
 import type {
+  DatabaseDomain,
   DatabaseEnum,
   DatabaseFunction,
   DatabaseSchema,
   DatabaseTable,
+  DatabaseType,
   TableIdentity,
 } from "@uncutsql/core";
 
 import { isUserTypeName } from "../codecs/type-name.ts";
+import { dropColumn, dropFunctions, dropTables } from "./alterations.ts";
 import type { Refusal, Structure } from "./alterations.ts";
-import { isEnumDataType } from "./data-type.ts";
+import { isUserDataType } from "./data-type.ts";
 import { renameEnums } from "./enum-renames.ts";
 import type { EnumRenameMaps } from "./enum-renames.ts";
 import { modelUserTypes } from "./enums.ts";
 import { maxNameBytes, nameTooLong, relationIdentity } from "./identity.ts";
+import {
+  multirangeIdentity,
+  rangeOfMultirange,
+  relocatedRange,
+  subtypeKey,
+} from "./range-types.ts";
+import { ofTypeEntry, ofTypeOf } from "./typed-tables.ts";
+import { attributesKey, attributesOf } from "./types.ts";
 
 /** `Structure` with what else can use a type. Externals are those declared so far. */
 export interface TypeStructure extends Structure {
   readonly declaredExternalFunctions: DatabaseFunction[];
   readonly declaredExternalTables: DatabaseTable[];
+  /** The domains (ADR 0057 Decision 7). */
+  readonly domains: Map<string, DatabaseDomain>;
   readonly enums: Map<string, DatabaseEnum>;
   readonly externalEnums: readonly DatabaseEnum[];
   readonly functions: Map<string, DatabaseFunction>;
+  /** The composite and shell types (ADR 0057 Decision 5). */
+  readonly types: Map<string, DatabaseType>;
 }
 
 const label = ({ name, schema }: TableIdentity): string => `${schema}.${name}`;
@@ -33,19 +48,45 @@ const usesType = (value: unknown, key: string): boolean => {
   if (typeof value !== "object" || value === null) {
     return false;
   }
-  if (!Array.isArray(value) && (isUserTypeName(value) || isEnumDataType(value))) {
+  if (!Array.isArray(value) && (isUserTypeName(value) || isUserDataType(value))) {
     const { name, schema } = value as { readonly name: string; readonly schema?: string };
     return tableKey(relationIdentity(schema, name)) === key;
   }
   return Object.values(value).some((item) => usesType(item, key));
 };
 
-/** Each object that can use a type, as messages write it, with the part that would name it. */
-export function* typeUsers(state: TypeStructure): Generator<readonly [string, unknown]> {
+/** What a user of a type is, for the drop that cascades to it. */
+export type TypeUser =
+  | {
+      readonly column: string;
+      readonly dataType: unknown;
+      readonly kind: "column";
+      readonly table: string;
+    }
+  | { readonly attribute: string; readonly kind: "attribute"; readonly type: string }
+  | { readonly domain: string; readonly kind: "domain" }
+  | { readonly function: DatabaseFunction; readonly kind: "externalFunction" }
+  | { readonly key: string; readonly kind: "function" }
+  | { readonly kind: "range"; readonly type: string }
+  | { readonly kind: "typedTable"; readonly table: string };
+
+/**
+ * Each object that can use a type, as messages write it, with the part that would name it and, for
+ * a column, a composite type's attribute and a function, what it is.
+ */
+export function* typeUsers(state: TypeStructure): Generator<readonly [string, unknown, TypeUser?]> {
   for (const [key, table] of state.relations) {
     const of = `table ${label(table.identity)}`;
+    const typed = ofTypeOf(table);
+    if (typed !== undefined) {
+      yield [of, { kind: "composite", ...typed }, { kind: "typedTable", table: key }];
+    }
     for (const column of table.columns) {
-      yield [`column ${column.name} of ${of}`, column];
+      yield [
+        `column ${column.name} of ${of}`,
+        column,
+        { column: column.name, dataType: column.dataType, kind: "column", table: key },
+      ];
     }
     yield [`a constraint of ${of}`, table.constraints];
     for (const index of state.tableIndexes.get(key) ?? []) {
@@ -61,24 +102,171 @@ export function* typeUsers(state: TypeStructure): Generator<readonly [string, un
   for (const trigger of state.triggers.values()) {
     yield [`trigger ${trigger.name} on ${label(trigger.target)}`, trigger.definition];
   }
-  for (const fn of state.functions.values()) {
-    yield [`function ${label(fn.identity)}`, [fn.signature, fn.definition]];
+  for (const [key, type] of state.types) {
+    for (const attribute of attributesOf(type)) {
+      yield [
+        `column ${attribute.name} of composite type ${label(type.identity)}`,
+        attribute.type,
+        { attribute: attribute.name, kind: "attribute", type: key },
+      ];
+    }
+  }
+  for (const [key, domain] of state.domains) {
+    yield [
+      `domain ${label(domain.identity)}`,
+      domain.definition["postgresql:type"],
+      { domain: key, kind: "domain" },
+    ];
+  }
+  for (const [key, type] of state.types) {
+    if (type.kind === "range") {
+      yield [
+        `range type ${label(type.identity)}`,
+        type.definition[subtypeKey],
+        { kind: "range", type: key },
+      ];
+    }
+  }
+  for (const [key, fn] of state.functions) {
+    yield [
+      `function ${label(fn.identity)}`,
+      [fn.signature, fn.definition],
+      { key, kind: "function" },
+    ];
   }
   for (const fn of state.declaredExternalFunctions) {
-    yield [`external function ${label(fn.identity)}`, [fn.signature, fn.definition]];
+    yield [
+      `external function ${label(fn.identity)}`,
+      [fn.signature, fn.definition],
+      { function: fn, kind: "externalFunction" },
+    ];
   }
 }
 
-/** `DROP TYPE` of the managed enum `identity`, which nothing may use. */
-export const dropType = (state: TypeStructure, identity: TableIdentity): Refusal | undefined => {
-  const key = tableKey(identity);
-  for (const [user, value] of typeUsers(state)) {
-    if (usesType(value, key)) {
-      return { code: "DependentObject", reason: `${user} depends on type ${label(identity)}` };
+/** The columns whose type is one of `keys`, in the structure as it is. */
+export const columnsUsingTypes = (
+  state: TypeStructure,
+  keys: readonly string[],
+): readonly { readonly column: string; readonly table: TableIdentity }[] =>
+  [...state.relations.values()].flatMap((table) =>
+    table.columns
+      .filter((column) => keys.some((key) => usesType(column.dataType, key)))
+      .map((column) => ({ column: column.name, table: table.identity })),
+  );
+
+/**
+ * `DROP TYPE` of the managed enums, composite and shell types `identities`, all or none. Nothing
+ * may use them but one another. With `cascade`, the columns of the type (and what depends on them),
+ * the functions that name it and the attributes of other composite types go too (ADR 0057
+ * Decision 5.9); another user, such as a default expression, still refuses.
+ */
+export const dropTypes = (
+  state: TypeStructure,
+  identities: readonly TableIdentity[],
+  cascade = false,
+): Refusal | undefined => {
+  // A range type goes with its multirange type.
+  const multiranges = identities.flatMap((identity) => {
+    const found = state.types.get(tableKey(identity));
+    return found?.kind === "range" ? [multirangeIdentity(found)] : [];
+  });
+  const keys = [...new Set([...identities, ...multiranges].map(tableKey))];
+  const dropped = new Set(keys);
+  const labels = new Map(
+    [...identities, ...multiranges].map((identity) => [tableKey(identity), label(identity)]),
+  );
+  const ranges: TableIdentity[] = [];
+  const columns: { readonly column: string; readonly table: string }[] = [];
+  const functions = new Map<string, string>();
+  const attributes: { readonly attribute: string; readonly type: string }[] = [];
+  const typedTables = new Set<string>();
+  const externals = new Set<DatabaseFunction>();
+  for (const key of keys) {
+    for (const [user, value, owner] of typeUsers(state)) {
+      if (
+        !usesType(value, key) ||
+        ((owner?.kind === "attribute" || owner?.kind === "range") && dropped.has(owner.type)) ||
+        (owner?.kind === "domain" && dropped.has(owner.domain))
+      ) {
+        continue;
+      }
+      const reason = `${user} depends on type ${labels.get(key)}`;
+      if (!cascade) {
+        return { code: "DependentObject", reason };
+      }
+      // A cascade drops the columns that have the type, not those whose default or constraint names it.
+      if (owner?.kind === "column" && usesType(owner.dataType, key)) {
+        columns.push(owner);
+      } else if (owner?.kind === "attribute") {
+        attributes.push(owner);
+      } else if (owner?.kind === "range") {
+        ranges.push(state.types.get(owner.type)!.identity);
+      } else if (owner?.kind === "function") {
+        functions.set(owner.key, label(state.functions.get(owner.key)!.identity));
+      } else if (owner?.kind === "typedTable") {
+        typedTables.add(owner.table);
+      } else if (owner?.kind === "externalFunction") {
+        // The engine drops the function too, as it does the input and output functions of a base type.
+        externals.add(owner.function);
+      } else {
+        return {
+          code: "DependentObject",
+          reason: `${reason}, and DROP TYPE … CASCADE does not drop it in this model`,
+        };
+      }
     }
   }
-  state.enums.delete(key);
-  state.comments.delete(JSON.stringify(["enum", key]));
+  if (cascade) {
+    for (const { column, table } of columns) {
+      // A typed table goes whole, with the columns it takes from the type.
+      if (typedTables.has(table) || !state.relations.has(table)) {
+        continue;
+      }
+      const refused = dropColumn(state, table, column, true, true);
+      if (refused !== undefined) {
+        return refused;
+      }
+    }
+    const droppedTables =
+      typedTables.size > 0 ? dropTables(state, [...typedTables], true) : undefined;
+    if (droppedTables !== undefined) {
+      return droppedTables;
+    }
+    const refused = functions.size > 0 ? dropFunctions(state, functions) : undefined;
+    if (refused !== undefined) {
+      return refused;
+    }
+    // A range type that uses the type goes with what depends on it.
+    const refusedRanges = ranges.length > 0 ? dropTypes(state, ranges, true) : undefined;
+    if (refusedRanges !== undefined) {
+      return refusedRanges;
+    }
+    state.declaredExternalFunctions.splice(
+      0,
+      Infinity,
+      ...state.declaredExternalFunctions.filter((fn) => !externals.has(fn)),
+    );
+    for (const { attribute, type } of attributes) {
+      const found = state.types.get(type);
+      if (found !== undefined) {
+        state.types.set(type, {
+          ...found,
+          definition: {
+            ...found.definition,
+            [attributesKey]: attributesOf(found).filter(
+              (item) => item.name !== attribute,
+            ) as unknown as (typeof found.definition)[string],
+          },
+        });
+      }
+    }
+  }
+  for (const key of keys) {
+    state.enums.delete(key);
+    state.types.delete(key);
+    state.comments.delete(JSON.stringify(["enum", key]));
+    state.comments.delete(JSON.stringify(["type", key]));
+  }
   return undefined;
 };
 
@@ -103,6 +291,7 @@ const carry = (state: TypeStructure, renames: EnumRenameMaps) => {
   // The model form of every type name, which `renameEnums` reads.
   const model = renameEnums(
     modelUserTypes<DatabaseSchema>({
+      domains: [...state.domains.values()],
       enums: [...state.enums.values()],
       externals: {
         functions: state.declaredExternalFunctions,
@@ -114,6 +303,7 @@ const carry = (state: TypeStructure, renames: EnumRenameMaps) => {
         return indexes === undefined ? table : { ...table, indexes };
       }),
       triggers: [...state.triggers.values()],
+      types: [...state.types.values()],
       views: [...state.views.values()],
     }),
     renames,
@@ -155,14 +345,43 @@ const carry = (state: TypeStructure, renames: EnumRenameMaps) => {
     state.enums,
     model.enums!.map((item) => [tableKey(item.identity), item]),
   );
+  refill(
+    state.types,
+    model.types!.map((item) => [tableKey(item.identity), item]),
+  );
+  refill(
+    state.domains,
+    model.domains!.map((item) => [tableKey(item.identity), item]),
+  );
   state.declaredExternalTables.splice(0, Infinity, ...model.externals!.tables!);
   state.declaredExternalFunctions.splice(0, Infinity, ...model.externals!.functions!);
+  // A typed table records its type by name, which is no type reference of the model.
+  for (const [key, table] of state.relations) {
+    const of = ofTypeOf(table);
+    const from = of === undefined ? undefined : tableKey(relationIdentity(of.schema, of.name));
+    const name = from === undefined ? undefined : renames.enums?.get(from);
+    const to = from === undefined ? undefined : renames.moves?.get(from);
+    if (of !== undefined && (name !== undefined || to !== undefined)) {
+      state.relations.set(key, {
+        ...table,
+        options: {
+          ...table.options,
+          ...ofTypeEntry({ name: to?.name ?? name ?? of.name, schema: to?.schema ?? of.schema }),
+        },
+      });
+    }
+  }
 };
 
 /** What already has the type name `identity`: a type, or a relation through its row type. */
 const typeNameHolder = (state: TypeStructure, identity: TableIdentity): string | undefined => {
   const key = tableKey(identity);
-  if (state.enums.has(key)) {
+  if (
+    state.enums.has(key) ||
+    state.domains.has(key) ||
+    state.types.has(key) ||
+    rangeOfMultirange(state.types.values(), key) !== undefined
+  ) {
     return "a type";
   }
   if (state.externalEnums.some((item) => tableKey(item.identity) === key)) {
@@ -184,22 +403,38 @@ const tooLong = (code: string, what: string, name: string): Refusal => ({
   reason: `${what} ${JSON.stringify(name)} is longer than ${maxNameBytes} bytes`,
 });
 
-/** `ALTER TYPE … RENAME TO`, which every user of the type follows. */
-export const renameType = (
+/**
+ * `ALTER TYPE … RENAME TO` and `SET SCHEMA`, which every user of the type follows: `to` is the
+ * identity the type takes. A range type keeps its multirange type, as PostgreSQL does.
+ */
+export const relocateType = (
   state: TypeStructure,
   identity: TableIdentity,
-  name: string,
+  to: TableIdentity,
 ): Refusal | undefined => {
-  if (nameTooLong(name)) {
-    return tooLong("NameTooLong", "name", name);
+  const moved = tableKey(identity) !== tableKey(to);
+  if (to.schema === identity.schema && nameTooLong(to.name)) {
+    return tooLong("NameTooLong", "name", to.name);
   }
-  const holder = typeNameHolder(state, { ...identity, name });
+  const holder = typeNameHolder(state, to);
   if (holder !== undefined) {
-    return { code: "DuplicateType", reason: `the name is taken by ${holder}` };
+    return to.schema === identity.schema
+      ? { code: "DuplicateType", reason: `the name is taken by ${holder}` }
+      : {
+          code: "DuplicateType",
+          reason: `type ${JSON.stringify(to.name)} already exists in schema ${JSON.stringify(to.schema)}`,
+        };
   }
   const key = tableKey(identity);
-  carry(state, { enums: new Map([[key, name]]) });
-  moveComment(state, "enum", key, tableKey({ ...identity, name }));
+  const range = state.types.get(key);
+  const target = { name: to.name, schema: to.schema! };
+  carry(state, { moves: new Map([[key, target]]) });
+  if (range?.kind === "range") {
+    state.types.set(tableKey(to), relocatedRange(range, to));
+  }
+  if (moved) {
+    moveComment(state, state.types.has(tableKey(to)) ? "type" : "enum", key, tableKey(to));
+  }
   return undefined;
 };
 

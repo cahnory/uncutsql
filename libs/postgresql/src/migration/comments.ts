@@ -119,6 +119,9 @@ const commentSlots = (phase: CommentPhase) => {
       case "CreateEnum":
         created.add(slot("enum", resolvedTableKey(procedure.enum.identity)));
         break;
+      case "CreateType":
+        created.add(slot("type", resolvedTableKey(procedure.type.identity)));
+        break;
       case "CreateSequence":
         created.add(slot("sequence", resolvedTableKey(procedure.sequence.identity)));
         break;
@@ -288,6 +291,13 @@ export const commentOperations = (phase: CommentPhase): readonly MigrationOperat
         schema: item.identity.schema ?? defaultNamespace,
       }));
     }
+  }
+  for (const item of after.types ?? []) {
+    write(slot("type", resolvedTableKey(item.identity)), item.comment, () => ({
+      kind: "TYPE",
+      name: item.name,
+      schema: item.identity.schema ?? defaultNamespace,
+    }));
   }
   for (const fn of after.functions ?? []) {
     write(slot("function", functionKey(fn)), fn.comment, () => functionTarget(fn));

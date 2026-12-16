@@ -2206,6 +2206,13 @@ const tablesFromDatabaseSchema = (
         new EncodeError({ message: "Database model declares namespaces unsupported by SQLite" }),
       );
     }
+    if (database.types?.length || database.domains?.length || database.collations?.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: "Database model declares types, domains or collations unsupported by SQLite",
+        }),
+      );
+    }
     const diagnostics = validateDatabase(database, "after");
     if (diagnostics.length) {
       return yield* Effect.fail(new SchemaDiffError({ diagnostics }));

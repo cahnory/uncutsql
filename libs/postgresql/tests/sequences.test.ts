@@ -305,13 +305,10 @@ test("regclass is accepted only as the cast of a string literal", () => {
     "CREATE TABLE t (\n  a BIGINT DEFAULT nextval(CAST('s' AS regclass))\n);",
   );
   for (const sql of [
-    "CREATE TABLE t (a regclass)",
     "CREATE TABLE t (a bigint DEFAULT nextval(x::regclass))",
     "CREATE TABLE t (a bigint DEFAULT nextval(CAST(x AS regclass)))",
     "CREATE TABLE t (a bigint DEFAULT nextval(('s' || 't')::regclass))",
     "CREATE TABLE t (a bigint DEFAULT 1::regclass)",
-    "CREATE TABLE t (a bigint DEFAULT regclass 's')",
-    "CREATE TABLE t (a bigint DEFAULT 's'::regclass[])",
     "CREATE TABLE t (a bigint CHECK (x::regclass IS NULL))",
   ]) {
     assert.match(parseError(sql), /regclass|type name|Expected|supported/, sql);
@@ -320,7 +317,8 @@ test("regclass is accepted only as the cast of a string literal", () => {
     parseError("CREATE TABLE t (a bigint DEFAULT nextval(x::regclass))"),
     /regclass is not supported except as the cast of a string literal/,
   );
-  assert.match(parseError("CREATE TABLE t (a regclass)"), /regclass is not supported/);
+  // As a column type, `regclass` is an ordinary built-in name (ADR 0057 Decision 4.1).
+  assert.equal(format("CREATE TABLE t (a regclass)"), "CREATE TABLE t (\n  a REGCLASS\n);");
 });
 
 test("nextval defaults have diagnostics for undeclared and wrong targets", () => {
@@ -355,7 +353,9 @@ test("nextval defaults have diagnostics for undeclared and wrong targets", () =>
       argument,
     );
   }
+  // PostgreSQL also refuses the call: there is no nextval().
   assert.deepEqual(codes("CREATE TABLE t (a bigint DEFAULT nextval())"), [
+    "UndeclaredFunction",
     "UnboundSequenceReference",
   ]);
   const found = diagnostics("CREATE TABLE t (a bigint DEFAULT nextval('s'))");

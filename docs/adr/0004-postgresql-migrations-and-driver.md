@@ -135,24 +135,24 @@ This avoids rewrites that only reflect a rename (for example `IndexChanged` afte
 
 Invariant 10: each of these fails lowering with `MigrationPlanError` before any SQL is written.
 
-| Code                            | Trigger                                                                                              | Remedy in the message                                                |
-| ------------------------------- | ---------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
-| `UnsupportedColumnPosition`     | `ColumnAdded` before an existing column                                                              | Declare the column after the last existing column                    |
-| `UnsupportedColumnOrder`        | `ColumnOrderChanged`                                                                                 | Keep the existing column order                                       |
-| `UnsupportedTypeChange`         | No implicit or assignment cast, or a changed array dimension count                                   | Add a new column, copy data outside uncutsql, remove the old one     |
-| `GeneratedDependency`           | Retyping a column read by a generated column                                                         | Change the generated column first, in a separate migration           |
-| `UnsupportedGeneratedChange`    | Making a column generated, switching `STORED`/`VIRTUAL`, removing generation from a `VIRTUAL` column | Add a new column at the end of the table                             |
-| `DerivedNameCollision`          | A derived constraint name collides in its namespace                                                  | Name the constraint explicitly                                       |
-| `ImplicitSequenceNameCollision` | A relation takes an identity column's derived sequence name                                          | Rename the relation                                                  |
-| `RetainedForeignKey`            | A foreign key references a dropped or renamed table                                                  | Update `REFERENCES`, then refresh decisions with `--merge-decisions` |
-| `ViewReferencesMissingRelation` | A view reads a relation absent from the `after` model                                                | Update the view query                                                |
-| `ViewCycle`                     | Views read each other in a cycle                                                                     | Break the cycle                                                      |
-| `UnsupportedNamespace`          | A namespace with a catalog or unknown option                                                         | Remove it (PostgreSQL has one catalog per connection)                |
-| `PredefinedNamespace`           | Dropping `public`                                                                                    | Keep `public`                                                        |
-| `UnsupportedNamespaceChange`    | `AlterNamespace`                                                                                     | Drop and recreate the namespace                                      |
-| `UnsupportedTableOption`        | `TableOptionsChanged`                                                                                | Remove the option                                                    |
-| `UnsupportedTrigger`            | Any trigger procedure                                                                                | Triggers are outside the PostgreSQL subset                           |
-| `ReservedName`                  | A name starting with `__uncutsql_`                                                                   | Rename the object                                                    |
+| Code                            | Trigger                                                                                                                     | Remedy in the message                                                |
+| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| `UnsupportedColumnPosition`     | `ColumnAdded` before an existing column                                                                                     | Declare the column after the last existing column                    |
+| `UnsupportedColumnOrder`        | `ColumnOrderChanged`                                                                                                        | Keep the existing column order                                       |
+| `UnsupportedTypeChange`         | No implicit or assignment cast, a changed array dimension count, or a type or domain change PostgreSQL cannot make in place | Add a new column, copy data outside uncutsql, remove the old one     |
+| `GeneratedDependency`           | Retyping a column read by a generated column                                                                                | Change the generated column first, in a separate migration           |
+| `UnsupportedGeneratedChange`    | Making a column generated, switching `STORED`/`VIRTUAL`, removing generation from a `VIRTUAL` column                        | Add a new column at the end of the table                             |
+| `DerivedNameCollision`          | A derived constraint name collides in its namespace                                                                         | Name the constraint explicitly                                       |
+| `ImplicitSequenceNameCollision` | A relation takes an identity column's derived sequence name                                                                 | Rename the relation                                                  |
+| `RetainedForeignKey`            | A foreign key references a dropped or renamed table                                                                         | Update `REFERENCES`, then refresh decisions with `--merge-decisions` |
+| `ViewReferencesMissingRelation` | A view reads a relation absent from the `after` model                                                                       | Update the view query                                                |
+| `ViewCycle`                     | Views read each other in a cycle                                                                                            | Break the cycle                                                      |
+| `UnsupportedNamespace`          | A namespace with a catalog or unknown option                                                                                | Remove it (PostgreSQL has one catalog per connection)                |
+| `PredefinedNamespace`           | Dropping `public`                                                                                                           | Keep `public`                                                        |
+| `UnsupportedNamespaceChange`    | `AlterNamespace`                                                                                                            | Drop and recreate the namespace                                      |
+| `UnsupportedTableOption`        | `TableOptionsChanged`                                                                                                       | Remove the option                                                    |
+| `UnsupportedTrigger`            | Any trigger procedure                                                                                                       | Triggers are outside the PostgreSQL subset                           |
+| `ReservedName`                  | A name starting with `__uncutsql_`                                                                                          | Rename the object                                                    |
 
 Model values that the subset cannot write keep failing with `EncodeError` from the shared conversion helpers.
 
@@ -310,7 +310,7 @@ Reading the live schema back through `fromDatabaseSchema`/`parse` was rejected. 
 - relations other than ordinary tables, views, indexes and identity-owned sequences;
 - non-internal triggers and rules other than view rules;
 - policies or row-level security, inheritance or partitioning (amended: the driver reads inheritance and partitioning since [ADR 0056](0056-postgresql-tables.md) Decisions 4.6 and 5.11);
-- user functions, types and domains.
+- user functions, types and domains (amended: the driver reads composite, range and shell types, domains and collations since [ADR 0057](0057-postgresql-types-and-expressions.md) Decision 5.10; base types stay refused).
 
 Ownership, grants and comments are outside the model and ignored.
 

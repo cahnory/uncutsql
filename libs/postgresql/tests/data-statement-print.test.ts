@@ -9,7 +9,7 @@ import type { DataStatementUse } from "@uncutsql/core";
 import { dialect, grammar } from "@uncutsql/postgresql";
 
 const structure =
-  'CREATE TABLE t (id integer PRIMARY KEY, a integer, b text); CREATE TABLE u (x integer, y integer); CREATE UNIQUE INDEX t_b ON t (lower(b), b COLLATE "C" text_pattern_ops);\n';
+  'CREATE TABLE t (id integer PRIMARY KEY, a integer, b text); CREATE TABLE u (x integer, y integer); CREATE TYPE inner_t AS (g integer); CREATE TYPE outer_t AS (f inner_t[]); CREATE TABLE c (id integer, a integer[], b outer_t); CREATE UNIQUE INDEX t_b ON t (lower(b), b COLLATE "C" text_pattern_ops);\n';
 
 const prints = (sql: string): string[] => {
   // MERGE is not modelled yet, so replay tells no print of it.
@@ -81,8 +81,8 @@ const groups: Record<string, string[]> = {
     "insert into t(a) values(1) on conflict do nothing returning a x,(a+1) y,t . *,public.t.*",
   ],
   "insert subscript": [
-    "INSERT INTO t (a[1], b.f) VALUES (1, 2);",
-    "insert into t(a[1],b.f)values(1,2)",
+    "INSERT INTO c (a[1], b.f) VALUES (1, 2);",
+    "insert into c(a[1],b.f)values(1,2)",
   ],
   "insert table": ["INSERT INTO t (id, a) TABLE u;", "insert into t(id,a) table u *"],
   "insert values": [
@@ -151,8 +151,8 @@ const groups: Record<string, string[]> = {
   ],
   "row set of one column": ["UPDATE t SET (a) = ROW (1);", "update t set(a)=row(1)"],
   "subscript and subfield set": [
-    "UPDATE t SET a[1] = 1, a[2:] = 2, a[:3] = 3, b.f[1].g = 4;",
-    "update t set a [ 1 ]=1, a[2 :]=2, a[: 3]=3, b . f [1] . g=4",
+    "UPDATE c SET a[1] = 1, a[2:] = 2, a[:3] = 3, b.f[1].g = 4;",
+    "update c set a [ 1 ]=1, a[2 :]=2, a[: 3]=3, b . f [1] . g=4",
   ],
   truncate: [
     "TRUNCATE t;",

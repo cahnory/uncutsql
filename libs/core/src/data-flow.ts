@@ -400,7 +400,12 @@ export const sourceTable = (
 ): DatabaseTable | undefined => {
   let renamedAway = false;
   for (const decision of input.decisions) {
-    if ("enum" in decision || "kind" in decision || decision.column !== undefined) {
+    if (
+      "enum" in decision ||
+      "type" in decision ||
+      "kind" in decision ||
+      decision.column !== undefined
+    ) {
       continue;
     }
     if (decision.resolution.action === "rename") {
@@ -424,6 +429,7 @@ export const sourceColumn = (
   for (const decision of input.decisions) {
     if (
       "enum" in decision ||
+      "type" in decision ||
       "kind" in decision ||
       decision.column === undefined ||
       decision.resolution.action !== "rename" ||

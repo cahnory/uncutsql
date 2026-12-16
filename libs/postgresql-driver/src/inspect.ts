@@ -6,7 +6,9 @@ import { Data, Effect } from "effect";
 import { functionKey, triggerKey } from "@uncutsql/core";
 import type {
   Constraint,
+  DatabaseCollation,
   DatabaseColumn,
+  DatabaseDomain,
   DatabaseEnum,
   DatabaseFunction,
   DatabaseIndex,
@@ -15,6 +17,7 @@ import type {
   DatabaseSequence,
   DatabaseTable,
   DatabaseTrigger,
+  DatabaseType,
   DatabaseView,
   SchemaValue,
 } from "@uncutsql/core";
@@ -24,7 +27,11 @@ import {
   extensionOperatorClass,
   extensionType,
   identitySequenceName,
+  intervalFullPrecision,
+  intervalRanges,
+  isBuiltinTypeName,
   isOperatorClassOf,
+  multirangeIdentity,
 } from "@uncutsql/postgresql";
 import type { DataType, DataTypeName, IndexMethod } from "@uncutsql/postgresql";
 
@@ -155,17 +162,45 @@ export const extensionTypeOf = (oid: string): string => `(SELECT json_build_obje
     AND ${owningExtension("pg_type", "base.oid", "ex.oid")} IS NOT NULL)`;
 
 /**
- * The enum behind the type `oid`, or NULL: the type itself, or the element (`typelem`) of an array
- * type, when it is an enum (ADR 0028 Decision 5). Names come from `pg_type`, so they do not depend
- * on `search_path`.
+ * The type of one of the kinds `typtypes` behind the type `oid`, or NULL: the type itself, or the element
+ * (`typelem`) of an array type. Names come from `pg_type`, so they do not depend on
+ * `search_path`.
  */
-export const enumTypeOf = (oid: string): string => `(SELECT json_build_object(
+const typeOfKind = (
+  oid: string,
+  typtypes: readonly string[],
+  also = "true",
+): string => `(SELECT json_build_object(
     'schema', tn.nspname, 'name', base.typname, 'array', base.oid <> declared.oid)
   FROM pg_type declared
   LEFT JOIN pg_type element ON element.oid = declared.typelem AND element.typarray = declared.oid
   JOIN pg_type base ON base.oid = COALESCE(element.oid, declared.oid)
   JOIN pg_namespace tn ON tn.oid = base.typnamespace
-  WHERE declared.oid = ${oid} AND base.typtype = 'e')`;
+  WHERE declared.oid = ${oid} AND base.typtype IN (${typtypes.map((kind) => `'${kind}'`).join(", ")}) AND ${also})`;
+
+/** The enum behind the type `oid`, or NULL (ADR 0028 Decision 5). */
+export const enumTypeOf = (oid: string): string => typeOfKind(oid, ["e"]);
+
+/**
+ * The domain behind the type `oid`, or NULL (ADR 0057 Decision 5.10). A domain of an extension is
+ * not one of the model.
+ */
+const domainTypeOf = (oid: string): string =>
+  typeOfKind(oid, ["d"], notExtensionOwned("pg_type", "base.oid"));
+
+/**
+ * The composite type of the model behind the type `oid`: a composite type of its own (relation
+ * kind `c`, not a table's row type), a range or a multirange type of a user schema (ADR 0057
+ * Decision 5.10), or NULL.
+ */
+const compositeTypeOf = (oid: string): string =>
+  typeOfKind(
+    oid,
+    ["c", "r", "m"],
+    `${userNamespace("tn")} AND ${notExtensionOwned("pg_type", "base.oid")}
+    AND (base.typtype <> 'c'
+      OR EXISTS (SELECT 1 FROM pg_class rc WHERE rc.oid = base.typrelid AND rc.relkind = 'c'))`,
+  );
 
 /**
  * The address of the unit (ADR 0031 Decision 3) that the row `oid` of the catalog `catalog`
@@ -182,17 +217,28 @@ export const constraintIndexTable = (
   WHERE x.indexrelid = ${relation}.oid LIMIT 1)`;
 
 const queries = (scope: readonly string[]) => ({
+  // ADR 0057 Decision 5.10: the canonical form keeps a collation's identity and comment only.
+  collations: `
+    SELECT ${unitAddress("pg_collation", "co.oid")} AS unit, n.nspname AS schema,
+      co.collname AS name, ${description("pg_collation", "co.oid")} AS comment
+    FROM pg_collation co
+    JOIN pg_namespace n ON n.oid = co.collnamespace
+    WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_collation", "co.oid")}
+    ORDER BY n.nspname, co.collname`,
   columns: `
     SELECT ${unitAddress("pg_class", "c.oid")} AS unit,
       n.nspname AS schema, c.relname AS "table", a.attname AS name,
       format_type(a.atttypid, a.atttypmod) AS type, a.attndims AS dimensions,
       ${extensionTypeOf("a.atttypid")} AS "extensionType",
       ${enumTypeOf("a.atttypid")} AS "enumType",
+      ${domainTypeOf("a.atttypid")} AS "domainType",
+      ${compositeTypeOf("a.atttypid")} AS "compositeType",
       a.attnotnull AS "notNull", nn.convalidated AS "notNullValidated",
       nn.connoinherit AS "notNullNoInherit", nn.coninhcount AS "notNullInherited",
       nn.conislocal AS "notNullLocal", nn.conname AS "notNullName", a.attinhcount AS "inheritCount", a.attislocal AS "isLocal",
       a.attidentity AS identity, a.attgenerated AS generated,
-      d.oid IS NOT NULL AS "hasDefault", co.collname AS collation,
+      d.oid IS NOT NULL AS "hasDefault",
+      CASE WHEN a.attcollation = ty.typcollation THEN NULL ELSE co.collname END AS collation,
       CASE WHEN d.oid IS NULL THEN NULL ELSE pg_get_expr(d.adbin, d.adrelid) END AS "defaultText",
       -- ADR 0022 Decision 6: the sequences a default reads come from its pg_attrdef dependencies.
       (SELECT count(*) FROM pg_depend dep JOIN pg_class sc ON sc.oid = dep.refobjid
@@ -241,6 +287,33 @@ const queries = (scope: readonly string[]) => ({
       AND ${managedNamespace("n", scope)} AND ${notHistory("n", "c")}
       AND ${notExtensionRelation("c")}
     ORDER BY n.nspname, c.relname, a.attnum`,
+  // ADR 0057 Decision 5.10: a composite type is the `pg_class` row of kind `c` of its `pg_type`
+  // row, not a table's row type. Its attributes are one JSON array in order; a collation is read
+  // only where it differs from the default one of the attribute's type.
+  composites: `
+    SELECT ${unitAddress("pg_type", "t.oid")} AS unit, n.nspname AS schema, t.typname AS name,
+      (SELECT COALESCE(json_agg(json_build_object(
+          'name', a.attname, 'type', format_type(a.atttypid, a.atttypmod),
+          'dimensions', a.attndims,
+          'extensionType', ${extensionTypeOf("a.atttypid")},
+          'enumType', ${enumTypeOf("a.atttypid")},
+          'domainType', ${domainTypeOf("a.atttypid")},
+          'compositeType', ${compositeTypeOf("a.atttypid")},
+          'collation', CASE WHEN a.attcollation = at.typcollation THEN NULL ELSE co.collname END,
+          'collationSchema', CASE WHEN a.attcollation = at.typcollation THEN NULL
+            ELSE cn.nspname END) ORDER BY a.attnum), '[]'::json)
+        FROM pg_attribute a
+        JOIN pg_type at ON at.oid = a.atttypid
+        LEFT JOIN pg_collation co ON co.oid = a.attcollation
+        LEFT JOIN pg_namespace cn ON cn.oid = co.collnamespace
+        WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped) AS attributes,
+      ${description("pg_type", "t.oid")} AS comment
+    FROM pg_class c
+    JOIN pg_type t ON t.oid = c.reltype
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE c.relkind = 'c' AND ${managedNamespace("n", scope)}
+      AND ${notExtensionOwned("pg_type", "t.oid")}
+    ORDER BY n.nspname, t.typname`,
   constraints: `
     SELECT ${unitAddress("pg_class", "c.oid")} AS unit,
       n.nspname AS schema, c.relname AS "table", con.conname AS name, con.contype AS type,
@@ -276,6 +349,32 @@ const queries = (scope: readonly string[]) => ({
     WHERE con.contype NOT IN ('n', 't') AND ${managedNamespace("n", scope)} AND ${notHistory("n", "c")}
       AND ${notExtensionRelation("c")}
     ORDER BY n.nspname, c.relname, con.conname`,
+  // ADR 0057 Decision 5.10: a domain has its base type, an optional collation of its own, its
+  // default and its constraints. `NOT NULL` is a `pg_constraint` row of kind `n`.
+  domains: `
+    SELECT ${unitAddress("pg_type", "t.oid")} AS unit, n.nspname AS schema, t.typname AS name,
+      format_type(t.typbasetype, t.typtypmod) AS type, t.typndims AS dimensions,
+      ${extensionTypeOf("t.typbasetype")} AS "extensionType",
+      ${enumTypeOf("t.typbasetype")} AS "enumType",
+      ${domainTypeOf("t.typbasetype")} AS "domainType",
+      ${compositeTypeOf("t.typbasetype")} AS "compositeType",
+      CASE WHEN t.typcollation = bt.typcollation THEN NULL ELSE co.collname END AS collation,
+      CASE WHEN t.typcollation = bt.typcollation THEN NULL ELSE cn.nspname END AS "collationSchema",
+      t.typdefaultbin IS NOT NULL AS "hasDefault",
+      (SELECT json_build_object('name', k.conname, 'validated', k.convalidated)
+        FROM pg_constraint k WHERE k.contypid = t.oid AND k.contype = 'n') AS "notNullConstraint",
+      (SELECT COALESCE(json_agg(json_build_object('name', k.conname, 'validated', k.convalidated)
+          ORDER BY k.conname COLLATE "C"), '[]'::json)
+        FROM pg_constraint k WHERE k.contypid = t.oid AND k.contype = 'c') AS checks,
+      ${description("pg_type", "t.oid")} AS comment
+    FROM pg_type t
+    JOIN pg_namespace n ON n.oid = t.typnamespace
+    JOIN pg_type bt ON bt.oid = t.typbasetype
+    LEFT JOIN pg_collation co ON co.oid = t.typcollation
+    LEFT JOIN pg_namespace cn ON cn.oid = co.collnamespace
+    WHERE t.typtype = 'd' AND ${managedNamespace("n", scope)}
+      AND ${notExtensionOwned("pg_type", "t.oid")}
+    ORDER BY n.nspname, t.typname`,
   // ADR 0028 Decision 5. `enumsortorder` is fractional after `BEFORE` and `AFTER`; the outer join
   // keeps empty enums.
   enums: `
@@ -328,6 +427,14 @@ const queries = (scope: readonly string[]) => ({
     JOIN pg_namespace n ON n.oid = p.pronamespace
     JOIN pg_language l ON l.oid = p.prolang
     WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_proc", "p.oid")}
+      -- The constructors of a range or multirange type belong to it (ADR 0057 Decision 5.10).
+      AND NOT EXISTS (SELECT 1 FROM pg_depend d JOIN pg_type rt ON rt.oid = d.refobjid
+        WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid
+          AND d.refclassid = 'pg_type'::regclass AND d.deptype = 'i' AND rt.typtype IN ('r', 'm'))
+      -- The I/O functions of a base type are read with it, which stays refused.
+      AND NOT EXISTS (SELECT 1 FROM pg_type bt WHERE bt.typtype = 'b' AND p.oid IN (
+        bt.typinput, bt.typoutput, bt.typreceive, bt.typsend, bt.typmodin, bt.typmodout,
+        bt.typanalyze, bt.typsubscript))
     ORDER BY n.nspname, p.proname, p.proargtypes::text`,
   indexes: `
     SELECT ${unitAddress("pg_class", "i.oid")} AS unit,
@@ -409,6 +516,45 @@ const queries = (scope: readonly string[]) => ({
     JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE ${managedNamespace("n", scope)} AND ${notExtensionRelation("c")}
     ORDER BY n.nspname, c.relname, p.polname`,
+  // ADR 0057 Decision 5.10: a range type, with the options that differ from the defaults. The
+  // constructor functions are named only where they do not carry the type's name.
+  ranges: `
+    SELECT ${unitAddress("pg_type", "t.oid")} AS unit, n.nspname AS schema, t.typname AS name,
+      format_type(r.rngsubtype, NULL) AS type,
+      ${extensionTypeOf("r.rngsubtype")} AS "extensionType",
+      ${enumTypeOf("r.rngsubtype")} AS "enumType",
+      ${domainTypeOf("r.rngsubtype")} AS "domainType",
+      ${compositeTypeOf("r.rngsubtype")} AS "compositeType",
+      CASE WHEN oc.opcdefault THEN NULL ELSE oc.opcname END AS opclass,
+      CASE WHEN r.rngcollation IN (0, st.typcollation) THEN NULL ELSE co.collname END AS collation,
+      CASE WHEN r.rngcollation IN (0, st.typcollation) THEN NULL ELSE cn.nspname END
+        AS "collationSchema",
+      (SELECT json_build_object('schema', pn.nspname, 'name', p.proname)
+        FROM pg_proc p JOIN pg_namespace pn ON pn.oid = p.pronamespace
+        WHERE p.oid = r.rngcanonical) AS canonical,
+      (SELECT json_build_object('schema', pn.nspname, 'name', p.proname)
+        FROM pg_proc p JOIN pg_namespace pn ON pn.oid = p.pronamespace
+        WHERE p.oid = r.rngsubdiff) AS "subtypeDiff",
+      (SELECT json_build_object('schema', mn.nspname, 'name', mt.typname)
+        FROM pg_type mt JOIN pg_namespace mn ON mn.oid = mt.typnamespace
+        WHERE mt.oid = r.rngmultitypid) AS multirange,
+      (SELECT json_build_object('schema', pn.nspname, 'name', p.proname)
+        FROM pg_depend d
+        JOIN pg_proc p ON p.oid = d.objid
+        JOIN pg_namespace pn ON pn.oid = p.pronamespace
+        WHERE d.classid = 'pg_proc'::regclass AND d.refclassid = 'pg_type'::regclass
+          AND d.refobjid = t.oid AND d.deptype = 'i'
+        ORDER BY p.oid LIMIT 1) AS constructor,
+      ${description("pg_type", "t.oid")} AS comment
+    FROM pg_range r
+    JOIN pg_type t ON t.oid = r.rngtypid
+    JOIN pg_namespace n ON n.oid = t.typnamespace
+    JOIN pg_type st ON st.oid = r.rngsubtype
+    JOIN pg_opclass oc ON oc.oid = r.rngsubopc
+    LEFT JOIN pg_collation co ON co.oid = r.rngcollation
+    LEFT JOIN pg_namespace cn ON cn.oid = co.collnamespace
+    WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_type", "t.oid")}
+    ORDER BY n.nspname, t.typname`,
   relations: `
     SELECT ${unitAddress("pg_class", "c.oid")} AS unit,
       ${constraintIndexTable("c")} IS NOT NULL AS "constraintIndex",
@@ -416,6 +562,10 @@ const queries = (scope: readonly string[]) => ({
       n.nspname AS schema, c.relname AS name, c.relkind AS kind,
       c.relpersistence AS persistence, c.relispartition AS partition,
       c.relrowsecurity OR c.relforcerowsecurity AS "rowSecurity",
+      -- ADR 0057 Decision 5.10: the composite type of a typed table.
+      (SELECT json_build_object('schema', tn.nspname, 'name', tt.typname)
+        FROM pg_type tt JOIN pg_namespace tn ON tn.oid = tt.typnamespace
+        WHERE tt.oid = c.reloftype) AS "ofType",
       -- The direct parents in INHERITS order (ADR 0056 Decision 4.6); a partition's is below.
       (SELECT json_agg(json_build_object('schema', pn.nspname, 'name', pc.relname)
           ORDER BY h.inhseqno)
@@ -500,6 +650,15 @@ const queries = (scope: readonly string[]) => ({
     WHERE c.relkind = 'S' AND ${managedNamespace("n", scope)} AND NOT ${identityOwned("c")}
       AND ${notExtensionRelation("c")}
     ORDER BY n.nspname, c.relname`,
+  // ADR 0057 Decision 5.10: a shell type, `CREATE TYPE name` not yet completed.
+  shells: `
+    SELECT ${unitAddress("pg_type", "t.oid")} AS unit, n.nspname AS schema, t.typname AS name,
+      ${description("pg_type", "t.oid")} AS comment
+    FROM pg_type t
+    JOIN pg_namespace n ON n.oid = t.typnamespace
+    WHERE t.typtype = 'p' AND NOT t.typisdefined AND ${managedNamespace("n", scope)}
+      AND ${notExtensionOwned("pg_type", "t.oid")}
+    ORDER BY n.nspname, t.typname`,
   // ADR 0027 Decision 5. `tgargs` holds each argument followed by a NUL, so it is read as hex.
   triggers: `
     SELECT ${unitAddress("pg_trigger", "t.oid")} AS unit,
@@ -524,21 +683,18 @@ const queries = (scope: readonly string[]) => ({
     WHERE NOT t.tgisinternal AND ${managedNamespace("n", scope)} AND ${notHistory("n", "c")}
       AND ${notExtensionRelation("c")}
     ORDER BY n.nspname, c.relname, t.tgname`,
-  // Composite types are relations (kind `c`), enums are modeled and array types are reported
-  // through their element.
+  // Composite, range and shell types, enums, domains and collations are modeled, a multirange type
+  // belongs to its range and array types are reported through their element: what remains is a
+  // base type.
   types: `
     SELECT n.nspname AS schema, t.typname AS name, t.typtype::text AS kind,
       ${unitAddress("pg_type", "t.oid")} AS unit
     FROM pg_type t
     JOIN pg_namespace n ON n.oid = t.typnamespace
-    WHERE t.typtype NOT IN ('c', 'e') AND ${managedNamespace("n", scope)}
+    WHERE t.typtype NOT IN ('c', 'e', 'd', 'r', 'm') AND NOT (t.typtype = 'p' AND NOT t.typisdefined)
+      AND ${managedNamespace("n", scope)}
       AND ${notExtensionOwned("pg_type", "t.oid")}
       AND NOT EXISTS (SELECT 1 FROM pg_type e WHERE e.typarray = t.oid)
-    UNION ALL
-    SELECT n.nspname, co.collname, 'collation', ${unitAddress("pg_collation", "co.oid")}
-    FROM pg_collation co
-    JOIN pg_namespace n ON n.oid = co.collnamespace
-    WHERE ${managedNamespace("n", scope)} AND ${notExtensionOwned("pg_collation", "co.oid")}
     ORDER BY 1, 2`,
   unmodeled: `${unmodeledCatalogs
     .map(
@@ -826,45 +982,13 @@ const refuseComment = (row: Row): RefusalError => {
 // ---------------------------------------------------------------------------
 // Types.
 
-/** The closed type list of ADR 0003 Decision 3, as `format_type` writes it. */
-const typeNames: Readonly<Record<DataTypeName, true>> = {
-  bigint: true,
-  boolean: true,
-  bytea: true,
-  character: true,
-  "character varying": true,
-  date: true,
-  datemultirange: true,
-  daterange: true,
-  "double precision": true,
-  int4multirange: true,
-  int4range: true,
-  int8multirange: true,
-  int8range: true,
-  integer: true,
-  interval: true,
-  json: true,
-  jsonb: true,
-  numeric: true,
-  nummultirange: true,
-  numrange: true,
-  real: true,
-  smallint: true,
-  text: true,
-  "timestamp without time zone": true,
-  "timestamp with time zone": true,
-  "time without time zone": true,
-  "time with time zone": true,
-  tsmultirange: true,
-  tsrange: true,
-  tstzmultirange: true,
-  tstzrange: true,
-  tsvector: true,
-  uuid: true,
-};
-
 const formattedType =
-  /^([a-z][a-z0-9]*(?: [a-z]+)*?)(?:\((\d+)(?:,(\d+))?\))?((?: with| without) time zone)?$/;
+  /^("char"|"bit"|[a-z][a-z0-9_]*(?: [a-z]+)*?)(?:\((-?\d+)(?:,(-?\d+))?\))?((?: with| without) time zone)?$/;
+
+/** The field range of `format_type`'s `interval day to second`, by its PostgreSQL mask. */
+const intervalMasks: ReadonlyMap<string, number> = new Map(
+  Object.entries(intervalRanges).map(([mask, range]) => [`interval ${range}`, Number(mask)]),
+);
 
 /**
  * The canonical data type of a `format_type` result and `attndims`, or `undefined` outside the
@@ -877,13 +1001,18 @@ const parseFormatType = (formatted: string, dimensions: number): DataType | unde
     return undefined;
   }
   const name = `${match[1]}${match[4] ?? ""}`;
-  if (!Object.hasOwn(typeNames, name)) {
+  const mask = intervalMasks.get(name);
+  // `interval day to second(3)`: the fields are a modifier, the parenthesis is the precision.
+  const modifiers =
+    mask === undefined
+      ? [match[2], match[3]].filter((item) => item !== undefined).map(Number)
+      : [mask, match[2] === undefined ? intervalFullPrecision : Number(match[2])];
+  if (name === "float" || !isBuiltinTypeName({ name: mask === undefined ? name : "interval" })) {
     return undefined;
   }
-  const modifiers = [match[2], match[3]].filter((item) => item !== undefined).map(Number);
   const count = array ? Math.max(dimensions, 1) : 0;
   return {
-    name: name as DataTypeName,
+    name: (mask === undefined ? name : "interval") as DataTypeName,
     ...(modifiers.length ? { modifiers } : {}),
     ...(count > 0 ? { dimensions: count } : {}),
   };
@@ -897,7 +1026,7 @@ interface ExtensionTypeRow {
   readonly schema: string;
 }
 
-/** The enum behind a live type, as `enumTypeOf` reads it. */
+/** The enum, domain or composite type behind a live type, as `typeOfKind` reads it. */
 interface EnumTypeRow {
   readonly array: boolean;
   readonly name: string;
@@ -918,11 +1047,20 @@ export const liveType = (
   dimensions: number,
   found: unknown,
   enumeration: unknown,
+  domain?: unknown,
+  composite?: unknown,
 ): DataType | undefined => {
-  const referenced = (enumeration ?? undefined) as EnumTypeRow | undefined;
-  if (referenced !== undefined) {
+  const references = [
+    ["enum", enumeration],
+    ["domain", domain],
+    ["composite", composite],
+  ] as const;
+  const [kind, referenced] = (references.find(
+    ([, value]) => value !== null && value !== undefined,
+  ) ?? []) as readonly [("composite" | "domain" | "enum")?, EnumTypeRow?];
+  if (kind !== undefined && referenced !== undefined) {
     return {
-      kind: "enum",
+      kind,
       name: referenced.name,
       schema: referenced.schema,
       ...(referenced.array ? { dimensions: Math.max(dimensions, 1) } : {}),
@@ -1029,15 +1167,21 @@ const checkDefault = (
   );
 };
 
+/** The data type of a row of `columns` or `domains`. */
+const rowType = (row: Row): DataType | undefined =>
+  liveType(
+    text(row["type"]),
+    Number(row["dimensions"]),
+    row["extensionType"],
+    row["enumType"],
+    row["domainType"],
+    row["compositeType"],
+  );
+
 const columnModel = (row: Row): Effect.Effect<DatabaseColumn, RefusalError> =>
   Effect.gen(function* () {
     const name = text(row["name"]);
-    const type = liveType(
-      text(row["type"]),
-      Number(row["dimensions"]),
-      row["extensionType"],
-      row["enumType"],
-    );
+    const type = rowType(row);
     if (type === undefined) {
       return yield* unsupported(
         `column type ${text(row["type"])}`,
@@ -1109,6 +1253,169 @@ const columnModel = (row: Row): Effect.Effect<DatabaseColumn, RefusalError> =>
       });
     }
     return { constraints, dataType: dataType as unknown as SchemaValue, key: name, name };
+  });
+
+// ---------------------------------------------------------------------------
+// Domains (ADR 0057 Decision 5.10).
+
+/** The order of canonical collations and domains: by schema, then name. */
+const byModelIdentity = (
+  left: { readonly identity: { readonly name: string; readonly schema?: string } },
+  right: { readonly identity: { readonly name: string; readonly schema?: string } },
+): number =>
+  compareCodePoints(left.identity.schema ?? "", right.identity.schema ?? "") ||
+  compareCodePoints(left.identity.name, right.identity.name);
+
+/** The schemas whose collations an unqualified `COLLATE` name finds: they are not written. */
+const searchedSchemas = ["pg_catalog", "public"];
+
+/**
+ * The model of a live domain in the shape of `canonicalDatabaseSchema`: its base type, the
+ * collation it does not take from the base type, a default as presence, `NOT NULL` and its
+ * `CHECK`s by name and validity, sorted by name.
+ */
+const domainModel = (row: Row): Effect.Effect<DatabaseDomain, RefusalError> =>
+  Effect.gen(function* () {
+    const type = rowType(row);
+    if (type === undefined) {
+      return yield* unsupported(`domain type ${text(row["type"])}`, row["schema"], row["name"]);
+    }
+    const notNull = row["notNullConstraint"] as { name: string; validated: boolean } | null;
+    if (notNull !== null && !notNull.validated) {
+      return yield* unsupported("domain NOT NULL constraint not valid", row["schema"], row["name"]);
+    }
+    const checks = (row["checks"] as readonly { name: string; validated: boolean }[]).map(
+      (check) => ({ name: check.name, ...(check.validated ? {} : { notValid: true }) }),
+    );
+    const collation = row["collation"];
+    const collationSchema = row["collationSchema"];
+    return {
+      ...commentOf(row),
+      definition: {
+        "postgresql:type": type as unknown as SchemaValue,
+        ...(typeof collation === "string"
+          ? {
+              "postgresql:collation": collation,
+              ...(typeof collationSchema === "string" && !searchedSchemas.includes(collationSchema)
+                ? { "postgresql:collationSchema": collationSchema }
+                : {}),
+            }
+          : {}),
+        ...(row["hasDefault"] === true ? { "postgresql:default": true } : {}),
+        ...(notNull === null ? {} : { "postgresql:notNull": { name: notNull.name } }),
+        ...(checks.length ? { "postgresql:checks": checks } : {}),
+      },
+      identity: { name: text(row["name"]), schema: text(row["schema"]) },
+      name: text(row["name"]),
+    };
+  });
+
+// ---------------------------------------------------------------------------
+// Composite, range and shell types (ADR 0057 Decision 5.10).
+
+/** The collation of a type attribute or a range, as the model holds it: no schema where searched. */
+const collationEntry = (row: Row) =>
+  typeof row["collation"] === "string"
+    ? {
+        collation: row["collation"],
+        ...(typeof row["collationSchema"] === "string" &&
+        !searchedSchemas.includes(row["collationSchema"])
+          ? { collationSchema: row["collationSchema"] }
+          : {}),
+      }
+    : undefined;
+
+/** A `{ name, schema }` value of the model, from a row's JSON object. */
+const qualifiedEntry = (found: unknown): { name: string; schema: string } | undefined => {
+  const { name, schema } = (found ?? {}) as { name?: string; schema?: string };
+  return name === undefined || schema === undefined ? undefined : { name, schema };
+};
+
+/** The model of a live composite type: its attributes in order, with the types replay gives them. */
+const compositeModel = (row: Row): Effect.Effect<DatabaseType, RefusalError> =>
+  Effect.gen(function* () {
+    const attributes: SchemaValue[] = [];
+    for (const attribute of row["attributes"] as readonly Row[]) {
+      const type = rowType(attribute);
+      if (type === undefined) {
+        return yield* unsupported(
+          `attribute type ${text(attribute["type"])}`,
+          row["schema"],
+          row["name"],
+          attribute["name"],
+        );
+      }
+      const collation = collationEntry(attribute);
+      attributes.push({
+        ...collation,
+        name: text(attribute["name"]),
+        type: type as unknown as SchemaValue,
+      });
+    }
+    return {
+      ...commentOf(row),
+      definition: { "postgresql:attributes": attributes },
+      identity: { name: text(row["name"]), schema: text(row["schema"]) },
+      kind: "composite",
+      name: text(row["name"]),
+    };
+  });
+
+/**
+ * The model of a live range type: the subtype and the options that differ from the defaults. The
+ * multirange type and the constructors are named only where they are not the derived ones.
+ */
+const rangeModel = (row: Row): Effect.Effect<DatabaseType, RefusalError> =>
+  Effect.gen(function* () {
+    const subtype = rowType({ ...row, dimensions: 0 });
+    if (subtype === undefined) {
+      return yield* unsupported(`range subtype ${text(row["type"])}`, row["schema"], row["name"]);
+    }
+    const identity = { name: text(row["name"]), schema: text(row["schema"]) };
+    const collation = collationEntry(row);
+    const canonical = qualifiedEntry(row["canonical"]);
+    const subtypeDiff = qualifiedEntry(row["subtypeDiff"]);
+    const multirange = qualifiedEntry(row["multirange"]);
+    const constructor = qualifiedEntry(row["constructor"]);
+    const range: DatabaseType = {
+      ...commentOf(row),
+      definition: {
+        "postgresql:subtype": subtype as unknown as SchemaValue,
+        ...(typeof row["opclass"] === "string"
+          ? { "postgresql:subtype-opclass": row["opclass"] }
+          : {}),
+        ...(collation === undefined
+          ? {}
+          : {
+              "postgresql:collation": {
+                name: collation.collation,
+                ...(collation.collationSchema === undefined
+                  ? {}
+                  : { schema: collation.collationSchema }),
+              },
+            }),
+        ...(canonical === undefined ? {} : { "postgresql:canonical": canonical }),
+        ...(subtypeDiff === undefined ? {} : { "postgresql:subtype-diff": subtypeDiff }),
+      },
+      identity,
+      kind: "range",
+      name: identity.name,
+    };
+    const derived = multirangeIdentity(range);
+    return {
+      ...range,
+      definition: {
+        ...range.definition,
+        ...(multirange === undefined ||
+        (multirange.name === derived.name && multirange.schema === derived.schema)
+          ? {}
+          : { "postgresql:multirange": multirange }),
+        ...(constructor === undefined ||
+        (constructor.name === identity.name && constructor.schema === identity.schema)
+          ? {}
+          : { "postgresql:constructor": constructor }),
+      },
+    };
   });
 
 // ---------------------------------------------------------------------------
@@ -1487,7 +1794,6 @@ const partitionOfModel = (row: Row): Effect.Effect<SchemaValue, RefusalError> =>
 // Unsupported objects.
 
 const relationKinds: Readonly<Record<string, string>> = {
-  c: "composite type",
   f: "foreign table",
   t: "TOAST table",
 };
@@ -1804,7 +2110,7 @@ const refuseUnsupported = (
         continue;
       }
       yield* attempt(collection, row, () => {
-        if (!["r", "p", "v", "m", "i", "I", "S"].includes(kind)) {
+        if (!["r", "p", "v", "m", "i", "I", "S", "c"].includes(kind)) {
           return Effect.fail(
             unsupported(
               relationKinds[kind] ?? `relation of kind ${kind}`,
@@ -1875,15 +2181,8 @@ const refuseUnsupported = (
       );
     }
     for (const row of rows.types) {
-      const kind = text(row["kind"]);
       yield* attempt(collection, row, () =>
-        Effect.fail(
-          unsupported(
-            kind === "collation" ? "collation" : kind === "d" ? "domain" : "type",
-            row["schema"],
-            row["name"],
-          ),
-        ),
+        Effect.fail(unsupported("type", row["schema"], row["name"])),
       );
     }
     return functions;
@@ -2181,6 +2480,11 @@ const buildModel = (
                 }
               : {}),
             ...partitioning.get(key),
+            ...(row["ofType"] === null
+              ? {}
+              : {
+                  "postgresql:ofType": qualifiedEntry(row["ofType"]) as unknown as SchemaValue,
+                }),
           },
         };
         return unitOf(collection, row, "table", table, row["schema"], name);
@@ -2241,9 +2545,55 @@ const buildModel = (
         };
         return unitOf(collection, row, "enum", model, row["schema"], row["name"]);
       });
+    const collations = rows.collations
+      .filter((row) => !isOmitted(collection, row))
+      .map((row) => {
+        const model: DatabaseCollation = {
+          ...commentOf(row),
+          definition: {},
+          identity: { name: text(row["name"]), schema: text(row["schema"]) },
+          name: text(row["name"]),
+        };
+        return unitOf(collection, row, "collation", model, row["schema"], row["name"]);
+      })
+      .toSorted(byModelIdentity);
+    const domains: DatabaseDomain[] = [];
+    for (const row of rows.domains.filter((row) => !isOmitted(collection, row))) {
+      const model = yield* attempt(collection, row, () => domainModel(row));
+      if (model !== undefined) {
+        domains.push(unitOf(collection, row, "domain", model, row["schema"], row["name"]));
+      }
+    }
+    domains.sort(byModelIdentity);
+    const types: DatabaseType[] = [];
+    for (const [kind, list, model] of [
+      ["composite", rows.composites, compositeModel],
+      ["range", rows.ranges, rangeModel],
+    ] as const) {
+      for (const row of list.filter((row) => !isOmitted(collection, row))) {
+        const found = yield* attempt(collection, row, () => model(row));
+        if (found !== undefined) {
+          types.push(unitOf(collection, row, `${kind} type`, found, row["schema"], row["name"]));
+        }
+      }
+    }
+    for (const row of rows.shells.filter((row) => !isOmitted(collection, row))) {
+      const shell: DatabaseType = {
+        ...commentOf(row),
+        definition: {},
+        identity: { name: text(row["name"]), schema: text(row["schema"]) },
+        kind: "shell",
+        name: text(row["name"]),
+      };
+      types.push(unitOf(collection, row, "shell type", shell, row["schema"], row["name"]));
+    }
+    types.sort(byModelIdentity);
     return {
       ...(extensions.length ? { extensions } : {}),
       ...(enums.length ? { enums } : {}),
+      ...(collations.length ? { collations } : {}),
+      ...(domains.length ? { domains } : {}),
+      ...(types.length ? { types } : {}),
       ...(functions.length ? { functions } : {}),
       namespaces,
       ...(sequences.length ? { sequences } : {}),

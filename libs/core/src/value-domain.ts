@@ -2,7 +2,7 @@
  * Value domains and fit outcomes (ADR 0048 Decision 7). The dialect states the domains of literals,
  * conversion targets and columns; core combines them and never reads SQL.
  */
-import type { ColumnRef, ValueExpression } from "./data-flow.ts";
+import type { ColumnRef, Condition, ValueExpression } from "./data-flow.ts";
 import { schemaValueEqual } from "./model.ts";
 import type { SchemaValue } from "./model.ts";
 import type { SemanticValueDomain } from "./semantic.ts";
@@ -16,6 +16,12 @@ export interface ValueDomain {
 
 /** A column's valid values. */
 export interface ColumnDomain {
+  /**
+   * Conditions every written value must satisfy, as a domain's `CHECK` constraints do (ADR 0057
+   * Decision 7.3). The written value is the column `writtenValue`. A check passes when it is true
+   * or NULL, as SQL has it. A condition that cannot be evaluated is `OpaqueCondition`.
+   */
+  readonly checks?: readonly Condition[];
   /** False under `NOT NULL` or a primary key. */
   readonly nullable: boolean;
   /**
@@ -24,6 +30,9 @@ export interface ColumnDomain {
    */
   readonly values: "anything" | readonly SemanticValueDomain[];
 }
+
+/** The value a `ColumnDomain.checks` condition reads: the one being written. */
+export const writtenValue: ColumnRef = { column: "value", table: { name: "VALUE" } };
 
 export type FitOutcome =
   | { readonly _tag: "Fits" }
@@ -386,8 +395,7 @@ const listed = (items: readonly string[]): string =>
 
 const fits: FitOutcome = { _tag: "Fits" };
 
-/** Whether what `value` may be is valid in `column`. */
-export const fitsInto = (value: ValueDomain, column: ColumnDomain): FitOutcome => {
+const fitsValues = (value: ValueDomain, column: ColumnDomain): FitOutcome => {
   const rejectsNull = !column.nullable && value.null !== "never";
   if (value.null === "always") {
     return column.nullable
@@ -428,4 +436,174 @@ export const fitsInto = (value: ValueDomain, column: ColumnDomain): FitOutcome =
   }
   const possible = outside === "anything" ? "any value" : outside.map(describe).join(" or ");
   return { _tag: "MayNotFit", reason: `it may be ${possible}, and ${holds}` };
+};
+
+/**
+ * The three-valued result of a condition over the written value: `t`rue, `f`alse, SQL `n`ull, or
+ * `?` when it is not known.
+ */
+type Truth = "?" | "f" | "n" | "t";
+
+const isWritten = (value: ValueExpression) =>
+  value._tag === "Column" &&
+  value.column === writtenValue.column &&
+  value.table.name === writtenValue.table.name &&
+  value.table.schema === undefined;
+
+/** Every value of `domain` against the literal `literal`: `op` of the value over the literal. */
+const compareValues = (
+  domain: SemanticValueDomain,
+  op: Extract<Condition, { _tag: "Compare" }>["op"],
+  literal: SchemaValue,
+): Truth => {
+  if (domain.kind === "text") {
+    // Only equality is the same under every deterministic collation.
+    if ((op !== "=" && op !== "!=") || typeof literal !== "string") {
+      return "?";
+    }
+    const same = domain.values?.map((item) => item === literal) ?? [];
+    const equal =
+      same.length === 0 ? "?" : same.every(Boolean) ? "t" : same.some(Boolean) ? "?" : "f";
+    return op === "=" || equal === "?" ? equal : equal === "t" ? "f" : "t";
+  }
+  if (!isNumeric(domain) || nonFiniteOf(domain).length > 0) {
+    return "?";
+  }
+  if (typeof literal !== "number" && typeof literal !== "string") {
+    return "?";
+  }
+  const at = String(literal);
+  const lower = domain.minimum === undefined ? undefined : compareDecimals(domain.minimum, at);
+  const upper = domain.maximum === undefined ? undefined : compareDecimals(domain.maximum, at);
+  if (
+    (domain.minimum !== undefined && lower === undefined) ||
+    (domain.maximum !== undefined && upper === undefined)
+  ) {
+    return "?";
+  }
+  // `lower` and `upper` order the smallest and the largest value against the literal.
+  switch (op) {
+    case "=": {
+      return lower === 0 && upper === 0
+        ? "t"
+        : (lower !== undefined && lower > 0) || (upper !== undefined && upper < 0)
+          ? "f"
+          : "?";
+    }
+    case "!=": {
+      return lower === 0 && upper === 0
+        ? "f"
+        : (lower !== undefined && lower > 0) || (upper !== undefined && upper < 0)
+          ? "t"
+          : "?";
+    }
+    case "<": {
+      return upper !== undefined && upper < 0 ? "t" : lower !== undefined && lower >= 0 ? "f" : "?";
+    }
+    case "<=": {
+      return upper !== undefined && upper <= 0 ? "t" : lower !== undefined && lower > 0 ? "f" : "?";
+    }
+    case ">": {
+      return lower !== undefined && lower > 0 ? "t" : upper !== undefined && upper <= 0 ? "f" : "?";
+    }
+    case ">=": {
+      return lower !== undefined && lower >= 0 ? "t" : upper !== undefined && upper < 0 ? "f" : "?";
+    }
+  }
+};
+
+const flipped = { "!=": "!=", "<": ">", "<=": ">=", "=": "=", ">": "<", ">=": "<=" } as const;
+
+/** One scenario: the NULL, or the non-null `values`. */
+type Scenario = "null" | readonly SemanticValueDomain[];
+
+const truth = (condition: Condition, scenario: Scenario): Truth => {
+  switch (condition._tag) {
+    case "IsNull": {
+      if (!isWritten(condition.value)) {
+        return "?";
+      }
+      return (scenario === "null") !== condition.negated ? "t" : "f";
+    }
+    case "Compare": {
+      const { left, op, right } = condition;
+      const [value, other, direction] = isWritten(left)
+        ? [left, right, op]
+        : [right, left, flipped[op]];
+      if (!isWritten(value)) {
+        return "?";
+      }
+      if (other._tag === "Null" || (scenario === "null" && other._tag === "Literal")) {
+        return "n";
+      }
+      if (other._tag !== "Literal" || scenario === "null") {
+        return "?";
+      }
+      const results = scenario.map((domain) => compareValues(domain, direction, other.value));
+      return results.length > 0 && results.every((item) => item === results[0])
+        ? (results[0] ?? "?")
+        : "?";
+    }
+    case "And": {
+      const results = condition.conditions.map((item) => truth(item, scenario));
+      return results.includes("f")
+        ? "f"
+        : results.includes("?")
+          ? "?"
+          : results.includes("n")
+            ? "n"
+            : "t";
+    }
+    case "Or": {
+      const results = condition.conditions.map((item) => truth(item, scenario));
+      return results.includes("t")
+        ? "t"
+        : results.includes("?")
+          ? "?"
+          : results.includes("n")
+            ? "n"
+            : "f";
+    }
+    case "Not": {
+      const result = truth(condition.condition, scenario);
+      return result === "t" ? "f" : result === "f" ? "t" : result;
+    }
+    case "OpaqueCondition": {
+      return "?";
+    }
+  }
+};
+
+/** What the checks make of one scenario: `pass` (true or NULL), `fail`, or `unknown`. */
+const checked = (checks: readonly Condition[], scenario: Scenario) => {
+  const results = checks.map((item) => truth(item, scenario));
+  return results.includes("f") ? "fail" : results.includes("?") ? "unknown" : "pass";
+};
+
+/** Whether what `value` may be is valid in `column`. */
+export const fitsInto = (value: ValueDomain, column: ColumnDomain): FitOutcome => {
+  const base = fitsValues(value, column);
+  const { checks = [] } = column;
+  if (checks.length === 0 || base._tag === "NeverFits") {
+    return base;
+  }
+  const scenarios: Scenario[] = [
+    ...(value.null !== "never" && column.nullable ? ["null" as const] : []),
+    ...(value.null !== "always" && value.values !== "anything" ? [value.values] : []),
+  ];
+  if (value.null !== "always" && value.values === "anything") {
+    return base._tag === "Fits"
+      ? { _tag: "MayNotFit", reason: "it may be any value, and the domain has a CHECK constraint" }
+      : base;
+  }
+  const outcomes = scenarios.map((scenario) => checked(checks, scenario));
+  if (outcomes.length > 0 && outcomes.every((item) => item === "fail")) {
+    return { _tag: "NeverFits", reason: "it fails a CHECK constraint of the column's domain" };
+  }
+  if (outcomes.every((item) => item === "pass")) {
+    return base;
+  }
+  return base._tag === "Fits"
+    ? { _tag: "MayNotFit", reason: "it may fail a CHECK constraint of the column's domain" }
+    : base;
 };

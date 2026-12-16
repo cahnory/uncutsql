@@ -18,14 +18,21 @@ import type {
 } from "../src/index.ts";
 import type {
   AllColumns,
+  AlterCollation,
+  AlterDomain,
   AlterExtensionUpdate,
   AlterIndexStatement,
   AlterSequence,
   AlterTable,
   AlterTableMoveAll,
   AlterTypeAddValue,
+  AlterTypeAttributes,
+  AlterTypeOwner,
   AlterTypeRename,
+  AlterTypeRenameAttribute,
   AlterTypeRenameValue,
+  AlterTypeSet,
+  AlterTypeSetSchema,
   Begin,
   ColumnConstraint,
   ColumnDefinition,
@@ -33,12 +40,18 @@ import type {
   CommentOn,
   Commit,
   CompoundSelect,
+  CreateBaseType,
+  CreateCollationStatement,
+  CreateCompositeType,
+  CreateDomain,
   CreateEnumType,
   CreateExtension,
   CreateFunction,
   CreateIndex,
+  CreateRangeType,
   CreateSchema,
   CreateSequence,
+  CreateShellType,
   CreateTable,
   CreateTableAs,
   CreateTemporaryTable,
@@ -50,6 +63,8 @@ import type {
   DeclareExternalType,
   Delete,
   DerivedTable,
+  DropCollation,
+  DropDomain,
   DropExtension,
   DropFunction,
   DropIndex,
@@ -65,11 +80,13 @@ import type {
   FromList,
   Insert,
   Join,
+  JsonTable,
   LockTable,
   Merge,
   PostgresqlColumnConstraintMembers,
   PostgresqlStatementMembers,
   PostgresqlTableConstraintMembers,
+  Prepare,
   Query,
   QueryBody,
   QueryStatement,
@@ -88,6 +105,7 @@ import type {
   Truncate,
   Update,
   ValuesBody,
+  XmlTable,
 } from "../src/index.ts";
 import type { DataTypeName } from "../src/model/data-type.ts";
 import type { columnTypeDomains } from "../src/semantic/column-type.ts";
@@ -125,12 +143,27 @@ assertType<
     | AlterTable
     | AlterTableMoveAll
     | AlterTypeAddValue
+    | AlterTypeAttributes
+    | AlterTypeOwner
     | AlterTypeRename
+    | AlterTypeRenameAttribute
     | AlterTypeRenameValue
+    | AlterTypeSet
+    | AlterTypeSetSchema
     | CommentOn
     | SequencePositionCopy
     | Merge
+    | AlterCollation
+    | AlterDomain
+    | CreateBaseType
+    | CreateCollationStatement
+    | CreateDomain
+    | DropCollation
+    | DropDomain
+    | CreateCompositeType
     | CreateEnumType
+    | CreateRangeType
+    | CreateShellType
     | CreateExtension
     | CreateFunction
     | CreateIndex
@@ -160,6 +193,7 @@ assertType<
     | Delete
     | Insert
     | LockTable
+    | Prepare
     | QueryStatement
     | Truncate
     | Update
@@ -174,7 +208,12 @@ assertType<Equal<typeof grammar.query, Codec<Query>>>();
 assertType<Equal<QueryBody, CompoundSelect | SelectCore | TableBody | ValuesBody>>();
 assertType<Equal<ResultColumn, AllColumns | ExpressionColumn>>();
 assertType<Equal<FromItem, FromList | TableExpression>>();
-assertType<Equal<TableExpression, DerivedTable | Join | TableFunction | TableReference>>();
+assertType<
+  Equal<
+    TableExpression,
+    DerivedTable | Join | JsonTable | TableFunction | TableReference | XmlTable
+  >
+>();
 
 // Tag dispatch is total: every constraint and statement tag has exactly one member.
 assertType<Equal<ColumnConstraint["_tag"], keyof PostgresqlColumnConstraintMembers>>();

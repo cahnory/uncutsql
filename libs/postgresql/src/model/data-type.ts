@@ -2,25 +2,34 @@ import { Data, Result } from "effect";
 
 import { isRecord } from "@uncutsql/core/utils";
 
-import { isBuiltinTypeName, isUserTypeName, typeNames } from "../codecs/type-name.ts";
+import type { CatalogRowType } from "../codecs/builtin-type-names.ts";
+import {
+  intervalFullPrecision,
+  intervalRanges,
+  isBuiltinTypeName,
+  isPseudoTypeName,
+  isUserTypeName,
+} from "../codecs/type-name.ts";
 import type { BuiltinTypeName, TypeName, TypeNameKey } from "../codecs/type-name.ts";
 import { extensionType } from "./extensions/catalog.ts";
 import { defaultNamespace } from "./identity.ts";
 
-/** The `format_type` names of ADR 0003 Decision 3. `float(p)` is normalized away. */
+/** The `format_type` names of ADR 0003 Decision 3 and ADR 0057 Decision 4. `float(p)` is normalized away. */
 export type DataTypeName = Exclude<TypeNameKey, "float">;
 
 /**
  * The canonical model value of a built-in column type: `{ name, modifiers?, dimensions? }`.
  * Modifiers are the ones `format_type` prints (`numeric(p)` becomes `[p, 0]`, bare `character`
- * becomes `[1]`), and `dimensions` is the array dimension count, without sizes. Absent fields are
- * omitted, so equal types give deeply equal values. A built-in type has no schema.
+ * becomes `[1]`), and `dimensions` is the array dimension count, without sizes. `interval` with
+ * fields has the modifiers `[range mask, precision]` (`intervalRanges`, `intervalFullPrecision`),
+ * and `interval(p)` has `[p]`. Absent fields are omitted, so equal types give deeply equal values.
+ * A built-in type has no schema. A system catalog row type (`pg_class`) is one too.
  */
 export type BuiltinDataType = {
   readonly dimensions?: number;
   readonly kind?: never;
   readonly modifiers?: readonly number[];
-  readonly name: DataTypeName;
+  readonly name: CatalogRowType | DataTypeName;
   readonly schema?: never;
 };
 
@@ -49,26 +58,90 @@ export type EnumDataType = {
   readonly schema: string;
 };
 
-export type DataType = BuiltinDataType | EnumDataType | ExtensionDataType;
+/**
+ * A reference to a composite type of the schema (ADR 0057 Decision 5), with its resolved schema, as
+ * `EnumDataType` refers to an enum. Its value domain is `anything`.
+ */
+export type CompositeDataType = {
+  readonly dimensions?: number;
+  readonly kind: "composite";
+  readonly modifiers?: never;
+  readonly name: string;
+  readonly schema: string;
+};
+
+/**
+ * A reference to a domain of the schema (ADR 0057 Decision 7), with its resolved schema. Typing goes
+ * through the domain's base type; the domain itself says what the column refuses.
+ */
+export type DomainDataType = {
+  readonly dimensions?: number;
+  readonly kind: "domain";
+  readonly modifiers?: never;
+  readonly name: string;
+  readonly schema: string;
+};
+
+export type DataType =
+  | BuiltinDataType
+  | CompositeDataType
+  | DomainDataType
+  | EnumDataType
+  | ExtensionDataType;
 
 export class DataTypeError extends Data.TaggedError("DataTypeError")<{
   readonly message: string;
+  /** The pseudo-type as `format_type` writes it, when the type is refused as a column type. */
+  readonly pseudo?: string;
 }> {}
+
+/**
+ * The message of a failed column type: PostgreSQL's for a pseudo-type (`column "c" has
+ * pseudo-type record`), else the failure prefixed with the column.
+ */
+export const columnTypeMessage = (column: string, failure: DataTypeError): string =>
+  failure.pseudo === undefined
+    ? `Column ${column}: ${failure.message}`
+    : `column ${JSON.stringify(column)} has pseudo-type ${failure.pseudo}`;
 
 /** Whether `type` refers to an enum. */
 export const isEnumDataType = (type: object): type is EnumDataType =>
   (type as { readonly kind?: unknown }).kind === "enum";
+
+/** Whether `type` refers to a composite type. */
+export const isCompositeDataType = (type: object): type is CompositeDataType =>
+  (type as { readonly kind?: unknown }).kind === "composite";
+
+/** Whether `type` refers to a domain. */
+const isDomainDataType = (type: object): type is DomainDataType =>
+  (type as { readonly kind?: unknown }).kind === "domain";
+
+/** Whether `type` refers to a type of the schema: an enum, a composite type or a domain. */
+export const isUserDataType = (
+  type: object,
+): type is CompositeDataType | DomainDataType | EnumDataType =>
+  isEnumDataType(type) || isCompositeDataType(type) || isDomainDataType(type);
 
 /**
  * A type as messages write it: modifiers, then `[]` per dimension, with an extension type or an
  * enum qualified by its schema (`public.citext`). `separator` joins the modifiers.
  */
 export const dataTypeLabel = (type: DataType, separator = ", "): string =>
-  `${type.schema === undefined ? "" : `${type.schema}.`}${type.name}${
-    type.modifiers === undefined ? "" : `(${type.modifiers.join(separator)})`
-  }${"[]".repeat(type.dimensions ?? 0)}`;
+  type.name === "interval" && type.schema === undefined && type.modifiers?.length === 2
+    ? `${intervalLabel(type.modifiers)}${"[]".repeat(type.dimensions ?? 0)}`
+    : `${type.schema === undefined ? "" : `${type.schema}.`}${type.name}${
+        type.modifiers === undefined ? "" : `(${type.modifiers.join(separator)})`
+      }${"[]".repeat(type.dimensions ?? 0)}`;
+
+/** `interval day to second(3)`, as `format_type` writes an interval with fields. */
+const intervalLabel = ([mask, precision]: readonly number[]): string =>
+  `interval ${intervalRanges[mask!] ?? String(mask)}${
+    precision === intervalFullPrecision ? "" : `(${precision})`
+  }`;
 
 const maxLength = 10_485_760;
+/** `MaxAttrSize * BITS_PER_BYTE`: the longest bit string. */
+const maxBitLength = 83_886_080;
 
 const outOfRange = (message: string) => Result.fail(new DataTypeError({ message }));
 
@@ -97,8 +170,8 @@ const base = (
       if (!inRange(first, 1, 1000)) {
         return outOfRange(`NUMERIC precision ${first} must be between 1 and 1000`);
       }
-      if (second !== undefined && !inRange(second, 0, 1000)) {
-        return outOfRange(`NUMERIC scale ${second} must be between 0 and 1000`);
+      if (second !== undefined && !inRange(second, -1000, 1000)) {
+        return outOfRange(`NUMERIC scale ${second} must be between -1000 and 1000`);
       }
       return Result.succeed({
         modifiers: [first, second ?? 0],
@@ -115,11 +188,51 @@ const base = (
       }
       return Result.succeed({ modifiers: [length], name: type.name });
     }
+    case "bit":
+    case "bit varying": {
+      if (first === undefined) {
+        // `bit` alone is `bit(1)`; `bit varying` has no length limit.
+        return Result.succeed(
+          type.name === "bit" ? { modifiers: [1], name: "bit" } : { name: type.name },
+        );
+      }
+      const typename = type.name === "bit" ? "bit" : "varbit";
+      if (first < 1) {
+        return outOfRange(`length for type ${typename} must be at least 1`);
+      }
+      if (first > maxBitLength) {
+        return outOfRange(`length for type ${typename} cannot exceed ${maxBitLength}`);
+      }
+      return Result.succeed({ modifiers: [first], name: type.name });
+    }
+    case "interval":
+      if (second !== undefined) {
+        // `[range mask, precision]`: only a range that ends on seconds takes a precision.
+        const range = Object.hasOwn(intervalRanges, first!) ? intervalRanges[first!] : undefined;
+        if (
+          range === undefined ||
+          (second !== intervalFullPrecision &&
+            (!range.endsWith("second") || !inRange(second, 0, 6)))
+        ) {
+          return outOfRange(
+            range !== undefined && second !== intervalFullPrecision && range.endsWith("second")
+              ? "precision for type interval must be between 0 and 6"
+              : "invalid INTERVAL type modifier",
+          );
+        }
+        return Result.succeed({ modifiers: [first!, second], name: "interval" });
+      }
+      if (first === undefined) {
+        return Result.succeed({ name: type.name });
+      }
+      if (!inRange(first, 0, 6)) {
+        return outOfRange(`precision for type ${type.name} must be between 0 and 6`);
+      }
+      return Result.succeed({ modifiers: [first], name: type.name });
     case "time without time zone":
     case "time with time zone":
     case "timestamp without time zone":
     case "timestamp with time zone":
-    case "interval":
       if (first === undefined) {
         return Result.succeed({ name: type.name });
       }
@@ -190,7 +303,10 @@ export const fromDataType = (value: unknown): Result.Result<TypeName, DataTypeEr
         message: `unsupported column data type ${JSON.stringify(value)}`,
       }),
     );
-  if (isRecord(value) && value["kind"] === "enum") {
+  if (
+    isRecord(value) &&
+    (value["kind"] === "enum" || value["kind"] === "composite" || value["kind"] === "domain")
+  ) {
     const { dimensions, name, schema } = value;
     return Object.keys(value).every((key) =>
       ["dimensions", "kind", "name", "schema"].includes(key),
@@ -216,7 +332,7 @@ export const fromDataType = (value: unknown): Result.Result<TypeName, DataTypeEr
   const schema = value["schema"];
   if (
     schema === undefined
-      ? name === "float" || !(typeNames as readonly string[]).includes(name)
+      ? name === "float" || !isBuiltinTypeName({ name })
       : typeof schema !== "string" || schema === "" || extensionType(name) === undefined
   ) {
     return invalid();
@@ -226,7 +342,11 @@ export const fromDataType = (value: unknown): Result.Result<TypeName, DataTypeEr
     (modifiers !== undefined &&
       (!Array.isArray(modifiers) ||
         modifiers.length === 0 ||
-        !modifiers.every((item) => Number.isSafeInteger(item) && item >= 0))) ||
+        // The scale of `numeric` may be negative.
+        !modifiers.every(
+          (item, at) =>
+            Number.isSafeInteger(item) && (item >= 0 || (name === "numeric" && at === 1)),
+        ))) ||
     !isCount(dimensions)
   ) {
     return invalid();
@@ -241,21 +361,28 @@ export const fromDataType = (value: unknown): Result.Result<TypeName, DataTypeEr
 
 /**
  * Maps a type-name AST to its canonical model value, or fails when a modifier is out of range. A
- * user type name is an enum reference, whose declaration `toDatabaseSchema` checks. An enum
- * reference, as a cast in a model expression holds it, is its own value.
+ * user type name is an enum reference, or a composite one where replay resolved it so, whose
+ * declaration `toDatabaseSchema` checks. An enum or composite reference, as a cast in a model expression holds it, is its own value.
  */
 export const toDataType = (type: TypeName): Result.Result<DataType, DataTypeError> => {
-  if (isEnumDataType(type)) {
-    return Result.succeed(type);
-  }
   if (isUserTypeName(type)) {
     const count = type.dimensions?.length ?? 0;
     return Result.succeed({
-      kind: "enum",
+      kind: type.kind ?? "enum",
       name: type.name,
       schema: type.schema ?? defaultNamespace,
       ...(count === 0 ? {} : { dimensions: count }),
     });
+  }
+  if (isUserDataType(type)) {
+    return Result.succeed(type);
+  }
+  if (isPseudoTypeName(type)) {
+    // ADR 0057 Decision 4.2: a pseudo-type is a cast target and a signature type, not a column type.
+    // `format_type_be` quotes the reserved `any`. `_record` is a pseudo-type itself; the other pseudo
+    // arrays (`_cstring`) are base types whose element is the one refused.
+    const label = `${type.name === "any" ? '"any"' : type.name}${type.name === "record" ? "[]".repeat(type.dimensions?.length ?? 0) : ""}`;
+    return Result.fail(new DataTypeError({ message: `pseudo-type ${label}`, pseudo: label }));
   }
   return isBuiltinTypeName(type) && type.schema === undefined
     ? Result.map(base(type), ({ modifiers, name }) => ({

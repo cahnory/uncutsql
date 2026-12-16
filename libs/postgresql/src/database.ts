@@ -13,7 +13,9 @@ import {
 } from "@uncutsql/core";
 import type {
   Constraint,
+  DatabaseCollation,
   DatabaseColumn,
+  DatabaseDomain,
   DatabaseEnum,
   DatabaseExtension,
   DatabaseExternals,
@@ -24,6 +26,7 @@ import type {
   DatabaseSequence,
   DatabaseTable,
   DatabaseTrigger,
+  DatabaseType,
   DatabaseView,
   DataStatementUse,
   DiffDiagnostic,
@@ -33,7 +36,7 @@ import type {
   StatementFlow,
   TableIdentity,
 } from "@uncutsql/core";
-import { compareCodePoints, taggedNodes } from "@uncutsql/core/utils";
+import { compareCodePoints, isRecord, taggedNodes } from "@uncutsql/core/utils";
 
 import type { AlterIndexAction, AlterIndexStatement } from "./codecs/alter-index.ts";
 import type { AlterSequence } from "./codecs/alter-sequence.ts";
@@ -46,9 +49,21 @@ import type {
   AlterTableStatementAction,
 } from "./codecs/alter-table.ts";
 import type { CommentOn } from "./codecs/comment.ts";
+import type {
+  AlterCollation,
+  CreateCollation,
+  CreateCollationFrom,
+  DropCollation,
+} from "./codecs/create-collation.ts";
+import type { AlterDomain, CreateDomain, DropDomain } from "./codecs/create-domain.ts";
 import type { CreateExtension } from "./codecs/create-extension.ts";
 import type { AlterExtensionUpdate } from "./codecs/create-extension.ts";
-import type { CreateFunction } from "./codecs/create-function.ts";
+import { isColumnTypeReference } from "./codecs/create-function.ts";
+import type {
+  ColumnTypeReference,
+  CreateFunction,
+  FunctionType,
+} from "./codecs/create-function.ts";
 import type { CreateIndex, NamedCreateIndex } from "./codecs/create-index.ts";
 import type { CreateSchema } from "./codecs/create-schema.ts";
 import type { CreateSequence, SequenceOwnerName } from "./codecs/create-sequence.ts";
@@ -66,10 +81,13 @@ import type {
 } from "./codecs/create-table/types.ts";
 import type { CreateTrigger } from "./codecs/create-trigger.ts";
 import type {
+  AlterType,
   AlterTypeAddValue,
-  AlterTypeRename,
-  AlterTypeRenameValue,
+  CreateBaseType,
+  CreateCompositeType,
   CreateEnumType,
+  CreateRangeType,
+  CreateShellType,
 } from "./codecs/create-type.ts";
 import type { CreateView } from "./codecs/create-view.ts";
 import { assignedColumns } from "./codecs/data-statements.ts";
@@ -97,16 +115,23 @@ import { isCteWrite } from "./codecs/query/types.ts";
 import type { Query, WithClause } from "./codecs/query/types.ts";
 import type { Statement } from "./codecs/schema.ts";
 import { positionCopyQuery } from "./codecs/session-data.ts";
-import type { Insert, QueryStatement, SequencePositionCopy } from "./codecs/session-data.ts";
+import type {
+  Insert,
+  Prepare,
+  QueryStatement,
+  SequencePositionCopy,
+} from "./codecs/session-data.ts";
 import { serialSpelling, serialTypes } from "./codecs/type-name.ts";
 import type { TypeName } from "./codecs/type-name.ts";
 import { statementLocation } from "./documents.ts";
 import { grammar, schema } from "./grammar.ts";
 import { trivia } from "./lexer/trivia.ts";
+import { deferCalls } from "./migration/domain-changes.ts";
 import {
   derivedIndexName,
   identitySequenceOf,
   identitySequences,
+  makeObjectName,
   namedConstraints,
   primaryKeyColumns,
   serialSequenceName,
@@ -121,6 +146,13 @@ import {
   resetRebuiltIndexes,
 } from "./model/alter-index.ts";
 import { applicationOrder, reachedTables } from "./model/alter-order.ts";
+import {
+  alterAttributes,
+  ownedEnum,
+  ownedType,
+  ownerKey,
+  renameAttribute,
+} from "./model/alter-types.ts";
 import {
   addedConstraintProblem,
   addKeyUsingIndex,
@@ -158,6 +190,24 @@ import {
   validateConstraint,
 } from "./model/alterations.ts";
 import type { ColumnAlteration, Refusal } from "./model/alterations.ts";
+import { alterBase, baseModel } from "./model/base-types.ts";
+import { callPlacementProblem } from "./model/call-placement.ts";
+import {
+  collatableProblem,
+  collateEntries,
+  collateExpressions,
+  collationIdentity,
+  collationLabel,
+  collationModel,
+  collationProblem,
+  collationStatements,
+  collationUsers,
+  movedCollation,
+  orderCollations,
+  ownedCollation,
+  resolveCollation,
+} from "./model/collations.ts";
+import type { CollationProblem, CollationReference, CollationScope } from "./model/collations.ts";
 import { definedEntries } from "./model/column-properties.ts";
 import { unresolvedNames } from "./model/column-uses.ts";
 import {
@@ -193,8 +243,21 @@ import {
   resolveDataStatement,
 } from "./model/data-resolution.ts";
 import type { DataFacts, DataStatement } from "./model/data-resolution.ts";
-import { toDataType } from "./model/data-type.ts";
+import { columnTypeMessage, fromDataType, isEnumDataType, toDataType } from "./model/data-type.ts";
 import type { DataType } from "./model/data-type.ts";
+import {
+  alteredDomain,
+  baseOf,
+  dependencyOrder,
+  domainChecks,
+  domainCollisions,
+  domainModel,
+  domainStatements,
+  notNullOf,
+  orderDomains,
+  referencedTypes,
+} from "./model/domains.ts";
+import type { DomainScope } from "./model/domains.ts";
 import {
   unknownEnumValues,
   visitDataEnumLiterals,
@@ -213,6 +276,7 @@ import {
   orderEnums,
   resolveUserTypes,
   shadowedTypeName,
+  spellingProblems,
 } from "./model/enums.ts";
 import type { EnumProblem } from "./model/enums.ts";
 import { excludeAsIndex, excludeProblems } from "./model/exclusions.ts";
@@ -236,14 +300,23 @@ import {
   externalTableModel,
   orderExternals,
 } from "./model/externals.ts";
-import { callName, qualifyBuiltinCalls, resolveCalls } from "./model/function-calls.ts";
+import {
+  callName,
+  mayBeComposite,
+  qualifyBuiltinCalls,
+  resolveCalls,
+} from "./model/function-calls.ts";
 import type { CallPosition, CallScope } from "./model/function-calls.ts";
 import {
+  argumentsOf,
   functionModel,
   functionSyntax,
+  lateFunctionKeys,
   orderFunctions,
   replacementRefusals,
+  undeclaredBodyColumns,
 } from "./model/functions.ts";
+import type { Properties } from "./model/functions.ts";
 import {
   defaultNamespace,
   maxNameBytes,
@@ -258,6 +331,7 @@ import {
   indexModel,
   indexParameterRefusal,
   methodViolations,
+  termColumn,
   undeclaredIndexColumns,
 } from "./model/indexes.ts";
 import type { ColumnTypes } from "./model/indexes.ts";
@@ -336,11 +410,14 @@ import {
 } from "./model/partitions.ts";
 import type { Sibling } from "./model/partitions.ts";
 import { cteQuery } from "./model/query-nodes.ts";
+import { analyseQuery, createTableInsert, selectIntoTable } from "./model/query-result-types.ts";
 import {
-  createTableInsert,
-  queryResultTypes,
-  selectIntoTable,
-} from "./model/query-result-types.ts";
+  multirangeIdentity,
+  rangeCollisions,
+  rangeConstructors,
+  rangeModel,
+  rangeOfMultirange,
+} from "./model/range-types.ts";
 import { seedExternals } from "./model/seeded-externals.ts";
 import {
   alteredSequenceModel,
@@ -358,6 +435,7 @@ import {
   alteredTableOptions,
   clusterOnOption,
   movedByAll,
+  ofTypeOption,
   partitionByOption,
   partitionOfOption,
   replicaIdentityOption,
@@ -388,8 +466,20 @@ import type { Temporaries } from "./model/temporary-tables.ts";
 import { stateStatements } from "./model/trigger-state-statements.ts";
 import { withTriggerState } from "./model/trigger-states.ts";
 import { orderTriggers, triggerModel, triggerStatements } from "./model/triggers.ts";
-import { dropType, renameType, renameValue } from "./model/type-changes.ts";
+import { dropTypes, relocateType, renameValue } from "./model/type-changes.ts";
 import type { TypeStructure } from "./model/type-changes.ts";
+import { lacksAssignment, typeLabel } from "./model/type-resolution.ts";
+import { ofProblem, ofTypeEntry, ofTypeOf, typedDefinition } from "./model/typed-tables.ts";
+import {
+  attributesOf,
+  compositeModel,
+  createTypeStatements,
+  orderTypes,
+  ownerOf,
+  shellModel,
+  typeCollisions,
+} from "./model/types.ts";
+import type { TypeAttribute } from "./model/types.ts";
 import {
   isMaterialized,
   queryRelations,
@@ -403,10 +493,33 @@ type Side = DiffDiagnostic["side"];
 /** The remedy for an object in a schema the files do not create (ADR 0024). */
 const externalHint = "declare objects that another tool owns with DECLARE EXTERNAL";
 
+/** The positions whose expressions are typed over their table (Decision 2.5). */
+const typedPositions: ReadonlySet<CallPosition> = new Set<CallPosition>([
+  "check",
+  "default",
+  "generated",
+  "index expression",
+  "index predicate",
+  "partition key",
+  "virtual",
+]);
+
 /** The sequence checks of the schema being read, which a table's expressions need. */
 interface TableHooks {
   /** The expression with its function calls resolved (ADR 0023 Decision 5). */
-  readonly calls: <T>(position: CallPosition, place: string, node: T, column?: string) => T;
+  readonly calls: <T>(
+    position: CallPosition,
+    place: string,
+    node: T,
+    column?: string,
+    /** The table the expression is typed over, when the position has columns in scope. */
+    over?: () => DatabaseTable | undefined,
+  ) => T;
+  /** What PostgreSQL refuses in `COLLATE` on a column of `type`: no such collation, or a type with none. */
+  readonly collation: (
+    reference: CollationReference,
+    type: DataType | null,
+  ) => CollationProblem | undefined;
   /** What the access method of an `EXCLUDE` refuses, with the codes of its diagnostics. */
   readonly excludeProblems: (
     item: ExcludeTableConstraint,
@@ -573,6 +686,23 @@ const tableModel = (
     const made = toDataType(column.type as TypeName);
     return Result.isSuccess(made) ? made.success : undefined;
   };
+  /** The table as far as its columns are typed, which its expressions are typed over. */
+  let defined: DatabaseTable | undefined;
+  const definedTable = (): DatabaseTable => {
+    defined ??= {
+      columns: declaredNames.flatMap((name) => {
+        const dataType = declaredTypes(name);
+        return dataType === undefined
+          ? []
+          : [{ constraints: [], dataType, key: name, name } as unknown as DatabaseColumn];
+      }),
+      constraints: [],
+      identity,
+      name: identity.name,
+      options: {},
+    };
+    return defined;
+  };
   const columns: DatabaseColumn[] = [];
   const constraints: Constraint[] = [];
   /** The table-level NOT NULL constraints: they join their column's own once all are known. */
@@ -604,6 +734,8 @@ const tableModel = (
                 "check",
                 `a CHECK constraint of ${label}`,
                 element.expression,
+                undefined,
+                definedTable,
               ),
             }
           : element._tag === "Exclude"
@@ -615,6 +747,8 @@ const tableModel = (
                     "index expression",
                     `an EXCLUDE constraint of ${label}`,
                     item.expression,
+                    undefined,
+                    definedTable,
                   ),
                 })),
                 ...(element.where === undefined
@@ -624,6 +758,8 @@ const tableModel = (
                         "index predicate",
                         `the predicate of an EXCLUDE constraint of ${label}`,
                         element.where,
+                        undefined,
+                        definedTable,
                       ),
                     }),
               }
@@ -679,11 +815,16 @@ const tableModel = (
           ? toDataType(element.type as TypeName)
           : Result.succeed<DataType>({ name: serialTypes[spelling] });
     if (Result.isFailure(dataType)) {
-      report(
-        "InvalidDataType",
-        `Column ${element.name}: ${dataType.failure.message}`,
-        element.name,
+      report("InvalidDataType", columnTypeMessage(element.name, dataType.failure), element.name);
+    }
+    if (parentColumn === undefined && element.collation !== undefined) {
+      const problem = hooks.collation(
+        element,
+        Result.isSuccess(dataType) ? dataType.success : null,
       );
+      if (problem !== undefined) {
+        report(problem.code, `Column ${element.name}: ${problem.message}`, element.name);
+      }
     }
     const defined = definedEntries(Result.isSuccess(dataType) ? dataType.success : null, element);
     if ("refusal" in defined) {
@@ -692,9 +833,7 @@ const tableModel = (
     const columnConstraints: Constraint[] = [
       ...(parentColumn !== undefined
         ? parentColumn.constraints.filter((item) => item.kind === collateKind)
-        : element.collation === undefined
-          ? []
-          : [{ kind: collateKind, properties: { collation: element.collation } }]),
+        : collateEntries(element)),
       ...("entries" in defined ? defined.entries : []),
       ...element.constraints.map((original) => {
         const constraint =
@@ -718,6 +857,7 @@ const tableModel = (
                   } of column ${element.name}`,
                   original.expression,
                   element.name,
+                  definedTable,
                 ),
               }
             : original;
@@ -1099,6 +1239,9 @@ const columnChangeTags: ReadonlySet<string> = new Set<ColumnChangeAction["_tag"]
   "SetStorage",
 ]);
 
+/** The table of parameters a `RETURN` body is typed against; no statement can name it. */
+const parametersIdentity: TableIdentity = { name: "parameters", schema: "pg_function_body" };
+
 const isColumnChange = (action: AlterTableStatementAction): action is ColumnChangeAction =>
   columnChangeTags.has(action._tag);
 
@@ -1325,6 +1468,21 @@ const visitDataLabels = (
 };
 
 /**
+ * The first positional parameter a statement holds where PostgreSQL gives it no value: everywhere
+ * but a SQL-standard function body and `PREPARE`.
+ */
+const strayParameter = (statement: Statement): number | undefined => {
+  if (statement._tag === "Prepare") {
+    return undefined;
+  }
+  const held =
+    statement._tag === "CreateFunction"
+      ? { ...statement, options: statement.options.filter((option) => option._tag !== "Return") }
+      : statement;
+  return taggedNodes(held, "ParameterReference")[0]?.["index"] as number | undefined;
+};
+
+/**
  * The refusal message when a data statement calls `set_config` on `search_path`, or on a setting
  * name that cannot be known statically (ADR 0053 Decision 4.3).
  */
@@ -1389,8 +1547,14 @@ const statementIdentity = (statement: Statement): TableIdentity => {
         : relationIdentity(statement.schema ?? temporarySchema, statement.name);
     case "DropSequence":
       return relationIdentity(statement.sequences[0]!.schema, statement.sequences[0]!.name);
+    case "DropType":
+      return relationIdentity(statement.types[0]!.schema, statement.types[0]!.name);
     case "DropFunction":
       return relationIdentity(statement.functions[0]!.schema, statement.functions[0]!.name);
+    case "DropCollation":
+      return relationIdentity(statement.collations[0]!.schema, statement.collations[0]!.name);
+    case "DropDomain":
+      return relationIdentity(statement.domains[0]!.schema, statement.domains[0]!.name);
     case "CreateIndex":
       // An unnamed index is reported on its table: its name is derived when it is replayed.
       return relationIdentity(
@@ -1403,6 +1567,8 @@ const statementIdentity = (statement: Statement): TableIdentity => {
     case "DeclareExternalExtension":
     case "DropExtension":
     case "DropSchema":
+    // A prepared statement is no relation; the statement it holds names its own objects.
+    case "Prepare":
       return { name: statement.name };
     default:
       return relationIdentity(statement.schema, statement.name);
@@ -1520,6 +1686,19 @@ const replay = (
           break;
       }
     }
+    // Collations, which resolve once declared (ADR 0057 Decision 8). `anyEncoding` holds the
+    // ones copied from `C` or `POSIX`, which have no encoding, as PostgreSQL's messages tell.
+    const collations = new Map<string, DatabaseCollation>();
+    const anyEncoding = new Set<string>();
+    const collationScope: CollationScope = { collations, schemas: namespaces };
+    /** What PostgreSQL refuses in `COLLATE` of a column or attribute of `type`. */
+    const collateProblem = (
+      reference: CollationReference,
+      type: DataType | null,
+    ): CollationProblem | undefined =>
+      reference.collation === undefined
+        ? undefined
+        : (collationProblem(reference, collationScope) ?? collatableProblem(type));
     const taken = (key: string) =>
       relations.has(key) ||
       indexes.has(key) ||
@@ -1527,6 +1706,15 @@ const replay = (
       sequences.has(key) ||
       identitySequenceOf(relations.values(), key)?.explicit === true;
     const scan = (identity: TableIdentity, place: string, node: unknown, column?: string) => {
+      for (const found of collateExpressions(node)) {
+        const problem = collationProblem(
+          { collation: found.collation, collationSchema: found.schema },
+          collationScope,
+        );
+        if (problem !== undefined) {
+          report(identity, problem.code, `${place}: ${problem.message}`, column);
+        }
+      }
       for (const name of sequenceFunctionCalls(node)) {
         report(
           identity,
@@ -1564,10 +1752,49 @@ const replay = (
       used: (extension) => uses.extension(extension),
     };
     const callScope: CallScope = {
+      compositeFields: (schema, name) => {
+        const found = types.get(tableKey(relationIdentity(schema, name)));
+        return found?.kind === "composite" ? attributesOf(found).length : undefined;
+      },
       declared: declaredFunctions,
-      earlier: () => [...functions.values(), ...externalFunctions],
+      earlier: () => [
+        ...functions.values(),
+        ...externalFunctions,
+        ...rangeConstructors(types.values()),
+      ],
       extensions: extensionScope,
+      fieldNamed: (name) =>
+        [...types.values()].some(
+          (type) =>
+            type.kind === "composite" && attributesOf(type).some((item) => item.name === name),
+        ) ||
+        [...relations.values()].some((table) =>
+          table.columns.some((column) => column.name === name),
+        ),
       used: (fn) => uses.function(fn),
+    };
+    /**
+     * The scope of a call in an expression over `tables`, whose own columns count as in scope; no
+     * table is a scope where the columns are not known.
+     */
+    const scopeOver = (tables: readonly DatabaseTable[]): CallScope => ({
+      ...callScope,
+      fieldNamed: (name, argument) =>
+        callScope.fieldNamed!(name, argument) && mayBeComposite(argument, tables),
+    });
+    /** The tables a view's query reads, none when one is not a table (a view, or not declared). */
+    const readTables = (query: unknown): readonly DatabaseTable[] => {
+      const found = queryRelations(query).map((relation) =>
+        relations.get(
+          tableKey(
+            relationIdentity(
+              relation.schema === "undefined" ? undefined : relation.schema,
+              relation.name,
+            ),
+          ),
+        ),
+      );
+      return found.every((table) => table !== undefined) ? (found as DatabaseTable[]) : [];
     };
     const excludeProblemsOf: TableHooks["excludeProblems"] = (item, columnTypes) => [
       ...excludeProblems(item, columnTypes).map((message) => ({
@@ -1590,10 +1817,53 @@ const replay = (
       place: string,
       node: T,
       column?: string,
+      over?: () => DatabaseTable | undefined,
     ): T => {
-      const resolved = resolveCalls(node, position, place, callScope);
+      const owner = over?.();
+      const resolved = resolveCalls(
+        node,
+        position,
+        place,
+        scopeOver(owner !== undefined ? [owner] : position === "view" ? readTables(node) : []),
+      );
       for (const problem of resolved.problems) {
         report(identity, problem.code, problem.message, column);
+      }
+      // The expression is typed by the helper, as a column of a query over the table it belongs
+      // to; the pre-filter skips the schema model for expressions with nothing to resolve.
+      if (
+        resolved.problems.length === 0 &&
+        typedPositions.has(position) &&
+        (["FunctionCall", "BinaryExpression", "UnaryExpression", "CastExpression"] as const).some(
+          (tag) => taggedNodes(resolved.node, tag).length > 0,
+        )
+      ) {
+        const table = position === "default" ? undefined : over?.();
+        const registered =
+          table === undefined ? undefined : relations.get(tableKey(table.identity));
+        const analysis = analysed(
+          {
+            _tag: "Query",
+            body: {
+              _tag: "SelectCore",
+              columns: [{ _tag: "ExpressionColumn", expression: resolved.node }],
+              distinct: false,
+              ...(table === undefined
+                ? {}
+                : {
+                    from: {
+                      _tag: "TableReference",
+                      schema: table.identity.schema!,
+                      table: table.identity.name,
+                    },
+                  }),
+            },
+          } as unknown as Query,
+          table === undefined || registered !== undefined ? undefined : table,
+        );
+        for (const found of analysis.problems) {
+          report(identity, found.code, `${place}: ${found.message}`, column);
+        }
       }
       return resolved.node;
     };
@@ -1885,7 +2155,197 @@ const replay = (
           `Function ${label} is in schema ${identity.schema}, which no earlier CREATE SCHEMA declares; ${externalHint}`,
         );
       }
-      const { function: fn, problems } = functionModel(statement);
+      /** The column a `%TYPE` reference names, as PostgreSQL resolves it where the function is created. */
+      const columnTypeOf = (reference: ColumnTypeReference): TypeName => {
+        const written =
+          reference.schema === undefined
+            ? reference.table
+            : `${reference.schema}.${reference.table}`;
+        const where = relationIdentity(reference.schema, reference.table);
+        const table = relations.get(tableKey(where));
+        const problem =
+          table !== undefined
+            ? undefined
+            : views.has(tableKey(where))
+              ? ([
+                  "InvalidDataType",
+                  `%TYPE of a column of the view ${JSON.stringify(written)} is not modelled; reference a table column`,
+                ] as const)
+              : ([
+                  "UndeclaredTable",
+                  `relation ${JSON.stringify(written)} does not exist`,
+                ] as const);
+        const column = table?.columns.find((item) => item.name === reference.column);
+        if (problem === undefined && column === undefined) {
+          report(
+            identity,
+            "UndeclaredColumn",
+            `Function ${label}: column ${JSON.stringify(reference.column)} of relation ${JSON.stringify(reference.table)} does not exist`,
+          );
+        } else if (problem !== undefined) {
+          report(identity, problem[0], `Function ${label}: ${problem[1]}`);
+        }
+        const model = column === undefined ? undefined : fromDataType(column.dataType);
+        if (model === undefined || Result.isFailure(model)) {
+          // The problem is reported above; the placeholder keeps the signature checks going.
+          return { name: "text" };
+        }
+        return model.success;
+      };
+      const withColumnTypes = <T extends ColumnTypeReference | FunctionType>(type: T) =>
+        isColumnTypeReference(type) ? columnTypeOf(type) : type;
+      // A SQL-standard body is resolved here, where PostgreSQL parses it (ADR 0057 Settled
+      // question 1): its calls, its relations and its parameter names.
+      const bodyPlace = `the body of function ${label}`;
+      const options = statement.options.map((option) =>
+        option._tag === "Return"
+          ? {
+              ...option,
+              expression: resolveQuery(
+                calls(identity, "function body", bodyPlace, option.expression),
+              ),
+            }
+          : option,
+      );
+      const resolved: CreateFunction = {
+        ...statement,
+        arguments: statement.arguments.map((argument) => ({
+          ...argument,
+          type: withColumnTypes(argument.type),
+        })),
+        options,
+        ...(statement.returns === undefined
+          ? {}
+          : {
+              returns:
+                statement.returns.kind === "table"
+                  ? {
+                      ...statement.returns,
+                      columns: statement.returns.columns.map((column) => ({
+                        ...column,
+                        type: withColumnTypes(column.type),
+                      })),
+                    }
+                  : { ...statement.returns, type: withColumnTypes(statement.returns.type) },
+            }),
+      };
+      let modelled = functionModel(resolved);
+      const body = options.find((option) => option._tag === "Return");
+      if (body !== undefined) {
+        const inputs = argumentsOf(modelled.function).filter(
+          (argument) => argument["mode"] !== "out" && typeof argument["name"] === "string",
+        );
+        for (const column of new Set(
+          undeclaredBodyColumns(
+            body.expression,
+            new Set(inputs.map((argument) => argument["name"] as string)),
+            statement.name,
+          ),
+        )) {
+          report(
+            identity,
+            "UndeclaredColumn",
+            `Function ${label}: column ${JSON.stringify(column)} does not exist in ${bodyPlace}`,
+          );
+        }
+        for (const relation of queryRelations(body.expression)) {
+          uses.relation(relation);
+          const key = tableKey(relation);
+          if (
+            !relations.has(key) &&
+            !views.has(key) &&
+            externalTable(structure, key) === undefined
+          ) {
+            report(
+              identity,
+              "UndeclaredTable",
+              `Function ${label}: relation ${JSON.stringify(`${relation.schema}.${relation.name}`)} in ${bodyPlace} does not exist`,
+            );
+          }
+        }
+        // The body is typed over the parameters as the columns of a table without rows; it is not
+        // checked against RETURNS here.
+        const parameters: DatabaseTable = {
+          columns: inputs.map((argument) => ({
+            constraints: [],
+            dataType: argument["type"] as SchemaValue,
+            key: argument["name"] as string,
+            name: argument["name"] as string,
+          })),
+          constraints: [],
+          identity: parametersIdentity,
+          name: parametersIdentity.name,
+          options: {},
+        };
+        // `$n` is the n-th input argument, named or not.
+        const positional = argumentsOf(modelled.function)
+          .filter((argument) => argument["mode"] !== "out")
+          .map((argument) =>
+            isRecord(argument["type"]) ? (argument["type"] as unknown as DataType) : undefined,
+          );
+        for (const index of new Set(
+          taggedNodes(body.expression, "ParameterReference").map((node) => node["index"] as number),
+        )) {
+          if (index < 1 || index > positional.length) {
+            report(
+              identity,
+              "IncompatibleChange",
+              `Function ${label}: there is no parameter $${index}`,
+            );
+          }
+        }
+        const analysis = analysed(
+          {
+            _tag: "Query",
+            body: {
+              _tag: "SelectCore",
+              columns: [{ _tag: "ExpressionColumn", expression: body.expression }],
+              distinct: false,
+              ...(inputs.length === 0
+                ? {}
+                : {
+                    from: {
+                      _tag: "TableReference",
+                      schema: parametersIdentity.schema!,
+                      table: parametersIdentity.name,
+                    },
+                  }),
+            },
+          },
+          parameters,
+          positional,
+        );
+        for (const found of analysis.problems) {
+          report(identity, found.code, `Function ${label}: ${found.message}`);
+        }
+        const typed = analysis.columns?.[0]?.type;
+        const { returns } = modelled.function.definition as { readonly returns?: unknown };
+        const declaredType =
+          isRecord(returns) && returns["setOf"] !== true ? returns["type"] : null;
+        if (
+          typed !== undefined &&
+          typed !== "untyped" &&
+          isRecord(declaredType) &&
+          typeof declaredType["name"] === "string" &&
+          !argumentsOf(modelled.function).some(
+            (argument) => argument["mode"] === "out" || argument["mode"] === "inout",
+          ) &&
+          lacksAssignment(typed, declaredType as unknown as DataType)
+        ) {
+          report(
+            identity,
+            "IncompatibleChange",
+            `Function ${label}: return type mismatch in function declared to return ${typeLabel(declaredType as unknown as DataType)}. Actual return type is ${typeLabel(typed)}.`,
+          );
+        }
+        if (typed !== undefined && typed !== "untyped") {
+          const { modifiers: _modifiers, ...bare } = typed as typeof typed & {
+            modifiers?: unknown;
+          };
+          modelled = functionModel(resolved, bare as unknown as Properties);
+        }
+      }
+      const { function: fn, problems } = modelled;
       for (const problem of problems) {
         report(identity, problem.code, `Function ${label}: ${problem.message}`);
       }
@@ -2005,7 +2465,7 @@ const replay = (
     const dropSchema = (statement: DropSchema) => {
       const { name } = statement;
       const refusal = dropNamespace(
-        { ...structure, extensions, externalEnums, externalExtensions, namespaces },
+        { ...structure, collations, extensions, externalEnums, externalExtensions, namespaces },
         name,
       );
       if (refusal !== undefined) {
@@ -2185,24 +2645,38 @@ const replay = (
       return found;
     };
     /** The result columns of a query over what the replay holds now, and the temporary tables. */
-    const resultTypes = (source: Query) => {
+    const analysed = (
+      source: Query,
+      parameters?: DatabaseTable,
+      positional?: readonly (DataType | undefined)[],
+    ) => {
       const schema = modelUserTypes<DatabaseSchema>(declaredSchema());
-      return queryResultTypes(source, {
-        ...schema,
-        externals: {
-          ...schema.externals,
+      return analyseQuery(
+        source,
+        {
+          ...schema,
+          externals: {
+            ...schema.externals,
+            tables: [
+              ...new Map(
+                [...externalTables, ...structure.externalTables].map((item) => [
+                  tableKey(item.identity),
+                  item,
+                ]),
+              ).values(),
+            ],
+          },
           tables: [
-            ...new Map(
-              [...externalTables, ...structure.externalTables].map((item) => [
-                tableKey(item.identity),
-                item,
-              ]),
-            ).values(),
+            ...schema.tables,
+            ...[...temporaries.values()].map(({ table }) => table),
+            ...(parameters === undefined ? [] : [parameters]),
           ],
         },
-        tables: [...schema.tables, ...[...temporaries.values()].map(({ table }) => table)],
-      });
+        positional,
+      );
     };
+    const resultTypes = (source: Query, parameters?: DatabaseTable) =>
+      analysed(source, parameters).columns;
     /** Whether a relation of the schema has the name: any relation, constraint index or identity sequence. */
     const relationNameTaken = (schema: string | undefined, name: string) => {
       const key = tableKey(relationIdentity(schema, name));
@@ -2340,28 +2814,84 @@ const replay = (
       identity: TableIdentity,
       like: Pick<TableHooks, "inheritedColumn" | "like" | "taken"> = {},
     ): TableHooks => ({
-      calls: (position, place, node, column) => calls(identity, position, place, node, column),
+      calls: (position, place, node, column, over) =>
+        calls(identity, position, place, node, column, over),
+      collation: collateProblem,
       excludeProblems: excludeProblemsOf,
       resolveDefault: (model, column) => resolveDefault(identity, model, column),
       scan: (place, node, column) => scan(identity, place, node, column),
       temporalKeyProblems: temporalKeyProblemsOf,
       ...like,
     });
-    /** A typed table needs a composite type, which is not modelled: the statement is refused whole. */
-    const refuseTypedTable = (
-      statement: CreateTable,
-      identity: { readonly name: string; readonly schema?: string },
-      label: string,
-    ) => {
-      if (statement.ofType === undefined) {
-        return false;
+    /**
+     * The composite type a typed table or `ALTER TABLE … OF` names, or none after reporting why
+     * PostgreSQL refuses it (`typenameType`, then `check_of_type`).
+     */
+    const ofCompositeType = (
+      identity: TableIdentity,
+      written: { readonly name: string; readonly schema?: string },
+      verb: string,
+    ):
+      | { readonly attributes: readonly TypeAttribute[]; readonly key: TableIdentity }
+      | undefined => {
+      const typeIdentity = relationIdentity(written.schema, written.name);
+      const typeKey = tableKey(typeIdentity);
+      const found = types.get(typeKey);
+      const name = JSON.stringify(typeIdentity.name);
+      if (found?.kind === "composite") {
+        return { attributes: attributesOf(found), key: typeIdentity };
       }
-      report(
-        identity,
-        NotModelledYet,
-        `CREATE TABLE ${label} OF ${statement.ofType.name}: typed tables are not modelled yet (composite types are a form of the types and expressions roadmap)`,
+      if (found !== undefined) {
+        report(identity, "UndeclaredType", `${verb}: type ${name} is only a shell`);
+      } else if (relations.has(typeKey) || views.has(typeKey)) {
+        // PostgreSQL 18 (checked natively): a relation's row type is no stand-alone composite type.
+        report(
+          identity,
+          "WrongObjectKind",
+          `${verb}: type ${typeIdentity.name} is the row type of another table`,
+        );
+      } else if (enums.has(typeKey) || enumTypes.external.has(typeKey)) {
+        report(
+          identity,
+          "WrongObjectKind",
+          `${verb}: type ${typeIdentity.name} is not a composite type`,
+        );
+      } else {
+        report(identity, "UndeclaredType", `${verb}: type ${name} does not exist`);
+      }
+      return undefined;
+    };
+    /**
+     * The statement of a typed table with its columns taken from the type, and the option that
+     * records the type; none after the report when the type is refused.
+     */
+    const typedTable = (
+      statement: CreateTable,
+      identity: TableIdentity,
+      label: string,
+    ):
+      | {
+          readonly option: Readonly<Record<string, SchemaValue>>;
+          readonly statement: CreateTable;
+        }
+      | undefined => {
+      if (statement.ofType === undefined) {
+        return { option: {}, statement };
+      }
+      const verb = `CREATE TABLE ${label}`;
+      const type = ofCompositeType(identity, statement.ofType, verb);
+      if (type === undefined) {
+        return undefined;
+      }
+      const { problems, statement: plain } = typedDefinition(
+        statement,
+        `table ${label}`,
+        type.attributes,
       );
-      return true;
+      for (const problem of problems) {
+        report(identity, problem.code, problem.message, problem.column);
+      }
+      return { option: ofTypeEntry(type.key), statement: plain };
     };
     /**
      * The options of a new table: its properties and, when it is partitioned, its key, after the
@@ -2396,7 +2926,14 @@ const replay = (
         return properties.options;
       }
       const key = partitionKeyModel(partitionBy, table, (expression) =>
-        calls(identity, "partition key", `the partition key of table ${label}`, expression),
+        calls(
+          identity,
+          "partition key",
+          `the partition key of table ${label}`,
+          expression,
+          undefined,
+          () => table,
+        ),
       );
       if ("problem" in key) {
         return refuse(key.problem.reason, key.problem.code, key.problem.column);
@@ -2511,11 +3048,13 @@ const replay = (
       table.options?.[partitionOfOption] === undefined
         ? {}
         : { [partitionOfOption]: table.options[partitionOfOption] };
-    const createTable = (statement: CreateTable) => {
-      const identity = relationIdentity(statement.schema, statement.name);
-      if (refuseTypedTable(statement, identity, `${identity.schema}.${identity.name}`)) {
+    const createTable = (written: CreateTable) => {
+      const identity = relationIdentity(written.schema, written.name);
+      const typed = typedTable(written, identity, `${identity.schema}.${identity.name}`);
+      if (typed === undefined) {
         return;
       }
+      const { statement } = typed;
       const { partitionOf } = statement;
       const parent =
         partitionOf === undefined
@@ -2584,7 +3123,7 @@ const replay = (
       if (options === undefined) {
         return;
       }
-      table = { ...table, options: { ...options, ...partitionOfEntry(table) } };
+      table = { ...table, options: { ...options, ...partitionOfEntry(table), ...typed.option } };
       if (statement.inherits !== undefined) {
         const verb = `CREATE TABLE ${identity.schema}.${identity.name}`;
         const parents = parentTables(identity, verb, statement.inherits);
@@ -2769,6 +3308,8 @@ const replay = (
             "index expression",
             `index ${identity.schema}.${identity.name}`,
             term.expression,
+            undefined,
+            () => relations.get(owner),
           ),
         })),
         ...(statement.where === undefined
@@ -2779,12 +3320,29 @@ const replay = (
                 "index predicate",
                 `the predicate of index ${identity.schema}.${identity.name}`,
                 statement.where,
+                undefined,
+                () => relations.get(owner),
               ),
             }),
       };
       const columns = relations.get(owner)!.columns ?? [];
       const columnTypes = (name: string) =>
         columns.find((column) => column.name === name)?.dataType as unknown as DataType | undefined;
+      for (const term of statement.terms) {
+        const column = termColumn(term.expression);
+        const problem = collateProblem(
+          term,
+          column === undefined ? null : (columnTypes(column) ?? null),
+        );
+        if (problem !== undefined) {
+          report(
+            identity,
+            problem.code,
+            `Index ${identity.schema}.${identity.name}: ${problem.message}`,
+            column,
+          );
+        }
+      }
       for (const violation of methodViolations(statement, columnTypes)) {
         report(
           identity,
@@ -2842,13 +3400,54 @@ const replay = (
         );
       }
       const key = tableKey(identity);
-      const view = viewModel(
-        {
-          ...statement,
-          query: calls(identity, "view", label, statement.query),
-        },
-        identity,
-      );
+      const reported = diagnostics.length;
+      const query = calls(identity, "view", label, statement.query);
+      // The columns are typed as `CREATE TABLE … AS` types them (ADR 0057 Decision 2.4).
+      const verb = `CREATE ${statement.materialized === true ? "MATERIALIZED VIEW" : "VIEW"} ${identity.schema}.${identity.name}`;
+      const analysis = analysed(query);
+      for (const found of analysis.problems) {
+        report(identity, found.code, `${verb} ${found.message}`);
+      }
+      if (analysis.problems.length > 0) {
+        return;
+      }
+      const listed = statement.columns ?? [];
+      // A view may read a relation that a later statement declares: its columns are not typed yet.
+      const readsKnown = (read: ReturnType<typeof queryRelations>, seen: Set<string>): boolean =>
+        read.every((relation) => {
+          const at = tableKey(relation);
+          const view = views.get(at);
+          if (view !== undefined) {
+            // A view that reads a missing relation has columns that are not typed.
+            return seen.has(at) || (seen.add(at), readsKnown(queryRelations(view.query), seen));
+          }
+          return (
+            relations.has(at) ||
+            externalTable(structure, at) !== undefined ||
+            temporaryOf(temporaries, relation.schema, relation.name) !== undefined
+          );
+        });
+      const known = readsKnown(queryRelations(resolveQuery(query)), new Set());
+      // What the statement already refuses is reported once, not again as an untyped column.
+      const refusals = resolveDataStatement(structure, temporaries, {
+        _tag: "QueryStatement",
+        query: qualified(query, temporaries),
+      }).refusals;
+      const untyped =
+        known && diagnostics.length === reported && refusals.length === 0
+          ? (analysis.columns?.findIndex((item) => item.type === "untyped") ?? -1)
+          : -1;
+      if (untyped >= 0) {
+        const name = analysis.columns![untyped]!.name;
+        report(
+          identity,
+          NotModelledYet,
+          `${verb} column ${name} has a type UncutSQL cannot infer (add a cast, such as ${name}::text); this is not supported yet`,
+          listed[untyped] ?? name,
+        );
+        return;
+      }
+      const view = viewModel({ ...statement, query }, identity);
       scan(identity, "a view", statement);
       queryRelations(view.query).forEach((relation) => uses.relation(relation));
       if (taken(key)) {
@@ -3112,7 +3711,9 @@ const replay = (
       }
       /** The expression with its calls resolved; it is checked as one in `position`. */
       const resolve = (position: CallPosition, place: string, expression: Expression) =>
-        calls(target, position, `${place} of column ${name}`, expression, name);
+        calls(target, position, `${place} of column ${name}`, expression, name, () =>
+          relations.get(key),
+        );
       let change: ColumnAlteration;
       switch (action._tag) {
         case "SetExpression": {
@@ -3131,8 +3732,14 @@ const replay = (
         case "AlterColumnType": {
           const dataType = toDataType(action.type);
           if (Result.isFailure(dataType)) {
-            report(target, "InvalidDataType", `Column ${name}: ${dataType.failure.message}`, name);
+            report(target, "InvalidDataType", columnTypeMessage(name, dataType.failure), name);
             return;
+          }
+          if (action.collation !== undefined) {
+            const problem = collateProblem(action, dataType.success);
+            if (problem !== undefined) {
+              report(target, problem.code, `Column ${name}: ${problem.message}`, name);
+            }
           }
           if (action.collation !== undefined && nameTooLong(action.collation)) {
             report(
@@ -3146,6 +3753,9 @@ const replay = (
             _tag: action._tag,
             dataType: dataType.success,
             ...(action.collation === undefined ? {} : { collation: action.collation }),
+            ...(action.collationSchema === undefined
+              ? {}
+              : { collationSchema: action.collationSchema }),
             ...(action.using === undefined
               ? {}
               : { using: resolve("default", "the USING expression", action.using) }),
@@ -3591,6 +4201,86 @@ const replay = (
       }
     };
     /** `ATTACH PARTITION` and `DETACH PARTITION` (ADR 0056 Decisions 5.2 and 5.6, checked natively). */
+    /**
+     * `ALTER TABLE … OF type` and `NOT OF` (ADR 0057 Decision 5.8): the table must match the type's
+     * attributes as `ATExecAddOf` checks, and `NOT OF` clears the link.
+     */
+    const typeAction = (
+      target: TableIdentity,
+      action: Extract<AlterTableStatementAction, { readonly _tag: "NotOf" | "Of" }>,
+      verb: string,
+    ) => {
+      const table = alteredTable(target, verb);
+      if (table === undefined) {
+        return;
+      }
+      const key = tableKey(target);
+      if (action._tag === "NotOf") {
+        if (ofTypeOf(table) === undefined) {
+          refused(target, verb, {
+            code: "WrongObjectKind",
+            reason: `${JSON.stringify(table.name)} is not a typed table`,
+          });
+          return;
+        }
+        const { [ofTypeOption]: _type, ...options } = table.options ?? {};
+        relations.set(key, { ...table, options });
+        return;
+      }
+      const type = ofCompositeType(target, action.type, verb);
+      if (type === undefined) {
+        return;
+      }
+      const problem = ofProblem(table, table.name, type.attributes);
+      if (problem !== undefined) {
+        refused(target, verb, {
+          code: problem.code,
+          reason: problem.message,
+          ...(problem.column === undefined ? {} : { column: problem.column }),
+        });
+        return;
+      }
+      relations.set(key, {
+        ...table,
+        options: { ...table.options, ...ofTypeEntry(type.key) },
+      });
+    };
+    /**
+     * What PostgreSQL refuses on a typed table: its columns are its type's, and it is not part of an
+     * inheritance tree (`ATPrepAddColumn` and its kin, all 42809). Reports the refusal and returns
+     * whether it did.
+     */
+    const refusedByTypedTable = (statement: AlterTable, action: AlterTableStatementAction) => {
+      const target = relationIdentity(statement.schema, statement.table);
+      if (ofTypeOf(relations.get(tableKey(target))) === undefined) {
+        return false;
+      }
+      const reason = ((): { readonly column?: string; readonly reason: string } | undefined => {
+        switch (action._tag) {
+          case "AddColumn":
+            return { column: action.column.name, reason: "cannot add column to typed table" };
+          case "DropColumn":
+            return { column: action.column, reason: "cannot drop column from typed table" };
+          case "AlterColumnType":
+            return { column: action.column, reason: "cannot alter column type of typed table" };
+          case "RenameColumn":
+            return { column: action.column, reason: "cannot rename column of typed table" };
+          case "Inherit":
+          case "NoInherit":
+            return { reason: "cannot change inheritance of typed table" };
+          default:
+            return undefined;
+        }
+      })();
+      if (reason === undefined) {
+        return false;
+      }
+      refused(target, `ALTER TABLE ${target.schema}.${target.name} ${actionText(action)}`, {
+        code: "WrongObjectKind",
+        ...reason,
+      });
+      return true;
+    };
     const partitionAction = (
       target: TableIdentity,
       action: Extract<
@@ -4299,6 +4989,10 @@ const replay = (
         partitionAction(target, action, verb);
         return;
       }
+      if (action._tag === "Of" || action._tag === "NotOf") {
+        typeAction(target, action, verb);
+        return;
+      }
       if (isPropertyAction(action)) {
         propertyAction(statement, action, verb);
         return;
@@ -4379,6 +5073,8 @@ const replay = (
                 "check",
                 `a CHECK constraint of table ${label}`,
                 action.constraint.expression,
+                undefined,
+                () => relations.get(key),
               ),
             }
           : action._tag === "AddConstraint" && action.constraint._tag === "Exclude"
@@ -4391,6 +5087,8 @@ const replay = (
                     "index expression",
                     `an EXCLUDE constraint of table ${label}`,
                     item.expression,
+                    undefined,
+                    () => relations.get(key),
                   ),
                 })),
                 ...(action.constraint.where === undefined
@@ -4401,6 +5099,8 @@ const replay = (
                         "index predicate",
                         `the predicate of an EXCLUDE constraint of table ${label}`,
                         action.constraint.where,
+                        undefined,
+                        () => relations.get(key),
                       ),
                     }),
               }
@@ -4560,19 +5260,6 @@ const replay = (
         );
         return;
       }
-      // Typed tables need composite types, which are not modelled: refused as a whole too.
-      const typed = statement.actions.find(
-        (action) => action._tag === "Of" || action._tag === "NotOf",
-      );
-      if (typed !== undefined) {
-        const target = relationIdentity(statement.schema, statement.table);
-        report(
-          target,
-          NotModelledYet,
-          `ALTER TABLE ${target.schema}.${target.name} ${actionText(typed)}: typed tables are not modelled yet (composite types are a form of the types and expressions roadmap)`,
-        );
-        return;
-      }
       if (refusedBeforeApplying(statement)) {
         return;
       }
@@ -4592,7 +5279,11 @@ const replay = (
         const mark = diagnostics.length;
         const known = new Set(failed);
         const pre = relations.get(key);
-        if (!refusedByPartitioning(statement, action) && !refusedByInheritance(statement, action)) {
+        if (
+          !refusedByTypedTable(statement, action) &&
+          !refusedByPartitioning(statement, action) &&
+          !refusedByInheritance(statement, action)
+        ) {
           alterAction(statement, action, before);
           if (diagnostics.slice(mark).every((item) => item.code === "NameTooLong")) {
             descend(statement, action, pre, before);
@@ -4752,8 +5443,12 @@ const replay = (
     };
     // Managed enums resolve once declared, external ones in any order (ADR 0028 Decision 3).
     const enums = new Map<string, DatabaseEnum>();
+    // Composite and shell types (ADR 0057 Decision 5), which share the type name space.
+    const types = new Map<string, DatabaseType>();
+    // Domains (ADR 0057 Decision 7), which share the type name space.
+    const domains = new Map<string, DatabaseDomain>();
     const externalEnums: DatabaseEnum[] = [];
-    const scope = enumScope(statements, enums);
+    const scope = enumScope(statements, enums, types, domains);
     const externalTypes = new Map(scope.external);
     const enumTypes = { ...scope, external: externalTypes };
     const reportEnum = ({ code, column, identity, message }: EnumProblem) =>
@@ -4782,43 +5477,415 @@ const replay = (
         );
         return;
       }
+      // An enum completes the shell type of its name, as PostgreSQL's TypeCreate does.
+      if (types.get(key)?.kind === "shell") {
+        types.delete(key);
+        // A comment on the shell is keyed by the type slot; the enum is keyed by its own slot.
+        const text = comments.get(slotOf("type", key));
+        if (text !== undefined) {
+          comments.delete(slotOf("type", key));
+          comments.set(slotOf("enum", key), text);
+        }
+        enums.set(key, item);
+        enumTypes.removed.delete(key);
+        return;
+      }
+      if (
+        types.has(key) ||
+        domains.has(key) ||
+        rangeOfMultirange(types.values(), key) !== undefined
+      ) {
+        report(
+          item.identity,
+          "DuplicateType",
+          `CREATE TYPE ${label}: type ${JSON.stringify(item.name)} already exists`,
+        );
+        return;
+      }
       enums.set(key, item);
       enumTypes.removed.delete(key);
     };
-    /** `DROP TYPE`, `ALTER TYPE … RENAME TO` and `RENAME VALUE`. */
-    const changeType = (statement: AlterTypeRename | AlterTypeRenameValue | DropType) => {
+    /** What holds the type name `key`, or none: a type, or the row type of a relation. */
+    const typeHolder = (key: string): string | undefined =>
+      enums.has(key) ||
+      types.has(key) ||
+      domains.has(key) ||
+      rangeOfMultirange(types.values(), key) !== undefined
+        ? "a type"
+        : relations.has(key)
+          ? "the row type of a table"
+          : views.has(key)
+            ? "the row type of a view"
+            : externalTables.some((table) => tableKey(table.identity) === key)
+              ? "the row type of an external table"
+              : undefined;
+    /** `CREATE TYPE name`, `CREATE TYPE name AS (…)` and `CREATE TYPE name AS RANGE (…)`. */
+    const createType = (
+      statement: CreateBaseType | CreateCompositeType | CreateRangeType | CreateShellType,
+    ) => {
+      const composite = statement._tag === "CreateCompositeType";
+      const range = statement._tag === "CreateRangeType";
+      const own = tableKey(relationIdentity(statement.schema, statement.name));
+      // A range type or a base type completes the shell type of its name.
+      const completes =
+        (range || statement._tag === "CreateBaseType") && types.get(own)?.kind === "shell";
+      const { problems, type: item } = composite
+        ? compositeModel(statement)
+        : statement._tag === "CreateBaseType"
+          ? (() => {
+              const found = baseModel(statement, {
+                functions: () => [...functions.values(), ...externalFunctions],
+                shell: completes,
+                used: (fn) => uses.function(fn),
+              });
+              return {
+                problems: found.problems.map((problem) => ({
+                  ...problem,
+                  identity: found.type.identity,
+                })),
+                type: found.type,
+              };
+            })()
+          : range
+            ? (() => {
+                const found = rangeModel(statement, {
+                  collationProblem: (reference) => collationProblem(reference, collationScope),
+                  functions: () => [...functions.values(), ...externalFunctions],
+                  shell: completes,
+                });
+                return {
+                  problems: found.problems.map((problem) => ({
+                    ...problem,
+                    identity: found.type.identity,
+                  })),
+                  type: found.type,
+                };
+              })()
+            : { problems: [], type: shellModel(statement) };
+      const { identity } = item;
+      // A name that is taken is reported alone, as PostgreSQL does before it looks for a shell.
+      (statement._tag === "CreateBaseType" && !completes && typeHolder(own) !== undefined
+        ? []
+        : problems
+      ).forEach(reportEnum);
+      for (const attribute of composite ? statement.attributes : []) {
+        const type = toDataType(attribute.type);
+        const problem = collateProblem(attribute, Result.isSuccess(type) ? type.success : null);
+        if (problem !== undefined) {
+          report(
+            identity,
+            problem.code,
+            `CREATE TYPE ${identity.schema}.${identity.name}: ${problem.message}`,
+            attribute.name,
+          );
+        }
+      }
+      spellingProblems(
+        identity,
+        [
+          statement.schema,
+          statement.name,
+          ...(composite ? statement.attributes.map((attribute) => attribute.name) : []),
+        ],
+        [],
+      ).forEach(reportEnum);
+      const shadowed = shadowedTypeName(statement);
+      if (shadowed !== undefined) {
+        reportEnum(shadowed);
+      }
+      const label = `${identity.schema}.${item.name}`;
+      if (!namespaces.has(identity.schema!)) {
+        report(
+          identity,
+          "UndeclaredNamespace",
+          `Type ${label} is in schema ${identity.schema}, which no earlier CREATE SCHEMA declares; ${externalHint}`,
+        );
+      }
+      const key = tableKey(identity);
+      // PostgreSQL's 42710: a type, or the row type of a relation, holds the name. A composite type
+      // is a relation itself (42P07) for a sequence or an index that exists already; a relation that
+      // comes after it is checked once every statement is read.
+      // A composite type completes the shell type of its name; a shell over a shell is a duplicate.
+      const completesShell = composite && types.get(key)?.kind === "shell";
+      const holder = completes || completesShell ? undefined : typeHolder(key);
+      const relation = composite && (sequences.has(key) || indexes.has(key));
+      if (holder !== undefined || relation) {
+        report(
+          identity,
+          "DuplicateType",
+          relation
+            ? `CREATE TYPE ${label}: relation ${JSON.stringify(item.name)} already exists`
+            : `CREATE TYPE ${label}: type ${JSON.stringify(item.name)} already exists${holder === "a type" ? "" : ` (the name is held by ${holder})`}`,
+        );
+        return;
+      }
+      // The multirange type takes a name of the type name space too.
+      if (range && item.kind === "range") {
+        const multirange = multirangeIdentity(item);
+        if (problems.some(({ code }) => code === "DuplicateType")) {
+          return;
+        }
+        if (typeHolder(tableKey(multirange)) !== undefined) {
+          report(
+            identity,
+            "DuplicateType",
+            `CREATE TYPE ${label}: type ${JSON.stringify(multirange.name)} already exists (it is the name of the multirange type of ${label})`,
+          );
+          return;
+        }
+      }
+      types.set(key, item);
+      enumTypes.removed.delete(key);
+    };
+    /** `DROP TYPE` of enums, composite and shell types, in a list. */
+    const dropTypeStatement = (statement: DropType) => {
+      const present: TableIdentity[] = [];
+      for (const item of statement.types) {
+        const identity = relationIdentity(item.schema, item.name);
+        const key = tableKey(identity);
+        if (types.has(key)) {
+          present.push(identity);
+          continue;
+        }
+        // A multirange type goes with its range type, never alone.
+        const owner = rangeOfMultirange(types.values(), key);
+        if (owner !== undefined) {
+          refused(identity, `DROP TYPE ${identity.schema}.${identity.name}`, {
+            code: "DependentObject",
+            reason: `type ${owner.identity.schema}.${owner.name} requires it`,
+          });
+          return;
+        }
+        // PostgreSQL's `DROP TYPE` of a relation's row type: the relation requires it.
+        const row = relations.has(key) ? "table" : views.has(key) ? "view" : undefined;
+        if (row !== undefined) {
+          refused(identity, `DROP TYPE ${identity.schema}.${identity.name}`, {
+            code: "DependentObject",
+            reason: `${row} ${identity.name} requires it`,
+          });
+          return;
+        }
+        const found = managedEnum(
+          identity,
+          `DROP TYPE ${identity.schema}.${identity.name}`,
+          "change its DECLARE EXTERNAL TYPE",
+          enumTypes,
+        );
+        if ("problem" in found) {
+          // `IF EXISTS` skips a type that does not exist, not one that another tool owns.
+          if (
+            statement.ifExists === true &&
+            found.problem.code === "UndeclaredType" &&
+            !enumTypes.external.has(key)
+          ) {
+            continue;
+          }
+          reportEnum(found.problem);
+          return;
+        }
+        present.push(identity);
+      }
+      const verb = `DROP TYPE ${present.map((item) => `${item.schema}.${item.name}`).join(", ")}`;
+      const refusal = dropTypes(structure, present, statement.cascade === true);
+      if (refusal !== undefined) {
+        refused(present[0]!, verb, refusal);
+        return;
+      }
+      for (const identity of present) {
+        enumTypes.removed.add(tableKey(identity));
+      }
+    };
+    /** `ALTER TYPE` in every form but `ADD VALUE`, and `DROP TYPE`. */
+    const changeType = (
+      statement: Exclude<AlterType, AlterTypeAddValue> | DropType,
+      before: number,
+    ) => {
+      if (statement._tag === "DropType") {
+        dropTypeStatement(statement);
+        return;
+      }
       const identity = relationIdentity(statement.schema, statement.name);
       const key = tableKey(identity);
       const name = `${identity.schema}.${identity.name}`;
-      const subject = `${statement._tag === "DropType" ? "DROP" : "ALTER"} TYPE ${name}`;
-      const found = managedEnum(identity, subject, "change its DECLARE EXTERNAL TYPE", enumTypes);
-      if ("problem" in found) {
-        reportEnum(found.problem);
-        return;
-      }
-      if (statement._tag === "AlterTypeRenameValue") {
-        const refusal = renameValue(structure, identity, statement.label, statement.target);
-        if (refusal !== undefined) {
-          const verb = `${subject} RENAME VALUE ${JSON.stringify(statement.label)} TO ${JSON.stringify(statement.target)}`;
-          refused(identity, verb, refusal);
+      const subject = `ALTER TYPE ${name}`;
+      const kind = enums.has(key) ? "enum" : types.get(key)?.kind;
+      const attributeAction =
+        statement._tag === "AlterTypeAttributes" || statement._tag === "AlterTypeRenameAttribute";
+      if (kind === undefined) {
+        const row = relations.has(key) ? "table" : views.has(key) ? "view" : undefined;
+        if (row !== undefined) {
+          if (statement._tag === "AlterTypeRenameAttribute" && row === "table") {
+            // `ALTER TYPE t RENAME ATTRIBUTE` renames the column of the table `t`.
+            alterTable(
+              {
+                _tag: "AlterTable",
+                actions: [
+                  { _tag: "RenameColumn", column: statement.attribute, target: statement.target },
+                ],
+                schema: statement.schema,
+                table: statement.name,
+              } as AlterTable,
+              before,
+            );
+            return;
+          }
+          report(
+            identity,
+            "WrongObjectKind",
+            attributeAction
+              ? `${subject}: ${JSON.stringify(identity.name)} is not a composite type`
+              : `${subject}: ${identity.name} is a ${row === "table" ? "table" : "view"}'s row type`,
+          );
+          return;
+        }
+        const found = managedEnum(identity, subject, "change its DECLARE EXTERNAL TYPE", enumTypes);
+        if ("problem" in found) {
+          reportEnum(found.problem);
         }
         return;
       }
-      const refusal =
-        statement._tag === "DropType"
-          ? dropType(structure, identity)
-          : renameType(structure, identity, statement.target);
-      if (refusal !== undefined) {
-        const verb =
-          statement._tag === "DropType" ? subject : `${subject} RENAME TO ${statement.target}`;
-        refused(identity, verb, refusal);
-        return;
-      }
-      enumTypes.removed.add(key);
-      if (statement._tag === "AlterTypeRename") {
-        enumTypes.removed.delete(tableKey({ ...identity, name: statement.target }));
+      const onlyShell = () =>
+        report(
+          identity,
+          "UndeclaredType",
+          `${subject}: type ${JSON.stringify(identity.name)} is only a shell`,
+        );
+      switch (statement._tag) {
+        case "AlterTypeOwner": {
+          if (kind === "enum") {
+            const found = managedEnum(
+              identity,
+              subject,
+              "change its DECLARE EXTERNAL TYPE",
+              enumTypes,
+            );
+            if ("problem" in found) {
+              reportEnum(found.problem);
+            } else {
+              enums.set(key, ownedEnum(found.enum, statement.role));
+            }
+            return;
+          }
+          types.set(key, ownedType(types.get(key)!, statement.role));
+          return;
+        }
+        case "AlterTypeRename":
+        case "AlterTypeSetSchema": {
+          if (kind === "shell") {
+            onlyShell();
+            return;
+          }
+          const renamed = statement._tag === "AlterTypeRename";
+          const to = relationIdentity(
+            renamed ? identity.schema : statement.target,
+            renamed ? statement.target : identity.name,
+          );
+          const verb = `${subject} ${renamed ? "RENAME TO" : "SET SCHEMA"} ${statement.target}`;
+          if (!renamed && !namespaces.has(to.schema!)) {
+            report(
+              identity,
+              "UndeclaredNamespace",
+              `${verb}: schema ${to.schema} is not declared by an earlier statement`,
+            );
+            return;
+          }
+          if (!renamed && tableKey(to) === key) {
+            return;
+          }
+          const refusal = relocateType(structure, identity, to);
+          if (refusal !== undefined) {
+            refused(identity, verb, refusal);
+            return;
+          }
+          enumTypes.removed.add(key);
+          enumTypes.removed.delete(tableKey(to));
+          return;
+        }
+        case "AlterTypeRenameValue": {
+          const found = managedEnum(
+            identity,
+            subject,
+            "change its DECLARE EXTERNAL TYPE",
+            enumTypes,
+          );
+          if ("problem" in found) {
+            reportEnum(found.problem);
+            return;
+          }
+          const refusal = renameValue(structure, identity, statement.label, statement.target);
+          if (refusal !== undefined) {
+            const verb = `${subject} RENAME VALUE ${JSON.stringify(statement.label)} TO ${JSON.stringify(statement.target)}`;
+            refused(identity, verb, refusal);
+          }
+          return;
+        }
+        case "AlterTypeSet": {
+          if (kind === "shell") {
+            onlyShell();
+            return;
+          }
+          const found = alterBase(
+            types.get(key) ?? { definition: {}, identity, kind: "shell", name: identity.name },
+            statement,
+            kind,
+            {
+              functions: () => [...functions.values(), ...externalFunctions],
+              used: (fn) => uses.function(fn),
+            },
+          );
+          if (found.problem !== undefined) {
+            report(identity, found.problem.code, found.problem.message);
+          } else if (found.type !== undefined) {
+            types.set(key, found.type);
+          }
+          return;
+        }
+        default: {
+          if (kind !== "composite") {
+            report(
+              identity,
+              "WrongObjectKind",
+              `${subject}: relation ${JSON.stringify(identity.name)} does not exist (${identity.name} is ${kind === "enum" ? "an enum" : kind === "shell" ? "a shell type" : kind === "range" ? "a range type" : "a base type"}, not a composite type)`,
+            );
+            return;
+          }
+          const saved = {
+            comments: new Map(comments),
+            functions: new Map(functions),
+            indexes: new Map(indexes),
+            relations: new Map(relations),
+            sequences: new Map(sequences),
+            tableIndexes: new Map([...tableIndexes].map(([item, list]) => [item, [...list]])),
+            triggers: new Map(triggers),
+            types: new Map(types),
+            views: new Map(views),
+          };
+          const refusal =
+            statement._tag === "AlterTypeRenameAttribute"
+              ? renameAttribute(
+                  structure,
+                  identity,
+                  statement.attribute,
+                  statement.target,
+                  statement.cascade === true,
+                )
+              : alterAttributes(structure, identity, statement.actions, { collateProblem });
+          if (refusal !== undefined) {
+            restoreMap(comments, saved.comments);
+            restoreMap(functions, saved.functions);
+            restoreMap(indexes, saved.indexes);
+            restoreMap(relations, saved.relations);
+            restoreMap(sequences, saved.sequences);
+            restoreMap(tableIndexes, saved.tableIndexes);
+            restoreMap(triggers, saved.triggers);
+            restoreMap(types, saved.types);
+            restoreMap(views, saved.views);
+            refused(identity, subject, refusal);
+          }
+        }
       }
     };
+    /** `ALTER TYPE … ADD VALUE`: an existing label with `IF NOT EXISTS` has no effect. */
     const alterType = (statement: AlterTypeAddValue) => {
       const { enum: item, problems } = addEnumValue(statement, enumTypes);
       problems.forEach(reportEnum);
@@ -4830,6 +5897,361 @@ const replay = (
       const { enum: item, problems } = enumModel(statement);
       problems.forEach(reportEnum);
       externalEnums.push(item);
+    };
+    /** `CREATE COLLATION` in every form (ADR 0057 Decision 8). */
+    const createCollation = (statement: CreateCollation | CreateCollationFrom) => {
+      const identity = collationIdentity(statement);
+      const label = `${identity.schema}.${identity.name}`;
+      const verb = `CREATE COLLATION ${statement.ifNotExists ? "IF NOT EXISTS " : ""}${label}`;
+      if (nameTooLong(identity.name)) {
+        report(
+          identity,
+          "NameTooLong",
+          `Name ${JSON.stringify(identity.name)} in collation ${label} is longer than ${maxNameBytes} bytes; PostgreSQL would truncate it`,
+        );
+      }
+      if (!namespaces.has(identity.schema!)) {
+        report(
+          identity,
+          "UndeclaredNamespace",
+          `Collation ${label} is in schema ${identity.schema}, which no earlier CREATE SCHEMA declares; ${externalHint}`,
+        );
+      }
+      const made = collationModel(statement, collationScope);
+      if ("problem" in made) {
+        report(identity, made.problem.code, `${verb}: ${made.problem.message}`);
+        return;
+      }
+      const { collation } = made;
+      // A copy of `C` or `POSIX` has no encoding, which the message of a duplicate tells.
+      const source =
+        statement._tag === "CreateCollationFrom"
+          ? resolveCollation(statement.from.name, statement.from.schema, collationScope)
+          : undefined;
+      const encoded =
+        collation.definition["provider"] === undefined &&
+        collation.definition["lcCollate"] !== undefined &&
+        !(
+          source !== undefined &&
+          (source.kind === "predefined" ||
+            (source.kind === "declared" && anyEncoding.has(tableKey(source.collation.identity))))
+        );
+      const key = tableKey(identity);
+      const existing = collations.get(key);
+      if (existing !== undefined) {
+        if (!statement.ifNotExists) {
+          report(
+            identity,
+            "DuplicateCollation",
+            `${verb}: collation ${JSON.stringify(identity.name)}${encoded ? ' for encoding "UTF8"' : ""} already exists`,
+          );
+        } else if (!schemaValueEqual(existing.definition, collation.definition)) {
+          // IF NOT EXISTS has no model meaning: a different definition would be silently skipped.
+          report(
+            identity,
+            "IgnoredIfNotExists",
+            `${verb} differs from the existing collation and would be skipped`,
+          );
+        }
+        return;
+      }
+      collations.set(key, collation);
+      if (!encoded && collation.definition["provider"] === undefined) {
+        anyEncoding.add(key);
+      }
+    };
+    /** The statements that use the collation `identity` (`DependentObject` when there are any). */
+    const collationDependents = (identity: TableIdentity, verb: string, cascade: boolean) => {
+      const users = collationUsers(identity, declaredSchema());
+      if (users.length > 0) {
+        report(
+          identity,
+          "DependentObject",
+          `${verb}: collation ${identity.schema}.${identity.name} is used by ${users.join(", ")}${cascade ? "; CASCADE would drop them, which is not modelled" : ""}`,
+        );
+      }
+      return users.length > 0;
+    };
+    const dropCollation = (statement: DropCollation) => {
+      const present: DatabaseCollation[] = [];
+      for (const item of statement.collations) {
+        const identity = collationIdentity(item);
+        const found = collations.get(tableKey(identity));
+        if (found !== undefined) {
+          present.push(found);
+        } else if (statement.ifExists !== true) {
+          report(
+            identity,
+            "UndeclaredCollation",
+            `DROP COLLATION ${identity.schema}.${identity.name}: collation ${JSON.stringify(collationLabel(item.schema, item.name))} for encoding "UTF8" does not exist, or no earlier CREATE COLLATION declares it`,
+          );
+          return;
+        }
+      }
+      const verb = `DROP COLLATION ${present.map(({ identity }) => `${identity.schema}.${identity.name}`).join(", ")}`;
+      if (
+        present.some(({ identity }) =>
+          collationDependents(identity, verb, statement.cascade === true),
+        )
+      ) {
+        return;
+      }
+      for (const { identity } of present) {
+        collations.delete(tableKey(identity));
+        anyEncoding.delete(tableKey(identity));
+      }
+    };
+    const alterCollation = (statement: AlterCollation) => {
+      const identity = collationIdentity(statement);
+      const key = tableKey(identity);
+      const label = `${identity.schema}.${identity.name}`;
+      const verb = `ALTER COLLATION ${label}`;
+      const found = collations.get(key);
+      if (found === undefined) {
+        report(
+          identity,
+          "UndeclaredCollation",
+          `${verb}: collation ${JSON.stringify(collationLabel(statement.schema, statement.name))} for encoding "UTF8" does not exist, or no earlier CREATE COLLATION declares it`,
+        );
+        return;
+      }
+      switch (statement._tag) {
+        case "AlterCollationRefreshVersion":
+          // The version is the server's: nothing in the model changes.
+          return;
+        case "AlterCollationOwner":
+          collations.set(key, ownedCollation(found, statement.role));
+          return;
+        case "AlterCollationRename":
+        case "AlterCollationSetSchema": {
+          const renamed = statement._tag === "AlterCollationRename";
+          const moved = relationIdentity(
+            renamed ? identity.schema : statement.target,
+            renamed ? statement.target : identity.name,
+          );
+          if (!renamed && !namespaces.has(moved.schema!)) {
+            report(
+              identity,
+              "UndeclaredNamespace",
+              `${verb} SET SCHEMA: schema ${moved.schema} is not declared by an earlier statement`,
+            );
+            return;
+          }
+          if (tableKey(moved) === key) {
+            return;
+          }
+          if (collations.has(tableKey(moved))) {
+            report(
+              identity,
+              "DuplicateCollation",
+              `${verb}: collation ${JSON.stringify(moved.name)}${anyEncoding.has(key) || found.definition["provider"] !== undefined ? "" : ' for encoding "UTF8"'} already exists in schema ${JSON.stringify(moved.schema)}`,
+            );
+            return;
+          }
+          if (
+            collationDependents(identity, `${verb} ${renamed ? "RENAME TO" : "SET SCHEMA"}`, false)
+          ) {
+            return;
+          }
+          collations.delete(key);
+          collations.set(tableKey(moved), movedCollation(found, moved));
+          if (anyEncoding.delete(key)) {
+            anyEncoding.add(tableKey(moved));
+          }
+          return;
+        }
+      }
+    };
+    /** The names of the constraints that other objects of `schema` hold, which a derived name avoids. */
+    const reservedConstraintNames = (schema: string): ReadonlySet<string> =>
+      new Set([
+        ...[...relations.values()]
+          .filter((table) => table.identity.schema === schema)
+          .flatMap((table) => tableConstraintNames(table).map((item) => item.name)),
+        ...[...domains.values()]
+          .filter((item) => item.identity.schema === schema)
+          .flatMap((item) => [
+            ...domainChecks(item).map((check) => check.name),
+            ...(notNullOf(item) === undefined ? [] : [notNullOf(item)!.name]),
+          ]),
+      ]);
+    const domainScope = (identity: TableIdentity, base: DataType | null): DomainScope => ({
+      calls: (position, place, node) => calls(identity, position, place, node),
+      collationProblem: (reference) => collateProblem(reference, base),
+      makeName: (name, label) => makeObjectName(name, undefined, label),
+      // The constraints of the domain itself are held by its definition; the others by the schema.
+      reserved: (schema) => {
+        const own = domains.get(tableKey(identity));
+        const held = new Set(reservedConstraintNames(schema));
+        for (const name of own === undefined
+          ? []
+          : [
+              ...domainChecks(own).map((check) => check.name),
+              ...(notNullOf(own) ? [notNullOf(own)!.name] : []),
+            ]) {
+          held.delete(name);
+        }
+        return held;
+      },
+      scan: (place, node) => scan(identity, place, node),
+    });
+    /** The domain a statement names, or none after reporting why PostgreSQL refuses it. */
+    const namedDomain = (
+      identity: TableIdentity,
+      verb: string,
+      ifExists = false,
+    ): DatabaseDomain | undefined => {
+      const key = tableKey(identity);
+      const found = domains.get(key);
+      if (found !== undefined) {
+        return found;
+      }
+      const holder = typeHolder(key);
+      if (holder !== undefined || enumTypes.external.has(key)) {
+        report(
+          identity,
+          "WrongObjectKind",
+          `${verb}: ${identity.schema === defaultNamespace ? identity.name : `${identity.schema}.${identity.name}`} is not a domain`,
+        );
+      } else if (!ifExists) {
+        report(
+          identity,
+          "UndeclaredType",
+          `${verb}: type ${JSON.stringify(identity.name)} does not exist, or no earlier CREATE DOMAIN declares it`,
+        );
+      }
+      return undefined;
+    };
+    const createDomain = (statement: CreateDomain) => {
+      const identity = relationIdentity(statement.schema, statement.name);
+      const key = tableKey(identity);
+      const label = `${identity.schema}.${identity.name}`;
+      const verb = `CREATE DOMAIN ${label}`;
+      if (!namespaces.has(identity.schema!)) {
+        report(
+          identity,
+          "UndeclaredNamespace",
+          `Domain ${label} is in schema ${identity.schema}, which no earlier CREATE SCHEMA declares; ${externalHint}`,
+        );
+      }
+      const base = toDataType(statement.type);
+      // A base type that no declaration gives is reported once, with the statement's types.
+      if (
+        Result.isSuccess(base) &&
+        isEnumDataType(base.success) &&
+        !enums.has(tableKey(base.success)) &&
+        !enumTypes.external.has(tableKey(base.success))
+      ) {
+        return;
+      }
+      if (typeHolder(key) !== undefined) {
+        report(
+          identity,
+          "DuplicateType",
+          `${verb}: type ${JSON.stringify(identity.name)} already exists`,
+        );
+        return;
+      }
+      const made = domainModel(
+        statement,
+        base,
+        domainScope(identity, Result.isSuccess(base) ? base.success : null),
+      );
+      if ("problem" in made) {
+        report(identity, made.problem.code, `${verb}: ${made.problem.message}`);
+        return;
+      }
+      domains.set(key, made.domain);
+      enumTypes.removed.delete(key);
+    };
+    /** `DROP DOMAIN` of a list, all or none (`DependentObject` when something uses one). */
+    const dropDomain = (statement: DropDomain) => {
+      const present: DatabaseDomain[] = [];
+      for (const item of statement.domains) {
+        const identity = relationIdentity(item.schema, item.name);
+        const found = namedDomain(
+          identity,
+          `DROP DOMAIN ${identity.schema}.${identity.name}`,
+          statement.ifExists === true,
+        );
+        if (found !== undefined) {
+          present.push(found);
+        } else if (statement.ifExists !== true) {
+          return;
+        } else if (typeHolder(tableKey(identity)) !== undefined) {
+          return;
+        }
+      }
+      const verb = `DROP DOMAIN ${present.map(({ identity }) => `${identity.schema}.${identity.name}`).join(", ")}`;
+      const refusal = dropTypes(
+        structure,
+        present.map(({ identity }) => identity),
+        statement.cascade === true,
+      );
+      if (refusal !== undefined) {
+        refused(present[0]!.identity, verb, refusal);
+        return;
+      }
+      for (const { identity } of present) {
+        domains.delete(tableKey(identity));
+        enumTypes.removed.add(tableKey(identity));
+      }
+    };
+    const alterDomain = (statement: AlterDomain) => {
+      const identity = relationIdentity(statement.schema, statement.name);
+      const key = tableKey(identity);
+      const verb = `ALTER DOMAIN ${identity.schema}.${identity.name}`;
+      const found = namedDomain(identity, verb);
+      if (found === undefined) {
+        return;
+      }
+      if (statement._tag === "AlterDomainRename" || statement._tag === "AlterDomainSetSchema") {
+        const renamed = statement._tag === "AlterDomainRename";
+        const to = relationIdentity(
+          renamed ? identity.schema : statement.target,
+          renamed ? statement.target : identity.name,
+        );
+        if (!renamed && !namespaces.has(to.schema!)) {
+          report(
+            identity,
+            "UndeclaredNamespace",
+            `${verb} SET SCHEMA: schema ${to.schema} is not declared by an earlier statement`,
+          );
+          return;
+        }
+        if (tableKey(to) === key) {
+          return;
+        }
+        if (typeHolder(tableKey(to)) !== undefined || enumTypes.external.has(tableKey(to))) {
+          report(
+            identity,
+            "DuplicateType",
+            renamed
+              ? `${verb} RENAME TO: type ${JSON.stringify(to.name)} already exists`
+              : `${verb} SET SCHEMA: type ${JSON.stringify(to.name)} already exists in schema ${JSON.stringify(to.schema)}`,
+          );
+          return;
+        }
+        const refusal = relocateType(structure, identity, to);
+        if (refusal !== undefined) {
+          refused(
+            identity,
+            `${verb} ${renamed ? "RENAME TO" : "SET SCHEMA"} ${statement.target}`,
+            refusal,
+          );
+          return;
+        }
+        enumTypes.removed.add(key);
+        enumTypes.removed.delete(tableKey(to));
+        return;
+      }
+      const base = baseOf(found);
+      const changed = alteredDomain(found, statement, domainScope(identity, base));
+      if ("problem" in changed) {
+        report(identity, changed.problem.code, `${verb}: ${changed.problem.message}`);
+        return;
+      }
+      domains.set(key, changed.domain);
     };
     // Comments fold into their objects once every statement is read, so that they take no part in
     // the comparisons of repeated declarations (ADR 0029 Decision 1).
@@ -4849,6 +6271,7 @@ const replay = (
       sequences,
       tables: relations,
       triggers,
+      types,
       views,
     });
     const commentOn = (statement: CommentOn) => {
@@ -4891,12 +6314,16 @@ const replay = (
     // Temporary tables are never part of the resulting structure (ADR 0036 Decision 4).
     const temporaries: Temporaries = new Map();
     const createTemporaryTable = (statement: CreateTemporaryTable) => {
-      const definition = statement.table;
-      const identity = relationIdentity(definition.schema ?? temporarySchema, definition.name);
-      const label = `${temporarySchema}.${definition.name}`;
-      if (refuseTypedTable(definition, identity, label)) {
+      const identity = relationIdentity(
+        statement.table.schema ?? temporarySchema,
+        statement.table.name,
+      );
+      const label = `${temporarySchema}.${statement.table.name}`;
+      const typed = typedTable(statement.table, identity, label);
+      if (typed === undefined) {
         return;
       }
+      const definition = typed.statement;
       if (identity.schema !== temporarySchema) {
         report(
           identity,
@@ -4979,7 +6406,7 @@ const replay = (
       const table: DatabaseTable = {
         ...named,
         ...(copied.length === 0 ? {} : { indexes: copied }),
-        options: { ...options, ...partitionOfEntry(named) },
+        options: { ...options, ...partitionOfEntry(named), ...typed.option },
       };
       if (foreignKeyReferences(table).length) {
         report(
@@ -5079,6 +6506,32 @@ const replay = (
       }
       dataFacts.push({ facts, position, statement: statements[position]! });
     };
+    /**
+     * `PREPARE` (ADR 0053 Decision 5): the names of the statement are checked as at its own run,
+     * and nothing else happens, so it has no structural effect and no data flow. `$n` is typed by
+     * the declared types and untyped past them.
+     */
+    const prepared = (statement: Prepare) => {
+      const identity = statementIdentity(statement);
+      const inner = statement.statement;
+      relate(inner);
+      const { refusals } = resolveDataStatement(structure, temporaries, inner, (relation) =>
+        uses.relation(relation),
+      );
+      for (const { identity: where, refusal, verb } of refusals) {
+        refused(where, verb, refusal);
+      }
+      if (inner._tag !== "QueryStatement") {
+        return;
+      }
+      const declared = (statement.types ?? []).map((type) => {
+        const found = toDataType(type as TypeName);
+        return Result.isSuccess(found) ? found.success : undefined;
+      });
+      for (const found of analysed(inner.query, undefined, declared).problems) {
+        report(identity, found.code, `PREPARE ${statement.name}: ${found.message}`);
+      }
+    };
     /** The identity position copy (ADR 0047 Decision 6 (j)): it reads, and changes no structure. */
     const copyPosition = (statement: SequencePositionCopy, position: number) => {
       const owners = new Map<string, TableIdentity>();
@@ -5121,6 +6574,9 @@ const replay = (
         return items === undefined ? table : { ...table, indexes: items };
       }),
       ...(enums.size ? { enums: [...enums.values()] } : {}),
+      ...(types.size ? { types: [...types.values()] } : {}),
+      ...(domains.size ? { domains: [...domains.values()] } : {}),
+      ...(collations.size ? { collations: [...collations.values()] } : {}),
       ...(sequences.size ? { sequences: [...sequences.values()] } : {}),
       ...(functions.size ? { functions: [...functions.values()] } : {}),
       ...(views.size ? { views: [...views.values()] } : {}),
@@ -5203,7 +6659,14 @@ const replay = (
       }
       // The query runs before the table exists: it is qualified before the table is registered.
       const source = qualified(query, temporaries);
-      const result = resultTypes(source);
+      const analysis = analysed(source);
+      for (const found of analysis.problems) {
+        report(identity, found.code, `${label} ${found.message}`);
+      }
+      if (analysis.problems.length > 0) {
+        return;
+      }
+      const result = analysis.columns;
       if (result === undefined) {
         report(
           identity,
@@ -5333,6 +6796,7 @@ const replay = (
       comments,
       declaredExternalFunctions: externalFunctions,
       declaredExternalTables: externalTables,
+      domains,
       enums,
       externalEnums: documentEnums,
       externalTables: documentTables,
@@ -5342,6 +6806,7 @@ const replay = (
       sequences,
       tableIndexes,
       triggers,
+      types,
       views,
     };
     const uses = externalUses(
@@ -5491,6 +6956,24 @@ const replay = (
       // `SELECT … INTO` is the structural `CREATE TABLE … AS` (ADR 0054 Decision 6).
       const statement = read._tag === "QueryStatement" ? (selectIntoTable(read) ?? read) : read;
       transactionRules(statement, position);
+      // `$n` has a value only in a SQL-standard function body and in PREPARE.
+      const stray = strayParameter(statement);
+      if (stray !== undefined) {
+        report(
+          statementIdentity(statement),
+          "IncompatibleChange",
+          `there is no parameter $${stray}`,
+        );
+        locate(before, position);
+        continue;
+      }
+      // Where PostgreSQL refuses an aggregate or a window call (ADR 0057 Decision 2).
+      const misplaced = callPlacementProblem(statement);
+      if (misplaced !== undefined) {
+        report(statementIdentity(statement), "IncompatibleChange", misplaced);
+        locate(before, position);
+        continue;
+      }
       const searchPath =
         statement._tag === "QueryStatement" ||
         statement._tag === "Insert" ||
@@ -5535,6 +7018,9 @@ const replay = (
         case "Truncate":
           data(statement, position);
           break;
+        case "Prepare":
+          prepared(statement);
+          break;
         case "SequencePositionCopy":
           copyPosition(statement, position);
           break;
@@ -5562,13 +7048,24 @@ const replay = (
         case "AlterTypeAddValue":
           alterType(statement);
           break;
+        case "AlterTypeAttributes":
+        case "AlterTypeOwner":
         case "AlterTypeRename":
+        case "AlterTypeRenameAttribute":
         case "AlterTypeRenameValue":
+        case "AlterTypeSet":
+        case "AlterTypeSetSchema":
         case "DropType":
-          changeType(statement);
+          changeType(statement, before);
           break;
         case "CreateEnumType":
           createEnumType(statement);
+          break;
+        case "CreateBaseType":
+        case "CreateCompositeType":
+        case "CreateRangeType":
+        case "CreateShellType":
+          createType(statement);
           break;
         case "DeclareExternalType":
           declareExternalType(statement);
@@ -5637,6 +7134,38 @@ const replay = (
         case "DeclareExternalTable":
           declareExternalTable(statement);
           break;
+        case "AlterCollationOwner":
+        case "AlterCollationRefreshVersion":
+        case "AlterCollationRename":
+        case "AlterCollationSetSchema":
+          alterCollation(statement);
+          break;
+        case "CreateCollation":
+        case "CreateCollationFrom":
+          createCollation(statement);
+          break;
+        case "CreateDomain":
+          createDomain(statement);
+          break;
+        case "AlterDomainAddConstraint":
+        case "AlterDomainDropConstraint":
+        case "AlterDomainDropDefault":
+        case "AlterDomainDropNotNull":
+        case "AlterDomainOwner":
+        case "AlterDomainRename":
+        case "AlterDomainRenameConstraint":
+        case "AlterDomainSetDefault":
+        case "AlterDomainSetNotNull":
+        case "AlterDomainSetSchema":
+        case "AlterDomainValidateConstraint":
+          alterDomain(statement);
+          break;
+        case "DropDomain":
+          dropDomain(statement);
+          break;
+        case "DropCollation":
+          dropCollation(statement);
+          break;
       }
       if (
         statement._tag === "CreateTable" ||
@@ -5646,6 +7175,11 @@ const replay = (
         const key = tableKey(statementIdentity(statement));
         if (!origin.has(key)) {
           origin.set(key, position);
+        }
+        // A relation with a row type completes a shell type of its name (PostgreSQL 18, checked
+        // natively): the row type is that type, so the shell is no object of its own.
+        if (types.get(key)?.kind === "shell" && (relations.has(key) || views.has(key))) {
+          types.delete(key);
         }
       }
       if (
@@ -5796,19 +7330,28 @@ const replay = (
         .filter((table) => !seed.isSeeded(table))
         .map((table) => tableKey(table.identity)),
     );
+    /** What holds the name of a row type among the tables, views and external tables. */
+    const rowTypeHolder = (key: string): string | undefined =>
+      relations.has(key)
+        ? "a table"
+        : views.has(key)
+          ? isMaterialized(views.get(key)!)
+            ? "a materialized view"
+            : "a view"
+          : external.has(key)
+            ? "an external table"
+            : undefined;
     enumCollisions(
       [...enums.values(), ...externalEnums.filter((item) => !seed.isSeeded(item))],
-      (key) =>
-        relations.has(key)
-          ? "a table"
-          : views.has(key)
-            ? isMaterialized(views.get(key)!)
-              ? "a materialized view"
-              : "a view"
-            : external.has(key)
-              ? "an external table"
-              : undefined,
+      rowTypeHolder,
       [...extensions, ...externalExtensions],
+    ).forEach(reportEnum);
+    rangeCollisions([...types.values()], rowTypeHolder).forEach(reportEnum);
+    domainCollisions([...domains.values()], (key) =>
+      sequences.has(key) ? "a sequence" : indexes.has(key) ? "an index" : rowTypeHolder(key),
+    ).forEach(reportEnum);
+    typeCollisions([...types.values()], (key) =>
+      sequences.has(key) ? "a sequence" : indexes.has(key) ? "an index" : rowTypeHolder(key),
     ).forEach(reportEnum);
     // Casts keep their type names while the statements are read; the model holds enum values.
     const declarations = declaredSchema();
@@ -5934,11 +7477,20 @@ const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => 
   // Extensions are written by requirement and name.
   const extensionsOf = (list: readonly DatabaseExtension[] | undefined) =>
     orderExtensions(list ?? []) as unknown as SchemaValue;
-  // Enums are written by key.
+  // Enums and types are written by key.
   const enumsOf = (database: DatabaseSchema) =>
     orderEnums(database.enums ?? []) as unknown as SchemaValue;
+  const typesOf = (database: DatabaseSchema) =>
+    orderTypes(database.types ?? []) as unknown as SchemaValue;
+  const collationsOf = (database: DatabaseSchema) =>
+    orderCollations(database.collations ?? []) as unknown as SchemaValue;
+  const domainsOf = (database: DatabaseSchema) =>
+    orderDomains(database.domains ?? []) as unknown as SchemaValue;
   return (
+    schemaValueEqual(domainsOf(model), domainsOf(restored)) &&
+    schemaValueEqual(collationsOf(model), collationsOf(restored)) &&
     schemaValueEqual(enumsOf(model), enumsOf(restored)) &&
+    schemaValueEqual(typesOf(model), typesOf(restored)) &&
     schemaValueEqual(
       externals.enums as unknown as SchemaValue,
       restoredExternals.enums as unknown as SchemaValue,
@@ -6056,7 +7608,99 @@ export const fromDatabaseSchema = (
     const schemaComment = ({ comment, name }: DatabaseNamespace) =>
       commentStatements(comment, () => ({ kind: "SCHEMA", name }));
     const extensions = yield* extensionStatements(model);
+    const collationList = yield* collationStatements(model, declared);
     const enums = yield* createEnumStatements(model, declared);
+    const domainsWritten = yield* domainStatements(
+      publicNames.size && Array.isArray(model.domains)
+        ? { ...model, domains: qualifyBuiltinCalls(model.domains, publicNames) }
+        : model,
+      declared,
+    );
+    // A domain's CHECK and DEFAULT that call a function follow it (ADR 0057 Decision 7.6).
+    const domainSplit = deferCalls(
+      domainsWritten,
+      orderedFunctions,
+      new Set(orderedFunctions.map(functionKey)),
+    );
+    const domainList = domainSplit.kept;
+    const typeStatements = yield* createTypeStatements(model, declared);
+    // A base type is completed after the external functions it names (Decision 5.6).
+    const firstLate = typeStatements.findIndex((statement) => statement._tag === "CreateBaseType");
+    const earlyTypes = firstLate < 0 ? typeStatements : typeStatements.slice(0, firstLate);
+    const lateTypes = firstLate < 0 ? [] : typeStatements.slice(firstLate);
+    const typeWithComment = (statement: (typeof typeStatements)[number]) => {
+      const type = model.types!.find(
+        (item) => item.name === statement.name && item.identity.schema === statement.schema,
+      )!;
+      // The shell of a base type is completed later; its owner and comment follow the completion.
+      const owner = ownerOf(type);
+      return [
+        statement,
+        ...(statement._tag === "CreateShellType" && type.kind === "base"
+          ? []
+          : [
+              ...(owner === undefined
+                ? []
+                : [
+                    {
+                      _tag: "AlterTypeOwner" as const,
+                      name: statement.name,
+                      role: owner,
+                      schema: statement.schema!,
+                    },
+                  ]),
+              ...commentStatements(type.comment, () => ({
+                kind: "TYPE",
+                name: statement.name,
+                schema: statement.schema!,
+              })),
+            ]),
+      ];
+    };
+    // Types and domains are created in dependency order. A domain that reads a base type, which is
+    // completed after the external functions, follows it.
+    const qualified = (item: { readonly name: string; readonly schema?: string }) =>
+      `${item.schema ?? defaultNamespace}.${item.name}`;
+    const domainGroups = new Map<string, (typeof domainList)[number][]>();
+    for (const statement of domainList) {
+      const key = qualified(statement);
+      domainGroups.set(key, [...(domainGroups.get(key) ?? []), statement]);
+    }
+    const lateTypeKeys = new Set(lateTypes.map(qualified));
+    const lateDomains = new Set<string>();
+    for (let changed = true; changed;) {
+      changed = false;
+      for (const [key, group] of domainGroups) {
+        if (
+          !lateDomains.has(key) &&
+          [...referencedTypes(group[0])].some(
+            (ref) => lateTypeKeys.has(ref) || lateDomains.has(ref),
+          )
+        ) {
+          lateDomains.add(key);
+          changed = true;
+        }
+      }
+    }
+    const domainOrder = (late: boolean) =>
+      [...domainGroups]
+        .filter(([key]) => lateDomains.has(key) === late)
+        .map(([key, items]) => ({ items, key, refs: referencedTypes(items[0]) }));
+    const earlyOrdered = dependencyOrder<(typeof earlyTypes)[number] | (typeof domainList)[number]>(
+      [
+        ...earlyTypes.map((statement) => ({
+          items: [statement],
+          key: qualified(statement),
+          refs: referencedTypes(statement),
+        })),
+        ...domainOrder(false),
+      ],
+    );
+    const lateOrdered = [...lateTypes, ...dependencyOrder(domainOrder(true))];
+    const typeOrDomain = (statement: (typeof earlyOrdered)[number]): readonly Statement[] =>
+      statement._tag === "CreateDomain" || statement._tag.startsWith("AlterDomain")
+        ? [statement]
+        : typeWithComment(statement as (typeof typeStatements)[number]);
     const externals = yield* externalStatements(model);
     const standalone = (model.sequences ?? []).filter(
       (item) => !serials.sequences.has(tableKey(item.identity)),
@@ -6073,14 +7717,20 @@ export const fromDatabaseSchema = (
         ];
       }),
     );
-    const functions = yield* Effect.forEach(
+    // A function whose body reads a relation follows the tables and views (`lateFunctionKeys`).
+    const lateKeys = lateFunctionKeys(orderedFunctions);
+    const writtenFunctions = yield* Effect.forEach(
       publicNames.size ? qualifyBuiltinCalls(orderedFunctions, publicNames) : orderedFunctions,
       (item) =>
-        Effect.map(functionSyntax(item, declared), (created) => [
-          created,
-          ...functionComments(item),
-        ]),
+        Effect.map(functionSyntax(item, declared), (created) => ({
+          late: lateKeys.has(functionKey(item)),
+          statements: [created, ...functionComments(item)],
+        })),
     );
+    const functions = writtenFunctions.filter((item) => !item.late).map((item) => item.statements);
+    const lateFunctions = writtenFunctions
+      .filter((item) => item.late)
+      .map((item) => item.statements);
     const tablesByKey = new Map(tables.map((table) => [tableKey(table.identity), table] as const));
     // How the indexes of partitioned tables are written (ADR 0056 Decision 6.6).
     const writings = yield* indexWritings(tables);
@@ -6185,22 +7835,48 @@ export const fromDatabaseSchema = (
             )
           : []),
       ]),
-      ...enums.flatMap((statement) => [
-        statement,
-        ...commentStatements(
-          model.enums!.find(
-            (item) => item.name === statement.name && item.identity.schema === statement.schema,
-          )!.comment,
-          () => ({ kind: "TYPE", name: statement.name, schema: statement.schema! }),
-        ),
-      ]),
+      ...collationList,
+      ...enums.flatMap((statement) => {
+        const item = model.enums!.find(
+          (candidate) =>
+            candidate.name === statement.name && candidate.identity.schema === statement.schema,
+        )!;
+        const owner = item.options?.[ownerKey];
+        return [
+          statement,
+          ...(typeof owner === "string"
+            ? [
+                {
+                  _tag: "AlterTypeOwner" as const,
+                  name: statement.name,
+                  role: owner,
+                  schema: statement.schema!,
+                },
+              ]
+            : []),
+          ...commentStatements(item.comment, () => ({
+            kind: "TYPE",
+            name: statement.name,
+            schema: statement.schema!,
+          })),
+        ];
+      }),
+      ...earlyOrdered.flatMap(typeOrDomain),
       ...externals,
+      ...lateOrdered.flatMap(typeOrDomain),
       ...sequences.flat(),
       ...functions.flat(),
+      ...domainSplit.deferred
+        .filter(({ calls }) => ![...calls].some((key) => lateKeys.has(key)))
+        .map(({ statement }) => statement),
       ...tableGroups.flat(),
       ...lateIndexes,
       ...owners,
       ...viewGroups.flat(),
+      ...lateFunctions.flat(),
+      ...domainSplit.deferred
+        .filter(({ calls }) => [...calls].some((key) => lateKeys.has(key)))
+        .map(({ statement }) => statement),
       ...triggers.flatMap((statement, at) => {
         const trigger = orderedTriggers[at]!;
         return [

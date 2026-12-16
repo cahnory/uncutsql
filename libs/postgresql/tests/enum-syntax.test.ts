@@ -102,16 +102,13 @@ test("multi-word built-in argument types are not a name and a user type", () => 
     "CHARACTER VARYING",
     "TIMESTAMP",
     "TIME WITH TIME ZONE",
+    "BIT VARYING",
   ]) {
     fixedPoint(`DECLARE EXTERNAL FUNCTION f(${type}) RETURNS VOID`);
   }
   fixedPoint(
     "DECLARE EXTERNAL FUNCTION f(timestamp without time zone) RETURNS VOID",
     "DECLARE EXTERNAL FUNCTION f(TIMESTAMP) RETURNS VOID",
-  );
-  assert.match(
-    String(failure("DECLARE EXTERNAL FUNCTION f(bit varying) RETURNS VOID")),
-    /type bit/,
   );
 });
 
@@ -123,52 +120,7 @@ test("a typed literal has no user type form", () => {
 
 /** Each rejected statement with the offset and the expected text of its failure. */
 const rejections: readonly (readonly [string, string, string])[] = [
-  [
-    "ALTER TYPE t SET SCHEMA s",
-    "SET SCHEMA",
-    "supported syntax (ALTER TYPE … SET SCHEMA is not supported yet)",
-  ],
-  [
-    "ALTER TYPE t ADD VALUE IF NOT EXISTS 'a'",
-    "IF",
-    "supported syntax (ALTER TYPE … ADD VALUE IF NOT EXISTS is not supported yet: a schema file declares each label once)",
-  ],
-  [
-    "ALTER TYPE public.t OWNER TO postgres",
-    "OWNER",
-    "supported syntax (ALTER TYPE … OWNER TO is not supported yet)",
-  ],
-  [
-    "ALTER TYPE t OWNER TO CURRENT_USER",
-    "OWNER",
-    "supported syntax (ALTER TYPE … OWNER TO is not supported yet)",
-  ],
-  [
-    "ALTER TYPE t ADD ATTRIBUTE a int",
-    "ADD",
-    "supported syntax (ALTER TYPE … ADD ATTRIBUTE is not supported yet)",
-  ],
   ["ALTER TYPE t DROP VALUE 'a'", "DROP", "ADD VALUE (PostgreSQL cannot drop an enum value)"],
-  [
-    "CREATE TYPE t AS (a int)",
-    "(",
-    "supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet)",
-  ],
-  [
-    "CREATE TYPE t AS RANGE (subtype = int4)",
-    "RANGE",
-    "supported syntax (a range type, CREATE TYPE … AS RANGE, is not supported yet)",
-  ],
-  [
-    "CREATE TYPE t (INPUT = f, OUTPUT = g)",
-    "(",
-    "supported syntax (a base type, CREATE TYPE … (INPUT = …), is not supported yet)",
-  ],
-  [
-    "CREATE TYPE t;",
-    ";",
-    "supported syntax (a shell type, CREATE TYPE name, is not supported yet)",
-  ],
   [
     "CREATE TYPE IF NOT EXISTS t AS ENUM ()",
     "IF",
@@ -191,13 +143,13 @@ const rejections: readonly (readonly [string, string, string])[] = [
     "t AS",
     "a schema-qualified name (an external type must be qualified)",
   ],
-  [
-    "DECLARE EXTERNAL TYPE s.t AS (a int)",
-    "(",
-    "supported syntax (a composite type, CREATE TYPE … AS (…), is not supported yet)",
-  ],
+  ["DECLARE EXTERNAL TYPE s.t AS (a int)", "(", "ENUM"],
   ["CREATE TABLE t (a status(3))", "(3)", "type name (user type names take no modifiers)"],
-  ["CREATE TABLE t (a inet)", "inet", "built-in type name (type inet is not supported yet)"],
+  [
+    "CREATE TABLE t (a pg_catalog.nothing)",
+    "pg_catalog",
+    "type name (type pg_catalog.nothing does not exist)",
+  ],
 ];
 
 test("rejected enum forms are named and located", () => {
@@ -208,5 +160,5 @@ test("rejected enum forms are named and located", () => {
       at === "DROP" || at === "OR" || at === "IF" ? sql.indexOf(at) : sql.lastIndexOf(at);
     assert.deepEqual([error.offset, error.expected], [offset, [expected]], sql);
   }
-  assert.match(String(failure("CREATE DOMAIN d AS text")), /other statements are not supported/);
+  assert.match(String(failure("CREATE ROLE d")), /other statements are not supported/);
 });
