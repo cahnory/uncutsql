@@ -132,9 +132,7 @@ Decided 2026-12-16 (planner): ADR 0061 Decisions 11.2 (`"_RETURN"` matches the v
 
 ### PGO-02 — Probe replay reuses the shared setup
 
-The syntax coverage measure replays each probe on a fresh `[setup, probe]` document, so a setup shared by hundreds of probes is replayed once per probe (about 1.3 s of the PostgreSQL run at the end of the types and expressions roadmap, which raised the `pnpm coverage:syntax` budget from 3 s to 4 s). This milestone comes first so that every later task's coverage check is faster (ADR 0061 Decision 16).
-
-Decided 2026-12-16 (planner): the helper is `replayProbesAfter` and relies on the optional `Dialect.replayAfter`, whose result is the combined replay's (ADR 0061 Decision 16); SQLite keeps the per-probe fallback.
+The syntax coverage measure replayed each probe on a fresh `[setup, probe]` document, so a shared setup was replayed once per probe; this milestone came first so every later coverage check runs faster (ADR 0061 Decision 16).
 
 - [x] Core: replay a setup once and each probe on top of the resulting state, as ADR 0061 Decision 16 states (a helper next to `replayProbe` in `libs/core`, exported; `replayProbe` keeps its result for a single probe). Amend ADR 0055 where it describes how the measure replays. Status: `replayProbesAfter` and `Dialect.replayAfter` are in `libs/core` with tests; the ADR 0055 amendment is in its Decision 2. PGO-02-3: PostgreSQL implements `replayAfter`, equal to the combined replay for every parsed catalog probe ([record](../../libs/postgresql/DEVELOPMENT.md#replay-after-a-setup-adr-0061-decision-16-pgo-02-3)).
 - [x] `apps/syntax-coverage`: group probes by setup text and use the helper, beyond the existing `replayFor` cache; dialects without a setup are unchanged. Done 2026-12-16: `replayFor` keys by setup text and one-document flag and replays through `replayProbesAfter`; PostgreSQL uses `replayAfter`, SQLite falls back per probe.
