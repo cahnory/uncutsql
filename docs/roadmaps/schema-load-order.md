@@ -85,7 +85,6 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] Add the ordering case of the speed budget to `scripts/bench/dialect-baseline.ts`.
 
 **Status:** ✅ Done (2026-12-16). `pnpm bench:dialects` prints the ordering case at N and 10·N tables; the 10·N / N ordering ratio is above the budget's 12× on both runs made, so the budget is open for SLO-05.
-
 **Acceptance:** the core and PostgreSQL tests pass; `pnpm bench:dialects` prints the ordering case; nothing reads the hook yet, so no CLI behavior changes.
 **Depends on:** SLO-01
 **Design:** ADR 0062 Decisions 2, 3.1, 3.2 and 4.
