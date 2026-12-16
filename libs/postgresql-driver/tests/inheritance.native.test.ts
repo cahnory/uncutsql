@@ -130,17 +130,36 @@ const inspected = (client: pg.Client) =>
   inTransaction(client, () => inspectDatabase(client, ["public"])).pipe(Effect.runPromise);
 
 // The baseline of a database with inheritance waits for `generate` (PGT-07-7); `extract` does not.
-native("extract writes a child in the part of the parent that loads last, and it replays", () =>
+native("extract writes each child in its own part, and it replays", () =>
   server.withDatabase(async (client) => {
     await client.query(family);
+    // `xa` inherits from `ya`, which inherits from `zp`; both sort before their parents.
+    await client.query("CREATE TABLE aa () INHERITS (xa)");
     const url = (await server.cluster()).url(client.database!);
     const result = await Effect.runPromise(extractOperation(url, { managedSchemas: ["public"] }));
-    assert.deepEqual(
-      result.parts.map(({ name }) => name),
-      ["public.wq", "public.zp"],
-    );
+    const paths = result.parts.map(({ path }) => path!.join("/"));
+    assert.deepEqual(paths.toSorted(), [
+      "6-tables/public/aa",
+      "6-tables/public/vm",
+      "6-tables/public/wq",
+      "6-tables/public/xa",
+      "6-tables/public/ya",
+      "6-tables/public/zp",
+    ]);
+    for (const [before, after] of [
+      ["zp", "ya"],
+      ["ya", "xa"],
+      ["xa", "aa"],
+      ["wq", "vm"],
+      ["zp", "vm"],
+    ] as const) {
+      assert.ok(
+        paths.indexOf(`6-tables/public/${before}`) < paths.indexOf(`6-tables/public/${after}`),
+        after,
+      );
+    }
     await server.withDatabase(async (replayed) => {
-      // Parts in name order, as the CLI loads them: every parent is declared before its child.
+      // The single file: the parts joined in `parts` order, which every directory reader computes.
       await replayed.query(result.parts.map(({ sql }) => sql).join("\n"));
       assert.deepEqual(await inspected(replayed), await inspected(client));
     });

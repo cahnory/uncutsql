@@ -1,0 +1,7 @@
+{
+  "dialect": "@uncutsql/postgresql",
+  "schema": "./schema",
+  "mappers": {
+    "application": { "plugin": "@uncutsql/typescript" }
+  }
+}

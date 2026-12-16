@@ -69,7 +69,10 @@ export interface ExtractResult {
   /** Informational lines printed after success. */
   readonly notes?: readonly string[];
   readonly omitted: readonly ExtractOmission[];
-  /** In load order: concatenated in this order, and sorted by path, the parts give the same order. */
+  /**
+   * In load order: the order `orderSchemaDocuments` gives the parts taken in path order; joined in
+   * this order they read as one document (ADR 0062 Decision 5.5).
+   */
   readonly parts: readonly ExtractedPart[];
 }
 

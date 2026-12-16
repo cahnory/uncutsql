@@ -189,7 +189,7 @@ native("test 6: a first apply of the extracted files passes the external check",
     assert.deepEqual(result.notes, ["Not extracted (not in managedSchemas): auth, extensions"]);
     assert.deepEqual(
       result.parts.map(({ path }) => path!.join("/")),
-      ["3-externals", "5-functions", "6-tables/public/profiles", "7-views"],
+      ["3-externals", "5-functions", "6-tables/public/profiles", "8-views"],
     );
     await server.withDatabase(async (target) => {
       await target.query(otherTool);

@@ -218,6 +218,19 @@ export const resolveUserTypes = <T>(
     }
     return { ...type, schema: target.schema! };
   };
+  const resolved = mapUserTypes(statement, check);
+  return { problems: [...found.values()], statement: resolved };
+};
+
+/**
+ * The walk over every `UserTypeName` of a statement, as `resolveUserTypes` and the schema
+ * dependencies of a document see them: `visit` gets each one with the column it sits in, if any,
+ * and its result takes its place.
+ */
+export const mapUserTypes = <T>(
+  statement: T,
+  visit: (type: UserTypeName, column: string | undefined) => UserTypeName,
+): T => {
   const walk = (value: unknown, column: string | undefined): unknown => {
     if (Array.isArray(value)) {
       return value.map((item) => walk(item, column));
@@ -226,15 +239,14 @@ export const resolveUserTypes = <T>(
       return value;
     }
     if (isUserTypeName(value)) {
-      return check(value, column);
+      return visit(value, column);
     }
     const { _tag: tag, name } = value;
     const owner =
       (tag === "ColumnDefinition" || tag === "Column") && typeof name === "string" ? name : column;
     return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, walk(item, owner)]));
   };
-  const resolved = walk(statement, undefined) as T;
-  return { problems: [...found.values()], statement: resolved };
+  return walk(statement, undefined) as T;
 };
 
 /**

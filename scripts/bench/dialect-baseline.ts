@@ -8,8 +8,9 @@ import { relative, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import { parseArgs } from "node:util";
 
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
 
+import { orderSchemaDocuments } from "../../libs/core/src/index.ts";
 import type { LanguageService } from "../../libs/core/src/language-service.ts";
 // libs/postgresql resolves the same `effect` copy as libs/sqlite.
 import { dialect as postgresql } from "../../libs/postgresql/src/index.ts";
@@ -170,44 +171,49 @@ const synthesizedPostgresqlStatements = (tables: number) => {
   return count;
 };
 
+/** The statements of table `t`, as `synthesizePostgresql` writes them. */
+const postgresqlTableParts = (t: number): string[] => {
+  const parts: string[] = [];
+  const name = postgresqlTable(t);
+  const columns = [
+    "  id integer PRIMARY KEY",
+    "  code text NOT NULL UNIQUE CHECK (length(code) BETWEEN 1 AND 32)",
+    "  status text NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'archived'))",
+    "  created_at timestamp with time zone NOT NULL DEFAULT CURRENT_TIMESTAMP",
+  ];
+  for (let c = 0; c < 3 + (t % 4); c++) {
+    const type = postgresqlColumnTypes[(t + c) % postgresqlColumnTypes.length]!;
+    columns.push(`  attr_${c} ${type}${c % 2 === 0 ? " NOT NULL" : " DEFAULT NULL"}`);
+  }
+  const constraints: string[] = [];
+  if (t > 0) {
+    columns.push(`  parent_id integer REFERENCES ${postgresqlTable(t - 1)} (id) ON DELETE CASCADE`);
+  }
+  if (t > 1) {
+    columns.push("  other_id integer", "  other_code text");
+    constraints.push(
+      `  CONSTRAINT fk_${t}_other FOREIGN KEY (other_id) REFERENCES ${postgresqlTable(Math.floor(t / 2))} (id) ON DELETE SET NULL`,
+      "  UNIQUE (other_id, other_code)",
+    );
+  }
+  parts.push(
+    `-- Table ${t}\nCREATE TABLE ${name} (\n${[...columns, ...constraints].join(",\n")}\n);`,
+    `CREATE ${t % 2 === 0 ? "UNIQUE " : ""}INDEX idx_${t}_code ON ${name} (code, created_at DESC);`,
+  );
+  if (postgresqlHasView(t)) {
+    parts.push(
+      `CREATE VIEW ${t % 2 === 0 ? "" : "app."}view_${t} (id, code, label) AS\n` +
+        `SELECT t.id, t.code, CASE WHEN t.status = 'active' THEN 'on' ELSE 'off' END\n` +
+        `FROM ${name} AS t\nWHERE t.code <> ''\nORDER BY t.code\nLIMIT 100;`,
+    );
+  }
+  return parts;
+};
+
 const synthesizePostgresql = (tables: number) => {
   const parts = ["CREATE SCHEMA app;"];
   for (let t = 0; t < tables; t++) {
-    const name = postgresqlTable(t);
-    const columns = [
-      "  id integer PRIMARY KEY",
-      "  code text NOT NULL UNIQUE CHECK (length(code) BETWEEN 1 AND 32)",
-      "  status text NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'archived'))",
-      "  created_at timestamp with time zone NOT NULL DEFAULT CURRENT_TIMESTAMP",
-    ];
-    for (let c = 0; c < 3 + (t % 4); c++) {
-      const type = postgresqlColumnTypes[(t + c) % postgresqlColumnTypes.length]!;
-      columns.push(`  attr_${c} ${type}${c % 2 === 0 ? " NOT NULL" : " DEFAULT NULL"}`);
-    }
-    const constraints: string[] = [];
-    if (t > 0) {
-      columns.push(
-        `  parent_id integer REFERENCES ${postgresqlTable(t - 1)} (id) ON DELETE CASCADE`,
-      );
-    }
-    if (t > 1) {
-      columns.push("  other_id integer", "  other_code text");
-      constraints.push(
-        `  CONSTRAINT fk_${t}_other FOREIGN KEY (other_id) REFERENCES ${postgresqlTable(Math.floor(t / 2))} (id) ON DELETE SET NULL`,
-        "  UNIQUE (other_id, other_code)",
-      );
-    }
-    parts.push(
-      `-- Table ${t}\nCREATE TABLE ${name} (\n${[...columns, ...constraints].join(",\n")}\n);`,
-      `CREATE ${t % 2 === 0 ? "UNIQUE " : ""}INDEX idx_${t}_code ON ${name} (code, created_at DESC);`,
-    );
-    if (postgresqlHasView(t)) {
-      parts.push(
-        `CREATE VIEW ${t % 2 === 0 ? "" : "app."}view_${t} (id, code, label) AS\n` +
-          `SELECT t.id, t.code, CASE WHEN t.status = 'active' THEN 'on' ELSE 'off' END\n` +
-          `FROM ${name} AS t\nWHERE t.code <> ''\nORDER BY t.code\nLIMIT 100;`,
-      );
-    }
+    parts.push(...postgresqlTableParts(t));
   }
   return parts.join("\n\n") + "\n";
 };
@@ -634,5 +640,109 @@ for (const { alone, dialect, site, synthetic } of completionRows) {
     `| ${dialect} | ${site.site} | ${site.expected} | ${alone.medianMs.toFixed(3)} | ${alone.p95Ms.toFixed(3)} | ` +
       `${synthetic.medianMs.toFixed(3)} | ${synthetic.p95Ms.toFixed(3)} | ` +
       `${(synthetic.medianMs / alone.medianMs).toFixed(2)} |`,
+  );
+}
+
+// Ordering (SLO-02, libs/postgresql/DEVELOPMENT.md): one document per synthetic PostgreSQL table, the
+// schema statement with the first one, then a chain `chain_k INHERITS chain_{k-1}` listed in reverse
+// order, so each child needs a later document.
+interface OrderingDocument {
+  name: string;
+  source: string;
+}
+
+const orderingDocuments = (tables: number): OrderingDocument[] => {
+  const documents: OrderingDocument[] = [];
+  for (let t = 0; t < tables; t++) {
+    const parts = postgresqlTableParts(t);
+    if (t === 0) {
+      parts.unshift("CREATE SCHEMA app;");
+    }
+    documents.push({ name: `table ${t}`, source: parts.join("\n\n") + "\n" });
+  }
+  const chain: OrderingDocument[] = [];
+  for (let k = 0; k <= tables; k++) {
+    const inherits = k === 0 ? "" : ` INHERITS (chain_${k - 1})`;
+    chain.push({
+      name: `chain_${k}`,
+      source: `CREATE TABLE chain_${k} (column_${k} integer)${inherits};\n`,
+    });
+  }
+  documents.push(...chain.reverse());
+  return documents;
+};
+
+interface OrderingCase {
+  documents: number;
+  ordering: Row;
+  parseSum: number;
+  tables: number;
+}
+
+const benchmarkOrdering = (tables: number): OrderingCase => {
+  const dependencies = postgresql.schemaDependencies;
+  if (dependencies === undefined) {
+    throw new Error("the PostgreSQL dialect must declare schemaDependencies");
+  }
+  const label = `postgresql: ordering (${tables} tables + ${tables} chain)`;
+  const sources = orderingDocuments(tables);
+  const statements = sources.map(({ source }) => postgresqlParse(source));
+  const bytes = sources.reduce((sum, { source }) => sum + Buffer.byteLength(source), 0);
+  const count = statements.reduce((sum, document) => sum + document.length, 0);
+
+  const sorted = orderSchemaDocuments(postgresql, statements);
+  if (Result.isFailure(sorted)) {
+    throw new Error(`${label}: ${sorted.failure.message}`);
+  }
+  const position = (name: string) =>
+    sorted.success.indexOf(sources.findIndex((document) => document.name === name));
+  for (let k = 1; k <= tables; k++) {
+    if (position(`chain_${k}`) <= position(`chain_${k - 1}`)) {
+      throw new Error(`${label}: chain_${k} must load after chain_${k - 1}`);
+    }
+  }
+
+  const ordering = measure(
+    demoIterations,
+    label,
+    "schemaDependencies + orderSchemaDocuments",
+    bytes,
+    count,
+    () => {
+      for (const document of statements) {
+        dependencies(document);
+      }
+      orderSchemaDocuments(postgresql, statements);
+    },
+  );
+  const parseSum = sources.reduce((sum, { name, source }, index) => {
+    const row = measure(
+      demoIterations,
+      label,
+      `parse ${name}`,
+      Buffer.byteLength(source),
+      statements[index]!.length,
+      () => postgresqlParse(source),
+    );
+    return sum + row.medianMs;
+  }, 0);
+  return { documents: sources.length, ordering, parseSum, tables };
+};
+
+const orderingCases = [postgresqlTableCount, postgresqlTableCount * 10].map(benchmarkOrdering);
+console.log(
+  `\n## Ordering\n\n\`schemaDependencies\` on every document plus \`orderSchemaDocuments\`, against the ` +
+    `\`parse\` medians of the same documents; the 10·N row is ten times the tables and the chain.\n`,
+);
+console.log(
+  "| Tables | Documents | Ordering median ms | Ordering p95 ms | Sum of parse medians ms | Ordering / parse % | Ordering vs N |",
+);
+console.log("| --- | ---: | ---: | ---: | ---: | ---: | ---: |");
+const orderingBase = orderingCases[0]!.ordering.medianMs;
+for (const { documents, ordering, parseSum, tables } of orderingCases) {
+  console.log(
+    `| ${tables} | ${documents} | ${ordering.medianMs.toFixed(3)} | ${ordering.p95Ms.toFixed(3)} | ` +
+      `${parseSum.toFixed(3)} | ${((ordering.medianMs / parseSum) * 100).toFixed(2)} | ` +
+      `${(ordering.medianMs / orderingBase).toFixed(2)} |`,
   );
 }

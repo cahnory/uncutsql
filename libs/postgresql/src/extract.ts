@@ -2,9 +2,9 @@
 // into the canonical model, and the model is written as the parts of the output layout.
 import { Effect, Result } from "effect";
 
-import { document, repeat } from "@uncutsql/codec";
-import type { Codec, EncodeError, ParseError } from "@uncutsql/codec";
-import { functionKey, tableKey } from "@uncutsql/core";
+import { document, EncodeError, repeat } from "@uncutsql/codec";
+import type { Codec, ParseError } from "@uncutsql/codec";
+import { functionKey, orderSchemaDocuments, tableKey } from "@uncutsql/core";
 import type {
   Constraint,
   DatabaseCollation,
@@ -37,7 +37,8 @@ import type { ExtensionScope } from "./model/extensions/types.ts";
 import { lateFunctionKeys } from "./model/functions.ts";
 import { defaultNamespace, relationIdentity } from "./model/identity.ts";
 import { indexModel } from "./model/indexes.ts";
-import { parentsOf } from "./model/inheritance.ts";
+import { indexWritings, writingKey } from "./model/partition-index-writing.ts";
+import type { IndexWriting } from "./model/partition-index-writing.ts";
 import { keyParents } from "./model/partition-indexes.ts";
 import { partitionKeyModel } from "./model/partitioning.ts";
 import { partitionLinkOf } from "./model/partitions.ts";
@@ -45,6 +46,7 @@ import { nextvalDefault, sequenceFunctionCalls } from "./model/sequences.ts";
 import { serialColumns } from "./model/serial.ts";
 import { parametersOption, partitionByOption, tablespaceOption } from "./model/table-options.ts";
 import { isMaterialized, resolveQuery } from "./model/views.ts";
+import { schemaDependencies } from "./schema-dependencies.ts";
 
 // ---------------------------------------------------------------------------
 // Definitions.
@@ -646,8 +648,9 @@ export interface SchemaPart {
 
 /**
  * The category files; their prefixes give the load order, with `6-tables` between `5-functions` and
- * `7-views`. `8-late-functions` holds the functions whose `RETURN` body reads a relation
- * (`lateFunctionKeys`), after the tables and views they read.
+ * `7-partition-indexes` and `8-views`: the layout table of ADR 0031 Decision 5 as ADR 0062 amends it.
+ * `9-late-functions` holds the functions whose `RETURN` body reads a relation (`lateFunctionKeys`),
+ * after the tables and views they read.
  */
 type Category =
   | "0-schemas"
@@ -657,8 +660,9 @@ type Category =
   | "3-externals"
   | "4-sequences"
   | "5-functions"
-  | "7-views"
-  | "8-late-functions";
+  | "7-partition-indexes"
+  | "8-views"
+  | "9-late-functions";
 
 const byPath = (left: readonly string[], right: readonly string[]): number => {
   const index = left.findIndex((segment, position) => segment !== right[position]);
@@ -675,6 +679,7 @@ const schemaDocument = document(schema, trivia);
 const assignment = (
   model: DatabaseSchema,
   statements: readonly Statement[],
+  writings: ReadonlyMap<string, IndexWriting>,
 ): ((statement: Statement) => readonly string[]) => {
   const key = (name: string, schemaName: string | undefined) =>
     tableKey(relationIdentity(schemaName, name));
@@ -684,45 +689,58 @@ const assignment = (
     name,
   ];
   const declared = new Map(model.tables.map((item) => [tableKey(item.identity), item]));
-  const homes = new Map<string, readonly string[]>();
-  /**
-   * The part of a table: its own, or for a table that inherits or is a partition the part of the
-   * parent that loads last, so that every parent is declared before its child (ADR 0031 Decision 5,
-   * ADR 0056 Decision 4.8).
-   */
-  const home = (name: string, schemaName: string | undefined): readonly string[] => {
-    const id = key(name, schemaName);
-    const known = homes.get(id);
-    if (known !== undefined) {
-      return known;
+  /** The table of a part: its own, whatever it inherits or is a partition of (ADR 0062 Decision 5.1). */
+  const table = own;
+  /** The root of the partition tree of a table, which names its `7-partition-indexes` part. */
+  const root = (name: string, schemaName: string | undefined): readonly string[] => {
+    const seen = new Set<string>();
+    let at = { name, schema: schemaName };
+    for (;;) {
+      const id = key(at.name, at.schema);
+      const parent = partitionLinkOf(declared.get(id))?.parent;
+      // A cycle is refused by replay; the guard keeps a malformed model from looping.
+      if (parent === undefined || seen.has(id)) {
+        return ["7-partition-indexes", at.schema ?? defaultNamespace, at.name];
+      }
+      seen.add(id);
+      at = { name: parent.name, schema: parent.schema };
     }
-    const item = declared.get(id);
-    const partitionParent = partitionLinkOf(item)?.parent;
-    const parents =
-      item === undefined
-        ? []
-        : [...parentsOf(item), ...(partitionParent === undefined ? [] : [partitionParent])];
-    // A cycle is refused by replay; the guard keeps a malformed model from looping.
-    homes.set(id, own(name, schemaName));
-    const [first, ...rest] = parents.map((parent) => home(parent.name, parent.schema));
-    const result =
-      first === undefined
-        ? own(name, schemaName)
-        : rest.reduce((last, next) => (byPath(next, last) > 0 ? next : last), first);
-    homes.set(id, result);
-    return result;
   };
-  const table = home;
+  /**
+   * The indexes that `indexWritings` writes after the partitions: `late` and `only` ones, and the
+   * ones it attaches. Their statements are in the part of the root of their tree (Decision 5.2).
+   */
+  const treeIndexes = new Set<string>();
+  const attached = new Map<string, readonly string[]>();
+  for (const item of model.tables) {
+    for (const index of item.indexes ?? []) {
+      const writing = writings.get(writingKey(item, index));
+      const id = key(index.name, item.identity.schema);
+      if (writing?.mode === "late" || writing?.mode === "only") {
+        treeIndexes.add(id);
+      }
+      if (writing?.attach !== undefined) {
+        attached.set(id, root(item.name, item.identity.schema));
+      }
+    }
+  }
   const views = new Set(
     statements.flatMap((item) => (item._tag === "CreateView" ? [key(item.name, item.schema)] : [])),
   );
   /** The part of a relation that is a table or a view. */
   const relation = (name: string, schemaName: string | undefined): readonly string[] =>
-    views.has(key(name, schemaName)) ? ["7-views"] : table(name, schemaName);
+    views.has(key(name, schemaName)) ? ["8-views"] : table(name, schemaName);
   const indexes = new Map(
     statements.flatMap((item) =>
       item._tag === "CreateIndex" && item.name !== undefined
-        ? [[key(item.name, item.schema), table(item.table, item.schema)] as const]
+        ? [
+            [
+              key(item.name, item.schema),
+              treeIndexes.has(key(item.name, item.schema))
+                ? root(item.table, item.schema)
+                : table(item.table, item.schema),
+            ] as const,
+          ]
         : [],
     ),
   );
@@ -759,7 +777,7 @@ const assignment = (
   const category = (name: Category): readonly string[] => [name];
   const functionCategory = (name: string, schemaName: string | undefined): readonly string[] =>
     lateFunctions.has(key(name, schemaName))
-      ? category("8-late-functions")
+      ? category("9-late-functions")
       : category("5-functions");
   return (statement) => {
     switch (statement._tag) {
@@ -837,6 +855,12 @@ const assignment = (
       case "CreateTable":
         return table(statement.name, statement.schema);
       case "CreateIndex":
+        return (
+          (statement.name === undefined
+            ? undefined
+            : indexes.get(key(statement.name, statement.schema))) ??
+          table(statement.table, statement.schema)
+        );
       case "AlterTable":
         return table(statement.table, statement.schema);
       case "DropTable":
@@ -857,14 +881,18 @@ const assignment = (
         return category("5-functions");
       case "CreateView":
       case "DropView":
-        return category("7-views");
+        return category("8-views");
       case "AlterIndex":
-      case "AlterIndexAttach":
       case "AlterIndexDependsOn":
       case "AlterIndexRename": {
         // Written after the index they name, in the part of its table.
         const named = key(statement.name, statement.schema);
         return indexes.get(named) ?? keyIndexes.get(named) ?? category("0-schemas");
+      }
+      case "AlterIndexAttach": {
+        // After the creation of the attached index, in the tree of its table.
+        const partition = key(statement.partition.name, statement.partition.schema);
+        return attached.get(partition) ?? category("0-schemas");
       }
       case "DropIndex":
         // With IF EXISTS, no listed index may be declared: the statement goes with the schemas.
@@ -895,7 +923,7 @@ const assignment = (
             return indexes.get(key(target.name, target.schema))!;
           case "VIEW":
           case "MATERIALIZED VIEW":
-            return category("7-views");
+            return category("8-views");
           case "COLUMN":
           case "CONSTRAINT":
           case "TRIGGER":
@@ -908,16 +936,19 @@ const assignment = (
 
 /**
  * The parts of a model in load order, without empty ones: `fromDatabaseSchema`'s statements by
- * the table of ADR 0031 Decision 5, each part formatted by the dialect. Table parts are in path
- * order, so the parts sorted by path load as the parts in order. Constraints stay inline, foreign
- * keys included (Decision 7).
+ * the table of ADR 0031 Decision 5 as ADR 0062 amends it, each part formatted by the dialect. The
+ * parts are sorted by path, then ordered by `orderSchemaDocuments` on what each part declares and
+ * needs, the order every directory reader computes (ADR 0062 Decision 5.3): joined in this order
+ * they read as one document. Parts that need each other in a loop cannot be written: the failure
+ * names them. Constraints stay inline, foreign keys included (Decision 7).
  */
 export const schemaParts = (
   model: DatabaseSchema,
 ): Effect.Effect<readonly SchemaPart[], EncodeError | SchemaDiffError> =>
   Effect.gen(function* () {
     const statements = yield* fromDatabaseSchema(model);
-    const partOf = assignment(model, statements);
+    const writings = yield* indexWritings(model.tables);
+    const partOf = assignment(model, statements, writings);
     const parts = new Map<string, { path: readonly string[]; statements: Statement[] }>();
     for (const statement of statements) {
       const path = partOf(statement);
@@ -926,7 +957,7 @@ export const schemaParts = (
       part.statements.push(statement);
       parts.set(id, part);
     }
-    return yield* Effect.forEach(
+    const encoded = yield* Effect.forEach(
       [...parts.values()].toSorted((left, right) => byPath(left.path, right.path)),
       ({ path, statements: items }) =>
         Effect.map(schemaDocument.encode(items), (sql) => ({
@@ -936,4 +967,30 @@ export const schemaParts = (
           sql,
         })),
     );
+    // The same documents a directory reader parses, so that both compute the same order.
+    const documents = yield* Effect.forEach(encoded, (part) =>
+      Effect.mapError(
+        schemaDocument.decode(part.sql),
+        (error) =>
+          new EncodeError({
+            message: `The part ${part.path.join("/")} does not read back: ${error.message}`,
+          }),
+      ),
+    );
+    const order = orderSchemaDocuments({ schemaDependencies }, documents);
+    if (Result.isFailure(order)) {
+      const name = (index: number) => encoded[index]!.path.join("/");
+      return yield* Effect.fail(
+        new EncodeError({
+          message: [
+            "The model cannot be written as parts: they need each other in a loop",
+            ...order.failure.steps.map(
+              (step) =>
+                `  ${name(step.document)} statement ${step.statement + 1} needs ${step.label}, declared in ${name(step.declaredBy)}`,
+            ),
+          ].join("\n"),
+        }),
+      );
+    }
+    return order.success.map((index) => encoded[index]!);
   });

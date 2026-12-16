@@ -585,7 +585,7 @@ test(
             "3-externals.uncut.sql",
             "6-tables/public/notes.uncut.sql",
             "6-tables/public/projects.uncut.sql",
-            "7-views.uncut.sql",
+            "8-views.uncut.sql",
           ]);
           const contents = () => files.map((file) => readFileSync(join(schema, file), "utf8"));
           const written = contents();

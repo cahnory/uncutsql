@@ -684,10 +684,17 @@ specifier gives `{ name, version, manifest }` from the nearest `package.json`
 above the resolved file whose `name` is the specifier's package (subpath
 dropped). Failure is a `PluginError`.
 
-Use `combineSchemaParts` with that dialect's parsed documents in discovery order,
-then `resolveConfiguredSchema` with the configured `managedSchemas`. Codegen uses
+Use `combineSchemaParts` with that dialect's parsed documents in discovery order
+(and their paths, which a load-order cycle message names), then `resolveConfiguredSchema` with the configured `managedSchemas`. Codegen uses
 the same steps. Use `loadMapper` with each profile's resolved plugin selection
 before calling `mapProfiles`.
+
+A schema directory loads in dependency order (ADR 0062): `orderSchemaParts(dialect, parts,
+paths?)` in `src/schema-input.ts` returns the permutation from core's `orderSchemaDocuments`, or
+fails with an `InputError` for `SchemaFileCycle`. `readSchemaDocuments` reorders parts and files
+together and `combineSchemaParts` orders before combining. Stdin and a single file are never
+reordered. Migrations (`replayDocuments`, `partFlows`) are never ordered, and `combineSchemas`
+stays the plain concatenation.
 
 **Breaking changes:** `loadLanguageService` is removed; `loadDialectModule` replaces it. The CLI
 re-exports core's `mapProfiles` and `generate` instead of keeping its own codegen internals.

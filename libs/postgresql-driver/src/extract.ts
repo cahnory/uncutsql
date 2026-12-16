@@ -234,7 +234,8 @@ const unnamedInherited = (model: DatabaseSchema): DatabaseSchema => ({
 
 /**
  * Checks that `parts` read back as `expected`, the inspected model without the omitted units,
- * whose definitions are presence only, and as `externals`.
+ * whose definitions are presence only, and as `externals`. `parts` are joined in their order, the
+ * load order that every directory reader computes (ADR 0062 Decision 5.4).
  */
 export const checkReadBack = (
   parts: readonly SchemaPart[],

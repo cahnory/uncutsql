@@ -14,6 +14,7 @@ import type { MigrationPlan, MigrationPlanError } from "./migration/plan.ts";
 import { typeChange } from "./migration/type-change.ts";
 import { defaultNamespace, namespaceModel } from "./model/identity.ts";
 import { normalizeSchema } from "./model/normal-form.ts";
+import { schemaDependencies } from "./schema-dependencies.ts";
 import { resolveSemanticSchema } from "./semantic/schema.ts";
 import { trivia } from "./tokens.ts";
 
@@ -48,6 +49,7 @@ export const dialect: Dialect<
   parse: schemaDocument.decode,
   replayAfter,
   resolveSemanticSchema,
+  schemaDependencies,
   supportsDropGuards: true,
   supportsExternals: true,
   supportsManagedSchemas: true,

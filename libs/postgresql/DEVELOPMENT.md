@@ -819,13 +819,35 @@ Puts deparsed texts, read under `search_path = pg_catalog`, into a canonical mod
 
 Runs `fromDatabaseSchema` and assigns each statement to the part of the Decision 5 table. Each
 part is `{ name, path, sql }`, formatted by `dialect.format`; empty parts are absent. Parts are in
-load order, table parts in code-point order of `path`. A table that inherits is in the part of the parent that loads last (recursively), after its parents. Constraints are inline, foreign keys
+load order: the parts sorted by `path` and ordered by `orderSchemaDocuments` (ADR 0062 Decision 5). Every table, child and partition has its own part; the `late` and `only` indexes of a partitioned table, their comments and their `ATTACH PARTITION` statements are in `7-partition-indexes/<schema>/<root>`, one part per partition tree. Constraints are inline, foreign keys
 included, so the files are declarations and PostgreSQL may not run them in file order. The model
 holds no `NOT NULL` constraint names, so PostgreSQL names those constraints itself.
 
 Tests: `tests/extract.test.ts`, and `tests/native/extract.ts` (registered by
 `tests/native.test.ts`), which round-trips every valid fixture. Records:
 [PGA-11-4](../../docs/postgresql-adoption.md#pga-11-4--definitions-and-parts).
+
+## Schema dependencies (ADR 0062 Decision 2, SLO-02-2)
+
+`src/schema-dependencies.ts` is the dialect's `schemaDependencies(document)`: one pass over the
+statements, giving what the document declares and needs for `orderSchemaDocuments`.
+
+- Keys: `relation` and `type` are `tableKey(relationIdentity(schema, name))` (an unqualified name
+  is in `public`, as replay resolves it); `schema` is the folded schema name. A `CREATE INDEX` is
+  in its table's schema. A temporary table, including `CREATE TEMP TABLE … AS`, declares nothing.
+- Labels of a need: `table s.n` (INHERITS, PARTITION OF, the ALTER TABLE subject, `INHERIT`,
+  `ATTACH PARTITION`), `relation s.n` (a `LIKE` source), `index s.n` (`ALTER INDEX … ATTACH
+  PARTITION`), `type s.n`, `schema n`. A non-`public` declaration needs its schema.
+- Type needs use `mapUserTypes` (`model/enums.ts`), the walk `resolveUserTypes` is built on, so
+  both see the same `UserTypeName` nodes. `OF type` and `ALTER TABLE … OF` are not user type
+  names and are read from their fields.
+- A `CREATE TYPE … AS RANGE` also declares the `type` key of its multirange type, because replay
+  finds a range by it (`rangeOfMultirange`); the name comes from `multirangeIdentity`.
+- A need on a key an earlier statement of the same document declares is left out.
+- Invariant 12 of the roadmap: a task that adds or changes a statement that declares or needs one
+  of these key kinds updates `schemaDependencies` in the same task.
+
+Tests: `tests/schema-dependencies.test.ts`.
 
 ## Extension catalog
 
@@ -3498,7 +3520,7 @@ ADR 0056 Decisions 4.3, 4.4 and 5.4, on the machinery of "Inheritance" (Reads, W
 
 ### Partitions: driver (PGT-08-9)
 
-`canonicalDatabaseSchema` reduces the terms of `postgresql:partitionBy` as index terms (`{ column }` or `{ expression: null }`), so a model that `inspect` reads compares with a replayed one. `restoreDefinitions` takes `partitionKeys` (`pg_get_partkeydef`) and puts the expressions back into the key; `schemaParts` places a partition in the part of its parent; the write-back compares the constraints of a partition without their order, and `extract` gives a key clone no name where it is the derived one. The rest is in `libs/postgresql-driver/DEVELOPMENT.md`, "Partitions".
+`canonicalDatabaseSchema` reduces the terms of `postgresql:partitionBy` as index terms (`{ column }` or `{ expression: null }`), so a model that `inspect` reads compares with a replayed one. `restoreDefinitions` takes `partitionKeys` (`pg_get_partkeydef`) and puts the expressions back into the key; `schemaParts` writes a partition in its own part; the write-back compares the constraints of a partition without their order, and `extract` gives a key clone no name where it is the derived one. The rest is in `libs/postgresql-driver/DEVELOPMENT.md`, "Partitions".
 
 **Breaking changes:** `ExtractDefinitions` gains `partitionKeys`; the canonical model reduces the partition key terms.
 
@@ -4202,3 +4224,62 @@ Tests: `tests/alter-sequence.test.ts`, `tests/sequences.test.ts`, `tests/sequenc
 **Breaking changes:** `AlterSequence` (`OWNED BY` alone) is `AlterSequenceOptions` with an `OwnedBy` option; `AlterSequenceOptions` gains `ifExists` and the options `Restart` and `OwnedBy`; `AlterSequenceOwner` and `SequenceRestart` are new; `AlterSequenceRename` gains `ifExists`; `DropSequence` encodes without `RESTRICT` and gains `ifExists`, `cascade`; `CreateSequence` gains `persistence`; `alterSequenceSyntax` returns `{ owner, statement }`; `dropSequences` takes `ifExists` and `cascade`.
 
 **Changed messages:** `ALTER SEQUENCE … RESTART`, `OWNER TO`, `IF EXISTS` and several actions are no longer "not supported yet"; `CREATE TEMP | UNLOGGED SEQUENCE` and `DROP SEQUENCE` without `RESTRICT` parse.
+
+## Ordering speed budget (schema load order roadmap, ADR 0062)
+
+Baseline of the [schema load order roadmap](../../docs/roadmaps/schema-load-order.md), from
+`pnpm bench:dialects` (default parameters), at SLO-01:
+
+- command: `pnpm bench:dialects --runs 30 --warmup 5 --tables 200 --synthetic-runs 3 --synthetic-warmup 0 --postgresql-tables 25`
+- commit: 05162f22 (SLO-01 base; only documentation changes after it)
+- node: v24.22.3
+- os: darwin 25.6.0 arm64
+- cpu: Apple M1 Pro (10 logical cores)
+
+| Measure (ms, median)                                      | Baseline |
+| --------------------------------------------------------- | -------- |
+| PostgreSQL synthetic (25 tables), parse                   | 67.752   |
+| PostgreSQL synthetic (25 tables), languageService.analyze | 101.071  |
+| PostgreSQL synthetic (25 tables), toDatabaseSchema        | 20.342   |
+| Sum of `parse` over the 33 fixtures                       | 64.800   |
+
+The fixtures are the 33 files of `tests/fixtures/schema/valid`, which stand for the demo files. The
+machine was not idle (load average 5 to 10 from other processes), so these numbers are higher than the
+earlier baselines (48 to 54 ms for the synthetic `parse`); a second run gave 79.588, 97.286, 19.578 and
+66.103 ms. Only a comparison of two commits in one session is meaningful.
+
+Budget: the ordering median (`schemaDependencies` on every document plus `orderSchemaDocuments`, a case
+SLO-02 adds to `scripts/bench/dialect-baseline.ts`) is at most 5% of the sum of the same documents'
+`parse` medians; ten times the documents take at most twenty times as long (raised from twelve at
+SLO-05, decided by the user: the decided `O((D + E) log D)` sort predicts about 15.5 for 51 to 501
+documents, so twelve could not hold; twenty still rejects a quadratic sort, about 96 at these sizes);
+the existing `parse`, `languageService.analyze` and fixture medians may not rise (no parser change;
+at most 5% noise; both commits measured in one session at SLO-05).
+
+### Measured at SLO-05
+
+One `pnpm bench:dialects` run per commit, default parameters, in one session on one machine (node
+v24.22.3, darwin 25.6.0 arm64, Apple M1 Pro). The SLO-01 run used a detached worktree of 05162f22 with
+its own `pnpm install`; the final run used the code of 3de5a426, where SLO-05 changes no code.
+
+| Measure (ms, median)                                      | SLO-01 (05162f22) | Final (3de5a426) | Ratio | Budget       |
+| --------------------------------------------------------- | ----------------- | ---------------- | ----- | ------------ |
+| PostgreSQL synthetic (25 tables), parse                   | 70.936            | 70.812           | 1.00  | at most 1.05 |
+| PostgreSQL synthetic (25 tables), languageService.analyze | 113.657           | 109.162          | 0.96  | at most 1.05 |
+| Sum of `parse` over the 33 fixtures                       | 65.357            | 67.422           | 1.03  | at most 1.05 |
+
+Ordering case, final commit:
+
+| Tables | Documents | Ordering median ms | Ordering / parse sum | Budget           |
+| ------ | --------- | ------------------ | -------------------- | ---------------- |
+| 25     | 51        | 1.374              | 1.99 %               | at most 5 %: met |
+| 250    | 501       | 20.529             | 2.85 %               | at most 5 %: met |
+
+| Ordering ratio, 10× documents (51 to 501, 9.82×) | Measured | Budget (raised from 12× at SLO-05) |
+| ------------------------------------------------ | -------- | ---------------------------------- |
+| Ordering median, 501 / 51 documents              | 14.94×   | at most 20×: met                   |
+
+The measured 14.94× is above the original 12× bound and within the raised 20×. The sort is
+`O((D + E) log D)`, and `D log D` alone predicts about 15.5 for these sizes
+(`501 · ln 501 / (51 · ln 51)`), so the measured value fits the design's cost. SLO-02 recorded a ratio
+above 12 on each of its two runs, and this run agrees. The existing medians are within budget.

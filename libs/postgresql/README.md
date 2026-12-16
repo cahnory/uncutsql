@@ -877,6 +877,21 @@ Not supported yet: external views, types, sequences and other kinds; checking co
 inside view queries; checking at apply time that the objects exist; and ignoring unmanaged schemas
 in drift detection. Migrations also refuse a view that reads a sequence.
 
+### Schema directories and extracted files
+
+A schema directory loads in dependency order, not in file-name order: a file that declares a
+table, type or schema loads before the files that need it, and two files that need each other are
+refused. Which statements order files, and what does not, is in
+[Schema files](../cli/README.md#schema-files).
+
+`extract` writes the schema as parts in load order, one part per table: each table, an inheritance
+child and a partition included, has its own file (`6-tables/<schema>/<table>`). The `late` and `only`
+indexes of a partitioned table, their comments and the `ALTER INDEX … ATTACH PARTITION` statements
+that attach its partitions' indexes are in `7-partition-indexes/<schema>/<root>`, one per partition
+tree, after every partition. Views are in `8-views`, and functions whose `RETURN` body reads a table
+or view in `9-late-functions`. A single file or `-` (stdout) holds the same parts joined in that
+order, so it reads back as one document.
+
 ## How migrations are generated
 
 Table properties are lowered one by one: `SET LOGGED | UNLOGGED`, `SET ACCESS METHOD m` (`DEFAULT`
