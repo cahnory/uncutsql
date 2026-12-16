@@ -68,7 +68,7 @@ Decided by the user on 2026-12-16.
 
    The user decided `INHERITS`, `PARTITION OF`, `LIKE`, `OF type`, `ALTER TABLE … INHERIT` and `ATTACH PARTITION`. The `ALTER TABLE` subject, user type names, schemas and `AlterIndexAttach` rows are decided v1 keys too (settled 2026-12-16 under the user's delegation): they use the same keys and the same per-statement pass. Everything else is in "Later".
 
-5. **Within a document.** A need that an earlier statement of the same document declares adds no edge. A need on a key that several other documents declare adds an edge from each of them.
+5. **Within a document.** A need that an earlier statement of the same document declares adds no edge. A need on a key that several other documents declare adds an edge from each of those before it in path order, or from each of them when none comes before it (review of the roadmap, 2026-12-16). Without that restriction, a directory that renames a table and declares the name again in a later file (`CREATE TABLE t`; `ALTER TABLE t RENAME TO t_old`; `CREATE TABLE t (LIKE t_old)`) loads in path order but would be refused as a cycle, against Decision 1.
 6. **SQLite has no hook.** SQLite has none of the forms of item 4: no inheritance, partitions, `LIKE`, typed tables, user types or schemas. Its statement-time references are subjects of `CREATE INDEX`, `CREATE TRIGGER` and views, which v1 covers for no dialect. libSQL and D1 reuse the SQLite record; the experimental dialects have none either. A dialect without the hook keeps path order.
 
 ## Decision 3 — Where the ordering lives

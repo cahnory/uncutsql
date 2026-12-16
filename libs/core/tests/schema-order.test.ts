@@ -62,6 +62,12 @@ test("several declarers of one key all order before the need", () => {
   assert.deepEqual(order(documents), ["b", "c", "d", "a"]);
 });
 
+test("a need waits only for the declarers before it when there are some", () => {
+  // CREATE TABLE t; ALTER TABLE t RENAME TO t_old; CREATE TABLE t (LIKE t_old): loads in path order.
+  const documents = [doc("1", ["t"]), doc("2", ["t_old"], ["t"]), doc("3", ["t"], ["t_old"])];
+  assert.deepEqual(order(documents), ["1", "2", "3"]);
+});
+
 test("a need on a key the document itself declares adds no edge", () => {
   assert.deepEqual(order([doc("a", ["t"], ["t"]), doc("b", ["u"])]), ["a", "b"]);
 });

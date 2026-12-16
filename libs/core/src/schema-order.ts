@@ -78,6 +78,16 @@ const keyOf = (key: { readonly key: string; readonly kind: string }): string =>
   `${key.kind}\0${key.key}`;
 
 /**
+ * The documents a need of `document` waits for: its declarers before it in path order, or every
+ * declarer when none comes before it. So a directory that loads in path order keeps that order,
+ * also when a name is declared again after a rename (ADR 0062 Decision 2.5).
+ */
+const sourcesOf = (list: readonly number[], document: number): readonly number[] => {
+  const earlier = list.filter((declarer) => declarer < document);
+  return earlier.length > 0 ? earlier : list.filter((declarer) => declarer !== document);
+};
+
+/**
  * Orders the documents of a schema directory so that each declares what it needs before a later
  * one uses it. Returns document indexes in load order: a stable topological sort with path order
  * as the tie-break, so path order is kept when it already satisfies every need. Without the hook,
@@ -116,8 +126,8 @@ export const orderSchemaDocuments = <Ast>(
   dependencies.forEach((item, index) => {
     const seen = new Set<number>();
     for (const need of item.needs) {
-      for (const declarer of declarers.get(keyOf(need.key)) ?? []) {
-        if (declarer === index || seen.has(declarer)) {
+      for (const declarer of sourcesOf(declarers.get(keyOf(need.key)) ?? [], index)) {
+        if (seen.has(declarer)) {
           continue;
         }
         seen.add(declarer);
@@ -165,8 +175,8 @@ const cycleSteps = (
       if (best !== undefined && need.statement >= best.statement) {
         continue;
       }
-      const declaredBy = (declarers.get(keyOf(need.key)) ?? []).find(
-        (candidate) => candidate !== document && !done[candidate],
+      const declaredBy = sourcesOf(declarers.get(keyOf(need.key)) ?? [], document).find(
+        (candidate) => !done[candidate],
       );
       if (declaredBy === undefined) {
         continue;

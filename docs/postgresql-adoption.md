@@ -1377,7 +1377,7 @@ Slice records: [PGA-10-1](#pga-10-1--non-transactional-steps-adr), [PGA-10-2](#p
   - each omission is one line: category (`unsupported`, `unmanaged`, `dependent`), kind and qualified name;
   - without `--allow-omissions`, extract exits with status 1 and writes nothing.
 - Roles, grants and ownership are ignored. Row-level security flags, policies and rules are `unmanaged`, and need the flag.
-- Layout: `0-schemas`, `1-extensions`, `2-types`, `3-externals`, `4-sequences`, `5-functions`, `6-tables/<schema>/<table>` (with indexes, triggers and comments), `7-partition-indexes/<schema>/<root>` and `8-views`. Names that collide once lowercased are hashed.
+- Layout: `0-schemas`, `1-extensions`, `2-types`, `3-externals`, `4-sequences`, `5-functions`, `6-tables/<schema>/<table>` (with indexes, triggers and comments), `7-partition-indexes/<schema>/<root>`, `8-views` and `9-late-functions`. Names that collide once lowercased are hashed.
 - Canonical text:
   - definitions are read with `pg_get_*def` under `search_path = pg_catalog` and parsed by the dialect (`restoreDefinitions`);
   - parts are `fromDatabaseSchema` output split by `schemaParts`;
