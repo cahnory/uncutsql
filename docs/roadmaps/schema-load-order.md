@@ -38,13 +38,13 @@ Ordering runs on every directory read, in the CLI and in the editor, so it must 
 
 ## Milestones
 
-| ID     | Owner                     | Depends on     | Deliverable                                             | Relative effort | Status         |
-| ------ | ------------------------- | -------------- | ------------------------------------------------------- | --------------- | -------------- |
-| SLO-01 | Docs                      | —              | ADR 0062 accepted, call sites checked, speed baseline   | Low             | ✅ Done        |
-| SLO-02 | Core / PostgreSQL         | SLO-01         | Dependencies hook and the sort                          | Medium          | 🚧 In progress |
-| SLO-03 | CLI / editor              | SLO-02         | Every schema directory reader loads in dependency order | Medium          | ⏳ Pending     |
-| SLO-04 | PostgreSQL / driver / CLI | SLO-02         | `extract`: one part per table, load order               | Medium–high     | ⏳ Pending     |
-| SLO-05 | All                       | SLO-03, SLO-04 | Documentation, speed budget, release                    | Low             | ⏳ Pending     |
+| ID     | Owner                     | Depends on     | Deliverable                                             | Relative effort | Status     |
+| ------ | ------------------------- | -------------- | ------------------------------------------------------- | --------------- | ---------- |
+| SLO-01 | Docs                      | —              | ADR 0062 accepted, call sites checked, speed baseline   | Low             | ✅ Done    |
+| SLO-02 | Core / PostgreSQL         | SLO-01         | Dependencies hook and the sort                          | Medium          | ✅ Done    |
+| SLO-03 | CLI / editor              | SLO-02         | Every schema directory reader loads in dependency order | Medium          | ⏳ Pending |
+| SLO-04 | PostgreSQL / driver / CLI | SLO-02         | `extract`: one part per table, load order               | Medium–high     | ⏳ Pending |
+| SLO-05 | All                       | SLO-03, SLO-04 | Documentation, speed budget, release                    | Low             | ⏳ Pending |
 
 ```mermaid
 flowchart TD
@@ -54,8 +54,7 @@ flowchart TD
     L3 & L4 --> L5[SLO-05 Docs, budget, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class L1 done
-    class L2 active
+    class L1,L2 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -83,7 +82,9 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] PostgreSQL: `schemaDependencies` in a new `libs/postgresql/src/schema-dependencies.ts`, set on the dialect record (`libs/postgresql/src/dialect.ts`), with the declarations and needs of ADR 0062 Decisions 2.3 and 2.4. The `type` needs reuse the walk of `resolveUserTypes` (`model/enums.ts`), not a second traversal written differently. Keys use `relationIdentity` and `tableKey`. Done: `schemaDependencies` is set on the dialect; `resolveUserTypes` and the hook share `mapUserTypes`; a range type also declares its multirange type (see `libs/postgresql/DEVELOPMENT.md`).
 - [x] PostgreSQL unit tests: each row of Decisions 2.3 and 2.4 gives its key; qualified and unqualified names, quoted names that differ in case, a temporary table and a built-in type give no key; a rename declares the new name.
 - [x] SQLite, libSQL, D1 and the experimental dialects do not set the hook; a test checks SQLite keeps path order.
-- [ ] Add the ordering case of the speed budget to `scripts/bench/dialect-baseline.ts`.
+- [x] Add the ordering case of the speed budget to `scripts/bench/dialect-baseline.ts`.
+
+**Status:** ✅ Done (2026-12-16). `pnpm bench:dialects` prints the ordering case at N and 10·N tables; the 10·N / N ordering ratio is above the budget's 12× on both runs made, so the budget is open for SLO-05.
 
 **Acceptance:** the core and PostgreSQL tests pass; `pnpm bench:dialects` prints the ordering case; nothing reads the hook yet, so no CLI behavior changes.
 **Depends on:** SLO-01
