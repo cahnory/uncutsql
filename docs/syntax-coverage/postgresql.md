@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **59.2%**. Of 1856 forms, 1095 are covered, 10 partial and 751 missing; 2160 of 3989 probes parse.
+Coverage: **59.7%**. Of 1856 forms, 1105 are covered, 8 partial and 743 missing; 2192 of 3989 probes parse.
 
-Modelled: **56.8%**. Of 3989 probes, 2077 are modelled, 0 refused by design, 3 not modelled yet, 80 blocked by setup and 0 defects; 1829 do not parse.
+Modelled: **57.3%**. Of 3989 probes, 2105 are modelled, 0 refused by design, 3 not modelled yet, 84 blocked by setup and 0 defects; 1797 do not parse.
 
 Rejection probes: the dialect refuses 284 of 284.
 
@@ -29,8 +29,8 @@ Model defects: none.
 | [DROP TABLE](#drop-table) | 100.0% | 3 | 3 | 0 | 0 | 7 / 7 | 100.0% | 7 / 7 | 0 | 0 | 0 | 0 |
 | [CREATE INDEX](#create-index) | 100.0% | 18 | 18 | 0 | 0 | 41 / 41 | 100.0% | 41 / 41 | 0 | 0 | 0 | 0 |
 | [ALTER INDEX and DROP INDEX](#alter-index-and-drop-index) | 100.0% | 12 | 12 | 0 | 0 | 25 / 25 | 91.7% | 23 / 25 | 0 | 0 | 2 | 0 |
-| [Views](#views) | 50.9% | 18 | 9 | 1 | 8 | 20 / 47 | 50.9% | 20 / 47 | 0 | 0 | 0 | 0 |
-| [Materialized views](#materialized-views) | 15.4% | 27 | 4 | 1 | 22 | 8 / 57 | 15.4% | 8 / 57 | 0 | 0 | 0 | 0 |
+| [Views](#views) | 100.0% | 18 | 18 | 0 | 0 | 47 / 47 | 94.4% | 43 / 47 | 0 | 0 | 4 | 0 |
+| [Materialized views](#materialized-views) | 18.5% | 27 | 5 | 0 | 22 | 13 / 57 | 18.5% | 13 / 57 | 0 | 0 | 0 | 0 |
 | [Sequences](#sequences) | 100.0% | 28 | 28 | 0 | 0 | 61 / 61 | 96.4% | 57 / 61 | 0 | 0 | 4 | 0 |
 | [Schemas](#schemas) | 100.0% | 14 | 14 | 0 | 0 | 30 / 30 | 57.1% | 13 / 30 | 0 | 1 | 16 | 0 |
 | [CREATE TYPE](#create-type) | 100.0% | 30 | 30 | 0 | 0 | 39 / 39 | 30.0% | 14 / 39 | 0 | 0 | 25 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 100.0% | 19 | 19 | 0 | 0 | 42 / 42 | 100.0% | 42 / 42 | 0 | 0 | 0 | 0 |
 | [SQL/JSON](#sqljson) | 100.0% | 37 | 37 | 0 | 0 | 139 / 139 | 100.0% | 139 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 100.0% | 122 | 122 | 0 | 0 | 160 / 160 | 100.0% | 160 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 59.2% | 1856 | 1095 | 10 | 751 | 2160 / 3989 | 56.8% | 2077 / 3989 | 0 | 3 | 80 | 0 |
+| **All** | 59.7% | 1856 | 1105 | 8 | 743 | 2192 / 3989 | 57.3% | 2105 / 3989 | 0 | 3 | 84 | 0 |
 
 ## CREATE TABLE
 
@@ -458,45 +458,22 @@ Model defects: none.
 | [CREATE VIEW … WITH ( security_barrier )](https://www.postgresql.org/docs/18/sql-createview.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [CREATE VIEW … WITH ( security_invoker )](https://www.postgresql.org/docs/18/sql-createview.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [CREATE VIEW … WITH [ CASCADED \| LOCAL ] CHECK OPTION](https://www.postgresql.org/docs/18/sql-createview.html) | covered | 3 / 3 | modelled | 3 / 3 |
-| [ALTER VIEW … ALTER [ COLUMN ] … SET DEFAULT](https://www.postgresql.org/docs/18/sql-alterview.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [ALTER VIEW … ALTER [ COLUMN ] … DROP DEFAULT](https://www.postgresql.org/docs/18/sql-alterview.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [ALTER VIEW … OWNER TO](https://www.postgresql.org/docs/18/sql-alterview.html) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [ALTER VIEW … RENAME [ COLUMN ]](https://www.postgresql.org/docs/18/sql-alterview.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [ALTER VIEW … RENAME TO](https://www.postgresql.org/docs/18/sql-alterview.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER VIEW … SET SCHEMA](https://www.postgresql.org/docs/18/sql-alterview.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER VIEW … SET ( view_option_name )](https://www.postgresql.org/docs/18/sql-alterview.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [ALTER VIEW … RESET ( view_option_name )](https://www.postgresql.org/docs/18/sql-alterview.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [DROP VIEW](https://www.postgresql.org/docs/18/sql-dropview.html) | partial | 1 / 6 | partial | 1 / 6 |
+| [ALTER VIEW … ALTER [ COLUMN ] … SET DEFAULT](https://www.postgresql.org/docs/18/sql-alterview.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ALTER VIEW … ALTER [ COLUMN ] … DROP DEFAULT](https://www.postgresql.org/docs/18/sql-alterview.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ALTER VIEW … OWNER TO](https://www.postgresql.org/docs/18/sql-alterview.html) | covered | 4 / 4 | not modelled | 0 / 4 |
+| [ALTER VIEW … RENAME [ COLUMN ]](https://www.postgresql.org/docs/18/sql-alterview.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ALTER VIEW … RENAME TO](https://www.postgresql.org/docs/18/sql-alterview.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER VIEW … SET SCHEMA](https://www.postgresql.org/docs/18/sql-alterview.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER VIEW … SET ( view_option_name )](https://www.postgresql.org/docs/18/sql-alterview.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ALTER VIEW … RESET ( view_option_name )](https://www.postgresql.org/docs/18/sql-alterview.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [DROP VIEW](https://www.postgresql.org/docs/18/sql-dropview.html) | covered | 6 / 6 | modelled | 6 / 6 |
 
-<details><summary>Probes not parsed yet</summary>
+<details><summary>Probes blocked by setup</summary>
 
-- ALTER VIEW … ALTER [ COLUMN ] … SET DEFAULT: `ALTER VIEW rel_v ALTER COLUMN a SET DEFAULT 0`
-- ALTER VIEW … ALTER [ COLUMN ] … SET DEFAULT: `ALTER VIEW rel_v ALTER a SET DEFAULT 0`
-- ALTER VIEW … ALTER [ COLUMN ] … SET DEFAULT: `ALTER VIEW IF EXISTS rel_v ALTER COLUMN a SET DEFAULT 1`
-- ALTER VIEW … ALTER [ COLUMN ] … DROP DEFAULT: `ALTER VIEW rel_v ALTER COLUMN a DROP DEFAULT`
-- ALTER VIEW … ALTER [ COLUMN ] … DROP DEFAULT: `ALTER VIEW rel_v ALTER a DROP DEFAULT`
-- ALTER VIEW … ALTER [ COLUMN ] … DROP DEFAULT: `ALTER VIEW IF EXISTS rel_v ALTER a DROP DEFAULT`
-- ALTER VIEW … OWNER TO: `ALTER VIEW rel_v OWNER TO cov_rel_owner`
-- ALTER VIEW … OWNER TO: `ALTER VIEW rel_v OWNER TO CURRENT_ROLE`
-- ALTER VIEW … OWNER TO: `ALTER VIEW rel_v OWNER TO CURRENT_USER`
-- ALTER VIEW … OWNER TO: `ALTER VIEW IF EXISTS rel_v OWNER TO SESSION_USER`
-- ALTER VIEW … RENAME [ COLUMN ]: `ALTER VIEW rel_v RENAME COLUMN a TO c`
-- ALTER VIEW … RENAME [ COLUMN ]: `ALTER VIEW rel_v RENAME a TO c`
-- ALTER VIEW … RENAME [ COLUMN ]: `ALTER VIEW IF EXISTS rel_v RENAME COLUMN b TO c`
-- ALTER VIEW … RENAME TO: `ALTER VIEW rel_v RENAME TO rel_v2`
-- ALTER VIEW … RENAME TO: `ALTER VIEW IF EXISTS rel_v RENAME TO rel_v3`
-- ALTER VIEW … SET SCHEMA: `ALTER VIEW rel_v SET SCHEMA rel_s`
-- ALTER VIEW … SET SCHEMA: `ALTER VIEW IF EXISTS rel_v SET SCHEMA rel_s`
-- ALTER VIEW … SET ( view_option_name ): `ALTER VIEW rel_v SET (check_option = local)`
-- ALTER VIEW … SET ( view_option_name ): `ALTER VIEW rel_v SET (security_barrier)`
-- ALTER VIEW … SET ( view_option_name ): `ALTER VIEW IF EXISTS rel_v SET (security_barrier = true, security_invoker = true)`
-- ALTER VIEW … RESET ( view_option_name ): `ALTER VIEW rel_v RESET (check_option)`
-- ALTER VIEW … RESET ( view_option_name ): `ALTER VIEW IF EXISTS rel_v RESET (security_barrier, security_invoker)`
-- DROP VIEW: `DROP VIEW public.rel_v, rel_v2`
-- DROP VIEW: `DROP VIEW IF EXISTS rel_v`
-- DROP VIEW: `DROP VIEW IF EXISTS rel_missing_v, rel_v`
-- DROP VIEW: `DROP VIEW rel_v CASCADE`
-- DROP VIEW: `DROP VIEW rel_v RESTRICT`
+- ALTER VIEW … OWNER TO: `ALTER VIEW rel_v OWNER TO cov_rel_owner` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER VIEW … OWNER TO: `ALTER VIEW rel_v OWNER TO CURRENT_ROLE` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER VIEW … OWNER TO: `ALTER VIEW rel_v OWNER TO CURRENT_USER` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER VIEW … OWNER TO: `ALTER VIEW IF EXISTS rel_v OWNER TO SESSION_USER` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
 
 </details>
 
@@ -530,7 +507,7 @@ Model defects: none.
 | [ALTER MATERIALIZED VIEW … RENAME TO](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [ALTER MATERIALIZED VIEW … SET SCHEMA](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [ALTER MATERIALIZED VIEW ALL IN TABLESPACE … SET TABLESPACE](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [DROP MATERIALIZED VIEW](https://www.postgresql.org/docs/18/sql-dropmaterializedview.html) | partial | 1 / 6 | partial | 1 / 6 |
+| [DROP MATERIALIZED VIEW](https://www.postgresql.org/docs/18/sql-dropmaterializedview.html) | covered | 6 / 6 | modelled | 6 / 6 |
 
 <details><summary>Probes not parsed yet</summary>
 
@@ -578,11 +555,6 @@ Model defects: none.
 - ALTER MATERIALIZED VIEW … SET SCHEMA: `ALTER MATERIALIZED VIEW IF EXISTS rel_mv SET SCHEMA rel_s`
 - ALTER MATERIALIZED VIEW ALL IN TABLESPACE … SET TABLESPACE: `ALTER MATERIALIZED VIEW ALL IN TABLESPACE pg_default SET TABLESPACE pg_default`
 - ALTER MATERIALIZED VIEW ALL IN TABLESPACE … SET TABLESPACE: `ALTER MATERIALIZED VIEW ALL IN TABLESPACE pg_default OWNED BY cov_rel_owner SET TABLESPACE pg_default NOWAIT`
-- DROP MATERIALIZED VIEW: `DROP MATERIALIZED VIEW public.rel_mv, rel_mv2`
-- DROP MATERIALIZED VIEW: `DROP MATERIALIZED VIEW IF EXISTS rel_mv`
-- DROP MATERIALIZED VIEW: `DROP MATERIALIZED VIEW IF EXISTS rel_missing_mv, rel_mv`
-- DROP MATERIALIZED VIEW: `DROP MATERIALIZED VIEW rel_mv CASCADE`
-- DROP MATERIALIZED VIEW: `DROP MATERIALIZED VIEW rel_mv RESTRICT`
 
 </details>
 

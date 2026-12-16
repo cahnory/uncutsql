@@ -879,6 +879,7 @@ const assignment = (
         return category("4-sequences");
       case "DropFunction":
         return category("5-functions");
+      case "AlterView":
       case "CreateView":
       case "DropView":
         return category("8-views");

@@ -209,6 +209,26 @@ const alterSchema = {
     "ALTER SCHEMA s.a RENAME TO b",
   ],
 };
+const alterView = {
+  accepted: [
+    "ALTER VIEW v ALTER COLUMN a SET DEFAULT 0",
+    "alter view if exists s.v alter a drop default",
+    "ALTER VIEW v OWNER TO CURRENT_USER",
+    "ALTER VIEW v RENAME a TO b",
+    "ALTER VIEW v RENAME TO w",
+    "ALTER VIEW v SET SCHEMA s",
+    "ALTER VIEW v SET (security_barrier = true, check_option = local)",
+    "ALTER VIEW v RESET (check_option)",
+  ],
+  rejected: [
+    "ALTER VIEW v",
+    "ALTER VIEW v RENAME w",
+    "ALTER VIEW v ALTER a SET DEFAULT",
+    "ALTER VIEW v SET SCHEMA",
+    "ALTER VIEW v OWNER TO a, SET (security_barrier)",
+    "ALTER TABLE v RENAME TO w",
+  ],
+};
 const dropCollation = {
   accepted: [
     "DROP COLLATION c",
@@ -353,8 +373,19 @@ const dropTrigger = {
   rejected: ["DROP TRIGGER x", "DROP TRIGGER IF EXISTS x ON t", "DROP TRIGGER x ON t CASCADE"],
 };
 const dropView = {
-  accepted: ["DROP VIEW v", "drop materialized view s.m"],
-  rejected: ["DROP VIEW", "DROP VIEW IF EXISTS v", "DROP VIEW v CASCADE", "DROP INDEX i"],
+  accepted: [
+    "DROP VIEW v",
+    "drop materialized view s.m",
+    "DROP VIEW IF EXISTS v, s.w CASCADE",
+    "DROP VIEW v RESTRICT",
+  ],
+  rejected: [
+    "DROP VIEW",
+    "DROP VIEW IF v",
+    "DROP VIEW v,",
+    "DROP VIEW v CASCADE RESTRICT",
+    "DROP INDEX i",
+  ],
 };
 const dropTable = {
   accepted: [
@@ -661,6 +692,7 @@ const postgresqlCorpus: RuleCorpus = {
     ],
   },
   alterType,
+  alterView,
   begin,
   columnConstraint: {
     accepted: [
@@ -1145,6 +1177,7 @@ const postgresqlCorpus: RuleCorpus = {
     rejected: ["CREATE TABLE t ()", "ALTER TABLE t SET SCHEMA u, OWNER TO v"],
   },
   "statements.ALTER_TYPE.codec": alterType,
+  "statements.ALTER_VIEW.codec": alterView,
   "statements.COLLATION.codec": createCollation,
   "statements.COMMENT_ON.codec": commentOn,
   "statements.DECLARE_EXTENSION.codec": {

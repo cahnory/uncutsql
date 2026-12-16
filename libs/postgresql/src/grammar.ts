@@ -8,6 +8,8 @@ import { alterSequenceRule } from "./codecs/alter-sequence.ts";
 import type { AlterSequence } from "./codecs/alter-sequence.ts";
 import { alterTableMoveAllRule, alterTableRule } from "./codecs/alter-table.ts";
 import type { AlterTable } from "./codecs/alter-table.ts";
+import { alterViewRule } from "./codecs/alter-view.ts";
+import type { AlterView } from "./codecs/alter-view.ts";
 import { commentOnRule } from "./codecs/comment.ts";
 import type { CommentOn } from "./codecs/comment.ts";
 import {
@@ -161,6 +163,8 @@ export interface PostgresqlGrammar {
   /** `ALTER TABLE [ONLY] [schema.]name action`, with one action. */
   readonly alterTable: Codec<AlterTable>;
   readonly alterType: Codec<AlterType>;
+  /** `ALTER VIEW [IF EXISTS] [schema.]name action`, with one action. */
+  readonly alterView: Codec<AlterView>;
   /** `BEGIN`. */
   readonly begin: Codec<Begin>;
   /** One column constraint, with its optional `CONSTRAINT name`. */
@@ -497,13 +501,15 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const dropSequence = dropSequenceRule(names);
   const dropFunction = dropFunctionRule(names, type);
   const dropView = dropViewRule(names);
+  const setDefaultExpression = withoutSubqueries(expression, "DEFAULT expressions");
+  const alterView = alterViewRule({ names, setDefaultExpression });
   const alterTable = alterTableRule({
     columnDefinition,
     generatedExpression: constraintLexical.generatedExpression,
     identity: columnConstraints.Identity,
     names,
     partitionBound,
-    setDefaultExpression: withoutSubqueries(expression, "DEFAULT expressions"),
+    setDefaultExpression,
     tableConstraint,
     typeName: type,
     usingExpression: withoutSubqueries(expression, "USING expressions"),
@@ -530,6 +536,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       alterTable,
       alterTableMoveAll,
       alterType,
+      alterView,
       begin,
       commentOn,
       commit,
@@ -582,6 +589,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     alterSequence,
     alterTable,
     alterType,
+    alterView,
     begin,
     columnConstraint,
     columnConstraints,
@@ -678,6 +686,9 @@ export const prepare: Codec<Prepare> = grammar.prepare;
 
 /** `ALTER SEQUENCE` of the default grammar. */
 export const alterSequence: Codec<AlterSequence> = grammar.alterSequence;
+
+/** `ALTER VIEW` of the default grammar. */
+export const alterView: Codec<AlterView> = grammar.alterView;
 
 /** `ALTER TABLE` of the default grammar. */
 export const alterTable: Codec<AlterTable> = grammar.alterTable;

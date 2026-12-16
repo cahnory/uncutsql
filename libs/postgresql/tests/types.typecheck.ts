@@ -34,6 +34,7 @@ import type {
   AlterTypeRenameValue,
   AlterTypeSet,
   AlterTypeSetSchema,
+  AlterView,
   Begin,
   ColumnConstraint,
   ColumnDefinition,
@@ -142,6 +143,7 @@ assertType<
     | AlterIndexStatement
     | AlterSchema
     | AlterSequence
+    | AlterView
     | AlterTable
     | AlterTableMoveAll
     | AlterTypeAddValue

@@ -1,8 +1,8 @@
-// The `DROP` statements of every object but tables, as migrations write them (ADR 0036). Views,
-// triggers, schemas and extensions are dropped one at a time, without a drop behavior; sequences and
-// functions in lists that end with `RESTRICT`; indexes and types in lists, with `IF EXISTS` and an
-// optional `CASCADE` or `RESTRICT` (ADR 0056 Decision 9, ADR 0057 Decision 5.9). Elsewhere
-// `CASCADE` is a committed error.
+// The `DROP` statements of every object but tables, as migrations write them (ADR 0036). Triggers
+// and extensions are dropped one at a time, without a drop behavior; functions in lists that end
+// with `RESTRICT`; views, indexes, sequences, schemas and types in lists, with `IF EXISTS` and an
+// optional `CASCADE` or `RESTRICT` (ADR 0056 Decision 9, ADR 0057 Decision 5.9, ADR 0061 Decision
+// 3.5). Elsewhere `CASCADE` is a committed error.
 import { Effect } from "effect";
 
 import { encodeError, located, make, parseError } from "@uncutsql/codec";
@@ -50,13 +50,23 @@ export interface DropIndex {
   readonly indexes: readonly DroppedIndex[];
 }
 
-/** `DROP [MATERIALIZED] VIEW [schema.]name`. */
-export interface DropView {
-  readonly _tag: "DropView";
-  /** `MATERIALIZED`, written. */
-  readonly materialized?: true;
+/** `[schema.]name` of a dropped view. */
+export interface DroppedView {
   readonly name: string;
   readonly schema?: string;
+}
+
+/** `DROP [MATERIALIZED] VIEW [IF EXISTS] [schema.]name [, …] [CASCADE | RESTRICT]`. */
+export interface DropView {
+  readonly _tag: "DropView";
+  /** `CASCADE`, written. `RESTRICT` is the default, not kept. */
+  readonly cascade?: true;
+  /** `IF EXISTS`, written: a missing view is skipped. */
+  readonly ifExists?: true;
+  /** `MATERIALIZED`, written. */
+  readonly materialized?: true;
+  /** At least one view, in written order. */
+  readonly views: readonly DroppedView[];
 }
 
 /** `DROP TRIGGER name ON [schema.]relation`. `schema` and `table` name the relation. */
@@ -290,14 +300,19 @@ export const dropViewRule = (names: PostgresNames): Codec<DropView> =>
           if ((yield* take(state, words.view)) === undefined) {
             return yield* Effect.fail(parseError(cursor, "DROP VIEW"));
           }
-          const statement = materialized ? "DROP MATERIALIZED VIEW" : "DROP VIEW";
-          yield* rejectIfExists(state, statement);
-          const view = yield* decodeQualifiedName(names, state);
-          yield* rejectTail(state, statement);
+          const ifExists = (yield* take(state, words.ifExists)) !== undefined;
+          const views: DroppedView[] = [yield* decodeQualifiedName(names, state)];
+          while ((yield* take(state, comma)) !== undefined) {
+            views.push(yield* decodeQualifiedName(names, state));
+          }
+          // RESTRICT is the default behavior: it is read and not kept.
+          const behavior = yield* takeDropBehavior(state);
           return finish(state, {
             _tag: "DropView" as const,
+            ...behavior,
+            ...(ifExists ? { ifExists: true as const } : {}),
             ...(materialized ? { materialized: true as const } : {}),
-            ...view,
+            views,
           });
         }),
       encode: (value) =>
@@ -305,8 +320,19 @@ export const dropViewRule = (names: PostgresNames): Codec<DropView> =>
           if (value.materialized !== undefined && value.materialized !== true) {
             return yield* encodeError("A view drop's materialized flag is true when present");
           }
-          const view = yield* encodeQualifiedName(names, target(value.name, value.schema));
-          return `DROP ${value.materialized === true ? "MATERIALIZED VIEW" : "VIEW"} ${view}`;
+          if (value.ifExists !== undefined && value.ifExists !== true) {
+            return yield* encodeError("A view drop's ifExists flag is true when present");
+          }
+          if (value.cascade !== undefined && value.cascade !== true) {
+            return yield* encodeError("A view drop's cascade flag is true when present");
+          }
+          if (!Array.isArray(value.views) || value.views.length === 0) {
+            return yield* encodeError("A DROP VIEW names at least one view");
+          }
+          const written = yield* Effect.forEach(value.views as readonly DroppedView[], (item) =>
+            encodeQualifiedName(names, target(item.name, item.schema)),
+          );
+          return `DROP ${value.materialized === true ? "MATERIALIZED VIEW" : "VIEW"} ${value.ifExists === true ? "IF EXISTS " : ""}${written.join(", ")}${value.cascade === true ? " CASCADE" : ""}`;
         }),
     }),
   );

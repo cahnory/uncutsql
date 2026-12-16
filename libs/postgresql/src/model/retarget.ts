@@ -341,8 +341,15 @@ const retargetRelation = (statement: Statement, rename: Rename): Statement => {
           statement._tag === "DropTrigger" ? statement.table : statement.name,
         ),
       });
-    case "DropView":
+    case "AlterView":
       return result({ name: relationName(statement.schema, statement.name) });
+    case "DropView":
+      return result({
+        views: statement.views.map((item) => ({
+          ...item,
+          name: relationName(item.schema, item.name),
+        })),
+      });
     case "Insert": {
       const own = denotes(rename, statement.schema, statement.name);
       // The CTEs of the statement's `WITH` hide the relations of their names.

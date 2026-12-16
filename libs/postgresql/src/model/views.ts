@@ -174,6 +174,65 @@ export const viewOptionsOf = (
   return viewParameters([...(statement.options ?? []), ...check]);
 };
 
+/** The option of the view column defaults (Decision 3.5): output column name to its default. */
+export const columnDefaultsKey = "postgresql:columnDefaults";
+
+/** The options of a plain view that `parameters` give; a default is absent. */
+const parameterOptions = (parameters: ViewParameters) => ({
+  ...(parameters.checkOption === undefined ? {} : { [checkOptionKey]: parameters.checkOption }),
+  ...(parameters.securityBarrier === undefined ? {} : { [securityBarrierKey]: true }),
+  ...(parameters.securityInvoker === undefined ? {} : { [securityInvokerKey]: true }),
+});
+
+/**
+ * The options of `view` after `ALTER VIEW … SET (…)`, or with `reset` `RESET (…)`, as
+ * `transformRelOptions` and `view_reloptions` do: a `SET` replaces by name and checks the whole
+ * list; a `RESET` takes no value, removes by name and checks no name. The options that are not the
+ * three view options stay. `checkOption` is the check option the view has afterwards.
+ */
+export const alteredViewOptions = (
+  view: DatabaseView,
+  parameters: readonly StorageParameter[],
+  reset: boolean,
+):
+  | {
+      readonly checkOption: "cascaded" | "local" | undefined;
+      readonly options: Record<string, SchemaValue>;
+    }
+  | { readonly refusal: string } => {
+  const options: Record<string, SchemaValue> = isRecord(view.options)
+    ? (view.options as Record<string, SchemaValue>)
+    : {};
+  const word = (name: string, value: string): StorageParameter => ({
+    name,
+    value: { _tag: "Word", value },
+  });
+  const current: readonly StorageParameter[] = [
+    ...(options[checkOptionKey] === undefined
+      ? []
+      : [word("check_option", String(options[checkOptionKey]))]),
+    ...(options[securityBarrierKey] === true ? [word("security_barrier", "true")] : []),
+    ...(options[securityInvokerKey] === true ? [word("security_invoker", "true")] : []),
+  ];
+  const named = new Set(
+    parameters.flatMap((item) => (item.namespace === undefined ? [item.name] : [])),
+  );
+  if (reset && parameters.some((item) => item.value !== undefined)) {
+    return { refusal: "RESET must not include values for parameters" };
+  }
+  const found = viewParameters([
+    ...current.filter((item) => !named.has(item.name)),
+    ...(reset ? [] : parameters),
+  ]);
+  if ("refusal" in found) {
+    return found;
+  }
+  const kept = Object.fromEntries(
+    Object.entries(options).filter(([key]) => !viewOptionKeys.has(key)),
+  );
+  return { checkOption: found.checkOption, options: { ...kept, ...parameterOptions(found) } };
+};
+
 /** The model of a `CREATE VIEW` statement with its resolved identity. */
 export const viewModel = (
   statement: CreateView,
@@ -181,10 +240,8 @@ export const viewModel = (
   parameters: ViewParameters = {},
 ): DatabaseView => {
   const options = {
-    ...(parameters.checkOption === undefined ? {} : { [checkOptionKey]: parameters.checkOption }),
+    ...parameterOptions(parameters),
     ...(statement.materialized === true ? { [materializedOption]: true } : {}),
-    ...(parameters.securityBarrier === undefined ? {} : { [securityBarrierKey]: true }),
-    ...(parameters.securityInvoker === undefined ? {} : { [securityInvokerKey]: true }),
   };
   return {
     ...(statement.columns === undefined ? {} : { columns: statement.columns }),

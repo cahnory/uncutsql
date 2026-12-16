@@ -50,6 +50,7 @@ import type {
   AlterTablePropertyAction,
   AlterTableStatementAction,
 } from "./codecs/alter-table.ts";
+import type { AlterView } from "./codecs/alter-view.ts";
 import type { CommentOn } from "./codecs/comment.ts";
 import type {
   AlterCollation,
@@ -171,7 +172,7 @@ import {
   dropSequences,
   dropTables,
   dropTrigger,
-  dropView,
+  dropViews,
   holderOfName,
   identitiesAfterPersistence,
   identityInTable,
@@ -180,6 +181,7 @@ import {
   missingConstraint,
   moveSequence,
   moveTable,
+  moveView,
   ownedSequencesAfterPersistence,
   relationKindOf,
   renameColumn,
@@ -187,6 +189,8 @@ import {
   renameIdentitySequence,
   renameSequence,
   renameTable,
+  renameView,
+  renameViewColumn,
   setConstraintInheritance,
   setSequencePersistence,
   setTriggerState,
@@ -499,6 +503,8 @@ import {
 import type { TypeAttribute } from "./model/types.ts";
 import { checkOptionRefusal } from "./model/view-writes.ts";
 import {
+  alteredViewOptions,
+  columnDefaultsKey,
   isMaterialized,
   queryRelations,
   replaceViewRefusal,
@@ -1555,6 +1561,8 @@ const statementIdentity = (statement: Statement): TableIdentity => {
       return relationIdentity(statement.indexes[0]!.schema, statement.indexes[0]!.name);
     case "DropTable":
       return relationIdentity(statement.tables[0]!.schema, statement.tables[0]!.name);
+    case "DropView":
+      return relationIdentity(statement.views[0]!.schema, statement.views[0]!.name);
     case "Truncate":
       return relationIdentity(statement.tables[0]!.schema, statement.tables[0]!.name);
     case "SequencePositionCopy":
@@ -4309,6 +4317,209 @@ const replayWalk = (
     const forgetViews = (before: readonly string[]) => {
       before.filter((key) => !views.has(key)).forEach((key) => origin.delete(key));
     };
+    /** The text of an `ALTER VIEW` action, as messages write it. */
+    const viewActionText = (action: AlterView["action"]): string => {
+      switch (action._tag) {
+        case "SetDefault":
+          return `ALTER COLUMN ${action.column} SET DEFAULT`;
+        case "DropDefault":
+          return `ALTER COLUMN ${action.column} DROP DEFAULT`;
+        case "OwnerTo":
+          return `OWNER TO ${action.role}`;
+        case "RenameColumn":
+          return `RENAME COLUMN ${action.column} TO ${action.target}`;
+        case "RenameTable":
+          return `RENAME TO ${action.target}`;
+        case "SetSchema":
+          return `SET SCHEMA ${action.schema}`;
+        case "SetParameters":
+          return "SET (…)";
+        case "ResetParameters":
+          return "RESET (…)";
+      }
+    };
+    /** `ALTER VIEW`, one action (ADR 0061 Decision 3.5). */
+    const alterView = (statement: AlterView) => {
+      const identity = relationIdentity(statement.schema, statement.name);
+      const key = tableKey(identity);
+      const label = `${identity.schema}.${identity.name}`;
+      const action = statement.action;
+      const verb = `ALTER VIEW ${label} ${viewActionText(action)}`;
+      if (temporaryOf(temporaries, statement.schema, statement.name) !== undefined) {
+        report(
+          { name: statement.name, schema: temporarySchema },
+          "UnsupportedTemporaryTable",
+          `ALTER VIEW on temporary view ${temporarySchema}.${statement.name} is not supported yet`,
+        );
+        return;
+      }
+      tooLong(identity, `view ${label}`, [
+        statement.schema,
+        statement.name,
+        ...(action._tag === "RenameColumn" ? [action.target] : []),
+      ]);
+      const view = views.get(key);
+      if (view === undefined) {
+        const holder = holderOfName(structure, identity);
+        if (holder === undefined && statement.ifExists === true) {
+          return;
+        }
+        refused(
+          identity,
+          verb,
+          holder === undefined
+            ? {
+                code: "UndeclaredView",
+                missing: key,
+                reason: `view ${label} is not declared by an earlier statement`,
+              }
+            : { code: "WrongObjectKind", reason: `"${identity.name}" is not a view` },
+        );
+        return;
+      }
+      if (isMaterialized(view)) {
+        refused(identity, verb, {
+          code: "WrongObjectKind",
+          reason: `"${identity.name}" is not a view`,
+        });
+        return;
+      }
+      const withOptions = (options: Record<string, SchemaValue>) => {
+        const { options: _options, ...rest } = view;
+        views.set(key, Object.keys(options).length === 0 ? rest : { ...rest, options });
+      };
+      const current: Record<string, SchemaValue> = (view.options ?? {}) as Record<
+        string,
+        SchemaValue
+      >;
+      switch (action._tag) {
+        case "OwnerTo": {
+          const { [ownerOption]: _owner, ...rest } = current;
+          withOptions(isOwnerWord(action.role) ? rest : { ...rest, [ownerOption]: action.role });
+          return;
+        }
+        case "SetParameters":
+        case "ResetParameters": {
+          const altered = alteredViewOptions(
+            view,
+            action.parameters,
+            action._tag === "ResetParameters",
+          );
+          if ("refusal" in altered) {
+            refused(identity, verb, { code: "IncompatibleChange", reason: altered.refusal });
+            return;
+          }
+          if (action._tag === "SetParameters" && altered.checkOption !== undefined) {
+            const detail = checkOptionRefusal(
+              structure,
+              columnsOf(structure),
+              (schema, name) =>
+                schema === temporarySchema ? temporaries.get(name)?.table : undefined,
+              view.columns,
+              view.query as unknown as Query,
+            );
+            if (detail !== undefined) {
+              refused(identity, verb, {
+                code: "IncompatibleChange",
+                reason: `WITH CHECK OPTION is supported only on automatically updatable views (${detail})`,
+              });
+              return;
+            }
+          }
+          withOptions(altered.options);
+          return;
+        }
+        case "RenameColumn": {
+          const refusal = renameViewColumn(structure, key, action.column, action.target);
+          if (refusal !== undefined) {
+            refused(identity, verb, refusal);
+          }
+          return;
+        }
+        case "RenameTable":
+        case "SetSchema": {
+          const renamed = action._tag === "RenameTable";
+          if (!renamed && !namespaces.has(action.schema)) {
+            refused(identity, verb, {
+              code: "UndeclaredNamespace",
+              reason: `schema ${action.schema} is not declared by an earlier CREATE SCHEMA; ${externalHint}`,
+            });
+            return;
+          }
+          const refusal = renamed
+            ? renameView(structure, key, action.target)
+            : moveView(structure, key, action.schema);
+          if (refusal !== undefined) {
+            refused(identity, verb, refusal);
+            return;
+          }
+          const at = origin.get(key);
+          if (at !== undefined) {
+            origin.delete(key);
+            origin.set(
+              tableKey(
+                renamed
+                  ? { ...identity, name: action.target }
+                  : { ...identity, schema: action.schema },
+              ),
+              at,
+            );
+          }
+          return;
+        }
+        case "SetDefault":
+        case "DropDefault": {
+          const output = columnsOf(structure)(identity.schema!, identity.name);
+          if (output === undefined) {
+            report(
+              identity,
+              NotModelledYet,
+              `${verb}: the columns of view ${label} are not known yet; this is not supported yet`,
+              action.column,
+            );
+            return;
+          }
+          if (!output.includes(action.column)) {
+            refused(identity, verb, {
+              code: "UndeclaredColumn",
+              column: action.column,
+              missing: missingColumn(key, action.column),
+              reason: `column "${action.column}" of relation "${identity.name}" does not exist`,
+            });
+            return;
+          }
+          const { [columnDefaultsKey]: written, ...rest } = current;
+          const { [action.column]: _gone, ...others } = (written ?? {}) as Record<
+            string,
+            SchemaValue
+          >;
+          const defaults: Record<string, SchemaValue> =
+            action._tag === "DropDefault"
+              ? others
+              : {
+                  ...((written ?? {}) as Record<string, SchemaValue>),
+                  [action.column]: resolveDefault(
+                    identity,
+                    columnConstraintModel({
+                      _tag: "Default",
+                      expression: calls(
+                        identity,
+                        "default",
+                        `the default of column ${action.column}`,
+                        action.expression,
+                        action.column,
+                      ),
+                    }),
+                    action.column,
+                  ) as unknown as SchemaValue,
+                };
+          withOptions(
+            Object.keys(defaults).length === 0 ? rest : { ...rest, [columnDefaultsKey]: defaults },
+          );
+          return;
+        }
+      }
+    };
     const dropObject = (statement: DropIndex | DropTrigger | DropView) => {
       const identity = statementIdentity(statement);
       const label = `${identity.schema}.${identity.name}`;
@@ -4342,13 +4553,22 @@ const replayWalk = (
           verb = `DROP TRIGGER ${statement.name} ON ${label}`;
           refusal = dropTrigger(structure, identity, statement.name);
           break;
-        case "DropView":
-          verb = `DROP ${statement.materialized === true ? "MATERIALIZED VIEW" : "VIEW"} ${label}`;
-          refusal = dropView(structure, identity, statement.materialized === true);
+        case "DropView": {
+          const named = statement.views.map((item) => relationIdentity(item.schema, item.name));
+          verb = `DROP ${statement.materialized === true ? "MATERIALIZED VIEW" : "VIEW"} ${named.map((item) => `${item.schema}.${item.name}`).join(", ")}`;
+          const before = [...views.keys()];
+          refusal = dropViews(
+            structure,
+            named,
+            statement.materialized === true,
+            statement.ifExists === true,
+            statement.cascade === true,
+          );
           if (refusal === undefined) {
-            origin.delete(tableKey(identity));
+            forgetViews(before);
           }
           break;
+        }
       }
       if (refusal !== undefined) {
         refused(identity, verb, refusal);
@@ -7888,6 +8108,9 @@ const replayWalk = (
         case "DropTrigger":
         case "DropView":
           dropObject(statement);
+          break;
+        case "AlterView":
+          alterView(statement);
           break;
         case "CreateSchema":
           createSchema(statement);

@@ -7,6 +7,7 @@ export {
   alterSequence,
   alterTable,
   alterType,
+  alterView,
   begin,
   columnDefinition,
   commentOn,
@@ -174,6 +175,14 @@ export type {
   AlterIndexStatement,
 } from "./codecs/alter-index.ts";
 export type {
+  AlterView,
+  AlterViewAction,
+  AlterViewDropDefault,
+  AlterViewOwnerTo,
+  AlterViewResetParameters,
+  AlterViewSetParameters,
+} from "./codecs/alter-view.ts";
+export type {
   AlterSequence,
   AlterSequenceOption,
   AlterSequenceOptions,
@@ -221,6 +230,7 @@ export type {
   DropIndex,
   DroppedFunction,
   DroppedIndex,
+  DroppedView,
   DropSchema,
   DropSequence,
   DropTrigger,

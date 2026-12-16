@@ -4247,7 +4247,26 @@ Tests: `tests/alter-sequence.test.ts`, `tests/sequences.test.ts`, `tests/sequenc
 - `fromDatabaseSchema` writes the keys as `WITH (check_option = …, security_barrier = true, security_invoker = true)`. Lowering a change of options is PGO-04-4.
 - Tests: `create-view.test.ts` (codec), `create-view-forms.test.ts` (replay), `native/view-forms.ts` (messages and stored options on PostgreSQL 18.7), fixture `valid/view-forms.sql`.
 
-**Breaking changes.** The `CREATE VIEW` modifier, `WITH (…)` and check-option rejections are gone, and the `rejected/out-of-scope/view-*` fixtures for them became `valid/view-forms.sql`; `viewModel` takes the options as a third argument and `viewSyntax` accepts the three option keys.
+### ALTER VIEW and DROP VIEW (PGO-04-2)
+
+`ALTER VIEW [IF EXISTS] name action` parses to `AlterView` (`codecs/alter-view.ts`), one action per statement; a list of actions is a committed error. The actions reuse the shapes and tags of `ALTER TABLE`: `SetDefault`, `DropDefault`, `RenameColumn`, `RenameTable`, `SetSchema`, `OwnerTo`, `SetParameters`, `ResetParameters`. `DROP [MATERIALIZED] VIEW [IF EXISTS] name [, …] [CASCADE | RESTRICT]` parses to `DropView` with `views`, `ifExists`, `cascade`, as `DropType`; materialized lists share the rule and `dropViews`.
+
+Replay is `alterView` in `database.ts`; the changes are `renameView`, `moveView`, `renameViewColumn` and `dropViews` in `model/alterations.ts`, the option change `alteredViewOptions` in `model/views.ts`.
+
+| Key (view `options`)        | Value                                                                     | From                                        |
+| --------------------------- | ------------------------------------------------------------------------- | ------------------------------------------- |
+| `postgresql:columnDefaults` | object: output column name to a `Default` constraint, as a table column's | `ALTER VIEW … ALTER [COLUMN] c SET DEFAULT` |
+| `postgresql:owner`          | role name; absent for `CURRENT_USER` and the like                         | `ALTER VIEW … OWNER TO`                     |
+
+- A default is typed and resolved as a table column default (`calls`, `resolveDefault`); a column the view does not output is `UndeclaredColumn` (42703). `DROP DEFAULT` of a column without one is no error. The key is absent when no column has a default, `CREATE OR REPLACE VIEW` keeps it.
+- `RENAME COLUMN` writes the full output column list to `columns` (the query itself is unchanged), re-keys defaults, column comments and trigger columns, and rewrites the uses in views, function bodies and trigger conditions that read the view. `RENAME TO` and `SET SCHEMA` move the view with its triggers and comments; readers keep reading it. A taken name is `RelationNameCollision` (42P07), with PostgreSQL's message; a move to the schema the view is in has no effect.
+- `SET (…)` replaces by name and checks the whole list as `CREATE VIEW` does; `RESET (…)` removes by name. A `check_option` on a view that is not automatically updatable is `IncompatibleChange` (0A000). `RESET` with a value is a syntax error in PostgreSQL (42601); replay reports `IncompatibleChange` with its message, as for tables.
+- `ALTER VIEW` of a table or materialized view and `DROP VIEW` of a table are `WrongObjectKind` (42809); `IF EXISTS` skips a missing name only. `ALTER VIEW` of a temporary view is `UnsupportedTemporaryTable` for now.
+- `DROP VIEW` lists are all or none; a view read by one outside the list (or by a function body) is `DependentObject` unless `CASCADE`, which drops the readers recursively with their triggers and comments (`removeViews`).
+- `fromDatabaseSchema` refuses a view with `postgresql:columnDefaults` or `postgresql:owner`, as for any option PostgreSQL cannot write there yet; `diff` and `generate` write them at PGO-04-5.
+- Tests: `alter-view.test.ts` (replay), `conformance.test.ts` (codec fixtures), `native/view-alter-forms.ts` (messages, SQLSTATEs, catalog after each form, `CASCADE`, all or none on PostgreSQL 18.7). The `ALTER VIEW … OWNER TO` probes of the coverage catalog stay unmodelled until the roles setup exists.
+
+**Breaking changes.** The `CREATE VIEW` modifier, `WITH (…)` and check-option rejections are gone, and the `rejected/out-of-scope/view-*` fixtures for them became `valid/view-forms.sql`; `viewModel` takes the options as a third argument and `viewSyntax` accepts the three option keys. `DropView` has `views` (a list), `ifExists` and `cascade` instead of `name` and `schema`; `ALTER VIEW` is parsed, where it was an unsupported statement.
 
 ## Ordering speed budget (schema load order roadmap, ADR 0062)
 

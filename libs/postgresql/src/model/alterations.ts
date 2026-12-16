@@ -127,7 +127,7 @@ import {
   withTriggerState,
 } from "./trigger-states.ts";
 import type { TriggerMode } from "./trigger-states.ts";
-import { isMaterialized, queryRelations } from "./views.ts";
+import { columnDefaultsKey, isMaterialized, queryRelations } from "./views.ts";
 
 /** The structure the statements read so far give, which a change rewrites in place. */
 export interface Structure {
@@ -1586,37 +1586,255 @@ export const dropIndexes = (
   return undefined;
 };
 
-/** `DROP [MATERIALIZED] VIEW`: the view goes with its triggers and comments. */
-export const dropView = (
+/**
+ * `DROP [MATERIALIZED] VIEW` of a list: all or none. `ifExists` skips a name nothing has, not a
+ * name another relation has. A view goes with its triggers and comments; a view or function that
+ * reads one that is not in the list refuses the drop, or with `cascade` goes with it (`removeViews`).
+ */
+export const dropViews = (
   state: Structure,
-  identity: TableIdentity,
+  identities: readonly TableIdentity[],
   materialized: boolean,
+  ifExists = false,
+  cascade = false,
 ): Refusal | undefined => {
-  const key = tableKey(identity);
-  const view = state.views.get(key);
   const wanted = materialized ? "materialized view" : "view";
-  if (view === undefined) {
-    return notDroppable(state, identity, wanted, "UndeclaredView");
+  const found: string[] = [];
+  for (const identity of identities) {
+    const key = tableKey(identity);
+    const view = state.views.get(key);
+    if (view === undefined) {
+      if (ifExists && holderOfName(state, identity) === undefined) {
+        continue;
+      }
+      return notDroppable(state, identity, wanted, "UndeclaredView");
+    }
+    if (isMaterialized(view) !== materialized) {
+      return refusal(
+        "WrongObjectKind",
+        `${label(identity)} is a ${materialized ? "view" : "materialized view"}, not a ${wanted}`,
+      );
+    }
+    found.push(key);
   }
-  if (isMaterialized(view) !== materialized) {
+  const listed = new Set(found);
+  const bodyReaders = new Map<string, string>();
+  for (const key of found) {
+    const identity = state.views.get(key)!.identity;
+    const reading = readersOf(state, key, key).find((item) => !listed.has(tableKey(item.identity)));
+    if (reading !== undefined && !cascade) {
+      return refusal(
+        "DependentObject",
+        `view ${label(reading.identity)} depends on view ${label(identity)}`,
+      );
+    }
+    const bodies = bodyReadersOf(state, key);
+    if (bodies.size && !cascade) {
+      return refusal(
+        "DependentObject",
+        `function ${[...bodies.values()][0]} depends on view ${label(identity)}`,
+      );
+    }
+    bodies.forEach((written, name) => bodyReaders.set(name, written));
+  }
+  removeViews(state, found);
+  return bodyReaders.size ? dropFunctions(state, bodyReaders) : undefined;
+};
+
+/** A change of the view `key` that the views and function bodies reading it follow. */
+type ViewChange = Pick<RelationChange, "column" | "schema" | "table">;
+
+/**
+ * The view `key` with `change` applied: its name or schema, or one output column. The views and
+ * function bodies that read it keep reading it, and its triggers, comments and column defaults
+ * follow it (PostgreSQL stores them by object, not by name).
+ */
+const carryView = (state: Structure, key: string, change: ViewChange): Refusal | undefined => {
+  const view = state.views.get(key)!;
+  const moved: RelationChange = { ...change, relation: key };
+  const read = columnsOf(state);
+  const output = read(view.identity.schema!, view.identity.name);
+  const readers = [...state.views].map(([viewKey, item]) => ({
+    item,
+    result: rewriteRelation(item.query, moved, read),
+    viewKey,
+  }));
+  const blocked = readers.find(({ result }) => result.unsupported !== undefined);
+  if (blocked !== undefined) {
     return refusal(
-      "WrongObjectKind",
-      `${label(identity)} is a ${materialized ? "view" : "materialized view"}, not a ${wanted}`,
+      "IncompatibleChange",
+      `view ${label(blocked.item.identity)} has ${blocked.result.unsupported}, which a rename cannot rewrite yet`,
     );
   }
-  const reading = readerOf(state, key, key);
-  if (reading !== undefined) {
+  const functions = [...state.functions].map(([functionKey, fn]) => ({
+    fn,
+    functionKey,
+    result: rewriteRelation(fn.definition["returnBody"], moved, read),
+  }));
+  const unreadable = functions.find(({ result }) => result.unsupported !== undefined);
+  if (unreadable !== undefined) {
     return refusal(
-      "DependentObject",
-      `view ${label(reading.identity)} depends on view ${label(identity)}`,
+      "IncompatibleChange",
+      `function ${label(unreadable.fn.identity)} has ${unreadable.result.unsupported}, which a rename cannot rewrite yet`,
     );
   }
-  const body = [...bodyReadersOf(state, key).values()][0];
-  if (body !== undefined) {
-    return refusal("DependentObject", `function ${body} depends on view ${label(identity)}`);
+  const identity = {
+    ...view.identity,
+    ...(change.table === undefined ? {} : { name: change.table }),
+    ...(change.schema === undefined ? {} : { schema: change.schema }),
+  };
+  const next = tableKey(identity);
+  const renamed = (name: string) => (name === change.column?.from ? change.column.to : name);
+  const defaults = isRecord(view.options) ? view.options[columnDefaultsKey] : undefined;
+  const options =
+    change.column === undefined || !isRecord(defaults)
+      ? view.options
+      : {
+          ...view.options,
+          [columnDefaultsKey]: Object.fromEntries(
+            Object.entries(defaults).map(([name, value]) => [renamed(name), value]),
+          ),
+        };
+  const carried: DatabaseView = {
+    ...view,
+    ...(change.column === undefined || output === undefined
+      ? {}
+      : { columns: output.map(renamed) }),
+    identity,
+    name: identity.name,
+    ...(options === undefined ? {} : { options }),
+  };
+  const views = [...state.views].map(([viewKey, item]) => {
+    const result = readers.find((reader) => reader.viewKey === viewKey)!.result;
+    return viewKey === key
+      ? ([next, carried] as const)
+      : ([viewKey, result.node === item.query ? item : { ...item, query: result.node }] as const);
+  });
+  state.views.clear();
+  views.forEach(([viewKey, item]) => state.views.set(viewKey, item));
+  for (const { fn, functionKey, result } of functions) {
+    if (result.node !== fn.definition["returnBody"]) {
+      state.functions.set(functionKey, {
+        ...fn,
+        definition: { ...fn.definition, returnBody: result.node as SchemaValue },
+      });
+    }
   }
-  removeViews(state, [key]);
+  const entries = ["old", "new"].map((name) => ({
+    columns: output ?? [],
+    name,
+    relation: key,
+  }));
+  const triggers = [...state.triggers].map(([id, trigger]) => {
+    if (tableKey(trigger.target) !== key) {
+      return [id, trigger] as const;
+    }
+    const definition = triggerCondition(trigger);
+    const when =
+      definition.when === undefined
+        ? undefined
+        : rewriteRelation(definition.when, moved, read, entries).node;
+    const columns = definition.columns?.map(renamed);
+    return [
+      JSON.stringify([next, trigger.name]),
+      {
+        ...trigger,
+        definition: {
+          ...(trigger.definition as { readonly [name: string]: SchemaValue }),
+          ...(columns === undefined ? {} : { columns }),
+          ...(when === undefined ? {} : { when }),
+        },
+        target: {
+          ...trigger.target,
+          ...(change.table === undefined ? {} : { name: change.table }),
+          ...(change.schema === undefined ? {} : { schema: change.schema }),
+        },
+      },
+    ] as const;
+  });
+  state.triggers.clear();
+  triggers.forEach(([id, trigger]) => state.triggers.set(id, trigger));
+  moveComments(state, (kind, owner, name) => {
+    if (owner !== key) {
+      return slot(kind, owner, name);
+    }
+    if (kind === "viewColumn") {
+      return slot(kind, next, name === undefined ? name : renamed(name));
+    }
+    return kind === "view" || kind === "trigger" ? slot(kind, next, name) : slot(kind, owner, name);
+  });
   return undefined;
+};
+
+/** `ALTER VIEW … RENAME TO`: the readers, triggers and comments of the view follow it. */
+export const renameView = (state: Structure, key: string, name: string): Refusal | undefined => {
+  const view = state.views.get(key)!;
+  const identity = { ...view.identity, name };
+  if (nameTooLong(name)) {
+    return refusal(
+      "NameTooLong",
+      `name ${JSON.stringify(name)} is longer than ${maxNameBytes} bytes`,
+    );
+  }
+  if (holderOfName(state, identity) !== undefined) {
+    return refusal("RelationNameCollision", `relation "${name}" already exists`);
+  }
+  if (state.enums.has(tableKey(identity))) {
+    return refusal("DuplicateType", `type "${name}" already exists`);
+  }
+  return carryView(state, key, { table: name });
+};
+
+/** `ALTER VIEW … SET SCHEMA`; a move to the schema the view is in has no effect. */
+export const moveView = (state: Structure, key: string, schema: string): Refusal | undefined => {
+  const view = state.views.get(key)!;
+  if (view.identity.schema === schema) {
+    return undefined;
+  }
+  const identity = { ...view.identity, schema };
+  if (holderOfName(state, identity) !== undefined) {
+    return refusal(
+      "RelationNameCollision",
+      `relation "${view.name}" already exists in schema "${schema}"`,
+    );
+  }
+  if (state.enums.has(tableKey(identity))) {
+    return refusal("DuplicateType", `type "${view.name}" already exists in schema "${schema}"`);
+  }
+  return carryView(state, key, { schema });
+};
+
+/**
+ * `ALTER VIEW … RENAME COLUMN`: the output column, the defaults and comments keyed by it, and the
+ * uses of the column in the views, functions and triggers that read the view follow. A view whose
+ * output columns the model cannot name (a query it does not read) refuses.
+ */
+export const renameViewColumn = (
+  state: Structure,
+  key: string,
+  from: string,
+  to: string,
+): Refusal | undefined => {
+  const view = state.views.get(key)!;
+  const output = columnsOf(state)(view.identity.schema!, view.identity.name);
+  if (output === undefined) {
+    return refusal(
+      "NotModelledYet",
+      `the columns of view ${label(view.identity)} are not known yet, so a column cannot be renamed`,
+    );
+  }
+  if (!output.includes(from)) {
+    return refusal("UndeclaredColumn", `column "${from}" does not exist`, {
+      column: from,
+      missing: missingColumn(key, from),
+    });
+  }
+  if (output.includes(to)) {
+    return refusal("DuplicateColumn", `column "${to}" of relation "${view.name}" already exists`, {
+      column: to,
+    });
+  }
+  return carryView(state, key, { column: { from, to } });
 };
 
 /** `DROP TRIGGER name ON relation`. */

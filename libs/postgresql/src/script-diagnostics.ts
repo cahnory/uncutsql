@@ -84,6 +84,14 @@ export const declaredNames = (statements: readonly Statement[]) => {
         }
         break;
       }
+      case "AlterView": {
+        if (statement.action._tag === "RenameTable") {
+          relation(statement.schema, statement.action.target);
+        } else if (statement.action._tag === "SetSchema") {
+          relation(statement.action.schema, statement.name);
+        }
+        break;
+      }
       case "AlterSequenceRename": {
         relation(statement.schema, statement.target);
         break;

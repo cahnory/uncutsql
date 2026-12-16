@@ -10,6 +10,7 @@ import type { AlterSchema } from "./alter-schema.ts";
 import type { AlterSequence } from "./alter-sequence.ts";
 import { startsMoveAll } from "./alter-table.ts";
 import type { AlterTable, AlterTableMoveAll } from "./alter-table.ts";
+import type { AlterView } from "./alter-view.ts";
 import type { CommentOn } from "./comment.ts";
 import type {
   AlterCollation,
@@ -94,6 +95,7 @@ export type Statement =
   | AlterTable
   | AlterTableMoveAll
   | AlterType
+  | AlterView
   | Begin
   | CommentOn
   | Commit
@@ -163,6 +165,8 @@ export interface PostgresqlStatementMembers {
   readonly ALTER_TABLE: StatementMember<AlterTable | AlterTableMoveAll>;
   /** Under `ALTER_TYPE`, the key of the statements read after `ALTER TYPE`. */
   readonly ALTER_TYPE: StatementMember<AlterType>;
+  /** Under `ALTER_VIEW`, the key of the statements read after `ALTER VIEW`. */
+  readonly ALTER_VIEW: StatementMember<AlterView>;
   /** Under `COLLATION`, the key of the statements read after `CREATE COLLATION`. */
   readonly COLLATION: StatementMember<CreateCollationStatement>;
   /** Under `COMMENT_ON`, the key of the statements that start with `COMMENT`. */
@@ -359,6 +363,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly alterTable: Codec<AlterTable>;
   readonly alterTableMoveAll: Codec<AlterTableMoveAll>;
   readonly alterType: Codec<AlterType>;
+  readonly alterView: Codec<AlterView>;
   readonly begin: Codec<Begin>;
   readonly commentOn: Codec<CommentOn>;
   readonly commit: Codec<Commit>;
@@ -479,6 +484,7 @@ export const postgresqlStatementMembers = (codecs: {
       AlterTypeSetSchema: true,
     },
   },
+  ALTER_VIEW: { codec: codecs.alterView, modifiers: [], tags: { AlterView: true } },
   COLLATION: {
     codec: codecs.createCollation,
     modifiers: [],

@@ -230,6 +230,8 @@ const declaration = (item: Declared, key: string): SchemaDeclaration => ({
 const changes = (statement: Statement) =>
   statement._tag.startsWith("Drop") ||
   statement._tag.endsWith("Rename") ||
+  (statement._tag === "AlterView" &&
+    (statement.action._tag === "RenameTable" || statement.action._tag === "SetSchema")) ||
   (statement._tag === "AlterTable" &&
     statement.actions.some((action) => /^(?:Drop|Rename)/.test(action._tag)));
 
@@ -269,6 +271,13 @@ const otherRelations = (statements: readonly Statement[]) =>
             element._tag === "PrimaryKey" || element._tag === "Unique" ? [element.name] : [],
           ),
         );
+      }
+      case "AlterView": {
+        return statement.action._tag === "RenameTable"
+          ? found(statement.schema, [statement.action.target])
+          : statement.action._tag === "SetSchema"
+            ? found(statement.action.schema, [statement.name])
+            : [];
       }
       case "AlterTable": {
         return statement.actions.flatMap((action) =>
@@ -1149,11 +1158,20 @@ const walk = (
       }
       case "DropView": {
         if (applies) {
-          const [namespace, name] = relationOf(
-            node.children.find((child) => child.kind === "QualifiedName")!,
-          );
-          names.dropHolder(namespace, name, statement);
+          for (const written of node.children.filter((child) => child.kind === "QualifiedName")) {
+            const [namespace, name] = relationOf(written);
+            names.dropHolder(namespace, name, statement);
+          }
         }
+        return true;
+      }
+      case "AlterView": {
+        addTarget(
+          occurrences,
+          node.children.find((child) => child.kind === "QualifiedName")!,
+          statement,
+          false,
+        );
         return true;
       }
       case "DropTrigger": {

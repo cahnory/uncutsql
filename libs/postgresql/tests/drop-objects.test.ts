@@ -36,7 +36,9 @@ test("the DROP forms round-trip", () => {
     "DROP INDEX CONCURRENTLY IF EXISTS s.i CASCADE",
     "DROP VIEW v",
     'DROP VIEW s."V"',
+    "DROP VIEW IF EXISTS v, s.w CASCADE",
     "DROP MATERIALIZED VIEW s.m",
+    "DROP MATERIALIZED VIEW IF EXISTS s.m, n",
     "DROP TRIGGER x ON t",
     'DROP TRIGGER "X" ON s.t',
   ]
@@ -50,9 +52,6 @@ test("the DROP forms round-trip", () => {
 
 test("forms that are not read end with 'is not supported yet'", () => {
   for (const source of [
-    "DROP VIEW IF EXISTS v",
-    "DROP VIEW v, w",
-    "DROP MATERIALIZED VIEW v RESTRICT",
     "DROP TRIGGER IF EXISTS x ON t",
     "DROP TRIGGER x ON t CASCADE",
     "DROP MATERIALIZED TABLE t",
