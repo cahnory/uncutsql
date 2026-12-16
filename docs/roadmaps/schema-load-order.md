@@ -70,7 +70,6 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] Record the `pnpm bench:dialects` baseline (default parameters) and the speed budget above in `libs/postgresql/DEVELOPMENT.md`, as the PostgreSQL roadmaps did.
 
 **Status:** ✅ Done (2026-12-16). Native check passed on both trees, 0062 is free, and no schema-directory reader was missed (SLO-03 gains no item); the ADR records the corrections. Baseline and budget: [`libs/postgresql/DEVELOPMENT.md`](../../libs/postgresql/DEVELOPMENT.md#ordering-speed-budget-schema-load-order-roadmap-adr-0062).
-
 **Acceptance:** ADR 0062 is Accepted, cites existing paths, records the native check and the answers to its open questions; the baseline and budget are recorded.
 **Depends on:** —
 **Design:** ADR 0062, this roadmap's invariants.
