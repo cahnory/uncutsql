@@ -1,5 +1,15 @@
 # @uncutsql/libsql-driver
 
+## 0.4.10
+
+### Patch Changes
+
+- Updated dependencies [44e90a9]
+  - @uncutsql/core@0.18.0
+  - @uncutsql/libsql@0.7.2
+  - @uncutsql/sqlite@0.12.1
+  - @uncutsql/sqlite-driver@0.6.5
+
 ## 0.4.9
 
 ### Patch Changes
