@@ -13,6 +13,8 @@ import { build } from "tsdown";
 async function standIn(root: string, name: string, entry: string, version?: string) {
   const outDir = join(root, "node_modules", name);
   await build({
+    // As in tsdown.config.ts: jsonc-parser's UMD `main` requires `./impl/*` at run time.
+    alias: { "jsonc-parser": "jsonc-parser/lib/esm/main.js" },
     config: false,
     deps: { alwaysBundle: [/.*/], onlyBundle: false },
     dts: false,
