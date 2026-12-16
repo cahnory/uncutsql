@@ -1,5 +1,16 @@
 # @uncutsql/cli
 
+## 0.13.0
+
+### Minor Changes
+
+- 0ca29e5: `generate` asks about removed composite, range, base and shell types and their removed attributes (drop or rename), in the terminal and in the decision file.
+
+### Patch Changes
+
+- Updated dependencies [0ca29e5]
+  - @uncutsql/core@0.17.0
+
 ## 0.12.1
 
 ### Patch Changes
