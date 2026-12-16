@@ -3,7 +3,12 @@ import { test } from "node:test";
 
 import { checkMutation, checkQuery } from "../src/define.ts";
 import { catalogSql } from "./catalog.ts";
-import { mutationCases, portableQueryCases, queryCases } from "./check-cases.ts";
+import {
+  catalogMutationCases,
+  mutationCases,
+  portableQueryCases,
+  queryCases,
+} from "./check-cases.ts";
 import { graphOf, sqliteSql } from "./fixtures.ts";
 
 const schema = graphOf("sqlite", sqliteSql);
@@ -36,6 +41,17 @@ test("the checker refuses wrong mutations with the messages of the types", () =>
   for (const [definition, expected] of mutationCases) {
     assert.deepEqual(
       issuesOf(checkMutation(schema, definition).issues),
+      expected,
+      JSON.stringify(definition),
+    );
+  }
+});
+
+test("the checker refuses wrong mutations on the catalog with the messages of the types", () => {
+  const catalog = graphOf("sqlite", catalogSql.sqlite);
+  for (const [definition, expected] of catalogMutationCases) {
+    assert.deepEqual(
+      issuesOf(checkMutation(catalog, definition).issues),
       expected,
       JSON.stringify(definition),
     );

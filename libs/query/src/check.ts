@@ -2155,11 +2155,18 @@ export class Checker {
             `'${name}' cannot be disconnected: '${notNull}' is NOT NULL, delete its rows instead`,
           );
         }
-      } else if (!single) {
-        this.issue(
-          linkAt,
-          "connect takes one row to connect to: an update whose where fixes a key, or a create of one row",
-        );
+      } else {
+        const keyed = relation.on
+          .map(([, remote]) => remote)
+          .find((column) => target.keys.some((key) => key.includes(column)));
+        if (keyed !== undefined) {
+          this.issue(linkAt, keyedConnect(name, keyed, relation.table));
+        } else if (!single) {
+          this.issue(
+            linkAt,
+            "connect takes one row to connect to: an update whose where fixes a key, or a create of one row",
+          );
+        }
       }
       if (link.where === undefined) {
         if (verb === "connect") {
@@ -2360,6 +2367,13 @@ const literalHint = ' (a string is a path; a string literal is written { value: 
 /** `onMissing` of a `connect`: the row of a `one` relation to create when none matches. */
 const ONE_MISSING =
   "onMissing takes the connect of a 'one' relation whose foreign key the row holds";
+
+/**
+ * `connect` of a `many` relation whose foreign key is in a key of its rows (a link table): it would
+ * take the rows from the row they belong to, not add new ones.
+ */
+const keyedConnect = (name: string, column: string, table: string) =>
+  `'${name}' cannot be connected: '${column}' is in a key of '${table}', connecting would take its rows from their row: create them instead (onConflict with set "nothing" keeps those already there)`;
 
 const connectOrCreate = (name: string) =>
   `'${name}' connects a row or creates one, not both: create it when none matches with connect: { where, onMissing: { create: {...} } }`;

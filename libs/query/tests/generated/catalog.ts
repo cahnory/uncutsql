@@ -226,6 +226,18 @@ export const schema = {
             ]
           ],
           "table": "readings"
+        },
+        "article_tags": {
+          "cardinality": "many",
+          "foreignKey": "target",
+          "nullable": false,
+          "on": [
+            [
+              "id",
+              "article_id"
+            ]
+          ],
+          "table": "article_tags"
         }
       }
     },
@@ -317,6 +329,95 @@ export const schema = {
             ]
           ],
           "table": "articles"
+        }
+      }
+    },
+    "tags": {
+      "columns": {
+        "id": {
+          "insert": "optional",
+          "nullable": false,
+          "type": "integer",
+          "update": true,
+          "wide": true
+        },
+        "name": {
+          "insert": "required",
+          "nullable": false,
+          "type": "text",
+          "update": true
+        }
+      },
+      "keys": [
+        [
+          "id"
+        ],
+        [
+          "name"
+        ]
+      ],
+      "relations": {
+        "article_tags": {
+          "cardinality": "many",
+          "foreignKey": "target",
+          "nullable": false,
+          "on": [
+            [
+              "id",
+              "tag_id"
+            ]
+          ],
+          "table": "article_tags"
+        }
+      }
+    },
+    "article_tags": {
+      "columns": {
+        "article_id": {
+          "insert": "required",
+          "nullable": false,
+          "type": "integer",
+          "update": true,
+          "wide": true
+        },
+        "tag_id": {
+          "insert": "required",
+          "nullable": false,
+          "type": "integer",
+          "update": true,
+          "wide": true
+        }
+      },
+      "keys": [
+        [
+          "article_id",
+          "tag_id"
+        ]
+      ],
+      "relations": {
+        "article": {
+          "cardinality": "one",
+          "foreignKey": "local",
+          "nullable": false,
+          "on": [
+            [
+              "article_id",
+              "id"
+            ]
+          ],
+          "table": "articles"
+        },
+        "tag": {
+          "cardinality": "one",
+          "foreignKey": "local",
+          "nullable": false,
+          "on": [
+            [
+              "tag_id",
+              "id"
+            ]
+          ],
+          "table": "tags"
         }
       }
     }

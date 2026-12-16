@@ -242,6 +242,39 @@ db.mutation({
 });
 ```
 
+## Many-to-many
+
+The links of a link table are its rows: adding one is creating it, removing one is deleting it.
+`onConflict` with `set: "nothing"` keeps a link that is already there, and through the `one`
+relation of a link, it takes a row that exists rather than create it again:
+
+```ts
+db.mutation({
+  update: "articles",
+  where: { eq: ["id", { param: "id" }] },
+  set: {
+    article_tags: {
+      delete: { where: { in: ["tag_id", { param: "removed" }] } },
+      create: [
+        { tag_id: { param: "added" } },
+        // The tag of this name, created when there is none.
+        {
+          tag: {
+            create: { name: { param: "name" } },
+            onConflict: { on: ["name"], set: "nothing" },
+          },
+        },
+      ],
+      onConflict: { on: ["article_id", "tag_id"], set: "nothing" },
+    },
+  },
+});
+```
+
+To replace the links, write `delete` without `where` beside the `create`: `delete` runs first.
+`connect` is refused through a link table: the foreign key it would write is in the key of the
+links, so it would take them from the row they belong to instead of adding new ones.
+
 ## Results and statements
 
 With a `select`, an update or a delete whose `where` fixes a key (`eq` on each of its columns) gives
