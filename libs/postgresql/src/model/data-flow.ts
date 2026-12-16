@@ -198,12 +198,19 @@ const sequenceValue = (column: DatabaseColumn, schema: DatabaseSchema): ValueExp
   };
 };
 
-/** What a new row holds in a column that no statement assigns. */
-const defaultContent = (column: DatabaseColumn, schema: DatabaseSchema): ValueExpression => {
-  if (constraintOf(column, "Identity")) {
+/**
+ * What a new row holds in a column that no statement assigns. `filled` is the default of a view the
+ * row is inserted through, which fills the column first (ADR 0061 Decision 4.3).
+ */
+const defaultContent = (
+  column: DatabaseColumn,
+  schema: DatabaseSchema,
+  filled?: Constraint,
+): ValueExpression => {
+  if (filled === undefined && constraintOf(column, "Identity")) {
     return sequenceValue(column, schema);
   }
-  const found = constraintOf(column, "Default");
+  const found = filled ?? constraintOf(column, "Default");
   if (!found) {
     return { _tag: "Null" };
   }
@@ -1034,6 +1041,8 @@ const insertedValue = (
   index: number,
   resolution: Resolution,
   state: ReplayState,
+  /** The view default that `DEFAULT` takes first. */
+  filled?: Constraint,
 ): ValueExpression | undefined => {
   const schema = enumSchema(state.structure);
   const { query, values } = statement;
@@ -1042,7 +1051,7 @@ const insertedValue = (
     const rows = values.map((row) => {
       const value = row[index];
       return value?._tag === "DefaultValue"
-        ? defaultContent(column, schema)
+        ? defaultContent(column, schema, filled)
         : value && assignedValue(value, column, context);
     });
     if (!rows.every((row) => row !== undefined)) {
@@ -1110,6 +1119,8 @@ const insertAssignments = (
   modeled: boolean,
   /** The column that a name of `excluded` is: another one through a view. */
   excludedColumn: (name: string) => string,
+  /** Through a view, the view defaults that fill base columns first. */
+  filled: ReadonlyMap<string, Constraint> = new Map(),
 ): DataFlow["assignments"] => {
   const schema = enumSchema(state.structure);
   const { onConflict, query, values } = statement;
@@ -1172,11 +1183,11 @@ const insertAssignments = (
           );
         }
         if (index < 0) {
-          return definition ? defaultContent(definition, schema) : opaque();
+          return definition ? defaultContent(definition, schema, filled.get(column)) : opaque();
         }
         const value =
           modeled && definition
-            ? insertedValue(statement, definition, index, resolution, state)
+            ? insertedValue(statement, definition, index, resolution, state, filled.get(column))
             : undefined;
         return value ?? opaque(columnRefs(inserted(index)));
       };
@@ -1903,6 +1914,7 @@ const dataFlow = (
           state,
           !unresolved,
           (name) => name,
+          through?.defaults,
         ),
         when: chosen([when]),
       }));
@@ -1917,7 +1929,13 @@ const dataFlow = (
           const values = branches.map(({ assignments, when }) => ({
             value:
               assignments.find((item) => item.column === column)?.value ??
-              (definition ? defaultContent(definition, enumSchema(state.structure)) : opaque()),
+              (definition
+                ? defaultContent(
+                    definition,
+                    enumSchema(state.structure),
+                    through?.defaults.get(column),
+                  )
+                : opaque()),
             when,
           }));
           const last = values.at(-1)!.value;
@@ -2125,6 +2143,7 @@ const dataFlow = (
           state,
           !unresolved,
           through?.baseName ?? ((name) => name),
+          through?.defaults,
         ),
         // Conflicting rows are skipped or updated instead.
         rows: shaped(statement.onConflict ? { ...rows, shape: { _tag: "Opaque" } } : rows),

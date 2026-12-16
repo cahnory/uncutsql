@@ -1874,21 +1874,40 @@ constraints (`physicalConstraints`, referenced columns resolved), sorted by name
 `CreateTemporaryTable`; `dialect` gains `normalizeSchema`. New codes: `InvalidTemporaryTable`,
 `UnsupportedTemporaryTable`, `UnsupportedStatement`.
 
-### Writes through views (ADR 0054 Decision 5.2, PGQ-05-3)
+### Writes through views (ADR 0054 Decision 5.2, PGQ-05-3; ADR 0061 Decision 4, PGO-04-3)
 
 `model/view-writes.ts` follows PostgreSQL, one view at a time, for `INSERT`, `UPDATE`, `DELETE` and
-the actions of `MERGE`:
+the actions of `MERGE`, in PostgreSQL's order (documented at the top of the file):
 
+0. `INSTEAD` rules come first; they arrive at PGO-09, until then a view has none.
 1. An `INSTEAD OF` trigger for the operation writes. The flow has no `target` and
    `sideWrites: "every table"`; the sets write every table.
 2. An automatically updatable view (one table or updatable view in `FROM`; no `DISTINCT`,
    `GROUP BY`, `HAVING`, set operation, `WITH`, `LIMIT`, `OFFSET`, `FETCH`, `TABLESAMPLE`,
-   aggregate or set-returning function) writes its base table. Columns map to base columns, omitted
-   ones take the base defaults, each view's `WHERE` joins the rows condition, and the base table's
-   triggers and foreign-key actions fire. `ON CONFLICT` infers on the base table.
+   aggregate or set-returning function) writes its base table. Columns map to base columns, each
+   view's `WHERE` joins the rows condition, and the base table's triggers and foreign-key actions
+   fire. `ON CONFLICT` infers on the base table.
 3. Anything else is `IncompatibleChange` in PostgreSQL's words, as is writing a view column that is
    not a column of its base relation. `ON CONSTRAINT` on a view is `UndeclaredConstraint`.
    `TRUNCATE` of a view and any write to a materialized view are `WrongObjectKind`.
+
+View column defaults (Decision 4.3). An `INSERT` (or a `MERGE` insert action) fills each column it
+omits, and each `DEFAULT` it writes, with the default of the highest view on the path that outputs
+the column, else the base column's default, as `rewriteTargetListIU` does at each view. The filled
+value is lowered as a table default (`defaultContent`); like table defaults, its calls are not
+followed by the volatile-call rule. A filled column is written by the view, so an omitted column
+whose view default is on an expression output is refused (0A000, `cannot insert into column … of
+view …`), also when the default is on a view under the written one. The resolution keeps the
+defaults by base column (`ViewWrite.defaults`). An `UPDATE … SET c = DEFAULT` through a view stays
+`Opaque`.
+
+Check options (Decision 4.2). A level is `checked` when its view has `postgresql:checkOption`, or a
+view above it has a `cascaded` one, and the statement inserts or updates (`rewriteTargetView`: a
+`DELETE` checks nothing). The checked `WHERE`s are recorded on the resolution as `ViewWrite.checks`
+(base view first, each with its view, alias and scope). The language service sees no table `CHECK`
+for a write, so it reads none of them either: they are on the resolution only. They are not fit
+questions and nothing is refused statically; a failing row aborts at run time (44000), and every
+write flow keeps `mayAbort: true`. A write that ends at an `INSTEAD OF` trigger records no check.
 
 A base view's outputs are named as PostgreSQL does (`viewNames`): the `CREATE VIEW` column list, then
 the item's label, then the column it is, then the function name, else `?column?`; an unlabelled
@@ -1898,9 +1917,10 @@ A `MERGE` needs an `INSTEAD OF` trigger for each of its actions, or none: trigge
 refuse an updatable view, and a view that is not updatable is refused for its first action without
 one. `DO NOTHING` needs nothing.
 
-- `WITH CHECK OPTION` cannot be declared: `CREATE VIEW` refuses it. Every write flow already has
-  `mayAbort: true`.
-- The model keeps no view column default.
+- Native checks (`tests/native/view-writes.ts`, PostgreSQL 18.7): the refusals and accepted writes
+  of `tests/fixtures/view-write-cases.ts`; the rows stored by inserts through views with defaults
+  hold the values the flows assign; a write through a check-option view aborts (44000, naming a
+  recorded view) exactly when a recorded condition fails on its row.
 - Aggregates of extensions are not recognized, and window functions do not parse yet.
 - A condition naming a renamed view column is not checked for a new enum label.
 

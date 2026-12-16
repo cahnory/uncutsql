@@ -3,6 +3,7 @@
 // Queries resolve through `unresolvedNames`, the walk that `INSERT … SELECT` and views use.
 import { NotModelledYet, tableKey } from "@uncutsql/core";
 import type {
+  Constraint,
   DatabaseTable,
   DataStatementPart,
   DataStatementSet,
@@ -56,7 +57,7 @@ import {
 } from "./temporary-tables.ts";
 import type { Temporaries } from "./temporary-tables.ts";
 import { subfieldProblem } from "./types.ts";
-import { viewPath, writtenViewColumns } from "./view-writes.ts";
+import { viewColumnDefaults, viewPath, writtenViewColumns } from "./view-writes.ts";
 import type { ViewLevel, ViewOperation, ViewPath } from "./view-writes.ts";
 import { isMaterialized, resolveQuery, rewriteReferences } from "./views.ts";
 
@@ -118,6 +119,15 @@ export interface ViewFilter {
   readonly scope: NodeScope;
 }
 
+/**
+ * A condition that each row a write through a view inserts or updates must satisfy, or the
+ * statement aborts (44000): the `WHERE` of `view`, checked by a check option (ADR 0061 Decision
+ * 4.2). Recorded for the language service; not a fit question.
+ */
+export interface ViewCheck extends ViewFilter {
+  readonly view: TableIdentity;
+}
+
 /** How a write to a view is done (ADR 0054 Decision 5.2). */
 export type ViewWrite =
   /** The `INSTEAD OF` trigger of `on` writes. */
@@ -129,7 +139,14 @@ export type ViewWrite =
       readonly alias: string;
       /** The base column that a view column is. */
       readonly baseName: (name: string) => string;
+      /** The checked conditions, from the base table up. */
+      readonly checks: readonly ViewCheck[];
       readonly columnAliases: readonly string[];
+      /**
+       * The view column default that fills a base column an `INSERT` omits, by base column: that
+       * of the highest view that has one (ADR 0061 Decision 4.3).
+       */
+      readonly defaults: ReadonlyMap<string, Constraint>;
       readonly filters: readonly ViewFilter[];
       readonly levels: readonly ViewLevel[];
       /** The statement with its target and written columns named on the base table. */
@@ -508,9 +525,13 @@ export const resolveDataStatement = (
     operations: readonly ViewOperation[],
     written: readonly string[],
     merge = false,
+    /** The view columns each `INSERT` lists, when known. */
+    inserts: readonly (readonly string[])[] = [],
   ) => {
     const own = entryOf(place, alias);
-    const path = viewPath(state, columns, place.identity, operations, written, merge);
+    const path = viewPath(state, columns, place.identity, operations, written, merge, {
+      inserts,
+    });
     if (path._tag !== "Table") {
       if (path._tag === "Refused") {
         viewRefused = { identity: place.identity, refusal: path.refusal, verb };
@@ -529,6 +550,8 @@ export const resolveDataStatement = (
         (column) => from.find((item) => item.base === column.name)?.name ?? "\u0000",
       );
     const filters: ViewFilter[] = [];
+    const checks: ViewCheck[] = [];
+    const defaults = new Map<string, Constraint>();
     for (const level of path.levels.toReversed()) {
       const from = level.names.map((name, at) => ({ ...row[at]!, name }));
       const entry: Entry = {
@@ -539,12 +562,16 @@ export const resolveDataStatement = (
         ...(level.from.alias === undefined ? { schema: below.schema! } : {}),
       };
       if (level.where !== undefined) {
-        filters.push({
+        const filter: ViewFilter = {
           alias: entry.name,
           columnAliases: aliases(from),
           condition: level.where,
           scope: { entries: [entry] },
-        });
+        };
+        filters.push(filter);
+        if (level.checked) {
+          checks.push({ ...filter, view: level.identity });
+        }
       }
       row = level.outputs.map((output) => {
         const found = output.at === undefined ? undefined : from[output.at];
@@ -554,6 +581,14 @@ export const resolveDataStatement = (
           reads: found?.reads ?? ownReads(output.expression, { entries: [entry] }),
         };
       });
+      // A higher view's default comes first: it fills the column before the views under it see it.
+      const own = viewColumnDefaults(state.views.get(tableKey(level.identity))!);
+      for (const { base, name } of row) {
+        const found = name === undefined ? undefined : own[name];
+        if (base !== undefined && found !== undefined) {
+          defaults.set(base, found);
+        }
+      }
       below = level.identity;
     }
     const through = new Map(
@@ -568,7 +603,9 @@ export const resolveDataStatement = (
         _tag: "Table" as const,
         alias: alias ?? place.identity.name,
         baseName,
+        checks,
         columnAliases: aliases(row),
+        defaults,
         filters,
         levels: path.levels,
       },
@@ -890,17 +927,23 @@ export const resolveDataStatement = (
           ? (place.view ?? []).slice(0, count).map((name) => name ?? "?column?")
           : [];
       const declared = columnNames(place);
+      const isDeclared = (name: string) => declared?.includes(name) !== false;
+      // Without a known count, no column is certainly written or omitted.
+      const insertList = statement.defaultValues
+        ? []
+        : (listed ?? (count === undefined ? undefined : positional));
       const throughTo = place.isView
         ? throughView(
             place,
             where,
             statement.alias,
             ["insert"],
-            // Without a known count, no column is certainly written.
             [
-              ...(listed ?? (count === undefined ? [] : positional)),
+              ...(insertList ?? []),
               ...assignedColumns(onConflict?.update?.assignments ?? []).map((item) => item.column),
-            ].filter((name) => declared?.includes(name) !== false),
+            ].filter(isDeclared),
+            false,
+            insertList === undefined ? [] : [insertList.filter(isDeclared)],
           )
         : undefined;
       let inserting = statement;
@@ -1089,6 +1132,7 @@ export const resolveDataStatement = (
         : statement;
       const insertedBy = ({ whens }: Merge) =>
         whens.flatMap(({ action }) => (action._tag === "MergeInsert" ? [action] : []));
+      const isDeclared = (name: string) => declared?.includes(name) !== false;
       const throughTo =
         place.isView && operations.length > 0
           ? throughView(
@@ -1101,8 +1145,16 @@ export const resolveDataStatement = (
                 ...insertedBy(listed).flatMap((action) => action.columns ?? []),
               ]
                 .map((item) => item.column)
-                .filter((name) => declared?.includes(name) !== false),
+                .filter(isDeclared),
               true,
+              // `INSERT DEFAULT VALUES` lists none; values without a known column list say nothing.
+              insertedBy(listed).flatMap((action) =>
+                action.columns
+                  ? [action.columns.map((item) => item.column).filter(isDeclared)]
+                  : action.values
+                    ? []
+                    : [[]],
+              ),
             )
           : undefined;
       let merging = statement;

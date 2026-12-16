@@ -116,7 +116,7 @@ export const queryRelations = (
 export const materializedOption = "postgresql:materialized";
 
 /** The view options of ADR 0061 Decision 3.1; a default is absent. */
-const checkOptionKey = "postgresql:checkOption";
+export const checkOptionKey = "postgresql:checkOption";
 const securityBarrierKey = "postgresql:securityBarrier";
 const securityInvokerKey = "postgresql:securityInvoker";
 

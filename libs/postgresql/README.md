@@ -345,7 +345,10 @@ To apply those migrations, also install
   Data statements must sit between `BEGIN` and `COMMIT`. The tables and columns they name must
   resolve in the schema at that statement. A view is written as in PostgreSQL: by its
   `INSTEAD OF` trigger, or into its base table when it is automatically updatable; any other write
-  to it is refused. A `TRUNCATE` of several tables writes each one, a `MERGE` writes by action kind,
+  to it is refused. An insert through a view fills an omitted column with the view column's
+  default first, then the base column's, and is refused, as PostgreSQL refuses it, when that
+  default is on a column the view cannot write. A row that fails a view's check option aborts the
+  statement when it runs. A `TRUNCATE` of several tables writes each one, a `MERGE` writes by action kind,
   and every flow of a statement, including those of its `WITH` parts, reads the state before the
   statement. Where two flows of one statement can write the same row, the rows and values they
   write are unknown, and fit checks do not pass them. `finalize`,

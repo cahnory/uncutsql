@@ -1,7 +1,18 @@
-// Writes through views (ADR 0054 Decision 5.2), by PostgreSQL's rules: an `INSTEAD OF` trigger
-// writes, else an automatically updatable view writes its base table, else the write is refused.
+// Writes through views (ADR 0054 Decision 5.2, amended by ADR 0061 Decision 4), in PostgreSQL's
+// order, one view at a time:
+//
+// 1. `INSTEAD` rules of the view rewrite the write first (ADR 0061 Decision 11; they arrive at
+//    PGO-09, until then a view has none).
+// 2. Else an `INSTEAD OF` trigger for each operation writes (`viewPath` looks at them first).
+// 3. Else an automatically updatable view writes the relation it selects from, which is a table or
+//    the next view, taken again from step 1; anything else is refused.
+//
+// An automatic update checks the `WHERE` of the views with a check option, and of every view under
+// a `CASCADED` one, on each row it inserts or updates (`ViewLevel.checked`). An `INSERT` fills each
+// column it omits with the view column's default, then the default of the views under it, then the
+// base column's (`viewColumnDefaults`).
 import { tableKey } from "@uncutsql/core";
-import type { DatabaseTable, DatabaseView, TableIdentity } from "@uncutsql/core";
+import type { Constraint, DatabaseTable, DatabaseView, TableIdentity } from "@uncutsql/core";
 import { isRecord } from "@uncutsql/core/utils";
 
 import { subqueryTags } from "../codecs/expression/types.ts";
@@ -15,7 +26,7 @@ import { selectBody } from "./derived-tables.ts";
 import { returnsSet } from "./function-calls.ts";
 import { namingColumn, systemColumns } from "./scopes.ts";
 import { externalTable } from "./temporary-tables.ts";
-import { isMaterialized } from "./views.ts";
+import { checkOptionKey, columnDefaultsKey, isMaterialized } from "./views.ts";
 
 export type ViewOperation = "delete" | "insert" | "update";
 
@@ -31,6 +42,11 @@ export interface ViewOutput {
 
 /** One automatically updatable view on the way to the base table. */
 export interface ViewLevel {
+  /**
+   * Whether an inserted or updated row must satisfy this view's `WHERE` (44000 otherwise): the
+   * view has a check option, or a view above it has a `CASCADED` one (ADR 0061 Decision 4.2).
+   */
+  readonly checked?: true;
   readonly from: TableReference;
   readonly identity: TableIdentity;
   /** The names `from` exposes, its alias column list applied. */
@@ -232,10 +248,18 @@ const viewNames = (
   return columnsOf(identity.schema!, identity.name);
 };
 
+/** The column defaults of a view (`ALTER VIEW … SET DEFAULT`), by output column name. */
+export const viewColumnDefaults = (view: DatabaseView): Readonly<Record<string, Constraint>> => {
+  const found = isRecord(view.options) ? view.options[columnDefaultsKey] : undefined;
+  return isRecord(found) ? (found as unknown as Readonly<Record<string, Constraint>>) : {};
+};
+
 /**
  * Where a write of the columns `written` of a view goes. `operations` are the write of the
  * statement, or with `merge` the actions of a `MERGE` in clause order. `columnsOf` reads the names
- * of a relation the view selects from.
+ * of a relation the view selects from. `inserts` are the columns each `INSERT` lists, when known:
+ * the view defaults of the others are written too. `cascaded` says a view above has a `CASCADED`
+ * check option.
  */
 export const viewPath = (
   state: Structure,
@@ -244,6 +268,10 @@ export const viewPath = (
   operations: readonly ViewOperation[],
   written: readonly string[],
   merge: boolean,
+  {
+    cascaded = false,
+    inserts = [],
+  }: { readonly cascaded?: boolean; readonly inserts?: readonly (readonly string[])[] } = {},
 ): ViewPath => {
   const key = tableKey(identity);
   const view = state.views.get(key)!;
@@ -284,8 +312,17 @@ export const viewPath = (
     from.columnAliases,
   );
   const outputs = outputsOf(view, plainColumns(core.columns), from, names, table);
+  // An `INSERT` fills each column it omits that has a view default (`rewriteTargetListIU`), so the
+  // view writes that column too: one that is not a column of the relation is refused.
+  const defaults = viewColumnDefaults(view);
+  const lists = inserts.map((list) => [
+    ...list,
+    ...outputs.flatMap(({ name }) =>
+      defaults[name] !== undefined && !list.includes(name) ? [name] : [],
+    ),
+  ]);
   const positions: number[] = [];
-  for (const column of written) {
+  for (const column of new Set([...written, ...lists.flat()])) {
     const found = outputs.find((output) => output.name === column);
     if (found?.at === undefined) {
       return {
@@ -301,7 +338,12 @@ export const viewPath = (
     }
     positions.push(found.at);
   }
+  // `rewriteTargetView`: a `DELETE` checks nothing.
+  const option = isRecord(view.options) ? view.options[checkOptionKey] : undefined;
+  const checked =
+    operations.some((operation) => operation !== "delete") && (option !== undefined || cascaded);
   const level: ViewLevel = {
+    ...(checked ? { checked: true as const } : {}),
     from,
     identity,
     names,
@@ -317,6 +359,7 @@ export const viewPath = (
     };
   }
   const columns = viewNames(state, columnsOf, base) ?? [];
+  const lower = (name: string) => columns[outputs.find((output) => output.name === name)!.at!]!;
   const next = viewPath(
     state,
     columnsOf,
@@ -324,6 +367,10 @@ export const viewPath = (
     operations,
     positions.map((at) => columns[at]!),
     merge,
+    {
+      cascaded: cascaded || option === "cascaded",
+      inserts: lists.map((list) => list.map(lower)),
+    },
   );
   return next._tag === "Table" ? { ...next, levels: [level, ...next.levels] } : next;
 };
