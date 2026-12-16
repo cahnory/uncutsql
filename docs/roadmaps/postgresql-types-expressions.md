@@ -249,7 +249,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 **Status (2026-12-15):** done. Domains are parsed, replayed, typed, fit-checked, costed, diffed and generated, up and down.
 
-Review (2026-12-15): function calls in a domain's CHECK and DEFAULT are resolved, tracked as dependents and ordered in generate (ADR 0057 Decision 7.6; PGE-09-4..PGE-09-6).
+Review (2026-12-15): function calls in a domain's CHECK and DEFAULT are resolved, tracked as dependents and ordered in generate (ADR 0057 Decision 7.6; PGE-09-4..PGE-09-6). PGE-09-5 done: domain CHECK and DEFAULT calls resolve in replay (`UndeclaredFunction`, `AmbiguousFunctionCall`) and domains are function dependents (`domain constraint`, `domain default`); generate ordering stays PGE-09-6.
 
 ### PGE-10 — Collations
 

@@ -87,6 +87,8 @@ const changed = (
 
 /** The scope of the replay that a domain statement reads. */
 export interface DomainScope {
+  /** Resolves the function calls of a `CHECK` or `DEFAULT` expression, reporting what fails. */
+  readonly calls: <T>(position: "check" | "default", place: string, node: T) => T;
   readonly collationProblem: (reference: CollationReference) => CollationProblem | undefined;
   /** The constraint names that other objects of the schema hold, which a derived name avoids. */
   /** The name PostgreSQL gives `<name1>_<label>`, within 63 bytes. */
@@ -204,9 +206,21 @@ const withConstraint = (
     return found;
   }
   scope.scan(`a check constraint of domain ${domain.name}`, constraint.expression);
+  const name = chooseName(
+    scope.makeName,
+    domain.name,
+    "check",
+    taken(domain, scope),
+    constraint.name,
+  );
+  const resolved = scope.calls(
+    "check",
+    `check constraint ${name} of domain ${domain.identity.schema}.${domain.name}`,
+    constraint.expression,
+  );
   const entry: DomainConstraint = {
-    expression: constraint.expression as unknown as SchemaValue,
-    name: chooseName(scope.makeName, domain.name, "check", taken(domain, scope), constraint.name),
+    expression: resolved as unknown as SchemaValue,
+    name,
     ...(notValid ? { notValid: true as const } : {}),
   };
   return {
@@ -269,9 +283,12 @@ export const domainModel = (
           return found;
         }
         scope.scan(`the default of domain ${identity.name}`, qualifier.expression);
-        domain = changed(domain, {
-          [defaultKey]: qualifier.expression as unknown as SchemaValue,
-        });
+        const resolved = scope.calls(
+          "default",
+          `the default of domain ${identity.schema}.${identity.name}`,
+          qualifier.expression,
+        );
+        domain = changed(domain, { [defaultKey]: resolved as unknown as SchemaValue });
         break;
       }
       case "DomainNull":
@@ -328,9 +345,12 @@ export const alteredDomain = (
         return found;
       }
       scope.scan(`the default of domain ${domain.name}`, statement.expression);
-      return {
-        domain: changed(domain, { [defaultKey]: statement.expression as unknown as SchemaValue }),
-      };
+      const resolved = scope.calls(
+        "default",
+        `the default of domain ${domain.identity.schema}.${domain.name}`,
+        statement.expression,
+      );
+      return { domain: changed(domain, { [defaultKey]: resolved as unknown as SchemaValue }) };
     }
     case "AlterDomainDropDefault":
       return { domain: changed(domain, { [defaultKey]: undefined }) };

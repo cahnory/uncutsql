@@ -4,6 +4,7 @@ import { schemaValueEqual, tableKey } from "@uncutsql/core";
 import type {
   Constraint,
   DatabaseColumn,
+  DatabaseDomain,
   DatabaseEnum,
   DatabaseFunction,
   DatabaseIndex,
@@ -134,6 +135,8 @@ export interface Structure {
   readonly comments: Map<string, string>;
   /** The external functions declared so far. */
   readonly declaredExternalFunctions: readonly DatabaseFunction[];
+  /** The domains, where the statement reads them (`TypeStructure`). */
+  readonly domains?: ReadonlyMap<string, DatabaseDomain>;
   readonly enums: ReadonlyMap<string, DatabaseEnum>;
   /** Every external table of the document (ADR 0024 Decision 3). */
   readonly externalTables: readonly DatabaseTable[];
@@ -1282,6 +1285,10 @@ const dependentLabel = (dependent: FunctionDependent): string => {
       return `${dependent.constraint === undefined ? "a check constraint" : `check constraint ${dependent.constraint}`} of table ${of}`;
     case "index":
       return `index ${dependent.index} of table ${of}`;
+    case "domain constraint":
+      return `check constraint ${dependent.constraint} of domain ${of}`;
+    case "domain default":
+      return `the default of domain ${of}`;
     case "function argument default":
       return `an argument default of function ${of}`;
     case "function body":
@@ -1310,6 +1317,7 @@ export const dropFunctions = (
     }
   }
   const dependents = functionDependents({
+    domains: [...(state.domains?.values() ?? [])],
     functions: [...state.functions.values()],
     namespaces: [],
     tables: [...state.relations].map(([key, table]) => ({

@@ -18,6 +18,7 @@ import {
 } from "./builtin-functions.ts";
 import type { ResultColumns } from "./builtin-functions.ts";
 import { toDataType } from "./data-type.ts";
+import { defaultKey, domainChecks } from "./domains.ts";
 import type { ExtensionFunction } from "./extensions/entry.ts";
 import {
   acceptsExtensionCall,
@@ -598,6 +599,8 @@ export const qualifyBuiltinCalls = <T>(node: T, declaredInPublic: ReadonlySet<st
 export type FunctionDependentKind =
   | "check constraint"
   | "column default"
+  | "domain constraint"
+  | "domain default"
   | "function argument default"
   | "function body"
   | "generated column"
@@ -612,11 +615,11 @@ export interface FunctionDependent {
   readonly argument?: number;
   /** The column of a default or generated column, or of a column CHECK. */
   readonly column?: string;
-  /** The name of a CHECK constraint, when it has one. */
+  /** The name of a CHECK constraint, when it has one; of a domain constraint. */
   readonly constraint?: string;
   /** The key of the function whose argument default or body calls, for a function dependent. */
   readonly function?: string;
-  /** The table, view or function that holds the reference; the target of a trigger. */
+  /** The table, view, domain or function that holds the reference; the target of a trigger. */
   readonly identity: TableIdentity;
   /** The name of an index. */
   readonly index?: string;
@@ -670,7 +673,8 @@ export const calledFunctionKeys = (
 /**
  * The objects that call each declared function, by function key: views and materialized views,
  * indexes (expressions and predicates), CHECK constraints, column defaults, generated columns,
- * the argument defaults of functions and triggers (the executed function and the `WHEN` calls). A
+ * the argument defaults of functions, domain CHECK constraints and defaults, and triggers (the
+ * executed function and the `WHEN` calls). A
  * call with several candidates depends on all of them. Built-in calls and calls to functions the
  * model does not declare have no entry.
  */
@@ -723,6 +727,13 @@ export const functionDependents = (
         kind: "index",
       });
     }
+  }
+  for (const domain of model.domains ?? []) {
+    const { identity } = domain;
+    for (const check of domainChecks(domain)) {
+      add(check.expression, { constraint: check.name, identity, kind: "domain constraint" });
+    }
+    add(domain.definition[defaultKey], { identity, kind: "domain default" });
   }
   for (const view of model.views ?? []) {
     add(view.query, {

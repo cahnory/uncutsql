@@ -8,7 +8,13 @@ import { Effect } from "effect";
 import { document } from "@uncutsql/codec";
 import type { DatabaseSchema, SchemaDiffError } from "@uncutsql/core";
 
-import { dialect, fromDatabaseSchema, schema, toDatabaseSchema } from "../src/index.ts";
+import {
+  dialect,
+  fromDatabaseSchema,
+  functionDependents,
+  schema,
+  toDatabaseSchema,
+} from "../src/index.ts";
 import { trivia } from "../src/tokens.ts";
 
 const schemaDocument = document(schema, trivia);
@@ -327,5 +333,54 @@ test("a renamed NOT NULL constraint keeps no empty check list", () => {
       `CREATE DOMAIN d AS integer NOT NULL; ALTER DOMAIN d RENAME CONSTRAINT d_not_null TO q`,
     ),
     /CONSTRAINT q NOT NULL/,
+  );
+});
+
+test("function calls in domain CHECK and DEFAULT are resolved and tracked as dependents", () => {
+  const f = `CREATE FUNCTION f(a integer) RETURNS integer LANGUAGE sql IMMUTABLE AS 'SELECT 1';`;
+  assert.deepEqual(codesOf(`CREATE DOMAIN d AS integer CHECK (nope(VALUE) > 0)`), [
+    "UndeclaredFunction",
+  ]);
+  assert.deepEqual(codesOf(`CREATE DOMAIN d AS integer; ALTER DOMAIN d SET DEFAULT nope()`), [
+    "UndeclaredFunction",
+  ]);
+  assert.deepEqual(
+    codesOf(`CREATE DOMAIN d AS integer; ALTER DOMAIN d ADD CHECK (nope(VALUE) > 0)`),
+    ["UndeclaredFunction"],
+  );
+  const lower = `CREATE FUNCTION lower(a integer[]) RETURNS text LANGUAGE sql IMMUTABLE AS 'SELECT 1';`;
+  assert.deepEqual(codesOf(`${lower} CREATE DOMAIN d AS text DEFAULT lower('A')`), [
+    "AmbiguousFunctionCall",
+  ]);
+  const model = modelOf(
+    `${f} CREATE DOMAIN d AS integer DEFAULT f(1) CHECK (f(VALUE) > 0); ALTER DOMAIN d ADD CONSTRAINT k CHECK (f(VALUE) < 9)`,
+  );
+  const summary = [...functionDependents(model).values()]
+    .flat()
+    .map(
+      (item) =>
+        `${item.kind}:${item.identity.name}${item.constraint === undefined ? "" : `/${item.constraint}`}`,
+    )
+    .toSorted();
+  assert.deepEqual(summary, [
+    "domain constraint:d/d_check",
+    "domain constraint:d/k",
+    "domain default:d",
+  ]);
+  const calls = JSON.stringify(model.domains);
+  assert.match(calls, /"schema":"public"/);
+  const [refused] = messagesOf(
+    `${f} CREATE DOMAIN d AS integer CHECK (f(VALUE) > 0); DROP FUNCTION f(integer) RESTRICT`,
+  );
+  assert.match(
+    refused!,
+    /check constraint d_check of domain public\.d depends on function public\.f/,
+  );
+  assert.deepEqual(
+    codesOf(`${f} CREATE DOMAIN d AS integer DEFAULT f(1); DROP FUNCTION f(integer) RESTRICT`),
+    ["DependentObject"],
+  );
+  modelOf(
+    `${f} CREATE DOMAIN d AS integer CHECK (f(VALUE) > 0); DROP DOMAIN d RESTRICT; DROP FUNCTION f(integer) RESTRICT`,
   );
 });

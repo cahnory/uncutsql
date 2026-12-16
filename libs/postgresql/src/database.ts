@@ -6075,6 +6075,7 @@ const replay = (
           ]),
       ]);
     const domainScope = (identity: TableIdentity, base: DataType | null): DomainScope => ({
+      calls: (position, place, node) => calls(identity, position, place, node),
       collationProblem: (reference) => collateProblem(reference, base),
       makeName: (name, label) => makeObjectName(name, undefined, label),
       // The constraints of the domain itself are held by its definition; the others by the schema.
@@ -7608,7 +7609,12 @@ export const fromDatabaseSchema = (
     const extensions = yield* extensionStatements(model);
     const collationList = yield* collationStatements(model, declared);
     const enums = yield* createEnumStatements(model, declared);
-    const domainList = yield* domainStatements(model, declared);
+    const domainList = yield* domainStatements(
+      publicNames.size && Array.isArray(model.domains)
+        ? { ...model, domains: qualifyBuiltinCalls(model.domains, publicNames) }
+        : model,
+      declared,
+    );
     const typeStatements = yield* createTypeStatements(model, declared);
     // A base type is completed after the external functions it names (Decision 5.6).
     const firstLate = typeStatements.findIndex((statement) => statement._tag === "CreateBaseType");
