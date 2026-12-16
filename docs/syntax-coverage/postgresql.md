@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **58.3%**. Of 1856 forms, 1077 are covered, 14 partial and 765 missing; 2120 of 3989 probes parse.
+Coverage: **58.4%**. Of 1856 forms, 1079 are covered, 14 partial and 763 missing; 2125 of 3989 probes parse.
 
-Modelled: **56.1%**. Of 3989 probes, 2045 are modelled, 0 refused by design, 3 not modelled yet, 72 blocked by setup and 0 defects; 1869 do not parse.
+Modelled: **56.1%**. Of 3989 probes, 2046 are modelled, 0 refused by design, 3 not modelled yet, 76 blocked by setup and 0 defects; 1864 do not parse.
 
 Rejection probes: the dialect refuses 284 of 284.
 
@@ -32,7 +32,7 @@ Model defects: none.
 | [Views](#views) | 12.0% | 18 | 2 | 1 | 15 | 5 / 47 | 12.0% | 5 / 47 | 0 | 0 | 0 | 0 |
 | [Materialized views](#materialized-views) | 15.4% | 27 | 4 | 1 | 22 | 8 / 57 | 15.4% | 8 / 57 | 0 | 0 | 0 | 0 |
 | [Sequences](#sequences) | 73.8% | 28 | 19 | 4 | 5 | 41 / 61 | 73.8% | 41 / 61 | 0 | 0 | 0 | 0 |
-| [Schemas](#schemas) | 85.7% | 14 | 12 | 0 | 2 | 25 / 30 | 50.0% | 12 / 30 | 0 | 1 | 12 | 0 |
+| [Schemas](#schemas) | 100.0% | 14 | 14 | 0 | 0 | 30 / 30 | 57.1% | 13 / 30 | 0 | 1 | 16 | 0 |
 | [CREATE TYPE](#create-type) | 100.0% | 30 | 30 | 0 | 0 | 39 / 39 | 30.0% | 14 / 39 | 0 | 0 | 25 | 0 |
 | [ALTER TYPE and DROP TYPE](#alter-type-and-drop-type) | 100.0% | 12 | 12 | 0 | 0 | 44 / 44 | 83.3% | 32 / 44 | 0 | 0 | 12 | 0 |
 | [Domains](#domains) | 100.0% | 20 | 20 | 0 | 0 | 41 / 41 | 95.0% | 37 / 41 | 0 | 0 | 4 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 100.0% | 19 | 19 | 0 | 0 | 42 / 42 | 100.0% | 42 / 42 | 0 | 0 | 0 | 0 |
 | [SQL/JSON](#sqljson) | 100.0% | 37 | 37 | 0 | 0 | 139 / 139 | 100.0% | 139 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 100.0% | 122 | 122 | 0 | 0 | 160 / 160 | 100.0% | 160 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 58.3% | 1856 | 1077 | 14 | 765 | 2120 / 3989 | 56.1% | 2045 / 3989 | 0 | 3 | 72 | 0 |
+| **All** | 58.4% | 1856 | 1079 | 14 | 763 | 2125 / 3989 | 56.1% | 2046 / 3989 | 0 | 3 | 76 | 0 |
 
 ## CREATE TABLE
 
@@ -674,19 +674,9 @@ Model defects: none.
 | [CREATE SCHEMA … schema_element CREATE TRIGGER](https://www.postgresql.org/docs/18/sql-createschema.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE SCHEMA … schema_element GRANT](https://www.postgresql.org/docs/18/sql-createschema.html) | covered | 1 / 1 | not modelled | 0 / 1 |
 | [CREATE SCHEMA … schema_element [ ... ]](https://www.postgresql.org/docs/18/sql-createschema.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [ALTER SCHEMA … RENAME TO](https://www.postgresql.org/docs/18/sql-alterschema.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER SCHEMA … OWNER TO](https://www.postgresql.org/docs/18/sql-alterschema.html) | missing | 0 / 4 | not modelled | 0 / 4 |
+| [ALTER SCHEMA … RENAME TO](https://www.postgresql.org/docs/18/sql-alterschema.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER SCHEMA … OWNER TO](https://www.postgresql.org/docs/18/sql-alterschema.html) | covered | 4 / 4 | not modelled | 0 / 4 |
 | [DROP SCHEMA](https://www.postgresql.org/docs/18/sql-dropschema.html) | covered | 6 / 6 | modelled | 6 / 6 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- ALTER SCHEMA … RENAME TO: `ALTER SCHEMA rel_s RENAME TO rel_s2`
-- ALTER SCHEMA … OWNER TO: `ALTER SCHEMA rel_s OWNER TO cov_rel_owner`
-- ALTER SCHEMA … OWNER TO: `ALTER SCHEMA rel_s OWNER TO CURRENT_ROLE`
-- ALTER SCHEMA … OWNER TO: `ALTER SCHEMA rel_s OWNER TO CURRENT_USER`
-- ALTER SCHEMA … OWNER TO: `ALTER SCHEMA rel_s OWNER TO SESSION_USER`
-
-</details>
 
 <details><summary>Probes not modelled yet</summary>
 
@@ -708,6 +698,10 @@ Model defects: none.
 - CREATE SCHEMA IF NOT EXISTS: `CREATE SCHEMA IF NOT EXISTS AUTHORIZATION CURRENT_ROLE` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
 - CREATE SCHEMA … schema_element CREATE TABLE: `CREATE SCHEMA rel_s CREATE TABLE rel_t (a integer)` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
 - CREATE SCHEMA … schema_element CREATE TABLE: `CREATE SCHEMA AUTHORIZATION cov_rel_owner CREATE TABLE rel_t (a integer)` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER SCHEMA … OWNER TO: `ALTER SCHEMA rel_s OWNER TO cov_rel_owner` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER SCHEMA … OWNER TO: `ALTER SCHEMA rel_s OWNER TO CURRENT_ROLE` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER SCHEMA … OWNER TO: `ALTER SCHEMA rel_s OWNER TO CURRENT_USER` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER SCHEMA … OWNER TO: `ALTER SCHEMA rel_s OWNER TO SESSION_USER` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
 
 </details>
 

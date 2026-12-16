@@ -2,6 +2,8 @@ import { lazy, taggedUnion } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
 import { alterIndexRule } from "./codecs/alter-index.ts";
+import { alterSchemaRule } from "./codecs/alter-schema.ts";
+import type { AlterSchema } from "./codecs/alter-schema.ts";
 import { alterSequenceRule } from "./codecs/alter-sequence.ts";
 import type { AlterSequence } from "./codecs/alter-sequence.ts";
 import { alterTableMoveAllRule, alterTableRule } from "./codecs/alter-table.ts";
@@ -152,6 +154,8 @@ export interface PostgresqlGrammar {
   /** `ALTER DOMAIN [schema.]name` with one action. */
   readonly alterDomain: Codec<AlterDomain>;
   readonly alterExtension: Codec<AlterExtensionUpdate>;
+  /** `ALTER SCHEMA name` with `RENAME TO` or `OWNER TO`. */
+  readonly alterSchema: Codec<AlterSchema>;
   /** `ALTER SEQUENCE [schema.]name` with `OWNED BY`, `RENAME TO` or options. */
   readonly alterSequence: Codec<AlterSequence>;
   /** `ALTER TABLE [ONLY] [schema.]name action`, with one action. */
@@ -487,6 +491,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const createDomain = createDomainRule(domainRules);
   const dropDomain = dropDomainRule(names);
   const dropSchema = dropSchemaRule(names);
+  const alterSchema = alterSchemaRule(names);
   const dropExtension = dropExtensionRule(names);
   const alterExtension = alterExtensionRule(names);
   const dropSequence = dropSequenceRule(names);
@@ -520,6 +525,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       alterDomain,
       alterExtension,
       alterIndex,
+      alterSchema,
       alterSequence,
       alterTable,
       alterTableMoveAll,
@@ -572,6 +578,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     alterCollation,
     alterDomain,
     alterExtension,
+    alterSchema,
     alterSequence,
     alterTable,
     alterType,
@@ -689,6 +696,9 @@ export const dropExtension: Codec<DropExtension> = grammar.dropExtension;
 
 /** `ALTER EXTENSION … UPDATE TO` of the default grammar. */
 export const alterExtension: Codec<AlterExtensionUpdate> = grammar.alterExtension;
+
+/** `ALTER SCHEMA` of the default grammar. */
+export const alterSchema: Codec<AlterSchema> = grammar.alterSchema;
 
 /** `ALTER COLLATION` of the default grammar. */
 export const alterCollation: Codec<AlterCollation> = grammar.alterCollation;

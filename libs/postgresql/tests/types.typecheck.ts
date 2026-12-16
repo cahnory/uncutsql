@@ -22,6 +22,7 @@ import type {
   AlterDomain,
   AlterExtensionUpdate,
   AlterIndexStatement,
+  AlterSchema,
   AlterSequence,
   AlterTable,
   AlterTableMoveAll,
@@ -139,6 +140,7 @@ assertType<
   Equal<
     Statement,
     | AlterIndexStatement
+    | AlterSchema
     | AlterSequence
     | AlterTable
     | AlterTableMoveAll

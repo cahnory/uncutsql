@@ -27,7 +27,7 @@ export const relationIdentity = (schema: string | undefined, name: string): Tabl
   schema: schema ?? defaultNamespace,
 });
 
-const namespaceIdentity = (name: string): NamespaceIdentity => ({ name });
+export const namespaceIdentity = (name: string): NamespaceIdentity => ({ name });
 
 /** The model of a namespace, predefined or declared by `CREATE SCHEMA`. */
 export const namespaceModel = (name: string, owner?: string): DatabaseNamespace => ({

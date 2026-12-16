@@ -121,6 +121,10 @@ export const declaredNames = (statements: readonly Statement[]) => {
         }
         break;
       }
+      case "AlterSchemaRename": {
+        namespaces.add(statement.target);
+        break;
+      }
       case "CreateTrigger": {
         triggers.add(statement.name);
         break;

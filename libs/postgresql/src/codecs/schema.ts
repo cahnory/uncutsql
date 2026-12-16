@@ -6,6 +6,7 @@ import type { Codec, Cursor, Read, SourceNode } from "@uncutsql/codec";
 import { word } from "../lexer/identifier.ts";
 import { trivia } from "../lexer/trivia.ts";
 import type { AlterIndexStatement } from "./alter-index.ts";
+import type { AlterSchema } from "./alter-schema.ts";
 import type { AlterSequence } from "./alter-sequence.ts";
 import { startsMoveAll } from "./alter-table.ts";
 import type { AlterTable, AlterTableMoveAll } from "./alter-table.ts";
@@ -88,6 +89,7 @@ export type Statement =
   | AlterDomain
   | AlterExtensionUpdate
   | AlterIndexStatement
+  | AlterSchema
   | AlterSequence
   | AlterTable
   | AlterTableMoveAll
@@ -153,6 +155,8 @@ export interface PostgresqlStatementMembers {
   readonly ALTER_EXTENSION: StatementMember<AlterExtensionUpdate>;
   /** Under `ALTER_INDEX`, the key of the statements read after `ALTER INDEX`. */
   readonly ALTER_INDEX: StatementMember<AlterIndexStatement>;
+  /** Under `ALTER_SCHEMA`, the key of the statements read after `ALTER SCHEMA`. */
+  readonly ALTER_SCHEMA: StatementMember<AlterSchema>;
   /** Under `ALTER_SEQUENCE`, the key of the statements read after `ALTER SEQUENCE`. */
   readonly ALTER_SEQUENCE: StatementMember<AlterSequence>;
   /** Under `ALTER_TABLE`, the key of the statements read after `ALTER TABLE`. */
@@ -350,6 +354,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly alterDomain: Codec<AlterDomain>;
   readonly alterExtension: Codec<AlterExtensionUpdate>;
   readonly alterIndex: Codec<AlterIndexStatement>;
+  readonly alterSchema: Codec<AlterSchema>;
   readonly alterSequence: Codec<AlterSequence>;
   readonly alterTable: Codec<AlterTable>;
   readonly alterTableMoveAll: Codec<AlterTableMoveAll>;
@@ -438,6 +443,11 @@ export const postgresqlStatementMembers = (codecs: {
       AlterIndexMoveAll: true,
       AlterIndexRename: true,
     },
+  },
+  ALTER_SCHEMA: {
+    codec: codecs.alterSchema,
+    modifiers: [],
+    tags: { AlterSchemaOwner: true, AlterSchemaRename: true },
   },
   ALTER_SEQUENCE: {
     codec: codecs.alterSequence,

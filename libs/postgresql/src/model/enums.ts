@@ -121,6 +121,8 @@ export const enumScope = (
       if (name !== undefined) {
         namespaces.add(name);
       }
+    } else if (statement._tag === "AlterSchemaRename") {
+      namespaces.add(statement.target);
     } else if (
       statement._tag === "CreateEnumType" ||
       statement._tag === "CreateBaseType" ||

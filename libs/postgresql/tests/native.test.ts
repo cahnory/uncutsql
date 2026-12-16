@@ -57,6 +57,7 @@ import { commented, defaultComments, quotedComments } from "./fixtures/comment-c
 import { rejectedTriggers, triggerSetup } from "./fixtures/trigger-cases.ts";
 import { aggregateWindowCallTests } from "./native/aggregate-window-calls.ts";
 import { alterIndexTests } from "./native/alter-index.ts";
+import { alterSchemaTests } from "./native/alter-schema.ts";
 import { alterTableActionsTests } from "./native/alter-table-actions.ts";
 import { alterTableIndexPropertiesTests } from "./native/alter-table-index-properties.ts";
 import { alterTypesTests } from "./native/alter-types.ts";
@@ -1968,6 +1969,7 @@ truncateTests(native, server);
 dropsTests(native, server);
 createSchemaTests(native, server);
 dropCascadeTests(native, server);
+alterSchemaTests(native, server);
 typesTests(native, server);
 baseTypesTests(native, server);
 baseTypeAlterationsTests(native, server);

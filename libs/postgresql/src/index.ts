@@ -3,6 +3,7 @@ export {
   alterCollation,
   alterDomain,
   alterExtension,
+  alterSchema,
   alterSequence,
   alterTable,
   alterType,
@@ -274,6 +275,7 @@ export type {
   DomainQualifier,
   DropDomain,
 } from "./codecs/create-domain.ts";
+export type { AlterSchema, AlterSchemaOwner, AlterSchemaRename } from "./codecs/alter-schema.ts";
 export type {
   AlterCollation,
   AlterCollationOwner,

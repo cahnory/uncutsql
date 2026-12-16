@@ -216,7 +216,7 @@ test("other ALTER and leading verbs keep their generic messages", () => {
   for (const source of [
     "ALTER VIEW v RENAME TO w",
     "ALTER FOREIGN TABLE t ADD CONSTRAINT c CHECK (a > 0)",
-    "ALTER SCHEMA x RENAME TO y",
+    "ALTER POLICY p ON t RENAME TO q",
   ]) {
     assert.match(
       failure(documents as unknown as typeof statements, source),

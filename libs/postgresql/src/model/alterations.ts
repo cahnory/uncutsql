@@ -942,7 +942,7 @@ export const renameSequence = (
 };
 
 /** The sequence `key` under `identity`, which `nextval` defaults, views and comments follow. */
-const relocateSequence = (
+export const relocateSequence = (
   state: Structure,
   key: string,
   identity: DatabaseSequence["identity"],

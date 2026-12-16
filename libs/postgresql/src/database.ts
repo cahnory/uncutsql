@@ -39,6 +39,7 @@ import type {
 import { compareCodePoints, isRecord, taggedNodes } from "@uncutsql/core/utils";
 
 import type { AlterIndexAction, AlterIndexStatement } from "./codecs/alter-index.ts";
+import type { AlterSchema } from "./codecs/alter-schema.ts";
 import type { AlterSequence } from "./codecs/alter-sequence.ts";
 import type {
   AlterTable,
@@ -365,7 +366,12 @@ import {
 import type { ParentName } from "./model/inheritance.ts";
 import { likeChecks, likeColumns, likeFlags, likeIndexes } from "./model/like.ts";
 import type { LikeCopy, LikeResult } from "./model/like.ts";
-import { dropNamespaces } from "./model/namespace-changes.ts";
+import {
+  dropNamespaces,
+  ownedNamespace,
+  qualifiedKeyMover,
+  renameNamespace,
+} from "./model/namespace-changes.ts";
 import { namespaceStatement } from "./model/namespaces.ts";
 import {
   detachForeignKeys,
@@ -1582,6 +1588,9 @@ const statementIdentity = (statement: Statement): TableIdentity => {
       return { name: schemaName(statement) ?? statement.authorization! };
     case "DropSchema":
       return { name: statement.schemas[0]! };
+    case "AlterSchemaOwner":
+    case "AlterSchemaRename":
+      return { name: statement.name };
     default:
       return relationIdentity(statement.schema, statement.name);
   }
@@ -2829,6 +2838,66 @@ const replayWalk = (
           anyEncoding.delete(key);
         }
       }
+    };
+    /** `ALTER SCHEMA … OWNER TO` and `RENAME TO` (ADR 0061 Decision 6.2). */
+    const alterSchema = (statement: AlterSchema) => {
+      const { name } = statement;
+      const identity = { name };
+      const found = namespaces.get(name);
+      if (statement._tag === "AlterSchemaOwner") {
+        if (found === undefined) {
+          report(
+            identity,
+            "UndeclaredNamespace",
+            `ALTER SCHEMA ${name} OWNER TO: schema "${name}" does not exist, or no earlier statement declares it`,
+          );
+        } else {
+          namespaces.set(name, ownedNamespace(found, statement.role));
+        }
+        return;
+      }
+      const { target } = statement;
+      const verb = `ALTER SCHEMA ${name} RENAME TO ${target}`;
+      if (found !== undefined && !namespaces.has(target)) {
+        if (nameTooLong(target)) {
+          report(
+            identity,
+            "NameTooLong",
+            `${verb}: schema name ${JSON.stringify(target)} is longer than ${maxNameBytes} bytes; PostgreSQL would truncate it`,
+          );
+          return;
+        }
+        if (reservedNamespaceName(target)) {
+          report(
+            identity,
+            "ReservedNamespaceName",
+            `${verb}: schema name ${JSON.stringify(target)} is reserved for system schemas (pg_ prefix and information_schema)`,
+          );
+          return;
+        }
+      }
+      const moved = qualifiedKeyMover(name, target);
+      const typeKeys = [...enums.keys(), ...types.keys(), ...domains.keys()];
+      const refusal = renameNamespace(
+        { ...structure, collations, extensions, externalEnums, externalExtensions, namespaces },
+        name,
+        target,
+      );
+      if (refusal !== undefined) {
+        refused(identity, verb, refusal);
+        return;
+      }
+      // The document's bookkeeping follows the keys.
+      const origins = [...origin];
+      origin.clear();
+      origins.forEach(([key, at]) => origin.set(moved(key), at));
+      for (const key of typeKeys.filter((item) => moved(item) !== item)) {
+        enumTypes.removed.add(key);
+        enumTypes.removed.delete(moved(key));
+      }
+      const encodings = [...anyEncoding];
+      anyEncoding.clear();
+      encodings.forEach((key) => anyEncoding.add(moved(key)));
     };
     /** `ALTER EXTENSION … UPDATE TO` and `DROP EXTENSION`, at the statement `position`. */
     const changeExtension = (statement: AlterExtensionUpdate | DropExtension, position: number) => {
@@ -7450,6 +7519,10 @@ const replayWalk = (
           break;
         case "DropSchema":
           dropSchema(statement, position);
+          break;
+        case "AlterSchemaOwner":
+        case "AlterSchemaRename":
+          alterSchema(statement);
           break;
         case "AlterExtensionUpdate":
         case "DropExtension":

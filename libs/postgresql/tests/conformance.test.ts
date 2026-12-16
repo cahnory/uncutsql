@@ -194,6 +194,21 @@ const alterCollation = {
   ],
   rejected: ["ALTER COLLATION c", "ALTER COLLATION c RENAME d", "ALTER TYPE c REFRESH VERSION"],
 };
+const alterSchema = {
+  accepted: [
+    "ALTER SCHEMA a RENAME TO b",
+    `alter schema "A" rename to "B"`,
+    "ALTER SCHEMA a OWNER TO alice",
+    "ALTER SCHEMA a OWNER TO SESSION_USER",
+  ],
+  rejected: [
+    "ALTER SCHEMA",
+    "ALTER SCHEMA a",
+    "ALTER SCHEMA a RENAME b",
+    "ALTER SCHEMA a SET SCHEMA b",
+    "ALTER SCHEMA s.a RENAME TO b",
+  ],
+};
 const dropCollation = {
   accepted: [
     "DROP COLLATION c",
@@ -542,6 +557,7 @@ const postgresqlCorpus: RuleCorpus = {
   alterCollation,
   alterDomain,
   alterExtension,
+  alterSchema,
   alterSequence: {
     accepted: [
       "ALTER SEQUENCE s OWNED BY t.c",
@@ -1102,6 +1118,7 @@ const postgresqlCorpus: RuleCorpus = {
       "ALTER INDEX i ATTACH PARTITION j, SET TABLESPACE t",
     ],
   },
+  "statements.ALTER_SCHEMA.codec": alterSchema,
   "statements.ALTER_SEQUENCE.codec": {
     accepted: ["ALTER SEQUENCE s OWNED BY t.c", "ALTER SEQUENCE a.s OWNED BY a.t.c"],
     rejected: ["CREATE SEQUENCE s", "ALTER SEQUENCE s RESTART"],

@@ -763,6 +763,8 @@ const assignment = (
       : category("5-functions");
   return (statement) => {
     switch (statement._tag) {
+      case "AlterSchemaOwner":
+      case "AlterSchemaRename":
       case "CreateSchema":
       case "DropSchema":
       // Never in an extracted schema.

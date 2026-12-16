@@ -1,4 +1,5 @@
-// `DROP SCHEMA` (ADR 0036 slice S5-5).
+// `DROP SCHEMA` (ADR 0036 slice S5-5) and `ALTER SCHEMA … RENAME TO` (ADR 0061 Decision 6.2).
+import { functionKey, tableKey } from "@uncutsql/core";
 import type {
   DatabaseCollation,
   DatabaseExtension,
@@ -6,19 +7,26 @@ import type {
   TableIdentity,
 } from "@uncutsql/core";
 
+import { isOwnerWord } from "../codecs/alter-table.ts";
 import {
   bodyReadersOf,
   dropFunctions,
   dropTables,
   moveComments,
+  moveTable,
   releaseSequence,
+  relocateSequence,
   removeViews,
   slot,
 } from "./alterations.ts";
 import type { Refusal } from "./alterations.ts";
+import { domainCollationSchemaKey } from "./collation-keys.ts";
+import { qualifyPublicCollations } from "./collations.ts";
 import { dropExtension } from "./extension-changes.ts";
 import { writtenName } from "./extensions/declarations.ts";
-import { dropTypes } from "./type-changes.ts";
+import { defaultNamespace, namespaceIdentity, ownerOption, predefinedOption } from "./identity.ts";
+import { mapChildren } from "./query-nodes.ts";
+import { dropTypes, relocateType } from "./type-changes.ts";
 import type { TypeStructure } from "./type-changes.ts";
 import { isMaterialized } from "./views.ts";
 
@@ -225,6 +233,171 @@ export const dropNamespaces = (
     state.comments.delete(JSON.stringify(["namespace", name]));
   }
   return undefined;
+};
+
+/**
+ * The key an object of `from` has once the schema is `to`: keys that name an object by
+ * `[catalog, schema, …]` (`tableKey`, `functionKey`, whose signature is requalified too).
+ */
+export const qualifiedKeyMover =
+  (from: string, to: string) =>
+  (key: string): string => {
+    const parts: unknown = JSON.parse(key);
+    if (!Array.isArray(parts) || parts[1] !== from) {
+      return key;
+    }
+    return JSON.stringify(requalified([parts[0], to, ...parts.slice(2)], from, to));
+  };
+
+/** The fields that hold the schema of a qualified name in the model. */
+const qualifierFields = new Set(["schema", "collationSchema", domainCollationSchemaKey]);
+
+/**
+ * `value` with every name qualified by the schema `from` qualified by `to`, and the same object
+ * where nothing changes. A schema rename keeps every object's name, so the qualifier is all that
+ * changes: PostgreSQL holds references by OID.
+ */
+const requalified = (value: unknown, from: string, to: string): unknown =>
+  mapChildren(value, (item, key) =>
+    key !== undefined && qualifierFields.has(key) && item === from
+      ? to
+      : requalified(item, from, to),
+  );
+
+/** `map` with `move` applied to its keys and values. */
+const rekey = <T>(map: Map<string, T>, move: (key: string, item: T) => readonly [string, T]) => {
+  const entries = [...map].map(([key, item]) => move(key, item));
+  map.clear();
+  entries.forEach(([key, item]) => map.set(key, item));
+};
+
+/**
+ * Every object of `from` into `to` and every reference to it. Tables, sequences and types move
+ * with the helpers of `ALTER TABLE`, `ALTER SEQUENCE` and `ALTER TYPE … SET SCHEMA`, which carry
+ * their dependents; what has no move of its own (views, routines, collations, extensions, the
+ * objects of an extension) is requalified, with the keys and comments that name it.
+ */
+const moveResidents = (
+  state: NamespaceStructure,
+  from: string,
+  to: string,
+): Refusal | undefined => {
+  const schemas = new Set([from]);
+  for (const key of keysIn(state.relations, schemas)) {
+    const refusal = moveTable(state, key, to);
+    if (refusal !== undefined) {
+      return refusal;
+    }
+  }
+  for (const key of keysIn(state.sequences, schemas)) {
+    const identity = state.sequences.get(key)!.identity;
+    const refusal = relocateSequence(
+      state,
+      key,
+      { ...identity, schema: to },
+      { relation: key, schema: to },
+    );
+    if (refusal !== undefined) {
+      return refusal;
+    }
+  }
+  const types = [
+    ...state.enums.values(),
+    ...state.types.values(),
+    ...state.domains.values(),
+  ].flatMap(({ identity }) => (identity.schema === from ? [identity] : []));
+  for (const identity of types) {
+    const refusal = relocateType(state, identity, { ...identity, schema: to });
+    if (refusal !== undefined) {
+      return refusal;
+    }
+  }
+  const publicCollations = new Set(
+    from === defaultNamespace
+      ? keysIn(state.collations, schemas).map((key) => state.collations.get(key)!.name)
+      : [],
+  );
+  const value = <T>(item: T): T =>
+    requalified(
+      publicCollations.size === 0 ? item : qualifyPublicCollations(item, publicCollations, to),
+      from,
+      to,
+    ) as T;
+  const key = qualifiedKeyMover(from, to);
+  const identified =
+    <T extends { readonly identity: TableIdentity }>() =>
+    (_key: string, item: T): readonly [string, T] => {
+      const next = value(item);
+      return [tableKey(next.identity), next];
+    };
+  rekey(state.relations, identified());
+  rekey(state.views, identified());
+  rekey(state.sequences, identified());
+  rekey(state.enums, identified());
+  rekey(state.types, identified());
+  rekey(state.domains, identified());
+  rekey(state.collations, identified());
+  rekey(state.functions, (_key, item) => [functionKey(value(item)), value(item)]);
+  rekey(state.triggers, (_key, item) => {
+    const next = value(item);
+    return [JSON.stringify([tableKey(next.target), next.name]), next];
+  });
+  rekey(state.tableIndexes, (table, list) => [key(table), value(list)]);
+  rekey(state.indexes, (index, entry) => [
+    key(index),
+    { index: value(entry.index), table: key(entry.table) },
+  ]);
+  state.extensions.splice(0, Infinity, ...state.extensions.map(value));
+  moveComments(state, (kind, owner, name) => {
+    if (kind === "namespace") {
+      return slot(kind, owner === from ? to : owner, name);
+    }
+    return slot(kind, kind === "extension" ? owner : key(owner), name);
+  });
+  return undefined;
+};
+
+/**
+ * `ALTER SCHEMA from RENAME TO to` (ADR 0061 Decision 6.2): every object of `from`, and every name
+ * qualified by it, follows. The schema keeps its options except `postgresql:predefined`: a renamed
+ * `public` is an ordinary schema, and `public` is absent. Checked in PostgreSQL's order
+ * (`RenameSchema`, `schemacmds.c`): the schema exists, then the new name is free.
+ */
+export const renameNamespace = (
+  state: NamespaceStructure,
+  from: string,
+  to: string,
+): Refusal | undefined => {
+  const namespace = state.namespaces.get(from);
+  if (namespace === undefined) {
+    return {
+      code: "UndeclaredNamespace",
+      missing: JSON.stringify(["namespace", from]),
+      reason: `schema "${from}" does not exist, or no earlier statement declares it`,
+    };
+  }
+  if (state.namespaces.has(to)) {
+    return { code: "DuplicateNamespace", reason: `schema "${to}" already exists` };
+  }
+  const restore = saved(state);
+  const refusal = moveResidents(state, from, to);
+  if (refusal !== undefined) {
+    restore();
+    return refusal;
+  }
+  const { [predefinedOption]: _predefined, ...options } = namespace.options ?? {};
+  state.namespaces.delete(from);
+  state.namespaces.set(to, { ...namespace, identity: namespaceIdentity(to), name: to, options });
+  return undefined;
+};
+
+/** `ALTER SCHEMA … OWNER TO role`: a role word leaves the owner out (ADR 0061 Decision 2.3). */
+export const ownedNamespace = (namespace: DatabaseNamespace, role: string): DatabaseNamespace => {
+  const { [ownerOption]: _owner, ...options } = namespace.options ?? {};
+  return {
+    ...namespace,
+    options: isOwnerWord(role) ? options : { ...options, [ownerOption]: role },
+  };
 };
 
 /** The tables that `DROP SCHEMA` of `names` drops from `state`, which is left as it was. */

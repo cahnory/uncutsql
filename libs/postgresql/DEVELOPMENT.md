@@ -4178,3 +4178,15 @@ Tests: `tests/drop-schema.test.ts`; `tests/native/drop-cascade.ts` (one case per
 **Breaking changes:** `DropSchema.name` becomes `schemas`, and it gains `ifExists` and `cascade`; `dropNamespace` is `dropNamespaces`; `dropFunctions` with `cascade` drops callers; the `IncompatibleChange` for `DROP SCHEMA public` is gone.
 
 **Changed messages:** an unqualified `CREATE` while `public` is dropped says `no schema has been selected to create in`.
+
+## ALTER SCHEMA (ADR 0061 Decision 6.2, PGO-03-4)
+
+`ALTER SCHEMA name RENAME TO new_name` reads as `AlterSchemaRename` (`name`, `target`) and `ALTER SCHEMA name OWNER TO role_spec` as `AlterSchemaOwner` (`name`, `role`), in `codecs/alter-schema.ts`. `OWNER TO` sets `postgresql:owner` in the namespace's `options` (`ownedNamespace`); a role word removes it, as for `AUTHORIZATION` (Decision 2.3).
+
+`renameNamespace` (`model/namespace-changes.ts`) checks in `RenameSchema`'s order (`schemacmds.c`, REL_18_7): a missing schema is `UndeclaredNamespace` (`schema "x" does not exist`), a taken name `DuplicateNamespace` (42P06, `schema "x" already exists`); `database.ts` then reports a `pg_` name with CREATE SCHEMA's `ReservedNamespaceName` (PostgreSQL: 42939 `unacceptable schema name`) and a long one with `NameTooLong`. The move runs the existing helpers first: `moveTable` per table (foreign keys, views, indexes, attached indexes, triggers, owned sequences, inheritance and partition parents, comments), `relocateSequence` per other sequence (`nextval` defaults, views), `relocateType` per enum, composite, range and domain (columns, signatures, typed tables). What has no move of its own (views, functions and every call to them, trigger functions, collations, extensions and their types and functions) is requalified: every `schema`, `collationSchema` and `postgresql:collationSchema` equal to the old name takes the new one, the maps are rekeyed by identity and `functionKey`, and comment slots follow (`qualifiedKeyMover`). The keys are the whole qualification: a schema rename keeps every name, as PostgreSQL holds references by OID. Renaming `public` qualifies its unqualified collation uses (`qualifyPublicCollations`, the forms `collationUsers` reads); the new entry has no `postgresql:predefined` and `public` is absent. `database.ts` rekeys `origin`, `anyEncoding` and the removed type keys. Data flow: one `TableRenamed` per table of the schema, as `ALTER TABLE … SET SCHEMA` gives; no cost item, as PostgreSQL only updates `pg_namespace`.
+
+Not done here: the driver allowlist and its refusal of `ALTER SCHEMA public RENAME TO` (Decision 6.2 (c)), and `generate` writing `ALTER SCHEMA … RENAME`.
+
+Tests: `tests/alter-schema.test.ts`; `tests/native/alter-schema.ts` (catalog after a rename of a schema holding each kind, read from `public` too; 42P06, 3F000 and 42939 messages; `public` renamed; `OWNER TO` a role and `CURRENT_USER`).
+
+**Breaking changes:** `ALTER SCHEMA … RENAME TO` and `OWNER TO` parse (they failed before); `AlterSchema`, `AlterSchemaRename`, `AlterSchemaOwner` and the `alterSchema` codec are new; `relocateSequence`, `namespaceIdentity` are exported.

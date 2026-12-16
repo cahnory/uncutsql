@@ -232,6 +232,10 @@ To apply those migrations, also install
   calls its function, or a column that uses its collation, is still refused. `public` drops like
   any schema; until it is created again, an unqualified `CREATE` is refused with
   `no schema has been selected to create in`.
+  `ALTER SCHEMA schema RENAME TO name` moves every object of the schema, and every reference to
+  them follows (foreign keys, views, defaults, function calls, types, collations, triggers,
+  comments); a taken name is refused with `schema "name" already exists`. Renaming `public` leaves
+  no `public`. `ALTER SCHEMA schema OWNER TO role` records the owner, as `AUTHORIZATION` does.
   The version is taken as written. `DROP EXTENSION` is refused (`DependentObject`) while a column,
   constraint, index, view, trigger or function, external ones included, uses a type, function,
   access method or operator class of the extension; uses of its operators and inside function

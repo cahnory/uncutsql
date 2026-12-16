@@ -765,6 +765,17 @@ const structureSteps = (
       ).map((table): StructureStep => ({ _tag: "TableDropped", table }));
       return () => steps;
     }
+    case "AlterSchemaRename": {
+      // Each table of the schema moves as `ALTER TABLE … SET SCHEMA` moves it.
+      const steps = [...state.structure.relations.values()]
+        .filter((table) => table.identity.schema === statement.name)
+        .map(({ identity }): StructureStep => ({
+          _tag: "TableRenamed",
+          from: identity,
+          to: { ...identity, schema: statement.target },
+        }));
+      return () => steps;
+    }
     case "DropType": {
       // The columns that `CASCADE` drops are those of the structure before the statement.
       const keys = statement.types.map((item) =>
