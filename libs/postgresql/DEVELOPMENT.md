@@ -4118,3 +4118,32 @@ Collation users (`collationUsers`) include domains (their `COLLATE`, also inside
 Generate placement (`placeDomains`, `deferCalls` in `migration/domain-changes.ts`; placed in `lower.ts`). `deferCalls` takes the `CHECK` and `DEFAULT` that call a function the migration writes (added, recreated, or replaced in place with changing results) out of `CREATE DOMAIN` and `ALTER DOMAIN`: they become `ADD CONSTRAINT` (name and `NOT VALID` kept) and `SET DEFAULT`, written right after the `CREATE FUNCTION` of the last function they call, in the list of that function (`early`, `operations`, or after `lateCreates`; the latest list wins). A check that follows a deferred one of the same domain waits too, so constraints keep their order. A part of the before model that stays and calls a function phase 7c or 9b drops, or one replaced in place with changing results, is released in phase 6a (`DROP CONSTRAINT`, `DROP DEFAULT`), added again after the function and listed in `FunctionDependentsRebuilt` (`check constraint <name> of domain <label>`, `the default of domain <label>`). Parts that the migration changes or removes are dropped in phase 2d as before; a dropped domain releases its parts that call a dropped function in 6a and is dropped in 9c. `fromDatabaseSchema` writes a schema the same way (deferred parts after the functions, after the late functions when they call one). Fixtures: `migrations-driver-pending/domains-functions*`.
 
 **Breaking changes:** `Statement` gains `CreateDomain`, `AlterDomain{AddConstraint,DropConstraint,DropDefault,DropNotNull,Owner,Rename,RenameConstraint,SetDefault,SetNotNull,SetSchema,ValidateConstraint}` and `DropDomain`, and `PostgresqlStatementMembers` gains `DOMAIN`, `ALTER_DOMAIN` and `DROP_DOMAIN`; `DataType` and `UserTypeName.kind` gain `domain`; `resolveColumnType` takes the domains as a third argument; `DatabaseSchema.domains` is filled; `EnumScope` gains `domains` and `TypeStructure` gains `domains`; `DomainScope` gains `calls`, `FunctionDependentKind` gains `domain constraint` and `domain default`, and `Structure` gains an optional `domains`.
+
+## Ordering speed budget (schema load order roadmap, ADR 0062)
+
+Baseline of the [schema load order roadmap](../../docs/roadmaps/schema-load-order.md), from
+`pnpm bench:dialects` (default parameters), at SLO-01:
+
+- command: `pnpm bench:dialects --runs 30 --warmup 5 --tables 200 --synthetic-runs 3 --synthetic-warmup 0 --postgresql-tables 25`
+- commit: 05162f22 (SLO-01 base; only documentation changes after it)
+- node: v24.22.3
+- os: darwin 25.6.0 arm64
+- cpu: Apple M1 Pro (10 logical cores)
+
+| Measure (ms, median)                                      | Baseline |
+| --------------------------------------------------------- | -------- |
+| PostgreSQL synthetic (25 tables), parse                   | 67.752   |
+| PostgreSQL synthetic (25 tables), languageService.analyze | 101.071  |
+| PostgreSQL synthetic (25 tables), toDatabaseSchema        | 20.342   |
+| Sum of `parse` over the 33 fixtures                       | 64.800   |
+
+The fixtures are the 33 files of `tests/fixtures/schema/valid`, which stand for the demo files. The
+machine was not idle (load average 5 to 10 from other processes), so these numbers are higher than the
+earlier baselines (48 to 54 ms for the synthetic `parse`); a second run gave 79.588, 97.286, 19.578 and
+66.103 ms. Only a comparison of two commits in one session is meaningful.
+
+Budget: the ordering median (`schemaDependencies` on every document plus `orderSchemaDocuments`, a case
+SLO-02 adds to `scripts/bench/dialect-baseline.ts`) is at most 5% of the sum of the same documents'
+`parse` medians; ten times the documents take at most twelve times as long; the existing `parse`,
+`languageService.analyze` and fixture medians may not rise (no parser change; at most 5% noise; both
+commits measured in one session at SLO-05).

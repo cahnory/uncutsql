@@ -15,7 +15,7 @@ Decided by the user on 2026-12-16:
 - **`extract` writes one part per table;** the single file and stdout are the parts joined in load order.
 - **One ordering for every reader,** implemented once.
 
-Decided by Claude while drafting, open to the user's review: the extra v1 keys (the subject of every `ALTER TABLE`, user type names, schemas, `ALTER INDEX … ATTACH PARTITION`; ADR 0062 open question 2); a separate `Dialect` hook instead of reordering in `combineSchemas` (Decision 3); SQLite has no hook (Decision 2.6); partitioned indexes in a `7-partition-indexes` category (open question 1).
+Settled on 2026-12-16 under the user's delegation and recorded in ADR 0062: the extra v1 keys (the subject of every `ALTER TABLE`, user type names, schemas, `ALTER INDEX … ATTACH PARTITION`; ADR 0062 open question 2); a separate `Dialect` hook instead of reordering in `combineSchemas` (Decision 3); SQLite has no hook (Decision 2.6); partitioned indexes in a `7-partition-indexes` category (open question 1).
 
 ## Architectural invariants
 
@@ -40,7 +40,7 @@ Ordering runs on every directory read, in the CLI and in the editor, so it must 
 
 | ID     | Owner                     | Depends on     | Deliverable                                             | Relative effort | Status     |
 | ------ | ------------------------- | -------------- | ------------------------------------------------------- | --------------- | ---------- |
-| SLO-01 | Docs                      | —              | ADR 0062 accepted, call sites checked, speed baseline   | Low             | ⏳ Pending |
+| SLO-01 | Docs                      | —              | ADR 0062 accepted, call sites checked, speed baseline   | Low             | ✅ Done    |
 | SLO-02 | Core / PostgreSQL         | SLO-01         | Dependencies hook and the sort                          | Medium          | ⏳ Pending |
 | SLO-03 | CLI / editor              | SLO-02         | Every schema directory reader loads in dependency order | Medium          | ⏳ Pending |
 | SLO-04 | PostgreSQL / driver / CLI | SLO-02         | `extract`: one part per table, load order               | Medium–high     | ⏳ Pending |
@@ -54,19 +54,22 @@ flowchart TD
     L3 & L4 --> L5[SLO-05 Docs, budget, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
+    class L1 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
 
 ### SLO-01 — ADR 0062 accepted, call sites checked, speed baseline
 
-- [ ] Check ADR 0062 against the code: the call sites of `combineSchemas`, `combineSchemaParts`, `readSchemaDocuments`, `readSchemaWith` and `schemaFiles` (`grep -rn` over `libs` and `apps`, tests excluded), each classified as a schema directory or not, as the Context table does. A reader of a schema directory that the table misses is added to SLO-03. Correct the "Code this relies on" section where it is wrong.
-- [ ] Check the AST tags and fields of ADR 0062 Decision 2.3 and 2.4 in `libs/postgresql/src/codecs`, and which relations replay accepts as a `LIKE` source (`libs/postgresql/src/database.ts`, `model/like.ts`): if replay does not accept a composite type, `CreateCompositeType` declares `type` only.
-- [ ] Check natively on PostgreSQL 18.7, with the `extractTree` fixture of `libs/postgresql-driver/tests/partitions.native.test.ts` and a two-level tree with an `ON ONLY` index at each level: the statements of `indexWritings` for `late` and `only` indexes and their `ATTACH`, moved after every partition's own part, give the inspected model. Record the result in ADR 0062 Decision 5.2. If they do not, return rescope.
-- [ ] Record the answers to ADR 0062 open questions 1 and 2 in its decisions: 1 is (a) `7-partition-indexes`, 2 keeps the extra v1 keys (settled 2026-12-16 under the user's delegation). If the native check refutes (a), return rescope.
-- [ ] Confirm ADR number 0062 is free on `origin/main` and every `roadmap/*` branch; renumber here if not.
-- [ ] Mark ADR 0062 **Accepted** with the date, linking this roadmap.
-- [ ] Record the `pnpm bench:dialects` baseline (default parameters) and the speed budget above in `libs/postgresql/DEVELOPMENT.md`, as the PostgreSQL roadmaps did.
+- [x] Check ADR 0062 against the code: the call sites of `combineSchemas`, `combineSchemaParts`, `readSchemaDocuments`, `readSchemaWith` and `schemaFiles` (`grep -rn` over `libs` and `apps`, tests excluded), each classified as a schema directory or not, as the Context table does. A reader of a schema directory that the table misses is added to SLO-03. Correct the "Code this relies on" section where it is wrong.
+- [x] Check the AST tags and fields of ADR 0062 Decision 2.3 and 2.4 in `libs/postgresql/src/codecs`, and which relations replay accepts as a `LIKE` source (`libs/postgresql/src/database.ts`, `model/like.ts`): if replay does not accept a composite type, `CreateCompositeType` declares `type` only.
+- [x] Check natively on PostgreSQL 18.7, with the `extractTree` fixture of `libs/postgresql-driver/tests/partitions.native.test.ts` and a two-level tree with an `ON ONLY` index at each level: the statements of `indexWritings` for `late` and `only` indexes and their `ATTACH`, moved after every partition's own part, give the inspected model. Record the result in ADR 0062 Decision 5.2. If they do not, return rescope.
+- [x] Record the answers to ADR 0062 open questions 1 and 2 in its decisions: 1 is (a) `7-partition-indexes`, 2 keeps the extra v1 keys (settled 2026-12-16 under the user's delegation). If the native check refutes (a), return rescope.
+- [x] Confirm ADR number 0062 is free on `origin/main` and every `roadmap/*` branch; renumber here if not.
+- [x] Mark ADR 0062 **Accepted** with the date, linking this roadmap.
+- [x] Record the `pnpm bench:dialects` baseline (default parameters) and the speed budget above in `libs/postgresql/DEVELOPMENT.md`, as the PostgreSQL roadmaps did.
+
+**Status:** ✅ Done (2026-12-16). Native check passed on both trees, 0062 is free, and no schema-directory reader was missed (SLO-03 gains no item); the ADR records the corrections. Baseline and budget: [`libs/postgresql/DEVELOPMENT.md`](../../libs/postgresql/DEVELOPMENT.md#ordering-speed-budget-schema-load-order-roadmap-adr-0062).
 
 **Acceptance:** ADR 0062 is Accepted, cites existing paths, records the native check and the answers to its open questions; the baseline and budget are recorded.
 **Depends on:** —
