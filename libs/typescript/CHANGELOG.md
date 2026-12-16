@@ -1,5 +1,12 @@
 # @uncutsql/typescript
 
+## 0.9.2
+
+### Patch Changes
+
+- Updated dependencies [44e90a9]
+  - @uncutsql/core@0.18.0
+
 ## 0.9.1
 
 ### Patch Changes

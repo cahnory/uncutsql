@@ -1,5 +1,13 @@
 # @uncutsql/mysql-driver
 
+## 0.6.10
+
+### Patch Changes
+
+- Updated dependencies [44e90a9]
+  - @uncutsql/core@0.18.0
+  - @uncutsql/mysql@0.8.2
+
 ## 0.6.9
 
 ### Patch Changes

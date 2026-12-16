@@ -1,5 +1,12 @@
 # @uncutsql/mysql
 
+## 0.8.2
+
+### Patch Changes
+
+- Updated dependencies [44e90a9]
+  - @uncutsql/core@0.18.0
+
 ## 0.8.1
 
 ### Patch Changes
