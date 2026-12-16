@@ -1,6 +1,6 @@
 # ADR 0060 — `@uncutsql/query`: a graph grammar over the SQL schema
 
-**Proposed (2026-12-16).** This ADR records the decisions that shape `@uncutsql/query` before its
+**Accepted (2026-12-16).** This ADR records the decisions that shape `@uncutsql/query` before its
 first publication: what a definition is, where its rules live, what it compiles to, and the
 guarantees it gives on SQLite and PostgreSQL. The details, measurements and the list of what is
 left out are in [`libs/query/DEVELOPMENT.md`](../../libs/query/DEVELOPMENT.md); the grammar is in
@@ -35,9 +35,22 @@ and run with params: no builder, no chained calls.
 The types and the runtime checker apply the same rules and give the same messages at the same
 locations. The types check a literal where it is written; the checker checks every definition,
 including one built dynamically, and returns its issues rather than throwing. A parity test compiles
-every refused definition and expects the checker's message from the types. Type cost is measured
-and budgeted (instantiations per definition), and the types carry the checker's scalars, not
-TypeScript types, until the result.
+every refused definition and expects the checker's message from the types. The types carry the
+checker's scalars, not TypeScript types, until the result.
+
+Parity is not traded for type cost. Cost is measured and budgeted instead
+([`libs/query/tests/type-cost.test.ts`](../../libs/query/tests/type-cost.test.ts)):
+
+- **Budgets, not a ceiling.** The library and a few definitions as an application writes them each
+  have a budget, in instantiations, about 25% above what was measured. A change that exceeds one is
+  weighed in its pull request. No fixed ceiling decides whether a feature may exist.
+- **Depth is not bounded by the types.** A walk over a definition's tree must not nest TypeScript's
+  instantiations once per level: it runs as a tail-recursive loop (as the collection of params
+  does), or through mapped types that TypeScript evaluates lazily (as validation does). A chain of
+  nested nodes is part of the budgets.
+- **Splitting, if a feature cannot fit.** The answer is to let the application type a definition in
+  pieces (a helper whose result is a summary computed once), not to check that feature at runtime
+  only. No such helper is built until a feature needs it.
 
 ## Decision 3 — A read is one statement
 
@@ -97,4 +110,5 @@ they are instead of building them: a key a query reads is the key the other gene
 - A dialect beyond SQLite and PostgreSQL needs its semantic model, its compiler and the portability
   suite before the graph accepts it.
 - Each grammar change costs work in two places (types and checker) and is guarded by the parity
-  test and the type-cost budgets.
+  test and the type-cost budgets. A change whose types cost more than its budgets is weighed, not
+  refused, and never checked at runtime only.
