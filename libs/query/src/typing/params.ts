@@ -121,46 +121,99 @@ type Collect<X, S extends Scope, P> = X extends { param: infer N }
                 : never
               : never;
 
-type CollectFields<Sel, S extends Scope> = {
-  [F in keyof Sel]: Sel[F] extends { from: string }
-    ? CollectNode<Sel[F], S, AliasId<S, F & string>>
-    : Collect<Sel[F], S, never>;
-}[keyof Sel];
+/**
+ * The params of a select and of the nodes under it. The tree is walked one level per step, in a
+ * tail-recursive loop (`CollectWalk`): TypeScript runs such a loop without nesting its
+ * instantiations, where a recursion through each node's fields would nest a few per level and fail
+ * as "excessively deep" around a dozen nested nodes.
+ */
+type CollectFields<Sel, S extends Scope> = CollectWalk<FieldsWork<Sel, S, false>, never>;
 
-type CollectNode<X extends { from: string }, S extends Scope, Id extends string> =
+/**
+ * What is left to walk: the fields of a select (`sel`), or a node read under `scope` (`node`).
+ * `optional` marks the params of a select written as possibly `undefined`.
+ */
+type FieldsWork<Sel, S extends Scope, O extends boolean> = { optional: O; scope: S; sel: Sel };
+type NodeWork<X, S extends Scope, Id extends string, O extends boolean> = {
+  id: Id;
+  node: X;
+  optional: O;
+  scope: S;
+};
+
+/** One step of the walk: the params a work item holds itself, and the nodes left to walk. */
+type Step = { entries: unknown; next: unknown };
+
+type CollectWalk<W, Acc> = [W] extends [never]
+  ? Acc
+  : CollectWalk<StepOf<W>["next"], Acc | StepOf<W>["entries"]>;
+
+type StepOf<W> =
+  W extends FieldsWork<infer Sel, infer S, infer O extends boolean>
+    ? FieldsStep<Sel, S, O>
+    : W extends NodeWork<
+          infer X extends { from: string },
+          infer S,
+          infer Id,
+          infer O extends boolean
+        >
+      ? NodeStep<X, S, Id, O>
+      : never;
+
+/** The fields of a select: the params of its expressions, its nodes left for the next step. */
+type FieldsStep<Sel, S extends Scope, O extends boolean> = {
+  [F in keyof Sel]: Sel[F] extends { from: string }
+    ? { entries: never; next: NodeWork<Sel[F], S, AliasId<S, F & string>, O> }
+    : { entries: MarkOptional<Collect<Sel[F], S, never>, O>; next: never };
+}[keyof Sel] extends infer T extends Step
+  ? T
+  : never;
+
+/** A node: the params of its own clauses and of its select's expressions, its nodes left. */
+type NodeStep<X extends { from: string }, S extends Scope, Id extends string, O extends boolean> =
   Defined<X> extends infer D extends { from: string }
     ? NodeScope<D, S, Id> extends Rows<infer Inner extends Scope, boolean, boolean>
-      ?
-          | Optional<
-              X,
-              "where",
-              D extends { where: infer W } ? Collect<W, RowsScope<Inner>, Boolean> : never
-            >
-          | Optional<
-              X,
-              "having",
-              D extends { having: infer H } ? Collect<H, Inner, Boolean> : never
-            >
-          | Optional<
-              X,
-              "select",
-              D extends { select: infer Sel } ? CollectFields<Sel, Inner> : never
-            >
-          | Optional<
-              X,
-              "after",
-              D extends { after: infer A extends readonly unknown[] }
-                ? CollectAfter<A, D extends { orderBy: infer O } ? O : [], Inner>
-                : never
-            >
-          | Optional<X, "limit", D extends { limit: { param: infer N } } ? Entry<N, Count> : never>
-          | Optional<
-              X,
-              "offset",
-              D extends { offset: { param: infer N } } ? Entry<N, Count> : never
-            >
+      ? D extends { select: infer Sel }
+        ? FieldsStep<Sel, Inner, Or<O, OptionalKey<X, "select">>> extends infer F extends Step
+          ? { entries: MarkOptional<NodeEntries<X, D, Inner>, O> | F["entries"]; next: F["next"] }
+          : never
+        : { entries: MarkOptional<NodeEntries<X, D, Inner>, O>; next: never }
       : never
     : never;
+
+/** `true` when the key `K` of `X` may be `undefined`. */
+type OptionalKey<X, K extends string> = X extends { [P in K]: infer V }
+  ? undefined extends V
+    ? true
+    : false
+  : false;
+
+type Or<A extends boolean, B extends boolean> = A extends true ? true : B;
+type MarkOptional<E, O extends boolean> = O extends true ? E & { optional: true } : E;
+
+/** The params of a node's own clauses; its select's are walked apart (see `CollectWalk`). */
+type NodeEntries<X, D, Inner extends Scope> =
+  | Optional<
+      X,
+      "where",
+      D extends { where: infer W } ? Collect<W, RowsScope<Inner>, Boolean> : never
+    >
+  | Optional<X, "having", D extends { having: infer H } ? Collect<H, Inner, Boolean> : never>
+  | Optional<
+      X,
+      "after",
+      D extends { after: infer A extends readonly unknown[] }
+        ? CollectAfter<A, D extends { orderBy: infer O } ? O : [], Inner>
+        : never
+    >
+  | Optional<X, "limit", D extends { limit: { param: infer N } } ? Entry<N, Count> : never>
+  | Optional<X, "offset", D extends { offset: { param: infer N } } ? Entry<N, Count> : never>;
+
+/** The params of a node read inline (an operand of count or exists, a field of a node). */
+type CollectNode<X extends { from: string }, S extends Scope, Id extends string> = CollectWalk<
+  NodeWork<X, S, Id, false>,
+  never
+>;
 
 /** The scope a grouped node's rows are read in; a node's own otherwise. */
 type RowsScope<S extends Scope> = S extends { group: { rows: infer R extends Scope } } ? R : S;
