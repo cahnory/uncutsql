@@ -141,13 +141,42 @@ There is no command-line option.
 A schema is either:
 
 - a **single file** of any name, such as `schema.uncut.sql`; or
-- a **directory**: every `*.uncut.sql` file inside it, recursively, read in sorted path order.
-  Split it the way you like, for example `users.uncut.sql` and `blog/posts.uncut.sql`. A table
-  can reference a table declared in another file.
+- a **directory**: every `*.uncut.sql` file inside it, recursively. The files load in dependency
+  order, and in sorted path order where nothing orders them. Split it the way you like, for example
+  `users.uncut.sql` and `blog/posts.uncut.sql`. A table can reference a table declared in another
+  file.
 
 Each file holds complete `CREATE` statements separated by semicolons; the last semicolon is
 optional. An empty file is an empty schema. Wherever a schema is expected, `-` reads it from
 standard input.
+
+**Dependency order (PostgreSQL).** A file comes after the files that declare what its statements
+need. Among the files that can come next, the first in path order goes first. So for these, the
+file names do not matter:
+
+- a table `INHERITS` or `PARTITION OF` a table, `LIKE` a table or view, or `OF` a type, and the
+  table of an `ALTER TABLE … INHERIT` or `ATTACH PARTITION`;
+- a user type used by a column (added or changed), a cast, a composite attribute, a domain or a
+  routine signature;
+- a schema, when another file's object is in it.
+
+Foreign keys do not order files, and a function, sequence or extension used by a file is not
+ordered either: name the file that uses it so that it sorts after the file that declares it, as
+before. Migrations are never reordered, because their order is the order they run. SQLite,
+libSQL and D1 keep path order.
+
+If two files need each other, every command that reads the directory refuses it and names the
+statement and file of each step:
+
+```text
+schema: the files need each other, so no load order declares everything before its use:
+  schema/a.uncut.sql statement 2 needs table public.b_parent, declared in schema/b.uncut.sql
+  schema/b.uncut.sql statement 4 needs table public.a_parent, declared in schema/a.uncut.sql
+Move one of these statements into the other file, or split a file so that no two files need each other.
+```
+
+Move one of the statements into the other file, or split a file. A statement that names a table no
+file declares is reported as before (`UndeclaredTable`), in its own file.
 
 ## Commands
 
@@ -865,8 +894,10 @@ If the extracted schema declares external objects, the first `generate` needs
 [`--confirm-externals`](#confirm-external-objects), and `extract` says so (with a `dialect`
 configured).
 
-`extract` groups each table with its indexes and triggers. Use a file name such as
-`schema.sql` to get a single file, or `-` to print it. It reads declarations only, never rows.
+`extract` writes each table with its indexes and triggers in a file of its own. For PostgreSQL,
+partitioned-table indexes, views and late functions have files of their own too. Use a file name such as
+`schema.sql` to get a single file, or `-` to print it; its parts are in load order, so it reads
+back as one document. It reads declarations only, never rows.
 
 If a driver cannot extract some objects, `extract` writes nothing, lists them and exits with
 status 1:

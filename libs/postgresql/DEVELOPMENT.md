@@ -4166,6 +4166,36 @@ earlier baselines (48 to 54 ms for the synthetic `parse`); a second run gave 79.
 
 Budget: the ordering median (`schemaDependencies` on every document plus `orderSchemaDocuments`, a case
 SLO-02 adds to `scripts/bench/dialect-baseline.ts`) is at most 5% of the sum of the same documents'
-`parse` medians; ten times the documents take at most twelve times as long; the existing `parse`,
-`languageService.analyze` and fixture medians may not rise (no parser change; at most 5% noise; both
-commits measured in one session at SLO-05).
+`parse` medians; ten times the documents take at most twenty times as long (raised from twelve at
+SLO-05, decided by the user: the decided `O((D + E) log D)` sort predicts about 15.5 for 51 to 501
+documents, so twelve could not hold; twenty still rejects a quadratic sort, about 96 at these sizes);
+the existing `parse`, `languageService.analyze` and fixture medians may not rise (no parser change;
+at most 5% noise; both commits measured in one session at SLO-05).
+
+### Measured at SLO-05
+
+One `pnpm bench:dialects` run per commit, default parameters, in one session on one machine (node
+v24.22.3, darwin 25.6.0 arm64, Apple M1 Pro). The SLO-01 run used a detached worktree of 05162f22 with
+its own `pnpm install`; the final run used the code of 3de5a426, where SLO-05 changes no code.
+
+| Measure (ms, median)                                      | SLO-01 (05162f22) | Final (3de5a426) | Ratio | Budget       |
+| --------------------------------------------------------- | ----------------- | ---------------- | ----- | ------------ |
+| PostgreSQL synthetic (25 tables), parse                   | 70.936            | 70.812           | 1.00  | at most 1.05 |
+| PostgreSQL synthetic (25 tables), languageService.analyze | 113.657           | 109.162          | 0.96  | at most 1.05 |
+| Sum of `parse` over the 33 fixtures                       | 65.357            | 67.422           | 1.03  | at most 1.05 |
+
+Ordering case, final commit:
+
+| Tables | Documents | Ordering median ms | Ordering / parse sum | Budget           |
+| ------ | --------- | ------------------ | -------------------- | ---------------- |
+| 25     | 51        | 1.374              | 1.99 %               | at most 5 %: met |
+| 250    | 501       | 20.529             | 2.85 %               | at most 5 %: met |
+
+| Ordering ratio, 10× documents (51 to 501, 9.82×) | Measured | Budget (raised from 12× at SLO-05) |
+| ------------------------------------------------ | -------- | ---------------------------------- |
+| Ordering median, 501 / 51 documents              | 14.94×   | at most 20×: met                   |
+
+The measured 14.94× is above the original 12× bound and within the raised 20×. The sort is
+`O((D + E) log D)`, and `D log D` alone predicts about 15.5 for these sizes
+(`501 · ln 501 / (51 · ln 51)`), so the measured value fits the design's cost. SLO-02 recorded a ratio
+above 12 on each of its two runs, and this run agrees. The existing medians are within budget.

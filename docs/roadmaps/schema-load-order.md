@@ -34,17 +34,17 @@ Settled on 2026-12-16 under the user's delegation and recorded in ADR 0062: the 
 
 ## Speed budget
 
-Ordering runs on every directory read, in the CLI and in the editor, so it must stay small next to parsing. SLO-02 adds a case to `pnpm bench:dialects` (`scripts/bench/dialect-baseline.ts`): the PostgreSQL synthetic schema split into one document per table, plus a chain of inheritance children named in reverse order, timed for `schemaDependencies` on every document plus `orderSchemaDocuments`. Budget, recorded in `libs/postgresql/DEVELOPMENT.md`: the ordering median is at most 5% of the sum of the same documents' `parse` medians, and ten times the documents take at most twelve times as long. The existing `parse`, `languageService.analyze` and fixtures medians may not rise (no parser change; at most 5% noise, both commits measured in one session at SLO-05).
+Ordering runs on every directory read, in the CLI and in the editor, so it must stay small next to parsing. SLO-02 adds a case to `pnpm bench:dialects` (`scripts/bench/dialect-baseline.ts`): the PostgreSQL synthetic schema split into one document per table, plus a chain of inheritance children named in reverse order, timed for `schemaDependencies` on every document plus `orderSchemaDocuments`. Budget, recorded in `libs/postgresql/DEVELOPMENT.md`: the ordering median is at most 5% of the sum of the same documents' `parse` medians, and ten times the documents take at most twenty times as long (raised from twelve at SLO-05: the decided sort predicts about 15.5 at 51 to 501 documents, see `libs/postgresql/DEVELOPMENT.md`). The existing `parse`, `languageService.analyze` and fixtures medians may not rise (no parser change; at most 5% noise, both commits measured in one session at SLO-05).
 
 ## Milestones
 
-| ID     | Owner                     | Depends on     | Deliverable                                             | Relative effort | Status     |
-| ------ | ------------------------- | -------------- | ------------------------------------------------------- | --------------- | ---------- |
-| SLO-01 | Docs                      | —              | ADR 0062 accepted, call sites checked, speed baseline   | Low             | ✅ Done    |
-| SLO-02 | Core / PostgreSQL         | SLO-01         | Dependencies hook and the sort                          | Medium          | ✅ Done    |
-| SLO-03 | CLI / editor              | SLO-02         | Every schema directory reader loads in dependency order | Medium          | ✅ Done    |
-| SLO-04 | PostgreSQL / driver / CLI | SLO-02         | `extract`: one part per table, load order               | Medium–high     | ✅ Done    |
-| SLO-05 | All                       | SLO-03, SLO-04 | Documentation, speed budget, release                    | Low             | ⏳ Pending |
+| ID     | Owner                     | Depends on     | Deliverable                                             | Relative effort | Status  |
+| ------ | ------------------------- | -------------- | ------------------------------------------------------- | --------------- | ------- |
+| SLO-01 | Docs                      | —              | ADR 0062 accepted, call sites checked, speed baseline   | Low             | ✅ Done |
+| SLO-02 | Core / PostgreSQL         | SLO-01         | Dependencies hook and the sort                          | Medium          | ✅ Done |
+| SLO-03 | CLI / editor              | SLO-02         | Every schema directory reader loads in dependency order | Medium          | ✅ Done |
+| SLO-04 | PostgreSQL / driver / CLI | SLO-02         | `extract`: one part per table, load order               | Medium–high     | ✅ Done |
+| SLO-05 | All                       | SLO-03, SLO-04 | Documentation, speed budget, release                    | Low             | ✅ Done |
 
 ```mermaid
 flowchart TD
@@ -54,7 +54,7 @@ flowchart TD
     L3 & L4 --> L5[SLO-05 Docs, budget, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class L1,L2,L3,L4 done
+    class L1,L2,L3,L4,L5 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -84,7 +84,7 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] SQLite, libSQL, D1 and the experimental dialects do not set the hook; a test checks SQLite keeps path order.
 - [x] Add the ordering case of the speed budget to `scripts/bench/dialect-baseline.ts`.
 
-**Status:** ✅ Done (2026-12-16). `pnpm bench:dialects` prints the ordering case at N and 10·N tables; the 10·N / N ordering ratio is above the budget's 12× on both runs made, so the budget is open for SLO-05.
+**Status:** ✅ Done (2026-12-16). `pnpm bench:dialects` prints the ordering case at N and 10·N tables; the 10·N / N ordering ratio was above the original 12× bound on both runs made; the bound is raised to 20× at SLO-05 (see the Speed budget).
 **Acceptance:** the core and PostgreSQL tests pass; `pnpm bench:dialects` prints the ordering case; nothing reads the hook yet, so no CLI behavior changes.
 **Depends on:** SLO-01
 **Design:** ADR 0062 Decisions 2, 3.1, 3.2 and 4.
@@ -121,9 +121,11 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 ### SLO-05 — Documentation, speed budget, release
 
-- [ ] `libs/cli/README.md` (schema directories: dependency order, path order tie-break, what orders files, `SchemaFileCycle`, migrations never reordered), `libs/postgresql/README.md` (what orders files; the `extract` layout), `libs/core/DEVELOPMENT.md` (the hook and the sort), `libs/postgresql/DEVELOPMENT.md`, the root README if it describes schema directories.
-- [ ] Run `pnpm bench:dialects` on the SLO-01 commit and the final commit in one session; record the result against the speed budget in `libs/postgresql/DEVELOPMENT.md`. Above budget, this task does not close.
-- [ ] Changesets: `@uncutsql/core` minor (hook, sort, `SchemaFileCycle`; `ExtractResult.parts` contract with a `Breaking:` line), `@uncutsql/cli` minor (directory order, `combineSchemaParts` parameter), `@uncutsql/postgresql` major with `Breaking:` lines for the `extract` layout and categories, `@uncutsql/postgresql-driver` patch, the VS Code extension patch.
+- [x] `libs/cli/README.md` (schema directories: dependency order, path order tie-break, what orders files, `SchemaFileCycle`, migrations never reordered), `libs/postgresql/README.md` (what orders files; the `extract` layout), `libs/core/DEVELOPMENT.md` (the hook and the sort), `libs/postgresql/DEVELOPMENT.md`, the root README if it describes schema directories.
+- [x] Run `pnpm bench:dialects` on the SLO-01 commit and the final commit in one session; record the result against the speed budget in `libs/postgresql/DEVELOPMENT.md`. Above budget, this task does not close.
+- [x] Changesets: `@uncutsql/core` minor (hook, sort, `SchemaFileCycle`; `ExtractResult.parts` contract with a `Breaking:` line), `@uncutsql/cli` minor (directory order, `combineSchemaParts` parameter), `@uncutsql/postgresql` major with `Breaking:` lines for the `extract` layout and categories, `@uncutsql/postgresql-driver` patch, the VS Code extension patch.
+
+**Status:** ✅ Done (2026-12-16). Docs and changesets are written. Both benchmark runs are recorded; the ordering case is 14.94× for 10× documents, above the original 12× and within the 20× the user raised the bound to (see [`libs/postgresql/DEVELOPMENT.md`](../../libs/postgresql/DEVELOPMENT.md#measured-at-slo-05)).
 
 **Acceptance:** `pnpm verify` passes; the documentation matches ADR 0062; the budget check is recorded.
 **Depends on:** SLO-03, SLO-04

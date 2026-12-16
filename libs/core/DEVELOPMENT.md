@@ -397,8 +397,9 @@ Decided by [ADR 0031](../../docs/adr/0031-postgresql-extract.md) Decision 2.
   configured and the dialect supports managed schemas.
 - The executor always returns everything it found: `parts` without the omitted objects, and
   `omitted`. The caller decides whether to write; a driver never reads an option about omissions.
-- `parts` are in load order: concatenated in that order, and sorted by path, they give the same
-  order. `path` holds directory segments and the file stem; absent means `[name]`.
+- `parts` are in load order: `orderSchemaDocuments` of the parts taken in path order, so joined in
+  that order they read as one document. The order is not path order in general (ADR 0062
+  Decision 5.5). `path` holds directory segments and the file stem; absent means `[name]`.
 - `notes` are informational lines for after success.
 - `formatExtractOmissions` returns one line per omission, `<category> <kind> <name>` with
   ` (<detail>)`, or ` (depends on <detail>)` for `dependent`, ordered by category (`unsupported`,
@@ -408,8 +409,10 @@ Decided by [ADR 0031](../../docs/adr/0031-postgresql-extract.md) Decision 2.
 
 ### Schema load order
 
-Decided by [ADR 0062](../../docs/adr/0062-schema-load-order.md). Nothing reads the hook yet
-(SLO-03 wires the readers).
+Decided by [ADR 0062](../../docs/adr/0062-schema-load-order.md). Readers: `readSchemaDocuments`
+and `combineSchemaParts` in the CLI (`libs/cli/src/schema-input.ts`), the editor through the
+installation, and `schemaParts` of `extract`. Tests: `libs/core/tests/schema-order.test.ts` and
+`libs/postgresql/tests/schema-dependencies.test.ts`.
 
 - `Dialect.schemaDependencies(document)` returns `{ declares, needs }`: pure, synchronous, per
   document. A key is `{ kind, key }`: `kind` is the dialect's name space (PostgreSQL: `relation`,
