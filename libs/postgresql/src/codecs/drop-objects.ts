@@ -105,10 +105,15 @@ export interface DropFunction {
   readonly functions: readonly DroppedFunction[];
 }
 
-/** `DROP SCHEMA name`. */
+/** `DROP SCHEMA [IF EXISTS] name [, …] [CASCADE | RESTRICT]`. */
 export interface DropSchema {
   readonly _tag: "DropSchema";
-  readonly name: string;
+  /** `CASCADE`, written. `RESTRICT` is the default, not kept. */
+  readonly cascade?: true;
+  /** `IF EXISTS`, written: a missing schema is skipped. */
+  readonly ifExists?: true;
+  /** At least one schema, in written order. */
+  readonly schemas: readonly string[];
 }
 
 /** `DROP EXTENSION name`. */
@@ -477,13 +482,36 @@ export const dropSchemaRule = (names: PostgresNames): Codec<DropSchema> =>
           ) {
             return yield* Effect.fail(parseError(cursor, "DROP SCHEMA"));
           }
-          yield* rejectIfExists(state, "DROP SCHEMA");
-          const name = yield* need(state, names.columnId);
-          yield* rejectTail(state, "DROP SCHEMA");
-          return finish(state, { _tag: "DropSchema" as const, name });
+          const ifExists = (yield* take(state, words.ifExists)) !== undefined;
+          const schemas: string[] = [yield* need(state, names.columnId)];
+          while ((yield* take(state, comma)) !== undefined) {
+            schemas.push(yield* need(state, names.columnId));
+          }
+          // RESTRICT is the default behavior: it is read and not kept.
+          const behavior = yield* takeDropBehavior(state);
+          return finish(state, {
+            _tag: "DropSchema" as const,
+            ...behavior,
+            ...(ifExists ? { ifExists: true as const } : {}),
+            schemas,
+          });
         }),
       encode: (value) =>
-        Effect.map(names.columnId.encode(value.name), (name) => `DROP SCHEMA ${name}`),
+        Effect.gen(function* () {
+          if (value.ifExists !== undefined && value.ifExists !== true) {
+            return yield* encodeError("A schema drop's ifExists flag is true when present");
+          }
+          if (value.cascade !== undefined && value.cascade !== true) {
+            return yield* encodeError("A schema drop's cascade flag is true when present");
+          }
+          if (!Array.isArray(value.schemas) || value.schemas.length === 0) {
+            return yield* encodeError("A DROP SCHEMA names at least one schema");
+          }
+          const written = yield* Effect.forEach(value.schemas as readonly string[], (item) =>
+            names.columnId.encode(item),
+          );
+          return `DROP SCHEMA ${value.ifExists === true ? "IF EXISTS " : ""}${written.join(", ")}${value.cascade === true ? " CASCADE" : ""}`;
+        }),
     }),
   );
 

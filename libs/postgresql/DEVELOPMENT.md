@@ -1687,7 +1687,7 @@ them.
 
 - `DROP SCHEMA`: externals declared so far count as contents, so a drop cannot turn an external of a
   managed schema (`ExternalInManagedNamespace`) into a valid one. A schema that only externals name
-  is `UndeclaredNamespace`. `public` is `IncompatibleChange`: the model always holds it.
+  is `UndeclaredNamespace`. `public` drops like any schema (see DROP SCHEMA, PGO-03-3, below).
 - An `ALTER` or `DROP EXTENSION` of an external extension is `UndeclaredExtension`, as `DROP TYPE`
   of an external type is `UndeclaredType`.
 - `DROP EXTENSION` dependents: requiring extensions, types (columns, casts, signatures), calls that
@@ -4166,3 +4166,15 @@ Replay expands a statement with elements before the walk (`expandSchemaElements`
 Tests: `tests/create-schema.test.ts`; `tests/native/create-schema.ts` (creation order, 42P15, 0A000).
 
 **Breaking changes:** `CreateSchema.name` is optional, and it gains `authorization` and `elements`; `SchemaElement` and `Grant` are new; `createSchemaRule` takes the element codecs, not the names; `namespaceModel` takes an optional owner; `AUTHORIZATION` and schema elements no longer fail to parse.
+
+## DROP SCHEMA (ADR 0061 Decisions 2.6 and 6.2, PGO-03-3)
+
+`DROP SCHEMA [IF EXISTS] name [, …] [CASCADE | RESTRICT]` reads as `schemas`, `ifExists?` and `cascade?` (`RESTRICT` is read, not kept). `dropNamespaces` (`model/namespace-changes.ts`) checks the list together: a missing name is `UndeclaredNamespace` unless `IF EXISTS` skips it; without `CASCADE`, or with an external resident, the first resident is `DependentObject`. `CASCADE` runs the helper of each kind's own `DROP … CASCADE`, in this order, and restores the structure if one refuses (`saved`): `dropTables` (views, foreign keys, owned sequences, descendants), views, sequences (`releaseSequence`), `dropFunctions` with `cascade`, `dropTypes` (enums, composites, domains: dependent columns, typed tables, functions), collations, `dropExtension`. `dropFunctions(…, cascade)` drops the callers outside the dropped functions: views, triggers, column defaults, check constraints, generated columns (with their dependents) and indexes. A domain constraint or default that calls a dropped function, and a collation that a remaining column uses, still refuse with `DependentObject`: `CASCADE` does not drop them in this model.
+
+`public` is an ordinary schema here: dropping it leaves `namespaces` without it, `CREATE SCHEMA public` adds `namespaceModel("public")` back, and an unqualified `CREATE` of any kind (table, view, sequence, function, type, domain, collation, `CREATE TABLE AS`, extension) while it is absent is `UndeclaredNamespace` with PostgreSQL's 3F000 message, `no schema has been selected to create in` (`missingSchema` in `database.ts`). Data flow: `schemaDropTables` replays the drop on a copy and gives one `TableDropped` per table that goes, those of dependents included.
+
+Tests: `tests/drop-schema.test.ts`; `tests/native/drop-cascade.ts` (one case per dependent kind, `DROP SCHEMA public` with and without `CASCADE`, 3F000 per kind).
+
+**Breaking changes:** `DropSchema.name` becomes `schemas`, and it gains `ifExists` and `cascade`; `dropNamespace` is `dropNamespaces`; `dropFunctions` with `cascade` drops callers; the `IncompatibleChange` for `DROP SCHEMA public` is gone.
+
+**Changed messages:** an unqualified `CREATE` while `public` is dropped says `no schema has been selected to create in`.

@@ -365,7 +365,7 @@ import {
 import type { ParentName } from "./model/inheritance.ts";
 import { likeChecks, likeColumns, likeFlags, likeIndexes } from "./model/like.ts";
 import type { LikeCopy, LikeResult } from "./model/like.ts";
-import { dropNamespace } from "./model/namespace-changes.ts";
+import { dropNamespaces } from "./model/namespace-changes.ts";
 import { namespaceStatement } from "./model/namespaces.ts";
 import {
   detachForeignKeys,
@@ -493,6 +493,15 @@ type Side = DiffDiagnostic["side"];
 
 /** The remedy for an object in a schema the files do not create (ADR 0024). */
 const externalHint = "declare objects that another tool owns with DECLARE EXTERNAL";
+
+/** PostgreSQL's 3F000 for an unqualified `CREATE` once `public` is dropped. */
+const noSchemaSelected = "no schema has been selected to create in";
+
+/** Why the schema of a new object is not declared: none was written, or the one written is missing. */
+const missingSchema = (written: string | undefined, schema: string | undefined, what: string) =>
+  written === undefined && schema === defaultNamespace
+    ? noSchemaSelected
+    : `${what} is in schema ${schema}, which no earlier CREATE SCHEMA declares; ${externalHint}`;
 
 /** The positions whose expressions are typed over their table (Decision 2.5). */
 const typedPositions: ReadonlySet<CallPosition> = new Set<CallPosition>([
@@ -1566,12 +1575,13 @@ const statementIdentity = (statement: Statement): TableIdentity => {
     case "CreateExtension":
     case "DeclareExternalExtension":
     case "DropExtension":
-    case "DropSchema":
     // A prepared statement is no relation; the statement it holds names its own objects.
     case "Prepare":
       return { name: statement.name };
     case "CreateSchema":
       return { name: schemaName(statement) ?? statement.authorization! };
+    case "DropSchema":
+      return { name: statement.schemas[0]! };
     default:
       return relationIdentity(statement.schema, statement.name);
   }
@@ -2441,7 +2451,7 @@ const replayWalk = (
         report(
           identity,
           "UndeclaredNamespace",
-          `Function ${label} is in schema ${identity.schema}, which no earlier CREATE SCHEMA declares; ${externalHint}`,
+          missingSchema(original.schema, identity.schema, `Function ${label}`),
         );
       }
       /** The column a `%TYPE` reference names, as PostgreSQL resolves it where the function is created. */
@@ -2683,7 +2693,11 @@ const replayWalk = (
         report(
           identity,
           "UndeclaredNamespace",
-          `Sequence ${identity.schema}.${identity.name} is in schema ${identity.schema}, which no earlier CREATE SCHEMA declares; ${externalHint}`,
+          missingSchema(
+            statement.schema,
+            identity.schema,
+            `Sequence ${identity.schema}.${identity.name}`,
+          ),
         );
       }
       const { definition, problems } = sequenceModel(statement);
@@ -2774,14 +2788,46 @@ const replayWalk = (
         );
       }
     };
-    const dropSchema = (statement: DropSchema) => {
-      const { name } = statement;
-      const refusal = dropNamespace(
+    const dropSchema = (statement: DropSchema, position: number) => {
+      const { schemas } = statement;
+      const before = {
+        domains: new Set(domains.keys()),
+        enums: new Set(enums.keys()),
+        extensions: extensions.map((item) => item.name),
+        relations: new Set([...relations.keys(), ...views.keys()]),
+      };
+      const refusal = dropNamespaces(
         { ...structure, collations, extensions, externalEnums, externalExtensions, namespaces },
-        name,
+        {
+          cascade: statement.cascade === true,
+          collationUsers: (identity) => collationUsers(identity, declaredSchema()),
+          ifExists: statement.ifExists === true,
+          names: schemas,
+        },
       );
       if (refusal !== undefined) {
-        refused({ name }, `DROP SCHEMA ${name}`, refusal);
+        refused({ name: schemas[0]! }, `DROP SCHEMA ${schemas.join(", ")}`, refusal);
+        return;
+      }
+      // What the cascade dropped is gone from the document's bookkeeping too.
+      [...before.relations]
+        .filter((key) => !relations.has(key) && !views.has(key))
+        .forEach((key) => origin.delete(key));
+      for (const key of [...before.enums, ...before.domains]) {
+        if (!enums.has(key) && !domains.has(key)) {
+          enumTypes.removed.add(key);
+        }
+      }
+      for (const name of before.extensions.filter(
+        (item) => !extensions.some((one) => one.name === item),
+      )) {
+        consult?.(`extension:${name}`);
+        forgetExtension(name, position);
+      }
+      for (const key of anyEncoding) {
+        if (!collations.has(key)) {
+          anyEncoding.delete(key);
+        }
       }
     };
     /** `ALTER EXTENSION … UPDATE TO` and `DROP EXTENSION`, at the statement `position`. */
@@ -2798,6 +2844,12 @@ const replayWalk = (
         return;
       }
       consult?.(`extension:${name}`);
+      if (statement._tag === "DropExtension") {
+        forgetExtension(name, position);
+      }
+    };
+    /** A dropped extension leaves the document's declarations, unless a later statement creates it. */
+    const forgetExtension = (name: string, position: number) => {
       const createdLater = statements
         .slice(position + 1)
         .some(
@@ -2805,7 +2857,7 @@ const replayWalk = (
             (item._tag === "CreateExtension" || item._tag === "DeclareExternalExtension") &&
             item.name === name,
         );
-      if (statement._tag === "DropExtension" && !createdLater) {
+      if (!createdLater) {
         declaredExtensions.delete(name);
       }
     };
@@ -2827,7 +2879,9 @@ const replayWalk = (
         report(
           extensionIdentity(extension),
           "UndeclaredNamespace",
-          `Extension ${extension.name} is in schema ${extension.schema}, which no earlier CREATE SCHEMA declares; declare an extension that another tool installs with DECLARE EXTERNAL EXTENSION`,
+          statement.schema === undefined && extension.schema === defaultNamespace
+            ? noSchemaSelected
+            : `Extension ${extension.name} is in schema ${extension.schema}, which no earlier CREATE SCHEMA declares; declare an extension that another tool installs with DECLARE EXTERNAL EXTENSION`,
         );
       }
       const existing = extensions.find((item) => item.name === extension.name);
@@ -3400,7 +3454,11 @@ const replayWalk = (
         report(
           identity,
           "UndeclaredNamespace",
-          `Table ${identity.schema}.${identity.name} is in schema ${identity.schema}, which no earlier CREATE SCHEMA declares; ${externalHint}`,
+          missingSchema(
+            statement.schema,
+            identity.schema,
+            `Table ${identity.schema}.${identity.name}`,
+          ),
         );
       }
       if (statement.onCommit !== undefined) {
@@ -3710,7 +3768,11 @@ const replayWalk = (
         report(
           identity,
           "UndeclaredNamespace",
-          `View ${identity.schema}.${identity.name} is in schema ${identity.schema}, which no earlier CREATE SCHEMA declares; ${externalHint}`,
+          missingSchema(
+            statement.schema,
+            identity.schema,
+            `View ${identity.schema}.${identity.name}`,
+          ),
         );
       }
       const key = tableKey(identity);
@@ -5801,7 +5863,7 @@ const replayWalk = (
         report(
           item.identity,
           "UndeclaredNamespace",
-          `Type ${label} is in schema ${item.identity.schema}, which no earlier CREATE SCHEMA declares; ${externalHint}`,
+          missingSchema(statement.schema, item.identity.schema, `Type ${label}`),
         );
       }
       const key = tableKey(item.identity);
@@ -5934,7 +5996,7 @@ const replayWalk = (
         report(
           identity,
           "UndeclaredNamespace",
-          `Type ${label} is in schema ${identity.schema}, which no earlier CREATE SCHEMA declares; ${externalHint}`,
+          missingSchema(statement.schema, identity.schema, `Type ${label}`),
         );
       }
       const key = tableKey(identity);
@@ -6250,7 +6312,7 @@ const replayWalk = (
         report(
           identity,
           "UndeclaredNamespace",
-          `Collation ${label} is in schema ${identity.schema}, which no earlier CREATE SCHEMA declares; ${externalHint}`,
+          missingSchema(statement.schema, identity.schema, `Collation ${label}`),
         );
       }
       const made = collationModel(statement, collationScope);
@@ -6467,7 +6529,7 @@ const replayWalk = (
         report(
           identity,
           "UndeclaredNamespace",
-          `Domain ${label} is in schema ${identity.schema}, which no earlier CREATE SCHEMA declares; ${externalHint}`,
+          missingSchema(statement.schema, identity.schema, `Domain ${label}`),
         );
       }
       const base = toDataType(statement.type);
@@ -6975,7 +7037,11 @@ const replayWalk = (
         report(
           identity,
           "UndeclaredNamespace",
-          `Table ${identity.schema}.${identity.name} is in schema ${identity.schema}, which no earlier CREATE SCHEMA declares; ${externalHint}`,
+          missingSchema(
+            statement.schema,
+            identity.schema,
+            `Table ${identity.schema}.${identity.name}`,
+          ),
         );
       }
       // The query's names are checked as a top-level query's are.
@@ -7383,7 +7449,7 @@ const replayWalk = (
           dropSequence(statement);
           break;
         case "DropSchema":
-          dropSchema(statement);
+          dropSchema(statement, position);
           break;
         case "AlterExtensionUpdate":
         case "DropExtension":

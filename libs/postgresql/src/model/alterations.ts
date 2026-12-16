@@ -68,7 +68,7 @@ import {
 } from "./constraints.ts";
 import { dataTypeLabel } from "./data-type.ts";
 import type { DataType } from "./data-type.ts";
-import { functionDependents, functionResultColumns } from "./function-calls.ts";
+import { calledFunctionKeys, functionDependents, functionResultColumns } from "./function-calls.ts";
 import type { FunctionDependent } from "./function-calls.ts";
 import { maxNameBytes, nameTooLong, relationIdentity } from "./identity.ts";
 import {
@@ -325,7 +325,7 @@ const readersOf = (state: Structure, key: string, except?: string): DatabaseView
  * The functions whose SQL-standard `RETURN` body reads the relation `key`, by key and as messages
  * name them: PostgreSQL records the dependency (ADR 0057 Settled question 1).
  */
-const bodyReadersOf = (state: Structure, key: string): ReadonlyMap<string, string> =>
+export const bodyReadersOf = (state: Structure, key: string): ReadonlyMap<string, string> =>
   new Map(
     [...state.functions]
       .filter(([, fn]) =>
@@ -378,7 +378,7 @@ const sequenceUser = (
  * Removes the views `keys` and, recursively, the views that read them, with their triggers and
  * comments (`CASCADE` drops a view with its readers, as `DROP VIEW` does).
  */
-const removeViews = (state: Structure, keys: readonly string[]) => {
+export const removeViews = (state: Structure, keys: readonly string[]) => {
   const gone = new Set<string>();
   const queue = [...keys];
   for (const key of queue) {
@@ -432,7 +432,7 @@ const removeForeignKeys = (state: Structure, found: readonly ForeignKeyOf[]) => 
 };
 
 /** What goes with a sequence that its table or column drops: views reading it, defaults using it. */
-const releaseSequence = (state: Structure, key: string) => {
+export const releaseSequence = (state: Structure, key: string) => {
   removeViews(
     state,
     readersOf(state, key).map((view) => tableKey(view.identity)),
@@ -1299,8 +1299,91 @@ const dependentLabel = (dependent: FunctionDependent): string => {
 };
 
 /**
+ * Removes the constraints of the table `key` of one `kind` whose expression calls a function of
+ * `targets`, with the comments of the named ones.
+ */
+const removeCalling = (
+  state: Structure,
+  key: string,
+  kind: "Check" | "Default",
+  targets: ReadonlySet<string>,
+) => {
+  const table = state.relations.get(key);
+  if (table === undefined) {
+    return;
+  }
+  const functions = [...state.functions.values()];
+  const calls = (item: Constraint) =>
+    item.kind === kind &&
+    [...calledFunctionKeys(properties(item)["expression"], functions)].some((one) =>
+      targets.has(one),
+    );
+  const names = new Set(
+    table.constraints
+      .filter(calls)
+      .flatMap((item) =>
+        typeof properties(item)["name"] === "string" ? [properties(item)["name"]] : [],
+      ),
+  );
+  state.relations.set(key, {
+    ...table,
+    columns: table.columns.map((column) => ({
+      ...column,
+      constraints: column.constraints.filter((item) => !calls(item)),
+    })),
+    constraints: table.constraints.filter((item) => !calls(item)),
+  });
+  moveComments(state, (item, owner, name) =>
+    item === "constraint" && owner === key && names.has(name) ? undefined : slot(item, owner, name),
+  );
+};
+
+/** What `DROP FUNCTION … CASCADE` drops of one caller outside the dropped functions. */
+const removeCaller = (
+  state: Structure,
+  caller: FunctionDependent,
+  targets: ReadonlySet<string>,
+): Refusal | undefined => {
+  const key = tableKey(caller.identity);
+  switch (caller.kind) {
+    case "view":
+    case "materialized view":
+      removeViews(state, [key]);
+      return undefined;
+    case "trigger":
+      state.triggers.delete(JSON.stringify([key, caller.trigger]));
+      moveComments(state, (kind, owner, name) =>
+        kind === "trigger" && owner === key && name === caller.trigger
+          ? undefined
+          : slot(kind, owner, name),
+      );
+      return undefined;
+    case "column default":
+      removeCalling(state, key, "Default", targets);
+      return undefined;
+    case "check constraint":
+      removeCalling(state, key, "Check", targets);
+      return undefined;
+    case "generated column":
+      return state.relations.has(key)
+        ? dropColumn(state, key, caller.column!, true, true)
+        : undefined;
+    case "index":
+      return dropIndexes(
+        state,
+        [relationIdentity(caller.identity.schema, caller.index!)],
+        true,
+        true,
+      );
+    default:
+      return refusal("DependentObject", `${dependentLabel(caller)} depends on a dropped function`);
+  }
+};
+
+/**
  * `DROP FUNCTION` of the functions `targets`, by key and label: all or none. Every dependent
- * refuses it but an argument default of a function dropped with it.
+ * refuses it but an argument default of a function dropped with it. With `cascade`, the callers
+ * go too: views, triggers, defaults, generated columns, check constraints and indexes.
  */
 export const dropFunctions = (
   state: Structure & { readonly functions: Map<string, DatabaseFunction> },
@@ -1339,14 +1422,31 @@ export const dropFunctions = (
     }
   }
   for (const [key, written] of targets) {
+    // With `cascade`, a domain's constraint or default is the one dependent that stays unmodelled.
     const dependent = dependents
       .get(key)
-      ?.find((item) => item.function === undefined || !targets.has(item.function));
+      ?.find(
+        (item) =>
+          (item.function === undefined &&
+            (!cascade || item.kind === "domain constraint" || item.kind === "domain default")) ||
+          (item.function !== undefined && !targets.has(item.function)),
+      );
     if (dependent !== undefined) {
       return refusal(
         "DependentObject",
-        `${dependentLabel(dependent)} depends on function ${written}`,
+        `${dependentLabel(dependent)} depends on function ${written}${cascade ? ", and CASCADE does not drop it in this model" : ""}`,
       );
+    }
+  }
+  if (cascade) {
+    const keys = new Set(targets.keys());
+    for (const key of keys) {
+      for (const item of dependents.get(key) ?? []) {
+        const refused = item.function === undefined ? removeCaller(state, item, keys) : undefined;
+        if (refused !== undefined) {
+          return refused;
+        }
+      }
     }
   }
   targets.forEach((_, key) => state.functions.delete(key));

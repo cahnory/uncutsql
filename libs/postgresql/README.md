@@ -224,14 +224,19 @@ To apply those migrations, also install
   before it. `ADD UNIQUE | PRIMARY KEY USING INDEX index [deferrability]` turns an existing plain
   index into the constraint, with PostgreSQL's refusals. Every other `ALTER TABLE` action is not
   supported yet, and rejected with a message naming them.
-- **`DROP SCHEMA schema`**, **`ALTER EXTENSION name UPDATE TO version`** and
+- **`DROP SCHEMA [IF EXISTS] schema [, …] [CASCADE | RESTRICT]`**, **`ALTER EXTENSION name UPDATE TO version`** and
   **`DROP EXTENSION name`**, on what an earlier statement creates; external extensions cannot be
-  changed. A dropped schema must be empty (`DependentObject`), and `public` cannot be dropped yet.
+  changed. Without `CASCADE`, a dropped schema must be empty (`DependentObject`); with it, the
+  schema's objects go with what depends on them elsewhere (views, foreign keys, defaults, columns
+  of its types, triggers, checks and indexes that call its functions). A domain constraint that
+  calls its function, or a column that uses its collation, is still refused. `public` drops like
+  any schema; until it is created again, an unqualified `CREATE` is refused with
+  `no schema has been selected to create in`.
   The version is taken as written. `DROP EXTENSION` is refused (`DependentObject`) while a column,
   constraint, index, view, trigger or function, external ones included, uses a type, function,
   access method or operator class of the extension; uses of its operators and inside function
-  bodies are not seen. `IF EXISTS`, `CASCADE`, `RESTRICT`, lists and other `ALTER EXTENSION`
-  actions are not supported yet.
+  bodies are not seen. `DROP EXTENSION … IF EXISTS`, `CASCADE`, `RESTRICT`, lists and other
+  `ALTER EXTENSION` actions are not supported yet.
 - **`ALTER INDEX [IF EXISTS] index`** with `RENAME TO name`, one or more of `SET TABLESPACE`,
   `SET (parameter [= value], …)`, `RESET (parameter, …)` and `ALTER [COLUMN] n SET STATISTICS target`,
   or `[NO] DEPENDS ON EXTENSION extension`; and **`ALTER INDEX ALL IN TABLESPACE a [OWNED BY role, …]

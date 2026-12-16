@@ -40,6 +40,7 @@ const fails = (sql: string, code: string, message: RegExp) => {
 test("the schema, extension and comment removal forms round-trip", () => {
   const source = [
     "DROP SCHEMA app",
+    "DROP SCHEMA IF EXISTS a, b CASCADE",
     'DROP SCHEMA "Audit Log"',
     "ALTER EXTENSION citext UPDATE TO '1.8'",
     'ALTER EXTENSION "uuid-ossp" UPDATE TO v2',
@@ -59,9 +60,6 @@ test("the schema, extension and comment removal forms round-trip", () => {
 
 test("other forms are rejected by name", () => {
   for (const [sql, message] of [
-    ["DROP SCHEMA IF EXISTS s", /DROP SCHEMA IF EXISTS is not supported yet/],
-    ["DROP SCHEMA s CASCADE", /DROP SCHEMA … CASCADE is not supported yet/],
-    ["DROP SCHEMA a, b", /DROP SCHEMA of several objects is not supported yet/],
     ["DROP EXTENSION IF EXISTS e", /DROP EXTENSION IF EXISTS is not supported yet/],
     ["DROP EXTENSION e RESTRICT", /DROP EXTENSION … RESTRICT is not supported yet/],
     ["ALTER EXTENSION e UPDATE", /UPDATE without TO is not supported yet/],
@@ -89,7 +87,6 @@ test("DROP SCHEMA failures", () => {
     "UndeclaredNamespace",
     /schema auth is not declared/,
   );
-  fails("DROP SCHEMA public", "IncompatibleChange", /exists in every database/);
   for (const [content, what] of [
     ["CREATE TABLE s.t (a int)", /table s\.t depends on schema s/],
     ["CREATE VIEW s.v AS SELECT 1 AS a", /view s\.v depends/],

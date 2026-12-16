@@ -112,8 +112,9 @@ import {
   substituted,
 } from "./derived-tables.ts";
 import type { Descends, NamesOf } from "./derived-tables.ts";
-import { defaultNamespace, relationIdentity } from "./identity.ts";
+import { defaultNamespace, namespaceModel, relationIdentity } from "./identity.ts";
 import { descendantKeys, treeDescendantKeys } from "./inheritance.ts";
+import { schemaDropTables } from "./namespace-changes.ts";
 import { foreignKeySides, foreignKeysOf } from "./partition-foreign-keys.ts";
 import { boundColumns, treeRelations, writtenKeys } from "./partition-tree.ts";
 import { isPartitioned } from "./partitioning.ts";
@@ -743,6 +744,25 @@ const structureSteps = (
           (item): StructureStep => ({ _tag: "TableDropped", table: item.identity }),
         );
       });
+      return () => steps;
+    }
+    case "DropSchema": {
+      // `CASCADE` drops the tables of the schemas, and those that depend on them, as DROP TABLE does.
+      const steps = schemaDropTables(
+        {
+          ...state.structure,
+          collations: new Map(),
+          extensions: [],
+          externalExtensions: [],
+          namespaces: new Map(statement.schemas.map((name) => [name, namespaceModel(name)])),
+        },
+        {
+          cascade: statement.cascade === true,
+          collationUsers: () => [],
+          ifExists: true,
+          names: statement.schemas,
+        },
+      ).map((table): StructureStep => ({ _tag: "TableDropped", table }));
       return () => steps;
     }
     case "DropType": {

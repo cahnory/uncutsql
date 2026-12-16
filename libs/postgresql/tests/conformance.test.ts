@@ -274,8 +274,19 @@ const dropType = {
   rejected: ["DROP TYPE", "DROP TYPE a,", "DROP TYPE IF t", "DROP VIEW v"],
 };
 const dropSchema = {
-  accepted: ["DROP SCHEMA s", `drop schema "S"`],
-  rejected: ["DROP SCHEMA", "DROP SCHEMA IF EXISTS s", "DROP SCHEMA s CASCADE", "DROP TYPE s"],
+  accepted: [
+    "DROP SCHEMA s",
+    `drop schema "S"`,
+    "DROP SCHEMA IF EXISTS a, s CASCADE",
+    "DROP SCHEMA a RESTRICT",
+  ],
+  rejected: [
+    "DROP SCHEMA",
+    "DROP SCHEMA a,",
+    "DROP SCHEMA IF s",
+    "DROP SCHEMA s CASCADE RESTRICT",
+    "DROP TYPE s",
+  ],
 };
 const dropExtension = {
   accepted: ["DROP EXTENSION citext", `drop extension "uuid-ossp"`],
