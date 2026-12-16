@@ -154,8 +154,10 @@ standard input.
 need. Among the files that can come next, the first in path order goes first. So for these, the
 file names do not matter:
 
-- a table `INHERITS` or `PARTITION OF` a table, `LIKE` a table or view, or `OF` a type, and the
-  table of an `ALTER TABLE … INHERIT` or `ATTACH PARTITION`;
+- a table `INHERITS` or `PARTITION OF` a table, `LIKE` a table or view, or `OF` a type;
+- the table that any `ALTER TABLE` changes, and the parent of `ALTER TABLE … INHERIT` or the
+  partition of `ATTACH PARTITION`;
+- both indexes of an `ALTER INDEX … ATTACH PARTITION`;
 - a user type used by a column (added or changed), a cast, a composite attribute, a domain or a
   routine signature;
 - a schema, when another file's object is in it.

@@ -2,7 +2,7 @@
 "@uncutsql/postgresql": major
 ---
 
-A schema directory loads in dependency order (`schemaDependencies`): a file comes after the files that declare its parent tables (`INHERITS`, `PARTITION OF`), `LIKE` sources, `OF` types, `ALTER TABLE … INHERIT` and `ATTACH PARTITION` tables, user types and schemas. Foreign keys, functions, sequences and extensions do not order files yet.
+A schema directory loads in dependency order (`schemaDependencies`): a file comes after the files that declare its parent tables (`INHERITS`, `PARTITION OF`), `LIKE` sources, `OF` types, the table an `ALTER TABLE` changes, the tables of `ALTER TABLE … INHERIT` and `ATTACH PARTITION`, the indexes of `ALTER INDEX … ATTACH PARTITION`, user types and schemas. Foreign keys, functions, sequences and extensions do not order files yet.
 
 `extract` writes one part per table: an inheritance child and a partition have their own file, and the `late` and `only` indexes of a partitioned table, their comments and their `ALTER INDEX … ATTACH PARTITION` statements are in one part per partition tree, after every partition. The single file and stdout hold the parts in load order.
 
