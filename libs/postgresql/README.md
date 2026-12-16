@@ -262,15 +262,17 @@ To apply those migrations, also install
   They apply where they are written and fail at that statement when the object is not declared or is
   of another kind. A dropped view takes its triggers and comments with it, and is refused while
   another view reads it. `IF EXISTS`, `RESTRICT` and lists of objects are not supported yet.
-- **`DROP TYPE type`**, **`ALTER TYPE type RENAME TO name`** and
-  **`ALTER TYPE type RENAME VALUE 'a' TO 'b'`**, on a type that an earlier `CREATE TYPE` declares.
-  `DROP TYPE` is refused (`DependentObject`) while a column, constraint, index, view, trigger or
-  function uses the type, external ones included. A renamed type is renamed wherever it is used; a
-  renamed label is renamed in the type and in every literal listed under **Enums** below. So to
-  remove a value, create a new type, run
+- **`DROP TYPE [IF EXISTS] a, b [CASCADE | RESTRICT]`** on enum, composite, range, shell and base
+  types that an earlier `CREATE TYPE` declares. `DROP TYPE` is refused (`DependentObject`) while a
+  column, composite attribute, constraint, index, view, trigger, default or function uses the type,
+  external ones included; `CASCADE` drops the uses that PostgreSQL drops with it.
+- **`ALTER TYPE type`** with `RENAME TO`, `RENAME VALUE 'a' TO 'b'`, `ADD VALUE [IF NOT EXISTS]`,
+  `ADD`, `DROP`, `ALTER` and `RENAME ATTRIBUTE` (composite types), `OWNER TO`, `SET SCHEMA` and
+  `SET (…)` (base types), each on the kinds PostgreSQL allows. A renamed type is renamed wherever it
+  is used; a renamed label is renamed in the type and in every literal listed under **Enums** below.
+  So to remove a value, create a new type, run
   `ALTER TABLE t ALTER COLUMN c TYPE new USING c::text::new` (dropping a default that uses the old
-  type first), then `DROP TYPE old`. `IF EXISTS`, `CASCADE`, `RESTRICT`, lists of types and
-  `SET SCHEMA` are not supported yet.
+  type first), then `DROP TYPE old`.
 - **`ALTER SEQUENCE [schema.]name OWNED BY [schema.]table.column`**, as `pg_dump` writes it. It
   must follow the `CREATE SEQUENCE` and the `CREATE TABLE` it names and gives the same schema as
   `CREATE SEQUENCE … OWNED BY`. The table must be in the sequence's schema. A sequence that
@@ -456,9 +458,13 @@ To apply those migrations, also install
 arguments and their defaults, `RETURNS` a type, `SETOF` or `TABLE (…)` (or the `OUT` arguments),
 `IMMUTABLE`/`STABLE`, `STRICT`, `SECURITY DEFINER`, `PARALLEL`, `COST`, `ROWS` and
 `SET search_path`. Bodies can be written with dollar quotes, `'…'` or `E'…'`. A function is
-identified by its schema, name and input argument types, so overloads coexist. The body is opaque
-text: it is compared exactly, whitespace and comments included, and UncutSQL never reads it, so it
-does not know which tables or functions a body uses. Each function is declared once, with a
+identified by its schema, name and input argument types, so overloads coexist. A text body is opaque:
+it is compared exactly, whitespace and comments included, and UncutSQL never reads it, so it does not
+know which tables or functions a body uses. `VARIADIC` parameters and SQL-standard `RETURN expr` bodies
+are read: a `RETURN` body is typed against `RETURNS` (no assignment cast to it is `IncompatibleChange`),
+and the objects it uses are tracked as dependents of the function. Renames and `SET SCHEMA` are carried
+into the body, and `DROP COLUMN` and `ALTER COLUMN … TYPE` see it. The driver cannot read such
+functions back yet, see [@uncutsql/postgresql-driver](../postgresql-driver/README.md). Each function is declared once, with a
 signature that no other declaration shares. The one exception is an `OR REPLACE` declaration identical to the
 first. `CREATE OR REPLACE` histories belong in migrations. Argument and result types are the
 built-in types below, [extension types](#extensions), `void` and `trigger` (`plpgsql` only);
@@ -518,7 +524,20 @@ declared before the statements that use it, and a shell type is not a complete t
 drops enums, composite and shell types; a column, a composite type's attribute or a function that
 uses the type is `DependentObject`, and `CASCADE` drops the columns, functions and attributes that do.
 A name that a type, a table or a view already holds is `DuplicateType`, with PostgreSQL's message.
-`generate` does not write these types yet.
+`generate` creates composite and shell types before the tables, after the types they use, and drops
+removed ones after the tables. Typed tables (`CREATE TABLE … OF type`) are written too. A changed
+composite type is written in place with `ALTER TYPE` (attributes, owner, schema); a type or attribute
+rename is asked as a decision; any other change is `UnsupportedTypeChange`.
+
+**Range types.** `CREATE TYPE name AS RANGE (SUBTYPE = …, SUBTYPE_OPCLASS = …, COLLATION = …,
+CANONICAL = …, SUBTYPE_DIFF = …, MULTIRANGE_TYPE_NAME = …)` completes a shell type of the name, with
+PostgreSQL's checks and messages. Its multirange type is named as PostgreSQL derives it: the first
+`range` in the name becomes `multirange`, or `_multirange` is appended when there is none, unless
+`MULTIRANGE_TYPE_NAME` names it. The range has the constructors `range(low, high)`,
+`range(low, high, flags)`, `multirange()`, `multirange(range)` and `multirange(VARIADIC range[])`.
+`DROP TYPE` of a range drops its multirange type, which cannot be dropped alone. `generate` writes range
+types after the types they use; a `CANONICAL` or `SUBTYPE_DIFF` function outside `pg_catalog` is refused
+at write time. A change to an existing range type's subtype, options or name is `UnsupportedTypeChange`.
 
 **Base types.** `CREATE TYPE name (INPUT = f, OUTPUT = g, …)` completes the shell type `CREATE TYPE name`
 with any property PostgreSQL 18 accepts (`RECEIVE`, `SEND`, `TYPMOD_IN`, `TYPMOD_OUT`, `ANALYZE`,
@@ -539,8 +558,11 @@ is a collation you declared, a predefined one (`default`, `C`, `POSIX`, `ucs_bas
 `pg_c_utf8`, `pg_unicode_fast`) or one the host provides (`en_US`, `und-x-icu`), which is kept as
 written and not checked. A name qualified with a schema you manage must be declared first
 (`UndeclaredCollation`); `COLLATE` on a type that takes none is `InvalidDataType`. Other errors:
-`DuplicateCollation`, and `DependentObject` for a collation that a column, attribute, index or
-expression uses when you drop, rename or move it. `generate` does not write collations yet.
+`DuplicateCollation`, and `DependentObject` for a collation that a column, attribute, index, domain, range type or
+expression uses when you drop, rename or move it. `generate` creates collations first and drops them
+last. An owner change, and a rename or schema change of an unused collation, is `ALTER COLLATION`. Any other change (provider, locale,
+`LC_COLLATE`, `LC_CTYPE`, determinism, rules, version, source) is `UnsupportedCollationChange` when the
+before model has a user of the collation; otherwise the collation is dropped and created again.
 
 **Domains.** `CREATE DOMAIN name [AS] type [COLLATE c] [DEFAULT expr] [[CONSTRAINT n] CHECK (…) | NOT NULL | NULL …]`,
 `ALTER DOMAIN … SET | DROP DEFAULT | SET | DROP NOT NULL | ADD [CONSTRAINT n] CHECK (…) [NOT VALID] | ADD NOT NULL |
@@ -595,8 +617,8 @@ Known limit: host collations, such as the ICU and libc locales `initdb` imports 
 **Not supported yet** (rejected with a message naming the form): event triggers, indexes on materialized views,
 other forms of temporary tables (see **Session and data statements** above),
 function languages other than `sql` and `plpgsql`,
-`VARIADIC` and polymorphic arguments, row types in functions, `CREATE PROCEDURE`,
-`CREATE AGGREGATE`, SQL-standard function bodies (`BEGIN ATOMIC`, `RETURN`), `SET` of parameters
+polymorphic arguments, row types in functions, `CREATE PROCEDURE`,
+`CREATE AGGREGATE`, SQL-standard function bodies `BEGIN ATOMIC`, `SET` of parameters
 other than `search_path` in a function, access methods and operator classes outside the built-in
 ones and the supported extensions (such as `rum`), and user-defined operator classes. Every other
 statement not listed above, such as `DROP ROLE`, is not supported yet.
@@ -919,11 +941,12 @@ view. A recreated trigger gets its declared state again after its creation.
 The triggers of a dropped table are dropped explicitly. A rebuilt table or a function changed in
 place leaves other triggers as they are.
 
-Scripts that create or drop materialized views, sequences, functions, triggers or enum types need
-`@uncutsql/postgresql-driver` of the same release or later: older drivers refuse the
+Scripts that create or drop materialized views, sequences, functions, triggers, enum types, domains
+or collations need `@uncutsql/postgresql-driver` of the same release or later: older drivers refuse the
 `CREATE MATERIALIZED VIEW`, `DROP MATERIALIZED VIEW`, `CREATE SEQUENCE`, `ALTER SEQUENCE`,
 `DROP SEQUENCE`, `CREATE [OR REPLACE] FUNCTION`, `DROP FUNCTION`, `CREATE [CONSTRAINT] TRIGGER`,
-`DROP TRIGGER`, `CREATE TYPE`, `ALTER TYPE` and `DROP TYPE` statements.
+`DROP TRIGGER`, `CREATE TYPE`, `ALTER TYPE`, `DROP TYPE`, `CREATE DOMAIN`, `ALTER DOMAIN`,
+`DROP DOMAIN`, `CREATE COLLATION`, `ALTER COLLATION` and `DROP COLLATION` statements.
 
 Each migration runs in one transaction, so a failure leaves the database unchanged. The only
 exception is [concurrent indexes](#concurrent-indexes).

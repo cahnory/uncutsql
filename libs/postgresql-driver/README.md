@@ -39,6 +39,10 @@ for a Unix socket, or libpq `options`. Error messages never show the password.
   named.
 - **Types, domains and collations.** Composite, range and shell types, domains and collations of
   managed schemas are migrated and checked for drift like enum types. Base types are still refused.
+- **Functions with a SQL-standard body or a `VARIADIC` argument.** A live function written with
+  `RETURN …` or `BEGIN ATOMIC` is refused with `Unsupported live schema object function <schema.name>
+  with SQL-standard body`, and one with a `VARIADIC` argument with `… with a VARIADIC argument`. So a
+  migration that creates such a function cannot be applied yet (see [PostgreSQL](../postgresql/README.md)).
 - **Comments.** Comments on the objects of managed schemas are read and checked for drift: one
   added, changed or removed outside UncutSQL is reported, including one set before your driver
   read comments. Declare it with `COMMENT ON` in your schema files or remove it. The default
@@ -184,9 +188,11 @@ layout. To keep using the source database, generate the first migration from the
 - **Scope.** The `managedSchemas` of your configuration, or `public` alone. A listed schema that
   the database lacks is an error. The other schemas are named after the success message ("Not
   extracted (not in managedSchemas): auth, storage").
-- **Extracted.** Schemas, extensions, enum types, `sql` and `plpgsql` functions, sequences,
-  tables (also those that inherit, `INHERITS`, and partitioned tables with their partitions) with their columns, constraints and indexes, views, materialized views, triggers and
-  comments, as far as the [dialect](../postgresql/README.md) supports them.
+- **Extracted.** Schemas, extensions, enum types, composite, range and shell types, domains,
+  collations, `sql` and `plpgsql` functions, sequences, tables (also those that inherit, `INHERITS`,
+  and partitioned tables with their partitions, and typed tables, `CREATE TABLE … OF type`) with their
+  columns, constraints and indexes, views, materialized views, triggers and comments, as far as the
+  [dialect](../postgresql/README.md) supports them.
 - **External objects.** Objects of other schemas that yours depend on are written as
   `DECLARE EXTERNAL` statements: referenced tables with the columns and keys used, functions, enum
   types and extensions. `apply` then requires them in the target database. External views,
