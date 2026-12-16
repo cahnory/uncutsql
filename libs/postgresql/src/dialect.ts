@@ -3,7 +3,7 @@ import type { EncodeError, ParseError } from "@uncutsql/codec";
 import type { Dialect, SchemaDiffError, StatementEditError } from "@uncutsql/core";
 
 import type { Statement } from "./codecs/schema.ts";
-import { toDatabaseSchema, toDataFlow } from "./database.ts";
+import { replayAfter, toDatabaseSchema, toDataFlow } from "./database.ts";
 import { combineDocuments } from "./documents.ts";
 import { carryStatements, editStatements } from "./edit-statements.ts";
 import { fitGuard } from "./fit-guard.ts";
@@ -46,6 +46,7 @@ export const dialect: Dialect<
   name: "postgresql",
   normalizeSchema,
   parse: schemaDocument.decode,
+  replayAfter,
   resolveSemanticSchema,
   supportsDropGuards: true,
   supportsExternals: true,

@@ -1,4 +1,4 @@
-import { Effect, Result } from "effect";
+import { Effect, Exit, Result } from "effect";
 
 import { document, EncodeError } from "@uncutsql/codec";
 import {
@@ -123,7 +123,7 @@ import type {
 } from "./codecs/session-data.ts";
 import { serialSpelling, serialTypes } from "./codecs/type-name.ts";
 import type { TypeName } from "./codecs/type-name.ts";
-import { statementLocation } from "./documents.ts";
+import { combineDocuments, statementLocation } from "./documents.ts";
 import { grammar, schema } from "./grammar.ts";
 import { trivia } from "./lexer/trivia.ts";
 import { deferCalls } from "./migration/domain-changes.ts";
@@ -278,7 +278,7 @@ import {
   shadowedTypeName,
   spellingProblems,
 } from "./model/enums.ts";
-import type { EnumProblem } from "./model/enums.ts";
+import type { EnumProblem, EnumScope } from "./model/enums.ts";
 import { excludeAsIndex, excludeProblems } from "./model/exclusions.ts";
 import { dropExtension, updateExtension } from "./model/extension-changes.ts";
 import {
@@ -462,7 +462,7 @@ import {
   temporaryTarget,
   undeclared,
 } from "./model/temporary-tables.ts";
-import type { Temporaries } from "./model/temporary-tables.ts";
+import type { Temporaries, TemporaryTable } from "./model/temporary-tables.ts";
 import { stateStatements } from "./model/trigger-state-statements.ts";
 import { withTriggerState } from "./model/trigger-states.ts";
 import { orderTriggers, triggerModel, triggerStatements } from "./model/triggers.ts";
@@ -1613,16 +1613,202 @@ export const toDataFlow = (
   options: { readonly externals?: DatabaseExternals } = {},
 ): Effect.Effect<readonly StatementFlow[], SchemaDiffError> =>
   Effect.suspend(() => {
-    const lower = flowLowering(statements);
-    const flows: StatementFlow[] = [];
-    return Effect.as(
-      replay(statements, "after", options, (position, statement, state) => {
-        const flow = lower(position, statement, state);
-        return () => void flows.push(...[flow()].flat());
-      }),
-      flows,
+    const collected = flowCollector(statements);
+    return Effect.as(replay(statements, "after", options, collected.onStatement), collected.flows);
+  });
+
+/**
+ * `Dialect.replayAfter` (ADR 0061 Decision 16): `replayAfter(setup)(probe)` is
+ * `toDatabaseSchema(combineDocuments([setup, probe]), "after", { onDataStatement: () => {} })`
+ * then, on success, `toDataFlow` of the same document. The setup is walked once, on the first
+ * probe, and each probe continues from a copy of the state after it. The combined document is
+ * replayed instead when the setup's walk reports, throws, or consulted a whole-document scan entry
+ * the probe contributes (`scanEntries`). `onWalk` is told each walk of the setup alone and each replay of the combined document, for tests.
+ */
+export const replayAfter = (
+  setup: readonly Statement[],
+  onWalk?: (walk: "combined" | "setup") => void,
+): ((probe: readonly Statement[]) => Effect.Effect<readonly StatementFlow[], SchemaDiffError>) => {
+  interface Prepared {
+    readonly consulted: ReadonlySet<string>;
+    readonly flows: readonly StatementFlow[];
+    readonly state: ReplayCopy;
+  }
+  const prepare: Effect.Effect<Prepared | undefined> = Effect.suspend(() => {
+    onWalk?.("setup");
+    // An empty second document gives the setup's statements their locations in the combined one.
+    const statements = combineDocuments([setup, []]);
+    const consulted = new Set<string>();
+    const collected = flowCollector(statements, true);
+    return Effect.map(
+      Effect.exit(
+        replayWalk(statements, "after", {}, collected.onStatement, {
+          consult: (entry) => void consulted.add(entry),
+        }),
+      ),
+      (exit) =>
+        Exit.isSuccess(exit) && exit.value.reported === 0 && !collected.threw
+          ? { consulted, flows: collected.flows, state: exit.value.copy() }
+          : undefined,
     );
   });
+  let prepared: { readonly ready: Prepared | undefined } | undefined;
+  return (probe) =>
+    Effect.gen(function* () {
+      prepared ??= { ready: yield* prepare };
+      const { ready } = prepared;
+      const statements = combineDocuments([setup, probe]);
+      const entries = scanEntries(probe);
+      if (
+        ready === undefined ||
+        entries === undefined ||
+        [...ready.consulted].some((entry) => entries.has(entry))
+      ) {
+        onWalk?.("combined");
+        yield* toDatabaseSchema(statements, "after", { onDataStatement: () => {} });
+        return yield* toDataFlow(statements);
+      }
+      const collected = flowCollector(statements, true, [...ready.flows]);
+      const walk = yield* replayWalk(
+        statements,
+        "after",
+        { onDataStatement: () => {} },
+        collected.onStatement,
+        { resume: { from: setup.length, state: ready.state } },
+      );
+      yield* walk.finish();
+      // `toDataFlow` runs only when `toDatabaseSchema` succeeds; a lowering that threw then throws
+      // again in it.
+      return collected.threw ? yield* toDataFlow(statements) : collected.flows;
+    });
+};
+
+/**
+ * The flows of the statements a walk reads, collected in `flows`. With `catching`, a lowering that
+ * throws sets `threw` and ends the collection, not the walk: the replay's own outcome comes first,
+ * as `toDatabaseSchema` before `toDataFlow`.
+ */
+const flowCollector = (
+  statements: readonly Statement[],
+  catching = false,
+  flows: StatementFlow[] = [],
+) => {
+  const lower = flowLowering(statements);
+  const collected: {
+    readonly flows: StatementFlow[];
+    readonly onStatement: OnStatement;
+    threw: boolean;
+  } = {
+    flows,
+    onStatement: (position, statement, state) => {
+      if (!catching) {
+        const flow = lower(position, statement, state);
+        return () => void flows.push(...[flow()].flat());
+      }
+      if (collected.threw) {
+        return () => {};
+      }
+      try {
+        const flow = lower(position, statement, state);
+        return () => {
+          try {
+            if (!collected.threw) {
+              flows.push(...[flow()].flat());
+            }
+          } catch {
+            collected.threw = true;
+          }
+        };
+      } catch {
+        collected.threw = true;
+        return () => {};
+      }
+    },
+    threw: false,
+  };
+  return collected;
+};
+
+/**
+ * The whole-document scan entries that `statements` contribute, written as `replayWalk` consults
+ * them: relations, functions, extensions, schemas and types declared anywhere. `undefined` when one
+ * declares an external, which the scans of externals read in any order.
+ */
+const scanEntries = (statements: readonly Statement[]): ReadonlySet<string> | undefined => {
+  const entries = new Set<string>();
+  for (const statement of statements) {
+    switch (statement._tag) {
+      case "CreateIndex":
+      case "CreateSequence":
+      case "CreateTable":
+      case "CreateTableAs":
+      case "CreateView":
+        if (statement.name !== undefined) {
+          entries.add(`relation:${tableKey(relationIdentity(statement.schema, statement.name))}`);
+        }
+        break;
+      case "CreateFunction":
+        entries.add(
+          `function:${callName(relationIdentity(statement.schema, statement.name).schema!, statement.name)}`,
+        );
+        break;
+      case "CreateExtension":
+        entries.add(`extension:${statement.name}`);
+        break;
+      case "CreateSchema":
+        entries.add(`namespace:${statement.name}`);
+        break;
+      case "CreateBaseType":
+      case "CreateCompositeType":
+      case "CreateDomain":
+      case "CreateEnumType":
+      case "CreateRangeType":
+      case "CreateShellType":
+        entries.add(`type:${tableKey(relationIdentity(statement.schema, statement.name))}`);
+        entries.add("types:*");
+        break;
+      case "DeclareExternalExtension":
+      case "DeclareExternalFunction":
+      case "DeclareExternalTable":
+      case "DeclareExternalType":
+        return undefined;
+    }
+  }
+  return entries;
+};
+
+/** A map that tells `consult` each key it is asked for. */
+class ConsultedMap<K, V> extends Map<K, V> {
+  consult: (key: K) => void = () => {};
+  override get(key: K): V | undefined {
+    this.consult(key);
+    return super.get(key);
+  }
+  override has(key: K): boolean {
+    this.consult(key);
+    return super.has(key);
+  }
+}
+
+/** A set that tells `consult` each key it is asked for. */
+class ConsultedSet<K> extends Set<K> {
+  consult: (key: K) => void = () => {};
+  override has(key: K): boolean {
+    this.consult(key);
+    return super.has(key);
+  }
+}
+
+/** `entries` as a copy that tells `consult` each key it is asked for, when there is one. */
+const consulting = <T extends ConsultedMap<string, unknown> | ConsultedSet<string>>(
+  copy: T,
+  consult: ((key: string) => void) | undefined,
+): T => {
+  if (consult !== undefined) {
+    copy.consult = consult;
+  }
+  return copy;
+};
 
 export interface ReplayOptions {
   readonly externals?: DatabaseExternals;
@@ -1631,14 +1817,89 @@ export interface ReplayOptions {
 }
 
 /** `onStatement` sees each statement before it applies, and returns what to run after it. */
+type OnStatement = (position: number, statement: Statement, state: ReplayState) => () => void;
+
+type DataFact = { facts: DataFacts; position: number; statement: Statement };
+
+/**
+ * The state of a walk after its statements, which `replayAfter` continues from copies of. Every
+ * mutable variable of `replayWalk` is here: a new one must join it, or the equivalence tests of
+ * `replayAfter` fail.
+ */
+interface ReplayCopy {
+  readonly addedLabels: ReadonlySet<string>;
+  readonly adopting: ReadonlySet<string>;
+  readonly anyEncoding: ReadonlySet<string>;
+  readonly collations: ReadonlyMap<string, DatabaseCollation>;
+  readonly comments: ReadonlyMap<string, string>;
+  readonly dataFacts: readonly DataFact[];
+  readonly diagnostics: readonly DiffDiagnostic[];
+  readonly documentEnums: readonly DatabaseEnum[];
+  readonly documentTables: readonly DatabaseTable[];
+  readonly domains: ReadonlyMap<string, DatabaseDomain>;
+  readonly enums: ReadonlyMap<string, DatabaseEnum>;
+  readonly extensions: readonly DatabaseExtension[];
+  readonly externalEnums: readonly DatabaseEnum[];
+  readonly externalExtensions: readonly DatabaseExtension[];
+  readonly externalFunctions: readonly DatabaseFunction[];
+  readonly externalTables: readonly DatabaseTable[];
+  readonly externalTypes: ReadonlyMap<string, DatabaseEnum>;
+  readonly failed: ReadonlySet<string>;
+  readonly functions: ReadonlyMap<string, DatabaseFunction>;
+  readonly indexes: ReadonlyMap<string, { readonly index: DatabaseIndex; readonly table: string }>;
+  readonly namespaces: ReadonlyMap<string, DatabaseNamespace>;
+  readonly origin: ReadonlyMap<string, number>;
+  readonly relations: ReadonlyMap<string, DatabaseTable>;
+  /** The extensions of the walked statements that a `DROP EXTENSION` took out of the scan. */
+  readonly removedExtensions: readonly string[];
+  readonly removedTypes: ReadonlySet<string>;
+  readonly sequences: ReadonlyMap<string, DatabaseSequence>;
+  readonly tableIndexes: ReadonlyMap<string, readonly DatabaseIndex[]>;
+  readonly temporaries: ReadonlyMap<string, TemporaryTable>;
+  readonly triggers: ReadonlyMap<string, DatabaseTrigger>;
+  readonly types: ReadonlyMap<string, DatabaseType>;
+  readonly unresolved: readonly { readonly at: number; readonly statement: CommentOn }[];
+  readonly views: ReadonlyMap<string, DatabaseView>;
+}
+
+/**
+ * How `replayAfter` drives a walk: `consult` is told each whole-document scan entry the walk reads,
+ * and `resume` starts the walk at `from` with a copy of `state`, the state after the statements
+ * before it. The scans are made over `statements` either way.
+ */
+interface WalkControl {
+  readonly consult?: (entry: string) => void;
+  readonly resume?: { readonly from: number; readonly state: ReplayCopy };
+}
+
+/** A walked replay: `finish` runs the checks on the whole document and gives its outcome. */
+interface ReplayWalk {
+  readonly copy: () => ReplayCopy;
+  readonly finish: () => Effect.Effect<DatabaseSchema, SchemaDiffError>;
+  /** How many diagnostics the walk reported. */
+  readonly reported: number;
+}
+
 const replay = (
   statements: readonly Statement[],
   side: Side,
   options: ReplayOptions,
-  onStatement?: (position: number, statement: Statement, state: ReplayState) => () => void,
+  onStatement?: OnStatement,
 ): Effect.Effect<DatabaseSchema, SchemaDiffError> =>
+  Effect.flatMap(replayWalk(statements, side, options, onStatement), (walk) => walk.finish());
+
+/** Walks the statements, from `control.resume` when given; one walk serves every replay. */
+const replayWalk = (
+  statements: readonly Statement[],
+  side: Side,
+  options: ReplayOptions,
+  onStatement?: OnStatement,
+  control: WalkControl = {},
+): Effect.Effect<ReplayWalk> =>
   Effect.suspend(() => {
-    const diagnostics: DiffDiagnostic[] = [];
+    const { consult } = control;
+    const from = control.resume?.state;
+    const diagnostics: DiffDiagnostic[] = [...(from?.diagnostics ?? [])];
     const report = (
       table: TableIdentity,
       code: string,
@@ -1656,15 +1917,19 @@ const replay = (
       });
     };
     const namespaces = new Map<string, DatabaseNamespace>(
-      predefinedNamespaces.map((name) => [name, namespaceModel(name)]),
+      from?.namespaces ?? predefinedNamespaces.map((name) => [name, namespaceModel(name)]),
     );
     // PostgreSQL relations share one name space per schema (`pg_class`): tables, indexes and
     // views. `indexes` maps an index's relation key to its table's key.
-    const relations = new Map<string, DatabaseTable>();
-    const indexes = new Map<string, { readonly index: DatabaseIndex; readonly table: string }>();
-    const tableIndexes = new Map<string, DatabaseIndex[]>();
-    const views = new Map<string, DatabaseView>();
-    const sequences = new Map<string, DatabaseSequence>();
+    const relations = new Map<string, DatabaseTable>(from?.relations);
+    const indexes = new Map<string, { readonly index: DatabaseIndex; readonly table: string }>(
+      from?.indexes,
+    );
+    const tableIndexes = new Map<string, DatabaseIndex[]>(
+      [...(from?.tableIndexes ?? [])].map(([key, list]) => [key, [...list]]),
+    );
+    const views = new Map<string, DatabaseView>(from?.views);
+    const sequences = new Map<string, DatabaseSequence>(from?.sequences);
     // Every relation the document declares, anywhere: a serial column's derived sequence name
     // must not equal one (ADR 0022 Decision 3). Indexes live in their table's schema.
     const declaredRelations = new Set<string>();
@@ -1688,8 +1953,8 @@ const replay = (
     }
     // Collations, which resolve once declared (ADR 0057 Decision 8). `anyEncoding` holds the
     // ones copied from `C` or `POSIX`, which have no encoding, as PostgreSQL's messages tell.
-    const collations = new Map<string, DatabaseCollation>();
-    const anyEncoding = new Set<string>();
+    const collations = new Map<string, DatabaseCollation>(from?.collations);
+    const anyEncoding = new Set<string>(from?.anyEncoding);
     const collationScope: CollationScope = { collations, schemas: namespaces };
     /** What PostgreSQL refuses in `COLLATE` of a column or attribute of `type`. */
     const collateProblem = (
@@ -1725,7 +1990,10 @@ const replay = (
       }
     };
     // Every function the document declares, by name, for ambiguity and "declared later".
-    const declaredFunctions = new Map<string, number>();
+    const declaredFunctions = consulting(
+      new ConsultedMap<string, number>(),
+      consult && ((key) => consult(`function:${key}`)),
+    );
     for (const statement of statements) {
       if (statement._tag === "CreateFunction" || statement._tag === "DeclareExternalFunction") {
         const key = callName(
@@ -1736,17 +2004,21 @@ const replay = (
       }
     }
     // Functions do not share the relation namespace: a table and a function can have one name.
-    const functions = new Map<string, DatabaseFunction>();
+    const functions = new Map<string, DatabaseFunction>(from?.functions);
     // Duplicates are kept, for `validateDatabase` to report them.
-    const extensions: DatabaseExtension[] = [];
-    const externalExtensions: DatabaseExtension[] = [];
-    const externalTables: DatabaseTable[] = [];
-    const externalFunctions: DatabaseFunction[] = [];
+    const extensions: DatabaseExtension[] = [...(from?.extensions ?? [])];
+    const externalExtensions: DatabaseExtension[] = [...(from?.externalExtensions ?? [])];
+    const externalTables: DatabaseTable[] = [...(from?.externalTables ?? [])];
+    const externalFunctions: DatabaseFunction[] = [...(from?.externalFunctions ?? [])];
     // Extension types and functions resolve against the extensions declared before their statement
     // (ADR 0026 Decision 3).
     const declaredExtensions = new Map(extensionPositions(statements));
+    from?.removedExtensions.forEach((name) => declaredExtensions.delete(name));
     const extensionScope: ExtensionScope = {
-      declared: (name) => declaredExtensions.has(name),
+      declared: (name) => {
+        consult?.(`extension:${name}`);
+        return declaredExtensions.has(name);
+      },
       earlier: (name) =>
         [...extensions, ...externalExtensions].find((extension) => extension.name === name),
       used: (extension) => uses.extension(extension),
@@ -2485,6 +2757,7 @@ const replay = (
         refused({ name }, verb, refusal);
         return;
       }
+      consult?.(`extension:${name}`);
       const createdLater = statements
         .slice(position + 1)
         .some(
@@ -2557,6 +2830,7 @@ const replay = (
         const name = serialSequenceName(identity.name, column);
         const sequenceIdentity = relationIdentity(identity.schema, name);
         const sequenceKey = tableKey(sequenceIdentity);
+        consult?.(`relation:${sequenceKey}`);
         if (declaredRelations.has(sequenceKey) || sequences.has(sequenceKey)) {
           report(
             identity,
@@ -3472,9 +3746,9 @@ const replay = (
     };
     // The missing objects that a failed statement names: nothing more is reported on them
     // (ADR 0036 Decision 3).
-    const failed = new Set<string>();
+    const failed = new Set<string>(from?.failed);
     /** The partitions the statement attached: their equal foreign keys become clones. */
-    const adopting = new Set<string>();
+    const adopting = new Set<string>(from?.adopting);
     const refused = (identity: TableIdentity, verb: string, refusal: Refusal) => {
       if (refusal.missing !== undefined && failed.has(refusal.missing)) {
         return;
@@ -5311,7 +5585,7 @@ const replay = (
       }
     };
     // Triggers by target and name, which together identify one (ADR 0027 Decision 2).
-    const triggers = new Map<string, DatabaseTrigger>();
+    const triggers = new Map<string, DatabaseTrigger>(from?.triggers);
     const createTrigger = (statement: CreateTrigger) => {
       const target = relationIdentity(statement.schema, statement.table);
       const key = tableKey(target);
@@ -5329,6 +5603,7 @@ const replay = (
       }
       if (table === undefined && view === undefined) {
         const other = indexes.has(key) ? "an index" : sequences.has(key) ? "a sequence" : undefined;
+        consult?.(`relation:${key}`);
         const later = statements.some(
           (item) =>
             (item._tag === "CreateTable" ||
@@ -5442,15 +5717,36 @@ const replay = (
       }
     };
     // Managed enums resolve once declared, external ones in any order (ADR 0028 Decision 3).
-    const enums = new Map<string, DatabaseEnum>();
+    const enums = new Map<string, DatabaseEnum>(from?.enums);
     // Composite and shell types (ADR 0057 Decision 5), which share the type name space.
-    const types = new Map<string, DatabaseType>();
+    const types = new Map<string, DatabaseType>(from?.types);
     // Domains (ADR 0057 Decision 7), which share the type name space.
-    const domains = new Map<string, DatabaseDomain>();
-    const externalEnums: DatabaseEnum[] = [];
+    const domains = new Map<string, DatabaseDomain>(from?.domains);
+    const externalEnums: DatabaseEnum[] = [...(from?.externalEnums ?? [])];
     const scope = enumScope(statements, enums, types, domains);
-    const externalTypes = new Map(scope.external);
-    const enumTypes = { ...scope, external: externalTypes };
+    const externalTypes = new Map(from?.externalTypes ?? scope.external);
+    const enumTypes: EnumScope = {
+      ...scope,
+      external: externalTypes,
+      managed: consulting(
+        new ConsultedSet(scope.managed),
+        consult && ((key) => consult(`type:${key}`)),
+      ),
+      namespaces: consulting(
+        new ConsultedSet(scope.namespaces),
+        consult && ((name) => consult(`namespace:${name}`)),
+      ),
+      removed: new Set(from?.removedTypes),
+    };
+    if (consult !== undefined) {
+      // Any type the document declares can be the one a name differs from only in case.
+      Object.defineProperty(enumTypes, "all", {
+        get: () => {
+          consult("types:*");
+          return scope.all;
+        },
+      });
+    }
     const reportEnum = ({ code, column, identity, message }: EnumProblem) =>
       report(identity, code, message, column);
     const createEnumType = (statement: CreateEnumType) => {
@@ -6255,8 +6551,10 @@ const replay = (
     };
     // Comments fold into their objects once every statement is read, so that they take no part in
     // the comparisons of repeated declarations (ADR 0029 Decision 1).
-    const comments = new Map<string, string>();
-    const unresolved: { readonly at: number; readonly statement: CommentOn }[] = [];
+    const comments = new Map<string, string>(from?.comments);
+    const unresolved: { readonly at: number; readonly statement: CommentOn }[] = [
+      ...(from?.unresolved ?? []),
+    ];
     const commentState = (): CommentState => ({
       enums,
       extensions,
@@ -6312,7 +6610,7 @@ const replay = (
       }
     };
     // Temporary tables are never part of the resulting structure (ADR 0036 Decision 4).
-    const temporaries: Temporaries = new Map();
+    const temporaries: Temporaries = new Map(from?.temporaries);
     const createTemporaryTable = (statement: CreateTemporaryTable) => {
       const identity = relationIdentity(
         statement.table.schema ?? temporarySchema,
@@ -6454,7 +6752,7 @@ const replay = (
       }
     };
     /** What the data statements read and write, told at the end of the replay. */
-    const dataFacts: { facts: DataFacts; position: number; statement: Statement }[] = [];
+    const dataFacts: DataFact[] = [...(from?.dataFacts ?? [])];
     /** The external uses of the tables a data statement, or one of its data-modifying CTEs, names. */
     const relate = (statement: DataStatement) => {
       const named =
@@ -6774,12 +7072,15 @@ const replay = (
       }
     };
     // The statement that declares each table and view, for the checks made on the whole document.
-    const origin = new Map<string, number>();
+    const origin = new Map<string, number>(from?.origin);
     // Every external enum and table of the document, which resolve in any order.
-    const documentEnums = [...externalTypes.values()];
-    const documentTables = statements.flatMap((statement) =>
-      statement._tag === "DeclareExternalTable" ? [externalTableModel(statement).table] : [],
-    );
+    const documentEnums = [...(from?.documentEnums ?? externalTypes.values())];
+    const documentTables = [
+      ...(from?.documentTables ??
+        statements.flatMap((statement) =>
+          statement._tag === "DeclareExternalTable" ? [externalTableModel(statement).table] : [],
+        )),
+    ];
     const seed = seedExternals(
       options.externals,
       statements,
@@ -6828,7 +7129,7 @@ const replay = (
     };
     // ADR 0045 Decision 4.3: statements that cannot run in the migration's transaction, in a
     // document that has a BEGIN … COMMIT envelope (`envelopes`, computed above the walk).
-    const addedLabels = new Set<string>();
+    const addedLabels = new Set<string>(from?.addedLabels);
     const transactionRules = (statement: Statement, position: number) => {
       const envelope = envelopes.get(documentOf(position));
       if (envelope === undefined) {
@@ -6927,6 +7228,9 @@ const replay = (
       temporaries,
     };
     for (const [position, written] of statements.entries()) {
+      if (position < (control.resume?.from ?? 0)) {
+        continue;
+      }
       seed.sync();
       const before = diagnostics.length;
       // What a declaration of an external names is not a use of it.
@@ -7198,216 +7502,257 @@ const replay = (
       applied?.();
       locate(before, position);
     }
-    seed.sync();
-    // Requirements resolve against every declared extension, managed or external.
-    for (const problem of requirementProblems([...extensions, ...externalExtensions])) {
-      // A seeded external causes no diagnostic by existing.
-      if (!seed.isSeeded(problem.extension)) {
-        report(extensionIdentity(problem.extension), problem.code, problem.message);
+    const copy = (): ReplayCopy => ({
+      addedLabels,
+      adopting,
+      anyEncoding,
+      collations,
+      comments,
+      dataFacts,
+      diagnostics,
+      documentEnums,
+      documentTables,
+      domains,
+      enums,
+      extensions,
+      externalEnums,
+      externalExtensions,
+      externalFunctions,
+      externalTables,
+      externalTypes,
+      failed,
+      functions,
+      indexes,
+      namespaces,
+      origin,
+      relations,
+      removedExtensions: [...extensionPositions(statements).keys()].filter(
+        (name) => !declaredExtensions.has(name),
+      ),
+      removedTypes: enumTypes.removed,
+      sequences,
+      tableIndexes,
+      temporaries,
+      triggers,
+      types,
+      unresolved,
+      views,
+    });
+    const finish = (): Effect.Effect<DatabaseSchema, SchemaDiffError> => {
+      seed.sync();
+      // Requirements resolve against every declared extension, managed or external.
+      for (const problem of requirementProblems([...extensions, ...externalExtensions])) {
+        // A seeded external causes no diagnostic by existing.
+        if (!seed.isSeeded(problem.extension)) {
+          report(extensionIdentity(problem.extension), problem.code, problem.message);
+        }
       }
-    }
-    /**
-     * Foreign key targets and view relations resolve against the whole document, in any order
-     * (ADR 0024 Decision 3). Of the column references inside view queries, only those PostgreSQL
-     * refuses with a reason are checked: `FOR … OF` and the FROM scopes (ADR 0054 Decision 3.2).
-     */
-    const resolveReferences = () => {
-      const targets = new Map(
-        [...externalTables, ...relations.values()].map((table) => [
-          tableKey(table.identity),
-          table,
-        ]),
-      );
-      for (const table of relations.values()) {
-        const label = `Table ${table.identity.schema}.${table.name}`;
-        for (const {
-          column,
-          onDelete,
-          onUpdate,
-          period,
-          referenced,
-          target,
-        } of foreignKeyReferences(table)) {
-          const name = `${target.schema}.${target.name}`;
-          const found = targets.get(tableKey(target));
-          if (
-            found !== undefined &&
-            table.options?.[unloggedOption] !== true &&
-            relations.get(tableKey(target))?.options?.[unloggedOption] === true
-          ) {
-            report(
-              table.identity,
-              "IncompatibleChange",
-              `${label} references unlogged table ${name}: constraints on permanent tables may reference only permanent tables`,
-              column,
-              { table: target },
-            );
-          }
-          if (found === undefined) {
-            report(
-              table.identity,
-              "UndeclaredTable",
-              `${label} references ${name}, which no CREATE TABLE or DECLARE EXTERNAL TABLE declares`,
-              column,
-              { table: target },
-            );
-            continue;
-          }
-          let absent = false;
-          for (const item of referenced) {
-            if (!(found.columns ?? []).some((candidate) => candidate.name === item)) {
-              absent = true;
+      /**
+       * Foreign key targets and view relations resolve against the whole document, in any order
+       * (ADR 0024 Decision 3). Of the column references inside view queries, only those PostgreSQL
+       * refuses with a reason are checked: `FOR … OF` and the FROM scopes (ADR 0054 Decision 3.2).
+       */
+      const resolveReferences = () => {
+        const targets = new Map(
+          [...externalTables, ...relations.values()].map((table) => [
+            tableKey(table.identity),
+            table,
+          ]),
+        );
+        for (const table of relations.values()) {
+          const label = `Table ${table.identity.schema}.${table.name}`;
+          for (const {
+            column,
+            onDelete,
+            onUpdate,
+            period,
+            referenced,
+            target,
+          } of foreignKeyReferences(table)) {
+            const name = `${target.schema}.${target.name}`;
+            const found = targets.get(tableKey(target));
+            if (
+              found !== undefined &&
+              table.options?.[unloggedOption] !== true &&
+              relations.get(tableKey(target))?.options?.[unloggedOption] === true
+            ) {
               report(
                 table.identity,
-                "UndeclaredColumn",
-                `${label} references column ${item} of ${name}, which the table does not declare`,
+                "IncompatibleChange",
+                `${label} references unlogged table ${name}: constraints on permanent tables may reference only permanent tables`,
                 column,
-                { column: item, table: target },
+                { table: target },
+              );
+            }
+            if (found === undefined) {
+              report(
+                table.identity,
+                "UndeclaredTable",
+                `${label} references ${name}, which no CREATE TABLE or DECLARE EXTERNAL TABLE declares`,
+                column,
+                { table: target },
+              );
+              continue;
+            }
+            let absent = false;
+            for (const item of referenced) {
+              if (!(found.columns ?? []).some((candidate) => candidate.name === item)) {
+                absent = true;
+                report(
+                  table.identity,
+                  "UndeclaredColumn",
+                  `${label} references column ${item} of ${name}, which the table does not declare`,
+                  column,
+                  { column: item, table: target },
+                );
+              }
+            }
+            // The `PERIOD` rules of PostgreSQL 18: a key WITHOUT OVERLAPS is referenced with PERIOD only.
+            const periodProblem = absent
+              ? undefined
+              : (periodReferenceProblem(
+                  found,
+                  target.name,
+                  referenced,
+                  period === true,
+                  primaryKeyColumns(found) !== undefined,
+                ) ?? (period === true ? periodActionProblem(onDelete, onUpdate) : undefined));
+            if (periodProblem !== undefined) {
+              report(
+                table.identity,
+                periodProblem.code,
+                `${label}: ${periodProblem.message}`,
+                column,
+                { table: target },
               );
             }
           }
-          // The `PERIOD` rules of PostgreSQL 18: a key WITHOUT OVERLAPS is referenced with PERIOD only.
-          const periodProblem = absent
-            ? undefined
-            : (periodReferenceProblem(
-                found,
-                target.name,
-                referenced,
-                period === true,
-                primaryKeyColumns(found) !== undefined,
-              ) ?? (period === true ? periodActionProblem(onDelete, onUpdate) : undefined));
-          if (periodProblem !== undefined) {
-            report(
-              table.identity,
-              periodProblem.code,
-              `${label}: ${periodProblem.message}`,
-              column,
-              { table: target },
-            );
+        }
+        const documentColumns = columnsOf(structure);
+        const isView = (schema: string, name: string) => {
+          const found = views.get(tableKey({ name, schema }));
+          return found !== undefined && !isMaterialized(found);
+        };
+        for (const view of views.values()) {
+          for (const { code, column, reason } of unresolvedNames(
+            view.query,
+            () => true,
+            documentColumns,
+            { isView },
+          )) {
+            if (reason !== undefined) {
+              report(
+                view.identity,
+                code,
+                `View ${view.identity.schema}.${view.name}: ${reason}`,
+                column,
+              );
+            }
+          }
+          for (const relation of queryRelations(view.query)) {
+            const key = tableKey(relation);
+            if (!targets.has(key) && !views.has(key) && !sequences.has(key)) {
+              report(
+                view.identity,
+                "UndeclaredTable",
+                `View ${view.identity.schema}.${view.name} reads ${relation.schema}.${relation.name}, which no CREATE TABLE, CREATE VIEW, CREATE SEQUENCE or DECLARE EXTERNAL TABLE declares`,
+                undefined,
+                { table: relation },
+              );
+            }
           }
         }
-      }
-      const documentColumns = columnsOf(structure);
-      const isView = (schema: string, name: string) => {
-        const found = views.get(tableKey({ name, schema }));
-        return found !== undefined && !isMaterialized(found);
       };
-      for (const view of views.values()) {
-        for (const { code, column, reason } of unresolvedNames(
-          view.query,
-          () => true,
-          documentColumns,
-          { isView },
-        )) {
-          if (reason !== undefined) {
-            report(
-              view.identity,
-              code,
-              `View ${view.identity.schema}.${view.name}: ${reason}`,
-              column,
-            );
-          }
-        }
-        for (const relation of queryRelations(view.query)) {
-          const key = tableKey(relation);
-          if (!targets.has(key) && !views.has(key) && !sequences.has(key)) {
-            report(
-              view.identity,
-              "UndeclaredTable",
-              `View ${view.identity.schema}.${view.name} reads ${relation.schema}.${relation.name}, which no CREATE TABLE, CREATE VIEW, CREATE SEQUENCE or DECLARE EXTERNAL TABLE declares`,
-              undefined,
-              { table: relation },
-            );
-          }
-        }
+      explainUnresolvedComments();
+      resolveReferences();
+      checkConstraintTriggers();
+      const external = new Set(
+        externalTables
+          .filter((table) => !seed.isSeeded(table))
+          .map((table) => tableKey(table.identity)),
+      );
+      /** What holds the name of a row type among the tables, views and external tables. */
+      const rowTypeHolder = (key: string): string | undefined =>
+        relations.has(key)
+          ? "a table"
+          : views.has(key)
+            ? isMaterialized(views.get(key)!)
+              ? "a materialized view"
+              : "a view"
+            : external.has(key)
+              ? "an external table"
+              : undefined;
+      enumCollisions(
+        [...enums.values(), ...externalEnums.filter((item) => !seed.isSeeded(item))],
+        rowTypeHolder,
+        [...extensions, ...externalExtensions],
+      ).forEach(reportEnum);
+      rangeCollisions([...types.values()], rowTypeHolder).forEach(reportEnum);
+      domainCollisions([...domains.values()], (key) =>
+        sequences.has(key) ? "a sequence" : indexes.has(key) ? "an index" : rowTypeHolder(key),
+      ).forEach(reportEnum);
+      typeCollisions([...types.values()], (key) =>
+        sequences.has(key) ? "a sequence" : indexes.has(key) ? "an index" : rowTypeHolder(key),
+      ).forEach(reportEnum);
+      // Casts keep their type names while the statements are read; the model holds enum values.
+      const declarations = declaredSchema();
+      const database = modelUserTypes<DatabaseSchema>(applyComments(declarations, comments));
+      for (const { column, identity, message } of unknownEnumValues(database)) {
+        report(identity, "UnknownEnumValue", message, column);
       }
-    };
-    explainUnresolvedComments();
-    resolveReferences();
-    checkConstraintTriggers();
-    const external = new Set(
-      externalTables
-        .filter((table) => !seed.isSeeded(table))
-        .map((table) => tableKey(table.identity)),
-    );
-    /** What holds the name of a row type among the tables, views and external tables. */
-    const rowTypeHolder = (key: string): string | undefined =>
-      relations.has(key)
-        ? "a table"
-        : views.has(key)
-          ? isMaterialized(views.get(key)!)
-            ? "a materialized view"
-            : "a view"
-          : external.has(key)
-            ? "an external table"
-            : undefined;
-    enumCollisions(
-      [...enums.values(), ...externalEnums.filter((item) => !seed.isSeeded(item))],
-      rowTypeHolder,
-      [...extensions, ...externalExtensions],
-    ).forEach(reportEnum);
-    rangeCollisions([...types.values()], rowTypeHolder).forEach(reportEnum);
-    domainCollisions([...domains.values()], (key) =>
-      sequences.has(key) ? "a sequence" : indexes.has(key) ? "an index" : rowTypeHolder(key),
-    ).forEach(reportEnum);
-    typeCollisions([...types.values()], (key) =>
-      sequences.has(key) ? "a sequence" : indexes.has(key) ? "an index" : rowTypeHolder(key),
-    ).forEach(reportEnum);
-    // Casts keep their type names while the statements are read; the model holds enum values.
-    const declarations = declaredSchema();
-    const database = modelUserTypes<DatabaseSchema>(applyComments(declarations, comments));
-    for (const { column, identity, message } of unknownEnumValues(database)) {
-      report(identity, "UnknownEnumValue", message, column);
-    }
-    // Undeclared namespaces are reported above, in statement order.
-    diagnostics.push(
-      ...validateDatabase(database, side).filter((item) => item.code !== "UndeclaredNamespace"),
-    );
-    const located = diagnostics.map((item) => {
-      const at = item.statement === undefined ? origin.get(tableKey(item.table)) : undefined;
-      return at === undefined ? item : { ...item, ...statementLocation(statements, at) };
-    });
-    const told = options.onDataStatement;
-    const tell = Effect.forEach(
-      told === undefined ? [] : dataFacts,
-      ({ facts, position, statement }) =>
-        Effect.gen(function* () {
-          const print = yield* grammar.statement.encode(statement);
-          const where = "where" in statement ? statement.where : undefined;
-          told?.({
-            ...facts,
-            ...statementLocation(statements, position),
-            print,
-            ...(where === undefined ? {} : { condition: yield* grammar.expression.encode(where) }),
-          });
-        }).pipe(
-          Effect.mapError(
-            ({ message }) =>
-              new SchemaDiffError({
-                diagnostics: [
-                  ...located,
-                  {
-                    code: "UnwritableStatement",
-                    message,
-                    side,
-                    table: statementIdentity(statement),
-                    ...statementLocation(statements, position),
-                  },
-                ],
-              }),
+      // Undeclared namespaces are reported above, in statement order.
+      diagnostics.push(
+        ...validateDatabase(database, side).filter((item) => item.code !== "UndeclaredNamespace"),
+      );
+      const located = diagnostics.map((item) => {
+        const at = item.statement === undefined ? origin.get(tableKey(item.table)) : undefined;
+        return at === undefined ? item : { ...item, ...statementLocation(statements, at) };
+      });
+      const told = options.onDataStatement;
+      const tell = Effect.forEach(
+        told === undefined ? [] : dataFacts,
+        ({ facts, position, statement }) =>
+          Effect.gen(function* () {
+            const print = yield* grammar.statement.encode(statement);
+            const where = "where" in statement ? statement.where : undefined;
+            told?.({
+              ...facts,
+              ...statementLocation(statements, position),
+              print,
+              ...(where === undefined
+                ? {}
+                : { condition: yield* grammar.expression.encode(where) }),
+            });
+          }).pipe(
+            Effect.mapError(
+              ({ message }) =>
+                new SchemaDiffError({
+                  diagnostics: [
+                    ...located,
+                    {
+                      code: "UnwritableStatement",
+                      message,
+                      side,
+                      table: statementIdentity(statement),
+                      ...statementLocation(statements, position),
+                    },
+                  ],
+                }),
+            ),
           ),
-        ),
-      { discard: true },
-    );
-    return Effect.andThen(
-      tell,
-      located.length
-        ? Effect.fail(new SchemaDiffError({ diagnostics: located }))
-        : Effect.sync(() => {
-            uses.report();
-            return database;
-          }),
-    );
+        { discard: true },
+      );
+      return Effect.andThen(
+        tell,
+        located.length
+          ? Effect.fail(new SchemaDiffError({ diagnostics: located }))
+          : Effect.sync(() => {
+              uses.report();
+              return database;
+            }),
+      );
+    };
+    return Effect.succeed({ copy, finish, reported: diagnostics.length });
   });
 
 const refuse = (message: string) => Effect.fail(new EncodeError({ message }));

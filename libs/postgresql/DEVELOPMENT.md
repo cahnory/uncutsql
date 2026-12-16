@@ -1780,6 +1780,16 @@ also when the replay fails; `print` is `grammar.statement` and `condition` is `g
 
 Tests: `tests/data-statement-use.test.ts`.
 
+### Replay after a setup (ADR 0061 Decision 16, PGO-02-3)
+
+`dialect.replayAfter` (`replayAfter` in `src/database.ts`) gives what `toDatabaseSchema(combineDocuments([setup, probe]), "after", { onDataStatement: () => {} })` then `toDataFlow` give, with the setup walked once per `replayAfter(setup)` call. There is one walk, `replayWalk`: `replay` walks then runs `finish` (the whole-document checks); `replayAfter` walks the setup alone as `combineDocuments([setup, []])` (so its locations carry document 0), keeps `copy()` of its state, and for each probe starts a walk over the combined document at the probe's first statement from a fresh copy, then runs `finish`. One walk per probe collects the flows and tells the data statements; a lowering that throws is a defect only when `finish` succeeds, as `toDataFlow` runs only after `toDatabaseSchema` succeeds.
+
+- **What is copied.** `ReplayCopy` holds every mutable variable of `replayWalk`: the object maps and lists, `diagnostics`, `failed`, `adopting`, `origin`, `dataFacts`, `unresolved` comments, temporaries, `addedLabels`, the enum scope's `removed`, the external lists and the extensions a `DROP EXTENSION` took out of the scan. Values are immutable model objects, so containers are copied (and `tableIndexes` lists). New replay state must join `ReplayCopy` and the initialisation from `from`; otherwise the equivalence tests fail.
+- **Scans.** The scans made before the walk (`declaredRelations`, `declaredFunctions`, `extensionPositions`, `enumScope`, `transactionEnvelopes`) are recomputed over the combined document. The setup's walk records each entry it consults (`relation:`, `function:`, `extension:`, `type:`, `namespace:`, `types:*`, including the later-statement scans of `DROP EXTENSION` and `CREATE TRIGGER`); `scanEntries(probe)` lists what the probe contributes in the same form.
+- **Fallback.** The combined document is replayed instead when the setup's walk reports a diagnostic or throws, when the probe contributes an entry the setup consulted (a call of a function the probe declares, a serial sequence name the probe declares), or when the probe has a `DECLARE EXTERNAL` statement. `replayAfter` is never called with externals, so the seed and external uses are inert.
+
+Tests: `tests/replay-after.test.ts` (the listed cases, the walks made); `apps/syntax-coverage/tests/replay-after.test.ts` compares `replayProbesAfter` with `replayProbe` for every parsed probe of both catalogs.
+
 ### INSERT, UPDATE and DELETE clauses (ADR 0054 Decisions 5.1 and 7, PGQ-05-1)
 
 - AST: a `SET` list is `SetClause[]`, an `Assignment` (`column`, `path?`, `value`) or a

@@ -167,11 +167,12 @@ export const replayProbesAfter = <Ast, Plan, E extends Error, R>(
     }
     return Result.succeed(replayAfter(parsed.success));
   });
-  let memo: Effect.Effect<Result.Result<Replay, E>, never, R> | undefined;
+  // A plain memo, not `Effect.cached`, which is asynchronous: the measure runs probes with `runSync`.
+  let memo: { readonly prepared: Result.Result<Replay, E> } | undefined;
   return (probe) =>
     Effect.gen(function* () {
-      memo ??= yield* Effect.cached(prepare);
-      const prepared = yield* memo;
+      memo ??= { prepared: yield* prepare };
+      const { prepared } = memo;
       if (Result.isFailure(prepared)) {
         return { _tag: "SetupUnparsed", message: prepared.failure.message } as const;
       }
