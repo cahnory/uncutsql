@@ -4111,4 +4111,6 @@ Every form below is read where PostgreSQL reads it and decodes to its value. Not
 
 **Tests.** `tests/domains.test.ts` (syntax, model, names, refusals, write-back), `tests/native/domains.ts` (refusals with PostgreSQL's messages, derived names, a catalog round trip of every form, the column default over the domain default). The coverage report shows `Domains` covered, and modelled except the four `OWNER TO` probes the role setup blocks.
 
+**Function calls in domain expressions.** A domain's `CHECK` and `DEFAULT` may call functions. The replay, the dependents and the generate ordering follow ADR 0057 Decision 7.6; PGE-09-5 implements replay and dependents and PGE-09-6 implements generate ordering.
+
 **Breaking changes:** `Statement` gains `CreateDomain`, `AlterDomain{AddConstraint,DropConstraint,DropDefault,DropNotNull,Owner,Rename,RenameConstraint,SetDefault,SetNotNull,SetSchema,ValidateConstraint}` and `DropDomain`, and `PostgresqlStatementMembers` gains `DOMAIN`, `ALTER_DOMAIN` and `DROP_DOMAIN`; `DataType` and `UserTypeName.kind` gain `domain`; `resolveColumnType` takes the domains as a third argument; `DatabaseSchema.domains` is filled; `EnumScope` gains `domains` and `TypeStructure` gains `domains`.

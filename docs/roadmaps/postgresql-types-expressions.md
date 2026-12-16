@@ -249,6 +249,8 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 **Status (2026-12-15):** done. Domains are parsed, replayed, typed, fit-checked, costed, diffed and generated, up and down.
 
+Review (2026-12-15): function calls in a domain's CHECK and DEFAULT are resolved, tracked as dependents and ordered in generate (ADR 0057 Decision 7.6; PGE-09-4..PGE-09-6).
+
 ### PGE-10 — Collations
 
 - [x] `CREATE COLLATION [IF NOT EXISTS]` with `LOCALE`, `LC_COLLATE` and `LC_CTYPE`, `PROVIDER`, `DETERMINISTIC`, `RULES`, `VERSION`, `FROM`; `ALTER COLLATION … REFRESH VERSION`, `RENAME TO`, `OWNER TO`, `SET SCHEMA`; `DROP COLLATION` with options (Decisions 8.1, 8.2). Done (PGE-10-1): parsed, replayed, written back and checked natively; a collation in use cannot be renamed, moved or dropped (`DependentObject`). See libs/postgresql/DEVELOPMENT.md, Collations.
