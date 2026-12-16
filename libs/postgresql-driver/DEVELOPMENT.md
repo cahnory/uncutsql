@@ -658,7 +658,7 @@ defaults are `true` (presence only) and the body is `prosrc` verbatim.
   columns), `with configuration work_mem` (any but `search_path`),
   `with an empty or unreadable search_path` or `with an argument default reading a sequence`.
 - Extension-owned functions are excluded (see Managed scope).
-- `proconfig` `search_path` is split as PostgreSQL splits identifier lists.
+- `proconfig` `search_path` is the model's `set` text (PGO-06-1), checked to be an identifier list.
 - Limit: `procost` and `prorows` are `real`. A `COST` or `ROWS` with more digits than `real`
   keeps (such as `123456789`) reads back rounded, so it does not match the declared model.
 - The catalog fingerprint has a new `functions` entry (identity arguments, arguments with their

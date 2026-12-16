@@ -485,8 +485,11 @@ To apply those migrations, also install
 
 **Functions.** `CREATE [OR REPLACE] FUNCTION` in `sql` and `plpgsql`, with `IN`, `OUT` and `INOUT`
 arguments and their defaults, `RETURNS` a type, `SETOF` or `TABLE (…)` (or the `OUT` arguments),
-`IMMUTABLE`/`STABLE`, `STRICT`, `SECURITY DEFINER`, `PARALLEL`, `COST`, `ROWS` and
-`SET search_path`. Bodies can be written with dollar quotes, `'…'` or `E'…'`. A function is
+`IMMUTABLE`/`STABLE`, `STRICT`, `SECURITY DEFINER`, `[NOT] LEAKPROOF`, `WINDOW`, `SUPPORT`,
+`PARALLEL`, `COST`, `ROWS` and `SET` of any parameter (`TO`, `=` or `FROM CURRENT`), in any order.
+A parameter name that PostgreSQL does not know is refused with its message; a name with a dot is
+accepted. `SET … FROM CURRENT` records the intent, not the session value. `TRANSFORM FOR TYPE` is
+read and reported as not modelled yet. Bodies can be written with dollar quotes, `'…'` or `E'…'`. A function is
 identified by its schema, name and input argument types, so overloads coexist. A text body is opaque:
 it is compared exactly, whitespace and comments included, and UncutSQL never reads it, so it does not
 know which tables or functions a body uses. `VARIADIC` parameters and SQL-standard `RETURN expr` bodies
@@ -494,8 +497,9 @@ are read: a `RETURN` body is typed against `RETURNS` (no assignment cast to it i
 and the objects it uses are tracked as dependents of the function. Renames and `SET SCHEMA` are carried
 into the body, and `DROP COLUMN` and `ALTER COLUMN … TYPE` see it. The driver cannot read such
 functions back yet, see [@uncutsql/postgresql-driver](../postgresql-driver/README.md). Each function is declared once, with a
-signature that no other declaration shares. The one exception is an `OR REPLACE` declaration identical to the
-first. `CREATE OR REPLACE` histories belong in migrations. Argument and result types are the
+signature that no other declaration shares; a later `CREATE OR REPLACE` of the same signature replaces it,
+as in PostgreSQL, unless PostgreSQL refuses the replacement (a changed result, input names or routine
+kind, or a lost default). Argument and result types are the
 built-in types below, [extension types](#extensions), `void` and `trigger` (`plpgsql` only);
 PostgreSQL ignores modifiers there (`varchar(10)` is `character varying`). Migrations handle functions (see below); checking a
 live database against a schema with functions does not yet.
@@ -647,8 +651,7 @@ Known limit: host collations, such as the ICU and libc locales `initdb` imports 
 other forms of temporary tables (see **Session and data statements** above),
 function languages other than `sql` and `plpgsql`,
 polymorphic arguments, row types in functions, `CREATE PROCEDURE`,
-`CREATE AGGREGATE`, SQL-standard function bodies `BEGIN ATOMIC`, `SET` of parameters
-other than `search_path` in a function, access methods and operator classes outside the built-in
+`CREATE AGGREGATE`, SQL-standard function bodies `BEGIN ATOMIC`, access methods and operator classes outside the built-in
 ones and the supported extensions (such as `rum`), and user-defined operator classes. Every other
 statement not listed above, such as `DROP ROLE`, is not supported yet.
 

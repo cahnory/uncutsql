@@ -5,7 +5,13 @@
  * the dialect, and `toDatabaseSchema`, pay nothing for them. Types are `pg_type.typname`s, so
  * `int4` and `_int4`, not `integer` and `integer[]`; an absent type is `undefined`.
  */
-import { castsRows, functionsRows, operatorsRows, typesRows } from "./builtin-catalog-data.ts";
+import {
+  castsRows,
+  functionsRows,
+  operatorsRows,
+  settingsRows,
+  typesRows,
+} from "./builtin-catalog-data.ts";
 
 export type FunctionKind = "aggregate" | "function" | "procedure" | "window";
 export type Volatility = "immutable" | "stable" | "volatile";
@@ -156,6 +162,12 @@ export const builtinTypes = lazy((): readonly BuiltinType[] =>
     };
   }),
 );
+
+/**
+ * The names of the configuration parameters of `pg_settings`, in PostgreSQL's spelling (`DateStyle`,
+ * `TimeZone`), without the names of loadable modules, which contain a dot.
+ */
+export const builtinSettings = lazy((): readonly string[] => settingsRows);
 
 const namesOf = (rows: readonly string[], kinds: string): Set<string> =>
   new Set(

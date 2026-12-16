@@ -1978,18 +1978,18 @@ const functionModel = (row: Row): Effect.Effect<DatabaseFunction, RefusalError> 
               : yield* typeValue(result, "result", resultExtensionType, resultEnumType),
           ...(setOf ? { setOf: true } : {}),
         };
-    let configuration: SchemaValue | undefined;
+    let setting: SchemaValue | undefined;
     for (const entry of strings(row["configuration"])) {
       const separator = entry.indexOf("=");
       const parameter = entry.slice(0, separator);
       if (parameter !== "search_path") {
         return yield* refuse(`with configuration ${parameter}`);
       }
-      const path = searchPath(entry.slice(separator + 1));
-      if (path === undefined) {
+      if (searchPath(entry.slice(separator + 1)) === undefined) {
         return yield* refuse("with an empty or unreadable search_path");
       }
-      configuration = { search_path: path };
+      // The stored text is the model's: `proconfig` quotes the names as the model does.
+      setting = { search_path: entry.slice(separator + 1) };
     }
     const volatility = row["volatility"];
     const parallel = row["parallel"];
@@ -2009,7 +2009,7 @@ const functionModel = (row: Row): Effect.Effect<DatabaseFunction, RefusalError> 
         ...(parallel === "r" ? { parallel: "restricted" } : {}),
         ...(cost === "100" ? {} : { cost }),
         ...(!setOf || rows === "1000" ? {} : { rows }),
-        ...(configuration === undefined ? {} : { configuration }),
+        ...(setting === undefined ? {} : { set: setting }),
         body: text(row["body"]),
       },
       identity: { name, schema },

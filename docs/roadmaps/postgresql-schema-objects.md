@@ -72,21 +72,21 @@ Decided 2026-12-12 (Claude, under the user's delegation for the PostgreSQL roadm
 
 ## Milestones
 
-| ID     | Owner               | Depends on                     | Deliverable                                                          | Relative effort | Status     |
-| ------ | ------------------- | ------------------------------ | -------------------------------------------------------------------- | --------------- | ---------- |
-| PGO-01 | Docs                | —                              | ADR 0061 accepted, speed budget, tables and types roadmaps hand-over | Low             | ✅ Done    |
-| PGO-02 | Core / harness      | PGO-01                         | Probe replay reuses the shared setup                                 | Medium          | ✅ Done    |
-| PGO-03 | Core / PostgreSQL   | PGO-02                         | Schemas and sequences                                                | Medium          | ✅ Done    |
-| PGO-04 | PostgreSQL          | PGO-02                         | Views and writes through views                                       | Medium–high     | ✅ Done    |
-| PGO-05 | PostgreSQL / driver | PGO-04                         | Materialized views, their indexes and `REFRESH`                      | Medium          | ⏳ Pending |
-| PGO-06 | Core / PostgreSQL   | PGO-02                         | Functions, procedures and routines                                   | High            | ⏳ Pending |
-| PGO-07 | PostgreSQL          | PGO-04, PGO-06                 | Aggregates and calls in the data-flow model                          | Medium–high     | ⏳ Pending |
-| PGO-08 | Core / PostgreSQL   | PGO-06                         | Triggers and event triggers                                          | Medium          | ⏳ Pending |
-| PGO-09 | Core / PostgreSQL   | PGO-04, PGO-07                 | Rules and their rewrite                                              | High            | ⏳ Pending |
-| PGO-10 | Core / PostgreSQL   | PGO-07                         | Policies and row-level security                                      | Medium–high     | ⏳ Pending |
-| PGO-11 | PostgreSQL          | PGO-03, PGO-05, PGO-07, PGO-08 | Extensions                                                           | Medium–high     | ⏳ Pending |
-| PGO-12 | Core / PostgreSQL   | PGO-09, PGO-10, PGO-11         | Comments and extended statistics                                     | Medium          | ⏳ Pending |
-| PGO-13 | Harness / all       | PGO-02..12                     | Rejection probes, 100%, documentation, release                       | Medium          | ⏳ Pending |
+| ID     | Owner               | Depends on                     | Deliverable                                                          | Relative effort | Status         |
+| ------ | ------------------- | ------------------------------ | -------------------------------------------------------------------- | --------------- | -------------- |
+| PGO-01 | Docs                | —                              | ADR 0061 accepted, speed budget, tables and types roadmaps hand-over | Low             | ✅ Done        |
+| PGO-02 | Core / harness      | PGO-01                         | Probe replay reuses the shared setup                                 | Medium          | ✅ Done        |
+| PGO-03 | Core / PostgreSQL   | PGO-02                         | Schemas and sequences                                                | Medium          | ✅ Done        |
+| PGO-04 | PostgreSQL          | PGO-02                         | Views and writes through views                                       | Medium–high     | ✅ Done        |
+| PGO-05 | PostgreSQL / driver | PGO-04                         | Materialized views, their indexes and `REFRESH`                      | Medium          | ⏳ Pending     |
+| PGO-06 | Core / PostgreSQL   | PGO-02                         | Functions, procedures and routines                                   | High            | 🚧 In progress |
+| PGO-07 | PostgreSQL          | PGO-04, PGO-06                 | Aggregates and calls in the data-flow model                          | Medium–high     | ⏳ Pending     |
+| PGO-08 | Core / PostgreSQL   | PGO-06                         | Triggers and event triggers                                          | Medium          | ⏳ Pending     |
+| PGO-09 | Core / PostgreSQL   | PGO-04, PGO-07                 | Rules and their rewrite                                              | High            | ⏳ Pending     |
+| PGO-10 | Core / PostgreSQL   | PGO-07                         | Policies and row-level security                                      | Medium–high     | ⏳ Pending     |
+| PGO-11 | PostgreSQL          | PGO-03, PGO-05, PGO-07, PGO-08 | Extensions                                                           | Medium–high     | ⏳ Pending     |
+| PGO-12 | Core / PostgreSQL   | PGO-09, PGO-10, PGO-11         | Comments and extended statistics                                     | Medium          | ⏳ Pending     |
+| PGO-13 | Harness / all       | PGO-02..12                     | Rejection probes, 100%, documentation, release                       | Medium          | ⏳ Pending     |
 
 ```mermaid
 flowchart TD
@@ -105,6 +105,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class O1,O2,O3,O4 done
+    class O6 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -196,12 +197,14 @@ Decided 2026-12-16 (planner): owner words leave `postgresql:owner` absent (ADR 0
 ### PGO-06 — Functions, procedures and routines
 
 - [ ] Core: `functions` entries gain a `kind` key (absent for a function); one name space for every kind (ADR 0061 Decisions 2.1, 7.1).
-- [ ] Every `CREATE FUNCTION` option: `WINDOW`, `[NOT] LEAKPROOF`, `SUPPORT`, `SET` of any parameter (names checked, `FROM CURRENT`), `TRANSFORM FOR TYPE` (`NotModelledYet`, Decision 15.2), `%TYPE`, options in any order (Decision 7.3).
+- [x] Every `CREATE FUNCTION` option: `WINDOW`, `[NOT] LEAKPROOF`, `SUPPORT`, `SET` of any parameter (names checked, `FROM CURRENT`), `TRANSFORM FOR TYPE` (`NotModelledYet`, Decision 15.2), `%TYPE`, options in any order (Decision 7.3).
+      Status (PGO-06-1): all options, in any order, replayed and written by `fromDatabaseSchema`; `TRANSFORM` is `NotModelledYet` and `%TYPE` of a view column resolves. See [DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md#create-function-options-adr-0061-decision-73-pgo-06-1).
 - [ ] Languages `internal` and `c` (`AS 'obj_file', 'link_symbol'`), other names recorded as written; pseudo-types where PostgreSQL accepts them (Decisions 7.4, 7.5). The 33 base type and `CANONICAL` probes of ADR 0057 replay.
 - [ ] `BEGIN ATOMIC … END` bodies parsed, resolved and stored resolved; their references are dependencies; renames follow (Decision 7.6).
 - [ ] `CREATE [OR REPLACE] PROCEDURE` in every form (Decision 7.7).
 - [ ] `ALTER FUNCTION`, `ALTER PROCEDURE`, `ALTER ROUTINE` in every form (options, `RESET`, `RENAME TO`, `OWNER TO`, `SET SCHEMA`, `[NO] DEPENDS ON EXTENSION`, several actions, `RESTRICT`), names with or without argument lists; `DROP FUNCTION | PROCEDURE | ROUTINE` with lists, `IF EXISTS`, `CASCADE`, `RESTRICT`.
 - [ ] `CREATE OR REPLACE` in every document (ADR 0061 Decision 2.4).
+      Status (PGO-06-1): done for functions: the schema-file `DuplicateFunction` rule is gone, and a replacement that PostgreSQL refuses keeps `InvalidFunctionReplacement`. Procedures follow with `CREATE PROCEDURE`.
 - [ ] `diff` and `generate`: every option, procedures, `ALTER FUNCTION` for changes PostgreSQL makes in place, `CREATE OR REPLACE` or drop and create otherwise (`replaceableInPlace`). Migration fixtures applied natively. Codegen ignores procedures.
 
 **Acceptance:** the coverage report shows `CREATE FUNCTION`, `CREATE PROCEDURE`, `ALTER FUNCTION`, `ALTER PROCEDURE` and `ALTER ROUTINE` covered, and modelled except the `TRANSFORM` and `OWNER TO` probes (later roadmaps); the 33 probes of ADR 0057 Decision 11.1 modelled; the `CALL` setup replays.

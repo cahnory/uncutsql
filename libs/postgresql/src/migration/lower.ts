@@ -48,6 +48,7 @@ import { extensionByName } from "../model/extensions/catalog.ts";
 import { orderExtensions } from "../model/extensions/declarations.ts";
 import type { ExtensionEntry } from "../model/extensions/entry.ts";
 import { calledFunctionKeys, functionDependents } from "../model/function-calls.ts";
+import { resolveSetting } from "../model/function-settings.ts";
 import {
   argumentsOf,
   functionSyntax,
@@ -543,7 +544,7 @@ const ownerKeyOf = (sequence: DatabaseSequence): string | undefined =>
 
 /**
  * The `UnsupportedFunction` diagnostics of a JSON-restored function outside ADR 0023 Decision 3:
- * another language, a type outside the subset, or a configuration other than `search_path`.
+ * another language, a type outside the subset, or a configuration parameter PostgreSQL refuses.
  */
 const functionDiagnostics = (fn: DatabaseFunction): readonly MigrationDiagnostic[] => {
   const problems: string[] = [];
@@ -568,13 +569,17 @@ const functionDiagnostics = (fn: DatabaseFunction): readonly MigrationDiagnostic
   ) {
     problems.push("uses a type outside the PostgreSQL subset; use a supported type");
   }
-  const configuration = fn.definition["configuration"];
+  const configuration = fn.definition["set"];
   if (
     configuration !== undefined &&
     (!isProperties(configuration) ||
-      Object.keys(configuration).some((key) => key !== "search_path"))
+      Object.entries(configuration).some(
+        ([name, value]) =>
+          !("name" in resolveSetting(name)) ||
+          (typeof value !== "string" && !(isProperties(value) && value["fromCurrent"] === true)),
+      ))
   ) {
-    problems.push("sets a configuration parameter other than search_path; remove the setting");
+    problems.push("sets a configuration parameter PostgreSQL does not accept; remove the setting");
   }
   return problems.map((problem) => ({
     code: "UnsupportedFunction" as const,

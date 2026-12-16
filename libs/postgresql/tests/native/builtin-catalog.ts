@@ -17,6 +17,7 @@ const rowsOf = {
   casts: data.castsRows,
   functions: data.functionsRows,
   operators: data.operatorsRows,
+  settings: data.settingsRows,
   types: data.typesRows,
 } as const;
 

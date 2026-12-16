@@ -84,6 +84,7 @@ import { fitDifferentialTests } from "./native/fit-differential.ts";
 import { foldedGuardTests } from "./native/folded-guard.ts";
 import { fromScopeTests } from "./native/from-scopes.ts";
 import { functionBodiesTests } from "./native/function-bodies.ts";
+import { functionOptionTests } from "./native/function-options.ts";
 import { identityOptionsTests } from "./native/identity-options.ts";
 import { indexNamesTests, nullTreatmentTests } from "./native/index-names.ts";
 import { indexPropertiesTests } from "./native/index-properties.ts";
@@ -558,21 +559,14 @@ native("a function's search_path is stored as the model normalizes it", async ()
     const stored = await server.withDatabase(async (client) => {
       await client.query(text);
       return (
-        await client.query<{ names: string[] }>(
-          `SELECT ARRAY(SELECT * FROM unnest(string_to_array(regexp_replace(c, '^search_path=', ''), ', '))) AS names FROM pg_proc, unnest(proconfig) AS c WHERE proname = 'f'`,
+        await client.query<{ value: string }>(
+          `SELECT regexp_replace(c, '^search_path=', '') AS value FROM pg_proc, unnest(proconfig) AS c WHERE proname = 'f'`,
         )
-      ).rows[0]!.names;
+      ).rows[0]!.value;
     });
-    const written = (
-      model.functions![0]!.definition["configuration"] as {
-        search_path: string[];
-      }
-    ).search_path;
-    // `proconfig` holds the list as `quote_identifier` writes it, joined by `, `.
-    const quoted = written.map((name) =>
-      /^[a-z_][a-z0-9_$]*$/.test(name) ? name : `"${name.replaceAll('"', '""')}"`,
-    );
-    assert.deepEqual(stored, quoted, path);
+    // The model holds the text `proconfig` stores: `quote_identifier` names joined by `, `.
+    const written = (model.functions![0]!.definition["set"] as { search_path: string }).search_path;
+    assert.equal(stored, written, path);
   }
 });
 
@@ -2012,6 +2006,7 @@ setSchemaTests(native, server);
 viewWriteTests(native, server);
 arbiterTests(native, server);
 builtinCatalogTests(native, server);
+functionOptionTests(native, server);
 windowTests(native, server);
 queryTailTests(native, server);
 fromScopeTests(native, server);

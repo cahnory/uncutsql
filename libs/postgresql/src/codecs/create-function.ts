@@ -77,9 +77,12 @@ export type FunctionResult =
     }
   | { readonly kind: "type"; readonly type: FunctionType | ColumnTypeReference };
 
-/** A `search_path` value as written: a name or a string constant. */
-export interface FunctionSearchPathValue {
-  readonly kind: "identifier" | "string";
+/**
+ * A value of `SET parameter TO value`: a name (`value` is its folded text), a string constant, or
+ * a number (`value` is its signed decimal text, an integer in canonical digits).
+ */
+export interface FunctionSettingValue {
+  readonly kind: "identifier" | "number" | "string";
   readonly value: string;
 }
 
@@ -99,11 +102,18 @@ export type FunctionOption =
       readonly external: boolean;
       readonly value: "DEFINER" | "INVOKER";
     }
+  | { readonly _tag: "Leakproof"; readonly value: boolean }
   | {
-      readonly _tag: "SetSearchPath";
+      readonly _tag: "Set";
+      /** The dotted name, folded as written. */
+      readonly name: string;
       readonly operator: "=" | "TO";
-      readonly values: readonly FunctionSearchPathValue[];
+      readonly values: readonly FunctionSettingValue[];
     }
+  | { readonly _tag: "SetFromCurrent"; readonly name: string }
+  | { readonly _tag: "Support"; readonly name: string; readonly schema?: string }
+  | { readonly _tag: "Transform"; readonly types: readonly TypeName[] }
+  | { readonly _tag: "Window" }
   | { readonly _tag: "Strictness"; readonly value: FunctionStrictness }
   | { readonly _tag: "Volatility"; readonly value: "IMMUTABLE" | "STABLE" | "VOLATILE" };
 
@@ -138,6 +148,8 @@ const words = {
   default: keyword("DEFAULT"),
   definer: keyword("DEFINER"),
   external: keyword("EXTERNAL"),
+  false: keyword("FALSE"),
+  for: keyword("FOR"),
   fromCurrent: phrase("FROM CURRENT"),
   function: keyword("FUNCTION"),
   immutable: keyword("IMMUTABLE"),
@@ -146,6 +158,9 @@ const words = {
   inOut: phrase("IN OUT"),
   invoker: keyword("INVOKER"),
   language: keyword("LANGUAGE"),
+  leakproof: keyword("LEAKPROOF"),
+  not: keyword("NOT"),
+  on: keyword("ON"),
   orReplace: phrase("OR REPLACE"),
   out: keyword("OUT"),
   parallel: keyword("PARALLEL"),
@@ -155,28 +170,26 @@ const words = {
   returnsNull: phrase("RETURNS NULL ON NULL INPUT"),
   rows: keyword("ROWS"),
   safe: keyword("SAFE"),
-  searchPath: keyword("search_path"),
   security: keyword("SECURITY"),
   set: keyword("SET"),
   setof: keyword("SETOF"),
   stable: keyword("STABLE"),
   strict: keyword("STRICT"),
+  support: keyword("SUPPORT"),
   table: keyword("TABLE"),
   to: keyword("TO"),
+  transform: keyword("TRANSFORM"),
+  true: keyword("TRUE"),
   unsafe: keyword("UNSAFE"),
   variadic: keyword("VARIADIC"),
   volatile: keyword("VOLATILE"),
+  window: keyword("WINDOW"),
 };
 
 const equals = operator("=");
 
 /** Options and forms outside the subset, rejected by name when they start an option. */
 const rejectedOptions: readonly (readonly [Codec<void>, string])[] = [
-  [keyword("WINDOW"), "WINDOW"],
-  [phrase("NOT LEAKPROOF"), "LEAKPROOF"],
-  [keyword("LEAKPROOF"), "LEAKPROOF"],
-  [keyword("SUPPORT"), "SUPPORT"],
-  [keyword("TRANSFORM"), "TRANSFORM"],
   [keyword("BEGIN"), "BEGIN ATOMIC bodies"],
 ];
 
@@ -380,20 +393,39 @@ export const readArgument = <T extends object>(
 const isOutput = (argument: FunctionArgument): boolean =>
   argument.mode === "OUT" || argument.mode === "INOUT" || argument.mode === "IN OUT";
 
-const optionGroup = (option: FunctionOption): string =>
-  option._tag === "SetSearchPath" ? "SET search_path" : option._tag;
+/** The group of options that exclude one another; a `SET` of a parameter replaces an earlier one. */
+const optionGroup = (option: FunctionOption): string | undefined =>
+  option._tag === "Set" || option._tag === "SetFromCurrent" ? undefined : option._tag;
 
 const groupLabel: Readonly<Record<string, string>> = {
   As: "AS",
   Cost: "COST",
   Language: "LANGUAGE",
+  Leakproof: "LEAKPROOF",
   Parallel: "PARALLEL",
   Return: "RETURN",
   Rows: "ROWS",
   Security: "SECURITY",
   Strictness: "STRICT",
+  Support: "SUPPORT",
+  Transform: "TRANSFORM",
   Volatility: "IMMUTABLE, STABLE or VOLATILE",
+  Window: "WINDOW",
 };
+
+/** The words `true`, `false` and `on`, which PostgreSQL reads as values although they are reserved. */
+const valueWords = ["true", "false", "on"] as const;
+
+/** `-3`, `5`, `1.50`: an integer that fits 32 bits is printed again, as PostgreSQL stores it. */
+const settingNumber = (sign: string, text: string): string =>
+  `${sign}${/^\d+$/.test(text) && BigInt(text) <= 2147483647n ? String(BigInt(text)) : text}`;
+
+const settingNumberPattern = /^-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+
+/** Whether `text` is a signed number that `settingNumber` prints as it is. */
+export const isCanonicalSettingNumber = (text: string): boolean =>
+  settingNumberPattern.test(text) &&
+  settingNumber("", text.replace(/^-/, "")) === text.replace(/^-/, "");
 
 /** Builds `CREATE [OR REPLACE] FUNCTION`; the forms outside ADR 0023 Decision 3 are rejected by name. */
 export const createFunctionRule = ({
@@ -475,13 +507,58 @@ export const createFunctionRule = ({
       return { kind: "type" as const, type: yield* required(state, resultType) };
     });
 
-  const decodeSearchPath = (state: Reader): Effect.Effect<FunctionOption, ParseError> =>
+  /** `name[.name]…` of a setting, folded unless quoted. */
+  const decodeSettingName = (state: Reader): Effect.Effect<string, ParseError> =>
     Effect.gen(function* () {
-      if ((yield* take(state, words.searchPath)) === undefined) {
-        return yield* rejectAt(state.cursor, notYet("SET of a parameter other than search_path"));
+      const parts = [yield* need(state, names.columnId)];
+      while ((yield* take(state, dotToken)) !== undefined) {
+        parts.push(yield* need(state, names.columnId));
       }
-      if (yield* peek(state, words.fromCurrent)) {
-        return yield* rejectAt(state.cursor, notYet("SET … FROM CURRENT"));
+      return parts.join(".");
+    });
+
+  /** One value of a `SET`: a string constant, a signed number, or a name. */
+  const decodeSettingValue = (state: Reader): Effect.Effect<FunctionSettingValue, ParseError> =>
+    Effect.gen(function* () {
+      const string = yield* take(state, stringValue);
+      if (string !== undefined) {
+        return { kind: "string" as const, value: string.value };
+      }
+      const sign =
+        (yield* take(state, operator("-"))) !== undefined
+          ? "-"
+          : (yield* take(state, operator("+"))) !== undefined
+            ? ""
+            : undefined;
+      if (sign !== undefined) {
+        return {
+          kind: "number" as const,
+          value: settingNumber(sign, yield* need(state, numberValue)),
+        };
+      }
+      const number = yield* take(state, numberValue);
+      if (number !== undefined) {
+        return { kind: "number" as const, value: settingNumber("", number.value) };
+      }
+      for (const word of valueWords) {
+        if ((yield* take(state, words[word])) !== undefined) {
+          return { kind: "identifier" as const, value: word };
+        }
+      }
+      const bare =
+        (yield* take(state, names.columnId)) ?? (yield* take(state, names.typeFunctionName));
+      return {
+        kind: "identifier" as const,
+        value: bare === undefined ? yield* need(state, names.columnId) : bare.value,
+      };
+    });
+
+  /** `SET name {TO | =} value [, …]` and `SET name FROM CURRENT`, after `SET`. */
+  const decodeSet = (state: Reader): Effect.Effect<FunctionOption, ParseError> =>
+    Effect.gen(function* () {
+      const name = yield* decodeSettingName(state);
+      if ((yield* take(state, words.fromCurrent)) !== undefined) {
+        return { _tag: "SetFromCurrent" as const, name };
       }
       const written =
         (yield* take(state, words.to)) !== undefined
@@ -493,23 +570,13 @@ export const createFunctionRule = ({
         return yield* rejectAt(state.cursor, "TO or =");
       }
       if (yield* peek(state, words.default)) {
-        return yield* rejectAt(state.cursor, notYet("SET search_path = DEFAULT"));
+        return yield* rejectAt(state.cursor, notYet(`SET ${name} = DEFAULT`));
       }
-      const values: FunctionSearchPathValue[] = [];
+      const values: FunctionSettingValue[] = [];
       do {
-        const string = yield* take(state, stringValue);
-        if (string !== undefined) {
-          values.push({ kind: "string", value: string.value });
-          continue;
-        }
-        const bare =
-          (yield* take(state, names.columnId)) ?? (yield* take(state, names.typeFunctionName));
-        values.push({
-          kind: "identifier",
-          value: bare === undefined ? yield* need(state, names.columnId) : bare.value,
-        });
+        values.push(yield* decodeSettingValue(state));
       } while ((yield* take(state, comma)) !== undefined);
-      return { _tag: "SetSearchPath" as const, operator: written, values };
+      return { _tag: "Set" as const, name, operator: written, values };
     });
 
   const decodeOption = (state: Reader): Effect.Effect<FunctionOption | undefined, ParseError> =>
@@ -575,7 +642,30 @@ export const createFunctionRule = ({
         return { _tag: "Rows" as const, value: yield* need(state, numberValue) };
       }
       if ((yield* take(state, words.set)) !== undefined) {
-        return yield* decodeSearchPath(state);
+        return yield* decodeSet(state);
+      }
+      if ((yield* take(state, words.window)) !== undefined) {
+        return { _tag: "Window" as const };
+      }
+      if ((yield* take(state, words.leakproof)) !== undefined) {
+        return { _tag: "Leakproof" as const, value: true };
+      }
+      if ((yield* take(state, words.not)) !== undefined) {
+        yield* need(state, words.leakproof);
+        return { _tag: "Leakproof" as const, value: false };
+      }
+      if ((yield* take(state, words.support)) !== undefined) {
+        const { name, schema } = yield* decodeQualifiedName(names, state);
+        return { _tag: "Support" as const, name, ...(schema === undefined ? {} : { schema }) };
+      }
+      if ((yield* take(state, words.transform)) !== undefined) {
+        const types: TypeName[] = [];
+        do {
+          yield* need(state, words.for);
+          yield* need(state, typeWord);
+          types.push(yield* need(state, typeName));
+        } while ((yield* take(state, comma)) !== undefined);
+        return { _tag: "Transform" as const, types };
       }
       if ((yield* take(state, words.as)) !== undefined) {
         const body = yield* need(state, functionBodyValue);
@@ -641,6 +731,15 @@ export const createFunctionRule = ({
       }
     });
 
+  const encodeSettingName = (name: string): Effect.Effect<string, EncodeError> =>
+    Effect.gen(function* () {
+      const parts: string[] = [];
+      for (const part of name.split(".")) {
+        parts.push(yield* names.columnId.encode(part));
+      }
+      return parts.join(".");
+    });
+
   const encodeOption = (option: FunctionOption): Effect.Effect<string, EncodeError> =>
     Effect.gen(function* () {
       switch (option._tag) {
@@ -665,23 +764,56 @@ export const createFunctionRule = ({
           return ["DEFINER", "INVOKER"].includes(option.value)
             ? `${option.external === true ? "EXTERNAL " : ""}SECURITY ${option.value}`
             : yield* encodeError("Unknown SECURITY value");
-        case "SetSearchPath": {
+        case "Set": {
           if (!Array.isArray(option.values) || option.values.length === 0) {
-            return yield* encodeError("SET search_path needs at least one value");
+            return yield* encodeError("SET needs at least one value");
           }
           if (option.operator !== "TO" && option.operator !== "=") {
-            return yield* encodeError("SET search_path is written with TO or =");
+            return yield* encodeError("SET is written with TO or =");
           }
           const values: string[] = [];
           for (const value of option.values) {
-            values.push(
-              value.kind === "string"
-                ? yield* stringValue.encode(value.value)
-                : yield* names.columnLabel.encode(value.value),
-            );
+            if (value.kind === "string") {
+              values.push(yield* stringValue.encode(value.value));
+            } else if (value.kind === "number") {
+              values.push(
+                settingNumberPattern.test(value.value)
+                  ? value.value
+                  : yield* encodeError(`Invalid SET value ${value.value}`),
+              );
+            } else {
+              values.push(
+                (valueWords as readonly string[]).includes(value.value)
+                  ? value.value
+                  : yield* names.columnId.encode(value.value),
+              );
+            }
           }
-          return `SET search_path ${option.operator} ${values.join(", ")}`;
+          return `SET ${yield* encodeSettingName(option.name)} ${option.operator} ${values.join(", ")}`;
         }
+        case "SetFromCurrent":
+          return `SET ${yield* encodeSettingName(option.name)} FROM CURRENT`;
+        case "Leakproof":
+          return option.value === true ? "LEAKPROOF" : "NOT LEAKPROOF";
+        case "Support":
+          return `SUPPORT ${yield* encodeQualifiedName(
+            names,
+            option.schema === undefined
+              ? { name: option.name }
+              : { name: option.name, schema: option.schema },
+          )}`;
+        case "Transform": {
+          if (!Array.isArray(option.types) || option.types.length === 0) {
+            return yield* encodeError("TRANSFORM needs at least one type");
+          }
+          const types: string[] = [];
+          for (const type of option.types) {
+            types.push(`FOR TYPE ${yield* typeName.encode(type)}`);
+          }
+          return `TRANSFORM ${types.join(", ")}`;
+        }
+        case "Window":
+          return "WINDOW";
         case "Strictness":
           return ["CALLED ON NULL INPUT", "RETURNS NULL ON NULL INPUT", "STRICT"].includes(
             option.value,
@@ -730,6 +862,10 @@ export const createFunctionRule = ({
               break;
             }
             const group = optionGroup(option);
+            if (group === undefined) {
+              options.push(option);
+              continue;
+            }
             if (groups.has(group)) {
               return yield* Effect.fail(
                 parseError(

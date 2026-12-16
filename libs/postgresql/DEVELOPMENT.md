@@ -321,8 +321,7 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       first occurrence of the tag closes, an unterminated quote is a committed error at its opening). Elsewhere `$`
       stays rejected: "dollar-quoted strings outside function bodies are not supported yet". Rejected by name
       ("… is not supported yet"): other languages, pseudo and polymorphic types (row and user type names are item 20),
-      `WINDOW`, `LEAKPROOF`, `SUPPORT`, `TRANSFORM`, other `SET` parameters, `SET … FROM CURRENT`,
-      `SET search_path = DEFAULT`, `BEGIN ATOMIC` bodies (`RETURN` bodies and `VARIADIC` since PGE-03-5), `AS 'obj', 'symbol'`, `CREATE PROCEDURE`,
+      `SET parameter = DEFAULT` (`WINDOW`, `LEAKPROOF`, `SUPPORT`, `TRANSFORM` and `SET` of any parameter since PGO-06-1), `BEGIN ATOMIC` bodies (`RETURN` bodies and `VARIADIC` since PGE-03-5), `AS 'obj', 'symbol'`, `CREATE PROCEDURE`,
       `CREATE AGGREGATE` and `CREATE EVENT TRIGGER`. `toDatabaseSchema` maps it since PGA-06-4 (item 14). Tests: `tests/create-function.test.ts`.
 - [x] 14. Function model (PGA-06-4, ADR 0023 Decisions 1, 3 and 4): `src/model/functions.ts` maps each
       `CreateFunction` to a `DatabaseFunction` in `toDatabaseSchema` and back in `fromDatabaseSchema`.
@@ -335,18 +334,16 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       several give `record`, and an explicit result that differs is `InvalidFunctionResult`), `body`, and,
       only off PostgreSQL's defaults, `volatility`, `strict`, `security`, `parallel`, `cost` and `rows` (canonical
       decimal strings via `canonicalDecimal`: `100.0` and `1e2` are `100`; `COST`/`ROWS` 0 is `InvalidFunctionOptions`),
-      `configuration: { search_path: names }` (identifiers folded, strings and quoted names kept, `''` is one empty name).
+      `set: { name: text }` (PGO-06-1: any parameter; the `proconfig` text, so `search_path` is `a, "B"`).
       The body is the string constant's value (`bodyValue`): dollar text verbatim, `'…'` undoubled, `E'…'` decoded
-      by the string codec (an invalid `E'…'` is `InvalidFunctionBody`). Diagnostics: `DuplicateFunction` (same key; not an
-      `OR REPLACE` whose model equals the first), `InvalidFunctionReplacement` (see below), `UndeclaredNamespace`, `InvalidDataType`, `InvalidFunctionArguments`
+      by the string codec (an invalid `E'…'` is `InvalidFunctionBody`). Diagnostics: `DuplicateFunction` (a plain `CREATE` of an existing key), `InvalidFunctionReplacement` (see below), `UndeclaredNamespace`, `InvalidDataType`, `InvalidFunctionArguments`
       (`OUT` with a default, an input after a default without one), `InvalidFunctionResult`, `InvalidFunctionOptions`,
       `InvalidFunctionBody`. Argument defaults are stored as written; calls are not resolved (PGA-06-5).
-      Replay rule ([ADR 0023](../../docs/adr/0023-postgresql-functions.md) Decision 3): in a document with a
-      `BEGIN … COMMIT` envelope (`transactionEnvelopes`), a different `OR REPLACE` replaces the function when
+      Replay rule ([ADR 0023](../../docs/adr/0023-postgresql-functions.md) Decision 3, amended by
+      ADR 0061 Decision 2.4): `OR REPLACE` replaces the function in every document when
       `replaceableInPlace` (`src/model/functions.ts`, shared with lowering) holds, and gives
-      `InvalidFunctionReplacement` otherwise (result, input names or a lost default; the message says to
-      `DROP FUNCTION` first). A plain `CREATE` of an existing key stays `DuplicateFunction`; documents without an
-      envelope (schema files) keep the rule above.
+      `InvalidFunctionReplacement` otherwise (result, routine kind, input names or a lost default; the message
+      says to `DROP FUNCTION` first). A plain `CREATE` of an existing key is `DuplicateFunction`.
       `fromDatabaseSchema` writes `CREATE FUNCTION s.f(args) RETURNS … LANGUAGE …`, then volatility, `PARALLEL`,
       `STRICT`, `SECURITY DEFINER`, `COST`, `ROWS`, `SET search_path TO …`, then `AS $tag$body$tag$`, after
       sequences and before tables, each function after the functions its argument defaults call (any overload of the
@@ -384,7 +381,7 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       NULL column with rows, hence the `DROP NOT NULL` release. A primary-key column cannot drop
       NOT NULL; such a generated key column still fails at apply. `UnsupportedFunction` now
       reports only JSON-restored functions outside Decision 3 (another language, a type outside
-      the subset, a configuration other than `search_path`). `canonicalDatabaseSchema` reduces
+      the subset, a parameter PostgreSQL does not accept in `set`). `canonicalDatabaseSchema` reduces
       argument defaults to `default: true` and keeps bodies exactly. Tests:
       `tests/function-migrations.test.ts`; pair cases `function-replace` (P16, in place, seeded)
       and `function-recreate` (P9, bigint result, NOT NULL stored generated column); native
@@ -3958,8 +3955,10 @@ PGO-13 does not close until the parser is brought back within it.
 
 `model/builtin-functions.ts` no longer lists names; it keeps `builtinResultColumns`, the set-returning and trigger lists, and re-exports the name sets from the catalog. `migration/casts.ts` is a view of the catalog since PGE-05-3.
 
+- settings: the names of `pg_settings` without a dot (`builtinSettings()`, PGO-06-1; see CREATE FUNCTION options).
+
 **Regenerate** (embedded server; rows come from `scripts/builtin-catalog-query.ts`):
-`UNCUTSQL_WRITE_BUILTIN_CATALOG=1 node --test --test-name-pattern="writes the built-in" libs/postgresql/tests/native.test.ts`, then `pnpm exec oxfmt libs/postgresql/src/model/builtin-catalog-data.ts`. Without the variable, `tests/native/builtin-catalog.ts` asserts that each table equals the catalog (`pg_proc`, `pg_operator`, `pg_cast`, `pg_type`); `tests/builtin-catalog.test.ts` checks the decoder. Rows are sorted by code point, so the file is deterministic.
+`UNCUTSQL_WRITE_BUILTIN_CATALOG=1 node --test --test-name-pattern="writes the built-in" libs/postgresql/tests/native.test.ts`, then `pnpm exec oxfmt libs/postgresql/src/model/builtin-catalog-data.ts`. Without the variable, `tests/native/builtin-catalog.ts` asserts that each table equals the catalog (`pg_proc`, `pg_operator`, `pg_cast`, `pg_settings`, `pg_type`); `tests/builtin-catalog.test.ts` checks the decoder. Rows are sorted by code point, so the file is deterministic.
 
 **Speed (PGE-05-1).** `pnpm bench:dialects`, PostgreSQL synthetic (25 tables), `toDatabaseSchema` median 4.737 ms against the PGE-01 baseline of 4.506 ms (ratio 1.05, budget 1.25); the other runs differ by noise.
 
@@ -4303,6 +4302,20 @@ Replay is `alterView` in `database.ts`; the changes are `renameView`, `moveView`
 - Tests: `alter-view.test.ts` (replay), `conformance.test.ts` (codec fixtures), `native/view-alter-forms.ts` (messages, SQLSTATEs, catalog after each form, `CASCADE`, all or none on PostgreSQL 18.7). The `ALTER VIEW … OWNER TO` probes of the coverage catalog stay unmodelled until the roles setup exists.
 
 **Breaking changes.** The `CREATE VIEW` modifier, `WITH (…)` and check-option rejections are gone, and the `rejected/out-of-scope/view-*` fixtures for them became `valid/view-forms.sql`; `viewModel` takes the options as a third argument and `viewSyntax` accepts the three option keys. `DropView` has `views` (a list), `ifExists` and `cascade` instead of `name` and `schema`; `ALTER VIEW` is parsed, where it was an unsupported statement.
+
+## CREATE FUNCTION options (ADR 0061 Decision 7.3, PGO-06-1)
+
+`WINDOW`, `[NOT] LEAKPROOF`, `SUPPORT name`, `SET parameter {TO | =} value [, …]`, `SET parameter FROM CURRENT` and `TRANSFORM FOR TYPE t [, …]` parse in any order (`codecs/create-function.ts`: `Window`, `Leakproof`, `Support`, `Set`, `SetFromCurrent`, `Transform`). A repeated `WINDOW`, `LEAKPROOF`, `SUPPORT` or `TRANSFORM` is `ConflictingFunctionOptions`; a repeated `SET` of one name replaces the earlier one in place, as PostgreSQL does. Values are a string, a signed number (an integer that fits 32 bits is printed again: `007` is `7`, `0x10` is `16`) or a name (`true`, `false` and `on` included; other reserved words are refused). `SET p TO DEFAULT` stays refused. The `SET TIME ZONE`, `SET SCHEMA`, `SET NAMES`, `SET ROLE` and `SET SESSION AUTHORIZATION` spellings are not read.
+
+**Model** (`model/functions.ts`, `model/function-settings.ts`). Keys absent at their defaults: `window: true`, `leakproof: true`, `support: { name, schema }` (resolved: a built-in is `pg_catalog`), `set: { name: text }`. The text is what `pg_proc.proconfig` stores: elements joined with `, `, quoted like identifiers for the settings with `GUC_LIST_QUOTE` (`search_path`, `temp_tablespaces`, `*_preload_libraries`, `output_plugin_libraries`), a number as printed, a name folded. A built-in setting is stored in `pg_settings`' spelling (`DateStyle`, `TimeZone`; matching ignores case; `sort_mem`, `vacuum_mem` and `ssl_ecdh_curve` are old names) and `generate` writes it in lower case. `set: { name: { fromCurrent: true } }` is `FROM CURRENT`. `TRANSFORM` has no key: the statement is `NotModelledYet` (Decision 15.2) and creates nothing. `generate` writes the options after `LANGUAGE` in pg_dump's order (`WINDOW` first, `LEAKPROOF` after `SECURITY`, `SUPPORT` and `SET` after `ROWS`), so functions without them print as before.
+
+**Refusals.** An unknown name without a dot is `IncompatibleChange` with PostgreSQL's 42704 text `unrecognized configuration parameter "x"`; an invalid custom name (`x.1b`, `x..y`) is `IncompatibleChange` with 42602 `invalid configuration parameter name "…"`; several values for a setting that takes one is `InvalidFunctionOptions` (22023 `SET x takes only one argument`). `SUPPORT` resolves to a function `(internal) RETURNS internal` (a built-in of `pg_catalog`, which comes first when the name is unqualified, or a declared one): none is `UndeclaredFunction` (42883 `function f(internal) does not exist`), another result is `InvalidFunctionResult` (42P17 `support function f must return type internal`). `OR REPLACE` that changes `WINDOW` is `InvalidFunctionReplacement` (42809 `cannot change routine kind`). `%TYPE` of a view or materialized view column is the type the view gives that column at the statement; a column the typing helper leaves untyped is `NotModelledYet`.
+
+**Settings list.** The names come from `pg_settings` (PostgreSQL 18.7, without the names of loadable modules, which have a dot) into `model/builtin-catalog-data.ts` (`settingsRows`; Built-in catalog above). Three more names are known and are not in `pg_settings`: `role`, `session_authorization` (hidden) and the old spellings. The list settings and their quoting (`listSettings`) are constants asserted natively. `tests/native/function-options.ts` checks the 42704 message, every name of the catalog, the custom name rules, the `proconfig` text of every `SET` form listed there, `SUPPORT`, the kind change and `%TYPE` of a view column against the engine.
+
+**Known limits.** (1) `FROM CURRENT` stores the session's value when PostgreSQL creates the function (`work_mem=4MB`); replay has no session, so the model records `{ fromCurrent: true }` and `generate` writes `FROM CURRENT` again, which stores the value of the session that runs the migration. A custom name needs a placeholder in the session (`SET z.q FROM CURRENT` without one is 42704) and is accepted here. (2) Values are not checked against the setting's type, range or unit (`work_mem TO 4` is refused by PostgreSQL), and the contexts that refuse a name in a function (`postmaster`, `sighup`, `internal`, `backend`, `transaction_isolation`, `is_superuser`) are not checked; only the name is. (3) A custom name that differs from an earlier one in case only is the same setting and is stored in the spelling its session saw first; the model keeps the first spelling of the function. (4) `LEAKPROOF`, `SUPPORT` and `WINDOW` need privileges or a language PostgreSQL checks (Decision 15.1); the model does not. The `TRANSFORM` probes stay blocked by their setup, which declares `internal` types (PGO-06-3).
+
+**Breaking changes.** The `configuration: { search_path: [names] }` key is `set: { search_path: "text" }` (the text `proconfig` stores). `SetSearchPath` is `Set`, with any parameter name and values of kind `identifier`, `number` or `string`; `FunctionSearchPathValue` is `FunctionSettingValue`. A repeated `SET search_path` is no longer `ConflictingFunctionOptions`. The schema-file rule of ADR 0023 Decision 3 is gone: a second `CREATE OR REPLACE FUNCTION` of the same signature replaces the first in a schema file, as in a migration, and only a plain `CREATE` of an existing signature is `DuplicateFunction`. The messages for a plain duplicate and for the rejected options changed. Functions that used none of the new forms generate the same SQL.
 
 ## Ordering speed budget (schema load order roadmap, ADR 0062)
 

@@ -228,7 +228,6 @@ test("a repeated option is ConflictingFunctionOptions", () => {
     "LANGUAGE sql SECURITY DEFINER EXTERNAL SECURITY INVOKER AS $$x$$",
     "LANGUAGE sql PARALLEL SAFE PARALLEL UNSAFE AS $$x$$",
     "LANGUAGE sql COST 1 COST 2 AS $$x$$",
-    "LANGUAGE sql SET search_path TO a SET search_path TO b AS $$x$$",
     "LANGUAGE sql AS $$x$$ AS $$y$$",
   ]) {
     assert.match(failure(`${head} ${tail}`), /ConflictingFunctionOptions/, tail);
@@ -275,22 +274,9 @@ test("excluded forms are rejected by name as not supported yet", () => {
     [sql(`) RETURNS e.d.s.t.c%TYPE ${tail}`), /too many dotted names/],
     [sql(`a t.c%TYPE[]) RETURNS int ${tail}`), /Expected , or \)|Expected/],
     [sql(`) RETURNS select ${tail}`), /Expected type name/],
-    [sql(`) RETURNS int WINDOW ${tail}`), /WINDOW is not supported yet/],
-    [sql(`) RETURNS int LEAKPROOF ${tail}`), /LEAKPROOF is not supported yet/],
-    [sql(`) RETURNS int NOT LEAKPROOF ${tail}`), /LEAKPROOF is not supported yet/],
-    [sql(`) RETURNS int SUPPORT g ${tail}`), /SUPPORT is not supported yet/],
-    [sql(`) RETURNS int TRANSFORM FOR TYPE int ${tail}`), /TRANSFORM is not supported yet/],
-    [
-      sql(`) RETURNS int SET work_mem = 1 ${tail}`),
-      /parameter other than search_path is not supported yet/,
-    ],
-    [
-      sql(`) RETURNS int SET search_path FROM CURRENT ${tail}`),
-      /FROM CURRENT is not supported yet/,
-    ],
     [
       sql(`) RETURNS int SET search_path = DEFAULT ${tail}`),
-      /search_path = DEFAULT is not supported yet/,
+      /SET search_path = DEFAULT is not supported yet/,
     ],
     [
       sql(`) RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT 1; END`),

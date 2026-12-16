@@ -6,13 +6,14 @@ import type { DatabaseFunction, SchemaValue } from "@uncutsql/core";
 import { isRecord } from "@uncutsql/core/utils";
 
 import { pseudoTypes } from "../codecs/builtin-type-names.ts";
-import { isColumnTypeReference } from "../codecs/create-function.ts";
+import { isCanonicalSettingNumber, isColumnTypeReference } from "../codecs/create-function.ts";
 import type {
   ColumnTypeReference,
   CreateFunction,
   FunctionArgument,
   FunctionOption,
   FunctionResult,
+  FunctionSettingValue,
   FunctionType,
 } from "../codecs/create-function.ts";
 import type { Expression } from "../codecs/expression/types.ts";
@@ -20,8 +21,10 @@ import { isPseudoTypeName, isUserTypeName } from "../codecs/type-name.ts";
 import type { TypeName } from "../codecs/type-name.ts";
 import { stringConstant } from "../lexer/strings.ts";
 import type { FunctionBody } from "../lexer/strings.ts";
+import { builtinFunctions } from "./builtin-catalog.ts";
 import type { ResultColumns } from "./builtin-functions.ts";
 import { fromDataType, isUserDataType, toDataType } from "./data-type.ts";
+import { listSettings, resolveSetting, settingElements, settingText } from "./function-settings.ts";
 import { relationIdentity } from "./identity.ts";
 import { queryRelations } from "./views.ts";
 
@@ -100,7 +103,8 @@ export const declaredResultColumns = (fn: DatabaseFunction): ResultColumns => {
 
 /**
  * Why `CREATE OR REPLACE FUNCTION` cannot turn `before` into `after` in place (P7, P14): a
- * different result, different input argument names, or an input argument that loses its default.
+ * different result or routine kind, different input argument names, or an input argument that loses
+ * its default.
  * Empty when it can.
  */
 export const replacementRefusals = (
@@ -112,6 +116,10 @@ export const replacementRefusals = (
   const refusals: string[] = [];
   if (!schemaValueEqual(resultShape(before), resultShape(after))) {
     refusals.push("changes the result");
+  }
+  // `prokind`: a window function stays one, and a plain function stays plain.
+  if ((before.definition["window"] === true) !== (after.definition["window"] === true)) {
+    refusals.push("changes the routine kind");
   }
   if (
     !schemaValueEqual(
@@ -135,6 +143,57 @@ export const replacementRefusals = (
 /** Whether `CREATE OR REPLACE FUNCTION` turns `before` into `after` in place. */
 export const replaceableInPlace = (before: DatabaseFunction, after: DatabaseFunction): boolean =>
   replacementRefusals(before, after).length === 0;
+
+/**
+ * The function a `SUPPORT` option names, in the schema it is found: `(internal) RETURNS internal`,
+ * a built-in (qualified `pg_catalog`, or unqualified: `pg_catalog` comes first on the search path)
+ * or a declared one. Otherwise PostgreSQL's refusal and the diagnostic code of ADR 0061.
+ */
+export const supportFunction = (
+  option: { readonly name: string; readonly schema?: string },
+  declared: Iterable<DatabaseFunction>,
+):
+  | { readonly schema: string }
+  | { readonly code: "InvalidFunctionResult" | "UndeclaredFunction"; readonly message: string } => {
+  const written = option.schema === undefined ? option.name : `${option.schema}.${option.name}`;
+  const missing = {
+    code: "UndeclaredFunction" as const,
+    message: `function ${written}(internal) does not exist`,
+  };
+  const wrongResult = {
+    code: "InvalidFunctionResult" as const,
+    message: `support function ${written} must return type internal`,
+  };
+  if (option.schema === undefined || option.schema === "pg_catalog") {
+    const builtin = builtinFunctions().find(
+      ({ argumentTypes, name }) =>
+        name === option.name && argumentTypes.length === 1 && argumentTypes[0] === "internal",
+    );
+    if (builtin !== undefined) {
+      return builtin.result === "internal" ? { schema: "pg_catalog" } : wrongResult;
+    }
+  }
+  const { schema } = relationIdentity(option.schema, option.name);
+  for (const fn of declared) {
+    const [only, ...others] = fn.signature;
+    if (
+      fn.name === option.name &&
+      fn.identity.schema === schema &&
+      others.length === 0 &&
+      isProperties(only) &&
+      only["name"] === "internal"
+    ) {
+      const returns = fn.definition["returns"];
+      const type = isProperties(returns) ? returns["type"] : undefined;
+      return isProperties(type) &&
+        type["name"] === "internal" &&
+        !(isProperties(returns) && returns["setOf"] === true)
+        ? { schema: schema! }
+        : wrongResult;
+    }
+  }
+  return missing;
+};
 
 /** A problem PostgreSQL reports at creation; `code` is the diagnostic code. */
 interface FunctionProblem {
@@ -336,6 +395,7 @@ export const functionModel = (statement: CreateFunction, bodyType?: Properties):
     returns = { type: derived ?? { name: "void" } };
   }
   const definition: Properties = {};
+  const settings = new Map<string, { name: string; value: SchemaValue }>();
   let language = "sql";
   let body: string | undefined = "";
   let returnBody: Expression | undefined;
@@ -378,11 +438,44 @@ export const functionModel = (statement: CreateFunction, bodyType?: Properties):
         }
         break;
       }
-      case "SetSearchPath":
-        definition["configuration"] = {
-          search_path: option.values.map((item) => item.value),
-        };
+      case "Set":
+      case "SetFromCurrent": {
+        const found = resolveSetting(option.name);
+        if ("message" in found) {
+          problems.push({ code: "IncompatibleChange", message: found.message });
+          break;
+        }
+        let value: SchemaValue;
+        if (option._tag === "SetFromCurrent") {
+          // The session value is not known here: `proconfig` holds the value at creation.
+          value = { fromCurrent: true };
+        } else {
+          const text = settingText(found.name, option.values);
+          if ("message" in text) {
+            // 22023 `invalid_parameter_value`.
+            problems.push({ code: "InvalidFunctionOptions", message: text.message });
+            break;
+          }
+          value = text.text;
+        }
+        // A later `SET` of the same name replaces the earlier one in place; names match any case.
+        const key = found.name.toLowerCase();
+        settings.set(key, { name: settings.get(key)?.name ?? found.name, value });
         break;
+      }
+      case "Window":
+        definition["window"] = true;
+        break;
+      case "Leakproof":
+        if (option.value) {
+          definition["leakproof"] = true;
+        }
+        break;
+      case "Support": {
+        const { name, schema } = relationIdentity(option.schema, option.name);
+        definition["support"] = { name, schema: schema! };
+        break;
+      }
       case "Return":
         returnBody = option.expression;
         body = undefined;
@@ -400,6 +493,11 @@ export const functionModel = (statement: CreateFunction, bodyType?: Properties):
         break;
       }
     }
+  }
+  if (settings.size > 0) {
+    definition["set"] = Object.fromEntries(
+      [...settings.values()].map((item) => [item.name, item.value]),
+    );
   }
   // The body is last, after the optional keys: text, or a SQL-standard `RETURN` expression with
   // the type it was given (absent when untyped).
@@ -468,18 +566,24 @@ const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
 const definitionKeys: readonly string[] = [
   "arguments",
   "body",
-  "configuration",
   "cost",
   "language",
+  "leakproof",
   "parallel",
   "returnBody",
   "returnBodyType",
   "returns",
   "rows",
   "security",
+  "set",
   "strict",
+  "support",
   "volatility",
+  "window",
 ];
+
+/** A built-in setting is written in lower case, as pg_dump does; matching ignores case. */
+const writtenName = (name: string): string => (name.includes(".") ? name : name.toLowerCase());
 
 /** The type-name AST of a model type value, or `undefined` for a type outside the subset. */
 export const typeSyntax = (value: unknown): FunctionType | undefined => {
@@ -625,6 +729,12 @@ export const functionSyntax = (
       return yield* refuse(`Function ${label} has no result`);
     }
     const options: FunctionOption[] = [{ _tag: "Language", name: language, quoted: false }];
+    if (definition["window"] !== undefined) {
+      if (definition["window"] !== true) {
+        return yield* refuse(`Function ${label} has a window value other than true`);
+      }
+      options.push({ _tag: "Window" });
+    }
     const volatility = definition["volatility"];
     if (volatility !== undefined) {
       if (volatility !== "immutable" && volatility !== "stable") {
@@ -657,6 +767,12 @@ export const functionSyntax = (
       }
       options.push({ _tag: "Security", external: false, value: "DEFINER" });
     }
+    if (definition["leakproof"] !== undefined) {
+      if (definition["leakproof"] !== true) {
+        return yield* refuse(`Function ${label} has a leakproof value other than true`);
+      }
+      options.push({ _tag: "Leakproof", value: true });
+    }
     for (const [key, tag] of [
       ["cost", "Cost"],
       ["rows", "Rows"],
@@ -669,26 +785,49 @@ export const functionSyntax = (
         options.push({ _tag: tag, value });
       }
     }
-    const configuration = definition["configuration"];
-    if (configuration !== undefined) {
-      const path = isRecord(configuration) ? configuration["search_path"] : undefined;
+    const support = definition["support"];
+    if (support !== undefined) {
       if (
-        !isRecord(configuration) ||
-        Object.keys(configuration).length !== 1 ||
-        !Array.isArray(path) ||
-        path.length === 0 ||
-        !path.every((item) => typeof item === "string")
+        !isRecord(support) ||
+        Object.keys(support).length !== 2 ||
+        typeof support["name"] !== "string" ||
+        typeof support["schema"] !== "string"
       ) {
+        return yield* refuse(`Function ${label} has an unsupported support function`);
+      }
+      options.push({ _tag: "Support", name: support["name"], schema: support["schema"] });
+    }
+    const configuration = definition["set"];
+    if (configuration !== undefined) {
+      if (!isRecord(configuration) || Object.keys(configuration).length === 0) {
         return yield* refuse(`Function ${label} has an unsupported configuration`);
       }
-      options.push({
-        _tag: "SetSearchPath",
-        operator: "TO",
-        values: (path as string[]).map((value) => ({
-          kind: value === "" ? ("string" as const) : ("identifier" as const),
-          value,
-        })),
-      });
+      for (const [name, value] of Object.entries(configuration)) {
+        const found = resolveSetting(name);
+        if ("message" in found || found.name !== name) {
+          return yield* refuse(`Function ${label} sets ${name}, which PostgreSQL does not accept`);
+        }
+        if (isRecord(value) && Object.keys(value).length === 1 && value["fromCurrent"] === true) {
+          options.push({ _tag: "SetFromCurrent", name: writtenName(name) });
+          continue;
+        }
+        const elements = typeof value === "string" ? settingElements(name, value) : [];
+        const quoting = listSettings.get(name)?.quote === true;
+        const values = elements.map((element): FunctionSettingValue => {
+          if (!element.quoted && isCanonicalSettingNumber(element.value)) {
+            return { kind: "number", value: element.value };
+          }
+          return {
+            kind: quoting && element.value !== "" ? "identifier" : "string",
+            value: element.value,
+          };
+        });
+        const text = settingText(name, values);
+        if (elements.length === 0 || !("text" in text) || text.text !== value) {
+          return yield* refuse(`Function ${label} has an unsupported configuration`);
+        }
+        options.push({ _tag: "Set", name: writtenName(name), operator: "TO", values });
+      }
     }
     options.push(
       returnBody === undefined

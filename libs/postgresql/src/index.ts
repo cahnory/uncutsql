@@ -334,7 +334,7 @@ export type {
   FunctionArgumentMode,
   FunctionOption,
   FunctionResult,
-  FunctionSearchPathValue,
+  FunctionSettingValue,
   FunctionStrictness,
   FunctionType,
 } from "./codecs/create-function.ts";

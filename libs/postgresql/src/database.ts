@@ -321,6 +321,7 @@ import {
   lateFunctionKeys,
   orderFunctions,
   replacementRefusals,
+  supportFunction,
   undeclaredBodyColumns,
 } from "./model/functions.ts";
 import type { Properties } from "./model/functions.ts";
@@ -2557,20 +2558,24 @@ const replayWalk = (
             : `${reference.schema}.${reference.table}`;
         const where = relationIdentity(reference.schema, reference.table);
         const table = relations.get(tableKey(where));
+        const view = views.get(tableKey(where));
+        // The type of a view column is the one its query is typed with; a column the dialect cannot
+        // type is not known yet (ADR 0057 Decision 2.4).
+        const viewResult =
+          table === undefined && view !== undefined
+            ? resultTypes(view.query as unknown as Query)
+            : undefined;
+        const viewAt =
+          viewResult?.findIndex(
+            ({ name }, at) => (view?.columns?.[at] ?? name) === reference.column,
+          ) ?? -1;
         const problem =
-          table !== undefined
+          table !== undefined || view !== undefined
             ? undefined
-            : views.has(tableKey(where))
-              ? ([
-                  "InvalidDataType",
-                  `%TYPE of a column of the view ${JSON.stringify(written)} is not modelled; reference a table column`,
-                ] as const)
-              : ([
-                  "UndeclaredTable",
-                  `relation ${JSON.stringify(written)} does not exist`,
-                ] as const);
+            : (["UndeclaredTable", `relation ${JSON.stringify(written)} does not exist`] as const);
         const column = table?.columns.find((item) => item.name === reference.column);
-        if (problem === undefined && column === undefined) {
+        const viewType = viewAt < 0 ? undefined : viewResult![viewAt]!.type;
+        if (problem === undefined && column === undefined && viewAt < 0) {
           report(
             identity,
             "UndeclaredColumn",
@@ -2578,8 +2583,19 @@ const replayWalk = (
           );
         } else if (problem !== undefined) {
           report(identity, problem[0], `Function ${label}: ${problem[1]}`);
+        } else if (viewAt >= 0 && viewType === "untyped") {
+          report(
+            identity,
+            NotModelledYet,
+            `Function ${label}: the type of ${reference.column}%TYPE of the view ${JSON.stringify(written)} is not known to UncutSQL; this is not supported yet`,
+          );
         }
-        const model = column === undefined ? undefined : fromDataType(column.dataType);
+        const model =
+          column !== undefined
+            ? fromDataType(column.dataType)
+            : viewType === undefined || viewType === "untyped"
+              ? undefined
+              : fromDataType(viewType as DataType);
         if (model === undefined || Result.isFailure(model)) {
           // The problem is reported above; the placeholder keeps the signature checks going.
           return { name: "text" };
@@ -2591,16 +2607,24 @@ const replayWalk = (
       // A SQL-standard body is resolved here, where PostgreSQL parses it (ADR 0057 Settled
       // question 1): its calls, its relations and its parameter names.
       const bodyPlace = `the body of function ${label}`;
-      const options = statement.options.map((option) =>
-        option._tag === "Return"
+      const options = statement.options.map((option) => {
+        if (option._tag === "Support") {
+          const support = supportFunction(option, functions.values());
+          if ("message" in support) {
+            report(identity, support.code, `Function ${label}: ${support.message}`);
+            return option;
+          }
+          return { ...option, schema: support.schema };
+        }
+        return option._tag === "Return"
           ? {
               ...option,
               expression: resolveQuery(
                 calls(identity, "function body", bodyPlace, option.expression),
               ),
             }
-          : option,
-      );
+          : option;
+      });
       const resolved: CreateFunction = {
         ...statement,
         arguments: statement.arguments.map((argument) => ({
@@ -2743,34 +2767,40 @@ const replayWalk = (
       for (const problem of problems) {
         report(identity, problem.code, `Function ${label}: ${problem.message}`);
       }
+      if (statement.options.some((option) => option._tag === "Transform")) {
+        // The transforms a function names are objects of a later roadmap (ADR 0061 Decision 15.2).
+        report(
+          identity,
+          NotModelledYet,
+          `Function ${label}: TRANSFORM FOR TYPE needs transforms, which are not modelled yet`,
+        );
+        return;
+      }
       const key = functionKey(fn);
       const existing = functions.get(key);
       if (existing === undefined) {
         functions.set(key, fn);
-      } else if (!statement.orReplace || !sameDeclaration(existing, fn)) {
-        // ADR 0023 Decision 3: only an identical OR REPLACE leaves the function unchanged; in a
-        // document with a BEGIN … COMMIT envelope, a different OR REPLACE replaces it.
-        const migration = inMigration(position);
-        if (migration && statement.orReplace) {
-          const refusals = replacementRefusals(existing, fn);
-          if (refusals.length === 0) {
-            functions.set(key, fn);
-          } else {
-            report(
-              identity,
-              "InvalidFunctionReplacement",
-              `Function ${functionLabel(fn)}: CREATE OR REPLACE ${refusals.join(" and ")}, which PostgreSQL refuses; DROP FUNCTION it first`,
-            );
-          }
+      } else if (statement.orReplace) {
+        // ADR 0061 Decision 2.4: OR REPLACE replaces in every document, as PostgreSQL does, when
+        // it can change the function in place.
+        const refusals = replacementRefusals(existing, fn);
+        if (refusals.length === 0) {
+          functions.set(key, fn);
         } else {
           report(
             identity,
-            "DuplicateFunction",
-            migration
-              ? `Function ${functionLabel(fn)} already exists; use CREATE OR REPLACE FUNCTION to change it`
-              : `Function ${functionLabel(fn)} is declared twice${statement.orReplace ? " with different definitions" : ""}; a schema file declares each function once`,
+            "InvalidFunctionReplacement",
+            `Function ${functionLabel(fn)}: CREATE OR REPLACE ${refusals.join(" and ")}, which PostgreSQL refuses; DROP FUNCTION it first`,
           );
         }
+      } else {
+        report(
+          identity,
+          "DuplicateFunction",
+          inMigration(position)
+            ? `Function ${functionLabel(fn)} already exists; use CREATE OR REPLACE FUNCTION to change it`
+            : `Function ${functionLabel(fn)} is declared twice; a schema file declares each function once or uses CREATE OR REPLACE FUNCTION`,
+        );
       }
     };
     /** `CREATE TEMPORARY SEQUENCE`: kept outside the structure, with the temporary tables. */

@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **59.7%**. Of 1856 forms, 1105 are covered, 8 partial and 743 missing; 2192 of 3989 probes parse.
+Coverage: **59.9%**. Of 1856 forms, 1109 are covered, 8 partial and 739 missing; 2200 of 3989 probes parse.
 
-Modelled: **57.3%**. Of 3989 probes, 2105 are modelled, 0 refused by design, 3 not modelled yet, 84 blocked by setup and 0 defects; 1797 do not parse.
+Modelled: **57.5%**. Of 3989 probes, 2111 are modelled, 0 refused by design, 3 not modelled yet, 86 blocked by setup and 0 defects; 1789 do not parse.
 
 Rejection probes: the dialect refuses 284 of 284.
 
@@ -36,7 +36,7 @@ Model defects: none.
 | [CREATE TYPE](#create-type) | 100.0% | 30 | 30 | 0 | 0 | 39 / 39 | 30.0% | 14 / 39 | 0 | 0 | 25 | 0 |
 | [ALTER TYPE and DROP TYPE](#alter-type-and-drop-type) | 100.0% | 12 | 12 | 0 | 0 | 44 / 44 | 83.3% | 32 / 44 | 0 | 0 | 12 | 0 |
 | [Domains](#domains) | 100.0% | 20 | 20 | 0 | 0 | 41 / 41 | 95.0% | 37 / 41 | 0 | 0 | 4 | 0 |
-| [CREATE FUNCTION](#create-function) | 74.1% | 27 | 20 | 0 | 7 | 40 / 53 | 74.1% | 40 / 53 | 0 | 0 | 0 | 0 |
+| [CREATE FUNCTION](#create-function) | 88.9% | 27 | 24 | 0 | 3 | 48 / 53 | 85.2% | 46 / 53 | 0 | 0 | 2 | 0 |
 | [CREATE PROCEDURE](#create-procedure) | 0.0% | 10 | 0 | 0 | 10 | 0 / 24 | 0.0% | 0 / 24 | 0 | 0 | 0 | 0 |
 | [ALTER FUNCTION](#alter-function) | 0.8% | 18 | 0 | 1 | 17 | 1 / 47 | 0.8% | 1 / 47 | 0 | 0 | 0 | 0 |
 | [ALTER PROCEDURE](#alter-procedure) | 0.0% | 11 | 0 | 0 | 11 | 0 / 24 | 0.0% | 0 / 24 | 0 | 0 | 0 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 100.0% | 19 | 19 | 0 | 0 | 42 / 42 | 100.0% | 42 / 42 | 0 | 0 | 0 | 0 |
 | [SQL/JSON](#sqljson) | 100.0% | 37 | 37 | 0 | 0 | 139 / 139 | 100.0% | 139 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 100.0% | 122 | 122 | 0 | 0 | 160 / 160 | 100.0% | 160 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 59.7% | 1856 | 1105 | 8 | 743 | 2192 / 3989 | 57.3% | 2105 / 3989 | 0 | 3 | 84 | 0 |
+| **All** | 59.9% | 1856 | 1109 | 8 | 739 | 2200 / 3989 | 57.5% | 2111 / 3989 | 0 | 3 | 86 | 0 |
 
 ## CREATE TABLE
 
@@ -794,17 +794,17 @@ Model defects: none.
 | [CREATE FUNCTION … RETURNS TABLE ( column_name column_type [, ...] )](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [CREATE FUNCTION … without RETURNS (OUT parameters)](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE FUNCTION … LANGUAGE lang_name](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [CREATE FUNCTION … TRANSFORM { FOR TYPE type_name } [, ...]](https://www.postgresql.org/docs/18/sql-createfunction.html) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [CREATE FUNCTION … TRANSFORM { FOR TYPE type_name } [, ...]](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 2 / 2 | not modelled | 0 / 2 |
 | [CREATE FUNCTION … WINDOW](https://www.postgresql.org/docs/18/sql-createfunction.html) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [CREATE FUNCTION … { IMMUTABLE \| STABLE \| VOLATILE }](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 3 / 3 | modelled | 3 / 3 |
-| [CREATE FUNCTION … [ NOT ] LEAKPROOF](https://www.postgresql.org/docs/18/sql-createfunction.html) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [CREATE FUNCTION … [ NOT ] LEAKPROOF](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [CREATE FUNCTION … { CALLED ON NULL INPUT \| RETURNS NULL ON NULL INPUT \| STRICT }](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [CREATE FUNCTION … [ EXTERNAL ] SECURITY { INVOKER \| DEFINER }](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 4 / 4 | modelled | 4 / 4 |
 | [CREATE FUNCTION … PARALLEL { UNSAFE \| RESTRICTED \| SAFE }](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [CREATE FUNCTION … COST execution_cost](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE FUNCTION … ROWS result_rows](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [CREATE FUNCTION … SUPPORT support_function](https://www.postgresql.org/docs/18/sql-createfunction.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE FUNCTION … SET configuration_parameter { TO value \| = value \| FROM CURRENT }](https://www.postgresql.org/docs/18/sql-createfunction.html) | missing | 0 / 3 | not modelled | 0 / 3 |
+| [CREATE FUNCTION … SUPPORT support_function](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE FUNCTION … SET configuration_parameter { TO value \| = value \| FROM CURRENT }](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [CREATE FUNCTION … AS 'definition'](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [CREATE FUNCTION … AS 'obj_file', 'link_symbol'](https://www.postgresql.org/docs/18/sql-createfunction.html) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [CREATE FUNCTION … sql_body RETURN expression](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 2 / 2 | modelled | 2 / 2 |
@@ -813,19 +813,18 @@ Model defects: none.
 
 <details><summary>Probes not parsed yet</summary>
 
-- CREATE FUNCTION … TRANSFORM { FOR TYPE type_name } [, ...]: `CREATE FUNCTION obj_f() RETURNS int LANGUAGE plpgsql TRANSFORM FOR TYPE int AS 'BEGIN RETURN 1; END'`
-- CREATE FUNCTION … TRANSFORM { FOR TYPE type_name } [, ...]: `CREATE FUNCTION obj_f() RETURNS int LANGUAGE plpgsql TRANSFORM FOR TYPE int, FOR TYPE bigint AS 'BEGIN RETURN 1; END'`
 - CREATE FUNCTION … WINDOW: `CREATE FUNCTION obj_f() RETURNS bigint LANGUAGE internal WINDOW AS 'window_row_number'`
-- CREATE FUNCTION … [ NOT ] LEAKPROOF: `CREATE FUNCTION obj_f() RETURNS int LANGUAGE sql LEAKPROOF AS 'SELECT 1'`
-- CREATE FUNCTION … [ NOT ] LEAKPROOF: `CREATE FUNCTION obj_f() RETURNS int LANGUAGE sql NOT LEAKPROOF AS 'SELECT 1'`
-- CREATE FUNCTION … SUPPORT support_function: `CREATE FUNCTION obj_f(text, text) RETURNS boolean LANGUAGE sql SUPPORT textlike_support AS 'SELECT true'`
-- CREATE FUNCTION … SET configuration_parameter { TO value \| = value \| FROM CURRENT }: `CREATE FUNCTION obj_f() RETURNS int LANGUAGE sql SET work_mem TO '4MB' AS 'SELECT 1'`
-- CREATE FUNCTION … SET configuration_parameter { TO value \| = value \| FROM CURRENT }: `CREATE FUNCTION obj_f() RETURNS int LANGUAGE sql SET work_mem = '4MB' AS 'SELECT 1'`
-- CREATE FUNCTION … SET configuration_parameter { TO value \| = value \| FROM CURRENT }: `CREATE FUNCTION obj_f() RETURNS int LANGUAGE sql SET work_mem FROM CURRENT AS 'SELECT 1'`
 - CREATE FUNCTION … AS 'obj_file', 'link_symbol': `CREATE FUNCTION obj_f(text) RETURNS text LANGUAGE c STRICT AS '$libdir/dblink', 'dblink_connect'`
 - CREATE FUNCTION … sql_body BEGIN ATOMIC … END: `CREATE FUNCTION obj_f() RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT 1; END`
 - CREATE FUNCTION … sql_body BEGIN ATOMIC … END: `CREATE FUNCTION obj_f() RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT 1; SELECT 2; END`
 - CREATE FUNCTION … sql_body BEGIN ATOMIC … END: `CREATE FUNCTION obj_f() RETURNS void LANGUAGE sql BEGIN ATOMIC END`
+
+</details>
+
+<details><summary>Probes blocked by setup</summary>
+
+- CREATE FUNCTION … TRANSFORM { FOR TYPE type_name } [, ...]: `CREATE FUNCTION obj_f() RETURNS int LANGUAGE plpgsql TRANSFORM FOR TYPE int AS 'BEGIN RETURN 1; END'` — Expected supported syntax (the pseudo-type internal is not supported yet) at 1:30, found "internal) RETURN"
+- CREATE FUNCTION … TRANSFORM { FOR TYPE type_name } [, ...]: `CREATE FUNCTION obj_f() RETURNS int LANGUAGE plpgsql TRANSFORM FOR TYPE int, FOR TYPE bigint AS 'BEGIN RETURN 1; END'` — Expected supported syntax (the pseudo-type internal is not supported yet) at 1:30, found "internal) RETURN"
 
 </details>
 
