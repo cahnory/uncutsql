@@ -98,7 +98,12 @@ import {
 } from "../model/triggers.ts";
 import { ofTypeOf } from "../model/typed-tables.ts";
 import { createTypeStatements, ownerOf } from "../model/types.ts";
-import { isMaterialized, rewriteReferences, viewSyntax } from "../model/views.ts";
+import {
+  isMaterialized,
+  rewriteReferences,
+  viewDefaultStatements,
+  viewSyntax,
+} from "../model/views.ts";
 import {
   applyRenames,
   identitySequence,
@@ -191,6 +196,8 @@ import { columnNumberWarnings, copyColumn, tailNames } from "./tail.ts";
 import { triggerStateOperations } from "./trigger-states.ts";
 import { typeAlterations, withoutTypedColumns } from "./type-alterations.ts";
 import { generatedReaders, typeChangeAction, typeConversion } from "./type-change.ts";
+import { viewInPlace } from "./view-changes.ts";
+import type { ViewInPlace } from "./view-changes.ts";
 
 /*
  * Lowering of ADR 0004 Decisions 1, 2 and 4: drop guards, namespaces, whole tables (with their
@@ -3799,11 +3806,23 @@ export const lowerMigration = (
 
     // Phase 3: affected views, dependents first.
     const affected = new Set<string>();
+    const inPlaceViews = new Map<string, ViewInPlace>();
     for (const procedure of procedures) {
       if (procedure._tag === "DropView") {
         affected.add(resolvedTableKey(procedure.view.identity));
       } else if (procedure._tag === "ReplaceView") {
-        affected.add(resolvedTableKey(procedure.before.identity));
+        // ADR 0061 Decision 3: what PostgreSQL changes in place keeps the view and its readers.
+        const change = yield* viewInPlace(
+          procedure.before,
+          procedure.after,
+          { after, before: original },
+          declared,
+        );
+        if (change === undefined) {
+          affected.add(resolvedTableKey(procedure.before.identity));
+        } else {
+          inPlaceViews.set(resolvedTableKey(procedure.after.identity), change);
+        }
       }
     }
     // ADR 0023 Decision 6: views that call a recreated or removed function.
@@ -3835,6 +3854,12 @@ export const lowerMigration = (
         }
       }
     }
+    // A view that something else drops is created again with its whole definition.
+    for (const key of inPlaceViews.keys()) {
+      if (affected.has(key)) {
+        inPlaceViews.delete(key);
+      }
+    }
     const viewDrops: string[] = [];
     {
       const done = new Set<string>();
@@ -3862,7 +3887,10 @@ export const lowerMigration = (
     for (const procedure of procedures) {
       if (procedure._tag === "CreateView") {
         viewCreates.add(resolvedTableKey(procedure.view.identity));
-      } else if (procedure._tag === "ReplaceView") {
+      } else if (
+        procedure._tag === "ReplaceView" &&
+        !inPlaceViews.has(resolvedTableKey(procedure.after.identity))
+      ) {
         viewCreates.add(resolvedTableKey(procedure.after.identity));
       }
     }
@@ -4761,12 +4789,26 @@ export const lowerMigration = (
     }
     operations.push(...indexAlters);
     for (const key of afterOrder) {
+      const inPlace = inPlaceViews.get(key);
+      if (inPlace !== undefined) {
+        if (inPlace.replace !== undefined) {
+          operations.push({ _tag: "CreateView", definition: inPlace.replace });
+        }
+        for (const statement of inPlace.alters) {
+          operations.push({ _tag: "AlterView", statement });
+        }
+      }
       if (viewCreates.has(key)) {
         const view = afterViews.get(key)!;
-        (expandViews.has(key) ? early : operations).push({
+        const target = expandViews.has(key) ? early : operations;
+        target.push({
           _tag: "CreateView",
           definition: yield* viewSyntax(view, declared),
         });
+        // Owner and column defaults follow the view (ADR 0061 Decision 3.5).
+        for (const statement of viewDefaultStatements(view)) {
+          target.push({ _tag: "AlterView", statement });
+        }
         // ADR 0020 Decision 6: created WITH DATA, so the query runs inside the transaction.
         if (isMaterialized(view)) {
           const previous = viewDrops.includes(key) ? beforeViews.get(key) : undefined;

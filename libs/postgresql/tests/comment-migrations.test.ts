@@ -424,7 +424,7 @@ test("a retyped column, its index and its constraints keep their comments", () =
   assert.deepEqual(comments(lines), []);
 });
 
-test("a changed comment on a recreated object is one statement; a removed one writes none", () => {
+test("a changed comment on a recreated object is one statement; a removed one writes none, a view replaced in place keeps it", () => {
   const document = (value: number, comment: (name: string) => string) => `
   CREATE FUNCTION g() RETURNS trigger LANGUAGE plpgsql AS 'begin return new; end';
   CREATE TABLE t (a integer, CONSTRAINT k CHECK (a > ${value}));
@@ -447,7 +447,11 @@ test("a changed comment on a recreated object is one statement; a removed one wr
     document(0, commentedAs("old")),
     document(1, () => ""),
   );
-  assert.deepEqual(comments(removal), []);
+  // The view changes by `CREATE OR REPLACE VIEW`, which keeps its comments (ADR 0061 Decision 3.2).
+  assert.deepEqual(comments(removal), [
+    "COMMENT ON VIEW public.v IS NULL;",
+    "COMMENT ON COLUMN public.v.a IS NULL;",
+  ]);
 });
 
 test("a recreated view whose commented column is gone writes no IS NULL for it", () => {

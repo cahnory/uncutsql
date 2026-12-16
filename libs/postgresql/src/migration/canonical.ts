@@ -50,7 +50,12 @@ import {
 } from "../model/trigger-states.ts";
 import { triggerStatements } from "../model/triggers.ts";
 import { createTypeStatements, orderTypes } from "../model/types.ts";
-import { isMaterialized, materializedOption, viewSyntax } from "../model/views.ts";
+import {
+  columnDefaultsKey,
+  isMaterialized,
+  materializedOption,
+  viewSyntax,
+} from "../model/views.ts";
 import {
   checkName,
   excludeElements,
@@ -849,7 +854,29 @@ const canonicalTable = (
   };
 };
 
-// The kind stays, so drift sees a change between plain and materialized (ADR 0020 Decision 6).
+/**
+ * The kind stays, so drift sees a change between plain and materialized (ADR 0020 Decision 6). The
+ * view options stay as they are; a column default is reduced to its presence, as a table's is.
+ */
+const canonicalViewOptions = (view: DatabaseView): Pick<DatabaseView, "options"> => {
+  const {
+    [columnDefaultsKey]: defaults,
+    [ownerOption]: _owner,
+    ...options
+  } = isRecord(view.options) ? view.options : {};
+  const present = Object.fromEntries(
+    Object.keys(isRecord(defaults) ? defaults : {}).map((column) => [
+      column,
+      { kind: "Default", properties: {} },
+    ]),
+  );
+  const kept = {
+    ...options,
+    ...(Object.keys(present).length ? { [columnDefaultsKey]: present } : {}),
+  };
+  return Object.keys(kept).length ? { options: kept } : {};
+};
+
 const canonicalView = (view: DatabaseView): DatabaseView => ({
   ...commentOf(view),
   ...(view.columnComments === undefined || Object.keys(view.columnComments).length === 0
@@ -857,7 +884,9 @@ const canonicalView = (view: DatabaseView): DatabaseView => ({
     : { columnComments: view.columnComments }),
   identity: { name: view.name, schema: view.identity.schema ?? defaultNamespace },
   name: view.name,
-  ...(isMaterialized(view) ? { options: { [materializedOption]: true } } : {}),
+  ...(isMaterialized(view)
+    ? { options: { [materializedOption]: true } }
+    : canonicalViewOptions(view)),
   query: null,
 });
 
@@ -972,7 +1001,8 @@ const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
  *   `postgresql:method` of a non-btree index and the `postgresql:include` columns) kept, without
  *   the `postgresql:concurrently` opt-in (ADR 0030 Decision 1);
  * - views reduced to their identity and name, with `query: null`, and the
- *   `postgresql:materialized` option of a materialized view kept;
+ *   `postgresql:materialized` option of a materialized view kept; a plain view keeps its check
+ *   option, `security_barrier` and `security_invoker` (not its owner), and its column defaults reduced to presence;
  * - functions sorted by key, with each argument default reduced to `default: true` and the body
  *   kept exactly (ADR 0023 Decision 6);
  * - triggers sorted by key, with `when` reduced to `true` (ADR 0027 Decision 5);

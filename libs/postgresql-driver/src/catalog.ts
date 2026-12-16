@@ -262,7 +262,12 @@ const queries = (scope: readonly string[]) => ({
       AND ${notExtensionRelation("c")}
     ORDER BY 1, 2, 3`,
   views: `
-    SELECT n.nspname AS schema, c.relname AS name, pg_get_viewdef(c.oid) AS definition
+    SELECT n.nspname AS schema, c.relname AS name, pg_get_viewdef(c.oid) AS definition,
+      -- ADR 0061 Decision 3: the options and the column defaults of a view.
+      (SELECT string_agg(o, ', ' ORDER BY o COLLATE "C") FROM unnest(c.reloptions) o) AS options,
+      (SELECT string_agg(a.attname || ' ' || pg_get_expr(d.adbin, d.adrelid), ', ' ORDER BY a.attnum)
+        FROM pg_attrdef d JOIN pg_attribute a ON a.attrelid = d.adrelid AND a.attnum = d.adnum
+        WHERE d.adrelid = c.oid) AS defaults
     FROM pg_class c
     JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE c.relkind IN ('v', 'm') AND ${managedNamespace("n", scope)}

@@ -315,6 +315,9 @@ const everything = `
   CREATE VIEW public.titles AS
     SELECT a.handle, b.title FROM public.authors a JOIN app.books b ON b.author = a.id;
   CREATE VIEW public.recent AS SELECT title FROM public.titles;
+  CREATE VIEW public.cheap WITH (security_invoker = true) AS
+    SELECT id, price FROM app.books WHERE price < 5 WITH LOCAL CHECK OPTION;
+  ALTER VIEW public.cheap ALTER COLUMN price SET DEFAULT 1;
   CREATE MATERIALIZED VIEW public.totals AS SELECT count(*) AS n FROM app.books;
   COMMENT ON VIEW public.titles IS 'titles';
   COMMENT ON COLUMN public.titles.title IS 'title';

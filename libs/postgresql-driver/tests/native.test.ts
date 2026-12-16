@@ -2437,7 +2437,7 @@ native("views with WITH queries apply with no drift and migrate on a changed CTE
   );
   assert.match(
     files[1]!.sql,
-    /DROP VIEW public\.v;[\s\S]*CREATE VIEW public\.v AS WITH c AS \(SELECT b AS a FROM public\.t\)/,
+    /CREATE OR REPLACE VIEW public\.v AS WITH c AS \(SELECT b AS a FROM public\.t\)/,
   );
   await server.withDatabase(async (client) => {
     const target = await urlOf(client);

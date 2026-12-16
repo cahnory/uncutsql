@@ -45,7 +45,7 @@ import { partitionLinkOf } from "./model/partitions.ts";
 import { nextvalDefault, sequenceFunctionCalls } from "./model/sequences.ts";
 import { serialColumns } from "./model/serial.ts";
 import { parametersOption, partitionByOption, tablespaceOption } from "./model/table-options.ts";
-import { isMaterialized, resolveQuery } from "./model/views.ts";
+import { columnDefaultsKey, isMaterialized, resolveQuery, viewDefaults } from "./model/views.ts";
 import { schemaDependencies } from "./schema-dependencies.ts";
 
 // ---------------------------------------------------------------------------
@@ -253,16 +253,14 @@ export const restoreDefinitions = (
 
     /** A column default or generated expression as a constraint, or `undefined` once refused. */
     const columnExpression = (
-      table: DatabaseTable,
-      column: DatabaseColumn,
+      [schemaName, tableName, columnName]: readonly [string, string, string],
       constraint: Constraint,
     ): Effect.Effect<Constraint | undefined> =>
       Effect.gen(function* () {
-        const schemaName = table.identity.schema!;
         const generated = constraint.kind === "Generated";
         const kind = generated ? "generated column expression" : "column default";
-        const names = [schemaName, table.name, column.name];
-        const definition = columnTexts.get(memberKey(schemaName, table.name, column.name));
+        const names = [schemaName, tableName, columnName];
+        const definition = columnTexts.get(memberKey(schemaName, tableName, columnName));
         if (definition === undefined) {
           return refuse(kind, names, missing, definition);
         }
@@ -407,8 +405,9 @@ export const restoreDefinitions = (
           Effect.map(
             Effect.forEach(column.constraints, (constraint) =>
               constraint.kind === "Default" || constraint.kind === "Generated"
-                ? Effect.map(columnExpression(table, column, constraint), (restored) =>
-                    keep(constraint, restored),
+                ? Effect.map(
+                    columnExpression([table.identity.schema!, table.name, column.name], constraint),
+                    (restored) => keep(constraint, restored),
                   )
                 : Effect.succeed(constraint),
             ),
@@ -438,7 +437,7 @@ export const restoreDefinitions = (
     const restoreView = (view: DatabaseView): Effect.Effect<DatabaseView | undefined> => {
       const schemaName = view.identity.schema!;
       const definition = viewTexts.get(relationKey(schemaName, view.name));
-      return Effect.map(
+      return Effect.flatMap(
         read(
           `${isMaterialized(view) ? "materialized view" : "view"} definition`,
           [schemaName, view.name],
@@ -447,7 +446,30 @@ export const restoreDefinitions = (
           grammar.query,
         ),
         (query) =>
-          query === undefined ? undefined : { ...view, query: value(resolveQuery(query)) },
+          Effect.gen(function* () {
+            if (query === undefined) {
+              return undefined;
+            }
+            // The defaults of a view column (ADR 0061 Decision 3.5), restored as a table's are.
+            const defaults = viewDefaults(view);
+            const restored: Record<string, SchemaValue> = {};
+            for (const [column, constraint] of Object.entries(defaults)) {
+              const found = yield* columnExpression([schemaName, view.name, column], constraint);
+              if (found === undefined) {
+                return undefined;
+              }
+              restored[column] = found as unknown as SchemaValue;
+            }
+            const options =
+              Object.keys(restored).length === 0
+                ? view.options
+                : { ...view.options, [columnDefaultsKey]: restored };
+            return {
+              ...view,
+              ...(options === undefined ? {} : { options }),
+              query: value(resolveQuery(query)),
+            };
+          }),
       );
     };
 

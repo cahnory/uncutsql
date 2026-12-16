@@ -268,10 +268,18 @@ To apply those migrations, also install
   `UNIQUE` constraint is dropped with its constraint only, and a unique index is kept while a foreign
   key needs it, unless the statement ends with `CASCADE`, which drops that foreign key.
   `CONCURRENTLY` refuses a list and `CASCADE`, as PostgreSQL does.
-- **`DROP [MATERIALIZED] VIEW view`** and **`DROP TRIGGER name ON table`**, one object per statement.
-  They apply where they are written and fail at that statement when the object is not declared or is
-  of another kind. A dropped view takes its triggers and comments with it, and is refused while
-  another view reads it. `IF EXISTS`, `RESTRICT` and lists of objects are not supported yet.
+- **Views** with `WITH (security_barrier, security_invoker, check_option)`, `WITH [CASCADED | LOCAL]
+  CHECK OPTION`, `RECURSIVE`, `OR REPLACE` (the new query keeps the old columns and may append
+  some) and `ALTER VIEW` in every form, column defaults included. `generate` writes the options,
+  check option, column defaults and owner of a new view, and changes them in place with `ALTER VIEW
+  … SET | RESET (…)`, `SET | DROP DEFAULT` and `OWNER TO`. A query that keeps its columns and
+  appends some becomes `CREATE OR REPLACE VIEW` and leaves the views that read it alone; any other
+  change drops and creates the view and the views that read it. Temporary views are outside the
+  schema. `ALTER VIEW … OWNER TO` is recorded, not checked.
+- **`DROP [MATERIALIZED] VIEW [IF EXISTS] a, b [CASCADE | RESTRICT]`** and **`DROP TRIGGER name ON
+  table`**. They apply where they are written and fail at that statement when the object is not
+  declared or is of another kind. A dropped view takes its triggers and comments with it, and is
+  refused while a view outside the list reads it, unless `CASCADE` drops the readers too.
 - **`DROP TYPE [IF EXISTS] a, b [CASCADE | RESTRICT]`** on enum, composite, range, shell and base
   types that an earlier `CREATE TYPE` declares. `DROP TYPE` is refused (`DependentObject`) while a
   column, composite attribute, constraint, index, view, trigger, default or function uses the type,

@@ -381,7 +381,9 @@ const queries = {
       AND ${userSchema("n.nspname")}
     ORDER BY 1, 2`,
   views: `
-    SELECT n.nspname AS schema, c.relname AS name, pg_get_viewdef(c.oid) AS definition
+    SELECT n.nspname AS schema, c.relname AS name, pg_get_viewdef(c.oid) AS definition,
+      -- ADR 0061 Decision 3.1: check_option, security_barrier and security_invoker.
+      (SELECT array_agg(o ORDER BY o COLLATE "C") FROM unnest(c.reloptions) o) AS options
     FROM pg_class c
     JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE c.relkind IN ('v', 'm') AND ${userSchema("n.nspname")}

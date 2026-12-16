@@ -72,21 +72,21 @@ Decided 2026-12-12 (Claude, under the user's delegation for the PostgreSQL roadm
 
 ## Milestones
 
-| ID     | Owner               | Depends on                     | Deliverable                                                          | Relative effort | Status         |
-| ------ | ------------------- | ------------------------------ | -------------------------------------------------------------------- | --------------- | -------------- |
-| PGO-01 | Docs                | —                              | ADR 0061 accepted, speed budget, tables and types roadmaps hand-over | Low             | ✅ Done        |
-| PGO-02 | Core / harness      | PGO-01                         | Probe replay reuses the shared setup                                 | Medium          | ✅ Done        |
-| PGO-03 | Core / PostgreSQL   | PGO-02                         | Schemas and sequences                                                | Medium          | ✅ Done        |
-| PGO-04 | PostgreSQL          | PGO-02                         | Views and writes through views                                       | Medium–high     | 🚧 In progress |
-| PGO-05 | PostgreSQL / driver | PGO-04                         | Materialized views, their indexes and `REFRESH`                      | Medium          | ⏳ Pending     |
-| PGO-06 | Core / PostgreSQL   | PGO-02                         | Functions, procedures and routines                                   | High            | ⏳ Pending     |
-| PGO-07 | PostgreSQL          | PGO-04, PGO-06                 | Aggregates and calls in the data-flow model                          | Medium–high     | ⏳ Pending     |
-| PGO-08 | Core / PostgreSQL   | PGO-06                         | Triggers and event triggers                                          | Medium          | ⏳ Pending     |
-| PGO-09 | Core / PostgreSQL   | PGO-04, PGO-07                 | Rules and their rewrite                                              | High            | ⏳ Pending     |
-| PGO-10 | Core / PostgreSQL   | PGO-07                         | Policies and row-level security                                      | Medium–high     | ⏳ Pending     |
-| PGO-11 | PostgreSQL          | PGO-03, PGO-05, PGO-07, PGO-08 | Extensions                                                           | Medium–high     | ⏳ Pending     |
-| PGO-12 | Core / PostgreSQL   | PGO-09, PGO-10, PGO-11         | Comments and extended statistics                                     | Medium          | ⏳ Pending     |
-| PGO-13 | Harness / all       | PGO-02..12                     | Rejection probes, 100%, documentation, release                       | Medium          | ⏳ Pending     |
+| ID     | Owner               | Depends on                     | Deliverable                                                          | Relative effort | Status     |
+| ------ | ------------------- | ------------------------------ | -------------------------------------------------------------------- | --------------- | ---------- |
+| PGO-01 | Docs                | —                              | ADR 0061 accepted, speed budget, tables and types roadmaps hand-over | Low             | ✅ Done    |
+| PGO-02 | Core / harness      | PGO-01                         | Probe replay reuses the shared setup                                 | Medium          | ✅ Done    |
+| PGO-03 | Core / PostgreSQL   | PGO-02                         | Schemas and sequences                                                | Medium          | ✅ Done    |
+| PGO-04 | PostgreSQL          | PGO-02                         | Views and writes through views                                       | Medium–high     | ✅ Done    |
+| PGO-05 | PostgreSQL / driver | PGO-04                         | Materialized views, their indexes and `REFRESH`                      | Medium          | ⏳ Pending |
+| PGO-06 | Core / PostgreSQL   | PGO-02                         | Functions, procedures and routines                                   | High            | ⏳ Pending |
+| PGO-07 | PostgreSQL          | PGO-04, PGO-06                 | Aggregates and calls in the data-flow model                          | Medium–high     | ⏳ Pending |
+| PGO-08 | Core / PostgreSQL   | PGO-06                         | Triggers and event triggers                                          | Medium          | ⏳ Pending |
+| PGO-09 | Core / PostgreSQL   | PGO-04, PGO-07                 | Rules and their rewrite                                              | High            | ⏳ Pending |
+| PGO-10 | Core / PostgreSQL   | PGO-07                         | Policies and row-level security                                      | Medium–high     | ⏳ Pending |
+| PGO-11 | PostgreSQL          | PGO-03, PGO-05, PGO-07, PGO-08 | Extensions                                                           | Medium–high     | ⏳ Pending |
+| PGO-12 | Core / PostgreSQL   | PGO-09, PGO-10, PGO-11         | Comments and extended statistics                                     | Medium          | ⏳ Pending |
+| PGO-13 | Harness / all       | PGO-02..12                     | Rejection probes, 100%, documentation, release                       | Medium          | ⏳ Pending |
 
 ```mermaid
 flowchart TD
@@ -104,8 +104,7 @@ flowchart TD
     O12 --> O13[PGO-13 Rejection probes, 100%, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class O1,O2,O3 done
-    class O4 active
+    class O1,O2,O3,O4 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -174,7 +173,8 @@ Decided 2026-12-16 (planner): owner words leave `postgresql:owner` absent (ADR 0
       Done 2026-12-16 (PGO-04-2): every form parses and replays, view column defaults are in `postgresql:columnDefaults`, and messages are checked natively on 18.7; `DROP MATERIALIZED VIEW` takes the same lists. The `OWNER TO` probes stay unmodelled (roles). See [DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md#alter-view-and-drop-view-pgo-04-2).
 - [x] Writes through views: the check option refused at creation where PostgreSQL refuses it, `mayAbort` kept, the checked conditions recorded for the language service; an `INSERT` through a view takes the view column's default first (Decision 4). `model/view-writes.ts` documents the order of rules, `INSTEAD OF` triggers and automatic updates; rules come at PGO-09.
       Done 2026-12-16 (PGO-04-3): the checked `WHERE`s (`LOCAL`, `CASCADED`) are recorded on the view-write resolution only, as the language service sees no table `CHECK` either; view defaults fill omitted columns, and one on a column the view cannot write is refused (0A000), all checked natively on 18.7. See [DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md#writes-through-views-adr-0054-decision-52-pgq-05-3-adr-0061-decision-4-pgo-04-3).
-- [ ] `diff` and `generate`: view options, check options and column defaults written with `CREATE VIEW … WITH` and `ALTER VIEW`; a change PostgreSQL makes in place uses `CREATE OR REPLACE VIEW` or `ALTER VIEW`, any other a drop and create of the view and its dependents. Migration fixtures applied natively.
+- [x] `diff` and `generate`: view options, check options and column defaults written with `CREATE VIEW … WITH` and `ALTER VIEW`; a change PostgreSQL makes in place uses `CREATE OR REPLACE VIEW` or `ALTER VIEW`, any other a drop and create of the view and its dependents. Migration fixtures applied natively.
+      Done 2026-12-16 (PGO-04-4): in place by `ALTER VIEW` or `CREATE OR REPLACE VIEW` (appended columns), else drop and create with dependents; the owner is written too and the driver reads options and defaults. Report: `Views` 100.0% parsed, 94.4% modelled (43 / 47, the four `OWNER TO` probes). See [DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md#diff-and-generate-for-views-pgo-04-4).
 
 **Acceptance:** the coverage report shows `Views` covered, and modelled except `ALTER VIEW … OWNER TO` (roles). Data-flow tests: an `INSERT` through a `LOCAL` and a `CASCADED` check-option view, an `INSERT` taking a view column default; native tests compare the rows PostgreSQL stores.
 **Depends on:** PGO-01

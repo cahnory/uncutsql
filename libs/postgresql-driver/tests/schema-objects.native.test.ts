@@ -66,6 +66,19 @@ const cases: readonly (readonly [name: string, sql: string])[] = [
     "a sequence owned by another role",
     `CREATE SEQUENCE seq; ALTER SEQUENCE seq OWNER TO pg_monitor`,
   ],
+  // ADR 0061 Decision 3.1: view options as the catalog stores them, a stored false as absent.
+  [
+    "a view with options and a check option",
+    `CREATE TABLE t (a int, b int); CREATE VIEW v WITH (security_barrier = true, security_invoker = on) AS SELECT a, b FROM t WITH LOCAL CHECK OPTION`,
+  ],
+  [
+    "a view whose options are off",
+    `CREATE TABLE t (a int); CREATE VIEW v WITH (security_barrier = false, security_invoker = off) AS SELECT a FROM t; CREATE VIEW w AS SELECT a FROM t WITH CASCADED CHECK OPTION; ALTER VIEW w RESET (check_option)`,
+  ],
+  [
+    "a view with column defaults",
+    `CREATE TABLE t (a int, b int); CREATE VIEW v AS SELECT a, b FROM t; ALTER VIEW v ALTER COLUMN b SET DEFAULT 2; ALTER VIEW v ALTER COLUMN a SET DEFAULT 1; ALTER VIEW v ALTER COLUMN a DROP DEFAULT`,
+  ],
 ];
 
 for (const [name, sql] of cases) {

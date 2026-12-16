@@ -374,6 +374,8 @@ const encodeOperation = (operation: MigrationOperation): Effect.Effect<string, E
         return `DROP TRIGGER ${yield* name(operation.name)} ON ${yield* qualified(operation.table)}`;
       case "CreateView":
         return yield* grammar.createView.encode(operation.definition);
+      case "AlterView":
+        return yield* grammar.alterView.encode(operation.statement);
       case "DropView":
         return `DROP ${operation.materialized === true ? "MATERIALIZED VIEW" : "VIEW"} ${yield* qualified(operation.view)}`;
       case "CreateSequence":

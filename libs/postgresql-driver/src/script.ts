@@ -249,7 +249,8 @@ const allowed = (tokens: readonly Token[]): boolean => {
         // ADR 0046 Decision 2.1: domains and collations, as the dialect parses them.
         second === "domain" ||
         second === "collation" ||
-        second === "view" ||
+        // ADR 0061 Decision 3: `OR REPLACE`, the persistence prefixes (as for tables) and `RECURSIVE`.
+        createsView(tokens) ||
         // ADR 0027 Decision 4: triggers are created and dropped, never with OR REPLACE.
         second === "trigger" ||
         (second === "constraint" && third === "trigger") ||
@@ -285,7 +286,9 @@ const allowed = (tokens: readonly Token[]): boolean => {
         second === "sequence" ||
         second === "type" ||
         second === "domain" ||
-        second === "collation"
+        second === "collation" ||
+        // ADR 0061 Decision 3.5: every form of `ALTER VIEW`.
+        second === "view"
       );
     case "lock":
       return second === "table";
@@ -315,6 +318,29 @@ const allowed = (tokens: readonly Token[]): boolean => {
     default:
       return false;
   }
+};
+
+/**
+ * Whether the statement is `CREATE [OR REPLACE] [[GLOBAL | LOCAL] TEMP | TEMPORARY] [RECURSIVE]
+ * VIEW`: the prefixes are PostgreSQL's, and a temporary view is outside the structure as a
+ * temporary table is. `finalize`'s parse is the full check of the rest.
+ */
+const createsView = (tokens: readonly Token[]): boolean => {
+  const words = [1, 2, 3, 4, 5, 6].map((index) => wordAt(tokens, index));
+  let at = 0;
+  const skip = (...options: readonly (readonly string[])[]) => {
+    for (const option of options) {
+      if (option.every((word, index) => words[at + index] === word)) {
+        at += option.length;
+        return;
+      }
+    }
+  };
+  skip(["or", "replace"]);
+  skip(["global"], ["local"]);
+  skip(["temporary"], ["temp"]);
+  skip(["recursive"]);
+  return words[at] === "view";
 };
 
 const isIdentifier = (token: Token | undefined) =>

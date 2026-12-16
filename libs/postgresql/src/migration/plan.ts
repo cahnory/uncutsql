@@ -21,6 +21,7 @@ import type {
   AlterTableSetTriggerState,
   AlterTableValidateConstraint,
 } from "../codecs/alter-table.ts";
+import type { AlterView } from "../codecs/alter-view.ts";
 import type { CommentTarget } from "../codecs/comment.ts";
 import type {
   AlterCollationOwner,
@@ -178,7 +179,10 @@ export type MigrationOperation =
   | { readonly _tag: "CreateTrigger"; readonly definition: CreateTrigger }
   /** Never `IF EXISTS` or `CASCADE`. */
   | { readonly _tag: "DropTrigger"; readonly name: string; readonly table: TableIdentity }
+  /** `CREATE VIEW`, or `CREATE OR REPLACE VIEW` when `definition.orReplace` (ADR 0061 Decision 3.2). */
   | { readonly _tag: "CreateView"; readonly definition: CreateView }
+  /** `ALTER VIEW` for what PostgreSQL changes in place: options, column defaults (Decision 3.5). */
+  | { readonly _tag: "AlterView"; readonly statement: AlterView }
   | { readonly _tag: "DropView"; readonly materialized?: true; readonly view: TableIdentity }
   | { readonly _tag: "CreateSequence"; readonly definition: CreateSequence } // no OWNED BY
   | { readonly _tag: "DropSequences"; readonly sequences: readonly TableIdentity[] } // RESTRICT

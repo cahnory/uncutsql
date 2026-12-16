@@ -635,6 +635,14 @@ dependency (`deptype 'i'`) as a `DatabaseSequence`; identity sequences stay insi
   change: history rows written before it lack the entry, so the first migration after upgrading
   reports catalog drift (see Object differences).
 
+## Views (ADR 0061 Decision 3, PGO-04-4)
+
+Introspection reads a plain view's `reloptions` (`check_option`, `security_barrier`, `security_invoker`) into `postgresql:checkOption`, `postgresql:securityBarrier` and `postgresql:securityInvoker` (`viewReloptions` of `@uncutsql/postgresql`; a stored `false` reads as absent), and the columns that have a `pg_attrdef` row into `postgresql:columnDefaults` (presence only, as for table defaults). The owner is not read: the canonical form drops it, as for sequences and types. `extract` restores the default expressions from `pg_get_expr` and writes the options with `CREATE VIEW`, the defaults with `ALTER VIEW`.
+
+- **Script.** The allowlist accepts `CREATE [OR REPLACE] [[GLOBAL | LOCAL] TEMP | TEMPORARY] [RECURSIVE] VIEW` and every `ALTER VIEW` form (`createsView`, `src/script.ts`); `finalize`'s parse is the full check. Temporary views are accepted as temporary tables are: they are outside the structure and gone at the end of the session. `ALTER MATERIALIZED VIEW` stays refused (PGO-05).
+- The fingerprint `views` entry carries `options` (the `reloptions`, sorted) and `defaults` (column and `pg_get_expr` text); a changed option or default is drift. Breaking change: history rows written before it lack the keys.
+- Tests: `tests/schema-objects.native.test.ts` (inspect equals the canonical replay for options, off options and defaults), `tests/extract.native.test.ts` test 2 (a view with options, a check option and a default), `tests/script.test.ts` (allowlist). Breaking change: `CREATE OR REPLACE VIEW` was refused by the allowlist.
+
 ## Functions (ADR 0023 Decision 7)
 
 Introspection (`src/inspect.ts`) reads `pg_proc` in managed namespaces into `DatabaseFunction`s in

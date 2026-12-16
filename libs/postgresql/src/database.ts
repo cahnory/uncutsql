@@ -510,6 +510,7 @@ import {
   replaceViewRefusal,
   resolveQuery,
   storedView,
+  viewDefaultStatements,
   viewModel,
   viewOptionKeys,
   viewOptionsOf,
@@ -8868,7 +8869,11 @@ export const fromDatabaseSchema = (
       .filter((item) => item !== undefined)
       .map(({ statement }) => statement);
     const viewGroups = yield* Effect.forEach(views, (view) =>
-      Effect.map(viewSyntax(view, declared), (created) => [created, ...viewComments(view)]),
+      Effect.map(viewSyntax(view, declared), (created) => [
+        created,
+        ...viewDefaultStatements(view),
+        ...viewComments(view),
+      ]),
     );
     const orderedTriggers = orderTriggers(model);
     // The trigger states come last: they name the triggers and constraints written before.

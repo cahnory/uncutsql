@@ -242,7 +242,12 @@ test("the model writes its view options back, and reads them again", () => {
   const sql = Effect.runSync(
     Effect.flatMap(fromDatabaseSchema(first), (ast) => schemaDocument.encode(ast)),
   );
-  assert.ok(sql.includes("WITH (check_option = cascaded, security_barrier = true)"), sql);
+  assert.ok(
+    sql.includes(
+      "WITH (security_barrier = true) AS SELECT a FROM public.t WITH CASCADED CHECK OPTION",
+    ),
+    sql,
+  );
   const again = Effect.runSync(
     Effect.flatMap(dialect.parse(sql), (ast) => dialect.toDatabaseSchema(ast)),
   );

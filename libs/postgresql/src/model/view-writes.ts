@@ -10,9 +10,9 @@
 // An automatic update checks the `WHERE` of the views with a check option, and of every view under
 // a `CASCADED` one, on each row it inserts or updates (`ViewLevel.checked`). An `INSERT` fills each
 // column it omits with the view column's default, then the default of the views under it, then the
-// base column's (`viewColumnDefaults`).
+// base column's (`viewDefaults`).
 import { tableKey } from "@uncutsql/core";
-import type { Constraint, DatabaseTable, DatabaseView, TableIdentity } from "@uncutsql/core";
+import type { DatabaseTable, DatabaseView, TableIdentity } from "@uncutsql/core";
 import { isRecord } from "@uncutsql/core/utils";
 
 import { subqueryTags } from "../codecs/expression/types.ts";
@@ -26,7 +26,7 @@ import { selectBody } from "./derived-tables.ts";
 import { returnsSet } from "./function-calls.ts";
 import { namingColumn, systemColumns } from "./scopes.ts";
 import { externalTable } from "./temporary-tables.ts";
-import { checkOptionKey, columnDefaultsKey, isMaterialized } from "./views.ts";
+import { checkOptionKey, isMaterialized, viewDefaults } from "./views.ts";
 
 export type ViewOperation = "delete" | "insert" | "update";
 
@@ -248,12 +248,6 @@ const viewNames = (
   return columnsOf(identity.schema!, identity.name);
 };
 
-/** The column defaults of a view (`ALTER VIEW … SET DEFAULT`), by output column name. */
-export const viewColumnDefaults = (view: DatabaseView): Readonly<Record<string, Constraint>> => {
-  const found = isRecord(view.options) ? view.options[columnDefaultsKey] : undefined;
-  return isRecord(found) ? (found as unknown as Readonly<Record<string, Constraint>>) : {};
-};
-
 /**
  * Where a write of the columns `written` of a view goes. `operations` are the write of the
  * statement, or with `merge` the actions of a `MERGE` in clause order. `columnsOf` reads the names
@@ -314,7 +308,7 @@ export const viewPath = (
   const outputs = outputsOf(view, plainColumns(core.columns), from, names, table);
   // An `INSERT` fills each column it omits that has a view default (`rewriteTargetListIU`), so the
   // view writes that column too: one that is not a column of the relation is refused.
-  const defaults = viewColumnDefaults(view);
+  const defaults = viewDefaults(view);
   const lists = inserts.map((list) => [
     ...list,
     ...outputs.flatMap(({ name }) =>

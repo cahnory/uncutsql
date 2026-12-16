@@ -24,6 +24,7 @@ import type {
 import { compareCodePoints, lowercaseAscii } from "@uncutsql/core/utils";
 import {
   accessMethodExtension,
+  columnDefaultsKey,
   extensionOperatorClass,
   extensionType,
   identitySequenceName,
@@ -32,6 +33,7 @@ import {
   isBuiltinTypeName,
   isOperatorClassOf,
   multirangeIdentity,
+  viewReloptions,
 } from "@uncutsql/postgresql";
 import type { DataType, DataTypeName, IndexMethod } from "@uncutsql/postgresql";
 
@@ -561,6 +563,8 @@ const queries = (scope: readonly string[]) => ({
       c.relrowsecurity AS "rlsEnabled", c.relforcerowsecurity AS "rlsForced",
       n.nspname AS schema, c.relname AS name, c.relkind AS kind,
       c.relpersistence AS persistence, c.relispartition AS partition,
+      -- The options of a view (ADR 0061 Decision 3.1).
+      c.reloptions AS reloptions,
       c.relrowsecurity OR c.relforcerowsecurity AS "rowSecurity",
       -- ADR 0057 Decision 5.10: the composite type of a typed table.
       (SELECT json_build_object('schema', tn.nspname, 'name', tt.typname)
@@ -746,6 +750,15 @@ const queries = (scope: readonly string[]) => ({
     WHERE a.attnum > 0 AND NOT a.attisdropped AND c.relkind IN ('v', 'm')
       AND ${managedNamespace("n", scope)} AND ${notExtensionRelation("c")}
       AND ${description("pg_class", "c.oid", "a.attnum")} IS NOT NULL
+    ORDER BY n.nspname, c.relname, a.attnum`,
+  // The columns of views that have a default (ADR 0061 Decision 3.5); materialized views have none.
+  viewColumnDefaults: `
+    SELECT n.nspname AS schema, c.relname AS "table", a.attname AS name
+    FROM pg_attrdef d
+    JOIN pg_attribute a ON a.attrelid = d.adrelid AND a.attnum = d.adnum
+    JOIN pg_class c ON c.oid = d.adrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE c.relkind = 'v' AND ${managedNamespace("n", scope)} AND ${notExtensionRelation("c")}
     ORDER BY n.nspname, c.relname, a.attnum`,
 });
 
@@ -2303,6 +2316,27 @@ const groupBy = <A, E>(
     return groups;
   });
 
+/** The `options` of a view row: the materialized mark, or its reloptions and column defaults. */
+const viewOptions = (
+  row: Row,
+  defaults: readonly string[] | undefined,
+): { readonly options?: { readonly [key: string]: SchemaValue } } => {
+  if (row["kind"] === "m") {
+    return { options: { "postgresql:materialized": true } };
+  }
+  const options: { [key: string]: SchemaValue } = {
+    ...viewReloptions(strings(row["reloptions"])),
+    ...(defaults === undefined
+      ? {}
+      : {
+          [columnDefaultsKey]: Object.fromEntries(
+            defaults.map((name) => [name, { kind: "Default", properties: {} }]),
+          ),
+        }),
+  };
+  return Object.keys(options).length === 0 ? {} : { options };
+};
+
 const namespaceModel = (name: string): DatabaseNamespace => ({
   identity: { name },
   name,
@@ -2498,6 +2532,9 @@ const buildModel = (
     const viewColumnComments = yield* groupBy(rows.viewColumnComments, (row) =>
       Effect.succeed([text(row["name"]), text(row["comment"])] as const),
     );
+    const viewColumnDefaults = yield* groupBy(rows.viewColumnDefaults, (row) =>
+      Effect.succeed(text(row["name"])),
+    );
     const views = relations
       .filter((row) => (row["kind"] === "v" || row["kind"] === "m") && !isOmitted(collection, row))
       .map((row): DatabaseView => {
@@ -2509,7 +2546,7 @@ const buildModel = (
             : { columnComments: Object.fromEntries(columnComments) }),
           identity: { name: text(row["name"]), schema: text(row["schema"]) },
           name: text(row["name"]),
-          ...(row["kind"] === "m" ? { options: { "postgresql:materialized": true } } : {}),
+          ...viewOptions(row, viewColumnDefaults.get(tableKey(row, "name"))),
           query: null,
         };
         const kind = row["kind"] === "m" ? "materialized view" : "view";

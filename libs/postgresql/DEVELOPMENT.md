@@ -4264,8 +4264,24 @@ Tests: `tests/alter-sequence.test.ts`, `tests/sequences.test.ts`, `tests/sequenc
 - `OR REPLACE` keeps the old columns in order, with names and types, and may append columns (`IncompatibleChange`, 42P16); over a table, sequence or materialized view it is `WrongObjectKind` (42809). Options are replaced (the owner and comments stay). Column defaults and comments of the view stay, as in PostgreSQL. Collations are not compared.
 - A temporary view, or a view that reads a temporary relation, is kept with the temporary tables (`Temporaries`, `view: true`); in a named non-temporary schema it is refused (42P16), as a materialized view that reads one (0A000). A write through a temporary view is `NotModelledYet`.
 - A recursive view is stored as `WITH RECURSIVE v (cols) AS (q) SELECT cols FROM v`.
-- `fromDatabaseSchema` writes the keys as `WITH (check_option = …, security_barrier = true, security_invoker = true)`. Lowering a change of options is PGO-04-4.
+- `fromDatabaseSchema` writes `security_barrier` and `security_invoker` as `WITH (…)` and the check option as `WITH [LOCAL | CASCADED] CHECK OPTION` after the query. Lowering a change of options is in [Diff and generate for views](#diff-and-generate-for-views-pgo-04-4).
 - Tests: `create-view.test.ts` (codec), `create-view-forms.test.ts` (replay), `native/view-forms.ts` (messages and stored options on PostgreSQL 18.7), fixture `valid/view-forms.sql`.
+
+### Diff and generate for views (PGO-04-4)
+
+A view that both models hold and that differs (columns, query or options, as core compares them) is classified by `viewInPlace` (`migration/view-changes.ts`); `lower.ts` phase 3 keeps it out of the dropped views when PostgreSQL changes it in place:
+
+| Change                                                                                                                                      | Written                                                                                                             |
+| ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| Options only                                                                                                                                | `ALTER VIEW … SET (…)` for the options set or changed, `RESET (…)` for the removed ones (the check option included) |
+| Query within the column rules of Decision 3.2 (same leading names and types, columns only appended; both queries typed, `queryResultTypes`) | `CREATE OR REPLACE VIEW` with the whole new definition and options, readers untouched                               |
+| Column default                                                                                                                              | `ALTER VIEW … ALTER … SET DEFAULT`, `DROP DEFAULT`                                                                  |
+| Owner                                                                                                                                       | `ALTER VIEW … OWNER TO role`, `CURRENT_USER` when removed                                                           |
+| Anything else: a materialized view, a column that cannot be typed, a changed name or type, a dropped column                                 | drop and create, with the readers, as before                                                                        |
+
+The in-place statements come in the view phase (dependencies first), after tables and indexes are final. A view that something else drops (a table or column it reads, a recreated function) is recreated whole: `CREATE VIEW … WITH (…) … CHECK OPTION`, then `OWNER TO` and the defaults (`AlterView` operations, `migration/plan.ts`), then its comments. A new view is written the same way. The canonical form of a view keeps its options and the presence of each column default, not its owner. `CREATE OR REPLACE` does not compare column collations, as replay does not.
+
+Tests: `tests/migration.test.ts` ("views: …", "canonical: a view …"); fixtures `view-options-add`, `view-options-change`, `view-options-remove`, `view-column-defaults`, `view-replace-append`, `view-recreate-dependents`, applied up and down natively (the catalog snapshot compares `reloptions`). **Changed output.** `replace-view/expected.sql`: a view that appends a column is `CREATE OR REPLACE VIEW`, not dropped and created with its readers.
 
 ### ALTER VIEW and DROP VIEW (PGO-04-2)
 
@@ -4283,7 +4299,7 @@ Replay is `alterView` in `database.ts`; the changes are `renameView`, `moveView`
 - `SET (…)` replaces by name and checks the whole list as `CREATE VIEW` does; `RESET (…)` removes by name. A `check_option` on a view that is not automatically updatable is `IncompatibleChange` (0A000). `RESET` with a value is a syntax error in PostgreSQL (42601); replay reports `IncompatibleChange` with its message, as for tables.
 - `ALTER VIEW` of a table or materialized view and `DROP VIEW` of a table are `WrongObjectKind` (42809); `IF EXISTS` skips a missing name only. `ALTER VIEW` of a temporary view is `UnsupportedTemporaryTable` for now.
 - `DROP VIEW` lists are all or none; a view read by one outside the list (or by a function body) is `DependentObject` unless `CASCADE`, which drops the readers recursively with their triggers and comments (`removeViews`).
-- `fromDatabaseSchema` refuses a view with `postgresql:columnDefaults` or `postgresql:owner`, as for any option PostgreSQL cannot write there yet; `diff` and `generate` write them at PGO-04-5.
+- `fromDatabaseSchema` writes `postgresql:owner` as `ALTER VIEW … OWNER TO` and `postgresql:columnDefaults` as one `ALTER VIEW … ALTER COLUMN … SET DEFAULT` per column in name order, after the `CREATE VIEW` and before its comments (`viewDefaultStatements`).
 - Tests: `alter-view.test.ts` (replay), `conformance.test.ts` (codec fixtures), `native/view-alter-forms.ts` (messages, SQLSTATEs, catalog after each form, `CASCADE`, all or none on PostgreSQL 18.7). The `ALTER VIEW … OWNER TO` probes of the coverage catalog stay unmodelled until the roles setup exists.
 
 **Breaking changes.** The `CREATE VIEW` modifier, `WITH (…)` and check-option rejections are gone, and the `rejected/out-of-scope/view-*` fixtures for them became `valid/view-forms.sql`; `viewModel` takes the options as a third argument and `viewSyntax` accepts the three option keys. `DropView` has `views` (a list), `ifExists` and `cascade` instead of `name` and `schema`; `ALTER VIEW` is parsed, where it was an unsupported statement.

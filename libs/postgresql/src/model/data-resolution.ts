@@ -57,9 +57,9 @@ import {
 } from "./temporary-tables.ts";
 import type { Temporaries } from "./temporary-tables.ts";
 import { subfieldProblem } from "./types.ts";
-import { viewColumnDefaults, viewPath, writtenViewColumns } from "./view-writes.ts";
+import { viewPath, writtenViewColumns } from "./view-writes.ts";
 import type { ViewLevel, ViewOperation, ViewPath } from "./view-writes.ts";
-import { isMaterialized, resolveQuery, rewriteReferences } from "./views.ts";
+import { isMaterialized, resolveQuery, rewriteReferences, viewDefaults } from "./views.ts";
 
 export type DataStatement =
   | Delete
@@ -582,7 +582,7 @@ export const resolveDataStatement = (
         };
       });
       // A higher view's default comes first: it fills the column before the views under it see it.
-      const own = viewColumnDefaults(state.views.get(tableKey(level.identity))!);
+      const own = viewDefaults(state.views.get(tableKey(level.identity))!);
       for (const { base, name } of row) {
         const found = name === undefined ? undefined : own[name];
         if (base !== undefined && found !== undefined) {

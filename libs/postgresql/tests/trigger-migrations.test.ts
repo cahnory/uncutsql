@@ -196,7 +196,7 @@ test("rule 5: a view that phase 3 drops recreates its triggers", () => {
   const trigger = on("i", "INSTEAD OF INSERT ON v FOR EACH ROW");
   const lines = statementsOf(
     `${base} CREATE VIEW v AS SELECT a FROM t; ${trigger}`,
-    `${base} CREATE VIEW v AS SELECT b AS a FROM t; ${trigger}`,
+    `${base} CREATE VIEW v AS SELECT b AS c FROM t; ${trigger}`,
   );
   assertOrder(lines, ["DROP TRIGGER i", "DROP VIEW", "CREATE VIEW", "CREATE TRIGGER i"]);
 });

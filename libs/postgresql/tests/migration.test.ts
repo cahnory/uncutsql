@@ -457,7 +457,7 @@ test("phases 4 and 12: index changes of a surviving table drop before creating",
   assertOrder(sql, ["DROP INDEX public.j", "CREATE INDEX i"]);
 });
 
-test("a replaced view is dropped and created, with the views that read it", () => {
+test("a view that appends a column is replaced in place, the views that read it kept", () => {
   const sql = sqlOf(
     `CREATE TABLE t (a integer, b integer); CREATE VIEW v AS SELECT a FROM t;
      CREATE VIEW w AS SELECT a FROM v; CREATE VIEW x AS SELECT b FROM t`,
@@ -465,12 +465,8 @@ test("a replaced view is dropped and created, with the views that read it", () =
      CREATE VIEW w AS SELECT a FROM v; CREATE VIEW x AS SELECT b FROM t`,
   );
   assert.deepEqual(statements(sql), [
-    "DROP VIEW public.w;",
-    "DROP VIEW public.v;",
-    "CREATE VIEW public.v AS SELECT a, b FROM public.t;",
-    "CREATE VIEW public.w AS SELECT a FROM public.v;",
+    "CREATE OR REPLACE VIEW public.v AS SELECT a, b FROM public.t;",
   ]);
-  assert.doesNotMatch(sql, /CREATE OR REPLACE/);
 });
 
 // ---------------------------------------------------------------------------
@@ -2880,4 +2876,89 @@ test("canonical: the owner of a schema or a sequence is not live state, the pers
   assert.deepEqual(canonical.namespaces?.find((item) => item.name === "s")?.options, {});
   assert.deepEqual(canonical.sequences?.[0]?.definition["unlogged"], true);
   assert.equal(canonical.sequences?.[0]?.definition["postgresql:owner"], undefined);
+});
+
+const itemTable = "CREATE TABLE item (id integer PRIMARY KEY, name text, price integer);";
+
+test("views: option and default changes are made in place, never by a drop (ADR 0061 Decision 3)", () => {
+  const sql = sqlOf(
+    `${itemTable} CREATE VIEW v WITH (security_barrier = true) AS SELECT id, name FROM item;
+     ALTER VIEW v ALTER COLUMN name SET DEFAULT 'a'; CREATE VIEW w AS SELECT id FROM v`,
+    `${itemTable} CREATE VIEW v WITH (security_invoker = true) AS SELECT id, name FROM item;
+     ALTER VIEW v ALTER COLUMN id SET DEFAULT 0; CREATE VIEW w AS SELECT id FROM v`,
+  );
+  assert.deepEqual(statements(sql), [
+    "ALTER VIEW public.v SET (security_invoker = true);",
+    "ALTER VIEW public.v RESET (security_barrier);",
+    "ALTER VIEW public.v ALTER id SET DEFAULT 0;",
+    "ALTER VIEW public.v ALTER name DROP DEFAULT;",
+  ]);
+});
+
+test("views: a query that keeps the columns and appends some is replaced, its readers kept", () => {
+  const sql = sqlOf(
+    `${itemTable} CREATE VIEW v AS SELECT id FROM item; CREATE VIEW w AS SELECT id FROM v`,
+    `${itemTable} CREATE VIEW v AS SELECT id, name FROM item; CREATE VIEW w AS SELECT id FROM v`,
+  );
+  assert.deepEqual(statements(sql), [
+    "CREATE OR REPLACE VIEW public.v AS SELECT id, name FROM public.item;",
+  ]);
+});
+
+test("views: a query that breaks the column rules is dropped and created with its dependents", () => {
+  for (const query of [
+    "SELECT name, id FROM item",
+    "SELECT id AS key FROM item",
+    "SELECT 1 AS id",
+  ]) {
+    const sql = sqlOf(
+      `${itemTable} CREATE VIEW v AS SELECT id, name FROM item; CREATE VIEW w AS SELECT id FROM v`,
+      `${itemTable} CREATE VIEW v AS ${query}; CREATE VIEW w AS SELECT 1 AS id`,
+    );
+    assertOrder(sql, ["DROP VIEW public.v", "CREATE VIEW public.v"]);
+    assert.match(sql, /DROP VIEW public\.w/);
+  }
+});
+
+test("views: a view that a table change drops is created again with options and defaults", () => {
+  const { sql } = dropCase(
+    `${itemTable} CREATE VIEW v WITH (security_barrier = true) AS SELECT id, name FROM item;
+     ALTER VIEW v ALTER COLUMN name SET DEFAULT 'a'; ALTER VIEW v OWNER TO pg_monitor`,
+    `${itemTable.replace("name text", "name varchar")} CREATE VIEW v WITH (security_barrier = true) AS SELECT id, name FROM item;
+     ALTER VIEW v ALTER COLUMN name SET DEFAULT 'a'; ALTER VIEW v OWNER TO pg_monitor`,
+    [],
+  );
+  assert.deepEqual(
+    statements(sql).filter((line) => line.includes("VIEW")),
+    [
+      "DROP VIEW public.v;",
+      "CREATE VIEW public.v WITH (security_barrier = true) AS SELECT id, name FROM public.item;",
+      "ALTER VIEW public.v OWNER TO pg_monitor;",
+      "ALTER VIEW public.v ALTER name SET DEFAULT 'a';",
+    ],
+  );
+});
+
+test("views: the owner is set after the view, and a removed owner returns to the running role", () => {
+  const owned = `${itemTable} CREATE VIEW v AS SELECT id FROM item; ALTER VIEW v OWNER TO pg_monitor`;
+  const plain = `${itemTable} CREATE VIEW v AS SELECT id FROM item`;
+  assert.deepEqual(statements(sqlOf(plain, owned)), ["ALTER VIEW public.v OWNER TO pg_monitor;"]);
+  assert.deepEqual(statements(sqlOf(owned, plain)), ["ALTER VIEW public.v OWNER TO CURRENT_USER;"]);
+  assert.deepEqual(statements(sqlOf("", owned)).slice(-2), [
+    "CREATE VIEW public.v AS SELECT id FROM public.item;",
+    "ALTER VIEW public.v OWNER TO pg_monitor;",
+  ]);
+});
+
+test("canonical: a view keeps its options and column default presence, not its owner", () => {
+  const model = modelOf(
+    `${itemTable} CREATE VIEW v WITH (security_barrier = true) AS SELECT id, name FROM item WITH LOCAL CHECK OPTION;
+     ALTER VIEW v ALTER COLUMN name SET DEFAULT 'a'; ALTER VIEW v OWNER TO pg_monitor`,
+  );
+  const canonical = Effect.runSync(canonicalDatabaseSchema(model));
+  assert.deepEqual(canonical.views?.[0]?.options, {
+    "postgresql:checkOption": "local",
+    "postgresql:columnDefaults": { name: { kind: "Default", properties: {} } },
+    "postgresql:securityBarrier": true,
+  });
 });

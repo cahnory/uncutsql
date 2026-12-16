@@ -146,6 +146,7 @@ export type {
 export { identitySequenceName } from "./migration/names.ts";
 export { isOperatorClassOf, operatorClasses } from "./model/operator-classes.ts";
 export { multirangeIdentity } from "./model/range-types.ts";
+export { columnDefaultsKey, viewReloptions } from "./model/views.ts";
 export type { OperatorClass } from "./model/operator-classes.ts";
 export {
   accessMethodExtension,
