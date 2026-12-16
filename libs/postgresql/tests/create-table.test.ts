@@ -56,7 +56,7 @@ const unsupported = <A>(codec: Codec<A>, source: string, what: string) => {
   assert.ok(message.includes(`(${what} is not supported)`), `${source}: ${message}`);
 };
 
-test("CREATE SCHEMA parses, formats and rejects AUTHORIZATION and schema elements", () => {
+test("CREATE SCHEMA parses and formats a name", () => {
   assert.deepEqual(roundTrip(createSchema, "create schema app", "CREATE SCHEMA app"), {
     _tag: "CreateSchema",
     ifNotExists: false,
@@ -70,10 +70,6 @@ test("CREATE SCHEMA parses, formats and rejects AUTHORIZATION and schema element
   // public and pg_ names are the model's concern: the parser accepts them.
   roundTrip(createSchema, "CREATE SCHEMA public", "CREATE SCHEMA public");
   roundTrip(createSchema, "CREATE SCHEMA pg_mine", "CREATE SCHEMA pg_mine");
-  unsupported(createSchema, "CREATE SCHEMA s AUTHORIZATION r", "AUTHORIZATION");
-  unsupported(createSchema, "CREATE SCHEMA AUTHORIZATION r", "AUTHORIZATION");
-  unsupported(createSchema, "CREATE SCHEMA s CREATE TABLE t ()", "a schema element");
-  unsupported(createSchema, "CREATE SCHEMA s GRANT USAGE ON SCHEMA s TO r", "a schema element");
   failure(createSchema, "CREATE SCHEMA");
   failure(createSchema, "CREATE SCHEMA a.b");
 });

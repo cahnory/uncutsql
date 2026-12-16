@@ -822,12 +822,18 @@ const postgresqlCorpus: RuleCorpus = {
     ],
   },
   createSchema: {
-    accepted: ["CREATE SCHEMA s", 'create schema if not exists "S"'],
+    accepted: [
+      "CREATE SCHEMA s",
+      'create schema if not exists "S"',
+      "CREATE SCHEMA s AUTHORIZATION r",
+      "CREATE SCHEMA AUTHORIZATION CURRENT_USER",
+      "CREATE SCHEMA s CREATE TABLE t () CREATE SEQUENCE q GRANT SELECT ON t TO PUBLIC",
+    ],
     rejected: [
       "CREATE SCHEMA",
-      "CREATE SCHEMA s AUTHORIZATION r",
-      "CREATE SCHEMA AUTHORIZATION r",
-      "CREATE SCHEMA s CREATE TABLE t ()",
+      "CREATE SCHEMA AUTHORIZATION",
+      "CREATE SCHEMA IF NOT EXISTS s CREATE TABLE t ()",
+      "CREATE SCHEMA s GRANT USAGE ON SCHEMA s TO r",
       "CREATE SCHEMA a.b",
     ],
   },

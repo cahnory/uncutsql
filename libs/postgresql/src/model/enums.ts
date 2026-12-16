@@ -29,6 +29,7 @@ import {
   relationIdentity,
 } from "./identity.ts";
 import { rangeOfMultirange } from "./range-types.ts";
+import { schemaName } from "./schema-elements.ts";
 
 /** A problem of an enum declaration or reference; `code` is the diagnostic code. */
 export interface EnumProblem {
@@ -116,7 +117,10 @@ export const enumScope = (
   const namespaces = new Set<string>(predefinedNamespaces);
   for (const statement of statements) {
     if (statement._tag === "CreateSchema") {
-      namespaces.add(statement.name);
+      const name = schemaName(statement);
+      if (name !== undefined) {
+        namespaces.add(name);
+      }
     } else if (
       statement._tag === "CreateEnumType" ||
       statement._tag === "CreateBaseType" ||

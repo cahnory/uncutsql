@@ -8,6 +8,7 @@ import type { DiffDiagnostic } from "@uncutsql/core";
 import type { Statement } from "./codecs/schema.ts";
 import { toDatabaseSchema } from "./database.ts";
 import { defaultNamespace } from "./model/identity.ts";
+import { schemaName } from "./model/schema-elements.ts";
 
 /**
  * The codes of failed preconditions (ADR 0036 Decision 3). Other diagnostics are limits of the
@@ -114,7 +115,10 @@ export const declaredNames = (statements: readonly Statement[]) => {
         break;
       }
       case "CreateSchema": {
-        namespaces.add(statement.name);
+        const name = schemaName(statement);
+        if (name !== undefined) {
+          namespaces.add(name);
+        }
         break;
       }
       case "CreateTrigger": {

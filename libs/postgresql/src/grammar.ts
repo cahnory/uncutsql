@@ -343,7 +343,6 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const tableConstraints = Object.freeze(postgresqlTableConstraintMembers(constraintLexical));
   const tableConstraint = tableConstraintRule(tableConstraints, names);
   const columnDefinition = columnDefinitionRule({ columnConstraint, names, typeName: type });
-  const createSchema = createSchemaRule(names);
   const createSequence = createSequenceRule({ names, typeName: type });
   const partitionBound = partitionBoundRule(withoutSubqueries(expression, "partition bounds"));
   const createTable = createTableRule({
@@ -468,6 +467,14 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     whenExpression: withoutSubqueries(expression, "trigger WHEN conditions"),
   });
   const createView = placed(createViewRule({ names, query }));
+  const createSchema = createSchemaRule({
+    createIndex,
+    createSequence,
+    createTable,
+    createTrigger,
+    createView,
+    names,
+  });
   const dropTable = dropTableRule(names);
   const dropIndex = dropIndexRule(names);
   const dropTrigger = dropTriggerRule(names);

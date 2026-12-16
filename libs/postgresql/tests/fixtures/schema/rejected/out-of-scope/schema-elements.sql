@@ -1,1 +1,0 @@
-CREATE SCHEMA s CREATE TABLE t (a integer);

@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **57.7%**. Of 1856 forms, 1066 are covered, 16 partial and 774 missing; 2098 of 3989 probes parse.
+Coverage: **58.2%**. Of 1856 forms, 1076 are covered, 15 partial and 765 missing; 2115 of 3989 probes parse.
 
-Modelled: **55.8%**. Of 3989 probes, 2035 are modelled, 0 refused by design, 2 not modelled yet, 61 blocked by setup and 0 defects; 1891 do not parse.
+Modelled: **56.0%**. Of 3989 probes, 2040 are modelled, 0 refused by design, 3 not modelled yet, 72 blocked by setup and 0 defects; 1874 do not parse.
 
 Rejection probes: the dialect refuses 284 of 284.
 
@@ -32,7 +32,7 @@ Model defects: none.
 | [Views](#views) | 12.0% | 18 | 2 | 1 | 15 | 5 / 47 | 12.0% | 5 / 47 | 0 | 0 | 0 | 0 |
 | [Materialized views](#materialized-views) | 15.4% | 27 | 4 | 1 | 22 | 8 / 57 | 15.4% | 8 / 57 | 0 | 0 | 0 | 0 |
 | [Sequences](#sequences) | 73.8% | 28 | 19 | 4 | 5 | 41 / 61 | 73.8% | 41 / 61 | 0 | 0 | 0 | 0 |
-| [Schemas](#schemas) | 10.1% | 14 | 1 | 2 | 11 | 3 / 30 | 8.3% | 2 / 30 | 0 | 0 | 1 | 0 |
+| [Schemas](#schemas) | 79.8% | 14 | 11 | 1 | 2 | 20 / 30 | 44.0% | 7 / 30 | 0 | 1 | 12 | 0 |
 | [CREATE TYPE](#create-type) | 100.0% | 30 | 30 | 0 | 0 | 39 / 39 | 30.0% | 14 / 39 | 0 | 0 | 25 | 0 |
 | [ALTER TYPE and DROP TYPE](#alter-type-and-drop-type) | 100.0% | 12 | 12 | 0 | 0 | 44 / 44 | 83.3% | 32 / 44 | 0 | 0 | 12 | 0 |
 | [Domains](#domains) | 100.0% | 20 | 20 | 0 | 0 | 41 / 41 | 95.0% | 37 / 41 | 0 | 0 | 4 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 100.0% | 19 | 19 | 0 | 0 | 42 / 42 | 100.0% | 42 / 42 | 0 | 0 | 0 | 0 |
 | [SQL/JSON](#sqljson) | 100.0% | 37 | 37 | 0 | 0 | 139 / 139 | 100.0% | 139 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 100.0% | 122 | 122 | 0 | 0 | 160 / 160 | 100.0% | 160 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 57.7% | 1856 | 1066 | 16 | 774 | 2098 / 3989 | 55.8% | 2035 / 3989 | 0 | 2 | 61 | 0 |
+| **All** | 58.2% | 1856 | 1076 | 15 | 765 | 2115 / 3989 | 56.0% | 2040 / 3989 | 0 | 3 | 72 | 0 |
 
 ## CREATE TABLE
 
@@ -664,39 +664,22 @@ Model defects: none.
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
 | [CREATE SCHEMA](https://www.postgresql.org/docs/18/sql-createschema.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [CREATE SCHEMA … AUTHORIZATION](https://www.postgresql.org/docs/18/sql-createschema.html) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [CREATE SCHEMA AUTHORIZATION role_specification](https://www.postgresql.org/docs/18/sql-createschema.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE SCHEMA IF NOT EXISTS](https://www.postgresql.org/docs/18/sql-createschema.html) | partial | 1 / 4 | not modelled | 0 / 4 |
-| [CREATE SCHEMA … schema_element CREATE TABLE](https://www.postgresql.org/docs/18/sql-createschema.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE SCHEMA … schema_element CREATE VIEW](https://www.postgresql.org/docs/18/sql-createschema.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE SCHEMA … schema_element CREATE INDEX](https://www.postgresql.org/docs/18/sql-createschema.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE SCHEMA … schema_element CREATE SEQUENCE](https://www.postgresql.org/docs/18/sql-createschema.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE SCHEMA … schema_element CREATE TRIGGER](https://www.postgresql.org/docs/18/sql-createschema.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE SCHEMA … schema_element GRANT](https://www.postgresql.org/docs/18/sql-createschema.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE SCHEMA … schema_element [ ... ]](https://www.postgresql.org/docs/18/sql-createschema.html) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [CREATE SCHEMA … AUTHORIZATION](https://www.postgresql.org/docs/18/sql-createschema.html) | covered | 4 / 4 | not modelled | 0 / 4 |
+| [CREATE SCHEMA AUTHORIZATION role_specification](https://www.postgresql.org/docs/18/sql-createschema.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [CREATE SCHEMA IF NOT EXISTS](https://www.postgresql.org/docs/18/sql-createschema.html) | covered | 4 / 4 | not modelled | 0 / 4 |
+| [CREATE SCHEMA … schema_element CREATE TABLE](https://www.postgresql.org/docs/18/sql-createschema.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [CREATE SCHEMA … schema_element CREATE VIEW](https://www.postgresql.org/docs/18/sql-createschema.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE SCHEMA … schema_element CREATE INDEX](https://www.postgresql.org/docs/18/sql-createschema.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE SCHEMA … schema_element CREATE SEQUENCE](https://www.postgresql.org/docs/18/sql-createschema.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE SCHEMA … schema_element CREATE TRIGGER](https://www.postgresql.org/docs/18/sql-createschema.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE SCHEMA … schema_element GRANT](https://www.postgresql.org/docs/18/sql-createschema.html) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [CREATE SCHEMA … schema_element [ ... ]](https://www.postgresql.org/docs/18/sql-createschema.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER SCHEMA … RENAME TO](https://www.postgresql.org/docs/18/sql-alterschema.html) | missing | 0 / 1 | not modelled | 0 / 1 |
 | [ALTER SCHEMA … OWNER TO](https://www.postgresql.org/docs/18/sql-alterschema.html) | missing | 0 / 4 | not modelled | 0 / 4 |
 | [DROP SCHEMA](https://www.postgresql.org/docs/18/sql-dropschema.html) | partial | 1 / 6 | partial | 1 / 6 |
 
 <details><summary>Probes not parsed yet</summary>
 
-- CREATE SCHEMA … AUTHORIZATION: `CREATE SCHEMA rel_s AUTHORIZATION cov_rel_owner`
-- CREATE SCHEMA … AUTHORIZATION: `CREATE SCHEMA rel_s AUTHORIZATION CURRENT_ROLE`
-- CREATE SCHEMA … AUTHORIZATION: `CREATE SCHEMA rel_s AUTHORIZATION CURRENT_USER`
-- CREATE SCHEMA … AUTHORIZATION: `CREATE SCHEMA rel_s AUTHORIZATION SESSION_USER`
-- CREATE SCHEMA AUTHORIZATION role_specification: `CREATE SCHEMA AUTHORIZATION cov_rel_owner`
-- CREATE SCHEMA AUTHORIZATION role_specification: `CREATE SCHEMA AUTHORIZATION CURRENT_USER`
-- CREATE SCHEMA IF NOT EXISTS: `CREATE SCHEMA IF NOT EXISTS rel_s AUTHORIZATION cov_rel_owner`
-- CREATE SCHEMA IF NOT EXISTS: `CREATE SCHEMA IF NOT EXISTS AUTHORIZATION cov_rel_owner`
-- CREATE SCHEMA IF NOT EXISTS: `CREATE SCHEMA IF NOT EXISTS AUTHORIZATION CURRENT_ROLE`
-- CREATE SCHEMA … schema_element CREATE TABLE: `CREATE SCHEMA rel_s CREATE TABLE rel_t (a integer)`
-- CREATE SCHEMA … schema_element CREATE TABLE: `CREATE SCHEMA AUTHORIZATION cov_rel_owner CREATE TABLE rel_t (a integer)`
-- CREATE SCHEMA … schema_element CREATE VIEW: `CREATE SCHEMA rel_s CREATE VIEW rel_v AS SELECT 1 AS a`
-- CREATE SCHEMA … schema_element CREATE INDEX: `CREATE SCHEMA rel_s CREATE TABLE rel_t (a integer) CREATE INDEX rel_t_i ON rel_t (a)`
-- CREATE SCHEMA … schema_element CREATE SEQUENCE: `CREATE SCHEMA rel_s CREATE SEQUENCE rel_seq`
-- CREATE SCHEMA … schema_element CREATE TRIGGER: `CREATE SCHEMA rel_s CREATE TABLE rel_t (a integer) CREATE TRIGGER rel_trg BEFORE INSERT ON rel_t FOR EACH ROW EXECUTE FUNCTION public.rel_f()`
-- CREATE SCHEMA … schema_element GRANT: `CREATE SCHEMA rel_s CREATE TABLE rel_t (a integer) GRANT SELECT ON rel_t TO PUBLIC`
-- CREATE SCHEMA … schema_element [ ... ]: `CREATE SCHEMA rel_s AUTHORIZATION CURRENT_USER CREATE SEQUENCE rel_seq CREATE TABLE rel_t (a integer DEFAULT nextval('rel_seq')) CREATE VIEW rel_v AS SELECT a FROM rel_t`
 - ALTER SCHEMA … RENAME TO: `ALTER SCHEMA rel_s RENAME TO rel_s2`
 - ALTER SCHEMA … OWNER TO: `ALTER SCHEMA rel_s OWNER TO cov_rel_owner`
 - ALTER SCHEMA … OWNER TO: `ALTER SCHEMA rel_s OWNER TO CURRENT_ROLE`
@@ -710,9 +693,26 @@ Model defects: none.
 
 </details>
 
+<details><summary>Probes not modelled yet</summary>
+
+- CREATE SCHEMA … schema_element GRANT: `CREATE SCHEMA rel_s CREATE TABLE rel_t (a integer) GRANT SELECT ON rel_t TO PUBLIC` — NotModelledYet: a GRANT element of CREATE SCHEMA gives privileges, which are not supported yet
+
+</details>
+
 <details><summary>Probes blocked by setup</summary>
 
+- CREATE SCHEMA … AUTHORIZATION: `CREATE SCHEMA rel_s AUTHORIZATION cov_rel_owner` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- CREATE SCHEMA … AUTHORIZATION: `CREATE SCHEMA rel_s AUTHORIZATION CURRENT_ROLE` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- CREATE SCHEMA … AUTHORIZATION: `CREATE SCHEMA rel_s AUTHORIZATION CURRENT_USER` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- CREATE SCHEMA … AUTHORIZATION: `CREATE SCHEMA rel_s AUTHORIZATION SESSION_USER` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- CREATE SCHEMA AUTHORIZATION role_specification: `CREATE SCHEMA AUTHORIZATION cov_rel_owner` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- CREATE SCHEMA AUTHORIZATION role_specification: `CREATE SCHEMA AUTHORIZATION CURRENT_USER` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
 - CREATE SCHEMA IF NOT EXISTS: `CREATE SCHEMA IF NOT EXISTS rel_s` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- CREATE SCHEMA IF NOT EXISTS: `CREATE SCHEMA IF NOT EXISTS rel_s AUTHORIZATION cov_rel_owner` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- CREATE SCHEMA IF NOT EXISTS: `CREATE SCHEMA IF NOT EXISTS AUTHORIZATION cov_rel_owner` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- CREATE SCHEMA IF NOT EXISTS: `CREATE SCHEMA IF NOT EXISTS AUTHORIZATION CURRENT_ROLE` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- CREATE SCHEMA … schema_element CREATE TABLE: `CREATE SCHEMA rel_s CREATE TABLE rel_t (a integer)` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- CREATE SCHEMA … schema_element CREATE TABLE: `CREATE SCHEMA AUTHORIZATION cov_rel_owner CREATE TABLE rel_t (a integer)` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
 
 </details>
 

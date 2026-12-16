@@ -123,7 +123,7 @@ import type {
 } from "./codecs/session-data.ts";
 import { serialSpelling, serialTypes } from "./codecs/type-name.ts";
 import type { TypeName } from "./codecs/type-name.ts";
-import { combineDocuments, statementLocation } from "./documents.ts";
+import { combineDocuments, expandStatements, statementLocation } from "./documents.ts";
 import { grammar, schema } from "./grammar.ts";
 import { trivia } from "./lexer/trivia.ts";
 import { deferCalls } from "./migration/domain-changes.ts";
@@ -418,6 +418,7 @@ import {
   rangeModel,
   rangeOfMultirange,
 } from "./model/range-types.ts";
+import { schemaName, schemaOwner, schemaPlan } from "./model/schema-elements.ts";
 import { seedExternals } from "./model/seeded-externals.ts";
 import {
   alteredSequenceModel,
@@ -1563,13 +1564,14 @@ const statementIdentity = (statement: Statement): TableIdentity => {
       );
     case "AlterExtensionUpdate":
     case "CreateExtension":
-    case "CreateSchema":
     case "DeclareExternalExtension":
     case "DropExtension":
     case "DropSchema":
     // A prepared statement is no relation; the statement it holds names its own objects.
     case "Prepare":
       return { name: statement.name };
+    case "CreateSchema":
+      return { name: schemaName(statement) ?? statement.authorization! };
     default:
       return relationIdentity(statement.schema, statement.name);
   }
@@ -1602,17 +1604,26 @@ export const toDatabaseSchema = (
   statements: readonly Statement[],
   side: Side = "after",
   options: ReplayOptions = {},
-): Effect.Effect<DatabaseSchema, SchemaDiffError> => replay(statements, side, options);
+): Effect.Effect<DatabaseSchema, SchemaDiffError> =>
+  replay(expandSchemaElements(statements), side, options);
+
+/** The statements of each `CREATE SCHEMA` with elements replaced by the plan of its elements. */
+const expandSchemaElements = (statements: readonly Statement[]): readonly Statement[] =>
+  expandStatements(statements, (statement) => {
+    const plan = statement._tag === "CreateSchema" ? schemaPlan(statement) : undefined;
+    return plan?.kind === "expand" ? plan.statements : undefined;
+  });
 
 /**
  * The data flow of each statement (ADR 0048), from the same replay as `toDatabaseSchema`, which
  * fails as it does there.
  */
 export const toDataFlow = (
-  statements: readonly Statement[],
+  written: readonly Statement[],
   options: { readonly externals?: DatabaseExternals } = {},
 ): Effect.Effect<readonly StatementFlow[], SchemaDiffError> =>
   Effect.suspend(() => {
+    const statements = expandSchemaElements(written);
     const collected = flowCollector(statements);
     return Effect.as(replay(statements, "after", options, collected.onStatement), collected.flows);
   });
@@ -1626,9 +1637,10 @@ export const toDataFlow = (
  * the probe contributes (`scanEntries`). `onWalk` is told each walk of the setup alone and each replay of the combined document, for tests.
  */
 export const replayAfter = (
-  setup: readonly Statement[],
+  written: readonly Statement[],
   onWalk?: (walk: "combined" | "setup") => void,
 ): ((probe: readonly Statement[]) => Effect.Effect<readonly StatementFlow[], SchemaDiffError>) => {
+  const setup = expandSchemaElements(written);
   interface Prepared {
     readonly consulted: ReadonlySet<string>;
     readonly flows: readonly StatementFlow[];
@@ -1653,8 +1665,9 @@ export const replayAfter = (
     );
   });
   let prepared: { readonly ready: Prepared | undefined } | undefined;
-  return (probe) =>
+  return (written) =>
     Effect.gen(function* () {
+      const probe = expandSchemaElements(written);
       prepared ??= { ready: yield* prepare };
       const { ready } = prepared;
       const statements = combineDocuments([setup, probe]);
@@ -1755,9 +1768,13 @@ const scanEntries = (statements: readonly Statement[]): ReadonlySet<string> | un
       case "CreateExtension":
         entries.add(`extension:${statement.name}`);
         break;
-      case "CreateSchema":
-        entries.add(`namespace:${statement.name}`);
+      case "CreateSchema": {
+        const name = schemaName(statement);
+        if (name !== undefined) {
+          entries.add(`namespace:${name}`);
+        }
         break;
+      }
       case "CreateBaseType":
       case "CreateCompositeType":
       case "CreateDomain":
@@ -2705,32 +2722,55 @@ const replayWalk = (
       }
     };
     const createSchema = (statement: CreateSchema) => {
-      const identity = { name: statement.name };
-      if (nameTooLong(statement.name)) {
+      const plan = schemaPlan(statement);
+      if (plan?.kind === "refused") {
+        // PostgreSQL runs nothing of the statement.
+        report(statementIdentity(plan.element as Statement), "IncompatibleChange", plan.message);
+        return;
+      }
+      if (plan?.kind === "unmodelled") {
+        report(
+          { name: schemaName(statement) ?? statement.authorization! },
+          NotModelledYet,
+          plan.message,
+        );
+        return;
+      }
+      const name = schemaName(statement)!;
+      const identity = { name };
+      if (nameTooLong(name)) {
         report(
           identity,
           "NameTooLong",
-          `Schema name ${JSON.stringify(statement.name)} is longer than ${maxNameBytes} bytes; PostgreSQL would truncate it`,
+          `Schema name ${JSON.stringify(name)} is longer than ${maxNameBytes} bytes; PostgreSQL would truncate it`,
         );
       }
-      if (reservedNamespaceName(statement.name)) {
+      if (reservedNamespaceName(name)) {
         report(
           identity,
           "ReservedNamespaceName",
-          `Schema name ${JSON.stringify(statement.name)} is reserved for system schemas (pg_ prefix and information_schema)`,
+          `Schema name ${JSON.stringify(name)} is reserved for system schemas (pg_ prefix and information_schema)`,
         );
       }
-      if (!namespaces.has(statement.name)) {
-        namespaces.set(statement.name, namespaceModel(statement.name));
-      } else if (!statement.ifNotExists) {
+      const namespace = namespaceModel(name, schemaOwner(statement));
+      const existing = namespaces.get(name);
+      if (existing === undefined) {
+        namespaces.set(name, namespace);
+      } else if (statement.ifNotExists) {
+        if (!schemaValueEqual(existing.options as SchemaValue, namespace.options as SchemaValue)) {
+          report(
+            identity,
+            "IgnoredIfNotExists",
+            `CREATE SCHEMA IF NOT EXISTS ${name} differs from the existing schema and would be skipped`,
+          );
+        }
+      } else {
         report(
           identity,
-          predefinedNamespaces.includes(statement.name)
-            ? "PredefinedNamespace"
-            : "DuplicateNamespace",
-          predefinedNamespaces.includes(statement.name)
-            ? `Schema ${statement.name} already exists in every database; use CREATE SCHEMA IF NOT EXISTS or remove the statement`
-            : `Schema ${statement.name} is created twice`,
+          predefinedNamespaces.includes(name) ? "PredefinedNamespace" : "DuplicateNamespace",
+          predefinedNamespaces.includes(name)
+            ? `Schema ${name} already exists in every database; use CREATE SCHEMA IF NOT EXISTS or remove the statement`
+            : `Schema ${name} is created twice`,
         );
       }
     };

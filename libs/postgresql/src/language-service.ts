@@ -25,6 +25,7 @@ import type { AlterTable, AlterTableStatementAction } from "./codecs/alter-table
 import type { CommentOn } from "./codecs/comment.ts";
 import { isIndexMethod } from "./codecs/create-index.ts";
 import type { CreateIndex } from "./codecs/create-index.ts";
+import type { CreateSchema } from "./codecs/create-schema.ts";
 import type { CreateTrigger } from "./codecs/create-trigger.ts";
 import type { DropTable } from "./codecs/drop-table.ts";
 import { punctuation } from "./codecs/lexical.ts";
@@ -42,6 +43,7 @@ import {
 } from "./model/extensions/catalog.ts";
 import { writtenClassExtension } from "./model/extensions/indexes.ts";
 import { defaultNamespace, relationIdentity } from "./model/identity.ts";
+import { schemaName } from "./model/schema-elements.ts";
 import { rewriteReferences } from "./model/views.ts";
 import { declaredNames, scriptDiagnostics } from "./script-diagnostics.ts";
 import { keyOf, lifetimes } from "./script-lifetimes.ts";
@@ -1277,9 +1279,11 @@ const walk = (
     // The document wraps each statement (with its `;`) around the statement's own node.
     const node = outer.children.find((child) => child.kind === outer.kind) ?? outer;
     const target = node.children.find((child) => child.kind === "QualifiedName");
-    // An index written without a name declares nothing: replay derives its name.
+    // An index written without a name declares nothing: replay derives its name. Neither does a
+    // schema named only by a role word.
     const unnamed =
-      outer.kind === "CreateIndex" && (statementValue as CreateIndex).name === undefined;
+      (outer.kind === "CreateIndex" && (statementValue as CreateIndex).name === undefined) ||
+      (outer.kind === "CreateSchema" && schemaName(statementValue as CreateSchema) === undefined);
     const nameNode = unnamed
       ? undefined
       : qualifiedDeclarations.has(outer.kind)
