@@ -17,6 +17,8 @@ export interface TemporaryTable {
   /** `ON COMMIT`; `PRESERVE ROWS`, the default, is absent. */
   readonly onCommit?: "DELETE ROWS" | "DROP";
   readonly table: DatabaseTable;
+  /** A temporary view (ADR 0061 Decision 3.3): `table` holds its output columns. */
+  readonly view?: true;
 }
 
 /** The temporary tables that exist at a statement, by name. */

@@ -955,18 +955,20 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE VIEW v (a) AS SELECT * FROM t UNION SELECT 1 EXCEPT ALL SELECT 2",
       "CREATE MATERIALIZED VIEW v AS SELECT 1",
       "create materialized view if not exists s.v (a) as select 1 with no data",
+      "CREATE OR REPLACE TEMP RECURSIVE VIEW v (n) AS SELECT 1",
+      "CREATE GLOBAL TEMPORARY VIEW v WITH (security_barrier, security_invoker = false) AS SELECT 1",
+      "CREATE VIEW v AS SELECT a FROM t WITH LOCAL CHECK OPTION",
     ],
     rejected: [
       "CREATE VIEW v",
       "CREATE VIEW v () AS SELECT 1",
       "CREATE VIEW v (a, b) AS SELECT 1",
-      "CREATE OR REPLACE VIEW v AS SELECT 1",
-      "CREATE TEMP VIEW v AS SELECT 1",
-      "CREATE RECURSIVE VIEW v (n) AS SELECT 1",
+      "CREATE RECURSIVE VIEW v AS SELECT 1",
+      "CREATE OR REPLACE MATERIALIZED VIEW v AS SELECT 1",
       "CREATE MATERIALIZED VIEW v USING heap AS SELECT 1",
       "CREATE VIEW v AS SELECT 1 WITH NO DATA",
-      "CREATE VIEW v WITH (security_barrier) AS SELECT 1",
-      "CREATE VIEW v AS SELECT a FROM t WITH LOCAL CHECK OPTION",
+      "CREATE LOCAL VIEW v AS SELECT 1",
+      "CREATE MATERIALIZED VIEW v AS SELECT a FROM t WITH CHECK OPTION",
       "CREATE TABLE t ()",
     ],
   },
@@ -1102,7 +1104,6 @@ const postgresqlCorpus: RuleCorpus = {
       "DECLARE EXTERNAL FUNCTION s.f () RETURNS integer",
     ],
     rejected: [
-      "CREATE OR REPLACE VIEW v AS SELECT 1",
       "CREATE MATERIALIZED VIEW v TABLESPACE x AS SELECT 1",
       "CREATE FUNCTION f () RETURNS integer LANGUAGE c AS 'SELECT 1'",
       "CREATE PROCEDURE p () LANGUAGE sql AS 'SELECT 1'",
@@ -1231,7 +1232,7 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.TYPE.codec": createType,
   "statements.VIEW.codec": {
     accepted: ["CREATE VIEW v AS SELECT 1", "CREATE VIEW s.v (a) AS SELECT a FROM t ORDER BY a"],
-    rejected: ["CREATE TABLE t ()", "CREATE VIEW v AS SELECT a FROM t WITH CHECK OPTION"],
+    rejected: ["CREATE TABLE t ()", "CREATE VIEW v AS SELECT a FROM t WITH NO CHECK OPTION"],
   },
   tableConstraint: {
     accepted: [

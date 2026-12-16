@@ -4229,6 +4229,26 @@ Tests: `tests/alter-sequence.test.ts`, `tests/sequences.test.ts`, `tests/sequenc
 
 `ALTER SCHEMA old RENAME TO new` follows ADR 0061 Decision 6.2 in `migration/schema-renames.ts` (`schemaRename`): when the three conditions hold, `lowerMigration` lowers the migration as if the schema had been renamed first. The rename is the first operation, the before model and the procedures read `new` for `old` (every `schema` key), the `CreateNamespace`/`DropNamespace` pair, the `Drop*`/`Create*` of equal objects and the procedures whose two sides are then equal are removed, `RenameTable` becomes `AlterTable`, and a differing owner or comment of the schema is written as usual (`OWNER TO`, `COMMENT ON SCHEMA`). A schema that holds no object is not paired. Otherwise the lowering is unchanged. A sequence paired across schemas by core always has its owner table in the pair, whose `SET SCHEMA` carries it (`ALTER SEQUENCE … SET SCHEMA` would fail: it is already there), so no sequence `SET SCHEMA` is written; a standalone sequence is not paired and is dropped and created. `PredefinedNamespace` reads `Namespace public holds the migration history table and cannot be dropped; keep public in the schema`. Tests: `tests/migration.test.ts`; fixtures `schema-rename-kept`, `sequence-moved-schema` in `tests/fixtures/migrations`, and `schema-rename` (the driver allowlist does not accept `ALTER SCHEMA` yet, PGO-03-7), `schema-owner-{create,add,change}`, `sequence-owner-{create,add,change}` in `tests/fixtures/migrations-driver-pending` (owners are not fingerprinted by the driver). Not done: the driver refusal of `DROP SCHEMA public` (PGO-03-7).
 
+## Views (ADR 0061 Decisions 3 and 4, PGO-04-1)
+
+`CREATE [OR REPLACE] [TEMP | TEMPORARY] [RECURSIVE] VIEW … [WITH (…)] AS query [WITH [CASCADED | LOCAL] CHECK OPTION]` parses to `CreateView` (`orReplace`, `temporary`, `recursive`, `options`, `checkOption`, each as written; `GLOBAL` and `LOCAL` before `TEMP` are read and not kept). `CREATE RECURSIVE VIEW` needs a column list. Replay is `createView` in `database.ts`; the key and refusal helpers are in `model/views.ts`, the option checks in `model/storage-parameters.ts` (`viewParameters`), the check-option test in `model/view-writes.ts` (`checkOptionRefusal`).
+
+| Key (view `options`)         | Value                   | From                                                               |
+| ---------------------------- | ----------------------- | ------------------------------------------------------------------ |
+| `postgresql:checkOption`     | `"local"`, `"cascaded"` | `WITH (check_option = …)`, `WITH [CASCADED \| LOCAL] CHECK OPTION` |
+| `postgresql:securityBarrier` | `true`, absent when off | `WITH (security_barrier [= bool])`                                 |
+| `postgresql:securityInvoker` | `true`, absent when off | `WITH (security_invoker [= bool])`                                 |
+
+- Options are checked as `transformRelOptions` and `view_reloptions` do, in written order: unknown name and bad value are `IncompatibleChange` with 22023's message, a repeat too (`WITH (check_option = …)` and a trailing check option repeat `check_option`). `toast.` items are dropped unchecked, as PostgreSQL 18.7 does. Booleans use `parse_bool`.
+- `WITH CHECK OPTION` on a query that is not automatically updatable, or has no updatable column, is `IncompatibleChange` with 0A000's message and its hint in parentheses. Only the query itself is tested, not the views under it.
+- `OR REPLACE` keeps the old columns in order, with names and types, and may append columns (`IncompatibleChange`, 42P16); over a table, sequence or materialized view it is `WrongObjectKind` (42809). Options are replaced (the owner and comments stay). Column defaults and comments of the view stay, as in PostgreSQL. Collations are not compared.
+- A temporary view, or a view that reads a temporary relation, is kept with the temporary tables (`Temporaries`, `view: true`); in a named non-temporary schema it is refused (42P16), as a materialized view that reads one (0A000). A write through a temporary view is `NotModelledYet`.
+- A recursive view is stored as `WITH RECURSIVE v (cols) AS (q) SELECT cols FROM v`.
+- `fromDatabaseSchema` writes the keys as `WITH (check_option = …, security_barrier = true, security_invoker = true)`. Lowering a change of options is PGO-04-4.
+- Tests: `create-view.test.ts` (codec), `create-view-forms.test.ts` (replay), `native/view-forms.ts` (messages and stored options on PostgreSQL 18.7), fixture `valid/view-forms.sql`.
+
+**Breaking changes.** The `CREATE VIEW` modifier, `WITH (…)` and check-option rejections are gone, and the `rejected/out-of-scope/view-*` fixtures for them became `valid/view-forms.sql`; `viewModel` takes the options as a third argument and `viewSyntax` accepts the three option keys.
+
 ## Ordering speed budget (schema load order roadmap, ADR 0062)
 
 Baseline of the [schema load order roadmap](../../docs/roadmaps/schema-load-order.md), from

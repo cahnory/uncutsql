@@ -72,21 +72,21 @@ Decided 2026-12-12 (Claude, under the user's delegation for the PostgreSQL roadm
 
 ## Milestones
 
-| ID     | Owner               | Depends on                     | Deliverable                                                          | Relative effort | Status     |
-| ------ | ------------------- | ------------------------------ | -------------------------------------------------------------------- | --------------- | ---------- |
-| PGO-01 | Docs                | —                              | ADR 0061 accepted, speed budget, tables and types roadmaps hand-over | Low             | ✅ Done    |
-| PGO-02 | Core / harness      | PGO-01                         | Probe replay reuses the shared setup                                 | Medium          | ✅ Done    |
-| PGO-03 | Core / PostgreSQL   | PGO-02                         | Schemas and sequences                                                | Medium          | ✅ Done    |
-| PGO-04 | PostgreSQL          | PGO-02                         | Views and writes through views                                       | Medium–high     | ⏳ Pending |
-| PGO-05 | PostgreSQL / driver | PGO-04                         | Materialized views, their indexes and `REFRESH`                      | Medium          | ⏳ Pending |
-| PGO-06 | Core / PostgreSQL   | PGO-02                         | Functions, procedures and routines                                   | High            | ⏳ Pending |
-| PGO-07 | PostgreSQL          | PGO-04, PGO-06                 | Aggregates and calls in the data-flow model                          | Medium–high     | ⏳ Pending |
-| PGO-08 | Core / PostgreSQL   | PGO-06                         | Triggers and event triggers                                          | Medium          | ⏳ Pending |
-| PGO-09 | Core / PostgreSQL   | PGO-04, PGO-07                 | Rules and their rewrite                                              | High            | ⏳ Pending |
-| PGO-10 | Core / PostgreSQL   | PGO-07                         | Policies and row-level security                                      | Medium–high     | ⏳ Pending |
-| PGO-11 | PostgreSQL          | PGO-03, PGO-05, PGO-07, PGO-08 | Extensions                                                           | Medium–high     | ⏳ Pending |
-| PGO-12 | Core / PostgreSQL   | PGO-09, PGO-10, PGO-11         | Comments and extended statistics                                     | Medium          | ⏳ Pending |
-| PGO-13 | Harness / all       | PGO-02..12                     | Rejection probes, 100%, documentation, release                       | Medium          | ⏳ Pending |
+| ID     | Owner               | Depends on                     | Deliverable                                                          | Relative effort | Status         |
+| ------ | ------------------- | ------------------------------ | -------------------------------------------------------------------- | --------------- | -------------- |
+| PGO-01 | Docs                | —                              | ADR 0061 accepted, speed budget, tables and types roadmaps hand-over | Low             | ✅ Done        |
+| PGO-02 | Core / harness      | PGO-01                         | Probe replay reuses the shared setup                                 | Medium          | ✅ Done        |
+| PGO-03 | Core / PostgreSQL   | PGO-02                         | Schemas and sequences                                                | Medium          | ✅ Done        |
+| PGO-04 | PostgreSQL          | PGO-02                         | Views and writes through views                                       | Medium–high     | 🚧 In progress |
+| PGO-05 | PostgreSQL / driver | PGO-04                         | Materialized views, their indexes and `REFRESH`                      | Medium          | ⏳ Pending     |
+| PGO-06 | Core / PostgreSQL   | PGO-02                         | Functions, procedures and routines                                   | High            | ⏳ Pending     |
+| PGO-07 | PostgreSQL          | PGO-04, PGO-06                 | Aggregates and calls in the data-flow model                          | Medium–high     | ⏳ Pending     |
+| PGO-08 | Core / PostgreSQL   | PGO-06                         | Triggers and event triggers                                          | Medium          | ⏳ Pending     |
+| PGO-09 | Core / PostgreSQL   | PGO-04, PGO-07                 | Rules and their rewrite                                              | High            | ⏳ Pending     |
+| PGO-10 | Core / PostgreSQL   | PGO-07                         | Policies and row-level security                                      | Medium–high     | ⏳ Pending     |
+| PGO-11 | PostgreSQL          | PGO-03, PGO-05, PGO-07, PGO-08 | Extensions                                                           | Medium–high     | ⏳ Pending     |
+| PGO-12 | Core / PostgreSQL   | PGO-09, PGO-10, PGO-11         | Comments and extended statistics                                     | Medium          | ⏳ Pending     |
+| PGO-13 | Harness / all       | PGO-02..12                     | Rejection probes, 100%, documentation, release                       | Medium          | ⏳ Pending     |
 
 ```mermaid
 flowchart TD
@@ -105,6 +105,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class O1,O2,O3 done
+    class O4 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -165,8 +166,10 @@ Decided 2026-12-16 (planner): owner words leave `postgresql:owner` absent (ADR 0
 
 ### PGO-04 — Views and writes through views
 
-- [ ] `CREATE [OR REPLACE] [TEMP | TEMPORARY] [RECURSIVE] VIEW … [(columns)] [WITH (check_option, security_barrier, security_invoker)] AS query [WITH [CASCADED | LOCAL] CHECK OPTION]`, options as `postgresql:` keys of the view, defaults absent (ADR 0061 Decisions 2.2, 3.1). `CREATE OR REPLACE VIEW` under PostgreSQL's column rules (Decision 3.2), in every document (Decision 2.4).
-- [ ] Temporary views outside the structure; a view that reads a temporary relation is temporary (Decision 3.3). `RECURSIVE` views stored as PostgreSQL stores them (Decision 3.4).
+- [x] `CREATE [OR REPLACE] [TEMP | TEMPORARY] [RECURSIVE] VIEW … [(columns)] [WITH (check_option, security_barrier, security_invoker)] AS query [WITH [CASCADED | LOCAL] CHECK OPTION]`, options as `postgresql:` keys of the view, defaults absent (ADR 0061 Decisions 2.2, 3.1). `CREATE OR REPLACE VIEW` under PostgreSQL's column rules (Decision 3.2), in every document (Decision 2.4).
+      Done 2026-12-16 (PGO-04-1): every form parses and replays, with PostgreSQL's 22023, 0A000, 42P16 and 42809 messages checked natively; a `WITH CHECK OPTION` is refused at creation on a view that is not automatically updatable. `OR REPLACE` does not compare column collations. See [DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md#views-adr-0061-decisions-3-and-4-pgo-04-1).
+- [x] Temporary views outside the structure; a view that reads a temporary relation is temporary (Decision 3.3). `RECURSIVE` views stored as PostgreSQL stores them (Decision 3.4).
+      Done 2026-12-16 (PGO-04-1): temporary views are kept with the temporary tables; a write through one is `NotModelledYet` for now. A recursive view and its `WITH RECURSIVE` spelling give one model.
 - [ ] `ALTER VIEW [IF EXISTS]` every form: column defaults in the model, `OWNER TO`, `RENAME [COLUMN]`, `RENAME TO`, `SET SCHEMA`, `SET (…)`, `RESET (…)`; `DROP VIEW` with lists, `IF EXISTS`, `CASCADE`, `RESTRICT` (Decision 3.5).
 - [ ] Writes through views: the check option refused at creation where PostgreSQL refuses it, `mayAbort` kept, the checked conditions recorded for the language service; an `INSERT` through a view takes the view column's default first (Decision 4). `model/view-writes.ts` documents the order of rules, `INSTEAD OF` triggers and automatic updates; rules come at PGO-09.
 - [ ] `diff` and `generate`: view options, check options and column defaults written with `CREATE VIEW … WITH` and `ALTER VIEW`; a change PostgreSQL makes in place uses `CREATE OR REPLACE VIEW` or `ALTER VIEW`, any other a drop and create of the view and its dependents. Migration fixtures applied natively.

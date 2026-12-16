@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **58.8%**. Of 1856 forms, 1088 are covered, 10 partial and 758 missing; 2145 of 3989 probes parse.
+Coverage: **59.2%**. Of 1856 forms, 1095 are covered, 10 partial and 751 missing; 2160 of 3989 probes parse.
 
-Modelled: **56.5%**. Of 3989 probes, 2062 are modelled, 0 refused by design, 3 not modelled yet, 80 blocked by setup and 0 defects; 1844 do not parse.
+Modelled: **56.8%**. Of 3989 probes, 2077 are modelled, 0 refused by design, 3 not modelled yet, 80 blocked by setup and 0 defects; 1829 do not parse.
 
 Rejection probes: the dialect refuses 284 of 284.
 
@@ -29,7 +29,7 @@ Model defects: none.
 | [DROP TABLE](#drop-table) | 100.0% | 3 | 3 | 0 | 0 | 7 / 7 | 100.0% | 7 / 7 | 0 | 0 | 0 | 0 |
 | [CREATE INDEX](#create-index) | 100.0% | 18 | 18 | 0 | 0 | 41 / 41 | 100.0% | 41 / 41 | 0 | 0 | 0 | 0 |
 | [ALTER INDEX and DROP INDEX](#alter-index-and-drop-index) | 100.0% | 12 | 12 | 0 | 0 | 25 / 25 | 91.7% | 23 / 25 | 0 | 0 | 2 | 0 |
-| [Views](#views) | 12.0% | 18 | 2 | 1 | 15 | 5 / 47 | 12.0% | 5 / 47 | 0 | 0 | 0 | 0 |
+| [Views](#views) | 50.9% | 18 | 9 | 1 | 8 | 20 / 47 | 50.9% | 20 / 47 | 0 | 0 | 0 | 0 |
 | [Materialized views](#materialized-views) | 15.4% | 27 | 4 | 1 | 22 | 8 / 57 | 15.4% | 8 / 57 | 0 | 0 | 0 | 0 |
 | [Sequences](#sequences) | 100.0% | 28 | 28 | 0 | 0 | 61 / 61 | 96.4% | 57 / 61 | 0 | 0 | 4 | 0 |
 | [Schemas](#schemas) | 100.0% | 14 | 14 | 0 | 0 | 30 / 30 | 57.1% | 13 / 30 | 0 | 1 | 16 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 100.0% | 19 | 19 | 0 | 0 | 42 / 42 | 100.0% | 42 / 42 | 0 | 0 | 0 | 0 |
 | [SQL/JSON](#sqljson) | 100.0% | 37 | 37 | 0 | 0 | 139 / 139 | 100.0% | 139 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 100.0% | 122 | 122 | 0 | 0 | 160 / 160 | 100.0% | 160 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 58.8% | 1856 | 1088 | 10 | 758 | 2145 / 3989 | 56.5% | 2062 / 3989 | 0 | 3 | 80 | 0 |
+| **All** | 59.2% | 1856 | 1095 | 10 | 751 | 2160 / 3989 | 56.8% | 2077 / 3989 | 0 | 3 | 80 | 0 |
 
 ## CREATE TABLE
 
@@ -450,14 +450,14 @@ Model defects: none.
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
 | [CREATE VIEW](https://www.postgresql.org/docs/18/sql-createview.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [CREATE OR REPLACE VIEW](https://www.postgresql.org/docs/18/sql-createview.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE { TEMP \| TEMPORARY } VIEW](https://www.postgresql.org/docs/18/sql-createview.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [CREATE RECURSIVE VIEW](https://www.postgresql.org/docs/18/sql-createview.html) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [CREATE OR REPLACE VIEW](https://www.postgresql.org/docs/18/sql-createview.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE { TEMP \| TEMPORARY } VIEW](https://www.postgresql.org/docs/18/sql-createview.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [CREATE RECURSIVE VIEW](https://www.postgresql.org/docs/18/sql-createview.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [CREATE VIEW … ( column_name [, ...] )](https://www.postgresql.org/docs/18/sql-createview.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [CREATE VIEW … WITH ( check_option )](https://www.postgresql.org/docs/18/sql-createview.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE VIEW … WITH ( security_barrier )](https://www.postgresql.org/docs/18/sql-createview.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE VIEW … WITH ( security_invoker )](https://www.postgresql.org/docs/18/sql-createview.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE VIEW … WITH [ CASCADED \| LOCAL ] CHECK OPTION](https://www.postgresql.org/docs/18/sql-createview.html) | missing | 0 / 3 | not modelled | 0 / 3 |
+| [CREATE VIEW … WITH ( check_option )](https://www.postgresql.org/docs/18/sql-createview.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE VIEW … WITH ( security_barrier )](https://www.postgresql.org/docs/18/sql-createview.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE VIEW … WITH ( security_invoker )](https://www.postgresql.org/docs/18/sql-createview.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE VIEW … WITH [ CASCADED \| LOCAL ] CHECK OPTION](https://www.postgresql.org/docs/18/sql-createview.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [ALTER VIEW … ALTER [ COLUMN ] … SET DEFAULT](https://www.postgresql.org/docs/18/sql-alterview.html) | missing | 0 / 3 | not modelled | 0 / 3 |
 | [ALTER VIEW … ALTER [ COLUMN ] … DROP DEFAULT](https://www.postgresql.org/docs/18/sql-alterview.html) | missing | 0 / 3 | not modelled | 0 / 3 |
 | [ALTER VIEW … OWNER TO](https://www.postgresql.org/docs/18/sql-alterview.html) | missing | 0 / 4 | not modelled | 0 / 4 |
@@ -470,21 +470,6 @@ Model defects: none.
 
 <details><summary>Probes not parsed yet</summary>
 
-- CREATE OR REPLACE VIEW: `CREATE OR REPLACE VIEW rel_v AS SELECT 2 AS a`
-- CREATE { TEMP \| TEMPORARY } VIEW: `CREATE TEMP VIEW rel_v AS SELECT 1 AS a`
-- CREATE { TEMP \| TEMPORARY } VIEW: `CREATE TEMPORARY VIEW rel_v AS SELECT 1 AS a`
-- CREATE { TEMP \| TEMPORARY } VIEW: `CREATE OR REPLACE TEMP VIEW rel_v AS SELECT 1 AS a`
-- CREATE RECURSIVE VIEW: `CREATE RECURSIVE VIEW rel_v (a) AS SELECT 1`
-- CREATE RECURSIVE VIEW: `CREATE OR REPLACE TEMP RECURSIVE VIEW rel_v (a) AS SELECT 1`
-- CREATE VIEW … WITH ( check_option ): `CREATE VIEW rel_v WITH (check_option = local) AS SELECT a FROM rel_t`
-- CREATE VIEW … WITH ( check_option ): `CREATE VIEW rel_v WITH (check_option = cascaded) AS SELECT a FROM rel_t`
-- CREATE VIEW … WITH ( security_barrier ): `CREATE VIEW rel_v WITH (security_barrier) AS SELECT 1 AS a`
-- CREATE VIEW … WITH ( security_barrier ): `CREATE VIEW rel_v WITH (security_barrier = true) AS SELECT 1 AS a`
-- CREATE VIEW … WITH ( security_invoker ): `CREATE VIEW rel_v WITH (security_invoker = true) AS SELECT 1 AS a`
-- CREATE VIEW … WITH ( security_invoker ): `CREATE VIEW rel_v WITH (security_invoker, security_barrier = false) AS SELECT 1 AS a`
-- CREATE VIEW … WITH [ CASCADED \| LOCAL ] CHECK OPTION: `CREATE VIEW rel_v AS SELECT a FROM rel_t WITH CHECK OPTION`
-- CREATE VIEW … WITH [ CASCADED \| LOCAL ] CHECK OPTION: `CREATE VIEW rel_v AS SELECT a FROM rel_t WITH CASCADED CHECK OPTION`
-- CREATE VIEW … WITH [ CASCADED \| LOCAL ] CHECK OPTION: `CREATE VIEW rel_v AS SELECT a FROM rel_t WITH LOCAL CHECK OPTION`
 - ALTER VIEW … ALTER [ COLUMN ] … SET DEFAULT: `ALTER VIEW rel_v ALTER COLUMN a SET DEFAULT 0`
 - ALTER VIEW … ALTER [ COLUMN ] … SET DEFAULT: `ALTER VIEW rel_v ALTER a SET DEFAULT 0`
 - ALTER VIEW … ALTER [ COLUMN ] … SET DEFAULT: `ALTER VIEW IF EXISTS rel_v ALTER COLUMN a SET DEFAULT 1`

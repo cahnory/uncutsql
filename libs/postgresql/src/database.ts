@@ -113,6 +113,7 @@ import type {
 import type { DropTable } from "./codecs/drop-table.ts";
 import type { Expression } from "./codecs/expression/types.ts";
 import type { Merge } from "./codecs/merge.ts";
+import { resultCount } from "./codecs/query/result-count.ts";
 import { isCteWrite } from "./codecs/query/types.ts";
 import type { Query, WithClause } from "./codecs/query/types.ts";
 import type { Statement } from "./codecs/schema.ts";
@@ -496,13 +497,19 @@ import {
   typeCollisions,
 } from "./model/types.ts";
 import type { TypeAttribute } from "./model/types.ts";
+import { checkOptionRefusal } from "./model/view-writes.ts";
 import {
   isMaterialized,
   queryRelations,
+  replaceViewRefusal,
   resolveQuery,
+  storedView,
   viewModel,
+  viewOptionKeys,
+  viewOptionsOf,
   viewSyntax,
 } from "./model/views.ts";
+import type { ViewColumn } from "./model/views.ts";
 
 type Side = DiffDiagnostic["side"];
 
@@ -3971,29 +3978,42 @@ const replayWalk = (
         );
       }
     };
-    const createView = (statement: CreateView) => {
-      const identity = relationIdentity(statement.schema, statement.name);
-      const label = `view ${identity.schema}.${identity.name}`;
-      tooLong(identity, label, [statement.schema, statement.name, ...(statement.columns ?? [])]);
-      if (!namespaces.has(identity.schema!)) {
+    const createView = (written: CreateView) => {
+      const statement = storedView(written);
+      const plainIdentity = relationIdentity(statement.schema, statement.name);
+      const label = `view ${plainIdentity.schema}.${plainIdentity.name}`;
+      tooLong(plainIdentity, label, [statement.schema, statement.name, ...(written.columns ?? [])]);
+      const explicit = written.temporary === true || statement.schema === temporarySchema;
+      if (!explicit && !namespaces.has(plainIdentity.schema!)) {
         report(
-          identity,
+          plainIdentity,
           "UndeclaredNamespace",
           missingSchema(
             statement.schema,
-            identity.schema,
-            `View ${identity.schema}.${identity.name}`,
+            plainIdentity.schema,
+            `View ${plainIdentity.schema}.${plainIdentity.name}`,
           ),
         );
       }
-      const key = tableKey(identity);
       const reported = diagnostics.length;
-      const query = calls(identity, "view", label, statement.query);
+      const query = calls(plainIdentity, "view", label, statement.query);
       // The columns are typed as `CREATE TABLE … AS` types them (ADR 0057 Decision 2.4).
-      const verb = `CREATE ${statement.materialized === true ? "MATERIALIZED VIEW" : "VIEW"} ${identity.schema}.${identity.name}`;
+      const verb = `CREATE ${statement.materialized === true ? "MATERIALIZED VIEW" : "VIEW"} ${plainIdentity.schema}.${plainIdentity.name}`;
+      if (
+        written.recursive === true &&
+        written.columns !== undefined &&
+        written.columns.length > (resultCount(written.query) ?? written.columns.length)
+      ) {
+        report(
+          plainIdentity,
+          "IncompatibleChange",
+          `${verb}: WITH query "${written.name}" has ${resultCount(written.query)} columns available but ${written.columns.length} columns specified`,
+        );
+        return;
+      }
       const analysis = analysed(query);
       for (const found of analysis.problems) {
-        report(identity, found.code, `${verb} ${found.message}`);
+        report(plainIdentity, found.code, `${verb} ${found.message}`);
       }
       if (analysis.problems.length > 0) {
         return;
@@ -4015,10 +4035,20 @@ const replayWalk = (
           );
         });
       const known = readsKnown(queryRelations(resolveQuery(query)), new Set());
+      const qualifiedQuery = qualified(query, temporaries);
+      // A view that reads a temporary relation is temporary (ADR 0061 Decision 3.3).
+      const temporary =
+        explicit ||
+        queryRelations(resolveQuery(qualifiedQuery)).some(
+          (relation) => relation.schema === temporarySchema,
+        );
+      const identity: TableIdentity = temporary
+        ? { name: statement.name, schema: temporarySchema }
+        : plainIdentity;
       // What the statement already refuses is reported once, not again as an untyped column.
       const refusals = resolveDataStatement(structure, temporaries, {
         _tag: "QueryStatement",
-        query: qualified(query, temporaries),
+        query: qualifiedQuery,
       }).refusals;
       const untyped =
         known && diagnostics.length === reported && refusals.length === 0
@@ -4027,22 +4057,122 @@ const replayWalk = (
       if (untyped >= 0) {
         const name = analysis.columns![untyped]!.name;
         report(
-          identity,
+          plainIdentity,
           NotModelledYet,
           `${verb} column ${name} has a type UncutSQL cannot infer (add a cast, such as ${name}::text); this is not supported yet`,
           listed[untyped] ?? name,
         );
         return;
       }
-      const view = viewModel({ ...statement, query }, identity);
+      if (temporary && statement.materialized === true) {
+        report(
+          plainIdentity,
+          "IncompatibleChange",
+          `${verb}: materialized views must not use temporary tables or views`,
+        );
+        return;
+      }
+      if (temporary && statement.schema !== undefined && statement.schema !== temporarySchema) {
+        report(
+          plainIdentity,
+          "IncompatibleChange",
+          `${verb}: cannot create temporary relation in non-temporary schema`,
+        );
+        return;
+      }
+      const parameters = viewOptionsOf(statement);
+      if ("refusal" in parameters) {
+        report(plainIdentity, "IncompatibleChange", `${verb}: ${parameters.refusal}`);
+        return;
+      }
+      if (parameters.checkOption !== undefined) {
+        const detail = checkOptionRefusal(
+          structure,
+          columnsOf(structure),
+          (schema, name) => (schema === temporarySchema ? temporaries.get(name)?.table : undefined),
+          statement.columns,
+          resolveQuery(qualifiedQuery),
+        );
+        if (detail !== undefined) {
+          report(
+            plainIdentity,
+            "IncompatibleChange",
+            `${verb}: WITH CHECK OPTION is supported only on automatically updatable views (${detail})`,
+          );
+          return;
+        }
+      }
+      const view = viewModel({ ...statement, query }, identity, parameters);
+      const named: readonly ViewColumn[] | undefined = analysis.columns?.map((item, at) => ({
+        name: listed[at] ?? item.name,
+        type: item.type,
+      }));
+      const key = tableKey(identity);
+      const previousTemporary = temporary ? temporaries.get(identity.name) : undefined;
+      const previousView = temporary ? undefined : views.get(key);
+      const exists = temporary ? previousTemporary !== undefined : taken(key);
+      const replaced = temporary
+        ? previousTemporary?.view === true
+          ? previousTemporary
+          : undefined
+        : previousView !== undefined && !isMaterialized(previousView)
+          ? previousView
+          : undefined;
+      if (exists && written.orReplace === true) {
+        const name = `${plainIdentity.schema}.${plainIdentity.name}`;
+        if (replaced === undefined) {
+          report(
+            plainIdentity,
+            "WrongObjectKind",
+            `CREATE OR REPLACE VIEW ${name}: "${identity.name}" is not a view`,
+          );
+          return;
+        }
+        const before: readonly ViewColumn[] =
+          "table" in replaced
+            ? replaced.table.columns.map((item) => ({
+                name: item.name,
+                type: item.dataType as DataType,
+              }))
+            : (analysed(replaced.query as unknown as Query).columns ?? []).map((item, at) => ({
+                name: replaced.columns?.[at] ?? item.name,
+                type: item.type,
+              }));
+        const refusal = named === undefined ? undefined : replaceViewRefusal(before, named);
+        if (refusal !== undefined) {
+          report(plainIdentity, "IncompatibleChange", `CREATE OR REPLACE VIEW ${name}: ${refusal}`);
+          return;
+        }
+        scan(identity, "a view", statement);
+        queryRelations(view.query).forEach((relation) => uses.relation(relation));
+        if ("table" in replaced) {
+          temporaries.set(identity.name, temporaryViewEntry(identity, named));
+        } else {
+          // The options other than the replaced ones, the owner among them, stay.
+          const options = {
+            ...Object.fromEntries(
+              Object.entries(replaced.options ?? {}).filter(([at]) => !viewOptionKeys.has(at)),
+            ),
+            ...view.options,
+          };
+          views.set(key, {
+            ...view,
+            ...(replaced.columnComments === undefined
+              ? {}
+              : { columnComments: replaced.columnComments }),
+            ...(replaced.comment === undefined ? {} : { comment: replaced.comment }),
+            ...(Object.keys(options).length === 0 ? {} : { options }),
+          });
+        }
+        return;
+      }
       scan(identity, "a view", statement);
       queryRelations(view.query).forEach((relation) => uses.relation(relation));
-      if (taken(key)) {
-        const existing = views.get(key);
+      if (exists) {
         if (
           statement.ifNotExists !== true ||
-          existing === undefined ||
-          !sameDeclaration(existing, view)
+          previousView === undefined ||
+          !sameDeclaration(previousView, view)
         ) {
           // IF NOT EXISTS has no model meaning: a different definition would be silently skipped.
           report(
@@ -4055,8 +4185,31 @@ const replayWalk = (
         }
         return;
       }
-      views.set(key, view);
+      if (temporary) {
+        temporaries.set(identity.name, temporaryViewEntry(identity, named));
+      } else {
+        views.set(key, view);
+      }
     };
+    /** A temporary view as the `pg_temp` name space holds it: its output columns, typed. */
+    const temporaryViewEntry = (
+      identity: TableIdentity,
+      columns: readonly ViewColumn[] | undefined,
+    ): TemporaryTable => ({
+      table: {
+        columns: (columns ?? []).map(({ name, type }) => ({
+          constraints: [],
+          dataType: type as DataType,
+          key: name,
+          name,
+        })),
+        constraints: [],
+        identity,
+        name: identity.name,
+        options: {},
+      },
+      view: true,
+    });
     // The missing objects that a failed statement names: nothing more is reported on them
     // (ADR 0036 Decision 3).
     const failed = new Set<string>(from?.failed);

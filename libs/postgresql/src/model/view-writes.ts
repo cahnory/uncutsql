@@ -150,7 +150,7 @@ const plainColumns = (columns: readonly SelectColumn[]): readonly ResultColumn[]
 
 /** The result columns of an updatable view over `from`, whose relation has `table` if a table. */
 const outputsOf = (
-  view: DatabaseView,
+  view: Pick<DatabaseView, "columns">,
   columns: readonly ResultColumn[],
   from: TableReference,
   names: readonly string[],
@@ -326,6 +326,52 @@ export const viewPath = (
     merge,
   );
   return next._tag === "Table" ? { ...next, levels: [level, ...next.levels] } : next;
+};
+
+/**
+ * Why `WITH CHECK OPTION` is refused on a view over `query`, in PostgreSQL's words (0A000, the
+ * hint of `view_query_is_auto_updatable` with `check_cols`): the query is not automatically
+ * updatable, or no output is a column of its relation. `undefined` when it is, or when the relation
+ * is not known yet. `temporary` reads the temporary table a name holds.
+ */
+export const checkOptionRefusal = (
+  state: Structure,
+  columnsOf: (schema: string, name: string) => readonly string[] | undefined,
+  temporary: (schema: string, name: string) => DatabaseTable | undefined,
+  columns: readonly string[] | undefined,
+  query: Query,
+): string | undefined => {
+  const detail = notUpdatable(state, query);
+  if (detail !== undefined) {
+    return detail;
+  }
+  const core = selectBody(query)!;
+  const from = core.from as TableReference;
+  const { base, table: known } = baseOf(state, from);
+  const table = known ?? temporary(base.schema!, base.name);
+  const below = table === undefined ? state.views.get(tableKey(base)) : undefined;
+  if (below !== undefined && isMaterialized(below)) {
+    return single;
+  }
+  const names =
+    table === undefined
+      ? below === undefined
+        ? undefined
+        : viewNames(state, columnsOf, base)
+      : table.columns.map((column) => column.name);
+  if (names === undefined) {
+    return undefined;
+  }
+  const outputs = outputsOf(
+    columns === undefined ? {} : { columns },
+    plainColumns(core.columns),
+    from,
+    renamed(names, from.columnAliases),
+    table,
+  );
+  return outputs.some((output) => output.at !== undefined)
+    ? undefined
+    : "Views that have no updatable columns are not automatically updatable.";
 };
 
 /**

@@ -4,9 +4,14 @@ import { EncodeError } from "@uncutsql/codec";
 import type { DatabaseView, SchemaValue, TableIdentity } from "@uncutsql/core";
 import { compareCodePoints, isRecord } from "@uncutsql/core/utils";
 
+import type { StorageParameter } from "../codecs/create-table/types.ts";
 import type { CreateView } from "../codecs/create-view.ts";
 import type { Query } from "../codecs/query/types.ts";
+import { dataTypeLabel } from "./data-type.ts";
+import type { DataType } from "./data-type.ts";
 import { defaultNamespace } from "./identity.ts";
+import { viewParameters } from "./storage-parameters.ts";
+import type { ViewParameters } from "./storage-parameters.ts";
 
 /*
  * Views of ADR 0003 Decision 5. `query` is the semantic value of the query AST, which holds no
@@ -110,14 +115,126 @@ export const queryRelations = (
  */
 export const materializedOption = "postgresql:materialized";
 
+/** The view options of ADR 0061 Decision 3.1; a default is absent. */
+const checkOptionKey = "postgresql:checkOption";
+const securityBarrierKey = "postgresql:securityBarrier";
+const securityInvokerKey = "postgresql:securityInvoker";
+
+/**
+ * The statement as PostgreSQL stores it: `CREATE RECURSIVE VIEW v (columns) AS q` is
+ * `CREATE VIEW v AS WITH RECURSIVE v (columns) AS (q) SELECT columns FROM v` (Decision 3.4).
+ */
+export const storedView = (statement: CreateView): CreateView => {
+  if (statement.recursive !== true) {
+    return statement;
+  }
+  const { columns = [], recursive: _recursive, ...rest } = statement;
+  return {
+    ...rest,
+    query: {
+      _tag: "Query",
+      body: {
+        _tag: "SelectCore",
+        columns: columns.map((column) => ({
+          _tag: "ExpressionColumn" as const,
+          expression: { _tag: "ColumnReference" as const, column },
+        })),
+        distinct: false,
+        from: { _tag: "TableReference", table: statement.name },
+      },
+      recursive: true,
+      with: [
+        {
+          _tag: "CommonTableExpression",
+          columns,
+          name: statement.name,
+          query: statement.query,
+        },
+      ],
+    },
+  } as CreateView;
+};
+
+/**
+ * The options of a plain view: the `WITH (…)` list, then a `WITH … CHECK OPTION` as PostgreSQL
+ * appends it, checked as PostgreSQL checks them; the refusal when one is wrong.
+ */
+export const viewOptionsOf = (
+  statement: CreateView,
+): ViewParameters | { readonly refusal: string } => {
+  const check: readonly StorageParameter[] =
+    statement.checkOption === undefined
+      ? []
+      : [
+          {
+            name: "check_option",
+            value: { _tag: "Word", value: statement.checkOption.toLowerCase() },
+          },
+        ];
+  return viewParameters([...(statement.options ?? []), ...check]);
+};
+
 /** The model of a `CREATE VIEW` statement with its resolved identity. */
-export const viewModel = (statement: CreateView, identity: TableIdentity): DatabaseView => ({
-  ...(statement.columns === undefined ? {} : { columns: statement.columns }),
-  identity,
-  name: identity.name,
-  ...(statement.materialized === true ? { options: { [materializedOption]: true } } : {}),
-  query: resolveQuery(statement.query) as unknown as SchemaValue,
-});
+export const viewModel = (
+  statement: CreateView,
+  identity: TableIdentity,
+  parameters: ViewParameters = {},
+): DatabaseView => {
+  const options = {
+    ...(parameters.checkOption === undefined ? {} : { [checkOptionKey]: parameters.checkOption }),
+    ...(statement.materialized === true ? { [materializedOption]: true } : {}),
+    ...(parameters.securityBarrier === undefined ? {} : { [securityBarrierKey]: true }),
+    ...(parameters.securityInvoker === undefined ? {} : { [securityInvokerKey]: true }),
+  };
+  return {
+    ...(statement.columns === undefined ? {} : { columns: statement.columns }),
+    identity,
+    name: identity.name,
+    ...(Object.keys(options).length === 0 ? {} : { options }),
+    query: resolveQuery(statement.query) as unknown as SchemaValue,
+  };
+};
+
+/** The options that `CREATE OR REPLACE VIEW` replaces; the others, such as the owner, stay. */
+export const viewOptionKeys: ReadonlySet<string> = new Set([
+  checkOptionKey,
+  securityBarrierKey,
+  securityInvokerKey,
+]);
+
+/** One output column of a view, with its type when typed. */
+export interface ViewColumn {
+  readonly name: string;
+  readonly type: DataType | "untyped";
+}
+
+/**
+ * Why `CREATE OR REPLACE VIEW` cannot replace a view with columns `previous` by one with `next`
+ * (`checkViewColumns`, 42P16): the new query keeps the old columns, in order, with the same names
+ * and types, and may add columns at the end.
+ */
+export const replaceViewRefusal = (
+  previous: readonly ViewColumn[],
+  next: readonly ViewColumn[],
+): string | undefined => {
+  if (previous.length > next.length) {
+    return "cannot drop columns from view";
+  }
+  for (const [at, old] of previous.entries()) {
+    const now = next[at]!;
+    if (old.name !== now.name) {
+      return `cannot change name of view column "${old.name}" to "${now.name}"`;
+    }
+    if (
+      old.type !== "untyped" &&
+      now.type !== "untyped" &&
+      dataTypeLabel(old.type) !== dataTypeLabel(now.type)
+    ) {
+      return `cannot change data type of view column "${old.name}" from ${dataTypeLabel(old.type)} to ${dataTypeLabel(now.type)}`;
+    }
+  }
+  return undefined;
+};
 
 /** Whether a view of a model is materialized. */
 export const isMaterialized = (view: DatabaseView): boolean =>
@@ -161,21 +278,45 @@ export const viewSyntax = (
     const label = `View ${identity.schema}.${view.name}`;
     const options: unknown = view.options;
     let materialized = false;
+    const written: StorageParameter[] = [];
     if (options !== undefined) {
       if (!isRecord(options)) {
         return yield* refuse(`${label} has malformed options`);
       }
       for (const option of Object.keys(options).sort(compareCodePoints)) {
-        if (option !== materializedOption) {
+        const value = options[option];
+        if (option === checkOptionKey) {
+          if (value !== "local" && value !== "cascaded") {
+            return yield* refuse(
+              `${label} has option ${option} set to ${JSON.stringify(value)}; it is "local" or "cascaded", and absent without a check option`,
+            );
+          }
+          written.push({ name: "check_option", value: { _tag: "Word", value } });
+        } else if (option === securityBarrierKey || option === securityInvokerKey) {
+          if (value !== true) {
+            return yield* refuse(
+              `${label} has option ${option} set to ${JSON.stringify(value)}; it is true, and absent when off`,
+            );
+          }
+          written.push({
+            name: option === securityBarrierKey ? "security_barrier" : "security_invoker",
+            value: { _tag: "Word", value: "true" },
+          });
+        } else if (option !== materializedOption) {
           // Invariant 2: an option PostgreSQL cannot write is refused, never dropped.
           return yield* refuse(`${label} has option ${option}, which PostgreSQL cannot write`);
-        }
-        if (options[option] !== true) {
+        } else if (value !== true) {
           return yield* refuse(
-            `${label} has option ${option} set to ${JSON.stringify(options[option])}; a materialized view has true, and a plain view omits it`,
+            `${label} has option ${option} set to ${JSON.stringify(value)}; a materialized view has true, and a plain view omits it`,
           );
+        } else {
+          materialized = true;
         }
-        materialized = true;
+      }
+      if (materialized && written.length > 0) {
+        return yield* refuse(
+          `${label} is materialized and has view options PostgreSQL cannot write`,
+        );
       }
     }
     if (!declared.has(identity.schema)) {
@@ -204,6 +345,7 @@ export const viewSyntax = (
       ...(view.columns === undefined ? {} : { columns: view.columns }),
       ...(materialized ? { materialized: true as const } : {}),
       name: view.name,
+      ...(written.length === 0 ? {} : { options: written }),
       query: view.query as unknown as Query,
       schema: identity.schema,
     };

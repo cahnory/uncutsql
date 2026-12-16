@@ -14,6 +14,8 @@ import {
   rejectForms,
   take,
 } from "./create-table/clauses.ts";
+import { storageClauseCodecs } from "./create-table/storage-clauses.ts";
+import type { StorageParameter } from "./create-table/types.ts";
 import { rejectAt } from "./expression/members.ts";
 import { keyword } from "./lexical.ts";
 import type { PostgresNames } from "./lexical.ts";
@@ -21,22 +23,33 @@ import { resultCount } from "./query/result-count.ts";
 import type { Query } from "./query/types.ts";
 
 /**
- * `CREATE VIEW [schema.]name [(column [, …])] AS query`, or `CREATE MATERIALIZED VIEW [IF NOT
+ * `CREATE [OR REPLACE] [TEMP | TEMPORARY] [RECURSIVE] VIEW [schema.]name [(column [, …])] [WITH
+ * (option [, …])] AS query [WITH [CASCADED | LOCAL] CHECK OPTION]`, or `CREATE MATERIALIZED VIEW [IF NOT
  * EXISTS] [schema.]name [(column [, …])] AS query [WITH [NO] DATA]` (ADR 0020 Decision 6).
  * Optional fields are omitted when absent, never `undefined`, so the AST survives a JSON round
  * trip unchanged.
  */
 export interface CreateView {
   readonly _tag: "CreateView";
-  /** At least one name when present. */
+  /** `WITH [CASCADED | LOCAL] CHECK OPTION`, written; the bare form is `CASCADED`. */
+  readonly checkOption?: "CASCADED" | "LOCAL";
+  /** At least one name when present; always with `recursive`. */
   readonly columns?: readonly string[];
   /** `IF NOT EXISTS`, written; materialized views only. No model meaning. */
   readonly ifNotExists?: true;
   /** `MATERIALIZED`, written. */
   readonly materialized?: true;
   readonly name: string;
+  /** `WITH (name [= value], …)`, as written; plain views only. */
+  readonly options?: readonly StorageParameter[];
+  /** `OR REPLACE`, written; plain views only. */
+  readonly orReplace?: true;
   readonly query: Query;
+  /** `RECURSIVE`, written; plain views only, and then `columns` is present. */
+  readonly recursive?: true;
   readonly schema?: string;
+  /** `TEMP` or `TEMPORARY`, with or without `GLOBAL` or `LOCAL`; plain views only. */
+  readonly temporary?: true;
   /**
    * `WITH DATA` (true) or `WITH NO DATA` (false), as written; materialized views only. No model
    * meaning: population is data state that `REFRESH` changes.
@@ -52,28 +65,23 @@ export interface CreateViewRules {
 
 const words = {
   as: keyword("AS"),
+  bareCheck: phrase("WITH CHECK OPTION"),
+  cascadedCheck: phrase("WITH CASCADED CHECK OPTION"),
   create: keyword("CREATE"),
+  global: keyword("GLOBAL"),
   ifNotExists: phrase("IF NOT EXISTS"),
+  local: keyword("LOCAL"),
+  localCheck: phrase("WITH LOCAL CHECK OPTION"),
   materialized: keyword("MATERIALIZED"),
+  orReplace: phrase("OR REPLACE"),
+  recursive: keyword("RECURSIVE"),
+  temp: keyword("TEMP"),
+  temporary: keyword("TEMPORARY"),
   view: keyword("VIEW"),
   withData: phrase("WITH DATA"),
   withNoData: phrase("WITH NO DATA"),
+  withOptions: keyword("WITH"),
 };
-
-/** Forms between CREATE and VIEW, outside the subset. */
-const rejectedModifiers: readonly (readonly [Codec<void>, string])[] = [
-  [phrase("OR REPLACE"), "OR REPLACE"],
-  [keyword("TEMPORARY"), "TEMPORARY"],
-  [keyword("TEMP"), "TEMPORARY"],
-  [keyword("LOCAL"), "TEMPORARY"],
-  [keyword("GLOBAL"), "TEMPORARY"],
-  [keyword("RECURSIVE"), "RECURSIVE"],
-];
-
-/** View options between the column list and AS, outside the subset. */
-const rejectedOptions: readonly (readonly [Codec<void>, string])[] = [
-  [keyword("WITH"), "WITH (…) view options"],
-];
 
 /** Materialized view clauses between the column list and AS, outside the subset. */
 const rejectedMaterializedOptions: readonly (readonly [Codec<void>, string])[] = [
@@ -82,12 +90,7 @@ const rejectedMaterializedOptions: readonly (readonly [Codec<void>, string])[] =
   [keyword("TABLESPACE"), "TABLESPACE"],
 ];
 
-/** Clauses after the query, outside the subset. */
-const rejectedTails: readonly (readonly [Codec<void>, string])[] = [
-  [keyword("WITH"), "WITH [CASCADED | LOCAL] CHECK OPTION"],
-];
-
-/** The modifiers the statement dispatch skips before `VIEW`; this codec rejects each of them. */
+/** The modifiers the statement dispatch skips before `VIEW`; this codec reads each of them. */
 export const createViewModifiers: readonly string[] = Object.freeze([
   "global",
   "local",
@@ -109,13 +112,15 @@ const columnCountError = (columns: readonly string[], query: Query): string | un
 
 /**
  * Builds `CREATE [MATERIALIZED] VIEW [schema.]name [(column [, …])] AS query` over the grammar's
- * names and query; a materialized view also reads `IF NOT EXISTS` and `WITH [NO] DATA`. The forms
- * of ADR 0003 Decision 3's Out list for views, and a materialized view's `USING`, storage
- * parameters and `TABLESPACE`, are rejected with committed errors. A
+ * names and query; a plain view also reads `OR REPLACE`, `TEMP`, `RECURSIVE`, `WITH (…)` and the
+ * check option, a materialized view `IF NOT EXISTS` and `WITH [NO] DATA`. A materialized view's
+ * `USING`, storage parameters and `TABLESPACE` are rejected with committed errors. `RECURSIVE`
+ * needs a column list, as in PostgreSQL. A
  * column list longer than the query's result columns is a committed error too, as in PostgreSQL.
  */
 export const createViewRule = ({ names, query }: CreateViewRules): Codec<CreateView> => {
   const columns = columnList(names);
+  const storage = storageClauseCodecs(names);
   return located(
     "CreateView",
     make<CreateView>({
@@ -125,16 +130,34 @@ export const createViewRule = ({ names, query }: CreateViewRules): Codec<CreateV
           if ((yield* take(state, words.create)) === undefined) {
             return yield* Effect.fail(parseError(cursor, "CREATE VIEW"));
           }
-          yield* rejectForms(state, rejectedModifiers);
-          const materialized = (yield* take(state, words.materialized)) !== undefined;
+          const orReplace = (yield* take(state, words.orReplace)) !== undefined;
+          const scoped =
+            (yield* take(state, words.global)) !== undefined ||
+            (yield* take(state, words.local)) !== undefined;
+          const temporary =
+            (yield* take(state, words.temporary)) !== undefined ||
+            (yield* take(state, words.temp)) !== undefined;
+          if (scoped && !temporary) {
+            return yield* Effect.fail(parseError(cursor, "CREATE VIEW"));
+          }
+          const recursive = (yield* take(state, words.recursive)) !== undefined;
+          const modified = orReplace || scoped || temporary || recursive;
+          const materialized = !modified && (yield* take(state, words.materialized)) !== undefined;
           if ((yield* take(state, words.view)) === undefined) {
             return yield* Effect.fail(parseError(cursor, "CREATE VIEW"));
           }
           const ifNotExists = materialized && (yield* take(state, words.ifNotExists)) !== undefined;
           const target = yield* decodeQualifiedName(names, state);
           const listStart = state.cursor;
-          const list = (yield* take(state, columns))?.value;
-          yield* rejectForms(state, materialized ? rejectedMaterializedOptions : rejectedOptions);
+          const list = recursive
+            ? yield* need(state, columns)
+            : (yield* take(state, columns))?.value;
+          let options: readonly StorageParameter[] | undefined;
+          if (materialized) {
+            yield* rejectForms(state, rejectedMaterializedOptions);
+          } else if ((yield* take(state, words.withOptions)) !== undefined) {
+            options = yield* storage.readParameters(state);
+          }
           yield* need(state, words.as);
           const body = yield* need(state, query);
           let withData: boolean | undefined;
@@ -145,19 +168,32 @@ export const createViewRule = ({ names, query }: CreateViewRules): Codec<CreateV
               withData = true;
             }
           }
-          yield* rejectForms(state, rejectedTails);
-          const tooLong = list === undefined ? undefined : columnCountError(list, body);
+          const checkOption = materialized
+            ? undefined
+            : (yield* take(state, words.cascadedCheck)) !== undefined ||
+                (yield* take(state, words.bareCheck)) !== undefined
+              ? ("CASCADED" as const)
+              : (yield* take(state, words.localCheck)) !== undefined
+                ? ("LOCAL" as const)
+                : undefined;
+          const tooLong =
+            list === undefined || recursive ? undefined : columnCountError(list, body);
           if (tooLong !== undefined) {
             return yield* rejectAt(listStart, tooLong);
           }
           return finish(state, {
             _tag: "CreateView" as const,
+            ...(checkOption === undefined ? {} : { checkOption }),
             ...(list === undefined ? {} : { columns: list }),
             ...(ifNotExists ? { ifNotExists: true as const } : {}),
             ...(materialized ? { materialized: true as const } : {}),
             name: target.name,
+            ...(options === undefined ? {} : { options }),
+            ...(orReplace ? { orReplace: true as const } : {}),
             query: body,
+            ...(recursive ? { recursive: true as const } : {}),
             ...(target.schema === undefined ? {} : { schema: target.schema }),
+            ...(temporary ? { temporary: true as const } : {}),
             ...(withData === undefined ? {} : { withData }),
           });
         }),
@@ -174,6 +210,7 @@ export const createViewRule = ({ names, query }: CreateViewRules): Codec<CreateV
           );
           const tooLong =
             value.columns === undefined ||
+            value.recursive === true ||
             !Array.isArray(value.columns) ||
             typeof value.query !== "object" ||
             value.query === null
@@ -186,6 +223,25 @@ export const createViewRule = ({ names, query }: CreateViewRules): Codec<CreateV
           if (value.materialized !== undefined && !materialized) {
             return yield* encodeError("A view's materialized flag is true when present");
           }
+          const flags = [value.orReplace, value.temporary, value.recursive];
+          if (
+            flags.some((flag) => flag !== undefined && (flag !== true || materialized)) ||
+            ((value.options !== undefined || value.checkOption !== undefined) && materialized)
+          ) {
+            return yield* encodeError(
+              "OR REPLACE, TEMPORARY, RECURSIVE, WITH (…) and a check option belong to plain views only",
+            );
+          }
+          if (value.recursive === true && value.columns === undefined) {
+            return yield* encodeError("A recursive view needs a column list");
+          }
+          if (
+            value.checkOption !== undefined &&
+            value.checkOption !== "CASCADED" &&
+            value.checkOption !== "LOCAL"
+          ) {
+            return yield* encodeError("A view's check option is CASCADED or LOCAL");
+          }
           if (
             (value.ifNotExists !== undefined && (value.ifNotExists !== true || !materialized)) ||
             (value.withData !== undefined && (typeof value.withData !== "boolean" || !materialized))
@@ -196,11 +252,17 @@ export const createViewRule = ({ names, query }: CreateViewRules): Codec<CreateV
           }
           const list =
             value.columns === undefined ? "" : ` ${yield* columns.encode(value.columns)}`;
-          const kind = materialized ? "MATERIALIZED VIEW" : "VIEW";
+          const kind = `${value.orReplace === true ? "OR REPLACE " : ""}${value.temporary === true ? "TEMPORARY " : ""}${value.recursive === true ? "RECURSIVE " : ""}${materialized ? "MATERIALIZED VIEW" : "VIEW"}`;
+          const options =
+            value.options === undefined
+              ? ""
+              : ` WITH ${yield* storage.encodeParameters(value.options)}`;
+          const check =
+            value.checkOption === undefined ? "" : ` WITH ${value.checkOption} CHECK OPTION`;
           const guard = value.ifNotExists === true ? "IF NOT EXISTS " : "";
           const data =
             value.withData === undefined ? "" : value.withData ? " WITH DATA" : " WITH NO DATA";
-          return `CREATE ${kind} ${guard}${target}${list} AS ${yield* query.encode(value.query)}${data}`;
+          return `CREATE ${kind} ${guard}${target}${list}${options} AS ${yield* query.encode(value.query)}${data}${check}`;
         }),
     }),
   );

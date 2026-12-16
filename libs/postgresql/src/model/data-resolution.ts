@@ -390,12 +390,25 @@ export const resolveDataStatement = (
     verb: (identity: TableIdentity) => string,
     writable = false,
   ): Target => {
-    const temporary = temporaryOf(temporaries, named.schema, named.name)?.table;
+    const found = temporaryOf(temporaries, named.schema, named.name);
+    const temporary = found?.table;
     const identity =
       temporary === undefined
         ? relationIdentity(named.schema, named.name)
         : { name: named.name, schema: temporarySchema };
     const key = tableKey(identity);
+    if (found?.view === true && writable) {
+      // A temporary view is outside the structure: its write path is not modelled yet.
+      refusals.push({
+        identity,
+        refusal: {
+          code: NotModelledYet,
+          reason: "writes through a temporary view are not supported yet",
+        },
+        verb: verb(identity),
+      });
+      return { identity, table: undefined };
+    }
     const table = temporary ?? state.relations.get(key) ?? externalTable(state, key);
     if (table === undefined) {
       const found = state.views.get(key);

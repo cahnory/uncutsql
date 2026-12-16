@@ -304,6 +304,58 @@ export const tableStorageParameters = (
   return { parameters: stored.toSorted(compareCodePoints) };
 };
 
+const viewSpecs: Readonly<Record<string, Spec>> = {
+  check_option: heapOnly({ type: "enum", values: ["local", "cascaded"] }),
+  security_barrier: heapOnly(bool),
+  security_invoker: heapOnly(bool),
+};
+
+/** The options of a view as the model keeps them; a default is absent. */
+export interface ViewParameters {
+  readonly checkOption?: "cascaded" | "local";
+  readonly securityBarrier?: true;
+  readonly securityInvoker?: true;
+}
+
+/**
+ * Checks the `WITH (…)` list of a view as `transformRelOptions` and `view_reloptions` do:
+ * a namespace other than `toast` is refused first; a `toast.` item has no table to reach and is
+ * dropped unchecked, as PostgreSQL 18.7 does; then each name, repeat and value in written order.
+ */
+export const viewParameters = (
+  parameters: readonly StorageParameter[],
+): ViewParameters | { readonly refusal: string } => {
+  for (const item of parameters) {
+    if (item.namespace !== undefined && item.namespace !== "toast") {
+      return { refusal: `unrecognized parameter namespace "${item.namespace}"` };
+    }
+  }
+  const checked = checkedItems(
+    parameters.filter((item) => item.namespace === undefined),
+    viewSpecs,
+    "",
+  );
+  if ("refusal" in checked) {
+    return checked;
+  }
+  const found: { -readonly [Key in keyof ViewParameters]: ViewParameters[Key] } = {};
+  for (const text of checked.parameters) {
+    const at = text.indexOf("=");
+    const name = text.slice(0, at);
+    const value = text.slice(at + 1);
+    if (name === "check_option") {
+      found.checkOption = value.toLowerCase() === "local" ? "local" : "cascaded";
+    } else if (parseBool(value) === true) {
+      if (name === "security_barrier") {
+        found.securityBarrier = true;
+      } else {
+        found.securityInvoker = true;
+      }
+    }
+  }
+  return found;
+};
+
 /**
  * Checks the `WITH (…)` list of an index of access method `method`, as `transformRelOptions` and
  * the access method's `amoptions` do: a namespace is refused first, then each name, repeat and
