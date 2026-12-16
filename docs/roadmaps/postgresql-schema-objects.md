@@ -1,0 +1,291 @@
+# PostgreSQL schema objects roadmap
+
+## Goal and scope
+
+After the [PostgreSQL tables roadmap](postgresql-tables.md) and the [PostgreSQL types and expressions roadmap](postgresql-types-expressions.md), the PostgreSQL dialect parses about 57.5% of PostgreSQL 18's grammar and models about 55.6% ([syntax coverage report](../syntax-coverage/postgresql.md); 29.5% and 23.9% today). Tables, types and expressions are then complete, but the objects around them are not: views take no options, materialized views no indexes, functions only `sql` and `plpgsql` without most options, and procedures, aggregates, rules, policies, event triggers and extended statistics do not parse. The [corpus report](../postgresql-corpus-report.md) shows them blocking real schemas: `CREATE FUNCTION`, `DROP TRIGGER`, `CREATE POLICY`, `CREATE EVENT TRIGGER`, `CREATE AGGREGATE`, `DuplicateFunction`, `UnknownExtension`, `UnsupportedMaterializedViewIndex`.
+
+This roadmap brings these report sections to 100% parsed and 100% modelled, as [ADR 0061](../adr/0061-postgresql-schema-objects.md) decides and [ADR 0055 Decision 3.4](../adr/0055-model-coverage.md#decision-3--where-it-is-reported) measures (352 forms and 689 probes; 68 forms covered, 14 partial, 145 probes parsed and 144 modelled today):
+
+| Section                                                          | Forms | Probes | Covered | Partial | Probes parsed | Probes modelled |
+| ---------------------------------------------------------------- | ----- | ------ | ------- | ------- | ------------- | --------------- |
+| `Views`                                                          | 18    | 47     | 2       | 1       | 5             | 5               |
+| `Materialized views`                                             | 27    | 57     | 4       | 1       | 8             | 8               |
+| `Sequences`                                                      | 28    | 61     | 17      | 4       | 37            | 37              |
+| `Schemas`                                                        | 14    | 30     | 1       | 2       | 3             | 2               |
+| `CREATE FUNCTION`                                                | 27    | 53     | 17      | 1       | 36            | 36              |
+| `CREATE PROCEDURE`                                               | 10    | 24     | 0       | 0       | 0             | 0               |
+| `ALTER FUNCTION`                                                 | 18    | 47     | 0       | 1       | 1             | 1               |
+| `ALTER PROCEDURE`                                                | 11    | 24     | 0       | 0       | 0             | 0               |
+| `ALTER ROUTINE`                                                  | 6     | 29     | 0       | 0       | 0             | 0               |
+| `CREATE AGGREGATE`                                               | 21    | 33     | 0       | 0       | 0             | 0               |
+| `ALTER AGGREGATE`                                                | 4     | 14     | 0       | 0       | 0             | 0               |
+| `TRIGGER`                                                        | 15    | 39     | 10      | 2       | 30            | 30              |
+| `EVENT TRIGGER`                                                  | 7     | 19     | 0       | 0       | 0             | 0               |
+| `RULE`                                                           | 10    | 24     | 0       | 0       | 0             | 0               |
+| `POLICY`                                                         | 9     | 28     | 0       | 0       | 0             | 0               |
+| `EXTENSION`                                                      | 67    | 78     | 4       | 2       | 10            | 10              |
+| `COMMENT ON`                                                     | 47    | 53     | 13      | 0       | 15            | 15              |
+| `STATISTICS`                                                     | 10    | 23     | 0       | 0       | 0             | 0               |
+| `LOCK and REFRESH MATERIALIZED VIEW` (the three `REFRESH` forms) | 3     | 6      | 0       | 0       | 0             | 0               |
+
+The forms come from `apps/syntax-coverage/catalogs/postgresql/relations.ts` (views, materialized views, sequences, schemas), `objects.ts` (the others) and `statements.ts` (`REFRESH`). The `LOCK` forms of the last section stay with the operational roadmap. The roadmap also makes these setups of other sections replay (ADR 0055 Decision 1.4):
+
+- the `LANGUAGE internal` functions with `cstring` and `internal` arguments that the types and expressions roadmap leaves blocked: 33 probes of 22 forms of `CREATE TYPE` and `ALTER TYPE and DROP TYPE` (ADR 0057 Decision 11.1);
+- `CREATE RULE`, which the tables roadmap leaves blocked: the 4 probes of `ALTER TABLE … ENABLE | DISABLE [REPLICA | ALWAYS] RULE` (ADR 0056 Decision 11.3);
+- `CREATE PROCEDURE` for the 5 probes of `CALL` (the form itself parses in the operational roadmap) and `DROP EXTENSION plpgsql` for one `CREATE LANGUAGE` probe (catalog objects roadmap).
+
+It is the fifth step of [ADR 0053 Decision 7](../adr/0053-full-grammar-and-statement-outcomes.md#decision-7--order-of-the-work).
+
+Probes whose setup or form belongs to a later roadmap stay blocked by setup or `NotModelledYet` and are owned by that roadmap (ADR 0061 Decision 15):
+
+- Roles and privileges (29 forms, 77 probes; 22 forms and 60 probes with ADR 0061 settled question 4 (a)): the setups that create `cov_rel_owner`, `cov_obj_owner`, `cov_obj_super`, `cov_obj_role` or `cov_obj_pol`: every `OWNER TO` form (views, materialized views, sequences, schemas, functions, routines, procedures, aggregates, event triggers, statistics), `ALTER MATERIALIZED VIEW ALL IN TABLESPACE`, `CREATE SCHEMA … AUTHORIZATION`, `CREATE SCHEMA AUTHORIZATION role_specification`, `CREATE SCHEMA IF NOT EXISTS`, `CREATE SCHEMA … schema_element CREATE TABLE`, the nine `POLICY` forms (two with ADR 0061 settled question 4 (a)), `COMMENT ON ROLE`; the `GRANT` schema element; `COMMENT ON DATABASE`, `TABLESPACE` (their setups use `dblink`) and `LARGE OBJECT`.
+- Catalog objects (52 forms, 53 probes): `ALTER EXTENSION … ADD | DROP` and `COMMENT ON` of access methods, casts, conversions, foreign data wrappers, foreign tables, operators, operator classes and families, languages, servers, text search objects and transforms; `COMMENT ON PUBLICATION` and `SUBSCRIPTION`; `CREATE FUNCTION … TRANSFORM` and `CREATE PROCEDURE … TRANSFORM`.
+
+Expected at PGO-13, with ADR 0061 settled questions 1, 3 and 4 answered (a): the report about **72.5% parsed and 68.0% modelled** (1856 forms), that is about 15.0 points parsed and 12.4 points modelled over the figures the types and expressions roadmap expects (67.6% modelled without ADR 0061 settled question 4 (a)). Every section above reads 100% parsed. Modelled: `CREATE AGGREGATE`, `TRIGGER`, `RULE` and the `REFRESH` forms 100%, `Sequences` 96.4%, `CREATE FUNCTION` 96.3%, `Views` and `ALTER FUNCTION` 94.4%, `Materialized views` 92.6%, `ALTER PROCEDURE` 90.9%, `CREATE PROCEDURE` and `STATISTICS` 90.0%, `EVENT TRIGGER` 85.7%, `ALTER ROUTINE` 83.3%, `POLICY` 77.8% (0% without ADR 0061 settled question 4 (a)), `ALTER AGGREGATE` 75.0%, `Schemas` 57.1%, `COMMENT ON` 53.2%, `EXTENSION` 52.2%; the rest is owned by the roadmaps above. Elsewhere the 33 base type and `CANONICAL` probes and the 4 rule probes read modelled.
+
+Decided 2026-12-12 (Claude, under the user's delegation for the PostgreSQL roadmaps; open to the user's review):
+
+- **Everything is modelled, sound before exact.** Every object kind is in the schema model, compared by `diff`, written by `generate`, and lowered in the data-flow model where it changes what data statements read or write. Generated output stays byte-identical for schemas that use none of the new forms (ADR 0061 Decisions 1 and 2).
+- **`OR REPLACE` replaces in every document,** as PostgreSQL does, for every kind that has it (ADR 0061 Decision 2.4, ADR 0061 settled question 5).
+- **Views take every option;** a write through a view with a check option keeps `mayAbort` and asks nothing more, since a violation aborts the statement, as a table `CHECK` does (ADR 0061 Decisions 3 and 4).
+- **`REFRESH MATERIALIZED VIEW` is a data statement** that writes the view; `CONCURRENTLY` runs in the migration transaction if PGO-01 confirms PostgreSQL 18.7 allows it there (ADR 0061 Decision 5).
+- **Routine bodies:** string bodies are opaque text; SQL-standard bodies are parsed and their references are dependencies. A call of a routine that is not `IMMUTABLE` or `STABLE` writes every table, wherever the statement runs it: views, defaults, checks, policies, rule actions, aggregate support functions. `CALL` stays `OpaqueStatement` (ADR 0061 Decisions 7 and 8).
+- **Triggers keep "every table" side writes; event triggers are objects with no data-flow effect,** a known limit (ADR 0061 Decision 10).
+- **Rules are rewritten exactly,** in PostgreSQL's order, each query seeing the writes of the ones before (ADR 0061 Decision 11, ADR 0061 settled question 3).
+- **Row security applies whenever it is enabled.** Reads and matched rows are `filtered`, writes may abort; the migration role is not assumed to bypass it (ADR 0061 Decision 12).
+- **Extensions the catalog does not list are accepted,** their objects declared with `DECLARE EXTERNAL` (ADR 0061 settled question 1); `plpgsql` is in every database and can be dropped (ADR 0061 Decision 13).
+- **Owners, roles and non-built-in languages are recorded as written** until the roles and catalog objects roadmaps (ADR 0061 Decisions 2.3 and 15).
+
+## Architectural invariants
+
+1. **The engine is the reference.** A form is in scope when PostgreSQL 18 accepts and runs it. The syntax coverage catalog lists the forms; a probe added to it is checked on the engine first (`pnpm coverage:syntax --native`). Refusals mirror PostgreSQL's, with its messages.
+2. **Typed and canonical.** Every form parses to a typed AST node whose codec encodes it back canonically. No generic fallback reads an unknown statement, option or body as tokens; a string body is a string constant, as today.
+3. **Never ignored, sound before exact.** Every parsed statement gets its ADR 0053 class and its effect in replay, `diff`, `generate` and the data-flow model. An effect that cannot be known statically is `Opaque`, `opaque`, an `OpaqueCondition` or "every table"; a check never passes because a form is unknown.
+4. **One snapshot per statement,** except the queries of a rule rewrite, which PostgreSQL runs in order (ADR 0061 Decision 11.4).
+5. **One typing helper.** Every expression of a view, policy, rule, body or statistics is typed by the helper of ADR 0057 Decision 2; no second typing path is added.
+6. **One language.** No statement is refused because of the file it is in (ADR 0036 Decision 2.1).
+7. **Generated migrations unchanged.** For schemas that use none of the new forms, generator output stays byte-identical; the demo's checks show it. A property equal to PostgreSQL's default is absent from the model.
+8. **The report is current.** A change to what parses or what replay models regenerates `docs/syntax-coverage/postgresql.md` in the same task; `pnpm coverage:syntax --check` fails otherwise, and the run stays within its 4 s budget (`apps/syntax-coverage/DEVELOPMENT.md`).
+9. **Parser speed has a budget,** set at PGO-01 from `pnpm bench:dialects` and checked at PGO-13.
+10. **No backward compatibility.** A changed message, AST shape, model key, core list or flow contract replaces the old one.
+11. **Catalogs are not bent to the measure.** A setup may be rewritten only to an equivalent the engine still runs (checked with `--native`); a probe is never removed or simplified to make it parse or model.
+
+## Milestones
+
+| ID     | Owner               | Depends on                     | Deliverable                                                          | Relative effort | Status     |
+| ------ | ------------------- | ------------------------------ | -------------------------------------------------------------------- | --------------- | ---------- |
+| PGO-01 | Docs                | —                              | ADR 0061 accepted, speed budget, tables and types roadmaps hand-over | Low             | ⏳ Pending |
+| PGO-02 | Core / harness      | PGO-01                         | Probe replay reuses the shared setup                                 | Medium          | ⏳ Pending |
+| PGO-03 | Core / PostgreSQL   | PGO-02                         | Schemas and sequences                                                | Medium          | ⏳ Pending |
+| PGO-04 | PostgreSQL          | PGO-02                         | Views and writes through views                                       | Medium–high     | ⏳ Pending |
+| PGO-05 | PostgreSQL / driver | PGO-04                         | Materialized views, their indexes and `REFRESH`                      | Medium          | ⏳ Pending |
+| PGO-06 | Core / PostgreSQL   | PGO-02                         | Functions, procedures and routines                                   | High            | ⏳ Pending |
+| PGO-07 | PostgreSQL          | PGO-04, PGO-06                 | Aggregates and calls in the data-flow model                          | Medium–high     | ⏳ Pending |
+| PGO-08 | Core / PostgreSQL   | PGO-06                         | Triggers and event triggers                                          | Medium          | ⏳ Pending |
+| PGO-09 | Core / PostgreSQL   | PGO-04, PGO-07                 | Rules and their rewrite                                              | High            | ⏳ Pending |
+| PGO-10 | Core / PostgreSQL   | PGO-07                         | Policies and row-level security                                      | Medium–high     | ⏳ Pending |
+| PGO-11 | PostgreSQL          | PGO-03, PGO-05, PGO-07, PGO-08 | Extensions                                                           | Medium–high     | ⏳ Pending |
+| PGO-12 | Core / PostgreSQL   | PGO-09, PGO-10, PGO-11         | Comments and extended statistics                                     | Medium          | ⏳ Pending |
+| PGO-13 | Harness / all       | PGO-02..12                     | Rejection probes, 100%, documentation, release                       | Medium          | ⏳ Pending |
+
+```mermaid
+flowchart TD
+    O1[PGO-01 ADR 0061] --> O2[PGO-02 Probe setup replayed once]
+    O2 --> O3[PGO-03 Schemas, sequences]
+    O2 --> O4[PGO-04 Views]
+    O4 --> O5[PGO-05 Materialized views, REFRESH]
+    O2 --> O6[PGO-06 Functions, procedures]
+    O4 & O6 --> O7[PGO-07 Aggregates, calls in flows]
+    O6 --> O8[PGO-08 Triggers, event triggers]
+    O4 & O7 --> O9[PGO-09 Rules]
+    O7 --> O10[PGO-10 Policies, row security]
+    O3 & O5 & O7 & O8 --> O11[PGO-11 Extensions]
+    O9 & O10 & O11 --> O12[PGO-12 Comments, statistics]
+    O12 --> O13[PGO-13 Rejection probes, 100%, release]
+    classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
+    classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
+```
+
+Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
+
+### PGO-01 — ADR 0061 accepted, speed budget, tables and types roadmaps hand-over
+
+- [ ] Check ADR 0061 against the code: the view, function, schema, extension, comment and trigger codecs and their named rejections, `model/views.ts`, `model/view-writes.ts`, `model/functions.ts`, `model/function-calls.ts`, `model/triggers.ts`, `model/namespace-changes.ts`, `model/extensions/`, `model/comments.ts`, `callsVolatileDeclared`, `firedTriggers` and `sideWrites`, `composeFlows` in core, the core lists and `CommentTarget`, the driver allowlist. Correct the "Code this relies on" section where it is wrong.
+- [ ] Check what the tables roadmap left: the table and column properties, keys and defaults of ADR 0056 Decision 2 that materialized views reuse; row-level security as a table property; trigger states (ADR 0056 Decision 8.4); `ENABLE | DISABLE RULE` parse and replay refuses them with `NotModelledYet`, their 4 probes blocked by `CREATE RULE`; `LIKE … INCLUDING STATISTICS` copies nothing. Correct Goal and scope where it differs.
+- [ ] Check what the types and expressions roadmap left: `RETURN expression` bodies and `VARIADIC` parameters (ADR 0057 Settled question 1), `%TYPE` in the type-name codec, call resolution by argument types, the built-in catalog of signatures, typed view columns, the core lists `types`, `domains` and `collations`, `COMMENT ON TYPE`; the 33 base type and `CANONICAL` probes blocked by `LANGUAGE internal` functions. Correct Goal and scope where it differs.
+- [ ] Check natively on PostgreSQL 18.7: `REFRESH MATERIALIZED VIEW CONCURRENTLY` inside `BEGIN … COMMIT` (ADR 0061 Decision 5.5); the order in which `CREATE SCHEMA` applies its elements (Decision 6.1); the order of rule actions and the statement, and what a later query of a rewrite sees (Decision 11.3, 11.4). Record the results in ADR 0061; if one contradicts a decision, return rescope.
+- [ ] Record ADR 0061's settled questions in its decisions (1, 2, 4, 5: answer (a); 3: one snapshot with opaque rows and values, answer (b)). For settled question 4, rewrite the seven `POLICY` setups without the unused role and run `pnpm coverage:syntax --native`.
+- [ ] Complete the list of refusals ADR 0061 mirrors from PostgreSQL, each with the existing code it uses and PostgreSQL's SQLSTATE. A refusal no existing code fits returns rescope.
+- [ ] List the probes blocked by setups of later roadmaps from the report (roles, catalog objects), with their counts; correct Goal and scope if they differ.
+- [ ] Confirm ADR number 0061 is free on `origin/main` and every `roadmap/*` branch; renumber here if not.
+- [ ] If a finding contradicts a decision, return rescope.
+- [ ] Mark ADR 0061 **Accepted** with the date, linking this roadmap.
+- [ ] Record `pnpm bench:dialects` for PostgreSQL and set the speed budget in `libs/postgresql/DEVELOPMENT.md`, as the types and expressions roadmap did (synthetic `parse`, `languageService.analyze` and `toDatabaseSchema` medians, sum of the fixtures' `parse` medians; both commits measured in one session at PGO-13, at most 25% higher).
+- [ ] Record the `pnpm coverage:syntax` run time (three runs) in `apps/syntax-coverage/DEVELOPMENT.md`; this roadmap replays about 540 more probes.
+
+**Acceptance:** ADR 0061 is Accepted, cites existing paths, records the native checks and the answers to its open questions; the baseline and budgets are recorded.
+**Depends on:** —
+**Design:** ADR 0061, this roadmap's invariants.
+
+### PGO-02 — Probe replay reuses the shared setup
+
+The syntax coverage measure replays each probe on a fresh `[setup, probe]` document, so a setup shared by hundreds of probes is replayed once per probe (about 1.3 s of the PostgreSQL run at the end of the types and expressions roadmap, which raised the `pnpm coverage:syntax` budget from 3 s to 4 s). This milestone comes first so that every later task's coverage check is faster (ADR 0061 Decision 16).
+
+- [ ] Core: replay a setup once and each probe on top of the resulting state, as ADR 0061 Decision 16 states (a helper next to `replayProbe` in `libs/core`, exported; `replayProbe` keeps its result for a single probe). Amend ADR 0055 where it describes how the measure replays.
+- [ ] `apps/syntax-coverage`: group probes by setup text and use the helper, beyond the existing `replayFor` cache; dialects without a setup are unchanged.
+- [ ] The regenerated `docs/syntax-coverage/sqlite.md` and `docs/syntax-coverage/postgresql.md` are byte-identical before and after (same outcomes, same diagnostics).
+- [ ] Record `pnpm coverage:syntax --check` (three runs, before and after) in `apps/syntax-coverage/DEVELOPMENT.md`. Lower the budget only if the new median leaves at least 25% margin.
+
+**Acceptance:** identical reports, a faster run, the helper documented in ADR 0061 Decision 16 and ADR 0055.
+**Depends on:** PGO-01.
+**Design:** ADR 0061 Decision 16, ADR 0055.
+
+### PGO-03 — Schemas and sequences
+
+- [ ] `CREATE SCHEMA [IF NOT EXISTS] [name] [AUTHORIZATION role]` with schema elements `CREATE TABLE`, `VIEW`, `INDEX`, `SEQUENCE`, `TRIGGER` and `GRANT`, applied in PostgreSQL's order; an element naming another schema is refused (ADR 0061 Decision 6.1). The owner is a `postgresql:` key of the namespace's `options`, recorded as written. `GRANT` elements and an unnamed schema of `CURRENT_USER`, `CURRENT_ROLE` or `SESSION_USER` are `NotModelledYet` (Decision 15.1).
+- [ ] `ALTER SCHEMA … RENAME TO` (every name qualified by the schema follows), `OWNER TO`; `DROP SCHEMA` with lists, `IF EXISTS`, `CASCADE` (the schema's objects and their dependents elsewhere) and `RESTRICT` (Decision 6.2, 2.6).
+- [ ] Sequences: `TEMPORARY` (outside the structure, with temporary tables), `UNLOGGED`, `SET LOGGED | UNLOGGED`, `ALTER SEQUENCE [IF EXISTS]` with several options, `RESTART [[WITH] n]`, `OWNER TO`, `SET SCHEMA`, the remaining `AS data_type` spelling; `DROP SEQUENCE` with lists, `IF EXISTS`, `CASCADE`, `RESTRICT` (Decision 6.3).
+- [ ] `diff` and `generate`: schema owners, sequence persistence and owners, `ALTER SCHEMA … RENAME`, `SET SCHEMA`; migration fixtures, up and down, applied natively.
+
+**Acceptance:** the coverage report shows `Schemas` and `Sequences` covered, and modelled except the probes owned by the roles and privileges roadmap. A native test per `DROP SCHEMA … CASCADE` dependent kind compares the remaining catalog with PostgreSQL's.
+**Depends on:** PGO-01
+**Design:** ADR 0061 Decisions 2, 6 and 15.
+
+### PGO-04 — Views and writes through views
+
+- [ ] `CREATE [OR REPLACE] [TEMP | TEMPORARY] [RECURSIVE] VIEW … [(columns)] [WITH (check_option, security_barrier, security_invoker)] AS query [WITH [CASCADED | LOCAL] CHECK OPTION]`, options as `postgresql:` keys of the view, defaults absent (ADR 0061 Decisions 2.2, 3.1). `CREATE OR REPLACE VIEW` under PostgreSQL's column rules (Decision 3.2), in every document (Decision 2.4).
+- [ ] Temporary views outside the structure; a view that reads a temporary relation is temporary (Decision 3.3). `RECURSIVE` views stored as PostgreSQL stores them (Decision 3.4).
+- [ ] `ALTER VIEW [IF EXISTS]` every form: column defaults in the model, `OWNER TO`, `RENAME [COLUMN]`, `RENAME TO`, `SET SCHEMA`, `SET (…)`, `RESET (…)`; `DROP VIEW` with lists, `IF EXISTS`, `CASCADE`, `RESTRICT` (Decision 3.5).
+- [ ] Writes through views: the check option refused at creation where PostgreSQL refuses it, `mayAbort` kept, the checked conditions recorded for the language service; an `INSERT` through a view takes the view column's default first (Decision 4). `model/view-writes.ts` documents the order of rules, `INSTEAD OF` triggers and automatic updates; rules come at PGO-09.
+- [ ] `diff` and `generate`: view options, check options and column defaults written with `CREATE VIEW … WITH` and `ALTER VIEW`; a change PostgreSQL makes in place uses `CREATE OR REPLACE VIEW` or `ALTER VIEW`, any other a drop and create of the view and its dependents. Migration fixtures applied natively.
+
+**Acceptance:** the coverage report shows `Views` covered, and modelled except `ALTER VIEW … OWNER TO` (roles). Data-flow tests: an `INSERT` through a `LOCAL` and a `CASCADED` check-option view, an `INSERT` taking a view column default; native tests compare the rows PostgreSQL stores.
+**Depends on:** PGO-01
+**Design:** ADR 0061 Decisions 2, 3 and 4; ADR 0054 Decision 5.2.
+
+### PGO-05 — Materialized views, their indexes and `REFRESH`
+
+- [ ] `CREATE MATERIALIZED VIEW … USING`, `WITH (…)`, `TABLESPACE`, every option together, with the keys and defaults of ADR 0056 Decision 2 (ADR 0061 Decision 5.1).
+- [ ] `ALTER MATERIALIZED VIEW [IF EXISTS]` every form, several actions in one statement, `ALL IN TABLESPACE`; `DROP MATERIALIZED VIEW` with lists, `IF EXISTS`, `CASCADE`, `RESTRICT`.
+- [ ] Indexes on materialized views; `UnsupportedMaterializedViewIndex` goes; the driver introspects them (Decision 5.2).
+- [ ] Population in replay; a read of a view replay knows unpopulated is refused (Decision 5.3).
+- [ ] `REFRESH MATERIALIZED VIEW [CONCURRENTLY] … [WITH [NO] DATA]` as a data statement: names, flows (`truncate`, then `insert` from the query), no finalize question, `CONCURRENTLY` preconditions, cost preview locks (Decision 5.4, 5.5; ADR 0053 Decision 2 amended). The driver allowlist accepts it as PGO-01's native check decides.
+- [ ] `diff` and `generate`: materialized view properties and indexes, written after the view and again after a recreate. Migration fixtures applied natively.
+
+**Acceptance:** the coverage report shows `Materialized views` and the three `REFRESH` forms covered, and modelled except `OWNER TO` and `ALL IN TABLESPACE` (roles). A native test runs a migration that refreshes a view concurrently.
+**Depends on:** PGO-04
+**Design:** ADR 0061 Decision 5; ADR 0056 Decision 2; ADR 0053 Decision 5.2.
+
+### PGO-06 — Functions, procedures and routines
+
+- [ ] Core: `functions` entries gain a `kind` key (absent for a function); one name space for every kind (ADR 0061 Decisions 2.1, 7.1).
+- [ ] Every `CREATE FUNCTION` option: `WINDOW`, `[NOT] LEAKPROOF`, `SUPPORT`, `SET` of any parameter (names checked, `FROM CURRENT`), `TRANSFORM FOR TYPE` (`NotModelledYet`, Decision 15.2), `%TYPE`, options in any order (Decision 7.3).
+- [ ] Languages `internal` and `c` (`AS 'obj_file', 'link_symbol'`), other names recorded as written; pseudo-types where PostgreSQL accepts them (Decisions 7.4, 7.5). The 33 base type and `CANONICAL` probes of ADR 0057 replay.
+- [ ] `BEGIN ATOMIC … END` bodies parsed, resolved and stored resolved; their references are dependencies; renames follow (Decision 7.6).
+- [ ] `CREATE [OR REPLACE] PROCEDURE` in every form (Decision 7.7).
+- [ ] `ALTER FUNCTION`, `ALTER PROCEDURE`, `ALTER ROUTINE` in every form (options, `RESET`, `RENAME TO`, `OWNER TO`, `SET SCHEMA`, `[NO] DEPENDS ON EXTENSION`, several actions, `RESTRICT`), names with or without argument lists; `DROP FUNCTION | PROCEDURE | ROUTINE` with lists, `IF EXISTS`, `CASCADE`, `RESTRICT`.
+- [ ] `CREATE OR REPLACE` in every document, as ADR 0061 settled question 5 settles (Decision 2.4).
+- [ ] `diff` and `generate`: every option, procedures, `ALTER FUNCTION` for changes PostgreSQL makes in place, `CREATE OR REPLACE` or drop and create otherwise (`replaceableInPlace`). Migration fixtures applied natively. Codegen ignores procedures.
+
+**Acceptance:** the coverage report shows `CREATE FUNCTION`, `CREATE PROCEDURE`, `ALTER FUNCTION`, `ALTER PROCEDURE` and `ALTER ROUTINE` covered, and modelled except the `TRANSFORM` and `OWNER TO` probes (later roadmaps); the 33 probes of ADR 0057 Decision 11.1 modelled; the `CALL` setup replays.
+**Depends on:** PGO-01
+**Design:** ADR 0061 Decisions 2 and 7; ADR 0057 Decision 2; ADR 0023.
+
+### PGO-07 — Aggregates and calls in the data-flow model
+
+- [ ] `CREATE [OR REPLACE] AGGREGATE` in both syntaxes with every option, ordered-set and hypothetical; support functions checked by signature; `INITCOND` checked against the state type (ADR 0061 Decision 9.1).
+- [ ] Calls of declared aggregates typed by the helper of ADR 0057, ordered-set and hypothetical calls included (Decision 9.2).
+- [ ] `ALTER AGGREGATE` (`RENAME TO`, `OWNER TO`, `SET SCHEMA`), `DROP AGGREGATE` with signatures, lists and options (Decision 9.3).
+- [ ] Calls in the data-flow model: the volatile-call rule over every call the statement runs (views read, defaults filled, generated columns and `CHECK` constraints evaluated, aggregate support functions); policies and rule actions join at PGO-10 and PGO-09 (Decision 8).
+- [ ] `diff` and `generate` for aggregates, after their support functions. Migration fixtures applied natively.
+
+**Acceptance:** the coverage report shows `CREATE AGGREGATE` and `ALTER AGGREGATE` covered, and modelled except `ALTER AGGREGATE … OWNER TO` (roles). Data-flow tests: an `INSERT` filling a default that calls a volatile function, a query on a view that calls one, a call of an aggregate with a volatile `SFUNC`, each "may write anything"; the same with `STABLE` functions keeps today's flows.
+**Depends on:** PGO-04, PGO-06
+**Design:** ADR 0061 Decisions 8 and 9.
+
+### PGO-08 — Triggers and event triggers
+
+- [ ] Triggers: `CONSTRAINT TRIGGER … FROM`, every deferral spelling, whole-row `OLD` and `NEW` in `WHEN`, `ALTER TRIGGER … RENAME TO`, `[NO] DEPENDS ON EXTENSION`, `DROP TRIGGER [IF EXISTS] … [CASCADE | RESTRICT]`; `CREATE OR REPLACE TRIGGER` in every document (ADR 0061 Decisions 10.1, 2.4).
+- [ ] Core: the `eventTriggers` list; `diff` compares it.
+- [ ] `CREATE EVENT TRIGGER` with every event, `WHEN TAG IN (…)`, `EXECUTE FUNCTION | PROCEDURE`; `ALTER EVENT TRIGGER` (`ENABLE [REPLICA | ALWAYS]`, `DISABLE`, `OWNER TO`, `RENAME TO`); `DROP EVENT TRIGGER` with options (Decision 10.3). The `event_trigger` result is checked.
+- [ ] Data flow: event triggers fire nothing in replay, recorded in `libs/postgresql/DEVELOPMENT.md` as a known limit (Decision 10.4).
+- [ ] `diff` and `generate`: event triggers after their functions, state with `ALTER EVENT TRIGGER`. Migration fixtures applied natively.
+
+**Acceptance:** the coverage report shows `TRIGGER` and `EVENT TRIGGER` covered, and modelled except `ALTER EVENT TRIGGER … OWNER TO` (roles).
+**Depends on:** PGO-06
+**Design:** ADR 0061 Decision 10; ADR 0056 Decision 8.4; ADR 0048 D2.
+
+### PGO-09 — Rules and their rewrite
+
+- [ ] Core: the `rules` list; and, as ADR 0061 settled question 3 settles, the ordered `step` of `DataFlow` with `composeFlows`, finalize and rebase following it (proposed (a)).
+- [ ] `CREATE [OR REPLACE] RULE` with every event, `WHERE`, `ALSO`, `INSTEAD`, `NOTHING`, one or several actions, `NOTIFY` as a rule action; the `"_RETURN"` `ON SELECT` rule of a view (ADR 0061 Decisions 11.1, 11.2).
+- [ ] `ALTER RULE … RENAME TO`, `DROP RULE [IF EXISTS] … [CASCADE | RESTRICT]`; `ALTER TABLE … ENABLE [REPLICA | ALWAYS] | DISABLE RULE` modelled, the `NotModelledYet` of ADR 0056 Decision 11.2 removed.
+- [ ] The rewrite of `INSERT`, `UPDATE` and `DELETE` on tables and views with enabled rules, in PostgreSQL's order, recursive, with `OLD` and `NEW` substituted; writes through views take rules first (Decisions 11.3, 11.4, 4.1). Rule actions join the calls of Decision 8.2.
+- [ ] PostgreSQL's refusals for `RETURNING`, `ON CONFLICT`, `MERGE`, data-modifying `WITH` and recursion (Decision 11.5).
+- [ ] `diff` and `generate`: rules after their relations and what their actions read, rule state with `ALTER TABLE`. Migration fixtures applied natively.
+
+**Acceptance:** the coverage report shows `RULE` covered and modelled, and the 4 `ENABLE` and `DISABLE RULE` probes of `ALTER TABLE: triggers, rules and row security` modelled. Differential tests compare the rows PostgreSQL writes with the flows for an `ALSO` rule on `INSERT`, an `ALSO` rule on `DELETE`, a conditional `INSTEAD` rule and an `INSTEAD` rule on a view.
+**Depends on:** PGO-04, PGO-07
+**Design:** ADR 0061 Decision 11 and ADR 0061 settled question 3; ADR 0054 Decisions 2 and 5.2.
+
+### PGO-10 — Policies and row-level security
+
+- [ ] Core: the `policies` list; `diff` compares it.
+- [ ] `CREATE POLICY` with `AS`, `FOR`, `TO` (roles recorded as written), `USING`, `WITH CHECK`; `ALTER POLICY` every form; `DROP POLICY` with options (ADR 0061 Decision 12.1).
+- [ ] Row security in data flows when it is enabled: reads and matched rows `filtered` by an `OpaqueCondition` over the policies' reads, default deny included; writes `mayAbort`; the policies' reads and calls join the statement's; `TRUNCATE` and referential actions unaffected (Decision 12.2). The limit of Decision 12.3 is recorded in `libs/postgresql/DEVELOPMENT.md` and the README.
+- [ ] `diff` and `generate`: policies after their table, the expressions' objects and the row-security property of ADR 0056. Migration fixtures applied natively.
+
+**Acceptance:** the coverage report shows `POLICY` covered, and modelled as ADR 0061 settled question 4 settles (seven forms with (a)). Fit tests: a fill `UPDATE` on a table with row security enabled asks, as an `UPDATE` with an opaque `WHERE` does; the same table without it keeps today's outcome.
+**Depends on:** PGO-07
+**Design:** ADR 0061 Decision 12 and ADR 0061 settled question 4; ADR 0056 Decision 2.
+
+### PGO-11 — Extensions
+
+- [ ] `CREATE EXTENSION … CASCADE` (the catalog's requirements declared in the same schema); `ALTER EXTENSION … UPDATE` without `TO`, `SET SCHEMA` with relocatability from the catalog (ADR 0061 Decisions 13.1, 13.2).
+- [ ] `ALTER EXTENSION … ADD | DROP` of every member kind this dialect models (schemas, tables, sequences, views, materialized views, functions, procedures, routines, aggregates, types, domains, collations, event triggers); members recorded, written after their objects, dropped with the extension; a dropped catalog member becomes an external object (Decision 13.3). The other member kinds parse and are `NotModelledYet` (Decision 15.2).
+- [ ] `plpgsql` present in every database: `CREATE EXTENSION plpgsql` refused as PostgreSQL refuses it, `DROP EXTENSION plpgsql` modelled, `BuiltinExtension` removed; the model's record chosen so that generated output stays unchanged (Decision 13.4).
+- [ ] Extensions the catalog does not list, as ADR 0061 settled question 1 settles (proposed: accepted, objects through `DECLARE EXTERNAL`).
+- [ ] `DROP EXTENSION` with lists, `IF EXISTS`, `CASCADE`, `RESTRICT`, members and their dependents (Decision 13.6).
+- [ ] `diff` and `generate`: members, schema moves, `CASCADE` never written (each extension is declared). Migration fixtures applied natively.
+
+**Acceptance:** the coverage report shows `EXTENSION` covered, and modelled except the 32 member forms owned by the catalog objects roadmap. A native test per member kind compares `pg_depend` after `ADD` and `DROP`.
+**Depends on:** PGO-03, PGO-05, PGO-07, PGO-08
+**Design:** ADR 0061 Decision 13 and ADR 0061 settled question 1; ADR 0026.
+
+### PGO-12 — Comments and extended statistics
+
+- [ ] Core: `CommentTarget` gains every kind of ADR 0061 and ADR 0057; the `statistics` list.
+- [ ] `COMMENT ON` every kind: `AGGREGATE` with aggregate signatures, `PROCEDURE`, `ROUTINE`, routine names without arguments when unique, `EVENT TRIGGER`, `POLICY`, `RULE`, `STATISTICS`, `DOMAIN`, `COLLATION`, `CONSTRAINT … ON DOMAIN`; the kinds of later roadmaps parse and are `NotModelledYet` (ADR 0061 Decisions 14.1, 15). Phase 12c writes the new kinds; the driver allowlist's `commentKinds` follows.
+- [ ] `CREATE STATISTICS` with every form, derived names, kinds and expressions; `ALTER STATISTICS` and `DROP STATISTICS` in every form; statistics dropped with their column or table (Decision 14.2).
+- [ ] `LIKE … INCLUDING STATISTICS` copies extended statistics (Decision 14.3; ADR 0056 Decision 10.1 amended).
+- [ ] `diff` and `generate` for statistics and every comment kind. Migration fixtures applied natively; the native suite compares `pg_description` and `pg_statistic_ext`.
+
+**Acceptance:** the coverage report shows `COMMENT ON` and `STATISTICS` covered, and modelled except the forms owned by the roles and catalog objects roadmaps.
+**Depends on:** PGO-09, PGO-10, PGO-11
+**Design:** ADR 0061 Decision 14; ADR 0029.
+
+### PGO-13 — Rejection probes, 100%, documentation and release
+
+- [ ] PostgreSQL rejection probes for these sections where a rule is easy to get too loose: `REFRESH … CONCURRENTLY … WITH NO DATA`, `CREATE POLICY … FOR INSERT USING`, `CREATE POLICY … FOR SELECT WITH CHECK`, `CREATE RECURSIVE VIEW` without a column list, `CREATE CONSTRAINT TRIGGER … FOR EACH STATEMENT`, an unknown event trigger event, option clauses in the wrong place, reserved words as names, forms the grammar diagrams suggest that PostgreSQL refuses. Checked with `--native`, in `relations.ts`, `objects.ts` and `statements.ts`.
+- [ ] The sections of this roadmap read 100% parsed and 100% modelled, except the probes owned by later roadmaps listed in Goal and scope; no rejection probe is accepted.
+- [ ] `pnpm bench:dialects` is within the PGO-01 budget; `pnpm coverage:syntax` within its 4 s budget.
+- [ ] Migrations accept every form the dialect parses before `COMMIT`; the driver allowlist no longer refuses them (ADR 0046 Decision 2.1). `CALL`, `DO` and `EXECUTE` stay refused.
+- [ ] `libs/postgresql/README.md` covers views, materialized views, routines, aggregates, triggers, event triggers, rules, policies, extensions, comments and statistics, their effects on data statements and the known limits of ADR 0061 Decision 15; `libs/postgresql/DEVELOPMENT.md` and `libs/core/DEVELOPMENT.md` match; the root README is current.
+- [ ] Changesets for each changed package; `.changeset/postgresql-schema-objects-with-postgresql.md` is `major`, with a `Breaking:` line per concern (AST, core lists and `CommentTarget`, `DataFlow.step` if added, `REFRESH` class, `OR REPLACE` in schema files, `UnknownExtension` and `BuiltinExtension`, `UnsupportedMaterializedViewIndex`, row security and call outcomes).
+
+**Acceptance:** `pnpm verify` passes; the sections of this roadmap read 100% parsed and 100% modelled in the PostgreSQL report, with the listed exceptions; the report reads about 72.5% parsed and 68.0% modelled.
+**Depends on:** PGO-02, PGO-03, PGO-04, PGO-05, PGO-06, PGO-07, PGO-08, PGO-09, PGO-10, PGO-11, PGO-12
+**Design:** ADR 0053, ADR 0055, ADR 0061.
+
+## Later, out of scope
+
+- A warning (not a refusal) when a schema file defines the same object more than once with `CREATE OR REPLACE` and the definitions differ: the file stays valid and its end state is the last definition (ADR 0061 Decision 2.4, settled question 5), but the warning names both locations so an accidental second definition is seen. Wanted by the user: to do at some point, not optional.
+- Ordered rule-rewrite steps (`DataFlow.step` in core) for exact flows when a rewritten query reads what an earlier one writes (ADR 0061 settled question 3).
+
+- Catalog objects roadmap: operators, operator classes and families, casts, conversions, languages (`CREATE LANGUAGE`, and checks of the language names this roadmap records as written), transforms (`TRANSFORM FOR TYPE`), access methods, text search objects, foreign data wrappers, servers, user mappings, foreign tables, publications, subscriptions, security labels; their `ALTER EXTENSION … ADD | DROP` and `COMMENT ON` forms (52 forms, 53 probes).
+- Roles and privileges roadmap: roles, databases, tablespaces, `GRANT` (also as a schema element), `REVOKE`, default privileges, `OWNED`, `ALTER SYSTEM`, large objects; checks of owners and policy roles; the privileges `LEAKPROOF`, `C` and `internal` functions and event triggers need; whether a migration role bypasses row security; `CREATE SCHEMA AUTHORIZATION CURRENT_USER` without a name; `COMMENT ON ROLE`, `DATABASE`, `TABLESPACE`, `LARGE OBJECT` (29 forms and 77 probes, 22 and 60 with ADR 0061 settled question 4 (a)).
+- Operational statements roadmap: `COPY`, cursors, prepared statements beyond `PREPARE`, transactions, session settings (`row_security`, `session_replication_role`), maintenance, `LOCK`, `NOTIFY`, `LISTEN`, `DO` and `CALL` beyond `OpaqueStatement` (`CALL` parses there; its setup replays after this roadmap).
+- Exact side writes of routines with SQL-standard bodies, and of trigger functions; event triggers in the data-flow model.
+- View columns in the semantic contract and codegen (ADR 0029 Decision 5).
+- Table and view check conditions in fit checks (ADR 0048 Decision 7, "Constraint fit (later)").
+- Experimental dialects.
