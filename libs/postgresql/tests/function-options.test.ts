@@ -305,14 +305,14 @@ test("%TYPE of a view column is the type of that column at the statement", () =>
   );
 });
 
-test("OR REPLACE changing the routine kind is InvalidFunctionReplacement", () => {
+test("OR REPLACE changing the routine kind is WrongObjectKind", () => {
   const plain = `CREATE FUNCTION f() RETURNS integer ${body.replace("AS", "LANGUAGE sql AS")}`;
   const window = `CREATE OR REPLACE FUNCTION f() RETURNS integer LANGUAGE sql WINDOW ${body}`;
   assert.deepEqual(
     problems(`${plain}; ${window}`).map((item) => item.code),
-    ["InvalidFunctionReplacement"],
+    ["WrongObjectKind"],
   );
-  assert.match(problems(`${plain}; ${window}`)[0]!.message, /changes the routine kind/);
+  assert.match(problems(`${plain}; ${window}`)[0]!.message, /cannot change routine kind/);
   const replaced = only(
     `${window.replace("OR REPLACE ", "")}; CREATE OR REPLACE FUNCTION f() RETURNS integer LANGUAGE sql WINDOW LEAKPROOF ${body}`,
   );

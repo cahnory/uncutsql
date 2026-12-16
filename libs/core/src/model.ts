@@ -118,7 +118,9 @@ export interface DatabaseFunction {
   readonly comment?: string;
   /**
    * Dialect-normalized language, arguments, result, attributes and body. Core compares it with
-   * `schemaValueEqual` and never interprets its keys.
+   * `schemaValueEqual` and never interprets its keys. A dialect may hold a `kind` key for the
+   * routine kinds that share the function name space (PostgreSQL: `"procedure"`, later
+   * `"aggregate"`; absent for a function); core does not interpret it.
    */
   readonly definition: { readonly [key: string]: SchemaValue };
   readonly identity: TableIdentity;

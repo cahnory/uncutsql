@@ -27,7 +27,7 @@ const modelOf = (sql: string): readonly DatabaseFunction[] => {
 };
 
 /** The error of a statement, or `undefined` when it runs. */
-const failure = async (
+export const failure = async (
   client: pg.Client,
   sql: string,
 ): Promise<{ code: string; message: string } | undefined> => {

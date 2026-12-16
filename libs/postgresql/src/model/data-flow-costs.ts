@@ -27,6 +27,7 @@ import { foreignKeyReferences } from "./constraints.ts";
 import { constant } from "./data-flow-values.ts";
 import type { DataType } from "./data-type.ts";
 import { domainChecks, notNullOf } from "./domains.ts";
+import { callableFunctions } from "./functions.ts";
 import { defaultNamespace, relationIdentity } from "./identity.ts";
 import { isPartitioned } from "./partitioning.ts";
 import { partitionKeys, partitionLinkOf } from "./partitions.ts";
@@ -95,7 +96,10 @@ const stableBuiltins: ReadonlySet<string> = new Set([
 ]);
 
 const volatileDefault = (expression: unknown, structure: TypeStructure) => {
-  const declared = [...structure.functions.values(), ...structure.declaredExternalFunctions];
+  const declared = [
+    ...callableFunctions(structure.functions.values()),
+    ...structure.declaredExternalFunctions,
+  ];
   // A `nextval` default, as of a serial column, is modeled as `NextValue`.
   if (taggedNodes(expression, "NextValue").length) {
     return true;

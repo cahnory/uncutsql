@@ -18,6 +18,7 @@ import { fromDataType, toDataType } from "../model/data-type.ts";
 import type { DataType } from "../model/data-type.ts";
 import { extensionByName } from "../model/extensions/catalog.ts";
 import { callName } from "../model/function-calls.ts";
+import { callableFunctions } from "../model/functions.ts";
 import { defaultNamespace } from "../model/identity.ts";
 import { resolveColumnType } from "./column-type.ts";
 
@@ -68,7 +69,11 @@ export const modelEnums = (model: DatabaseSchema): readonly DatabaseEnum[] =>
  */
 export const usableExtensionCalls = (model: DatabaseSchema): ReadonlySet<string> => {
   const declared = new Set(
-    [...records(model.functions), ...records(model.externals?.functions)].map((fn) =>
+    [
+      // Procedures are not exposed to codegen: no call reaches them.
+      ...records(callableFunctions(model.functions ?? [])),
+      ...records(model.externals?.functions),
+    ].map((fn) =>
       callName(String(isRecord(fn["identity"]) && fn["identity"]["schema"]), String(fn["name"])),
     ),
   );

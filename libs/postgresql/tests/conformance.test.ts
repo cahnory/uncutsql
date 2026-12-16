@@ -839,8 +839,13 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE FUNCTION f() RETURNS TABLE (a integer, b text) AS E'SELECT 1, 2' LANGUAGE 'sql' ROWS 5 SET search_path TO app, 'x y'",
       "CREATE FUNCTION f(a int) RETURNS integer LANGUAGE sql RETURN a + 1",
       "CREATE FUNCTION f(VARIADIC a int[]) RETURNS integer LANGUAGE sql AS 'x'",
+      "CREATE PROCEDURE p() LANGUAGE sql AS 'x'",
+      "create or replace procedure s.p(a int, out b text, c text = 'x') language plpgsql security definer set work_mem to '4MB' as $f$ begin end $f$",
     ],
     rejected: [
+      "CREATE PROCEDURE p() RETURNS integer LANGUAGE sql AS 'x'",
+      "CREATE PROCEDURE p() LANGUAGE sql STRICT AS 'x'",
+      "CREATE PROCEDURE p() AS 'x'",
       "CREATE FUNCTION f() RETURNS integer LANGUAGE sql",
       "CREATE FUNCTION f() RETURNS integer AS 'x'",
       "CREATE FUNCTION f() LANGUAGE sql AS 'x'",
@@ -1132,13 +1137,14 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE VIEW s.v (a) AS SELECT b FROM s.t",
       "CREATE MATERIALIZED VIEW s.v AS SELECT b FROM s.t WITH DATA",
       "CREATE OR REPLACE FUNCTION f () RETURNS integer AS 'SELECT 1' LANGUAGE sql",
+      "CREATE OR REPLACE PROCEDURE p (a int, OUT b int) LANGUAGE sql AS 'SELECT 1'",
       "DECLARE EXTERNAL TABLE s.t (a integer)",
       "DECLARE EXTERNAL FUNCTION s.f () RETURNS integer",
     ],
     rejected: [
       "CREATE MATERIALIZED VIEW v TABLESPACE x AS SELECT 1",
       "CREATE FUNCTION f () RETURNS integer LANGUAGE sql AS 'SELECT 1' BEGIN ATOMIC SELECT 1; END",
-      "CREATE PROCEDURE p () LANGUAGE sql AS 'SELECT 1'",
+      "CREATE PROCEDURE p () LANGUAGE sql BEGIN ATOMIC SELECT 1; END",
       "CREATE",
       "DROP ROLE s",
       "CREATE UNIQUE TABLE t ()",
@@ -1224,6 +1230,13 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE INDEX i ON t (a) TABLESPACE x",
     ],
     rejected: ["CREATE TABLE t ()", "CREATE INDEX i ON t (a) TABLESPACE"],
+  },
+  "statements.PROCEDURE.codec": {
+    accepted: [
+      "CREATE PROCEDURE p() LANGUAGE sql AS 'x'",
+      "CREATE OR REPLACE PROCEDURE s.p(INOUT a int) LANGUAGE sql AS 'x'",
+    ],
+    rejected: ["CREATE TABLE t ()", "CREATE PROCEDURE p() RETURNS int LANGUAGE sql AS 'x'"],
   },
   "statements.SCHEMA.codec": {
     accepted: ["CREATE SCHEMA s"],

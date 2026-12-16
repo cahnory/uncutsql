@@ -126,6 +126,8 @@ export type FunctionOption =
 export interface CreateFunction {
   readonly _tag: "CreateFunction";
   readonly arguments: readonly FunctionArgument[];
+  /** `"procedure"` for `CREATE [OR REPLACE] PROCEDURE`, which has no `returns`; absent for a function. */
+  readonly kind?: "procedure";
   readonly name: string;
   readonly options: readonly FunctionOption[];
   readonly orReplace: boolean;
@@ -166,6 +168,7 @@ const words = {
   orReplace: phrase("OR REPLACE"),
   out: keyword("OUT"),
   parallel: keyword("PARALLEL"),
+  procedure: keyword("PROCEDURE"),
   restricted: keyword("RESTRICTED"),
   return: keyword("RETURN"),
   returns: keyword("RETURNS"),
@@ -354,6 +357,18 @@ export const readArgument = <T extends object>(
 const isOutput = (argument: FunctionArgument): boolean =>
   argument.mode === "OUT" || argument.mode === "INOUT" || argument.mode === "IN OUT";
 
+/** The options PostgreSQL refuses in a procedure (42P13, `invalid attribute in procedure definition`). */
+const functionOnlyOptions: ReadonlySet<string> = new Set([
+  "Cost",
+  "Leakproof",
+  "Parallel",
+  "Rows",
+  "Strictness",
+  "Support",
+  "Volatility",
+  "Window",
+]);
+
 /** The group of options that exclude one another; a `SET` of a parameter replaces an earlier one. */
 const optionGroup = (option: FunctionOption): string | undefined =>
   option._tag === "Set" || option._tag === "SetFromCurrent" ? undefined : option._tag;
@@ -388,7 +403,9 @@ export const isCanonicalSettingNumber = (text: string): boolean =>
   settingNumberPattern.test(text) &&
   settingNumber("", text.replace(/^-/, "")) === text.replace(/^-/, "");
 
-/** Builds `CREATE [OR REPLACE] FUNCTION`; the forms outside ADR 0023 Decision 3 are rejected by name. */
+/**
+ * Builds `CREATE [OR REPLACE] FUNCTION` and `CREATE [OR REPLACE] PROCEDURE`, which share the
+ * argument, option and body readers (ADR 0061 Decision 7.7); the forms outside ADR 0023 Decision 3 are rejected by name. */
 export const createFunctionRule = ({
   bodyExpression,
   defaultExpression,
@@ -804,7 +821,8 @@ export const createFunctionRule = ({
             return yield* Effect.fail(parseError(cursor, "CREATE FUNCTION"));
           }
           const orReplace = (yield* take(state, words.orReplace)) !== undefined;
-          if ((yield* take(state, words.function)) === undefined) {
+          const procedure = (yield* take(state, words.procedure)) !== undefined;
+          if (!procedure && (yield* take(state, words.function)) === undefined) {
             return yield* Effect.fail(parseError(cursor, "CREATE FUNCTION"));
           }
           const { name, schema } = yield* decodeQualifiedName(names, state);
@@ -817,7 +835,7 @@ export const createFunctionRule = ({
             yield* need(state, closeParen);
           }
           const hasOutput = parameters.some(isOutput);
-          const returns = yield* decodeResult(state);
+          const returns = procedure ? undefined : yield* decodeResult(state);
           const options: FunctionOption[] = [];
           const groups = new Set<string>();
           while (true) {
@@ -825,6 +843,15 @@ export const createFunctionRule = ({
             const option = yield* decodeOption(state);
             if (option === undefined) {
               break;
+            }
+            if (procedure && functionOnlyOptions.has(option._tag)) {
+              return yield* Effect.fail(
+                parseError(
+                  at,
+                  "InvalidFunctionDefinition: invalid attribute in procedure definition",
+                  true,
+                ),
+              );
             }
             const group = optionGroup(option);
             if (group === undefined) {
@@ -844,7 +871,7 @@ export const createFunctionRule = ({
             options.push(option);
           }
           const language = options.find((option) => option._tag === "Language");
-          if (returns === undefined && !hasOutput) {
+          if (!procedure && returns === undefined && !hasOutput) {
             return yield* rejectAt(
               cursor,
               "RETURNS (a function without OUT arguments needs a result type)",
@@ -917,6 +944,7 @@ export const createFunctionRule = ({
             name,
             options,
             orReplace,
+            ...(procedure ? { kind: "procedure" as const } : {}),
             ...(returns === undefined ? {} : { returns }),
             ...(schema === undefined ? {} : { schema }),
           });
@@ -936,8 +964,14 @@ export const createFunctionRule = ({
           for (const argument of value.arguments) {
             args.push(yield* encodeArgument(argument));
           }
+          if (value.kind !== undefined && value.kind !== "procedure") {
+            return yield* encodeError("Unknown routine kind");
+          }
+          if (value.kind === "procedure" && value.returns !== undefined) {
+            return yield* encodeError("A procedure has no RETURNS");
+          }
           const parts = [
-            `CREATE ${value.orReplace === true ? "OR REPLACE " : ""}FUNCTION ${target}(${args.join(", ")})`,
+            `CREATE ${value.orReplace === true ? "OR REPLACE " : ""}${value.kind === "procedure" ? "PROCEDURE" : "FUNCTION"} ${target}(${args.join(", ")})`,
           ];
           if (value.returns !== undefined) {
             parts.push(yield* encodeResult(value.returns));
@@ -955,5 +989,4 @@ export const createFunctionRule = ({
 export const rejectedCreateForms: Readonly<Record<string, string>> = Object.freeze({
   aggregate: "CREATE AGGREGATE",
   event: "CREATE EVENT TRIGGER",
-  procedure: "CREATE PROCEDURE",
 });

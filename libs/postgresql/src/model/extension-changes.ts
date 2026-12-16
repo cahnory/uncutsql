@@ -14,6 +14,7 @@ import { writtenName } from "./extensions/declarations.ts";
 import type { ExtensionEntry } from "./extensions/entry.ts";
 import { acceptsExtensionCall } from "./extensions/functions.ts";
 import { writtenClassExtension } from "./extensions/indexes.ts";
+import { callableFunctions } from "./functions.ts";
 import { defaultNamespace } from "./identity.ts";
 import { methodOption, termColumn } from "./indexes.ts";
 import { extensionColumnDefault } from "./operator-classes.ts";
@@ -85,9 +86,10 @@ const isCallOf = (state: ExtensionStructure, { entry, schema }: Provision, call:
   if (call["schema"] !== schema) {
     return false;
   }
-  const declared = [...state.functions.values(), ...state.declaredExternalFunctions].some(
-    (fn) => fn.identity.schema === schema && fn.name === call["name"],
-  );
+  const declared = [
+    ...callableFunctions(state.functions.values()),
+    ...state.declaredExternalFunctions,
+  ].some((fn) => fn.identity.schema === schema && fn.name === call["name"]);
   const count = Array.isArray(call["arguments"]) ? call["arguments"].length : undefined;
   return (
     !declared &&

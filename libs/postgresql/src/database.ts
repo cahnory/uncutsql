@@ -316,11 +316,14 @@ import {
 import type { CallPosition, CallScope } from "./model/function-calls.ts";
 import {
   argumentsOf,
+  callableFunctions,
   functionModel,
   functionSyntax,
+  isProcedure,
   lateFunctionKeys,
   orderFunctions,
   replacementRefusals,
+  routineKind,
   supportFunction,
   undeclaredBodyColumns,
 } from "./model/functions.ts";
@@ -2058,7 +2061,11 @@ const replayWalk = (
       consult && ((key) => consult(`function:${key}`)),
     );
     for (const statement of statements) {
-      if (statement._tag === "CreateFunction" || statement._tag === "DeclareExternalFunction") {
+      // A procedure is no function in an expression: calls do not see it.
+      if (
+        (statement._tag === "CreateFunction" && statement.kind !== "procedure") ||
+        statement._tag === "DeclareExternalFunction"
+      ) {
         const key = callName(
           relationIdentity(statement.schema, statement.name).schema!,
           statement.name,
@@ -2498,6 +2505,17 @@ const replayWalk = (
         targets.set(functionKey(wanted), functionLabel(wanted));
         return wanted.identity;
       });
+      const procedure = [...targets.keys()]
+        .map((key) => structure.functions.get(key))
+        .find((fn) => fn !== undefined && isProcedure(fn));
+      if (procedure !== undefined) {
+        // PostgreSQL 18.7: 42809 `p(integer) is not a function`.
+        refused(identities[0]!, `DROP FUNCTION ${[...targets.values()].join(", ")}`, {
+          code: "WrongObjectKind",
+          reason: `${functionLabel(procedure)} is not a function; use DROP PROCEDURE`,
+        });
+        return;
+      }
       const refusal = dropFunctions(structure, targets);
       if (refusal !== undefined) {
         refused(identities[0]!, `DROP FUNCTION ${[...targets.values()].join(", ")}`, refusal);
@@ -2510,6 +2528,7 @@ const replayWalk = (
     const createFunction = (original: CreateFunction, position: number) => {
       const identity = relationIdentity(original.schema, original.name);
       const label = `${identity.schema}.${identity.name}`;
+      const noun = original.kind === "procedure" ? "Procedure" : "Function";
       // Argument defaults see the functions declared before this one, not the function itself.
       const statement: CreateFunction = {
         ...original,
@@ -2523,7 +2542,7 @@ const replayWalk = (
                   expression: calls(
                     identity,
                     "argument default",
-                    `an argument default of function ${label}`,
+                    `an argument default of ${noun.toLowerCase()} ${label}`,
                     argument.default.expression,
                   ),
                 },
@@ -2539,7 +2558,7 @@ const replayWalk = (
           report(
             identity,
             "NameTooLong",
-            `Name ${JSON.stringify(name)} in function ${label} is longer than ${maxNameBytes} bytes; PostgreSQL would truncate it`,
+            `Name ${JSON.stringify(name)} in ${noun.toLowerCase()} ${label} is longer than ${maxNameBytes} bytes; PostgreSQL would truncate it`,
           );
         }
       }
@@ -2547,7 +2566,7 @@ const replayWalk = (
         report(
           identity,
           "UndeclaredNamespace",
-          missingSchema(original.schema, identity.schema, `Function ${label}`),
+          missingSchema(original.schema, identity.schema, `${noun} ${label}`),
         );
       }
       /** The column a `%TYPE` reference names, as PostgreSQL resolves it where the function is created. */
@@ -2579,15 +2598,15 @@ const replayWalk = (
           report(
             identity,
             "UndeclaredColumn",
-            `Function ${label}: column ${JSON.stringify(reference.column)} of relation ${JSON.stringify(reference.table)} does not exist`,
+            `${noun} ${label}: column ${JSON.stringify(reference.column)} of relation ${JSON.stringify(reference.table)} does not exist`,
           );
         } else if (problem !== undefined) {
-          report(identity, problem[0], `Function ${label}: ${problem[1]}`);
+          report(identity, problem[0], `${noun} ${label}: ${problem[1]}`);
         } else if (viewAt >= 0 && viewType === "untyped") {
           report(
             identity,
             NotModelledYet,
-            `Function ${label}: the type of ${reference.column}%TYPE of the view ${JSON.stringify(written)} is not known to UncutSQL; this is not supported yet`,
+            `${noun} ${label}: the type of ${reference.column}%TYPE of the view ${JSON.stringify(written)} is not known to UncutSQL; this is not supported yet`,
           );
         }
         const model =
@@ -2606,12 +2625,12 @@ const replayWalk = (
         isColumnTypeReference(type) ? columnTypeOf(type) : type;
       // A SQL-standard body is resolved here, where PostgreSQL parses it (ADR 0057 Settled
       // question 1): its calls, its relations and its parameter names.
-      const bodyPlace = `the body of function ${label}`;
+      const bodyPlace = `the body of ${noun.toLowerCase()} ${label}`;
       const options = statement.options.map((option) => {
         if (option._tag === "Support") {
           const support = supportFunction(option, functions.values());
           if ("message" in support) {
-            report(identity, support.code, `Function ${label}: ${support.message}`);
+            report(identity, support.code, `${noun} ${label}: ${support.message}`);
             return option;
           }
           return { ...option, schema: support.schema };
@@ -2663,7 +2682,7 @@ const replayWalk = (
           report(
             identity,
             "UndeclaredColumn",
-            `Function ${label}: column ${JSON.stringify(column)} does not exist in ${bodyPlace}`,
+            `${noun} ${label}: column ${JSON.stringify(column)} does not exist in ${bodyPlace}`,
           );
         }
         for (const relation of queryRelations(body.expression)) {
@@ -2677,7 +2696,7 @@ const replayWalk = (
             report(
               identity,
               "UndeclaredTable",
-              `Function ${label}: relation ${JSON.stringify(`${relation.schema}.${relation.name}`)} in ${bodyPlace} does not exist`,
+              `${noun} ${label}: relation ${JSON.stringify(`${relation.schema}.${relation.name}`)} in ${bodyPlace} does not exist`,
             );
           }
         }
@@ -2708,7 +2727,7 @@ const replayWalk = (
             report(
               identity,
               "IncompatibleChange",
-              `Function ${label}: there is no parameter $${index}`,
+              `${noun} ${label}: there is no parameter $${index}`,
             );
           }
         }
@@ -2734,7 +2753,7 @@ const replayWalk = (
           positional,
         );
         for (const found of analysis.problems) {
-          report(identity, found.code, `Function ${label}: ${found.message}`);
+          report(identity, found.code, `${noun} ${label}: ${found.message}`);
         }
         const typed = analysis.columns?.[0]?.type;
         const { returns } = modelled.function.definition as { readonly returns?: unknown };
@@ -2753,7 +2772,7 @@ const replayWalk = (
           report(
             identity,
             "IncompatibleChange",
-            `Function ${label}: return type mismatch in function declared to return ${typeLabel(declaredType as unknown as DataType)}. Actual return type is ${typeLabel(typed)}.`,
+            `${noun} ${label}: return type mismatch in function declared to return ${typeLabel(declaredType as unknown as DataType)}. Actual return type is ${typeLabel(typed)}.`,
           );
         }
         if (typed !== undefined && typed !== "untyped") {
@@ -2765,14 +2784,14 @@ const replayWalk = (
       }
       const { function: fn, problems } = modelled;
       for (const problem of problems) {
-        report(identity, problem.code, `Function ${label}: ${problem.message}`);
+        report(identity, problem.code, `${noun} ${label}: ${problem.message}`);
       }
       if (statement.options.some((option) => option._tag === "Transform")) {
         // The transforms a function names are objects of a later roadmap (ADR 0061 Decision 15.2).
         report(
           identity,
           NotModelledYet,
-          `Function ${label}: TRANSFORM FOR TYPE needs transforms, which are not modelled yet`,
+          `${noun} ${label}: TRANSFORM FOR TYPE needs transforms, which are not modelled yet`,
         );
         return;
       }
@@ -2780,6 +2799,13 @@ const replayWalk = (
       const existing = functions.get(key);
       if (existing === undefined) {
         functions.set(key, fn);
+      } else if (statement.orReplace && routineKind(existing) !== routineKind(fn)) {
+        // PostgreSQL ProcedureCreate: 42809, before the result is compared.
+        report(
+          identity,
+          "WrongObjectKind",
+          `${noun} ${functionLabel(fn)}: cannot change routine kind (${functionLabel(existing)} is ${routineKind(existing) === "procedure" ? "a procedure" : routineKind(existing) === "window" ? "a window function" : "a function"})`,
+        );
       } else if (statement.orReplace) {
         // ADR 0061 Decision 2.4: OR REPLACE replaces in every document, as PostgreSQL does, when
         // it can change the function in place.
@@ -2790,7 +2816,7 @@ const replayWalk = (
           report(
             identity,
             "InvalidFunctionReplacement",
-            `Function ${functionLabel(fn)}: CREATE OR REPLACE ${refusals.join(" and ")}, which PostgreSQL refuses; DROP FUNCTION it first`,
+            `${noun} ${functionLabel(fn)}: CREATE OR REPLACE ${refusals.join(" and ")}, which PostgreSQL refuses; DROP ${noun.toUpperCase()} it first`,
           );
         }
       } else {
@@ -2798,8 +2824,8 @@ const replayWalk = (
           identity,
           "DuplicateFunction",
           inMigration(position)
-            ? `Function ${functionLabel(fn)} already exists; use CREATE OR REPLACE FUNCTION to change it`
-            : `Function ${functionLabel(fn)} is declared twice; a schema file declares each function once or uses CREATE OR REPLACE FUNCTION`,
+            ? `${noun} ${functionLabel(fn)} already exists; use CREATE OR REPLACE ${noun.toUpperCase()} to change it`
+            : `${noun} ${functionLabel(fn)} is declared twice; a schema file declares each function once or uses CREATE OR REPLACE ${noun.toUpperCase()}`,
         );
       }
     };
@@ -6547,7 +6573,7 @@ const replayWalk = (
         : statement._tag === "CreateBaseType"
           ? (() => {
               const found = baseModel(statement, {
-                functions: () => [...functions.values(), ...externalFunctions],
+                functions: () => [...callableFunctions(functions.values()), ...externalFunctions],
                 shell: completes,
                 used: (fn) => uses.function(fn),
               });
@@ -6563,7 +6589,7 @@ const replayWalk = (
             ? (() => {
                 const found = rangeModel(statement, {
                   collationProblem: (reference) => collationProblem(reference, collationScope),
-                  functions: () => [...functions.values(), ...externalFunctions],
+                  functions: () => [...callableFunctions(functions.values()), ...externalFunctions],
                   shell: completes,
                 });
                 return {
@@ -6842,7 +6868,7 @@ const replayWalk = (
             statement,
             kind,
             {
-              functions: () => [...functions.values(), ...externalFunctions],
+              functions: () => [...callableFunctions(functions.values()), ...externalFunctions],
               used: (fn) => uses.function(fn),
             },
           );

@@ -504,6 +504,16 @@ built-in types below, [extension types](#extensions), `void` and `trigger` (`plp
 PostgreSQL ignores modifiers there (`varchar(10)` is `character varying`). Migrations handle functions (see below); checking a
 live database against a schema with functions does not yet.
 
+**Procedures.** `CREATE [OR REPLACE] PROCEDURE` takes the arguments (`IN`, `OUT`, `INOUT`, `VARIADIC`, defaults),
+`LANGUAGE`, `[EXTERNAL] SECURITY`, `SET`, `TRANSFORM FOR TYPE` (read, not modelled yet) and a string body, in any
+order, and no `RETURNS`; the options that only make sense for a function (`STRICT`, volatility, `PARALLEL`,
+`COST`, `ROWS`, `WINDOW`, `LEAKPROOF`, `SUPPORT`) are refused as PostgreSQL refuses them. A procedure shares its
+name space with functions: the same schema, name and input argument types is `DuplicateFunction`, and
+`CREATE OR REPLACE` cannot change a function into a procedure or the reverse (`WrongObjectKind`). A call in a
+query, or `DROP FUNCTION` of a procedure, is `WrongObjectKind` too. `CALL`, `BEGIN ATOMIC` bodies, `ALTER PROCEDURE`
+and `DROP PROCEDURE` are not supported yet, and `generate` refuses a schema with a procedure
+(`UnsupportedFunction`) until it writes them.
+
 **Triggers.** `CREATE [OR REPLACE] [CONSTRAINT] TRIGGER` on declared tables and views, with
 `BEFORE`, `AFTER` or `INSTEAD OF`, `INSERT`, `UPDATE [OF …]`, `DELETE` and `TRUNCATE`, transition
 tables, `FOR EACH ROW` or `STATEMENT`, `WHEN` on `OLD.column` and `NEW.column`, deferral of
@@ -650,7 +660,7 @@ Known limit: host collations, such as the ICU and libc locales `initdb` imports 
 **Not supported yet** (rejected with a message naming the form): event triggers, indexes on materialized views,
 other forms of temporary tables (see **Session and data statements** above),
 function languages other than `sql` and `plpgsql`,
-polymorphic arguments, row types in functions, `CREATE PROCEDURE`,
+polymorphic arguments, row types in functions,
 `CREATE AGGREGATE`, SQL-standard function bodies `BEGIN ATOMIC`, access methods and operator classes outside the built-in
 ones and the supported extensions (such as `rum`), and user-defined operator classes. Every other
 statement not listed above, such as `DROP ROLE`, is not supported yet.

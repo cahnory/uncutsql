@@ -27,7 +27,7 @@ import {
   useExtensions,
 } from "./extensions/functions.ts";
 import type { ExtensionScope } from "./extensions/types.ts";
-import { declaredResultColumns } from "./functions.ts";
+import { callableFunctions, declaredResultColumns, isProcedure } from "./functions.ts";
 import { defaultNamespace } from "./identity.ts";
 import { isMaterialized } from "./views.ts";
 
@@ -192,9 +192,14 @@ const candidates = (
   schema: string,
   name: string,
   count: number | undefined,
+  procedures = false,
 ): readonly DatabaseFunction[] =>
   [...functions].filter(
-    (fn) => fn.identity.schema === schema && fn.name === name && accepts(fn, count),
+    (fn) =>
+      isProcedure(fn) === procedures &&
+      fn.identity.schema === schema &&
+      fn.name === name &&
+      accepts(fn, count),
   );
 
 /**
@@ -409,7 +414,8 @@ export const resolveCalls = <T>(
       }
     }
     const schema = written ?? defaultNamespace;
-    const earlier = [...scope.earlier()];
+    const routines = [...scope.earlier()];
+    const earlier = callableFunctions(routines);
     const provided = extensionOverloads(schema, name, scope.extensions);
     const declared = candidates(earlier, schema, name, count);
     const accepted = provided.filter((fn) => acceptsExtensionCall(fn, count));
@@ -417,6 +423,15 @@ export const resolveCalls = <T>(
     useExtensions(schema, name, accepted, scope.extensions);
     const found = [...declared.map(declaredCandidate), ...accepted.map(extensionCandidate(schema))];
     if (found.length === 0) {
+      // PostgreSQL 18.7 finds the procedure and refuses it: 42809 `p(integer) is a procedure`.
+      const procedure = candidates(routines, schema, name, count, true)[0];
+      if (procedure !== undefined) {
+        problems.push({
+          code: "WrongObjectKind",
+          message: `Call to ${text} in ${place}: ${label(procedure)} is a procedure, not a function; call it with CALL`,
+        });
+        return call;
+      }
       const same = earlier.filter((fn) => fn.identity.schema === schema && fn.name === name);
       // `a(c)` of one argument is `(c).a` when the argument has a field `a`; its typing decides.
       if (
@@ -532,7 +547,7 @@ export const resolveTriggerFunction = (
       : catalogFunction();
   }
   const schema = written.schema ?? defaultNamespace;
-  const earlier = [...scope.earlier()].filter(
+  const earlier = callableFunctions(scope.earlier()).filter(
     (fn) => fn.identity.schema === schema && fn.name === name,
   );
   const provided = extensionOverloads(schema, name, scope.extensions);

@@ -38,6 +38,20 @@ export type Properties = { [key: string]: SchemaValue };
 export const isProperties = (value: unknown): value is Properties =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
+/** Whether a function entry is a procedure: its `definition.kind` is `"procedure"` (Decision 7.1). */
+export const isProcedure = (fn: DatabaseFunction): boolean => fn.definition["kind"] === "procedure";
+
+/** The entries that a call in an expression can reach: PostgreSQL resolves functions only there. */
+export const callableFunctions = (functions: Iterable<DatabaseFunction>): DatabaseFunction[] =>
+  [...functions].filter((fn) => !isProcedure(fn));
+
+/**
+ * The routine kind `CREATE OR REPLACE` cannot change (PostgreSQL `prokind`): a window function
+ * stays one, and a plain function stays plain, and a procedure stays a procedure.
+ */
+export const routineKind = (fn: DatabaseFunction): "function" | "procedure" | "window" =>
+  isProcedure(fn) ? "procedure" : fn.definition["window"] === true ? "window" : "function";
+
 export const argumentsOf = (fn: DatabaseFunction): readonly Properties[] => {
   const args = fn.definition["arguments"];
   return Array.isArray(args) ? args.filter(isProperties) : [];
@@ -66,8 +80,9 @@ export const resultShape = (fn: DatabaseFunction): SchemaValue => {
       name: argument["name"] ?? null,
       type: argument["type"] ?? null,
     }));
+  // A procedure has no result type: its OUT arguments are its row, one or more.
   return {
-    ...(outputs.length >= 2 ? { columns: outputs } : {}),
+    ...(outputs.length >= (isProcedure(fn) ? 1 : 2) ? { columns: outputs } : {}),
     setOf: returns["setOf"] === true,
     type: returns["type"] ?? null,
   };
@@ -117,8 +132,7 @@ export const replacementRefusals = (
   if (!schemaValueEqual(resultShape(before), resultShape(after))) {
     refusals.push("changes the result");
   }
-  // `prokind`: a window function stays one, and a plain function stays plain.
-  if ((before.definition["window"] === true) !== (after.definition["window"] === true)) {
+  if (routineKind(before) !== routineKind(after)) {
     refusals.push("changes the routine kind");
   }
   if (
@@ -201,7 +215,7 @@ interface FunctionProblem {
   readonly message: string;
 }
 
-/** What `toDatabaseSchema` makes of a `CREATE FUNCTION`. */
+/** What `toDatabaseSchema` makes of a `CREATE FUNCTION` or `CREATE PROCEDURE`. */
 export interface FunctionModel {
   readonly function: DatabaseFunction;
   readonly problems: readonly FunctionProblem[];
@@ -462,6 +476,7 @@ export const functionModel = (statement: CreateFunction, bodyType?: Properties):
   const problems: FunctionProblem[] = [];
   const identity = relationIdentity(statement.schema, statement.name);
   const modes = statement.arguments.map(modeOf);
+  const procedure = statement.kind === "procedure";
   const types = statement.arguments.map((argument) => typeValue(argument.type, problems));
   const signature = types.filter((_, at) => modes[at] !== "out");
   const outputs = types.filter((_, at) => modes[at] === "out" || modes[at] === "inout");
@@ -477,6 +492,12 @@ export const functionModel = (statement: CreateFunction, bodyType?: Properties):
         code: "IncompatibleChange",
         message: "VARIADIC parameter must be the last input parameter",
       });
+    } else if (procedure && at < modes.length - 1) {
+      // Only OUT arguments follow, which a procedure refuses (a function allows them).
+      problems.push({
+        code: "IncompatibleChange",
+        message: "VARIADIC parameter must be the last parameter",
+      });
     }
     // `anyarray` and `anycompatiblearray` stand for arrays of their element types.
     const arrayPseudo = ["anyarray", "anycompatiblearray"].includes(pseudoName(types[at]) ?? "");
@@ -488,11 +509,33 @@ export const functionModel = (statement: CreateFunction, bodyType?: Properties):
     }
   });
   statement.arguments.forEach((argument, at) => {
+    // A pure input does not conflict with a pure output of the same name.
+    const isInput = (mode: string | undefined) => mode === "in" || mode === "variadic";
+    if (
+      argument.name !== undefined &&
+      statement.arguments.some(
+        (earlier, before) =>
+          before < at &&
+          earlier.name === argument.name &&
+          !(isInput(modes[at]) && modes[before] === "out") &&
+          !(isInput(modes[before]) && modes[at] === "out"),
+      )
+    ) {
+      problems.push({
+        code: "InvalidFunctionArguments",
+        message: `parameter name ${JSON.stringify(argument.name)} used more than once`,
+      });
+    }
     if (modes[at] === "out") {
       if (argument.default !== undefined) {
         problems.push({
           code: "InvalidFunctionArguments",
           message: "only input parameters can have default values",
+        });
+      } else if (procedure && seenDefault) {
+        problems.push({
+          code: "InvalidFunctionArguments",
+          message: "procedure OUT parameters cannot appear after one with a default value",
         });
       }
     } else if (argument.default !== undefined) {
@@ -535,6 +578,7 @@ export const functionModel = (statement: CreateFunction, bodyType?: Properties):
   } else {
     returns = { type: derived ?? { name: "void" } };
   }
+  // A procedure has no result: its `returns` above only serves the pseudo-type checks.
   const definition: Properties = {};
   const settings = new Map<string, { name: string; value: SchemaValue }>();
   let language = "sql";
@@ -681,8 +725,9 @@ export const functionModel = (statement: CreateFunction, bodyType?: Properties):
     function: {
       definition: {
         arguments: arguments_,
+        ...(procedure ? { kind: "procedure" } : {}),
         language,
-        returns,
+        ...(procedure ? {} : { returns }),
         ...definition,
         ...(returnBody === undefined
           ? { body: body ?? "" }
@@ -743,6 +788,7 @@ const definitionKeys: readonly string[] = [
   "arguments",
   "body",
   "cost",
+  "kind",
   "language",
   "leakproof",
   "linkSymbol",
@@ -876,9 +922,34 @@ export const functionSyntax = (
         type: type as TypeName,
       });
     }
+    const kind = definition["kind"];
+    if (kind !== undefined && kind !== "procedure") {
+      return yield* refuse(`Function ${label} has an unsupported routine kind`);
+    }
+    const procedure = kind === "procedure";
+    if (
+      procedure &&
+      [
+        "cost",
+        "leakproof",
+        "parallel",
+        "returns",
+        "rows",
+        "strict",
+        "support",
+        "volatility",
+        "window",
+      ].some((key) => key in definition)
+    ) {
+      return yield* refuse(
+        `Procedure ${label} has attributes that PostgreSQL refuses in a procedure`,
+      );
+    }
     const rawReturns = definition["returns"];
-    let returns: FunctionResult;
-    if (isRecord(rawReturns) && Array.isArray(rawReturns["table"])) {
+    let returns: FunctionResult | undefined;
+    if (procedure) {
+      returns = undefined;
+    } else if (isRecord(rawReturns) && Array.isArray(rawReturns["table"])) {
       const columns: { name: string; type: TypeName }[] = [];
       for (const column of rawReturns["table"] as unknown[]) {
         const type = isRecord(column) ? typeSyntax(column["type"]) : undefined;
@@ -1030,10 +1101,11 @@ export const functionSyntax = (
     return {
       _tag: "CreateFunction",
       arguments: args,
+      ...(procedure ? { kind: "procedure" as const } : {}),
       name: fn.name,
       options,
       orReplace: false,
-      returns,
+      ...(returns === undefined ? {} : { returns }),
       schema: identity["schema"],
     };
   });
@@ -1109,7 +1181,7 @@ export const orderFunctions = (
   functions: readonly DatabaseFunction[],
 ): readonly DatabaseFunction[] | undefined => {
   const byName = new Map<string, DatabaseFunction[]>();
-  for (const fn of functions) {
+  for (const fn of callableFunctions(functions)) {
     const name = JSON.stringify([fn.identity.schema ?? null, fn.name]);
     byName.set(name, [...(byName.get(name) ?? []), fn]);
   }

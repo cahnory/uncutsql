@@ -205,6 +205,8 @@ export interface PostgresqlStatementMembers {
   readonly EXTENSION: StatementMember<CreateExtension>;
   readonly FUNCTION: StatementMember<CreateFunction>;
   readonly INDEX: StatementMember<CreateIndex>;
+  /** `CREATE PROCEDURE`, read by the codec of `CREATE FUNCTION`. */
+  readonly PROCEDURE: StatementMember<CreateFunction>;
   readonly SCHEMA: StatementMember<CreateSchema>;
   readonly SEQUENCE: StatementMember<CreateSequence>;
   /** Under `STATEMENT_<WORD>`, the key of the statements that start with that word. */
@@ -530,6 +532,11 @@ export const postgresqlStatementMembers = (codecs: {
     tags: { CreateFunction: true },
   },
   INDEX: { codec: codecs.createIndex, modifiers: ["unique"], tags: { CreateIndex: true } },
+  PROCEDURE: {
+    codec: codecs.createFunction,
+    modifiers: ["or", "replace"],
+    tags: { CreateFunction: true },
+  },
   SCHEMA: { codec: codecs.createSchema, modifiers: [], tags: { CreateSchema: true } },
   SEQUENCE: {
     codec: codecs.createSequence,
@@ -642,7 +649,8 @@ export const statementRule = (members: PostgresqlStatementMembers): Codec<Statem
       }
     }
     for (const tag of Object.keys(member.tags)) {
-      if (writers.has(tag)) {
+      // One codec may be the member of several keys, as `CREATE FUNCTION` and `CREATE PROCEDURE`.
+      if (writers.has(tag) && writers.get(tag) !== member.codec) {
         // oxlint-disable-next-line workspace/no-throw -- grammar construction from a code-authored member record; a shared tag is a bug in our grammar
         throw new TypeError(`statementRule found ${tag} in two statement members`);
       }

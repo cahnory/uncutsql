@@ -52,6 +52,7 @@ import { resolveSetting } from "../model/function-settings.ts";
 import {
   argumentsOf,
   functionSyntax,
+  isProcedure,
   isProperties,
   lateFunctionKeys,
   orderFunctions,
@@ -551,6 +552,10 @@ const functionDiagnostics = (fn: DatabaseFunction): readonly MigrationDiagnostic
   const language = fn.definition["language"];
   if (typeof language !== "string" || language === "") {
     problems.push("has no language");
+  }
+  if (isProcedure(fn)) {
+    // `generate` writes procedures with PGO-06-7: until then it must not write one as a function.
+    problems.push("is a procedure, which migrations cannot create, change or drop yet");
   }
   const returns = fn.definition["returns"];
   const resultTypes = isProperties(returns)

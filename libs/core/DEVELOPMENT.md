@@ -89,7 +89,9 @@ and an optional typed `owner { table, column }`.
 `DatabaseSchema.functions` is optional like `sequences` (absent ≡ `[]`, writers omit it when empty,
 the CLI lock keeps `formatVersion: 2`). A `DatabaseFunction` has a `TableIdentity`, a
 dialect-normalized `signature` (the argument types that identify the overload, in order) and a
-dialect-normalized `definition` that core compares with `schemaValueEqual` and never reads.
+dialect-normalized `definition` that core compares with `schemaValueEqual` and never reads. A
+dialect may hold a `kind` key in it for the routine kinds that share the function name space
+(PostgreSQL: `"procedure"`, later `"aggregate"`; absent for a function); core does not interpret it.
 `functionKey` is `JSON.stringify([catalog, schema, name, signature])`; `functionLabel` prints
 `schema.name(type, …)` for diagnostics.
 

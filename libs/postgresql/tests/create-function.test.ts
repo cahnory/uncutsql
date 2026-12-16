@@ -280,8 +280,10 @@ test("excluded forms are rejected by name as not supported yet", () => {
       /inline SQL function body only valid for language SQL/,
     ],
     [sql(`) RETURNS int LANGUAGE sql AS 'x' RETURN 1`), /duplicate function body specified/],
-    ["CREATE PROCEDURE p() LANGUAGE sql AS $$x$$", /CREATE PROCEDURE is not supported yet/],
-    ["CREATE OR REPLACE PROCEDURE p() LANGUAGE sql AS $$x$$", /CREATE PROCEDURE/],
+    [
+      "CREATE PROCEDURE p() LANGUAGE sql BEGIN ATOMIC SELECT 1; END",
+      /BEGIN ATOMIC bodies is not supported yet/,
+    ],
     ["CREATE AGGREGATE a(int) (SFUNC = f, STYPE = int)", /CREATE AGGREGATE is not supported yet/],
     [
       "CREATE EVENT TRIGGER t ON ddl_command_start EXECUTE FUNCTION f()",
@@ -298,7 +300,7 @@ test("excluded forms are rejected by name as not supported yet", () => {
 test("the statement alternatives list FUNCTION", () => {
   assert.match(
     failure("CREATE FOO x"),
-    /FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW/,
+    /FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW/,
   );
 });
 
