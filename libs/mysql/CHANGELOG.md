@@ -1,5 +1,16 @@
 # @uncutsql/mysql
 
+## 0.8.0
+
+### Minor Changes
+
+- 7cf7fc3: The semantic schema says which dialect resolved it (`"sqlite"`, `"postgresql"`, `"mysql"`, `"duckdb"`, `"libsql"`; D1 resolves as SQLite), and a foreign key carries its constraint's name when the SQL declares one (`CONSTRAINT author FOREIGN KEY ...`).
+
+### Patch Changes
+
+- Updated dependencies [7cf7fc3]
+  - @uncutsql/core@0.16.0
+
 ## 0.7.4
 
 ### Patch Changes

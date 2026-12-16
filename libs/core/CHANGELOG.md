@@ -1,5 +1,14 @@
 # @uncutsql/core
 
+## 0.16.0
+
+### Minor Changes
+
+- 7cf7fc3: **Breaking:** The semantic model carries two more facts (ADR 0059).
+
+  - Breaking: `SemanticDatabaseSchema` gains a required `dialect`, the name of the dialect whose semantics its facts describe. A resolver sets it; a hand-built schema needs it.
+  - `SemanticForeignKey` gains `name`, the constraint's name when the SQL declares one.
+
 ## 0.15.0
 
 ### Minor Changes

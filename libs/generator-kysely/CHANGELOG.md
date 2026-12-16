@@ -1,5 +1,20 @@
 # @uncutsql/generator-kysely
 
+## 0.7.0
+
+### Minor Changes
+
+- 48e9d46: Generated modules declare and export their own `Brand`: a phantom string key, `"~uncutsql/brand"`, that every generator of a project declares alike, so their branded keys still agree and the application no longer needs `@uncutsql/typescript` for them. The mapper's `branding.propertyName` names the key otherwise, and `branding.property: "symbol"` keeps the `unique symbol` of `@uncutsql/typescript`, imported and re-exported by each module. A type written with `Brand` of `@uncutsql/typescript` takes the `Brand` of the generated module instead, or the symbol. The application contract (version 4) carries the choice as `brand`; generator authors render it with `brandStatements`.
+
+### Patch Changes
+
+- 7cf7fc3: Accept the TypeScript application contract version 4. The generated module does not change.
+- Updated dependencies [48e9d46]
+- Updated dependencies [7cf7fc3]
+- Updated dependencies [7cf7fc3]
+  - @uncutsql/typescript@0.9.0
+  - @uncutsql/core@0.16.0
+
 ## 0.6.3
 
 ### Patch Changes
