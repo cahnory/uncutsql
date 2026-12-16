@@ -16,6 +16,7 @@ import type { NativeServer } from "./server.ts";
 const rowsOf = {
   casts: data.castsRows,
   functions: data.functionsRows,
+  internals: data.internalsRows,
   operators: data.operatorsRows,
   settings: data.settingsRows,
   types: data.typesRows,

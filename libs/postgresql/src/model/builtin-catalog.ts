@@ -8,6 +8,7 @@
 import {
   castsRows,
   functionsRows,
+  internalsRows,
   operatorsRows,
   settingsRows,
   typesRows,
@@ -187,6 +188,18 @@ export const builtinFunctionNames = (): ReadonlySet<string> =>
 /** The names of the aggregates, which a trigger condition and a recursive term cannot call. */
 export const builtinAggregateNames = (): ReadonlySet<string> =>
   (aggregateNames ??= namesOf(functionsRows, "a"));
+
+/**
+ * The C names of the built-in functions (`prosrc` of the `internal` language): what
+ * `LANGUAGE internal AS 'name'` can name. They are not always `proname`s (`window_row_number`).
+ */
+export const builtinInternalNames = lazy((): readonly string[] => internalsRows);
+
+let internalNames: ReadonlySet<string> | undefined;
+
+/** `builtinInternalNames` as a set. */
+export const builtinInternalNameSet = (): ReadonlySet<string> =>
+  (internalNames ??= new Set(builtinInternalNames()));
 
 let windowNames: ReadonlySet<string> | undefined;
 let plainNames: ReadonlySet<string> | undefined;

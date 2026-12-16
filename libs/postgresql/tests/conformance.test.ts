@@ -1137,7 +1137,7 @@ const postgresqlCorpus: RuleCorpus = {
     ],
     rejected: [
       "CREATE MATERIALIZED VIEW v TABLESPACE x AS SELECT 1",
-      "CREATE FUNCTION f () RETURNS integer LANGUAGE c AS 'SELECT 1'",
+      "CREATE FUNCTION f () RETURNS integer LANGUAGE sql AS 'SELECT 1' BEGIN ATOMIC SELECT 1; END",
       "CREATE PROCEDURE p () LANGUAGE sql AS 'SELECT 1'",
       "CREATE",
       "DROP ROLE s",
@@ -1213,8 +1213,9 @@ const postgresqlCorpus: RuleCorpus = {
     accepted: [
       "CREATE FUNCTION f() RETURNS void LANGUAGE sql AS ''",
       "CREATE OR REPLACE FUNCTION s.f(int) RETURNS int LANGUAGE sql AS 'x'",
+      "CREATE FUNCTION f() RETURNS int LANGUAGE c AS 'x', 'y'",
     ],
-    rejected: ["CREATE TABLE t ()", "CREATE FUNCTION f() RETURNS int LANGUAGE c AS 'x'"],
+    rejected: ["CREATE TABLE t ()", "CREATE FUNCTION f() RETURNS int AS 'x'"],
   },
   "statements.INDEX.codec": {
     accepted: [

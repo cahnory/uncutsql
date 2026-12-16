@@ -478,7 +478,7 @@ test("fromDatabaseSchema refuses a function it cannot write, by name", () => {
   });
   const definition = (extra: Record<string, unknown>) =>
     ({ ...base, definition: { ...base.definition, ...extra } }) as unknown as DatabaseFunction;
-  assert.match(refusal(model(definition({ language: "c" }))), /Function public\.f.*language/);
+  assert.match(refusal(model(definition({ language: 1 }))), /Function public\.f.*language/);
   assert.match(refusal(model(definition({ volatility: "volatile" }))), /volatility/);
   assert.match(refusal(model(definition({ extra: 1 }))), /unsupported by PostgreSQL: extra/);
   assert.match(refusal(model(definition({ cost: "1.50" }))), /canonical decimal/);

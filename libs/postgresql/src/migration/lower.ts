@@ -549,10 +549,8 @@ const ownerKeyOf = (sequence: DatabaseSequence): string | undefined =>
 const functionDiagnostics = (fn: DatabaseFunction): readonly MigrationDiagnostic[] => {
   const problems: string[] = [];
   const language = fn.definition["language"];
-  if (language !== "sql" && language !== "plpgsql") {
-    problems.push(
-      `is written in language ${JSON.stringify(language ?? null)}, which the PostgreSQL model does not support; write it in sql or plpgsql`,
-    );
+  if (typeof language !== "string" || language === "") {
+    problems.push("has no language");
   }
   const returns = fn.definition["returns"];
   const resultTypes = isProperties(returns)
@@ -561,11 +559,9 @@ const functionDiagnostics = (fn: DatabaseFunction): readonly MigrationDiagnostic
       : [returns["type"]]
     : [];
   const argumentTypes = argumentsOf(fn).map((argument) => argument["type"]);
-  const special = (type: SchemaValue | undefined) =>
-    isProperties(type) && ["record", "trigger", "void"].includes(String(type["name"]));
   if (
     resultTypes.some((type) => typeSyntax(type) === undefined) ||
-    argumentTypes.some((type) => typeSyntax(type) === undefined || special(type))
+    argumentTypes.some((type) => typeSyntax(type) === undefined)
   ) {
     problems.push("uses a type outside the PostgreSQL subset; use a supported type");
   }

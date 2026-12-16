@@ -2,11 +2,8 @@ import { Effect, Result } from "effect";
 
 import { attempt, encodeError, expect, located, make, parseError, read } from "@uncutsql/codec";
 import type { Codec, Cursor, EncodeError, ParseError, Read } from "@uncutsql/codec";
-import { lowercaseAscii } from "@uncutsql/core/utils";
 
-import { scanWord } from "../lexer/identifier.ts";
 import type { FunctionBody } from "../lexer/strings.ts";
-import { pseudoTypes } from "./builtin-type-names.ts";
 import {
   closeParen,
   comma,
@@ -91,9 +88,14 @@ export type FunctionStrictness = "CALLED ON NULL INPUT" | "RETURNS NULL ON NULL 
 
 /** A function option, in its written spelling. */
 export type FunctionOption =
-  | { readonly _tag: "As"; readonly body: FunctionBody }
+  | {
+      readonly _tag: "As";
+      readonly body: FunctionBody;
+      /** The second string of `AS 'obj_file', 'link_symbol'`; the first is `body`. */
+      readonly linkSymbol?: FunctionBody;
+    }
   | { readonly _tag: "Cost"; readonly value: string }
-  | { readonly _tag: "Language"; readonly name: "plpgsql" | "sql"; readonly quoted: boolean }
+  | { readonly _tag: "Language"; readonly name: string; readonly quoted: boolean }
   | { readonly _tag: "Return"; readonly expression: Expression }
   | { readonly _tag: "Parallel"; readonly value: "RESTRICTED" | "SAFE" | "UNSAFE" }
   | { readonly _tag: "Rows"; readonly value: string }
@@ -195,15 +197,8 @@ const rejectedOptions: readonly (readonly [Codec<void>, string])[] = [
 
 const specialTypes: ReadonlySet<string> = new Set(["record", "trigger", "void"]);
 
-/** Pseudo-types and polymorphic types, rejected by name in a signature (schema objects roadmap). */
-const rejectedPseudoTypes: ReadonlySet<string> = new Set(
-  pseudoTypes.filter((name) => !specialTypes.has(name)),
-);
-
 /** The expected-text of a rejection of a form that is not supported yet. */
 const notYet = (what: string): string => `supported syntax (${what} is not supported yet)`;
-
-type Position = "argument" | "result" | "setof";
 
 /** Whether `type` is `record`, `trigger` or `void`, and not a user type of that name. */
 export const isSpecialType = (type: FunctionType | undefined): boolean =>
@@ -267,53 +262,19 @@ const decodeColumnReference = (
     );
   });
 
-/**
- * A function type. `void`, `trigger` and `record` are results only, and `record` only after
- * `SETOF`; pseudo-types are rejected by name, except where `pseudo` is set: a declaration of an
- * external function accepts them (ADR 0057 Decision 5.6), as the functions of a base type need.
- */
-export const functionType = (
-  base: Codec<TypeName>,
-  position: Position,
-  pseudo = false,
-): Codec<FunctionType> =>
+/** A function type: any type name, the pseudo-types included (ADR 0061 Decision 7.5). */
+export const functionType = (base: Codec<TypeName>): Codec<FunctionType> =>
   make<FunctionType>({
-    decode: (cursor) =>
-      Effect.gen(function* () {
-        const at = yield* tokenStart(cursor);
-        const end = scanWord(at.source, at.offset);
-        // `internal.name` is a user type in schema `internal`.
-        const word =
-          end === undefined || at.source[end] === "."
-            ? undefined
-            : lowercaseAscii(at.source.slice(at.offset, end));
-        if (!pseudo && word !== undefined && rejectedPseudoTypes.has(word)) {
-          return yield* rejectAt(at, notYet(`the pseudo-type ${word}`));
-        }
-        if (word !== undefined && specialTypes.has(word)) {
-          if (position === "result" || (position === "setof" && word === "record")) {
-            return read({ name: word as "record" | "trigger" | "void" }, { ...at, offset: end! });
-          }
-          return yield* rejectAt(
-            at,
-            notYet(position === "setof" ? `SETOF ${word}` : `${word} as an argument type`),
-          );
-        }
-        return (yield* base.decode(cursor)) as Read<FunctionType>;
-      }),
-    encode: (value) =>
-      isSpecialType(value ?? undefined)
-        ? Effect.succeed(value.name.toUpperCase())
-        : base.encode(value as TypeName),
+    decode: (cursor) => base.decode(cursor) as Effect.Effect<Read<FunctionType>, ParseError>,
+    encode: (value) => base.encode(value as TypeName),
   });
 
 /** `functionType`, or the type of a column (`table.column%TYPE`) as `CREATE FUNCTION` reads it. */
 const createFunctionType = (
   base: Codec<TypeName>,
-  position: Position,
   names: PostgresNames,
 ): Codec<ColumnTypeReference | FunctionType> => {
-  const plain = functionType(base, position);
+  const plain = functionType(base);
   return make<ColumnTypeReference | FunctionType>({
     decode: (cursor) =>
       Effect.gen(function* () {
@@ -434,9 +395,9 @@ export const createFunctionRule = ({
   names,
   typeName,
 }: CreateFunctionRules): Codec<CreateFunction> => {
-  const argumentType = createFunctionType(typeName, "argument", names);
-  const resultType = createFunctionType(typeName, "result", names);
-  const setofType = createFunctionType(typeName, "setof", names);
+  const argumentType = createFunctionType(typeName, names);
+  const resultType = createFunctionType(typeName, names);
+  const setofType = createFunctionType(typeName, names);
 
   /** `type` of a result or a column. */
   const required = (
@@ -590,12 +551,8 @@ export const createFunctionRule = ({
         return { _tag: "Return" as const, expression: yield* need(state, bodyExpression) };
       }
       if ((yield* take(state, words.language)) !== undefined) {
-        const at = yield* tokenStart(state.cursor);
         const string = yield* take(state, stringValue);
         const value = string === undefined ? yield* need(state, names.columnLabel) : string.value;
-        if (value !== "sql" && value !== "plpgsql") {
-          return yield* rejectAt(at, notYet(`LANGUAGE ${value}`));
-        }
         return { _tag: "Language" as const, name: value, quoted: string !== undefined };
       }
       for (const value of ["IMMUTABLE", "STABLE", "VOLATILE"] as const) {
@@ -669,8 +626,12 @@ export const createFunctionRule = ({
       }
       if ((yield* take(state, words.as)) !== undefined) {
         const body = yield* need(state, functionBodyValue);
-        if (yield* peek(state, comma)) {
-          return yield* rejectAt(state.cursor, notYet("AS 'obj_file', 'link_symbol'"));
+        if ((yield* take(state, comma)) !== undefined) {
+          return {
+            _tag: "As" as const,
+            body,
+            linkSymbol: yield* need(state, functionBodyValue),
+          };
         }
         return { _tag: "As" as const, body };
       }
@@ -744,7 +705,9 @@ export const createFunctionRule = ({
     Effect.gen(function* () {
       switch (option._tag) {
         case "As":
-          return `AS ${yield* functionBodyValue.encode(option.body)}`;
+          return option.linkSymbol === undefined
+            ? `AS ${yield* functionBodyValue.encode(option.body)}`
+            : `AS ${yield* functionBodyValue.encode(option.body)}, ${yield* functionBodyValue.encode(option.linkSymbol)}`;
         case "Return":
           return `RETURN ${yield* bodyExpression.encode(option.expression)}`;
         case "Cost":
@@ -753,9 +716,11 @@ export const createFunctionRule = ({
             ? `${option._tag.toUpperCase()} ${option.value}`
             : yield* encodeError(`Invalid ${option._tag.toUpperCase()} value`);
         case "Language":
-          return option.name === "sql" || option.name === "plpgsql"
-            ? `LANGUAGE ${option.quoted === true ? `'${option.name}'` : option.name}`
-            : yield* encodeError("Only LANGUAGE sql and plpgsql are supported");
+          return `LANGUAGE ${
+            option.quoted === true
+              ? yield* stringValue.encode(option.name)
+              : yield* names.columnLabel.encode(option.name)
+          }`;
         case "Parallel":
           return ["RESTRICTED", "SAFE", "UNSAFE"].includes(option.value)
             ? `PARALLEL ${option.value}`
@@ -916,7 +881,12 @@ export const createFunctionRule = ({
             !isColumnTypeReference(returns.type)
               ? returns.type.name
               : undefined;
-          if (written === "record" && !hasOutput) {
+          // Other languages (C, internal) run it, as PostgreSQL accepts a record result without them.
+          if (
+            written === "record" &&
+            !hasOutput &&
+            ["sql", "plpgsql"].includes(language?.name ?? "sql")
+          ) {
             return yield* rejectAt(
               cursor,
               "InvalidFunctionResult: a record result needs OUT arguments",
@@ -926,6 +896,16 @@ export const createFunctionRule = ({
             return yield* rejectAt(
               cursor,
               "InvalidFunctionResult: a function returning trigger must be LANGUAGE plpgsql",
+            );
+          }
+          // PostgreSQL 18 interpret_AS_clause: two strings are the C form only.
+          const linked = options.find(
+            (option) => option._tag === "As" && option.linkSymbol !== undefined,
+          );
+          if (linked !== undefined && language?.name !== "c") {
+            return yield* rejectAt(
+              cursor,
+              `InvalidFunctionDefinition: only one AS item needed for language "${language?.name ?? "sql"}"`,
             );
           }
           if (groups.has("Rows") && returns?.kind !== "setof" && returns?.kind !== "table") {

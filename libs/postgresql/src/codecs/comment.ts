@@ -154,7 +154,7 @@ const qualifiedName = (name: string, schema: string | undefined): QualifiedName 
 
 /** Builds `COMMENT ON`; the targets and strings outside ADR 0029 Decision 1 are rejected by name. */
 export const commentOnRule = ({ names, typeName }: CommentOnRules): Codec<CommentOn> => {
-  const argumentType = functionType(typeName, "argument");
+  const argumentType = functionType(typeName);
 
   const decodeArgument = (state: Reader): Effect.Effect<CommentArgument, ParseError> =>
     Effect.gen(function* () {

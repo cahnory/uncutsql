@@ -260,14 +260,7 @@ test("excluded forms are rejected by name as not supported yet", () => {
   const sql = (middle: string) => `CREATE FUNCTION f(${middle}`;
   const tail = "LANGUAGE sql AS $$x$$";
   const cases: readonly (readonly [string, RegExp])[] = [
-    [`${sql(") RETURNS int LANGUAGE c AS $$x$$")}`, /LANGUAGE c is not supported yet/],
-    [`${sql(") RETURNS int LANGUAGE plpython3u AS $$x$$")}`, /plpython3u/],
     [sql(`IN VARIADIC a integer[]) RETURNS int ${tail}`), /VARIADIC/],
-    [sql(`a anyelement) RETURNS int ${tail}`), /pseudo-type anyelement is not supported yet/],
-    [sql(`a anyarray) RETURNS int ${tail}`), /anyarray/],
-    [sql(`) RETURNS anyelement ${tail}`), /anyelement/],
-    [sql(`) RETURNS event_trigger ${tail}`), /event_trigger/],
-    [sql(`a record) RETURNS int ${tail}`), /record as an argument type is not supported yet/],
     [sql(`a t%ROWTYPE) RETURNS int ${tail}`), /table.column before %TYPE/],
     [sql(`) RETURNS c%TYPE ${tail}`), /table.column before %TYPE/],
     [sql(`) RETURNS d.s.t.c%TYPE ${tail}`), /cross-database references are not implemented/],
@@ -287,8 +280,6 @@ test("excluded forms are rejected by name as not supported yet", () => {
       /inline SQL function body only valid for language SQL/,
     ],
     [sql(`) RETURNS int LANGUAGE sql AS 'x' RETURN 1`), /duplicate function body specified/],
-    [sql(`) RETURNS int LANGUAGE c AS 'obj', 'sym'`), /LANGUAGE c/],
-    [sql(`) RETURNS int LANGUAGE sql AS 'obj', 'sym'`), /link_symbol' is not supported yet/],
     ["CREATE PROCEDURE p() LANGUAGE sql AS $$x$$", /CREATE PROCEDURE is not supported yet/],
     ["CREATE OR REPLACE PROCEDURE p() LANGUAGE sql AS $$x$$", /CREATE PROCEDURE/],
     ["CREATE AGGREGATE a(int) (SFUNC = f, STYPE = int)", /CREATE AGGREGATE is not supported yet/],

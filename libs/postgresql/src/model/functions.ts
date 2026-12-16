@@ -21,7 +21,7 @@ import { isPseudoTypeName, isUserTypeName } from "../codecs/type-name.ts";
 import type { TypeName } from "../codecs/type-name.ts";
 import { stringConstant } from "../lexer/strings.ts";
 import type { FunctionBody } from "../lexer/strings.ts";
-import { builtinFunctions } from "./builtin-catalog.ts";
+import { builtinFunctions, builtinInternalNameSet } from "./builtin-catalog.ts";
 import type { ResultColumns } from "./builtin-functions.ts";
 import { fromDataType, isUserDataType, toDataType } from "./data-type.ts";
 import { listSettings, resolveSetting, settingElements, settingText } from "./function-settings.ts";
@@ -213,7 +213,9 @@ const specialTypes: readonly string[] = ["record", "trigger", "void"];
 export const isSpecialType = (type: { readonly name: string }): boolean =>
   specialTypes.includes(type.name) && !isUserTypeName(type) && !isUserDataType(type);
 
-const costDefault = "100";
+/** `procost` where `COST` is not written: 1 for C and internal functions, else 100. */
+const defaultCost = (language: string): string =>
+  language === "c" || language === "internal" ? "1" : "100";
 const rowsDefault = "1000";
 
 /**
@@ -318,6 +320,143 @@ const modeOf = (argument: FunctionArgument): "in" | "inout" | "out" | "variadic"
         ? "variadic"
         : "in";
 
+const familyOne: ReadonlySet<string> = new Set([
+  "anyarray",
+  "anyelement",
+  "anyenum",
+  "anymultirange",
+  "anynonarray",
+  "anyrange",
+]);
+const familyTwo: ReadonlySet<string> = new Set([
+  "anycompatible",
+  "anycompatiblearray",
+  "anycompatiblemultirange",
+  "anycompatiblenonarray",
+  "anycompatiblerange",
+]);
+
+/** The name of a pseudo-type value of the model, without array dimensions; else `undefined`. */
+const pseudoName = (type: unknown): string | undefined =>
+  isProperties(type) &&
+  typeof type["name"] === "string" &&
+  type["kind"] === undefined &&
+  type["schema"] === undefined &&
+  type["dimensions"] === undefined &&
+  (pseudoTypes as readonly string[]).includes(type["name"])
+    ? type["name"]
+    : undefined;
+
+const isPolymorphic = (name: string): boolean => familyOne.has(name) || familyTwo.has(name);
+
+/** Why a result of type `result` cannot be deduced from `inputs` (`check_valid_polymorphic_signature`). */
+const polymorphicDetail = (result: string, inputs: readonly (string | undefined)[]) => {
+  const has = (...names: readonly string[]) => inputs.some((name) => names.includes(name!));
+  if (result === "anyrange" || result === "anymultirange") {
+    return has("anyrange", "anymultirange")
+      ? undefined
+      : `A result of type ${result} requires at least one input of type anyrange or anymultirange.`;
+  }
+  if (result === "anycompatiblerange" || result === "anycompatiblemultirange") {
+    return has("anycompatiblerange", "anycompatiblemultirange")
+      ? undefined
+      : `A result of type ${result} requires at least one input of type anycompatiblerange or anycompatiblemultirange.`;
+  }
+  if (familyOne.has(result)) {
+    return inputs.some((name) => name !== undefined && familyOne.has(name))
+      ? undefined
+      : `A result of type ${result} requires at least one input of type anyelement, anyarray, anynonarray, anyenum, anyrange, or anymultirange.`;
+  }
+  if (familyTwo.has(result)) {
+    return inputs.some((name) => name !== undefined && familyTwo.has(name))
+      ? undefined
+      : `A result of type ${result} requires at least one input of type anycompatible, anycompatiblearray, anycompatiblenonarray, anycompatiblerange, or anycompatiblemultirange.`;
+  }
+  return undefined;
+};
+
+/**
+ * The rules of PostgreSQL 18 on pseudo-types in a signature (42P13 unless noted): `ProcedureCreate`
+ * needs a polymorphic result to be deducible and an `internal` result to have an `internal`
+ * input; the `sql` and `plpgsql` validators refuse the pseudo-types they cannot run.
+ */
+const pseudoTypeProblems = (
+  language: string,
+  arguments_: readonly { readonly type: Properties }[],
+  modes: readonly string[],
+  returns: Properties,
+  problems: FunctionProblem[],
+): void => {
+  const inputs = arguments_.flatMap((argument, at) =>
+    modes[at] === "out" ? [] : [pseudoName(argument.type)],
+  );
+  const outputs = arguments_.flatMap((argument, at) =>
+    modes[at] === "out" || modes[at] === "inout" ? [pseudoName(argument.type)] : [],
+  );
+  const result = isProperties(returns["type"]) ? pseudoName(returns["type"]) : undefined;
+  for (const name of [result, ...outputs]) {
+    if (name === undefined) {
+      continue;
+    }
+    const detail = polymorphicDetail(name, inputs);
+    if (detail !== undefined) {
+      problems.push({
+        code: "InvalidFunctionResult",
+        message: `cannot determine result data type. ${detail}`,
+      });
+      return;
+    }
+    if (name === "internal" && !inputs.includes("internal")) {
+      problems.push({
+        code: "InvalidFunctionResult",
+        message: `unsafe use of pseudo-type "internal". A result of type internal requires at least one input of type internal.`,
+      });
+      return;
+    }
+  }
+  const allowedResults = (name: string) =>
+    name === "record" || name === "void" || isPolymorphic(name);
+  if (language === "sql") {
+    if (result !== undefined && !allowedResults(result)) {
+      problems.push({
+        code: "InvalidFunctionResult",
+        message: `SQL functions cannot return type ${result}`,
+      });
+      return;
+    }
+    const refused = inputs.find((name) => name !== undefined && !isPolymorphic(name));
+    if (refused !== undefined) {
+      problems.push({
+        code: "InvalidFunctionArguments",
+        message: `SQL functions cannot have arguments of type ${refused}`,
+      });
+    }
+  } else if (language === "plpgsql") {
+    if (
+      result !== undefined &&
+      result !== "trigger" &&
+      result !== "event_trigger" &&
+      !allowedResults(result)
+    ) {
+      // 0A000 feature_not_supported.
+      problems.push({
+        code: "IncompatibleChange",
+        message: `PL/pgSQL functions cannot return type ${result}`,
+      });
+      return;
+    }
+    const refused = [...inputs, ...outputs].find(
+      (name) => name !== undefined && name !== "record" && !isPolymorphic(name),
+    );
+    if (refused !== undefined) {
+      problems.push({
+        code: "IncompatibleChange",
+        message: `PL/pgSQL functions cannot accept type ${refused}`,
+      });
+    }
+  }
+};
+
 /** The `definition` and `signature` of a function declaration, with PostgreSQL's checks. */
 export const functionModel = (statement: CreateFunction, bodyType?: Properties): FunctionModel => {
   const problems: FunctionProblem[] = [];
@@ -339,7 +478,9 @@ export const functionModel = (statement: CreateFunction, bodyType?: Properties):
         message: "VARIADIC parameter must be the last input parameter",
       });
     }
-    if (types[at]!["dimensions"] === undefined) {
+    // `anyarray` and `anycompatiblearray` stand for arrays of their element types.
+    const arrayPseudo = ["anyarray", "anycompatiblearray"].includes(pseudoName(types[at]) ?? "");
+    if (types[at]!["dimensions"] === undefined && !arrayPseudo) {
       problems.push({
         code: "IncompatibleChange",
         message: "VARIADIC parameter must be an array",
@@ -399,6 +540,7 @@ export const functionModel = (statement: CreateFunction, bodyType?: Properties):
   let language = "sql";
   let body: string | undefined = "";
   let returnBody: Expression | undefined;
+  let cost: { readonly name: string; readonly value: string } | undefined;
   for (const option of statement.options) {
     switch (option._tag) {
       case "Language":
@@ -433,8 +575,10 @@ export const functionModel = (statement: CreateFunction, bodyType?: Properties):
             code: "InvalidFunctionOptions",
             message: `${name} must be positive`,
           });
-        } else if (value !== (option._tag === "Cost" ? costDefault : rowsDefault)) {
-          definition[option._tag.toLowerCase()] = value;
+        } else if (option._tag === "Cost") {
+          cost = { name, value };
+        } else if (value !== rowsDefault) {
+          definition["rows"] = value;
         }
         break;
       }
@@ -490,8 +634,40 @@ export const functionModel = (statement: CreateFunction, bodyType?: Properties):
         } else {
           body = value;
         }
+        // The second string of the C form: `body` is the object file.
+        if (option.linkSymbol !== undefined) {
+          const link = bodyValue(option.linkSymbol);
+          if (link === undefined) {
+            problems.push({
+              code: "InvalidFunctionBody",
+              message: "the link symbol is not a valid string constant",
+            });
+          } else {
+            definition["linkSymbol"] = link;
+          }
+        }
         break;
       }
+    }
+  }
+  // The default cost is that of the language (`procost`): 1 for C and internal, else 100.
+  if (cost !== undefined && cost.value !== defaultCost(language)) {
+    definition["cost"] = cost.value;
+  }
+  // A declaration, a drop and a comment target carry no language: only a created function is checked.
+  const created = statement.options.some(
+    (option) => option._tag === "Language" || option._tag === "Return",
+  );
+  if (created) {
+    pseudoTypeProblems(language, arguments_, modes, returns, problems);
+  }
+  if (created && language === "internal" && body !== undefined && body !== "") {
+    // PostgreSQL 18 `fmgr_internal_validator`: the body names a built-in function (42883).
+    if (!builtinInternalNameSet().has(body)) {
+      problems.push({
+        code: "UndeclaredFunction",
+        message: `there is no built-in function named ${JSON.stringify(body)}`,
+      });
     }
   }
   if (settings.size > 0) {
@@ -569,6 +745,7 @@ const definitionKeys: readonly string[] = [
   "cost",
   "language",
   "leakproof",
+  "linkSymbol",
   "parallel",
   "returnBody",
   "returnBodyType",
@@ -647,7 +824,7 @@ export const functionSyntax = (
       );
     }
     const language = definition["language"];
-    if (language !== "sql" && language !== "plpgsql") {
+    if (typeof language !== "string" || language === "") {
       return yield* refuse(`Function ${label} has an unsupported language`);
     }
     const returnBody = definition["returnBody"];
@@ -673,7 +850,7 @@ export const functionSyntax = (
         return yield* refuse(`Function ${label} has a malformed argument`);
       }
       const type = typeSyntax(raw["type"]);
-      if (type === undefined || isSpecialType(type)) {
+      if (type === undefined) {
         return yield* refuse(`Function ${label} has an argument with an unsupported type`);
       }
       args.push({
@@ -829,9 +1006,25 @@ export const functionSyntax = (
         options.push({ _tag: "Set", name: writtenName(name), operator: "TO", values });
       }
     }
+    const linkSymbol = definition["linkSymbol"];
+    if (linkSymbol !== undefined && (typeof linkSymbol !== "string" || language !== "c")) {
+      return yield* refuse(`Function ${label} has a link symbol outside a C function`);
+    }
     options.push(
       returnBody === undefined
-        ? { _tag: "As", body: { quoting: "dollar", tag: dollarTagFor(body), text: body } }
+        ? {
+            _tag: "As",
+            body: { quoting: "dollar", tag: dollarTagFor(body), text: body },
+            ...(linkSymbol === undefined
+              ? {}
+              : {
+                  linkSymbol: {
+                    quoting: "dollar",
+                    tag: dollarTagFor(linkSymbol),
+                    text: linkSymbol,
+                  },
+                }),
+          }
         : { _tag: "Return", expression: returnBody as Expression },
     );
     return {

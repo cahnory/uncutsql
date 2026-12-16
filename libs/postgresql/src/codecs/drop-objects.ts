@@ -436,7 +436,7 @@ export const dropFunctionRule = (
   names: PostgresNames,
   typeName: Codec<TypeName>,
 ): Codec<DropFunction> => {
-  const argumentType = functionType(typeName, "argument");
+  const argumentType = functionType(typeName);
   const unnamed = notYet("an argument name or mode in DROP FUNCTION");
   const decodeArgument = (state: Reader) =>
     Effect.gen(function* () {

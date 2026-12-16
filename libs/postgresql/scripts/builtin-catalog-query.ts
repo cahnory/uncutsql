@@ -29,6 +29,9 @@ const queries = {
       pronargdefaults::text AS defaults, ${typeName("prorettype")} AS result,
       CASE WHEN proretset THEN '1' ELSE '0' END AS "setReturning", provolatile::text AS volatility
     FROM pg_proc WHERE pronamespace = 'pg_catalog'::regnamespace`,
+  internals: `
+    SELECT DISTINCT prosrc::text AS name FROM pg_proc
+    WHERE prolang = (SELECT oid FROM pg_language WHERE lanname = 'internal')`,
   operators: `
     SELECT oprname::text AS name, ${typeName("oprleft")} AS "left",
       ${typeName("oprright")} AS "right", ${typeName("oprresult")} AS result

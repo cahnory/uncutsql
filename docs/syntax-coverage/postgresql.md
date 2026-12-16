@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **59.9%**. Of 1856 forms, 1109 are covered, 8 partial and 739 missing; 2200 of 3989 probes parse.
+Coverage: **60.0%**. Of 1856 forms, 1111 are covered, 8 partial and 737 missing; 2202 of 3989 probes parse.
 
-Modelled: **57.5%**. Of 3989 probes, 2111 are modelled, 0 refused by design, 3 not modelled yet, 86 blocked by setup and 0 defects; 1789 do not parse.
+Modelled: **58.8%**. Of 3989 probes, 2146 are modelled, 0 refused by design, 3 not modelled yet, 53 blocked by setup and 0 defects; 1787 do not parse.
 
 Rejection probes: the dialect refuses 284 of 284.
 
@@ -33,10 +33,10 @@ Model defects: none.
 | [Materialized views](#materialized-views) | 18.5% | 27 | 5 | 0 | 22 | 13 / 57 | 18.5% | 13 / 57 | 0 | 0 | 0 | 0 |
 | [Sequences](#sequences) | 100.0% | 28 | 28 | 0 | 0 | 61 / 61 | 96.4% | 57 / 61 | 0 | 0 | 4 | 0 |
 | [Schemas](#schemas) | 100.0% | 14 | 14 | 0 | 0 | 30 / 30 | 57.1% | 13 / 30 | 0 | 1 | 16 | 0 |
-| [CREATE TYPE](#create-type) | 100.0% | 30 | 30 | 0 | 0 | 39 / 39 | 30.0% | 14 / 39 | 0 | 0 | 25 | 0 |
-| [ALTER TYPE and DROP TYPE](#alter-type-and-drop-type) | 100.0% | 12 | 12 | 0 | 0 | 44 / 44 | 83.3% | 32 / 44 | 0 | 0 | 12 | 0 |
+| [CREATE TYPE](#create-type) | 100.0% | 30 | 30 | 0 | 0 | 39 / 39 | 100.0% | 39 / 39 | 0 | 0 | 0 | 0 |
+| [ALTER TYPE and DROP TYPE](#alter-type-and-drop-type) | 100.0% | 12 | 12 | 0 | 0 | 44 / 44 | 91.7% | 40 / 44 | 0 | 0 | 4 | 0 |
 | [Domains](#domains) | 100.0% | 20 | 20 | 0 | 0 | 41 / 41 | 95.0% | 37 / 41 | 0 | 0 | 4 | 0 |
-| [CREATE FUNCTION](#create-function) | 88.9% | 27 | 24 | 0 | 3 | 48 / 53 | 85.2% | 46 / 53 | 0 | 0 | 2 | 0 |
+| [CREATE FUNCTION](#create-function) | 96.3% | 27 | 26 | 0 | 1 | 50 / 53 | 92.6% | 48 / 53 | 0 | 0 | 2 | 0 |
 | [CREATE PROCEDURE](#create-procedure) | 0.0% | 10 | 0 | 0 | 10 | 0 / 24 | 0.0% | 0 / 24 | 0 | 0 | 0 | 0 |
 | [ALTER FUNCTION](#alter-function) | 0.8% | 18 | 0 | 1 | 17 | 1 / 47 | 0.8% | 1 / 47 | 0 | 0 | 0 | 0 |
 | [ALTER PROCEDURE](#alter-procedure) | 0.0% | 11 | 0 | 0 | 11 | 0 / 24 | 0.0% | 0 / 24 | 0 | 0 | 0 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 100.0% | 19 | 19 | 0 | 0 | 42 / 42 | 100.0% | 42 / 42 | 0 | 0 | 0 | 0 |
 | [SQL/JSON](#sqljson) | 100.0% | 37 | 37 | 0 | 0 | 139 / 139 | 100.0% | 139 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 100.0% | 122 | 122 | 0 | 0 | 160 / 160 | 100.0% | 160 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 59.9% | 1856 | 1109 | 8 | 739 | 2200 / 3989 | 57.5% | 2111 / 3989 | 0 | 3 | 86 | 0 |
+| **All** | 60.0% | 1856 | 1111 | 8 | 737 | 2202 / 3989 | 58.8% | 2146 / 3989 | 0 | 3 | 53 | 0 |
 
 ## CREATE TABLE
 
@@ -657,59 +657,29 @@ Model defects: none.
 | [CREATE TYPE … AS RANGE ( SUBTYPE )](https://www.postgresql.org/docs/18/sql-createtype.html#SQL-CREATETYPE-RANGE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE TYPE … AS RANGE ( SUBTYPE_OPCLASS )](https://www.postgresql.org/docs/18/sql-createtype.html#SQL-CREATETYPE-RANGE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE TYPE … AS RANGE ( COLLATION )](https://www.postgresql.org/docs/18/sql-createtype.html#SQL-CREATETYPE-RANGE) | covered | 1 / 1 | modelled | 1 / 1 |
-| [CREATE TYPE … AS RANGE ( CANONICAL )](https://www.postgresql.org/docs/18/sql-createtype.html#SQL-CREATETYPE-RANGE) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [CREATE TYPE … AS RANGE ( CANONICAL )](https://www.postgresql.org/docs/18/sql-createtype.html#SQL-CREATETYPE-RANGE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE TYPE … AS RANGE ( SUBTYPE_DIFF )](https://www.postgresql.org/docs/18/sql-createtype.html#SQL-CREATETYPE-RANGE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE TYPE … AS RANGE ( MULTIRANGE_TYPE_NAME )](https://www.postgresql.org/docs/18/sql-createtype.html#SQL-CREATETYPE-RANGE) | covered | 1 / 1 | modelled | 1 / 1 |
-| [CREATE TYPE … AS RANGE with every option](https://www.postgresql.org/docs/18/sql-createtype.html#SQL-CREATETYPE-RANGE) | covered | 2 / 2 | not modelled | 0 / 2 |
-| [CREATE TYPE … ( INPUT, OUTPUT ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [CREATE TYPE … ( … RECEIVE ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [CREATE TYPE … ( … SEND ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [CREATE TYPE … ( … TYPMOD_IN ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [CREATE TYPE … ( … TYPMOD_OUT ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [CREATE TYPE … ( … ANALYZE ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [CREATE TYPE … ( … SUBSCRIPT ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [CREATE TYPE … ( … INTERNALLENGTH ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 2 / 2 | not modelled | 0 / 2 |
-| [CREATE TYPE … ( … PASSEDBYVALUE ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [CREATE TYPE … ( … ALIGNMENT ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 2 / 2 | not modelled | 0 / 2 |
-| [CREATE TYPE … ( … STORAGE ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 2 / 2 | not modelled | 0 / 2 |
-| [CREATE TYPE … ( … LIKE ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [CREATE TYPE … ( … CATEGORY ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [CREATE TYPE … ( … PREFERRED ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [CREATE TYPE … ( … DEFAULT ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [CREATE TYPE … ( … ELEMENT ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [CREATE TYPE … ( … DELIMITER ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [CREATE TYPE … ( … COLLATABLE ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [CREATE TYPE … ( base type with every property )](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | not modelled | 0 / 1 |
-
-<details><summary>Probes blocked by setup</summary>
-
-- CREATE TYPE … AS RANGE ( CANONICAL ): `CREATE TYPE rel_rng AS RANGE (SUBTYPE = integer, CANONICAL = rel_canon)` — Expected supported syntax (LANGUAGE internal is not supported yet) at 2:61, found "internal IMMUTAB"
-- CREATE TYPE … AS RANGE with every option: `CREATE TYPE rel_rng AS RANGE (SUBTYPE = text, SUBTYPE_OPCLASS = text_ops, COLLATION = "C", MULTIRANGE_TYPE_NAME = rel_mrng)` — Expected supported syntax (LANGUAGE internal is not supported yet) at 2:61, found "internal IMMUTAB"
-- CREATE TYPE … AS RANGE with every option: `CREATE TYPE rel_rng AS RANGE (SUBTYPE = integer, SUBTYPE_OPCLASS = int4_ops, CANONICAL = rel_canon, SUBTYPE_DIFF = int4range_subdiff)` — Expected supported syntax (LANGUAGE internal is not supported yet) at 2:61, found "internal IMMUTAB"
-- CREATE TYPE … ( INPUT, OUTPUT ) (base type): `CREATE TYPE rel_base (INPUT = rel_base_in, OUTPUT = rel_base_out)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
-- CREATE TYPE … ( … RECEIVE ) (base type): `CREATE TYPE rel_base (INPUT = rel_base_in, OUTPUT = rel_base_out, RECEIVE = rel_base_recv)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
-- CREATE TYPE … ( … SEND ) (base type): `CREATE TYPE rel_base (INPUT = rel_base_in, OUTPUT = rel_base_out, SEND = rel_base_send)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
-- CREATE TYPE … ( … TYPMOD_IN ) (base type): `CREATE TYPE rel_base (INPUT = rel_base_in, OUTPUT = rel_base_out, TYPMOD_IN = rel_base_tmin)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
-- CREATE TYPE … ( … TYPMOD_OUT ) (base type): `CREATE TYPE rel_base (INPUT = rel_base_in, OUTPUT = rel_base_out, TYPMOD_IN = rel_base_tmin, TYPMOD_OUT = rel_base_tmout)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
-- CREATE TYPE … ( … ANALYZE ) (base type): `CREATE TYPE rel_base (INPUT = rel_base_in, OUTPUT = rel_base_out, ANALYZE = rel_base_analyze)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
-- CREATE TYPE … ( … SUBSCRIPT ) (base type): `CREATE TYPE rel_base (INPUT = rel_base_in, OUTPUT = rel_base_out, SUBSCRIPT = rel_base_subscript)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
-- CREATE TYPE … ( … INTERNALLENGTH ) (base type): `CREATE TYPE rel_base (INPUT = rel_base_in, OUTPUT = rel_base_out, INTERNALLENGTH = VARIABLE)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
-- CREATE TYPE … ( … INTERNALLENGTH ) (base type): `CREATE TYPE rel_base (INPUT = rel_base_in, OUTPUT = rel_base_out, INTERNALLENGTH = 4)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
-- CREATE TYPE … ( … PASSEDBYVALUE ) (base type): `CREATE TYPE rel_base (INPUT = rel_base_in, OUTPUT = rel_base_out, INTERNALLENGTH = 4, PASSEDBYVALUE)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
-- CREATE TYPE … ( … ALIGNMENT ) (base type): `CREATE TYPE rel_base (INPUT = rel_base_in, OUTPUT = rel_base_out, ALIGNMENT = int4)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
-- CREATE TYPE … ( … ALIGNMENT ) (base type): `CREATE TYPE rel_base (INPUT = rel_base_in, OUTPUT = rel_base_out, ALIGNMENT = double)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
-- CREATE TYPE … ( … STORAGE ) (base type): `CREATE TYPE rel_base (INPUT = rel_base_in, OUTPUT = rel_base_out, STORAGE = plain)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
-- CREATE TYPE … ( … STORAGE ) (base type): `CREATE TYPE rel_base (INPUT = rel_base_in, OUTPUT = rel_base_out, STORAGE = extended)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
-- CREATE TYPE … ( … LIKE ) (base type): `CREATE TYPE rel_base (INPUT = rel_base_in, OUTPUT = rel_base_out, LIKE = text)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
-- CREATE TYPE … ( … CATEGORY ) (base type): `CREATE TYPE rel_base (INPUT = rel_base_in, OUTPUT = rel_base_out, CATEGORY = 'U')` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
-- CREATE TYPE … ( … PREFERRED ) (base type): `CREATE TYPE rel_base (INPUT = rel_base_in, OUTPUT = rel_base_out, PREFERRED = false)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
-- CREATE TYPE … ( … DEFAULT ) (base type): `CREATE TYPE rel_base (INPUT = rel_base_in, OUTPUT = rel_base_out, DEFAULT = 'x')` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
-- CREATE TYPE … ( … ELEMENT ) (base type): `CREATE TYPE rel_base (INPUT = rel_base_in, OUTPUT = rel_base_out, SUBSCRIPT = rel_base_subscript, ELEMENT = integer)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
-- CREATE TYPE … ( … DELIMITER ) (base type): `CREATE TYPE rel_base (INPUT = rel_base_in, OUTPUT = rel_base_out, DELIMITER = ',')` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
-- CREATE TYPE … ( … COLLATABLE ) (base type): `CREATE TYPE rel_base (INPUT = rel_base_in, OUTPUT = rel_base_out, COLLATABLE = true)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
-- CREATE TYPE … ( base type with every property ): `CREATE TYPE rel_base ( INPUT = rel_base_in, OUTPUT = rel_base_out, RECEIVE = rel_base_recv, SEND = rel_base_send, TYPMOD_IN = rel_base_tmin, TYPMOD_OUT = rel_base_tmout, ANALYZE = rel_base_analyze, INTERNALLENGTH = VARIABLE, ALIGNMENT = int4, STORAGE = extended, CATEGORY = 'S', PREFERRED = false, DEFAULT = '', DELIMITER = ',', COLLATABLE = true )` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
-
-</details>
+| [CREATE TYPE … AS RANGE with every option](https://www.postgresql.org/docs/18/sql-createtype.html#SQL-CREATETYPE-RANGE) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE TYPE … ( INPUT, OUTPUT ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE TYPE … ( … RECEIVE ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE TYPE … ( … SEND ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE TYPE … ( … TYPMOD_IN ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE TYPE … ( … TYPMOD_OUT ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE TYPE … ( … ANALYZE ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE TYPE … ( … SUBSCRIPT ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE TYPE … ( … INTERNALLENGTH ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE TYPE … ( … PASSEDBYVALUE ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE TYPE … ( … ALIGNMENT ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE TYPE … ( … STORAGE ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE TYPE … ( … LIKE ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE TYPE … ( … CATEGORY ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE TYPE … ( … PREFERRED ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE TYPE … ( … DEFAULT ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE TYPE … ( … ELEMENT ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE TYPE … ( … DELIMITER ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE TYPE … ( … COLLATABLE ) (base type)](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE TYPE … ( base type with every property )](https://www.postgresql.org/docs/18/sql-createtype.html) | covered | 1 / 1 | modelled | 1 / 1 |
 
 ## ALTER TYPE and DROP TYPE
 
@@ -725,7 +695,7 @@ Model defects: none.
 | [ALTER TYPE … action [, ...]](https://www.postgresql.org/docs/18/sql-altertype.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER TYPE … ADD VALUE](https://www.postgresql.org/docs/18/sql-altertype.html) | covered | 5 / 5 | modelled | 5 / 5 |
 | [ALTER TYPE … RENAME VALUE](https://www.postgresql.org/docs/18/sql-altertype.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [ALTER TYPE … SET ( property = value )](https://www.postgresql.org/docs/18/sql-altertype.html) | covered | 8 / 8 | not modelled | 0 / 8 |
+| [ALTER TYPE … SET ( property = value )](https://www.postgresql.org/docs/18/sql-altertype.html) | covered | 8 / 8 | modelled | 8 / 8 |
 | [DROP TYPE](https://www.postgresql.org/docs/18/sql-droptype.html) | covered | 6 / 6 | modelled | 6 / 6 |
 
 <details><summary>Probes blocked by setup</summary>
@@ -734,14 +704,6 @@ Model defects: none.
 - ALTER TYPE … OWNER TO: `ALTER TYPE rel_ty OWNER TO CURRENT_ROLE` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
 - ALTER TYPE … OWNER TO: `ALTER TYPE rel_ty OWNER TO CURRENT_USER` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
 - ALTER TYPE … OWNER TO: `ALTER TYPE rel_ty OWNER TO SESSION_USER` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER TYPE … SET ( property = value ): `ALTER TYPE rel_base SET (RECEIVE = rel_base_recv)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
-- ALTER TYPE … SET ( property = value ): `ALTER TYPE rel_base SET (SEND = rel_base_send)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
-- ALTER TYPE … SET ( property = value ): `ALTER TYPE rel_base SET (TYPMOD_IN = rel_base_tmin)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
-- ALTER TYPE … SET ( property = value ): `ALTER TYPE rel_base SET (TYPMOD_OUT = rel_base_tmout)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
-- ALTER TYPE … SET ( property = value ): `ALTER TYPE rel_base SET (ANALYZE = rel_base_analyze)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
-- ALTER TYPE … SET ( property = value ): `ALTER TYPE rel_base SET (SUBSCRIPT = rel_base_subscript)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
-- ALTER TYPE … SET ( property = value ): `ALTER TYPE rel_base SET (STORAGE = extended)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
-- ALTER TYPE … SET ( property = value ): `ALTER TYPE rel_base SET (RECEIVE = NONE, SEND = NONE)` — Expected supported syntax (the pseudo-type cstring is not supported yet) at 2:29, found "cstring) RETURNS"
 
 </details>
 
@@ -795,7 +757,7 @@ Model defects: none.
 | [CREATE FUNCTION … without RETURNS (OUT parameters)](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE FUNCTION … LANGUAGE lang_name](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [CREATE FUNCTION … TRANSFORM { FOR TYPE type_name } [, ...]](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 2 / 2 | not modelled | 0 / 2 |
-| [CREATE FUNCTION … WINDOW](https://www.postgresql.org/docs/18/sql-createfunction.html) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [CREATE FUNCTION … WINDOW](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE FUNCTION … { IMMUTABLE \| STABLE \| VOLATILE }](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [CREATE FUNCTION … [ NOT ] LEAKPROOF](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [CREATE FUNCTION … { CALLED ON NULL INPUT \| RETURNS NULL ON NULL INPUT \| STRICT }](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 3 / 3 | modelled | 3 / 3 |
@@ -806,15 +768,13 @@ Model defects: none.
 | [CREATE FUNCTION … SUPPORT support_function](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE FUNCTION … SET configuration_parameter { TO value \| = value \| FROM CURRENT }](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [CREATE FUNCTION … AS 'definition'](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [CREATE FUNCTION … AS 'obj_file', 'link_symbol'](https://www.postgresql.org/docs/18/sql-createfunction.html) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [CREATE FUNCTION … AS 'obj_file', 'link_symbol'](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE FUNCTION … sql_body RETURN expression](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [CREATE FUNCTION … sql_body BEGIN ATOMIC … END](https://www.postgresql.org/docs/18/sql-createfunction.html) | missing | 0 / 3 | not modelled | 0 / 3 |
 | [CREATE FUNCTION … options in any order](https://www.postgresql.org/docs/18/sql-createfunction.html) | covered | 1 / 1 | modelled | 1 / 1 |
 
 <details><summary>Probes not parsed yet</summary>
 
-- CREATE FUNCTION … WINDOW: `CREATE FUNCTION obj_f() RETURNS bigint LANGUAGE internal WINDOW AS 'window_row_number'`
-- CREATE FUNCTION … AS 'obj_file', 'link_symbol': `CREATE FUNCTION obj_f(text) RETURNS text LANGUAGE c STRICT AS '$libdir/dblink', 'dblink_connect'`
 - CREATE FUNCTION … sql_body BEGIN ATOMIC … END: `CREATE FUNCTION obj_f() RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT 1; END`
 - CREATE FUNCTION … sql_body BEGIN ATOMIC … END: `CREATE FUNCTION obj_f() RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT 1; SELECT 2; END`
 - CREATE FUNCTION … sql_body BEGIN ATOMIC … END: `CREATE FUNCTION obj_f() RETURNS void LANGUAGE sql BEGIN ATOMIC END`
@@ -823,8 +783,8 @@ Model defects: none.
 
 <details><summary>Probes blocked by setup</summary>
 
-- CREATE FUNCTION … TRANSFORM { FOR TYPE type_name } [, ...]: `CREATE FUNCTION obj_f() RETURNS int LANGUAGE plpgsql TRANSFORM FOR TYPE int AS 'BEGIN RETURN 1; END'` — Expected supported syntax (the pseudo-type internal is not supported yet) at 1:30, found "internal) RETURN"
-- CREATE FUNCTION … TRANSFORM { FOR TYPE type_name } [, ...]: `CREATE FUNCTION obj_f() RETURNS int LANGUAGE plpgsql TRANSFORM FOR TYPE int, FOR TYPE bigint AS 'BEGIN RETURN 1; END'` — Expected supported syntax (the pseudo-type internal is not supported yet) at 1:30, found "internal) RETURN"
+- CREATE FUNCTION … TRANSFORM { FOR TYPE type_name } [, ...]: `CREATE FUNCTION obj_f() RETURNS int LANGUAGE plpgsql TRANSFORM FOR TYPE int AS 'BEGIN RETURN 1; END'` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 3:8, found "TRANSFORM FOR in"
+- CREATE FUNCTION … TRANSFORM { FOR TYPE type_name } [, ...]: `CREATE FUNCTION obj_f() RETURNS int LANGUAGE plpgsql TRANSFORM FOR TYPE int, FOR TYPE bigint AS 'BEGIN RETURN 1; END'` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 3:8, found "TRANSFORM FOR in"
 
 </details>
 
