@@ -6,6 +6,7 @@ import { isRecord, lowercaseAscii } from "@uncutsql/core/utils";
 
 import type {
   AlterSequenceOptions,
+  AlterSequenceOwner,
   AlterSequenceSetPersistence,
 } from "../codecs/alter-sequence.ts";
 import type {
@@ -532,8 +533,17 @@ export const sequenceSyntax = (
       return yield* refuse(`Sequence ${label} has a malformed definition`);
     }
     const unknown = Object.keys(definition).filter(
-      (key) => !sequenceKeys.includes(key) && !(persistence && key === unloggedKey),
+      (key) =>
+        !sequenceKeys.includes(key) &&
+        !(persistence && (key === unloggedKey || key === ownerOption)),
     );
+    if (
+      persistence &&
+      definition[ownerOption] !== undefined &&
+      typeof definition[ownerOption] !== "string"
+    ) {
+      return yield* refuse(`Sequence ${label} has an owner role that is not a name`);
+    }
     if (persistence && definition[unloggedKey] !== undefined && definition[unloggedKey] !== true) {
       return yield* refuse(`Sequence ${label} has an unlogged value other than true`);
     }
@@ -577,6 +587,20 @@ export const sequenceSyntax = (
       schema: identity["schema"],
     };
   });
+
+/** The `ALTER SEQUENCE … OWNER TO` of a sequence model that records an owner role, or `undefined`. */
+export const sequenceRoleSyntax = (sequence: DatabaseSequence): AlterSequenceOwner | undefined => {
+  const role = (sequence.definition as { readonly [key: string]: unknown })[ownerOption];
+  return typeof role === "string"
+    ? {
+        _tag: "AlterSequenceOwner",
+        ifExists: false,
+        name: sequence.name,
+        role,
+        schema: sequence.identity.schema!,
+      }
+    : undefined;
+};
 
 /**
  * The `ALTER SEQUENCE … SET UNLOGGED` of an unlogged sequence model, written after its

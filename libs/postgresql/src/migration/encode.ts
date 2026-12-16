@@ -14,6 +14,7 @@ import type {
   AlterTablePropertyAction,
   AlterTableSetTriggerState,
 } from "../codecs/alter-table.ts";
+import { encodeRole } from "../codecs/alter-table.ts";
 import { encodeExtensionVersion } from "../codecs/create-extension.ts";
 import type { SequenceOption } from "../codecs/create-table/types.ts";
 import type { TypeName } from "../codecs/type-name.ts";
@@ -149,6 +150,8 @@ const encodeSequenceAction = (
         return `RENAME TO ${yield* name(action.target)}`;
       case "SetPersistence":
         return action.unlogged ? "SET UNLOGGED" : "SET LOGGED";
+      case "OwnerTo":
+        return `OWNER TO ${yield* encodeRole(grammar.names, action.role)}`;
       case "OwnedBy":
         return action.owner === undefined
           ? "OWNED BY NONE"
@@ -285,6 +288,18 @@ const encodeOperation = (operation: MigrationOperation): Effect.Effect<string, E
         });
       case "DropSchema":
         return `DROP SCHEMA ${yield* name(operation.name)}`;
+      case "OwnSchema":
+        return yield* grammar.alterSchema.encode({
+          _tag: "AlterSchemaOwner",
+          name: operation.name,
+          role: operation.role,
+        });
+      case "RenameSchema":
+        return yield* grammar.alterSchema.encode({
+          _tag: "AlterSchemaRename",
+          name: operation.name,
+          target: operation.target,
+        });
       case "CreateExtension":
         return yield* grammar.createExtension.encode({
           ...operation.definition,

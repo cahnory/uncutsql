@@ -30,7 +30,7 @@ import { createEnumStatements, orderEnums } from "../model/enums.ts";
 import { extensionStatements, orderExtensions } from "../model/extensions/declarations.ts";
 import { externalStatements } from "../model/externals.ts";
 import { functionSyntax } from "../model/functions.ts";
-import { defaultNamespace } from "../model/identity.ts";
+import { defaultNamespace, ownerOption } from "../model/identity.ts";
 import { attachedToOption, concurrentlyOption, includeOption } from "../model/indexes.ts";
 import { namespaceStatement } from "../model/namespaces.ts";
 import {
@@ -908,6 +908,14 @@ const canonicalTrigger = (trigger: DatabaseTrigger): DatabaseTrigger => {
  * the expressions in its own spelling. A collation schema that an unqualified name finds anyway
  * (`pg_catalog`, `public`) is not written (ADR 0057 Decision 5.10).
  */
+/** The definition of a sequence without its owner role, which ownership leaves outside verification. */
+const withoutRole = (
+  definition: DatabaseSequence["definition"],
+): DatabaseSequence["definition"] => {
+  const { [ownerOption]: _owner, ...rest } = definition;
+  return rest;
+};
+
 /** `definition` without the owner of a type, which ownership leaves outside verification. */
 const withoutOwner = (definition: DatabaseType["definition"]): DatabaseType["definition"] => {
   const { "postgresql:owner": _owner, ...rest } = definition;
@@ -1040,16 +1048,20 @@ export const canonicalDatabaseSchema = (
     const views = (model.views ?? [])
       .map(canonicalView)
       .toSorted((left, right) => byIdentity(left.identity, right.identity));
-    const namespaces: DatabaseNamespace[] = model.namespaces.toSorted((left, right) =>
-      compareCodePoints(left.name, right.name),
-    );
+    // The owner of a schema is not live state the driver reads (Decision 2.3), as for types.
+    const namespaces: DatabaseNamespace[] = model.namespaces
+      .map((namespace) => {
+        const { [ownerOption]: _owner, ...options } = namespace.options;
+        return { ...namespace, options };
+      })
+      .toSorted((left, right) => compareCodePoints(left.name, right.name));
     const sequences = (yield* Effect.forEach(model.sequences ?? [], (sequence) =>
       Effect.gen(function* () {
         yield* sequenceSyntax(sequence, declared, true);
         const owner = yield* alterSequenceSyntax(sequence);
         return {
           ...commentOf(sequence),
-          definition: sequence.definition,
+          definition: withoutRole(sequence.definition),
           identity: { name: sequence.name, schema: sequence.identity.schema! },
           name: sequence.name,
           ...(owner === undefined

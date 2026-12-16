@@ -436,6 +436,7 @@ import {
   sequenceFunctionCalls,
   sequenceModel,
   sequencePersistenceSyntax,
+  sequenceRoleSyntax,
   sequenceSyntax,
 } from "./model/sequences.ts";
 import { serialColumns } from "./model/serial.ts";
@@ -8387,9 +8388,11 @@ export const fromDatabaseSchema = (
     const sequences = yield* Effect.forEach(standalone, (item) =>
       Effect.map(sequenceSyntax(item, declared, true), (created) => {
         const persistence = sequencePersistenceSyntax(item);
+        const role = sequenceRoleSyntax(item);
         return [
           created,
           ...(persistence === undefined ? [] : [persistence]),
+          ...(role === undefined ? [] : [role]),
           ...sequenceComment(item),
         ];
       }),
@@ -8497,9 +8500,18 @@ export const fromDatabaseSchema = (
     // ADR 0029 Decision 1, "Canonical output": each comment follows the declaration of its object.
     const statements: Statement[] = [
       // `public` has no CREATE SCHEMA.
-      ...namespaceStatements.flatMap(({ created, namespace }) =>
-        created.length ? [] : schemaComment(namespace),
-      ),
+      // `public` has no owner clause in a `CREATE SCHEMA`: its owner is an `ALTER SCHEMA`.
+      ...namespaceStatements.flatMap(({ created, namespace }) => {
+        const owner = namespace.options[ownerOption];
+        return created.length
+          ? []
+          : [
+              ...(typeof owner === "string"
+                ? [{ _tag: "AlterSchemaOwner" as const, name: namespace.name, role: owner }]
+                : []),
+              ...schemaComment(namespace),
+            ];
+      }),
       ...namespaceStatements.flatMap(({ created, namespace }) =>
         created.length ? [...created, ...schemaComment(namespace)] : [],
       ),

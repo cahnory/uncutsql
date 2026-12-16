@@ -9,6 +9,7 @@ import type { Statement } from "./codecs/schema.ts";
 import { mapUserTypes } from "./model/enums.ts";
 import { defaultNamespace, relationIdentity } from "./model/identity.ts";
 import { multirangeIdentity, multirangeKey } from "./model/range-types.ts";
+import { schemaName } from "./model/schema-elements.ts";
 
 type Kind = "relation" | "schema" | "type";
 
@@ -134,9 +135,13 @@ export const schemaDependencies = (document: readonly Statement[]): DocumentDepe
         declare("type", tableKey(multirange));
         break;
       }
-      case "CreateSchema":
-        declare("schema", statement.name);
+      case "CreateSchema": {
+        const name = schemaName(statement);
+        if (name !== undefined) {
+          declare("schema", name);
+        }
         break;
+      }
       case "AlterTable":
         needIn("relation", "table", { name: statement.table, schema: statement.schema });
         for (const action of statement.actions) {

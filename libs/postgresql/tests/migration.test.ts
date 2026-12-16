@@ -19,6 +19,7 @@ import {
 import type { DatabaseMigration, DatabaseSchema, TypeChangeLiteral } from "@uncutsql/core";
 
 import {
+  canonicalDatabaseSchema,
   columnDefinition,
   dialect,
   encodeMigration,
@@ -2740,4 +2741,143 @@ test("a parent's column added before the child's own columns is refused as a pos
     diagnostics.map(({ code }) => code),
     ["UnsupportedColumnPosition"],
   );
+});
+
+// ---------------------------------------------------------------------------
+// Schemas and sequences (PGO-03-6, ADR 0061 Decisions 2.3, 2.5 and 6.2).
+
+test("schemas: a new schema is created, then given its owner; a changed owner is OWNER TO", () => {
+  assert.deepEqual(statements(sqlOf("", "CREATE SCHEMA s; ALTER SCHEMA s OWNER TO pg_monitor")), [
+    "CREATE SCHEMA s;",
+    "ALTER SCHEMA s OWNER TO pg_monitor;",
+  ]);
+  const owned = "CREATE SCHEMA s; ALTER SCHEMA s OWNER TO pg_monitor";
+  assert.deepEqual(statements(sqlOf("CREATE SCHEMA s", owned)), [
+    "ALTER SCHEMA s OWNER TO pg_monitor;",
+  ]);
+  assert.deepEqual(
+    statements(sqlOf(owned, "CREATE SCHEMA s; ALTER SCHEMA s OWNER TO pg_read_all_data")),
+    ["ALTER SCHEMA s OWNER TO pg_read_all_data;"],
+  );
+  assert.deepEqual(statements(sqlOf(owned, "CREATE SCHEMA s")), [
+    "ALTER SCHEMA s OWNER TO CURRENT_USER;",
+  ]);
+  assert.deepEqual(statements(sqlOf("", "ALTER SCHEMA public OWNER TO pg_monitor")), [
+    "ALTER SCHEMA public OWNER TO pg_monitor;",
+  ]);
+});
+
+test("sequences: a created sequence is owned after its creation and persistence; an owner changes in place", () => {
+  assert.deepEqual(
+    statements(
+      sqlOf(
+        "",
+        "CREATE SEQUENCE s; ALTER SEQUENCE s SET UNLOGGED; ALTER SEQUENCE s OWNER TO pg_monitor",
+      ),
+    ),
+    [
+      "CREATE SEQUENCE public.s AS BIGINT;",
+      "ALTER SEQUENCE public.s SET UNLOGGED;",
+      "ALTER SEQUENCE public.s OWNER TO pg_monitor;",
+    ],
+  );
+  const owned = "CREATE SEQUENCE s; ALTER SEQUENCE s OWNER TO pg_monitor";
+  assert.deepEqual(statements(sqlOf("CREATE SEQUENCE s", owned)), [
+    "ALTER SEQUENCE public.s OWNER TO pg_monitor;",
+  ]);
+  assert.deepEqual(statements(sqlOf(owned, "CREATE SEQUENCE s")), [
+    "ALTER SEQUENCE public.s OWNER TO CURRENT_USER;",
+  ]);
+});
+
+test("schemas: a schema whose tables are all answered rename is ALTER SCHEMA RENAME", () => {
+  const before =
+    "CREATE SCHEMA a; CREATE TABLE a.t (id serial PRIMARY KEY); CREATE VIEW a.v AS SELECT id FROM a.t";
+  const after =
+    "CREATE SCHEMA b; CREATE TABLE b.t (id serial PRIMARY KEY); CREATE VIEW b.v AS SELECT id FROM b.t";
+  const { sql } = resolvedCase(before, after, { "a.t": { action: "rename", target: "b.t" } });
+  assert.deepEqual(statements(sql), ["ALTER SCHEMA a RENAME TO b;"]);
+  // The owner and the comment are compared as usual.
+  const owned = resolvedCase(
+    before,
+    `${after}; ALTER SCHEMA b OWNER TO pg_monitor; COMMENT ON SCHEMA b IS 'x'`,
+    { "a.t": { action: "rename", target: "b.t" } },
+  );
+  assert.deepEqual(statements(owned.sql), [
+    "ALTER SCHEMA a RENAME TO b;",
+    "ALTER SCHEMA b OWNER TO pg_monitor;",
+    "COMMENT ON SCHEMA b IS 'x';",
+  ]);
+});
+
+test("schemas: a rename that fails a condition keeps today's lowering", () => {
+  const before = "CREATE SCHEMA a; CREATE TABLE a.t (id integer PRIMARY KEY)";
+  // (ii) The table is not answered rename: it is dropped and created.
+  assert.ok(
+    !statements(sqlOf(before, "CREATE SCHEMA b; CREATE TABLE b.t (id integer PRIMARY KEY)")).some(
+      (item) => item.startsWith("ALTER SCHEMA"),
+    ),
+  );
+  // (ii) The table is renamed to another name.
+  const renamed = resolvedCase(
+    before,
+    "CREATE SCHEMA b; CREATE TABLE b.u (id integer PRIMARY KEY)",
+    {
+      "a.t": { action: "rename", target: "b.u" },
+    },
+  );
+  assert.ok(!statements(renamed.sql).some((item) => item.startsWith("ALTER SCHEMA")));
+  assert.ok(statements(renamed.sql).includes("ALTER TABLE a.t SET SCHEMA b;"));
+  // (iii) A view of the schema changes its definition.
+  const changed = resolvedCase(
+    `${before}; CREATE VIEW a.v AS SELECT id FROM a.t`,
+    "CREATE SCHEMA b; CREATE TABLE b.t (id integer PRIMARY KEY); CREATE VIEW b.v AS SELECT id + 1 AS id FROM b.t",
+    { "a.t": { action: "rename", target: "b.t" } },
+  );
+  assert.ok(!statements(changed.sql).some((item) => item.startsWith("ALTER SCHEMA")));
+  // (i) Two schemas are removed.
+  assert.ok(
+    !statements(
+      sqlOf(
+        "CREATE SCHEMA a; CREATE SCHEMA c; CREATE SEQUENCE a.s",
+        "CREATE SCHEMA b; CREATE SEQUENCE b.s",
+      ),
+    ).some((item) => item.startsWith("ALTER SCHEMA")),
+  );
+});
+
+test("schemas: a sequence moved to another schema is dropped and created, or follows its table", () => {
+  const moved = resolvedCase(
+    "CREATE SCHEMA a; CREATE SCHEMA b; CREATE TABLE a.t (id serial PRIMARY KEY)",
+    "CREATE SCHEMA a; CREATE SCHEMA b; CREATE TABLE b.t (id serial PRIMARY KEY)",
+    { "a.t": { action: "rename", target: "b.t" } },
+  );
+  // The owned sequence follows the table's SET SCHEMA: no statement of its own.
+  assert.deepEqual(statements(moved.sql), ["ALTER TABLE a.t SET SCHEMA b;"]);
+});
+
+test("a target without public is refused with the history table's reason", () => {
+  const before = modelOf("");
+  const after = {
+    ...before,
+    namespaces: (before.namespaces ?? []).filter((item) => item.name !== "public"),
+  };
+  const result = lower(upMigration(before, after), before, after);
+  assert.ok(Result.isFailure(result));
+  assert.ok(
+    result.failure.message.includes(
+      "Namespace public holds the migration history table and cannot be dropped; keep public in the schema",
+    ),
+    result.failure.message,
+  );
+});
+
+test("canonical: the owner of a schema or a sequence is not live state, the persistence is", () => {
+  const model = modelOf(
+    "CREATE SCHEMA s AUTHORIZATION pg_monitor; CREATE SEQUENCE s.q; ALTER SEQUENCE s.q SET UNLOGGED; ALTER SEQUENCE s.q OWNER TO pg_monitor",
+  );
+  const canonical = Effect.runSync(canonicalDatabaseSchema(model));
+  assert.deepEqual(canonical.namespaces?.find((item) => item.name === "s")?.options, {});
+  assert.deepEqual(canonical.sequences?.[0]?.definition["unlogged"], true);
+  assert.equal(canonical.sequences?.[0]?.definition["postgresql:owner"], undefined);
 });

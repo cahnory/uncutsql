@@ -57,7 +57,12 @@ import {
   replaceableInPlace,
   typeSyntax,
 } from "../model/functions.ts";
-import { defaultNamespace, predefinedNamespaces, predefinedOption } from "../model/identity.ts";
+import {
+  defaultNamespace,
+  isPredefined,
+  ownerOption,
+  predefinedOption,
+} from "../model/identity.ts";
 import {
   attachedToOption,
   includeOption,
@@ -180,6 +185,7 @@ import type {
   MigrationStep,
   MigrationWarning,
 } from "./plan.ts";
+import { schemaRename } from "./schema-renames.ts";
 import { namedIndex, propertyChanges } from "./table-properties.ts";
 import { columnNumberWarnings, copyColumn, tailNames } from "./tail.ts";
 import { triggerStateOperations } from "./trigger-states.ts";
@@ -221,15 +227,20 @@ export const viewReferences = (view: DatabaseView): readonly TableIdentity[] => 
   return [...found.values()];
 };
 
-/** Whether a namespace has a catalog or an option other than `postgresql:predefined`. */
+/** Whether a namespace has a catalog or an option other than `postgresql:predefined` and the owner. */
 const unsupportedNamespace = (namespace: DatabaseNamespace): boolean =>
   namespace.identity.catalog !== undefined ||
   Object.entries(namespace.options ?? {}).some(
-    ([key, value]) => key !== predefinedOption || value !== true,
+    ([key, value]) =>
+      !(key === predefinedOption && value === true) &&
+      !(key === ownerOption && typeof value === "string"),
   );
 
-const isPredefined = (namespace: DatabaseNamespace): boolean =>
-  predefinedNamespaces.includes(namespace.name) || namespace.options?.[predefinedOption] === true;
+/** The owner a namespace records, or `undefined` for the running role. */
+const namespaceOwner = (namespace: DatabaseNamespace): string | undefined => {
+  const role = namespace.options?.[ownerOption];
+  return typeof role === "string" ? role : undefined;
+};
 
 const withName = (item: Constraint, derive: () => string): Constraint =>
   typeof item.properties["name"] === "string"
@@ -418,6 +429,12 @@ const sequenceOwnerDiagnostics = (
 /** Whether a sequence model is unlogged (the `unlogged: true` key of its definition). */
 const sequenceUnlogged = (sequence: DatabaseSequence): boolean =>
   (sequence.definition as { readonly unlogged?: unknown })["unlogged"] === true;
+
+/** The role a sequence model records as its owner (Decision 2.5), or `undefined`. */
+const sequenceRole = (sequence: DatabaseSequence): string | undefined => {
+  const role = (sequence.definition as { readonly [key: string]: unknown })[ownerOption];
+  return typeof role === "string" ? role : undefined;
+};
 
 /** The resolved parameters of a sequence definition, or `undefined` for a malformed one. */
 const resolvedSequence = (definition: { readonly [key: string]: SchemaValue }) =>
@@ -1079,7 +1096,7 @@ const procedureDiagnostics = (
         return [
           {
             code: "UnsupportedNamespace",
-            message: `Namespace ${namespace.name} has a catalog or an option other than ${predefinedOption}; remove it (PostgreSQL has one catalog per connection)`,
+            message: `Namespace ${namespace.name} has a catalog or an option other than ${predefinedOption} and ${ownerOption}; remove it (PostgreSQL has one catalog per connection)`,
             table,
           },
         ];
@@ -1088,20 +1105,26 @@ const procedureDiagnostics = (
         ? [
             {
               code: "PredefinedNamespace",
-              message: `Namespace ${namespace.name} exists in every PostgreSQL database and cannot be dropped; keep ${namespace.name} in the schema`,
+              message: `Namespace ${namespace.name} holds the migration history table and cannot be dropped; keep ${namespace.name} in the schema`,
               table,
             },
           ]
         : [];
     }
-    case "AlterNamespace":
-      return [
-        {
-          code: "UnsupportedNamespaceChange",
-          message: `Namespace ${procedure.before.name} changes options, which PostgreSQL cannot alter; drop and recreate the namespace`,
-          table: { name: procedure.before.name },
-        },
-      ];
+    case "AlterNamespace": {
+      // The owner is the one option `ALTER SCHEMA` changes.
+      const { [ownerOption]: _before, ...was } = procedure.before.options;
+      const { [ownerOption]: _after, ...now } = procedure.after.options;
+      return schemaValueEqual(was, now) && !unsupportedNamespace(procedure.after)
+        ? []
+        : [
+            {
+              code: "UnsupportedNamespaceChange",
+              message: `Namespace ${procedure.before.name} changes options other than its owner, which PostgreSQL cannot alter; drop and recreate the namespace`,
+              table: { name: procedure.before.name },
+            },
+          ];
+    }
     case "MoveExtension": {
       const { name, schema = defaultNamespace } = procedure.before;
       return [
@@ -1413,11 +1436,15 @@ interface SurvivingTable {
  * written; model values the subset cannot write fail as `fromDatabaseSchema` refuses them.
  */
 export const lowerMigration = (
-  logical: DatabaseMigration,
-  originalModel: DatabaseSchema,
+  declaredMigration: DatabaseMigration,
+  declaredBefore: DatabaseSchema,
   afterModel: DatabaseSchema,
 ): Effect.Effect<MigrationPlan, EncodeError | MigrationPlanError | SchemaDiffError> =>
   Effect.gen(function* () {
+    // ADR 0061 Decision 6.2: a schema renamed in place is lowered as if it had been renamed first.
+    const renamedSchema = schemaRename(declaredMigration, declaredBefore, afterModel);
+    const logical = renamedSchema?.migration ?? declaredMigration;
+    const originalModel = renamedSchema?.before ?? declaredBefore;
     const fail = (diagnostics: readonly MigrationDiagnostic[]) =>
       Effect.fail(new MigrationPlanError({ diagnostics }));
     // ADR 0056 Decision 6: a table is lowered by what it declares, without what its parents give.
@@ -3621,6 +3648,14 @@ export const lowerMigration = (
         owner === undefined ? sequenceUnlogged(old) : owner.persistence === "UNLOGGED",
         sequenceUnlogged(next),
       );
+      // A changed owner; one removed from the model is the running role again.
+      if (sequenceRole(old) !== sequenceRole(next)) {
+        sequencePersistenceOps.push({
+          _tag: "AlterSequence",
+          action: { _tag: "OwnerTo", role: sequenceRole(next) ?? "CURRENT_USER" },
+          sequence: resolvedIdentity(next.identity),
+        });
+      }
     }
     for (const { after: afterTable, renamed } of surviving) {
       const newId = resolvedIdentity(afterTable.identity);
@@ -4020,6 +4055,14 @@ export const lowerMigration = (
           sequence: resolvedIdentity(sequence.identity),
         });
       }
+      const role = sequenceRole(sequence);
+      if (role !== undefined) {
+        createdPersistenceOps.push({
+          _tag: "AlterSequence",
+          action: { _tag: "OwnerTo", role },
+          sequence: resolvedIdentity(sequence.identity),
+        });
+      }
     }
     const createTableOps: MigrationOperation[] = [];
     for (const table of createdTables) {
@@ -4227,6 +4270,10 @@ export const lowerMigration = (
     const operations: MigrationOperation[] = [];
     /** Expand; the same list as `operations` without phases. */
     const early: MigrationOperation[] = phased ? [] : operations;
+    // A schema rename comes first: the guards and every statement name the new schema.
+    if (renamedSchema !== undefined) {
+      early.push({ _tag: "RenameSchema", name: renamedSchema.from, target: renamedSchema.to });
+    }
     /** Names what a phase-6 statement works on after the renames that expand ran. */
     const renamedNow =
       temporary === undefined
@@ -4263,13 +4310,27 @@ export const lowerMigration = (
     for (const guard of guards) {
       early.push({ _tag: "CheckEmpty", ...guard });
     }
-    // Phase 2: create namespaces.
+    // Phase 2: create namespaces, then give them their owner (Decision 2.3).
     for (const procedure of procedures) {
       if (procedure._tag === "CreateNamespace" && !isPredefined(procedure.namespace)) {
         early.push({
           _tag: "CreateSchema",
           name: procedure.namespace.name,
         });
+        const role = namespaceOwner(procedure.namespace);
+        if (role !== undefined) {
+          early.push({ _tag: "OwnSchema", name: procedure.namespace.name, role });
+        }
+      } else if (procedure._tag === "AlterNamespace") {
+        const role = namespaceOwner(procedure.after);
+        // An owner removed from the model is the running role again.
+        if (role !== namespaceOwner(procedure.before)) {
+          early.push({
+            _tag: "OwnSchema",
+            name: procedure.after.name,
+            role: role ?? "CURRENT_USER",
+          });
+        }
       }
     }
     // Phase 2a: create collations, before anything that may name them.

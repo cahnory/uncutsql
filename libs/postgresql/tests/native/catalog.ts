@@ -248,7 +248,10 @@ const queries = {
     WHERE ${userSchema("n.nspname")}
     ORDER BY 1, 2`,
   schemas: `
-    SELECT nspname AS name
+    -- The owner is null for the role that runs the statements.
+    SELECT nspname AS name,
+      CASE WHEN nspowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
+        THEN NULL ELSE pg_get_userbyid(nspowner) END AS owner
     FROM pg_namespace
     WHERE ${userSchema("nspname")}
     ORDER BY nspname`,
@@ -257,7 +260,9 @@ const queries = {
   sequences: `
     SELECT n.nspname AS schema, c.relname AS name, s.seqtypid::regtype::text AS type,
       s.seqstart AS start, s.seqincrement AS increment, s.seqmin AS min, s.seqmax AS max,
-      s.seqcache AS cache, s.seqcycle AS cycle,
+      s.seqcache AS cache, s.seqcycle AS cycle, c.relpersistence AS persistence,
+      CASE WHEN c.relowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
+        THEN NULL ELSE pg_get_userbyid(c.relowner) END AS "role",
       oc.relname AS "ownerTable", oa.attname AS "ownerColumn"
     FROM pg_sequence s
     JOIN pg_class c ON c.oid = s.seqrelid

@@ -105,6 +105,10 @@ export type MigrationOperation =
   | { readonly _tag: "LockTable"; readonly table: TableIdentity } // drop guards only
   | { readonly _tag: "CheckEmpty"; readonly column?: string; readonly table: TableIdentity }
   | { readonly _tag: "CreateSchema" | "DropSchema"; readonly name: string }
+  /** `ALTER SCHEMA name OWNER TO role`; `role` may be `CURRENT_USER` (Decision 2.3). */
+  | { readonly _tag: "OwnSchema"; readonly name: string; readonly role: string }
+  /** `ALTER SCHEMA name RENAME TO target`: every object of the schema follows (Decision 6.2). */
+  | { readonly _tag: "RenameSchema"; readonly name: string; readonly target: string }
   /** With an explicit `SCHEMA`, never `IF NOT EXISTS` or `CASCADE` (ADR 0026 Decision 5). */
   | { readonly _tag: "CreateExtension"; readonly definition: CreateExtension }
   | { readonly _tag: "UpdateExtension"; readonly name: string; readonly version: string }
@@ -217,7 +221,9 @@ export type AlterSequenceAction =
     }
   | { readonly _tag: "Rename"; readonly target: string }
   /** `SET LOGGED | UNLOGGED` (ADR 0056 Decision 2.9): not an option of `SetOptions`. */
-  | { readonly _tag: "SetPersistence"; readonly unlogged: boolean };
+  | { readonly _tag: "SetPersistence"; readonly unlogged: boolean }
+  /** `OWNER TO role`; `role` may be `CURRENT_USER` (Decision 2.5). */
+  | { readonly _tag: "OwnerTo"; readonly role: string };
 
 /** One `ALTER TABLE` action: one statement per action keeps errors attributable. */
 export type AlterTableAction =

@@ -50,3 +50,7 @@ export const nameTooLong = (name: string): boolean => utf8.encode(name).length >
 /** Schema names PostgreSQL reserves for system schemas (`pg_…`) and `information_schema`. */
 export const reservedNamespaceName = (name: string): boolean =>
   name.startsWith("pg_") || name === "information_schema";
+
+/** Whether a namespace exists in every database (`public`): no `CREATE SCHEMA` is written. */
+export const isPredefined = (namespace: DatabaseNamespace): boolean =>
+  predefinedNamespaces.includes(namespace.name) || namespace.options?.[predefinedOption] === true;
