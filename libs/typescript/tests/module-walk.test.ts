@@ -30,6 +30,7 @@ const column = (
   propertyName: string,
   select: TypeScriptValueType = primitive,
 ): TypeScriptColumn => ({
+  database: { declared: { status: "unknown" } },
   identity: { key: propertyName, table: { name: "t", schema: "s" } },
   insert: { allowed: false },
   propertyName,
@@ -39,7 +40,9 @@ const column = (
 const table = (propertyName: string, columns: readonly TypeScriptColumn[] = []) =>
   ({
     columns,
+    foreignKeys: [],
     identity: { name: propertyName, schema: "s" },
+    keys: [],
     kind: "table",
     propertyName,
     status: "mapped",
@@ -48,8 +51,10 @@ const schemaOf = (
   namedTypes: readonly TypeScriptNamedType[],
   relations: readonly TypeScriptRelation[] = [],
 ): TypeScriptApplicationSchema => ({
+  brand: { kind: "string", name: "~uncutsql/brand" },
   contract: typeScriptApplicationContract,
   diagnostics: [],
+  dialect: "postgresql",
   namedTypes,
   relations,
 });

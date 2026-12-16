@@ -1,5 +1,34 @@
 # uncutsql-vscode
 
+## 0.12.0
+
+### Minor Changes
+
+- a1f0a3a: UncutSQL configuration and decision files open as JSON with Comments, so comments and trailing commas are not reported as errors. A `.uncutsqlrc.jsonc` configuration is watched like the others.
+
+## 0.11.0
+
+### Minor Changes
+
+- 748eec6: PostgreSQL table, index, inheritance and partition forms are no longer shown as not supported yet: they parse and are modelled.
+
+## 0.10.0
+
+### Minor Changes
+
+- 2cfe38b: SQLite `CREATE TABLE … AS SELECT` is no longer shown as not supported yet: the table gets the typed columns of its query.
+
+## 0.9.0
+
+### Minor Changes
+
+- 15123e3: SQLite schemas now parse every form of the syntax catalog: transactions and savepoints, any `PRAGMA`, `ANALYZE`, `REINDEX`, `VACUUM`, `ATTACH`, `DETACH` and `EXPLAIN`, the new `INSERT`, `UPDATE` and `DELETE` clauses, `ALTER TABLE … DROP COLUMN` with the SQLite 3.53 constraint actions, and `CREATE VIRTUAL TABLE`. A statement that is parsed but not supported yet, an opaque statement, or an unmatched transaction statement is shown as a problem at its statement, and virtual tables appear in the outline.
+
+### Patch Changes
+
+- c526f6d: Schemas are analyzed faster: about 35% on a 200-table SQLite schema and 15–35% on PostgreSQL files.
+- 45a120c: Schemas are analyzed faster: about 20% on large SQLite files and 6% on PostgreSQL ones.
+
 ## 0.8.0
 
 ### Minor Changes

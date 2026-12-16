@@ -13,8 +13,9 @@ npm install --save-dev @uncutsql/cli @uncutsql/sqlite @uncutsql/generator-zod
 npm install @uncutsql/typescript zod
 ```
 
-The generated module imports `zod` at runtime and the `Brand` type from `@uncutsql/typescript`
-(type only). It is tested with Zod 4.6.7. Zod 3 and `zod/mini` are not supported.
+The generated module imports `zod` at runtime and declares the `Brand` type of the project's
+mapper (imported from `@uncutsql/typescript` with `branding.property: "symbol"`). It is tested
+with Zod 4.6.7. Zod 3 and `zod/mini` are not supported.
 
 ```json
 {
@@ -131,8 +132,9 @@ parser, or pass an object without the key.
 
 ## Brands at trust boundaries
 
-A key column's schema yields the canonical `Brand` of `@uncutsql/typescript`, so a parsed key has
-the same type as a Kysely or Effect key of the same mapper profile, and can be passed to them.
+A key column's schema yields the `Brand` of the mapper, the one every generator of the project
+declares alike, so a parsed key has the same type as a Kysely or Effect key of the same mapper
+profile, and can be passed to them.
 The brand is a compile-time claim about the representation only. Parsing does not check that the
 row exists: query the database for that. The generated module does not use Zod's `.brand()`,
 because its symbol would not be assignable to those IDs.

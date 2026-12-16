@@ -766,7 +766,7 @@ export function activate(context: vscode.ExtensionContext) {
   };
   configure(context, reload);
   const configs = vscode.workspace.createFileSystemWatcher(
-    "**/{package.json,.uncutsqlrc.json,uncutsql.config.*}",
+    "**/{package.json,.uncutsqlrc.json,.uncutsqlrc.jsonc,uncutsql.config.*}",
   );
   const sources = vscode.workspace.createFileSystemWatcher("**/*.uncut.sql");
   // A down is analyzed against the migrations on disk.

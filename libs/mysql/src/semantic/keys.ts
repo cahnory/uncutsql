@@ -172,6 +172,12 @@ export const resolveTableKeys = (schema: DatabaseSchema): TableKeysResolution =>
 
       const add = (constraint: Constraint) => {
         const properties = isRecord(constraint.properties) ? constraint.properties : {};
+        // The constraint's name, as declared: a fact the SQL states.
+        const constraintName = properties["name"];
+        const named =
+          typeof constraintName === "string" && constraintName !== ""
+            ? { name: constraintName }
+            : {};
         const { database, table: name } = properties;
         if (typeof name !== "string" || (database !== undefined && typeof database !== "string")) {
           diagnostics.push({
@@ -198,6 +204,7 @@ export const resolveTableKeys = (schema: DatabaseSchema): TableKeysResolution =>
           });
           foreignKeys.push({
             columns: local,
+            ...named,
             target: {
               ...(columnNames === undefined ? {} : { columnNames }),
               name,
@@ -233,6 +240,7 @@ export const resolveTableKeys = (schema: DatabaseSchema): TableKeysResolution =>
           } else {
             foreignKeys.push({
               columns: local,
+              ...named,
               target: { columns: target.columns, status: "resolved", table: parent.table.identity },
             });
           }

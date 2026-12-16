@@ -5,6 +5,7 @@ import type { CodegenDiagnostic, CodegenError } from "@uncutsql/core";
 import {
   addJsDocComment,
   basePrimitive,
+  brandStatements,
   computedEntry,
   constStatement,
   decimalPattern,
@@ -331,12 +332,28 @@ export const renderEffectModule = (
     const entries = tables.map(({ alias, table }) =>
       addJsDocComment(computedEntry(table.propertyName, id(alias)), table.comment),
     );
+    // What `SqlModel.makeRepository` takes besides the model, for a table whose primary key is one
+    // column: a key fact of the contract (ADR 0059), not a representation.
+    const repositories = tables.flatMap(({ table }) => {
+      const primary = table.keys.find((key) => key.kind === "primary");
+      return primary?.columns.length === 1
+        ? [
+            computedEntry(
+              table.propertyName,
+              objectLiteral([
+                computedEntry("idColumn", factory.createStringLiteral(primary.columns[0]!)),
+                computedEntry("tableName", factory.createStringLiteral(table.propertyName)),
+              ]),
+            ),
+          ]
+        : [];
+    });
     const hasFields = tables.some(({ table }) => table.columns.length);
     return printModule([
       [
         ...(schema.namedTypes.length || hasFields ? [namedImport("Schema", "effect")] : []),
         ...(tables.length ? [namedImport("Model", "effect/schema")] : []),
-        ...(usesBrand ? [namedImport("Brand", "@uncutsql/typescript", true)] : []),
+        ...(usesBrand ? brandStatements(schema.brand) : []),
       ],
       ...(usesBrand ? [[canonicalBrandHelper()]] : []),
       ...(hasFields ? [[sqlFieldHelper()]] : []),
@@ -346,6 +363,13 @@ export const renderEffectModule = (
         constStatement(
           "tables",
           factory.createAsExpression(objectLiteral(entries), type("const")),
+          exported,
+        ),
+      ],
+      [
+        constStatement(
+          "repositories",
+          factory.createAsExpression(objectLiteral(repositories), type("const")),
           exported,
         ),
       ],

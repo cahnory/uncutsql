@@ -15,6 +15,7 @@ const boundaries = {
   "duckdb-driver": ["conformance", "core", "duckdb"],
   "generator-effect": ["core", "typescript"],
   "generator-kysely": ["core", "typescript", "kysely"],
+  "generator-query": ["core", "typescript"],
   "generator-zod": ["core", "typescript"],
   // The conformance edges are test-only, checked below.
   libsql: ["codec", "conformance", "core", "sqlite"],
@@ -25,10 +26,20 @@ const boundaries = {
   "mysql-driver": ["conformance", "core", "mysql"],
   postgresql: ["codec", "conformance", "core"],
   "postgresql-driver": ["conformance", "core", "postgresql"],
+  // The consumer of the graph schema: it receives the schema the generator writes, never derives
+  // it, so it never knows the generator, its mapper or a dialect beyond its tests.
+  query: [],
   sqlite: ["codec", "conformance", "core"],
   "sqlite-driver": ["conformance", "core", "sqlite"],
   typescript: ["core"],
 } as const;
+// Edges only the tests may take: devDependencies, imported from tests/ alone. The generator replays
+// SQL with real dialects in its tests; the consumer's tests take their schemas from the generator,
+// giving it the mapper, as an application's configuration does.
+const testOnly: Record<string, readonly string[]> = {
+  "generator-query": ["postgresql", "sqlite"],
+  query: ["generator-query", "postgresql", "sqlite", "typescript"],
+};
 const conformancePackage = "@uncutsql/conformance";
 const libs = resolve("libs");
 const errors: string[] = [];
@@ -38,9 +49,11 @@ for (const [owner, allowed] of Object.entries(boundaries)) {
   if (!existsSync(resolve(dir, "package.json"))) {
     continue;
   }
-  const allowedPackages = new Set(
-    [owner, ...allowed].map((name) => (name === "kysely" ? name : "@uncutsql/" + name)),
-  );
+  const tested = new Set((testOnly[owner] ?? []).map((name) => "@uncutsql/" + name));
+  const allowedPackages = new Set([
+    ...[owner, ...allowed].map((name) => (name === "kysely" ? name : "@uncutsql/" + name)),
+    ...tested,
+  ]);
   const check = (file: string, specifier: string) => {
     const target = specifier.startsWith(".")
       ? relative(libs, resolve(dirname(file), specifier)).split(sep)[0]
@@ -65,8 +78,11 @@ for (const [owner, allowed] of Object.entries(boundaries)) {
     for (const dependency of Object.keys(manifest[field] ?? {})) {
       check(file, dependency);
       // The conformance suite is a test-only edge: a devDependency, never a runtime one.
-      if (dependency === conformancePackage && field !== "devDependencies") {
-        errors.push(`${file}: ${conformancePackage} is allowed only in devDependencies`);
+      if (
+        (dependency === conformancePackage || tested.has(dependency)) &&
+        field !== "devDependencies"
+      ) {
+        errors.push(`${file}: ${dependency} is allowed only in devDependencies`);
       }
     }
   }
@@ -82,6 +98,7 @@ for (const [owner, allowed] of Object.entries(boundaries)) {
         "addJsDocComment",
         "allocateAlias",
         "basePrimitive",
+        "brandStatements",
         "compare",
         "computedEntry",
         "constStatement",
@@ -131,8 +148,13 @@ for (const [owner, allowed] of Object.entries(boundaries)) {
     const info = ts.preProcessFile(text, true, true);
     for (const item of info.importedFiles) {
       check(path, item.fileName);
-      if (source.startsWith("src" + sep) && /^@uncutsql\/conformance(\/|$)/.test(item.fileName)) {
-        errors.push(`${path}: ${conformancePackage} may be imported only from tests/`);
+      const imported = item.fileName.match(/^@uncutsql\/[^/]+/)?.[0];
+      if (
+        source.startsWith("src" + sep) &&
+        imported !== undefined &&
+        (imported === conformancePackage || tested.has(imported))
+      ) {
+        errors.push(`${path}: ${imported} may be imported only from tests/`);
       }
       // PostgreSQL, MySQL, MariaDB, DuckDB, D1 and libSQL dialect sources and every conformance
       // source stay driver-free; only a dialect's native test harness may use a database client.

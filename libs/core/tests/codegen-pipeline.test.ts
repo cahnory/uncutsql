@@ -12,7 +12,7 @@ import {
 } from "@uncutsql/core";
 import type { CodegenDiagnostic, SemanticDatabaseSchema } from "@uncutsql/core";
 
-const schema: SemanticDatabaseSchema = { relations: [] };
+const schema: SemanticDatabaseSchema = { dialect: "fixture", relations: [] };
 const contract = { id: "fixture/application", version: 1 };
 const diagnostic = {
   code: "fixture-diagnostic",

@@ -53,6 +53,7 @@ test("the mapper and both generators render list, struct and map columns", () =>
     Effect.gen(function* () {
       const { schema } = yield* mapper.map(
         {
+          dialect: "sqlite",
           relations: [
             {
               columns,

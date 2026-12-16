@@ -1,5 +1,45 @@
 # @uncutsql/generator-effect
 
+## 0.5.0
+
+### Minor Changes
+
+- 48e9d46: Generated modules declare and export their own `Brand`: a phantom string key, `"~uncutsql/brand"`, that every generator of a project declares alike, so their branded keys still agree and the application no longer needs `@uncutsql/typescript` for them. The mapper's `branding.propertyName` names the key otherwise, and `branding.property: "symbol"` keeps the `unique symbol` of `@uncutsql/typescript`, imported and re-exported by each module. A type written with `Brand` of `@uncutsql/typescript` takes the `Brand` of the generated module instead, or the symbol. The application contract (version 4) carries the choice as `brand`; generator authors render it with `brandStatements`.
+- 79e3c60: The generated module exports `repositories`: for each table whose primary key is one column, the `idColumn` and `tableName` that `SqlModel.makeRepository` takes besides the model class, so a repository no longer repeats them by hand (`SqlModel.makeRepository(Accounts, { ...repositories.accounts, spanPrefix: "accounts" })`). Accepts the TypeScript application contract version 4.
+
+### Patch Changes
+
+- Updated dependencies [48e9d46]
+- Updated dependencies [7cf7fc3]
+- Updated dependencies [7cf7fc3]
+  - @uncutsql/typescript@0.9.0
+  - @uncutsql/core@0.16.0
+
+## 0.4.3
+
+### Patch Changes
+
+- Updated dependencies [ae6483c]
+  - @uncutsql/core@0.15.0
+  - @uncutsql/typescript@0.8.3
+
+## 0.4.2
+
+### Patch Changes
+
+- Updated dependencies [d2315ca]
+- Updated dependencies [2eba7e4]
+  - @uncutsql/core@0.14.0
+  - @uncutsql/typescript@0.8.2
+
+## 0.4.1
+
+### Patch Changes
+
+- Updated dependencies [1a94b2a]
+  - @uncutsql/core@0.13.0
+  - @uncutsql/typescript@0.8.1
+
 ## 0.4.0
 
 ### Minor Changes

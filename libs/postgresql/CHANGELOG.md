@@ -1,5 +1,79 @@
 # @uncutsql/postgresql
 
+## 0.11.0
+
+### Minor Changes
+
+- 7cf7fc3: The semantic schema says which dialect resolved it (`"sqlite"`, `"postgresql"`, `"mysql"`, `"duckdb"`, `"libsql"`; D1 resolves as SQLite), and a foreign key carries its constraint's name when the SQL declares one (`CONSTRAINT author FOREIGN KEY ...`).
+
+### Patch Changes
+
+- Updated dependencies [7cf7fc3]
+  - @uncutsql/core@0.16.0
+
+## 0.10.0
+
+### Minor Changes
+
+- 748eec6: **Breaking:** Tables parse and are modelled: table, column, constraint and index properties (persistence, access method, tablespace, storage parameters, storage and compression, owner, row security, replica identity, `CLUSTER`, statistics, dependencies); several `ALTER TABLE` actions in one statement, with `IF EXISTS`, `ONLY` and drops with `CASCADE`; trigger states and row security; `EXCLUDE` constraints and temporal keys (`WITHOUT OVERLAPS`, `PERIOD`); inheritance; partitions (`PARTITION BY`, `PARTITION OF`, `ATTACH` and `DETACH PARTITION`) and partitioned indexes; `LIKE`. Typed tables (`CREATE TABLE … OF`) and rules parse and are refused with `NotModelledYet`. `generate` writes all the modelled forms.
+
+  - Breaking: `AlterTable.action` is replaced by `actions`, a non-empty list of `AlterTableAction` nodes in written order, replayed in PostgreSQL's pass order; `AlterTable` gains `ifExists`; `AddColumn` gains `ifNotExists`; `DropColumn`, `DropConstraint`, `DropExpression` and `DropIdentity` gain `ifExists`; `DropIndex.name` and `schema` are replaced by `indexes`, and `DropIndex` and `DropTable` gain `ifExists`. `CreateTable` gains `unlogged`, `using`, `parameters`, `withoutOids`, `onCommit`, `inherits`, `partitionBy` and `partitionOf`, and `CreateTemporaryTable.onCommitDrop` is replaced by `onCommit`; `CreateIndex` gains `only`, `parameters`, `tablespace` and `nulls`, and its `name` is optional; `ColumnDefinition` gains `storage` and `compression`; constraints gain `enforced`, `noInherit`, `notValid`, `parameters`, `tablespace` and `include`; `TableConstraint` gains `ExcludeTableConstraint` and `NotNullTableConstraint`; `TableElement` gains `TableLike` and `ColumnOptions`; `Statement` gains `AlterTableMoveAll`, `AlterIndex`, `AlterIndexRename`, `AlterIndexDependsOn`, `AlterIndexMoveAll` and `AlterIndexAttach`; `AlterTableStatementAction` gains the actions of these forms (`SetPersistence`, `SetAccessMethod`, `SetTablespace`, `SetParameters`, `ResetParameters`, `SetWithoutOids`, `OwnerTo`, `ClusterOn`, `ReplicaIdentity`, `SetRowSecurity`, `AlterTableSetTriggerState`, `ValidateConstraint`, `AlterConstraint`, `AddConstraintUsingIndex`, `Inherit`, `NoInherit`, `AttachPartition`, `DetachPartition`). `MigrationOperation` gains `AlterIndex` and `AlterTableAction` gains the property, trigger-state and partition actions. The coverage-only `rejected/out-of-scope` fixtures of these forms are gone: they parse.
+  - Breaking: the model has new keys. Table options `postgresql:unlogged`, `postgresql:accessMethod`, `postgresql:tablespace`, `postgresql:parameters`, `postgresql:rowSecurity`, `postgresql:forceRowSecurity`, `postgresql:owner`, `postgresql:replicaIdentity`, `postgresql:clusterOn`, `postgresql:inherits`, `postgresql:partitionBy`, `postgresql:partitionOf` and `postgresql:attachedTo` (an index clone); index options `postgresql:nullsNotDistinct`, `postgresql:parameters`, `postgresql:tablespace`, `postgresql:statistics`, `postgresql:dependsOn` and `postgresql:attachedTo`; the index term key `opclassParameters`; column entries for storage and compression; constraint properties `notValid`, `notEnforced`, `noInherit`, `include`, `parameters`, `tablespace`, `dependsOn`, `checkTriggers`, `actionTriggers`, `recheckTrigger` and `inherited`; the trigger definition key `enabled`. `ForeignKeyReference` gains `onDeleteColumns`, `period`, `constraint`, `actionTriggers` and `checkTriggers`. A property equal to PostgreSQL's default is absent, so a model of a schema that uses none of them is unchanged.
+  - Breaking: `ONLY` and `TRUNCATE` semantics. A table that has children, or a partitioned table, written or read without `ONLY` reads and writes its descendants or partitions: a data statement on a partitioned table has flows for its leaf partitions and none for itself, its row triggers no longer fire on it, `TRUNCATE ONLY` of a partitioned table is refused, and `ALTER TABLE` on a partitioned table recurses to its partitions. ADR 0054 Decisions 3.2 and 5.4 are amended.
+  - Breaking: `UnsupportedTableOption` is raised only for a change PostgreSQL cannot make in place (an unknown option key or value shape), with the key in its message, for example "Table t has option k, which a PostgreSQL table does not have; remove the option or use a table property"; `CreateTable` options and `TableOptionsChanged` of known keys lower to `ALTER TABLE` actions instead of being refused. `generate` no longer refuses a model with a partition.
+  - Breaking: other refusals changed: `NO INHERIT` on a partition is refused with `cannot change inheritance of a partition`; `ADD COLUMN` on a partition is refused; `DROP TRIGGER` and `DROP CONSTRAINT` of a clone are refused; a `Rewrite` or `Scan` cost is no longer given for a partitioned table. New diagnostic code `UnreproducibleTriggerState`; `CreateTable … ON COMMIT` is a replay refusal, not a parse error. The `(NOT VALID is not supported)` and `(NO INHERIT is not supported)` messages are gone.
+
+### Patch Changes
+
+- 216b3bb: `generate` writes a NOT NULL added to an existing or new column with `NOT VALID` or `NO INHERIT` as `ADD CONSTRAINT … NOT NULL`, no longer as `SET NOT NULL` or inside the column definition.
+- Updated dependencies [ae6483c]
+  - @uncutsql/core@0.15.0
+
+## 0.9.0
+
+### Minor Changes
+
+- 2eba7e4: **Breaking:** Queries and data statements parse and are modelled: `SELECT`, `VALUES`, `TABLE` and set operations; `INSERT`, `UPDATE`, `DELETE`, `MERGE` and `TRUNCATE` with `WITH` and `RETURNING`; writes to views that PostgreSQL treats as automatically updatable; `CREATE TABLE … AS` and `SELECT … INTO`, whose untyped columns ask for a cast. `UPDATE` and `DELETE … WHERE CURRENT OF` and `CREATE TABLE … AS EXECUTE` parse and are refused as not supported yet.
+
+  Data-modifying `WITH` (`INSERT`, `UPDATE`, `DELETE`, `MERGE` in a CTE) is modelled: each CTE gives its own data flows on the statement's snapshot, and its `RETURNING` carries the written values. PostgreSQL's placement refusals (views, nested `WITH`, a CTE read without `RETURNING`, recursion) are parse errors with its messages.
+
+  - Breaking: `Statement` gains `QueryStatement`, `Merge` and `CreateTableAs`; `QueryBody` gains `TableBody` and `ValuesBody`; `FromItem` is now `FromList | TableExpression`; `Query.limit` and `Query.offset` are expressions, not integer texts; `Query` gains `withTies` and `locking`; `OrderTerm` gains `using`; `AllColumns` gains `schema`; `SelectCore` gains `distinctOn`, `groupByDistinct` and `windows`, and `groupBy` holds `GroupingElement`s; `Expression` gains `MergeActionCall`; `TableReference` gains `only`, `columnAliases` and `sample`; `Join` gains `alias`, `columnAliases`, `natural` and `usingAlias`; the grammar gains `merge` and the `STATEMENT_MERGE` member. A `table.*` that names no `FROM` item is refused.
+  - Breaking: `model/column-uses.ts` no longer exports `fromItemEntries`, `ColumnsOf`, `Entry`, `UnresolvedName`, `relationOfKey` or `systemColumns` (internal; they are in `scopes.ts`).
+  - Breaking: a query in a schema file is no longer refused.
+  - Breaking: writes to views are refused with `IncompatibleChange` (`WrongObjectKind` for `TRUNCATE` of a view) instead of `UnsupportedStatement`, and writes to automatically updatable views are accepted.
+  - Breaking: `TRUNCATE` of several tables gives one data flow per table, each with its target.
+  - Breaking: `set_config('search_path', …)`, or `set_config` with a non-literal setting name, in a data statement is refused with `NotModelledYet`.
+  - Breaking: a data statement or query that calls a declared function with no volatility or `VOLATILE` now writes every table in the data-flow model and asks at finalize.
+
+### Patch Changes
+
+- Updated dependencies [d2315ca]
+- Updated dependencies [2eba7e4]
+  - @uncutsql/core@0.14.0
+
+## 0.8.1
+
+### Patch Changes
+
+- c526f6d: Parsing is faster: a 200-table SQLite schema parses in half the time, and PostgreSQL schemas in about 20–35% less. Errors and their messages are unchanged.
+
+  `@uncutsql/codec` adds what made it faster, for grammars built on it:
+
+  - `Codec.refuse`, the error a codec's decode certainly fails with at a position, found without decoding. `alternatives`, `optional`, `repeat` and `attempt` skip a member that refuses and still report its error. `guarded(refuse, codec)` builds a token from one check.
+  - `lexemeOf`, `keywordToken` and `exactToken`, the token leaves of a dialect, and `TriviaStep` with `fromTriviaStep` to write trivia once.
+  - `firstContinuation` and `continuationScans`, for an expression engine that reuses its last operator scan at the same position.
+
+- 45a120c: Expressions parse faster: about 20% on SQLite schemas and up to 18% on PostgreSQL ones. Errors and their messages are unchanged.
+
+  `@uncutsql/codec` lets expression forms refuse like other codecs: an `ExpressionMember` may carry `refuse`, and `firstPrimary` tries primary forms in order, skipping those that refuse while still reporting their errors. `refusalOf(codec)` passes a codec's refusal to a form that starts with it, and `scanned(scan, encode)` builds a token from one synchronous scan.
+
+- 05922b4: The language service shows statement-outcome diagnostics at their statement.
+- Updated dependencies [c526f6d]
+- Updated dependencies [45a120c]
+- Updated dependencies [1a94b2a]
+  - @uncutsql/codec@0.4.0
+  - @uncutsql/core@0.13.0
+
 ## 0.8.0
 
 ### Minor Changes

@@ -43,6 +43,7 @@ The [workspace roadmap](docs/roadmaps/workspace.md) tracks shared milestones and
 - `libs/generator-effect` — Effect SQL models with runtime schemas for reads and writes.
 - `libs/generator-zod` — Zod 4 schemas for reads and writes (unreleased).
 - `libs/generator-kysely` — Kysely interfaces and type-only imports.
+- [libs/query](libs/query/DEVELOPMENT.md) — `@uncutsql/query`, the graph grammar prototype (private): typed reads and writes over the replayed schema, compiled for SQLite and PostgreSQL.
 - `libs/sqlite-driver` — `@uncutsql/sqlite-driver`, optional native SQLite execution.
 - [apps/vscode](apps/vscode/DEVELOPMENT.md) — SQLite schema diagnostics, Outline and foreign key navigation for VS Code.
 - `apps/demo` — `@uncutsql/demo`, an executable consumer of both libraries.
@@ -415,9 +416,9 @@ invocation reports a usage error.
 
 Set `schema` and `migrations` to use project defaults for the input and output paths. See the [multipart schema example](libs/cli/DEVELOPMENT.md#keep-schema-paths-in-project-config).
 
-JSON config and decision files have [JSON schemas](libs/cli/DEVELOPMENT.md#json-schemas) for editor completion and validation.
+JSON config and decision files have [JSON schemas](libs/cli/DEVELOPMENT.md#json-schemas) for editor completion and validation, and may contain comments and trailing commas ([JSONC](libs/cli/DEVELOPMENT.md#jsonc)).
 
-Save this as `uncutsql.config.json` (or use `.uncutsqlrc.json`, a default-exported
+Save this as `uncutsql.config.json` (or use `.uncutsqlrc.json`, a `.jsonc` variant of either, a default-exported
 `uncutsql.config.{js,cjs,mjs,ts,cts,mts}`, or the `uncutsql` object in package.json).
 The package.json field takes precedence over discovered config files. An explicit
 `--config path` selects just that file. `--dialect module` and `--driver module`

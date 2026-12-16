@@ -9,7 +9,14 @@ import { generator } from "@uncutsql/generator-kysely";
 import { typeScriptApplicationContract as contract } from "@uncutsql/typescript";
 
 const plugin = Effect.runSync(decodeGeneratorPlugin(generator));
-const schema = { contract, diagnostics: [], namedTypes: [], relations: [] };
+const schema = {
+  brand: { kind: "string", name: "~uncutsql/brand" },
+  contract,
+  diagnostics: [],
+  dialect: "sqlite",
+  namedTypes: [],
+  relations: [],
+};
 const view = {
   identity: { name: "daily", schema: "sales" },
   kind: "view",
@@ -57,7 +64,7 @@ test("exports a loadable generator with deterministic single-file output and qua
 });
 
 test("rejects incompatible manifests, malformed mapped data and invalid artifact options", () => {
-  const newer = { ...contract, version: 4 };
+  const newer = { ...contract, version: 5 };
   failure(plugin.generate(newer, schema, {}), "incompatible-contract");
   for (const input of [
     { ...schema, contract: newer },

@@ -23,19 +23,24 @@ const nullable = (value: Exclude<TypeScriptValueType, { readonly kind: "union" }
   ({ kind: "union", members: [value, nullValue] }) as const;
 
 const schemaWith = (...columns: [string, TypeScriptValueType][]): TypeScriptApplicationSchema => ({
+  brand: { kind: "string", name: "~uncutsql/brand" },
   contract,
   diagnostics: [],
+  dialect: "sqlite",
   namedTypes: [{ id: "pair", name: "Pair", value: object(["first", number], ["second", string]) }],
   relations: [
     {
       columns: columns.map(([key, value]) => ({
+        database: { declared: { status: "unknown" } },
         identity: { key, table: { name: "documents" } },
         insert: { allowed: true, omission: "required", value },
         propertyName: key,
         select: value,
         update: { allowed: true, omission: "allowed", value },
       })),
+      foreignKeys: [],
       identity: { name: "documents" },
+      keys: [],
       kind: "table",
       propertyName: "documents",
       status: "mapped",

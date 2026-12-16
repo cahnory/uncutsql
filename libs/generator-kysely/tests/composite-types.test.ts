@@ -44,6 +44,7 @@ const column = (
   insert: TypeScriptColumn["insert"],
   update: TypeScriptColumn["update"],
 ): TypeScriptColumn => ({
+  database: { declared: { status: "unknown" } },
   identity: { key, table: { name: "documents" } },
   insert,
   propertyName: key,
@@ -66,7 +67,9 @@ const columns = [
 ];
 
 test("chooses Generated and ColumnType by structural equality, in property order", () => {
-  const { columns: rendered } = Result.getOrThrow(renderColumnTypes([], columns));
+  const { columns: rendered } = Result.getOrThrow(
+    renderColumnTypes([], columns, { kind: "string", name: "~uncutsql/brand" }),
+  );
   assert.deepEqual(rendered.map(printNode), [
     'readonly ({ readonly "key": string; readonly "value": readonly (number | null)[] | null; } | null)[]',
     "Generated<readonly string[]>",
@@ -83,13 +86,17 @@ test("strictly compiles composite columns against Kysely", (t) => {
     plugin.generate(
       typeScriptApplicationContract,
       {
+        brand: { kind: "string", name: "~uncutsql/brand" },
         contract: typeScriptApplicationContract,
         diagnostics: [],
+        dialect: "sqlite",
         namedTypes: [],
         relations: [
           {
             columns,
+            foreignKeys: [],
             identity: { name: "documents" },
+            keys: [],
             kind: "table",
             propertyName: "documents",
             status: "mapped",

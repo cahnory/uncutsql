@@ -1,5 +1,66 @@
 # @uncutsql/sqlite
 
+## 0.11.0
+
+### Minor Changes
+
+- 7cf7fc3: The semantic schema says which dialect resolved it (`"sqlite"`, `"postgresql"`, `"mysql"`, `"duckdb"`, `"libsql"`; D1 resolves as SQLite), and a foreign key carries its constraint's name when the SQL declares one (`CONSTRAINT author FOREIGN KEY ...`).
+
+### Patch Changes
+
+- Updated dependencies [7cf7fc3]
+  - @uncutsql/core@0.16.0
+
+## 0.10.1
+
+### Patch Changes
+
+- 235e9cd: `CREATE TABLE … AS SELECT` names a repeated column that ends or starts with a colon as SQLite does: `a:` and `:5` lose that suffix before the `:N` one is added.
+- Updated dependencies [ae6483c]
+  - @uncutsql/core@0.15.0
+
+## 0.10.0
+
+### Minor Changes
+
+- cd2c517: `CREATE TABLE … AS SELECT` replays instead of being refused with `NotModelledYet`: the new table gets the typed columns of its query, and `INSERT`, `UPDATE` and `DELETE` on it get data flows. A query whose columns are not known yet is still refused, naming the construct.
+
+### Patch Changes
+
+- Updated dependencies [d2315ca]
+- Updated dependencies [2eba7e4]
+  - @uncutsql/core@0.14.0
+
+## 0.9.0
+
+### Minor Changes
+
+- 1a94b2a: **Breaking:** SQLite schemas parse every form of the syntax catalog (431 forms, 100% of the catalog, with rejection probes refused), and every statement gets a class and an effect:
+
+  - New statements: `ANALYZE`, `REINDEX`, `VACUUM`, `ATTACH`, `DETACH`, `EXPLAIN [QUERY PLAN]`, `SAVEPOINT`, `RELEASE`, `ROLLBACK TO`, `CREATE VIRTUAL TABLE` and the SQLite 3.53 `ALTER TABLE` constraint actions and `DROP COLUMN`. `ROLLBACK` and `ROLLBACK TO` restore the schema of their transaction or savepoint.
+  - `ATTACH`, `DETACH`, `CREATE VIRTUAL TABLE`, `CREATE TABLE … AS` and `PRAGMA legacy_alter_table = on` are refused with `NotModelledYet`; `PRAGMA writable_schema` with `OpaqueStatement`.
+  - Breaking: `PragmaForeignKeys` is replaced by `Pragma`, which reads any pragma name and prints names and values as written. `CREATE TABLE … AS` is refused with `NotModelledYet` instead of `UnsupportedSchemaStatement`.
+
+### Patch Changes
+
+- c526f6d: Parsing is faster: a 200-table SQLite schema parses in half the time, and PostgreSQL schemas in about 20–35% less. Errors and their messages are unchanged.
+
+  `@uncutsql/codec` adds what made it faster, for grammars built on it:
+
+  - `Codec.refuse`, the error a codec's decode certainly fails with at a position, found without decoding. `alternatives`, `optional`, `repeat` and `attempt` skip a member that refuses and still report its error. `guarded(refuse, codec)` builds a token from one check.
+  - `lexemeOf`, `keywordToken` and `exactToken`, the token leaves of a dialect, and `TriviaStep` with `fromTriviaStep` to write trivia once.
+  - `firstContinuation` and `continuationScans`, for an expression engine that reuses its last operator scan at the same position.
+
+- 45a120c: Expressions parse faster: about 20% on SQLite schemas and up to 18% on PostgreSQL ones. Errors and their messages are unchanged.
+
+  `@uncutsql/codec` lets expression forms refuse like other codecs: an `ExpressionMember` may carry `refuse`, and `firstPrimary` tries primary forms in order, skipping those that refuse while still reporting their errors. `refusalOf(codec)` passes a codec's refusal to a form that starts with it, and `scanned(scan, encode)` builds a token from one synchronous scan.
+
+- Updated dependencies [c526f6d]
+- Updated dependencies [45a120c]
+- Updated dependencies [1a94b2a]
+  - @uncutsql/codec@0.4.0
+  - @uncutsql/core@0.13.0
+
 ## 0.8.0
 
 ### Minor Changes

@@ -1,5 +1,48 @@
 # @uncutsql/cli
 
+## 0.12.1
+
+### Patch Changes
+
+- Updated dependencies [7cf7fc3]
+  - @uncutsql/core@0.16.0
+
+## 0.12.0
+
+### Minor Changes
+
+- a1f0a3a: JSON files the CLI reads may contain comments and trailing commas (JSONC): the configuration, `package.json`, plugin manifests and decision files. `.uncutsqlrc.jsonc` and `uncutsql.config.jsonc` are discovered. `init` keeps comments and layout when it updates a JSON configuration, and `--merge-decisions` keeps the comments of a decision file next to the questions they are written beside. Parse errors now name a line and column.
+
+## 0.11.2
+
+### Patch Changes
+
+- Updated dependencies [ae6483c]
+  - @uncutsql/core@0.15.0
+
+## 0.11.1
+
+### Patch Changes
+
+- 2eba7e4: A statement whose `WITH` modifies data counts as a data statement, and finalize asks about each destructive part. The `UnwrittenFitGuard` diagnostic names a table only when the statement writes one table.
+- Updated dependencies [d2315ca]
+- Updated dependencies [2eba7e4]
+  - @uncutsql/core@0.14.0
+
+## 0.11.0
+
+### Minor Changes
+
+- 1a94b2a: `verify` warns about a statement that is not modelled yet, naming its file and statement number, with the reason, and checks the structure only up to that statement (as it does for a file that does not parse). `check` reports the statement outcomes of a schema (`NotModelledYet`, `OpaqueStatement`, `UnmatchedTransaction`) at their statement and fails on them.
+
+### Patch Changes
+
+- Updated dependencies [c526f6d]
+- Updated dependencies [45a120c]
+- Updated dependencies [1a94b2a]
+  - @uncutsql/codec@0.4.0
+  - @uncutsql/core@0.13.0
+
 ## 0.10.2
 
 ### Patch Changes

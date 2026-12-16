@@ -1,5 +1,42 @@
 # @uncutsql/typescript
 
+## 0.9.0
+
+### Minor Changes
+
+- 48e9d46: Generated modules declare and export their own `Brand`: a phantom string key, `"~uncutsql/brand"`, that every generator of a project declares alike, so their branded keys still agree and the application no longer needs `@uncutsql/typescript` for them. The mapper's `branding.propertyName` names the key otherwise, and `branding.property: "symbol"` keeps the `unique symbol` of `@uncutsql/typescript`, imported and re-exported by each module. A type written with `Brand` of `@uncutsql/typescript` takes the `Brand` of the generated module instead, or the symbol. The application contract (version 4) carries the choice as `brand`; generator authors render it with `brandStatements`.
+- 7cf7fc3: **Breaking:** Application contract version 4 carries facts of the database beside the representations the mapper decides (ADR 0059).
+
+  - Breaking: version 4 replaces version 3. `TypeScriptApplicationSchema` gains `dialect`; a mapped table gains `keys` (primary first) and `foreignKeys` (resolved ones, with their constraint names), columns by `propertyName`; a column gains `database.declared`, its declared domain. The mapper passes them through unchanged: the type of a column stays its `select`, `insert` and `update`.
+  - `makeTypeScriptFileGenerator` and `decodeTypeScriptApplicationSchema` accept version 4.
+
+### Patch Changes
+
+- Updated dependencies [7cf7fc3]
+  - @uncutsql/core@0.16.0
+
+## 0.8.3
+
+### Patch Changes
+
+- Updated dependencies [ae6483c]
+  - @uncutsql/core@0.15.0
+
+## 0.8.2
+
+### Patch Changes
+
+- Updated dependencies [d2315ca]
+- Updated dependencies [2eba7e4]
+  - @uncutsql/core@0.14.0
+
+## 0.8.1
+
+### Patch Changes
+
+- Updated dependencies [1a94b2a]
+  - @uncutsql/core@0.13.0
+
 ## 0.8.0
 
 ### Minor Changes

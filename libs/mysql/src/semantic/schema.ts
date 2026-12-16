@@ -63,5 +63,5 @@ export const resolveSemanticSchema = (
         status: "unsupported",
       });
     }
-    return { diagnostics, schema: { relations } };
+    return { diagnostics, schema: { dialect: "mysql", relations } };
   });

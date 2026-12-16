@@ -14,17 +14,25 @@ import {
 } from "@uncutsql/typescript";
 import type {
   TypeScriptApplicationSchema,
+  TypeScriptBrandProperty,
   TypeScriptNamedType,
   TypeScriptValueType,
 } from "@uncutsql/typescript";
 
 import { printNode } from "../src/print.ts";
 
-/** Throws the failure, so `assert.throws` sees it. */
-const renderValueTypes = (...args: Parameters<typeof renderValueTypesResult>) =>
-  Result.getOrThrow(renderValueTypesResult(...args));
+const stringBrand = { kind: "string", name: "~uncutsql/brand" } as const;
 
-const print = ({ imports, namedTypes, values }: ReturnType<typeof renderValueTypes>) => ({
+/** Throws the failure, so `assert.throws` sees it. Brands use the default string property. */
+const renderValueTypes = (
+  namedTypes: readonly TypeScriptNamedType[],
+  values: readonly TypeScriptValueType[],
+  reservedNames: readonly string[] = [],
+  brand: TypeScriptBrandProperty = stringBrand,
+) => Result.getOrThrow(renderValueTypesResult(namedTypes, values, brand, reservedNames));
+
+const print = ({ brand, imports, namedTypes, values }: ReturnType<typeof renderValueTypes>) => ({
+  brand: brand.map(printNode),
   imports: imports.map(printNode),
   namedTypes: namedTypes.map(printNode),
   values: values.map(printNode),
@@ -45,19 +53,24 @@ const mappedSchema = (
   namedTypes: readonly TypeScriptNamedType[],
   values: readonly TypeScriptValueType[],
 ): TypeScriptApplicationSchema => ({
+  brand: stringBrand,
   contract: typeScriptApplicationContract,
   diagnostics: [],
+  dialect: "sqlite",
   namedTypes,
   relations: [
     {
       columns: values.map((select, index) => ({
+        database: { declared: { status: "unknown" } },
         identity: { key: String(index), table: { name: "records" } },
         insert: { allowed: false },
         propertyName: String(index),
         select,
         update: { allowed: false },
       })),
+      foreignKeys: [],
       identity: { name: "records" },
+      keys: [],
       kind: "table",
       propertyName: "records",
       status: "mapped",
@@ -88,7 +101,7 @@ const entries = () =>
   array(nullable(object(["key", string], ["value", nullable(array(nullable(number)))])));
 
 test("renders readonly arrays and single-line object literals with quoted keys", () => {
-  const { imports, namedTypes, values } = renderValueTypes(
+  const { brand, imports, namedTypes, values } = renderValueTypes(
     [{ id: "pair", name: "Pair", value: object(["first", number], ["second", string]) }],
     [
       array(string),
@@ -102,9 +115,10 @@ test("renders readonly arrays and single-line object literals with quoted keys",
       entries(),
     ],
   );
-  assert.deepEqual(imports.map(printNode), [
-    'import type { Token } from "./opaque.mjs";',
-    'import type { Brand } from "@uncutsql/typescript";',
+  assert.deepEqual(imports.map(printNode), ['import type { Token } from "./opaque.mjs";']);
+  // The default string property: Brand is declared in place, the module needs no dependency.
+  assert.deepEqual(brand.map(printNode), [
+    'export type Brand<Base, Identity extends string> = Base & { readonly "~uncutsql/brand": Identity; };',
   ]);
   assert.deepEqual(namedTypes.map(printNode), [
     'export type Pair = { readonly "first": number; readonly "second": string; };',
@@ -120,6 +134,18 @@ test("renders readonly arrays and single-line object literals with quoted keys",
     '{ readonly "id": Brand<readonly string[], "tags">; }',
     'readonly ({ readonly "key": string; readonly "value": readonly (number | null)[] | null; } | null)[]',
   ]);
+});
+
+test("a symbol brand property imports Brand from @uncutsql/typescript, and exports it", () => {
+  const branded = { base: number, identity: "account", kind: "brand" } as const;
+  const rendered = print(renderValueTypes([], [branded], ["Brand"], { kind: "symbol" }));
+  assert.deepEqual(rendered.brand, [
+    'import type { Brand as Brand_2 } from "@uncutsql/typescript";',
+    "export type { Brand_2 };",
+  ]);
+  assert.deepEqual(rendered.values, ['Brand_2<number, "account">']);
+  // No brand, no statement.
+  assert.deepEqual(print(renderValueTypes([], [number], [], { kind: "symbol" })).brand, []);
 });
 
 test("prints allowed values as a union of string literals", () => {
@@ -161,6 +187,7 @@ test("renders unbranded mapped values and literal spellings", () => {
     ),
   );
   assert.deepEqual(result, {
+    brand: [],
     imports: [],
     namedTypes: [],
     values: [
@@ -194,6 +221,7 @@ test("allocates stable aliases across collisions and escapes import metadata", (
   ];
   const result = renderSchema(mappedSchema(definitions, values));
   assert.deepEqual(result, {
+    brand: [],
     imports: [
       'import type { Date as Date_3 } from "./a.mjs";',
       'import type { Row_key as Row_key_3 } from "./a.mjs";',
@@ -276,6 +304,7 @@ test("strictly compiles independent outputs with shared brands, distinct brands 
       join(directory, fileName),
       [
         ...output.imports,
+        ...output.brand,
         ...output.namedTypes,
         ...output.values.map((value, index) => `export type Value${index} = ${value};`),
       ].join("\n") + "\n",
@@ -290,8 +319,7 @@ test("strictly compiles independent outputs with shared brands, distinct brands 
     join(directory, "consumer.mts"),
     `
 import type { Value0 as A, Value1 as DefaultImport, Value2 as QuotedImport } from "./a.mjs";
-import type { Value0 as B, Value1 as Distinct } from "./b.mjs";
-import type { Brand } from "@uncutsql/typescript";
+import type { Brand, Value0 as B, Value1 as Distinct } from "./b.mjs";
 declare const a: A;
 declare const b: B;
 declare const distinct: Distinct;

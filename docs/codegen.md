@@ -146,6 +146,20 @@ export function addAccountFromInput(db: Kysely<DB>, input: unknown) {
 
 The [Zod example](../apps/demo/examples/codegen/zod-input.ts) runs this flow against SQLite and checks the refusals. The [package guide](../libs/generator-zod/README.md) lists every operation, refusal and limitation.
 
+## `@uncutsql/query` quick start
+
+Use the same dialect, schema and mapper. Add the following entry under `generators`.
+
+```json
+"query": {
+  "plugin": "@uncutsql/generator-query",
+  "mapper": "app",
+  "output": "./generated"
+}
+```
+
+Install `@uncutsql/generator-query` as a development dependency, and `@uncutsql/query`, `@uncutsql/typescript` and `effect` in the application. Run `uncutsql codegen query` to write `generated/graph-schema.ts`, the graph schema `database(schema)` types its definitions from: tables, columns with the representations of the mapper's profile, keys and relations. SQLite and PostgreSQL only. The [package guide](../libs/query/README.md) and [its documentation](../libs/query/docs/README.md) describe the queries and mutations.
+
 ## Profiles and schema inputs
 
 The CLI discovers `package.json` configuration before standalone config files. Use `--config` to select a file explicitly. Plugin paths, configured schema paths and output roots resolve relative to the config. Command-line paths resolve from the working directory. Use `--schema -` for stdin. A schema directory collects regular `*.uncut.sql` files recursively in sorted order.
@@ -303,4 +317,9 @@ const output = await Effect.runPromise(
 );
 ```
 
-A compatible generator declares an input descriptor such as `{ id: typeScriptApplicationContract.id, versions: [typeScriptApplicationContract.version] }` (declare the exported `typeScriptApplicationContract` from `@uncutsql/typescript`, version 3), checks its input with `decodeTypeScriptApplicationSchema`, and decodes its own target options. Contract version 3 adds the `limited` atom, which wraps a `value` with `limits`: a generator renders `value`, and turns `limits` into checks when it validates at runtime. An optional `nonFinite` on a `number` primitive lists the extra values `NaN`, `Infinity` and `-Infinity` it accepts; a plain `number` is finite ([ADR 0052 Decision 1](adr/0052-type-limits.md#decision-1--the-contract-carries-limits-and-non-finite-numbers), [write limits](#write-limits)). Reuse mapped property names, operation types and named brand references. For CLI publication, start each artifact with the public `generatedFileHeader` from `@uncutsql/core` followed by a newline. The [multipart example](../apps/demo/examples/codegen/uncutsql.config.json) uses two profiles and both generator packages.
+A compatible generator declares an input descriptor such as `{ id: typeScriptApplicationContract.id, versions: [typeScriptApplicationContract.version] }` (declare the exported `typeScriptApplicationContract` from `@uncutsql/typescript`, version 4), checks its input with `decodeTypeScriptApplicationSchema`, and decodes its own target options. Contract version 3 adds the `limited` atom, which wraps a `value` with `limits`: a generator renders `value`, and turns `limits` into checks when it validates at runtime. An optional `nonFinite` on a `number` primitive lists the extra values `NaN`, `Infinity` and `-Infinity` it accepts; a plain `number` is finite ([ADR 0052 Decision 1](adr/0052-type-limits.md#decision-1--the-contract-carries-limits-and-non-finite-numbers), [write limits](#write-limits)). Contract version 4 also carries facts of the database the mapper passes through unchanged: the
+dialect, each table's keys and resolved foreign keys (with their constraint names), and each
+column's declared domain (`database.declared`). A generator may read a fact for what it renders
+that is not a representation, such as the ID column of a repository; the type of a column is
+always the mapper's `select`, `insert` and `update`, never a reading of its domain
+([ADR 0059](adr/0059-database-facts-in-the-application-contract.md)). Reuse mapped property names, operation types and named brand references. For CLI publication, start each artifact with the public `generatedFileHeader` from `@uncutsql/core` followed by a newline. The [multipart example](../apps/demo/examples/codegen/uncutsql.config.json) uses two profiles and both generator packages.

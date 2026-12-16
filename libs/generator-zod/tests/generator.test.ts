@@ -29,6 +29,7 @@ const literal = (value: bigint | boolean | number | string) =>
   ({ kind: "literal", value }) as const;
 
 const columnOf = (table: string, key: string, value: TypeScriptValueType) => ({
+  database: { declared: { status: "unknown" } as const },
   identity: { key, table: { name: table } },
   insert: { allowed: true, omission: "required", value } as const,
   propertyName: key,
@@ -38,7 +39,9 @@ const columnOf = (table: string, key: string, value: TypeScriptValueType) => ({
 const tableOf = (name: string, columns: [string, TypeScriptValueType][]) =>
   ({
     columns: columns.map(([key, value]) => columnOf(name, key, value)),
+    foreignKeys: [],
     identity: { name },
+    keys: [],
     kind: "table",
     propertyName: name,
     status: "mapped",
@@ -47,8 +50,10 @@ const schemaOf = (
   columns: [string, TypeScriptValueType][],
   namedTypes: TypeScriptApplicationSchema["namedTypes"] = [],
 ): TypeScriptApplicationSchema => ({
+  brand: { kind: "string", name: "~uncutsql/brand" },
   contract,
   diagnostics: [],
+  dialect: "sqlite",
   namedTypes,
   relations: [tableOf("docs", columns)],
 });
@@ -266,8 +271,10 @@ test("output is deterministic regardless of input order", () => {
     { id: "other", name: "Other", value: string },
   ] as TypeScriptApplicationSchema["namedTypes"];
   const base: TypeScriptApplicationSchema = {
+    brand: { kind: "string", name: "~uncutsql/brand" },
     contract,
     diagnostics: [],
+    dialect: "sqlite",
     namedTypes: named,
     relations: [a, b],
   };
@@ -392,6 +399,7 @@ const writableColumn = (
   comment?: string,
 ): TypeScriptColumn => ({
   ...(comment ? { comment } : {}),
+  database: { declared: { status: "unknown" } },
   identity: { key, table: { name: "items" } },
   insert,
   propertyName: key,
@@ -403,8 +411,10 @@ const allowed = <O extends "allowed" | "required">(value: TypeScriptValueType, o
 const nullableString: TypeScriptValueType = { kind: "union", members: [string, nullValue] };
 
 const itemsSchema = (): TypeScriptApplicationSchema => ({
+  brand: { kind: "string", name: "~uncutsql/brand" },
   contract,
   diagnostics: [],
+  dialect: "sqlite",
   namedTypes: [],
   relations: [
     {
@@ -432,7 +442,9 @@ const itemsSchema = (): TypeScriptApplicationSchema => ({
         ),
       ],
       comment: "The items.",
+      foreignKeys: [],
       identity: { name: "items" },
+      keys: [],
       kind: "table",
       propertyName: "items",
       status: "mapped",
@@ -624,6 +636,7 @@ const keyedSchema = () => {
   return Effect.runSync(
     mapper.map(
       {
+        dialect: "sqlite",
         relations: [
           {
             columns: [id],
@@ -641,15 +654,20 @@ const keyedSchema = () => {
   ).schema;
 };
 
-test("a brand renders canonicalBrand with a type-only Brand import and never .brand()", () => {
+test("a brand renders canonicalBrand with Brand declared in place and never .brand()", () => {
   const content = contentOf(keyedSchema());
   assert.match(
     content,
-    /import \{ z \} from "zod";\n\nimport type \{ Brand \} from "@uncutsql\/typescript";\n\nconst canonicalBrand = <S extends z\.ZodType, const Id extends string>\(base: S, _id: Id\) => base as unknown as z\.ZodType<Brand<z\.output<S>, Id>, z\.input<S>>;\n\nexport const AccountsId = canonicalBrand\(z\.number\(\), /,
+    /import \{ z \} from "zod";\n\nexport type Brand<Base, Identity extends string> = Base & \{ readonly "~uncutsql\/brand": Identity; \};\n\nconst canonicalBrand = <S extends z\.ZodType, const Id extends string>\(base: S, _id: Id\) => base as unknown as z\.ZodType<Brand<z\.output<S>, Id>, z\.input<S>>;\n\nexport const AccountsId = canonicalBrand\(z\.number\(\), /,
   );
   assert.match(content, /export type AccountsId = z\.output<typeof AccountsId>;/);
   assert.doesNotMatch(content, /\.brand\(/);
   assert.doesNotMatch(contentOf(schemaOf([["a", string]])), /canonicalBrand|Brand/);
+  // The symbol property imports the Brand of @uncutsql/typescript, and exports it alike.
+  assert.match(
+    contentOf({ ...keyedSchema(), brand: { kind: "symbol" } }),
+    /import \{ z \} from "zod";\n\nimport type \{ Brand \} from "@uncutsql\/typescript";\nexport type \{ Brand \};\n\nconst canonicalBrand/,
+  );
 });
 
 test("a branded key parses to the base value and is typed as the canonical Brand", async (t) => {
@@ -660,9 +678,8 @@ test("a branded key parses to the base value and is typed as the canonical Brand
   writeFileSync(
     join(cwd, "consumer.mts"),
     `
-import type { Brand } from "@uncutsql/typescript";
 import type { z } from "zod";
-import { Accounts, type AccountsId, tables } from "./schemas.mjs";
+import { Accounts, type AccountsId, type Brand, tables } from "./schemas.mjs";
 
 const id = Accounts.select.parse({ id: 1 }).id;
 export const branded: Brand<number, "${JSON.stringify(["column", null, "main", null, "accounts", "id"]).replaceAll('"', '\\"')}"> = id;
@@ -818,8 +835,7 @@ test("checked brands stay one named type, keep their brand and leave NULL alone"
   writeFileSync(
     join(cwd, "consumer.mts"),
     `
-import type { Brand } from "@uncutsql/typescript";
-import { tables } from "./schemas.mjs";
+import { type Brand, tables } from "./schemas.mjs";
 
 const row = tables.docs.insert.parse({});
 export const big: Brand<bigint, "big"> = row.big;

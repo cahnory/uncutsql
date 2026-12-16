@@ -89,9 +89,13 @@ Paths and package names in the configuration resolve from the configuration file
 The `$schema` line is optional and gives completion and validation in editors.
 
 **Where the configuration is found.** In the current directory, in this order: the `uncutsql`
-key of `package.json`, `.uncutsqlrc.json`, then `uncutsql.config.json`, `.js`, `.cjs`, `.mjs`,
-`.ts`, `.cts` or `.mts`. Parent directories are not searched. `--config <file>` selects a file
-explicitly.
+key of `package.json`, `.uncutsqlrc.json`, `.uncutsqlrc.jsonc`, then `uncutsql.config.json`,
+`.jsonc`, `.js`, `.cjs`, `.mjs`, `.ts`, `.cts` or `.mts`. Parent directories are not searched.
+`--config <file>` selects a file explicitly.
+
+**Comments in JSON files.** Every JSON file the CLI reads, configuration and decision files
+included, may contain `//` and `/* */` comments and trailing commas, whatever its extension.
+`uncutsql init` keeps them when it updates a configuration.
 
 **TypeScript or JavaScript configuration.** Use `defineConfig` for completion:
 
@@ -294,8 +298,10 @@ uncutsql generate                      # reads the answers and writes the migrat
 After answering a table, enum or type rename, run `uncutsql generate --merge-decisions`: it keeps your
 answers and adds the questions about the renamed table's columns or the renamed type's values or
 attributes.
-Run it again whenever you change the schema during the review. `--rewrite-decisions` starts over with every question
-pending. All three flags accept a file path, and `--decisions <file>` reads answers from a
+Run it again whenever you change the schema during the review. Comments you add to the file,
+such as a note on a question you will come back to, stay next to the question they are written
+beside; a comment inside a question that no longer applies goes away with it.
+`--rewrite-decisions` starts over with every question pending, comments included. All three flags accept a file path, and `--decisions <file>` reads answers from a
 specific file.
 
 The answers are stored inside the generated migration, so the decision file is no longer

@@ -22,6 +22,7 @@ import { limitRows, limitSchema } from "@uncutsql/typescript/limit-values";
 const table = (name: string, select: TypeScriptValueType): TypeScriptTable => ({
   columns: [
     {
+      database: { declared: { status: "unknown" } },
       identity: { key: "x", table: { name } },
       insert: { allowed: true, omission: "required", value: { kind: "literal", value: 4n } },
       propertyName: "dotted.key",
@@ -29,14 +30,18 @@ const table = (name: string, select: TypeScriptValueType): TypeScriptTable => ({
       update: { allowed: true, omission: "allowed", value: { kind: "date", name: "Date" } },
     },
   ],
+  foreignKeys: [],
   identity: { name },
+  keys: [],
   kind: "table",
   propertyName: name,
   status: "mapped",
 });
 const input = (...relations: TypeScriptTable[]): TypeScriptApplicationSchema => ({
+  brand: { kind: "string", name: "~uncutsql/brand" },
   contract,
   diagnostics: [],
+  dialect: "sqlite",
   namedTypes: [],
   relations,
 });
@@ -197,6 +202,7 @@ const written = (
 ): TypeScriptTable => ({
   ...table(name, number),
   columns: columns.map(([key, select, value]) => ({
+    database: { declared: { status: "unknown" } },
     identity: { key, table: { name } },
     insert: { allowed: true, omission: "required", value },
     propertyName: key,
@@ -326,9 +332,8 @@ test("checked brands stay one named type and keep their brand", async (t) => {
   writeFileSync(
     join(cwd, "consumer.mts"),
     `
-import type { Brand } from "@uncutsql/typescript";
 import { Schema } from "effect";
-import { tables } from "./models.mjs";
+import { type Brand, tables } from "./models.mjs";
 
 const row = Schema.decodeUnknownSync(tables.docs.insert)({});
 export const big: Brand<bigint, "big"> | null = row.big;
@@ -339,4 +344,34 @@ export const other: Brand<number, "other"> | null = row.num;
 `,
   );
   typecheck(cwd, "consumer.mts");
+});
+
+test("repositories gives makeRepository's ID column and table name, for a key of one column", async (t) => {
+  const keyed = (name: string, keys: TypeScriptTable["keys"]): TypeScriptTable => ({
+    ...table(name, number),
+    keys,
+  });
+  const content = contentOf(
+    input(
+      keyed("accounts", [
+        { columns: ["dotted.key"], kind: "primary" },
+        { columns: ["other"], kind: "unique" },
+      ]),
+      keyed("memberships", [{ columns: ["a", "b"], kind: "primary" }]),
+      keyed("events", [{ columns: ["dotted.key"], kind: "unique" }]),
+    ),
+  );
+  const cwd = mkdtempSync(join(tmpdir(), "effect-repositories-"));
+  t.after(() => rmSync(cwd, { force: true, recursive: true }));
+  symlinkSync(
+    fileURLToPath(new URL("../node_modules", import.meta.url)),
+    join(cwd, "node_modules"),
+    "dir",
+  );
+  writeFileSync(join(cwd, "models.mts"), content);
+  const { repositories } = await import(pathToFileURL(join(cwd, "models.mts")).href);
+  // A composite primary key, or only a unique key, gives no entry.
+  assert.deepEqual(repositories, {
+    accounts: { idColumn: "dotted.key", tableName: "accounts" },
+  });
 });

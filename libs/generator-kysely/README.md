@@ -64,7 +64,7 @@ CREATE TABLE posts (
 
 import type { Generated } from "kysely";
 
-import type { Brand } from "@uncutsql/typescript";
+export type Brand<Base, Identity extends string> = Base & { readonly "~uncutsql/brand": Identity };
 
 export type AccountsId = Brand<number, '["column",null,"main",null,"accounts","id"]'>;
 

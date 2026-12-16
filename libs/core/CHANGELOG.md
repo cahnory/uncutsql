@@ -1,5 +1,35 @@
 # @uncutsql/core
 
+## 0.16.0
+
+### Minor Changes
+
+- 7cf7fc3: **Breaking:** The semantic model carries two more facts (ADR 0059).
+
+  - Breaking: `SemanticDatabaseSchema` gains a required `dialect`, the name of the dialect whose semantics its facts describe. A resolver sets it; a hand-built schema needs it.
+  - `SemanticForeignKey` gains `name`, the constraint's name when the SQL declares one.
+
+## 0.15.0
+
+### Minor Changes
+
+- ae6483c: A removed table's rename candidates also list the added tables of the other schemas of its catalog, written `schema.name`; `rename` resolutions may target such a name. A decisions file of a single-schema database does not change. A multi-schema diff with a removed table and an added one in another schema now asks "Drop table …, or rename it to an added table?". The owned sequences (identity and `OWNED BY`) of a table that moves schema pair as `SequenceRenamed`, as PostgreSQL moves them with `SET SCHEMA`.
+
+## 0.14.0
+
+### Minor Changes
+
+- d2315ca: Adds `replayProbe(dialect, setup, probe)`, which replays one statement list after a setup through a dialect's entry points and returns the diagnostics and data flows of the probe; the optional `{ oneDocument: true }` replays setup and probe as one document for a setup that leaves a transaction open. The syntax coverage harness uses it; the CLI does not change.
+- 2eba7e4: **Breaking:** Breaking: `DataStatementUse` gains `parts`, the writes of a statement's data-modifying `WITH` parts (kind, target, overwrites). Finalize asks once for each destructive part, naming its table, and the CLI counts a statement with such a part as a data statement.
+
+  Breaking: the flow contract of a statement (ADR 0054 Decision 2). A statement gives one or more consecutive flows; every column they read is the state before the statement, and two writing flows of one statement with the same target (an absent target counts as every table) get `Opaque` rows and values, unless they have the same `disjointGroup`, a new optional field of `DataFlow` that the dialect sets for the actions of one `MERGE`. `statementGroups` applies this rule and is what composition, classification, the checks and the cost preview read.
+
+## 0.13.0
+
+### Minor Changes
+
+- 1a94b2a: Statements that parse but that replay does not apply now have diagnostic codes: `NotModelledYet` (the model does not handle the statement yet; its message ends with "not supported yet"), `OpaqueStatement` (a statement run code or rewriting the schema in a way no check can see) and `UnmatchedTransaction` (a `COMMIT`, `ROLLBACK`, `RELEASE` or `ROLLBACK TO` with no matching start, or a `BEGIN` inside a transaction). They are located at their statement like other replay diagnostics.
+
 ## 0.12.0
 
 ### Minor Changes

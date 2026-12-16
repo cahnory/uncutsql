@@ -49,6 +49,7 @@ const table = (identity: TableIdentity, columns: readonly SemanticColumn[]): Sem
 });
 
 const schema: SemanticDatabaseSchema = {
+  dialect: "sqlite",
   relations: [
     table(account.table, [column(account)]),
     table(archivedAccount.table, [column(archivedAccount)]),
@@ -79,7 +80,10 @@ const load = (value?: unknown) =>
 test("built-in defaults apply when no profile is configured", () => {
   const profile = Effect.runSync(load());
   assert.equal(profile.mode, "conventional");
-  assert.deepEqual(profile.branding, { enabled: true });
+  assert.deepEqual(profile.branding, {
+    enabled: true,
+    property: { kind: "string", name: "~uncutsql/brand" },
+  });
   assert.equal(profile.limits, true);
   assert.equal(Effect.runSync(load({ limits: false })).limits, false);
   assert.equal(profile.columnBranding(account), undefined);
@@ -210,7 +214,10 @@ test("branding may be disabled globally or overridden by normalized column ident
   const disabled = Effect.runSync(
     load({ branding: false, columns: [{ branding: false, selector: invoice }] }),
   );
-  assert.deepEqual(disabled.branding, { enabled: false });
+  assert.deepEqual(disabled.branding, {
+    enabled: false,
+    property: { kind: "string", name: "~uncutsql/brand" },
+  });
   assert.equal(disabled.columnBranding(invoice), false);
 
   const scoped = Effect.runSync(
@@ -223,11 +230,29 @@ test("branding may be disabled globally or overridden by normalized column ident
       ],
     }),
   );
-  assert.deepEqual(scoped.branding, { enabled: true, namespace: "billing" });
+  assert.deepEqual(scoped.branding, {
+    enabled: true,
+    namespace: "billing",
+    property: { kind: "string", name: "~uncutsql/brand" },
+  });
   assert.equal(scoped.columnBranding(account), undefined);
   assert.deepEqual(scoped.columnBranding(archivedAccount), { key: "account" });
   assert.equal(scoped.columnBranding(invoice), true);
   assert.equal(scoped.columnBranding(computed), false);
+});
+
+test("the brand property is a string key by default, a custom one, or the symbol", () => {
+  const property = (branding: unknown) => Effect.runSync(load({ branding })).branding.property;
+  assert.deepEqual(property(true), { kind: "string", name: "~uncutsql/brand" });
+  assert.deepEqual(property({ propertyName: "__brand" }), { kind: "string", name: "__brand" });
+  assert.deepEqual(property({ property: "symbol" }), { kind: "symbol" });
+  const refused = (branding: unknown) =>
+    Effect.runSync(Effect.flip(load({ branding }))).diagnostics?.map(({ code }) => code);
+  // A symbol has no name, and a string key needs one.
+  assert.deepEqual(refused({ property: "symbol", propertyName: "__brand" }), [
+    "typescript-branding-conflict",
+  ]);
+  assert.deepEqual(refused({ propertyName: "" }), ["typescript-branding-conflict"]);
 });
 
 test("profile resolution rejects contradictory branding and explicit prohibited write overrides", () => {

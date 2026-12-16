@@ -126,6 +126,7 @@ const dialect: Dialect<string, number, MigrationError, never, ResolutionError, R
           },
         ],
         schema: {
+          dialect: "synthetic",
           relations: [
             {
               columns,

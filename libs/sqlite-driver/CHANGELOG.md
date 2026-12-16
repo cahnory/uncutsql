@@ -1,5 +1,48 @@
 # @uncutsql/sqlite-driver
 
+## 0.6.3
+
+### Patch Changes
+
+- Updated dependencies [7cf7fc3]
+- Updated dependencies [7cf7fc3]
+  - @uncutsql/core@0.16.0
+  - @uncutsql/sqlite@0.11.0
+
+## 0.6.2
+
+### Patch Changes
+
+- Updated dependencies [235e9cd]
+- Updated dependencies [ae6483c]
+  - @uncutsql/sqlite@0.10.1
+  - @uncutsql/core@0.15.0
+
+## 0.6.1
+
+### Patch Changes
+
+- Updated dependencies [d2315ca]
+- Updated dependencies [cd2c517]
+- Updated dependencies [2eba7e4]
+  - @uncutsql/core@0.14.0
+  - @uncutsql/sqlite@0.10.0
+
+## 0.6.0
+
+### Minor Changes
+
+- 1a94b2a: Migrations may use `SAVEPOINT`, `RELEASE` and `ROLLBACK TO` inside their transaction. A migration that contains `VACUUM` is refused before anything runs, since SQLite cannot run it inside a transaction. The script splitter is exported as `splitScript`.
+
+### Patch Changes
+
+- Updated dependencies [c526f6d]
+- Updated dependencies [45a120c]
+- Updated dependencies [1a94b2a]
+- Updated dependencies [1a94b2a]
+  - @uncutsql/sqlite@0.9.0
+  - @uncutsql/core@0.13.0
+
 ## 0.5.1
 
 ### Patch Changes

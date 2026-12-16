@@ -1,6 +1,6 @@
 import { Effect, Equal } from "effect";
 
-import { CodegenError } from "@uncutsql/core";
+import { CodegenError, tableKey } from "@uncutsql/core";
 import type {
   CodegenDiagnostic,
   SemanticColumn,
@@ -468,6 +468,7 @@ const mapColumn = (
     : [...operationNotes].flatMap(([operation, note]) => (note ? [`${operation}: ${note}`] : []));
   return {
     ...documentation(column.comment, profile),
+    database: { declared: column.type.declared },
     identity,
     insert,
     ...(notes.length === 0 ? {} : { notes }),
@@ -477,20 +478,64 @@ const mapColumn = (
   };
 };
 
+/** The SQL name of each column of each resolved table, by its key: facts name columns by key. */
+type ColumnNames = ReadonlyMap<string, ReadonlyMap<string, string>>;
+
+const columnNamesOf = (schema: SemanticDatabaseSchema): ColumnNames =>
+  new Map(
+    schema.relations.flatMap((relation) =>
+      relation.status === "resolved"
+        ? [
+            [
+              tableKey(relation.identity),
+              new Map(relation.columns.map((column) => [column.identity.key, column.name])),
+            ] as const,
+          ]
+        : [],
+    ),
+  );
+
 const mapRelation = (
   relation: SemanticRelation,
   profile: ResolvedTypeScriptProfile,
   diagnostics: CodegenDiagnostic[],
+  names: ColumnNames,
 ): TypeScriptRelation => {
   const { identity, kind, name, status } = relation;
   if (status === "resolved" && kind === "table") {
     const columns = relation.columns.flatMap(
       (column) => mapColumn(column, name, profile, diagnostics) ?? [],
     );
+    // Facts passed through as the semantic model gives them, columns named as properties.
+    const own = names.get(tableKey(identity));
+    const named = (map: ReadonlyMap<string, string> | undefined, keys: readonly string[]) =>
+      keys.map((key) => map?.get(key) ?? key);
+    const keys = [...relation.keys]
+      .sort((a, b) => (a.kind === b.kind ? 0 : a.kind === "primary" ? -1 : 1))
+      .map((key) => ({ columns: named(own, key.columns), kind: key.kind }));
+    const foreignKeys = relation.foreignKeys.flatMap((foreignKey) =>
+      foreignKey.target.status === "resolved"
+        ? [
+            {
+              columns: named(own, foreignKey.columns),
+              ...(foreignKey.name === undefined ? {} : { name: foreignKey.name }),
+              target: {
+                columns: named(
+                  names.get(tableKey(foreignKey.target.table)),
+                  foreignKey.target.columns,
+                ),
+                table: foreignKey.target.table,
+              },
+            },
+          ]
+        : [],
+    );
     return {
       columns,
       ...documentation(relation.comment, profile),
+      foreignKeys,
       identity,
+      keys,
       kind,
       propertyName: name,
       status: "mapped",
@@ -522,8 +567,9 @@ export const mapTypeScriptValues = (
 ): Effect.Effect<TypeScriptApplicationSchema, CodegenError> =>
   Effect.suspend(() => {
     const diagnostics: CodegenDiagnostic[] = [];
+    const names = columnNamesOf(schema);
     const relations = schema.relations.map((relation) =>
-      mapRelation(relation, profile, diagnostics),
+      mapRelation(relation, profile, diagnostics, names),
     );
     if (diagnostics.some(({ severity }) => severity === "error")) {
       return Effect.fail(
@@ -535,8 +581,10 @@ export const mapTypeScriptValues = (
       );
     }
     return Effect.succeed({
+      brand: profile.branding.property,
       contract: typeScriptApplicationContract,
       diagnostics,
+      dialect: schema.dialect,
       namedTypes: [],
       relations,
     });

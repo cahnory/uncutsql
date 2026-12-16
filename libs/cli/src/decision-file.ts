@@ -8,7 +8,8 @@ import type { MigrationDecisions, TypeChangeSupport } from "@uncutsql/core";
 
 import type { DecisionWriterFlag } from "./config.ts";
 import { FileSystemError, hasCode, tryFileSystem } from "./file-system.ts";
-import { parseExactJson } from "./json.ts";
+import { keepComments, parseExactJsonc } from "./json.ts";
+import type { Identity } from "./json.ts";
 import { InputError } from "./schema-input.ts";
 
 /**
@@ -19,6 +20,11 @@ type DecisionKind = "finalize" | "generate";
 
 /** What distinguishes one kind of decision document from another. */
 interface DecisionFile<D, E extends Error = Error, R = never> {
+  /**
+   * What identifies an entry of the file's arrays across a merge, so that the comments written
+   * about it follow it; by default its `id`. Entries it gives no identity are matched by value.
+   */
+  readonly identity?: Identity;
   /** The `kind` the file is written with and refused without; absent for a format with none. */
   readonly kind?: DecisionKind;
   /** Keeps the answers of `previous`, the parsed file, that still apply to `fresh`. */
@@ -30,6 +36,12 @@ interface DecisionFile<D, E extends Error = Error, R = never> {
   /** What to tell the user once the file is written. */
   readonly written: (document: D, path: string, flag: DecisionWriterFlag) => string;
 }
+
+/** The `id` of a decision entry, which migration and rebase decisions carry. */
+const entryId: Identity = (entry) =>
+  typeof entry === "object" && entry !== null && typeof (entry as { id?: unknown }).id === "string"
+    ? (entry as { id: string }).id
+    : undefined;
 
 /** Refuses a parsed decision file at `path` that is not of `kind`, naming what it expected and found. */
 const checkDecisionKind = (document: unknown, kind: DecisionKind, path: string) => {
@@ -141,7 +153,7 @@ export const readDecisions = (
     if (source === undefined) {
       return undefined;
     }
-    const document = yield* parseExactJson(source).pipe(Effect.mapError(cannotRead));
+    const document = yield* parseExactJsonc(source).pipe(Effect.mapError(cannotRead));
     if (kind === undefined) {
       return document;
     }
@@ -169,12 +181,14 @@ export const writeDecisions = <D extends object, E extends Error, R>(
         Effect.gen(function* () {
           const { handle } = writer;
           let document = fresh;
+          // The merged file's previous text, whose comments the new one keeps.
+          let source: string | undefined;
           if (flag === "--merge-decisions") {
-            const source = yield* readOptional(path).pipe(labelled);
+            source = yield* readOptional(path).pipe(labelled);
             const previous =
               source === undefined
                 ? undefined
-                : yield* parseExactJson(source).pipe(
+                : yield* parseExactJsonc(source).pipe(
                     Effect.mapError((cause) => failed(cause.message)),
                   );
             if (previous !== undefined) {
@@ -197,11 +211,14 @@ export const writeDecisions = <D extends object, E extends Error, R>(
               handle.chmod(mode ? mode.mode & 0o777 : 0o666 & ~process.umask()),
             );
             const full = yield* decisionDocument(document, file.schema, path, file.kind);
-            yield* tryFileSystem(() =>
-              handle.writeFile(
-                file.serialize ? file.serialize(full) : JSON.stringify(full, null, 2) + "\n",
-              ),
-            );
+            const rendered = file.serialize
+              ? file.serialize(full)
+              : JSON.stringify(full, null, 2) + "\n";
+            const text =
+              source === undefined
+                ? rendered
+                : yield* keepComments(source, rendered, file.identity ?? entryId);
+            yield* tryFileSystem(() => handle.writeFile(text));
             if (flag === "--write-decisions") {
               yield* tryFileSystem(() => link(stage, path)).pipe(
                 Effect.catchIf(hasCode("EEXIST"), () =>

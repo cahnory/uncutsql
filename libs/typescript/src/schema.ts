@@ -2,12 +2,14 @@ import type {
   ApplicationContract,
   CodegenDiagnostic,
   ColumnIdentity,
+  SemanticFact,
+  SemanticValueDomain,
   TableIdentity,
 } from "@uncutsql/core";
 
 export const typeScriptApplicationContract = {
   id: "@uncutsql/typescript",
-  version: 3,
+  version: 4,
 } as const satisfies ApplicationContract;
 
 /** An opaque type-only import. Use "default" for a default export. */
@@ -101,9 +103,35 @@ type TypeScriptWrite<Omission extends "allowed" | "required"> =
 export type TypeScriptInsert = TypeScriptWrite<"allowed" | "required">;
 export type TypeScriptUpdate = TypeScriptWrite<"allowed">;
 
+/**
+ * Facts of the database a generator may read for what it renders that is not a representation
+ * (ADR 0059): a representation is the mapper's `select`, `insert` and `update`, never a reading of
+ * these.
+ */
+export interface TypeScriptColumnFacts {
+  /** The column's declared domain, as the semantic model gives it (unknown stays unknown). */
+  readonly declared: SemanticFact<SemanticValueDomain | null>;
+}
+
+/** A key of a table, its columns by `propertyName`. */
+export interface TypeScriptKey {
+  readonly columns: readonly string[];
+  readonly kind: "primary" | "unique";
+}
+
+/** A resolved foreign key, its columns and its target's columns by `propertyName`. */
+export interface TypeScriptForeignKey {
+  readonly columns: readonly string[];
+  /** The constraint's name, when the SQL declares one. */
+  readonly name?: string;
+  readonly target: { readonly columns: readonly string[]; readonly table: TableIdentity };
+}
+
 export interface TypeScriptColumn {
   /** The column's comment, non-empty. Generators emit it as documentation. */
   readonly comment?: string;
+  /** Facts of the database, passed through by the mapper (ADR 0059). */
+  readonly database: TypeScriptColumnFacts;
   readonly identity: ColumnIdentity;
   readonly insert: TypeScriptInsert;
   /** Non-empty notes identifying the profile policies that supplied the value types. */
@@ -118,7 +146,11 @@ export interface TypeScriptTable {
   readonly columns: readonly TypeScriptColumn[];
   /** The table's comment, non-empty. Generators emit it as documentation. */
   readonly comment?: string;
+  /** Its resolved foreign keys, in declaration order (ADR 0059). */
+  readonly foreignKeys: readonly TypeScriptForeignKey[];
   readonly identity: TableIdentity;
+  /** Its keys, the primary key first (ADR 0059). */
+  readonly keys: readonly TypeScriptKey[];
   readonly kind: "table";
   /** The application property key, preserving the original SQL table name in v1. */
   readonly propertyName: string;
@@ -137,9 +169,23 @@ export interface TypeScriptUnsupportedRelation {
 
 export type TypeScriptRelation = TypeScriptTable | TypeScriptUnsupportedRelation;
 
+/**
+ * The phantom property a `Brand` carries its identity in: the `unique symbol` of
+ * `@uncutsql/typescript`, which generated modules then import, or a string key they declare
+ * themselves, which needs no dependency. A string key is structural: modules that declare it
+ * alike give the same types.
+ */
+export type TypeScriptBrandProperty =
+  | { readonly kind: "string"; readonly name: string }
+  | { readonly kind: "symbol" };
+
 export interface TypeScriptApplicationSchema {
+  /** How every generated module declares `Brand`: all of them alike, so their brands agree. */
+  readonly brand: TypeScriptBrandProperty;
   readonly contract: typeof typeScriptApplicationContract;
   readonly diagnostics: readonly CodegenDiagnostic[];
+  /** The dialect whose semantics the facts describe (ADR 0059). */
+  readonly dialect: string;
   readonly namedTypes: readonly TypeScriptNamedType[];
   readonly relations: readonly TypeScriptRelation[];
 }

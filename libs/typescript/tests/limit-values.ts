@@ -32,6 +32,7 @@ const column = (
     value: limits === undefined ? value : { kind: "limited" as const, limits, value },
   } as const;
   return {
+    database: { declared: { status: "unknown" } },
     identity: { key: name, table },
     insert: write,
     propertyName: name,
@@ -45,8 +46,10 @@ const int64 = { maximum: "9223372036854775807", minimum: "-9223372036854775808" 
 
 /** One mapped table. Every insert column is omittable, so a row parses as `{ [column]: value }`. */
 export const limitSchema: TypeScriptApplicationSchema = {
+  brand: { kind: "string", name: "~uncutsql/brand" },
   contract: typeScriptApplicationContract,
   diagnostics: [],
+  dialect: "sqlite",
   namedTypes: [],
   relations: [
     {
@@ -63,7 +66,9 @@ export const limitSchema: TypeScriptApplicationSchema = {
         column("infinite_float", number("Infinity", "-Infinity")),
         column("finite_float", number()),
       ],
+      foreignKeys: [],
       identity: table,
+      keys: [],
       kind: "table",
       propertyName: "Limits",
       status: "mapped",

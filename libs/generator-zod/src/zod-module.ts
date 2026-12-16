@@ -6,6 +6,7 @@ import { compareCodePoints } from "@uncutsql/core/utils";
 import {
   addJsDocComment,
   basePrimitive,
+  brandStatements,
   computedEntry,
   constStatement,
   decimalPattern,
@@ -375,7 +376,7 @@ export const renderZodModule = (
     );
     return printModule([
       schema.namedTypes.length || tables.length ? [namedImport("z", "zod")] : [],
-      usesBrand ? [namedImport("Brand", "@uncutsql/typescript", true)] : [],
+      usesBrand ? brandStatements(schema.brand) : [],
       usesBrand ? [canonicalBrandHelper()] : [],
       usesFitsDecimal ? [fitsDecimalDeclaration()] : [],
       ...declarations,

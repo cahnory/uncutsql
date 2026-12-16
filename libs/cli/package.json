@@ -1,6 +1,6 @@
 {
   "name": "@uncutsql/cli",
-  "version": "0.10.2",
+  "version": "0.12.1",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -54,6 +54,7 @@
     "@uncutsql/core": "workspace:*",
     "effect": "4.1.4",
     "import-meta-resolve": "^4.2.0",
+    "jsonc-parser": "^3.3.1",
     "typescript": "~5.9.3"
   },
   "devDependencies": {

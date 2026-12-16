@@ -2,7 +2,7 @@
 
 import { Schema } from "effect";
 import { Model } from "effect/schema";
-import type { Brand } from "@uncutsql/typescript";
+export type Brand<Base, Identity extends string> = Base & { readonly "~uncutsql/brand": Identity; };
 
 const canonicalBrand = <S extends Schema.Constraint, const Id extends string>(base: S, _id: Id) => Schema.refine((_value: S["Type"]): _value is Brand<S["Type"], Id> => true)(base);
 
@@ -359,4 +359,91 @@ export const tables = {
     ["UserRequest"]: UserRequest,
     ["UserSettings"]: UserSettings,
     ["VerificationToken"]: VerificationToken
+} as const;
+
+export const repositories = {
+    ["Account"]: {
+        ["idColumn"]: "id",
+        ["tableName"]: "Account"
+    },
+    ["InfraConfig"]: {
+        ["idColumn"]: "id",
+        ["tableName"]: "InfraConfig"
+    },
+    ["InfraToken"]: {
+        ["idColumn"]: "id",
+        ["tableName"]: "InfraToken"
+    },
+    ["MockServer"]: {
+        ["idColumn"]: "id",
+        ["tableName"]: "MockServer"
+    },
+    ["MockServerActivity"]: {
+        ["idColumn"]: "id",
+        ["tableName"]: "MockServerActivity"
+    },
+    ["MockServerLog"]: {
+        ["idColumn"]: "id",
+        ["tableName"]: "MockServerLog"
+    },
+    ["PersonalAccessToken"]: {
+        ["idColumn"]: "id",
+        ["tableName"]: "PersonalAccessToken"
+    },
+    ["PublishedDocs"]: {
+        ["idColumn"]: "id",
+        ["tableName"]: "PublishedDocs"
+    },
+    ["Shortcode"]: {
+        ["idColumn"]: "id",
+        ["tableName"]: "Shortcode"
+    },
+    ["Team"]: {
+        ["idColumn"]: "id",
+        ["tableName"]: "Team"
+    },
+    ["TeamCollection"]: {
+        ["idColumn"]: "id",
+        ["tableName"]: "TeamCollection"
+    },
+    ["TeamEnvironment"]: {
+        ["idColumn"]: "id",
+        ["tableName"]: "TeamEnvironment"
+    },
+    ["TeamInvitation"]: {
+        ["idColumn"]: "id",
+        ["tableName"]: "TeamInvitation"
+    },
+    ["TeamMember"]: {
+        ["idColumn"]: "id",
+        ["tableName"]: "TeamMember"
+    },
+    ["TeamRequest"]: {
+        ["idColumn"]: "id",
+        ["tableName"]: "TeamRequest"
+    },
+    ["User"]: {
+        ["idColumn"]: "uid",
+        ["tableName"]: "User"
+    },
+    ["UserCollection"]: {
+        ["idColumn"]: "id",
+        ["tableName"]: "UserCollection"
+    },
+    ["UserEnvironment"]: {
+        ["idColumn"]: "id",
+        ["tableName"]: "UserEnvironment"
+    },
+    ["UserHistory"]: {
+        ["idColumn"]: "id",
+        ["tableName"]: "UserHistory"
+    },
+    ["UserRequest"]: {
+        ["idColumn"]: "id",
+        ["tableName"]: "UserRequest"
+    },
+    ["UserSettings"]: {
+        ["idColumn"]: "id",
+        ["tableName"]: "UserSettings"
+    }
 } as const;

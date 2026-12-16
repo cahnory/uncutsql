@@ -199,12 +199,19 @@ Kysely).
 
 ## Brand identity
 
-Install `@uncutsql/typescript` where generated types are consumed. Consumers
-share the same nominal declaration through a type-only import.
+The application contract carries `brand`, the phantom property a `Brand` keeps
+its identity in: `{ kind: "string", name }` (the default, name
+`"~uncutsql/brand"`) or `{ kind: "symbol" }` (`branding.property` and
+`branding.propertyName` of the profile). Generators never write `Brand`
+themselves: `brandStatements(contract.brand, alias)` gives the exported
+declaration of a string key, or the type-only import of this package's `Brand`
+and its re-export for the symbol. `renderValueTypes` returns them as `brand`
+beside its imports. A string key is structural, so modules that declare it
+alike, from any generator, give the same types without depending on this
+package; the symbol makes every consumer depend on it.
 
 ```ts
-import type { Brand } from "@uncutsql/typescript";
-
+export type Brand<Base, Identity extends string> = Base & { readonly "~uncutsql/brand": Identity };
 export type AccountId = Brand<number, '["explicit","billing","account"]'>;
 export type ParentAccountId = AccountId | null;
 ```

@@ -1,5 +1,62 @@
 # @uncutsql/postgresql-driver
 
+## 0.9.1
+
+### Patch Changes
+
+- Updated dependencies [7cf7fc3]
+- Updated dependencies [7cf7fc3]
+  - @uncutsql/core@0.16.0
+  - @uncutsql/postgresql@0.11.0
+
+## 0.9.0
+
+### Minor Changes
+
+- e8405a8: Reading a live database no longer refuses `NOT VALID` and `NOT ENFORCED` check and foreign key constraints: they are read as `notValid` and `notEnforced`, so `drift` and `extract` accept them.
+
+  A `NOT NULL` constraint that is `NOT VALID` or `NO INHERIT` is read as `notValid` and `noInherit` too, so `apply` and `adopt` verify after a migration that writes them, `drift` reports no false difference, and `extract` no longer writes a valid, inheritable `NOT NULL` for them.
+
+- 748eec6: **Breaking:** Partitioned tables, partitions, partitioned indexes and their clones are read from a live database instead of refused, and migration scripts accept every table and index form the PostgreSQL dialect parses before `COMMIT`: `ALTER TABLE` and `ALTER INDEX` forms, temporary and unlogged `CREATE TABLE`.
+
+  - Breaking: `inspectDatabase` no longer refuses `partition`, `partitioned table`, `partitioned index` and `trigger on partition`; key and foreign key constraints of an inspected model can carry `inherited`.
+  - Breaking: `ExtractDefinitions` gains `partitionKeys`; `extract` places a partition in its parent's part and omits the children of an omitted table; `canonicalDatabaseSchema` reduces the terms of `postgresql:partitionBy` as it does index terms.
+  - Breaking: a migration with `DETACH PARTITION … CONCURRENTLY` or `… FINALIZE` is refused by the script check, as is a concurrent index form in the body.
+  - `extract` no longer lists the storage and statistics targets of table columns as unsupported; it writes them. Index and materialized-view column settings are still listed.
+
+### Patch Changes
+
+- Updated dependencies [216b3bb]
+- Updated dependencies [748eec6]
+- Updated dependencies [ae6483c]
+  - @uncutsql/postgresql@0.10.0
+  - @uncutsql/core@0.15.0
+
+## 0.8.0
+
+### Minor Changes
+
+- 6f2f582: Migration scripts accept, before `COMMIT`, every query and data statement form the PostgreSQL dialect parses: queries, `SELECT … INTO`, data-modifying `WITH`, `RETURNING`, `MERGE` and every `TRUNCATE` form.
+
+### Patch Changes
+
+- Updated dependencies [d2315ca]
+- Updated dependencies [2eba7e4]
+- Updated dependencies [2eba7e4]
+  - @uncutsql/core@0.14.0
+  - @uncutsql/postgresql@0.9.0
+
+## 0.7.3
+
+### Patch Changes
+
+- Updated dependencies [c526f6d]
+- Updated dependencies [45a120c]
+- Updated dependencies [1a94b2a]
+- Updated dependencies [05922b4]
+  - @uncutsql/postgresql@0.8.1
+  - @uncutsql/core@0.13.0
+
 ## 0.7.2
 
 ### Patch Changes

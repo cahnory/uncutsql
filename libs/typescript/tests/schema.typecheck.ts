@@ -1,4 +1,5 @@
 import type {
+  Brand,
   TypeScriptApplicationSchema,
   TypeScriptInsert,
   TypeScriptNonNullValueType,
@@ -28,6 +29,17 @@ const _wrongAccount: AccountId = distinctAccount;
 // @ts-expect-error An unverified base value has no brand.
 const _unbranded: AccountId = 42;
 
+// A string key gives the Brand the generated modules declare; the default stays the symbol.
+type DeclaredBrand<Base, Identity extends string> = Base & {
+  readonly "~uncutsql/brand": Identity;
+};
+type _StringKey = Assert<
+  Equal<Brand<number, "account", "~uncutsql/brand">, DeclaredBrand<number, "account">>
+>;
+declare const declared: DeclaredBrand<number, "account">;
+// @ts-expect-error The symbol and the string key are distinct properties.
+const _symbolBrand: Brand<number, "account"> = declared;
+
 const [id, parent, created, changed] = mappedSchema.relations[0].columns;
 type _OptionalId = Assert<Equal<typeof id.insert.omission, "allowed">>;
 type _RequiredNullableParent = Assert<Equal<typeof parent.insert.omission, "required">>;
@@ -55,7 +67,7 @@ const _badBase: TypeScriptNonNullValueType = parent.insert.value;
 const _rawCode: TypeScriptValueType = { kind: "external", reference: "import('clock').Instant" };
 
 declare const schema: TypeScriptApplicationSchema;
-type _Version = Assert<Equal<typeof schema.contract.version, 3>>;
+type _Version = Assert<Equal<typeof schema.contract.version, 4>>;
 for (const relation of schema.relations) {
   if (relation.status !== "mapped") {
     const _name: string = relation.identity.name;
