@@ -218,7 +218,11 @@ const queries = (scope: readonly string[]) => ({
           AND t.relname IN ${driverTables})
     ORDER BY 1, 2`,
   schemas: `
-    SELECT n.nspname AS name
+    -- The owner reads as absent when it is the running role, or the owner of a fresh public
+    -- schema (ADR 0061 Decision 2.3).
+    SELECT n.nspname AS name, CASE WHEN pg_get_userbyid(n.nspowner) = current_user
+        OR (n.nspname = 'public' AND pg_get_userbyid(n.nspowner) = 'pg_database_owner')
+        THEN NULL ELSE pg_get_userbyid(n.nspowner) END AS role
     FROM pg_namespace n
     WHERE ${managedNamespace("n", scope)}
     ORDER BY 1`,
@@ -228,7 +232,8 @@ const queries = (scope: readonly string[]) => ({
     SELECT n.nspname AS schema, c.relname AS name, format_type(s.seqtypid, NULL) AS type,
       s.seqstart AS start, s.seqincrement AS increment, s.seqmin AS min, s.seqmax AS max,
       s.seqcache AS cache, s.seqcycle AS cycle,
-      o.schema AS "ownerSchema", o.name AS "ownerTable", o."column" AS "ownerColumn"
+      o.schema AS "ownerSchema", o.name AS "ownerTable", o."column" AS "ownerColumn",
+      NULLIF(pg_get_userbyid(c.relowner), current_user) AS role
     FROM pg_class c
     JOIN pg_namespace n ON n.oid = c.relnamespace
     JOIN pg_sequence s ON s.seqrelid = c.oid

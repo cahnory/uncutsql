@@ -83,7 +83,7 @@ const commentName = (row: Row): string => {
 /** The thirteen entries, in the order of their lines. */
 /* oxlint-disable perfectionist/sort-objects -- the key order is the line order */
 const shapes: Readonly<Record<Entry, Shape>> = {
-  schemas: { ...columns("name"), attributes: {}, kind: () => "schema" },
+  schemas: { ...columns("name"), attributes: sameNames("role"), kind: () => "schema" },
   extensions: {
     ...columns("name"),
     attributes: sameNames("schema", "version"),
@@ -130,6 +130,7 @@ const shapes: Readonly<Record<Entry, Shape>> = {
     ...columns("schema", "name"),
     attributes: {
       ...sequenceParameters,
+      ...sameNames("role"),
       owner: (row) =>
         row["ownerTable"] === null || row["ownerTable"] === undefined
           ? null

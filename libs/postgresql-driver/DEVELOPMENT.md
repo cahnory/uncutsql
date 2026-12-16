@@ -617,14 +617,20 @@ dependency (`deptype 'i'`) as a `DatabaseSequence`; identity sequences stay insi
   read: the current value does not change the model or the fingerprint.
 - The owner is the `pg_depend` row (`classid = refclassid = pg_class`, `refobjsubid > 0`,
   `deptype 'a'`). An owner that is not an ordinary table is refused:
-  `Unsupported live schema object sequence s.p owned by a view column`. Unlogged sequences are
-  refused as `unlogged sequence s.p`.
+  `Unsupported live schema object sequence s.p owned by a view column`. An unlogged sequence
+  (`relpersistence = 'u'`) reads as `definition.unlogged: true`, as replay records it (PGO-03-7);
+  a temporary one stays refused. The owner role of a schema or a sequence is not read into the
+  model, since the canonical form drops it (as for types); the fingerprint covers it (below).
 - A default whose `pg_get_expr` text is exactly `nextval('<regclass>'::regclass)` of the sequence
   its `pg_attrdef` dependency (`deptype 'n'`) names is the model's `Default` (presence only, as for
   every default). Any other default that reads a sequence (`currval`, `setval`, `lastval`, a
   `::text` argument, `nextval(…) + 1`, two sequences) is refused:
   `Unsupported live schema object default reading a sequence s.t.a`. A function call found by name
   in the text without a dependency is refused too.
+- The fingerprint `schemas` and `sequences` entries carry `role`, the owner role by name, absent
+  (null) when it is the running role or, for `public`, `pg_database_owner` (ADR 0061 Decision 2.3);
+  a changed owner is drift, described by Object differences. Breaking change: history rows written
+  before it lack the key.
 - The catalog fingerprint has a new `sequences` entry (type, parameters, owner by names). Breaking
   change: history rows written before it lack the entry, so the first migration after upgrading
   reports catalog drift (see Object differences).
@@ -846,6 +852,7 @@ which ends at the first statement that is exactly `COMMIT`, is recognized and ne
 driver owns the transaction. `parseScript` (`src/script.ts`) returns the body and the steps. Body
 statements must start with an allowed form
 (`CREATE SCHEMA|SEQUENCE|TABLE|VIEW|MATERIALIZED VIEW|[UNIQUE] INDEX|FUNCTION`,
+`CREATE UNLOGGED SEQUENCE`, `ALTER SCHEMA` (ADR 0061 Decision 6.2),
 `CREATE [GLOBAL | LOCAL] TEMP|TEMPORARY TABLE`, `CREATE UNLOGGED TABLE` (ADR 0046 Decision 2.1),
 `CREATE OR REPLACE FUNCTION`,
 `DROP SCHEMA|SEQUENCE|TABLE|VIEW|MATERIALIZED VIEW|INDEX|FUNCTION`, `ALTER TABLE|SEQUENCE|INDEX`,
@@ -861,7 +868,13 @@ drop-guard forms; not `CREATE OR REPLACE TRIGGER` or `ALTER TRIGGER`). Never `CR
 CONCURRENTLY` or `DROP INDEX CONCURRENTLY`: PostgreSQL cannot run them in a transaction block, so the
 body refuses them, and the generated ones run after `COMMIT` as steps (ADR 0030); `ALTER TABLE …
 DETACH PARTITION … CONCURRENTLY | FINALIZE` is refused too (ADR 0056 Decision 5.11). The persistence
-prefixes are for tables only: `CREATE TEMPORARY SEQUENCE` stays refused. Body names must not name `__uncutsql_migrations` or another `__uncutsql_` identifier, except the temporary
+prefixes are for tables only, but for `CREATE UNLOGGED SEQUENCE`: `CREATE TEMPORARY SEQUENCE` stays refused.
+The history schema (`historySchema`, `public`) cannot be dropped or renamed (ADR 0061 Decision 6.2):
+a `DROP SCHEMA` whose list holds it, or `ALTER SCHEMA public RENAME TO`, is refused before any
+statement runs with "statement N is not allowed in a migration: …" (`touchesHistorySchema`, a token
+check: an unquoted word or a quoted identifier equal to the name). Tests: `tests/schema-objects.native.test.ts`
+(the four refusals leave the database and the history untouched; the other PGO-03 forms apply; inspect
+equals replay for unlogged sequences; the fingerprint covers the owners) and `tests/script.test.ts`. Body names must not name `__uncutsql_migrations` or another `__uncutsql_` identifier, except the temporary
 names `__uncutsql_old_…` (ADR 0047 Decision 3). This protocol targets trusted, generated migrations;
 it is not a sandbox.
 

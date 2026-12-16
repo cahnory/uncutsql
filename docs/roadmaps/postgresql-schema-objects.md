@@ -72,21 +72,21 @@ Decided 2026-12-12 (Claude, under the user's delegation for the PostgreSQL roadm
 
 ## Milestones
 
-| ID     | Owner               | Depends on                     | Deliverable                                                          | Relative effort | Status         |
-| ------ | ------------------- | ------------------------------ | -------------------------------------------------------------------- | --------------- | -------------- |
-| PGO-01 | Docs                | —                              | ADR 0061 accepted, speed budget, tables and types roadmaps hand-over | Low             | ✅ Done        |
-| PGO-02 | Core / harness      | PGO-01                         | Probe replay reuses the shared setup                                 | Medium          | ✅ Done        |
-| PGO-03 | Core / PostgreSQL   | PGO-02                         | Schemas and sequences                                                | Medium          | 🚧 In progress |
-| PGO-04 | PostgreSQL          | PGO-02                         | Views and writes through views                                       | Medium–high     | ⏳ Pending     |
-| PGO-05 | PostgreSQL / driver | PGO-04                         | Materialized views, their indexes and `REFRESH`                      | Medium          | ⏳ Pending     |
-| PGO-06 | Core / PostgreSQL   | PGO-02                         | Functions, procedures and routines                                   | High            | ⏳ Pending     |
-| PGO-07 | PostgreSQL          | PGO-04, PGO-06                 | Aggregates and calls in the data-flow model                          | Medium–high     | ⏳ Pending     |
-| PGO-08 | Core / PostgreSQL   | PGO-06                         | Triggers and event triggers                                          | Medium          | ⏳ Pending     |
-| PGO-09 | Core / PostgreSQL   | PGO-04, PGO-07                 | Rules and their rewrite                                              | High            | ⏳ Pending     |
-| PGO-10 | Core / PostgreSQL   | PGO-07                         | Policies and row-level security                                      | Medium–high     | ⏳ Pending     |
-| PGO-11 | PostgreSQL          | PGO-03, PGO-05, PGO-07, PGO-08 | Extensions                                                           | Medium–high     | ⏳ Pending     |
-| PGO-12 | Core / PostgreSQL   | PGO-09, PGO-10, PGO-11         | Comments and extended statistics                                     | Medium          | ⏳ Pending     |
-| PGO-13 | Harness / all       | PGO-02..12                     | Rejection probes, 100%, documentation, release                       | Medium          | ⏳ Pending     |
+| ID     | Owner               | Depends on                     | Deliverable                                                          | Relative effort | Status     |
+| ------ | ------------------- | ------------------------------ | -------------------------------------------------------------------- | --------------- | ---------- |
+| PGO-01 | Docs                | —                              | ADR 0061 accepted, speed budget, tables and types roadmaps hand-over | Low             | ✅ Done    |
+| PGO-02 | Core / harness      | PGO-01                         | Probe replay reuses the shared setup                                 | Medium          | ✅ Done    |
+| PGO-03 | Core / PostgreSQL   | PGO-02                         | Schemas and sequences                                                | Medium          | ✅ Done    |
+| PGO-04 | PostgreSQL          | PGO-02                         | Views and writes through views                                       | Medium–high     | ⏳ Pending |
+| PGO-05 | PostgreSQL / driver | PGO-04                         | Materialized views, their indexes and `REFRESH`                      | Medium          | ⏳ Pending |
+| PGO-06 | Core / PostgreSQL   | PGO-02                         | Functions, procedures and routines                                   | High            | ⏳ Pending |
+| PGO-07 | PostgreSQL          | PGO-04, PGO-06                 | Aggregates and calls in the data-flow model                          | Medium–high     | ⏳ Pending |
+| PGO-08 | Core / PostgreSQL   | PGO-06                         | Triggers and event triggers                                          | Medium          | ⏳ Pending |
+| PGO-09 | Core / PostgreSQL   | PGO-04, PGO-07                 | Rules and their rewrite                                              | High            | ⏳ Pending |
+| PGO-10 | Core / PostgreSQL   | PGO-07                         | Policies and row-level security                                      | Medium–high     | ⏳ Pending |
+| PGO-11 | PostgreSQL          | PGO-03, PGO-05, PGO-07, PGO-08 | Extensions                                                           | Medium–high     | ⏳ Pending |
+| PGO-12 | Core / PostgreSQL   | PGO-09, PGO-10, PGO-11         | Comments and extended statistics                                     | Medium          | ⏳ Pending |
+| PGO-13 | Harness / all       | PGO-02..12                     | Rejection probes, 100%, documentation, release                       | Medium          | ⏳ Pending |
 
 ```mermaid
 flowchart TD
@@ -104,8 +104,7 @@ flowchart TD
     O12 --> O13[PGO-13 Rejection probes, 100%, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class O1,O2 done
-    class O3 active
+    class O1,O2,O3 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -150,13 +149,15 @@ Decided 2026-12-16 (planner): owner words leave `postgresql:owner` absent (ADR 0
 
 - [x] `CREATE SCHEMA [IF NOT EXISTS] [name] [AUTHORIZATION role]` with schema elements `CREATE TABLE`, `VIEW`, `INDEX`, `SEQUENCE`, `TRIGGER` and `GRANT`, applied in PostgreSQL's order; an element naming another schema is refused (ADR 0061 Decision 6.1). The owner is a `postgresql:` key of the namespace's `options`, recorded as written. `GRANT` elements and an unnamed schema of `CURRENT_USER`, `CURRENT_ROLE` or `SESSION_USER` are `NotModelledYet` (Decision 15.1).
       Done 2026-12-16: parse, replay by kind, 42P15 refusal and `postgresql:owner` (PGO-03-2), with the `GRANT` element and the unnamed role word `NotModelledYet`; `DROP` and `ALTER SCHEMA` landed with PGO-03-3 and PGO-03-4; see [DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md).
-- [ ] `ALTER SCHEMA … RENAME TO` (every name qualified by the schema follows), `OWNER TO`; `DROP SCHEMA` with lists, `IF EXISTS`, `CASCADE` (the schema's objects and their dependents elsewhere) and `RESTRICT`; `public` included, its absence recorded so that generated output for schemas that keep it is unchanged; an unqualified `CREATE` with `public` dropped is refused (3F000); `generate` keeps refusing a target without `public` with `PredefinedNamespace`, with the message of Decision 6.2; the driver refuses, before running any statement, a migration with a `DROP SCHEMA` naming `public` or an `ALTER SCHEMA public RENAME TO`, with its not-allowed refusal naming the statement, and a native test shows that the history and the database are unchanged (Decision 6.2, 2.6).
-      Status (PGO-03-3): `DROP SCHEMA` with lists, `IF EXISTS`, `CASCADE`, `RESTRICT` and `public` done, with the unqualified-`CREATE` 3F000 refusal and native tests per dependent kind; see [DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md).
-      Status (PGO-03-4): `ALTER SCHEMA … RENAME TO` (every object and reference follows, `public` included, 42P06) and `OWNER TO` done, checked natively. The driver refusal and the `PredefinedNamespace` message are open.
+- [x] `ALTER SCHEMA … RENAME TO (every name qualified by the schema follows), `OWNER TO`; `DROP SCHEMA`with lists,`IF EXISTS`, `CASCADE`(the schema's objects and their dependents elsewhere) and`RESTRICT`; `public`included, its absence recorded so that generated output for schemas that keep it is unchanged; an unqualified`CREATE`with`public`dropped is refused (3F000);`generate`keeps refusing a target without`public`with`PredefinedNamespace`, with the message of Decision 6.2; the driver refuses, before running any statement, a migration with a `DROP SCHEMA`naming`public`or an`ALTER SCHEMA public RENAME TO`, with its not-allowed refusal naming the statement, and a native test shows that the history and the database are unchanged (Decision 6.2, 2.6).
+      Status (PGO-03-3): `DROP SCHEMA`with lists,`IF EXISTS`, `CASCADE`, `RESTRICT`and`public` done, with the unqualified-`CREATE`3F000 refusal and native tests per dependent kind; see [DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md).
+      Status (PGO-03-4):`ALTER SCHEMA … RENAME TO`(every object and reference follows,`public`included, 42P06) and`OWNER TO`done, checked natively. 
+      Done 2026-12-16 (PGO-03-7): the driver refuses`DROP SCHEMA public`and`ALTER SCHEMA public RENAME TO`before any statement runs, checked natively (history and database unchanged); the`PredefinedNamespace` message landed with PGO-03-6; see [DEVELOPMENT.md](../../libs/postgresql-driver/DEVELOPMENT.md).
 - [x] Sequences: `TEMPORARY` (outside the structure, with temporary tables), `UNLOGGED`, `SET LOGGED | UNLOGGED`, `ALTER SEQUENCE [IF EXISTS]` with several options, `RESTART [[WITH] n]`, `OWNER TO`, `SET SCHEMA`, the remaining `AS data_type` spelling; `DROP SEQUENCE` with lists, `IF EXISTS`, `CASCADE`, `RESTRICT` (Decision 6.3).
       Done 2026-12-16: every `Sequences` probe parses and is modelled except the four `OWNER TO` ones blocked by the `cov_rel_owner` setup; checked natively; `generate` does not write a sequence owner yet. See [DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md).
-- [ ] `diff` and `generate`: schema owners, sequence persistence and owners, `ALTER SCHEMA … RENAME`, `SET SCHEMA`; migration fixtures, up and down, applied natively.
+- [x] `diff` and `generate`: schema owners, sequence persistence and owners, `ALTER SCHEMA … RENAME`, `SET SCHEMA`; migration fixtures, up and down, applied natively.
       Status (PGO-03-6): schema and sequence owners, sequence persistence and `ALTER SCHEMA … RENAME` under the Decision 6.2 conditions done, with the `PredefinedNamespace` message and fixtures applied natively; no sequence `SET SCHEMA` is written (a paired sequence follows its table). See [DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md).
+      Done 2026-12-16 (PGO-03-7): the driver reads unlogged sequences and fingerprints schema and sequence owners (`role`); eight fixtures left `migrations-driver-pending` and apply natively. Report: `Schemas` 14/14 forms covered, 13/30 probes modelled, `Sequences` 28/28 and 57/61; the rest is the roles-owned `cov_rel_owner` setups (16 and 4) and the `GRANT` element.
 
 **Acceptance:** the coverage report shows `Schemas` and `Sequences` covered, and modelled except the probes owned by the roles and privileges roadmap. A native test per `DROP SCHEMA … CASCADE` dependent kind compares the remaining catalog with PostgreSQL's. A native driver test refuses a migration that runs `DROP SCHEMA public CASCADE` before running any statement.
 **Depends on:** PGO-01

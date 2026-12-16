@@ -265,7 +265,7 @@ test("the allowlist refuses every other statement", () => {
     "CREATE OR REPLACE VIEW app.v AS SELECT 1",
     "CREATE TEMPORARY SEQUENCE app.s",
     "CREATE DATABASE other",
-    "ALTER SCHEMA app RENAME TO b",
+    "ALTER ROLE app RENAME TO b",
     "INSERT app.account VALUES (1)",
     "DELETE app.account",
     "DO $ BEGIN DELETE FROM app.account; END $",
@@ -613,4 +613,36 @@ test("the other ATTACH and DETACH forms pass the allowlist", () => {
       statement,
     );
   }
+});
+
+test("the allowlist takes the PGO-03 schema and sequence forms and refuses dropping or renaming public", () => {
+  const accepted = [
+    "CREATE SCHEMA app AUTHORIZATION pg_monitor CREATE SEQUENCE s",
+    "ALTER SCHEMA app RENAME TO other",
+    "ALTER SCHEMA app OWNER TO pg_monitor",
+    "DROP SCHEMA IF EXISTS app, other CASCADE",
+    "CREATE UNLOGGED SEQUENCE app.s",
+    "ALTER SEQUENCE app.s RESTART WITH 3 INCREMENT 2",
+    "ALTER SEQUENCE app.s OWNER TO pg_monitor",
+    "DROP SEQUENCE IF EXISTS a, b RESTRICT",
+    "ALTER SCHEMA public OWNER TO pg_monitor",
+  ];
+  assert.deepEqual(
+    body(wrap(...accepted.map((statement) => `${statement};`))).map(({ sql }) => sql),
+    accepted,
+  );
+  for (const statement of [
+    "DROP SCHEMA public",
+    "DROP SCHEMA IF EXISTS app, PUBLIC CASCADE",
+    `DROP SCHEMA "public" RESTRICT`,
+    "ALTER SCHEMA public RENAME TO x",
+    `ALTER SCHEMA "public" RENAME TO x`,
+  ]) {
+    assert.match(
+      failure(wrap("CREATE SCHEMA app;", `${statement};`)),
+      /statement 3 is not allowed in a migration/,
+      statement,
+    );
+  }
+  assert.equal(body(wrap(`DROP SCHEMA "Public";`)).length, 1);
 });

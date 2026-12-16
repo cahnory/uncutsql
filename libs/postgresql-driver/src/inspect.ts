@@ -633,7 +633,8 @@ const queries = (scope: readonly string[]) => ({
       s.seqmin::text AS "minValue",
       s.seqmax::text AS "maxValue", s.seqcache::text AS cache, s.seqcycle AS cycle,
       o.schema AS "ownerSchema", o.name AS "ownerTable", o.kind AS "ownerKind",
-      o."column" AS "ownerColumn", ${description("pg_class", "c.oid")} AS comment
+      o."column" AS "ownerColumn", ${description("pg_class", "c.oid")} AS comment,
+      c.relpersistence = 'u' AS unlogged
     FROM pg_class c
     JOIN pg_namespace n ON n.oid = c.relnamespace
     JOIN pg_sequence s ON s.seqrelid = c.oid
@@ -2119,7 +2120,7 @@ const refuseUnsupported = (
             ),
           );
         }
-        if (row["persistence"] !== "p") {
+        if (row["persistence"] !== "p" && !(kind === "S" && row["persistence"] === "u")) {
           const noun = kind === "S" ? "sequence" : "table";
           return Effect.fail(
             unsupported(
@@ -2332,7 +2333,11 @@ const sequenceModel = (row: Row): Effect.Effect<DatabaseSequence, RefusalError> 
     );
   }
   return Effect.succeed({
-    definition: { dataType: dataType.name, ...sequenceValues(row, dataType) },
+    definition: {
+      dataType: dataType.name,
+      ...sequenceValues(row, dataType),
+      ...(row["unlogged"] === true ? { unlogged: true } : {}),
+    },
     identity: { name, schema },
     name,
     ...(row["ownerColumn"] === null

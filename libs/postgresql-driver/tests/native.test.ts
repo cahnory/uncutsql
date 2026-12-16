@@ -218,7 +218,6 @@ const unsupportedCases: readonly (readonly [string, string])[] = [
     "CREATE MATERIALIZED VIEW mv AS SELECT 1 AS a; CREATE INDEX i ON mv (a)",
     "index on materialized view public.mv.i",
   ],
-  ["CREATE UNLOGGED SEQUENCE s", "unlogged sequence public.s"],
   [
     "CREATE TABLE t (a integer DEFAULT 1); CREATE SEQUENCE s; ALTER TABLE t ALTER a SET DEFAULT currval('s')",
     "default reading a sequence public.t.a",
@@ -1294,7 +1293,7 @@ native("objects of unmanaged schemas are never read", async () => {
     await client.query("ALTER TABLE auth.users ADD COLUMN x integer; CREATE SCHEMA other");
     assert.deepEqual(await apply(target, files, models[1]!), { appliedIds: [], lastAppliedId: 1 });
     const [row] = await historyRows(client);
-    assert.deepEqual(JSON.parse(row.catalog_json).schemas, [{ name: "public" }]);
+    assert.deepEqual(JSON.parse(row.catalog_json).schemas, [{ name: "public", role: null }]);
     assert.deepEqual(
       await Effect.runPromise(
         rollbackMigration(target, files, models[0]!, verify, await checkpointOf(target)),

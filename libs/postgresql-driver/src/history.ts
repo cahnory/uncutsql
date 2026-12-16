@@ -63,7 +63,7 @@ export const emptyFingerprint: CatalogFingerprint = {
   identitySequences: [],
   indexes: [],
   relations: [],
-  schemas: [{ name: "public" }],
+  schemas: [{ name: "public", role: null }],
   sequences: [],
   triggers: [],
   views: [],

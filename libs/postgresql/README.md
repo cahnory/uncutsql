@@ -231,7 +231,8 @@ To apply those migrations, also install
   of its types, triggers, checks and indexes that call its functions). A domain constraint that
   calls its function, or a column that uses its collation, is still refused. `public` drops like
   any schema; until it is created again, an unqualified `CREATE` is refused with
-  `no schema has been selected to create in`.
+  `no schema has been selected to create in`. The PostgreSQL driver refuses to run a migration that drops or renames `public`, where it keeps
+  its migration history.
   `ALTER SCHEMA schema RENAME TO name` moves every object of the schema, and every reference to
   them follows (foreign keys, views, defaults, function calls, types, collations, triggers,
   comments); a taken name is refused with `schema "name" already exists`. Renaming `public` leaves

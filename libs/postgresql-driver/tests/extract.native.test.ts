@@ -86,8 +86,6 @@ native("test 3: refused units and their dependents are omitted", () =>
 native("a dropped sequence, enum or function makes its users dependents", () =>
   server.withDatabase(async (client) => {
     await client.query(`
-      CREATE UNLOGGED SEQUENCE public.ids;
-      CREATE TABLE public.numbered (id bigint DEFAULT nextval('public.ids'));
       CREATE FUNCTION public.leak() RETURNS integer LANGUAGE sql LEAKPROOF AS 'SELECT 1';
       CREATE TABLE public.checked (n integer CHECK (n > public.leak()));
       CREATE TABLE public.plain (n integer);
@@ -98,11 +96,9 @@ native("a dropped sequence, enum or function makes its users dependents", () =>
         FOR EACH ROW EXECUTE FUNCTION public.noop()`);
     const { lines, model } = await extract(client);
     assert.deepEqual(lines, [
-      "unsupported unlogged sequence public.ids",
       "unsupported leakproof function public.leak",
       "unsupported function public.noop (with configuration work_mem)",
       "dependent table public.checked (depends on leakproof function public.leak)",
-      "dependent table public.numbered (depends on unlogged sequence public.ids)",
       "dependent trigger public.plain.touch (depends on function public.noop)",
     ]);
     assert.deepEqual(names(model.tables), ["plain"]);

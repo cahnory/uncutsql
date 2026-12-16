@@ -5,6 +5,7 @@ import { Effect } from "effect";
 import { skipPostgresTrivia } from "@uncutsql/postgresql/tokens";
 
 import { PostgresExecutionError } from "./error.ts";
+import { historySchema } from "./inspect.ts";
 import type { ObjectName, StepTarget } from "./progress.ts";
 
 type Token =
@@ -239,6 +240,7 @@ const allowed = (tokens: readonly Token[]): boolean => {
         // ADR 0046 Decision 2.1: the persistence prefixes of `CREATE TABLE` in PostgreSQL's grammar.
         ((second === "temporary" || second === "temp" || second === "unlogged") &&
           third === "table") ||
+        (second === "unlogged" && third === "sequence") ||
         ((second === "global" || second === "local") &&
           (third === "temporary" || third === "temp") &&
           fourth === "table") ||
@@ -276,6 +278,7 @@ const allowed = (tokens: readonly Token[]): boolean => {
     case "alter":
       return (
         second === "extension" ||
+        second === "schema" ||
         // ADR 0056 Decision 2.4: changed index properties.
         second === "index" ||
         (second === "table" && !detachesConcurrently(tokens)) ||
@@ -535,11 +538,31 @@ const checkNames = (
   return Effect.void;
 };
 
+const isHistorySchema = (token: Token | undefined) =>
+  (token?.kind === "word" || token?.kind === "quoted") && token.value === historySchema;
+
+/**
+ * Whether the statement drops the history schema or renames it (ADR 0061 Decision 6.2): a
+ * `DROP SCHEMA` naming it, or `ALTER SCHEMA <it> RENAME TO`. The tables of the driver live there.
+ */
+const touchesHistorySchema = (tokens: readonly Token[]): boolean => {
+  const [first, second] = [0, 1].map((index) => wordAt(tokens, index));
+  if (first === "drop" && second === "schema") {
+    return tokens.slice(2).some(isHistorySchema);
+  }
+  return (
+    first === "alter" &&
+    second === "schema" &&
+    isHistorySchema(tokens[2]) &&
+    wordAt(tokens, 3) === "rename"
+  );
+};
+
 const checkStatement = (statement: Statement): Effect.Effect<void, PostgresExecutionError> => {
   const guard = guardIndex(statement.tokens);
   return Effect.andThen(
     checkNames(statement, guard),
-    guard === undefined && !allowed(statement.tokens)
+    guard === undefined && (!allowed(statement.tokens) || touchesHistorySchema(statement.tokens))
       ? Effect.fail(
           invalid(
             `statement ${statement.number} is not allowed in a migration: ${excerpt(statement.sql)}`,
