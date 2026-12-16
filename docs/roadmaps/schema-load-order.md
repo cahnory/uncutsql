@@ -126,7 +126,6 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 - [x] Changesets: `@uncutsql/core` minor (hook, sort, `SchemaFileCycle`; `ExtractResult.parts` contract with a `Breaking:` line), `@uncutsql/cli` minor (directory order, `combineSchemaParts` parameter), `@uncutsql/postgresql` major with `Breaking:` lines for the `extract` layout and categories, `@uncutsql/postgresql-driver` patch, the VS Code extension patch.
 
 **Status:** ✅ Done (2026-12-16). Docs and changesets are written. Both benchmark runs are recorded; the ordering case is 14.94× for 10× documents, above the original 12× and within the 20× the user raised the bound to (see [`libs/postgresql/DEVELOPMENT.md`](../../libs/postgresql/DEVELOPMENT.md#measured-at-slo-05)).
-
 **Acceptance:** `pnpm verify` passes; the documentation matches ADR 0062; the budget check is recorded.
 **Depends on:** SLO-03, SLO-04
 **Design:** ADR 0062.
