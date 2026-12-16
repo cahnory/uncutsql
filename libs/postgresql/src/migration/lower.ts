@@ -120,7 +120,7 @@ import {
 } from "./comments.ts";
 import { indexSteps, inTransaction, optedIn } from "./concurrent.ts";
 import type { AddedForeignKey, IndexCreate, IndexDrop } from "./concurrent.ts";
-import { domainOperations } from "./domain-changes.ts";
+import { domainOperations, placeDomains } from "./domain-changes.ts";
 import {
   bodyNames,
   carriedProcedures,
@@ -1519,14 +1519,10 @@ export const lowerMigration = (
     if (collations.diagnostics.length) {
       return yield* fail(collations.diagnostics);
     }
-    const domains = yield* domainOperations(procedures, original, before, allNamespaces);
+    const domains = yield* domainOperations(procedures, original, before, after, allNamespaces);
     if (domains.diagnostics.length) {
       return yield* fail(domains.diagnostics);
     }
-    // Decision 7.4: a domain follows the types it reads and precedes the types that read it.
-    const typesAndDomains = domains.create.length
-      ? dependencyOrder([...types.createGroups, ...domains.create])
-      : types.create;
     const afterTables = new Map(
       after.tables.map((table) => [resolvedTableKey(table.identity), table]),
     );
@@ -1774,6 +1770,25 @@ export const lowerMigration = (
         }
       }
     };
+    // ADR 0057 Decision 7.6: the parts of domains that call functions this migration writes or drops.
+    const placedDomains = placeDomains(domains, {
+      after: [...afterFunctions.values()],
+      before: beforeFunctions,
+      gone: goneFunctions,
+      rebuilding: rebuildingFunctions,
+      written: new Set([
+        ...addedFunctions.map(functionKey),
+        ...recreatedFunctions,
+        ...[...replacedInPlace].filter(([, rebuild]) => rebuild).map(([key]) => key),
+      ]),
+    });
+    for (const { keys, text } of placedDomains.rebuilt) {
+      noteRebuilt(keys, text);
+    }
+    // Decision 7.4: a domain follows the types it reads and precedes the types that read it.
+    const typesAndDomains = placedDomains.create.length
+      ? dependencyOrder([...types.createGroups, ...placedDomains.create])
+      : types.create;
     /** Phase 6a: generation releases (`DROP NOT NULL`, `SET EXPRESSION AS (NULL::type)`). */
     const generationReleases: MigrationOperation[] = [];
     /** Phase 6a: removed columns whose default or generation calls a function phase 7c drops. */
@@ -4276,7 +4291,7 @@ export const lowerMigration = (
       ...enums.ensure,
       ...typesAndDomains,
       ...typeAlter.alter,
-      ...domains.alter,
+      ...placedDomains.alter,
     );
     // Phase 3: drop affected views.
     for (const key of viewDrops) {
@@ -4295,7 +4310,7 @@ export const lowerMigration = (
     // reading a removed sequence, owners of surviving sequences that are dropped or change, and
     // identities removed from surviving columns (ADR 0022 Decision 5); then the generations that
     // call a function phase 7c drops, and the removed columns that call one (ADR 0023 Decision 6).
-    drop([...defaultReleases, ...generationReleases]);
+    drop([...defaultReleases, ...generationReleases, ...placedDomains.released]);
     for (const { after: next, before: old } of alteredSequences) {
       if (
         old.owner !== undefined &&
@@ -4442,6 +4457,9 @@ export const lowerMigration = (
     // Created after the views, in the order of `orderFunctions`.
     const lateCreates: MigrationOperation[] = [];
     const lateAfter = lateFunctionKeys([...afterFunctions.values()]);
+    // Decision 7.6: the domain parts follow the last function they call, in the list it is written to.
+    const listOf = new Map<string, MigrationOperation[]>();
+    const waiting = placedDomains.deferred.map((part) => ({ ...part, left: new Set(part.calls) }));
     {
       const written = [
         ...addedFunctions,
@@ -4452,13 +4470,27 @@ export const lowerMigration = (
       for (const fn of orderFunctions(written) ?? written) {
         const key = functionKey(fn);
         writtenFunctions.add(key);
-        (lateAfter.has(key) ? lateCreates : recreatedFunctions.has(key) ? operations : early).push({
+        const list = lateAfter.has(key)
+          ? lateCreates
+          : recreatedFunctions.has(key)
+            ? operations
+            : early;
+        list.push({
           _tag: "CreateFunction",
           definition: {
             ...(yield* functionSyntax(fn, declared)),
             orReplace: replacedInPlace.has(key),
           },
         });
+        listOf.set(key, list);
+        for (const part of waiting) {
+          if (part.left.delete(key) && part.left.size === 0) {
+            // The latest list wins: the late functions come last, then the contract ones.
+            const lists = [...part.calls].map((call) => listOf.get(call)!);
+            const last = [lateCreates, operations, early].find((item) => lists.includes(item))!;
+            last.push(...part.operations);
+          }
+        }
         const rebuilt = rebuiltDependents.get(key);
         if (rebuilt !== undefined && (recreatedFunctions.has(key) || replacedInPlace.get(key))) {
           warnings.push({

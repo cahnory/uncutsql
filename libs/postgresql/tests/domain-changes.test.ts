@@ -127,3 +127,105 @@ test("a changed collation recreates an unused domain and is refused for a used o
     );
   }
 });
+
+// ADR 0057 Decision 7.6: a domain's CHECK and DEFAULT follow the functions they call.
+const callee = (name: string, returns = "integer", volatility = "IMMUTABLE") =>
+  `CREATE FUNCTION ${name}(a integer) RETURNS ${returns} LANGUAGE sql ${volatility} AS 'SELECT 1';`;
+const calling = `CREATE DOMAIN d AS integer DEFAULT pos(1) CHECK (pos(VALUE) > 0)`;
+
+const warnings = (beforeSql: string, afterSql: string): readonly string[] =>
+  Effect.runSync(
+    script(
+      upMigration(modelOf(beforeSql), modelOf(afterSql)),
+      modelOf(beforeSql),
+      modelOf(afterSql),
+    ),
+  )
+    .split("\n")
+    .filter((line) => line.startsWith("-- WARNING"))
+    .map((line) => line.slice("-- WARNING: ".length));
+
+test("a created domain calling a created function is created without those parts, which follow the function", () => {
+  assert.deepEqual(
+    statements(
+      "",
+      `${callee("pos")} CREATE DOMAIN d AS integer DEFAULT pos(1) CONSTRAINT c CHECK (pos(VALUE) > 0) CONSTRAINT e CHECK (VALUE < 9)`,
+    ),
+    [
+      "CREATE DOMAIN public.d AS INTEGER;",
+      "CREATE FUNCTION public.pos(a INTEGER) RETURNS INTEGER LANGUAGE sql IMMUTABLE AS $$SELECT 1$$;",
+      "ALTER DOMAIN public.d SET DEFAULT public.pos(1);",
+      "ALTER DOMAIN public.d ADD CONSTRAINT c CHECK (public.pos(value) > 0);",
+      "ALTER DOMAIN public.d ADD CONSTRAINT e CHECK (value < 9);",
+    ],
+  );
+});
+
+test("a kept domain that adds a CHECK calling a new function adds it after the function", () => {
+  assert.deepEqual(statements("CREATE DOMAIN d AS integer", `${callee("pos")} ${calling}`), [
+    "CREATE FUNCTION public.pos(a INTEGER) RETURNS INTEGER LANGUAGE sql IMMUTABLE AS $$SELECT 1$$;",
+    "ALTER DOMAIN public.d SET DEFAULT public.pos(1);",
+    "ALTER DOMAIN public.d ADD CONSTRAINT d_check CHECK (public.pos(value) > 0);",
+  ]);
+});
+
+test("a domain calling a recreated function releases its parts, adds them again and says so", () => {
+  const [before, after] = [`${callee("pos")} ${calling}`, `${callee("pos", "bigint")} ${calling}`];
+  assert.deepEqual(statements(before, after), [
+    "ALTER DOMAIN public.d DROP CONSTRAINT d_check;",
+    "ALTER DOMAIN public.d DROP DEFAULT;",
+    "DROP FUNCTION public.pos(INTEGER) RESTRICT;",
+    "CREATE FUNCTION public.pos(a INTEGER) RETURNS BIGINT LANGUAGE sql IMMUTABLE AS $$SELECT 1$$;",
+    "ALTER DOMAIN public.d ADD CONSTRAINT d_check CHECK (public.pos(value) > 0);",
+    "ALTER DOMAIN public.d SET DEFAULT public.pos(1);",
+  ]);
+  assert.ok(
+    warnings(before, after).includes(
+      "Function public.pos(integer) is dropped and created, so its dependents are rebuilt: check constraint d_check of domain public.d, the default of domain public.d",
+    ),
+  );
+});
+
+test("a domain dropped with the function it calls releases its parts before the function goes", () => {
+  assert.deepEqual(statements(`${callee("pos")} ${calling}`, ""), [
+    "ALTER DOMAIN public.d DROP CONSTRAINT d_check;",
+    "ALTER DOMAIN public.d DROP DEFAULT;",
+    "DROP FUNCTION public.pos(INTEGER) RESTRICT;",
+    "DROP DOMAIN public.d;",
+  ]);
+});
+
+test("a kept domain that stops calling a removed function drops those parts once", () => {
+  assert.deepEqual(statements(`${callee("pos")} ${calling}`, "CREATE DOMAIN d AS integer"), [
+    "ALTER DOMAIN public.d DROP CONSTRAINT d_check;",
+    "ALTER DOMAIN public.d DROP DEFAULT;",
+    "DROP FUNCTION public.pos(INTEGER) RESTRICT;",
+  ]);
+});
+
+test("a domain CHECK calling a function replaced in place with other results is rebuilt", () => {
+  const [before, after] = [
+    `${callee("pos")} ${calling}`,
+    `${callee("pos", "integer", "STABLE")} ${calling}`,
+  ];
+  assert.deepEqual(statements(before, after), [
+    "ALTER DOMAIN public.d DROP CONSTRAINT d_check;",
+    "ALTER DOMAIN public.d DROP DEFAULT;",
+    "CREATE OR REPLACE FUNCTION public.pos(a INTEGER) RETURNS INTEGER LANGUAGE sql STABLE AS $$SELECT 1$$;",
+    "ALTER DOMAIN public.d ADD CONSTRAINT d_check CHECK (public.pos(value) > 0);",
+    "ALTER DOMAIN public.d SET DEFAULT public.pos(1);",
+  ]);
+  assert.deepEqual(warnings(before, after), [
+    "Function public.pos(integer) changes in place, so its dependents are rebuilt: check constraint d_check of domain public.d, the default of domain public.d",
+  ]);
+});
+
+test("a domain that calls no function the migration writes is written as before", () => {
+  assert.deepEqual(
+    statements(
+      `${callee("pos")} ${calling}`,
+      `${callee("pos")} ${calling}; CREATE TABLE t (id integer)`,
+    ).filter((line) => line.includes("DOMAIN")),
+    [],
+  );
+});

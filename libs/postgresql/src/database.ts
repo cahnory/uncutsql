@@ -126,6 +126,7 @@ import type { TypeName } from "./codecs/type-name.ts";
 import { statementLocation } from "./documents.ts";
 import { grammar, schema } from "./grammar.ts";
 import { trivia } from "./lexer/trivia.ts";
+import { deferCalls } from "./migration/domain-changes.ts";
 import {
   derivedIndexName,
   identitySequenceOf,
@@ -7609,12 +7610,19 @@ export const fromDatabaseSchema = (
     const extensions = yield* extensionStatements(model);
     const collationList = yield* collationStatements(model, declared);
     const enums = yield* createEnumStatements(model, declared);
-    const domainList = yield* domainStatements(
+    const domainsWritten = yield* domainStatements(
       publicNames.size && Array.isArray(model.domains)
         ? { ...model, domains: qualifyBuiltinCalls(model.domains, publicNames) }
         : model,
       declared,
     );
+    // A domain's CHECK and DEFAULT that call a function follow it (ADR 0057 Decision 7.6).
+    const domainSplit = deferCalls(
+      domainsWritten,
+      orderedFunctions,
+      new Set(orderedFunctions.map(functionKey)),
+    );
+    const domainList = domainSplit.kept;
     const typeStatements = yield* createTypeStatements(model, declared);
     // A base type is completed after the external functions it names (Decision 5.6).
     const firstLate = typeStatements.findIndex((statement) => statement._tag === "CreateBaseType");
@@ -7858,11 +7866,17 @@ export const fromDatabaseSchema = (
       ...lateOrdered.flatMap(typeOrDomain),
       ...sequences.flat(),
       ...functions.flat(),
+      ...domainSplit.deferred
+        .filter(({ calls }) => ![...calls].some((key) => lateKeys.has(key)))
+        .map(({ statement }) => statement),
       ...tableGroups.flat(),
       ...lateIndexes,
       ...owners,
       ...viewGroups.flat(),
       ...lateFunctions.flat(),
+      ...domainSplit.deferred
+        .filter(({ calls }) => [...calls].some((key) => lateKeys.has(key)))
+        .map(({ statement }) => statement),
       ...triggers.flatMap((statement, at) => {
         const trigger = orderedTriggers[at]!;
         return [
