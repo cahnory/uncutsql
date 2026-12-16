@@ -472,6 +472,7 @@ async function checks(workspaceRoot) {
     tables: ["clients", "logins", "sessions"],
   });
   await mappingFolder();
+  await loadOrderFolder();
   await brokenMapperFolder();
   await statusItems(workspaceRoot);
   await mappersItem(workspaceRoot);
@@ -659,6 +660,39 @@ async function mappingFolder() {
     original.indexOf("  email") + column.length,
     "",
   );
+  assert.equal(doc.getText(), original);
+}
+
+/** A child that sorts before its parent maps in load order; a cycle keeps the last mapping, stale. */
+async function loadOrderFolder() {
+  const child = vscode.Uri.joinPath(folder("postgresql-order"), "schema/a_child.uncut.sql");
+  const parent = vscode.Uri.joinPath(folder("postgresql-order"), "schema/z_parent.uncut.sql");
+  const first = await waitFor(
+    () => mappingOf(child),
+    (found) => found !== undefined,
+    "Timed out waiting for the mapping of postgresql-order",
+  );
+  assert.equal(first.stale, false);
+  assert.ok(first.profiles.every((profile) => profile.ok));
+
+  // The parent now inherits from the child: a cycle, refused; the last mapping is kept.
+  const doc = await vscode.workspace.openTextDocument(parent);
+  const original = doc.getText();
+  await replaceText(doc, original.indexOf(";"), original.indexOf(";"), " INHERITS (a_child)");
+  const stale = await waitFor(
+    () => mappingOf(child),
+    (found) => found?.stale === true,
+    "Timed out waiting for the cycle to keep a stale mapping",
+  );
+  assert.equal(stale.version, first.version);
+
+  await replaceText(doc, 0, doc.getText().length, original);
+  const fixed = await waitFor(
+    () => mappingOf(child),
+    (found) => found?.stale === false,
+    "Timed out waiting for the mapping to recover from the cycle",
+  );
+  assert.ok(fixed.version > first.version);
   assert.equal(doc.getText(), original);
 }
 
