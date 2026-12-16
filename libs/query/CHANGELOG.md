@@ -1,5 +1,11 @@
 # @uncutsql/query
 
+## 0.1.1
+
+### Patch Changes
+
+- c81cb5b: Definitions with deeply nested nodes no longer fail as "Type instantiation is excessively deep": the params of a query were typed through a recursion that TypeScript refused past about fifteen nested nodes, and now pass at about thirty. The types also cost the editor a little less.
+
 ## 0.1.0
 
 ### Minor Changes
