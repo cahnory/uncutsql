@@ -40,7 +40,7 @@ and are not part of this roadmap.
 
 | ID     | Owner | Depends on     | Deliverable                                     | Relative effort | Status  |
 | ------ | ----- | -------------- | ----------------------------------------------- | --------------- | ------- |
-| QDS-01 | Docs  | —              | ADR 0063 accepted                               | Low             | ⏳ Todo |
+| QDS-01 | Docs  | —              | ADR 0063 accepted                               | Low             | ✅ Done |
 | QDS-02 | query | QDS-01         | Derived sources in reads, the generalised scope | High            | ⏳ Todo |
 | QDS-03 | query | QDS-02         | Keys and relations of derived rows              | Medium          | ⏳ Todo |
 | QDS-04 | query | QDS-02         | `INSERT ... SELECT` at the root                 | Medium–high     | ⏳ Todo |
@@ -57,6 +57,7 @@ flowchart TD
     Q5 --> Q6
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
+    class Q1 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in
@@ -64,16 +65,20 @@ progress, and the task that ticks its last checklist item marks it done.
 
 ### QDS-01 — ADR 0063 accepted
 
-- [ ] Check ADR 0063 against the code (`libs/query/src/ast.ts`, `normalize.ts`, `check.ts`,
+- [x] Check ADR 0063 against the code (`libs/query/src/ast.ts`, `normalize.ts`, `check.ts`,
       `compile.ts`, `execute.ts`, `typing/*.ts`, `DEVELOPMENT.md`) and refresh every path and
       message it cites.
-- [ ] Probe on both databases, in a temporary test removed afterwards: a correlated derived table
+- [x] Probe on both databases, in a temporary test removed afterwards: a correlated derived table
       in a nested node and in an aggregate operand; `INSERT ... SELECT ... ON CONFLICT DO NOTHING
       RETURNING` with duplicates in the source; a table that reads itself. Record the results in
       the ADR. If one changes a decision, return rescope.
-- [ ] Confirm ADR number 0063 is free on `origin/main` and every `roadmap/*` branch; renumber here
+- [x] Confirm ADR number 0063 is free on `origin/main` and every `roadmap/*` branch; renumber here
       if not.
-- [ ] Mark ADR 0063 **Accepted** with the date.
+- [x] Mark ADR 0063 **Accepted** with the date.
+
+Accepted on 2026-12-17 after the
+[database probes](../adr/0063-query-derived-sources.md#probes-2026-12-16) passed and the operator
+[verified the ADR number](../adr/0063-query-derived-sources.md#adr-number-verification-2026-12-17).
 
 **Acceptance:** ADR 0063 is Accepted, cites existing paths and records the probes.
 

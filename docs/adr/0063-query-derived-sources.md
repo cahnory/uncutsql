@@ -1,6 +1,6 @@
 # ADR 0063 — `@uncutsql/query`: derived sources and `INSERT ... SELECT`
 
-**Proposed (2026-12-16).** This ADR extends [ADR 0060](0060-query-graph-grammar.md): a node may read
+**Accepted (2026-12-17).** This ADR extends [ADR 0060](0060-query-graph-grammar.md): a node may read
 the rows of another node, and a create may write the rows of a node. Both were refused in v1. Each
 is a refusal turned into an acceptance, so no accepted definition changes meaning. The roadmap is
 [`docs/roadmaps/query-derived-sources.md`](../roadmaps/query-derived-sources.md). Paths are relative
@@ -13,16 +13,46 @@ to the repository root.
   definition cannot aggregate aggregates (the mean, per country, of each customer's total), group
   the rows of a filtered and computed set, or page through them.
 - **What a write reads today.** Params, literals, the written row, the parent row of a nested
-  create and `~new` in an upsert. It never reads other rows (`values cannot read other rows in v1,
-  pass it as a param`). Copying, archiving and the many-to-many case (link an article to every tag
-  of a list) need a create that writes one row per row read.
+  create and `~new` in an upsert. The checker and types report
+  `values reads other rows through the 'one' relations of the row only` and
+  `set reads other rows through the row's relations only` in the corresponding scopes
+  (`libs/query/src/check.ts`, `libs/query/src/typing/read.ts`). Copying, archiving and the
+  many-to-many case (link an article to every tag of a list) need a create that writes one row per
+  row read.
 - **What the compiler already does.** A node cut by `limit` or `offset` and a grouped node already
-  compile to derived tables. A derived table in the `FROM` of a correlated subquery reads the row
-  around it without `LATERAL`, on SQLite and on PostgreSQL (checked 2026-12-15 and 2026-12-16, same
-  results).
+  compile to derived tables (`libs/query/src/compile.ts`).
 - **What the types do.** The type-level scope reads its table from the schema
-  (`S["db"]["tables"][S["table"]]`). A derived source has no table in the schema: its columns come
-  from the result types of its `select`.
+  (`TableOf<S>` in `libs/query/src/typing/read.ts`, `DB["tables"][T]` in
+  `libs/query/src/typing/params.ts`). A derived source has no table in the schema: its columns
+  come from the result types of its `select`.
+
+## Probes (2026-12-16)
+
+Run on SQLite 3.54.1 and embedded PostgreSQL 18.7.
+
+- **Nested node.** In an outer `SELECT` from `authors a`, a scalar subquery reads
+  `FROM (SELECT score FROM posts p WHERE p.author_id = a.id ORDER BY p.id LIMIT 2) d` and
+  takes the first score by score. Both engines returned `10, 40, NULL` for authors 1–3 without
+  `LATERAL`. Wrapping the correlated source in one more derived table gave the same result.
+- **Aggregate operand.** In the same scalar subquery, `count(*)` returned `2, 1, 0` and
+  `sum(score)` returned `30, 40, NULL` on both engines.
+- **Conflicts.** With `t` holding `(1, 100)` and `src` supplying `(1, 101), (2, 201), (1, 102),
+  (2, 202)` in sequence order, `INSERT INTO t (k, v) SELECT k, v FROM src WHERE 1 = 1 ORDER BY
+  seq ON CONFLICT (k) DO NOTHING RETURNING k, v` wrote and returned only `(2, 201)` on both engines
+  and kept `(1, 100)`. SQLite rejected the variant with neither `WHERE` nor `ORDER BY` near
+  `DO`. PostgreSQL parsed it, and `ORDER BY seq` alone parsed on both engines.
+  With the original target restored, `DO UPDATE SET v = excluded.v` on SQLite returned all four
+  source pairs and left `(1, 102), (2, 202)`. PostgreSQL returned SQLSTATE `21000` and
+  `ON CONFLICT DO UPDATE command cannot affect row a second time`, with no rows written or returned.
+- **Self-insert.** `INSERT INTO posts (id, author_id, score) SELECT id + 10, author_id, score
+  FROM posts RETURNING id` returned IDs 11–14 on both engines. The original four rows remained,
+  for eight rows total.
+
+## ADR number verification (2026-12-17)
+
+After fetching `origin`, the operator confirmed that `docs/adr/0063-*` existed only on
+`roadmap/query-derived-sources` across the remote and local branches. The highest ADR on
+`origin/main` was 0062.
 
 ## Decision 1 — `from` accepts a node
 
