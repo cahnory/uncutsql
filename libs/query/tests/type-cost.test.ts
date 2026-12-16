@@ -1,7 +1,7 @@
 // What the types cost the editor, in TypeScript's type instantiations: the library alone, and each
 // of a few definitions as an application writes them. A change that makes one of them cost more
 // than its budget fails here, where it can be weighed, instead of slowing every editor silently.
-// Budgets are about 25% above what was measured (2026-12-15, TypeScript 5.9); lower them when a
+// Budgets are about 25% above what was measured (2026-12-16, TypeScript 5.9); lower them when a
 // change makes the types cheaper.
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -13,6 +13,17 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
+
+/**
+ * Nodes nested `depth` levels under a user, through posts and their authors in turn: users, posts,
+ * author, posts, ..., comments.
+ */
+const chain = (depth: number): string =>
+  depth === 0
+    ? `{ from: "comments", select: { m: "message" } }`
+    : depth % 2 === 1
+      ? `{ from: "posts", select: { id: "id", c: ${chain(depth - 1)} } }`
+      : `{ from: "author", select: { e: "email", p: ${chain(depth - 1)} } }`;
 
 const definitions = {
   // Aliases that each read every one before them: the cycle guard walks each alias once, not once
@@ -73,6 +84,10 @@ const definitions = {
       select: { author: "author/first_name", posts: { count: "." }, likes: { sum: "likes" } },
     },
   });`,
+  // Seventeen nodes, each under the one before: the params are collected level by level in a
+  // loop that does not nest TypeScript's instantiations (nested, they failed as "excessively deep"
+  // past fifteen nodes).
+  nested: `db.query({ u: { from: "users", select: { p: ${chain(15)} } } });`,
   // An update by key, with a select.
   update: `db.mutation({
     update: "posts",
@@ -83,11 +98,12 @@ const definitions = {
 } as const;
 
 const budgets: Readonly<Record<keyof typeof definitions | "library", number>> = {
-  aliases: 58_000,
+  aliases: 56_000,
   create: 4_800,
-  feed: 15_500,
-  grouped: 10_000,
+  feed: 14_000,
+  grouped: 8_000,
   library: 150_000,
+  nested: 57_000,
   update: 5_800,
 };
 
