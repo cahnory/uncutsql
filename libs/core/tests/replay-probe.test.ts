@@ -4,7 +4,7 @@ import { test } from "node:test";
 
 import { Data, Effect } from "effect";
 
-import { replayProbe, SchemaDiffError } from "../src/index.ts";
+import { replayProbe, replayProbesAfter, SchemaDiffError } from "../src/index.ts";
 import type { DatabaseSchema, Dialect, DiffDiagnostic, StatementFlow } from "../src/index.ts";
 
 class StubParseError extends Data.TaggedError("StubParseError")<{ readonly message: string }> {}
@@ -261,4 +261,144 @@ test("without oneDocument the setup and the probe are two documents", () => {
     diagnostics: items,
     flows: [],
   });
+});
+
+/** `dialect` with a `replayAfter` that records the setup of each call in `setups`. */
+const withReplayAfter = (
+  dialect: Dialect<string, never, Error, never>,
+  setups: string[],
+): Dialect<string, never, Error, never> =>
+  ({
+    ...dialect,
+    replayAfter: (setup: string) => {
+      setups.push(setup);
+      return (probe: string) =>
+        Effect.gen(function* () {
+          const ast = dialect.combineSchemas!([setup, probe]);
+          yield* dialect.toDatabaseSchema(ast, "after", { onDataStatement: () => {} });
+          return dialect.toDataFlow ? yield* dialect.toDataFlow(ast) : [];
+        });
+    },
+  }) as unknown as Dialect<string, never, Error, never>;
+
+/** The outcome of an effect: its value, or the message of its failure. */
+const outcomeOf = <A>(effect: Effect.Effect<A, Error, never>) => {
+  const result = Effect.runSync(Effect.result(effect));
+  return result._tag === "Success"
+    ? { value: result.success }
+    : { failure: result.failure.message };
+};
+
+const stubs: readonly { readonly name: string; readonly probe: string; readonly stub: Stub }[] = [
+  { name: "probe that does not parse", probe: "BAD", stub: {} },
+  { name: "no diagnostics", probe: "P", stub: {} },
+  {
+    name: "setup diagnostic",
+    probe: "P",
+    stub: { diagnostics: [diagnostic(0, 0, "setup"), diagnostic(0, 1, "probe")] },
+  },
+  {
+    name: "probe diagnostics and unlocated ones",
+    probe: "P",
+    stub: { diagnostics: [diagnostic(0, 1, "probe"), diagnostic(undefined, undefined, "none")] },
+  },
+  {
+    name: "flows of both documents",
+    probe: "P",
+    stub: {
+      flows: [flow(0, 0), flow(undefined, 1), flow(1, 0), flow(1, 1)],
+      withFlow: true,
+    },
+  },
+  {
+    name: "data flow diagnostic",
+    probe: "P",
+    stub: { flowDiagnostics: [diagnostic(0, 1, "flow")] },
+  },
+  {
+    name: "setup data flow diagnostic",
+    probe: "P",
+    stub: { flowDiagnostics: [diagnostic(0, 0, "setup flow"), diagnostic(0, 1, "flow")] },
+  },
+  { name: "another failure", probe: "P", stub: { otherFailure: true } },
+];
+
+for (const { name, probe, stub } of stubs) {
+  test(`replayProbesAfter gives replayProbe's result for ${name}`, () => {
+    const setups: string[] = [];
+    const after = replayProbesAfter(withReplayAfter(dialectOf(stub), setups), "S");
+    assert.deepEqual(outcomeOf(after(probe)), outcomeOf(replayProbe(dialectOf(stub), "S", probe)));
+  });
+}
+
+test("replayProbesAfter replays the setup once for three probes", () => {
+  const setups: string[] = [];
+  const after = replayProbesAfter(withReplayAfter(dialectOf({}), setups), "S");
+  const results = ["P1", "P2", "P3"].map((probe) => outcomeOf(after(probe)));
+  assert.equal(setups.length, 1);
+  assert.deepEqual(setups, ["S"]);
+  assert.deepEqual(results, [
+    { value: { _tag: "Replayed", diagnostics: [], flows: [] } },
+    { value: { _tag: "Replayed", diagnostics: [], flows: [] } },
+    { value: { _tag: "Replayed", diagnostics: [], flows: [] } },
+  ]);
+});
+
+test("replayProbesAfter: a setup that does not parse is SetupUnparsed, without replaying", () => {
+  const setups: string[] = [];
+  const after = replayProbesAfter(withReplayAfter(dialectOf({}), setups), "BAD");
+  assert.deepEqual(outcomeOf(after("P")), {
+    value: { _tag: "SetupUnparsed", message: "cannot parse BAD" },
+  });
+  assert.deepEqual(outcomeOf(after("BAD")), {
+    value: { _tag: "SetupUnparsed", message: "cannot parse BAD" },
+  });
+  assert.equal(setups.length, 0);
+});
+
+test("replayProbesAfter: a setup diagnostic is SetupFailed for every probe", () => {
+  const setup = diagnostic(0, 0, "setup");
+  const after = replayProbesAfter(
+    withReplayAfter(dialectOf({ diagnostics: [setup, diagnostic(0, 1, "probe")] }), []),
+    "S",
+  );
+  assert.deepEqual(outcomeOf(after("P1")), {
+    value: { _tag: "SetupFailed", diagnostics: [setup] },
+  });
+  assert.deepEqual(outcomeOf(after("P2")), {
+    value: { _tag: "SetupFailed", diagnostics: [setup] },
+  });
+});
+
+test("replayProbesAfter: only the flows of document 1 are the probe's", () => {
+  const probeFlows = [flow(1, 0), flow(1, 1)];
+  const after = replayProbesAfter(
+    withReplayAfter(dialectOf({ flows: [flow(0, 0), flow(undefined, 1), ...probeFlows] }), []),
+    "S",
+  );
+  assert.deepEqual(outcomeOf(after("P")), {
+    value: { _tag: "Replayed", diagnostics: [], flows: probeFlows },
+  });
+});
+
+test("replayProbesAfter: an error that is not a replay error propagates", () => {
+  const after = replayProbesAfter(withReplayAfter(dialectOf({ otherFailure: true }), []), "S");
+  assert.deepEqual(outcomeOf(after("P")), { failure: "boom" });
+});
+
+test("replayProbesAfter: without replayAfter each probe is replayProbe", () => {
+  const stub: Stub = { diagnostics: [diagnostic(0, 1, "probe")] };
+  const after = replayProbesAfter(dialectOf(stub), "S");
+  assert.deepEqual(outcomeOf(after("P")), outcomeOf(replayProbe(dialectOf(stub), "S", "P")));
+});
+
+test("replayProbesAfter: with oneDocument the setup is not replayed by replayAfter", () => {
+  const setups: string[] = [];
+  const dialect = withReplayAfter(documentDialect({ whole: [diagnostic(0, 0, "a")] }), setups);
+  const after = replayProbesAfter(dialect, "S", { oneDocument: true });
+  assert.deepEqual(
+    outcomeOf(after("P")),
+    outcomeOf(replayProbe(dialect, "S", "P", { oneDocument: true })),
+  );
+  assert.equal(setups.length, 0);
 });

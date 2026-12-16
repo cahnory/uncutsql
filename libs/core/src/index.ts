@@ -11,7 +11,7 @@ export {
 } from "./model.ts";
 export { NotModelledYet, OpaqueStatement, UnmatchedTransaction } from "./statement-outcomes.ts";
 export type { StatementOutcomeCode } from "./statement-outcomes.ts";
-export { replayProbe } from "./replay-probe.ts";
+export { replayProbe, replayProbesAfter } from "./replay-probe.ts";
 export type { ProbeReplay } from "./replay-probe.ts";
 export type {
   CommentObject,

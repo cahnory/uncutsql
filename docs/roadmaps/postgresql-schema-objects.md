@@ -137,7 +137,7 @@ The syntax coverage measure replays each probe on a fresh `[setup, probe]` docum
 
 Decided 2026-12-16 (planner): the helper is `replayProbesAfter` and relies on the optional `Dialect.replayAfter`, whose result is the combined replay's (ADR 0061 Decision 16); SQLite keeps the per-probe fallback.
 
-- [ ] Core: replay a setup once and each probe on top of the resulting state, as ADR 0061 Decision 16 states (a helper next to `replayProbe` in `libs/core`, exported; `replayProbe` keeps its result for a single probe). Amend ADR 0055 where it describes how the measure replays.
+- [x] Core: replay a setup once and each probe on top of the resulting state, as ADR 0061 Decision 16 states (a helper next to `replayProbe` in `libs/core`, exported; `replayProbe` keeps its result for a single probe). Amend ADR 0055 where it describes how the measure replays. Status: `replayProbesAfter` and `Dialect.replayAfter` are in `libs/core` with tests; the ADR 0055 amendment waits for the measure change (PGO-02-3).
 - [ ] `apps/syntax-coverage`: group probes by setup text and use the helper, beyond the existing `replayFor` cache; dialects without a setup are unchanged.
 - [ ] The regenerated `docs/syntax-coverage/sqlite.md` and `docs/syntax-coverage/postgresql.md` are byte-identical before and after (same outcomes, same diagnostics).
 - [ ] Record `pnpm coverage:syntax --check` (three runs, before and after) in `apps/syntax-coverage/DEVELOPMENT.md`. Lower the budget only if the new median leaves at least 25% margin.

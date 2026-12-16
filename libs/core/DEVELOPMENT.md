@@ -364,6 +364,7 @@ Decided by [ADR 0055](../../docs/adr/0055-model-coverage.md) Decision 2.
   `SetupUnparsed`, `ProbeUnparsed`, `SetupFailed` (diagnostics of a setup statement) or `Replayed`
   (the other diagnostics, or the probe's flows). Diagnostics are in replay order.
 - `replayProbe(dialect, setup, probe, { oneDocument: true })` is for a setup that leaves a transaction open ([Decision 2.2](../../docs/adr/0055-model-coverage.md)): it replays the setup alone (`SetupFailed` on a diagnostic), then setup and probe as one document, whose diagnostics are all the probe's and whose flows are those with a statement index at or after the setup's statement count (the last statement index of the setup's own flows plus one; every statement has a flow). Flows carry document 1 in normal mode and the single document 0 in this mode (`ProbeReplay.flows`).
+- `replayProbesAfter(dialect, setup, options?)` returns `(probe) => ProbeReplay` with the same result as `replayProbe` for each probe, but parses and replays the setup once through the optional `Dialect.replayAfter(setup)(probe)`, which gives the flows and failures of the combined replay ([ADR 0061 Decision 16](../../docs/adr/0061-postgresql-schema-objects.md)). Without `replayAfter`, `combineSchemas` or with `oneDocument`, it is `replayProbe`.
 - Used by `apps/syntax-coverage`. It adds no dialect behaviour and does not change the CLI.
 
 ### Compact result
