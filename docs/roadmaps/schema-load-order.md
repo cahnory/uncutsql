@@ -38,13 +38,13 @@ Ordering runs on every directory read, in the CLI and in the editor, so it must 
 
 ## Milestones
 
-| ID     | Owner                     | Depends on     | Deliverable                                             | Relative effort | Status     |
-| ------ | ------------------------- | -------------- | ------------------------------------------------------- | --------------- | ---------- |
-| SLO-01 | Docs                      | —              | ADR 0062 accepted, call sites checked, speed baseline   | Low             | ✅ Done    |
-| SLO-02 | Core / PostgreSQL         | SLO-01         | Dependencies hook and the sort                          | Medium          | ⏳ Pending |
-| SLO-03 | CLI / editor              | SLO-02         | Every schema directory reader loads in dependency order | Medium          | ⏳ Pending |
-| SLO-04 | PostgreSQL / driver / CLI | SLO-02         | `extract`: one part per table, load order               | Medium–high     | ⏳ Pending |
-| SLO-05 | All                       | SLO-03, SLO-04 | Documentation, speed budget, release                    | Low             | ⏳ Pending |
+| ID     | Owner                     | Depends on     | Deliverable                                             | Relative effort | Status         |
+| ------ | ------------------------- | -------------- | ------------------------------------------------------- | --------------- | -------------- |
+| SLO-01 | Docs                      | —              | ADR 0062 accepted, call sites checked, speed baseline   | Low             | ✅ Done        |
+| SLO-02 | Core / PostgreSQL         | SLO-01         | Dependencies hook and the sort                          | Medium          | 🚧 In progress |
+| SLO-03 | CLI / editor              | SLO-02         | Every schema directory reader loads in dependency order | Medium          | ⏳ Pending     |
+| SLO-04 | PostgreSQL / driver / CLI | SLO-02         | `extract`: one part per table, load order               | Medium–high     | ⏳ Pending     |
+| SLO-05 | All                       | SLO-03, SLO-04 | Documentation, speed budget, release                    | Low             | ⏳ Pending     |
 
 ```mermaid
 flowchart TD
@@ -55,6 +55,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class L1 done
+    class L2 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -76,12 +77,12 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 ### SLO-02 — Dependencies hook and the sort
 
-- [ ] Core: `DocumentDependencies` (`declares`; `needs` with key, statement index and label) and the optional `Dialect.schemaDependencies(document)` in `libs/core/src/dialect.ts`, documented as pure and synchronous. Its JSDoc says when an edge exists (ADR 0062 Decisions 2.2 and 2.5).
-- [ ] Core: `orderSchemaDocuments(dialect, documents)` in a new `libs/core/src/schema-order.ts`, exported: Kahn's algorithm with a binary-heap ready queue ordered by original index; identity without the hook; on a cycle, `SchemaFileCycle` with each step (document, statement, label, declaring document), starting from the first document left in path order (ADR 0062 Decisions 3.2 and 4.1).
-- [ ] Pure tests in `libs/core/tests`: identity with no edges and without the hook; stable tie-break (independent documents keep path order around a moved one); a document that needs a later one moves just after it; several declarers; a need satisfied in its own document adds no edge; a two-document and a three-document cycle report the same steps whatever the input order of unrelated documents; 10 000 documents in a chain sort in linear-ish time (no quadratic scan).
+- [x] Core: `DocumentDependencies` (`declares`; `needs` with key, statement index and label) and the optional `Dialect.schemaDependencies(document)` in `libs/core/src/dialect.ts`, documented as pure and synchronous. Its JSDoc says when an edge exists (ADR 0062 Decisions 2.2 and 2.5).
+- [x] Core: `orderSchemaDocuments(dialect, documents)` in a new `libs/core/src/schema-order.ts`, exported: Kahn's algorithm with a binary-heap ready queue ordered by original index; identity without the hook; on a cycle, `SchemaFileCycle` with each step (document, statement, label, declaring document), starting from the first document left in path order (ADR 0062 Decisions 3.2 and 4.1).
+- [x] Pure tests in `libs/core/tests`: identity with no edges and without the hook; stable tie-break (independent documents keep path order around a moved one); a document that needs a later one moves just after it; several declarers; a need satisfied in its own document adds no edge; a two-document and a three-document cycle report the same steps whatever the input order of unrelated documents; 10 000 documents in a chain sort in linear-ish time (no quadratic scan).
 - [ ] PostgreSQL: `schemaDependencies` in a new `libs/postgresql/src/schema-dependencies.ts`, set on the dialect record (`libs/postgresql/src/dialect.ts`), with the declarations and needs of ADR 0062 Decisions 2.3 and 2.4. The `type` needs reuse the walk of `resolveUserTypes` (`model/enums.ts`), not a second traversal written differently. Keys use `relationIdentity` and `tableKey`.
 - [ ] PostgreSQL unit tests: each row of Decisions 2.3 and 2.4 gives its key; qualified and unqualified names, quoted names that differ in case, a temporary table and a built-in type give no key; a rename declares the new name.
-- [ ] SQLite, libSQL, D1 and the experimental dialects do not set the hook; a test checks SQLite keeps path order.
+- [x] SQLite, libSQL, D1 and the experimental dialects do not set the hook; a test checks SQLite keeps path order.
 - [ ] Add the ordering case of the speed budget to `scripts/bench/dialect-baseline.ts`.
 
 **Acceptance:** the core and PostgreSQL tests pass; `pnpm bench:dialects` prints the ordering case; nothing reads the hook yet, so no CLI behavior changes.

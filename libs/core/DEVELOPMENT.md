@@ -406,6 +406,27 @@ Decided by [ADR 0031](../../docs/adr/0031-postgresql-extract.md) Decision 2.
 - Breaking: `extract` used to return the array of `{ name, sql }` parts. Code that implements or
   calls it must use `ExtractResult`.
 
+### Schema load order
+
+Decided by [ADR 0062](../../docs/adr/0062-schema-load-order.md). Nothing reads the hook yet
+(SLO-03 wires the readers).
+
+- `Dialect.schemaDependencies(document)` returns `{ declares, needs }`: pure, synchronous, per
+  document. A key is `{ kind, key }`: `kind` is the dialect's name space (PostgreSQL: `relation`,
+  `type`, `schema`), `key` the folded identity (`tableKey`, or the schema name). A need also holds
+  the 0-based statement index and a label. A dialect never lists a need that an earlier statement
+  of the same document declares, and never over-approximates.
+- `orderSchemaDocuments(dialect, documents)` in `schema-order.ts` is the only sort. It adds an edge
+  from every other document declaring a need's key (deduplicated, self-edges dropped); a key with
+  no declarer adds none. Kahn's algorithm with a binary-heap ready queue ordered by original index,
+  so path order is kept when it already satisfies every need; `O((D + E) log D)`. Without the hook
+  or with fewer than two documents the result is the identity.
+- On a cycle the sort returns `SchemaFileCycle`, never path order. The report starts at the first
+  document left in path order, follows its first need (statement order) whose key has a declarer
+  still left, to the first such declarer, until a document repeats. The loop is rotated to start at
+  the member that comes first in path order, so the steps do not depend on unrelated documents.
+- `combineSchemas` stays the plain concatenation in the order given (Decision 3.3).
+
 ## Semantic schema resolution
 
 A dialect may implement `resolveSemanticSchema(schema)` to derive a
