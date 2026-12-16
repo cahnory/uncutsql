@@ -242,14 +242,17 @@ const attributeActions = (
     ) {
       return refusal("attribute order", " (PostgreSQL only appends attributes)");
     }
-    const key = tableKey(before.identity);
+    // `schema` is the renamed before model: the type has its after key there.
+    const key = resolvedTableKey(after.identity);
     const cascade = schema.tables.some((table) => {
       const of = ofTypeOf(table);
       return of !== undefined && tableKey(relationIdentity(of.schema, of.name)) === key;
     })
       ? ({ cascade: true } as const)
       : {};
-    const types = new Map((schema.types ?? []).map((item) => [tableKey(item.identity), item]));
+    const types = new Map(
+      (schema.types ?? []).map((item) => [resolvedTableKey(item.identity), item]),
+    );
     const holder = schema.tables
       .flatMap((table) => table.columns.map((column) => ({ column, table })))
       .find(({ column }) => typeContains(types, column.dataType, key));
@@ -318,8 +321,10 @@ const droppedAttributeDiagnostics = (
   if (dropped.length === 0) {
     return [];
   }
-  const key = tableKey(procedure.before.identity);
-  const types = new Map((before.types ?? []).map((item) => [tableKey(item.identity), item]));
+  const key = resolvedTableKey(procedure.after.identity);
+  const types = new Map(
+    (before.types ?? []).map((item) => [resolvedTableKey(item.identity), item]),
+  );
   return before.tables.flatMap((table) =>
     table.columns.flatMap((column): readonly MigrationDiagnostic[] => {
       const answer = typeChanges.find(
@@ -385,7 +390,8 @@ const ownConstraints = (column: DatabaseColumn): readonly Constraint[] =>
  * composite type whose attributes change: `ALTER TYPE … CASCADE` adds, drops and retypes them
  * (`ALTER TABLE` refuses it on a typed table), so the before table lacks the dropped attributes,
  * the after table lacks the added ones and a retyped column has its after type in both. What a
- * table declares itself (defaults, constraints) stays.
+ * table declares itself (defaults, constraints) stays. A renamed composite type counts too: its
+ * typed tables are OF the old name before and OF the new name after.
  */
 export const withoutTypedColumns = (
   procedures: readonly MigrationProcedure[],
@@ -401,8 +407,12 @@ export const withoutTypedColumns = (
     { readonly after: DatabaseType; readonly before: DatabaseType }
   >();
   for (const procedure of procedures) {
-    if (procedure._tag === "AlterType" && procedure.after.kind === "composite") {
+    if (
+      (procedure._tag === "AlterType" || procedure._tag === "RenameType") &&
+      procedure.after.kind === "composite"
+    ) {
       changed.set(tableKey(procedure.before.identity), procedure);
+      changed.set(tableKey(procedure.after.identity), procedure);
     }
   }
   if (changed.size === 0) {
@@ -411,11 +421,19 @@ export const withoutTypedColumns = (
   /** The attribute columns that the type gives, by table key; none when the table is not affected. */
   const affected = (table: DatabaseTable, other: DatabaseTable | undefined) => {
     const of = ofTypeOf(table);
-    const type =
-      of === undefined || (other !== undefined && !schemaValueEqual(ofTypeOf(other) ?? null, of))
-        ? undefined
-        : changed.get(tableKey({ name: of.name, schema: of.schema }));
-    if (type === undefined) {
+    const key = of === undefined ? undefined : tableKey({ name: of.name, schema: of.schema });
+    const type = key === undefined ? undefined : changed.get(key);
+    const otherOf = other === undefined ? undefined : ofTypeOf(other);
+    const otherKey =
+      otherOf === undefined ? undefined : tableKey({ name: otherOf.name, schema: otherOf.schema });
+    const paired =
+      other === undefined ||
+      (of !== undefined && schemaValueEqual(otherOf ?? null, of)) ||
+      (type !== undefined &&
+        otherKey !== undefined &&
+        changed.get(otherKey) === type &&
+        key !== otherKey);
+    if (type === undefined || !paired) {
       return undefined;
     }
     const [was, will] = [attributesOf(type.before), attributesOf(type.after)];

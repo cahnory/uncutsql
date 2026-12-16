@@ -27,11 +27,11 @@ const statements = (
     .filter((line) => !line.startsWith("--") && line !== "BEGIN;" && line !== "COMMIT;");
 };
 
-const refusals = (beforeSql: string, afterSql: string) => {
+const refusals = (beforeSql: string, afterSql: string, resolutions?: Resolutions) => {
   const before = modelOf(beforeSql);
   const after = modelOf(afterSql);
   const result = Effect.runSync(
-    Effect.result(lowerMigration(upMigration(before, after), before, after)),
+    Effect.result(lowerMigration(upMigration(before, after, resolutions), before, after)),
   );
   assert.ok(Result.isFailure(result) && result.failure instanceof MigrationPlanError);
   return result.failure.diagnostics.map(({ code, message }) => ({ code, message }));
@@ -286,6 +286,59 @@ test("an answered attribute rename is RENAME ATTRIBUTE, CASCADE with typed table
       "ALTER TYPE public.pt RENAME ATTRIBUTE name TO label CASCADE;",
       "ALTER TYPE public.pt DROP ATTRIBUTE y CASCADE;",
     ],
+  );
+});
+
+test("a renamed composite type keeps CASCADE and leaves its typed tables' columns to ALTER TYPE", () => {
+  const renamed: Resolutions = {
+    "public.pt": { action: "rename", target: "vec" },
+    "public.pt.label": { action: "rename", target: "name" },
+    "public.t.label": { action: "rename", target: "name" },
+  };
+  assert.deepEqual(
+    statements(
+      "CREATE TYPE pt AS (x integer, label text); CREATE TABLE t OF pt",
+      "CREATE TYPE vec AS (x integer, name text, y integer); CREATE TABLE t OF vec",
+      renamed,
+    ),
+    [
+      "ALTER TYPE public.pt RENAME TO vec;",
+      "ALTER TYPE public.vec RENAME ATTRIBUTE label TO name CASCADE;",
+      "ALTER TYPE public.vec ADD ATTRIBUTE y INTEGER CASCADE;",
+    ],
+  );
+});
+
+test("a renamed type with a retyped attribute is refused while a column holds it", () => {
+  assert.deepEqual(
+    refusals(
+      "CREATE TYPE pt AS (x integer); CREATE TABLE u (p pt)",
+      "CREATE TYPE vec AS (x bigint); CREATE TABLE u (p vec)",
+      { "public.pt": { action: "rename", target: "vec" } },
+    ).map(({ code }) => code),
+    ["UnsupportedTypeChange"],
+  );
+  assert.match(
+    refusals(
+      "CREATE TYPE pt AS (x integer); CREATE TABLE u (p pt)",
+      "CREATE TYPE vec AS (x bigint); CREATE TABLE u (p vec)",
+      { "public.pt": { action: "rename", target: "vec" } },
+    )[0]!.message,
+    /changes its type of attribute x while column public\.u\.p uses the type/,
+  );
+});
+
+test("a guard answer to a dropped attribute of a renamed type is refused", () => {
+  const [beforeSql, afterSql] = [
+    "CREATE TYPE pt AS (x integer, label text); CREATE TABLE t (p pt)",
+    "CREATE TYPE vec AS (x integer); CREATE TABLE t (p vec)",
+  ];
+  assert.deepEqual(
+    refusals(beforeSql, afterSql, {
+      "public.pt": { action: "rename", target: "vec" },
+      "type_change_loss:public.t.p": { action: "guard" },
+    }).map(({ code }) => code),
+    ["UnsupportedTypeChange"],
   );
 });
 
