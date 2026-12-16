@@ -233,6 +233,24 @@ assertType<
   Equal<ParamsOf<typeof publish>, { authorId: number; content: string; firstComment: string }>
 >();
 
+// Rows of one list need not share their keys: each gives the params of its own.
+const replies = db.mutation({
+  create: "posts",
+  values: {
+    comments: {
+      create: [
+        { message: { param: "first" }, user_id: "../user_id" },
+        { message: { value: "reply" }, parent_id: { param: "replyTo" }, user_id: "../user_id" },
+      ],
+    },
+    content: { value: "thread" },
+    user_id: { param: "authorId" },
+  },
+});
+assertType<
+  Equal<ParamsOf<typeof replies>, { authorId: number; first: string; replyTo: number | null }>
+>();
+
 const ensureUser = db.mutation({
   create: "users",
   onConflict: { on: ["email"], set: "nothing" },

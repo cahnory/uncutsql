@@ -75,6 +75,29 @@ db.query({
 their keys, which also break the orderBy's ties; `offset` and `after` need an orderBy that covers
 every key of the `groupBy`.
 
+## Many-to-many
+
+A link table (`article_tags`, whose key is its two foreign keys) is a table like the others: the
+tags of an article are read through it, the `many` relation that holds its key, then the `one`
+relation of each link:
+
+```ts
+db.query({
+  articles: {
+    from: "articles",
+    where: { in: [{ param: "tag" }, "article_tags/tag/name"] }, // the articles with this tag
+    select: {
+      title: "title",
+      tags: { from: "article_tags/tag", orderBy: [{ asc: "name" }], select: { name: "name" } },
+      tagCount: { count: "article_tags" },
+    },
+  },
+});
+// { articles: { title: string; tags: { name: string }[]; tagCount: number }[] }
+```
+
+To write the links, see [writes](writes.md#many-to-many).
+
 ## Composing definitions
 
 An optional key written `undefined` is absent, so a definition can be composed with conditions

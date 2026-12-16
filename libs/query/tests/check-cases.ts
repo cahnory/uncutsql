@@ -1361,3 +1361,40 @@ export const portableQueryCases: readonly (readonly [
     ],
   ],
 ];
+
+/** Cases on the catalog schema (catalog.ts), for what the first schema does not hold. */
+export const catalogMutationCases: readonly (readonly [
+  unknown,
+  readonly (readonly [string, string])[],
+])[] = [
+  // A link table: connecting its rows would take them from the article they belong to.
+  [
+    {
+      set: { article_tags: { connect: { where: { eq: ["tag_id", 1] } } } },
+      update: "articles",
+      where: { eq: ["id", 1] },
+    },
+    [
+      [
+        "set.article_tags.connect",
+        `✗ 'article_tags' cannot be connected: 'article_id' is in a key of 'article_tags', connecting would take its rows from their row: create them instead (onConflict with set "nothing" keeps those already there)`,
+      ],
+    ],
+  ],
+  [
+    {
+      create: "articles",
+      values: {
+        account_id: 1,
+        article_tags: { connect: { where: { eq: ["tag_id", 1] } } },
+        title: { value: "t" },
+      },
+    },
+    [
+      [
+        "values.article_tags.connect",
+        `✗ 'article_tags' cannot be connected: 'article_id' is in a key of 'article_tags', connecting would take its rows from their row: create them instead (onConflict with set "nothing" keeps those already there)`,
+      ],
+    ],
+  ],
+];

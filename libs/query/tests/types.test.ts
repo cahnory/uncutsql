@@ -9,7 +9,12 @@ import { fileURLToPath } from "node:url";
 
 import ts from "typescript";
 
-import { mutationCases, portableQueryCases, queryCases } from "./check-cases.ts";
+import {
+  catalogMutationCases,
+  mutationCases,
+  portableQueryCases,
+  queryCases,
+} from "./check-cases.ts";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 
@@ -27,6 +32,9 @@ test("the types refuse what the checker refuses, with the same messages", () => 
       ...portableQueryCases.map(
         ([definition, expected]) => ["portable.query", definition, expected] as const,
       ),
+      ...catalogMutationCases.map(
+        ([definition, expected]) => ["catalog.mutation", definition, expected] as const,
+      ),
     ];
     const file = join(directory, "cases.ts");
     const lines = [
@@ -34,6 +42,8 @@ test("the types refuse what the checker refuses, with the same messages", () => 
       `import { schema } from ${JSON.stringify(join(here, "generated/schema.ts"))};`,
       "const db = database(schema);",
       'const portable = database(schema, { targets: ["sqlite", "postgresql"] });',
+      `import { schema as catalogSchema } from ${JSON.stringify(join(here, "generated/catalog.ts"))};`,
+      "const catalog = database(catalogSchema);",
       ...cases.map(([kind, definition]) =>
         kind.includes(".")
           ? `${kind}(${JSON.stringify(definition)});`
@@ -61,7 +71,7 @@ test("the types refuse what the checker refuses, with the same messages", () => 
     const failures: string[] = [];
     cases.forEach(([, definition, expected], index) => {
       // TypeScript prints string literal types with their quotes escaped.
-      const found = (byLine.get(index + 4) ?? []).join("\n").replaceAll('\\"', '"');
+      const found = (byLine.get(index + 6) ?? []).join("\n").replaceAll('\\"', '"');
       for (const [, message] of expected) {
         const text = message.replace(/ \(valid: .*\)$/, "");
         if (!found.includes(text)) {

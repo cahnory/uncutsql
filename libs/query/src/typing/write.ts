@@ -298,9 +298,11 @@ type ValidateRelationWrite<
               R,
               S,
               "connect",
-              One extends true
-                ? never
-                : "✗ connect takes one row to connect to: an update whose where fixes a key, or a create of one row"
+              [KeyedForeignKey<DB, R>] extends [never]
+                ? One extends true
+                  ? never
+                  : "✗ connect takes one row to connect to: an update whose where fixes a key, or a create of one row"
+                : `✗ '${K}' cannot be connected: '${KeyedForeignKey<DB, R> & string}' is in a key of '${R["table"]}', connecting would take its rows from their row: create them instead (onConflict with set "nothing" keeps those already there)`
             >
         : [Ctx, O] extends ["update", "disconnect"]
           ? ValidateLink<
@@ -327,6 +329,18 @@ type NotNullForeignKey<DB extends GraphSchema, R extends Relation> = {
     ? Tables<DB>[R["table"]]["columns"][Remote]["nullable"] extends true
       ? never
       : Remote
+    : never;
+}[number];
+
+/**
+ * The columns of a relation's foreign key, on its rows, that are in a key of its table (a link
+ * table): connecting would move the rows (see keyedConnect in check.ts).
+ */
+type KeyedForeignKey<DB extends GraphSchema, R extends Relation> = {
+  [I in keyof R["on"]]: R["on"][I] extends readonly [string, infer Remote extends string]
+    ? Remote extends Tables<DB>[R["table"]]["keys"][number][number]
+      ? Remote
+      : never
     : never;
 }[number];
 

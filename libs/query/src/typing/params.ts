@@ -234,7 +234,19 @@ type CollectAfter<A extends readonly unknown[], O, S extends Scope> = {
 
 type Columns<DB extends GraphSchema, T extends string> = DB["tables"][T]["columns"];
 
-type CollectRow<DB extends GraphSchema, Row, T extends string, S extends Scope> = {
+/**
+ * The params of a row. Distributed over the rows of a list (`Row[number]`), which may not share
+ * their keys: indexed by the keys of their union, the rows would give only the params of the keys
+ * they all have.
+ */
+type CollectRow<
+  DB extends GraphSchema,
+  Row,
+  T extends string,
+  S extends Scope,
+> = Row extends unknown ? CollectRowOf<DB, Row, T, S> : never;
+
+type CollectRowOf<DB extends GraphSchema, Row, T extends string, S extends Scope> = {
   [K in keyof Row]: K extends StringKey<Columns<DB, T>>
     ? Collect<
         Row[K],
