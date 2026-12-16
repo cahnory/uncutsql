@@ -38,13 +38,13 @@ Ordering runs on every directory read, in the CLI and in the editor, so it must 
 
 ## Milestones
 
-| ID     | Owner                     | Depends on     | Deliverable                                             | Relative effort | Status     |
-| ------ | ------------------------- | -------------- | ------------------------------------------------------- | --------------- | ---------- |
-| SLO-01 | Docs                      | —              | ADR 0062 accepted, call sites checked, speed baseline   | Low             | ✅ Done    |
-| SLO-02 | Core / PostgreSQL         | SLO-01         | Dependencies hook and the sort                          | Medium          | ✅ Done    |
-| SLO-03 | CLI / editor              | SLO-02         | Every schema directory reader loads in dependency order | Medium          | ⏳ Pending |
-| SLO-04 | PostgreSQL / driver / CLI | SLO-02         | `extract`: one part per table, load order               | Medium–high     | ⏳ Pending |
-| SLO-05 | All                       | SLO-03, SLO-04 | Documentation, speed budget, release                    | Low             | ⏳ Pending |
+| ID     | Owner                     | Depends on     | Deliverable                                             | Relative effort | Status         |
+| ------ | ------------------------- | -------------- | ------------------------------------------------------- | --------------- | -------------- |
+| SLO-01 | Docs                      | —              | ADR 0062 accepted, call sites checked, speed baseline   | Low             | ✅ Done        |
+| SLO-02 | Core / PostgreSQL         | SLO-01         | Dependencies hook and the sort                          | Medium          | ✅ Done        |
+| SLO-03 | CLI / editor              | SLO-02         | Every schema directory reader loads in dependency order | Medium          | 🚧 In progress |
+| SLO-04 | PostgreSQL / driver / CLI | SLO-02         | `extract`: one part per table, load order               | Medium–high     | ⏳ Pending     |
+| SLO-05 | All                       | SLO-03, SLO-04 | Documentation, speed budget, release                    | Low             | ⏳ Pending     |
 
 ```mermaid
 flowchart TD
@@ -55,6 +55,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class L1,L2 done
+    class L3 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -91,13 +92,15 @@ Green nodes are done, yellow nodes are in progress. The task that starts a miles
 
 ### SLO-03 — Every schema directory reader loads in dependency order
 
-- [ ] `libs/cli/src/schema-input.ts`: `orderSchemaParts(dialect, parts, paths?)` returns the permutation or fails with an `InputError` whose message is ADR 0062 Decision 4.3's. `readSchemaDocuments` reorders parts and files together, then combines; `combineSchemaParts(dialect, parts, paths?)` orders, then combines. `combineSchemas` is unchanged.
+- [x] `libs/cli/src/schema-input.ts`: `orderSchemaParts(dialect, parts, paths?)` returns the permutation or fails with an `InputError` whose message is ADR 0062 Decision 4.3's. `readSchemaDocuments` reorders parts and files together, then combines; `combineSchemaParts(dialect, parts, paths?)` orders, then combines. `combineSchemas` is unchanged.
 - [ ] `apps/vscode/src/mapping.ts` passes its entries' paths to `installation.combineSchemaParts`. The extension's declared `@uncutsql/cli` range does not change (ADR 0044 Decision 4).
-- [ ] Any other schema directory reader SLO-01 found goes through `readSchemaDocuments` or `combineSchemaParts`.
-- [ ] CLI tests (`libs/cli/tests`), PostgreSQL, with directories whose names sort against their needs: a child `a_child.uncut.sql` with `INHERITS` and with `ALTER TABLE … INHERIT` from `z_parent.uncut.sql`; a partition with `PARTITION OF` and with `ATTACH PARTITION`; `LIKE`; `OF type`; a column of an enum in `types.uncut.sql`; `app/users.uncut.sql` before `schemas.uncut.sql`; a grandchild that sorts before both. Each one loads through `check`, `generate` and `codegen`, and gives the model of the same statements in one file.
-- [ ] CLI tests: a statement that fails in a moved file is reported with that file's path and statement number by `check`; a two-file cycle is refused with `SchemaFileCycle`'s message naming both files, by `check` and `generate`; `format` of a directory prints in load order.
-- [ ] CLI tests: migrations whose files depend on each other against path order are not reordered (the failure is as today); a SQLite directory keeps path order.
+- [x] Any other schema directory reader SLO-01 found goes through `readSchemaDocuments` or `combineSchemaParts`. SLO-01 found none.
+- [x] CLI tests (`libs/cli/tests`), PostgreSQL, with directories whose names sort against their needs: a child `a_child.uncut.sql` with `INHERITS` and with `ALTER TABLE … INHERIT` from `z_parent.uncut.sql`; a partition with `PARTITION OF` and with `ATTACH PARTITION`; `LIKE`; `OF type`; a column of an enum in `types.uncut.sql`; `app/users.uncut.sql` before `schemas.uncut.sql`; a grandchild that sorts before both. Each one loads through `check`, `generate` and `codegen`, and gives the model of the same statements in one file.
+- [x] CLI tests: a statement that fails in a moved file is reported with that file's path and statement number by `check`; a two-file cycle is refused with `SchemaFileCycle`'s message naming both files, by `check` and `generate`; `format` of a directory prints in load order.
+- [x] CLI tests: migrations whose files depend on each other against path order are not reordered (the failure is as today); a SQLite directory keeps path order.
 - [ ] Editor test (the extension host suite, `apps/vscode/tests/run.ts` and `host.cjs`, with a fixture folder under `apps/vscode/tests/fixtures/postgresql`): the mapping status of a project whose child file sorts before its parent is computed, not stale; a cycle keeps the last status.
+
+**Status:** CLI items done: tests in `libs/cli/tests/schema-load-order.test.ts`. The editor item is left.
 
 **Acceptance:** `pnpm verify` passes; the misnamed directories load in every command and in the editor's status; migrations and SQLite are unchanged.
 **Depends on:** SLO-02
