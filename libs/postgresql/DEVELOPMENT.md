@@ -827,6 +827,28 @@ Tests: `tests/extract.test.ts`, and `tests/native/extract.ts` (registered by
 `tests/native.test.ts`), which round-trips every valid fixture. Records:
 [PGA-11-4](../../docs/postgresql-adoption.md#pga-11-4--definitions-and-parts).
 
+## Schema dependencies (ADR 0062 Decision 2, SLO-02-2)
+
+`src/schema-dependencies.ts` is the dialect's `schemaDependencies(document)`: one pass over the
+statements, giving what the document declares and needs for `orderSchemaDocuments`.
+
+- Keys: `relation` and `type` are `tableKey(relationIdentity(schema, name))` (an unqualified name
+  is in `public`, as replay resolves it); `schema` is the folded schema name. A `CREATE INDEX` is
+  in its table's schema. A temporary table, including `CREATE TEMP TABLE … AS`, declares nothing.
+- Labels of a need: `table s.n` (INHERITS, PARTITION OF, the ALTER TABLE subject, `INHERIT`,
+  `ATTACH PARTITION`), `relation s.n` (a `LIKE` source), `index s.n` (`ALTER INDEX … ATTACH
+  PARTITION`), `type s.n`, `schema n`. A non-`public` declaration needs its schema.
+- Type needs use `mapUserTypes` (`model/enums.ts`), the walk `resolveUserTypes` is built on, so
+  both see the same `UserTypeName` nodes. `OF type` and `ALTER TABLE … OF` are not user type
+  names and are read from their fields.
+- A `CREATE TYPE … AS RANGE` also declares the `type` key of its multirange type, because replay
+  finds a range by it (`rangeOfMultirange`); the name comes from `multirangeIdentity`.
+- A need on a key an earlier statement of the same document declares is left out.
+- Invariant 12 of the roadmap: a task that adds or changes a statement that declares or needs one
+  of these key kinds updates `schemaDependencies` in the same task.
+
+Tests: `tests/schema-dependencies.test.ts`.
+
 ## Extension catalog
 
 `src/model/extensions/` holds the closed catalog of
