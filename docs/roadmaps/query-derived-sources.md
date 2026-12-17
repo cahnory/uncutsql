@@ -38,14 +38,14 @@ and are not part of this roadmap.
 
 ## Milestones
 
-| ID     | Owner | Depends on     | Deliverable                                     | Relative effort | Status         |
-| ------ | ----- | -------------- | ----------------------------------------------- | --------------- | -------------- |
-| QDS-01 | Docs  | —              | ADR 0063 accepted                               | Low             | ✅ Done        |
-| QDS-02 | query | QDS-01         | Derived sources in reads, the generalised scope | High            | 🚧 In progress |
-| QDS-03 | query | QDS-02         | Keys and relations of derived rows              | Medium          | ⏳ Todo        |
-| QDS-04 | query | QDS-02         | `INSERT ... SELECT` at the root                 | Medium–high     | ⏳ Todo        |
-| QDS-05 | query | QDS-04         | A create from rows under a relation             | Medium          | ⏳ Todo        |
-| QDS-06 | query | QDS-03, QDS-05 | Many-to-many writes, docs and release           | Low–medium      | ⏳ Todo        |
+| ID     | Owner | Depends on     | Deliverable                                     | Relative effort | Status  |
+| ------ | ----- | -------------- | ----------------------------------------------- | --------------- | ------- |
+| QDS-01 | Docs  | —              | ADR 0063 accepted                               | Low             | ✅ Done |
+| QDS-02 | query | QDS-01         | Derived sources in reads, the generalised scope | High            | ✅ Done |
+| QDS-03 | query | QDS-02         | Keys and relations of derived rows              | Medium          | ⏳ Todo |
+| QDS-04 | query | QDS-02         | `INSERT ... SELECT` at the root                 | Medium–high     | ⏳ Todo |
+| QDS-05 | query | QDS-04         | A create from rows under a relation             | Medium          | ⏳ Todo |
+| QDS-06 | query | QDS-03, QDS-05 | Many-to-many writes, docs and release           | Low–medium      | ⏳ Todo |
 
 ```mermaid
 flowchart TD
@@ -57,8 +57,7 @@ flowchart TD
     Q5 --> Q6
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class Q1 done
-    class Q2 active
+    class Q1,Q2 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in
@@ -105,11 +104,12 @@ Accepted on 2026-12-17 after the
 - [x] Compiler: a source is a derived table whose columns are its field aliases, with its own
       `where`, grouping, `orderBy`, `limit` and `offset`; nested and correlated sources.
       Runtime scenarios cover nested, correlated and grouped sources on both engines. [Compilation](../../libs/query/DEVELOPMENT.md#compilation).
-- [ ] Types: result types, validation and its messages, and params (the walk of
+- [x] Types: result types, validation and its messages, and params (the walk of
       `typing/params.ts` collects a source's params like a node's, without nesting per level).
-- [ ] Tests: parity cases for each refusal; result and param types in `types.check.ts` (the
+- [x] Tests: parity cases for each refusal; result and param types in `types.check.ts` (the
       aggregate of aggregates of ADR 0063 Decision 1, a correlated source, a source of a source, a
       source in an aggregate); runs on both databases; a `derived` case in `type-cost.test.ts`.
+      All budgets hold; `derived` costs 15,550 instantiations. [Types and checker](../../libs/query/DEVELOPMENT.md#types-and-checker-one-set-of-rules-two-places).
 
 Planner decisions (2026-12-17), in `libs/query/DEVELOPMENT.md`: a root node over a source keeps `onMissing`, and its `GraphMissingError` names the innermost source's table (Results); a node whose `from` is a source only starts a path (Left out of v1).
 

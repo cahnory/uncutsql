@@ -6,7 +6,6 @@ import { catalogSql } from "./catalog.ts";
 import {
   catalogMutationCases,
   mutationCases,
-  pendingQueryCases,
   portableQueryCases,
   queryCases,
 } from "./check-cases.ts";
@@ -18,16 +17,6 @@ const issuesOf = (issues: readonly { location: readonly (number | string)[]; mes
 
 test("the checker refuses wrong queries with the messages of the types", () => {
   for (const [definition, expected] of queryCases) {
-    assert.deepEqual(
-      issuesOf(checkQuery(schema, definition).issues),
-      expected,
-      JSON.stringify(definition),
-    );
-  }
-});
-
-test("the checker refuses invalid derived sources", () => {
-  for (const [definition, expected] of pendingQueryCases) {
     assert.deepEqual(
       issuesOf(checkQuery(schema, definition).issues),
       expected,

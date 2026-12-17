@@ -309,6 +309,14 @@ Decisions that keep the types fast and correct:
 - The runtime derived-source change raised library instantiations from 40,309 to 40,501.
   Case costs stayed at aliases 46,051, create 4,147, feed 11,951, grouped 6,851, nested 51,864
   and update 5,426.
+- **A derived row's scope comes from its source** (`DerivedRows`): its columns are the source's
+  select fields, typed in the source's own scope (`..` reads the row around the node) and kept
+  as `Value`s with their scalars and TypeScript types; its keys and relations are empty and its
+  table is `null`. A field that gives a set is not a `Value` column and is refused. The params
+  walk queues a source as one more node (`SourceWork`), so a source of a source adds a step,
+  not a nested instantiation. The `derived` case (Decision 1's aggregate of aggregates and a
+  correlated source) costs 15,550 instantiations. With derived sources typed: library 40,667,
+  aliases 43,196, create 4,166, feed 12,390, grouped 7,027, nested 52,568, update 5,470.
 - **Resolution carries no alias trail.** TypeScript caches an instantiation by its arguments; a
   trail argument made every reference to an alias retype its whole definition (~1100
   instantiations per reference in the sketch, ~90 now). The trail lives in a syntactic cycle walk

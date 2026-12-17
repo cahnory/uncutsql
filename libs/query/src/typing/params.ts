@@ -1,7 +1,7 @@
 // Params: each `{ param }` gets its type from the position it is written in (a column, the other
 // operand of a comparison, an arithmetic or logical operand). The same param in several positions
 // must have one scalar; it may be NULL only if every position takes NULL.
-import type { GraphSchema } from "../schema.ts";
+import type { GraphColumn, GraphSchema } from "../schema.ts";
 import type {
   AliasId,
   ColumnTs,
@@ -12,12 +12,14 @@ import type {
   OrderExprAt,
   Position,
   QueryScope,
+  ReadNode,
   RelatedScope,
   Rows,
   RowScope,
   Scalar,
   ScalarOfColumn,
   Scope,
+  SourceId,
   StringKey,
   TsOf,
   TypeOf,
@@ -66,7 +68,7 @@ type Collect<X, S extends Scope, P> = X extends { param: infer N }
   ? Entry<N, P>
   : X extends string | number | boolean | null | { value: unknown }
     ? never
-    : X extends { from: string }
+    : X extends ReadNode
       ? CollectNode<X, S, `${S["id"]}/~inline`>
       : X extends
             | { count: infer A }
@@ -151,18 +153,13 @@ type CollectWalk<W, Acc> = [W] extends [never]
 type StepOf<W> =
   W extends FieldsWork<infer Sel, infer S, infer O extends boolean>
     ? FieldsStep<Sel, S, O>
-    : W extends NodeWork<
-          infer X extends { from: string },
-          infer S,
-          infer Id,
-          infer O extends boolean
-        >
+    : W extends NodeWork<infer X extends ReadNode, infer S, infer Id, infer O extends boolean>
       ? NodeStep<X, S, Id, O>
       : never;
 
 /** The fields of a select: the params of its expressions, its nodes left for the next step. */
 type FieldsStep<Sel, S extends Scope, O extends boolean> = {
-  [F in keyof Sel]: Sel[F] extends { from: string }
+  [F in keyof Sel]: Sel[F] extends ReadNode
     ? { entries: never; next: NodeWork<Sel[F], S, AliasId<S, F & string>, O> }
     : { entries: MarkOptional<Collect<Sel[F], S, never>, O>; next: never };
 }[keyof Sel] extends infer T extends Step
@@ -170,16 +167,26 @@ type FieldsStep<Sel, S extends Scope, O extends boolean> = {
   : never;
 
 /** A node: the params of its own clauses and of its select's expressions, its nodes left. */
-type NodeStep<X extends { from: string }, S extends Scope, Id extends string, O extends boolean> =
-  Defined<X> extends infer D extends { from: string }
+type NodeStep<X extends ReadNode, S extends Scope, Id extends string, O extends boolean> =
+  Defined<X> extends infer D extends ReadNode
     ? NodeScope<D, S, Id> extends Rows<infer Inner extends Scope, boolean, boolean>
       ? D extends { select: infer Sel }
         ? FieldsStep<Sel, Inner, Or<O, OptionalKey<X, "select">>> extends infer F extends Step
-          ? { entries: MarkOptional<NodeEntries<X, D, Inner>, O> | F["entries"]; next: F["next"] }
+          ? {
+              entries: MarkOptional<NodeEntries<X, D, Inner>, O> | F["entries"];
+              next: F["next"] | SourceWork<D, S, Id, O>;
+            }
           : never
-        : { entries: MarkOptional<NodeEntries<X, D, Inner>, O>; next: never }
+        : { entries: MarkOptional<NodeEntries<X, D, Inner>, O>; next: SourceWork<D, S, Id, O> }
       : never
     : never;
+
+type SourceWork<
+  D extends ReadNode,
+  S extends Scope,
+  Id extends string,
+  O extends boolean,
+> = D["from"] extends ReadNode ? NodeWork<D["from"], S, SourceId<D, Id>, O> : never;
 
 /** `true` when the key `K` of `X` may be `undefined`. */
 type OptionalKey<X, K extends string> = X extends { [P in K]: infer V }
@@ -198,6 +205,13 @@ type NodeEntries<X, D, Inner extends Scope> =
       "where",
       D extends { where: infer W } ? Collect<W, RowsScope<Inner>, Boolean> : never
     >
+  | Optional<
+      X,
+      "orderBy",
+      D extends { orderBy: infer Order extends readonly unknown[] }
+        ? { [I in keyof Order]: Collect<OrderExprAt<Order, I>, Inner, never> }[number]
+        : never
+    >
   | Optional<X, "having", D extends { having: infer H } ? Collect<H, Inner, Boolean> : never>
   | Optional<
       X,
@@ -210,7 +224,7 @@ type NodeEntries<X, D, Inner extends Scope> =
   | Optional<X, "offset", D extends { offset: { param: infer N } } ? Entry<N, Count> : never>;
 
 /** The params of a node read inline (an operand of count or exists, a field of a node). */
-type CollectNode<X extends { from: string }, S extends Scope, Id extends string> = CollectWalk<
+type CollectNode<X extends ReadNode, S extends Scope, Id extends string> = CollectWalk<
   NodeWork<X, S, Id, false>,
   never
 >;
@@ -232,7 +246,7 @@ type CollectAfter<A extends readonly unknown[], O, S extends Scope> = {
     : never;
 }[number];
 
-type CollectColumn<X, S extends Scope, K extends keyof S["columns"]> = Collect<
+type CollectColumn<X, S extends Scope<GraphColumn>, K extends keyof S["columns"]> = Collect<
   X,
   S,
   {
@@ -247,9 +261,11 @@ type CollectColumn<X, S extends Scope, K extends keyof S["columns"]> = Collect<
  * their keys: indexed by the keys of their union, the rows would give only the params of the keys
  * they all have.
  */
-type CollectRow<Row, S extends Scope> = Row extends unknown ? CollectRowOf<Row, S> : never;
+type CollectRow<Row, S extends Scope<GraphColumn>> = Row extends unknown
+  ? CollectRowOf<Row, S>
+  : never;
 
-type CollectRowOf<Row, S extends Scope> = {
+type CollectRowOf<Row, S extends Scope<GraphColumn>> = {
   [K in keyof Row]: K extends StringKey<S["columns"]>
     ? CollectColumn<Row[K], S, K>
     : K extends StringKey<S["relations"]>
@@ -285,7 +301,7 @@ type CollectRowOf<Row, S extends Scope> = {
 }[keyof Row];
 
 /** The rows created through a relation: a list or one row. */
-type CollectNested<Rows, S extends Scope> = Rows extends readonly unknown[]
+type CollectNested<Rows, S extends Scope<GraphColumn>> = Rows extends readonly unknown[]
   ? CollectRow<Rows[number], S>
   : Rows extends object
     ? CollectRow<Rows, S>
@@ -299,7 +315,7 @@ type CollectConflict<DB extends GraphSchema, C, T extends string> =
       : never)
   | (C extends { where: infer W } ? Collect<W, ConflictScope<DB, T>, Boolean> : never);
 
-type CollectSet<Set, S extends Scope> = {
+type CollectSet<Set, S extends Scope<GraphColumn>> = {
   [K in keyof Set]: K extends StringKey<S["columns"]> ? CollectColumn<Set[K], S, K> : never;
 }[keyof Set];
 

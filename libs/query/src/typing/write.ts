@@ -16,10 +16,10 @@ import type {
   Operator,
   OrAbsent,
   OrderColumns,
+  Scope as ReadScope,
   RelatedScope,
   RowScope,
   ScalarOfColumn,
-  Scope,
   SelectResult,
   StringKey,
   TypeName,
@@ -34,6 +34,7 @@ import type {
 type Tables<DB extends GraphSchema> = DB["tables"];
 type Table = GraphSchema["tables"][string];
 type Column = Table["columns"][string];
+type Scope = ReadScope<Column>;
 type Relation = Table["relations"][string];
 
 type TableNames<DB extends GraphSchema> = StringKey<Tables<DB>>;

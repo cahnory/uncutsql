@@ -569,9 +569,6 @@ export const queryCases: readonly (readonly [unknown, readonly (readonly [string
       ["f.after.0", "✗ an after item is a literal or a param: the sort key of the last row read"],
     ],
   ],
-];
-
-export const pendingQueryCases: typeof queryCases = [
   [
     { r: { from: { from: "posts", select: { messages: "comments/message" } } } },
     [

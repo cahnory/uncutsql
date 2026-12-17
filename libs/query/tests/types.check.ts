@@ -65,6 +65,79 @@ assertType<
 >();
 assertType<Equal<ParamsOf<typeof feed>, { minLikes: number }>>();
 
+const means = db.query({
+  byUser: {
+    from: {
+      from: "comments",
+      groupBy: ["user_id", "post_id"],
+      having: { gte: [{ count: "." }, { param: "minComments" }] },
+      select: { comments: { count: "." }, user: "user_id" },
+    },
+    groupBy: ["user"],
+    orderBy: [{ asc: "user" }],
+    select: { mean: { avg: "comments" }, user: "user" },
+  },
+});
+assertType<Equal<ResultOf<typeof means>, { byUser: { mean: number | null; user: number }[] }>>();
+assertType<Equal<ParamsOf<typeof means>, { minComments: number }>>();
+
+const correlated = db.query({
+  posts: {
+    from: "posts",
+    orderBy: [{ asc: "id" }],
+    select: {
+      latest: {
+        from: {
+          from: "/comments",
+          limit: { param: "take" },
+          orderBy: [{ desc: "id" }],
+          select: { author: "author/nickname", id: "id" },
+          where: { eq: ["post_id", "../id"] },
+        },
+        orderBy: [{ asc: "id" }],
+        select: { author: "author" },
+      },
+    },
+  },
+});
+assertType<
+  Equal<ResultOf<typeof correlated>, { posts: { latest: { author: string | null }[] }[] }>
+>();
+assertType<Equal<ParamsOf<typeof correlated>, { take: number }>>();
+
+const projected = db.query({
+  rows: {
+    from: {
+      from: {
+        after: [{ param: "cursor" }],
+        from: "comments",
+        orderBy: [{ asc: "id" }],
+        select: { id: "id", message: { concat: ["message", { param: "suffix" }] } },
+      },
+      orderBy: [{ asc: { add: ["id", { param: "shift" }] } }],
+      select: { body: "message", id: "id" },
+    },
+    orderBy: [{ asc: "id" }],
+    select: { body: "body" },
+  },
+});
+assertType<Equal<ResultOf<typeof projected>, { rows: { body: string }[] }>>();
+assertType<Equal<ParamsOf<typeof projected>, { cursor: number; shift: number; suffix: string }>>();
+
+const countSource = db.query({
+  n: {
+    count: {
+      from: {
+        from: "posts",
+        select: { id: "id" },
+        where: { gt: ["likes", { param: "minLikes" }] },
+      },
+    },
+  },
+});
+assertType<Equal<ResultOf<typeof countSource>, { n: number }>>();
+assertType<Equal<ParamsOf<typeof countSource>, { minLikes: number }>>();
+
 // Order, pages, and values read from the root.
 const page = db.query({
   hasPosts: { gt: [{ count: "posts" }, 0] },
@@ -125,6 +198,21 @@ assertType<
   >
 >();
 assertType<Equal<ParamsOf<typeof post>, { id: PostId }>>();
+const projectedPost = profiled.query({
+  posts: {
+    from: {
+      from: "posts",
+      offset: { param: "skip" },
+      orderBy: [{ asc: "id" }],
+      select: { author: "user_id", post: "id" },
+    },
+    select: { author: "author" },
+    where: { eq: ["post", { param: "post" }] },
+  },
+});
+assertType<Equal<ResultOf<typeof projectedPost>, { posts: { author: UserId }[] }>>();
+assertType<Equal<ParamsOf<typeof projectedPost>, { post: PostId; skip: number }>>();
+
 const bump = profiled.mutation({
   set: { likes: { param: "likes" } },
   update: "posts",

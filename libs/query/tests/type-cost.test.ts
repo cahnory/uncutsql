@@ -57,6 +57,36 @@ const definitions = {
     },
     select: { id: "id", slug: "slug" },
   });`,
+  derived: `db.query({
+  byUser: {
+    from: {
+      from: "comments",
+      groupBy: ["user_id", "post_id"],
+      having: { gte: [{ count: "." }, { param: "minComments" }] },
+      select: { comments: { count: "." }, user: "user_id" },
+    },
+    groupBy: ["user"],
+    orderBy: [{ asc: "user" }],
+    select: { mean: { avg: "comments" }, user: "user" },
+  },
+  posts: {
+    from: "posts",
+    orderBy: [{ asc: "id" }],
+    select: {
+      latest: {
+        from: {
+          from: "/comments",
+          limit: { param: "take" },
+          orderBy: [{ desc: "id" }],
+          select: { author: "author/nickname", id: "id" },
+          where: { eq: ["post_id", "../id"] },
+        },
+        orderBy: [{ asc: "id" }],
+        select: { author: "author" },
+      },
+    },
+  },
+  });`,
   // The README's first query: nodes, a relation, an alias, params, a root aggregate.
   feed: `db.query({
     postList: {
@@ -98,8 +128,9 @@ const definitions = {
 } as const;
 
 const budgets: Readonly<Record<keyof typeof definitions | "library", number>> = {
-  aliases: 56_000,
+  aliases: 54_000,
   create: 4_800,
+  derived: 19_500,
   feed: 14_000,
   grouped: 8_000,
   library: 150_000,
