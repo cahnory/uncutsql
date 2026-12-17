@@ -20,6 +20,7 @@ import type {
   AllColumns,
   AlterCollation,
   AlterDomain,
+  AlterEventTrigger,
   AlterExtensionUpdate,
   AlterFunctionStatement,
   AlterIndexStatement,
@@ -51,6 +52,7 @@ import type {
   CreateCompositeType,
   CreateDomain,
   CreateEnumType,
+  CreateEventTrigger,
   CreateExtension,
   CreateFunction,
   CreateIndex,
@@ -71,6 +73,7 @@ import type {
   DerivedTable,
   DropCollation,
   DropDomain,
+  DropEventTrigger,
   DropExtension,
   DropFunction,
   DropIndex,
@@ -153,6 +156,7 @@ assertType<
     | AlterView
     | AlterTable
     | AlterTableMoveAll
+    | AlterEventTrigger
     | AlterTrigger
     | AlterTypeAddValue
     | AlterTypeAttributes
@@ -183,6 +187,7 @@ assertType<
     | CreateSchema
     | CreateSequence
     | CreateTable
+    | CreateEventTrigger
     | CreateTrigger
     | CreateView
     | DeclareExternalExtension
@@ -190,6 +195,7 @@ assertType<
     | DeclareExternalTable
     | DeclareExternalType
     | AlterExtensionUpdate
+    | DropEventTrigger
     | DropExtension
     | DropFunction
     | DropIndex

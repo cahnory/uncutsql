@@ -4591,6 +4591,28 @@ Aggregates are `functions` entries, so phase 8c of `migration/lower.ts` handles 
 
 **Breaking changes.** `FunctionSignature` gains `aggregate`; the `CreateFunction` operation may hold a `CreateAggregate`; `aggregateSignatureOf` is exported by `model/aggregates.ts`. Lowering no longer refuses aggregates.
 
+## Event triggers (ADR 0061 Decision 10.3, PGO-08-3)
+
+`CREATE EVENT TRIGGER name ON event [WHEN tag IN ('…', …)] EXECUTE { FUNCTION | PROCEDURE } f()`, `ALTER EVENT TRIGGER name { DISABLE | ENABLE [REPLICA | ALWAYS] | OWNER TO role | RENAME TO new }` and `DROP EVENT TRIGGER [IF EXISTS] name [CASCADE | RESTRICT]` (`codecs/event-trigger.ts`, tags `CreateEventTrigger`, `AlterEventTrigger{State,Owner,Rename}`, `DropEventTrigger`). The grammar reads any filter variable and any event name; replay refuses what PostgreSQL refuses. The command tag is `CREATE | ALTER | DROP EVENT TRIGGER`, so `BEGIN ATOMIC` refuses them as utility commands.
+
+**Model** (`model/event-triggers.ts`; core `eventTriggers`, `{ name, definition }`, sorted by name). `event`; `tags`, as `pg_event_trigger.evttags` stores them (upper-cased, in written order, repeats kept; absent without `WHEN`); `function: { schema, name }` (the overload without parameters; a rename or a move of the function follows); `enabled`: `disabled`, `replica` or `always`, absent for the default `ENABLE` (`origin`); `postgresql:owner` (absent for `CURRENT_USER` and the like, Decision 2.3). Names are unique per database.
+
+**Checks** (PostgreSQL 18.7, native test `tests/native/event-triggers.ts`), in the order of `CreateEventTrigger`, the first one reported, all `IncompatibleChange` but the last two:
+
+- 42601 `unrecognized event name "x"` (the event folds like an identifier: `DDL_COMMAND_END` is fine, quoted it is not), 42601 `unrecognized filter variable "x"`, 42601 `filter variable "tag" specified more than once`;
+- `login` with a tag filter: 0A000 `tag filtering is not supported for login event triggers`; the tags of the other events are checked one by one, in written order, ignoring case: 42601 `filter value "x" not recognized for filter variable "tag"` for an unknown tag, 0A000 `event triggers are not supported for X` for a tag without `event_trigger_ok`, and for `table_rewrite` every tag but `ALTER MATERIALIZED VIEW`, `ALTER TABLE` and `ALTER TYPE` (the message names the tag as written);
+- `DuplicateEventTrigger` (42710 `event trigger "x" already exists`, also for a `RENAME` to the trigger's own name), then the function: `UndeclaredFunction` (42883) when no function of that name without parameters is declared, `IncompatibleChange` (42P17 `function f must return type event_trigger`) for another result. `UndeclaredEventTrigger` (42704) for `ALTER` and for `DROP` without `IF EXISTS`; `IF EXISTS` on a missing one has no effect.
+
+The tags are `model/event-trigger-tags.ts`: `eventTriggerTags` (`event_trigger_ok`, 124 tags), `unsupportedEventTriggerTags` and `tableRewriteTags`. They were generated from the embedded server (every uppercase phrase of the `postgres` binary offered to `CREATE EVENT TRIGGER … WHEN TAG IN (…)`), and the native test asserts every entry against it; a new PostgreSQL version needs the generation again.
+
+**Function dependency.** `functionDependents` gains the kind `event trigger`: `DROP FUNCTION` is `DependentObject` (`event trigger a depends on function …`) without `CASCADE`, and `CASCADE` (also `DROP SCHEMA … CASCADE` and the type changes that drop functions) drops the event trigger. `ALTER FUNCTION … RENAME TO | SET SCHEMA` rewrites `function` (`followCallers`).
+
+**Write-back.** `fromDatabaseSchema` writes `CREATE EVENT TRIGGER` for each, by name, after everything else (an event trigger fires on the statements after it), each followed by `ALTER EVENT TRIGGER … DISABLE | ENABLE REPLICA | ENABLE ALWAYS` and `OWNER TO` when set. `canonicalDatabaseSchema` keeps them without the owner. `extract` puts an event trigger in the part of its function. The editor lists it as a `trigger` symbol with the detail `event trigger`. `generate` and `diff` are PGO-08-4 (lowering still reports `UnsupportedEventTrigger`).
+
+**Known limits.** (1) Event triggers fire nothing in replay (Decision 10.4): a structural statement may fire one whose function writes tables or refuses the statement, which the model does not see; they are database-wide, often installed outside the schema, and modelling them would make every structural statement "may write anything". (2) `ALTER EVENT TRIGGER … OWNER TO` takes a role the replay cannot check; PostgreSQL requires a superuser, 42501 otherwise. (3) `DECLARE EXTERNAL EVENT TRIGGER` stays unsupported. (4) A function provided by an extension is not tracked as a dependency.
+
+**Breaking changes.** `rejectedCreateForms` is gone (`CREATE EVENT TRIGGER` parses); `PostgresqlStatementMembers` gains `ALTER_EVENT`, `DROP_EVENT` and `EVENT`, and `Statement` the event trigger statements; `fromDatabaseSchema` no longer refuses `eventTriggers`; `FunctionDependentKind` gains `event trigger`, `FunctionDependent` gains `eventTrigger`; `Structure` gains `eventTriggers`; `resolveTriggerFunction` takes the result it wants.
+
 ## Ordering speed budget (schema load order roadmap, ADR 0062)
 
 Baseline of the [schema load order roadmap](../../docs/roadmaps/schema-load-order.md), from

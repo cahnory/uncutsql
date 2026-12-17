@@ -35,6 +35,7 @@ export const declaredNames = (statements: readonly Statement[]) => {
   const extensions = new Set<string>();
   const namespaces = new Set<string>();
   const triggers = new Set<string>();
+  const eventTriggers = new Set<string>();
   const add = (schema: string | undefined, name: string) => {
     qualified.add(`${schema ?? defaultNamespace}.${name}`);
   };
@@ -161,12 +162,20 @@ export const declaredNames = (statements: readonly Statement[]) => {
         triggers.add(statement.to);
         break;
       }
+      case "CreateEventTrigger": {
+        eventTriggers.add(statement.name);
+        break;
+      }
+      case "AlterEventTriggerRename": {
+        eventTriggers.add(statement.to);
+        break;
+      }
       default: {
         break;
       }
     }
   }
-  return { extensions, namespaces, qualified, relations, triggers };
+  return { eventTriggers, extensions, namespaces, qualified, relations, triggers };
 };
 
 const escaped = (text: string) => text.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -189,6 +198,14 @@ const external = (statements: readonly Statement[]) => {
     if (code === "UndeclaredExtension") {
       // A requirement of a declared extension names the one that is missing.
       return statement._tag === "CreateExtension" || !names.extensions.has(table.name);
+    }
+    if (code === "UndeclaredEventTrigger") {
+      // The event trigger may be declared by another document.
+      return (
+        "name" in statement &&
+        typeof statement.name === "string" &&
+        !names.eventTriggers.has(statement.name)
+      );
     }
     if (code === "UndeclaredTrigger") {
       // The trigger may be declared by another document.

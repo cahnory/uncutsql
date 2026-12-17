@@ -411,6 +411,57 @@ const dropTrigger = {
     "DROP TRIGGER ON t",
   ],
 };
+const alterEventTrigger = {
+  accepted: [
+    "ALTER EVENT TRIGGER x DISABLE",
+    "alter event trigger x enable",
+    "ALTER EVENT TRIGGER x ENABLE REPLICA",
+    "ALTER EVENT TRIGGER x ENABLE ALWAYS",
+    "ALTER EVENT TRIGGER x OWNER TO u",
+    "ALTER EVENT TRIGGER x OWNER TO CURRENT_USER",
+    `ALTER EVENT TRIGGER "X" RENAME TO "Y"`,
+  ],
+  rejected: [
+    "ALTER EVENT TRIGGER x",
+    "ALTER EVENT TRIGGER x ENABLE REPLICA ALWAYS",
+    "ALTER EVENT TRIGGER x RENAME y",
+    "ALTER EVENT TRIGGER x OWNER TO",
+    "ALTER EVENT TRIGGER IF EXISTS x DISABLE",
+    "ALTER EVENT TRIGGER s.x DISABLE",
+  ],
+};
+const dropEventTrigger = {
+  accepted: [
+    "DROP EVENT TRIGGER x",
+    "drop event trigger if exists x cascade",
+    "DROP EVENT TRIGGER x RESTRICT",
+  ],
+  rejected: [
+    "DROP EVENT TRIGGER",
+    "DROP EVENT TRIGGER x CASCADE RESTRICT",
+    "DROP EVENT TRIGGER x, y",
+    "DROP EVENT TRIGGER s.x",
+    "DROP TRIGGER x",
+  ],
+};
+const createEventTrigger = {
+  accepted: [
+    "CREATE EVENT TRIGGER t ON ddl_command_start EXECUTE FUNCTION f()",
+    "create event trigger t on login execute procedure s.f()",
+    "CREATE EVENT TRIGGER t ON ddl_command_end WHEN TAG IN ('CREATE TABLE', 'DROP TABLE') EXECUTE FUNCTION f()",
+    "CREATE EVENT TRIGGER t ON sql_drop WHEN tag IN ('x') AND other IN ('a') EXECUTE FUNCTION f()",
+  ],
+  rejected: [
+    "CREATE EVENT TRIGGER t ON ddl_command_start",
+    "CREATE EVENT TRIGGER t ON ddl_command_start EXECUTE FUNCTION f(1)",
+    "CREATE EVENT TRIGGER t ON ddl_command_start EXECUTE FUNCTION f",
+    "CREATE EVENT TRIGGER t ON ddl_command_start WHEN TAG IN () EXECUTE FUNCTION f()",
+    "CREATE EVENT TRIGGER t ON ddl_command_start WHEN TAG IN (x) EXECUTE FUNCTION f()",
+    "CREATE EVENT TRIGGER t ON ddl_command_start WHEN TAG IN ('x') AND EXECUTE FUNCTION f()",
+    "CREATE EVENT TRIGGER t EXECUTE FUNCTION f()",
+    "CREATE OR REPLACE EVENT TRIGGER t ON login EXECUTE FUNCTION f()",
+  ],
+};
 const alterTrigger = {
   accepted: [
     "ALTER TRIGGER x ON t RENAME TO y",
@@ -677,6 +728,7 @@ const alterRoutine = (word: string) => ({
 const postgresqlCorpus: RuleCorpus = {
   alterCollation,
   alterDomain,
+  alterEventTrigger,
   alterExtension,
   alterMaterializedView,
   alterSchema,
@@ -933,6 +985,7 @@ const postgresqlCorpus: RuleCorpus = {
   },
   createCollation,
   createDomain,
+  createEventTrigger,
   createExtension: {
     accepted: [
       "CREATE EXTENSION citext",
@@ -1160,6 +1213,7 @@ const postgresqlCorpus: RuleCorpus = {
   deleteStatement,
   dropCollation,
   dropDomain,
+  dropEventTrigger,
   dropExtension,
   dropFunction,
   dropIndex,
@@ -1289,6 +1343,7 @@ const postgresqlCorpus: RuleCorpus = {
   },
   "statements.ALTER_COLLATION.codec": alterCollation,
   "statements.ALTER_DOMAIN.codec": alterDomain,
+  "statements.ALTER_EVENT.codec": alterEventTrigger,
   "statements.ALTER_EXTENSION.codec": alterExtension,
   "statements.ALTER_FUNCTION.codec": alterRoutine("FUNCTION"),
   "statements.ALTER_INDEX.codec": {
@@ -1357,6 +1412,7 @@ const postgresqlCorpus: RuleCorpus = {
   },
   "statements.DROP_COLLATION.codec": dropCollation,
   "statements.DROP_DOMAIN.codec": dropDomain,
+  "statements.DROP_EVENT.codec": dropEventTrigger,
   "statements.DROP_EXTENSION.codec": dropExtension,
   "statements.DROP_FUNCTION.codec": dropFunction,
   "statements.DROP_INDEX.codec": dropIndex,
@@ -1368,6 +1424,7 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.DROP_TRIGGER.codec": dropTrigger,
   "statements.DROP_TYPE.codec": dropType,
   "statements.DROP_VIEW.codec": dropView,
+  "statements.EVENT.codec": createEventTrigger,
   "statements.EXTENSION.codec": {
     accepted: ["CREATE EXTENSION citext"],
     rejected: ["CREATE TABLE t ()", "CREATE EXTENSION citext CASCADE"],

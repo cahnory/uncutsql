@@ -17,6 +17,7 @@ import type {
   DatabaseColumn,
   DatabaseDomain,
   DatabaseEnum,
+  DatabaseEventTrigger,
   DatabaseExtension,
   DatabaseExternals,
   DatabaseFunction,
@@ -122,6 +123,11 @@ import type {
   DropView,
 } from "./codecs/drop-objects.ts";
 import type { DropTable } from "./codecs/drop-table.ts";
+import type {
+  AlterEventTrigger,
+  CreateEventTrigger,
+  DropEventTrigger,
+} from "./codecs/event-trigger.ts";
 import type { Expression } from "./codecs/expression/types.ts";
 import type { Merge } from "./codecs/merge.ts";
 import { resultCount } from "./codecs/query/result-count.ts";
@@ -303,6 +309,12 @@ import {
   spellingProblems,
 } from "./model/enums.ts";
 import type { EnumProblem, EnumScope } from "./model/enums.ts";
+import {
+  eventTriggerModel,
+  eventTriggerStatements,
+  withEventTriggerOwner,
+  withEventTriggerState,
+} from "./model/event-triggers.ts";
 import { excludeAsIndex, excludeProblems } from "./model/exclusions.ts";
 import { dropExtension, updateExtension } from "./model/extension-changes.ts";
 import {
@@ -1671,6 +1683,12 @@ const statementIdentity = (statement: Statement): TableIdentity => {
   switch (statement._tag) {
     case "CommentOn":
       return commentIdentity(statement);
+    case "AlterEventTriggerOwner":
+    case "AlterEventTriggerRename":
+    case "AlterEventTriggerState":
+    case "CreateEventTrigger":
+    case "DropEventTrigger":
+      return { name: statement.name };
     case "AlterTable":
     case "AlterTriggerDependsOn":
     case "AlterTriggerRename":
@@ -2028,6 +2046,7 @@ interface ReplayCopy {
   readonly documentTables: readonly DatabaseTable[];
   readonly domains: ReadonlyMap<string, DatabaseDomain>;
   readonly enums: ReadonlyMap<string, DatabaseEnum>;
+  readonly eventTriggers: ReadonlyMap<string, DatabaseEventTrigger>;
   readonly extensions: readonly DatabaseExtension[];
   readonly externalEnums: readonly DatabaseEnum[];
   readonly externalExtensions: readonly DatabaseExtension[];
@@ -7205,6 +7224,66 @@ const replayWalk = (
       triggers.set(identity, trigger);
       addTriggerClones(structure, plan.clones);
     };
+    // Event triggers, by name (ADR 0061 Decision 10.3). They fire nothing in replay (Decision 10.4).
+    const eventTriggers = new Map<string, DatabaseEventTrigger>(from?.eventTriggers);
+    const createEventTrigger = (statement: CreateEventTrigger) => {
+      const made = eventTriggerModel(statement, callScope, eventTriggers.has(statement.name));
+      if ("refusal" in made) {
+        report({ name: statement.name }, made.refusal.code, made.refusal.message);
+        return;
+      }
+      eventTriggers.set(statement.name, made.trigger);
+    };
+    const alterEventTrigger = (statement: AlterEventTrigger) => {
+      const identity = { name: statement.name };
+      const verb =
+        statement._tag === "AlterEventTriggerRename"
+          ? `ALTER EVENT TRIGGER ${statement.name} RENAME TO ${statement.to}`
+          : `ALTER EVENT TRIGGER ${statement.name}`;
+      const found = eventTriggers.get(statement.name);
+      if (found === undefined) {
+        report(
+          identity,
+          "UndeclaredEventTrigger",
+          `${verb}: event trigger ${JSON.stringify(statement.name)} does not exist, or no earlier CREATE EVENT TRIGGER declares it`,
+        );
+        return;
+      }
+      switch (statement._tag) {
+        case "AlterEventTriggerState":
+          eventTriggers.set(statement.name, withEventTriggerState(found, statement.mode));
+          return;
+        case "AlterEventTriggerOwner":
+          eventTriggers.set(
+            statement.name,
+            withEventTriggerOwner(found, isOwnerWord(statement.role) ? undefined : statement.role),
+          );
+          return;
+        case "AlterEventTriggerRename":
+          // Renaming to its own name is a duplicate too (PostgreSQL 18.7, checked natively).
+          if (eventTriggers.has(statement.to)) {
+            report(
+              identity,
+              "DuplicateEventTrigger",
+              `${verb}: event trigger ${JSON.stringify(statement.to)} already exists`,
+            );
+            return;
+          }
+          eventTriggers.delete(statement.name);
+          eventTriggers.set(statement.to, { ...found, name: statement.to });
+          return;
+      }
+    };
+    const dropEventTrigger = (statement: DropEventTrigger) => {
+      if (eventTriggers.delete(statement.name) || statement.ifExists === true) {
+        return;
+      }
+      report(
+        { name: statement.name },
+        "UndeclaredEventTrigger",
+        `DROP EVENT TRIGGER ${statement.name}: event trigger ${JSON.stringify(statement.name)} does not exist, or no earlier CREATE EVENT TRIGGER declares it`,
+      );
+    };
     /** A constraint trigger also records a constraint of its name (ADR 0027 Decision 2, P6). */
     const checkConstraintTriggers = () => {
       for (const trigger of triggers.values()) {
@@ -8477,6 +8556,9 @@ const replayWalk = (
           }
         : {}),
       ...(triggers.size ? { triggers: [...triggers.values()] } : {}),
+      ...(eventTriggers.size
+        ? { eventTriggers: [...eventTriggers.values()].sort(byEventTrigger) }
+        : {}),
       ...(extensions.length ? { extensions } : {}),
       ...(externalEnums.length ||
       externalTables.length ||
@@ -8704,6 +8786,7 @@ const replayWalk = (
       declaredExternalTables: externalTables,
       domains,
       enums,
+      eventTriggers,
       externalEnums: documentEnums,
       externalTables: documentTables,
       functions,
@@ -9077,6 +9160,17 @@ const replayWalk = (
         case "CreateTrigger":
           createTrigger(statement);
           break;
+        case "CreateEventTrigger":
+          createEventTrigger(statement);
+          break;
+        case "AlterEventTriggerOwner":
+        case "AlterEventTriggerRename":
+        case "AlterEventTriggerState":
+          alterEventTrigger(statement);
+          break;
+        case "DropEventTrigger":
+          dropEventTrigger(statement);
+          break;
         case "CreateView":
           createView(statement);
           break;
@@ -9162,6 +9256,7 @@ const replayWalk = (
       documentTables,
       domains,
       enums,
+      eventTriggers,
       extensions,
       externalEnums,
       externalExtensions,
@@ -9416,6 +9511,9 @@ const bySequence = (left: DatabaseSequence, right: DatabaseSequence): number =>
 const byFunction = (left: DatabaseFunction, right: DatabaseFunction): number =>
   compareCodePoints(functionKey(left), functionKey(right));
 
+const byEventTrigger = (left: DatabaseEventTrigger, right: DatabaseEventTrigger): number =>
+  compareCodePoints(left.name, right.name);
+
 const byTrigger = (left: DatabaseTrigger, right: DatabaseTrigger): number =>
   compareCodePoints(triggerKey(left), triggerKey(right));
 
@@ -9532,6 +9630,11 @@ const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => 
       [...model.tables].sort(byTable).map(comparable),
       [...restored.tables].sort(byTable).map(comparable),
     ) &&
+    // Event triggers are written by name.
+    schemaValueEqual(
+      [...(model.eventTriggers ?? [])].sort(byEventTrigger) as unknown as SchemaValue,
+      [...(restored.eventTriggers ?? [])].sort(byEventTrigger) as unknown as SchemaValue,
+    ) &&
     // Triggers are written by target and name.
     schemaValueEqual(
       [...(model.triggers ?? [])].sort(byTrigger) as unknown as SchemaValue,
@@ -9567,16 +9670,12 @@ export const fromDatabaseSchema = (
     if (!Array.isArray(model.namespaces)) {
       return yield* refuse("A PostgreSQL database model declares its namespaces");
     }
-    // Until PGO-08-3 and PGO-08-4 write them: never dropped silently.
-    if (model.eventTriggers?.length) {
-      return yield* refuse(
-        model.eventTriggers
-          .map(
-            (item) =>
-              `Event trigger ${item.name} cannot be written: PostgreSQL event triggers are not supported yet`,
-          )
-          .join("; "),
-      );
+    if (model.eventTriggers !== undefined && !Array.isArray(model.eventTriggers)) {
+      return yield* refuse("Database model contains malformed event triggers");
+    }
+    const eventTriggerWritten = eventTriggerStatements(model.eventTriggers ?? []);
+    if ("error" in eventTriggerWritten) {
+      return yield* refuse(eventTriggerWritten.error);
     }
     if (model.sequences !== undefined && !Array.isArray(model.sequences)) {
       return yield* refuse("Database model contains malformed sequences");
@@ -9929,6 +10028,8 @@ export const fromDatabaseSchema = (
       }),
       ...triggerDependencies(model),
       ...triggerStates,
+      // Event triggers come last, after every function: they fire on the statements after them.
+      ...eventTriggerWritten.statements,
     ];
     const diagnostics = validateDatabase(model, "after");
     if (diagnostics.length) {

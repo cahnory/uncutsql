@@ -2,6 +2,7 @@ import { Result } from "effect";
 
 import { functionKey } from "@uncutsql/core";
 import type {
+  DatabaseEventTrigger,
   DatabaseFunction,
   DatabaseSchema,
   DatabaseTable,
@@ -184,11 +185,13 @@ const returnsOf = (fn: DatabaseFunction): Record_ => {
   return isRecord(returns) ? returns : {};
 };
 
-const isTrigger = (fn: DatabaseFunction): boolean => {
+const returnsType = (fn: DatabaseFunction, name: string): boolean => {
   const type = returnsOf(fn)["type"];
   // A `kind` marks an enum of that name.
-  return isRecord(type) && type["kind"] === undefined && type["name"] === "trigger";
+  return isRecord(type) && type["kind"] === undefined && type["name"] === name;
 };
+
+const isTrigger = (fn: DatabaseFunction): boolean => returnsType(fn, "trigger");
 
 /** Whether a declared function returns a set. */
 export const returnsSet = (fn: DatabaseFunction): boolean => {
@@ -239,6 +242,8 @@ export const functionResultColumns =
 interface Candidate {
   /** Declared by `CREATE AGGREGATE`, or provided by an extension. */
   readonly aggregate?: boolean;
+  /** Returns `event_trigger`. */
+  readonly eventTrigger: boolean;
   readonly immutable: boolean;
   readonly label: string;
   readonly setReturning: boolean;
@@ -247,6 +252,7 @@ interface Candidate {
 
 const declaredCandidate = (fn: DatabaseFunction): Candidate => ({
   aggregate: isAggregate(fn),
+  eventTrigger: returnsType(fn, "event_trigger"),
   immutable: isImmutable(fn),
   label: label(fn),
   setReturning: returnsSet(fn),
@@ -257,6 +263,7 @@ const extensionCandidate =
   (schema: string) =>
   (fn: ExtensionFunction): Candidate => ({
     aggregate: fn.aggregate === true,
+    eventTrigger: fn.result === "event_trigger",
     immutable: fn.volatility === "immutable",
     label: `${schema}.${fn.name}(${fn.arguments.join(", ")})`,
     setReturning: fn.result.startsWith("SETOF ") || fn.result.startsWith("TABLE("),
@@ -510,12 +517,14 @@ export interface ResolvedTriggerFunction {
 /**
  * Resolves `EXECUTE FUNCTION [schema.]name` as a call without input arguments, with the rules of
  * `resolveCalls`. As PostgreSQL does, only a function without input parameters is a candidate:
- * argument defaults do not count. `place` names the trigger.
+ * argument defaults do not count. `place` names the trigger. With `returns` `event_trigger`, the
+ * function of an event trigger (ADR 0061 Decision 10.3): a wrong result is `IncompatibleChange`.
  */
 export const resolveTriggerFunction = (
   written: { readonly name: string; readonly schema?: string },
   place: string,
   scope: CallScope,
+  returns: "event_trigger" | "trigger" = "trigger",
 ): ResolvedTriggerFunction => {
   const { name } = written;
   const builtin = builtinFunctionNames().has(name);
@@ -529,14 +538,17 @@ export const resolveTriggerFunction = (
     code,
     message: `Function ${text} executed by ${place}: ${reason}`,
   });
-  const wrongType = problem("InvalidTriggerFunction", `function ${name} must return type trigger`);
+  const wrongType =
+    returns === "trigger"
+      ? problem("InvalidTriggerFunction", `function ${name} must return type trigger`)
+      : problem("IncompatibleChange", `function ${name} must return type event_trigger`);
   const catalogFunction = (): ResolvedTriggerFunction => {
-    if (builtinTriggerFunctions.has(name)) {
+    if (returns === "trigger" && builtinTriggerFunctions.has(name)) {
       return resolved("pg_catalog");
     }
     return resolved(
       "pg_catalog",
-      internalTriggerFunctions.has(name)
+      returns === "trigger" && internalTriggerFunctions.has(name)
         ? problem("InvalidTriggerFunction", `${name} is internal to PostgreSQL`)
         : wrongType,
     );
@@ -571,7 +583,9 @@ export const resolveTriggerFunction = (
   useExtensions(schema, name, accepted, scope.extensions);
   const found = [...declared.map(declaredCandidate), ...accepted.map(extensionCandidate(schema))];
   if (found.length) {
-    return found.every((item) => item.trigger) ? resolved(schema) : resolved(schema, wrongType);
+    return found.every((item) => (returns === "trigger" ? item.trigger : item.eventTrigger))
+      ? resolved(schema)
+      : resolved(schema, wrongType);
   }
   const total = scope.declared.get(callName(schema, name)) ?? 0;
   const overloads = [
@@ -624,6 +638,18 @@ export const qualifyBuiltinCalls = <T>(node: T, declaredInPublic: ReadonlySet<st
 
 // Dependencies.
 
+/** The function an event trigger runs, as the model records it. */
+export const eventTriggerFunction = (
+  trigger: DatabaseEventTrigger,
+): { readonly name: string; readonly schema: string } | undefined => {
+  const executed = isRecord(trigger.definition) ? trigger.definition["function"] : undefined;
+  return isRecord(executed) &&
+    typeof executed["name"] === "string" &&
+    typeof executed["schema"] === "string"
+    ? { name: executed["name"], schema: executed["schema"] }
+    : undefined;
+};
+
 /** What holds a reference to a function. */
 export type FunctionDependentKind =
   | "aggregate support"
@@ -631,6 +657,7 @@ export type FunctionDependentKind =
   | "column default"
   | "domain constraint"
   | "domain default"
+  | "event trigger"
   | "function argument default"
   | "function body"
   | "function support"
@@ -648,6 +675,8 @@ export interface FunctionDependent {
   readonly column?: string;
   /** The name of a CHECK constraint, when it has one; of a domain constraint. */
   readonly constraint?: string;
+  /** The name of an event trigger, which `identity` names too. */
+  readonly eventTrigger?: string;
   /** The key of the function whose argument default or body calls, for a function dependent. */
   readonly function?: string;
   /** The table, view, domain or function that holds the reference; the target of a trigger. */
@@ -788,6 +817,22 @@ export const functionDependents = (
     addKeys(
       new Set([...run.map(functionKey), ...calledFunctionKeys(definition["when"], functions)]),
       { identity: trigger.target, kind: "trigger", trigger: trigger.name },
+    );
+  }
+  for (const item of model.eventTriggers ?? []) {
+    // The executed function is the overload without input parameters.
+    const executed = eventTriggerFunction(item);
+    addKeys(
+      functions
+        .filter(
+          (fn) =>
+            executed !== undefined &&
+            fn.identity.schema === executed.schema &&
+            fn.name === executed.name &&
+            fn.signature.length === 0,
+        )
+        .map(functionKey),
+      { eventTrigger: item.name, identity: { name: item.name }, kind: "event trigger" },
     );
   }
   for (const fn of functions) {

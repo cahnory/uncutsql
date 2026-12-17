@@ -1140,8 +1140,3 @@ export const createFunctionRule = ({
     }),
   );
 };
-
-/** The `CREATE` forms next to FUNCTION that are rejected by name. */
-export const rejectedCreateForms: Readonly<Record<string, string>> = Object.freeze({
-  event: "CREATE EVENT TRIGGER",
-});

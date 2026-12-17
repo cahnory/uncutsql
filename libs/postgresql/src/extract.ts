@@ -902,6 +902,14 @@ const assignment = (
     lateFunctions.has(key(name, schemaName))
       ? category("9-late-functions")
       : category("5-functions");
+  // An event trigger is written with the function it runs, after it (ADR 0061 Decision 10.3).
+  const eventTriggers = new Map(
+    statements.flatMap((item) =>
+      item._tag === "CreateEventTrigger"
+        ? [[item.name, functionCategory(item.function.name, item.function.schema)] as const]
+        : [],
+    ),
+  );
   return (statement) => {
     switch (statement._tag) {
       case "AlterSchemaOwner":
@@ -984,6 +992,12 @@ const assignment = (
       case "CreateAggregate":
       case "CreateFunction":
         return functionCategory(statement.name, statement.schema);
+      case "AlterEventTriggerOwner":
+      case "AlterEventTriggerRename":
+      case "AlterEventTriggerState":
+      case "CreateEventTrigger":
+      case "DropEventTrigger":
+        return eventTriggers.get(statement.name) ?? category("5-functions");
       case "CreateTable":
         return table(statement.name, statement.schema);
       case "CreateIndex":

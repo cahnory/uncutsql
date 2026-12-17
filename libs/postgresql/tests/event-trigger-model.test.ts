@@ -1,4 +1,5 @@
-// ADR 0061 Decision 2.1: until PGO-08-3 and PGO-08-4, PostgreSQL refuses event triggers by name.
+// ADR 0061 Decision 2.1: `fromDatabaseSchema` writes event triggers (PGO-08-3); until PGO-08-4,
+// lowering refuses their changes by name.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
@@ -17,10 +18,13 @@ const empty: DatabaseSchema = { namespaces: model.namespaces!, tables: [] };
 const refusal =
   "Event trigger audit cannot be written: PostgreSQL event triggers are not supported yet";
 
-test("fromDatabaseSchema refuses event triggers by name", () => {
+test("fromDatabaseSchema refuses an event trigger that has no function by name", () => {
   const result = Effect.runSync(Effect.result(fromDatabaseSchema(model)));
   assert.ok(Result.isFailure(result));
-  assert.equal((result.failure as Error).message, refusal);
+  assert.equal(
+    (result.failure as Error).message,
+    "Event trigger audit has a definition PostgreSQL does not represent",
+  );
 });
 
 test("lowering refuses event trigger changes by name", () => {

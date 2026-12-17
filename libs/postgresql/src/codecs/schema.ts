@@ -24,7 +24,6 @@ import type {
 import type { AlterDomain, CreateDomain, DropDomain } from "./create-domain.ts";
 import type { AlterExtensionUpdate, CreateExtension } from "./create-extension.ts";
 import type { CreateFunction } from "./create-function.ts";
-import { rejectedCreateForms } from "./create-function.ts";
 import type { CreateIndex } from "./create-index.ts";
 import type { CreateSchema } from "./create-schema.ts";
 import type { CreateSequence } from "./create-sequence.ts";
@@ -52,6 +51,7 @@ import type {
   DropView,
 } from "./drop-objects.ts";
 import type { DropTable } from "./drop-table.ts";
+import type { AlterEventTrigger, CreateEventTrigger, DropEventTrigger } from "./event-trigger.ts";
 import type { Merge } from "./merge.ts";
 import type { WithClause } from "./query/types.ts";
 import type { RefreshMaterializedView } from "./refresh-materialized-view.ts";
@@ -100,6 +100,7 @@ export type Statement =
   | AlterSequence
   | AlterTable
   | AlterTableMoveAll
+  | AlterEventTrigger
   | AlterTrigger
   | AlterType
   | AlterView
@@ -120,12 +121,14 @@ export type Statement =
   | CreateTable
   | CreateTableAs
   | CreateTemporaryTable
+  | CreateEventTrigger
   | CreateTrigger
   | CreateView
   | DeclareExternalExtension
   | DeclareExternalFunction
   | DeclareExternalTable
   | DeclareExternalType
+  | DropEventTrigger
   | DropExtension
   | DropFunction
   | DropIndex
@@ -165,6 +168,8 @@ export interface PostgresqlStatementMembers {
   readonly ALTER_COLLATION: StatementMember<AlterCollation>;
   /** Under `ALTER_DOMAIN`, the key of the statements read after `ALTER DOMAIN`. */
   readonly ALTER_DOMAIN: StatementMember<AlterDomain>;
+  /** Under `ALTER_EVENT`, the key of the statements read after `ALTER EVENT`. */
+  readonly ALTER_EVENT: StatementMember<AlterEventTrigger>;
   /** Under `ALTER_EXTENSION`, the key of the statements read after `ALTER EXTENSION`. */
   readonly ALTER_EXTENSION: StatementMember<AlterExtensionUpdate>;
   /** Under `ALTER_FUNCTION`, the key of the statements read after `ALTER FUNCTION`. */
@@ -209,6 +214,8 @@ export interface PostgresqlStatementMembers {
   readonly DROP_COLLATION: StatementMember<DropCollation>;
   /** Under `DROP_DOMAIN`, the key of the statements read after `DROP DOMAIN`. */
   readonly DROP_DOMAIN: StatementMember<DropDomain>;
+  /** Under `DROP_EVENT`, the key of the statements read after `DROP EVENT`. */
+  readonly DROP_EVENT: StatementMember<DropEventTrigger>;
   /** Under `DROP_EXTENSION`, the key of the statements read after `DROP EXTENSION`. */
   readonly DROP_EXTENSION: StatementMember<DropExtension>;
   /** Under `DROP_FUNCTION`, the key of the statements read after `DROP FUNCTION`. */
@@ -230,6 +237,7 @@ export interface PostgresqlStatementMembers {
   readonly DROP_TYPE: StatementMember<DropType>;
   /** Under `DROP_VIEW`, the key of the statements read after `DROP [MATERIALIZED] VIEW`. */
   readonly DROP_VIEW: StatementMember<DropView>;
+  readonly EVENT: StatementMember<CreateEventTrigger>;
   readonly EXTENSION: StatementMember<CreateExtension>;
   readonly FUNCTION: StatementMember<CreateFunction>;
   readonly INDEX: StatementMember<CreateIndex>;
@@ -402,6 +410,7 @@ const alterFunctionMember = (
 export const postgresqlStatementMembers = (codecs: {
   readonly alterCollation: Codec<AlterCollation>;
   readonly alterDomain: Codec<AlterDomain>;
+  readonly alterEventTrigger: Codec<AlterEventTrigger>;
   readonly alterExtension: Codec<AlterExtensionUpdate>;
   readonly alterFunction: Codec<AlterFunctionStatement>;
   readonly alterIndex: Codec<AlterIndexStatement>;
@@ -419,6 +428,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly createAggregate: Codec<CreateAggregate>;
   readonly createCollation: Codec<CreateCollationStatement>;
   readonly createDomain: Codec<CreateDomain>;
+  readonly createEventTrigger: Codec<CreateEventTrigger>;
   readonly createExtension: Codec<CreateExtension>;
   readonly createFunction: Codec<CreateFunction>;
   readonly createIndex: Codec<CreateIndex>;
@@ -437,6 +447,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly deleteStatement: Codec<Delete>;
   readonly dropCollation: Codec<DropCollation>;
   readonly dropDomain: Codec<DropDomain>;
+  readonly dropEventTrigger: Codec<DropEventTrigger>;
   readonly dropExtension: Codec<DropExtension>;
   readonly dropFunction: Codec<DropFunction>;
   readonly dropIndex: Codec<DropIndex>;
@@ -488,6 +499,15 @@ export const postgresqlStatementMembers = (codecs: {
       AlterDomainSetNotNull: true,
       AlterDomainSetSchema: true,
       AlterDomainValidateConstraint: true,
+    },
+  },
+  ALTER_EVENT: {
+    codec: codecs.alterEventTrigger,
+    modifiers: [],
+    tags: {
+      AlterEventTriggerOwner: true,
+      AlterEventTriggerRename: true,
+      AlterEventTriggerState: true,
     },
   },
   ALTER_EXTENSION: {
@@ -589,6 +609,7 @@ export const postgresqlStatementMembers = (codecs: {
   DROP_AGGREGATE: { codec: codecs.dropFunction, modifiers: [], tags: { DropFunction: true } },
   DROP_COLLATION: { codec: codecs.dropCollation, modifiers: [], tags: { DropCollation: true } },
   DROP_DOMAIN: { codec: codecs.dropDomain, modifiers: [], tags: { DropDomain: true } },
+  DROP_EVENT: { codec: codecs.dropEventTrigger, modifiers: [], tags: { DropEventTrigger: true } },
   DROP_EXTENSION: { codec: codecs.dropExtension, modifiers: [], tags: { DropExtension: true } },
   DROP_FUNCTION: { codec: codecs.dropFunction, modifiers: [], tags: { DropFunction: true } },
   DROP_INDEX: { codec: codecs.dropIndex, modifiers: [], tags: { DropIndex: true } },
@@ -600,6 +621,7 @@ export const postgresqlStatementMembers = (codecs: {
   DROP_TRIGGER: { codec: codecs.dropTrigger, modifiers: [], tags: { DropTrigger: true } },
   DROP_TYPE: { codec: codecs.dropType, modifiers: [], tags: { DropType: true } },
   DROP_VIEW: { codec: codecs.dropView, modifiers: ["materialized"], tags: { DropView: true } },
+  EVENT: { codec: codecs.createEventTrigger, modifiers: [], tags: { CreateEventTrigger: true } },
   EXTENSION: { codec: codecs.createExtension, modifiers: [], tags: { CreateExtension: true } },
   FUNCTION: {
     codec: codecs.createFunction,
@@ -859,15 +881,6 @@ export const statementRule = (members: PostgresqlStatementMembers): Codec<Statem
         }
         const key = found?.word.toUpperCase();
         const member = key === undefined || !Object.hasOwn(record, key) ? undefined : record[key];
-        const rejectedForm =
-          found === undefined || !Object.hasOwn(rejectedCreateForms, found.word)
-            ? undefined
-            : rejectedCreateForms[found.word];
-        if (member === undefined && rejectedForm !== undefined) {
-          return yield* Effect.fail(
-            parseError(next, `supported syntax (${rejectedForm} is not supported yet)`, true),
-          );
-        }
         if (member === undefined) {
           return yield* Effect.fail(parseError(next, expected, true));
         }

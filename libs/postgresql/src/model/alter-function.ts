@@ -12,7 +12,7 @@ import { isOwnerWord } from "../codecs/alter-table.ts";
 import { aggregateSupports } from "./aggregates.ts";
 import { moveComments, setIndexes, slot } from "./alterations.ts";
 import type { Refusal } from "./alterations.ts";
-import { callReaches, returnsSet } from "./function-calls.ts";
+import { callReaches, eventTriggerFunction, returnsSet } from "./function-calls.ts";
 import { resolveSetting, settingEntry } from "./function-settings.ts";
 import {
   callableFunctions,
@@ -230,6 +230,28 @@ const followCallers = (
       return next === trigger.definition ? trigger : { ...trigger, definition: next };
     },
   );
+  if (state.eventTriggers !== undefined) {
+    // An event trigger runs the overload without input parameters.
+    store(
+      state.eventTriggers,
+      (trigger) => `event trigger ${trigger.name}`,
+      (trigger) => {
+        const executed = eventTriggerFunction(trigger);
+        return executed !== undefined &&
+          executed.name === from.name &&
+          executed.schema === from.identity.schema &&
+          from.signature.length === 0
+          ? {
+              ...trigger,
+              definition: {
+                ...(trigger.definition as Properties),
+                function: { name: to.name, schema: to.identity.schema! },
+              },
+            }
+          : trigger;
+      },
+    );
+  }
   store(
     state.functions,
     (item) => `function ${named(item.identity)}`,

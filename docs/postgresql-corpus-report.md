@@ -36,11 +36,10 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | 2    | `model: UndeclaredType`           | 2       | 14          |
 | 3    | `model: AlterTableTargetNotTable` | 1       | 21          |
 | 4    | `CREATE POLICY`                   | 1       | 12          |
-| 5    | `CREATE EVENT TRIGGER`            | 1       | 6           |
-| 6    | `model: AmbiguousFunctionCall`    | 1       | 5           |
-| 7    | `CREATE OPERATOR`                 | 1       | 1           |
-| 8    | `CREATE PUBLICATION`              | 1       | 1           |
-| 9    | `model: UnknownExtension`         | 1       | 1           |
+| 5    | `model: AmbiguousFunctionCall`    | 1       | 5           |
+| 6    | `CREATE OPERATOR`                 | 1       | 1           |
+| 7    | `CREATE PUBLICATION`              | 1       | 1           |
+| 8    | `model: UnknownExtension`         | 1       | 1           |
 
 ## Blocking forms: Overall
 
@@ -54,15 +53,14 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | 4    | `model: AlterTableTargetNotTable` | 1       | 21          |
 | 5    | `model: UndeclaredOperatorClass`  | 1       | 14          |
 | 6    | `CREATE POLICY`                   | 1       | 12          |
-| 7    | `CREATE EVENT TRIGGER`            | 1       | 6           |
-| 8    | `model: AmbiguousFunctionCall`    | 1       | 5           |
-| 9    | `model: UndeclaredIndex`          | 1       | 2           |
-| 10   | `CREATE OPERATOR`                 | 1       | 1           |
-| 11   | `CREATE PUBLICATION`              | 1       | 1           |
-| 12   | `model: NameTooLong`              | 1       | 1           |
-| 13   | `model: UnboundSequenceReference` | 1       | 1           |
-| 14   | `model: UndeclaredTable`          | 1       | 1           |
-| 15   | `model: UnknownExtension`         | 1       | 1           |
+| 7    | `model: AmbiguousFunctionCall`    | 1       | 5           |
+| 8    | `model: UndeclaredIndex`          | 1       | 2           |
+| 9    | `CREATE OPERATOR`                 | 1       | 1           |
+| 10   | `CREATE PUBLICATION`              | 1       | 1           |
+| 11   | `model: NameTooLong`              | 1       | 1           |
+| 12   | `model: UnboundSequenceReference` | 1       | 1           |
+| 13   | `model: UndeclaredTable`          | 1       | 1           |
+| 14   | `model: UnknownExtension`         | 1       | 1           |
 
 ## Environment forms
 
@@ -90,7 +88,7 @@ Session and ownership forms (`SET`, `set_config`, `OWNER TO`, `GRANT`, `REVOKE`,
 | hoppscotch          | ddl     | prisma      | MIT          | 15          | 125        | 0        | yes      | valid on 18.7                                                                                      | round-trips on 18.7                                           |
 | nextjs-saas-starter | ddl     | drizzle     | MIT          | 16          | 11         | 6        | no       | valid on 18.7                                                                                      | round-trips on 18.7                                           |
 | pagila              | pg_dump | other       | PostgreSQL   | 12.11       | 388        | 13       | no       | unverified on 18.7: extension "vector" not available on the server                                 | not checked                                                   |
-| supabase-postgres   | pg_dump | other       | PostgreSQL   | 17.12       | 80         | 21       | no       | unverified on 18.7: extension "supabase_vault" not available on the server                         | not checked                                                   |
+| supabase-postgres   | pg_dump | other       | PostgreSQL   | 17.12       | 80         | 15       | no       | unverified on 18.7: extension "supabase_vault" not available on the server                         | not checked                                                   |
 | temporal            | ddl     | application | MIT          | 12          | 43         | 0        | yes      | valid on 18.7                                                                                      | round-trips on 18.7                                           |
 | temporal-visibility | ddl     | application | MIT          | 12          | 79         | 1        | no       | valid on 18.7                                                                                      | omissions on 18.7: 1 unsupported, 76 dependent                |
 | umami               | ddl     | prisma      | MIT          | 15          | 216        | 0        | yes      | valid on 18.7                                                                                      | omissions on 18.7: 5 unsupported                              |

@@ -289,10 +289,6 @@ test("excluded forms are rejected by name as not supported yet", () => {
     [sql(`) RETURNS int LANGUAGE sql AS 'x' RETURN 1`), /duplicate function body specified/],
     ["CREATE PROCEDURE p() BEGIN ATOMIC CALL q(); END", /CALL statement/],
     [
-      "CREATE EVENT TRIGGER t ON ddl_command_start EXECUTE FUNCTION f()",
-      /CREATE EVENT TRIGGER is not supported yet/,
-    ],
-    [
       "ALTER LANGUAGE l RENAME TO b",
       /AGGREGATE, .*FUNCTION, INDEX, MATERIALIZED, PROCEDURE, ROUTINE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW/,
     ],

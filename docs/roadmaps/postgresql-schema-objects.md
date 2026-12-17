@@ -255,8 +255,10 @@ Decided 2026-12-17 (planner): materialized view properties, column properties an
       Done: `TRIGGER` is 15/15 covered and modelled. Dropping the `FROM` table drops the trigger without `CASCADE` (checked natively); details in `libs/postgresql/DEVELOPMENT.md` "Triggers".
 - [x] Core: the `eventTriggers` list; `diff` compares it.
       Done: `DatabaseSchema.eventTriggers`, `EventTrigger*` changes and procedures, `DuplicateEventTrigger`; other dialects and, until PGO-08-3/08-4, PostgreSQL refuse them (`libs/core/DEVELOPMENT.md` "Event triggers").
-- [ ] `CREATE EVENT TRIGGER` with every event, `WHEN TAG IN (…)`, `EXECUTE FUNCTION | PROCEDURE`; `ALTER EVENT TRIGGER` (`ENABLE [REPLICA | ALWAYS]`, `DISABLE`, `OWNER TO`, `RENAME TO`); `DROP EVENT TRIGGER` with options (Decision 10.3). The `event_trigger` result is checked.
-- [ ] Data flow: event triggers fire nothing in replay, recorded in `libs/postgresql/DEVELOPMENT.md` as a known limit (Decision 10.4).
+- [x] `CREATE EVENT TRIGGER` with every event, `WHEN TAG IN (…)`, `EXECUTE FUNCTION | PROCEDURE`; `ALTER EVENT TRIGGER` (`ENABLE [REPLICA | ALWAYS]`, `DISABLE`, `OWNER TO`, `RENAME TO`); `DROP EVENT TRIGGER` with options (Decision 10.3). The `event_trigger` result is checked.
+      Done: `EVENT TRIGGER` is 7/7 covered and modelled except `OWNER TO` (its setup needs `CREATE ROLE`); tags checked against PostgreSQL 18.7's list, the function is a dependency, `fromDatabaseSchema` writes them; details in `libs/postgresql/DEVELOPMENT.md` "Event triggers".
+- [x] Data flow: event triggers fire nothing in replay, recorded in `libs/postgresql/DEVELOPMENT.md` as a known limit (Decision 10.4).
+      Done: recorded under "Event triggers" > Known limits.
 - [ ] `diff` and `generate`: event triggers after their functions, state with `ALTER EVENT TRIGGER`. Migration fixtures applied natively.
 
 **Acceptance:** the coverage report shows `TRIGGER` and `EVENT TRIGGER` covered, and modelled except `ALTER EVENT TRIGGER … OWNER TO` (roles).

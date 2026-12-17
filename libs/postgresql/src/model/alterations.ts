@@ -6,6 +6,7 @@ import type {
   DatabaseColumn,
   DatabaseDomain,
   DatabaseEnum,
+  DatabaseEventTrigger,
   DatabaseFunction,
   DatabaseIndex,
   DatabaseSequence,
@@ -140,6 +141,8 @@ export interface Structure {
   /** The domains, where the statement reads them (`TypeStructure`). */
   readonly domains?: ReadonlyMap<string, DatabaseDomain>;
   readonly enums: ReadonlyMap<string, DatabaseEnum>;
+  /** The event triggers, by name (ADR 0061 Decision 10.3). */
+  readonly eventTriggers?: Map<string, DatabaseEventTrigger>;
   /** Every external table of the document (ADR 0024 Decision 3). */
   readonly externalTables: readonly DatabaseTable[];
   readonly functions: Map<string, DatabaseFunction>;
@@ -1373,6 +1376,8 @@ export const identityNameProblem = (
 const dependentLabel = (dependent: FunctionDependent): string => {
   const of = label(dependent.identity);
   switch (dependent.kind) {
+    case "event trigger":
+      return `event trigger ${dependent.eventTrigger}`;
     case "trigger":
       return `trigger ${dependent.trigger} on ${of}`;
     case "column default":
@@ -1451,6 +1456,9 @@ const removeCaller = (
     case "materialized view":
       removeViews(state, [key]);
       return undefined;
+    case "event trigger":
+      state.eventTriggers?.delete(caller.eventTrigger!);
+      return undefined;
     case "trigger":
       state.triggers.delete(JSON.stringify([key, caller.trigger]));
       moveComments(state, (kind, owner, name) =>
@@ -1502,6 +1510,7 @@ export const dropFunctions = (
   }
   const dependents = functionDependents({
     domains: [...(state.domains?.values() ?? [])],
+    eventTriggers: [...(state.eventTriggers?.values() ?? [])],
     functions: [...state.functions.values()],
     namespaces: [],
     tables: [...state.relations].map(([key, table]) => ({

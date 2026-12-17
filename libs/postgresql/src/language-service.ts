@@ -1308,6 +1308,20 @@ const walk = (
       }
       continue;
     }
+    if (outer.kind === "CreateEventTrigger") {
+      // An event trigger is in the outline; its function is not resolved here (ADR 0061 Decision 10.3).
+      const node = outer.children.find((child) => child.kind === outer.kind) ?? outer;
+      const name = identifiers(node)[0]!;
+      symbols.push({
+        children: [],
+        detail: "event trigger",
+        kind: "trigger",
+        name: nameOf(name),
+        range: span(outer),
+        selection: span(name),
+      });
+      continue;
+    }
     if (other(outer, statementValue, position)) {
       continue;
     }

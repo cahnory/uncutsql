@@ -313,6 +313,15 @@ export type {
 } from "./codecs/create-domain.ts";
 export type { AlterSchema, AlterSchemaOwner, AlterSchemaRename } from "./codecs/alter-schema.ts";
 export type {
+  AlterEventTrigger,
+  AlterEventTriggerOwner,
+  AlterEventTriggerRename,
+  AlterEventTriggerState,
+  CreateEventTrigger,
+  DropEventTrigger,
+  EventTriggerFilter,
+} from "./codecs/event-trigger.ts";
+export type {
   AlterTrigger,
   AlterTriggerDependsOn,
   AlterTriggerRename,

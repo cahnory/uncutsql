@@ -108,6 +108,16 @@ import type {
 } from "./codecs/drop-objects.ts";
 import { dropTableRule } from "./codecs/drop-table.ts";
 import type { DropTable } from "./codecs/drop-table.ts";
+import {
+  alterEventTriggerRule,
+  createEventTriggerRule,
+  dropEventTriggerRule,
+} from "./codecs/event-trigger.ts";
+import type {
+  AlterEventTrigger,
+  CreateEventTrigger,
+  DropEventTrigger,
+} from "./codecs/event-trigger.ts";
 import { expressionFamily } from "./codecs/expression/expression-family.ts";
 import type { ExpressionFamily } from "./codecs/expression/expression-family.ts";
 import {
@@ -164,6 +174,8 @@ export interface PostgresqlGrammar {
   readonly alterCollation: Codec<AlterCollation>;
   /** `ALTER DOMAIN [schema.]name` with one action. */
   readonly alterDomain: Codec<AlterDomain>;
+  /** `ALTER EVENT TRIGGER name` with `DISABLE`, `ENABLE`, `OWNER TO` or `RENAME TO`. */
+  readonly alterEventTrigger: Codec<AlterEventTrigger>;
   readonly alterExtension: Codec<AlterExtensionUpdate>;
   /** `ALTER MATERIALIZED VIEW`: its actions, `DEPENDS ON EXTENSION` and `ALL IN TABLESPACE`. */
   readonly alterMaterializedView: Codec<AlterMaterializedViewStatement>;
@@ -199,6 +211,8 @@ export interface PostgresqlGrammar {
   readonly createCollation: Codec<CreateCollationStatement>;
   /** `CREATE DOMAIN [schema.]name [AS] type [COLLATE c] [DEFAULT e] [constraint …]`. */
   readonly createDomain: Codec<CreateDomain>;
+  /** `CREATE EVENT TRIGGER name ON event [WHEN …] EXECUTE FUNCTION f()`. */
+  readonly createEventTrigger: Codec<CreateEventTrigger>;
   /** `CREATE EXTENSION [IF NOT EXISTS] name [WITH] [SCHEMA schema] [VERSION version]`. */
   readonly createExtension: Codec<CreateExtension>;
   readonly createFunction: Codec<CreateFunction>;
@@ -244,6 +258,8 @@ export interface PostgresqlGrammar {
   readonly dropCollation: Codec<DropCollation>;
   /** `DROP DOMAIN [IF EXISTS] name [, …] [CASCADE | RESTRICT]`. */
   readonly dropDomain: Codec<DropDomain>;
+  /** `DROP EVENT TRIGGER [IF EXISTS] name [CASCADE | RESTRICT]`. */
+  readonly dropEventTrigger: Codec<DropEventTrigger>;
   /** `DROP EXTENSION name`. */
   readonly dropExtension: Codec<DropExtension>;
   /** `DROP FUNCTION [schema.]name(types) [, …] RESTRICT`. */
@@ -507,6 +523,9 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const dropTable = dropTableRule(names);
   const dropIndex = dropIndexRule(names);
   const dropTrigger = dropTriggerRule(names);
+  const alterEventTrigger = alterEventTriggerRule(names);
+  const createEventTrigger = createEventTriggerRule(names);
+  const dropEventTrigger = dropEventTriggerRule(names);
   const dropType = dropTypeRule(names);
   const alterCollation = alterCollationRule(names);
   const createCollation = createCollationRule(names);
@@ -553,6 +572,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     postgresqlStatementMembers({
       alterCollation,
       alterDomain,
+      alterEventTrigger,
       alterExtension,
       alterFunction,
       alterIndex,
@@ -570,6 +590,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       createAggregate,
       createCollation,
       createDomain,
+      createEventTrigger,
       createExtension,
       createFunction,
       createIndex,
@@ -588,6 +609,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       deleteStatement,
       dropCollation,
       dropDomain,
+      dropEventTrigger,
       dropExtension,
       dropFunction,
       dropIndex,
@@ -613,6 +635,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   return Object.freeze({
     alterCollation,
     alterDomain,
+    alterEventTrigger,
     alterExtension,
     alterMaterializedView,
     alterSchema,
@@ -630,6 +653,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     createAggregate,
     createCollation,
     createDomain,
+    createEventTrigger,
     createExtension,
     createFunction,
     createIndex,
@@ -649,6 +673,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     deleteStatement,
     dropCollation,
     dropDomain,
+    dropEventTrigger,
     dropExtension,
     dropFunction,
     dropIndex,

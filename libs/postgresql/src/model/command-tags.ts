@@ -24,6 +24,14 @@ export const commandTag = (statement: Statement): string => {
       return "CREATE COLLATION";
     case "CreateAggregate":
       return "CREATE AGGREGATE";
+    case "AlterEventTriggerOwner":
+    case "AlterEventTriggerRename":
+    case "AlterEventTriggerState":
+      return "ALTER EVENT TRIGGER";
+    case "CreateEventTrigger":
+      return "CREATE EVENT TRIGGER";
+    case "DropEventTrigger":
+      return "DROP EVENT TRIGGER";
     case "CreateFunction":
       return statement.kind === "procedure" ? "CREATE PROCEDURE" : "CREATE FUNCTION";
     case "CreateTableAs":

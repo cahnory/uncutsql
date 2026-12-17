@@ -28,6 +28,7 @@ import { defaultKey, domainChecks, domainStatements, orderDomains } from "../mod
 import { renameEnums } from "../model/enum-renames.ts";
 import type { EnumRenameMaps } from "../model/enum-renames.ts";
 import { createEnumStatements, orderEnums } from "../model/enums.ts";
+import { eventTriggerStatements } from "../model/event-triggers.ts";
 import { extensionStatements, orderExtensions } from "../model/extensions/declarations.ts";
 import { externalStatements } from "../model/externals.ts";
 import { defaultNamespace, ownerOption } from "../model/identity.ts";
@@ -1071,6 +1072,7 @@ const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
  *   kept exactly (ADR 0023 Decision 6) and a SQL-standard body reduced to `returnBody: null` or
  *   `atomicBody: null` (without `returnBodyType`);
  * - triggers sorted by key, with `when` reduced to `true` (ADR 0027 Decision 5);
+ * - event triggers sorted by name, without their owner (ADR 0061 Decision 10.3);
  * - managed extensions in the order of `fromDatabaseSchema`, as given;
  * - comments as they are, on whatever of the above carries them (ADR 0029);
  * - no externals, extensions included: external tables resolve implicit referenced columns, then
@@ -1182,6 +1184,17 @@ export const canonicalDatabaseSchema = (
     const triggers = (model.triggers ?? [])
       .map(canonicalTrigger)
       .toSorted((left, right) => compareCodePoints(triggerKey(left), triggerKey(right)));
+    if (model.eventTriggers !== undefined && !Array.isArray(model.eventTriggers)) {
+      return yield* refuse("Database model contains malformed event triggers");
+    }
+    // Checks the shape of every event trigger before it is read.
+    const written = eventTriggerStatements(model.eventTriggers ?? []);
+    if ("error" in written) {
+      return yield* refuse(written.error);
+    }
+    const eventTriggers = (model.eventTriggers ?? [])
+      .map((item) => ({ ...item, definition: withoutOwner(item.definition) }))
+      .toSorted((left, right) => compareCodePoints(left.name, right.name));
     const extensions = orderExtensions(model.extensions ?? []);
     return {
       namespaces,
@@ -1195,5 +1208,6 @@ export const canonicalDatabaseSchema = (
       tables: canonicalTables,
       ...(views.length ? { views } : {}),
       ...(triggers.length ? { triggers } : {}),
+      ...(eventTriggers.length ? { eventTriggers } : {}),
     };
   });
