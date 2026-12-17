@@ -446,7 +446,7 @@ test("a view that calls a declared aggregate depends on it", () => {
   assert.equal(keys.length, 2, keys.join(", "));
 });
 
-test("generate refuses an aggregate with UnsupportedFunction", () => {
+test("generate writes an aggregate (PGO-07-5)", () => {
   const before = modelOf("CREATE TABLE t (a integer)");
   const after = modelOf(
     "CREATE TABLE t (a integer); CREATE AGGREGATE agg(integer) (SFUNC = int4pl, STYPE = integer)",
@@ -454,12 +454,11 @@ test("generate refuses an aggregate with UnsupportedFunction", () => {
   const result = Effect.runSync(
     Effect.result(lowerMigration(upMigration(before, after), before, after)),
   );
-  assert.ok(Result.isFailure(result));
-  const { failure } = result;
-  assert.ok("diagnostics" in failure);
-  assert.deepEqual(
-    failure.diagnostics.map(({ code }) => code),
-    ["UnsupportedFunction"],
+  assert.ok(Result.isSuccess(result));
+  assert.ok(
+    result.success.operations.some(
+      (operation) =>
+        operation._tag === "CreateFunction" && operation.definition._tag === "CreateAggregate",
+    ),
   );
-  assert.match(failure.diagnostics[0]!.message, /agg/);
 });

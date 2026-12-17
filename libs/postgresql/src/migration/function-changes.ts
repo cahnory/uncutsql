@@ -11,7 +11,7 @@ import { isRecord } from "@uncutsql/core/utils";
 import type { AlterFunctionOption } from "../codecs/alter-function.ts";
 import type { CommonFunctionOption } from "../codecs/create-function.ts";
 import { defaultCost, defaultRows } from "../model/alter-function.ts";
-import { functionSyntax } from "../model/functions.ts";
+import { functionSyntax, isAggregate } from "../model/functions.ts";
 import { ownerOption } from "../model/identity.ts";
 
 /** The definition keys of the options that `ALTER FUNCTION` and `ALTER PROCEDURE` change. */
@@ -57,6 +57,12 @@ export const alterActions = (
   declared: ReadonlySet<string>,
 ): Effect.Effect<readonly AlterFunctionOption[] | undefined, EncodeError> =>
   Effect.gen(function* () {
+    if (isAggregate(after)) {
+      // `ALTER AGGREGATE` changes the owner only: anything else is `CREATE OR REPLACE`.
+      return schemaValueEqual(without(before, [ownerOption]), without(after, [ownerOption]))
+        ? []
+        : undefined;
+    }
     const omitted = [ownerOption, ...alterableKeys];
     if (!schemaValueEqual(without(before, omitted), without(after, omitted))) {
       return undefined;

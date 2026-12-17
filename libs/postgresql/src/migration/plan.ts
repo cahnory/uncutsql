@@ -28,6 +28,7 @@ import type {
 } from "../codecs/alter-table.ts";
 import type { AlterView } from "../codecs/alter-view.ts";
 import type { CommentTarget } from "../codecs/comment.ts";
+import type { AggregateSignature, CreateAggregate } from "../codecs/create-aggregate.ts";
 import type {
   AlterCollationOwner,
   AlterCollationRename,
@@ -208,7 +209,7 @@ export type MigrationOperation =
       readonly target: TableIdentity;
     }
   /** `CREATE FUNCTION`, or `CREATE OR REPLACE FUNCTION` when `orReplace` (ADR 0023 Decision 6). */
-  | { readonly _tag: "CreateFunction"; readonly definition: CreateFunction }
+  | { readonly _tag: "CreateFunction"; readonly definition: CreateAggregate | CreateFunction }
   /** `ALTER FUNCTION | PROCEDURE name(types) action …`: changes PostgreSQL makes in place. */
   | {
       readonly _tag: "AlterFunction";
@@ -228,6 +229,8 @@ export type MigrationOperation =
 
 /** A routine by its qualified name and argument types, as `DROP FUNCTION` names it. */
 export interface FunctionSignature {
+  /** The signature of an aggregate, which `DROP` and `ALTER AGGREGATE` name it by; `types` is empty. */
+  readonly aggregate?: AggregateSignature;
   readonly identity: TableIdentity;
   /** `true` for a procedure. */
   readonly procedure?: true;

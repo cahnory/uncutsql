@@ -31,6 +31,7 @@ import type { IdentityColumnConstraint, SequenceOption } from "../codecs/create-
 import type { Expression } from "../codecs/expression/types.ts";
 import type { TypeName } from "../codecs/type-name.ts";
 import { fromDatabaseSchema } from "../database.ts";
+import { aggregateRefusals, aggregateSignatureOf, routineSyntax } from "../model/aggregates.ts";
 import { indexUsesColumn, keyUsesColumn, plainIndexProperties } from "../model/alter-index.ts";
 import { ownerKey } from "../model/alter-types.ts";
 import {
@@ -52,7 +53,6 @@ import { calledFunctionKeys, functionDependents } from "../model/function-calls.
 import { resolveSetting } from "../model/function-settings.ts";
 import {
   argumentsOf,
-  functionSyntax,
   isAggregate,
   isProcedure,
   isProperties,
@@ -554,27 +554,20 @@ const ownerKeyOf = (sequence: DatabaseSequence): string | undefined =>
  * another language, a type outside the subset, or a configuration parameter PostgreSQL refuses.
  */
 const functionDiagnostics = (fn: DatabaseFunction): readonly MigrationDiagnostic[] => {
-  if (isAggregate(fn)) {
-    // Until PGO-07-5 generates aggregates, as it was for procedures before PGO-06-7.
-    return [
-      {
-        code: "UnsupportedFunction" as const,
-        message: `Aggregate ${functionText(fn)} cannot be generated yet: migrations of aggregates are not supported`,
-        table: resolvedIdentity(fn.identity),
-      },
-    ];
-  }
   const problems: string[] = [];
   const language = fn.definition["language"];
-  if (typeof language !== "string" || language === "") {
+  // An aggregate has no language, result or settings of its own: its arguments are what is checked.
+  if (!isAggregate(fn) && (typeof language !== "string" || language === "")) {
     problems.push("has no language");
   }
   const returns = fn.definition["returns"];
-  const resultTypes = isProperties(returns)
-    ? Array.isArray(returns["table"])
-      ? returns["table"].map((column) => (isProperties(column) ? column["type"] : null))
-      : [returns["type"]]
-    : [];
+  const resultTypes = isAggregate(fn)
+    ? []
+    : isProperties(returns)
+      ? Array.isArray(returns["table"])
+        ? returns["table"].map((column) => (isProperties(column) ? column["type"] : null))
+        : [returns["type"]]
+      : [];
   const argumentTypes = argumentsOf(fn).map((argument) => argument["type"]);
   if (
     resultTypes.some((type) => typeSyntax(type) === undefined) ||
@@ -619,6 +612,13 @@ export const changesResults = (before: DatabaseFunction, after: DatabaseFunction
 /** The `DROP FUNCTION` name and input types of a function. */
 const functionSignature = (fn: DatabaseFunction): Effect.Effect<FunctionSignature, EncodeError> =>
   Effect.gen(function* () {
+    if (isAggregate(fn)) {
+      return {
+        aggregate: yield* aggregateSignatureOf(fn),
+        identity: resolvedIdentity(fn.identity),
+        types: [],
+      };
+    }
     const types: TypeName[] = [];
     for (const entry of fn.signature) {
       const type = fromDataType(entry);
@@ -1759,7 +1759,11 @@ export const lowerMigration = (
     /** Functions dropped and created again: their changes cannot be made in place. */
     const recreatedFunctions = new Set(
       [...replacedFunctions]
-        .filter(([, { after: next, before: old }]) => !replaceableInPlace(old, next))
+        .filter(
+          ([, { after: next, before: old }]) =>
+            !replaceableInPlace(old, next) ||
+            (isAggregate(old) && isAggregate(next) && aggregateRefusals(old, next).length > 0),
+        )
         .map(([key]) => key),
     );
     const dependents = functionDependents(before);
@@ -4606,10 +4610,18 @@ export const lowerMigration = (
         if (listed.length) {
           listed.forEach((fn) => droppedFunctions.add(functionKey(fn)));
           const ordered = (orderFunctions(listed) ?? listed).toReversed();
-          operations.push({
-            _tag: "DropFunctions",
-            functions: yield* Effect.forEach(ordered, functionSignature),
-          });
+          // An aggregate is dropped before the functions it names, with `DROP AGGREGATE`.
+          for (const group of [
+            ordered.filter(isAggregate),
+            ordered.filter((fn) => !isAggregate(fn)),
+          ]) {
+            if (group.length) {
+              operations.push({
+                _tag: "DropFunctions",
+                functions: yield* Effect.forEach(group, functionSignature),
+              });
+            }
+          }
         }
       });
     yield* dropFunctions(
@@ -4748,7 +4760,7 @@ export const lowerMigration = (
           list.push({
             _tag: "CreateFunction",
             definition: {
-              ...(yield* functionSyntax(fn, declared)),
+              ...(yield* routineSyntax(fn, declared)),
               orReplace: replacedInPlace.has(key),
             },
           });

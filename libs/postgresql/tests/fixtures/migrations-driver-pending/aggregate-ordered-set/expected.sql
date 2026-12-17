@@ -1,0 +1,4 @@
+BEGIN;
+CREATE AGGREGATE public.new_oset(ORDER BY INTEGER) (SFUNC = public.oset_step, STYPE = INTEGER, FINALFUNC = public.oset_fin);
+DROP AGGREGATE public.old_oset(ORDER BY INTEGER) RESTRICT;
+COMMIT;

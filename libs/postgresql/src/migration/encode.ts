@@ -16,6 +16,7 @@ import type {
   AlterTableSetTriggerState,
 } from "../codecs/alter-table.ts";
 import { encodeRole } from "../codecs/alter-table.ts";
+import { aggregateSignatureCodec } from "../codecs/create-aggregate.ts";
 import { encodeExtensionVersion } from "../codecs/create-extension.ts";
 import type { SequenceOption } from "../codecs/create-table/types.ts";
 import type { TypeName } from "../codecs/type-name.ts";
@@ -43,6 +44,7 @@ import type { TypeChangeAction } from "./type-change.ts";
 
 const { columnId } = grammar.names;
 const alterIndexCodec = alterIndexRule(grammar.names);
+const aggregateSignature = aggregateSignatureCodec(grammar.names, grammar.typeName);
 const alterFunctionCodec = alterFunctionRule({ names: grammar.names, typeName: grammar.typeName });
 
 const propertyTags: ReadonlySet<string> = new Set<
@@ -408,14 +410,23 @@ const encodeOperation = (operation: MigrationOperation): Effect.Effect<string, E
         });
       }
       case "CreateFunction":
-        return yield* grammar.createFunction.encode(operation.definition);
+        return operation.definition._tag === "CreateAggregate"
+          ? yield* grammar.createAggregate.encode(operation.definition)
+          : yield* grammar.createFunction.encode(operation.definition);
       case "AlterFunction":
       case "AlterFunctionOwner": {
-        const { identity, procedure, types } = operation.signature;
+        const { aggregate, identity, procedure, types } = operation.signature;
         const target = {
-          arguments: types.map((type) => ({ type })),
+          ...(aggregate === undefined
+            ? { arguments: types.map((type) => ({ type })) }
+            : { signature: aggregate }),
           name: identity.name,
-          routine: procedure === true ? ("PROCEDURE" as const) : ("FUNCTION" as const),
+          routine:
+            aggregate !== undefined
+              ? ("AGGREGATE" as const)
+              : procedure === true
+                ? ("PROCEDURE" as const)
+                : ("FUNCTION" as const),
           ...(identity.schema === undefined ? {} : { schema: identity.schema }),
         };
         return yield* alterFunctionCodec.encode(
@@ -427,17 +438,26 @@ const encodeOperation = (operation: MigrationOperation): Effect.Effect<string, E
       case "DropFunctions": {
         const functions = yield* Effect.forEach(operation.functions, (fn) =>
           Effect.gen(function* () {
-            const types = yield* Effect.forEach(fn.types, (type) => grammar.typeName.encode(type));
-            return `${yield* qualified(fn.identity)}(${types.join(", ")})`;
+            const types =
+              fn.aggregate === undefined
+                ? (yield* Effect.forEach(fn.types, (type) => grammar.typeName.encode(type))).join(
+                    ", ",
+                  )
+                : yield* aggregateSignature.encode(fn.aggregate);
+            return `${yield* qualified(fn.identity)}(${types})`;
           }),
         );
         const procedures = operation.functions.filter((fn) => fn.procedure === true).length;
+        const aggregates = operation.functions.filter((fn) => fn.aggregate !== undefined).length;
+        // The lowering writes the aggregates in statements of their own.
         const word =
-          procedures === 0
-            ? "FUNCTION"
-            : procedures === operation.functions.length
-              ? "PROCEDURE"
-              : "ROUTINE";
+          aggregates === operation.functions.length
+            ? "AGGREGATE"
+            : procedures === 0
+              ? "FUNCTION"
+              : procedures === operation.functions.length
+                ? "PROCEDURE"
+                : "ROUTINE";
         return `DROP ${word} ${functions.join(", ")} RESTRICT`;
       }
       case "CommentOn": {

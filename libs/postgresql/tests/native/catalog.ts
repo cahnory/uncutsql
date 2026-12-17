@@ -8,6 +8,27 @@ const userSchema = (column: string) =>
   `${column} NOT LIKE 'pg\\_%' AND ${column} <> 'information_schema'`;
 
 const queries = {
+  // Aggregates (ADR 0061 Decision 9): the signature, kind, support functions, state type and
+  // initial values of `pg_aggregate`, whatever the syntax that created them.
+  aggregates: `
+    SELECT n.nspname AS schema, p.proname AS name,
+      pg_get_function_identity_arguments(p.oid) AS signature,
+      pg_get_function_result(p.oid) AS result, a.aggkind AS kind, a.aggnumdirectargs AS direct,
+      a.aggtransfn::regproc::text AS sfunc, a.aggfinalfn::regproc::text AS finalfunc,
+      a.aggcombinefn::regproc::text AS combinefunc, a.aggserialfn::regproc::text AS serialfunc,
+      a.aggdeserialfn::regproc::text AS deserialfunc, a.aggmtransfn::regproc::text AS msfunc,
+      a.aggminvtransfn::regproc::text AS minvfunc, a.aggmfinalfn::regproc::text AS mfinalfunc,
+      a.aggfinalextra AS "finalExtra", a.aggfinalmodify AS "finalModify",
+      a.aggmfinalextra AS "mfinalExtra", a.aggmfinalmodify AS "mfinalModify",
+      a.aggsortop::regoperator::text AS sortop, a.aggtranstype::regtype::text AS stype,
+      a.aggtransspace AS sspace, a.aggmtranstype::regtype::text AS mstype,
+      a.aggmtransspace AS msspace, a.agginitval AS initcond, a.aggminitval AS minitcond,
+      p.proparallel AS parallel
+    FROM pg_aggregate a
+    JOIN pg_proc p ON p.oid = a.aggfnoid
+    JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE ${userSchema("n.nspname")}
+    ORDER BY 1, 2, 3`,
   // Collations (ADR 0057 Decision 8): provider, locale and the options, not the version, which is
   // the server's.
   collations: `

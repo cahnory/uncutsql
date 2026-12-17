@@ -3247,3 +3247,50 @@ test("a recreated SUPPORT function recreates the routines that name it", () => {
     "CREATE FUNCTION public.gs(",
   ]);
 });
+
+// Aggregates (ADR 0061 Decisions 2.5 and 9, PGO-07-5).
+
+const aggregateStep = `CREATE FUNCTION st(integer, integer) RETURNS integer LANGUAGE sql IMMUTABLE AS $$ SELECT $1 + $2 $$;`;
+const aggregateOf = (options = "") =>
+  `CREATE AGGREGATE ag(integer) (SFUNC = st, STYPE = integer${options});`;
+
+test("an aggregate is created after its support function and dropped before it", () => {
+  assertOrder(sqlOf("", `${aggregateStep}${aggregateOf()}`), [
+    "CREATE FUNCTION public.st(",
+    "CREATE AGGREGATE public.ag(INTEGER) (SFUNC = public.st, STYPE = INTEGER)",
+  ]);
+  assertOrder(sqlOf(`${aggregateStep}${aggregateOf()}`, ""), [
+    "DROP AGGREGATE public.ag(INTEGER) RESTRICT",
+    "DROP FUNCTION public.st(INTEGER, INTEGER) RESTRICT",
+  ]);
+});
+
+test("an aggregate is replaced in place, and its owner changed with ALTER AGGREGATE", () => {
+  assert.deepEqual(
+    statements(
+      sqlOf(
+        `${aggregateStep}${aggregateOf()}`,
+        `${aggregateStep}${aggregateOf(", PARALLEL = SAFE")}`,
+      ),
+    ),
+    [
+      "CREATE OR REPLACE AGGREGATE public.ag(INTEGER) (SFUNC = public.st, STYPE = INTEGER, PARALLEL = SAFE);",
+    ],
+  );
+  const owned = `${aggregateStep}${aggregateOf()}ALTER AGGREGATE ag(integer) OWNER TO alice;`;
+  assert.deepEqual(statements(sqlOf(`${aggregateStep}${aggregateOf()}`, owned)), [
+    "ALTER AGGREGATE public.ag(INTEGER) OWNER TO alice;",
+  ]);
+  assert.deepEqual(statements(sqlOf(owned, `${aggregateStep}${aggregateOf()}`)), [
+    "ALTER AGGREGATE public.ag(INTEGER) OWNER TO CURRENT_USER;",
+  ]);
+});
+
+test("an aggregate whose kind changes is dropped and created", () => {
+  const ordered = `CREATE AGGREGATE ag(ORDER BY integer) (SFUNC = st, STYPE = integer, FINALFUNC = fin);`;
+  const finish = `CREATE FUNCTION fin(integer) RETURNS integer LANGUAGE sql AS $$ SELECT $1 $$;`;
+  assertOrder(sqlOf(`${aggregateStep}${aggregateOf()}`, `${aggregateStep}${finish}${ordered}`), [
+    "DROP AGGREGATE public.ag(INTEGER)",
+    "CREATE AGGREGATE public.ag(ORDER BY INTEGER)",
+  ]);
+});

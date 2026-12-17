@@ -1255,6 +1255,18 @@ export const lateFunctionKeys = (functions: readonly DatabaseFunction[]): Readon
   return late;
 };
 
+/** The definition keys of the support functions of an aggregate. */
+const aggregateSupportKeys = [
+  "combinefunc",
+  "deserialfunc",
+  "finalfunc",
+  "mfinalfunc",
+  "minvfunc",
+  "msfunc",
+  "serialfunc",
+  "sfunc",
+] as const;
+
 /**
  * The functions in declaration order, each after the functions its argument defaults and its
  * `RETURN` body call (any
@@ -1292,7 +1304,16 @@ export const orderFunctions = (
     const supportName = isProperties(support)
       ? [JSON.stringify([support["schema"], support["name"]])]
       : [];
-    for (const name of new Set([...calledNames(defaults), ...supportName])) {
+    // An aggregate follows the support functions it names (Decision 9), whatever their arguments.
+    const aggregateNames = isAggregate(fn)
+      ? aggregateSupportKeys.flatMap((key) => {
+          const written = fn.definition[key];
+          return isProperties(written)
+            ? [JSON.stringify([written["schema"] ?? null, written["name"]])]
+            : [];
+        })
+      : [];
+    for (const name of new Set([...calledNames(defaults), ...supportName, ...aggregateNames])) {
       for (const callee of byName.get(name) ?? []) {
         if (functionKey(callee) !== functionKey(fn)) {
           visit(callee);

@@ -8,6 +8,7 @@ import { isRecord } from "@uncutsql/core/utils";
 import type {
   AggregateArgument,
   AggregateOption,
+  AggregateSignature,
   CreateAggregate,
 } from "../codecs/create-aggregate.ts";
 import type { CreateFunction } from "../codecs/create-function.ts";
@@ -878,6 +879,48 @@ export const aggregateSupports = (
 };
 
 /**
+ * The signature of an aggregate model, as `CREATE`, `ALTER` and `DROP AGGREGATE` write it. A
+ * definition the syntax cannot write fails with `EncodeError`; `label` names the aggregate in it.
+ */
+export const aggregateSignatureOf = (
+  value: DatabaseFunction,
+  label = `${value.identity.schema}.${value.name}`,
+): Effect.Effect<AggregateSignature, EncodeError> =>
+  Effect.gen(function* () {
+    const definition = value.definition;
+    const raw = definition["arguments"];
+    if (!Array.isArray(raw)) {
+      return yield* refuse(`Aggregate ${label} has malformed arguments`);
+    }
+    const written: AggregateArgument[] = [];
+    for (const item of raw as unknown[]) {
+      const type = isRecord(item) ? typeSyntax(item["type"]) : undefined;
+      if (!isRecord(item) || type === undefined) {
+        return yield* refuse(
+          `Aggregate ${label} has an argument type that PostgreSQL syntax cannot write`,
+        );
+      }
+      written.push({
+        ...(item["mode"] === "variadic" ? { mode: "VARIADIC" as const } : {}),
+        ...(typeof item["name"] === "string" ? { name: item["name"] } : {}),
+        type: type as TypeName,
+      });
+    }
+    const directCount = definition["directArguments"];
+    if (typeof directCount === "number") {
+      const head = written.slice(0, directCount);
+      const tail = written.slice(directCount);
+      // `VARIADIC "any" ORDER BY VARIADIC "any"` is stored as one argument.
+      const merged = tail.length === 0 && head.at(-1)?.mode === "VARIADIC";
+      return {
+        direct: head,
+        ordered: merged ? [{ mode: "VARIADIC" as const, type: head.at(-1)!.type }] : tail,
+      };
+    }
+    return written.length === 0 ? { direct: [], star: true as const } : { direct: written };
+  });
+
+/**
  * The `CREATE AGGREGATE` of an aggregate model, in the order of the documentation with qualified
  * names. A definition the syntax cannot write fails with `EncodeError`.
  */
@@ -904,40 +947,7 @@ const aggregateSyntax = (
       );
     }
     const definition = value.definition;
-    const raw = definition["arguments"];
-    if (!Array.isArray(raw)) {
-      return yield* refuse(`Aggregate ${label} has malformed arguments`);
-    }
-    const written: AggregateArgument[] = [];
-    for (const item of raw as unknown[]) {
-      const type = isRecord(item) ? typeSyntax(item["type"]) : undefined;
-      if (!isRecord(item) || type === undefined) {
-        return yield* refuse(
-          `Aggregate ${label} has an argument type that PostgreSQL syntax cannot write`,
-        );
-      }
-      written.push({
-        ...(item["mode"] === "variadic" ? { mode: "VARIADIC" as const } : {}),
-        ...(typeof item["name"] === "string" ? { name: item["name"] } : {}),
-        type: type as TypeName,
-      });
-    }
-    const directCount = definition["directArguments"];
-    let signature: CreateAggregate["signature"];
-    if (typeof directCount === "number") {
-      const head = written.slice(0, directCount);
-      const tail = written.slice(directCount);
-      // `VARIADIC "any" ORDER BY VARIADIC "any"` is stored as one argument.
-      const merged = tail.length === 0 && head.at(-1)?.mode === "VARIADIC";
-      signature = {
-        direct: head,
-        ordered: merged ? [{ mode: "VARIADIC" as const, type: head.at(-1)!.type }] : tail,
-      };
-    } else if (written.length === 0) {
-      signature = { direct: [], star: true };
-    } else {
-      signature = { direct: written };
-    }
+    const signature = yield* aggregateSignatureOf(value, label);
     const options: AggregateOption[] = [];
     const supportOption = (
       key: string,
