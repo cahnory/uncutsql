@@ -4,6 +4,7 @@
 
 // Definitions and their types.
 export { database, run } from "./database.ts";
+export type { SelectOf, SetOf, TableName, ValuesOf, WhereOf } from "./typing/fragments.ts";
 export type {
   Database,
   DatabaseOptions,

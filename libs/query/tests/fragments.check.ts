@@ -1,0 +1,134 @@
+// Compile-only: fragments written apart with `satisfies`, checked where they are written, then used
+// in definitions that check them again.
+import { database } from "../src/index.ts";
+import type { ResultOf, SelectOf, SetOf, TableName, ValuesOf, WhereOf } from "../src/index.ts";
+import { schema } from "./generated/schema.ts";
+
+type Equal<A, B> =
+  (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
+const assertType = <T extends true>(): T => true as T;
+
+const db = database(schema);
+type Select<T extends TableName<typeof db>> = SelectOf<typeof db, T>;
+
+// ---------------------------------------------------------------------------
+// select
+
+const userFields = {
+  byLikes: {
+    from: "posts",
+    groupBy: ["content"],
+    having: { gt: [{ count: "." }, 1] },
+    select: { content: "content", n: { count: "." }, total: { sum: "likes" } },
+  },
+  commentIds: "posts/comments/id",
+  everyone: { count: "/users" },
+  id: "id",
+  label: { concat: ["first_name", { value: " " }, "nickname"] },
+  likes: { sum: "posts/likes" },
+  name: "first_name",
+  postCount: { count: "posts" },
+  posts: {
+    from: "posts",
+    limit: { param: "n" },
+    orderBy: [{ desc: "likes" }, { asc: "id" }],
+    select: { id: "id", popular: { gt: ["likes", 10] } },
+    where: { eq: ["user_id", "../id"] },
+  },
+} as const satisfies Select<"users">;
+
+const users = db.query({ users: { from: "users", select: userFields } });
+assertType<Equal<ResultOf<typeof users>["users"][number]["postCount"], number>>();
+
+// An unknown column.
+// @ts-expect-error
+({ id: "idd" }) as const satisfies Select<"users">;
+// A relation the table does not have.
+// @ts-expect-error
+({ x: "author/id" }) as const satisfies Select<"users">;
+// A comparison of a number with a text.
+// @ts-expect-error
+({ x: { eq: ["id", "first_name"] } }) as const satisfies Select<"users">;
+// A sum of texts.
+// @ts-expect-error
+({ x: { sum: "posts/content" } }) as const satisfies Select<"users">;
+// An aggregate of a single value, outside a grouped node.
+// @ts-expect-error
+({ x: { sum: "id" } }) as const satisfies Select<"users">;
+// A nested node from a relation of another table.
+// @ts-expect-error
+({ x: { from: "author", select: { id: "id" } } }) as const satisfies Select<"users">;
+// A column of the nested node's table that it does not have.
+// @ts-expect-error
+({ x: { from: "posts", select: { e: "email" } } }) as const satisfies Select<"users">;
+// `..` without the table of the row above.
+// @ts-expect-error
+({ x: "../id" }) as const satisfies Select<"posts">;
+
+// `..` with it.
+({ x: "../email" }) as const satisfies SelectOf<typeof db, "posts", "users">;
+
+// ---------------------------------------------------------------------------
+// where
+
+const popular = { gt: ["likes", { param: "min" }] } as const satisfies WhereOf<typeof db, "posts">;
+db.query({ p: { from: "posts", select: { id: "id" }, where: popular } });
+
+// Not a boolean.
+// @ts-expect-error
+({ add: ["likes", 1] }) as const satisfies WhereOf<typeof db, "posts">;
+// A text test on a number.
+// @ts-expect-error
+({ startsWith: ["likes", { value: "1" }] }) as const satisfies WhereOf<typeof db, "posts">;
+
+// ---------------------------------------------------------------------------
+// values
+
+const newPost = {
+  comments: { create: [{ message: { param: "first" }, user_id: "../user_id" }] },
+  content: { param: "content" },
+  user_id: { param: "authorId" },
+} as const satisfies ValuesOf<typeof db, "posts">;
+db.mutation({ create: "posts", values: newPost });
+
+// The author's key, given by connecting the author.
+({
+  author: { connect: { where: { eq: ["id", { param: "authorId" }] } } },
+  content: { param: "content" },
+}) as const satisfies ValuesOf<typeof db, "posts">;
+
+// A required column left out.
+// @ts-expect-error
+({ user_id: 1 }) as const satisfies ValuesOf<typeof db, "posts">;
+// A generated column.
+// @ts-expect-error
+({ content: { value: "a" }, slug: { value: "a" }, user_id: 1 }) as const satisfies ValuesOf<
+  typeof db,
+  "posts"
+>;
+// A text into a number.
+// @ts-expect-error
+({ content: { value: "a" }, user_id: { value: "1" } }) as const satisfies ValuesOf<
+  typeof db,
+  "posts"
+>;
+// NULL into a NOT NULL column.
+// @ts-expect-error
+({ content: null, user_id: 1 }) as const satisfies ValuesOf<typeof db, "posts">;
+
+// ---------------------------------------------------------------------------
+// set
+
+const like = { likes: { add: ["likes", 1] } } as const satisfies SetOf<typeof db, "posts">;
+db.mutation({ set: like, update: "posts", where: { eq: ["id", { param: "id" }] } });
+
+({
+  comments: {
+    delete: { where: { isNull: ["parent_id"] } },
+    update: { set: { message: { value: "-" } } },
+  },
+}) as const satisfies SetOf<typeof db, "posts">;
+
+// A column an update cannot write.
+// @ts-expect-error
+({ slug: { value: "a" } }) as const satisfies SetOf<typeof db, "posts">;

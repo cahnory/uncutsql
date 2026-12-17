@@ -74,6 +74,26 @@ const definitions = {
     },
     nbPosts: { count: "posts" },
   });`,
+  // Fragments written apart, checked with `satisfies`, then used: the fragment types build their
+  // unions of operands once per table, then each expression costs little.
+  fragments: `const fields = {
+    id: "id",
+    name: "first_name",
+    n: { count: "posts" },
+    likes: { sum: "posts/likes" },
+    posts: {
+      from: "posts",
+      select: { id: "id", a: "author/email", c: { from: "comments", select: { m: "message" } } },
+      where: { gt: ["likes", { param: "min" }] },
+    },
+  } as const satisfies SelectOf<typeof db, "users">;
+  const values = {
+    content: { param: "content" },
+    user_id: { param: "authorId" },
+    comments: { create: [{ message: { param: "first" }, user_id: "../user_id" }] },
+  } as const satisfies ValuesOf<typeof db, "posts">;
+  db.query({ u: { from: "users", select: fields } });
+  db.mutation({ create: "posts", values });`,
   // A grouped node.
   grouped: `db.query({
     byAuthor: {
@@ -101,6 +121,7 @@ const budgets: Readonly<Record<keyof typeof definitions | "library", number>> = 
   aliases: 56_000,
   create: 4_800,
   feed: 14_000,
+  fragments: 48_000,
   grouped: 8_000,
   library: 150_000,
   nested: 57_000,
@@ -118,6 +139,7 @@ test("the types stay within their cost", () => {
     assert.ok(config);
     const head = [
       `import { database } from ${JSON.stringify(join(here, "../src/index.ts"))};`,
+      `import type { SelectOf, ValuesOf } from ${JSON.stringify(join(here, "../src/index.ts"))};`,
       `import { schema } from ${JSON.stringify(join(here, "generated/schema.ts"))};`,
       "const db = database(schema);",
     ];

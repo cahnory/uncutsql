@@ -203,3 +203,48 @@ relation whose key the row holds) cannot read it: it does not exist yet. See
 
 See [results and statements](writes.md#results-and-statements) for the counts, and
 [running definitions](running.md) for `ResultOf` and `ParamsOf`.
+
+## Fragments
+
+A `select`, a `where`, the `values` of a create or the `set` of an update can be written apart from
+the definition that uses it, and checked where it is written with `satisfies`:
+
+```ts
+import { database } from "@uncutsql/query";
+import type { SelectOf, SetOf, TableName, ValuesOf, WhereOf } from "@uncutsql/query";
+
+export const db = database(schema);
+export type Select<T extends TableName<typeof db>> = SelectOf<typeof db, T>;
+export type Values<T extends TableName<typeof db>> = ValuesOf<typeof db, T>;
+
+const userFields = {
+  id: "id",
+  name: "first_name",
+  posts: { from: "posts", select: { id: "id" }, where: { gt: ["likes", 10] } },
+} as const satisfies Select<"users">;
+
+db.query({ users: { from: "users", select: userFields } });
+```
+
+| Type                      | For                                                                            |
+| ------------------------- | ------------------------------------------------------------------------------ |
+| `SelectOf<D, T, Parent?>` | The `select` of a node on `T`. `Parent`: the table of the row above, for `..`. |
+| `WhereOf<D, T, Parent?>`  | A boolean value on the rows of `T`: a `where`, a `having`, an operand.         |
+| `ValuesOf<D, T>`          | One row of the `values` of a create of `T` (a list: `ValuesOf<D, T>[]`).       |
+| `SetOf<D, T>`             | The `set` of an update of `T`.                                                 |
+| `TableName<D>`            | The tables of the database.                                                    |
+
+`D` is the type of the database (`typeof db`). These types are fixed by the table, not computed from
+the fragment: they check what the table alone decides, and leave the rest to the definition that
+uses the fragment, which checks it again completely.
+
+| Checked where the fragment is written                                       | Checked only by the definition that uses it                                |
+| --------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| Columns and relations, paths up to two relations                            | Longer paths, and the field an `$alias` names                              |
+| The kinds of operands: a comparison of a number with a text, a sum of texts | NULL: a nullable value into a NOT NULL column, `neq` on a nullable operand |
+| Nodes: their `from` and their keys                                          | Grouping: a field neither grouped by nor aggregated                        |
+| The columns a create must, may or cannot write, those an update can write   | Keys: `offset` and `after` without an `orderBy` that covers one            |
+| `null` into a NOT NULL column                                               | A param used with two types, a real into an integer column                 |
+
+A create that gives a foreign key through its relation (`author: { connect: ... }`) may leave that
+key out: the fragment does not know which of the two is written.

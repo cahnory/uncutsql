@@ -58,8 +58,18 @@ const evaluate = (text: string, scope: Readonly<Record<string, unknown>>): unkno
   return module.exports.default;
 };
 
-const variants = (text: string): unknown[] => {
-  const values = declared.map((scope) => evaluate(text, scope));
+/**
+ * The definition, once per declared scope. `fragments`: the object literals declared before it
+ * (`const fields = { ... } as const satisfies SelectOf<...>`), evaluated in order in each scope.
+ */
+const variants = (text: string, fragments: ReadonlyMap<string, string>): unknown[] => {
+  const values = declared.map((declaredScope) => {
+    const scope: Record<string, unknown> = { ...declaredScope };
+    for (const [name, fragment] of fragments) {
+      scope[name] = evaluate(fragment, scope);
+    }
+    return evaluate(text, scope);
+  });
   const unique = new Map(values.map((value) => [JSON.stringify(value), value]));
   return [...unique.values()];
 };
@@ -77,7 +87,13 @@ const definitionsOf = (
 ): Definition[] => {
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.ES2022, true);
   const databases = new Map<string, { schema: SchemaName; targets?: SqlDialect[] }>();
+  const fragments = new Map<string, string>();
   const found: Definition[] = [];
+  /** An object literal, under `as const`, `satisfies` and parentheses. */
+  const isFragment = (node: ts.Expression): boolean =>
+    ts.isAsExpression(node) || ts.isSatisfiesExpression(node) || ts.isParenthesizedExpression(node)
+      ? isFragment(node.expression)
+      : ts.isObjectLiteralExpression(node);
   const databaseOf = (node: ts.Expression) => {
     if (ts.isIdentifier(node)) {
       return databases.get(node.text);
@@ -110,6 +126,8 @@ const definitionsOf = (
       const bound = databaseOf(node.initializer);
       if (bound !== undefined) {
         databases.set(node.name.text, bound);
+      } else if (isFragment(node.initializer)) {
+        fragments.set(node.name.text, node.initializer.getText(source));
       }
     }
     if (
@@ -129,7 +147,7 @@ const definitionsOf = (
           refused: written.includes("@ts-expect-error") || written.includes("// ✗"),
           schema: bound.schema,
           ...(bound.targets === undefined ? {} : { targets: bound.targets }),
-          values: variants(argument.getText(source)),
+          values: variants(argument.getText(source), fragments),
           where: `${file}:${line}`,
         });
       }
@@ -140,10 +158,11 @@ const definitionsOf = (
   return found;
 };
 
-const typeTests = definitionsOf(
-  "types.check.ts",
-  readFileSync(new URL("types.check.ts", import.meta.url), "utf8"),
-  { catalogSchema: "catalog", schema: "main" },
+const typeTests = ["types.check.ts", "fragments.check.ts"].flatMap((name) =>
+  definitionsOf(name, readFileSync(new URL(name, import.meta.url), "utf8"), {
+    catalogSchema: "catalog",
+    schema: "main",
+  }),
 );
 
 /**
