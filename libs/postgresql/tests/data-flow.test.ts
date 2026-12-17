@@ -760,6 +760,45 @@ test("a volatile call reached through a default, a view, a CHECK, a domain or an
   );
 });
 
+test("a volatile call under a foreign-key action", () => {
+  const routine = (volatility: string) =>
+    `CREATE FUNCTION f(x integer) RETURNS integer LANGUAGE sql ${volatility} AS 'SELECT x';`;
+  const last = (sql: string) => flows(sql).at(-1) as DataFlow;
+  const setDefault = (volatility: string, action = "ON DELETE SET DEFAULT") =>
+    `${routine(volatility)} CREATE TABLE parent (id integer PRIMARY KEY);
+     CREATE TABLE child (pid integer DEFAULT f(1) REFERENCES parent ${action});
+     DELETE FROM parent;`;
+  assert.equal(last(setDefault("VOLATILE")).sideWrites, "every table");
+  assert.equal(last(setDefault("VOLATILE", "ON DELETE SET NULL")).sideWrites.length, 1);
+  assert.equal(last(setDefault("STABLE")).sideWrites.length, 1);
+  assert.notEqual(last(setDefault("STABLE")).sideWrites, "every table");
+  // RESTRICT and NOT ENFORCED run no action.
+  for (const action of ["ON DELETE RESTRICT", "ON DELETE SET DEFAULT NOT ENFORCED"]) {
+    assert.deepEqual(last(setDefault("VOLATILE", action)).sideWrites, []);
+  }
+  const updated = (volatility: string) =>
+    `${routine(volatility)} CREATE TABLE parent (id integer PRIMARY KEY);
+     CREATE TABLE child (pid integer REFERENCES parent ON UPDATE CASCADE, CHECK (f(pid) > 0));
+     UPDATE parent SET id = id + 1;`;
+  assert.equal(last(updated("VOLATILE")).sideWrites, "every table");
+  assert.notEqual(last(updated("STABLE")).sideWrites, "every table");
+  const deep = (volatility: string) =>
+    `${routine(volatility)} CREATE TABLE parent (id integer PRIMARY KEY);
+     CREATE TABLE child (id integer PRIMARY KEY, pid integer REFERENCES parent ON DELETE CASCADE);
+     CREATE TABLE grandchild (cid integer DEFAULT f(1) REFERENCES child ON DELETE SET DEFAULT);
+     DELETE FROM parent;`;
+  assert.equal(last(deep("VOLATILE")).sideWrites, "every table");
+  assert.notEqual(last(deep("STABLE")).sideWrites, "every table");
+  // A cycle terminates.
+  assert.notEqual(
+    last(
+      `CREATE TABLE t (id integer PRIMARY KEY, up integer REFERENCES t ON DELETE CASCADE);
+       DELETE FROM t;`,
+    ).sideWrites,
+    "every table",
+  );
+});
+
 test("a built-in support function takes its volatility from the catalog", () => {
   const sideWrites = (support: string) =>
     (

@@ -240,7 +240,7 @@ Decided (planner): view properties, column properties and indexes are `postgresq
 - [x] `ALTER AGGREGATE` (`RENAME TO`, `OWNER TO`, `SET SCHEMA`), `DROP AGGREGATE` with signatures, lists and options (Decision 9.3).
       Done (PGO-07-3): parsed and modelled except `OWNER TO` (roles). See [DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md#alter-aggregate-and-drop-aggregate-pgo-07-3).
 - [x] Calls in the data-flow model: the volatile-call rule over every call the statement runs (views read, defaults filled, generated columns and `CHECK` constraints evaluated, aggregate support functions); policies and rule actions join at PGO-10 and PGO-09 (Decision 8).
-      Done (PGO-07-4): `runCalls` collects the calls; volatile gives "every table", `STABLE` keeps today's flows. See [DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md#calls-a-statement-runs-adr-0061-decision-82-pgo-07-4).
+      Done (PGO-07-4): `runCalls` collects the calls; volatile gives "every table", `STABLE` keeps today's flows. See [DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md#calls-a-statement-runs-adr-0061-decision-82-pgo-07-4). PGO-07-7: the calls that foreign-key actions run on rewritten child rows count too.
 - [x] `diff` and `generate` for aggregates, after their support functions. Migration fixtures applied natively.
       Done (PGO-07-5): ordered around support functions, fixtures run up and down natively. See [DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md#generate-pgo-07-5).
 

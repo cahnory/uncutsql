@@ -76,7 +76,6 @@ import { columnsHolding, typedTablesOf } from "./alter-types.ts";
 import { columnsOf, skippedAction } from "./alterations.ts";
 import { builtinAggregateNames } from "./builtin-functions.ts";
 import { mergeSides } from "./column-uses.ts";
-import { foreignKeyReferences } from "./constraints.ts";
 import { carriedWrite } from "./cte-sources.ts";
 import { refreshLock, structureCosts, tableLock } from "./data-flow-costs.ts";
 import {
@@ -116,7 +115,7 @@ import type { Descends, NamesOf } from "./derived-tables.ts";
 import { defaultNamespace, namespaceModel, relationIdentity } from "./identity.ts";
 import { descendantKeys, treeDescendantKeys } from "./inheritance.ts";
 import { schemaDropTables } from "./namespace-changes.ts";
-import { foreignKeySides, foreignKeysOf } from "./partition-foreign-keys.ts";
+import { foreignKeyActions } from "./partition-foreign-keys.ts";
 import { boundColumns, treeRelations, writtenKeys } from "./partition-tree.ts";
 import { isPartitioned } from "./partitioning.ts";
 import { partitionKeys } from "./partitions.ts";
@@ -1313,16 +1312,6 @@ const firedTriggers = (
     );
   });
 
-/** Whether a foreign key of `table` has no action triggers on the table it references. */
-const noActionSide = (
-  relations: ReadonlyMap<string, DatabaseTable>,
-  table: DatabaseTable,
-  constraint: Constraint,
-): boolean => {
-  const entry = foreignKeysOf(table).find((item) => item.constraint === constraint);
-  return entry !== undefined && !foreignKeySides(relations, table, entry).action;
-};
-
 /**
  * What the declared triggers and foreign-key actions write when a statement writes (ADR 0048, D2),
  * and the triggers that fire on each table on the way. Trigger functions are not modeled: one that
@@ -1339,40 +1328,6 @@ const sideWrites = (
   // TRUNCATE runs no foreign-key action, so it fires no trigger of a referencing table.
   const truncates = writes.some((write) => write.kind === "truncate");
   let triggered = false;
-  const cascaded = ({ kind, table }: FiringWrite): FiringWrite[] =>
-    kind === "insert"
-      ? []
-      : [...structure.relations.values(), ...structure.externalTables].flatMap((child) =>
-          foreignKeyReferences(child).flatMap((key): FiringWrite[] => {
-            const action = kind === "update" ? key.onUpdate : key.onDelete;
-            if (
-              tableKey(key.target) !== tableKey(table) ||
-              action === undefined ||
-              action === "RESTRICT" ||
-              // A NOT ENFORCED foreign key runs no action (ADR 0056 Decision 8).
-              key.notEnforced === true ||
-              // A foreign key whose action triggers do not fire in this role runs no action.
-              firesOnlyOutsideOrigin(key.actionTriggers) ||
-              // A clone on a partition has no action triggers: the key it comes from has them.
-              noActionSide(structure.relations, child, key.constraint)
-            ) {
-              return [];
-            }
-            return action === "CASCADE" && kind !== "update"
-              ? [{ kind: "delete", table: child.identity }]
-              : [
-                  {
-                    // `SET NULL (cols)` and `SET DEFAULT (cols)` of ON DELETE write only those.
-                    columns:
-                      kind !== "update" && key.onDeleteColumns !== undefined
-                        ? key.onDeleteColumns
-                        : key.columns,
-                    kind: "update",
-                    table: child.identity,
-                  },
-                ];
-          }),
-        );
   const found = firedSideWrites(writes, (write) => {
     const fired = firedTriggers(state, write, rowsOnly);
     if (fired.length && (!truncates || write.kind === "truncate")) {
@@ -1384,7 +1339,7 @@ const sideWrites = (
         on.names.add(identity.name);
       }
     }
-    return cascaded(write);
+    return foreignKeyActions(structure, write).map((item) => item.write);
   });
   return {
     tables: triggered ? "every table" : found,

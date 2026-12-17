@@ -1,10 +1,12 @@
 import { tableKey } from "@uncutsql/core";
-import type { Constraint, DatabaseTable } from "@uncutsql/core";
+import type { Constraint, DatabaseTable, FiringWrite } from "@uncutsql/core";
 
 import { foreignKeyName, namedConstraints, tableConstraintNames } from "../migration/names.ts";
 import type { Structure } from "./alterations.ts";
+import { foreignKeyReferences } from "./constraints.ts";
 import { isPartitioned } from "./partitioning.ts";
 import { partitionChildren, partitionLinkOf } from "./partitions.ts";
+import { firesOnlyOutsideOrigin } from "./trigger-states.ts";
 
 /*
  * What a partition gets from the foreign keys of its parent, and what a foreign key that
@@ -521,3 +523,64 @@ export const withoutForeignKeyClones = (table: DatabaseTable): DatabaseTable => 
       }
     : table;
 };
+
+/** Whether a foreign key of `table` has no action triggers on the table it references. */
+const noActionSide = (
+  relations: Relations,
+  table: DatabaseTable,
+  constraint: Constraint,
+): boolean => {
+  const entry = foreignKeysOf(table).find((item) => item.constraint === constraint);
+  return entry !== undefined && !foreignKeySides(relations, table, entry).action;
+};
+
+/** A write that a foreign-key action makes on a referencing table, with the action it comes from. */
+export interface ForeignKeyAction {
+  readonly action: string;
+  readonly write: FiringWrite;
+}
+
+/**
+ * The writes that the foreign-key actions of the tables referencing `table` make when it is
+ * written (ADR 0048, D2): `ON DELETE CASCADE` deletes, every other action updates the key columns
+ * (those of `SET NULL (cols)` and `SET DEFAULT (cols)` of ON DELETE when listed). An insert runs no
+ * action; neither does a `RESTRICT` or `NOT ENFORCED` key, nor one whose action triggers do not
+ * fire in the `origin` role (ADR 0056 Decision 8), nor a clone on a partition, which has none.
+ */
+export const foreignKeyActions = (
+  structure: Pick<Structure, "externalTables" | "relations">,
+  { kind, table }: FiringWrite,
+): readonly ForeignKeyAction[] =>
+  kind === "insert"
+    ? []
+    : [...structure.relations.values(), ...structure.externalTables].flatMap((child) =>
+        foreignKeyReferences(child).flatMap((key): ForeignKeyAction[] => {
+          const action = kind === "update" ? key.onUpdate : key.onDelete;
+          if (
+            action === undefined ||
+            tableKey(key.target) !== tableKey(table) ||
+            action === "RESTRICT" ||
+            key.notEnforced === true ||
+            firesOnlyOutsideOrigin(key.actionTriggers) ||
+            noActionSide(structure.relations, child, key.constraint)
+          ) {
+            return [];
+          }
+          return [
+            {
+              action,
+              write:
+                action === "CASCADE" && kind !== "update"
+                  ? { kind: "delete", table: child.identity }
+                  : {
+                      columns:
+                        kind !== "update" && key.onDeleteColumns !== undefined
+                          ? key.onDeleteColumns
+                          : key.columns,
+                      kind: "update",
+                      table: child.identity,
+                    },
+            },
+          ];
+        }),
+      );

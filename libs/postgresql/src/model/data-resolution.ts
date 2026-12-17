@@ -8,6 +8,7 @@ import type {
   DataStatementPart,
   DataStatementSet,
   DataStatementUse,
+  FiringWrite,
   TableIdentity,
 } from "@uncutsql/core";
 import { taggedNodes } from "@uncutsql/core/utils";
@@ -51,6 +52,7 @@ import { isAggregate } from "./functions.ts";
 import { defaultNamespace, relationIdentity } from "./identity.ts";
 import { termColumn } from "./indexes.ts";
 import { treeDescendantKeys } from "./inheritance.ts";
+import { foreignKeyActions } from "./partition-foreign-keys.ts";
 import { treeRelations, writtenKeys } from "./partition-tree.ts";
 import { isPartitioned } from "./partitioning.ts";
 import { cteQuery, partCtes } from "./query-nodes.ts";
@@ -349,7 +351,8 @@ const filledColumns = (statement: DataStatement, table: DatabaseTable): Readonly
  * Every call a data statement runs, as nodes the volatile-call rule reads (ADR 0061 Decision 8.2):
  * the statement as written, the queries of the plain views it reads or writes through, the
  * defaults it fills (a view column's first), the generated columns and `CHECK` constraints it
- * evaluates, and the domain `CHECK` constraints of the written columns' types. `REFRESH` runs the
+ * evaluates, and the domain `CHECK` constraints of the written columns' types, and the calls that
+ * foreign-key actions run on the rows they rewrite. `REFRESH` runs the
  * stored query of its view, unless `WITH NO DATA`. Reading a materialized view runs no query.
  * PGO-09 (rule actions) and PGO-10 (policies) add their calls here.
  */
@@ -374,17 +377,17 @@ const runCalls = (
   const run = met.onBase ?? statement;
   const writing = run._tag === "Insert" || run._tag === "Merge" || run._tag === "Update";
   const calls: unknown[] = [statement, ...(met.followed ?? [])];
-  for (const identity of writing ? (met.written ?? []) : []) {
-    const table = met.tableOf?.(identity);
-    if (table === undefined) {
-      continue;
-    }
-    const filled = filledColumns(run, table);
+  /** The calls on the rows written to `table`: `filled` columns get their default. */
+  const onRows = (
+    table: DatabaseTable,
+    filled: ReadonlySet<string>,
+    viewDefaults?: ReadonlyMap<string, Constraint>,
+  ) => {
     calls.push(
       table.constraints.filter((item) => item.kind === "Check").map((item) => item.properties),
     );
     for (const column of table.columns) {
-      const view = met.viewDefaults?.get(column.name);
+      const view = viewDefaults?.get(column.name);
       const filling = filled.has(column.name);
       const own = column.constraints.find((item) => item.kind === "Default");
       calls.push(
@@ -414,6 +417,45 @@ const runCalls = (
         }
         type = baseOf(domain);
       }
+    }
+  };
+  for (const identity of writing ? (met.written ?? []) : []) {
+    const table = met.tableOf?.(identity);
+    if (table !== undefined) {
+      onRows(table, filledColumns(run, table), met.viewDefaults);
+    }
+  }
+  // The foreign-key actions rewrite child rows: their checks run, and `SET DEFAULT` fills defaults.
+  const starts: FiringWrite[] = [];
+  if (run._tag === "Update" || run._tag === "Delete" || run._tag === "Merge") {
+    const merged = run._tag === "Merge" ? run.whens.map(({ action }) => action._tag) : [];
+    const kinds: FiringWrite["kind"][] =
+      run._tag === "Update"
+        ? ["update"]
+        : run._tag === "Delete"
+          ? ["delete"]
+          : [
+              ...(merged.includes("MergeUpdate") ? (["update"] as const) : []),
+              ...(merged.includes("MergeDelete") ? (["delete"] as const) : []),
+            ];
+    for (const table of met.written ?? []) {
+      starts.push(...kinds.map((kind): FiringWrite => ({ kind, table })));
+    }
+  }
+  const walked = new Set<string>();
+  while (starts.length > 0) {
+    const from = starts.pop()!;
+    for (const { action, write } of foreignKeyActions(state, from)) {
+      const key = `${write.kind}:${tableKey(write.table)}`;
+      if (walked.has(key)) {
+        continue;
+      }
+      walked.add(key);
+      const child = met.tableOf?.(write.table);
+      if (write.kind === "update" && child !== undefined) {
+        onRows(child, new Set(action === "SET DEFAULT" ? write.columns : []));
+      }
+      starts.push(write);
     }
   }
   return calls;
