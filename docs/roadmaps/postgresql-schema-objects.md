@@ -234,15 +234,15 @@ Decided (planner): view properties, column properties and indexes are `postgresq
 ### PGO-07 — Aggregates and calls in the data-flow model
 
 - [x] `CREATE [OR REPLACE] AGGREGATE` in both syntaxes with every option, ordered-set and hypothetical; support functions checked by signature; `INITCOND` checked against the state type (ADR 0061 Decision 9.1).
-      Done (PGO-07-1): all 21 probes parsed and modelled, checks natively verified. See [DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md#aggregates-adr-0061-decision-91-pgo-07-1).
+      Done (PGO-07-1): parsed, modelled and checked. See [DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md#aggregates-adr-0061-decision-91-pgo-07-1).
 - [x] Calls of declared aggregates typed by the helper of ADR 0057, ordered-set and hypothetical calls included (Decision 9.2).
-      Done (PGO-07-2): calls resolve, type and are placed as built-in aggregates, result types checked natively. See [DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md#calls-pgo-07-2).
+      Done (PGO-07-2): calls resolve and type like built-in aggregates. See [DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md#calls-pgo-07-2).
 - [x] `ALTER AGGREGATE` (`RENAME TO`, `OWNER TO`, `SET SCHEMA`), `DROP AGGREGATE` with signatures, lists and options (Decision 9.3).
-      Done (PGO-07-3): all 14 + 7 probes parsed, modelled except `OWNER TO` (roles); lookups, kind mismatches and support-function/state-type dependencies checked natively. See [DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md#alter-aggregate-and-drop-aggregate-pgo-07-3).
+      Done (PGO-07-3): parsed and modelled except `OWNER TO` (roles). See [DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md#alter-aggregate-and-drop-aggregate-pgo-07-3).
 - [x] Calls in the data-flow model: the volatile-call rule over every call the statement runs (views read, defaults filled, generated columns and `CHECK` constraints evaluated, aggregate support functions); policies and rule actions join at PGO-10 and PGO-09 (Decision 8).
-      Done (PGO-07-4): one helper, `runCalls`, collects the calls; a volatile one gives "every table", `STABLE` ones keep today's flows. See [DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md#calls-a-statement-runs-adr-0061-decision-82-pgo-07-4).
+      Done (PGO-07-4): `runCalls` collects the calls; volatile gives "every table", `STABLE` keeps today's flows. See [DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md#calls-a-statement-runs-adr-0061-decision-82-pgo-07-4).
 - [x] `diff` and `generate` for aggregates, after their support functions. Migration fixtures applied natively.
-      Done (PGO-07-5): aggregates are written after their support functions and dropped before them, an owner change is `ALTER AGGREGATE`, other changes `CREATE OR REPLACE` or a recreate; six fixtures run up and down natively. See [DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md#generate-pgo-07-5).
+      Done (PGO-07-5): ordered around support functions, fixtures run up and down natively. See [DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md#generate-pgo-07-5).
 
 **Acceptance:** the coverage report shows `CREATE AGGREGATE` and `ALTER AGGREGATE` covered, and modelled except `ALTER AGGREGATE … OWNER TO` (roles). Data-flow tests: an `INSERT` filling a default that calls a volatile function, a query on a view that calls one, a call of an aggregate with a volatile `SFUNC`, each "may write anything"; the same with `STABLE` functions keeps today's flows.
 **Depends on:** PGO-04, PGO-06
