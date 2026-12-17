@@ -38,14 +38,14 @@ and are not part of this roadmap.
 
 ## Milestones
 
-| ID     | Owner | Depends on     | Deliverable                                     | Relative effort | Status  |
-| ------ | ----- | -------------- | ----------------------------------------------- | --------------- | ------- |
-| QDS-01 | Docs  | —              | ADR 0063 accepted                               | Low             | ✅ Done |
-| QDS-02 | query | QDS-01         | Derived sources in reads, the generalised scope | High            | ✅ Done |
-| QDS-03 | query | QDS-02         | Keys and relations of derived rows              | Medium          | ✅ Done |
-| QDS-04 | query | QDS-02         | `INSERT ... SELECT` at the root                 | Medium–high     | ✅ Done |
-| QDS-05 | query | QDS-04         | A create from rows under a relation             | Medium          | ✅ Done |
-| QDS-06 | query | QDS-03, QDS-05 | Many-to-many writes, docs and release           | Low–medium      | ⏳ Todo |
+| ID     | Owner | Depends on     | Deliverable                                     | Relative effort | Status         |
+| ------ | ----- | -------------- | ----------------------------------------------- | --------------- | -------------- |
+| QDS-01 | Docs  | —              | ADR 0063 accepted                               | Low             | ✅ Done        |
+| QDS-02 | query | QDS-01         | Derived sources in reads, the generalised scope | High            | ✅ Done        |
+| QDS-03 | query | QDS-02         | Keys and relations of derived rows              | Medium          | ✅ Done        |
+| QDS-04 | query | QDS-02         | `INSERT ... SELECT` at the root                 | Medium–high     | 🟡 In progress |
+| QDS-05 | query | QDS-04         | A create from rows under a relation             | Medium          | ✅ Done        |
+| QDS-06 | query | QDS-03, QDS-05 | Many-to-many writes, docs and release           | Low–medium      | ✅ Done        |
 
 ```mermaid
 flowchart TD
@@ -57,7 +57,8 @@ flowchart TD
     Q5 --> Q6
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class Q1,Q2,Q3,Q4,Q5 done
+    class Q1,Q2,Q3,Q5,Q6 done
+    class Q4 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in
@@ -191,15 +192,17 @@ PostgreSQL.
 
 ### QDS-06 — Many-to-many writes, docs and release
 
-- [ ] The "Many-to-many" sections of `libs/query/docs/reads.md` and `writes.md`: link an article to
+- [x] The "Many-to-many" sections of `libs/query/docs/reads.md` and `writes.md`: link an article to
       a list of tags from a param; sync its links (delete those not in the list, create the
       missing ones) in one mutation; read the tags through `article_tags/tag`, from a table or a
       derived row. Each example runs in `definitions.test.ts`.
-- [ ] `libs/query/docs/grammar.md`, `reads.md`, `errors.md`: derived sources, their keys and
+- [x] `libs/query/docs/grammar.md`, `reads.md`, `errors.md`: derived sources, their keys and
       relations, the new messages.
-- [ ] `libs/query/DEVELOPMENT.md`: the scope, the copy rule, compilation of sources and of
+- [x] `libs/query/DEVELOPMENT.md`: the scope, the copy rule, compilation of sources and of
       `INSERT ... SELECT`, "Left out of v1" and "Later" updated.
-- [ ] A minor changeset for `@uncutsql/query`.
+- [x] A minor changeset for `@uncutsql/query`.
+
+  Done: the examples run in `definitions.test.ts` on both databases; changeset `query-derived-sources.md`.
 
 **Acceptance:** `pnpm verify` passes; every documentation example runs on both databases.
 

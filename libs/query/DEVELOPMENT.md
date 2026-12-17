@@ -24,8 +24,12 @@ SQLite and PostgreSQL.
   value given at run time is `{ param: "name" }`.
 - **An object holds one operator key**, except a node
   (`{ from, select, where, orderBy, after, limit, offset, lock, onLocked }`).
-- A node's `from` takes a path or an inline node. The source's `select` supplies its scalar
-  columns. Inside the source, `..` reads the row around the node that takes the source.
+- A node's `from` takes a path or an inline node (ADR 0063), at any depth: an aggregate of
+  aggregates, a correlated source, a source of a source, a create's `from`. The source's `select`
+  supplies its columns, which are values (a field that gives a set is refused). Inside the source,
+  `..` reads the row around the node that takes the source. A derived row keeps the keys and
+  relations its fields copy (see Types and checker: the copy rule); a source is never a
+  non-head segment of a path, and takes no `lock` or `onMissing`.
 - A query is an object of fields read from the root: nodes, or single values
   (`nbPosts: { count: "posts" }`).
 - A field may be a set of values: a path across a `many` relation (`"comments/id"`) is an array,
@@ -303,7 +307,7 @@ same messages from the types (the checker also lists the valid next segments).
 Decisions that keep the types fast and correct:
 
 - **Scopes carry their own columns, keys and relations.** A table scope uses the schema.
-  A derived row will use its source in QDS-02. Type instantiations before → after were
+  A derived row uses its source (below). Type instantiations before → after were
   library 38,099 → 40,309, aliases 45,046 → 46,051, create 4,051 → 4,147, feed 11,329 → 11,951,
   grouped 6,458 → 6,851, nested 45,612 → 51,864 and update 5,409 → 5,426.
 - The runtime derived-source change raised library instantiations from 40,309 to 40,501.
@@ -614,6 +618,14 @@ for runs the same way.
 
 ## Left out of v1
 
+- Later, recorded by ADR 0063 so that nothing accepted has to be undone (not planned): identical
+  uncorrelated sources written once in a `WITH`, after a measurement on both databases (a CTE
+  used twice is materialized, which loses each use's own filter), grouped sources first;
+  `db.with({ ... }).query(...)` for named sources, with recursive queries (`WITH RECURSIVE`); a
+  source column holding a list, readable only by `select`; a create with `from` under several
+  parent rows (parents × source); nested rows under a create with `from` on PostgreSQL alone, once
+  ADR 0060 Decision 5 refuses a construct only when one of the definition's targets cannot run
+  it; `union` and "first row per group".
 - Several steps in one mutation, a read that feeds a write (`$step` targets).
 - A `many` relation or an aggregate in `values` or an `onConflict` (scopes `values`, `conflict`:
   `one` relations only).

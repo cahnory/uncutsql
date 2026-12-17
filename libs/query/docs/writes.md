@@ -275,6 +275,50 @@ To replace the links, write `delete` without `where` beside the `create`: `delet
 `connect` is refused through a link table: the foreign key it would write is in the key of the
 links, so it would take them from the row they belong to instead of adding new ones.
 
+To link an article to a list of tags given as a param, create the links from the tags: a create
+with `from` under the relation fills `article_id` from the article, and `onConflict` needs a
+source with a key (`/tags` has one):
+
+```ts
+db.mutation({
+  update: "articles",
+  where: { eq: ["id", { param: "id" }] },
+  set: {
+    article_tags: {
+      create: {
+        from: { from: "/tags", where: { in: ["id", { param: "tagIds" }] } },
+        values: { tag_id: "id" },
+      },
+      onConflict: { on: ["article_id", "tag_id"], set: "nothing" },
+    },
+  },
+});
+// { count: number; set: { article_tags: { create: number } } }, with tagIds: readonly number[]
+```
+
+To make the links of an article exactly that list, delete the others and create the missing ones
+in one mutation (`delete` runs first):
+
+```ts
+db.mutation({
+  update: "articles",
+  where: { eq: ["id", { param: "id" }] },
+  set: {
+    article_tags: {
+      delete: { where: { not: [{ in: ["tag_id", { param: "tagIds" }] }] } },
+      create: {
+        from: { from: "/tags", where: { in: ["id", { param: "tagIds" }] } },
+        values: { tag_id: "id" },
+      },
+      onConflict: { on: ["article_id", "tag_id"], set: "nothing" },
+    },
+  },
+});
+```
+
+The tags are read back through `article_tags/tag`, from the table or from a derived row
+([reads](reads.md#many-to-many)).
+
 ## Create from rows
 
 A create with `from` writes one row for each row of its source, in one statement
