@@ -232,110 +232,75 @@ type CollectAfter<A extends readonly unknown[], O, S extends Scope> = {
     : never;
 }[number];
 
-type Columns<DB extends GraphSchema, T extends string> = DB["tables"][T]["columns"];
+type CollectColumn<X, S extends Scope, K extends keyof S["columns"]> = Collect<
+  X,
+  S,
+  {
+    nullable: S["columns"][K]["nullable"];
+    scalar: ScalarOfColumn<S["columns"][K]["type"]>;
+    ts: ColumnTs<S["db"], S["table"], K>;
+  }
+>;
 
 /**
  * The params of a row. Distributed over the rows of a list (`Row[number]`), which may not share
  * their keys: indexed by the keys of their union, the rows would give only the params of the keys
  * they all have.
  */
-type CollectRow<
-  DB extends GraphSchema,
-  Row,
-  T extends string,
-  S extends Scope,
-> = Row extends unknown ? CollectRowOf<DB, Row, T, S> : never;
+type CollectRow<Row, S extends Scope> = Row extends unknown ? CollectRowOf<Row, S> : never;
 
-type CollectRowOf<DB extends GraphSchema, Row, T extends string, S extends Scope> = {
-  [K in keyof Row]: K extends StringKey<Columns<DB, T>>
-    ? Collect<
-        Row[K],
-        S,
-        {
-          nullable: Columns<DB, T>[K]["nullable"];
-          scalar: ScalarOfColumn<Columns<DB, T>[K]["type"]>;
-          ts: ColumnTs<DB, T, K>;
-        }
-      >
-    : K extends StringKey<DB["tables"][T]["relations"]>
-      ? DB["tables"][T]["relations"][K]["table"] extends infer Target extends string
+type CollectRowOf<Row, S extends Scope> = {
+  [K in keyof Row]: K extends StringKey<S["columns"]>
+    ? CollectColumn<Row[K], S, K>
+    : K extends StringKey<S["relations"]>
+      ? S["relations"][K]["table"] extends infer Target extends string
         ?
             | (Row[K] extends { create: infer Rows }
                 ?
-                    | CollectNested<
-                        DB,
-                        Rows,
-                        Target,
-                        CreatingScope<DB, Target, S, `${S["id"]}/${K}`>
-                      >
+                    | CollectNested<Rows, CreatingScope<S["db"], Target, S, `${S["id"]}/${K}`>>
                     | (Row[K] extends { onConflict: infer C }
-                        ? CollectConflict<DB, C, Target>
+                        ? CollectConflict<S["db"], C, Target>
                         : never)
                 : never)
             | (Row[K] extends { update: infer U }
                 ?
                     | (U extends { set: infer Set }
-                        ? CollectRow<
-                            DB,
-                            Set,
-                            Target,
-                            RelatedScope<DB, S, K & string, Target, "setRead">
-                          >
+                        ? CollectRow<Set, RelatedScope<S["db"], S, K, Target, "setRead">>
                         : never)
                     | (U extends { where: infer W }
-                        ? Collect<W, RelatedScope<DB, S, K & string, Target, "read">, Boolean>
+                        ? Collect<W, RelatedScope<S["db"], S, K, Target, "read">, Boolean>
                         : never)
                 : never)
             | (Row[K] extends
                 | { delete: { where: infer W } }
                 | { connect: { where: infer W } }
                 | { disconnect: { where: infer W } }
-                ? Collect<W, RelatedScope<DB, S, K & string, Target, "read">, Boolean>
+                ? Collect<W, RelatedScope<S["db"], S, K, Target, "read">, Boolean>
                 : never)
             | (Row[K] extends { connect: { onMissing: { create: infer Created } } }
-                ? CollectNested<
-                    DB,
-                    Created,
-                    Target,
-                    CreatingScope<DB, Target, S, `${S["id"]}/${K & string}`>
-                  >
+                ? CollectNested<Created, CreatingScope<S["db"], Target, S, `${S["id"]}/${K}`>>
                 : never)
         : never
       : never;
 }[keyof Row];
 
 /** The rows created through a relation: a list or one row. */
-type CollectNested<
-  DB extends GraphSchema,
-  Rows,
-  T extends string,
-  S extends Scope,
-> = Rows extends readonly unknown[]
-  ? CollectRow<DB, Rows[number], T, S>
+type CollectNested<Rows, S extends Scope> = Rows extends readonly unknown[]
+  ? CollectRow<Rows[number], S>
   : Rows extends object
-    ? CollectRow<DB, Rows, T, S>
+    ? CollectRow<Rows, S>
     : never;
 
 type CollectConflict<DB extends GraphSchema, C, T extends string> =
   | (C extends { set: infer Set }
       ? Set extends "nothing"
         ? never
-        : CollectSet<DB, Set, T, ConflictScope<DB, T>>
+        : CollectSet<Set, ConflictScope<DB, T>>
       : never)
   | (C extends { where: infer W } ? Collect<W, ConflictScope<DB, T>, Boolean> : never);
 
-type CollectSet<DB extends GraphSchema, Set, T extends string, S extends Scope> = {
-  [K in keyof Set]: K extends StringKey<Columns<DB, T>>
-    ? Collect<
-        Set[K],
-        S,
-        {
-          nullable: Columns<DB, T>[K]["nullable"];
-          scalar: ScalarOfColumn<Columns<DB, T>[K]["type"]>;
-          ts: ColumnTs<DB, T, K>;
-        }
-      >
-    : never;
+type CollectSet<Set, S extends Scope> = {
+  [K in keyof Set]: K extends StringKey<S["columns"]> ? CollectColumn<Set[K], S, K> : never;
 }[keyof Set];
 
 type CollectMutation<DB extends GraphSchema, M> =
@@ -344,9 +309,7 @@ type CollectMutation<DB extends GraphSchema, M> =
       ?
           | (D extends { values: infer V }
               ? CollectRow<
-                  DB,
                   V extends readonly unknown[] ? V[number] : V,
-                  T,
                   CreatingScope<DB, T, null, "">
                 >
               : never)
@@ -365,7 +328,7 @@ type CollectMutation<DB extends GraphSchema, M> =
       : D extends { update: infer T extends string }
         ?
             | (D extends { set: infer Set }
-                ? CollectRow<DB, Set, T, RowScope<DB, T, null, "setRead">>
+                ? CollectRow<Set, RowScope<DB, T, null, "setRead">>
                 : never)
             | (D extends { where: infer W }
                 ? Collect<W, RowScope<DB, T, null, "read">, Boolean>

@@ -38,14 +38,14 @@ and are not part of this roadmap.
 
 ## Milestones
 
-| ID     | Owner | Depends on     | Deliverable                                     | Relative effort | Status  |
-| ------ | ----- | -------------- | ----------------------------------------------- | --------------- | ------- |
-| QDS-01 | Docs  | —              | ADR 0063 accepted                               | Low             | ✅ Done |
-| QDS-02 | query | QDS-01         | Derived sources in reads, the generalised scope | High            | ⏳ Todo |
-| QDS-03 | query | QDS-02         | Keys and relations of derived rows              | Medium          | ⏳ Todo |
-| QDS-04 | query | QDS-02         | `INSERT ... SELECT` at the root                 | Medium–high     | ⏳ Todo |
-| QDS-05 | query | QDS-04         | A create from rows under a relation             | Medium          | ⏳ Todo |
-| QDS-06 | query | QDS-03, QDS-05 | Many-to-many writes, docs and release           | Low–medium      | ⏳ Todo |
+| ID     | Owner | Depends on     | Deliverable                                     | Relative effort | Status         |
+| ------ | ----- | -------------- | ----------------------------------------------- | --------------- | -------------- |
+| QDS-01 | Docs  | —              | ADR 0063 accepted                               | Low             | ✅ Done        |
+| QDS-02 | query | QDS-01         | Derived sources in reads, the generalised scope | High            | 🚧 In progress |
+| QDS-03 | query | QDS-02         | Keys and relations of derived rows              | Medium          | ⏳ Todo        |
+| QDS-04 | query | QDS-02         | `INSERT ... SELECT` at the root                 | Medium–high     | ⏳ Todo        |
+| QDS-05 | query | QDS-04         | A create from rows under a relation             | Medium          | ⏳ Todo        |
+| QDS-06 | query | QDS-03, QDS-05 | Many-to-many writes, docs and release           | Low–medium      | ⏳ Todo        |
 
 ```mermaid
 flowchart TD
@@ -58,6 +58,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class Q1 done
+    class Q2 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in
@@ -88,10 +89,11 @@ Accepted on 2026-12-17 after the
 
 ### QDS-02 — Derived sources in reads, the generalised scope
 
-- [ ] The type-level scope carries its own columns, keys and relations instead of reading
+- [x] The type-level scope carries its own columns, keys and relations instead of reading
       `S["db"]["tables"][S["table"]]`: a table's from the schema, a derived row's from its source.
       Measure the library and every type-cost case before and after this step alone, and record
       both in the pull request.
+      The existing budgets hold. [Instantiations before and after the refactor](../../libs/query/DEVELOPMENT.md#types-and-checker-one-set-of-rules-two-places).
 - [ ] AST and normalisation: `from` is a path or a node, wherever `from` is accepted (root node,
       nested node, aggregate operand, source of a source).
 - [ ] Checker: a source's scope has the fields of its `select` as columns, with their scalars;

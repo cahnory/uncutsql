@@ -299,6 +299,10 @@ same messages from the types (the checker also lists the valid next segments).
 
 Decisions that keep the types fast and correct:
 
+- **Scopes carry their own columns, keys and relations.** A table scope uses the schema.
+  A derived row will use its source in QDS-02. Type instantiations before → after were
+  library 38,099 → 40,309, aliases 45,046 → 46,051, create 4,051 → 4,147, feed 11,329 → 11,951,
+  grouped 6,458 → 6,851, nested 45,612 → 51,864 and update 5,409 → 5,426.
 - **Resolution carries no alias trail.** TypeScript caches an instantiation by its arguments; a
   trail argument made every reference to an alias retype its whole definition (~1100
   instantiations per reference in the sketch, ~90 now). The trail lives in a syntactic cycle walk

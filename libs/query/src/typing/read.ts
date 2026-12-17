@@ -94,8 +94,17 @@ export type Then<R, Out> = R extends Fail<string, unknown> ? R : Out;
 // ---------------------------------------------------------------------------
 // Scopes
 
+/** The scope at the query root and the unavailable parent of a nested create have no row. */
+export type NoRow = { columns: {}; keys: never; relations: {} };
+
+export type TableRow<DB extends GraphSchema, T extends string> = {
+  columns: DB["tables"][T]["columns"];
+  keys: DB["tables"][T]["keys"];
+  relations: DB["tables"][T]["relations"];
+};
+
 /** A row the paths start from. See `Scope` in check.ts for `creating`, `write` and `proposed`. */
-export type Scope = {
+export type Scope = TableRow<GraphSchema, string> & {
   creating: boolean;
   db: GraphSchema;
   /** A grouped node (see Scope.group in check.ts): its keys, and the scope of its rows. */
@@ -146,7 +155,7 @@ type ResolveInGroup<P extends string, Rest extends string, G extends GroupOf> =
           : Fail<`'${P}': a group reads the columns of its rows and of their 'one' relations: count its rows with { count: "." }`>
     : never;
 
-export type QueryScope<DB extends GraphSchema, Q> = {
+export type QueryScope<DB extends GraphSchema, Q> = NoRow & {
   creating: false;
   db: DB;
   id: "";
@@ -162,11 +171,6 @@ export type RootOf<S extends Scope> = S["root"] extends infer R extends Scope ? 
 
 type MutationRoot<DB extends GraphSchema> = QueryScope<DB, null>;
 
-/** The row above rows updated or deleted through a relation: read, not being created. */
-type Above<S extends Scope> = S extends Scope
-  ? { [P in keyof S]: P extends "creating" ? false : S[P] }
-  : never;
-
 /**
  * The rows of the relation `K` of the rows of `S`, updated or deleted through it (see relatedScope
  * in check.ts): `..` reads the row they belong to, `../..` the one above it.
@@ -177,11 +181,11 @@ export type RelatedScope<
   K extends string,
   T extends string,
   W extends Scope["write"],
-> = {
+> = TableRow<DB, T> & {
   creating: false;
   db: DB;
   id: `${S["id"]}/${K}`;
-  parent: Above<S>;
+  parent: Readable<S>;
   proposed: null;
   root: MutationRoot<DB>;
   select: null;
@@ -189,7 +193,12 @@ export type RelatedScope<
   write: W;
 };
 
-export type RowScope<DB extends GraphSchema, T extends string, Sel, W extends Scope["write"]> = {
+export type RowScope<
+  DB extends GraphSchema,
+  T extends string,
+  Sel,
+  W extends Scope["write"],
+> = TableRow<DB, T> & {
   creating: false;
   db: DB;
   id: "";
@@ -206,7 +215,7 @@ export type CreatingScope<
   T extends string,
   Parent extends Scope | null,
   Id extends string,
-> = {
+> = TableRow<DB, T> & {
   creating: true;
   db: DB;
   id: Id;
@@ -218,7 +227,10 @@ export type CreatingScope<
   write: "values";
 };
 
-type Readable<S extends Scope> = { [K in keyof S]: K extends "creating" ? false : S[K] };
+/** The parent of rows written through a relation is read as an existing row. */
+type Readable<S extends Scope> = S extends Scope
+  ? { [K in keyof S]: K extends "creating" ? false : S[K] }
+  : never;
 
 export type ConflictScope<DB extends GraphSchema, T extends string> = Omit<
   RowScope<DB, T, null, "conflict">,
@@ -230,10 +242,6 @@ export type ConflictScope<DB extends GraphSchema, T extends string> = Omit<
       : RowScope<DB, T, null, "conflict">[K];
   };
 };
-
-type TableOf<S extends Scope> = S["table"] extends infer T extends keyof S["db"]["tables"]
-  ? S["db"]["tables"][T]
-  : never;
 
 type NoRead<S extends Scope> = S["write"] extends "values"
   ? "values reads other rows through the 'one' relations of the row only"
@@ -461,7 +469,7 @@ type Walk<
       ? Descended extends true
         ? Fail<`'${P}': '..' is only allowed at the start of a path`>
         : S["parent"] extends infer Up extends Scope
-          ? [Up["table"], Up["write"]] extends [null, "values"]
+          ? [Up["write"], Up["keys"]] extends ["values", never]
             ? Fail<`'${P}': the row of a 'one' relation is created before the row it belongs to, '..' cannot read that row`>
             : Walk<P, Rest, Up, Many, Nullable, `${Prefix}../`, false, false>
           : Fail<`'${P}': nothing above the query root`>
@@ -480,6 +488,18 @@ type Walk<
     ? Rows<G["rows"], true, false>
     : Rows<S, Many, Nullable>;
 
+type PathScope<S extends Scope, T extends string, Id extends string> = TableRow<S["db"], T> & {
+  creating: false;
+  db: S["db"];
+  id: Id;
+  parent: S;
+  proposed: null;
+  root: RootOf<S>;
+  select: null;
+  table: T;
+  write: "read";
+};
+
 type WalkSchema<
   P extends string,
   Name extends string,
@@ -489,79 +509,45 @@ type WalkSchema<
   Nullable extends boolean,
   Prefix extends string,
   Self extends boolean,
-> = [TableOf<S>] extends [never]
+> = [S["keys"]] extends [never]
   ? // At the root: a table.
     S["write"] extends "read"
     ? Name extends StringKey<S["db"]["tables"]>
-      ? Walk<
-          P,
-          Rest,
-          {
-            creating: false;
-            db: S["db"];
-            id: `/${Name}`;
-            parent: S;
-            proposed: null;
-            root: RootOf<S>;
-            select: null;
-            table: Name;
-            write: "read";
-          },
-          true,
-          false,
-          `${Prefix}${Name}/`,
-          true,
-          false
-        >
+      ? Walk<P, Rest, PathScope<S, Name, `/${Name}`>, true, false, `${Prefix}${Name}/`, true, false>
       : Fail<`'${P}': unknown segment '${Name}'${LiteralHint<Prefix>}`, Hint<Prefix, S>>
     : Fail<`'${P}': ${NoRead<S>}`, Hint<Prefix, S>>
-  : TableOf<S> extends infer Table extends GraphSchema["tables"][string]
-    ? Name extends StringKey<Table["columns"]>
-      ? Rest extends []
-        ? [S["creating"], Self] extends [true, true]
-          ? Fail<`'${P}': the row being created cannot be read in its own values, use '..' for the parent row or a param`>
-          : Value<
-              ScalarOfColumn<Table["columns"][Name]["type"]>,
-              Or<Table["columns"][Name]["nullable"], Nullable>,
-              Many,
-              never,
-              ColumnTs<S["db"], S["table"], Name>,
-              Table["columns"][Name]["type"] extends "decimal" | "real" ? true : false
-            >
-        : Fail<`'${P}': '${Name}' is a column, the path cannot go further`>
-      : Name extends StringKey<Table["relations"]>
-        ? [S["write"], Table["relations"][Name]["cardinality"]] extends [
-            "values" | "conflict",
-            "many",
-          ]
-          ? Fail<`'${P}': ${NoRead<S>}`>
-          : S["write"] extends "read" | "setRead" | "values" | "conflict"
-            ? Table["relations"][Name] extends infer Relation extends
-                GraphSchema["tables"][string]["relations"][string]
-              ? Walk<
-                  P,
-                  Rest,
-                  {
-                    creating: false;
-                    db: S["db"];
-                    id: `${S["id"]}/${Name}`;
-                    parent: S;
-                    proposed: null;
-                    root: RootOf<S>;
-                    select: null;
-                    table: Relation["table"];
-                    write: "read";
-                  },
-                  Or<Many, Relation["cardinality"] extends "many" ? true : false>,
-                  Or<Nullable, Relation["nullable"]>,
-                  `${Prefix}${Name}/`,
-                  true,
-                  false
-                >
-              : never
-            : Fail<`'${P}': ${NoRead<S>}`>
-        : Fail<`'${P}': unknown segment '${Name}'${LiteralHint<Prefix>}`, Hint<Prefix, S>>
-    : never;
+  : Name extends StringKey<S["columns"]>
+    ? Rest extends []
+      ? [S["creating"], Self] extends [true, true]
+        ? Fail<`'${P}': the row being created cannot be read in its own values, use '..' for the parent row or a param`>
+        : Value<
+            ScalarOfColumn<S["columns"][Name]["type"]>,
+            Or<S["columns"][Name]["nullable"], Nullable>,
+            Many,
+            never,
+            ColumnTs<S["db"], S["table"], Name>,
+            S["columns"][Name]["type"] extends "decimal" | "real" ? true : false
+          >
+      : Fail<`'${P}': '${Name}' is a column, the path cannot go further`>
+    : Name extends StringKey<S["relations"]>
+      ? [S["write"], S["relations"][Name]["cardinality"]] extends ["values" | "conflict", "many"]
+        ? Fail<`'${P}': ${NoRead<S>}`>
+        : S["write"] extends "read" | "setRead" | "values" | "conflict"
+          ? S["relations"][Name] extends infer Relation extends
+              GraphSchema["tables"][string]["relations"][string]
+            ? Walk<
+                P,
+                Rest,
+                PathScope<S, Relation["table"], `${S["id"]}/${Name}`>,
+                Or<Many, Relation["cardinality"] extends "many" ? true : false>,
+                Or<Nullable, Relation["nullable"]>,
+                `${Prefix}${Name}/`,
+                true,
+                false
+              >
+            : never
+          : Fail<`'${P}': ${NoRead<S>}`>
+      : Fail<`'${P}': unknown segment '${Name}'${LiteralHint<Prefix>}`, Hint<Prefix, S>>;
 
 type WalkAlias<
   P extends string,
@@ -630,12 +616,15 @@ type GroupedScope<X extends { from: string }, S extends Scope, Id extends string
     ? R extends Rows<infer GroupRows extends Scope, boolean, boolean>
       ? Rows<
           {
+            columns: GroupRows["columns"];
             creating: false;
             db: S["db"];
             group: { keys: GroupKeys<X>; rows: GroupRows };
             id: Id;
+            keys: GroupRows["keys"];
             parent: S;
             proposed: null;
+            relations: GroupRows["relations"];
             root: RootOf<S>;
             select: SelectOf<X>;
             table: GroupRows["table"];
@@ -652,18 +641,21 @@ type PlainScope<X extends { from: string }, S extends Scope, Id extends string> 
     ? R extends Rows<infer Inner extends Scope, infer M, infer N>
       ? Rows<
           {
+            columns: Inner["columns"];
             creating: false;
             db: S["db"];
             id: Id;
+            keys: Inner["keys"];
             parent: S;
             proposed: null;
+            relations: Inner["relations"];
             root: RootOf<S>;
             select: SelectOf<X>;
             table: Inner["table"];
             write: "read";
           },
-          ManyOf<X, M, S["db"], Inner["table"]>,
-          ManyOf<X, M, S["db"], Inner["table"]> extends true
+          ManyOf<X, M, Inner["keys"]>,
+          ManyOf<X, M, Inner["keys"]> extends true
             ? false
             : // `onMissing: "fail"` fails the run rather than give no row.
               X extends { onMissing: "fail" }
@@ -678,14 +670,12 @@ type PlainScope<X extends { from: string }, S extends Scope, Id extends string> 
     : never;
 
 // A where that fixes a whole key leaves at most one row (see fixesKey in check.ts).
-type ManyOf<X, M extends boolean, DB extends GraphSchema, Table> = M extends true
+type ManyOf<X, M extends boolean, Keys extends Scope["keys"]> = M extends true
   ? X extends { where: infer W }
     ? undefined extends W
       ? true
-      : Table extends keyof DB["tables"]
-        ? true extends CoversKey<DB["tables"][Table]["keys"], Pinned<W>>[number]
-          ? false
-          : true
+      : true extends CoversKey<Keys, Pinned<W>>[number]
+        ? false
         : true
     : true
   : false;
@@ -1072,7 +1062,7 @@ type Narrow<E extends Expectation, Want extends Scalar> = E extends "boolean" | 
         : Want;
 
 /** The columns of a table whose values are one of the scalars wanted. */
-type Columns<Table, Want extends Scalar> = Table extends { columns: infer C }
+type Columns<Columns, Want extends Scalar> = Columns extends infer C
   ? {
       [N in StringKey<C>]: C[N] extends { type: infer Type }
         ? ScalarOfColumn<Type> extends Want
@@ -1106,29 +1096,28 @@ type Candidates<
   To extends "field" | "rows" | "value" | "values",
   Want extends Scalar = Scalar,
 > =
-  | ([TableOf<S>] extends [never]
+  | ([S["keys"]] extends [never]
       ? S["write"] extends "read"
         ? To extends "rows"
           ? StringKey<S["db"]["tables"]>
           : never
         : never
       :
-          | (To extends "field" | "value" ? Columns<TableOf<S>, Want> : never)
+          | (To extends "field" | "value" ? Columns<S["columns"], Want> : never)
           | (S["write"] extends "read" | "setRead" | "values" | "conflict"
               ? {
                   // Inline, not an alias: an error message then lists the names.
-                  [N in StringKey<TableOf<S>["relations"]>]: [
-                    To,
-                    TableOf<S>["relations"][N],
-                  ] extends ["value", { cardinality: "many" }] | ["values", { cardinality: "one" }]
+                  [N in StringKey<S["relations"]>]: [To, S["relations"][N]] extends
+                    | ["value", { cardinality: "many" }]
+                    | ["values", { cardinality: "one" }]
                     ? never
-                    : [S["write"], TableOf<S>["relations"][N]] extends [
+                    : [S["write"], S["relations"][N]] extends [
                           "values" | "conflict",
                           { cardinality: "many" },
                         ]
                       ? never
-                      : Goes<N, S["db"]["tables"][TableOf<S>["relations"][N]["table"]], To, Want>;
-                }[StringKey<TableOf<S>["relations"]>]
+                      : Goes<N, S["db"]["tables"][S["relations"][N]["table"]]["columns"], To, Want>;
+                }[StringKey<S["relations"]>]
               : never))
   | (S["write"] extends "read"
       ? {
@@ -1138,7 +1127,7 @@ type Candidates<
               ? R extends Rows<infer Inner extends Scope, infer M, boolean>
                 ? [To, M] extends ["value", true] | ["values", false]
                   ? never
-                  : Goes<`$${A}`, TableOf<Inner>, To, Want>
+                  : Goes<`$${A}`, Inner["columns"], To, Want>
                 : R extends Value<infer V, boolean, false, unknown>
                   ? [To, V] extends ["value", Want]
                     ? `$${A}`
@@ -1149,9 +1138,9 @@ type Candidates<
       : never);
 
 /** A name that leads to rows: itself where rows are wanted, through a column of them elsewhere. */
-type Goes<Name extends string, Table, To, Want extends Scalar> = To extends "rows"
+type Goes<Name extends string, C, To, Want extends Scalar> = To extends "rows"
   ? Name
-  : `${Name}/${Columns<Table, Want>}`;
+  : `${Name}/${Columns<C, Want>}`;
 
 // The trail only matters once a path fails: a cycle is then named from the field being validated.
 type ValidatePath<
@@ -1290,7 +1279,7 @@ type ValidateOnLocked<X> = X extends { onLocked: infer W }
 
 // onMissing fails the whole run: a missing row inside a row's fields would fail all the others.
 type ValidateOnMissing<W, E extends Expectation, S extends Scope> = W extends "fail"
-  ? [E, S["table"], S["parent"]] extends ["field", null, null]
+  ? [E, S["keys"], S["parent"]] extends ["field", never, null]
     ? W
     : "✗ onMissing takes a node selected at the query's root, not one inside a row, counted or tested"
   : '✗ onMissing is "fail"';
@@ -1328,14 +1317,15 @@ export type CoversKey<Keys, Columns> = {
 };
 
 // Rows with equal sort keys have no order between them: a page boundary could split them anywhere.
-type ValidateOffset<X, S extends Scope> =
-  TableOf<S> extends { keys: infer Keys extends readonly (readonly string[])[] }
-    ? Keys extends readonly []
-      ? `✗ '${S["table"] & string}' has no key: offset needs one to page in a stable order`
-      : true extends CoversKey<Keys, OrderColumns<X extends { orderBy: infer O } ? O : []>>[number]
-        ? ValidateBound<X["offset" & keyof X], "offset">
-        : `✗ offset needs an orderBy that covers a key of '${S["table"] & string}' (${KeysText<Keys>}): rows with equal sort keys would move between pages`
-    : ValidateBound<X["offset" & keyof X], "offset">;
+type ValidateOffset<
+  X,
+  S extends Scope,
+  Keys extends Scope["keys"] = S["keys"],
+> = Keys extends readonly []
+  ? `✗ '${S["table"] & string}' has no key: offset needs one to page in a stable order`
+  : true extends CoversKey<Keys, OrderColumns<X extends { orderBy: infer O } ? O : []>>[number]
+    ? ValidateBound<X["offset" & keyof X], "offset">
+    : `✗ offset needs an orderBy that covers a key of '${S["table"] & string}' (${KeysText<Keys>}): rows with equal sort keys would move between pages`;
 
 type OrderOf<X> = X extends { orderBy: infer O extends readonly unknown[] } ? O : [];
 
@@ -1347,15 +1337,15 @@ export type OrderExprAt<O, I> = I extends keyof O
   : never;
 
 // The sort keys of the last row read, one per orderBy item (see checkAfter in check.ts).
-type ValidateAfter<X, S extends Scope> = X extends { offset: unknown }
+type ValidateAfter<X, S extends Scope, Keys extends Scope["keys"] = S["keys"]> = X extends {
+  offset: unknown;
+}
   ? "✗ after and offset both skip rows: write one of them"
-  : TableOf<S> extends { keys: infer Keys extends readonly (readonly string[])[] }
-    ? Keys extends readonly []
-      ? `✗ '${S["table"] & string}' has no key: after needs one to page in a stable order`
-      : true extends CoversKey<Keys, OrderColumns<OrderOf<X>>>[number]
-        ? AfterItems<X["after" & keyof X], OrderOf<X>, S>
-        : `✗ after needs an orderBy that covers a key of '${S["table"] & string}' (${KeysText<Keys>}): a row that ties with the cursor would be skipped or read twice`
-    : AfterItems<X["after" & keyof X], OrderOf<X>, S>;
+  : Keys extends readonly []
+    ? `✗ '${S["table"] & string}' has no key: after needs one to page in a stable order`
+    : true extends CoversKey<Keys, OrderColumns<OrderOf<X>>>[number]
+      ? AfterItems<X["after" & keyof X], OrderOf<X>, S>
+      : `✗ after needs an orderBy that covers a key of '${S["table"] & string}' (${KeysText<Keys>}): a row that ties with the cursor would be skipped or read twice`;
 
 type AfterItems<A, O extends readonly unknown[], S extends Scope> = A extends readonly unknown[]
   ? A["length"] extends O["length"]

@@ -12,6 +12,7 @@ import type {
   Join,
   KeysText,
   NonEmptyIfFails,
+  NoRow,
   Operator,
   OrAbsent,
   OrderColumns,
@@ -190,7 +191,7 @@ type FillerOf<T extends Table, Row, C> = {
 }[Referred<T, Row>];
 
 /** The row of a `one` relation whose key the row holds is created first: `..` cannot read it. */
-type Before<S extends Scope, K extends string> = {
+type Before<S extends Scope, K extends string> = NoRow & {
   creating: false;
   db: S["db"];
   id: `${S["id"]}/${K}/..`;
@@ -222,9 +223,9 @@ type ValidateNestedRows<
 > = R["cardinality"] extends "one"
   ? Rows extends readonly unknown[]
     ? `✗ '${K}' is a 'one' relation: it takes one row, not a list`
-    : ValidateRow<DB, Rows, R["table"], NestedScope<DB, S, K, R>, NestedFilled<R>>
+    : ValidateRow<Rows, NestedScope<DB, S, K, R>, NestedFilled<R>>
   : Rows extends readonly unknown[]
-    ? ValidateChildren<DB, Rows, R["table"], NestedScope<DB, S, K, R>, NestedFilled<R>>
+    ? ValidateChildren<Rows, NestedScope<DB, S, K, R>, NestedFilled<R>>
     : `✗ '${K}' is a 'many' relation: it takes a list of rows`;
 
 /** The columns of `On` a row does not give, quoted, in order. */
@@ -421,7 +422,7 @@ type ValidateOneMissing<
         [Q in keyof M]: Q extends "create"
           ? Row extends readonly unknown[]
             ? `✗ '${K}' is a 'one' relation: it takes one row, not a list`
-            : ValidateRow<DB, Row, R["table"], NestedScope<DB, S, K, R>, never>
+            : ValidateRow<Row, NestedScope<DB, S, K, R>, never>
           : `✗ onMissing takes create, not '${Q & string}'`;
       }
     : '✗ onMissing is "fail" or { create: {...} }';
@@ -441,9 +442,7 @@ type ValidateNestedUpdate<
           ? "✗ an update writes at least one column or relation"
           : MovedKey<
               ValidateUpdateSet<
-                DB,
                 U[P],
-                R["table"],
                 RelatedScope<DB, S, K, R["table"], "setRead">,
                 RelatedScope<DB, S, K, R["table"], "set">,
                 false,
@@ -490,70 +489,53 @@ type ValidateNestedDelete<
     };
 
 type ValidateRow<
-  DB extends GraphSchema,
   Row,
-  TName extends string,
   S extends Scope,
   Filled extends string,
   /** It is the only row written: `connect` has one row to give the key of. */
   One extends boolean = false,
-> = Tables<DB>[TName] extends infer T extends Table
-  ? {
-      [K in keyof Row]: K extends StringKey<T["columns"]>
-        ? IsRowForColumn<Row[K]> extends true
-          ? `✗ '${K}' is a column: it takes one value, not ${Row[K] extends readonly unknown[] ? "a list" : "a row"}`
-          : K extends Filled
-            ? `✗ '${K}' is filled from the parent row`
-            : K extends Fills<T, Row>
-              ? `✗ '${K}' is filled from the row of '${FillerOf<T, Row, K> & string}'`
-              : T["columns"][K]["insert"] extends "forbidden"
-                ? `✗ '${K}' is generated, it cannot be written`
-                : Unreached<PathsIn<Row[K]>, T, keyof Row | Filled | Fills<T, Row>> extends infer U
-                  ? [U] extends [never]
-                    ? ValidateWrite<Row[K], S, K, T["columns"][K]>
-                    : U
-                  : never
-        : K extends StringKey<T["relations"]>
-          ? T["relations"][K] extends infer R extends Relation
-            ? IsRelationWrite<Row[K]> extends true
-              ? ValidateRelationWrite<DB, Row[K], K, R, S, "create", One>
-              : RelationRowsText<K, R>
-            : never
-          : IsNested<Row[K]> extends true
-            ? `✗ unknown relation '${K & string}' of '${TName}'`
-            : `✗ unknown column '${K & string}' of '${TName}'`;
-    } & {
-      [K in Required<T, Row, Filled | Fills<T, Row>>]: `✗ '${K}' is NOT NULL without default`;
-    }
-  : never;
-
-// A homomorphic mapping over a type parameter keeps a tuple a tuple.
-type ValidateChildren<
-  DB extends GraphSchema,
-  Rows,
-  TName extends string,
-  S extends Scope,
-  Filled extends string,
 > = {
-  [I in keyof Rows]: ValidateRow<DB, Rows[I], TName, S, Filled>;
+  [K in keyof Row]: K extends StringKey<S["columns"]>
+    ? IsRowForColumn<Row[K]> extends true
+      ? `✗ '${K}' is a column: it takes one value, not ${Row[K] extends readonly unknown[] ? "a list" : "a row"}`
+      : K extends Filled
+        ? `✗ '${K}' is filled from the parent row`
+        : K extends Fills<S, Row>
+          ? `✗ '${K}' is filled from the row of '${FillerOf<S, Row, K> & string}'`
+          : S["columns"][K]["insert"] extends "forbidden"
+            ? `✗ '${K}' is generated, it cannot be written`
+            : Unreached<PathsIn<Row[K]>, S, keyof Row | Filled | Fills<S, Row>> extends infer U
+              ? [U] extends [never]
+                ? ValidateWrite<Row[K], S, K, S["columns"][K]>
+                : U
+              : never
+    : K extends StringKey<S["relations"]>
+      ? S["relations"][K] extends infer R extends Relation
+        ? IsRelationWrite<Row[K]> extends true
+          ? ValidateRelationWrite<S["db"], Row[K], K, R, S, "create", One>
+          : RelationRowsText<K, R>
+        : never
+      : IsNested<Row[K]> extends true
+        ? `✗ unknown relation '${K & string}' of '${S["table"] & string}'`
+        : `✗ unknown column '${K & string}' of '${S["table"] & string}'`;
+} & {
+  [K in Required<S, Row, Filled | Fills<S, Row>>]: `✗ '${K}' is NOT NULL without default`;
 };
 
-type ValidateSet<
-  DB extends GraphSchema,
-  Set,
-  TName extends string,
-  S extends Scope,
-> = Tables<DB>[TName] extends infer T extends Table
-  ? {
-      [K in keyof Set]: K extends StringKey<T["columns"]>
-        ? T["columns"][K]["update"] extends false
-          ? `✗ '${K}' is generated, it cannot be written`
-          : ValidateWrite<Set[K], S, K, T["columns"][K]>
-        : K extends StringKey<T["relations"]>
-          ? `✗ '${K}' is a relation: an update writes columns`
-          : `✗ unknown column '${K & string}' of '${TName}'`;
-    }
-  : never;
+// A homomorphic mapping over a type parameter keeps a tuple a tuple.
+type ValidateChildren<Rows, S extends Scope, Filled extends string> = {
+  [I in keyof Rows]: ValidateRow<Rows[I], S, Filled>;
+};
+
+type ValidateSet<Set, S extends Scope> = {
+  [K in keyof Set]: K extends StringKey<S["columns"]>
+    ? S["columns"][K]["update"] extends false
+      ? `✗ '${K}' is generated, it cannot be written`
+      : ValidateWrite<Set[K], S, K, S["columns"][K]>
+    : K extends StringKey<S["relations"]>
+      ? `✗ '${K}' is a relation: an update writes columns`
+      : `✗ unknown column '${K & string}' of '${S["table"] & string}'`;
+};
 
 /** The message of a relation of an update's `set` that creates no row through it. */
 type UpdateRelationText<K extends string, R extends Relation> = R["foreignKey"] extends "local"
@@ -565,9 +547,7 @@ type UpdateRelationText<K extends string, R extends Relation> = R["foreignKey"] 
  * updated row's key (`..` reads the updated row).
  */
 type ValidateUpdateSet<
-  DB extends GraphSchema,
   Set,
-  TName extends string,
   S extends Scope,
   /** What the rows written through its relations read with `..`. */
   C extends Scope = S,
@@ -577,45 +557,43 @@ type ValidateUpdateSet<
   Late extends boolean = false,
   /** The root update: its `one` relations whose foreign key it holds take connect or create. */
   Root extends boolean = false,
-> = Tables<DB>[TName] extends infer T extends Table
-  ? {
-      [K in keyof Set]: K extends StringKey<T["columns"]>
-        ? [Root, K] extends [true, Fills<T, Set>]
-          ? `✗ '${K}' is filled from the row of '${FillerOf<T, Set, K> & string}'`
-          : IsRowForColumn<Set[K]> extends true
-            ? `✗ '${K}' is a column: it takes one value, not ${Set[K] extends readonly unknown[] ? "a list" : "a row"}`
-            : T["columns"][K]["update"] extends false
-              ? `✗ '${K}' is generated, it cannot be written`
-              : [Late, ReadsRelation<Set[K]>] extends [true, true]
-                ? LastIssue<
-                    Set[K],
-                    K,
-                    TName,
-                    T,
-                    FirstColumns<Set, T> | (Root extends true ? Fills<T, Set> : never)
-                  > extends infer Issue
-                  ? [Issue] extends [never]
-                    ? ValidateWrite<Set[K], S, K, T["columns"][K]>
-                    : Issue
-                  : never
-                : ValidateWrite<Set[K], S, K, T["columns"][K]>
-        : K extends StringKey<T["relations"]>
-          ? T["relations"][K] extends infer R extends Relation
-            ? R["foreignKey"] extends "local"
-              ? [Root, IsRelationWrite<Set[K]>] extends [true, true]
-                ? [Exclude<keyof Set[K], "connect" | "create" | "onConflict">] extends [never]
-                  ? ValidateRelationWrite<DB, Set[K], K, R, C, "create", One>
-                  : UpdateRelationText<K, R>
-                : UpdateRelationText<K, R>
-              : IsRelationWrite<Set[K]> extends true
-                ? ValidateRelationWrite<DB, Set[K], K, R, C, "update", One>
-                : UpdateRelationText<K, R>
-            : never
-          : IsNested<Set[K]> extends true
-            ? `✗ unknown relation '${K & string}' of '${TName}'`
-            : `✗ unknown column '${K & string}' of '${TName}'`;
-    }
-  : never;
+> = {
+  [K in keyof Set]: K extends StringKey<S["columns"]>
+    ? [Root, K] extends [true, Fills<S, Set>]
+      ? `✗ '${K}' is filled from the row of '${FillerOf<S, Set, K> & string}'`
+      : IsRowForColumn<Set[K]> extends true
+        ? `✗ '${K}' is a column: it takes one value, not ${Set[K] extends readonly unknown[] ? "a list" : "a row"}`
+        : S["columns"][K]["update"] extends false
+          ? `✗ '${K}' is generated, it cannot be written`
+          : [Late, ReadsRelation<Set[K]>] extends [true, true]
+            ? LastIssue<
+                Set[K],
+                K,
+                S["table"] & string,
+                S,
+                FirstColumns<Set, S> | (Root extends true ? Fills<S, Set> : never)
+              > extends infer Issue
+              ? [Issue] extends [never]
+                ? ValidateWrite<Set[K], S, K, S["columns"][K]>
+                : Issue
+              : never
+            : ValidateWrite<Set[K], S, K, S["columns"][K]>
+    : K extends StringKey<S["relations"]>
+      ? S["relations"][K] extends infer R extends Relation
+        ? R["foreignKey"] extends "local"
+          ? [Root, IsRelationWrite<Set[K]>] extends [true, true]
+            ? [Exclude<keyof Set[K], "connect" | "create" | "onConflict">] extends [never]
+              ? ValidateRelationWrite<S["db"], Set[K], K, R, C, "create", One>
+              : UpdateRelationText<K, R>
+            : UpdateRelationText<K, R>
+          : IsRelationWrite<Set[K]> extends true
+            ? ValidateRelationWrite<S["db"], Set[K], K, R, C, "update", One>
+            : UpdateRelationText<K, R>
+        : never
+      : IsNested<Set[K]> extends true
+        ? `✗ unknown relation '${K & string}' of '${S["table"] & string}'`
+        : `✗ unknown column '${K & string}' of '${S["table"] & string}'`;
+};
 
 /** A path through a relation: a `/` past the `.` and `..` it starts with (see relationPath). */
 type RelationPath<P extends string> = P extends `./${infer R}` | `../${infer R}`
@@ -750,7 +728,7 @@ type ValidateConflict<
         : K extends "set"
           ? C[K] extends "nothing"
             ? C[K]
-            : ValidateSet<DB, C[K], TName, ConflictScope<DB, TName>>
+            : ValidateSet<C[K], ConflictScope<DB, TName>>
           : K extends "where"
             ? C extends { set: "nothing" }
               ? '✗ onConflict.where decides whether the existing row is updated: it needs a set, not "nothing"'
@@ -779,8 +757,8 @@ type WhereRequired<M, Verb extends string, TName extends string> = "where" exten
     };
 
 type ValidateValues<DB extends GraphSchema, V, TName extends string> = V extends readonly unknown[]
-  ? { [I in keyof V]: ValidateRow<DB, V[I], TName, CreatingScope<DB, TName, null, "">, never> }
-  : ValidateRow<DB, V, TName, CreatingScope<DB, TName, null, "">, never, true>;
+  ? ValidateChildren<V, CreatingScope<DB, TName, null, "">, never>
+  : ValidateRow<V, CreatingScope<DB, TName, null, "">, never, true>;
 
 // One homomorphic mapping over the mutation's own keys (a mapping over other keys would make the
 // constraint of `mutation(...)` circular), plus the keys it must have.
@@ -864,9 +842,7 @@ type VerbKey<
         ? WritesNothing<V> extends true
           ? "✗ an update writes at least one column or relation"
           : ValidateUpdateSet<
-              DB,
               V,
-              TName,
               RowScope<DB, TName, null, "setRead">,
               RowScope<DB, TName, null, "set">,
               One,
