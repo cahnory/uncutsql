@@ -211,6 +211,29 @@ test("the allowlist accepts types, domains and collations and refuses PREPARE (A
   }
 });
 
+test("the allowlist accepts procedures and routines, keeps BEGIN ATOMIC bodies whole and refuses CALL, DO and EXECUTE (ADR 0061 Decision 7)", () => {
+  const accepted = [
+    "CREATE PROCEDURE app.p(v integer) LANGUAGE sql AS $$ SELECT v $$",
+    "CREATE OR REPLACE PROCEDURE app.p(v integer) LANGUAGE sql AS $$ SELECT v $$",
+    "CREATE FUNCTION app.f(integer) RETURNS integer LANGUAGE sql IMMUTABLE LEAKPROOF SET work_mem = '1MB' AS $$ SELECT $1 $$",
+    "ALTER FUNCTION app.f(integer) STABLE RESET ALL",
+    "ALTER PROCEDURE app.p(integer) RENAME TO q",
+    "ALTER ROUTINE app.q(integer) SET SCHEMA other",
+    "DROP FUNCTION IF EXISTS app.f(integer), app.g() CASCADE",
+    "DROP PROCEDURE app.q",
+    "DROP ROUTINE IF EXISTS app.r(integer) RESTRICT",
+    "CREATE PROCEDURE app.a(v integer) LANGUAGE sql BEGIN ATOMIC INSERT INTO app.t VALUES (v); SELECT CASE WHEN v > 0 THEN 1 ELSE 0 END; END",
+    "CREATE OR REPLACE FUNCTION app.b() RETURNS integer LANGUAGE sql BEGIN ATOMIC SELECT 1; END",
+  ];
+  assert.deepEqual(
+    body(wrap(...accepted.map((statement) => `${statement};`))).map(({ sql }) => sql),
+    accepted,
+  );
+  for (const statement of ["CALL app.p(1)", "DO $$ BEGIN NULL; END $$", "EXECUTE p"]) {
+    assert.match(failure(wrap(`${statement};`)), /not allowed in a migration/, statement);
+  }
+});
+
 test("COMMENT ON is accepted for the twelve target kinds of ADR 0029", () => {
   const statements = [
     "COLUMN app.t.a",
@@ -255,13 +278,9 @@ test("the allowlist refuses every other statement", () => {
     "CREATE INDEX CONCURRENTLY i ON app.account (name)",
     "CREATE UNIQUE INDEX CONCURRENTLY i ON app.account (name)",
     "DROP INDEX CONCURRENTLY app.i",
-    "CREATE PROCEDURE p() LANGUAGE sql AS $$ SELECT 1 $$",
-    "CREATE OR REPLACE PROCEDURE p() LANGUAGE sql AS $$ SELECT 1 $$",
     "CREATE OR REPLACE TRIGGER t BEFORE INSERT ON app.account FOR EACH ROW EXECUTE FUNCTION app.f()",
     "CREATE OR REPLACE CONSTRAINT TRIGGER t AFTER INSERT ON app.account FOR EACH ROW EXECUTE FUNCTION app.f()",
     "ALTER TRIGGER t ON app.account RENAME TO u",
-    "DROP PROCEDURE p()",
-    "ALTER FUNCTION app.f(integer) OWNER TO CURRENT_USER",
     "CREATE TEMPORARY SEQUENCE app.s",
     "CREATE DATABASE other",
     "ALTER ROLE app RENAME TO b",

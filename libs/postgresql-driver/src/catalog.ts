@@ -171,7 +171,12 @@ const queries = (scope: readonly string[]) => ({
       l.lanname AS language, p.prokind::text AS kind, p.provolatile::text AS volatility,
       p.proisstrict AS strict, p.prosecdef AS "securityDefiner", p.proleakproof AS leakproof,
       p.proparallel::text AS parallel, p.procost::text AS cost, p.prorows::text AS rows,
-      p.proretset AS "returnsSet", p.proconfig::text AS configuration, p.prosrc AS body
+      p.proretset AS "returnsSet", p.proconfig::text AS configuration, p.prosrc AS body,
+      p.probin AS "objectFile", pg_get_function_sqlbody(p.oid) AS "sqlBody",
+      (SELECT quote_ident(sn.nspname) || '.' || quote_ident(s.proname)
+        FROM pg_proc s JOIN pg_namespace sn ON sn.oid = s.pronamespace
+        WHERE s.oid = p.prosupport) AS support,
+      NULLIF(pg_get_userbyid(p.proowner), current_user) AS role
     FROM pg_proc p
     JOIN pg_namespace n ON n.oid = p.pronamespace
     JOIN pg_language l ON l.oid = p.prolang

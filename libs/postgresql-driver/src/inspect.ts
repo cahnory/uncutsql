@@ -422,8 +422,12 @@ const queries = (scope: readonly string[]) => ({
         AS "allExtensionTypes",
       p.proargmodes::text[] AS modes, p.proargnames AS names, p.pronargdefaults AS "defaultCount",
       pg_get_expr(p.proargdefaults, 0) AS "defaultText", p.proconfig AS configuration,
-      p.prosrc AS body, p.prosqlbody IS NOT NULL AS "sqlBody",
-      p.prosupport <> 0 AS support, p.protrftypes IS NOT NULL AS transform,
+      p.prosrc AS body, p.probin AS "objectFile", p.prosqlbody IS NOT NULL AS "sqlBody",
+      left(pg_get_function_sqlbody(p.oid), 6) = 'RETURN' AS "returnBody",
+      (SELECT json_build_object('schema', sn.nspname, 'name', s.proname)
+        FROM pg_proc s JOIN pg_namespace sn ON sn.oid = s.pronamespace
+        WHERE s.oid = p.prosupport) AS support,
+      p.protrftypes IS NOT NULL AS transform,
       ${description("pg_proc", "p.oid")} AS comment
     FROM pg_proc p
     JOIN pg_namespace n ON n.oid = p.pronamespace
@@ -1835,6 +1839,17 @@ const polymorphicTypes: ReadonlySet<string> = new Set([
   "anyrange",
 ]);
 
+/** The pseudo-types a routine signature names outside the column type list (Decision 7.5). */
+const pseudoSignatureTypes: ReadonlySet<string> = new Set([
+  "cstring",
+  "fdw_handler",
+  "index_am_handler",
+  "internal",
+  "language_handler",
+  "table_am_handler",
+  "tsm_handler",
+]);
+
 /** The result types outside the column type list that the subset writes. */
 const specialResults: ReadonlySet<string> = new Set(["record", "trigger", "void"]);
 
@@ -1883,23 +1898,12 @@ const functionModel = (row: Row): Effect.Effect<DatabaseFunction, RefusalError> 
     const name = text(row["name"]);
     const label = `${schema}.${name}`;
     const refuse = (suffix: string) => refused("function", suffix, label);
-    const kind = functionKinds[text(row["kind"])];
+    const kind = row["kind"] === "a" ? functionKinds["a"] : undefined;
     if (kind !== undefined) {
       return yield* unsupported(kind, label);
     }
+    const procedure = row["kind"] === "p";
     const language = text(row["language"]);
-    if (language !== "sql" && language !== "plpgsql") {
-      return yield* refuse(`in language ${language}`);
-    }
-    if (row["sqlBody"] === true) {
-      return yield* refuse("with SQL-standard body");
-    }
-    if (row["leakproof"] === true) {
-      return yield* unsupported("leakproof function", label);
-    }
-    if (row["support"] === true) {
-      return yield* refuse("with a SUPPORT function");
-    }
     if (row["transform"] === true) {
       return yield* refuse("with TRANSFORM");
     }
@@ -1907,9 +1911,6 @@ const functionModel = (row: Row): Effect.Effect<DatabaseFunction, RefusalError> 
     const modes = row["modes"] === null ? allTypes.map(() => "i") : strings(row["modes"]);
     const names = strings(row["names"]);
     const result = text(row["result"]);
-    if (modes.includes("v")) {
-      return yield* refuse("with a VARIADIC argument");
-    }
     if (result === "event_trigger") {
       return yield* unsupported("event_trigger function", label);
     }
@@ -1924,7 +1925,9 @@ const functionModel = (row: Row): Effect.Effect<DatabaseFunction, RefusalError> 
       found: unknown,
       enumeration: unknown,
     ): Effect.Effect<SchemaValue, RefusalError> => {
-      const type = liveType(formatted, 0, found, enumeration);
+      const type = pseudoSignatureTypes.has(formatted)
+        ? ({ name: formatted } as unknown as DataType)
+        : liveType(formatted, 0, found, enumeration);
       return type === undefined
         ? Effect.fail(refuse(`with ${role} type ${formatted}`))
         : Effect.succeed(type as unknown as SchemaValue);
@@ -1933,7 +1936,7 @@ const functionModel = (row: Row): Effect.Effect<DatabaseFunction, RefusalError> 
     const allEnumTypes = (row["allEnumTypes"] ?? []) as readonly unknown[];
     const resultExtensionType = row["resultExtensionType"];
     const resultEnumType = row["resultEnumType"];
-    const isInput = (mode: string | undefined) => mode === "i" || mode === "b";
+    const isInput = (mode: string | undefined) => mode === "i" || mode === "b" || mode === "v";
     const inputs = modes.filter(isInput).length;
     const firstDefault = inputs - Number(row["defaultCount"]);
     const args: SchemaValue[] = [];
@@ -1958,7 +1961,13 @@ const functionModel = (row: Row): Effect.Effect<DatabaseFunction, RefusalError> 
       }
       args.push({
         type,
-        ...(mode === "o" ? { mode: "out" } : mode === "b" ? { mode: "inout" } : {}),
+        ...(mode === "o"
+          ? { mode: "out" }
+          : mode === "b"
+            ? { mode: "inout" }
+            : mode === "v"
+              ? { mode: "variadic" }
+              : {}),
         ...(argumentName === "" ? {} : { name: argumentName }),
         ...(defaulted ? { default: true } : {}),
       });
@@ -1969,48 +1978,63 @@ const functionModel = (row: Row): Effect.Effect<DatabaseFunction, RefusalError> 
     }
     const setOf = row["returnsSet"] === true;
     const outputs = modes.filter((mode) => mode !== "i").length;
-    const returns: SchemaValue = modes.includes("t")
-      ? { table: columns }
-      : {
-          type:
-            specialResults.has(result) && (result !== "record" || outputs > 1)
-              ? { name: result }
-              : yield* typeValue(result, "result", resultExtensionType, resultEnumType),
-          ...(setOf ? { setOf: true } : {}),
-        };
-    let setting: SchemaValue | undefined;
+    const returns: SchemaValue | undefined = procedure
+      ? undefined
+      : modes.includes("t")
+        ? { table: columns }
+        : {
+            type:
+              specialResults.has(result) && (result !== "record" || outputs > 1)
+                ? { name: result }
+                : yield* typeValue(result, "result", resultExtensionType, resultEnumType),
+            ...(setOf ? { setOf: true } : {}),
+          };
+    // Every parameter, as `proconfig` stores it (ADR 0061 Decision 7.3).
+    const settings: Record<string, SchemaValue> = {};
     for (const entry of strings(row["configuration"])) {
       const separator = entry.indexOf("=");
       const parameter = entry.slice(0, separator);
-      if (parameter !== "search_path") {
-        return yield* refuse(`with configuration ${parameter}`);
-      }
-      if (searchPath(entry.slice(separator + 1)) === undefined) {
+      const value = entry.slice(separator + 1);
+      if (parameter === "search_path" && searchPath(value) === undefined) {
         return yield* refuse("with an empty or unreadable search_path");
       }
-      // The stored text is the model's: `proconfig` quotes the names as the model does.
-      setting = { search_path: entry.slice(separator + 1) };
+      settings[parameter] = value;
     }
     const volatility = row["volatility"];
     const parallel = row["parallel"];
+    const defaultCost = language === "c" || language === "internal" ? "1" : "100";
     const cost = plainDecimal(text(row["cost"]));
     const rows = plainDecimal(text(row["rows"]));
+    const support = row["support"] as { name: string; schema: string } | null;
+    // A SQL-standard body is presence only, as a view query is (see `canonicalDatabaseSchema`).
+    const sqlBody = row["sqlBody"] === true;
+    // The C form keeps the object file as the body and the symbol as the link symbol.
+    const c = language === "c";
     return {
       // Values equal to PostgreSQL's defaults are omitted (ADR 0023 Decision 1).
       definition: {
         arguments: args,
+        ...(procedure ? { kind: "procedure" } : {}),
         language,
-        returns,
+        ...(returns === undefined ? {} : { returns }),
         ...(volatility === "i" ? { volatility: "immutable" } : {}),
         ...(volatility === "s" ? { volatility: "stable" } : {}),
         ...(row["strict"] === true ? { strict: true } : {}),
         ...(row["securityDefiner"] === true ? { security: "definer" } : {}),
+        ...(row["leakproof"] === true ? { leakproof: true } : {}),
         ...(parallel === "s" ? { parallel: "safe" } : {}),
         ...(parallel === "r" ? { parallel: "restricted" } : {}),
-        ...(cost === "100" ? {} : { cost }),
+        ...(row["kind"] === "w" ? { window: true } : {}),
+        ...(cost === defaultCost ? {} : { cost }),
         ...(!setOf || rows === "1000" ? {} : { rows }),
-        ...(setting === undefined ? {} : { set: setting }),
-        body: text(row["body"]),
+        ...(support === null ? {} : { support }),
+        ...(Object.keys(settings).length === 0 ? {} : { set: settings }),
+        ...(c ? { linkSymbol: text(row["body"]) } : {}),
+        ...(sqlBody
+          ? row["returnBody"] === true
+            ? { returnBody: null }
+            : { atomicBody: null }
+          : { body: c ? text(row["objectFile"]) : text(row["body"]) }),
       },
       identity: { name, schema },
       name,

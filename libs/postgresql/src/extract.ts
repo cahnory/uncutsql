@@ -85,6 +85,11 @@ export interface ExtractDefinitions {
   /** `pg_get_expr(typdefaultbin, 0)` of each domain with a default; `name` is the domain. */
   readonly domainDefaults?: readonly (DeparsedDefinition & RelationName)[];
   /**
+   * `pg_get_function_sqlbody` of each routine with a SQL-standard body (`RETURN expression` or
+   * `BEGIN ATOMIC … END`), by the `functionKey` of the routine in the model.
+   */
+  readonly functionBodies?: readonly (DeparsedDefinition & { readonly key: string })[];
+  /**
    * `pg_get_expr(proargdefaults, 0)` of each function with argument defaults, by the `functionKey`
    * of the function in the model.
    */
@@ -247,6 +252,7 @@ export const restoreDefinitions = (
     );
     const viewTexts = byName(definitions.views, (item) => relationKey(item.schema, item.name));
     const functionTexts = byName(definitions.functions, (item) => item.key);
+    const functionBodyTexts = byName(definitions.functionBodies, (item) => item.key);
     const triggerTexts = byName(definitions.triggers, (item) =>
       memberKey(item.schema, item.table, item.name),
     );
@@ -473,8 +479,77 @@ export const restoreDefinitions = (
       );
     };
 
+    /**
+     * `node` with each user type read as an enum given the kind the model declares for it
+     * (composite or domain): a text names a type, not its kind.
+     */
+    const declaredKinds = (node: unknown): unknown => {
+      if (Array.isArray(node)) {
+        return node.map(declaredKinds);
+      }
+      if (!isRecord(node)) {
+        return node;
+      }
+      if (node["kind"] === "enum" && typeof node["name"] === "string") {
+        const same = (item: {
+          readonly identity: { readonly schema?: string };
+          readonly name: string;
+        }) => item.name === node["name"] && item.identity.schema === node["schema"];
+        const kind = (model.domains ?? []).some(same)
+          ? "domain"
+          : (model.types ?? []).some((item) => same(item) && item.kind === "composite")
+            ? "composite"
+            : "enum";
+        return { ...node, kind };
+      }
+      return Object.fromEntries(
+        Object.entries(node).map(([key, item]) => [key, declaredKinds(item)]),
+      );
+    };
+
+    /** The routine with the SQL-standard body the catalog holds, or `undefined` once refused. */
+    const restoreSqlBody = (fn: DatabaseFunction): Effect.Effect<DatabaseFunction | undefined> =>
+      Effect.gen(function* () {
+        const key = fn.definition["returnBody"] === null ? "returnBody" : "atomicBody";
+        if (fn.definition[key] !== null) {
+          return fn;
+        }
+        const names = [fn.identity.schema!, fn.name];
+        const definition = functionBodyTexts.get(functionKey(fn));
+        const procedure = fn.definition["kind"] === "procedure";
+        const statement = yield* read(
+          "function body",
+          names,
+          definition && {
+            ...definition,
+            text: `CREATE ${procedure ? "PROCEDURE f()" : "FUNCTION f() RETURNS void"} LANGUAGE sql ${definition.text}`,
+          },
+          grammar.createFunction,
+        );
+        if (statement === undefined) {
+          return undefined;
+        }
+        let node: unknown;
+        for (const option of statement.options) {
+          if (option._tag === "Return") {
+            node = option.expression;
+          } else if (option._tag === "AtomicBody") {
+            node = option.statements;
+          }
+        }
+        if (node === undefined) {
+          return refuse("function body", names, "it is not a SQL-standard body", definition);
+        }
+        return { ...fn, definition: { ...fn.definition, [key]: value(declaredKinds(node)) } };
+      });
+
     const restoreFunction = (fn: DatabaseFunction): Effect.Effect<DatabaseFunction | undefined> =>
       Effect.gen(function* () {
+        const withBody = yield* restoreSqlBody(fn);
+        if (withBody === undefined) {
+          return undefined;
+        }
+        fn = withBody;
         const args = fn.definition["arguments"];
         const defaulted = (argument: unknown): argument is Properties =>
           isRecord(argument) && argument["default"] !== undefined;

@@ -72,21 +72,21 @@ Decided 2026-12-12 (Claude, under the user's delegation for the PostgreSQL roadm
 
 ## Milestones
 
-| ID     | Owner               | Depends on                     | Deliverable                                                          | Relative effort | Status         |
-| ------ | ------------------- | ------------------------------ | -------------------------------------------------------------------- | --------------- | -------------- |
-| PGO-01 | Docs                | —                              | ADR 0061 accepted, speed budget, tables and types roadmaps hand-over | Low             | ✅ Done        |
-| PGO-02 | Core / harness      | PGO-01                         | Probe replay reuses the shared setup                                 | Medium          | ✅ Done        |
-| PGO-03 | Core / PostgreSQL   | PGO-02                         | Schemas and sequences                                                | Medium          | ✅ Done        |
-| PGO-04 | PostgreSQL          | PGO-02                         | Views and writes through views                                       | Medium–high     | ✅ Done        |
-| PGO-05 | PostgreSQL / driver | PGO-04                         | Materialized views, their indexes and `REFRESH`                      | Medium          | ⏳ Pending     |
-| PGO-06 | Core / PostgreSQL   | PGO-02                         | Functions, procedures and routines                                   | High            | 🚧 In progress |
-| PGO-07 | PostgreSQL          | PGO-04, PGO-06                 | Aggregates and calls in the data-flow model                          | Medium–high     | ⏳ Pending     |
-| PGO-08 | Core / PostgreSQL   | PGO-06                         | Triggers and event triggers                                          | Medium          | ⏳ Pending     |
-| PGO-09 | Core / PostgreSQL   | PGO-04, PGO-07                 | Rules and their rewrite                                              | High            | ⏳ Pending     |
-| PGO-10 | Core / PostgreSQL   | PGO-07                         | Policies and row-level security                                      | Medium–high     | ⏳ Pending     |
-| PGO-11 | PostgreSQL          | PGO-03, PGO-05, PGO-07, PGO-08 | Extensions                                                           | Medium–high     | ⏳ Pending     |
-| PGO-12 | Core / PostgreSQL   | PGO-09, PGO-10, PGO-11         | Comments and extended statistics                                     | Medium          | ⏳ Pending     |
-| PGO-13 | Harness / all       | PGO-02..12                     | Rejection probes, 100%, documentation, release                       | Medium          | ⏳ Pending     |
+| ID     | Owner               | Depends on                     | Deliverable                                                          | Relative effort | Status     |
+| ------ | ------------------- | ------------------------------ | -------------------------------------------------------------------- | --------------- | ---------- |
+| PGO-01 | Docs                | —                              | ADR 0061 accepted, speed budget, tables and types roadmaps hand-over | Low             | ✅ Done    |
+| PGO-02 | Core / harness      | PGO-01                         | Probe replay reuses the shared setup                                 | Medium          | ✅ Done    |
+| PGO-03 | Core / PostgreSQL   | PGO-02                         | Schemas and sequences                                                | Medium          | ✅ Done    |
+| PGO-04 | PostgreSQL          | PGO-02                         | Views and writes through views                                       | Medium–high     | ✅ Done    |
+| PGO-05 | PostgreSQL / driver | PGO-04                         | Materialized views, their indexes and `REFRESH`                      | Medium          | ⏳ Pending |
+| PGO-06 | Core / PostgreSQL   | PGO-02                         | Functions, procedures and routines                                   | High            | ✅ Done    |
+| PGO-07 | PostgreSQL          | PGO-04, PGO-06                 | Aggregates and calls in the data-flow model                          | Medium–high     | ⏳ Pending |
+| PGO-08 | Core / PostgreSQL   | PGO-06                         | Triggers and event triggers                                          | Medium          | ⏳ Pending |
+| PGO-09 | Core / PostgreSQL   | PGO-04, PGO-07                 | Rules and their rewrite                                              | High            | ⏳ Pending |
+| PGO-10 | Core / PostgreSQL   | PGO-07                         | Policies and row-level security                                      | Medium–high     | ⏳ Pending |
+| PGO-11 | PostgreSQL          | PGO-03, PGO-05, PGO-07, PGO-08 | Extensions                                                           | Medium–high     | ⏳ Pending |
+| PGO-12 | Core / PostgreSQL   | PGO-09, PGO-10, PGO-11         | Comments and extended statistics                                     | Medium          | ⏳ Pending |
+| PGO-13 | Harness / all       | PGO-02..12                     | Rejection probes, 100%, documentation, release                       | Medium          | ⏳ Pending |
 
 ```mermaid
 flowchart TD
@@ -104,8 +104,7 @@ flowchart TD
     O12 --> O13[PGO-13 Rejection probes, 100%, release]
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class O1,O2,O3,O4 done
-    class O6 active
+    class O1,O2,O3,O4,O6 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in progress, and the task that ticks its last checklist item marks it done.
@@ -209,10 +208,13 @@ Decided 2026-12-16 (planner): owner words leave `postgresql:owner` absent (ADR 0
 - [x] `ALTER FUNCTION`, `ALTER PROCEDURE`, `ALTER ROUTINE` in every form (options, `RESET`, `RENAME TO`, `OWNER TO`, `SET SCHEMA`, `[NO] DEPENDS ON EXTENSION`, several actions, `RESTRICT`), names with or without argument lists; `DROP FUNCTION | PROCEDURE | ROUTINE` with lists, `IF EXISTS`, `CASCADE`, `RESTRICT`.
       Status (PGO-06-5): `ALTER` is done in every form, replayed and checked natively; `OWNER TO` probes stay blocked by roles. A rename or move refuses with `NotModelledYet` when a caller reaches the routine among other overloads. See [DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md#alter-function-procedure-routine-pgo-06-5).
       Done 2026-12-17 (PGO-06-6): `DROP FUNCTION | PROCEDURE | ROUTINE` take lists, names without arguments, `IF EXISTS`, `CASCADE` and `RESTRICT`; `CASCADE` drops the dependents, checked natively; all 19 probes read modelled. See [DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md#drops-if-exists-lists-restrict-and-cascade-adr-0056-decision-9-pgt-02).
-- [ ] `CREATE OR REPLACE` in every document (ADR 0061 Decision 2.4).
-      Status (PGO-06-1): done for functions: the schema-file `DuplicateFunction` rule is gone, and a replacement that PostgreSQL refuses keeps `InvalidFunctionReplacement`. Procedures follow with `CREATE PROCEDURE`.
+- [x] `CREATE OR REPLACE` in every document (ADR 0061 Decision 2.4).
+      Done 2026-12-17: the schema-file `DuplicateFunction` rule is gone for functions (PGO-06-1) and procedures (PGO-06-3); a replacement that PostgreSQL refuses keeps `InvalidFunctionReplacement`.
 - [x] `diff` and `generate`: every option, procedures, `ALTER FUNCTION` for changes PostgreSQL makes in place, `CREATE OR REPLACE` or drop and create otherwise (`replaceableInPlace`). Migration fixtures applied natively. Codegen ignores procedures.
       Status (PGO-06-7): `generate` writes every option and procedures, `ALTER FUNCTION | PROCEDURE` when only options PostgreSQL alters differ, `CREATE OR REPLACE` or drop and create otherwise, owners with `OWNER TO`, `SUPPORT` and `BEGIN ATOMIC` dependencies in order; 11 fixtures apply up and down natively. `DEPENDS ON EXTENSION` is still refused by `generate`. See [DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md#generate-pgo-06-7).
+
+- [x] Driver: `inspect` and `extract` read procedures, window functions, `LEAKPROOF`, `SUPPORT`, every `SET`, the languages `internal` and `c`, `VARIADIC`, `internal` and other pseudo-type signatures and SQL-standard bodies; the fingerprint covers them and the owner; the allowlist accepts `CREATE PROCEDURE`, `ALTER FUNCTION | PROCEDURE | ROUTINE` and `DROP PROCEDURE | ROUTINE`, keeps `BEGIN ATOMIC` bodies whole, and still refuses `CALL`, `DO` and `EXECUTE`.
+      Done 2026-12-17 (PGO-06-8): 11 fixtures left `migrations-driver-pending`; report: the five sections 100% parsed, `CREATE FUNCTION` 96.3%, `CREATE PROCEDURE` 90.0%, `ALTER FUNCTION` 94.4%, `ALTER PROCEDURE` 90.9%, `ALTER ROUTINE` 83.3% modelled, the rest `TRANSFORM` and `OWNER TO`; overall 62.5% parsed, 61.0% modelled. See [DEVELOPMENT.md](../../libs/postgresql-driver/DEVELOPMENT.md#routines-pgo-06-8).
 
 **Acceptance:** the coverage report shows `CREATE FUNCTION`, `CREATE PROCEDURE`, `ALTER FUNCTION`, `ALTER PROCEDURE` and `ALTER ROUTINE` covered, and modelled except the `TRANSFORM` and `OWNER TO` probes (later roadmaps); the 33 probes of ADR 0057 Decision 11.1 modelled; the `CALL` setup replays.
 **Depends on:** PGO-01

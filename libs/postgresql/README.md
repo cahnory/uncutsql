@@ -495,14 +495,14 @@ it is compared exactly, whitespace and comments included, and UncutSQL never rea
 know which tables or functions a body uses. `VARIADIC` parameters and SQL-standard `RETURN expr` bodies
 are read: a `RETURN` body is typed against `RETURNS` (no assignment cast to it is `IncompatibleChange`),
 and the objects it uses are tracked as dependents of the function. Renames and `SET SCHEMA` are carried
-into the body, and `DROP COLUMN` and `ALTER COLUMN … TYPE` see it. The driver cannot read such
-functions back yet, see [@uncutsql/postgresql-driver](../postgresql-driver/README.md). Each function is declared once, with a
+into the body, and `DROP COLUMN` and `ALTER COLUMN … TYPE` see it. [@uncutsql/postgresql-driver](../postgresql-driver/README.md)
+reads them back, with procedures, every option above, `LANGUAGE internal` and `c`, and `BEGIN ATOMIC` bodies. Each function is declared once, with a
 signature that no other declaration shares; a later `CREATE OR REPLACE` of the same signature replaces it,
 as in PostgreSQL, unless PostgreSQL refuses the replacement (a changed result, input names or routine
 kind, or a lost default). Argument and result types are the
 built-in types below, [extension types](#extensions), `void` and `trigger` (`plpgsql` only);
-PostgreSQL ignores modifiers there (`varchar(10)` is `character varying`). Migrations handle functions (see below); checking a
-live database against a schema with functions does not yet.
+PostgreSQL ignores modifiers there (`varchar(10)` is `character varying`). Migrations handle functions and procedures (see below), and
+a live database with them is read, checked and extracted.
 
 **Procedures.** `CREATE [OR REPLACE] PROCEDURE` takes the arguments (`IN`, `OUT`, `INOUT`, `VARIADIC`, defaults),
 `LANGUAGE`, `[EXTERNAL] SECURITY`, `SET`, `TRANSFORM FOR TYPE` (read, not modelled yet) and a string body, in any
@@ -510,9 +510,9 @@ order, and no `RETURNS`; the options that only make sense for a function (`STRIC
 `COST`, `ROWS`, `WINDOW`, `LEAKPROOF`, `SUPPORT`) are refused as PostgreSQL refuses them. A procedure shares its
 name space with functions: the same schema, name and input argument types is `DuplicateFunction`, and
 `CREATE OR REPLACE` cannot change a function into a procedure or the reverse (`WrongObjectKind`). A call in a
-query, or `DROP FUNCTION` of a procedure, is `WrongObjectKind` too. `CALL`, `BEGIN ATOMIC` bodies, `ALTER PROCEDURE`
-and `DROP PROCEDURE` are not supported yet, and `generate` refuses a schema with a procedure
-(`UnsupportedFunction`) until it writes them.
+query, or `DROP FUNCTION` of a procedure, is `WrongObjectKind` too. `BEGIN ATOMIC` bodies, `ALTER FUNCTION`,
+`ALTER PROCEDURE`, `ALTER ROUTINE` and `DROP FUNCTION | PROCEDURE | ROUTINE` are supported, and migrations
+generate and apply them. `CALL`, `DO` and `EXECUTE` are not allowed in a migration.
 
 **Triggers.** `CREATE [OR REPLACE] [CONSTRAINT] TRIGGER` on declared tables and views, with
 `BEFORE`, `AFTER` or `INSTEAD OF`, `INSERT`, `UPDATE [OF …]`, `DELETE` and `TRUNCATE`, transition

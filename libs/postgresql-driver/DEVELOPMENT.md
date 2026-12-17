@@ -649,22 +649,36 @@ Introspection (`src/inspect.ts`) reads `pg_proc` in managed namespaces into `Dat
 the shape of `canonicalDatabaseSchema`: PostgreSQL's default attributes are omitted, argument
 defaults are `true` (presence only) and the body is `prosrc` verbatim.
 
-- Refused, each as `Unsupported live schema object …`: `aggregate s.f`, `procedure s.f`,
-  `window function s.f`, `leakproof function s.f`, `event_trigger function s.f`, and
-  `function s.f` followed by `in language c` (any but `sql` and `plpgsql`),
-  `with SQL-standard body`, `with a SUPPORT function`, `with TRANSFORM`,
-  `with a VARIADIC argument`, `with polymorphic type anyarray`, `with argument type t` or
-  `with result type t` (outside the column type list; `record` needs two `OUT` or `TABLE`
-  columns), `with configuration work_mem` (any but `search_path`),
-  `with an empty or unreadable search_path` or `with an argument default reading a sequence`.
+- Refused, each as `Unsupported live schema object …`: `aggregate s.f`,
+  `event_trigger function s.f`, and `function s.f` followed by `with TRANSFORM`,
+  `with polymorphic type anyarray`, `with argument type t` or `with result type t` (outside the
+  column type list; `record` needs two `OUT` or `TABLE` columns), `with an empty or unreadable
+  search_path` or `with an argument default reading a sequence`. See Routines (PGO-06-8) for what
+  is read.
 - Extension-owned functions are excluded (see Managed scope).
-- `proconfig` `search_path` is the model's `set` text (PGO-06-1), checked to be an identifier list.
+- `proconfig` is the model's `set` object, each parameter's text as stored (PGO-06-1); a `search_path` is checked to be an identifier list.
 - Limit: `procost` and `prorows` are `real`. A `COST` or `ROWS` with more digits than `real`
   keeps (such as `123456789`) reads back rounded, so it does not match the declared model.
 - The catalog fingerprint has a new `functions` entry (identity arguments, arguments with their
   defaults, result, language, attributes, `proconfig`, `prosrc`; no OIDs). Breaking change:
   history rows written before it lack the entry, so the first migration after upgrading reports
   catalog drift (see Object differences).
+
+## Routines (PGO-06-8)
+
+ADR 0061 Decision 7, ADR 0046 Decision 2.1.
+
+**Read** (`inspect.ts`, `functionModel`). As replay stores them: `kind: "procedure"` (no `returns`), `window: true` (`prokind w`), `leakproof`, `support { name, schema }` (the support function as `pg_proc` names it), `set` with every `proconfig` parameter, `VARIADIC` as `mode: "variadic"`, any language by name, the C form as `body` = `probin` and `linkSymbol` = `prosrc`, the cost default per language (1 for `c` and `internal`, else 100), and the pseudo-types `internal`, `cstring` and the handler types in a signature. A SQL-standard body (`prosqlbody`) is `returnBody: null` or `atomicBody: null`: `canonicalDatabaseSchema` reduces both to presence, as a view query, and drops `returnBodyType`. The owner is not in the model (ownership is outside verification).
+
+**Fingerprint** (`catalog.ts`, `differences.ts`). The `functions` entry adds `objectFile` (`probin`), `sqlBody` (`pg_get_function_sqlbody`), `support` and `role` (the owner, absent for the running role), reported as `object file`, `SQL body`, `support` and `role`. Breaking change: history rows written before it differ on these keys only for routines that use them.
+
+**Extract.** `ExtractDefinitions.functionBodies` carries `pg_get_function_sqlbody` of each routine with a SQL-standard body; `restoreDefinitions` parses it as a `CREATE FUNCTION | PROCEDURE … <body>` statement and stores the `RETURN` expression or the statements. The round trip of `fromDatabaseSchema` does not compare `returnBodyType` when the model has none, since replay derives it.
+
+**Script** (`script.ts`). The allowlist accepts `CREATE [OR REPLACE] PROCEDURE`, `ALTER FUNCTION | PROCEDURE | ROUTINE` and `DROP PROCEDURE | ROUTINE`. The splitter keeps the semicolons of a `BEGIN ATOMIC … END` body of a `CREATE FUNCTION | PROCEDURE` in the statement (`CASE … END` nests), as `psql` does. `CALL`, `DO` and `EXECUTE` stay refused.
+
+**Limits.** An external function of kind procedure or window (`references.ts`) is still refused. A function with composite result types stays pending: `functions-return-body` is in `migrations-driver-pending`. `TRANSFORM` is refused.
+
+**Tests.** `tests/routines.native.test.ts` (inspect equals replay for each property, the fingerprint, apply of every form, `CALL`/`DO`/`EXECUTE` refused, extract round trips); `tests/script.test.ts`; the fixtures `function-*`, `procedure-*` and `functions-return-body-table` moved from `migrations-driver-pending` to `migrations` (H2 and native apply).
 
 ## Triggers (ADR 0027 Decision 5)
 

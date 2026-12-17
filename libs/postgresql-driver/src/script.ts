@@ -87,7 +87,18 @@ const unterminated = (quote: string, start: number) =>
     ),
   );
 
-/** Splits a script into statements at the semicolons outside comments, strings and identifiers. */
+/** Whether `tokens` start `CREATE [OR REPLACE] FUNCTION` or `PROCEDURE`. */
+const createsRoutine = (tokens: readonly Token[]): boolean => {
+  const words = tokens.slice(0, 4).map((token) => (token.kind === "word" ? token.value : ""));
+  const at = words[1] === "or" && words[2] === "replace" ? 3 : 1;
+  return words[0] === "create" && (words[at] === "function" || words[at] === "procedure");
+};
+
+/**
+ * Splits a script into statements at the semicolons outside comments, strings and identifiers.
+ * The semicolons of a `BEGIN ATOMIC … END` body belong to the routine, as `psql` reads them
+ * (`CASE … END` nests inside it).
+ */
 const split = (source: string): Effect.Effect<readonly Statement[], PostgresExecutionError> => {
   const statements: Statement[] = [];
   let tokens: Token[] = [];
@@ -102,13 +113,14 @@ const split = (source: string): Effect.Effect<readonly Statement[], PostgresExec
     tokens = [];
   };
   let offset = 0;
+  let atomicDepth = 0;
   while ((offset = skipPostgresTrivia(source, offset)) < source.length) {
     const start = offset;
     const char = source[start]!;
     if (source.startsWith("/*", start)) {
       return Effect.fail(invalid(`unterminated block comment at offset ${start}`));
     }
-    if (char === ";") {
+    if (char === ";" && atomicDepth === 0) {
       flush();
       offset++;
       continue;
@@ -124,7 +136,17 @@ const split = (source: string): Effect.Effect<readonly Statement[], PostgresExec
         tokens.push({ end: offset, kind: "string", start });
       } else {
         offset = start + name.length;
-        tokens.push({ end: offset, kind: "word", start, value: name.toLowerCase() });
+        const lower = name.toLowerCase();
+        tokens.push({ end: offset, kind: "word", start, value: lower });
+        if (atomicDepth > 0) {
+          atomicDepth += lower === "case" ? 1 : lower === "end" ? -1 : 0;
+        } else if (
+          lower === "atomic" &&
+          wordAt(tokens, tokens.length - 2) === "begin" &&
+          createsRoutine(tokens)
+        ) {
+          atomicDepth = 1;
+        }
       }
     } else if (char === "'") {
       const end = quotedEnd(source, start, "'", false);
@@ -257,6 +279,9 @@ const allowed = (tokens: readonly Token[]): boolean => {
         // ADR 0023 Decision 6: functions, with or without OR REPLACE.
         second === "function" ||
         (second === "or" && third === "replace" && fourth === "function") ||
+        // ADR 0061 Decision 7.7: procedures, as functions are.
+        second === "procedure" ||
+        (second === "or" && third === "replace" && fourth === "procedure") ||
         (second === "materialized" && third === "view") ||
         (second === "index" && third !== "concurrently") ||
         (second === "unique" && third === "index" && fourth !== "concurrently")
@@ -272,6 +297,8 @@ const allowed = (tokens: readonly Token[]): boolean => {
         second === "collation" ||
         second === "view" ||
         second === "function" ||
+        second === "procedure" ||
+        second === "routine" ||
         second === "trigger" ||
         (second === "materialized" && third === "view") ||
         (second === "index" && third !== "concurrently")
@@ -288,7 +315,11 @@ const allowed = (tokens: readonly Token[]): boolean => {
         second === "domain" ||
         second === "collation" ||
         // ADR 0061 Decision 3.5: every form of `ALTER VIEW`.
-        second === "view"
+        second === "view" ||
+        // ADR 0061 Decision 7: `ALTER FUNCTION`, `ALTER PROCEDURE` and `ALTER ROUTINE`.
+        second === "function" ||
+        second === "procedure" ||
+        second === "routine"
       );
     case "lock":
       return second === "table";

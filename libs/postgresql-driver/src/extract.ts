@@ -95,6 +95,10 @@ const definitionQueries = (scope: readonly string[]) => {
         t.typname AS name, pg_get_expr(t.typdefaultbin, 0) AS text
       FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
       WHERE t.typtype = 'd' AND ${managed}`,
+    functionBodies: `SELECT ${unitAddress("pg_proc", "p.oid")} AS unit,
+        pg_get_function_sqlbody(p.oid) AS text
+      FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+      WHERE p.prosqlbody IS NOT NULL AND ${managed}`,
     functions: `SELECT ${unitAddress("pg_proc", "p.oid")} AS unit,
         pg_get_expr(p.proargdefaults, 0) AS text
       FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
@@ -136,18 +140,20 @@ const readDefinitions = (
         (rows) => rows.filter((row) => row["text"] !== null) as unknown as A[],
       );
     type Items<K extends keyof ExtractDefinitions> = NonNullable<ExtractDefinitions[K]>[number];
-    const functions = (yield* read<{ text: string; unit: string }>("functions")).flatMap(
-      ({ text, unit }) => {
+    const keyed = (rows: readonly { text: string; unit: string }[]) =>
+      rows.flatMap(({ text, unit }) => {
         const model = units.get(unit)?.object as DatabaseFunction | undefined;
         return model === undefined ? [] : [{ key: functionKey(model), text, unit }];
-      },
-    );
+      });
+    const functions = keyed(yield* read<{ text: string; unit: string }>("functions"));
+    const functionBodies = keyed(yield* read<{ text: string; unit: string }>("functionBodies"));
     return {
       checks: yield* read<Items<"checks">>("checks"),
       collations: yield* read<Items<"collations">>("collations"),
       columns: yield* read<Items<"columns">>("columns"),
       domainChecks: yield* read<Items<"domainChecks">>("domainChecks"),
       domainDefaults: yield* read<Items<"domainDefaults">>("domainDefaults"),
+      functionBodies,
       functions,
       indexes: yield* read<Items<"indexes">>("indexes"),
       partitionKeys: yield* read<Items<"partitionKeys">>("partitionKeys"),

@@ -896,7 +896,14 @@ const canonicalView = (view: DatabaseView): DatabaseView => ({
  * own spelling (ADR 0023 Decision 6). The body is kept exactly.
  */
 const canonicalFunction = (routine: DatabaseFunction): DatabaseFunction => {
-  const { [ownerOption]: _owner, ...rest } = routine.definition;
+  const { [ownerOption]: _owner, returnBodyType: _bodyType, ...withBodies } = routine.definition;
+  // A SQL-standard body is reduced to its presence, as a view query is: the catalog deparses it
+  // in its own spelling (ADR 0061 Decision 7.6).
+  const rest: DatabaseFunction["definition"] = {
+    ...withBodies,
+    ...(withBodies["returnBody"] === undefined ? {} : { returnBody: null }),
+    ...(withBodies["atomicBody"] === undefined ? {} : { atomicBody: null }),
+  };
   const fn = { ...routine, definition: rest };
   const args = fn.definition["arguments"];
   return Array.isArray(args)
@@ -1006,8 +1013,9 @@ const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
  * - views reduced to their identity and name, with `query: null`, and the
  *   `postgresql:materialized` option of a materialized view kept; a plain view keeps its check
  *   option, `security_barrier` and `security_invoker` (not its owner), and its column defaults reduced to presence;
- * - functions sorted by key, with each argument default reduced to `default: true` and the body
- *   kept exactly (ADR 0023 Decision 6);
+ * - functions sorted by key, with each argument default reduced to `default: true`, a string body
+ *   kept exactly (ADR 0023 Decision 6) and a SQL-standard body reduced to `returnBody: null` or
+ *   `atomicBody: null` (without `returnBodyType`);
  * - triggers sorted by key, with `when` reduced to `true` (ADR 0027 Decision 5);
  * - managed extensions in the order of `fromDatabaseSchema`, as given;
  * - comments as they are, on whatever of the above carries them (ADR 0029);

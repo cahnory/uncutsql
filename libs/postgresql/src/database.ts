@@ -8919,7 +8919,17 @@ const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => 
     // Functions are written after the functions their argument defaults call.
     schemaValueEqual(
       [...(model.functions ?? [])].sort(byFunction) as unknown as SchemaValue,
-      [...(restored.functions ?? [])].sort(byFunction) as unknown as SchemaValue,
+      // The type of a `RETURN` body is derived by the replay: a model that does not carry it (a
+      // restored catalog definition) is equal to the one that does.
+      [...(restored.functions ?? [])].sort(byFunction).map((fn, at) => {
+        const { returnBodyType: _type, ...rest } = fn.definition;
+        const given = [...(model.functions ?? [])].sort(byFunction)[at];
+        return given === undefined ||
+          given.definition["returnBody"] === undefined ||
+          given.definition["returnBodyType"] !== undefined
+          ? fn
+          : { ...fn, definition: rest };
+      }) as unknown as SchemaValue,
     ) &&
     // A child is written after its parents, so the order of tables can differ.
     schemaValueEqual(

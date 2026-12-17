@@ -256,36 +256,7 @@ const unsupportedCases: readonly (readonly [string, string])[] = [
   [`${table} CREATE RULE r AS ON INSERT TO t DO INSTEAD NOTHING`, "rule public.t.r"],
   [`${table} CREATE POLICY pol ON t USING (true)`, "policy public.t.pol"],
   [`${table} ALTER TABLE t ENABLE ROW LEVEL SECURITY`, "row-level security public.t"],
-  ["CREATE PROCEDURE pr() LANGUAGE sql AS 'SELECT 1'", "procedure public.pr"],
   ["CREATE AGGREGATE total(integer) (SFUNC = int4pl, STYPE = integer)", "aggregate public.total"],
-  [
-    `CREATE FUNCTION w() RETURNS bigint LANGUAGE internal WINDOW AS 'window_row_number'`,
-    "window function public.w",
-  ],
-  [
-    `CREATE FUNCTION c(integer, integer) RETURNS integer LANGUAGE internal AS 'int4pl'`,
-    "function public.c in language internal",
-  ],
-  [
-    "CREATE FUNCTION f() RETURNS integer LANGUAGE sql RETURN 1",
-    "function public.f with SQL-standard body",
-  ],
-  [
-    "CREATE FUNCTION f() RETURNS integer LANGUAGE sql BEGIN ATOMIC SELECT 1; END",
-    "function public.f with SQL-standard body",
-  ],
-  [
-    "CREATE FUNCTION f(a integer) RETURNS integer LANGUAGE sql LEAKPROOF AS 'SELECT 1'",
-    "leakproof function public.f",
-  ],
-  [
-    "CREATE FUNCTION f(a text) RETURNS boolean LANGUAGE sql SUPPORT textlike_support AS 'SELECT true'",
-    "function public.f with a SUPPORT function",
-  ],
-  [
-    "CREATE FUNCTION f(VARIADIC a integer[]) RETURNS integer LANGUAGE sql AS 'SELECT 1'",
-    "function public.f with a VARIADIC argument",
-  ],
   [
     "CREATE FUNCTION f(a anyelement) RETURNS integer LANGUAGE sql AS 'SELECT 1'",
     "function public.f with polymorphic type anyelement",
@@ -313,10 +284,6 @@ const unsupportedCases: readonly (readonly [string, string])[] = [
   [
     "CREATE FUNCTION f() RETURNS event_trigger LANGUAGE plpgsql AS 'BEGIN END'",
     "event_trigger function public.f",
-  ],
-  [
-    "CREATE FUNCTION f() RETURNS integer LANGUAGE sql SET search_path = public SET work_mem = '1MB' AS 'SELECT 1'",
-    "function public.f with configuration work_mem",
   ],
   [
     "CREATE SEQUENCE s; CREATE FUNCTION f(a bigint DEFAULT nextval('s')) RETURNS bigint LANGUAGE sql AS 'SELECT a'",

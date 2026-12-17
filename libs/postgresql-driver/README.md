@@ -39,10 +39,6 @@ for a Unix socket, or libpq `options`. Error messages never show the password.
   named.
 - **Types, domains and collations.** Composite, range and shell types, domains and collations of
   managed schemas are migrated and checked for drift like enum types. Base types are still refused.
-- **Functions with a SQL-standard body or a `VARIADIC` argument.** A live function written with
-  `RETURN …` or `BEGIN ATOMIC` is refused with `Unsupported live schema object function <schema.name>
-  with SQL-standard body`, and one with a `VARIADIC` argument with `… with a VARIADIC argument`. So a
-  migration that creates such a function cannot be applied yet (see [PostgreSQL](../postgresql/README.md)).
 - **Comments.** Comments on the objects of managed schemas are read and checked for drift: one
   added, changed or removed outside UncutSQL is reported, including one set before your driver
   read comments. Declare it with `COMMENT ON` in your schema files or remove it. The default
@@ -103,9 +99,12 @@ for a Unix socket, or libpq `options`. Error messages never show the password.
   includes PostgreSQL's details, and that migration is rolled back. Concurrent index statements
   after `COMMIT` are the exception (see below). Earlier migrations of the
   same run stay applied.
-- **Functions.** `sql` and `plpgsql` functions are migrated and checked for drift. A live database
-  with an aggregate, a procedure, a window function or a function outside the supported subset is
-  refused, and the error names it.
+- **Functions and procedures.** Functions, procedures and window functions of managed schemas are
+  migrated and checked for drift, with their options (`LEAKPROOF`, `SUPPORT`, every `SET`), the
+  languages `internal` and `c`, `VARIADIC` arguments and `RETURN` or `BEGIN ATOMIC` bodies; a
+  different owner is drift too. A live database with an aggregate, a function with `TRANSFORM` or
+  a function outside the supported subset is refused, and the error names it. `CALL`, `DO` and
+  `EXECUTE` are not allowed in a migration.
 - **Triggers.** Triggers on tables and views of managed schemas are migrated and checked for drift,
   `WHEN` conditions and arguments included. Their function may live in an unmanaged schema, which
   is not touched. A live database is refused, with the trigger named, when a trigger is disabled
