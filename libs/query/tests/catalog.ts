@@ -150,7 +150,10 @@ export const catalogScenario = async (executor: GraphExecutor, schema: GraphSche
   assert.deepEqual(
     await write(counted, schema, {
       create: "events",
-      select: { label: { concat: ["name", { value: "!" }] }, twice: { mul: ["amount", 2] } },
+      select: {
+        label: { concat: ["name", { value: "!" }] },
+        twice: { mul: ["amount", 2] },
+      },
       values: [
         { amount: 1, name: { value: "a" } },
         { amount: 2, name: { value: "b" } },
@@ -216,7 +219,11 @@ export const catalogScenario = async (executor: GraphExecutor, schema: GraphSche
   );
   assert.deepEqual(
     await read(executor, schema, {
-      events: { from: "events", orderBy: [{ asc: "name" }], select: { amount: "amount" } },
+      events: {
+        from: "events",
+        orderBy: [{ asc: "name" }],
+        select: { amount: "amount" },
+      },
     }),
     { events: [{ amount: 11 }, { amount: 2 }] },
   );
@@ -360,7 +367,11 @@ export const catalogScenario = async (executor: GraphExecutor, schema: GraphSche
         select: {
           bio: "profiles/bio",
           name: "name",
-          titles: { from: "articles", orderBy: [{ asc: "id" }], select: { title: "title" } },
+          titles: {
+            from: "articles",
+            orderBy: [{ asc: "id" }],
+            select: { title: "title" },
+          },
         },
         set: {
           articles: {
@@ -388,7 +399,10 @@ export const catalogScenario = async (executor: GraphExecutor, schema: GraphSche
   );
   // connect of a 'one' relation whose foreign key the row holds: the row a key finds; onMissing
   // creates it when none matches, else the run fails.
-  const counts = { accounts: { count: "accounts" }, articles: { count: "articles" } };
+  const counts = {
+    accounts: { count: "accounts" },
+    articles: { count: "articles" },
+  };
   const before = (await read(executor, schema, counts)) as {
     readonly accounts: number;
     readonly articles: number;
@@ -399,7 +413,9 @@ export const catalogScenario = async (executor: GraphExecutor, schema: GraphSche
     values: {
       author: {
         connect: {
-          onMissing: { create: { email: { param: "email" }, name: { param: "name" } } },
+          onMissing: {
+            create: { email: { param: "email" }, name: { param: "name" } },
+          },
           where: { eq: ["email", { param: "email" }] },
         },
       },
@@ -407,17 +423,27 @@ export const catalogScenario = async (executor: GraphExecutor, schema: GraphSche
     },
   };
   assert.deepEqual(
-    await write(executor, schema, byEmail, { email: "ada@example.com", name: "x", title: "T" }),
+    await write(executor, schema, byEmail, {
+      email: "ada@example.com",
+      name: "x",
+      title: "T",
+    }),
     { author: "Ada" },
   );
   assert.deepEqual(
-    await write(executor, schema, byEmail, { email: "bob@example.com", name: "Bob", title: "U" }),
+    await write(executor, schema, byEmail, {
+      email: "bob@example.com",
+      name: "Bob",
+      title: "U",
+    }),
     { author: "Bob" },
   );
   const strict = checkMutation(schema, {
     create: "articles",
     values: {
-      author: { connect: { where: { eq: ["email", { value: "nobody@example.com" }] } } },
+      author: {
+        connect: { where: { eq: ["email", { value: "nobody@example.com" }] } },
+      },
       title: { value: "V" },
     },
   });
@@ -429,7 +455,9 @@ export const catalogScenario = async (executor: GraphExecutor, schema: GraphSche
     await write(executor, schema, {
       select: { author: "author/name", title: "title" },
       set: {
-        author: { connect: { where: { eq: ["email", { value: "bob@example.com" }] } } },
+        author: {
+          connect: { where: { eq: ["email", { value: "bob@example.com" }] } },
+        },
         title: { concat: ["author/name", { value: ": " }, "title"] },
       },
       update: "articles",
@@ -565,6 +593,45 @@ export const catalogScenario = async (executor: GraphExecutor, schema: GraphSche
     }),
     [{ body: "Notes", id: 0 }],
   );
+  // A derived source that keeps `id` has a key: the rows whose id exists are kept, the others written.
+  const derived = {
+    create: "documents",
+    from: { from: "/articles", select: { id: "id", title: "title" } },
+    onConflict: { on: ["id"], set: "nothing" },
+    values: { body: "title", id: "id", version: { value: 1 } },
+  };
+  const documentsNow = async () =>
+    (
+      (await read(executor, schema, {
+        documents: {
+          from: "documents",
+          orderBy: [{ asc: "id" }],
+          select: { body: "body", id: "id" },
+        },
+      })) as { documents: readonly { body: string; id: number }[] }
+    ).documents;
+  const articleRows = (
+    (await read(executor, schema, {
+      articles: { from: "articles", select: { id: "id", title: "title" } },
+    })) as { articles: readonly { id: number; title: string }[] }
+  ).articles;
+  const existing = new Map((await documentsNow()).map((row) => [row.id, row.body]));
+  const fresh = articleRows.filter((row) => !existing.has(row.id));
+  assert.ok(fresh.length > 0 && fresh.length < articleRows.length, "some ids exist, some are new");
+  assert.equal(await write(executor, schema, derived), fresh.length);
+  const expected = new Map(existing);
+  for (const row of fresh) {
+    expected.set(row.id, row.title);
+  }
+  assert.deepEqual(
+    await documentsNow(),
+    [...expected].map(([id, body]) => ({ body, id })).sort((a, b) => a.id - b.id),
+  );
+  assert.equal(await write(executor, schema, derived), 0);
+  await write(executor, schema, {
+    delete: "documents",
+    where: { or: fresh.map((row) => ({ eq: ["id", row.id] })) },
+  });
   // A table that reads itself reads its rows as they were before the statement.
   const twice = (shift: number, select?: Record<string, string>) => ({
     create: "documents",
@@ -620,7 +687,9 @@ export const catalogScenario = async (executor: GraphExecutor, schema: GraphSche
       create: {
         from: {
           from: "/tags",
-          where: { and: [{ in: ["id", { param: "tagIds" }] }, { gte: ["../id", 1] }] },
+          where: {
+            and: [{ in: ["id", { param: "tagIds" }] }, { gte: ["../id", 1] }],
+          },
         },
         values: { tag_id: "id" },
       },
@@ -703,7 +772,10 @@ export const catalogScenario = async (executor: GraphExecutor, schema: GraphSche
   });
   assert.deepEqual(await linksOf(article), [second, third]);
   assert.deepEqual(
-    await write(executor, schema, sync, { article, tagIds: [first, second, third] }),
+    await write(executor, schema, sync, {
+      article,
+      tagIds: [first, second, third],
+    }),
     {
       count: 1,
       set: { article_tags: { create: 1, delete: 0 } },
@@ -727,7 +799,9 @@ export const catalogScenario = async (executor: GraphExecutor, schema: GraphSche
       },
       where: { eq: ["id", { value: article }] },
     },
-  })) as { articles: { latest: readonly { name: string }[]; title: string } | null };
+  })) as {
+    articles: { latest: readonly { name: string }[]; title: string } | null;
+  };
   // A `where` that fixes the key gives one row or null.
   assert.equal(latest.articles?.title, "linked");
   assert.deepEqual(latest.articles?.latest.map(({ name }) => name).sort(), ["link-y", "link-z"]);

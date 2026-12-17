@@ -38,14 +38,14 @@ and are not part of this roadmap.
 
 ## Milestones
 
-| ID     | Owner | Depends on     | Deliverable                                     | Relative effort | Status         |
-| ------ | ----- | -------------- | ----------------------------------------------- | --------------- | -------------- |
-| QDS-01 | Docs  | —              | ADR 0063 accepted                               | Low             | ✅ Done        |
-| QDS-02 | query | QDS-01         | Derived sources in reads, the generalised scope | High            | ✅ Done        |
-| QDS-03 | query | QDS-02         | Keys and relations of derived rows              | Medium          | ✅ Done        |
-| QDS-04 | query | QDS-02         | `INSERT ... SELECT` at the root                 | Medium–high     | 🟡 In progress |
-| QDS-05 | query | QDS-04         | A create from rows under a relation             | Medium          | ✅ Done        |
-| QDS-06 | query | QDS-03, QDS-05 | Many-to-many writes, docs and release           | Low–medium      | ✅ Done        |
+| ID     | Owner | Depends on     | Deliverable                                     | Relative effort | Status  |
+| ------ | ----- | -------------- | ----------------------------------------------- | --------------- | ------- |
+| QDS-01 | Docs  | —              | ADR 0063 accepted                               | Low             | ✅ Done |
+| QDS-02 | query | QDS-01         | Derived sources in reads, the generalised scope | High            | ✅ Done |
+| QDS-03 | query | QDS-02         | Keys and relations of derived rows              | Medium          | ✅ Done |
+| QDS-04 | query | QDS-02         | `INSERT ... SELECT` at the root                 | Medium–high     | ✅ Done |
+| QDS-05 | query | QDS-04         | A create from rows under a relation             | Medium          | ✅ Done |
+| QDS-06 | query | QDS-03, QDS-05 | Many-to-many writes, docs and release           | Low–medium      | ✅ Done |
 
 ```mermaid
 flowchart TD
@@ -56,9 +56,7 @@ flowchart TD
     Q3 --> Q6[QDS-06 Many-to-many, docs, release]
     Q5 --> Q6
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
-    classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class Q1,Q2,Q3,Q5,Q6 done
-    class Q4 active
+    class Q1,Q2,Q3,Q4,Q5,Q6 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in
@@ -153,7 +151,7 @@ alone.
       source with a key, so the written duplicate does not depend on the database (ADR 0060
       Decision 5). Done: refused in the checker and the types, at the root and under a relation;
       rule in ADR 0063 Decision 4.
-- [ ] Operator follow-up (2026-12-17, second QDS-04 review, its blocking finding left as a note):
+- [x] Operator follow-up (2026-12-17, second QDS-04 review, its blocking finding left as a note):
       under a relation, a node `from` with `lock` or `onMissing` breaks parity (the types refuse
       both through the shared `ValidateFrom`; the checker accepts `lock` and drops it, and gives
       another message for `onMissing`). Move the root's split in `checkCreateFrom` into one
@@ -164,6 +162,8 @@ alone.
       `libs/query/docs/writes.md` that a source's rows are read in its `orderBy`, then its key's
       order; and run, on both databases, a create from a derived source that keeps `id` with
       `onConflict` (accepted by the checker).
+      Done (QDS-04-5): one checker helper for the `from` and one for `onConflict`, shared by the root
+      and the relation; parity cases and a derived-source `onConflict` run in `tests/catalog.ts`.
 
 **Acceptance:** `pnpm verify` passes; the same mutation writes the same rows on SQLite and
 PostgreSQL.

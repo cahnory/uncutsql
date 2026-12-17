@@ -80,12 +80,25 @@ export interface Scope {
 
 export type Hop =
   | { readonly kind: "new"; readonly scope: Scope }
-  | { readonly inner: Scope; readonly kind: "node"; readonly node: NodeExpr; readonly scope: Scope }
-  | { readonly kind: "relation"; readonly relation: GraphRelation; readonly table: string }
+  | {
+      readonly inner: Scope;
+      readonly kind: "node";
+      readonly node: NodeExpr;
+      readonly scope: Scope;
+    }
+  | {
+      readonly kind: "relation";
+      readonly relation: GraphRelation;
+      readonly table: string;
+    }
   | { readonly kind: "table"; readonly table: string };
 
 export type End =
-  | { readonly column: GraphColumn; readonly kind: "column"; readonly name: string }
+  | {
+      readonly column: GraphColumn;
+      readonly kind: "column";
+      readonly name: string;
+    }
   /** A key of a grouped node: the value it groups by. */
   | { readonly index: number; readonly kind: "key" }
   | { readonly expr: Expr; readonly kind: "field"; readonly scope: Scope }
@@ -247,7 +260,11 @@ const fits = (result: Result, expectation: Expectation): boolean => {
 const mismatch = (result: Result, expectation: Expectation) =>
   `got ${describe(result)}, expected ${expected[expectation]}`;
 
-const single = (type: ValueType): Value => ({ kind: "value", many: false, type });
+const single = (type: ValueType): Value => ({
+  kind: "value",
+  many: false,
+  type,
+});
 /**
  * Each dialect writes a real or a decimal its own way (`1.0` or `1`): across several targets, the
  * application formats it.
@@ -291,7 +308,12 @@ export interface ParamType {
 }
 
 /** The position of a `limit` or an `offset` param. */
-const countParam: ParamType = { column: "integer", count: true, nullable: false, scalar: "number" };
+const countParam: ParamType = {
+  column: "integer",
+  count: true,
+  nullable: false,
+  scalar: "number",
+};
 
 /** The id of the source of a create with `from`. */
 export const FROM_ID = "/~from";
@@ -324,7 +346,10 @@ export class Checker {
   }
 
   private issue(location: Location, message: string) {
-    this.issues.push({ location, message: message.startsWith("✗") ? message : `✗ ${message}` });
+    this.issues.push({
+      location,
+      message: message.startsWith("✗") ? message : `✗ ${message}`,
+    });
   }
 
   // -------------------------------------------------------------------------
@@ -456,7 +481,12 @@ export class Checker {
               `'${path}': '${head}' reads a source, it can only start a path in v1`,
             );
           }
-          hops.push({ inner: rows.scope, kind: "node", node: field, scope: current });
+          hops.push({
+            inner: rows.scope,
+            kind: "node",
+            node: field,
+            scope: current,
+          });
           many ||= rows.many;
           nullable ||= rows.nullable;
           current = rows.scope;
@@ -484,7 +514,10 @@ export class Checker {
           result: {
             kind: "value",
             many,
-            type: { ...result.type, nullable: result.type.nullable || nullable },
+            type: {
+              ...result.type,
+              nullable: result.type.nullable || nullable,
+            },
           },
         };
       }
@@ -616,7 +649,12 @@ export class Checker {
         anchor,
         end: { kind: "rows" },
         hops: [],
-        result: { kind: "rows", many: true, nullable: false, scope: group.rows },
+        result: {
+          kind: "rows",
+          many: true,
+          nullable: false,
+          scope: group.rows,
+        },
       };
     }
     const inner = this.resolve(rest, group.rows, trail);
@@ -625,7 +663,12 @@ export class Checker {
     }
     const index = group.keys.indexOf(rest);
     if (index >= 0) {
-      return { anchor, end: { index, kind: "key" }, hops: [], result: inner.result };
+      return {
+        anchor,
+        end: { index, kind: "key" },
+        hops: [],
+        result: inner.result,
+      };
     }
     if (inner.result.kind !== "value" || inner.result.many) {
       return this.stop(anchor, `'${path}': ${GROUP_VALUES}`);
@@ -651,7 +694,12 @@ export class Checker {
   }
 
   private stop(anchor: Scope, message: string, hint?: Fail["hint"]): Resolution {
-    return { anchor, end: { kind: "rows" }, hops: [], result: fail(message, hint) };
+    return {
+      anchor,
+      end: { kind: "rows" },
+      hops: [],
+      result: fail(message, hint),
+    };
   }
 
   /** Valid next segments after `prefix`: schema names, and aliases that do not close a cycle. */
@@ -1027,7 +1075,10 @@ export class Checker {
       return boolean(this.anyNull(args, scope, trail));
     }
     if (fn === "concat") {
-      return single({ nullable: this.anyNull(args, scope, trail), scalar: "string" });
+      return single({
+        nullable: this.anyNull(args, scope, trail),
+        scalar: "string",
+      });
     }
     if (isIn(arithmetics, fn)) {
       // A division by zero gives NULL: a divisor other than a literal may be zero.
@@ -1826,7 +1877,15 @@ export class Checker {
 
   /** The root of a mutation: no row, the tables are reached with `/`. */
   mutationRoot(): Scope {
-    return { ...noRow, id: "", parent: null, root: null, select: null, table: null, write: "read" };
+    return {
+      ...noRow,
+      id: "",
+      parent: null,
+      root: null,
+      select: null,
+      table: null,
+      write: "read",
+    };
   }
 
   /** The row a mutation writes, or reads after writing. */
@@ -1836,7 +1895,15 @@ export class Checker {
     write: Scope["write"],
   ): Scope {
     const root = this.mutationRoot();
-    return { ...this.tableRow(table), id: "", parent: null, root, select, table, write };
+    return {
+      ...this.tableRow(table),
+      id: "",
+      parent: null,
+      root,
+      select,
+      table,
+      write,
+    };
   }
 
   /**
@@ -2029,20 +2096,7 @@ export class Checker {
 
   /** A create with `from`: one row written for each row of the source (`INSERT ... SELECT`). */
   private checkCreateFrom(mutation: Create, from: string | NodeExpr, table: GraphTable) {
-    const { at, node } = this.fromNode(from);
-    if (typeof from !== "string" && from.select === null) {
-      // A source without select writes no row missing from it and locks none: those keys are refused here.
-      const { lock, onMissing, ...checked } = from;
-      this.validateNode(checked, this.mutationRoot(), "field", [], at, FROM_ID);
-      if (onMissing !== undefined) {
-        this.issue([...at, "onMissing"], FROM_ONMISSING);
-      }
-      if (lock !== undefined) {
-        this.issue([...at, "lock"], FROM_LOCK);
-      }
-    } else {
-      this.validateNode(node, this.mutationRoot(), "field", [], at, FROM_ID);
-    }
+    this.checkFromSource(from, this.mutationRoot(), []);
     const scope = this.fromScope(from);
     const row = mutation.values;
     if (Array.isArray(row)) {
@@ -2055,21 +2109,52 @@ export class Checker {
       this.checkRow(written, mutation.table, table, scope, ["values"], new Set(), true, true);
     }
     if (mutation.onConflict !== undefined) {
-      const { onConflict } = mutation;
-      if (onConflict.set !== "nothing") {
-        this.issue(["onConflict", "set"], CONFLICT_FROM);
-      }
-      if (scope !== undefined && scope.keys.length === 0) {
-        this.issue(["onConflict", "on"], CONFLICT_KEYLESS);
-      }
-      this.checkConflict(
-        onConflict.set === "nothing" ? onConflict : { on: onConflict.on, set: "nothing" },
-        mutation.table,
-        table,
-        ["onConflict"],
-      );
+      this.checkFromConflict(mutation.onConflict, scope, mutation.table, table, ["onConflict"]);
     }
     this.checkSelectAfterWrite(mutation);
+  }
+
+  /** The `from` of a create with `from`, at the root (`prefix` empty) or under a relation. */
+  private checkFromSource(from: string | NodeExpr, parent: Scope, prefix: Location) {
+    const { at, node } = this.fromNode(from);
+    const where: Location = [...prefix, ...at];
+    if (typeof from !== "string" && from.select === null) {
+      // A source without select writes no row missing from it and locks none: those keys are refused here.
+      const { lock, onMissing, ...checked } = from;
+      this.validateNode(checked, parent, "field", [], where, FROM_ID);
+      if (onMissing !== undefined) {
+        this.issue([...where, "onMissing"], FROM_ONMISSING);
+      }
+      if (lock !== undefined) {
+        this.issue([...where, "lock"], FROM_LOCK);
+      }
+    } else {
+      this.validateNode(node, parent, "field", [], where, FROM_ID);
+    }
+  }
+
+  /** The `onConflict` of a create with `from`: `set` is "nothing", and a keyless source has no `on`. */
+  private checkFromConflict(
+    onConflict: Conflict,
+    scope: Scope | undefined,
+    tableName: string,
+    table: GraphTable,
+    at: Location,
+  ) {
+    if (onConflict.set !== "nothing") {
+      this.issue([...at, "set"], CONFLICT_FROM);
+    }
+    const keyless = scope !== undefined && scope.keys.length === 0;
+    if (keyless) {
+      this.issue([...at, "on"], CONFLICT_KEYLESS);
+    }
+    this.checkConflict(
+      onConflict.set === "nothing" ? onConflict : { on: onConflict.on, set: "nothing" },
+      tableName,
+      table,
+      at,
+      !keyless,
+    );
   }
 
   private checkCreate(mutation: Create, table: GraphTable) {
@@ -2096,11 +2181,18 @@ export class Checker {
     this.checkSelectAfterWrite(mutation);
   }
 
-  private checkConflict(conflict: Conflict, tableName: string, table: GraphTable, at: Location) {
+  private checkConflict(
+    conflict: Conflict,
+    tableName: string,
+    table: GraphTable,
+    at: Location,
+    /** False when `on` is already refused (a keyless source): no second issue there. */
+    checkOn = true,
+  ) {
     const matches = table.keys.some(
       (key) => key.length === conflict.on.length && key.every((name) => conflict.on.includes(name)),
     );
-    if (!matches) {
+    if (checkOn && !matches) {
       this.issue(
         [...at, "on"],
         `'${conflict.on.join(", ")}' is not a key of '${tableName}': on needs one (${quoteKeys(table.keys)})`,
@@ -2333,8 +2425,7 @@ export class Checker {
       this.issue(base, FROM_ONE_ROW);
     }
     const parent = this.fromParent(scope);
-    const { at, node } = this.fromNode(from);
-    this.validateNode(node, parent, "field", [], [...base, ...at], FROM_ID);
+    this.checkFromSource(from, parent, base);
     const rows = this.fromScope(from, parent);
     const row = nested.rows[0];
     const valuesAt: Location = [...base, "values"];
@@ -2358,18 +2449,7 @@ export class Checker {
     const { onConflict } = nested;
     if (onConflict !== undefined) {
       const conflictAt: Location = [...base.slice(0, -1), "onConflict"];
-      if (onConflict.set !== "nothing") {
-        this.issue([...conflictAt, "set"], CONFLICT_FROM);
-      }
-      if (rows !== undefined && rows.keys.length === 0) {
-        this.issue([...conflictAt, "on"], CONFLICT_KEYLESS);
-      }
-      this.checkConflict(
-        onConflict.set === "nothing" ? onConflict : { on: onConflict.on, set: "nothing" },
-        relation.table,
-        target,
-        conflictAt,
-      );
+      this.checkFromConflict(onConflict, rows, relation.table, target, conflictAt);
     }
   }
 

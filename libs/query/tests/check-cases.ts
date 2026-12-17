@@ -16,7 +16,9 @@ export const queryCases: readonly (readonly [unknown, readonly (readonly [string
     {
       p: {
         from: "posts",
-        select: { author: { from: "author", onMissing: "fail", select: { id: "id" } } },
+        select: {
+          author: { from: "author", onMissing: "fail", select: { id: "id" } },
+        },
       },
     },
     [
@@ -47,7 +49,12 @@ export const queryCases: readonly (readonly [unknown, readonly (readonly [string
   [
     {
       a: { from: "posts", lock: "row", select: { id: "id" } },
-      b: { from: "posts", lock: "update", onLocked: "later", select: { id: "id" } },
+      b: {
+        from: "posts",
+        lock: "update",
+        onLocked: "later",
+        select: { id: "id" },
+      },
       c: { from: "posts", onLocked: "skip", select: { id: "id" } },
     },
     [
@@ -70,7 +77,12 @@ export const queryCases: readonly (readonly [unknown, readonly (readonly [string
     [["p.select.x", "✗ 'author': got a row, expected a value, a set of values or a node"]],
   ],
   [
-    { p: { from: "posts", select: { x: { eq: ["comments/message", { value: "a" }] } } } },
+    {
+      p: {
+        from: "posts",
+        select: { x: { eq: ["comments/message", { value: "a" }] } },
+      },
+    },
     [
       [
         "p.select.x.eq.0",
@@ -87,11 +99,23 @@ export const queryCases: readonly (readonly [unknown, readonly (readonly [string
     [["p.where", "✗ 'content': got a single string, expected a boolean"]],
   ],
   [
-    { p: { from: "posts", select: { id: "id" }, where: { eq: ["likes", "content"] } } },
+    {
+      p: {
+        from: "posts",
+        select: { id: "id" },
+        where: { eq: ["likes", "content"] },
+      },
+    },
     [["p.where.eq.1", "✗ cannot compare number with string"]],
   ],
   [
-    { p: { from: "comments", select: { id: "id" }, where: { eq: ["parent_id", null] } } },
+    {
+      p: {
+        from: "comments",
+        select: { id: "id" },
+        where: { eq: ["parent_id", null] },
+      },
+    },
     [
       [
         "p.where.eq.1",
@@ -108,7 +132,13 @@ export const queryCases: readonly (readonly [unknown, readonly (readonly [string
     [["p.select.x", "✗ 'content/length': 'content' is a column, the path cannot go further"]],
   ],
   [
-    { p: { from: "posts", select: { id: "id" }, where: { eq: ["content", "hello"] } } },
+    {
+      p: {
+        from: "posts",
+        select: { id: "id" },
+        where: { eq: ["content", "hello"] },
+      },
+    },
     [
       [
         "p.where.eq.1",
@@ -132,7 +162,13 @@ export const queryCases: readonly (readonly [unknown, readonly (readonly [string
     ],
   ],
   [
-    { p: { from: "users", select: { id: "id" }, where: { neq: ["nickname", { value: "bob" }] } } },
+    {
+      p: {
+        from: "users",
+        select: { id: "id" },
+        where: { neq: ["nickname", { value: "bob" }] },
+      },
+    },
     [
       [
         "p.where.neq.0",
@@ -142,7 +178,11 @@ export const queryCases: readonly (readonly [unknown, readonly (readonly [string
   ],
   [
     {
-      p: { from: "comments", select: { id: "id" }, where: { neq: ["parent/user_id", "user_id"] } },
+      p: {
+        from: "comments",
+        select: { id: "id" },
+        where: { neq: ["parent/user_id", "user_id"] },
+      },
     },
     [
       [
@@ -178,7 +218,11 @@ export const queryCases: readonly (readonly [unknown, readonly (readonly [string
       p: {
         from: "posts",
         select: {
-          list: { from: "comments", select: { id: "id" }, where: { gt: ["../$n", 1] } },
+          list: {
+            from: "comments",
+            select: { id: "id" },
+            where: { gt: ["../$n", 1] },
+          },
           n: { count: "$list" },
         },
       },
@@ -199,7 +243,10 @@ export const queryCases: readonly (readonly [unknown, readonly (readonly [string
       p: {
         from: "posts",
         select: {
-          list: { from: "comments", select: { top: { from: "comments", limit: 1 } } },
+          list: {
+            from: "comments",
+            select: { top: { from: "comments", limit: 1 } },
+          },
           n: { count: "$list/$top" },
         },
       },
@@ -219,7 +266,12 @@ export const queryCases: readonly (readonly [unknown, readonly (readonly [string
           list: {
             from: "comments",
             select: {
-              rest: { from: "comments", offset: 1, orderBy: [{ asc: "id" }], select: { id: "id" } },
+              rest: {
+                from: "comments",
+                offset: 1,
+                orderBy: [{ asc: "id" }],
+                select: { id: "id" },
+              },
             },
           },
           n: { count: "$list/$rest" },
@@ -276,11 +328,23 @@ export const queryCases: readonly (readonly [unknown, readonly (readonly [string
     [["p.orderBy", "✗ orderBy is a list of { asc: ... } or { desc: ... }"]],
   ],
   [
-    { p: { from: "posts", orderBy: [{ asc: "id", desc: "likes" }], select: { id: "id" } } },
+    {
+      p: {
+        from: "posts",
+        orderBy: [{ asc: "id", desc: "likes" }],
+        select: { id: "id" },
+      },
+    },
     [["p.orderBy.0", "✗ an orderBy item is { asc: ... } or { desc: ... }"]],
   ],
   [
-    { p: { from: "posts", orderBy: [{ desc: "comments/id" }], select: { id: "id" } } },
+    {
+      p: {
+        from: "posts",
+        orderBy: [{ desc: "comments/id" }],
+        select: { id: "id" },
+      },
+    },
     [
       [
         "p.orderBy.0.desc",
@@ -289,7 +353,13 @@ export const queryCases: readonly (readonly [unknown, readonly (readonly [string
     ],
   ],
   [
-    { p: { from: "posts", orderBy: [{ desc: { param: "column" } }], select: { id: "id" } } },
+    {
+      p: {
+        from: "posts",
+        orderBy: [{ desc: { param: "column" } }],
+        select: { id: "id" },
+      },
+    },
     [
       [
         "p.orderBy.0.desc.param",
@@ -337,7 +407,12 @@ export const queryCases: readonly (readonly [unknown, readonly (readonly [string
     ],
   ],
   [
-    { p: { from: "posts", select: { x: { eq: [{ param: "a" }, { param: "b" }] } } } },
+    {
+      p: {
+        from: "posts",
+        select: { x: { eq: [{ param: "a" }, { param: "b" }] } },
+      },
+    },
     [["p.select.x.eq.0", "✗ cannot infer the type of 'a': both operands are params"]],
   ],
   [
@@ -353,7 +428,10 @@ export const queryCases: readonly (readonly [unknown, readonly (readonly [string
     {
       p: {
         from: "posts",
-        select: { a: { eq: ["likes", { param: "x" }] }, b: { eq: ["content", { param: "x" }] } },
+        select: {
+          a: { eq: ["likes", { param: "x" }] },
+          b: { eq: ["content", { param: "x" }] },
+        },
       },
     },
     [["p.select.b.eq.1.param", "✗ param 'x' is used as number and as string"]],
@@ -367,7 +445,12 @@ export const queryCases: readonly (readonly [unknown, readonly (readonly [string
     [["p.select.a.eq", "✗ eq takes exactly two operands"]],
   ],
   [
-    { p: { from: "posts", select: { a: { eq: ["likes", 1], gt: ["likes", 1] } } } },
+    {
+      p: {
+        from: "posts",
+        select: { a: { eq: ["likes", 1], gt: ["likes", 1] } },
+      },
+    },
     [["p.select.a", "✗ an expression holds one operator, got eq, gt"]],
   ],
   [
@@ -375,7 +458,9 @@ export const queryCases: readonly (readonly [unknown, readonly (readonly [string
     [["p.select.a", "✗ unknown operator 'like'"]],
   ],
   [
-    { p: { from: "posts", select: { x: { in: ["likes", [{ value: "a" }]] } } } },
+    {
+      p: { from: "posts", select: { x: { in: ["likes", [{ value: "a" }]] } } },
+    },
     [["p.select.x.in.1.0", "✗ cannot compare number with string"]],
   ],
   [
@@ -392,11 +477,21 @@ export const queryCases: readonly (readonly [unknown, readonly (readonly [string
     [["p.select.x.in.1", "✗ 'content': got a single string, expected a set of values"]],
   ],
   [
-    { p: { from: "posts", select: { x: { in: ["likes", "comments/message"] } } } },
+    {
+      p: {
+        from: "posts",
+        select: { x: { in: ["likes", "comments/message"] } },
+      },
+    },
     [["p.select.x.in.1", "✗ cannot compare number with string"]],
   ],
   [
-    { p: { from: "posts", select: { x: { in: [{ param: "a" }, { param: "b" }] } } } },
+    {
+      p: {
+        from: "posts",
+        select: { x: { in: [{ param: "a" }, { param: "b" }] } },
+      },
+    },
     [["p.select.x.in.0", "✗ cannot infer the type of 'a': both operands are params"]],
   ],
   [
@@ -404,7 +499,9 @@ export const queryCases: readonly (readonly [unknown, readonly (readonly [string
       u: {
         from: "users",
         select: { id: "id" },
-        where: { and: [{ in: ["id", { param: "x" }] }, { eq: ["id", { param: "x" }] }] },
+        where: {
+          and: [{ in: ["id", { param: "x" }] }, { eq: ["id", { param: "x" }] }],
+        },
       },
     },
     [["u.where.and.1.eq.1.param", "✗ param 'x' is used as a list and as a single value"]],
@@ -419,7 +516,12 @@ export const queryCases: readonly (readonly [unknown, readonly (readonly [string
     ],
   ],
   [
-    { p: { from: "posts", select: { x: { startsWith: ["likes", { value: "1" }] } } } },
+    {
+      p: {
+        from: "posts",
+        select: { x: { startsWith: ["likes", { value: "1" }] } },
+      },
+    },
     [["p.select.x.startsWith.0", "✗ 'likes': got a single number, expected a string"]],
   ],
   [
@@ -440,7 +542,13 @@ export const queryCases: readonly (readonly [unknown, readonly (readonly [string
     ],
   ],
   [
-    { p: { from: "posts", groupBy: [{ add: ["likes", 1] }], select: { n: { count: "." } } } },
+    {
+      p: {
+        from: "posts",
+        groupBy: [{ add: ["likes", 1] }],
+        select: { n: { count: "." } },
+      },
+    },
     [["p.groupBy.0", "✗ groupBy lists paths: columns, or columns through 'one' relations"]],
   ],
   [
@@ -453,7 +561,13 @@ export const queryCases: readonly (readonly [unknown, readonly (readonly [string
     ],
   ],
   [
-    { p: { from: "posts", groupBy: ["user_id"], select: { n: { count: "comments" } } } },
+    {
+      p: {
+        from: "posts",
+        groupBy: ["user_id"],
+        select: { n: { count: "comments" } },
+      },
+    },
     [
       [
         "p.select.n.count",
@@ -484,7 +598,9 @@ export const queryCases: readonly (readonly [unknown, readonly (readonly [string
     ],
   ],
   [
-    { p: { from: "posts", having: { gt: ["likes", 1] }, select: { id: "id" } } },
+    {
+      p: { from: "posts", having: { gt: ["likes", 1] }, select: { id: "id" } },
+    },
     [["p.having", "✗ having keeps groups: it needs a groupBy"]],
   ],
   [
@@ -505,11 +621,23 @@ export const queryCases: readonly (readonly [unknown, readonly (readonly [string
     ],
   ],
   [
-    { p: { from: "posts", groupBy: ["user_id"], lock: "update", select: { n: { count: "." } } } },
+    {
+      p: {
+        from: "posts",
+        groupBy: ["user_id"],
+        lock: "update",
+        select: { n: { count: "." } },
+      },
+    },
     [["p.lock", "✗ a grouped node locks no row: its rows are groups"]],
   ],
   [
-    { p: { from: "users", select: { n: { count: { from: "posts", groupBy: ["user_id"] } } } } },
+    {
+      p: {
+        from: "users",
+        select: { n: { count: { from: "posts", groupBy: ["user_id"] } } },
+      },
+    },
     [
       [
         "p.select.n.count.groupBy",
@@ -559,10 +687,30 @@ export const queryCases: readonly (readonly [unknown, readonly (readonly [string
         orderBy: [{ asc: "nickname" }],
         select: { id: "id" },
       },
-      c: { after: [1, 2], from: "users", orderBy: [{ asc: "id" }], select: { id: "id" } },
-      d: { after: [{ value: "x" }], from: "users", orderBy: [{ asc: "id" }], select: { id: "id" } },
-      e: { after: [null], from: "users", orderBy: [{ asc: "id" }], select: { id: "id" } },
-      f: { after: ["id"], from: "users", orderBy: [{ asc: "id" }], select: { id: "id" } },
+      c: {
+        after: [1, 2],
+        from: "users",
+        orderBy: [{ asc: "id" }],
+        select: { id: "id" },
+      },
+      d: {
+        after: [{ value: "x" }],
+        from: "users",
+        orderBy: [{ asc: "id" }],
+        select: { id: "id" },
+      },
+      e: {
+        after: [null],
+        from: "users",
+        orderBy: [{ asc: "id" }],
+        select: { id: "id" },
+      },
+      f: {
+        after: ["id"],
+        from: "users",
+        orderBy: [{ asc: "id" }],
+        select: { id: "id" },
+      },
     },
     [
       ["a.after", "✗ after and offset both skip rows: write one of them"],
@@ -577,7 +725,9 @@ export const queryCases: readonly (readonly [unknown, readonly (readonly [string
     ],
   ],
   [
-    { r: { from: { from: "posts", select: { messages: "comments/message" } } } },
+    {
+      r: { from: { from: "posts", select: { messages: "comments/message" } } },
+    },
     [
       [
         "r.from.select.messages",
@@ -586,7 +736,14 @@ export const queryCases: readonly (readonly [unknown, readonly (readonly [string
     ],
   ],
   [
-    { r: { from: { from: "posts", select: { comment: { from: "comments", limit: 1 } } } } },
+    {
+      r: {
+        from: {
+          from: "posts",
+          select: { comment: { from: "comments", limit: 1 } },
+        },
+      },
+    },
     [
       [
         "r.from.select.comment",
@@ -595,7 +752,15 @@ export const queryCases: readonly (readonly [unknown, readonly (readonly [string
     ],
   ],
   [
-    { r: { from: { from: "posts", groupBy: ["user_id"], select: { likes: "likes" } } } },
+    {
+      r: {
+        from: {
+          from: "posts",
+          groupBy: ["user_id"],
+          select: { likes: "likes" },
+        },
+      },
+    },
     [
       [
         "r.from.select.likes",
@@ -609,7 +774,11 @@ export const queryCases: readonly (readonly [unknown, readonly (readonly [string
   ],
   [
     {
-      r: { from: { from: "posts", select: { id: "likes" } }, offset: 1, orderBy: [{ asc: "id" }] },
+      r: {
+        from: { from: "posts", select: { id: "likes" } },
+        offset: 1,
+        orderBy: [{ asc: "id" }],
+      },
     },
     [["r.offset", "✗ the source has no key: offset needs one to page in a stable order"]],
   ],
@@ -618,13 +787,22 @@ export const queryCases: readonly (readonly [unknown, readonly (readonly [string
     [["r.from.lock", "✗ lock takes the rows of a table, not of a source"]],
   ],
   [
-    { r: { from: { from: "posts", select: { id: "id" } }, groupBy: ["id"], lock: "update" } },
+    {
+      r: {
+        from: { from: "posts", select: { id: "id" } },
+        groupBy: ["id"],
+        lock: "update",
+      },
+    },
     [["r.lock", "✗ lock takes the rows of a table, not of a source"]],
   ],
   [
     {
       locked: { from: "$r", lock: "update", select: { id: "id" } },
-      r: { from: { from: "posts", select: { id: "id" } }, select: { id: "id" } },
+      r: {
+        from: { from: "posts", select: { id: "id" } },
+        select: { id: "id" },
+      },
     },
     [["locked.lock", "✗ lock takes the rows of a table, not of a source"]],
   ],
@@ -638,7 +816,12 @@ export const queryCases: readonly (readonly [unknown, readonly (readonly [string
         {
           posts: {
             from: "posts",
-            select: { recent: { from: { from, select: { id: "id" } }, select: { id: "id" } } },
+            select: {
+              recent: {
+                from: { from, select: { id: "id" } },
+                select: { id: "id" },
+              },
+            },
           },
           total: { count: "$posts/$recent" },
         },
@@ -656,7 +839,10 @@ export const queryCases: readonly (readonly [unknown, readonly (readonly [string
       posts: {
         from: "posts",
         select: {
-          recent: { from: { from: "comments", select: { id: "id" } }, select: { id: "id" } },
+          recent: {
+            from: { from: "comments", select: { id: "id" } },
+            select: { id: "id" },
+          },
           wrap: { from: "$recent", select: { id: "id" } },
         },
       },
@@ -840,7 +1026,12 @@ export const mutationCases: readonly (readonly [
     [["offset", "✗ update takes set, where, orderBy, limit, select and onMissing, not 'offset'"]],
   ],
   [
-    { orderBy: [{ asc: "id" }], set: { likes: 1 }, update: "posts", where: true },
+    {
+      orderBy: [{ asc: "id" }],
+      set: { likes: 1 },
+      update: "posts",
+      where: true,
+    },
     [["orderBy", "✗ orderBy orders the rows a limit keeps: it needs a limit"]],
   ],
   [
@@ -879,11 +1070,17 @@ export const mutationCases: readonly (readonly [
     [["values.user_id", "✗ 'user_id' is NOT NULL without default"]],
   ],
   [
-    { create: "posts", values: { content: { value: "x" }, slug: { value: "x" }, user_id: 1 } },
+    {
+      create: "posts",
+      values: { content: { value: "x" }, slug: { value: "x" }, user_id: 1 },
+    },
     [["values.slug", "✗ 'slug' is generated, it cannot be written"]],
   ],
   [
-    { create: "posts", values: { author: 1, content: { value: "x" }, user_id: 1 } },
+    {
+      create: "posts",
+      values: { author: 1, content: { value: "x" }, user_id: 1 },
+    },
     [
       [
         "values.author",
@@ -894,7 +1091,11 @@ export const mutationCases: readonly (readonly [
   [
     {
       create: "comments",
-      values: { message: { value: "m" }, post_id: "parent/post_id", user_id: 1 },
+      values: {
+        message: { value: "m" },
+        post_id: "parent/post_id",
+        user_id: 1,
+      },
     },
     [
       [
@@ -919,7 +1120,9 @@ export const mutationCases: readonly (readonly [
     {
       create: "posts",
       values: {
-        author: { connect: { where: { eq: ["first_name", { value: "Ada" }] } } },
+        author: {
+          connect: { where: { eq: ["first_name", { value: "Ada" }] } },
+        },
         content: { value: "x" },
       },
     },
@@ -992,7 +1195,10 @@ export const mutationCases: readonly (readonly [
     ],
   ],
   [
-    { create: "comments", values: { message: "user_id", post_id: 1, user_id: 1 } },
+    {
+      create: "comments",
+      values: { message: "user_id", post_id: 1, user_id: 1 },
+    },
     [
       [
         "values.message",
@@ -1004,7 +1210,9 @@ export const mutationCases: readonly (readonly [
     {
       create: "posts",
       values: {
-        comments: { create: [{ message: { value: "m" }, post_id: 1, user_id: "../user_id" }] },
+        comments: {
+          create: [{ message: { value: "m" }, post_id: 1, user_id: "../user_id" }],
+        },
         content: { value: "x" },
         user_id: 1,
       },
@@ -1057,7 +1265,10 @@ export const mutationCases: readonly (readonly [
     [["values.first_name", "✗ 'first_name' is NOT NULL"]],
   ],
   [
-    { create: "users", values: { email: { param: "e" }, first_name: { value: 1 } } },
+    {
+      create: "users",
+      values: { email: { param: "e" }, first_name: { value: 1 } },
+    },
     [["values.first_name", "✗ cannot write a number into 'first_name' (string)"]],
   ],
   [
@@ -1092,7 +1303,14 @@ export const mutationCases: readonly (readonly [
       set: {
         posts: {
           update: {
-            set: { likes: { count: { from: "comments", where: { eq: ["user_id", "../id"] } } } },
+            set: {
+              likes: {
+                count: {
+                  from: "comments",
+                  where: { eq: ["user_id", "../id"] },
+                },
+              },
+            },
           },
         },
       },
@@ -1152,7 +1370,10 @@ export const mutationCases: readonly (readonly [
   ],
   [
     {
-      set: { author: { email: { value: "a@b.c" }, first_name: { value: "A" } }, likes: 1 },
+      set: {
+        author: { email: { value: "a@b.c" }, first_name: { value: "A" } },
+        likes: 1,
+      },
       update: "posts",
       where: true,
     },
@@ -1173,7 +1394,13 @@ export const mutationCases: readonly (readonly [
   ],
   [
     {
-      set: { posts: { update: { set: { author: { connect: { where: { eq: ["id", 2] } } } } } } },
+      set: {
+        posts: {
+          update: {
+            set: { author: { connect: { where: { eq: ["id", 2] } } } },
+          },
+        },
+      },
       update: "users",
       where: true,
     },
@@ -1195,7 +1422,10 @@ export const mutationCases: readonly (readonly [
   ],
   [
     {
-      set: { comments: { create: { message: { value: "m" }, user_id: 1 } }, likes: 1 },
+      set: {
+        comments: { create: { message: { value: "m" }, user_id: 1 } },
+        likes: 1,
+      },
       update: "posts",
       where: true,
     },
@@ -1233,7 +1463,11 @@ export const mutationCases: readonly (readonly [
     [["values.comments.update", "✗ 'comments' takes create, onConflict and connect, not 'update'"]],
   ],
   [
-    { set: { comments: { create: [], upsert: {} }, likes: 1 }, update: "posts", where: true },
+    {
+      set: { comments: { create: [], upsert: {} }, likes: 1 },
+      update: "posts",
+      where: true,
+    },
     [
       [
         "set.comments.upsert",
@@ -1243,23 +1477,37 @@ export const mutationCases: readonly (readonly [
   ],
   [
     {
-      set: { comments: { update: { limit: 1, set: { message: { value: "m" } } } }, likes: 1 },
+      set: {
+        comments: { update: { limit: 1, set: { message: { value: "m" } } } },
+        likes: 1,
+      },
       update: "posts",
       where: true,
     },
     [["set.comments.update.limit", "✗ update takes set and where, not 'limit'"]],
   ],
   [
-    { set: { comments: { delete: { limit: 1 } }, likes: 1 }, update: "posts", where: true },
+    {
+      set: { comments: { delete: { limit: 1 } }, likes: 1 },
+      update: "posts",
+      where: true,
+    },
     [["set.comments.delete.limit", "✗ delete takes where, not 'limit'"]],
   ],
   [
-    { set: { comments: { update: { set: {} } }, likes: 1 }, update: "posts", where: true },
+    {
+      set: { comments: { update: { set: {} } }, likes: 1 },
+      update: "posts",
+      where: true,
+    },
     [["set.comments.update.set", "✗ an update writes at least one column or relation"]],
   ],
   [
     {
-      set: { comments: { delete: { where: { eq: ["user_id", "../nope"] } } }, likes: 1 },
+      set: {
+        comments: { delete: { where: { eq: ["user_id", "../nope"] } } },
+        likes: 1,
+      },
       update: "posts",
       where: true,
     },
@@ -1277,7 +1525,9 @@ export const mutationCases: readonly (readonly [
         posts: {
           update: {
             set: {
-              comments: { create: [{ message: "../../../first_name", user_id: 1 }] },
+              comments: {
+                create: [{ message: "../../../first_name", user_id: 1 }],
+              },
               likes: 1,
             },
           },
@@ -1359,7 +1609,10 @@ export const mutationCases: readonly (readonly [
   ],
   [
     {
-      set: { comments: { connect: { limit: 1, where: true } }, message: { value: "m" } },
+      set: {
+        comments: { connect: { limit: 1, where: true } },
+        message: { value: "m" },
+      },
       update: "comments",
       where: { eq: ["id", 1] },
     },
@@ -1368,7 +1621,13 @@ export const mutationCases: readonly (readonly [
   [
     {
       create: "posts",
-      values: [{ comments: { connect: { where: true } }, content: { value: "x" }, user_id: 1 }],
+      values: [
+        {
+          comments: { connect: { where: true } },
+          content: { value: "x" },
+          user_id: 1,
+        },
+      ],
     },
     [
       [
@@ -1383,7 +1642,10 @@ export const mutationCases: readonly (readonly [
         nickname: { value: "n" },
         posts: {
           update: {
-            set: { comments: { create: [{ message: { value: "m" }, user_id: 1 }] }, user_id: 2 },
+            set: {
+              comments: { create: [{ message: { value: "m" }, user_id: 1 }] },
+              user_id: 2,
+            },
           },
         },
       },
@@ -1435,7 +1697,11 @@ export const mutationCases: readonly (readonly [
   [
     {
       create: "users",
-      onConflict: { on: ["email"], set: "nothing", where: { isNull: ["nickname"] } },
+      onConflict: {
+        on: ["email"],
+        set: "nothing",
+        where: { isNull: ["nickname"] },
+      },
       values: { email: { param: "e" }, first_name: { param: "f" } },
     },
     [
@@ -1466,7 +1732,9 @@ export const mutationCases: readonly (readonly [
     {
       create: "posts",
       values: {
-        author: { create: { email: { param: "e" }, first_name: { param: "f" } } },
+        author: {
+          create: { email: { param: "e" }, first_name: { param: "f" } },
+        },
         content: { value: "x" },
         user_id: 1,
       },
@@ -1477,7 +1745,9 @@ export const mutationCases: readonly (readonly [
     {
       create: "posts",
       values: {
-        author: { create: [{ email: { param: "e" }, first_name: { param: "f" } }] },
+        author: {
+          create: [{ email: { param: "e" }, first_name: { param: "f" } }],
+        },
         content: { value: "x" },
       },
     },
@@ -1542,7 +1812,10 @@ export const mutationCases: readonly (readonly [
     [["values.posts.onConflict.on", "✗ 'content' is not a key of 'posts': on needs one (\"id\")"]],
   ],
   [
-    { create: "posts", values: { content: { value: "x" }, likes: { addd: [1, 2] }, user_id: 1 } },
+    {
+      create: "posts",
+      values: { content: { value: "x" }, likes: { addd: [1, 2] }, user_id: 1 },
+    },
     [["values.likes", "✗ unknown operator 'addd'"]],
   ],
   [
@@ -1553,7 +1826,9 @@ export const mutationCases: readonly (readonly [
     {
       create: "posts",
       values: {
-        comments: { create: [{ message: { value: "m" }, user_id: { addd: [1, 2] } }] },
+        comments: {
+          create: [{ message: { value: "m" }, user_id: { addd: [1, 2] } }],
+        },
         content: { value: "x" },
         user_id: 1,
       },
@@ -1561,7 +1836,10 @@ export const mutationCases: readonly (readonly [
     [["values.comments.create.0.user_id", "✗ unknown operator 'addd'"]],
   ],
   [
-    { create: "users", values: { email: { a: 1, b: 2 }, first_name: { param: "f" } } },
+    {
+      create: "users",
+      values: { email: { a: 1, b: 2 }, first_name: { param: "f" } },
+    },
     [["values.email", "✗ 'email' is a column: it takes one value, not a row"]],
   ],
   [
@@ -1749,7 +2027,11 @@ export const catalogMutationCases: readonly (readonly [
     {
       create: "articles",
       from: "/accounts",
-      values: { account_id: "id", article_tags: [{ tag_id: 1 }], title: "name" },
+      values: {
+        account_id: "id",
+        article_tags: [{ tag_id: 1 }],
+        title: "name",
+      },
     },
     [
       [
@@ -1778,6 +2060,55 @@ export const catalogMutationCases: readonly (readonly [
       values: { article_id: "id", note: { value: "n" } },
     },
     [["from.lock", "✗ a create with from locks no row: lock the rows in a query first"]],
+  ],
+  [
+    {
+      set: {
+        article_tags: {
+          create: {
+            from: { from: "/tags", lock: "update" },
+            values: { tag_id: "id" },
+          },
+        },
+      },
+      update: "articles",
+      where: { eq: ["id", 1] },
+    },
+    [
+      [
+        "set.article_tags.create.from.lock",
+        "✗ a create with from locks no row: lock the rows in a query first",
+      ],
+    ],
+  ],
+  [
+    {
+      set: {
+        article_tags: {
+          create: {
+            from: { from: "/tags", onMissing: "fail" },
+            values: { tag_id: "id" },
+          },
+        },
+      },
+      update: "articles",
+      where: { eq: ["id", 1] },
+    },
+    [
+      [
+        "set.article_tags.create.from.onMissing",
+        "✗ onMissing takes a node selected at the query's root, not the source of a create",
+      ],
+    ],
+  ],
+  [
+    {
+      create: "documents",
+      from: "/readings",
+      onConflict: { on: ["body"], set: "nothing" },
+      values: { body: "note", id: "article_id", version: { value: 1 } },
+    },
+    [["onConflict.on", CONFLICT_KEYLESS]],
   ],
   [
     {
@@ -1847,7 +2178,9 @@ export const catalogMutationCases: readonly (readonly [
   // Several parent rows: the update's where fixes no key.
   [
     {
-      set: { article_tags: { create: { from: tagsFrom, values: { tag_id: "id" } } } },
+      set: {
+        article_tags: { create: { from: tagsFrom, values: { tag_id: "id" } } },
+      },
       update: "articles",
       where: { in: ["id", [{ value: 1 }, { value: 2 }]] },
     },
@@ -1864,7 +2197,9 @@ export const catalogMutationCases: readonly (readonly [
       values: [
         {
           account_id: 1,
-          article_tags: { create: { from: tagsFrom, values: { tag_id: "id" } } },
+          article_tags: {
+            create: { from: tagsFrom, values: { tag_id: "id" } },
+          },
           title: { value: "t" },
         },
         { account_id: 1, title: { value: "u" } },
@@ -1882,7 +2217,10 @@ export const catalogMutationCases: readonly (readonly [
     {
       set: {
         article_tags: {
-          create: { from: tagsFrom, values: { article_id: { value: 1 }, tag_id: "id" } },
+          create: {
+            from: tagsFrom,
+            values: { article_id: { value: 1 }, tag_id: "id" },
+          },
         },
       },
       update: "articles",
@@ -1896,7 +2234,10 @@ export const catalogMutationCases: readonly (readonly [
       set: {
         article_tags: {
           create: { from: tagsFrom, values: { tag_id: "id" } },
-          onConflict: { on: ["article_id", "tag_id"], set: { tag_id: "tag_id" } },
+          onConflict: {
+            on: ["article_id", "tag_id"],
+            set: { tag_id: "tag_id" },
+          },
         },
       },
       update: "articles",
@@ -1932,7 +2273,9 @@ export const catalogMutationCases: readonly (readonly [
   // A 'one' relation takes one row, not a source's rows.
   [
     {
-      set: { author: { create: { from: "/accounts", values: { name: "name" } } } },
+      set: {
+        author: { create: { from: "/accounts", values: { name: "name" } } },
+      },
       update: "articles",
       where: { eq: ["id", 1] },
     },
@@ -1940,7 +2283,11 @@ export const catalogMutationCases: readonly (readonly [
   ],
   [
     {
-      set: { article_tags: { create: { from: tagsFrom, values: [{ tag_id: "id" }] } } },
+      set: {
+        article_tags: {
+          create: { from: tagsFrom, values: [{ tag_id: "id" }] },
+        },
+      },
       update: "articles",
       where: { eq: ["id", 1] },
     },
@@ -1953,7 +2300,11 @@ export const catalogMutationCases: readonly (readonly [
   ],
   [
     {
-      set: { article_tags: { create: { from: tagsFrom, limit: 1, values: { tag_id: "id" } } } },
+      set: {
+        article_tags: {
+          create: { from: tagsFrom, limit: 1, values: { tag_id: "id" } },
+        },
+      },
       update: "articles",
       where: { eq: ["id", 1] },
     },
@@ -1969,7 +2320,11 @@ export const catalogQueryCases: readonly (readonly [
   [
     derived(
       { from: "article_tags", select: { a: "article_id", t: "tag_id" } },
-      { offset: 1, orderBy: [{ asc: "a" }, { asc: "t" }], select: { name: "tag/name" } },
+      {
+        offset: 1,
+        orderBy: [{ asc: "a" }, { asc: "t" }],
+        select: { name: "tag/name" },
+      },
     ),
     [],
   ],

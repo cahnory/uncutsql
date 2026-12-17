@@ -330,7 +330,7 @@ Decisions that keep the types fast and correct:
   4,166 → 4,195, update 5,470 → 5,483, the other cases unchanged (±1); `createFrom` costs 8,053.
   Every nested value under `from` (a column given a list or a row, a relation given rows or a
   write) gives the one `NestedFrom` message, as in the checker. `ValidateFrom` replaces the messages
-  of `onMissing` and `lock` on a node `from`, which the checker validates without those keys.
+  of `onMissing` and `lock` on a node `from`, which the checker validates without those keys. `checkFromSource` (checker) does this split for the root and under a relation.
 - **A create with `from` under a relation.** The types reuse the one-row check for `connect` and
   validate the values with the relation's foreign key filled. `FromParent` gives the source an
   existing parent row, and `CollectFrom` uses the same node walk for root and relation creates.
