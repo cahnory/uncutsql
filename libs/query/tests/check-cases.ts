@@ -1778,3 +1778,109 @@ export const catalogQueryCases: readonly (readonly [
     ],
   ],
 ];
+
+const tagsFrom = { from: "/tags", where: { in: ["id", { param: "tagIds" }] } };
+
+/**
+ * A create with from under a relation (ADR 0063 Decision 4), on the catalog schema. Pending: the
+ * types do not refuse them yet, so only check.test.ts runs them.
+ */
+export const pendingCatalogMutationCases: readonly (readonly [
+  unknown,
+  readonly (readonly [string, string])[],
+])[] = [
+  // Several parent rows: the update's where fixes no key.
+  [
+    {
+      set: { article_tags: { create: { from: tagsFrom, values: { tag_id: "id" } } } },
+      update: "articles",
+      where: { in: ["id", [{ value: 1 }, { value: 2 }]] },
+    },
+    [
+      [
+        "set.article_tags.create",
+        "✗ a create with from takes one row to write under: an update whose where fixes a key, or a create of one row",
+      ],
+    ],
+  ],
+  [
+    {
+      create: "articles",
+      values: [
+        {
+          account_id: 1,
+          article_tags: { create: { from: tagsFrom, values: { tag_id: "id" } } },
+          title: { value: "t" },
+        },
+        { account_id: 1, title: { value: "u" } },
+      ],
+    },
+    [
+      [
+        "values.0.article_tags.create",
+        "✗ a create with from takes one row to write under: an update whose where fixes a key, or a create of one row",
+      ],
+    ],
+  ],
+  // The relation fills the foreign key.
+  [
+    {
+      set: {
+        article_tags: {
+          create: { from: tagsFrom, values: { article_id: { value: 1 }, tag_id: "id" } },
+        },
+      },
+      update: "articles",
+      where: { eq: ["id", 1] },
+    },
+    [["set.article_tags.create.values.article_id", "✗ 'article_id' is filled from the parent row"]],
+  ],
+  // A conflict keeps the rows that exist; no nested rows.
+  [
+    {
+      set: {
+        article_tags: {
+          create: { from: tagsFrom, values: { tag_id: "id" } },
+          onConflict: { on: ["article_id", "tag_id"], set: { tag_id: "tag_id" } },
+        },
+      },
+      update: "articles",
+      where: { eq: ["id", 1] },
+    },
+    [
+      [
+        "set.article_tags.onConflict.set",
+        '✗ onConflict of a create with from is set: "nothing": a row of the source may meet the same key twice',
+      ],
+    ],
+  ],
+  [
+    {
+      set: {
+        article_tags: {
+          create: {
+            from: tagsFrom,
+            values: { tag: { create: { name: { value: "n" } } } },
+          },
+        },
+      },
+      update: "articles",
+      where: { eq: ["id", 1] },
+    },
+    [
+      [
+        "set.article_tags.create.values.tag",
+        "✗ a create with from writes no nested rows: each would need the key of each created row (write them in another mutation)",
+      ],
+    ],
+  ],
+  // A 'one' relation takes one row, not a source's rows.
+  [
+    {
+      set: { author: { create: { from: "/accounts", values: { name: "name" } } } },
+      update: "articles",
+      where: { eq: ["id", 1] },
+    },
+    [["set.author.create", "✗ 'author' is a 'one' relation: it takes one row, not a list"]],
+  ],
+];

@@ -388,6 +388,9 @@ create with an `onConflict` always has a `WHERE` (the source's own, else `WHERE 
 `ORDER BY` (the source's, then its key): the first row of a new key is the one written. Without
 `select` the statement returns the rows written, counted; a `select` of the written table's own
 columns is its `RETURNING`; any other `select` reads the rows back by their first key.
+Under a `many` relation of one parent row (`create: { from, values }`) the same statement runs in the
+write order of the relation's other writes, `create` last, once per parent row, with its key bound as
+the foreign key columns; its count goes into the mutation's counts.
 
 A query is compiled once per definition and dialect it runs on, the first time it does (a `WeakMap`
 on the checked definition, keyed by the executor's dialect; nothing is compiled ahead for the

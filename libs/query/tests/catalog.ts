@@ -602,4 +602,70 @@ export const catalogScenario = async (executor: GraphExecutor, schema: GraphSche
   assert.deepEqual(await read(executor, schema, { n: { count: "articles" } }), {
     n: articlesBefore.n + 2,
   });
+
+  // A create with `from` under the relation of one parent row (ADR 0063 Decision 4): the tags of
+  // an article, written in one INSERT ... SELECT with the article's id bound. The relation fills
+  // `article_id`, a conflict keeps the links that exist.
+  const tagIds = (
+    (await write(executor, schema, {
+      create: "tags",
+      select: { id: "id" },
+      values: [{ name: { value: "link-x" } }, { name: { value: "link-y" } }],
+    })) as readonly { id: number }[]
+  )
+    .map(({ id }) => id)
+    .sort((a, b) => a - b);
+  const link = {
+    article_tags: {
+      create: {
+        from: { from: "/tags", where: { in: ["id", { param: "tagIds" }] } },
+        values: { tag_id: "id" },
+      },
+      onConflict: { on: ["article_id", "tag_id"], set: "nothing" },
+    },
+  };
+  const linksOf = async (article: unknown) =>
+    (
+      (await read(executor, schema, {
+        links: {
+          from: "article_tags",
+          orderBy: [{ asc: "tag_id" }],
+          select: { tag: "tag_id" },
+          where: { eq: ["article_id", { value: article }] },
+        },
+      })) as { links: readonly { tag: number }[] }
+    ).links.map(({ tag }) => tag);
+  const [{ id: article }] = (await write(executor, schema, {
+    create: "articles",
+    select: { id: "id" },
+    values: [{ account_id: 1, title: { value: "linked" } }],
+  })) as readonly { id: number }[] as [{ id: number }];
+  const linkUpdate = {
+    set: link,
+    update: "articles",
+    where: { eq: ["id", { param: "article" }] },
+  };
+  statements.length = 0;
+  for (const run of [1, 2]) {
+    await write(counted, schema, linkUpdate, { article, tagIds });
+    assert.deepEqual(await linksOf(article), tagIds, `run ${run}`);
+  }
+  assert.equal(
+    statements.filter((sql) => sql.startsWith("INSERT INTO") && sql.includes("SELECT")).length,
+    2,
+  );
+  // Under a create of one article: each run writes its own article, with the tags given.
+  for (const run of [1, 2]) {
+    const created = (await write(
+      executor,
+      schema,
+      {
+        create: "articles",
+        select: { id: "id" },
+        values: { ...link, account_id: 1, title: { value: "created" } },
+      },
+      { tagIds: tagIds.slice(0, 1) },
+    )) as { id: number };
+    assert.deepEqual(await linksOf(created.id), tagIds.slice(0, 1), `create ${run}`);
+  }
 };

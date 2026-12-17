@@ -399,7 +399,7 @@ class Normalizer {
         ? {}
         : {
             create: {
-              ...this.nested(value["create"], [...at, "create"], table),
+              ...this.nestedOrFrom(value["create"], [...at, "create"], table),
               ...this.onConflict(value["onConflict"], [...at, "onConflict"]),
             },
           }),
@@ -480,6 +480,35 @@ class Normalizer {
       : { where: this.expr(value["where"], [...at, "where"]) };
   }
 
+  /** The rows of a relation, or `{ from, values }`: the one row written for each row of a source. */
+  private nestedOrFrom(value: unknown, at: Location, table: string | undefined): NestedCreate {
+    if (!isRecord(value) || !("from" in value) || !("values" in value)) {
+      return this.nested(value, at, table);
+    }
+    this.allowed(value, ["create", "from", "values"]);
+    const values = value["values"];
+    const from = this.source(value["from"], [...at, "from"]);
+    return {
+      ...(from === undefined ? {} : { from }),
+      rows: Array.isArray(values)
+        ? values.map((row: unknown, index) => this.row(row, [...at, "values", index], table))
+        : [this.row(values, [...at, "values"], table)],
+      single: !Array.isArray(values),
+    };
+  }
+
+  /** The `from` of a create: a path, or a node. */
+  private source(value: unknown, at: Location): Create["from"] {
+    if (typeof value === "string") {
+      return value;
+    }
+    if (isRecord(value) && "from" in value) {
+      return this.node(value, at);
+    }
+    this.fail(at, "from is a path or a node");
+    return undefined;
+  }
+
   /** The rows of a relation: a list, or one row. */
   private nested(value: unknown, at: Location, table: string | undefined): NestedCreate {
     return Array.isArray(value)
@@ -525,15 +554,7 @@ class Normalizer {
       value["where"] === undefined ? {} : { where: this.expr(value["where"], ["where"]) };
     if ("create" in value) {
       this.allowed(value, ["create", "values", "onConflict", "select"], ["from"]);
-      const writtenFrom = value["from"];
-      let from: Create["from"];
-      if (typeof writtenFrom === "string") {
-        from = writtenFrom;
-      } else if (isRecord(writtenFrom) && "from" in writtenFrom) {
-        from = this.node(writtenFrom, ["from"]);
-      } else if (writtenFrom !== undefined) {
-        this.fail(["from"], "from is a path or a node");
-      }
+      const from = value["from"] === undefined ? undefined : this.source(value["from"], ["from"]);
       const values = value["values"];
       const rows = Array.isArray(values)
         ? values.map((row: unknown, index) =>

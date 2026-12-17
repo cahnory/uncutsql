@@ -126,6 +126,11 @@ export interface Conflict {
  * relation. A `one` relation whose foreign key the row holds creates its row first.
  */
 export interface NestedCreate {
+  /**
+   * The rows to read, one row written for each (`INSERT ... SELECT`), as a create's `from`:
+   * `rows` is then the one row of `values`.
+   */
+  readonly from?: string | NodeExpr;
   readonly onConflict?: Conflict;
   readonly rows: readonly CreateRow[];
   readonly single: boolean;

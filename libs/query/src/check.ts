@@ -12,6 +12,7 @@ import type {
   Location,
   Mutation,
   Nested,
+  NestedCreate,
   NestedLink,
   NodeExpr,
   Query,
@@ -2004,9 +2005,18 @@ export class Checker {
       : { at: ["from"], node: from };
   }
 
+  /**
+   * The row a create with `from` under a relation is written under: it exists when the source is
+   * read, so `..` reads it and the source reads the tables from `/`.
+   */
+  fromParent(scope: Scope): Scope {
+    const { creating: _, ...rest } = scope;
+    return { ...rest, write: "read" };
+  }
+
   /** The row of the source of a create with `from`, which its `values` read. */
-  fromScope(from: string | NodeExpr): Scope | undefined {
-    const rows = this.nodeScope(this.fromNode(from).node, this.mutationRoot(), FROM_ID, []);
+  fromScope(from: string | NodeExpr, parent: Scope = this.mutationRoot()): Scope | undefined {
+    const rows = this.nodeScope(this.fromNode(from).node, parent, FROM_ID, []);
     return rows.kind === "rows" ? { ...rows.scope, write: "values" } : undefined;
   }
 
@@ -2229,6 +2239,10 @@ export class Checker {
       return;
     }
     const base: Location = [...at, name, "create"];
+    if (nested.from !== undefined) {
+      this.checkNestedFrom(name, nested, nested.from, relation, target, scope, base, single);
+      return;
+    }
     if (relation.cardinality === "one" && !nested.single) {
       this.issue(base, `'${name}' is a 'one' relation: it takes one row, not a list`);
       return;
@@ -2273,6 +2287,65 @@ export class Checker {
         childFilled,
       );
     });
+  }
+
+  /**
+   * A create with `from` under a `many` relation of a row: one row written for each row of the
+   * source, the relation filling its foreign key. The row has one parent row, as `connect` does.
+   */
+  private checkNestedFrom(
+    name: string,
+    nested: NestedCreate,
+    from: string | NodeExpr,
+    relation: GraphRelation,
+    target: GraphTable,
+    scope: Scope,
+    base: Location,
+    single: boolean,
+  ) {
+    if (relation.cardinality === "one") {
+      this.issue(base, `'${name}' is a 'one' relation: it takes one row, not a list`);
+      return;
+    }
+    if (!single) {
+      this.issue(base, FROM_ONE_ROW);
+    }
+    const parent = this.fromParent(scope);
+    const { at, node } = this.fromNode(from);
+    this.validateNode(node, parent, "field", [], [...base, ...at], FROM_ID);
+    const rows = this.fromScope(from, parent);
+    const row = nested.rows[0];
+    const valuesAt: Location = [...base, "values"];
+    if (!nested.single || row === undefined) {
+      this.issue(valuesAt, LIST_FROM);
+    } else if (rows !== undefined) {
+      for (const child of Object.keys(row.children)) {
+        this.issue([...valuesAt, child], NESTED_FROM);
+      }
+      this.checkRow(
+        row,
+        relation.table,
+        target,
+        rows,
+        valuesAt,
+        new Set(relation.on.map(([, remote]) => remote)),
+        true,
+        true,
+      );
+    }
+    const { onConflict } = nested;
+    if (onConflict !== undefined) {
+      const conflictAt: Location = [...base.slice(0, -1), "onConflict"];
+      if (onConflict.set !== "nothing") {
+        this.issue([...conflictAt, "set"], CONFLICT_FROM);
+      }
+      this.checkConflict(
+        onConflict.set === "nothing" ? onConflict : { on: onConflict.on, set: "nothing" },
+        relation.table,
+        target,
+        conflictAt,
+      );
+    }
   }
 
   private checkSetColumn(
@@ -2622,6 +2695,9 @@ const GROUP_VALUES =
 const WHERE_NOTHING =
   'onConflict.where decides whether the existing row is updated: it needs a set, not "nothing"';
 
+/** A create with `from` under a relation: its parent row is fixed, like the row `connect` reads. */
+const FROM_ONE_ROW =
+  "a create with from takes one row to write under: an update whose where fixes a key, or a create of one row";
 /** A create with `from` writes the rows of its source: `values` is the row written for each. */
 const LIST_FROM = "a create with from writes one row per row of its source: values is one object";
 

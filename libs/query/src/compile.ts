@@ -573,24 +573,35 @@ export class Compiler {
     source: string | NodeExpr,
     row: CreateRow,
     conflict: boolean,
+    /** Under the row of a relation: that row (`..`) and the values its relation fills. */
+    under?: {
+      readonly env: Env;
+      readonly filled: readonly (readonly [string, unknown])[];
+      readonly scope: Scope;
+    },
   ): string {
     const { node } = this.checker.fromNode(source);
-    const root = this.checker.mutationRoot();
-    const names = Object.keys(row.columns);
+    const root = under?.scope ?? this.checker.mutationRoot();
+    const env: Env = under?.env ?? new Map();
+    const names = [...(under?.filled ?? []).map(([name]) => name), ...Object.keys(row.columns)];
+    const given = (under?.filled ?? []).map(([, value]) => this.slot({ kind: "value", value }));
     const project = (inner: Scope, innerEnv: Env) =>
-      Object.values(row.columns)
-        .map((expr) => this.expr(expr, { ...inner, write: "values" }, innerEnv))
-        .join(", ");
+      [
+        ...given,
+        ...Object.values(row.columns).map((expr) =>
+          this.expr(expr, { ...inner, write: "values" }, innerEnv),
+        ),
+      ].join(", ");
     const ordered = conflict || node.orderBy !== undefined || isCut(node);
     let columns: string;
     let clauses: string;
     if (node.groupBy === undefined) {
-      const rows = this.nodeRows(node, root, FROM_ID, new Map());
+      const rows = this.nodeRows(node, root, FROM_ID, env);
       const inner = this.checker.nodeScope(node, root, FROM_ID, []);
       columns = inner.kind === "rows" ? project(inner.scope, rows.env) : "1";
       clauses = `${from(rows.items)}${rows.conds.length === 0 && conflict ? " WHERE TRUE" : where(rows.conds)}${ordered ? orderBy(rows.order()) : ""}`;
     } else {
-      const grouped = this.groupedRows(node, node.groupBy, root, FROM_ID, new Map(), project);
+      const grouped = this.groupedRows(node, node.groupBy, root, FROM_ID, env, project);
       columns = grouped.columns;
       clauses = `${grouped.clauses}${ordered ? orderBy(grouped.order) : ""}`;
     }

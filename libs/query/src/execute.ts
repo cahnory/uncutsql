@@ -2402,6 +2402,28 @@ const writeRelations = (
           const childFilled = relation.on.map(
             ([local, remote]) => [remote, row[local] ?? null] as const,
           );
+          if (created.from !== undefined) {
+            // One `INSERT ... SELECT` for the rows of the source, under the key of this row.
+            const { checked, executor } = execution;
+            const c = new Compiler(checker, executor.dialect, checked.params, checked.targets);
+            const insert = c.insertSelect(
+              relation.table,
+              created.from,
+              created.rows[0]!,
+              created.onConflict !== undefined,
+              { env: childEnv, filled: childFilled, scope: checker.fromParent(scope) },
+            );
+            const onConflict =
+              created.onConflict === undefined
+                ? ""
+                : conflictSql(c, checker, relation.table, created.onConflict);
+            const written = yield* runStatement(
+              execution,
+              c.finish(`${insert}${onConflict} RETURNING 1 AS one`),
+            );
+            bump(operations, "create", written.length);
+            continue;
+          }
           for (const child of created.rows) {
             const inserted = yield* createRow(
               execution,
