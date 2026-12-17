@@ -39,6 +39,7 @@ import {
   includeOption,
 } from "../model/indexes.ts";
 import { namespaceStatement } from "../model/namespaces.ts";
+import { byRule, ruleStatements } from "../model/rules.ts";
 import {
   alterSequenceSyntax,
   integerOf as bigint,
@@ -1073,6 +1074,7 @@ const refuse = (message: string) => Effect.fail(new EncodeError({ message }));
  *   `atomicBody: null` (without `returnBodyType`);
  * - triggers sorted by key, with `when` reduced to `true` (ADR 0027 Decision 5);
  * - event triggers sorted by name, without their owner (ADR 0061 Decision 10.3);
+ * - rules sorted by target and name, as given (ADR 0061 Decision 11);
  * - managed extensions in the order of `fromDatabaseSchema`, as given;
  * - comments as they are, on whatever of the above carries them (ADR 0029);
  * - no externals, extensions included: external tables resolve implicit referenced columns, then
@@ -1195,6 +1197,9 @@ export const canonicalDatabaseSchema = (
     const eventTriggers = (model.eventTriggers ?? [])
       .map((item) => ({ ...item, definition: withoutOwner(item.definition) }))
       .toSorted((left, right) => compareCodePoints(left.name, right.name));
+    // Checks the shape of every rule before it is read.
+    yield* ruleStatements(model);
+    const rules = [...(model.rules ?? [])].toSorted(byRule);
     const extensions = orderExtensions(model.extensions ?? []);
     return {
       namespaces,
@@ -1209,5 +1214,6 @@ export const canonicalDatabaseSchema = (
       ...(views.length ? { views } : {}),
       ...(triggers.length ? { triggers } : {}),
       ...(eventTriggers.length ? { eventTriggers } : {}),
+      ...(rules.length ? { rules } : {}),
     };
   });

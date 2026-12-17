@@ -138,6 +138,8 @@ import { placed } from "./codecs/query/with-placement.ts";
 import { withRule } from "./codecs/query/with.ts";
 import { refreshMaterializedViewRule } from "./codecs/refresh-materialized-view.ts";
 import type { RefreshMaterializedView } from "./codecs/refresh-materialized-view.ts";
+import { alterRuleRule, createRuleRule, dropRuleRule } from "./codecs/rule.ts";
+import type { AlterRuleRename, CreateRule, DropRule } from "./codecs/rule.ts";
 import {
   postgresqlStatementMembers,
   preparableRule,
@@ -179,13 +181,14 @@ export interface PostgresqlGrammar {
   readonly alterExtension: Codec<AlterExtensionUpdate>;
   /** `ALTER MATERIALIZED VIEW`: its actions, `DEPENDS ON EXTENSION` and `ALL IN TABLESPACE`. */
   readonly alterMaterializedView: Codec<AlterMaterializedViewStatement>;
+  /** `ALTER TRIGGER name ON table` with `RENAME TO` or `[NO] DEPENDS ON EXTENSION`. */
+  readonly alterRule: Codec<AlterRuleRename>;
   /** `ALTER SCHEMA name` with `RENAME TO` or `OWNER TO`. */
   readonly alterSchema: Codec<AlterSchema>;
   /** `ALTER SEQUENCE [schema.]name` with `OWNED BY`, `RENAME TO` or options. */
   readonly alterSequence: Codec<AlterSequence>;
   /** `ALTER TABLE [ONLY] [schema.]name action`, with one action. */
   readonly alterTable: Codec<AlterTable>;
-  /** `ALTER TRIGGER name ON table` with `RENAME TO` or `[NO] DEPENDS ON EXTENSION`. */
   readonly alterTrigger: Codec<AlterTrigger>;
   readonly alterType: Codec<AlterType>;
   /** `ALTER VIEW [IF EXISTS] [schema.]name action`, with one action. */
@@ -221,6 +224,8 @@ export interface PostgresqlGrammar {
    * [WHERE predicate]`.
    */
   readonly createIndex: Codec<CreateIndex>;
+  /** `CREATE [OR REPLACE] [CONSTRAINT] TRIGGER name …`: the syntax of ADR 0027 Decision 1. */
+  readonly createRule: Codec<CreateRule>;
   /** `CREATE SCHEMA [IF NOT EXISTS] name`. */
   readonly createSchema: Codec<CreateSchema>;
   /** `CREATE SEQUENCE [IF NOT EXISTS] [schema.]name [option …]`. */
@@ -231,7 +236,6 @@ export interface PostgresqlGrammar {
   readonly createTableAs: Codec<CreateTableAs>;
   /** `CREATE TEMPORARY | TEMP TABLE … [ON COMMIT DROP]`. */
   readonly createTemporaryTable: Codec<CreateTemporaryTable>;
-  /** `CREATE [OR REPLACE] [CONSTRAINT] TRIGGER name …`: the syntax of ADR 0027 Decision 1. */
   readonly createTrigger: Codec<CreateTrigger>;
   /** `CREATE TYPE [schema.]name AS ENUM ( [ 'label' [, …] ] )`. */
   readonly createType: Codec<CreateType>;
@@ -266,13 +270,14 @@ export interface PostgresqlGrammar {
   readonly dropFunction: Codec<DropFunction>;
   /** `DROP INDEX [CONCURRENTLY] [schema.]name`. */
   readonly dropIndex: Codec<DropIndex>;
+  /** `DROP TRIGGER name ON [schema.]relation`. */
+  readonly dropRule: Codec<DropRule>;
   /** `DROP SCHEMA`. */
   readonly dropSchema: Codec<DropSchema>;
   /** `DROP SEQUENCE [schema.]name [, …] RESTRICT`. */
   readonly dropSequence: Codec<DropSequence>;
   /** `DROP TABLE [schema.]name [, …]`. */
   readonly dropTable: Codec<DropTable>;
-  /** `DROP TRIGGER name ON [schema.]relation`. */
   readonly dropTrigger: Codec<DropTrigger>;
   /** `DROP TYPE [schema.]name`. */
   readonly dropType: Codec<DropType>;
@@ -523,6 +528,16 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const dropTable = dropTableRule(names);
   const dropIndex = dropIndexRule(names);
   const dropTrigger = dropTriggerRule(names);
+  const dropRule = dropRuleRule(names);
+  const alterRule = alterRuleRule(names);
+  const createRule = createRuleRule({
+    delete: deleteStatement,
+    expression,
+    insert,
+    names,
+    queryStatement,
+    update: updateStatement,
+  });
   const alterEventTrigger = alterEventTriggerRule(names);
   const createEventTrigger = createEventTriggerRule(names);
   const dropEventTrigger = dropEventTriggerRule(names);
@@ -577,6 +592,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       alterFunction,
       alterIndex,
       alterMaterializedView,
+      alterRule,
       alterSchema,
       alterSequence,
       alterTable,
@@ -594,6 +610,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       createExtension,
       createFunction,
       createIndex,
+      createRule,
       createSchema,
       createSequence,
       createTable,
@@ -613,6 +630,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       dropExtension,
       dropFunction,
       dropIndex,
+      dropRule,
       dropSchema,
       dropSequence,
       dropTable,
@@ -638,6 +656,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     alterEventTrigger,
     alterExtension,
     alterMaterializedView,
+    alterRule,
     alterSchema,
     alterSequence,
     alterTable,
@@ -657,6 +676,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     createExtension,
     createFunction,
     createIndex,
+    createRule,
     createSchema,
     createSequence,
     createTable,
@@ -677,6 +697,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     dropExtension,
     dropFunction,
     dropIndex,
+    dropRule,
     dropSchema,
     dropSequence,
     dropTable,

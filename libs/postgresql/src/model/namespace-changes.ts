@@ -1,5 +1,5 @@
 // `DROP SCHEMA` (ADR 0036 slice S5-5) and `ALTER SCHEMA … RENAME TO` (ADR 0061 Decision 6.2).
-import { functionKey, tableKey } from "@uncutsql/core";
+import { functionKey, ruleKey, tableKey } from "@uncutsql/core";
 import type {
   DatabaseCollation,
   DatabaseExtension,
@@ -346,6 +346,12 @@ const moveResidents = (
     const next = value(item);
     return [JSON.stringify([tableKey(next.target), next.name]), next];
   });
+  if (state.rules !== undefined) {
+    rekey(state.rules, (_key, item) => {
+      const next = value(item);
+      return [ruleKey(next), next];
+    });
+  }
   rekey(state.tableIndexes, (table, list) => [key(table), value(list)]);
   rekey(state.indexes, (index, entry) => [
     key(index),

@@ -179,6 +179,15 @@ export interface NameReads {
   ) => void;
   /** The `RETURNING` of a data statement, resolved after the node, in the same first level. */
   readonly returning?: ReturningReads;
+  /**
+   * The `OLD` and `NEW` rows of a rule (ADR 0061 Decision 11): an outermost level that the names
+   * in `named` reach when qualified, and the names in `bare` also reach unqualified.
+   */
+  readonly rows?: {
+    readonly bare: readonly string[];
+    readonly columns: readonly string[] | undefined;
+    readonly named: readonly string[];
+  };
   /** The `WITH` of a data statement, whose CTEs the node sees. It is not itself checked. */
   readonly with?: WithClause;
 }
@@ -473,8 +482,21 @@ export const unresolvedNames = (
   };
 
   const leading = reads.entries ?? [];
-  const outermost =
-    reads.arguments === undefined ? [] : [plainLevel([argumentEntry(reads.arguments)])];
+  const outermost = [
+    ...(reads.rows === undefined
+      ? []
+      : [
+          ((rows) => {
+            const entries = rows.named.map((name): Entry => ({ columns: rows.columns, name }));
+            return {
+              hidden: [],
+              items: entries.filter((entry) => rows.bare.includes(entry.name)),
+              named: entries,
+            };
+          })(reads.rows),
+        ]),
+    ...(reads.arguments === undefined ? [] : [plainLevel([argumentEntry(reads.arguments)])]),
+  ];
   const root = withCtes(reads.with ?? {}, { ...emptyScope, levels: outermost }, columnsOf);
   const names =
     reads.lazyFrom === true

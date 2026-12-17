@@ -9,6 +9,7 @@ import type {
   DatabaseEventTrigger,
   DatabaseFunction,
   DatabaseIndex,
+  DatabaseRule,
   DatabaseSequence,
   DatabaseTable,
   DatabaseTrigger,
@@ -108,6 +109,7 @@ import {
   partitionLinkOf,
   withRenamedPartitionParent,
 } from "./partitions.ts";
+import { dropRulesOn, retargetRules } from "./rules.ts";
 import type { ColumnsOf, Entry } from "./scopes.ts";
 import { canonicalSequenceValues, sequenceProperties } from "./sequences.ts";
 import {
@@ -148,6 +150,8 @@ export interface Structure {
   readonly functions: Map<string, DatabaseFunction>;
   readonly indexes: Map<string, { readonly index: DatabaseIndex; readonly table: string }>;
   readonly relations: Map<string, DatabaseTable>;
+  /** The rules, by `ruleKey` (ADR 0061 Decision 11). */
+  readonly rules?: Map<string, DatabaseRule>;
   readonly sequences: Map<string, DatabaseSequence>;
   readonly tableIndexes: Map<string, DatabaseIndex[]>;
   /** By `JSON.stringify([target table key, name])`. */
@@ -467,6 +471,7 @@ export const removeViews = (state: Structure, keys: readonly string[]) => {
     }
   }
   removeFromTriggers(state, gone);
+  dropRulesOn(state.rules, gone);
   moveComments(state, (kind, owner, name) =>
     ((kind === "view" || kind === "viewColumn" || kind === "trigger") && gone.has(owner)) ||
     (kind === "index" && droppedIndexes.has(owner))
@@ -946,6 +951,7 @@ export const dropTables = (
     }
   }
   removeFromTriggers(state, dropped);
+  dropRulesOn(state.rules, new Set(dropped));
   for (const key of owned) {
     state.sequences.delete(key);
   }
@@ -1895,6 +1901,7 @@ const carryView = (state: Structure, key: string, change: ViewChange): Refusal |
   state.triggers.clear();
   triggers.forEach(([id, trigger]) => state.triggers.set(id, trigger));
   retargetFrom(state, key, identity);
+  retargetRules(state.rules, key, identity);
   moveComments(state, (kind, owner, name) => {
     if (kind === "index" && movedIndexes.has(owner)) {
       return slot(kind, movedIndexes.get(owner)!, name);
@@ -2645,11 +2652,13 @@ const carry = (state: Structure, change: RelationChange): Refusal | undefined =>
   }
   state.triggers.clear();
   triggers.forEach(([identity, trigger]) => state.triggers.set(identity, trigger));
-  retargetFrom(state, key, {
+  const carried = {
     ...table.identity,
     ...(change.table === undefined ? {} : { name: change.table }),
     ...(change.schema === undefined ? {} : { schema: change.schema }),
-  });
+  };
+  retargetFrom(state, key, carried);
+  retargetRules(state.rules, key, carried);
   const renamedColumn = (name: string) => (name === change.column?.from ? change.column.to : name);
   for (const [sequenceKey, sequence] of state.sequences) {
     if (sequence.owner !== undefined && tableKey(sequence.owner.table) === key) {

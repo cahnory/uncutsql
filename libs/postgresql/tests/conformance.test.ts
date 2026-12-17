@@ -430,6 +430,41 @@ const alterEventTrigger = {
     "ALTER EVENT TRIGGER s.x DISABLE",
   ],
 };
+const createRule = {
+  accepted: [
+    "CREATE RULE r AS ON INSERT TO t DO NOTHING",
+    "create or replace rule r as on update to s.t where new.a > old.a do instead nothing",
+    "CREATE RULE r AS ON DELETE TO t DO ALSO INSERT INTO l VALUES (old.a)",
+    "CREATE RULE r AS ON INSERT TO t DO ALSO (NOTIFY c, 'p'; SELECT 1;)",
+    "CREATE RULE r AS ON INSERT TO t DO (;)",
+  ],
+  rejected: [
+    "CREATE RULE r ON INSERT TO t DO NOTHING",
+    "CREATE RULE r AS ON TRUNCATE TO t DO NOTHING",
+    "CREATE RULE r AS ON INSERT TO t DO",
+    "CREATE RULE r AS ON INSERT TO t DO ALSO MERGE INTO l USING u ON true WHEN MATCHED THEN DELETE",
+    "CREATE RULE r AS ON INSERT TO t DO ALSO CREATE TABLE z (a int)",
+    "CREATE RULE r AS ON INSERT TO t DO NOTIFY",
+    "NOTIFY c",
+  ],
+};
+const alterRule = {
+  accepted: ["ALTER RULE r ON t RENAME TO q", 'alter rule "R" on s.t rename to "Q"'],
+  rejected: ["ALTER RULE r ON t", "ALTER RULE r RENAME TO q", "ALTER RULE r ON t RENAME q"],
+};
+const dropRule = {
+  accepted: [
+    "DROP RULE r ON t",
+    "DROP RULE IF EXISTS r ON s.t CASCADE",
+    "DROP RULE r ON t RESTRICT",
+  ],
+  rejected: [
+    "DROP RULE r",
+    "DROP RULE IF r ON t",
+    "DROP RULE r ON t CASCADE RESTRICT",
+    "DROP RULE r, q ON t",
+  ],
+};
 const dropEventTrigger = {
   accepted: [
     "DROP EVENT TRIGGER x",
@@ -731,6 +766,7 @@ const postgresqlCorpus: RuleCorpus = {
   alterEventTrigger,
   alterExtension,
   alterMaterializedView,
+  alterRule,
   alterSchema,
   alterSequence: {
     accepted: [
@@ -1053,6 +1089,7 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE TABLE t ()",
     ],
   },
+  createRule,
   createSchema: {
     accepted: [
       "CREATE SCHEMA s",
@@ -1217,6 +1254,7 @@ const postgresqlCorpus: RuleCorpus = {
   dropExtension,
   dropFunction,
   dropIndex,
+  dropRule,
   dropSchema,
   dropSequence,
   dropTable,
@@ -1363,6 +1401,7 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.ALTER_MATERIALIZED.codec": alterMaterializedView,
   "statements.ALTER_PROCEDURE.codec": alterRoutine("PROCEDURE"),
   "statements.ALTER_ROUTINE.codec": alterRoutine("ROUTINE"),
+  "statements.ALTER_RULE.codec": alterRule,
   "statements.ALTER_SCHEMA.codec": alterSchema,
   "statements.ALTER_SEQUENCE.codec": {
     accepted: ["ALTER SEQUENCE s OWNED BY t.c", "ALTER SEQUENCE a.s OWNED BY a.t.c"],
@@ -1418,6 +1457,7 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.DROP_INDEX.codec": dropIndex,
   "statements.DROP_PROCEDURE.codec": dropRoutine("PROCEDURE"),
   "statements.DROP_ROUTINE.codec": dropRoutine("ROUTINE"),
+  "statements.DROP_RULE.codec": dropRule,
   "statements.DROP_SCHEMA.codec": dropSchema,
   "statements.DROP_SEQUENCE.codec": dropSequence,
   "statements.DROP_TABLE.codec": dropTable,
@@ -1452,6 +1492,7 @@ const postgresqlCorpus: RuleCorpus = {
     ],
     rejected: ["CREATE TABLE t ()", "CREATE PROCEDURE p() RETURNS int LANGUAGE sql AS 'x'"],
   },
+  "statements.RULE.codec": createRule,
   "statements.SCHEMA.codec": {
     accepted: ["CREATE SCHEMA s"],
     rejected: ["CREATE TABLE t ()", "CREATE SCHEMA"],

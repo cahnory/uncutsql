@@ -139,7 +139,13 @@ To apply those migrations, also install
   equal to the default is no property. `generate` writes new and changed properties.
 - **Row-level security as table properties**: `ENABLE | DISABLE ROW LEVEL SECURITY` and
   `[NO] FORCE ROW LEVEL SECURITY`, written by `generate` like the other table properties.
-  `ENABLE [REPLICA | ALWAYS] RULE` and `DISABLE RULE` parse and are refused as not supported yet.
+  `ENABLE [REPLICA | ALWAYS] RULE` and `DISABLE RULE` set the state of a rule (see the next item).
+- **Rules**: `CREATE [OR REPLACE] RULE` for every event, with `WHERE`, `ALSO`, `INSTEAD`, `NOTHING`,
+  several actions and `NOTIFY`, `ALTER RULE … RENAME TO` and `DROP RULE [IF EXISTS]`, replayed with
+  PostgreSQL's checks and kept with their table or view when it is renamed, moved or dropped. The
+  `"_RETURN"` rule of a view replaces its query when the columns match exactly. Rules are written
+  back by `fromDatabaseSchema`. Not yet: `generate` and `diff` refuse a schema with rules, and a data
+  statement on a relation with an enabled rule for its event is refused as not modelled yet.
 - **Triggers**: `CREATE CONSTRAINT TRIGGER … FROM table` (the trigger goes with that table when it
   is dropped, as in PostgreSQL), every deferral spelling, `OLD`, `NEW`, `OLD.*` and `NEW.*` in
   `WHEN`, `ALTER TRIGGER … RENAME TO`, `ALTER TRIGGER … [NO] DEPENDS ON EXTENSION` and

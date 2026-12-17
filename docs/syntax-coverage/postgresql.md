@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **65.8%**. Of 1856 forms, 1219 are covered, 5 partial and 632 missing; 2453 of 3989 probes parse.
+Coverage: **66.3%**. Of 1856 forms, 1229 are covered, 5 partial and 622 missing; 2477 of 3989 probes parse.
 
-Modelled: **64.1%**. Of 3989 probes, 2378 are modelled, 0 refused by design, 3 not modelled yet, 72 blocked by setup and 0 defects; 1536 do not parse.
+Modelled: **64.8%**. Of 3989 probes, 2406 are modelled, 0 refused by design, 3 not modelled yet, 68 blocked by setup and 0 defects; 1512 do not parse.
 
 Rejection probes: the dialect refuses 284 of 284.
 
@@ -23,7 +23,7 @@ Model defects: none.
 | [ALTER TABLE: forms](#alter-table-forms) | 100.0% | 5 | 5 | 0 | 0 | 11 / 11 | 100.0% | 11 / 11 | 0 | 0 | 0 | 0 |
 | [ALTER TABLE: columns](#alter-table-columns) | 100.0% | 28 | 28 | 0 | 0 | 76 / 76 | 100.0% | 76 / 76 | 0 | 0 | 0 | 0 |
 | [ALTER TABLE: constraints](#alter-table-constraints) | 100.0% | 11 | 11 | 0 | 0 | 34 / 34 | 100.0% | 34 / 34 | 0 | 0 | 0 | 0 |
-| [ALTER TABLE: triggers, rules and row security](#alter-table-triggers-rules-and-row-security) | 100.0% | 10 | 10 | 0 | 0 | 16 / 16 | 60.0% | 12 / 16 | 0 | 0 | 4 | 0 |
+| [ALTER TABLE: triggers, rules and row security](#alter-table-triggers-rules-and-row-security) | 100.0% | 10 | 10 | 0 | 0 | 16 / 16 | 100.0% | 16 / 16 | 0 | 0 | 0 | 0 |
 | [ALTER TABLE: storage and ownership](#alter-table-storage-and-ownership) | 100.0% | 17 | 17 | 0 | 0 | 34 / 34 | 88.2% | 26 / 34 | 0 | 0 | 8 | 0 |
 | [ALTER TABLE: partitions](#alter-table-partitions) | 100.0% | 5 | 5 | 0 | 0 | 9 / 9 | 80.0% | 8 / 9 | 0 | 0 | 1 | 0 |
 | [DROP TABLE](#drop-table) | 100.0% | 3 | 3 | 0 | 0 | 7 / 7 | 100.0% | 7 / 7 | 0 | 0 | 0 | 0 |
@@ -54,7 +54,7 @@ Model defects: none.
 | [TEXT SEARCH](#text-search) | 0.0% | 24 | 0 | 0 | 24 | 0 / 51 | 0.0% | 0 / 51 | 0 | 0 | 0 | 0 |
 | [TRIGGER](#trigger) | 100.0% | 15 | 15 | 0 | 0 | 39 / 39 | 100.0% | 39 / 39 | 0 | 0 | 0 | 0 |
 | [EVENT TRIGGER](#event-trigger) | 100.0% | 7 | 7 | 0 | 0 | 19 / 19 | 85.7% | 17 / 19 | 0 | 0 | 2 | 0 |
-| [RULE](#rule) | 0.0% | 10 | 0 | 0 | 10 | 0 / 24 | 0.0% | 0 / 24 | 0 | 0 | 0 | 0 |
+| [RULE](#rule) | 100.0% | 10 | 10 | 0 | 0 | 24 / 24 | 100.0% | 24 / 24 | 0 | 0 | 0 | 0 |
 | [POLICY](#policy) | 0.0% | 9 | 0 | 0 | 9 | 0 / 28 | 0.0% | 0 / 28 | 0 | 0 | 0 | 0 |
 | [EXTENSION](#extension) | 7.0% | 67 | 4 | 2 | 61 | 10 / 78 | 7.0% | 10 / 78 | 0 | 0 | 0 | 0 |
 | [FOREIGN DATA WRAPPER, SERVER, USER MAPPING](#foreign-data-wrapper-server-user-mapping) | 0.0% | 21 | 0 | 0 | 21 | 0 / 64 | 0.0% | 0 / 64 | 0 | 0 | 0 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 100.0% | 19 | 19 | 0 | 0 | 42 / 42 | 100.0% | 42 / 42 | 0 | 0 | 0 | 0 |
 | [SQL/JSON](#sqljson) | 100.0% | 37 | 37 | 0 | 0 | 139 / 139 | 100.0% | 139 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 100.0% | 122 | 122 | 0 | 0 | 160 / 160 | 100.0% | 160 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 65.8% | 1856 | 1219 | 5 | 632 | 2453 / 3989 | 64.1% | 2378 / 3989 | 0 | 3 | 72 | 0 |
+| **All** | 66.3% | 1856 | 1229 | 5 | 622 | 2477 / 3989 | 64.8% | 2406 / 3989 | 0 | 3 | 68 | 0 |
 
 ## CREATE TABLE
 
@@ -323,21 +323,12 @@ Model defects: none.
 | [ALTER TABLE … ENABLE TRIGGER](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DISABLE-ENABLE-TRIGGER) | covered | 3 / 3 | modelled | 3 / 3 |
 | [ALTER TABLE … ENABLE REPLICA TRIGGER](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DISABLE-ENABLE-TRIGGER) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER TABLE … ENABLE ALWAYS TRIGGER](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DISABLE-ENABLE-TRIGGER) | covered | 1 / 1 | modelled | 1 / 1 |
-| [ALTER TABLE … DISABLE RULE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DISABLE-ENABLE-RULE) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [ALTER TABLE … ENABLE RULE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DISABLE-ENABLE-RULE) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [ALTER TABLE … ENABLE REPLICA RULE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DISABLE-ENABLE-RULE) | covered | 1 / 1 | not modelled | 0 / 1 |
-| [ALTER TABLE … ENABLE ALWAYS RULE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DISABLE-ENABLE-RULE) | covered | 1 / 1 | not modelled | 0 / 1 |
+| [ALTER TABLE … DISABLE RULE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DISABLE-ENABLE-RULE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER TABLE … ENABLE RULE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DISABLE-ENABLE-RULE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER TABLE … ENABLE REPLICA RULE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DISABLE-ENABLE-RULE) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER TABLE … ENABLE ALWAYS RULE](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DISABLE-ENABLE-RULE) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER TABLE … { DISABLE \| ENABLE } ROW LEVEL SECURITY](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-DISABLE-ENABLE-ROW-LEVEL-SECURITY) | covered | 2 / 2 | modelled | 2 / 2 |
 | [ALTER TABLE … [ NO ] FORCE ROW LEVEL SECURITY](https://www.postgresql.org/docs/18/sql-altertable.html#SQL-ALTERTABLE-DESC-FORCE-ROW-LEVEL-SECURITY) | covered | 2 / 2 | modelled | 2 / 2 |
-
-<details><summary>Probes blocked by setup</summary>
-
-- ALTER TABLE … DISABLE RULE: `ALTER TABLE rel_t DISABLE RULE rel_rule` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:48, found "RULE rel_rule AS"
-- ALTER TABLE … ENABLE RULE: `ALTER TABLE rel_t ENABLE RULE rel_rule` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:48, found "RULE rel_rule AS"
-- ALTER TABLE … ENABLE REPLICA RULE: `ALTER TABLE rel_t ENABLE REPLICA RULE rel_rule` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:48, found "RULE rel_rule AS"
-- ALTER TABLE … ENABLE ALWAYS RULE: `ALTER TABLE rel_t ENABLE ALWAYS RULE rel_rule` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:48, found "RULE rel_rule AS"
-
-</details>
 
 ## ALTER TABLE: storage and ownership
 
@@ -363,14 +354,14 @@ Model defects: none.
 
 <details><summary>Probes blocked by setup</summary>
 
-- ALTER TABLE … OWNER TO: `ALTER TABLE rel_t OWNER TO cov_rel_owner` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER TABLE … OWNER TO: `ALTER TABLE rel_t OWNER TO CURRENT_ROLE` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER TABLE … OWNER TO: `ALTER TABLE rel_t OWNER TO CURRENT_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER TABLE … OWNER TO: `ALTER TABLE rel_t OWNER TO SESSION_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER TABLE ALL IN TABLESPACE … SET TABLESPACE: `ALTER TABLE ALL IN TABLESPACE pg_default SET TABLESPACE pg_default` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER TABLE ALL IN TABLESPACE … SET TABLESPACE: `ALTER TABLE ALL IN TABLESPACE pg_default SET TABLESPACE pg_default NOWAIT` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER TABLE ALL IN TABLESPACE … SET TABLESPACE: `ALTER TABLE ALL IN TABLESPACE pg_default OWNED BY cov_rel_owner SET TABLESPACE pg_default` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER TABLE ALL IN TABLESPACE … SET TABLESPACE: `ALTER TABLE ALL IN TABLESPACE pg_default OWNED BY cov_rel_owner, CURRENT_USER SET TABLESPACE pg_default NOWAIT` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER TABLE … OWNER TO: `ALTER TABLE rel_t OWNER TO cov_rel_owner` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER TABLE … OWNER TO: `ALTER TABLE rel_t OWNER TO CURRENT_ROLE` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER TABLE … OWNER TO: `ALTER TABLE rel_t OWNER TO CURRENT_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER TABLE … OWNER TO: `ALTER TABLE rel_t OWNER TO SESSION_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER TABLE ALL IN TABLESPACE … SET TABLESPACE: `ALTER TABLE ALL IN TABLESPACE pg_default SET TABLESPACE pg_default` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER TABLE ALL IN TABLESPACE … SET TABLESPACE: `ALTER TABLE ALL IN TABLESPACE pg_default SET TABLESPACE pg_default NOWAIT` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER TABLE ALL IN TABLESPACE … SET TABLESPACE: `ALTER TABLE ALL IN TABLESPACE pg_default OWNED BY cov_rel_owner SET TABLESPACE pg_default` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER TABLE ALL IN TABLESPACE … SET TABLESPACE: `ALTER TABLE ALL IN TABLESPACE pg_default OWNED BY cov_rel_owner, CURRENT_USER SET TABLESPACE pg_default NOWAIT` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
 
 </details>
 
@@ -440,8 +431,8 @@ Model defects: none.
 
 <details><summary>Probes blocked by setup</summary>
 
-- ALTER INDEX ALL IN TABLESPACE … SET TABLESPACE: `ALTER INDEX ALL IN TABLESPACE pg_default SET TABLESPACE pg_default` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER INDEX ALL IN TABLESPACE … SET TABLESPACE: `ALTER INDEX ALL IN TABLESPACE pg_default OWNED BY cov_rel_owner SET TABLESPACE pg_default NOWAIT` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER INDEX ALL IN TABLESPACE … SET TABLESPACE: `ALTER INDEX ALL IN TABLESPACE pg_default SET TABLESPACE pg_default` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER INDEX ALL IN TABLESPACE … SET TABLESPACE: `ALTER INDEX ALL IN TABLESPACE pg_default OWNED BY cov_rel_owner SET TABLESPACE pg_default NOWAIT` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
 
 </details>
 
@@ -470,10 +461,10 @@ Model defects: none.
 
 <details><summary>Probes blocked by setup</summary>
 
-- ALTER VIEW … OWNER TO: `ALTER VIEW rel_v OWNER TO cov_rel_owner` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER VIEW … OWNER TO: `ALTER VIEW rel_v OWNER TO CURRENT_ROLE` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER VIEW … OWNER TO: `ALTER VIEW rel_v OWNER TO CURRENT_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER VIEW … OWNER TO: `ALTER VIEW IF EXISTS rel_v OWNER TO SESSION_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER VIEW … OWNER TO: `ALTER VIEW rel_v OWNER TO cov_rel_owner` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER VIEW … OWNER TO: `ALTER VIEW rel_v OWNER TO CURRENT_ROLE` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER VIEW … OWNER TO: `ALTER VIEW rel_v OWNER TO CURRENT_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER VIEW … OWNER TO: `ALTER VIEW IF EXISTS rel_v OWNER TO SESSION_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
 
 </details>
 
@@ -511,12 +502,12 @@ Model defects: none.
 
 <details><summary>Probes blocked by setup</summary>
 
-- ALTER MATERIALIZED VIEW … OWNER TO: `ALTER MATERIALIZED VIEW rel_mv OWNER TO cov_rel_owner` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER MATERIALIZED VIEW … OWNER TO: `ALTER MATERIALIZED VIEW rel_mv OWNER TO CURRENT_ROLE` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER MATERIALIZED VIEW … OWNER TO: `ALTER MATERIALIZED VIEW rel_mv OWNER TO CURRENT_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER MATERIALIZED VIEW … OWNER TO: `ALTER MATERIALIZED VIEW rel_mv OWNER TO SESSION_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER MATERIALIZED VIEW ALL IN TABLESPACE … SET TABLESPACE: `ALTER MATERIALIZED VIEW ALL IN TABLESPACE pg_default SET TABLESPACE pg_default` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER MATERIALIZED VIEW ALL IN TABLESPACE … SET TABLESPACE: `ALTER MATERIALIZED VIEW ALL IN TABLESPACE pg_default OWNED BY cov_rel_owner SET TABLESPACE pg_default NOWAIT` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER MATERIALIZED VIEW … OWNER TO: `ALTER MATERIALIZED VIEW rel_mv OWNER TO cov_rel_owner` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER MATERIALIZED VIEW … OWNER TO: `ALTER MATERIALIZED VIEW rel_mv OWNER TO CURRENT_ROLE` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER MATERIALIZED VIEW … OWNER TO: `ALTER MATERIALIZED VIEW rel_mv OWNER TO CURRENT_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER MATERIALIZED VIEW … OWNER TO: `ALTER MATERIALIZED VIEW rel_mv OWNER TO SESSION_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER MATERIALIZED VIEW ALL IN TABLESPACE … SET TABLESPACE: `ALTER MATERIALIZED VIEW ALL IN TABLESPACE pg_default SET TABLESPACE pg_default` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER MATERIALIZED VIEW ALL IN TABLESPACE … SET TABLESPACE: `ALTER MATERIALIZED VIEW ALL IN TABLESPACE pg_default OWNED BY cov_rel_owner SET TABLESPACE pg_default NOWAIT` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
 
 </details>
 
@@ -555,10 +546,10 @@ Model defects: none.
 
 <details><summary>Probes blocked by setup</summary>
 
-- ALTER SEQUENCE … OWNER TO: `ALTER SEQUENCE rel_seq OWNER TO cov_rel_owner` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER SEQUENCE … OWNER TO: `ALTER SEQUENCE rel_seq OWNER TO CURRENT_ROLE` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER SEQUENCE … OWNER TO: `ALTER SEQUENCE rel_seq OWNER TO CURRENT_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER SEQUENCE … OWNER TO: `ALTER SEQUENCE IF EXISTS rel_seq OWNER TO SESSION_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER SEQUENCE … OWNER TO: `ALTER SEQUENCE rel_seq OWNER TO cov_rel_owner` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER SEQUENCE … OWNER TO: `ALTER SEQUENCE rel_seq OWNER TO CURRENT_ROLE` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER SEQUENCE … OWNER TO: `ALTER SEQUENCE rel_seq OWNER TO CURRENT_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER SEQUENCE … OWNER TO: `ALTER SEQUENCE IF EXISTS rel_seq OWNER TO SESSION_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
 
 </details>
 
@@ -589,22 +580,22 @@ Model defects: none.
 
 <details><summary>Probes blocked by setup</summary>
 
-- CREATE SCHEMA … AUTHORIZATION: `CREATE SCHEMA rel_s AUTHORIZATION cov_rel_owner` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- CREATE SCHEMA … AUTHORIZATION: `CREATE SCHEMA rel_s AUTHORIZATION CURRENT_ROLE` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- CREATE SCHEMA … AUTHORIZATION: `CREATE SCHEMA rel_s AUTHORIZATION CURRENT_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- CREATE SCHEMA … AUTHORIZATION: `CREATE SCHEMA rel_s AUTHORIZATION SESSION_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- CREATE SCHEMA AUTHORIZATION role_specification: `CREATE SCHEMA AUTHORIZATION cov_rel_owner` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- CREATE SCHEMA AUTHORIZATION role_specification: `CREATE SCHEMA AUTHORIZATION CURRENT_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- CREATE SCHEMA IF NOT EXISTS: `CREATE SCHEMA IF NOT EXISTS rel_s` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- CREATE SCHEMA IF NOT EXISTS: `CREATE SCHEMA IF NOT EXISTS rel_s AUTHORIZATION cov_rel_owner` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- CREATE SCHEMA IF NOT EXISTS: `CREATE SCHEMA IF NOT EXISTS AUTHORIZATION cov_rel_owner` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- CREATE SCHEMA IF NOT EXISTS: `CREATE SCHEMA IF NOT EXISTS AUTHORIZATION CURRENT_ROLE` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- CREATE SCHEMA … schema_element CREATE TABLE: `CREATE SCHEMA rel_s CREATE TABLE rel_t (a integer)` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- CREATE SCHEMA … schema_element CREATE TABLE: `CREATE SCHEMA AUTHORIZATION cov_rel_owner CREATE TABLE rel_t (a integer)` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER SCHEMA … OWNER TO: `ALTER SCHEMA rel_s OWNER TO cov_rel_owner` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER SCHEMA … OWNER TO: `ALTER SCHEMA rel_s OWNER TO CURRENT_ROLE` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER SCHEMA … OWNER TO: `ALTER SCHEMA rel_s OWNER TO CURRENT_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER SCHEMA … OWNER TO: `ALTER SCHEMA rel_s OWNER TO SESSION_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- CREATE SCHEMA … AUTHORIZATION: `CREATE SCHEMA rel_s AUTHORIZATION cov_rel_owner` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- CREATE SCHEMA … AUTHORIZATION: `CREATE SCHEMA rel_s AUTHORIZATION CURRENT_ROLE` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- CREATE SCHEMA … AUTHORIZATION: `CREATE SCHEMA rel_s AUTHORIZATION CURRENT_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- CREATE SCHEMA … AUTHORIZATION: `CREATE SCHEMA rel_s AUTHORIZATION SESSION_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- CREATE SCHEMA AUTHORIZATION role_specification: `CREATE SCHEMA AUTHORIZATION cov_rel_owner` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- CREATE SCHEMA AUTHORIZATION role_specification: `CREATE SCHEMA AUTHORIZATION CURRENT_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- CREATE SCHEMA IF NOT EXISTS: `CREATE SCHEMA IF NOT EXISTS rel_s` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- CREATE SCHEMA IF NOT EXISTS: `CREATE SCHEMA IF NOT EXISTS rel_s AUTHORIZATION cov_rel_owner` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- CREATE SCHEMA IF NOT EXISTS: `CREATE SCHEMA IF NOT EXISTS AUTHORIZATION cov_rel_owner` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- CREATE SCHEMA IF NOT EXISTS: `CREATE SCHEMA IF NOT EXISTS AUTHORIZATION CURRENT_ROLE` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- CREATE SCHEMA … schema_element CREATE TABLE: `CREATE SCHEMA rel_s CREATE TABLE rel_t (a integer)` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- CREATE SCHEMA … schema_element CREATE TABLE: `CREATE SCHEMA AUTHORIZATION cov_rel_owner CREATE TABLE rel_t (a integer)` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER SCHEMA … OWNER TO: `ALTER SCHEMA rel_s OWNER TO cov_rel_owner` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER SCHEMA … OWNER TO: `ALTER SCHEMA rel_s OWNER TO CURRENT_ROLE` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER SCHEMA … OWNER TO: `ALTER SCHEMA rel_s OWNER TO CURRENT_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER SCHEMA … OWNER TO: `ALTER SCHEMA rel_s OWNER TO SESSION_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
 
 </details>
 
@@ -662,10 +653,10 @@ Model defects: none.
 
 <details><summary>Probes blocked by setup</summary>
 
-- ALTER TYPE … OWNER TO: `ALTER TYPE rel_ty OWNER TO cov_rel_owner` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER TYPE … OWNER TO: `ALTER TYPE rel_ty OWNER TO CURRENT_ROLE` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER TYPE … OWNER TO: `ALTER TYPE rel_ty OWNER TO CURRENT_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER TYPE … OWNER TO: `ALTER TYPE rel_ty OWNER TO SESSION_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER TYPE … OWNER TO: `ALTER TYPE rel_ty OWNER TO cov_rel_owner` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER TYPE … OWNER TO: `ALTER TYPE rel_ty OWNER TO CURRENT_ROLE` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER TYPE … OWNER TO: `ALTER TYPE rel_ty OWNER TO CURRENT_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER TYPE … OWNER TO: `ALTER TYPE rel_ty OWNER TO SESSION_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
 
 </details>
 
@@ -696,10 +687,10 @@ Model defects: none.
 
 <details><summary>Probes blocked by setup</summary>
 
-- ALTER DOMAIN … OWNER TO: `ALTER DOMAIN rel_d OWNER TO cov_rel_owner` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER DOMAIN … OWNER TO: `ALTER DOMAIN rel_d OWNER TO CURRENT_ROLE` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER DOMAIN … OWNER TO: `ALTER DOMAIN rel_d OWNER TO CURRENT_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
-- ALTER DOMAIN … OWNER TO: `ALTER DOMAIN rel_d OWNER TO SESSION_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER DOMAIN … OWNER TO: `ALTER DOMAIN rel_d OWNER TO cov_rel_owner` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER DOMAIN … OWNER TO: `ALTER DOMAIN rel_d OWNER TO CURRENT_ROLE` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER DOMAIN … OWNER TO: `ALTER DOMAIN rel_d OWNER TO CURRENT_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER DOMAIN … OWNER TO: `ALTER DOMAIN rel_d OWNER TO SESSION_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
 
 </details>
 
@@ -737,8 +728,8 @@ Model defects: none.
 
 <details><summary>Probes blocked by setup</summary>
 
-- CREATE FUNCTION … TRANSFORM { FOR TYPE type_name } [, ...]: `CREATE FUNCTION obj_f() RETURNS int LANGUAGE plpgsql TRANSFORM FOR TYPE int AS 'BEGIN RETURN 1; END'` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 3:8, found "TRANSFORM FOR in"
-- CREATE FUNCTION … TRANSFORM { FOR TYPE type_name } [, ...]: `CREATE FUNCTION obj_f() RETURNS int LANGUAGE plpgsql TRANSFORM FOR TYPE int, FOR TYPE bigint AS 'BEGIN RETURN 1; END'` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 3:8, found "TRANSFORM FOR in"
+- CREATE FUNCTION … TRANSFORM { FOR TYPE type_name } [, ...]: `CREATE FUNCTION obj_f() RETURNS int LANGUAGE plpgsql TRANSFORM FOR TYPE int AS 'BEGIN RETURN 1; END'` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 3:8, found "TRANSFORM FOR in"
+- CREATE FUNCTION … TRANSFORM { FOR TYPE type_name } [, ...]: `CREATE FUNCTION obj_f() RETURNS int LANGUAGE plpgsql TRANSFORM FOR TYPE int, FOR TYPE bigint AS 'BEGIN RETURN 1; END'` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 3:8, found "TRANSFORM FOR in"
 
 </details>
 
@@ -759,7 +750,7 @@ Model defects: none.
 
 <details><summary>Probes blocked by setup</summary>
 
-- CREATE PROCEDURE … TRANSFORM { FOR TYPE type_name } [, ...]: `CREATE PROCEDURE obj_p() LANGUAGE plpgsql TRANSFORM FOR TYPE int AS 'BEGIN END'` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 3:8, found "TRANSFORM FOR in"
+- CREATE PROCEDURE … TRANSFORM { FOR TYPE type_name } [, ...]: `CREATE PROCEDURE obj_p() LANGUAGE plpgsql TRANSFORM FOR TYPE int AS 'BEGIN END'` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 3:8, found "TRANSFORM FOR in"
 
 </details>
 
@@ -788,10 +779,10 @@ Model defects: none.
 
 <details><summary>Probes blocked by setup</summary>
 
-- ALTER FUNCTION … OWNER TO { new_owner \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER }: `ALTER FUNCTION obj_fn(int) OWNER TO cov_obj_owner` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
-- ALTER FUNCTION … OWNER TO { new_owner \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER }: `ALTER FUNCTION obj_fn(int) OWNER TO CURRENT_ROLE` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
-- ALTER FUNCTION … OWNER TO { new_owner \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER }: `ALTER FUNCTION obj_fn(int) OWNER TO CURRENT_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
-- ALTER FUNCTION … OWNER TO { new_owner \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER }: `ALTER FUNCTION obj_fn(int) OWNER TO SESSION_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
+- ALTER FUNCTION … OWNER TO { new_owner \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER }: `ALTER FUNCTION obj_fn(int) OWNER TO cov_obj_owner` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
+- ALTER FUNCTION … OWNER TO { new_owner \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER }: `ALTER FUNCTION obj_fn(int) OWNER TO CURRENT_ROLE` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
+- ALTER FUNCTION … OWNER TO { new_owner \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER }: `ALTER FUNCTION obj_fn(int) OWNER TO CURRENT_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
+- ALTER FUNCTION … OWNER TO { new_owner \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER }: `ALTER FUNCTION obj_fn(int) OWNER TO SESSION_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
 
 </details>
 
@@ -813,8 +804,8 @@ Model defects: none.
 
 <details><summary>Probes blocked by setup</summary>
 
-- ALTER PROCEDURE … OWNER TO: `ALTER PROCEDURE obj_pr(int) OWNER TO cov_obj_owner` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
-- ALTER PROCEDURE … OWNER TO: `ALTER PROCEDURE obj_pr(int) OWNER TO CURRENT_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
+- ALTER PROCEDURE … OWNER TO: `ALTER PROCEDURE obj_pr(int) OWNER TO cov_obj_owner` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
+- ALTER PROCEDURE … OWNER TO: `ALTER PROCEDURE obj_pr(int) OWNER TO CURRENT_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
 
 </details>
 
@@ -831,8 +822,8 @@ Model defects: none.
 
 <details><summary>Probes blocked by setup</summary>
 
-- ALTER ROUTINE … OWNER TO: `ALTER ROUTINE obj_fn(int) OWNER TO cov_obj_owner` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
-- ALTER ROUTINE … OWNER TO: `ALTER ROUTINE obj_fn(int) OWNER TO SESSION_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
+- ALTER ROUTINE … OWNER TO: `ALTER ROUTINE obj_fn(int) OWNER TO cov_obj_owner` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
+- ALTER ROUTINE … OWNER TO: `ALTER ROUTINE obj_fn(int) OWNER TO SESSION_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
 
 </details>
 
@@ -873,8 +864,8 @@ Model defects: none.
 
 <details><summary>Probes blocked by setup</summary>
 
-- ALTER AGGREGATE … OWNER TO: `ALTER AGGREGATE obj_ag(int) OWNER TO cov_obj_owner` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 4:8, found "ROLE cov_obj_own"
-- ALTER AGGREGATE … OWNER TO: `ALTER AGGREGATE obj_ag(int) OWNER TO CURRENT_ROLE` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 4:8, found "ROLE cov_obj_own"
+- ALTER AGGREGATE … OWNER TO: `ALTER AGGREGATE obj_ag(int) OWNER TO cov_obj_owner` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 4:8, found "ROLE cov_obj_own"
+- ALTER AGGREGATE … OWNER TO: `ALTER AGGREGATE obj_ag(int) OWNER TO CURRENT_ROLE` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 4:8, found "ROLE cov_obj_own"
 
 </details>
 
@@ -1048,8 +1039,8 @@ Model defects: none.
 
 <details><summary>Probes blocked by setup</summary>
 
-- ALTER COLLATION … OWNER TO: `ALTER COLLATION obj_coll OWNER TO cov_obj_owner` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
-- ALTER COLLATION … OWNER TO: `ALTER COLLATION obj_coll OWNER TO CURRENT_ROLE` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
+- ALTER COLLATION … OWNER TO: `ALTER COLLATION obj_coll OWNER TO cov_obj_owner` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
+- ALTER COLLATION … OWNER TO: `ALTER COLLATION obj_coll OWNER TO CURRENT_ROLE` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
 
 </details>
 
@@ -1275,8 +1266,8 @@ Model defects: none.
 
 <details><summary>Probes blocked by setup</summary>
 
-- ALTER EVENT TRIGGER … OWNER TO: `ALTER EVENT TRIGGER obj_evt_trg OWNER TO cov_obj_super` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 3:8, found "ROLE cov_obj_sup"
-- ALTER EVENT TRIGGER … OWNER TO: `ALTER EVENT TRIGGER obj_evt_trg OWNER TO CURRENT_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 3:8, found "ROLE cov_obj_sup"
+- ALTER EVENT TRIGGER … OWNER TO: `ALTER EVENT TRIGGER obj_evt_trg OWNER TO cov_obj_super` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 3:8, found "ROLE cov_obj_sup"
+- ALTER EVENT TRIGGER … OWNER TO: `ALTER EVENT TRIGGER obj_evt_trg OWNER TO CURRENT_USER` — Expected AGGREGATE, COLLATION, DOMAIN, EVENT, EXTENSION, FUNCTION, INDEX, PROCEDURE, RULE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 3:8, found "ROLE cov_obj_sup"
 
 </details>
 
@@ -1284,45 +1275,16 @@ Model defects: none.
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [CREATE RULE … AS ON event TO table_name DO command](https://www.postgresql.org/docs/18/sql-createrule.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE OR REPLACE RULE](https://www.postgresql.org/docs/18/sql-createrule.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE RULE … ON { SELECT \| INSERT \| UPDATE \| DELETE }](https://www.postgresql.org/docs/18/sql-createrule.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [CREATE RULE … WHERE condition](https://www.postgresql.org/docs/18/sql-createrule.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE RULE … DO [ ALSO \| INSTEAD ]](https://www.postgresql.org/docs/18/sql-createrule.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE RULE … DO … NOTHING](https://www.postgresql.org/docs/18/sql-createrule.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [CREATE RULE … DO command (SELECT \| INSERT \| UPDATE \| DELETE \| NOTIFY)](https://www.postgresql.org/docs/18/sql-createrule.html) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [CREATE RULE … DO ( command ; command ... )](https://www.postgresql.org/docs/18/sql-createrule.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [ALTER RULE … ON table_name RENAME TO](https://www.postgresql.org/docs/18/sql-alterrule.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [DROP RULE](https://www.postgresql.org/docs/18/sql-droprule.html) | missing | 0 / 4 | not modelled | 0 / 4 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- CREATE RULE … AS ON event TO table_name DO command: `CREATE RULE obj_rule AS ON INSERT TO obj_tab DO INSERT INTO obj_log VALUES (NEW.a)`
-- CREATE RULE … AS ON event TO table_name DO command: `CREATE RULE obj_rule AS ON INSERT TO public.obj_tab DO INSERT INTO obj_log VALUES (NEW.a)`
-- CREATE OR REPLACE RULE: `CREATE OR REPLACE RULE obj_rule AS ON INSERT TO obj_tab DO INSERT INTO obj_log VALUES (NEW.a)`
-- CREATE RULE … ON { SELECT \| INSERT \| UPDATE \| DELETE }: `CREATE OR REPLACE RULE "_RETURN" AS ON SELECT TO obj_view DO INSTEAD SELECT 2 AS a`
-- CREATE RULE … ON { SELECT \| INSERT \| UPDATE \| DELETE }: `CREATE RULE obj_rule AS ON UPDATE TO obj_tab DO ALSO INSERT INTO obj_log VALUES (OLD.a)`
-- CREATE RULE … ON { SELECT \| INSERT \| UPDATE \| DELETE }: `CREATE RULE obj_rule AS ON DELETE TO obj_tab DO ALSO INSERT INTO obj_log VALUES (OLD.a)`
-- CREATE RULE … WHERE condition: `CREATE RULE obj_rule AS ON INSERT TO obj_tab WHERE NEW.a > 0 DO INSERT INTO obj_log VALUES (NEW.a)`
-- CREATE RULE … DO [ ALSO \| INSTEAD ]: `CREATE RULE obj_rule AS ON INSERT TO obj_tab DO ALSO INSERT INTO obj_log VALUES (NEW.a)`
-- CREATE RULE … DO [ ALSO \| INSTEAD ]: `CREATE RULE obj_rule AS ON INSERT TO obj_tab DO INSTEAD INSERT INTO obj_log VALUES (NEW.a)`
-- CREATE RULE … DO … NOTHING: `CREATE RULE obj_rule AS ON INSERT TO obj_tab DO INSTEAD NOTHING`
-- CREATE RULE … DO … NOTHING: `CREATE RULE obj_rule AS ON INSERT TO obj_tab DO NOTHING`
-- CREATE RULE … DO … NOTHING: `CREATE RULE obj_rule AS ON INSERT TO obj_tab DO ALSO NOTHING`
-- CREATE RULE … DO command (SELECT \| INSERT \| UPDATE \| DELETE \| NOTIFY): `CREATE RULE obj_rule AS ON UPDATE TO obj_tab DO INSTEAD SELECT NEW.a`
-- CREATE RULE … DO command (SELECT \| INSERT \| UPDATE \| DELETE \| NOTIFY): `CREATE RULE obj_rule AS ON UPDATE TO obj_tab DO ALSO UPDATE obj_log SET a = NEW.a WHERE a = OLD.a`
-- CREATE RULE … DO command (SELECT \| INSERT \| UPDATE \| DELETE \| NOTIFY): `CREATE RULE obj_rule AS ON DELETE TO obj_tab DO ALSO DELETE FROM obj_log WHERE a = OLD.a`
-- CREATE RULE … DO command (SELECT \| INSERT \| UPDATE \| DELETE \| NOTIFY): `CREATE RULE obj_rule AS ON INSERT TO obj_tab DO ALSO NOTIFY obj_chan`
-- CREATE RULE … DO ( command ; command ... ): `CREATE RULE obj_rule AS ON INSERT TO obj_tab DO ALSO (INSERT INTO obj_log VALUES (NEW.a); NOTIFY obj_chan)`
-- CREATE RULE … DO ( command ; command ... ): `CREATE RULE obj_rule AS ON INSERT TO obj_tab DO INSTEAD (INSERT INTO obj_log VALUES (NEW.a); INSERT INTO obj_log VALUES (0);)`
-- CREATE RULE … DO ( command ; command ... ): `CREATE RULE obj_rule AS ON INSERT TO obj_tab DO (NOTIFY obj_chan)`
-- ALTER RULE … ON table_name RENAME TO: `ALTER RULE obj_rule ON obj_tab RENAME TO obj_rule2`
-- DROP RULE: `DROP RULE obj_rule ON obj_tab`
-- DROP RULE: `DROP RULE IF EXISTS obj_rule ON obj_tab`
-- DROP RULE: `DROP RULE obj_rule ON public.obj_tab CASCADE`
-- DROP RULE: `DROP RULE obj_rule ON obj_tab RESTRICT`
-
-</details>
+| [CREATE RULE … AS ON event TO table_name DO command](https://www.postgresql.org/docs/18/sql-createrule.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE OR REPLACE RULE](https://www.postgresql.org/docs/18/sql-createrule.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE RULE … ON { SELECT \| INSERT \| UPDATE \| DELETE }](https://www.postgresql.org/docs/18/sql-createrule.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [CREATE RULE … WHERE condition](https://www.postgresql.org/docs/18/sql-createrule.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE RULE … DO [ ALSO \| INSTEAD ]](https://www.postgresql.org/docs/18/sql-createrule.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE RULE … DO … NOTHING](https://www.postgresql.org/docs/18/sql-createrule.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [CREATE RULE … DO command (SELECT \| INSERT \| UPDATE \| DELETE \| NOTIFY)](https://www.postgresql.org/docs/18/sql-createrule.html) | covered | 4 / 4 | modelled | 4 / 4 |
+| [CREATE RULE … DO ( command ; command ... )](https://www.postgresql.org/docs/18/sql-createrule.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ALTER RULE … ON table_name RENAME TO](https://www.postgresql.org/docs/18/sql-alterrule.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [DROP RULE](https://www.postgresql.org/docs/18/sql-droprule.html) | covered | 4 / 4 | modelled | 4 / 4 |
 
 ## POLICY
 

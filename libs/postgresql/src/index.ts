@@ -322,6 +322,14 @@ export type {
   EventTriggerFilter,
 } from "./codecs/event-trigger.ts";
 export type {
+  AlterRuleRename,
+  CreateRule,
+  DropRule,
+  Notify,
+  RuleAction,
+  RuleEvent,
+} from "./codecs/rule.ts";
+export type {
   AlterTrigger,
   AlterTriggerDependsOn,
   AlterTriggerRename,

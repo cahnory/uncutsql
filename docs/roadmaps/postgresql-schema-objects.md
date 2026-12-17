@@ -272,8 +272,10 @@ Decided (planner): view properties, column properties and indexes are `postgresq
 
 - [x] Core: the `rules` list.
       Done: `DatabaseSchema.rules` with changes and procedures; other dialects and, until PGO-09-2 and PGO-09-6, PostgreSQL refuse them (`libs/core/DEVELOPMENT.md` "Rules").
-- [ ] `CREATE [OR REPLACE] RULE` with every event, `WHERE`, `ALSO`, `INSTEAD`, `NOTHING`, one or several actions, `NOTIFY` as a rule action; the `"_RETURN"` `ON SELECT` rule of a view, its target list matching the view's columns exactly (ADR 0061 Decisions 11.1, 11.2).
-- [ ] `ALTER RULE … RENAME TO`, `DROP RULE [IF EXISTS] … [CASCADE | RESTRICT]`; `ALTER TABLE … ENABLE [REPLICA | ALWAYS] | DISABLE RULE` modelled, the `NotModelledYet` of ADR 0056 Decision 11.2 removed.
+- [x] `CREATE [OR REPLACE] RULE` with every event, `WHERE`, `ALSO`, `INSTEAD`, `NOTHING`, one or several actions, `NOTIFY` as a rule action; the `"_RETURN"` `ON SELECT` rule of a view, its target list matching the view's columns exactly (ADR 0061 Decisions 11.1, 11.2).
+      Done: codec, model, replay checks (native-tested) and write-back; data statements on a relation with an enabled rule are `NotModelledYet` until PGO-09-4 (`libs/postgresql/DEVELOPMENT.md` "Rules").
+- [x] `ALTER RULE … RENAME TO`, `DROP RULE [IF EXISTS] … [CASCADE | RESTRICT]`; `ALTER TABLE … ENABLE [REPLICA | ALWAYS] | DISABLE RULE` modelled, the `NotModelledYet` of ADR 0056 Decision 11.2 removed.
+      Done: rules follow their relation on drop, rename and move; the report shows `RULE` 10/10 and the 4 state probes modelled.
 - [ ] The rewrite of `INSERT`, `UPDATE` and `DELETE` on tables and views with enabled rules, in PostgreSQL's order, on one snapshot, a query that reads an earlier query's writes getting opaque rows and values (Decision 11.4), recursive, with `OLD` and `NEW` substituted; writes through views take rules first (Decisions 11.3, 11.4, 4.1). Rule actions join the calls of Decision 8.2.
 - [ ] PostgreSQL's refusals for `RETURNING`, `ON CONFLICT`, `MERGE`, data-modifying `WITH` and recursion (Decision 11.5).
 - [ ] `diff` and `generate`: rules after their relations and what their actions read, rule state with `ALTER TABLE`. Migration fixtures applied natively.

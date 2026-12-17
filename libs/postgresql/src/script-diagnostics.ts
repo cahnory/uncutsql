@@ -36,6 +36,7 @@ export const declaredNames = (statements: readonly Statement[]) => {
   const namespaces = new Set<string>();
   const triggers = new Set<string>();
   const eventTriggers = new Set<string>();
+  const rules = new Set<string>();
   const add = (schema: string | undefined, name: string) => {
     qualified.add(`${schema ?? defaultNamespace}.${name}`);
   };
@@ -162,6 +163,14 @@ export const declaredNames = (statements: readonly Statement[]) => {
         triggers.add(statement.to);
         break;
       }
+      case "CreateRule": {
+        rules.add(statement.name);
+        break;
+      }
+      case "AlterRuleRename": {
+        rules.add(statement.to);
+        break;
+      }
       case "CreateEventTrigger": {
         eventTriggers.add(statement.name);
         break;
@@ -175,7 +184,7 @@ export const declaredNames = (statements: readonly Statement[]) => {
       }
     }
   }
-  return { eventTriggers, extensions, namespaces, qualified, relations, triggers };
+  return { eventTriggers, extensions, namespaces, qualified, relations, rules, triggers };
 };
 
 const escaped = (text: string) => text.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -206,6 +215,20 @@ const external = (statements: readonly Statement[]) => {
         typeof statement.name === "string" &&
         !names.eventTriggers.has(statement.name)
       );
+    }
+    if (code === "UndeclaredRule") {
+      // The rule may be declared by another document.
+      const named =
+        statement._tag === "DropRule" || statement._tag === "AlterRuleRename"
+          ? [statement.name]
+          : statement._tag === "AlterTable"
+            ? statement.actions.flatMap((action) =>
+                action._tag === "SetRule" ? [action.name] : [],
+              )
+            : [];
+      if (named.some((name) => !names.rules.has(name))) {
+        return true;
+      }
     }
     if (code === "UndeclaredTrigger") {
       // The trigger may be declared by another document.

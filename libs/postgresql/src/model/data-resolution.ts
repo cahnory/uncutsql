@@ -467,6 +467,7 @@ const runCalls = (
  * modeled: writes by triggers and by foreign-key actions, inheritance and partitions.
  * `onRead` is told each relation of a `FROM`, for the uses of externals. `routine` is the routine
  * whose `BEGIN ATOMIC` body holds the statement: its arguments are the outermost scope level.
+ * `rows` are the `OLD` and `NEW` rows of the rule whose action the statement is.
  */
 export const resolveDataStatement = (
   state: Structure,
@@ -474,6 +475,7 @@ export const resolveDataStatement = (
   statement: DataStatement,
   onRead?: (identity: TableIdentity) => void,
   routine?: NameReads["arguments"],
+  rows?: NameReads["rows"],
 ): DataResolution => {
   const refusals: DataRefusal[] = [];
   // The partition trees of the structure and of the temporary tables (ADR 0056 Decision 5.10).
@@ -574,6 +576,7 @@ export const resolveDataStatement = (
       {
         // The statement's own nodes see the arguments; a view it follows does not.
         ...(outer && routine !== undefined ? { arguments: routine } : {}),
+        ...(outer && rows !== undefined ? { rows } : {}),
         entries,
         ...(from === undefined ? {} : { from }),
         ...(lazyFrom ? { lazyFrom: true as const } : {}),

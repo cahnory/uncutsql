@@ -5,6 +5,7 @@ import {
   functionKey,
   functionLabel,
   NotModelledYet,
+  ruleKey,
   SchemaDiffError,
   schemaValueEqual,
   tableKey,
@@ -23,6 +24,7 @@ import type {
   DatabaseFunction,
   DatabaseIndex,
   DatabaseNamespace,
+  DatabaseRule,
   DatabaseSchema,
   DatabaseSequence,
   DatabaseTable,
@@ -56,6 +58,7 @@ import type {
   AlterTableColumnAction,
   AlterTableMoveAll,
   AlterTablePropertyAction,
+  AlterTableSetRule,
   AlterTableStatementAction,
 } from "./codecs/alter-table.ts";
 import type { AlterTrigger } from "./codecs/alter-trigger.ts";
@@ -134,6 +137,7 @@ import { resultCount } from "./codecs/query/result-count.ts";
 import { isCteWrite } from "./codecs/query/types.ts";
 import type { Query, WithClause } from "./codecs/query/types.ts";
 import type { RefreshMaterializedView } from "./codecs/refresh-materialized-view.ts";
+import type { AlterRuleRename, CreateRule, DropRule, RuleAction } from "./codecs/rule.ts";
 import type { Statement } from "./codecs/schema.ts";
 import { positionCopyQuery } from "./codecs/session-data.ts";
 import type {
@@ -293,7 +297,7 @@ import {
   visitDataEnumLiterals,
   visitInsertEnumLiterals,
 } from "./model/enum-literals.ts";
-import type { Columns, VisitEnumLiteral } from "./model/enum-literals.ts";
+import type { VisitEnumLiteral } from "./model/enum-literals.ts";
 import {
   addEnumValue,
   createEnumStatements,
@@ -471,6 +475,7 @@ import type { Sibling } from "./model/partitions.ts";
 import { concurrentlyRefusal, notPopulated, unpopulatedRead } from "./model/population.ts";
 import { cteQuery, writeOutputs } from "./model/query-nodes.ts";
 import { analyseQuery, createTableInsert, selectIntoTable } from "./model/query-result-types.ts";
+import type { OuterRelation } from "./model/query-result-types.ts";
 import {
   multirangeIdentity,
   rangeCollisions,
@@ -478,6 +483,18 @@ import {
   rangeModel,
   rangeOfMultirange,
 } from "./model/range-types.ts";
+import {
+  byRule,
+  readsRow,
+  ruleDefinition,
+  ruleListRefusal,
+  ruleState,
+  ruleStatements,
+  ruleStateOfMode,
+  viewRuleName,
+  withRuleState,
+} from "./model/rules.ts";
+import type { ListColumn } from "./model/rules.ts";
 import { schemaName, schemaOwner, schemaPlan } from "./model/schema-elements.ts";
 import { seedExternals } from "./model/seeded-externals.ts";
 import {
@@ -532,6 +549,7 @@ import type {
   TemporaryTable,
 } from "./model/temporary-tables.ts";
 import { stateStatements } from "./model/trigger-state-statements.ts";
+import { firesOnlyOutsideOrigin } from "./model/trigger-states.ts";
 import {
   orderTriggers,
   triggerDependencies,
@@ -1689,10 +1707,13 @@ const statementIdentity = (statement: Statement): TableIdentity => {
     case "CreateEventTrigger":
     case "DropEventTrigger":
       return { name: statement.name };
+    case "AlterRuleRename":
     case "AlterTable":
     case "AlterTriggerDependsOn":
     case "AlterTriggerRename":
+    case "CreateRule":
     case "CreateTrigger":
+    case "DropRule":
     case "DropTrigger":
       return relationIdentity(statement.schema, statement.table);
     case "DropIndex":
@@ -2062,6 +2083,7 @@ interface ReplayCopy {
   /** The extensions of the walked statements that a `DROP EXTENSION` took out of the scan. */
   readonly removedExtensions: readonly string[];
   readonly removedTypes: ReadonlySet<string>;
+  readonly rules: ReadonlyMap<string, DatabaseRule>;
   readonly sequences: ReadonlyMap<string, DatabaseSequence>;
   readonly tableIndexes: ReadonlyMap<string, readonly DatabaseIndex[]>;
   readonly temporaries: ReadonlyMap<string, TemporaryTable>;
@@ -3730,7 +3752,7 @@ const replayWalk = (
       source: Query,
       parameters?: DatabaseTable,
       positional?: readonly (DataType | undefined)[],
-      outer?: { readonly columns: Columns; readonly name: string },
+      outer?: OuterRelation | readonly OuterRelation[],
     ) => {
       const schema = modelUserTypes<DatabaseSchema>(declaredSchema());
       return analyseQuery(
@@ -6777,6 +6799,12 @@ const replayWalk = (
         propertyAction(statement, action, verb);
         return;
       }
+      if (action._tag === "SetRule") {
+        if (alteredTable(target, verb) !== undefined) {
+          setRuleState(target, verb, action);
+        }
+        return;
+      }
       if (action._tag === "SetTriggerState") {
         if (alteredTable(target, verb) !== undefined) {
           const refusal = setTriggerState(
@@ -7029,17 +7057,6 @@ const replayWalk = (
       ) {
         return;
       }
-      // Rules are not modelled: the whole statement is refused, whatever its other actions are.
-      const rule = statement.actions.find((action) => action._tag === "SetRule");
-      if (rule !== undefined) {
-        const target = relationIdentity(statement.schema, statement.table);
-        report(
-          target,
-          NotModelledYet,
-          `ALTER TABLE ${target.schema}.${target.name} ${actionText(rule)}: rules are not modelled yet (CREATE RULE is a form of the schema objects roadmap)`,
-        );
-        return;
-      }
       if (refusedBeforeApplying(statement)) {
         return;
       }
@@ -7050,6 +7067,7 @@ const replayWalk = (
         indexes: new Map(indexes),
         origin: new Map(origin),
         relations: new Map(relations),
+        rules: new Map(rules),
         sequences: new Map(sequences),
         tableIndexes: new Map([...tableIndexes].map(([name, list]) => [name, [...list]])),
         triggers: new Map(triggers),
@@ -7081,6 +7099,7 @@ const replayWalk = (
         restoreMap(indexes, saved.indexes);
         restoreMap(origin, saved.origin);
         restoreMap(relations, saved.relations);
+        restoreMap(rules, saved.rules);
         restoreMap(sequences, saved.sequences);
         restoreMap(tableIndexes, saved.tableIndexes);
         restoreMap(triggers, saved.triggers);
@@ -7283,6 +7302,489 @@ const replayWalk = (
         "UndeclaredEventTrigger",
         `DROP EVENT TRIGGER ${statement.name}: event trigger ${JSON.stringify(statement.name)} does not exist, or no earlier CREATE EVENT TRIGGER declares it`,
       );
+    };
+    // Rules, by target and name (ADR 0061 Decision 11). Their rewrite of data statements waits for
+    // PGO-09-4: a data statement on a relation with an enabled rule for its event is refused.
+    const rules = new Map<string, DatabaseRule>(from?.rules);
+    /** The columns of the row of a table or view, typed; `undefined` when a view's are not known. */
+    const rowColumns = (key: string): readonly ListColumn[] | undefined => {
+      const table = relations.get(key);
+      if (table !== undefined) {
+        return table.columns.map((column) => ({
+          name: column.name,
+          type: column.dataType as DataType,
+        }));
+      }
+      const view = views.get(key);
+      return view === undefined
+        ? undefined
+        : analysed(view.query as unknown as Query).columns?.map((item, at) => ({
+            name: view.columns?.[at] ?? item.name,
+            type: item.type,
+          }));
+    };
+    const writeOutputsOf = (item: Delete | Insert | Update): Query => ({
+      ...writeOutputs(item),
+      ...(item.with === undefined
+        ? {}
+        : { with: item.with, ...(item.recursive === true ? { recursive: true as const } : {}) }),
+    });
+    /**
+     * The table or view a rule statement names, after reporting why PostgreSQL refuses it: a relation
+     * that cannot have rules, or none (`DefineQueryRewrite`, `rewriteDefine.c`).
+     */
+    const ruleRelation = (
+      target: TableIdentity,
+      verb: string,
+      required = true,
+    ): "table" | "view" | undefined => {
+      const key = tableKey(target);
+      const name = JSON.stringify(target.name);
+      const refuse = (code: string, reason: string) => report(target, code, `${verb}: ${reason}`);
+      if (relations.has(key)) {
+        return "table";
+      }
+      const view = views.get(key);
+      if (view !== undefined) {
+        if (isMaterialized(view)) {
+          refuse("IncompatibleChange", "rules on materialized views are not supported");
+          return undefined;
+        }
+        return "view";
+      }
+      consult?.(`relation:${key}`);
+      if (indexes.has(key) || types.has(key)) {
+        refuse("WrongObjectKind", `cannot open relation ${name}`);
+      } else if (sequences.has(key)) {
+        refuse("WrongObjectKind", `relation ${name} cannot have rules`);
+      } else if (structure.externalTables.some((item) => tableKey(item.identity) === key)) {
+        refuse(
+          "ExternalTriggerTarget",
+          `${target.schema}.${target.name} is external, and a rule on it would alter an object outside the managed scope`,
+        );
+      } else if (temporaryOf(temporaries, target.schema, target.name) !== undefined) {
+        refuse(NotModelledYet, `rules on the temporary relation ${name} are not modelled yet`);
+      } else if (required) {
+        refused(target, verb, {
+          code: "UndeclaredTable",
+          missing: key,
+          reason: `no earlier CREATE TABLE or CREATE VIEW declares ${target.schema}.${target.name}`,
+        });
+      }
+      return undefined;
+    };
+    const missingRule = (statement: { readonly name: string }, target: TableIdentity) =>
+      `rule ${JSON.stringify(statement.name)} for relation ${JSON.stringify(target.name)} does not exist`;
+    const createRule = (statement: CreateRule) => {
+      const target = relationIdentity(statement.schema, statement.table);
+      const key = tableKey(target);
+      const verb = `CREATE ${statement.orReplace ? "OR REPLACE " : ""}RULE ${statement.name} ON ${target.schema}.${target.name}`;
+      const refuse = (code: string, reason: string) => report(target, code, `${verb}: ${reason}`);
+      tooLong(target, `rule ${statement.name}`, [statement.name]);
+      const kind = ruleRelation(target, verb);
+      if (kind === undefined) {
+        return;
+      }
+      const name = JSON.stringify(target.name);
+      const event = statement.event;
+      if (event === "SELECT" && kind === "table") {
+        refuse("WrongObjectKind", `relation ${name} cannot have ON SELECT rules`);
+        return;
+      }
+      const columns = rowColumns(key);
+      const rowNames = columns?.map((column) => column.name);
+      const outers = (names: readonly string[]): OuterRelation[] | undefined =>
+        columns === undefined
+          ? undefined
+          : names.map((item) => ({
+              columns: columns.map(
+                (column) =>
+                  [column.name, column.type === "untyped" ? undefined : column.type] as const,
+              ),
+              name: item,
+            }));
+      const reported = diagnostics.length;
+      /** The names of a statement of the rule, with `OLD` and `NEW` as the outermost level. */
+      const resolveNames = (
+        node: Delete | Insert | Merge | QueryStatement | Update,
+        bare: readonly string[],
+        named: readonly string[],
+      ) => {
+        const { refusals } = resolveDataStatement(
+          structure,
+          temporaries,
+          node,
+          (relation) => uses.relation(relation),
+          undefined,
+          { bare, columns: rowNames, named },
+        );
+        for (const { identity: at, refusal, verb: written } of refusals) {
+          report(
+            at,
+            refusal.code,
+            `${verb}: ${written}: ${refusal.reason}`,
+            refusal.column,
+            refusal.object,
+          );
+        }
+      };
+      const typeProblems = (query: Query, names: readonly string[]) => {
+        for (const found of analysed(query, undefined, undefined, outers(names)).problems) {
+          report(target, found.code, `${verb}: ${found.message}`);
+        }
+      };
+      // The condition sees one row for `INSERT` and `DELETE`, both for `UPDATE`, qualified or not.
+      const conditionRows =
+        event === "INSERT" ? ["new"] : event === "UPDATE" ? ["old", "new"] : ["old"];
+      let where: Expression | undefined;
+      if (statement.where !== undefined) {
+        const place = `the WHERE condition of ${verb}`;
+        scan(target, place, statement.where);
+        where = resolveQuery(calls(target, "function body", place, statement.where)) as Expression;
+        const wrapped: QueryStatement = {
+          _tag: "QueryStatement",
+          query: {
+            _tag: "Query",
+            body: {
+              _tag: "SelectCore",
+              columns: [{ _tag: "ExpressionColumn", expression: where }],
+              distinct: false,
+            },
+          },
+        };
+        resolveNames(wrapped, conditionRows, conditionRows);
+        typeProblems(wrapped.query, conditionRows);
+      }
+      const place = `the actions of ${verb}`;
+      const actions: RuleAction[] = [];
+      for (const action of statement.actions) {
+        if (action._tag === "Notify") {
+          actions.push(action);
+          continue;
+        }
+        scan(target, place, action);
+        const resolved: Delete | Insert | QueryStatement | Update =
+          action._tag === "QueryStatement"
+            ? {
+                ...action,
+                query:
+                  event === "SELECT"
+                    ? resolveQuery(calls(target, "view", place, action.query))
+                    : resolveWrites(
+                        resolveQuery(calls(target, "function body", place, action.query)),
+                      ),
+              }
+            : resolveWrites(resolveQuery(calls(target, "function body", place, action)));
+        actions.push(resolved);
+        if (resolved._tag === "QueryStatement" && selectIntoTable(resolved) !== undefined) {
+          refuse("IncompatibleChange", "SELECT ... INTO is not allowed here");
+          continue;
+        }
+        relate(resolved);
+        resolveNames(resolved, [], ["old", "new"]);
+        if (resolved._tag === "QueryStatement") {
+          typeProblems(resolved.query, ["old", "new"]);
+        } else if (resolved.returning !== undefined) {
+          typeProblems(writeOutputsOf(resolved), ["old", "new"]);
+        }
+      }
+      if (diagnostics.length > reported) {
+        return;
+      }
+      // Parse analysis (`transformRuleStmt`).
+      if (statement.where !== undefined && actions.some((item) => item._tag === "Notify")) {
+        refuse(
+          "IncompatibleChange",
+          "rules with WHERE conditions can only have SELECT, INSERT, UPDATE, or DELETE actions",
+        );
+        return;
+      }
+      if (
+        statement.where !== undefined &&
+        actions.some(
+          (item) => item._tag === "QueryStatement" && item.query.body._tag === "CompoundSelect",
+        )
+      ) {
+        refuse(
+          "IncompatibleChange",
+          "conditional UNION/INTERSECT/EXCEPT statements are not implemented",
+        );
+        return;
+      }
+      const used = (row: "new" | "old") =>
+        readsRow(
+          actions.filter((item) => item._tag !== "Notify"),
+          row,
+        ) ||
+        (where !== undefined && readsRow(where, row));
+      for (const action of actions) {
+        const parts =
+          action._tag === "QueryStatement"
+            ? action.query.with
+            : action._tag === "Notify"
+              ? undefined
+              : action.with;
+        const row = (["old", "new"] as const).find((item) => readsRow(parts, item));
+        if (row !== undefined) {
+          refuse("IncompatibleChange", `cannot refer to ${row.toUpperCase()} within WITH query`);
+          return;
+        }
+      }
+      const forbidden =
+        event === "SELECT"
+          ? (["old", "new"] as const).find(used)
+          : event === "INSERT"
+            ? used("old")
+              ? "old"
+              : undefined
+            : event === "DELETE" && used("new")
+              ? "new"
+              : undefined;
+      if (forbidden !== undefined) {
+        refuse("IncompatibleChange", `ON ${event} rule cannot use ${forbidden.toUpperCase()}`);
+        return;
+      }
+      const id = ruleKey({ name: statement.name, target });
+      if (event === "SELECT") {
+        selectRule(statement, target, key, verb, actions, columns);
+        return;
+      }
+      // `DefineQueryRewrite`.
+      if (statement.name === viewRuleName) {
+        refuse(
+          "IncompatibleChange",
+          `non-view rule for ${name} must not be named "${viewRuleName}"`,
+        );
+        return;
+      }
+      let returning = false;
+      for (const action of actions) {
+        if (
+          action._tag === "Notify" ||
+          action._tag === "QueryStatement" ||
+          action.returning === undefined
+        ) {
+          continue;
+        }
+        if (returning) {
+          refuse("IncompatibleChange", "cannot have multiple RETURNING lists in a rule");
+          return;
+        }
+        returning = true;
+        if (statement.where !== undefined) {
+          refuse("IncompatibleChange", "RETURNING lists are not supported in conditional rules");
+          return;
+        }
+        if (!statement.instead) {
+          refuse("IncompatibleChange", "RETURNING lists are not supported in non-INSTEAD rules");
+          return;
+        }
+        const got = analysed(writeOutputsOf(action), undefined, undefined, outers(["old", "new"]));
+        const problem =
+          columns === undefined || got.columns === undefined
+            ? undefined
+            : ruleListRefusal(columns, got.columns, false);
+        if (problem !== undefined) {
+          refuse("IncompatibleChange", problem);
+          return;
+        }
+      }
+      const existing = rules.get(id);
+      if (existing !== undefined && !statement.orReplace) {
+        refuse(
+          "DuplicateRule",
+          `rule ${JSON.stringify(statement.name)} for relation ${name} already exists`,
+        );
+        return;
+      }
+      // PostgreSQL keeps the state of the rule it replaces.
+      rules.set(id, {
+        definition: ruleDefinition(statement, {
+          actions,
+          enabled: existing === undefined ? undefined : ruleState(existing),
+          where,
+        }),
+        identity: { name: statement.name, schema: target.schema! },
+        name: statement.name,
+        target,
+      });
+    };
+    /** `ON SELECT`: the `"_RETURN"` rule of a view replaces its query (ADR 0061 Decision 11.2). */
+    const selectRule = (
+      statement: CreateRule,
+      target: TableIdentity,
+      key: string,
+      verb: string,
+      actions: readonly RuleAction[],
+      columns: readonly ListColumn[] | undefined,
+    ) => {
+      const refuse = (code: string, reason: string) => report(target, code, `${verb}: ${reason}`);
+      const name = JSON.stringify(target.name);
+      const [action] = actions;
+      if (!statement.instead || action?._tag !== "QueryStatement") {
+        refuse("IncompatibleChange", "rules on SELECT must have action INSTEAD SELECT");
+        return;
+      }
+      if (actions.length > 1) {
+        refuse("IncompatibleChange", "multiple actions for rules on SELECT are not implemented");
+        return;
+      }
+      if (writingTags.some((tag) => taggedNodes(action, tag).length > 0)) {
+        refuse(
+          "IncompatibleChange",
+          "rules on SELECT must not contain data-modifying statements in WITH",
+        );
+        return;
+      }
+      if (statement.where !== undefined) {
+        refuse(
+          "IncompatibleChange",
+          "event qualifications are not implemented for rules on SELECT",
+        );
+        return;
+      }
+      const analysis = analysed(action.query);
+      const got = analysis.columns;
+      if (columns === undefined || got === undefined) {
+        report(
+          target,
+          NotModelledYet,
+          `${verb}: the columns of the rule's query or of the view cannot be typed, so they are not compared; this is not supported yet`,
+        );
+        return;
+      }
+      const problem = ruleListRefusal(columns, got, true);
+      if (problem !== undefined) {
+        refuse("IncompatibleChange", problem);
+        return;
+      }
+      if (!statement.orReplace) {
+        refuse("IncompatibleChange", `${name} is already a view`);
+        return;
+      }
+      if (statement.name !== viewRuleName) {
+        refuse("IncompatibleChange", `view rule for ${name} must be named "${viewRuleName}"`);
+        return;
+      }
+      const untyped = got.findIndex((item) => item.type === "untyped");
+      if (untyped >= 0) {
+        report(
+          target,
+          NotModelledYet,
+          `${verb} column ${got[untyped]!.name} has a type UncutSQL cannot infer (add a cast, such as ${got[untyped]!.name}::text); this is not supported yet`,
+        );
+        return;
+      }
+      const view = views.get(key)!;
+      queryRelations(action.query).forEach((relation) => uses.relation(relation));
+      // The options of the view, its comments and its columns stay.
+      views.set(key, { ...view, query: action.query as unknown as SchemaValue });
+    };
+    const alterRule = (statement: AlterRuleRename) => {
+      const target = relationIdentity(statement.schema, statement.table);
+      const verb = `ALTER RULE ${statement.name} ON ${target.schema}.${target.name} RENAME TO ${statement.to}`;
+      const kind = ruleRelation(target, verb);
+      if (kind === undefined) {
+        return;
+      }
+      const refuse = (code: string, reason: string) => report(target, code, `${verb}: ${reason}`);
+      const id = ruleKey({ name: statement.name, target });
+      const found = rules.get(id);
+      if (kind === "view" && statement.name === viewRuleName) {
+        refuse("IncompatibleChange", "renaming an ON SELECT rule is not allowed");
+        return;
+      }
+      if (found === undefined) {
+        refuse("UndeclaredRule", missingRule(statement, target));
+        return;
+      }
+      tooLong(target, `rule ${statement.to}`, [statement.to]);
+      if (statement.to === viewRuleName) {
+        refuse(
+          "IncompatibleChange",
+          `non-view rule for ${JSON.stringify(target.name)} must not be named "${viewRuleName}"`,
+        );
+        return;
+      }
+      // Renaming a rule to its own name is a duplicate too (PostgreSQL 18.7, checked natively).
+      const next = ruleKey({ name: statement.to, target });
+      if (rules.has(next)) {
+        refuse(
+          "DuplicateRule",
+          `rule ${JSON.stringify(statement.to)} for relation ${JSON.stringify(target.name)} already exists`,
+        );
+        return;
+      }
+      rules.delete(id);
+      rules.set(next, {
+        ...found,
+        identity: { ...found.identity, name: statement.to },
+        name: statement.to,
+      });
+    };
+    const dropRule = (statement: DropRule) => {
+      const target = relationIdentity(statement.schema, statement.table);
+      const verb = `DROP RULE ${statement.name} ON ${target.schema}.${target.name}`;
+      const kind = ruleRelation(target, verb, statement.ifExists !== true);
+      if (kind === undefined) {
+        return;
+      }
+      if (kind === "view" && statement.name === viewRuleName) {
+        report(
+          target,
+          "DependentObject",
+          `${verb}: cannot drop rule ${viewRuleName} on view ${target.name} because view ${target.name} requires it`,
+        );
+        return;
+      }
+      if (rules.delete(ruleKey({ name: statement.name, target })) || statement.ifExists === true) {
+        return;
+      }
+      report(target, "UndeclaredRule", `${verb}: ${missingRule(statement, target)}`);
+    };
+    /** `ALTER TABLE … ENABLE [REPLICA | ALWAYS] | DISABLE RULE name`. */
+    const setRuleState = (target: TableIdentity, verb: string, action: AlterTableSetRule) => {
+      const id = ruleKey({ name: action.name, target });
+      const found = rules.get(id);
+      if (found === undefined) {
+        report(target, "UndeclaredRule", `${verb}: ${missingRule(action, target)}`);
+        return;
+      }
+      rules.set(id, withRuleState(found, ruleStateOfMode(action.mode)));
+    };
+    /** Why a data statement waits for the rule rewrite, or `undefined` (ADR 0061 Decision 11.3). */
+    const ruleRewriteRefusal = (statement: DataStatement, facts: DataFacts): string | undefined => {
+      if (rules.size === 0) {
+        return undefined;
+      }
+      const writing =
+        statement._tag === "Delete" ||
+        statement._tag === "Insert" ||
+        statement._tag === "Merge" ||
+        statement._tag === "Update";
+      const named = writing ? [statementIdentity(statement)] : [];
+      const written = new Set(
+        [...named, ...(facts.writes === "every table" ? [] : facts.writes.tables)].map(tableKey),
+      );
+      // A data-modifying `WITH` writes with other events: any rule of its tables counts.
+      const event =
+        (statement._tag === "Delete" ||
+          statement._tag === "Insert" ||
+          statement._tag === "Update") &&
+        facts.parts === undefined
+          ? statement._tag.toLowerCase()
+          : undefined;
+      for (const rule of rules.values()) {
+        const at = (rule.definition as { readonly event?: string }).event;
+        if (
+          written.has(tableKey(rule.target)) &&
+          (event === undefined || at === event) &&
+          !firesOnlyOutsideOrigin(ruleState(rule))
+        ) {
+          return `rule ${rule.name} on ${rule.target.schema}.${rule.target.name} applies to it, and the rewrite of data statements by rules is not modelled yet`;
+        }
+      }
+      return undefined;
     };
     /** A constraint trigger also records a constraint of its name (ADR 0027 Decision 2, P6). */
     const checkConstraintTriggers = () => {
@@ -7735,6 +8237,7 @@ const replayWalk = (
             functions: new Map(functions),
             indexes: new Map(indexes),
             relations: new Map(relations),
+            rules: new Map(rules),
             sequences: new Map(sequences),
             tableIndexes: new Map([...tableIndexes].map(([item, list]) => [item, [...list]])),
             triggers: new Map(triggers),
@@ -7756,6 +8259,7 @@ const replayWalk = (
             restoreMap(functions, saved.functions);
             restoreMap(indexes, saved.indexes);
             restoreMap(relations, saved.relations);
+            restoreMap(rules, saved.rules);
             restoreMap(sequences, saved.sequences);
             restoreMap(tableIndexes, saved.tableIndexes);
             restoreMap(triggers, saved.triggers);
@@ -8413,6 +8917,17 @@ const replayWalk = (
       for (const { identity, refusal, verb } of refusals) {
         refused(identity, verb, refusal);
       }
+      const rewritten = refusals.length === 0 ? ruleRewriteRefusal(statement, facts) : undefined;
+      if (rewritten !== undefined) {
+        const identity = statementIdentity(statement);
+        refused(
+          identity,
+          statement._tag === "QueryStatement"
+            ? queryVerb(statement)
+            : `${dataVerbs[statement._tag as keyof typeof dataVerbs]} ${identity.schema}.${identity.name}`,
+          { code: NotModelledYet, reason: rewritten },
+        );
+      }
       dataFacts.push({ facts, position, statement: statements[position]! });
       if (refusals.length === 0 && runs) {
         const identity = statementIdentity(statement);
@@ -8556,6 +9071,7 @@ const replayWalk = (
           }
         : {}),
       ...(triggers.size ? { triggers: [...triggers.values()] } : {}),
+      ...(rules.size ? { rules: [...rules.values()].sort(byRule) } : {}),
       ...(eventTriggers.size
         ? { eventTriggers: [...eventTriggers.values()].sort(byEventTrigger) }
         : {}),
@@ -8792,6 +9308,7 @@ const replayWalk = (
       functions,
       indexes,
       relations,
+      rules,
       sequences,
       tableIndexes,
       triggers,
@@ -9160,6 +9677,15 @@ const replayWalk = (
         case "CreateTrigger":
           createTrigger(statement);
           break;
+        case "CreateRule":
+          createRule(statement);
+          break;
+        case "AlterRuleRename":
+          alterRule(statement);
+          break;
+        case "DropRule":
+          dropRule(statement);
+          break;
         case "CreateEventTrigger":
           createEventTrigger(statement);
           break;
@@ -9273,6 +9799,7 @@ const replayWalk = (
         (name) => !declaredExtensions.has(name),
       ),
       removedTypes: enumTypes.removed,
+      rules,
       sequences,
       tableIndexes,
       temporaries,
@@ -9640,6 +10167,11 @@ const sameModel = (model: DatabaseSchema, restored: DatabaseSchema): boolean => 
       [...(model.triggers ?? [])].sort(byTrigger) as unknown as SchemaValue,
       [...(restored.triggers ?? [])].sort(byTrigger) as unknown as SchemaValue,
     ) &&
+    // Rules are written by target and name.
+    schemaValueEqual(
+      [...(model.rules ?? [])].sort(byRule) as unknown as SchemaValue,
+      [...(restored.rules ?? [])].sort(byRule) as unknown as SchemaValue,
+    ) &&
     schemaValueEqual(
       (model.views ?? []).map(comparableView),
       (restored.views ?? []).map(comparableView),
@@ -9670,17 +10202,7 @@ export const fromDatabaseSchema = (
     if (!Array.isArray(model.namespaces)) {
       return yield* refuse("A PostgreSQL database model declares its namespaces");
     }
-    // ADR 0061 Decision 11: rules are refused until PGO-09-2 writes them.
-    if (model.rules?.length) {
-      return yield* refuse(
-        model.rules
-          .map(
-            (item) =>
-              `Rule ${item.name} on ${item.target.name} cannot be written: the PostgreSQL dialect does not write rules yet`,
-          )
-          .join("; "),
-      );
-    }
+    const ruleWritten = yield* ruleStatements(model);
     if (model.eventTriggers !== undefined && !Array.isArray(model.eventTriggers)) {
       return yield* refuse("Database model contains malformed event triggers");
     }
@@ -10039,6 +10561,8 @@ export const fromDatabaseSchema = (
       }),
       ...triggerDependencies(model),
       ...triggerStates,
+      // Rules follow every relation, function and type they use (ADR 0061 Decision 11.1).
+      ...ruleWritten,
       // Event triggers come last, after every function: they fire on the statements after them.
       ...eventTriggerWritten.statements,
     ];
