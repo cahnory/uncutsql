@@ -62,6 +62,11 @@ export interface Scope {
   readonly group?: { readonly keys: readonly string[]; readonly rows: Scope };
   readonly id: string;
   readonly keys: GraphTable["keys"];
+  /**
+   * A derived row: the relations of its rows it does not keep, with the columns it does not copy
+   * (see `Checker.keptOf`).
+   */
+  readonly lost?: Readonly<Record<string, readonly string[]>>;
   readonly parent: Scope | null;
   /** `~new` is the row proposed to an upsert (`EXCLUDED`). */
   readonly proposed?: Scope;
@@ -570,9 +575,12 @@ export class Checker {
         prefix += `${head}/`;
         continue;
       }
+      const missing = Object.hasOwn(current.lost ?? {}, head) ? current.lost![head]! : [];
       return this.stop(
         anchor,
-        `'${path}': unknown segment '${head}'${prefix === "" ? literalHint : ""}`,
+        missing.length > 0
+          ? `'${path}': unknown segment '${head}': the source does not copy ${missing.map((name) => `'${name}'`).join(", ")}`
+          : `'${path}': unknown segment '${head}'${prefix === "" ? literalHint : ""}`,
         { prefix, scope: current, trail },
       );
     }
@@ -678,12 +686,13 @@ export class Checker {
     }
     const result =
       typeof node.from === "string" ? resolved : this.sourceScope(node.from, resolved, trail);
-    const { columns, derived, keys, relations, table } = result.scope;
+    const { columns, derived, keys, lost, relations, table } = result.scope;
     const each: Scope = {
       columns,
       ...(derived === undefined ? {} : { derived }),
       id: eachId,
       keys,
+      ...(lost === undefined ? {} : { lost }),
       parent: scope,
       relations,
       root: rootOf(scope),
@@ -727,12 +736,83 @@ export class Checker {
         return result.kind === "value" && !result.many ? [[name, result.type]] : [];
       }),
     );
+    const kept = this.keptOf(node, rows.scope.group?.rows ?? rows.scope);
     return {
       kind: "rows",
       many: true,
       nullable: false,
-      scope: { ...rows.scope, ...noRow, columns, derived: true, table: null },
+      scope: { ...rows.scope, ...kept, columns, derived: true, table: null },
     };
+  }
+
+  /**
+   * The ONE rule of what a derived row keeps (ADR 0063 Decision 3). A field copies a column when it
+   * is a plain path (no `/`, no `..`, no `$alias`) naming a column of `scope`, the own scope of the
+   * source: its table, or the derived row of a source it reads. That makes the rule compose: a
+   * source of a source keeps what the inner row kept.
+   */
+  private copied(field: Expr, scope: Scope): string | undefined {
+    if (field.kind !== "ref") {
+      return undefined;
+    }
+    const name = field.path.replace(/^(\.\/)+/, "");
+    return name !== "" &&
+      !name.includes("/") &&
+      !name.startsWith(".") &&
+      !name.startsWith("$") &&
+      Object.hasOwn(scope.columns, name)
+      ? name
+      : undefined;
+  }
+
+  /**
+   * The keys and relations a source keeps, in the names of its fields (the first field that copies
+   * a column names it), and the columns each other relation misses.
+   * - Keys: a non-grouped source keeps each key it copies whole; a grouped one has for key the
+   *   fields copying all its group keys, when each is a plain column path.
+   * - Relations: a `one` relation whose columns on the row are all copied; a `many` relation when
+   *   its columns are a key the source keeps.
+   */
+  private keptOf(node: NodeExpr, scope: Scope): Pick<Scope, "keys" | "lost" | "relations"> {
+    const names = new Map<string, string>();
+    for (const [name, field] of Object.entries(node.select ?? {})) {
+      const column = this.copied(field, scope);
+      if (column !== undefined && !names.has(column)) {
+        names.set(column, name);
+      }
+    }
+    const rename = (columns: readonly string[]) => columns.map((column) => names.get(column)!);
+    const keptKeys = scope.keys.filter((key) => key.every((column) => names.has(column)));
+    const groups = (node.groupBy ?? []).map((item) => this.copied(item, scope));
+    const keys =
+      node.groupBy === undefined
+        ? keptKeys.map(rename)
+        : groups.length > 0 && groups.every((column) => column !== undefined && names.has(column))
+          ? [rename(groups as string[])]
+          : [];
+    const relations: Record<string, GraphRelation> = {};
+    const lost: Record<string, readonly string[]> = {};
+    for (const [name, relation] of Object.entries(scope.relations)) {
+      const locals = relation.on.map(([local]) => local);
+      const referenced = (key: readonly string[]) =>
+        key.length === locals.length && key.every((column) => locals.includes(column));
+      if (
+        locals.every((column) => names.has(column)) &&
+        (relation.cardinality === "one" || keptKeys.some(referenced))
+      ) {
+        relations[name] = {
+          ...relation,
+          on: relation.on.map(([local, remote]) => [names.get(local)!, remote]),
+        };
+      } else {
+        lost[name] = locals.filter((column) => !names.has(column));
+      }
+    }
+    // A relation the row inherits as lost (a source of a source) stays lost.
+    for (const [name, missing] of Object.entries(scope.lost ?? {})) {
+      lost[name] = missing;
+    }
+    return { keys, lost, relations };
   }
 
   /**
@@ -1222,7 +1302,7 @@ export class Checker {
     trail: readonly string[],
     at: Location,
   ) {
-    if (scope.derived === true) {
+    if (scope.derived === true && scope.keys.length === 0) {
       this.issue(at, "the source has no key: after needs one to page in a stable order");
       return;
     }
@@ -1230,19 +1310,21 @@ export class Checker {
       this.issue(at, AFTER_OFFSET);
       return;
     }
-    if (node.groupBy !== undefined && scope.table !== null && !this.coversKey(node, scope.keys)) {
+    const keyed = scope.table !== null || scope.derived === true;
+    const owner = scope.derived === true ? "the source" : `'${scope.table}'`;
+    if (node.groupBy !== undefined && keyed && !this.coversKey(node, scope.keys)) {
       this.issue(
         at,
         `after needs an orderBy that covers the groupBy (${groupKeysText(node)}): a group that ties with the cursor would be skipped or read twice`,
       );
       return;
     }
-    if (scope.table !== null && !this.coversKey(node, scope.keys)) {
+    if (keyed && !this.coversKey(node, scope.keys)) {
       this.issue(
         at,
         scope.keys.length === 0
-          ? `'${scope.table}' has no key: after needs one to page in a stable order`
-          : `after needs an orderBy that covers a key of '${scope.table}' (${quoteKeys(scope.keys)}): a row that ties with the cursor would be skipped or read twice`,
+          ? `${owner} has no key: after needs one to page in a stable order`
+          : `after needs an orderBy that covers a key of ${owner} (${quoteKeys(scope.keys)}): a row that ties with the cursor would be skipped or read twice`,
       );
       return;
     }
@@ -1346,11 +1428,11 @@ export class Checker {
 
   // Rows with equal sort keys have no order between them: a page boundary could split them anywhere.
   private checkOffset(node: NodeExpr, scope: Scope, at: Location) {
-    if (scope.derived === true) {
+    if (scope.derived === true && scope.keys.length === 0) {
       this.issue(at, "the source has no key: offset needs one to page in a stable order");
       return;
     }
-    if (scope.table === null) {
+    if (scope.table === null && scope.derived !== true) {
       return;
     }
     if (node.groupBy !== undefined) {
@@ -1370,7 +1452,7 @@ export class Checker {
     if (!this.coversKey(node, scope.keys)) {
       this.issue(
         at,
-        `offset needs an orderBy that covers a key of '${scope.table}' (${quoteKeys(scope.keys)}): rows with equal sort keys would move between pages`,
+        `offset needs an orderBy that covers a key of ${scope.derived === true ? "the source" : `'${scope.table}'`} (${quoteKeys(scope.keys)}): rows with equal sort keys would move between pages`,
       );
     }
   }

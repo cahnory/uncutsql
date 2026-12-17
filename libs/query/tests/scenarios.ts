@@ -176,9 +176,76 @@ const derivedSources = async (executor: GraphExecutor, schema: GraphSchema): Pro
   assert.equal(result.failure.message, `no row of 'comments' for 'latest' (onMissing: "fail")`);
 };
 
+/** The keys and relations a derived row keeps from the columns it copies (ADR 0063 Decision 3). */
+const derivedKeys = async (executor: GraphExecutor, schema: GraphSchema): Promise<void> => {
+  const db = database(schema, { targets: ["sqlite", "postgresql"] });
+  // A renamed foreign key still joins the relation; a copied key orders the rows and reads the
+  // 'many' relation.
+  const relations = db.dynamicQuery({
+    posts: {
+      from: { from: "posts", select: { id: "id", owner: "user_id" } },
+      select: {
+        id: "id",
+        messages: "comments/message",
+        name: "author/first_name",
+        shown: { count: "comments" },
+      },
+    },
+  });
+  assert.deepEqual(await Effect.runPromise(run(executor, relations)), {
+    posts: [
+      { id: 1, messages: ["first", "reply"], name: "Ada", shown: 2 },
+      { id: 2, messages: ["nice"], name: "Bob", shown: 1 },
+    ],
+  });
+  const comments = {
+    from: "comments",
+    select: { id: "id", message: "message" },
+  };
+  const paged = db.dynamicQuery({
+    after: {
+      after: [{ param: "last" }],
+      from: comments,
+      orderBy: [{ asc: "id" }],
+      select: { id: "id" },
+    },
+    cut: {
+      from: { ...comments, limit: 2, orderBy: [{ asc: "id" }] },
+      offset: 1,
+      orderBy: [{ asc: "id" }],
+      select: { id: "id" },
+    },
+    offset: {
+      from: comments,
+      limit: 1,
+      offset: 1,
+      orderBy: [{ asc: "id" }],
+      select: { id: "id" },
+    },
+    one: {
+      from: comments,
+      select: { message: "message" },
+      where: { eq: ["id", { param: "id" }] },
+    },
+  });
+  assert.deepEqual(await Effect.runPromise(run(executor, paged, { id: 3, last: 1 })), {
+    after: [{ id: 2 }, { id: 3 }],
+    cut: [{ id: 2 }],
+    offset: [{ id: 2 }],
+    one: { message: "nice" },
+  });
+  assert.deepEqual(await Effect.runPromise(run(executor, paged, { id: 99, last: 3 })), {
+    after: [],
+    cut: [{ id: 2 }],
+    offset: [{ id: 2 }],
+    one: null,
+  });
+};
+
 /** Runs every step on a database that holds the schema and the seed. */
 export const scenario = async (executor: GraphExecutor, schema: GraphSchema): Promise<void> => {
   await derivedSources(executor, schema);
+  await derivedKeys(executor, schema);
   assert.deepEqual(await read(executor, schema, feed, { minLikes: 10 }), {
     postList: [
       {

@@ -38,14 +38,14 @@ and are not part of this roadmap.
 
 ## Milestones
 
-| ID     | Owner | Depends on     | Deliverable                                     | Relative effort | Status  |
-| ------ | ----- | -------------- | ----------------------------------------------- | --------------- | ------- |
-| QDS-01 | Docs  | —              | ADR 0063 accepted                               | Low             | ✅ Done |
-| QDS-02 | query | QDS-01         | Derived sources in reads, the generalised scope | High            | ✅ Done |
-| QDS-03 | query | QDS-02         | Keys and relations of derived rows              | Medium          | ⏳ Todo |
-| QDS-04 | query | QDS-02         | `INSERT ... SELECT` at the root                 | Medium–high     | ⏳ Todo |
-| QDS-05 | query | QDS-04         | A create from rows under a relation             | Medium          | ⏳ Todo |
-| QDS-06 | query | QDS-03, QDS-05 | Many-to-many writes, docs and release           | Low–medium      | ⏳ Todo |
+| ID     | Owner | Depends on     | Deliverable                                     | Relative effort | Status         |
+| ------ | ----- | -------------- | ----------------------------------------------- | --------------- | -------------- |
+| QDS-01 | Docs  | —              | ADR 0063 accepted                               | Low             | ✅ Done        |
+| QDS-02 | query | QDS-01         | Derived sources in reads, the generalised scope | High            | ✅ Done        |
+| QDS-03 | query | QDS-02         | Keys and relations of derived rows              | Medium          | 🚧 In progress |
+| QDS-04 | query | QDS-02         | `INSERT ... SELECT` at the root                 | Medium–high     | ⏳ Todo        |
+| QDS-05 | query | QDS-04         | A create from rows under a relation             | Medium          | ⏳ Todo        |
+| QDS-06 | query | QDS-03, QDS-05 | Many-to-many writes, docs and release           | Low–medium      | ⏳ Todo        |
 
 ```mermaid
 flowchart TD
@@ -58,6 +58,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class Q1,Q2 done
+    class Q3 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in
@@ -132,7 +133,7 @@ A separate milestone so that its type cost is measured on its own.
 - [ ] Relations: a `one` relation whose foreign key columns are copied, joined on the copying
       fields; a `many` relation pointing at the table, when the key it references is kept. Other
       relations give an unknown-relation message that names the missing column.
-- [ ] Compiler: joins and correlations on the copying fields' aliases.
+- [x] Compiler: joins and correlations on the copying fields' aliases. The checker applies the rule at runtime (the types follow in QDS-03-2); [the copy rule](../../libs/query/DEVELOPMENT.md#types-and-checker-one-set-of-rules-two-places).
 - [ ] Tests: the table of [ADR 0063 Decision 3](../adr/0063-query-derived-sources.md#decision-3--keys-and-relations-follow-the-columns-a-source-copies-unchanged)
       (copied, renamed, expression, path through a relation, part of a composite key) as parity
       and result-type cases; `author/name` and `article_tags/tag/name` from a derived row on both

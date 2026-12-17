@@ -442,4 +442,39 @@ export const catalogScenario = async (executor: GraphExecutor, schema: GraphSche
     accounts: before.accounts + 1,
     articles: before.articles + 2,
   });
+
+  // A derived row over articles that copies `id` keeps the link table's relation: the tags are read
+  // through it, in the key order of each row.
+  await write(executor, schema, {
+    create: "tags",
+    values: [{ name: { value: "b" } }, { name: { value: "a" } }],
+  });
+  await write(executor, schema, {
+    create: "article_tags",
+    values: [
+      { article_id: 1, tag_id: 1 },
+      { article_id: 1, tag_id: 2 },
+      { article_id: 2, tag_id: 2 },
+    ],
+  });
+  assert.deepEqual(
+    await read(executor, schema, {
+      articles: {
+        from: { from: "articles", select: { key: "id", title: "title" } },
+        limit: 2,
+        orderBy: [{ asc: "key" }],
+        select: {
+          count: { count: "article_tags" },
+          key: "key",
+          tags: "article_tags/tag/name",
+        },
+      },
+    }),
+    {
+      articles: [
+        { count: 2, key: 1, tags: ["b", "a"] },
+        { count: 1, key: 2, tags: ["a"] },
+      ],
+    },
+  );
 };

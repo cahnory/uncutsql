@@ -601,23 +601,16 @@ export const queryCases: readonly (readonly [unknown, readonly (readonly [string
     [["n.count.from", "✗ a source needs a select: its fields are the columns read from it"]],
   ],
   [
-    { r: { from: { from: "posts", select: { id: "id" } }, select: { author: "author/id" } } },
-    [
-      [
-        "r.select.author",
-        "✗ 'author/id': unknown segment 'author' (a string is a path; a string literal is written { value: \"...\" }) (valid: 'id')",
-      ],
-    ],
-  ],
-  [
-    { r: { from: { from: "posts", select: { id: "id" } }, offset: 1, orderBy: [{ asc: "id" }] } },
+    {
+      r: { from: { from: "posts", select: { id: "likes" } }, offset: 1, orderBy: [{ asc: "id" }] },
+    },
     [["r.offset", "✗ the source has no key: offset needs one to page in a stable order"]],
   ],
   [
     {
       r: {
         after: [1],
-        from: { from: "posts", select: { id: "id" } },
+        from: { from: "posts", select: { id: "likes" } },
         groupBy: ["id"],
         orderBy: [{ asc: "id" }],
       },
@@ -1488,5 +1481,123 @@ export const catalogMutationCases: readonly (readonly [
         `✗ 'article_tags' cannot be connected: 'article_id' is in a key of 'article_tags', connecting would take its rows from their row: create them instead (onConflict with set "nothing" keeps those already there)`,
       ],
     ],
+  ],
+];
+
+const keyless = (source: object, node: object = {}) => ({
+  r: { from: source, ...node },
+});
+const offsetNeedsKey = "✗ the source has no key: offset needs one to page in a stable order";
+
+/**
+ * The keys and relations of a derived row (ADR 0063 Decision 3), checked by the checker only: the
+ * types follow in QDS-03-2, which moves these cases into the lists above.
+ */
+export const pendingQueryCases: readonly (readonly [
+  unknown,
+  readonly (readonly [string, string])[],
+])[] = [
+  // Copied, or renamed: the key is kept, in the names of the fields.
+  [keyless({ from: "posts", select: { id: "id" } }, { offset: 1, orderBy: [{ asc: "id" }] }), []],
+  [keyless({ from: "posts", select: { n: "id" } }, { after: [1], orderBy: [{ asc: "n" }] }), []],
+  [
+    keyless(
+      { from: "posts", limit: 1, select: { id: "id" } },
+      { offset: 1, orderBy: [{ asc: "id" }] },
+    ),
+    [],
+  ],
+  [
+    keyless({ from: "posts", select: { n: "id" } }, { offset: 1, orderBy: [{ asc: "id" }] }),
+    [
+      [
+        "r.orderBy.0.asc",
+        "✗ 'id': unknown segment 'id' (a string is a path; a string literal is written { value: \"...\" }) (valid: 'n', 'comments')",
+      ],
+      [
+        "r.offset",
+        '✗ offset needs an orderBy that covers a key of the source ("n"): rows with equal sort keys would move between pages',
+      ],
+    ],
+  ],
+  // An expression, a path through a relation, a literal: nothing is copied.
+  [
+    keyless(
+      { from: "posts", select: { id: { add: ["id", 0] } } },
+      { offset: 1, orderBy: [{ asc: "id" }] },
+    ),
+    [["r.offset", offsetNeedsKey]],
+  ],
+  [
+    keyless(
+      { from: "posts", select: { id: "author/id" } },
+      { offset: 1, orderBy: [{ asc: "id" }] },
+    ),
+    [["r.offset", offsetNeedsKey]],
+  ],
+  [
+    keyless(
+      { from: "posts", select: { a: { add: ["id", 0] }, id: "$a" } },
+      { offset: 1, orderBy: [{ asc: "id" }] },
+    ),
+    [["r.offset", offsetNeedsKey]],
+  ],
+  // A grouped source has for key the fields that copy its group keys.
+  [
+    keyless(
+      {
+        from: "posts",
+        groupBy: ["user_id"],
+        select: { n: { count: "." }, user: "user_id" },
+      },
+      { offset: 1, orderBy: [{ asc: "user" }] },
+    ),
+    [],
+  ],
+  [
+    keyless(
+      { from: "posts", groupBy: ["user_id"], select: { n: { count: "." } } },
+      { offset: 1, orderBy: [{ asc: "n" }] },
+    ),
+    [["r.offset", offsetNeedsKey]],
+  ],
+  [
+    keyless(
+      { from: "posts", groupBy: ["author/id"], select: { user: "author/id" } },
+      { offset: 1, orderBy: [{ asc: "user" }] },
+    ),
+    [["r.offset", offsetNeedsKey]],
+  ],
+  // Relations: a 'one' relation whose columns are copied, a 'many' one when its key is kept.
+  [
+    keyless({ from: "posts", select: { u: "user_id" } }, { select: { name: "author/first_name" } }),
+    [],
+  ],
+  [keyless({ from: "posts", select: { id: "id" } }, { select: { n: { count: "comments" } } }), []],
+  [
+    keyless({ from: "posts", select: { id: "id" } }, { select: { name: "author/first_name" } }),
+    [
+      [
+        "r.select.name",
+        "✗ 'author/first_name': unknown segment 'author': the source does not copy 'user_id' (valid: 'id', 'comments')",
+      ],
+    ],
+  ],
+  [
+    keyless({ from: "posts", select: { u: "user_id" } }, { select: { n: { count: "comments" } } }),
+    [
+      [
+        "r.select.n.count",
+        "✗ 'comments': unknown segment 'comments': the source does not copy 'id' (valid: 'u', 'author')",
+      ],
+    ],
+  ],
+  // A source of a source keeps what the inner row kept.
+  [
+    keyless(
+      { from: { from: "posts", select: { u: "user_id" } }, select: { v: "u" } },
+      { select: { name: "author/first_name" } },
+    ),
+    [],
   ],
 ];

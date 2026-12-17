@@ -122,7 +122,11 @@ interface Source {
   readonly env: Env;
   readonly items: readonly string[];
   /** The rows the walk went through, in order (a node's own rows have none). */
-  readonly rows?: readonly { readonly alias: string; readonly table: string | null }[];
+  readonly rows?: readonly {
+    readonly alias: string;
+    readonly columns: Scope["columns"];
+    readonly key: readonly string[] | undefined;
+  }[];
 }
 
 /** One compiled sort key. */
@@ -195,8 +199,23 @@ export class Compiler {
     return this.textOf(expr, scope) === "text";
   }
 
-  private isTextColumn(table: string | null, column: string): boolean {
-    return this.checker.schema.tables[table ?? ""]?.columns[column]?.type === "text";
+  /** The columns of a table, and its first key. */
+  private tableKey(name: string): {
+    columns: Scope["columns"];
+    key: readonly string[] | undefined;
+  } {
+    const table = this.checker.schema.tables[name];
+    return { columns: table?.columns ?? {}, key: table?.keys[0] };
+  }
+
+  /** A column of a table, or of a derived row, that holds text. */
+  private isTextColumn(columns: Scope["columns"], name: string): boolean {
+    const column = columns[name];
+    return column === undefined
+      ? false
+      : "scalar" in column
+        ? column.scalar === "string" && (column.column === undefined || column.column === "text")
+        : column.type === "text";
   }
 
   /** `sql`, compiled first in this compiler, as a fragment to start later statements with. */
@@ -303,7 +322,11 @@ export class Compiler {
     let scopeEnv = env;
     const items: string[] = [];
     const conds: string[] = [];
-    const rows: { readonly alias: string; readonly table: string | null }[] = [];
+    const rows: {
+      readonly alias: string;
+      readonly columns: Scope["columns"];
+      readonly key: readonly string[] | undefined;
+    }[] = [];
     for (const hop of resolution.hops) {
       const next = this.hop(hop, current, items, conds, scopeEnv);
       current = next.row;
@@ -311,7 +334,9 @@ export class Compiler {
       if ("alias" in next.row && hop.kind !== "new") {
         rows.push({
           alias: next.row.alias,
-          table: hop.kind === "node" ? hop.inner.table : hop.table,
+          ...(hop.kind === "node"
+            ? { columns: hop.inner.columns, key: hop.inner.keys[0] }
+            : this.tableKey(hop.table)),
         });
       }
     }
@@ -407,7 +432,7 @@ export class Compiler {
       const sorted = new Set(
         written.flatMap((item) => (item.expr.kind === "ref" ? [item.expr.path] : [])),
       );
-      const table = inner.scope.table;
+      const { columns } = inner.scope;
       const key = inner.scope.keys[0] ?? [];
       return [
         ...written.map((item): Key => ({
@@ -423,7 +448,10 @@ export class Compiler {
               .filter((name) => !sorted.has(name))
               .map((name): Key => ({
                 direction: "ASC",
-                sql: this.ordered(`${source.alias}.${quote(name)}`, this.isTextColumn(table, name)),
+                sql: this.ordered(
+                  `${source.alias}.${quote(name)}`,
+                  this.isTextColumn(columns, name),
+                ),
               }))),
       ];
     };
@@ -804,16 +832,12 @@ export class Compiler {
     const walked = this.walked(this.checker.resolve(path, scope, []), env);
     const { source } = walked;
     const value = walked.value ?? "NULL";
-    const keyed = (source.rows ?? []).map(({ alias, table }) => ({
-      alias,
-      key: this.checker.schema.tables[table ?? ""]?.keys[0],
-      table,
-    }));
+    const keyed = source.rows ?? [];
     const keys: readonly Key[] = [
-      ...keyed.flatMap(({ alias, key, table }) =>
+      ...keyed.flatMap(({ alias, columns, key }) =>
         (key ?? []).map((name): Key => ({
           direction: "ASC",
-          sql: this.ordered(`${alias}.${quote(name)}`, this.isTextColumn(table, name)),
+          sql: this.ordered(`${alias}.${quote(name)}`, this.isTextColumn(columns, name)),
         })),
       ),
       ...(keyed.every(({ key }) => key !== undefined) && keyed.length > 0

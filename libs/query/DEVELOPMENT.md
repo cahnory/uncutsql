@@ -317,6 +317,22 @@ Decisions that keep the types fast and correct:
   not a nested instantiation. The `derived` case (Decision 1's aggregate of aggregates and a
   correlated source) costs 15,550 instantiations. With derived sources typed: library 40,667,
   aliases 43,196, create 4,166, feed 12,390, grouped 7,027, nested 52,568, update 5,470.
+- **What a derived row keeps (one function, `Checker.copied`, used by keys and relations).** A
+  field copies a column when it is a plain path (no `/`, no `..`, no `$alias`) naming a column of
+  the source's own scope: its table, or the derived row of the source it reads, so a source of a
+  source keeps what the inner row kept. An expression, an aggregate, a literal, a param or a path
+  through a relation copies nothing. A column copied by several fields is named by the first.
+  - Keys: a non-grouped source keeps each key of its scope whose columns it all copies, in its
+    field names (a `limit` does not remove it). A grouped source's key is the fields copying every
+    group key, when each is a plain column path; otherwise it has none.
+  - Relations: a `one` relation is kept when the columns it holds are all copied (`on` is rewritten
+    to the copying fields); a `many` relation when those columns are a key the source keeps. Any
+    other relation is unknown, with `the source does not copy 'a', 'b'` (the missing columns of the
+    scope it was read from, kept through a source of a source); the usual literal hint is dropped
+    then. `Scope.lost` holds them.
+  - A keyed source gets what a keyed table gets: `Row | null` by key, its key as default order and
+    tie-breaker (the compiler reads it from the scope), `offset` and `after` (their messages name
+    "the source"). Only a source without a key keeps the "has no key" refusals.
 - **Resolution carries no alias trail.** TypeScript caches an instantiation by its arguments; a
   trail argument made every reference to an alias retype its whole definition (~1100
   instantiations per reference in the sketch, ~90 now). The trail lives in a syntactic cycle walk
