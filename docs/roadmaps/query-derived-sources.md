@@ -202,7 +202,7 @@ PostgreSQL.
       `INSERT ... SELECT`, "Left out of v1" and "Later" updated.
 - [x] A minor changeset for `@uncutsql/query`.
 
-  Done: the examples run in `definitions.test.ts` on both databases; changeset `query-derived-sources.md`.
+  Done: the examples run in `definitions.test.ts` on both databases; changeset `query-derived-sources.md`. The sync mutation and the derived-row tag read also run on catalog rows in `tests/catalog.ts` (QDS-06-2, review fix).
 
 **Acceptance:** `pnpm verify` passes; every documentation example runs on both databases.
 

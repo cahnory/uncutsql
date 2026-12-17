@@ -674,4 +674,66 @@ export const catalogScenario = async (executor: GraphExecutor, schema: GraphSche
     )) as { id: number };
     assert.deepEqual(await linksOf(created.id), tagIds.slice(0, 1), `create ${run}`);
   }
+
+  // The writes.md sync mutation and the reads.md derived-row read, on rows (ADR 0063 Decision 4).
+  // The article gets a third tag, so the derived row's limit keeps the two highest tag_ids.
+  const [first, second] = tagIds as [number, number];
+  const [{ id: third }] = (await write(executor, schema, {
+    create: "tags",
+    select: { id: "id" },
+    values: [{ name: { value: "link-z" } }],
+  })) as readonly { id: number }[] as [{ id: number }];
+  const sync = {
+    set: {
+      article_tags: {
+        create: {
+          from: { from: "/tags", where: { in: ["id", { param: "tagIds" }] } },
+          values: { tag_id: "id" },
+        },
+        delete: { where: { not: [{ in: ["tag_id", { param: "tagIds" }] }] } },
+        onConflict: { on: ["article_id", "tag_id"], set: "nothing" },
+      },
+    },
+    update: "articles",
+    where: { eq: ["id", { param: "article" }] },
+  };
+  assert.deepEqual(await write(executor, schema, sync, { article, tagIds: [second, third] }), {
+    count: 1,
+    set: { article_tags: { create: 1, delete: 1 } },
+  });
+  assert.deepEqual(await linksOf(article), [second, third]);
+  assert.deepEqual(
+    await write(executor, schema, sync, { article, tagIds: [first, second, third] }),
+    {
+      count: 1,
+      set: { article_tags: { create: 1, delete: 0 } },
+    },
+  );
+  assert.deepEqual(await linksOf(article), [first, second, third]);
+  const latest = (await read(executor, schema, {
+    articles: {
+      from: "articles",
+      select: {
+        latest: {
+          from: {
+            from: "article_tags",
+            limit: 2,
+            orderBy: [{ desc: "tag_id" }],
+            select: { t: "tag_id" },
+          },
+          select: { name: "tag/name" },
+        },
+        title: "title",
+      },
+      where: { eq: ["id", { value: article }] },
+    },
+  })) as { articles: { latest: readonly { name: string }[]; title: string } | null };
+  // A `where` that fixes the key gives one row or null.
+  assert.equal(latest.articles?.title, "linked");
+  assert.deepEqual(latest.articles?.latest.map(({ name }) => name).sort(), ["link-y", "link-z"]);
+  assert.deepEqual(await write(executor, schema, sync, { article, tagIds: [] }), {
+    count: 1,
+    set: { article_tags: { create: 0, delete: 3 } },
+  });
+  assert.deepEqual(await linksOf(article), []);
 };
