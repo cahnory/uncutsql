@@ -171,6 +171,29 @@ test("an aggregate round-trips through fromDatabaseSchema", () => {
   }
 });
 
+test("an aggregate whose support function reads a table is written after that function", () => {
+  const model = convert(`CREATE TABLE t (a integer);
+CREATE FUNCTION s(integer, integer) RETURNS integer LANGUAGE sql RETURN (SELECT count(*) FROM t)::integer + $2;
+CREATE AGGREGATE ag(integer) (SFUNC = s, STYPE = integer);`);
+  const written = Effect.runSync(
+    Effect.flatMap(fromDatabaseSchema(JSON.parse(JSON.stringify(model))), schemaDocument.encode),
+  );
+  const positions = [
+    "CREATE TABLE public.t",
+    "CREATE FUNCTION public.s(",
+    "CREATE AGGREGATE public.ag(",
+  ].map((text) => written.indexOf(text));
+  assert.ok(
+    positions.every((position) => position >= 0),
+    written,
+  );
+  assert.deepEqual(
+    positions,
+    positions.toSorted((left, right) => left - right),
+    written,
+  );
+});
+
 test("support functions are checked by signature", () => {
   const create = (options: string, head = "(integer)") => `CREATE AGGREGATE a${head} (${options})`;
   assert.deepEqual(refusal(create("SFUNC = int4pl")), {

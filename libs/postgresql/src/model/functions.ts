@@ -1217,11 +1217,32 @@ const calledNames = (node: unknown): readonly string[] => {
   return found;
 };
 
+/** The definition keys of the support functions of an aggregate. */
+const aggregateSupportKeys = [
+  "combinefunc",
+  "deserialfunc",
+  "finalfunc",
+  "mfinalfunc",
+  "minvfunc",
+  "msfunc",
+  "serialfunc",
+  "sfunc",
+] as const;
+
+/** The name keys of the support functions an aggregate names, as `calledNames` keys them. */
+const aggregateSupportNames = (fn: DatabaseFunction): string[] =>
+  aggregateSupportKeys.flatMap((key) => {
+    const written = fn.definition[key];
+    return isProperties(written)
+      ? [JSON.stringify([written["schema"] ?? null, written["name"]])]
+      : [];
+  });
+
 /**
  * The keys of the functions that must be created after the tables and views and dropped before
- * them: those whose `RETURN` body reads a relation, and those that call one of them in their body
- * or an argument default. Created in this order, a body finds what it reads (PostgreSQL resolves it
- * when the function is created).
+ * them: those whose `RETURN` body reads a relation, those that call one of them in their body or an
+ * argument default, and the aggregates that name one of them as a support function. Created in this
+ * order, a body finds what it reads (PostgreSQL resolves it when the function is created).
  */
 export const lateFunctionKeys = (functions: readonly DatabaseFunction[]): ReadonlySet<string> => {
   const calls = new Map(
@@ -1230,7 +1251,10 @@ export const lateFunctionKeys = (functions: readonly DatabaseFunction[]): Readon
       const defaults = Array.isArray(args)
         ? args.map((argument) => (isRecord(argument) ? argument["default"] : undefined))
         : [];
-      return [fn, new Set(calledNames([defaults, sqlBody(fn)]))] as const;
+      const names = isAggregate(fn)
+        ? [...calledNames([defaults, sqlBody(fn)]), ...aggregateSupportNames(fn)]
+        : calledNames([defaults, sqlBody(fn)]);
+      return [fn, new Set(names)] as const;
     }),
   );
   const late = new Set(
@@ -1254,18 +1278,6 @@ export const lateFunctionKeys = (functions: readonly DatabaseFunction[]): Readon
   }
   return late;
 };
-
-/** The definition keys of the support functions of an aggregate. */
-const aggregateSupportKeys = [
-  "combinefunc",
-  "deserialfunc",
-  "finalfunc",
-  "mfinalfunc",
-  "minvfunc",
-  "msfunc",
-  "serialfunc",
-  "sfunc",
-] as const;
 
 /**
  * The functions in declaration order, each after the functions its argument defaults and its
@@ -1305,14 +1317,7 @@ export const orderFunctions = (
       ? [JSON.stringify([support["schema"], support["name"]])]
       : [];
     // An aggregate follows the support functions it names (Decision 9), whatever their arguments.
-    const aggregateNames = isAggregate(fn)
-      ? aggregateSupportKeys.flatMap((key) => {
-          const written = fn.definition[key];
-          return isProperties(written)
-            ? [JSON.stringify([written["schema"] ?? null, written["name"]])]
-            : [];
-        })
-      : [];
+    const aggregateNames = isAggregate(fn) ? aggregateSupportNames(fn) : [];
     for (const name of new Set([...calledNames(defaults), ...supportName, ...aggregateNames])) {
       for (const callee of byName.get(name) ?? []) {
         if (functionKey(callee) !== functionKey(fn)) {

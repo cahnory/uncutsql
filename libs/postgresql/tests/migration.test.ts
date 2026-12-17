@@ -3265,6 +3265,27 @@ test("an aggregate is created after its support function and dropped before it",
   ]);
 });
 
+test("an aggregate whose support function reads a table is late too, and replays", () => {
+  const reads = `CREATE TABLE t (a integer);
+CREATE FUNCTION s(integer, integer) RETURNS integer LANGUAGE sql RETURN (SELECT count(*) FROM t)::integer + $2;
+CREATE AGGREGATE ag(integer) (SFUNC = s, STYPE = integer);`;
+  const created = sqlOf("", reads);
+  assertOrder(created, [
+    "CREATE TABLE public.t",
+    "CREATE FUNCTION public.s(",
+    "CREATE AGGREGATE public.ag(INTEGER)",
+  ]);
+  assertOrder(sqlOf(reads, ""), [
+    "DROP AGGREGATE public.ag(INTEGER) RESTRICT",
+    "DROP FUNCTION public.s(",
+    "DROP TABLE public.t",
+  ]);
+  const replayed = Effect.runSync(
+    Effect.flatMap(dialect.parse(created), (ast) => dialect.toDatabaseSchema(ast)),
+  );
+  assert.deepEqual(Effect.runSync(diffStructures(dialect, replayed, modelOf(reads))).changes, []);
+});
+
 test("an aggregate is replaced in place, and its owner changed with ALTER AGGREGATE", () => {
   assert.deepEqual(
     statements(
