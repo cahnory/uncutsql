@@ -484,17 +484,22 @@ To apply those migrations, also install
   `RETURNING`, and the recursion PostgreSQL refuses are refused with its words.
 - **`CREATE MATERIALIZED VIEW [IF NOT EXISTS] name [(…)] AS query [WITH [NO] DATA]`**, with the
   queries of `CREATE VIEW`. Schema files, formatting and code generation accept it (generated code
-  reads it as a view). `WITH [NO] DATA` is kept as written but means nothing to UncutSQL:
-  `pg_dump` writes `WITH NO DATA`, and whether the view is populated is data, not schema.
-  Migrations create materialized views `WITH DATA`, so they can be read right after a migration,
-  and drift checks compare them. `REFRESH MATERIALIZED VIEW [CONCURRENTLY] … [WITH [NO] DATA]` is read as a data
-  statement: its names are checked, a read of a view left `WITH NO DATA` is refused as PostgreSQL
-  refuses it (55000), and `CONCURRENTLY` needs data and a unique index. Schema files also take `USING`, `WITH (…)` storage parameters and `TABLESPACE`, and
+  reads it as a view). Replay tracks whether the view is populated: `WITH NO DATA` leaves it
+  unpopulated, `REFRESH MATERIALIZED VIEW … WITH DATA` populates it, and `REFRESH … WITH NO DATA`
+  empties it. A read of an unpopulated view is refused as PostgreSQL refuses it (55000). `diff` and
+  `generate` ignore population, as it is data, not schema (`pg_dump` writes `WITH NO DATA`): they
+  always create materialized views `WITH DATA`, so they can be read right after a migration, and
+  drift checks compare them. `REFRESH MATERIALIZED VIEW [CONCURRENTLY] … [WITH [NO] DATA]` is read as
+  a data statement: its names are checked, and `CONCURRENTLY` needs data and a unique index. Schema
+  files also take `USING`, `WITH (…)` storage parameters and `TABLESPACE`, and
   `ALTER MATERIALIZED VIEW` (`SET (…)`, `CLUSTER ON`, `SET ACCESS METHOD`, `SET TABLESPACE`,
   `OWNER TO`, `[NO] DEPENDS ON EXTENSION`, the column `SET STATISTICS | STORAGE | COMPRESSION | (…)`,
-  `RENAME`, `SET SCHEMA`, `ALL IN TABLESPACE`), checked as PostgreSQL checks them. Migrations do
-  not write these properties or indexes on a materialized view yet: one over a view that has them
-  is refused, and a live database with such an index is refused by name.
+  `RENAME`, `SET SCHEMA`, `ALL IN TABLESPACE`), checked as PostgreSQL checks them. `generate` writes
+  the properties and indexes of a materialized view. When only they change, it changes them in place
+  with `ALTER MATERIALIZED VIEW`, `CREATE INDEX`, `DROP INDEX`, `ALTER INDEX` and `COMMENT ON INDEX`;
+  after a recreate it writes them again. The PostgreSQL driver reads them from a live database and
+  compares them in drift checks. A live index with storage parameters is refused by name, as for
+  tables.
 
 **Functions.** `CREATE [OR REPLACE] FUNCTION` in `sql` and `plpgsql`, with `IN`, `OUT` and `INOUT`
 arguments and their defaults, `RETURNS` a type, `SETOF` or `TABLE (…)` (or the `OUT` arguments),
@@ -670,7 +675,7 @@ because a form is unknown.
 Known limit: host collations, such as the ICU and libc locales `initdb` imports (`en_US`,
 `und-x-icu`), are kept as written and not checked against the server.
 
-**Not supported yet** (rejected with a message naming the form): event triggers, indexes on materialized views,
+**Not supported yet** (rejected with a message naming the form): event triggers,
 other forms of temporary tables (see **Session and data statements** above),
 function languages other than `sql` and `plpgsql`,
 polymorphic arguments, row types in functions,
@@ -1011,9 +1016,10 @@ view. A recreated trigger gets its declared state again after its creation.
 The triggers of a dropped table are dropped explicitly. A rebuilt table or a function changed in
 place leaves other triggers as they are.
 
-Scripts that create or drop materialized views, sequences, functions, triggers, enum types, domains
-or collations need `@uncutsql/postgresql-driver` of the same release or later: older drivers refuse the
-`CREATE MATERIALIZED VIEW`, `DROP MATERIALIZED VIEW`, `CREATE SEQUENCE`, `ALTER SEQUENCE`,
+Scripts that create, alter, refresh or drop materialized views, or create, alter or drop sequences,
+functions, triggers, enum types, domains or collations, need `@uncutsql/postgresql-driver` of the same
+release or later: older drivers refuse the `CREATE MATERIALIZED VIEW`, `ALTER MATERIALIZED VIEW`,
+`REFRESH MATERIALIZED VIEW`, `DROP MATERIALIZED VIEW`, `CREATE SEQUENCE`, `ALTER SEQUENCE`,
 `DROP SEQUENCE`, `CREATE [OR REPLACE] FUNCTION`, `DROP FUNCTION`, `CREATE [CONSTRAINT] TRIGGER`,
 `DROP TRIGGER`, `CREATE TYPE`, `ALTER TYPE`, `DROP TYPE`, `CREATE DOMAIN`, `ALTER DOMAIN`,
 `DROP DOMAIN`, `CREATE COLLATION`, `ALTER COLLATION` and `DROP COLLATION` statements.
