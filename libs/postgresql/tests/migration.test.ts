@@ -18,6 +18,7 @@ import {
 } from "@uncutsql/core";
 import type { DatabaseMigration, DatabaseSchema, TypeChangeLiteral } from "@uncutsql/core";
 
+import type { Query } from "../src/codecs/query/types.ts";
 import {
   canonicalDatabaseSchema,
   columnDefinition,
@@ -39,6 +40,8 @@ import {
 } from "../src/migration/casts.ts";
 import { viewReferences } from "../src/migration/lower.ts";
 import { typeConversion } from "../src/migration/type-change.ts";
+import { viewInPlace } from "../src/migration/view-changes.ts";
+import { queryResultTypes } from "../src/model/query-result-types.ts";
 import {
   caseModel,
   caseResolutions,
@@ -2903,6 +2906,43 @@ test("views: a query that keeps the columns and appends some is replaced, its re
   assert.deepEqual(statements(sql), [
     "CREATE OR REPLACE VIEW public.v AS SELECT id, name FROM public.item;",
   ]);
+});
+
+test("views: a kept column the typer cannot type means drop and create, in both directions", () => {
+  // Replay refuses an untyped view column, so the model is edited: the cast of the first column
+  // of a replayed view is rewritten from text to regclass.
+  const typed = modelOf(`${itemTable} CREATE VIEW v AS SELECT id, name FROM item`);
+  const cast = modelOf(
+    `${itemTable} CREATE VIEW v AS SELECT 'public.item'::text AS id, name FROM item`,
+  );
+  const untyped = structuredClone(cast);
+  const viewOf = (model: DatabaseSchema) => {
+    const view = model.views?.[0];
+    assert.ok(view);
+    return view;
+  };
+  const column = (viewOf(untyped).query as any).body.columns[0].expression;
+  assert.equal(column.type.name, "text");
+  column.type.name = "regclass";
+  assert.equal(
+    queryResultTypes(viewOf(untyped).query as unknown as Query, untyped)?.[0]?.type,
+    "untyped",
+  );
+  const directions: readonly (readonly [DatabaseSchema, DatabaseSchema])[] = [
+    [untyped, typed],
+    [typed, untyped],
+  ];
+  for (const [before, after] of directions) {
+    assert.equal(
+      Effect.runSync(viewInPlace(viewOf(before), viewOf(after), { after, before }, new Set())),
+      undefined,
+    );
+    // Lowering refuses the model up front (`fromDatabaseSchema` reparses the emitted view), so no
+    // DROP and CREATE is emitted.
+    const result = lower(upMigration(before, after), before, after);
+    assert.ok(Result.isFailure(result));
+    assert.ok(result.failure instanceof EncodeError);
+  }
 });
 
 test("views: a query that breaks the column rules is dropped and created with its dependents", () => {

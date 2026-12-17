@@ -61,7 +61,9 @@ const otherOptions = (view: DatabaseView): Readonly<Record<string, SchemaValue>>
  * How a view that is in both models becomes the one of `after` without dropping it, or `undefined`
  * when PostgreSQL cannot: a materialized view, a query whose columns break the rules of `CREATE OR
  * REPLACE VIEW` (the same leading names and types, columns only appended), or one whose columns
- * cannot be typed. `before` and `after` are the models the two views are read in.
+ * cannot be typed: a column of `before`, or one of the leading columns of `after` the typer cannot
+ * type, means drop and create, since the replace rule cannot be checked on it. `before` and `after`
+ * are the models the two views are read in.
  */
 export const viewInPlace = (
   before: DatabaseView,
@@ -87,6 +89,8 @@ export const viewInPlace = (
       if (
         previous === undefined ||
         next === undefined ||
+        previous.some((item) => item.type === "untyped") ||
+        next.slice(0, previous.length).some((item) => item.type === "untyped") ||
         replaceViewRefusal(previous, next) !== undefined
       ) {
         return undefined;

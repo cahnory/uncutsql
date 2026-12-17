@@ -4293,7 +4293,9 @@ A view that both models hold and that differs (columns, query or options, as cor
 
 The in-place statements come in the view phase (dependencies first), after tables and indexes are final. A view that something else drops (a table or column it reads, a recreated function) is recreated whole: `CREATE VIEW … WITH (…) … CHECK OPTION`, then `OWNER TO` and the defaults (`AlterView` operations, `migration/plan.ts`), then its comments. A new view is written the same way. The canonical form of a view keeps its options and the presence of each column default, not its owner. `CREATE OR REPLACE` does not compare column collations, as replay does not.
 
-Tests: `tests/migration.test.ts` ("views: …", "canonical: a view …"); fixtures `view-options-add`, `view-options-change`, `view-options-remove`, `view-column-defaults`, `view-replace-append`, `view-recreate-dependents`, applied up and down natively (the catalog snapshot compares `reloptions`). **Changed output.** `replace-view/expected.sql`: a view that appends a column is `CREATE OR REPLACE VIEW`, not dropped and created with its readers.
+A column the typer cannot type (`untyped`) among the kept leading columns of either query means drop and create, because the replace rule cannot be checked on it.
+
+Tests: `tests/migration.test.ts` ("views: …", "canonical: a view …"; the untyped-column case edits a replayed model with one cast rewritten to `regclass`, because replay refuses untyped view columns; it checks `viewInPlace` and that lowering fails with an `EncodeError`, since the reparse of the emitted view in `fromDatabaseSchema` refuses the column, so the guard in `viewInPlace` is a second guard behind that refusal); fixtures `view-options-add`, `view-options-change`, `view-options-remove`, `view-column-defaults`, `view-replace-append`, `view-recreate-dependents`, applied up and down natively (the catalog snapshot compares `reloptions`). **Changed output.** `replace-view/expected.sql`: a view that appends a column is `CREATE OR REPLACE VIEW`, not dropped and created with its readers.
 
 ### ALTER VIEW and DROP VIEW (PGO-04-2)
 
