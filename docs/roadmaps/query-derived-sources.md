@@ -90,31 +90,22 @@ Accepted on 2026-12-17 after the
 ### QDS-02 — Derived sources in reads, the generalised scope
 
 - [x] The type-level scope carries its own columns, keys and relations instead of reading
-      `S["db"]["tables"][S["table"]]`: a table's from the schema, a derived row's from its source.
-      Measure the library and every type-cost case before and after this step alone, and record
-      both in the pull request.
-      The existing budgets hold. [Instantiations before and after the refactor](../../libs/query/DEVELOPMENT.md#types-and-checker-one-set-of-rules-two-places).
+      `S["db"]["tables"][S["table"]]`; the budgets held ([measurements](../../libs/query/DEVELOPMENT.md#types-and-checker-one-set-of-rules-two-places)).
 - [x] AST and normalisation: `from` is a path or a node, wherever `from` is accepted (root node,
       nested node, aggregate operand, source of a source).
 - [x] Checker: a source's scope has the fields of its `select` as columns, with their scalars;
-      `..` inside a source reads the row around the node; a field giving a set is refused
-      ([Decision 2](../adr/0063-query-derived-sources.md#decision-2--a-sources-columns-are-values));
-      a derived row has no relation and no key in this milestone (QDS-03 adds them); `offset` and
-      `after` are refused on it with the existing "has no key" messages, worded for a source.
+      `..` reads the row around the node; a field giving a set is refused ([Decision 2](../adr/0063-query-derived-sources.md#decision-2--a-sources-columns-are-values)); a derived row has no relation or key (QDS-03 adds them), so `offset` and `after` are refused.
 - [x] A grouped node over a source is accepted; remove it from "Left out of v1".
 - [x] Compiler: a source is a derived table whose columns are its field aliases, with its own
-      `where`, grouping, `orderBy`, `limit` and `offset`; nested and correlated sources.
-      Runtime scenarios cover nested, correlated and grouped sources on both engines. [Compilation](../../libs/query/DEVELOPMENT.md#compilation).
+      `where`, grouping, `orderBy`, `limit` and `offset`; nested, correlated and grouped sources run on both engines ([Compilation](../../libs/query/DEVELOPMENT.md#compilation)).
 - [x] Types: result types, validation and its messages, and params (the walk of
-      `typing/params.ts` collects a source's params like a node's, without nesting per level).
+      `typing/params.ts` collects a source's params like a node's).
 - [x] Tests: parity cases for each refusal; result and param types in `types.check.ts` (the
-      aggregate of aggregates of ADR 0063 Decision 1, a correlated source, a source of a source, a
-      source in an aggregate); runs on both databases; a `derived` case in `type-cost.test.ts`.
-      All budgets hold; `derived` costs 15,550 instantiations. [Types and checker](../../libs/query/DEVELOPMENT.md#types-and-checker-one-set-of-rules-two-places).
+      ADR 0063 cases); runs on both databases; a `derived` type-cost case; budgets hold ([Types and checker](../../libs/query/DEVELOPMENT.md#types-and-checker-one-set-of-rules-two-places)).
 
-Review fix QDS-02-4: a path reaching a source through an alias (`$posts/$wrap`, `wrap` reading a source) is refused in the checker and the types.
+Review fix QDS-02-4: a path reaching a source through an alias (`$posts/$wrap`) is refused in the checker and the types.
 
-Planner decisions (2026-12-17), in `libs/query/DEVELOPMENT.md`: a root node over a source keeps `onMissing`, and its `GraphMissingError` names the innermost source's table (Results); a node whose `from` is a source only starts a path (Left out of v1).
+Planner decisions (2026-12-17, `libs/query/DEVELOPMENT.md`): a root node over a source keeps `onMissing`, its `GraphMissingError` naming the innermost source's table; a node whose `from` is a source only starts a path.
 
 **Acceptance:** `pnpm verify` passes. The ADR's first example gives the same rows on SQLite and
 PostgreSQL. The budgets hold, or the pull request raises one with its measurement.
