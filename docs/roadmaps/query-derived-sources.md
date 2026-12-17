@@ -112,6 +112,8 @@ Accepted on 2026-12-17 after the
       source in an aggregate); runs on both databases; a `derived` case in `type-cost.test.ts`.
       All budgets hold; `derived` costs 15,550 instantiations. [Types and checker](../../libs/query/DEVELOPMENT.md#types-and-checker-one-set-of-rules-two-places).
 
+Review fix QDS-02-4: a path reaching a source through an alias (`$posts/$wrap`, `wrap` reading a source) is refused in the checker and the types.
+
 Planner decisions (2026-12-17), in `libs/query/DEVELOPMENT.md`: a root node over a source keeps `onMissing`, and its `GraphMissingError` names the innermost source's table (Results); a node whose `from` is a source only starts a path (Left out of v1).
 
 **Acceptance:** `pnpm verify` passes. The ADR's first example gives the same rows on SQLite and

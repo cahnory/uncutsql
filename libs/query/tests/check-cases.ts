@@ -650,6 +650,20 @@ export const queryCases: readonly (readonly [unknown, readonly (readonly [string
         ],
       ] as const,
   ),
+  // Reached through an alias that reads the source: the written `from` is a path, not a source.
+  [
+    {
+      posts: {
+        from: "posts",
+        select: {
+          recent: { from: { from: "comments", select: { id: "id" } }, select: { id: "id" } },
+          wrap: { from: "$recent", select: { id: "id" } },
+        },
+      },
+      total: { count: "$posts/$wrap" },
+    },
+    [["total.count", "✗ '$posts/$wrap': '$wrap' reads a source, it can only start a path in v1"]],
+  ],
   // Copied, or renamed: the key is kept, in the names of the fields.
   [derived({ from: "posts", select: { id: "id" } }, { offset: 1, orderBy: [{ asc: "id" }] }), []],
   [derived({ from: "posts", select: { n: "id" } }, { after: [1], orderBy: [{ asc: "n" }] }), []],

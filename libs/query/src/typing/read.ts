@@ -637,16 +637,18 @@ type WalkAlias<
               : Field extends ReadNode
                 ? NodeOf<Field, S, AliasId<S, Alias>> extends infer R
                   ? R extends Rows<infer Inner extends Scope, infer M, infer N>
-                    ? Walk<
-                        P,
-                        Rest,
-                        Inner,
-                        Or<Many, M>,
-                        Or<Nullable, N>,
-                        `${Prefix}$${Alias}/`,
-                        true,
-                        false
-                      >
+                    ? [Descended, IsDerived<Inner>] extends [true, true]
+                      ? Fail<`'${P}': '$${Alias}' reads a source, it can only start a path in v1`>
+                      : Walk<
+                          P,
+                          Rest,
+                          Inner,
+                          Or<Many, M>,
+                          Or<Nullable, N>,
+                          `${Prefix}$${Alias}/`,
+                          true,
+                          false
+                        >
                     : R extends Fail<infer Message, unknown>
                       ? Fail<`'${P}' → ${Message}`, Hint<Prefix, S>>
                       : never

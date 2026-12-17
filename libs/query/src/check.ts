@@ -449,6 +449,13 @@ export class Checker {
           if (rows.kind !== "rows") {
             return this.stop(anchor, `'${path}': '${head}' is not rows`);
           }
+          if (hops.length > 0 && rows.scope.derived === true) {
+            // The node reaches a source through an alias (`wrap: { from: "$recent" }`): same refusal.
+            return this.stop(
+              anchor,
+              `'${path}': '${head}' reads a source, it can only start a path in v1`,
+            );
+          }
           hops.push({ inner: rows.scope, kind: "node", node: field, scope: current });
           many ||= rows.many;
           nullable ||= rows.nullable;

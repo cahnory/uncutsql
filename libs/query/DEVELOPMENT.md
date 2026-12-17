@@ -650,6 +650,9 @@ for runs the same way.
   after another hop (`$a/$limited`, `$posts/$recent`), its rows would depend on the row before it,
   which needs `LATERAL` (a derived table that reads an earlier item of the same `FROM` chain; a
   SQLite probe of `count: "$posts/$recent"` with `recent` reading a source failed on 2026-12-17).
+  The rule also covers a node that reaches a source through an alias (`$posts/$wrap`, with `wrap`
+  reading `$recent`): the checker and the types test whether the reached rows are derived, not
+  only the `from` written on the node.
   Both are refused, a source with `'<path>': '<head>' reads a source, it can only start a path in
   v1`, and stay so until a case needs it: SQLite has no `LATERAL` (window functions would stand in
   for it), and the usual need, the last N rows per parent, is a nested node, which works. The rule
