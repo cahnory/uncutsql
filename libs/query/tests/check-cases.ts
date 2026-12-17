@@ -1625,50 +1625,7 @@ export const catalogMutationCases: readonly (readonly [
       ],
     ],
   ],
-];
-
-/** Queries on the catalog: a composite key (article_tags) kept or not by a source. */
-export const catalogQueryCases: readonly (readonly [
-  unknown,
-  readonly (readonly [string, string])[],
-])[] = [
-  [
-    derived(
-      { from: "article_tags", select: { a: "article_id", t: "tag_id" } },
-      { offset: 1, orderBy: [{ asc: "a" }, { asc: "t" }], select: { name: "tag/name" } },
-    ),
-    [],
-  ],
-  [
-    derived(
-      { from: "article_tags", select: { t: "tag_id" } },
-      { offset: 1, orderBy: [{ asc: "t" }], select: { name: "tag/name" } },
-    ),
-    [["r.offset", offsetNeedsKey]],
-  ],
-  [
-    derived(
-      { from: "article_tags", select: { t: "tag_id" } },
-      { select: { title: "article/title" } },
-    ),
-    [
-      [
-        "r.select.title",
-        "✗ 'article/title': unknown segment 'article': the source does not copy 'article_id' (valid: 't', 'tag')",
-      ],
-    ],
-  ],
-];
-
-/**
- * Refusals of the mutations being added (a create with `from`, ADR 0063 Decisions 4 and 5) on the
- * catalog schema, whose types do not hold them yet: check.test.ts runs them, types.test.ts does not.
- * They join `catalogMutationCases` once the types refuse the same.
- */
-export const pendingCatalogMutationCases: readonly (readonly [
-  unknown,
-  readonly (readonly [string, string])[],
-])[] = [
+  // A create with from (ADR 0063 Decisions 4 and 5).
   [
     {
       create: "readings",
@@ -1784,6 +1741,39 @@ export const pendingCatalogMutationCases: readonly (readonly [
       [
         "values.note.count",
         "✗ 'article_tags': values reads other rows through the 'one' relations of the row only",
+      ],
+    ],
+  ],
+];
+
+/** Queries on the catalog: a composite key (article_tags) kept or not by a source. */
+export const catalogQueryCases: readonly (readonly [
+  unknown,
+  readonly (readonly [string, string])[],
+])[] = [
+  [
+    derived(
+      { from: "article_tags", select: { a: "article_id", t: "tag_id" } },
+      { offset: 1, orderBy: [{ asc: "a" }, { asc: "t" }], select: { name: "tag/name" } },
+    ),
+    [],
+  ],
+  [
+    derived(
+      { from: "article_tags", select: { t: "tag_id" } },
+      { offset: 1, orderBy: [{ asc: "t" }], select: { name: "tag/name" } },
+    ),
+    [["r.offset", offsetNeedsKey]],
+  ],
+  [
+    derived(
+      { from: "article_tags", select: { t: "tag_id" } },
+      { select: { title: "article/title" } },
+    ),
+    [
+      [
+        "r.select.title",
+        "✗ 'article/title': unknown segment 'article': the source does not copy 'article_id' (valid: 't', 'tag')",
       ],
     ],
   ],

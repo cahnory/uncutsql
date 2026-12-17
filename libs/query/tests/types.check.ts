@@ -830,6 +830,43 @@ catalog.mutation({
   values: { amount: 1, name: { value: "a" } },
 });
 
+// A create with `from`: one row written for each row of the source. A count without select, a plain
+// array of the rows with one; the params of the source and of the values are typed by their column.
+const copied = catalog.mutation({
+  create: "readings",
+  from: { from: "articles", where: { eq: ["category_id", { param: "category" }] } },
+  values: { article_id: "id", note: { param: "note" } },
+});
+assertType<Equal<ResultOf<typeof copied>, number>>();
+assertType<Equal<ParamsOf<typeof copied>, { category: number; note: string }>>();
+const archived = catalog.mutation({
+  create: "documents",
+  from: "/articles",
+  onConflict: { on: ["id"], set: "nothing" },
+  values: { body: "title", id: { coalesce: ["category_id", { value: 0 }] }, version: "id" },
+});
+assertType<Equal<ResultOf<typeof archived>, number>>();
+assertType<Equal<ParamsOf<typeof archived>, Record<never, never>>>();
+const copiedBack = catalog.mutation({
+  create: "articles",
+  from: {
+    from: "accounts",
+    select: { key: "id", label: "name" },
+    where: { in: ["id", { param: "ids" }] },
+  },
+  select: { author: "author/name", title: "title" },
+  values: { account_id: "key", title: { concat: ["label", { param: "suffix" }] } },
+});
+assertType<Equal<ResultOf<typeof copiedBack>, { author: string; title: string }[]>>();
+assertType<Equal<ParamsOf<typeof copiedBack>, { ids: readonly number[]; suffix: string }>>();
+const copiedOwn = catalog.mutation({
+  create: "readings",
+  from: "/articles",
+  select: { id: "article_id", note: "note" },
+  values: { article_id: "id", note: "title" },
+});
+assertType<Equal<ResultOf<typeof copiedOwn>, { id: number; note: string }[]>>();
+
 // Rows created through `one` relations: first the rows the row refers to, then those that refer to it.
 const publishArticle = catalog.mutation({
   create: "articles",

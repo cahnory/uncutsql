@@ -8,14 +8,19 @@ import type {
   CreatingScope,
   Defined,
   FixesKey,
+  FromId,
+  FromNode,
+  FromScope,
   IsUnion,
   Join,
   KeysText,
+  MutationRoot,
   NonEmptyIfFails,
   NoRow,
   Operator,
   OrAbsent,
   OrderColumns,
+  ReadNode,
   Scope as ReadScope,
   RelatedScope,
   RowScope,
@@ -27,6 +32,7 @@ import type {
   Validate,
   ValidateBound,
   ValidateFields,
+  ValidateNode,
   ValidateOrderBy,
   Value,
 } from "./read.ts";
@@ -53,7 +59,7 @@ type ForeignKeys<R extends Relation> =
   LocalTexts<R["on"]> extends infer Texts extends readonly string[] ? Join<Texts, ", "> : never;
 
 /** A value written into a column: its type, its nullability; a param takes the column's type. */
-type ValidateWrite<X, S extends Scope, Name extends string, C extends Column> = X extends null
+type ValidateWrite<X, S extends ReadScope, Name extends string, C extends Column> = X extends null
   ? C["nullable"] extends true
     ? X
     : `✗ '${Name}' is NOT NULL`
@@ -495,6 +501,8 @@ type ValidateRow<
   Filled extends string,
   /** It is the only row written: `connect` has one row to give the key of. */
   One extends boolean = false,
+  /** A create with `from`: the row of its source, which the values read (see checkCreateFrom). */
+  Source extends ReadScope | null = null,
 > = {
   [K in keyof Row]: K extends StringKey<S["columns"]>
     ? IsRowForColumn<Row[K]> extends true
@@ -505,19 +513,25 @@ type ValidateRow<
           ? `✗ '${K}' is filled from the row of '${FillerOf<S, Row, K> & string}'`
           : S["columns"][K]["insert"] extends "forbidden"
             ? `✗ '${K}' is generated, it cannot be written`
-            : Unreached<PathsIn<Row[K]>, S, keyof Row | Filled | Fills<S, Row>> extends infer U
-              ? [U] extends [never]
-                ? ValidateWrite<Row[K], S, K, S["columns"][K]>
-                : U
-              : never
+            : Source extends ReadScope
+              ? ValidateWrite<Row[K], Source, K, S["columns"][K]>
+              : Unreached<PathsIn<Row[K]>, S, keyof Row | Filled | Fills<S, Row>> extends infer U
+                ? [U] extends [never]
+                  ? ValidateWrite<Row[K], S, K, S["columns"][K]>
+                  : U
+                : never
     : K extends StringKey<S["relations"]>
       ? S["relations"][K] extends infer R extends Relation
         ? IsRelationWrite<Row[K]> extends true
-          ? ValidateRelationWrite<S["db"], Row[K], K, R, S, "create", One>
+          ? Source extends ReadScope
+            ? NestedFrom
+            : ValidateRelationWrite<S["db"], Row[K], K, R, S, "create", One>
           : RelationRowsText<K, R>
         : never
       : IsNested<Row[K]> extends true
-        ? `✗ unknown relation '${K & string}' of '${S["table"] & string}'`
+        ? Source extends ReadScope
+          ? NestedFrom
+          : `✗ unknown relation '${K & string}' of '${S["table"] & string}'`
         : `✗ unknown column '${K & string}' of '${S["table"] & string}'`;
 } & {
   [K in Required<S, Row, Filled | Fills<S, Row>>]: `✗ '${K}' is NOT NULL without default`;
@@ -761,6 +775,52 @@ type ValidateValues<DB extends GraphSchema, V, TName extends string> = V extends
   ? ValidateChildren<V, CreatingScope<DB, TName, null, "">, never>
   : ValidateRow<V, CreatingScope<DB, TName, null, "">, never, true>;
 
+/** A create with `from` writes one row per row of its source (see checkCreateFrom in check.ts). */
+type ListFrom = "✗ a create with from writes one row per row of its source: values is one object";
+type NestedFrom =
+  "✗ a create with from writes no nested rows: each would need the key of each created row (write them in another mutation)";
+type ConflictFrom =
+  '✗ onConflict of a create with from is set: "nothing": a row of the source may meet the same key twice';
+
+/** `values` of a create with `from`: one object, read in the row of its source. */
+type ValidateFromValues<
+  DB extends GraphSchema,
+  V,
+  TName extends string,
+  F,
+> = V extends readonly unknown[]
+  ? ListFrom
+  : FromScope<DB, F> extends infer Source extends ReadScope
+    ? [Source] extends [never]
+      ? V
+      : ValidateRow<V, CreatingScope<DB, TName, null, "">, never, true, Source>
+    : V;
+
+/** `onConflict` of a create with `from`: `set: "nothing"` only (the `where` is not read then). */
+type ValidateFromConflict<DB extends GraphSchema, C, TName extends string> = {
+  [K in keyof C]: K extends "set"
+    ? C[K] extends "nothing"
+      ? C[K]
+      : ConflictFrom
+    : K extends "where"
+      ? C extends { set: "nothing" }
+        ? '✗ onConflict.where decides whether the existing row is updated: it needs a set, not "nothing"'
+        : C[K]
+      : ValidateConflict<DB, C, TName>[K];
+};
+
+/** `from` of a create: a path or a node, read at the root (see fromNode in check.ts). */
+type ValidateFrom<DB extends GraphSchema, F> =
+  FromNode<F> extends infer N extends ReadNode
+    ? ValidateNode<N, MutationRoot<DB>, "field", [], FromId> extends infer V
+      ? F extends string | { select: unknown }
+        ? V extends { from: infer W }
+          ? W
+          : never
+        : V
+      : never
+    : never;
+
 // One homomorphic mapping over the mutation's own keys (a mapping over other keys would make the
 // constraint of `mutation(...)` circular), plus the keys it must have.
 type ValidateVerb<
@@ -800,7 +860,8 @@ type ValidateVerb<
                 K,
                 Verb,
                 TName,
-                M extends { where: infer W } ? FixesKey<DB["tables"][TName]["keys"], W> : false
+                M extends { where: infer W } ? FixesKey<DB["tables"][TName]["keys"], W> : false,
+                M extends { from: infer F } ? F : never
               >
             >;
 };
@@ -833,28 +894,36 @@ type VerbKey<
   TName extends string,
   /** Its where fixes a key: `connect` has one row to give the key of. */
   One extends boolean,
+  /** The `from` of a create, or never. */
+  F = never,
 > = K extends "select"
   ? ValidateSelect<DB, V, TName, Verb extends "delete" ? "returning" : "read">
-  : [Verb, K] extends ["create", "values"]
-    ? ValidateValues<DB, V, TName>
-    : [Verb, K] extends ["create", "onConflict"]
-      ? ValidateConflict<DB, V, TName>
-      : [Verb, K] extends ["update", "set"]
-        ? WritesNothing<V> extends true
-          ? "✗ an update writes at least one column or relation"
-          : ValidateUpdateSet<
-              V,
-              RowScope<DB, TName, null, "setRead">,
-              RowScope<DB, TName, null, "set">,
-              One,
-              WritesRelations<V, Tables<DB>[TName]>,
-              true
-            >
-        : [Verb, K] extends ["update" | "delete", "onMissing"]
-          ? V extends "fail"
-            ? V
-            : '✗ onMissing is "fail"'
-          : `✗ ${Verb} takes ${Verb extends "create" ? "values, onConflict and select" : Verb extends "update" ? "set, where, orderBy, limit, select and onMissing" : "where, orderBy, limit, select and onMissing"}, not '${K & string}'`;
+  : [Verb, K] extends ["create", "from"]
+    ? ValidateFrom<DB, V>
+    : [Verb, K] extends ["create", "values"]
+      ? [F] extends [never]
+        ? ValidateValues<DB, V, TName>
+        : ValidateFromValues<DB, V, TName, F>
+      : [Verb, K] extends ["create", "onConflict"]
+        ? [F] extends [never]
+          ? ValidateConflict<DB, V, TName>
+          : ValidateFromConflict<DB, V, TName>
+        : [Verb, K] extends ["update", "set"]
+          ? WritesNothing<V> extends true
+            ? "✗ an update writes at least one column or relation"
+            : ValidateUpdateSet<
+                V,
+                RowScope<DB, TName, null, "setRead">,
+                RowScope<DB, TName, null, "set">,
+                One,
+                WritesRelations<V, Tables<DB>[TName]>,
+                true
+              >
+          : [Verb, K] extends ["update" | "delete", "onMissing"]
+            ? V extends "fail"
+              ? V
+              : '✗ onMissing is "fail"'
+            : `✗ ${Verb} takes ${Verb extends "create" ? "values, onConflict and select" : Verb extends "update" ? "set, where, orderBy, limit, select and onMissing" : "where, orderBy, limit, select and onMissing"}, not '${K & string}'`;
 
 type Mirror<DB extends GraphSchema, M> = M extends { create: infer TName extends string }
   ? TName extends TableNames<DB>
@@ -932,11 +1001,13 @@ export type MutationResult<DB extends GraphSchema, M> =
  * `{ count, values }` with the rows each operation wrote where the definition writes it (see
  * Counts in execute.ts).
  */
-type WriteCounts<M> = M extends { set: infer Set; update: string }
-  ? Counted<Set, "set">
-  : M extends { create: string; values: infer V }
-    ? Counted<RowsOf<V>, "values">
-    : number;
+type WriteCounts<M> = M extends { create: string; from: unknown }
+  ? number
+  : M extends { set: infer Set; update: string }
+    ? Counted<Set, "set">
+    : M extends { create: string; values: infer V }
+      ? Counted<RowsOf<V>, "values">
+      : number;
 
 type RowsOf<V> = V extends readonly (infer R)[] ? R : V;
 /** The keys of any member of a union (`keyof` of a union keeps the common ones only). */
@@ -967,7 +1038,7 @@ type Counted<Row, Via extends "set" | "values"> = [keyof RelationCounts<Row>] ex
 
 type ResultOfWrite<DB extends GraphSchema, M> = M extends { select: unknown }
   ? M extends { create: infer TName extends string }
-    ? M extends { values: readonly unknown[] }
+    ? M extends { from: unknown } | { values: readonly unknown[] }
       ? RowResult<DB, M, TName, "read">[]
       :
           | RowResult<DB, M, TName, "read">

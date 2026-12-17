@@ -275,6 +275,39 @@ To replace the links, write `delete` without `where` beside the `create`: `delet
 `connect` is refused through a link table: the foreign key it would write is in the key of the
 links, so it would take them from the row they belong to instead of adding new ones.
 
+## Create from rows
+
+A create with `from` writes one row for each row of its source, in one statement
+(`INSERT ... SELECT`). `from` is a path or a node, read as in a query; `values` is one object whose
+expressions read the source's fields (its columns, or the fields of its `select`):
+
+```ts
+db.mutation({
+  create: "readings",
+  from: { from: "articles", where: { eq: ["category_id", { param: "category" }] } },
+  values: { article_id: "id", note: { value: "to read" } },
+});
+```
+
+A value is checked against its column like any other: a field that may be NULL into a `NOT NULL`
+column is refused, `coalesce` or `required` fix it. `values` is not a list, and writes no nested
+rows (create them in another mutation). `onConflict` takes `set: "nothing"` only, so that a source
+with duplicates writes the first row of each key on every database:
+
+```ts
+db.mutation({
+  create: "documents",
+  from: "/articles",
+  onConflict: { on: ["id"], set: "nothing" },
+  values: { body: "title", id: "id", version: { value: 1 } },
+});
+```
+
+Without `select`, the result is the number of rows written. With one, it is a list of the rows
+written, **in no guaranteed order**; a `select` through relations reads the rows back by their key,
+so the table needs one. A table that reads itself (`create: "documents", from: "/documents"`)
+reads the rows as they were before the statement, so the rows it writes are not read again.
+
 ## Results and statements
 
 With a `select`, an update or a delete whose `where` fixes a key (`eq` on each of its columns) gives

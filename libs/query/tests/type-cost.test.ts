@@ -57,6 +57,17 @@ const definitions = {
     },
     select: { id: "id", slug: "slug" },
   });`,
+  // A create from the rows of a source, read back by their key.
+  createFrom: `db.mutation({
+    create: "posts",
+    from: {
+      from: "/comments",
+      select: { author: "user_id", text: "message" },
+      where: { gt: ["id", { param: "after" }] },
+    },
+    select: { author: "author/first_name", id: "id" },
+    values: { content: "text", user_id: "author" },
+  });`,
   derived: `db.query({
   byUser: {
     from: {
@@ -144,6 +155,8 @@ const definitions = {
 const budgets: Readonly<Record<keyof typeof definitions | "library", number>> = {
   aliases: 54_000,
   create: 4_800,
+  // 8,053 when added (QDS-04).
+  createFrom: 10_000,
   // 22,233 since derived rows keep keys and relations (QDS-03; 15,550 before).
   derived: 24_000,
   derivedRelations: 22_500,

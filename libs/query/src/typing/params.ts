@@ -8,6 +8,10 @@ import type {
   ConflictScope,
   CreatingScope,
   Defined,
+  FromId,
+  FromNode,
+  FromScope,
+  MutationRoot,
   NodeScope,
   OrderExprAt,
   Position,
@@ -246,9 +250,15 @@ type CollectAfter<A extends readonly unknown[], O, S extends Scope> = {
     : never;
 }[number];
 
-type CollectColumn<X, S extends Scope<GraphColumn>, K extends keyof S["columns"]> = Collect<
+/** A value written into the column `K` of `S`, read in `V` (the source's row in a create with from). */
+type CollectColumn<
   X,
-  S,
+  S extends Scope<GraphColumn>,
+  K extends keyof S["columns"],
+  V extends Scope = S,
+> = Collect<
+  X,
+  V,
   {
     nullable: S["columns"][K]["nullable"];
     scalar: ScalarOfColumn<S["columns"][K]["type"]>;
@@ -319,16 +329,34 @@ type CollectSet<Set, S extends Scope<GraphColumn>> = {
   [K in keyof Set]: K extends StringKey<S["columns"]> ? CollectColumn<Set[K], S, K> : never;
 }[keyof Set];
 
+/** The params of the values of a create with `from`, read in the row of its source. */
+type CollectFrom<DB extends GraphSchema, T extends string, D, F> =
+  FromScope<DB, F> extends infer V extends Scope
+    ? D extends { values: infer Row }
+      ? {
+          [K in keyof Row]: K extends StringKey<CreatingScope<DB, T, null, "">["columns"]>
+            ? CollectColumn<Row[K], CreatingScope<DB, T, null, "">, K, V>
+            : never;
+        }[keyof Row]
+      : never
+    : never;
+
 type CollectMutation<DB extends GraphSchema, M> =
   Defined<M> extends infer D
     ? D extends { create: infer T extends string }
       ?
-          | (D extends { values: infer V }
-              ? CollectRow<
-                  V extends readonly unknown[] ? V[number] : V,
-                  CreatingScope<DB, T, null, "">
-                >
-              : never)
+          | (D extends { from: infer F }
+              ?
+                  | (FromNode<F> extends infer N extends ReadNode
+                      ? CollectNode<N, MutationRoot<DB>, FromId>
+                      : never)
+                  | CollectFrom<DB, T, D, F>
+              : D extends { values: infer V }
+                ? CollectRow<
+                    V extends readonly unknown[] ? V[number] : V,
+                    CreatingScope<DB, T, null, "">
+                  >
+                : never)
           | Optional<
               M,
               "onConflict",

@@ -38,14 +38,14 @@ and are not part of this roadmap.
 
 ## Milestones
 
-| ID     | Owner | Depends on     | Deliverable                                     | Relative effort | Status         |
-| ------ | ----- | -------------- | ----------------------------------------------- | --------------- | -------------- |
-| QDS-01 | Docs  | —              | ADR 0063 accepted                               | Low             | ✅ Done        |
-| QDS-02 | query | QDS-01         | Derived sources in reads, the generalised scope | High            | ✅ Done        |
-| QDS-03 | query | QDS-02         | Keys and relations of derived rows              | Medium          | ✅ Done        |
-| QDS-04 | query | QDS-02         | `INSERT ... SELECT` at the root                 | Medium–high     | 🚧 In progress |
-| QDS-05 | query | QDS-04         | A create from rows under a relation             | Medium          | ⏳ Todo        |
-| QDS-06 | query | QDS-03, QDS-05 | Many-to-many writes, docs and release           | Low–medium      | ⏳ Todo        |
+| ID     | Owner | Depends on     | Deliverable                                     | Relative effort | Status  |
+| ------ | ----- | -------------- | ----------------------------------------------- | --------------- | ------- |
+| QDS-01 | Docs  | —              | ADR 0063 accepted                               | Low             | ✅ Done |
+| QDS-02 | query | QDS-01         | Derived sources in reads, the generalised scope | High            | ✅ Done |
+| QDS-03 | query | QDS-02         | Keys and relations of derived rows              | Medium          | ✅ Done |
+| QDS-04 | query | QDS-02         | `INSERT ... SELECT` at the root                 | Medium–high     | ✅ Done |
+| QDS-05 | query | QDS-04         | A create from rows under a relation             | Medium          | ⏳ Todo |
+| QDS-06 | query | QDS-03, QDS-05 | Many-to-many writes, docs and release           | Low–medium      | ⏳ Todo |
 
 ```mermaid
 flowchart TD
@@ -57,8 +57,7 @@ flowchart TD
     Q5 --> Q6
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class Q1,Q2,Q3 done
-    class Q4 active
+    class Q1,Q2,Q3,Q4 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in
@@ -155,15 +154,15 @@ alone.
 - [x] AST, normalisation and checker: `create` with `from` (a path or a node) and `values` reading
       the source's fields; values checked against their columns (nullability, integer, text);
       `onConflict` with `set: "nothing"` only; nested rows refused; messages for each.
-      Done: refusals run by `check.test.ts` from `pendingCatalogMutationCases`; a node `from` without
+      Done: refusals in `catalogMutationCases`; a node `from` without
       `select` reads its own rows, one with `select` is a derived source.
 - [x] Compiler and executor: one `INSERT ... SELECT`; without `select`, the count of rows written in
       the mutation's counts; a `select` of the written table's own columns as `RETURNING`; a
       `select` through relations read back by key, refused on a table without one.
-- [ ] Types: validation, result (a plain array) and params.
-- [ ] Docs in `libs/query/docs/writes.md`: the order of returned rows is not guaranteed; a table
+- [x] Types: validation, result (a plain array) and params. Done: `ValidateRow` takes the source's row as a value scope (see DEVELOPMENT.md); parity cases are in `catalogMutationCases`.
+- [x] Docs in `libs/query/docs/writes.md`: the order of returned rows is not guaranteed; a table
       that reads itself reads the rows as they were before the statement.
-- [ ] Tests: parity cases; result and param types; on both databases, a copy, an archive with
+- [x] Tests: parity cases; result and param types; on both databases, a copy, an archive with
       `onConflict` and duplicates in the source, a table that reads itself; a type-cost case.
 
 **Acceptance:** `pnpm verify` passes; the same mutation writes the same rows on SQLite and

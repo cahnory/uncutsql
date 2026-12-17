@@ -180,7 +180,25 @@ export type QueryScope<DB extends GraphSchema, Q> = NoRow & {
 
 export type RootOf<S extends Scope> = S["root"] extends infer R extends Scope ? R : S;
 
-type MutationRoot<DB extends GraphSchema> = QueryScope<DB, null>;
+export type MutationRoot<DB extends GraphSchema> = QueryScope<DB, null>;
+
+/** The id of the source of a create with `from` (see FROM_ID in check.ts). */
+export type FromId = "/~from";
+
+/** The node a create with `from` reads: a path or a derived source is the `from` of a bare node. */
+export type FromNode<F> = F extends string | { select: unknown } ? { from: F } : F;
+
+/** The row of the source of a create with `from`, which its values read (see fromScope). */
+export type FromScope<DB extends GraphSchema, F> =
+  FromNode<F> extends infer N extends ReadNode
+    ? NodeScope<N, MutationRoot<DB>, FromId> extends Rows<
+        infer Inner extends Scope,
+        boolean,
+        boolean
+      >
+      ? Omit<Inner, "write"> & { write: "values" }
+      : never
+    : never;
 
 /**
  * The rows of the relation `K` of the rows of `S`, updated or deleted through it (see relatedScope
@@ -1399,7 +1417,7 @@ type ValidateSource<
   ? ValidateNode<X, S, "field", T, Id, true>
   : "✗ a source needs a select: its fields are the columns read from it";
 
-type ValidateNode<
+export type ValidateNode<
   X extends ReadNode,
   S extends Scope,
   E extends Expectation,

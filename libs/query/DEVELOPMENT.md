@@ -317,6 +317,13 @@ Decisions that keep the types fast and correct:
   not a nested instantiation. The `derived` case (Decision 1's aggregate of aggregates and a
   correlated source) costs 15,550 instantiations. With derived sources typed: library 40,667,
   aliases 43,196, create 4,166, feed 12,390, grouped 7,027, nested 52,568, update 5,470.
+- **A create with `from` in the types.** `ValidateRow` takes the source's row as a `Source` scope:
+  the values are checked against the written table's columns but read in that scope
+  (`FromScope`: the source node resolved at the root with `write: "values"`), its nested rows give
+  one message. `from` is checked by `ValidateNode` on the bare node the checker builds
+  (`FromNode`); the params walk queues it as a node, and the values are read in `FromScope`
+  (`CollectFrom`). No new walk. Instantiations before → after: library 41,513 → 41,922, create
+  4,166 → 4,195, update 5,470 → 5,483, the other cases unchanged (±1); `createFrom` costs 8,053.
 - **`ParamsOf` collects the params of every node's `orderBy`** (since QDS-02, f4267c75): before,
   a param in a sort key (`{ asc: { add: ["likes", { param: "shift" }] } }`) was missing from the
   published `ParamsOf`, though the run needs it. A fix users see: the QDS-06 changeset names it.
