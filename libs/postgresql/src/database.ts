@@ -2181,6 +2181,7 @@ const replayWalk = (
       // A procedure is no function in an expression: calls do not see it.
       if (
         (statement._tag === "CreateFunction" && statement.kind !== "procedure") ||
+        statement._tag === "CreateAggregate" ||
         statement._tag === "DeclareExternalFunction"
       ) {
         const key = callName(
@@ -8812,7 +8813,10 @@ const replayWalk = (
         continue;
       }
       // Where PostgreSQL refuses an aggregate or a window call (ADR 0057 Decision 2).
-      const misplaced = callPlacementProblem(statement);
+      const misplaced = callPlacementProblem(
+        statement,
+        [...functions.values()].filter(isAggregate),
+      );
       if (misplaced !== undefined) {
         report(statementIdentity(statement), "IncompatibleChange", misplaced);
         locate(before, position);

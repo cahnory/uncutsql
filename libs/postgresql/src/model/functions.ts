@@ -54,10 +54,14 @@ export const isAggregate = (fn: DatabaseFunction): boolean => fn.definition["kin
 
 /**
  * The entries that a call in an expression can reach as a function: PostgreSQL resolves functions
- * only there. Aggregates are left out until PGO-07-2 types their calls.
+ * only there. Aggregates are left out unless `aggregates` is set: only the typing of calls takes
+ * them (PGO-07-2), not support-function lookups, `ALTER FUNCTION` or codegen.
  */
-export const callableFunctions = (functions: Iterable<DatabaseFunction>): DatabaseFunction[] =>
-  [...functions].filter((fn) => !isProcedure(fn) && !isAggregate(fn));
+export const callableFunctions = (
+  functions: Iterable<DatabaseFunction>,
+  aggregates = false,
+): DatabaseFunction[] =>
+  [...functions].filter((fn) => !isProcedure(fn) && (aggregates || !isAggregate(fn)));
 
 /**
  * The routine kind `CREATE OR REPLACE` cannot change (PostgreSQL `prokind`): a window function

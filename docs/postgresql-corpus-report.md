@@ -35,7 +35,7 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 
 | Rank | Form                              | Schemas | Occurrences |
 | ---- | --------------------------------- | ------- | ----------- |
-| 1    | `model: NotModelledYet`           | 5       | 7           |
+| 1    | `model: NotModelledYet`           | 5       | 5           |
 | 2    | `model: UndeclaredType`           | 2       | 14          |
 | 3    | `model: AlterTableTargetNotTable` | 1       | 21          |
 | 4    | `CREATE POLICY`                   | 1       | 12          |
@@ -51,7 +51,7 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 
 | Rank | Form                              | Schemas | Occurrences |
 | ---- | --------------------------------- | ------- | ----------- |
-| 1    | `model: NotModelledYet`           | 5       | 7           |
+| 1    | `model: NotModelledYet`           | 5       | 5           |
 | 2    | `DO`                              | 4       | 115         |
 | 3    | `model: UndeclaredType`           | 4       | 31          |
 | 4    | `DROP TRIGGER`                    | 2       | 3           |

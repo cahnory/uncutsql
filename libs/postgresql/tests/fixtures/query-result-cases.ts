@@ -33,7 +33,15 @@ CREATE FUNCTION two() RETURNS integer LANGUAGE sql AS 'SELECT 2';
 CREATE FUNCTION wide(integer) RETURNS numeric(10, 2) LANGUAGE sql AS 'SELECT 1.5';
 CREATE FUNCTION rows() RETURNS SETOF integer LANGUAGE sql AS 'SELECT 1';
 CREATE FUNCTION named(a integer, b integer DEFAULT 1) RETURNS bigint LANGUAGE sql AS 'SELECT 1';
-CREATE FUNCTION vsum(VARIADIC v integer[]) RETURNS integer LANGUAGE sql AS 'SELECT 1';`;
+CREATE FUNCTION vsum(VARIADIC v integer[]) RETURNS integer LANGUAGE sql AS 'SELECT 1';
+CREATE FUNCTION dtext(integer) RETURNS text LANGUAGE sql AS 'SELECT $1::text';
+CREATE AGGREGATE dsum(integer) (SFUNC = int4pl, STYPE = integer);
+CREATE AGGREGATE dstar(*) (SFUNC = int8inc, STYPE = bigint, INITCOND = '0');
+CREATE AGGREGATE dfinal(integer) (SFUNC = int4pl, STYPE = integer, FINALFUNC = dtext);
+CREATE FUNCTION dappend(anyarray, anyelement) RETURNS anyarray LANGUAGE sql AS 'SELECT $1 || $2';
+CREATE AGGREGATE dlarger(anyelement) (SFUNC = dappend, STYPE = anyarray, INITCOND = '{}');
+CREATE AGGREGATE dmode(ORDER BY anyelement) (SFUNC = ordered_set_transition, STYPE = internal, FINALFUNC = mode_final, FINALFUNC_EXTRA);
+CREATE AGGREGATE drank(VARIADIC "any" ORDER BY VARIADIC "any") (SFUNC = ordered_set_transition_multi, STYPE = internal, FINALFUNC = rank_final, FINALFUNC_EXTRA, HYPOTHETICAL);`;
 
 /** `name:type` of each result column, `type` as `format_type` writes it, or `untyped`. */
 export interface QueryResultCase {
@@ -46,6 +54,24 @@ const group = (rule: string, entries: readonly (readonly [string, ...string[]])[
   entries.map(([sql, ...expected]): QueryResultCase => ({ expected, rule, sql }));
 
 export const queryResultCases: readonly QueryResultCase[] = [
+  ...group("calls of declared aggregates", [
+    [
+      "SELECT dsum(i) AS a, dstar(*) AS b, dfinal(i) AS c, dsum(DISTINCT i) AS d, dsum(i) FILTER (WHERE i > 0) AS e FROM s",
+      "a:integer",
+      "b:bigint",
+      "c:text",
+      "d:integer",
+      "e:integer",
+    ],
+    [
+      "SELECT dlarger(t) AS a, dlarger(i ORDER BY i) AS b, dmode() WITHIN GROUP (ORDER BY i) AS c, drank(1) WITHIN GROUP (ORDER BY i) AS d FROM s",
+      "a:text[]",
+      "b:integer[]",
+      "c:integer",
+      "d:bigint",
+    ],
+    ["SELECT dsum(i) OVER (ORDER BY i) AS e FROM s", "e:integer"],
+  ]),
   ...group("aggregate and window calls", [
     [
       "SELECT sum(i), count(*) FILTER (WHERE i > 0) AS c, array_agg(DISTINCT i ORDER BY i) AS arr, string_agg(t, ',' ORDER BY t) AS sa FROM s",

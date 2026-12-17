@@ -45,6 +45,7 @@ import {
   catalogOutputs,
   commonType,
   functionResult,
+  isPolymorphicType,
   literal,
   nullifResult,
   operatorResult,
@@ -299,7 +300,9 @@ const declaredResult = (fn: DatabaseFunction, domains?: readonly DatabaseDomain[
   const known = isUserDataType(typed)
     ? true
     : typed.schema === undefined
-      ? (typeNames as readonly string[]).includes(typed.name)
+      ? (typeNames as readonly string[]).includes(typed.name) ||
+        // The result of a declared aggregate is polymorphic as PostgreSQL resolves it (PGO-07-2).
+        (isAggregate(fn) && isPolymorphicType(typed.name))
       : extensionType(typed.name) !== undefined;
   // A result `character` is a bare `bpchar`, which a model type cannot write.
   return known && typed.name !== "character" ? bare(typed) : undefined;
@@ -367,7 +370,7 @@ const resultRules = (
   };
   const functions = [
     ...(structure.externals?.functions ?? []),
-    ...(structure.functions ?? []).filter((fn) => !isAggregate(fn)),
+    ...(structure.functions ?? []),
     ...rangeConstructors(structure.types ?? []),
   ];
   const declaredExtensions = new Map(
@@ -406,7 +409,12 @@ const resultRules = (
     env: Environment,
   ): Typed => {
     const { name, schema } = call;
-    if (call.arguments === "*" && name !== "count") {
+    // `f(*)` is a call of `count` or of a declared aggregate declared with `(*)`.
+    if (
+      call.arguments === "*" &&
+      name !== "count" &&
+      !functions.some((fn) => isAggregate(fn) && fn.name === name)
+    ) {
       return undefined;
     }
     // The aggregated arguments of an ordered-set aggregate follow its direct ones.

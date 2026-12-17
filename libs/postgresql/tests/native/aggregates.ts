@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 
 import type pg from "pg";
 
+import { refusals as replayRefusals } from "./aggregate-window-calls.ts";
 import type { Native } from "./expand-contract.ts";
 import { failure } from "./function-options.ts";
 import type { NativeServer } from "./server.ts";
@@ -318,6 +319,54 @@ export const aggregateTests = (native: Native, server: NativeServer): void => {
         await failure(client, "CREATE AGGREGATE e(int) (SFUNC = t, STYPE = text, INITCOND = '')"),
         undefined,
       );
+    });
+  });
+
+  native("calls of declared aggregates are refused as PostgreSQL refuses them", async () => {
+    const setup = `CREATE TABLE t (i integer, j integer);
+      CREATE FUNCTION add3(integer, integer, integer) RETURNS integer LANGUAGE sql AS 'SELECT $1 + $2 + $3';
+      CREATE AGGREGATE two(integer, integer) (SFUNC = add3, STYPE = integer);
+      CREATE AGGREGATE plain(integer) (SFUNC = int4pl, STYPE = integer);
+      CREATE AGGREGATE omode(ORDER BY anyelement) (SFUNC = ordered_set_transition, STYPE = internal, FINALFUNC = mode_final, FINALFUNC_EXTRA);`;
+    const calls: readonly (readonly [string, string])[] = [
+      ["SELECT i FROM t WHERE plain(i) > 0", "aggregate functions are not allowed in WHERE"],
+      ["SELECT plain(plain(i)) FROM t", "aggregate function calls cannot be nested"],
+      [
+        "SELECT two(i) WITHIN GROUP (ORDER BY j) FROM t",
+        "two is not an ordered-set aggregate, so it cannot have WITHIN GROUP",
+      ],
+      [
+        "CREATE VIEW v AS SELECT plain(i) WITHIN GROUP (ORDER BY j) FROM t",
+        "function plain(integer, integer) does not exist",
+      ],
+      ["SELECT omode(i) FROM t", "WITHIN GROUP is required for ordered-set aggregate omode"],
+      [
+        "SELECT omode() WITHIN GROUP (ORDER BY i DESC) FILTER (WHERE i > 0) OVER () FROM t",
+        "OVER is not supported for ordered-set aggregate omode",
+      ],
+      [
+        "SELECT plain(DISTINCT i) OVER () FROM t",
+        "DISTINCT is not implemented for window functions",
+      ],
+    ];
+    await server.withDatabase(async (client) => {
+      await client.query(setup);
+      const wrong: string[] = [];
+      for (const [sql, message] of calls) {
+        const error = await client.query(sql).then(
+          () => ({ code: "", message: "accepted" }),
+          (found: { code: string; message: string }) => found,
+        );
+        const ours = replayRefusals(`${setup} ${sql};`);
+        // An unresolved call is `UndeclaredFunction` (42883) with the model's own message.
+        const same =
+          ours.includes(message) ||
+          (error.code === "42883" && ours.startsWith("UndeclaredFunction"));
+        if (error.message !== message || !same) {
+          wrong.push(`${sql} | engine ${error.code}: ${error.message} | replay: ${ours}`);
+        }
+      }
+      assert.deepEqual(wrong, []);
     });
   });
 };

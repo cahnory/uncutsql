@@ -1,6 +1,6 @@
 import { Result } from "effect";
 
-import { functionKey, NotModelledYet } from "@uncutsql/core";
+import { functionKey } from "@uncutsql/core";
 import type {
   DatabaseFunction,
   DatabaseSchema,
@@ -151,8 +151,9 @@ const inputsOf = (
 
 /** Whether a call with `count` arguments (`"*"` for `f(*)`) is accepted by `fn`'s arity. */
 const accepts = (fn: DatabaseFunction, count: number | undefined): boolean => {
+  // `f(*)` is a call of an aggregate without arguments.
   if (count === undefined) {
-    return false;
+    return isAggregate(fn) && accepts(fn, 0);
   }
   const { defaults, total, variadic } = inputsOf(fn);
   // PostgreSQL 18 (`FuncnameGetCandidates`): a variadic function takes at least as many arguments
@@ -160,8 +161,12 @@ const accepts = (fn: DatabaseFunction, count: number | undefined): boolean => {
   return variadic ? total - defaults <= count : total - defaults <= count && count <= total;
 };
 
+/** The arguments a call resolves with: the sorted ones of `WITHIN GROUP` follow its own. */
 const argumentCount = (call: Record_): number | undefined =>
-  Array.isArray(call["arguments"]) ? call["arguments"].length : undefined;
+  Array.isArray(call["arguments"])
+    ? call["arguments"].length +
+      (Array.isArray(call["withinGroup"]) ? call["withinGroup"].length : 0)
+    : undefined;
 
 const typeLabel = (type: unknown): string =>
   isRecord(type) && typeof type["name"] === "string"
@@ -199,12 +204,12 @@ const candidates = (
   schema: string,
   name: string,
   count: number | undefined,
-  procedures = false,
+  kind: "call" | "function" | "procedure" = "function",
 ): readonly DatabaseFunction[] =>
   [...functions].filter(
     (fn) =>
-      !isAggregate(fn) &&
-      isProcedure(fn) === procedures &&
+      (kind === "call" ? isAggregate(fn) || !isProcedure(fn) : !isAggregate(fn)) &&
+      (kind === "call" || isProcedure(fn) === (kind === "procedure")) &&
       fn.identity.schema === schema &&
       fn.name === name &&
       accepts(fn, count),
@@ -232,7 +237,7 @@ export const functionResultColumns =
 
 /** A function a call may resolve to, declared or provided by an extension. */
 interface Candidate {
-  /** Only extensions provide aggregates: `CREATE AGGREGATE` is outside the subset. */
+  /** Declared by `CREATE AGGREGATE`, or provided by an extension. */
   readonly aggregate?: boolean;
   readonly immutable: boolean;
   readonly label: string;
@@ -241,6 +246,7 @@ interface Candidate {
 }
 
 const declaredCandidate = (fn: DatabaseFunction): Candidate => ({
+  aggregate: isAggregate(fn),
   immutable: isImmutable(fn),
   label: label(fn),
   setReturning: returnsSet(fn),
@@ -423,27 +429,16 @@ export const resolveCalls = <T>(
     }
     const schema = written ?? defaultNamespace;
     const routines = [...scope.earlier()];
-    const earlier = callableFunctions(routines);
+    const earlier = callableFunctions(routines, true);
     const provided = extensionOverloads(schema, name, scope.extensions);
-    const declared = candidates(earlier, schema, name, count);
+    const declared = candidates(earlier, schema, name, count, "call");
     const accepted = provided.filter((fn) => acceptsExtensionCall(fn, count));
     declared.forEach((fn) => scope.used?.(fn));
     useExtensions(schema, name, accepted, scope.extensions);
     const found = [...declared.map(declaredCandidate), ...accepted.map(extensionCandidate(schema))];
     if (found.length === 0) {
-      // Until PGO-07-2 types them, a call of a declared aggregate is not modelled.
-      const aggregate = routines.find(
-        (fn) => isAggregate(fn) && fn.identity.schema === schema && fn.name === name,
-      );
-      if (aggregate !== undefined) {
-        problems.push({
-          code: NotModelledYet,
-          message: `Call to ${text} in ${place}: calls of declared aggregates are not supported yet (${label(aggregate)})`,
-        });
-        return call;
-      }
       // PostgreSQL 18.7 finds the procedure and refuses it: 42809 `p(integer) is a procedure`.
-      const procedure = candidates(routines, schema, name, count, true)[0];
+      const procedure = candidates(routines, schema, name, count, "procedure")[0];
       if (procedure !== undefined) {
         problems.push({
           code: "WrongObjectKind",
@@ -699,6 +694,7 @@ export const calledFunctionKeys = (
       call["schema"],
       call["name"] as string,
       argumentCount(call),
+      "call",
     )) {
       keys.add(functionKey(fn));
     }
@@ -858,4 +854,4 @@ export const callReaches = (
 ): readonly DatabaseFunction[] =>
   typeof call["schema"] !== "string" || call["schema"] === "pg_catalog"
     ? []
-    : candidates(functions, call["schema"], call["name"] as string, argumentCount(call));
+    : candidates(functions, call["schema"], call["name"] as string, argumentCount(call), "call");

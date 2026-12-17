@@ -9,7 +9,13 @@ import { Effect, Result } from "effect";
 import { document } from "@uncutsql/codec";
 import type { DatabaseFunction, DatabaseSchema } from "@uncutsql/core";
 
-import { fromDatabaseSchema, lowerMigration, schema, toDatabaseSchema } from "../src/index.ts";
+import {
+  fromDatabaseSchema,
+  functionDependents,
+  lowerMigration,
+  schema,
+  toDatabaseSchema,
+} from "../src/index.ts";
 import { trivia } from "../src/tokens.ts";
 import { modelOf, upMigration } from "./workflow.ts";
 
@@ -376,23 +382,68 @@ test("aggregates share the name space of functions and procedures", () => {
   );
 });
 
-test("a call of a declared aggregate is not modelled yet", () => {
-  const aggregate = "CREATE AGGREGATE agg(integer) (SFUNC = int4pl, STYPE = integer)";
+test("calls of declared aggregates resolve and are placed as built-in ones", () => {
+  const base = `CREATE TABLE t (a integer, b integer);
+    CREATE AGGREGATE agg(integer) (SFUNC = int4pl, STYPE = integer);
+    CREATE AGGREGATE omode(ORDER BY anyelement) (SFUNC = ordered_set_transition, STYPE = internal, FINALFUNC = mode_final, FINALFUNC_EXTRA);`;
+  // Every form resolves.
   for (const use of [
-    "CREATE VIEW v AS SELECT agg(a) AS s FROM t",
-    "CREATE TABLE u (b integer DEFAULT agg(1))",
+    "CREATE VIEW v AS SELECT agg(a) AS s, agg(DISTINCT a) AS d, agg(a ORDER BY a) AS o, agg(a) FILTER (WHERE a > 0) AS f FROM t",
+    "CREATE VIEW v AS SELECT agg(a) OVER (ORDER BY b) AS w FROM t",
+    "CREATE VIEW v AS SELECT omode() WITHIN GROUP (ORDER BY a) AS m FROM t",
+    "CREATE VIEW v AS SELECT b, public.agg(a) AS s FROM t GROUP BY b",
   ]) {
-    const found = refusal(`CREATE TABLE t (a integer); ${aggregate}; ${use}`);
-    assert.equal(found.code, "NotModelledYet", use);
-    assert.match(found.message, /calls of declared aggregates are not supported yet/, use);
+    assert.equal(outcome(`${base} ${use}`)._tag, "Success", use);
   }
-  // A declared function of the same name in another signature is still callable.
+  // The placement rules are the built-in ones.
+  for (const [use, message] of [
+    ["SELECT a FROM t WHERE agg(a) > 0", "aggregate functions are not allowed in WHERE"],
+    ["SELECT agg(agg(a)) FROM t", "aggregate function calls cannot be nested"],
+    ["SELECT omode(a) FROM t", "WITHIN GROUP is required for ordered-set aggregate omode"],
+    [
+      "CREATE TABLE u (c integer DEFAULT agg(1))",
+      "aggregate functions are not allowed in DEFAULT expressions",
+    ],
+  ] as const) {
+    const found = refusal(`${base} ${use}`);
+    assert.equal(found.code, "IncompatibleChange", use);
+    assert.equal(found.message, message, use);
+  }
+  // A call that no overload takes is unresolved.
+  assert.equal(
+    refusal(`${base} CREATE VIEW v AS SELECT agg(a, b) FROM t`).code,
+    "UndeclaredFunction",
+  );
+  assert.equal(refusal(`${base} CREATE VIEW v AS SELECT agg(*) FROM t`).code, "UndeclaredFunction");
   assert.equal(
     outcome(
-      `CREATE TABLE t (a integer); ${aggregate}; CREATE FUNCTION agg(text) RETURNS text LANGUAGE sql AS 'SELECT $1'; SELECT agg('x') FROM t`,
+      `${base} CREATE AGGREGATE star(*) (SFUNC = int8inc, STYPE = bigint, INITCOND = '0'); CREATE VIEW v AS SELECT star(*) FROM t`,
     )._tag,
     "Success",
   );
+  // A trigger WHEN calls no aggregate.
+  const trigger = refusal(
+    `${base} CREATE FUNCTION tf() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END'; CREATE TRIGGER g BEFORE INSERT ON t FOR EACH ROW WHEN (agg(NEW.a) > 0) EXECUTE FUNCTION tf()`,
+  );
+  assert.match(trigger.message, /aggregate functions are not allowed/);
+  // A declared function of the same name in another signature is still callable.
+  assert.equal(
+    outcome(
+      `${base} CREATE FUNCTION agg(text) RETURNS text LANGUAGE sql AS 'SELECT $1'; SELECT agg('x') FROM t`,
+    )._tag,
+    "Success",
+  );
+});
+
+test("a view that calls a declared aggregate depends on it", () => {
+  const model = convert(`CREATE TABLE t (a integer);
+    CREATE AGGREGATE agg(integer) (SFUNC = int4pl, STYPE = integer);
+    CREATE AGGREGATE omode(ORDER BY anyelement) (SFUNC = ordered_set_transition, STYPE = internal, FINALFUNC = mode_final, FINALFUNC_EXTRA);
+    CREATE VIEW v AS SELECT agg(a) AS s, omode() WITHIN GROUP (ORDER BY a) AS m FROM t`);
+  const keys = [...functionDependents(model)]
+    .filter(([, dependents]) => dependents.some((item) => item.kind === "view"))
+    .map(([key]) => key);
+  assert.equal(keys.length, 2, keys.join(", "));
 });
 
 test("generate refuses an aggregate with UnsupportedFunction", () => {
