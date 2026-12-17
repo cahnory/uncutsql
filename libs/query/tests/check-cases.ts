@@ -1699,6 +1699,53 @@ export const catalogMutationCases: readonly (readonly [
     {
       create: "readings",
       from: "/articles",
+      values: { article_id: [{ tag_id: 1 }], note: "title" },
+    },
+    [
+      [
+        "values.article_id",
+        "✗ a create with from writes no nested rows: each would need the key of each created row (write them in another mutation)",
+      ],
+    ],
+  ],
+  [
+    {
+      create: "articles",
+      from: "/accounts",
+      values: { account_id: "id", article_tags: [{ tag_id: 1 }], title: "name" },
+    },
+    [
+      [
+        "values.article_tags",
+        "✗ a create with from writes no nested rows: each would need the key of each created row (write them in another mutation)",
+      ],
+    ],
+  ],
+  [
+    {
+      create: "readings",
+      from: { from: "articles", onMissing: "fail", where: { eq: ["id", 1] } },
+      values: { article_id: "id", note: { value: "n" } },
+    },
+    [
+      [
+        "from.onMissing",
+        "✗ onMissing takes a node selected at the query's root, not the source of a create",
+      ],
+    ],
+  ],
+  [
+    {
+      create: "readings",
+      from: { from: "articles", lock: "update", where: { eq: ["id", 1] } },
+      values: { article_id: "id", note: { value: "n" } },
+    },
+    [["from.lock", "✗ a create with from locks no row: lock the rows in a query first"]],
+  ],
+  [
+    {
+      create: "readings",
+      from: "/articles",
       values: { article_id: "category_id", note: { value: "n" } },
     },
     [

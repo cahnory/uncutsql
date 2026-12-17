@@ -523,7 +523,9 @@ type ValidateRow<
 > = {
   [K in keyof Row]: K extends StringKey<S["columns"]>
     ? IsRowForColumn<Row[K]> extends true
-      ? `✗ '${K}' is a column: it takes one value, not ${Row[K] extends readonly unknown[] ? "a list" : "a row"}`
+      ? Source extends ReadScope
+        ? NestedFrom
+        : `✗ '${K}' is a column: it takes one value, not ${Row[K] extends readonly unknown[] ? "a list" : "a row"}`
       : K extends Filled
         ? `✗ '${K}' is filled from the parent row`
         : K extends Fills<S, Row>
@@ -539,11 +541,13 @@ type ValidateRow<
                 : never
     : K extends StringKey<S["relations"]>
       ? S["relations"][K] extends infer R extends Relation
-        ? IsRelationWrite<Row[K]> extends true
-          ? Source extends ReadScope
+        ? Source extends ReadScope
+          ? IsNested<Row[K]> extends true
             ? NestedFrom
-            : ValidateRelationWrite<S["db"], Row[K], K, R, S, "create", One>
-          : RelationRowsText<K, R>
+            : RelationRowsText<K, R>
+          : IsRelationWrite<Row[K]> extends true
+            ? ValidateRelationWrite<S["db"], Row[K], K, R, S, "create", One>
+            : RelationRowsText<K, R>
         : never
       : IsNested<Row[K]> extends true
         ? Source extends ReadScope
@@ -798,6 +802,10 @@ type NestedFrom =
   "✗ a create with from writes no nested rows: each would need the key of each created row (write them in another mutation)";
 type ConflictFrom =
   '✗ onConflict of a create with from is set: "nothing": a row of the source may meet the same key twice';
+/** A node without select as `from` is a source: it writes no row missing from it, and locks none. */
+type FromOnMissing =
+  "✗ onMissing takes a node selected at the query's root, not the source of a create";
+type FromLock = "✗ a create with from locks no row: lock the rows in a query first";
 
 /** `values` of a create with `from`: one object, read in the row of its source. */
 type ValidateFromValues<
@@ -845,7 +853,13 @@ type ValidateFrom<F, Parent extends ReadScope> =
         ? V extends { from: infer W }
           ? W
           : never
-        : V
+        : {
+            [K in keyof V]: K extends "onMissing"
+              ? FromOnMissing
+              : K extends "lock"
+                ? FromLock
+                : V[K];
+          }
       : never
     : never;
 

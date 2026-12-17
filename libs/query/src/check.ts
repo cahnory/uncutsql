@@ -2030,7 +2030,19 @@ export class Checker {
   /** A create with `from`: one row written for each row of the source (`INSERT ... SELECT`). */
   private checkCreateFrom(mutation: Create, from: string | NodeExpr, table: GraphTable) {
     const { at, node } = this.fromNode(from);
-    this.validateNode(node, this.mutationRoot(), "field", [], at, FROM_ID);
+    if (typeof from !== "string" && from.select === null) {
+      // A source without select writes no row missing from it and locks none: those keys are refused here.
+      const { lock, onMissing, ...checked } = from;
+      this.validateNode(checked, this.mutationRoot(), "field", [], at, FROM_ID);
+      if (onMissing !== undefined) {
+        this.issue([...at, "onMissing"], FROM_ONMISSING);
+      }
+      if (lock !== undefined) {
+        this.issue([...at, "lock"], FROM_LOCK);
+      }
+    } else {
+      this.validateNode(node, this.mutationRoot(), "field", [], at, FROM_ID);
+    }
     const scope = this.fromScope(from);
     const row = mutation.values;
     if (Array.isArray(row)) {
@@ -2715,6 +2727,13 @@ const CONFLICT_FROM =
 /** The rows created through the created rows' relations would need the key of each. */
 const NESTED_FROM =
   "a create with from writes no nested rows: each would need the key of each created row (write them in another mutation)";
+
+/** A node without select as `from` is a source, not the query's root: a source with no row writes none. */
+const FROM_ONMISSING =
+  "onMissing takes a node selected at the query's root, not the source of a create";
+
+/** Only a node selected as a field locks rows: a source of a create reads none. */
+const FROM_LOCK = "a create with from locks no row: lock the rows in a query first";
 
 /** A number that may not be whole (avg, a real or a decimal) written into an integer column. */
 const notWhole = (name: string) =>

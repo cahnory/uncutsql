@@ -147,7 +147,7 @@ alone.
 - [x] Compiler and executor: one `INSERT ... SELECT`; without `select`, the count of rows written in
       the mutation's counts; a `select` of the written table's own columns as `RETURNING`; a
       `select` through relations read back by key, refused on a table without one.
-- [x] Types: validation, result (a plain array) and params. Done: `ValidateRow` takes the source's row as a value scope (see DEVELOPMENT.md); parity cases are in `catalogMutationCases`.
+- [x] Types: validation, result (a plain array) and params. Done: `ValidateRow` takes the source's row as a value scope (see DEVELOPMENT.md); parity cases are in `catalogMutationCases`. QDS-04-3 (review fixes): every nested value under `from` gives `NestedFrom` in both; a node `from` refuses `onMissing` and `lock` in both.
 - [x] Docs in `libs/query/docs/writes.md`: the order of returned rows is not guaranteed; a table
       that reads itself reads the rows as they were before the statement.
 - [x] Tests: parity cases; result and param types; on both databases, a copy, an archive with

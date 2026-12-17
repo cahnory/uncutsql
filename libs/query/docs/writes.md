@@ -291,7 +291,8 @@ db.mutation({
 
 A value is checked against its column like any other: a field that may be NULL into a `NOT NULL`
 column is refused, `coalesce` or `required` fix it. `values` is not a list, and writes no nested
-rows (create them in another mutation). `onConflict` takes `set: "nothing"` only, so that a source
+rows (create them in another mutation). `from` takes no `onMissing` (a source with no row writes
+none) and no `lock`. `onConflict` takes `set: "nothing"` only, so that a source
 with duplicates writes the first row of each key on every database:
 
 ```ts
