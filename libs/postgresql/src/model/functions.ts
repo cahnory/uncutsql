@@ -688,7 +688,8 @@ export const functionModel = (statement: CreateFunction, bodyType?: Properties):
               code: "InvalidFunctionBody",
               message: "the link symbol is not a valid string constant",
             });
-          } else {
+          } else if (link !== identity.name) {
+            // A link equal to the function name is PostgreSQL's default (the one-string form).
             definition["linkSymbol"] = link;
           }
         }

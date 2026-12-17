@@ -59,6 +59,14 @@ test("the C form keeps both strings, other languages are recorded as written", (
     undefined,
   );
   assert.equal(
+    definition("CREATE FUNCTION f() RETURNS int LANGUAGE c AS 'x', 'f'")["linkSymbol"],
+    undefined,
+  );
+  assert.equal(
+    definition("CREATE FUNCTION f() RETURNS int LANGUAGE c AS 'x', 'g'")["linkSymbol"],
+    "g",
+  );
+  assert.equal(
     definition("CREATE FUNCTION f() RETURNS int LANGUAGE plpython3u AS 'x'")["language"],
     "plpython3u",
   );

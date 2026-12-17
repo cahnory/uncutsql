@@ -218,6 +218,7 @@ Decided 2026-12-16 (planner): owner words leave `postgresql:owner` absent (ADR 0
 
 - [x] Driver: `inspect` and `extract` read procedures, window functions, `LEAKPROOF`, `SUPPORT`, every `SET`, the languages `internal` and `c`, `VARIADIC`, `internal` and other pseudo-type signatures and SQL-standard bodies; the fingerprint covers them and the owner; the allowlist accepts `CREATE PROCEDURE`, `ALTER FUNCTION | PROCEDURE | ROUTINE` and `DROP PROCEDURE | ROUTINE`, keeps `BEGIN ATOMIC` bodies whole, and still refuses `CALL`, `DO` and `EXECUTE`.
       Done 2026-12-17 (PGO-06-8): 11 fixtures left `migrations-driver-pending`; report: the five sections 100% parsed, `CREATE FUNCTION` 96.3%, `CREATE PROCEDURE` 90.0%, `ALTER FUNCTION` 94.4%, `ALTER PROCEDURE` 90.9%, `ALTER ROUTINE` 83.3% modelled, the rest `TRANSFORM` and `OWNER TO`; overall 62.5% parsed, 61.0% modelled. See [DEVELOPMENT.md](../../libs/postgresql-driver/DEVELOPMENT.md#routines-pgo-06-8).
+      Fix (PGO-06-9): a C `linkSymbol` equal to the function name is the default and absent in replay and `inspect`; `RENAME` pins the old name.
 
 **Acceptance:** the coverage report shows `CREATE FUNCTION`, `CREATE PROCEDURE`, `ALTER FUNCTION`, `ALTER PROCEDURE` and `ALTER ROUTINE` covered, and modelled except the `TRANSFORM` and `OWNER TO` probes (later roadmaps); the 33 probes of ADR 0057 Decision 11.1 modelled; the `CALL` setup replays.
 **Depends on:** PGO-01

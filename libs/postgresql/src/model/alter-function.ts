@@ -241,6 +241,26 @@ const followCallers = (
 };
 
 /**
+ * The definition of `fn` once renamed to `name`. A rename leaves prosrc alone: a C routine with no
+ * link symbol keeps its old name as one, and a link equal to the new name is the default again.
+ */
+const pinned = (fn: DatabaseFunction, name: string, renaming: boolean): Properties => {
+  const { definition } = fn;
+  if (!renaming || definition["language"] !== "c" || fn.name === name) {
+    return definition;
+  }
+  const link = definition["linkSymbol"];
+  if (link === undefined) {
+    return { ...definition, linkSymbol: fn.name };
+  }
+  if (link === name) {
+    const { linkSymbol: _link, ...rest } = definition;
+    return rest;
+  }
+  return definition;
+};
+
+/**
  * The function `found` under `to`: renamed or moved. A routine of that signature there is
  * `DuplicateFunction` (42723); the entry keeps its place and its callers follow. Moving to where it
  * already is changes nothing.
@@ -274,7 +294,7 @@ const relocate = (
   callers.commit();
   const entries = [...state.functions].map(([item, fn]) =>
     item === key
-      ? ([nextKey, { ...fn, identity: to, name: to.name }] as const)
+      ? ([nextKey, { ...moved, definition: pinned(fn, to.name, renaming) }] as const)
       : ([item, fn] as const),
   );
   state.functions.clear();

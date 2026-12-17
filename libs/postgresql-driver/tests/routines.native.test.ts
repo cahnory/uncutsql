@@ -108,6 +108,19 @@ const cases: readonly (readonly [name: string, sql: string])[] = [
      ALTER ROUTINE p(integer) SECURITY DEFINER SET search_path = public`,
   ],
   [
+    "a C function linking its own name, one string",
+    `CREATE FUNCTION plpgsql_call_handler() RETURNS language_handler LANGUAGE c AS '$libdir/plpgsql'`,
+  ],
+  [
+    "a C function with an explicit link equal to its name",
+    `CREATE FUNCTION plpgsql_call_handler() RETURNS language_handler LANGUAGE c AS '$libdir/plpgsql', 'plpgsql_call_handler'`,
+  ],
+  [
+    "a C function renamed",
+    `CREATE FUNCTION plpgsql_call_handler() RETURNS language_handler LANGUAGE c AS '$libdir/plpgsql';
+     ALTER FUNCTION public.plpgsql_call_handler() RENAME TO other_handler`,
+  ],
+  [
     "a routine owned by another role",
     `CREATE FUNCTION f() RETURNS integer LANGUAGE sql AS $$ SELECT 1 $$; ALTER FUNCTION f() OWNER TO pg_monitor`,
   ],

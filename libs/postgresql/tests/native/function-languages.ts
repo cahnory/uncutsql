@@ -302,4 +302,19 @@ export const functionLanguageTests = (native: Native, server: NativeServer): voi
       assert.equal(model.definition["linkSymbol"], row.prosrc);
     });
   });
+
+  native("the one-string C form stores the function name as the link symbol", async () => {
+    await server.withDatabase(async (client) => {
+      const sql =
+        "CREATE FUNCTION plpgsql_call_handler() RETURNS language_handler LANGUAGE c AS '$libdir/plpgsql'";
+      assert.equal(await outcome(client, sql), undefined);
+      const row = (
+        await client.query<{ proname: string; prosrc: string }>(
+          "SELECT proname, prosrc FROM pg_proc WHERE proname = 'plpgsql_call_handler' AND prolang = 13",
+        )
+      ).rows[0]!;
+      assert.equal(row.prosrc, row.proname);
+      assert.equal(diagnosticsOf(sql).functions[0]!.definition["linkSymbol"], undefined);
+    });
+  });
 };

@@ -2029,7 +2029,8 @@ const functionModel = (row: Row): Effect.Effect<DatabaseFunction, RefusalError> 
         ...(!setOf || rows === "1000" ? {} : { rows }),
         ...(support === null ? {} : { support }),
         ...(Object.keys(settings).length === 0 ? {} : { set: settings }),
-        ...(c ? { linkSymbol: text(row["body"]) } : {}),
+        // A symbol equal to the function name is PostgreSQL's default and is omitted.
+        ...(c && text(row["body"]) !== name ? { linkSymbol: text(row["body"]) } : {}),
         ...(sqlBody
           ? row["returnBody"] === true
             ? { returnBody: null }

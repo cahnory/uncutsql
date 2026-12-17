@@ -605,3 +605,12 @@ test("ALTER FUNCTION does not re-check what uses the function", () => {
   const sql = `CREATE FUNCTION h(a int) RETURNS int LANGUAGE sql IMMUTABLE AS 'SELECT a'; CREATE TABLE t (a int); CREATE INDEX i ON t ((h(a))); ALTER FUNCTION h(int) VOLATILE;`;
   assert.equal(definitionOf(sql, "h")["volatility"], undefined);
 });
+
+test("RENAME leaves the link symbol of a C function alone", () => {
+  const head = "CREATE FUNCTION f() RETURNS language_handler LANGUAGE c AS '$libdir/x'";
+  assert.equal(one(`${head}; ALTER FUNCTION f() RENAME TO g`, "g").definition["linkSymbol"], "f");
+  const linked = "CREATE FUNCTION f() RETURNS language_handler LANGUAGE c AS '$libdir/x', 'g'";
+  const dropped = one(`${linked}; ALTER FUNCTION f() RENAME TO g`, "g").definition;
+  assert.equal(dropped["linkSymbol"], undefined);
+  assert.equal(one(`${linked}; ALTER FUNCTION f() RENAME TO h`, "h").definition["linkSymbol"], "g");
+});
