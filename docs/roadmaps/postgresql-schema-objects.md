@@ -251,17 +251,17 @@ Decided (planner): view properties, column properties and indexes are `postgresq
 ### PGO-08 — Triggers and event triggers
 
 - [x] Triggers: `CONSTRAINT TRIGGER … FROM`, every deferral spelling, whole-row `OLD` and `NEW` in `WHEN`, `ALTER TRIGGER … RENAME TO`, `[NO] DEPENDS ON EXTENSION`, `DROP TRIGGER [IF EXISTS] … [CASCADE | RESTRICT]`; `CREATE OR REPLACE TRIGGER` in every document (ADR 0061 Decisions 10.1, 2.4).
-      Done: `TRIGGER` is 15/15 covered and modelled. Dropping the `FROM` table drops the trigger without `CASCADE` (checked natively); details in `libs/postgresql/DEVELOPMENT.md` "Triggers".
+      Done: `TRIGGER` 15/15 covered and modelled (`libs/postgresql/DEVELOPMENT.md` "Triggers").
 - [x] Core: the `eventTriggers` list; `diff` compares it.
-      Done: `DatabaseSchema.eventTriggers`, `EventTrigger*` changes and procedures, `DuplicateEventTrigger`; other dialects refuse them (`libs/core/DEVELOPMENT.md` "Event triggers").
+      Done: `DatabaseSchema.eventTriggers` with changes and procedures; other dialects refuse them (`libs/core/DEVELOPMENT.md` "Event triggers").
 - [x] `CREATE EVENT TRIGGER` with every event, `WHEN TAG IN (…)`, `EXECUTE FUNCTION | PROCEDURE`; `ALTER EVENT TRIGGER` (`ENABLE [REPLICA | ALWAYS]`, `DISABLE`, `OWNER TO`, `RENAME TO`); `DROP EVENT TRIGGER` with options (Decision 10.3). The `event_trigger` result is checked.
-      Done: `EVENT TRIGGER` is 7/7 covered and modelled except `OWNER TO` (its setup needs `CREATE ROLE`); tags checked against PostgreSQL 18.7's list, the function is a dependency, `fromDatabaseSchema` writes them; details in `libs/postgresql/DEVELOPMENT.md` "Event triggers".
+      Done: `EVENT TRIGGER` 7/7 covered, modelled except `OWNER TO` (`libs/postgresql/DEVELOPMENT.md` "Event triggers").
 - [x] Data flow: event triggers fire nothing in replay, recorded in `libs/postgresql/DEVELOPMENT.md` as a known limit (Decision 10.4).
       Done: recorded under "Event triggers" > Known limits.
 - [x] `diff` and `generate`: event triggers after their functions, state with `ALTER EVENT TRIGGER`. Migration fixtures applied natively.
-      Done: dropped first, created after the triggers and before comments, state and owner by `ALTER EVENT TRIGGER`, anything else drops and creates; order reasons in `libs/postgresql/DEVELOPMENT.md` "Generate (PGO-08-4)".
+      Done: ordering and `ALTER EVENT TRIGGER` state in `libs/postgresql/DEVELOPMENT.md` "Generate (PGO-08-4)".
 - [x] Review fix (PGO-08-5): `ALTER SCHEMA … RENAME` follows an event trigger's function (Decisions 6.2, 10.3).
-      Done: `moveResidents` rekeys `eventTriggers`; native case `tests/native/event-triggers.ts` compares the refused `DROP FUNCTION` with PostgreSQL 18.7.
+      Done: `moveResidents` rekeys `eventTriggers`; native case in `tests/native/event-triggers.ts`.
 
 **Acceptance:** the coverage report shows `TRIGGER` and `EVENT TRIGGER` covered, and modelled except `ALTER EVENT TRIGGER … OWNER TO` (roles).
 **Depends on:** PGO-06
