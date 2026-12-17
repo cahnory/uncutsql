@@ -110,6 +110,8 @@ Accepted on 2026-12-17 after the
       aggregate of aggregates of ADR 0063 Decision 1, a correlated source, a source of a source, a
       source in an aggregate); runs on both databases; a `derived` case in `type-cost.test.ts`.
 
+Planner decisions (2026-12-17), in `libs/query/DEVELOPMENT.md`: a root node over a source keeps `onMissing`, and its `GraphMissingError` names the innermost source's table (Results); a node whose `from` is a source only starts a path (Left out of v1).
+
 **Acceptance:** `pnpm verify` passes. The ADR's first example gives the same rows on SQLite and
 PostgreSQL. The budgets hold, or the pull request raises one with its measurement.
 

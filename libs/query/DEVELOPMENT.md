@@ -261,6 +261,7 @@ The name follows `onConflict` and `onLocked`: it says what happens when no row m
 needed. A value rather than a boolean: `connect` may take `{ create }` later (connectOrCreate).
 Refused on a nested node, where one missing row would fail every other row of the result. The
 error holds the table and the node's path, never the values searched for (they end up in logs).
+A root node whose `from` is a source (ADR 0063) takes `onMissing` like one that reads a table. Its `GraphMissingError` names in `table` the table its innermost source reads (through sources of sources, the one whose `from` is a path), by its name in the schema, and its message keeps the form `no row of '<table>' for '<path>' (onMissing: "fail")`. `table` stays the name of a schema table, so the error's public type does not change (an optional or nullable `table` would change the API of `@uncutsql/query`), and refusing `onMissing` there would refuse a root node that ADR 0063 Decision 1 accepts. `onMissing` written on the source itself stays refused (`onMissing takes a node selected at the query's root, not a source`).
 
 ## Profiles
 
@@ -573,9 +574,14 @@ for runs the same way.
   several types, nested lists and structs) fall back to the JSON value, with a warning. A
   representation only follows a column read directly (a path, `min`, `max`, `required`):
   `coalesce` and arithmetic give the scalar's type.
-- A node with a `limit` or an `offset` only starts a path: reached after another hop
-  (`$a/$limited`), its rows would depend on the row before it, which needs `LATERAL`. It is
-  refused, and stays so until a case needs it: SQLite has no `LATERAL` (window functions would
-  stand in for it), and the usual need, the last N rows per parent, is a nested node, which works.
-  Its sort keys are part of its rows: a cycle through them is refused like one through a
-  `where`.
+- A node with a `limit` or an `offset`, or one whose `from` is a source, only starts a path: reached
+  after another hop (`$a/$limited`, `$posts/$recent`), its rows would depend on the row before it,
+  which needs `LATERAL` (a derived table that reads an earlier item of the same `FROM` chain; a
+  SQLite probe of `count: "$posts/$recent"` with `recent` reading a source failed on 2026-12-17).
+  Both are refused, a source with `'<path>': '<head>' reads a source, it can only start a path in
+  v1`, and stay so until a case needs it: SQLite has no `LATERAL` (window functions would stand in
+  for it), and the usual need, the last N rows per parent, is a nested node, which works. The rule
+  holds for every source, correlated or not: a source in a selected node reads relative paths from
+  the row around it, so nearly every one is correlated, and telling them apart would be a second
+  syntactic rule for the checker and the types to keep in step. Its sort keys are part of its
+  rows: a cycle through them is refused like one through a `where`.
