@@ -19,6 +19,7 @@
     {
       "files": ["apps/*/src/**", "libs/*/src/**"],
       "rules": {
+        "workspace/infer-shadows-module": "error",
         "workspace/no-throw": "error"
       }
     },

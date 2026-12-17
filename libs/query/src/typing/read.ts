@@ -71,10 +71,10 @@ type RealLiteral<V> = V extends number
  * The TypeScript type the generated module gives a column (see `~columns` in GraphSchema),
  * `unknown` without one: the type of its scalar.
  */
-export type ColumnTs<DB, T, C> = DB extends { "~columns"?: infer Columns }
-  ? T extends keyof NonNullable<Columns>
-    ? C extends keyof NonNullable<Columns>[T]
-      ? NonNullable<Columns>[T][C]
+export type ColumnTs<DB, T, C> = DB extends { "~columns"?: infer ByTable }
+  ? T extends keyof NonNullable<ByTable>
+    ? C extends keyof NonNullable<ByTable>[T]
+      ? NonNullable<ByTable>[T][C]
       : unknown
     : unknown
   : unknown;
@@ -565,14 +565,14 @@ type WalkSchema<
       ? [S["write"], S["relations"][Name]["cardinality"]] extends ["values" | "conflict", "many"]
         ? Fail<`'${P}': ${NoRead<S>}`>
         : S["write"] extends "read" | "setRead" | "values" | "conflict"
-          ? S["relations"][Name] extends infer Relation extends
+          ? S["relations"][Name] extends infer Rel extends
               GraphSchema["tables"][string]["relations"][string]
             ? Walk<
                 P,
                 Rest,
-                PathScope<S, Relation["table"], `${S["id"]}/${Name}`>,
-                Or<Many, Relation["cardinality"] extends "many" ? true : false>,
-                Or<Nullable, Relation["nullable"]>,
+                PathScope<S, Rel["table"], `${S["id"]}/${Name}`>,
+                Or<Many, Rel["cardinality"] extends "many" ? true : false>,
+                Or<Nullable, Rel["nullable"]>,
                 `${Prefix}${Name}/`,
                 true,
                 false

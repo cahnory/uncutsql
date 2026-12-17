@@ -70,6 +70,8 @@ Native tests never skip on their own: a missing server fails the run with the re
   case) and an invariant on arguments our own code wrote or already validated (grammar and
   profile builders, migration IDs from the lock), where a failure can only be our bug. Each one disables the rule on its line and says why:
   `// oxlint-disable-next-line workspace/no-throw -- <reason>`.
+- Lint (`workspace/infer-shadows-module`, same files) refuses an `infer X` whose name a
+  declaration or import of the same module also uses: the bundled `.d.ts` would read that one.
 - `pnpm check:lint` also enforces which workspace packages may depend on which
   (`scripts/check-codegen-boundaries.ts`): for example, a dialect never depends on its driver.
 
