@@ -1,5 +1,12 @@
 // The negative cases: each definition and the messages the checker gives, location by location.
 // The types give the same messages at the same places (see types.test.ts).
+
+/** A node `r` reading the rows of a source (ADR 0063 Decision 3: what a derived row keeps). */
+const derived = (source: object, node: object = {}) => ({
+  r: { from: source, ...node },
+});
+const offsetNeedsKey = "✗ the source has no key: offset needs one to page in a stable order";
+
 export const queryCases: readonly (readonly [unknown, readonly (readonly [string, string])[]])[] = [
   [
     { u: { from: "users", onMissing: "skip", select: { id: "id" } } },
@@ -607,17 +614,6 @@ export const queryCases: readonly (readonly [unknown, readonly (readonly [string
     [["r.offset", "✗ the source has no key: offset needs one to page in a stable order"]],
   ],
   [
-    {
-      r: {
-        after: [1],
-        from: { from: "posts", select: { id: "likes" } },
-        groupBy: ["id"],
-        orderBy: [{ asc: "id" }],
-      },
-    },
-    [["r.after", "✗ the source has no key: after needs one to page in a stable order"]],
-  ],
-  [
     { r: { from: { from: "posts", lock: "update", select: { id: "id" } } } },
     [["r.from.lock", "✗ lock takes the rows of a table, not of a source"]],
   ],
@@ -654,6 +650,153 @@ export const queryCases: readonly (readonly [unknown, readonly (readonly [string
         ],
       ] as const,
   ),
+  // Copied, or renamed: the key is kept, in the names of the fields.
+  [derived({ from: "posts", select: { id: "id" } }, { offset: 1, orderBy: [{ asc: "id" }] }), []],
+  [derived({ from: "posts", select: { n: "id" } }, { after: [1], orderBy: [{ asc: "n" }] }), []],
+  [
+    derived(
+      { from: "posts", limit: 1, select: { id: "id" } },
+      { offset: 1, orderBy: [{ asc: "id" }] },
+    ),
+    [],
+  ],
+  [
+    derived({ from: "posts", select: { n: "id" } }, { offset: 1, orderBy: [{ asc: "id" }] }),
+    [
+      [
+        "r.orderBy.0.asc",
+        "✗ 'id': unknown segment 'id' (a string is a path; a string literal is written { value: \"...\" }) (valid: 'n', 'comments')",
+      ],
+      [
+        "r.offset",
+        '✗ offset needs an orderBy that covers a key of the source ("n"): rows with equal sort keys would move between pages',
+      ],
+    ],
+  ],
+  [
+    derived(
+      { from: "posts", select: { likes: "likes", n: "id" } },
+      { after: [1], orderBy: [{ asc: "likes" }] },
+    ),
+    [
+      [
+        "r.after",
+        '✗ after needs an orderBy that covers a key of the source ("n"): a row that ties with the cursor would be skipped or read twice',
+      ],
+    ],
+  ],
+  // A key with a column copied by several fields is not kept; its 'many' relations go with it.
+  [
+    derived(
+      { from: "posts", select: { id: "id", n: "id" } },
+      { offset: 1, orderBy: [{ asc: "id" }] },
+    ),
+    [["r.offset", offsetNeedsKey]],
+  ],
+  [
+    derived(
+      { from: "posts", select: { id: "id", n: "id" } },
+      { select: { c: { count: "comments" } } },
+    ),
+    [
+      [
+        "r.select.c.count",
+        "✗ 'comments': unknown segment 'comments' (a string is a path; a string literal is written { value: \"...\" }) (valid: 'id', 'n')",
+      ],
+    ],
+  ],
+  // An expression, a path through a relation, an alias: nothing is copied.
+  [
+    derived(
+      { from: "posts", select: { id: { add: ["id", 0] } } },
+      { offset: 1, orderBy: [{ asc: "id" }] },
+    ),
+    [["r.offset", offsetNeedsKey]],
+  ],
+  [
+    derived(
+      { from: "posts", select: { id: "author/id" } },
+      { offset: 1, orderBy: [{ asc: "id" }] },
+    ),
+    [["r.offset", offsetNeedsKey]],
+  ],
+  [
+    derived(
+      { from: "posts", select: { a: { add: ["id", 0] }, id: "$a" } },
+      { offset: 1, orderBy: [{ asc: "id" }] },
+    ),
+    [["r.offset", offsetNeedsKey]],
+  ],
+  // A grouped source has for key the fields that copy its group keys.
+  [
+    derived(
+      {
+        from: "posts",
+        groupBy: ["user_id"],
+        select: { n: { count: "." }, user: "user_id" },
+      },
+      { offset: 1, orderBy: [{ asc: "user" }] },
+    ),
+    [],
+  ],
+  [
+    derived(
+      { from: "posts", groupBy: ["user_id"], select: { n: { count: "." } } },
+      { offset: 1, orderBy: [{ asc: "n" }] },
+    ),
+    [["r.offset", offsetNeedsKey]],
+  ],
+  [
+    derived(
+      { from: "posts", groupBy: ["author/id"], select: { user: "author/id" } },
+      { offset: 1, orderBy: [{ asc: "user" }] },
+    ),
+    [["r.offset", offsetNeedsKey]],
+  ],
+  // Relations: a 'one' relation whose columns are copied, a 'many' one when its key is kept.
+  [
+    derived({ from: "posts", select: { u: "user_id" } }, { select: { name: "author/first_name" } }),
+    [],
+  ],
+  [derived({ from: "posts", select: { id: "id" } }, { select: { n: { count: "comments" } } }), []],
+  [
+    derived({ from: "posts", select: { id: "id" } }, { select: { name: "author/first_name" } }),
+    [
+      [
+        "r.select.name",
+        "✗ 'author/first_name': unknown segment 'author': the source does not copy 'user_id' (valid: 'id', 'comments')",
+      ],
+    ],
+  ],
+  [
+    derived({ from: "posts", select: { u: "user_id" } }, { select: { n: { count: "comments" } } }),
+    [
+      [
+        "r.select.n.count",
+        "✗ 'comments': unknown segment 'comments': the source does not copy 'id' (valid: 'u', 'author')",
+      ],
+    ],
+  ],
+  // A source of a source keeps what the inner row kept, and misses what it missed.
+  [
+    derived(
+      { from: { from: "posts", select: { u: "user_id" } }, select: { v: "u" } },
+      { select: { name: "author/first_name" } },
+    ),
+    [],
+  ],
+  [
+    derived(
+      { from: { from: "posts", select: { id: "id" } }, select: { v: "id" } },
+      { select: { name: "author/first_name" } },
+    ),
+    [
+      [
+        "r.select.name",
+        "✗ 'author/first_name': unknown segment 'author': the source does not copy 'user_id' (valid: 'v', 'comments')",
+      ],
+    ],
+  ],
 ];
 
 export const mutationCases: readonly (readonly [
@@ -1484,120 +1627,35 @@ export const catalogMutationCases: readonly (readonly [
   ],
 ];
 
-const keyless = (source: object, node: object = {}) => ({
-  r: { from: source, ...node },
-});
-const offsetNeedsKey = "✗ the source has no key: offset needs one to page in a stable order";
-
-/**
- * The keys and relations of a derived row (ADR 0063 Decision 3), checked by the checker only: the
- * types follow in QDS-03-2, which moves these cases into the lists above.
- */
-export const pendingQueryCases: readonly (readonly [
+/** Queries on the catalog: a composite key (article_tags) kept or not by a source. */
+export const catalogQueryCases: readonly (readonly [
   unknown,
   readonly (readonly [string, string])[],
 ])[] = [
-  // Copied, or renamed: the key is kept, in the names of the fields.
-  [keyless({ from: "posts", select: { id: "id" } }, { offset: 1, orderBy: [{ asc: "id" }] }), []],
-  [keyless({ from: "posts", select: { n: "id" } }, { after: [1], orderBy: [{ asc: "n" }] }), []],
   [
-    keyless(
-      { from: "posts", limit: 1, select: { id: "id" } },
-      { offset: 1, orderBy: [{ asc: "id" }] },
+    derived(
+      { from: "article_tags", select: { a: "article_id", t: "tag_id" } },
+      { offset: 1, orderBy: [{ asc: "a" }, { asc: "t" }], select: { name: "tag/name" } },
     ),
     [],
   ],
   [
-    keyless({ from: "posts", select: { n: "id" } }, { offset: 1, orderBy: [{ asc: "id" }] }),
+    derived(
+      { from: "article_tags", select: { t: "tag_id" } },
+      { offset: 1, orderBy: [{ asc: "t" }], select: { name: "tag/name" } },
+    ),
+    [["r.offset", offsetNeedsKey]],
+  ],
+  [
+    derived(
+      { from: "article_tags", select: { t: "tag_id" } },
+      { select: { title: "article/title" } },
+    ),
     [
       [
-        "r.orderBy.0.asc",
-        "✗ 'id': unknown segment 'id' (a string is a path; a string literal is written { value: \"...\" }) (valid: 'n', 'comments')",
-      ],
-      [
-        "r.offset",
-        '✗ offset needs an orderBy that covers a key of the source ("n"): rows with equal sort keys would move between pages',
+        "r.select.title",
+        "✗ 'article/title': unknown segment 'article': the source does not copy 'article_id' (valid: 't', 'tag')",
       ],
     ],
-  ],
-  // An expression, a path through a relation, a literal: nothing is copied.
-  [
-    keyless(
-      { from: "posts", select: { id: { add: ["id", 0] } } },
-      { offset: 1, orderBy: [{ asc: "id" }] },
-    ),
-    [["r.offset", offsetNeedsKey]],
-  ],
-  [
-    keyless(
-      { from: "posts", select: { id: "author/id" } },
-      { offset: 1, orderBy: [{ asc: "id" }] },
-    ),
-    [["r.offset", offsetNeedsKey]],
-  ],
-  [
-    keyless(
-      { from: "posts", select: { a: { add: ["id", 0] }, id: "$a" } },
-      { offset: 1, orderBy: [{ asc: "id" }] },
-    ),
-    [["r.offset", offsetNeedsKey]],
-  ],
-  // A grouped source has for key the fields that copy its group keys.
-  [
-    keyless(
-      {
-        from: "posts",
-        groupBy: ["user_id"],
-        select: { n: { count: "." }, user: "user_id" },
-      },
-      { offset: 1, orderBy: [{ asc: "user" }] },
-    ),
-    [],
-  ],
-  [
-    keyless(
-      { from: "posts", groupBy: ["user_id"], select: { n: { count: "." } } },
-      { offset: 1, orderBy: [{ asc: "n" }] },
-    ),
-    [["r.offset", offsetNeedsKey]],
-  ],
-  [
-    keyless(
-      { from: "posts", groupBy: ["author/id"], select: { user: "author/id" } },
-      { offset: 1, orderBy: [{ asc: "user" }] },
-    ),
-    [["r.offset", offsetNeedsKey]],
-  ],
-  // Relations: a 'one' relation whose columns are copied, a 'many' one when its key is kept.
-  [
-    keyless({ from: "posts", select: { u: "user_id" } }, { select: { name: "author/first_name" } }),
-    [],
-  ],
-  [keyless({ from: "posts", select: { id: "id" } }, { select: { n: { count: "comments" } } }), []],
-  [
-    keyless({ from: "posts", select: { id: "id" } }, { select: { name: "author/first_name" } }),
-    [
-      [
-        "r.select.name",
-        "✗ 'author/first_name': unknown segment 'author': the source does not copy 'user_id' (valid: 'id', 'comments')",
-      ],
-    ],
-  ],
-  [
-    keyless({ from: "posts", select: { u: "user_id" } }, { select: { n: { count: "comments" } } }),
-    [
-      [
-        "r.select.n.count",
-        "✗ 'comments': unknown segment 'comments': the source does not copy 'id' (valid: 'u', 'author')",
-      ],
-    ],
-  ],
-  // A source of a source keeps what the inner row kept.
-  [
-    keyless(
-      { from: { from: "posts", select: { u: "user_id" } }, select: { v: "u" } },
-      { select: { name: "author/first_name" } },
-    ),
-    [],
   ],
 ];

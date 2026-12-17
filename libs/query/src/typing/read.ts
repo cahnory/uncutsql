@@ -116,6 +116,11 @@ export type Scope<C extends GraphColumn | SourceValue = GraphColumn | SourceValu
   /** A grouped node (see Scope.group in check.ts): its keys, and the scope of its rows. */
   group?: GroupOf;
   id: string;
+  /**
+   * A derived row: the relations of its rows it does not keep, each with the columns it does not
+   * copy as the message lists them (see Kept).
+   */
+  lost?: Readonly<Record<string, string>>;
   parent: Scope | null;
   proposed: Scope | null;
   root: Scope | null;
@@ -555,7 +560,18 @@ type WalkSchema<
               >
             : never
           : Fail<`'${P}': ${NoRead<S>}`>
-      : Fail<`'${P}': unknown segment '${Name}'${LiteralHint<Prefix>}`, Hint<Prefix, S>>;
+      : Fail<`'${P}': unknown segment '${Name}'${LostText<S, Name, Prefix>}`, Hint<Prefix, S>>;
+
+/** A relation a derived row does not keep names the columns it misses (see Checker.resolve). */
+type LostText<S extends Scope, Name extends string, Prefix extends string> = S extends {
+  lost: infer L;
+}
+  ? Name extends keyof L
+    ? L[Name] extends ""
+      ? LiteralHint<Prefix>
+      : `: the source does not copy ${L[Name] & string}`
+    : LiteralHint<Prefix>
+  : LiteralHint<Prefix>;
 
 type ReadColumn<
   C,
@@ -667,17 +683,146 @@ type GroupedScope<X extends ReadNode, S extends Scope, Id extends string> =
       : R
     : never;
 
-type RowData = Pick<Scope, "columns" | "keys" | "relations" | "table">;
+type RowData = Pick<Scope, "columns" | "keys" | "lost" | "relations" | "table">;
 type DerivedRows<Source extends ReadNode, S extends Scope, Id extends string> = {
   kind: "rows";
   many: true;
   nullable: false;
   scope: {
     columns: SourceColumns<SelectOf<Source>, Source, S, Id>;
-    keys: [];
-    relations: {};
     table: null;
-  };
+  } & (NodeScope<Source, S, Id> extends Rows<infer Inner extends Scope, boolean, boolean>
+    ? Kept<Source, RowsOf<Inner>>
+    : { keys: []; lost: {}; relations: {} });
+};
+
+/**
+ * The ONE rule of what a derived row keeps (ADR 0063 Decision 3, the twin of Checker.copied): the
+ * column of `Own` a field copies, when it is a plain path (no `/`, no `..`, no `$alias`) naming
+ * one. `Own` is the source's own scope, a table's row or a derived row, so the rule composes.
+ */
+type Copied<F, Own extends Scope> = F extends `./${infer Rest}`
+  ? Copied<Rest, Own>
+  : F extends "" | `${string}/${string}` | `.${string}` | `$${string}`
+    ? never
+    : Extract<F, StringKey<Own["columns"]>>;
+
+/** Each field of `Sel`, to the column it copies. */
+type Copies<Sel, Own extends Scope> = { [F in StringKey<Sel>]: Copied<Sel[F], Own> };
+
+/** The columns several fields of a source copy: a key holding one is not kept (see Checker.keptOf). */
+type Twice<Cs> = { [F in keyof Cs]: Extract<Cs[F], Cs[Exclude<keyof Cs, F>]> }[keyof Cs];
+
+/** The fields that copy the column `C`. */
+type NameOf<C, Cs> = { [F in keyof Cs]: C extends Cs[F] ? F : never }[keyof Cs];
+
+type Renamed<K, Cs> = { [I in keyof K]: NameOf<K[I], Cs> };
+
+/** The keys of `Own` a non-grouped source copies whole, in its field names (see Checker.keptOf). */
+type KeptKeys<Keys, Set, Cs, Acc extends readonly unknown[] = []> = Keys extends readonly [
+  infer K extends readonly string[],
+  ...infer Rest,
+]
+  ? KeptKeys<Rest, Set, Cs, [K[number]] extends [Set] ? [...Acc, Renamed<K, Cs>] : Acc>
+  : Acc;
+
+/** A grouped source's key: the fields copying every group key, when each is a plain column path. */
+type GroupedKey<G, Own extends Scope, Set, Cs> = G extends readonly [unknown, ...unknown[]]
+  ? { [I in keyof G]: Copied<G[I], Own> } extends infer Groups extends readonly unknown[]
+    ? true extends {
+        [I in keyof Groups]: [Groups[I]] extends [never]
+          ? true
+          : [Groups[I]] extends [Set]
+            ? false
+            : true;
+      }[number]
+      ? []
+      : [Renamed<Groups, Cs>]
+    : []
+  : [];
+
+/** The columns of `On` the source does not copy, as the message lists them: `'a', 'b'`. */
+type Missing<On, Set, Acc extends string = ""> = On extends readonly [
+  readonly [infer L extends string, string],
+  ...infer Rest,
+]
+  ? Missing<Rest, Set, L extends Set ? Acc : Acc extends "" ? `'${L}'` : `${Acc}, '${L}'`>
+  : Acc;
+
+/** Whether a source keeps `R`: a `one` relation's columns are copied; a `many` one's are a kept key. */
+type Keeps<R extends Relation, Set, KeptKey> = [R["on"][number][0]] extends [Set]
+  ? R["cardinality"] extends "one"
+    ? true
+    : true extends (
+          KeptKey extends readonly string[]
+            ? KeptKey["length"] extends R["on"]["length"]
+              ? [KeptKey[number]] extends [R["on"][number][0]]
+                ? true
+                : false
+              : false
+            : false
+        )
+      ? true
+      : false
+  : false;
+
+type Relation = GraphSchema["tables"][string]["relations"][string];
+
+/**
+ * The keys and relations a source keeps, in the names of its fields, and the columns each other
+ * relation misses (see Checker.keptOf). `Set`: the columns copied; `Once`: those copied by one
+ * field, which alone make a key.
+ */
+type Kept<Source, Own extends Scope> =
+  Copies<SelectOf<Source>, Own> extends infer Cs
+    ? [Cs[keyof Cs], Exclude<Cs[keyof Cs], Twice<Cs>>] extends [infer Set, infer Once]
+      ? {
+          keys: Source extends { groupBy: infer G }
+            ? GroupedKey<G, Own, Once, Cs>
+            : KeptKeys<Own["keys"], Once, Cs>;
+          lost: {
+            [
+              N in keyof Own["relations"] as Keeps<
+                Own["relations"][N],
+                Set,
+                KeptKeyOf<Own["keys"][number], Once>
+              > extends true
+                ? never
+                : N
+            ]: Missing<Own["relations"][N]["on"], Set>;
+          } & (Own extends { lost: infer L } ? L : {});
+          relations: {
+            [
+              N in keyof Own["relations"] as Keeps<
+                Own["relations"][N],
+                Set,
+                KeptKeyOf<Own["keys"][number], Once>
+              > extends true
+                ? N
+                : never
+            ]: Omit<Own["relations"][N], "on"> & {
+              on: RenamedOn<Own["relations"][N]["on"], Cs>;
+            };
+          };
+        }
+      : never
+    : never;
+
+/** The keys of `Own`, as columns, a source copies whole. */
+type KeptKeyOf<K, Set> = K extends readonly string[]
+  ? [K[number]] extends [Set]
+    ? K
+    : never
+  : never;
+
+/**
+ * A kept relation's columns on the row, renamed to the fields that copy them (all of them for a
+ * column copied twice, where the checker joins on the first: the types cannot see field order).
+ */
+type RenamedOn<On, Cs> = {
+  [I in keyof On]: On[I] extends readonly [infer Local, infer Remote]
+    ? [NameOf<Local, Cs>, Remote]
+    : On[I];
 };
 
 type PlainScope<X extends ReadNode, S extends Scope, Id extends string> = (
@@ -698,6 +843,7 @@ type PlainScope<X extends ReadNode, S extends Scope, Id extends string> = (
           db: S["db"];
           id: Id;
           keys: Inner["keys"];
+          lost: Inner extends { lost: infer L } ? L : {};
           parent: S;
           proposed: null;
           relations: Inner["relations"];
@@ -1233,6 +1379,11 @@ type IsDerived<S extends Scope> = [S["keys"]] extends [never]
   : S["table"] extends null
     ? true
     : false;
+/** A source that keeps no key of its rows pages in no stable order. */
+type Keyless<S extends Scope> =
+  IsDerived<S> extends true ? (S["keys"] extends readonly [] ? true : false) : false;
+/** Who owns a key in a message: a table, or the source. */
+type KeyOwner<S extends Scope> = S["table"] extends string ? `'${S["table"]}'` : "the source";
 type SourcePage<K extends "after" | "offset"> =
   `✗ the source has no key: ${K} needs one to page in a stable order`;
 type SourceLock = "✗ lock takes the rows of a table, not of a source";
@@ -1278,10 +1429,10 @@ type ValidateNode<
                           : K extends "orderBy"
                             ? ValidateOrderBy<D[K & keyof D], Inner, NodeTrail>
                             : K extends "offset"
-                              ? IsDerived<Inner> extends true
-                                ? SourcePage<"offset">
-                                : D extends { groupBy: unknown }
-                                  ? ValidateGroupedOffset<D>
+                              ? D extends { groupBy: unknown }
+                                ? ValidateGroupedOffset<D>
+                                : Keyless<Inner> extends true
+                                  ? SourcePage<"offset">
                                   : ValidateOffset<D, Inner>
                               : K extends "limit"
                                 ? ValidateBound<D[K & keyof D], K>
@@ -1304,10 +1455,10 @@ type ValidateNode<
                                           ? "✗ onMissing takes a node selected at the query's root, not a source"
                                           : ValidateOnMissing<D[K & keyof D], E, S>
                                         : K extends "after"
-                                          ? IsDerived<Inner> extends true
-                                            ? SourcePage<"after">
-                                            : D extends { groupBy: unknown }
-                                              ? ValidateGroupedAfter<D, Inner>
+                                          ? D extends { groupBy: unknown }
+                                            ? ValidateGroupedAfter<D, Inner>
+                                            : Keyless<Inner> extends true
+                                              ? SourcePage<"after">
                                               : ValidateAfter<D, Inner>
                                           : `✗ a node holds from, select, where, groupBy, having, orderBy, after, limit, offset, lock, onLocked and onMissing, not '${K & string}'`
                 >;
@@ -1419,7 +1570,7 @@ type ValidateOffset<
   ? `✗ '${S["table"] & string}' has no key: offset needs one to page in a stable order`
   : true extends CoversKey<Keys, OrderColumns<X extends { orderBy: infer O } ? O : []>>[number]
     ? ValidateBound<X["offset" & keyof X], "offset">
-    : `✗ offset needs an orderBy that covers a key of '${S["table"] & string}' (${KeysText<Keys>}): rows with equal sort keys would move between pages`;
+    : `✗ offset needs an orderBy that covers a key of ${KeyOwner<S>} (${KeysText<Keys>}): rows with equal sort keys would move between pages`;
 
 type OrderOf<X> = X extends { orderBy: infer O extends readonly unknown[] } ? O : [];
 
@@ -1439,7 +1590,7 @@ type ValidateAfter<X, S extends Scope, Keys extends Scope["keys"] = S["keys"]> =
     ? `✗ '${S["table"] & string}' has no key: after needs one to page in a stable order`
     : true extends CoversKey<Keys, OrderColumns<OrderOf<X>>>[number]
       ? AfterItems<X["after" & keyof X], OrderOf<X>, S>
-      : `✗ after needs an orderBy that covers a key of '${S["table"] & string}' (${KeysText<Keys>}): a row that ties with the cursor would be skipped or read twice`;
+      : `✗ after needs an orderBy that covers a key of ${KeyOwner<S>} (${KeysText<Keys>}): a row that ties with the cursor would be skipped or read twice`;
 
 type AfterItems<A, O extends readonly unknown[], S extends Scope> = A extends readonly unknown[]
   ? A["length"] extends O["length"]

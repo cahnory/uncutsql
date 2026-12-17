@@ -5,8 +5,8 @@ import { checkMutation, checkQuery } from "../src/define.ts";
 import { catalogSql } from "./catalog.ts";
 import {
   catalogMutationCases,
+  catalogQueryCases,
   mutationCases,
-  pendingQueryCases,
   portableQueryCases,
   queryCases,
 } from "./check-cases.ts";
@@ -26,10 +26,11 @@ test("the checker refuses wrong queries with the messages of the types", () => {
   }
 });
 
-test("the checker applies the keys and relations of derived rows (types: QDS-03-2)", () => {
-  for (const [definition, expected] of pendingQueryCases) {
+test("the checker refuses wrong queries on the catalog with the messages of the types", () => {
+  const catalog = graphOf("sqlite", catalogSql.sqlite);
+  for (const [definition, expected] of catalogQueryCases) {
     assert.deepEqual(
-      issuesOf(checkQuery(schema, definition).issues),
+      issuesOf(checkQuery(catalog, definition).issues),
       expected,
       JSON.stringify(definition),
     );

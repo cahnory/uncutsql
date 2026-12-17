@@ -766,28 +766,36 @@ export class Checker {
   }
 
   /**
-   * The keys and relations a source keeps, in the names of its fields (the first field that copies
-   * a column names it), and the columns each other relation misses.
+   * The keys and relations a source keeps, in the names of its fields, and the columns each other
+   * relation misses.
    * - Keys: a non-grouped source keeps each key it copies whole; a grouped one has for key the
-   *   fields copying all its group keys, when each is a plain column path.
-   * - Relations: a `one` relation whose columns on the row are all copied; a `many` relation when
-   *   its columns are a key the source keeps.
+   *   fields copying all its group keys, when each is a plain column path. A key with a column
+   *   copied by several fields is not kept: it would have several names.
+   * - Relations: a `one` relation whose columns on the row are all copied, by any field (the first
+   *   one joins it); a `many` relation when its columns are a key the source keeps.
    */
   private keptOf(node: NodeExpr, scope: Scope): Pick<Scope, "keys" | "lost" | "relations"> {
     const names = new Map<string, string>();
+    const twice = new Set<string>();
     for (const [name, field] of Object.entries(node.select ?? {})) {
       const column = this.copied(field, scope);
-      if (column !== undefined && !names.has(column)) {
-        names.set(column, name);
+      if (column !== undefined) {
+        if (names.has(column)) {
+          twice.add(column);
+        } else {
+          names.set(column, name);
+        }
       }
     }
+    const once = (column: string | undefined) =>
+      column !== undefined && names.has(column) && !twice.has(column);
     const rename = (columns: readonly string[]) => columns.map((column) => names.get(column)!);
-    const keptKeys = scope.keys.filter((key) => key.every((column) => names.has(column)));
+    const keptKeys = scope.keys.filter((key) => key.every(once));
     const groups = (node.groupBy ?? []).map((item) => this.copied(item, scope));
     const keys =
       node.groupBy === undefined
         ? keptKeys.map(rename)
-        : groups.length > 0 && groups.every((column) => column !== undefined && names.has(column))
+        : groups.length > 0 && groups.every(once)
           ? [rename(groups as string[])]
           : [];
     const relations: Record<string, GraphRelation> = {};
@@ -1302,7 +1310,7 @@ export class Checker {
     trail: readonly string[],
     at: Location,
   ) {
-    if (scope.derived === true && scope.keys.length === 0) {
+    if (scope.derived === true && scope.keys.length === 0 && node.groupBy === undefined) {
       this.issue(at, "the source has no key: after needs one to page in a stable order");
       return;
     }
@@ -1428,7 +1436,7 @@ export class Checker {
 
   // Rows with equal sort keys have no order between them: a page boundary could split them anywhere.
   private checkOffset(node: NodeExpr, scope: Scope, at: Location) {
-    if (scope.derived === true && scope.keys.length === 0) {
+    if (scope.derived === true && scope.keys.length === 0 && node.groupBy === undefined) {
       this.issue(at, "the source has no key: offset needs one to page in a stable order");
       return;
     }

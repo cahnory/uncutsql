@@ -38,14 +38,14 @@ and are not part of this roadmap.
 
 ## Milestones
 
-| ID     | Owner | Depends on     | Deliverable                                     | Relative effort | Status         |
-| ------ | ----- | -------------- | ----------------------------------------------- | --------------- | -------------- |
-| QDS-01 | Docs  | —              | ADR 0063 accepted                               | Low             | ✅ Done        |
-| QDS-02 | query | QDS-01         | Derived sources in reads, the generalised scope | High            | ✅ Done        |
-| QDS-03 | query | QDS-02         | Keys and relations of derived rows              | Medium          | 🚧 In progress |
-| QDS-04 | query | QDS-02         | `INSERT ... SELECT` at the root                 | Medium–high     | ⏳ Todo        |
-| QDS-05 | query | QDS-04         | A create from rows under a relation             | Medium          | ⏳ Todo        |
-| QDS-06 | query | QDS-03, QDS-05 | Many-to-many writes, docs and release           | Low–medium      | ⏳ Todo        |
+| ID     | Owner | Depends on     | Deliverable                                     | Relative effort | Status  |
+| ------ | ----- | -------------- | ----------------------------------------------- | --------------- | ------- |
+| QDS-01 | Docs  | —              | ADR 0063 accepted                               | Low             | ✅ Done |
+| QDS-02 | query | QDS-01         | Derived sources in reads, the generalised scope | High            | ✅ Done |
+| QDS-03 | query | QDS-02         | Keys and relations of derived rows              | Medium          | ✅ Done |
+| QDS-04 | query | QDS-02         | `INSERT ... SELECT` at the root                 | Medium–high     | ⏳ Todo |
+| QDS-05 | query | QDS-04         | A create from rows under a relation             | Medium          | ⏳ Todo |
+| QDS-06 | query | QDS-03, QDS-05 | Many-to-many writes, docs and release           | Low–medium      | ⏳ Todo |
 
 ```mermaid
 flowchart TD
@@ -57,8 +57,7 @@ flowchart TD
     Q5 --> Q6
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class Q1,Q2 done
-    class Q3 active
+    class Q1,Q2,Q3 done
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in
@@ -125,19 +124,23 @@ PostgreSQL. The budgets hold, or the pull request raises one with its measuremen
 
 A separate milestone so that its type cost is measured on its own.
 
-- [ ] One function in the checker and one type decide whether a field copies a column (a plain path
-      to a column of the source's table, renamed or not).
-- [ ] Keys: a non-grouped source keeps each key whose columns it copies; a grouped source's key is
+- [x] One function in the checker and one type decide whether a field copies a column (a plain path
+      to a column of the source's table, renamed or not). `Checker.copied` and `Copied`
+      (typing/read.ts); a key with a column copied by several fields is not kept.
+- [x] Keys: a non-grouped source keeps each key whose columns it copies; a grouped source's key is
       the fields copying all its group keys. With a key: `Row | null` by key, the key's order by
       default and as tie-breaker, `offset` and `after`.
-- [ ] Relations: a `one` relation whose foreign key columns are copied, joined on the copying
+- [x] Relations: a `one` relation whose foreign key columns are copied, joined on the copying
       fields; a `many` relation pointing at the table, when the key it references is kept. Other
       relations give an unknown-relation message that names the missing column.
-- [x] Compiler: joins and correlations on the copying fields' aliases. The checker applies the rule at runtime (the types follow in QDS-03-2); [the copy rule](../../libs/query/DEVELOPMENT.md#types-and-checker-one-set-of-rules-two-places).
-- [ ] Tests: the table of [ADR 0063 Decision 3](../adr/0063-query-derived-sources.md#decision-3--keys-and-relations-follow-the-columns-a-source-copies-unchanged)
+- [x] Compiler: joins and correlations on the copying fields' aliases. The checker and the types apply the same rule; [the copy rule](../../libs/query/DEVELOPMENT.md#types-and-checker-one-set-of-rules-two-places).
+- [x] Tests: the table of [ADR 0063 Decision 3](../adr/0063-query-derived-sources.md#decision-3--keys-and-relations-follow-the-columns-a-source-copies-unchanged)
       (copied, renamed, expression, path through a relation, part of a composite key) as parity
       and result-type cases; `author/name` and `article_tags/tag/name` from a derived row on both
       databases; a type-cost case.
+
+Type cost of this milestone (instantiations): library 40,915 → 41,504, `derived` 15,550 → 22,507
+(budget 19,500 → 24,000), new `derivedRelations` 18,483; the other cases within 3.3%.
 
 **Acceptance:** `pnpm verify` passes; the pull request records the type cost of this milestone
 alone.

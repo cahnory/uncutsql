@@ -97,10 +97,11 @@ it is a plain path to one of its table's own columns (`id: "id"`, or renamed: `a
 An expression, an aggregate or a path through a relation copies nothing.
 
 - **Keys.** A non-grouped source keeps a key of its table when it copies every column of that key,
-  under the names of the fields that copy them. A `limit` does not remove it. A grouped source has
+  under the names of the fields that copy them; a key with a column copied by several fields is
+  not kept, since it would have several names. A `limit` does not remove it. A grouped source has
   for key the fields that copy all its group keys. Without a key, a source reads like a table
   without one: no `Row | null` by key, the engine's order without `orderBy`, `offset` and `after`
-  refused.
+  refused (a grouped node over it pages its groups by its `groupBy`, as over a table).
 - **Relations.** A derived row keeps a `one` relation when its foreign key columns are all copied,
   joined on the fields that copy them. It keeps a `many` relation pointing at its table when it
   keeps the key that relation references. Every other relation is unknown on a derived row, and

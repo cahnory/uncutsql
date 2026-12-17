@@ -138,6 +138,72 @@ const countSource = db.query({
 assertType<Equal<ResultOf<typeof countSource>, { n: number }>>();
 assertType<Equal<ParamsOf<typeof countSource>, { minLikes: number }>>();
 
+// What a derived row keeps (ADR 0063 Decision 3). A copied key: a where that fixes it reads one row.
+const copiedKey = db.query({
+  post: {
+    from: { from: "posts", select: { id: "id", likes: "likes", u: "user_id" } },
+    select: { likes: "likes", name: "author/first_name" },
+    where: { eq: ["id", { param: "id" }] },
+  },
+});
+assertType<Equal<ResultOf<typeof copiedKey>, { post: { likes: number; name: string } | null }>>();
+assertType<Equal<ParamsOf<typeof copiedKey>, { id: number }>>();
+// A renamed key pages, and keeps the 'many' relations that reference it.
+const renamedKey = db.query({
+  posts: {
+    from: { from: "posts", select: { postId: "id" } },
+    offset: { param: "skip" },
+    orderBy: [{ asc: "postId" }],
+    select: { comments: { count: "comments" }, postId: "postId" },
+  },
+});
+assertType<Equal<ResultOf<typeof renamedKey>, { posts: { comments: number; postId: number }[] }>>();
+assertType<Equal<ParamsOf<typeof renamedKey>, { skip: number }>>();
+// An expression or a path through a relation copies nothing: no key, so a where reads rows.
+const expressionKey = db.query({
+  posts: {
+    from: { from: "posts", select: { id: { add: ["id", 0] } } },
+    select: { id: "id" },
+    where: { eq: ["id", 1] },
+  },
+});
+assertType<Equal<ResultOf<typeof expressionKey>, { posts: { id: number }[] }>>();
+const throughRelation = db.query({
+  posts: {
+    from: { from: "posts", select: { id: "author/id" } },
+    select: { id: "id" },
+    where: { eq: ["id", 1] },
+  },
+});
+assertType<Equal<ResultOf<typeof throughRelation>, { posts: { id: number }[] }>>();
+// A column copied by several fields keeps no key (no row by key), but its 'one' relation stays.
+const copiedTwice = db.query({
+  posts: {
+    from: { from: "posts", select: { a: "user_id", b: "user_id", id: "id", n: "id" } },
+    select: { name: "author/first_name" },
+    where: { eq: ["id", 1] },
+  },
+});
+assertType<Equal<ResultOf<typeof copiedTwice>, { posts: { name: string }[] }>>();
+// A grouped node pages its groups by its groupBy, over a source without a key as over a table.
+const groupedSource = db.query({
+  byUser: {
+    after: [{ param: "lastUser" }],
+    from: { from: "posts", select: { likes: { add: ["likes", 0] }, user: "user_id" } },
+    groupBy: ["user"],
+    orderBy: [{ asc: "user" }],
+    select: { likes: { sum: "likes" }, user: "user" },
+  },
+});
+assertType<
+  Equal<ResultOf<typeof groupedSource>, { byUser: { likes: number | null; user: number }[] }>
+>();
+assertType<Equal<ParamsOf<typeof groupedSource>, { lastUser: number }>>();
+// @ts-expect-error a source without a key does not page
+db.query({ p: { from: { from: "posts", select: { id: { add: ["id", 0] } } }, offset: 1 } });
+// @ts-expect-error 'author' needs 'user_id', which the source does not copy
+db.query({ p: { from: { from: "posts", select: { id: "id" } }, select: { n: "author/id" } } });
+
 // Order, pages, and values read from the root.
 const page = db.query({
   hasPosts: { gt: [{ count: "posts" }, 0] },
@@ -165,6 +231,15 @@ assertType<
 assertType<Equal<ParamsOf<typeof page>, { pageSize: number; skip: number }>>();
 // @ts-expect-error an offset whose order does not cover a key
 db.query({ p: { from: "posts", offset: 1, orderBy: [{ desc: "likes" }], select: { id: "id" } } });
+// The params of an orderBy, on a node that reads a table.
+const shifted = db.query({
+  posts: {
+    from: "posts",
+    orderBy: [{ asc: { add: ["likes", { param: "shift" }] } }],
+    select: { id: "id" },
+  },
+});
+assertType<Equal<ParamsOf<typeof shifted>, { shift: number }>>();
 
 // A profile's representations: bigint integers, branded keys shared by their foreign keys.
 const profiled = database(bigintSchema);
@@ -210,7 +285,8 @@ const projectedPost = profiled.query({
     where: { eq: ["post", { param: "post" }] },
   },
 });
-assertType<Equal<ResultOf<typeof projectedPost>, { posts: { author: UserId }[] }>>();
+// The source keeps the key of posts as `post`: a where that fixes it reads one row.
+assertType<Equal<ResultOf<typeof projectedPost>, { posts: { author: UserId } | null }>>();
 assertType<Equal<ParamsOf<typeof projectedPost>, { post: PostId; skip: number }>>();
 
 const bump = profiled.mutation({
@@ -681,6 +757,36 @@ assertType<Equal<ResultOf<typeof usersOrFail>, { users: NonEmpty<{ id: number }>
 
 // A table without a key: the select reads the written row's columns, which RETURNING gives.
 const catalog = database(catalogSchema);
+// A derived row keeps a composite key only whole; its 'one' relations follow their own columns.
+const tagged = catalog.query({
+  link: {
+    from: { from: "article_tags", select: { a: "article_id", t: "tag_id" } },
+    select: { tag: "tag/name" },
+    where: { and: [{ eq: ["a", { param: "article" }] }, { eq: ["t", { param: "tag" }] }] },
+  },
+  links: {
+    from: { from: "article_tags", select: { t: "tag_id" } },
+    orderBy: [{ asc: "tag/name" }],
+    select: { tag: "tag/name" },
+    where: { eq: ["t", { param: "tag" }] },
+  },
+  titles: {
+    from: { from: "articles", select: { id: "id", title: "title" } },
+    orderBy: [{ asc: "id" }],
+    select: { firstTag: { min: "article_tags/tag/name" }, title: "title" },
+  },
+});
+assertType<
+  Equal<
+    ResultOf<typeof tagged>,
+    {
+      link: { tag: string } | null;
+      links: { tag: string }[];
+      titles: { firstTag: string | null; title: string }[];
+    }
+  >
+>();
+assertType<Equal<ParamsOf<typeof tagged>, { article: number; tag: number }>>();
 // connect of a 'one' relation whose foreign key the row holds: by a key, created when missing.
 const byEmail = catalog.mutation({
   create: "articles",

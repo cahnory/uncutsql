@@ -87,6 +87,20 @@ const definitions = {
     },
   },
   });`,
+  // What derived rows keep: a relation read from one, a key lookup, a key paged under its new name.
+  derivedRelations: `db.query({
+  post: {
+    from: { from: "posts", select: { id: "id", likes: "likes", u: "user_id" } },
+    select: { likes: "likes", name: "author/first_name" },
+    where: { eq: ["id", { param: "id" }] },
+  },
+  posts: {
+    from: { from: { from: "posts", select: { postId: "id", u: "user_id" } }, select: { p: "postId", v: "u" } },
+    offset: { param: "skip" },
+    orderBy: [{ asc: "p" }],
+    select: { comments: { count: "comments" }, name: "author/first_name", p: "p" },
+  },
+  });`,
   // The README's first query: nodes, a relation, an alias, params, a root aggregate.
   feed: `db.query({
     postList: {
@@ -130,7 +144,9 @@ const definitions = {
 const budgets: Readonly<Record<keyof typeof definitions | "library", number>> = {
   aliases: 54_000,
   create: 4_800,
-  derived: 19_500,
+  // 22,233 since derived rows keep keys and relations (QDS-03; 15,550 before).
+  derived: 24_000,
+  derivedRelations: 22_500,
   feed: 14_000,
   grouped: 8_000,
   library: 150_000,
