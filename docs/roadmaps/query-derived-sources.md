@@ -165,6 +165,15 @@ alone.
       that reads itself reads the rows as they were before the statement.
 - [x] Tests: parity cases; result and param types; on both databases, a copy, an archive with
       `onConflict` and duplicates in the source, a table that reads itself; a type-cost case.
+- [ ] Operator decision (2026-12-17, QDS-04 review): a create with `from` and `onConflict` needs a
+      source with a key (a table with one, or a derived source that keeps one, so its rows have a
+      total order): which of a source's duplicate rows is written must not depend on the database
+      (ADR 0060 Decision 5). Refused otherwise, in the checker and the types, at the root and
+      under a relation, with a new message such as `onConflict needs a source with a key: which of
+      its duplicate rows is written would depend on the database`. Record the rule in one sentence
+      in ADR 0063 Decision 4, correct the duplicates sentence of `libs/query/docs/writes.md`, add
+      parity cases (`from: "/readings"` with `onConflict`) and keep the many-to-many case
+      (`from: "/tags"`) accepted.
 
 **Acceptance:** `pnpm verify` passes; the same mutation writes the same rows on SQLite and
 PostgreSQL.
