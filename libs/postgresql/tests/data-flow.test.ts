@@ -706,3 +706,67 @@ test("NOT VALID and NOT ENFORCED scan nothing; VALIDATE and ENFORCED scan (D8.5)
   // A valid constraint validates without a scan.
   assert.deepEqual(reasons(`${check}; ALTER TABLE t VALIDATE CONSTRAINT c;`), []);
 });
+
+// ADR 0061 Decision 8.2: the volatile-call rule reads every call a statement runs.
+test("a volatile call reached through a default, a view, a CHECK, a domain or an aggregate", () => {
+  const routine = (volatility: string) =>
+    `CREATE FUNCTION f(x integer) RETURNS integer LANGUAGE sql ${volatility} AS 'SELECT x';`;
+  const last = (sql: string) => flows(sql).at(-1) as DataFlow;
+  const cases: Record<string, (volatility: string) => string> = {
+    aggregate: (volatility) =>
+      `${routine(volatility).replace("f(x integer)", "f(s integer, x integer)")}
+       CREATE AGGREGATE g(integer) (SFUNC = f, STYPE = integer);
+       CREATE TABLE t (a integer); SELECT g(a) FROM t;`,
+    check: (volatility) =>
+      `${routine(volatility)} CREATE TABLE t (a integer CHECK (f(a) > 0)); INSERT INTO t VALUES (1);`,
+    default: (volatility) =>
+      `${routine(volatility)} CREATE TABLE t (a integer, b integer DEFAULT f(1));
+       INSERT INTO t (a) VALUES (1);`,
+    defaultInUpdate: (volatility) =>
+      `${routine(volatility)} CREATE TABLE t (a integer, b integer DEFAULT f(1));
+       UPDATE t SET b = DEFAULT;`,
+    domain: (volatility) =>
+      `${routine(volatility)} CREATE DOMAIN d AS integer CHECK (f(VALUE) > 0);
+       CREATE TABLE t (a d); INSERT INTO t VALUES (1);`,
+    tableCheck: (volatility) =>
+      `${routine(volatility)} CREATE TABLE t (a integer, CHECK (f(a) > 0)); UPDATE t SET a = 2;`,
+    view: (volatility) =>
+      `${routine(volatility)} CREATE TABLE t (a integer);
+       CREATE VIEW w AS SELECT f(a) AS c FROM t; CREATE VIEW v AS SELECT c FROM w; SELECT * FROM v;`,
+  };
+  for (const [name, make] of Object.entries(cases)) {
+    const volatile = last(make("VOLATILE"));
+    assert.equal(volatile.sideWrites, "every table", name);
+    // STABLE and IMMUTABLE keep today's flows: only the side writes differ.
+    for (const volatility of ["STABLE", "IMMUTABLE"]) {
+      assert.deepEqual(last(make(volatility)), { ...volatile, sideWrites: [] }, name);
+    }
+  }
+  // A volatile default of a column the statement lists is not filled; a materialized view's query
+  // is not run by a read.
+  assert.deepEqual(
+    last(
+      `${routine("VOLATILE")} CREATE TABLE t (a integer, b integer DEFAULT f(1));
+       INSERT INTO t (a, b) VALUES (1, 2);`,
+    ).sideWrites,
+    [],
+  );
+  assert.deepEqual(
+    last(
+      `${routine("VOLATILE")} CREATE TABLE t (a integer);
+       CREATE MATERIALIZED VIEW w AS SELECT f(a) AS c FROM t; SELECT * FROM w;`,
+    ).sideWrites,
+    [],
+  );
+});
+
+test("a built-in support function takes its volatility from the catalog", () => {
+  const sideWrites = (support: string) =>
+    (
+      flows(
+        `CREATE AGGREGATE g(integer) (SFUNC = ${support}, STYPE = integer);
+         CREATE TABLE t (a integer); SELECT g(a) FROM t;`,
+      ).at(-1) as DataFlow
+    ).sideWrites;
+  assert.deepEqual(sideWrites("int4pl"), []);
+});

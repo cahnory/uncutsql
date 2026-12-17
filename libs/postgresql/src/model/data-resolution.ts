@@ -20,6 +20,7 @@ import type {
   SetClause,
   Truncate,
   Update,
+  Value,
 } from "../codecs/data-statements.ts";
 import type { Indirection } from "../codecs/data-statements.ts";
 import type { Expression } from "../codecs/expression/types.ts";
@@ -30,6 +31,7 @@ import type { WithClause } from "../codecs/query/types.ts";
 import type { RefreshMaterializedView } from "../codecs/refresh-materialized-view.ts";
 import type { Insert, LockTable, QueryStatement } from "../codecs/session-data.ts";
 import { identitySequenceOf } from "../migration/names.ts";
+import { aggregateSupports } from "./aggregates.ts";
 import {
   arbiterRefusal,
   columnsOf,
@@ -39,9 +41,13 @@ import {
   truncatedTables,
 } from "./alterations.ts";
 import type { Refusal, Structure } from "./alterations.ts";
+import { builtinFunctions } from "./builtin-catalog.ts";
 import { mergeSides, queryColumns, unresolvedNames } from "./column-uses.ts";
 import type { MergeSides, NameReads, ReturningReads } from "./column-uses.ts";
+import type { DataType } from "./data-type.ts";
 import { mapReferences } from "./derived-tables.ts";
+import { baseOf, defaultKey, domainChecks } from "./domains.ts";
+import { isAggregate } from "./functions.ts";
 import { defaultNamespace, relationIdentity } from "./identity.ts";
 import { termColumn } from "./indexes.ts";
 import { treeDescendantKeys } from "./inheritance.ts";
@@ -153,6 +159,8 @@ export type ViewWrite =
     };
 
 export interface DataResolution {
+  /** Every call the statement runs (`runCalls`): what the volatile-call rule reads. */
+  readonly calls: readonly unknown[];
   readonly facts: DataFacts;
   /** Whether a read cannot be enumerated: every column of a relation whose columns are unknown. */
   readonly opaque: boolean;
@@ -249,22 +257,167 @@ export const callsDeclared = (node: unknown, structure: Structure): boolean =>
   declaredCalled(node, structure).length > 0;
 
 /**
- * Whether `node` calls a declared function that may write: a volatile one, which the structure
- * stores without a volatility (`VOLATILE` is the default and is not kept). Its body is not modeled,
- * so it may write any table.
+ * Whether a support function of an aggregate may write: a declared one, by the rule of any
+ * function; a built-in one by the volatility of the built-in catalog. One that is neither is
+ * unknown, so volatile.
  */
-export const callsVolatileDeclared = (node: unknown, structure: Structure): boolean =>
-  declaredCalled(node, structure).some(({ definition }) => definition["volatility"] === undefined);
+const supportVolatile = (
+  support: ReturnType<typeof aggregateSupports>[number],
+  structure: Structure,
+): boolean => {
+  const declared = [...structure.functions.values()].filter(
+    (fn) =>
+      !isAggregate(fn) &&
+      fn.name === support.name &&
+      fn.identity.schema === support.schema &&
+      fn.signature.length === support.arguments,
+  );
+  if (declared.length > 0) {
+    return declared.some((fn) => fn.definition["volatility"] === undefined);
+  }
+  const builtin = builtinFunctions().filter(
+    (fn) => fn.name === support.name && fn.argumentTypes.length === support.arguments,
+  );
+  return support.schema !== "pg_catalog" || builtin.length === 0
+    ? true
+    : builtin.some((fn) => fn.volatility === "volatile");
+};
 
 /**
- * The nodes whose calls a data statement runs without writing them (ADR 0061 Decision 8.2): the
- * stored query that `REFRESH MATERIALIZED VIEW` runs, unless `WITH NO DATA`. The volatile-call rule
- * reads them with the statement.
+ * Whether `node` calls a declared function that may write: a volatile one, which the structure
+ * stores without a volatility (`VOLATILE` is the default and is not kept). Its body is not modeled,
+ * so it may write any table. A call of a declared aggregate counts as calls of its support
+ * functions (ADR 0061 Decision 8.2).
  */
-export const runCalls = (state: Structure, statement: DataStatement): readonly unknown[] =>
-  statement._tag === "RefreshMaterializedView" && statement.withData !== false
-    ? [state.views.get(tableKey(relationIdentity(statement.schema, statement.name)))?.query]
-    : [];
+export const callsVolatileDeclared = (node: unknown, structure: Structure): boolean =>
+  declaredCalled(node, structure).some((fn) =>
+    isAggregate(fn)
+      ? aggregateSupports(fn).some((support) => supportVolatile(support, structure))
+      : fn.definition["volatility"] === undefined,
+  );
+
+/** The columns of `table` that a statement fills with their default, by the written column names. */
+const filledColumns = (statement: DataStatement, table: DatabaseTable): ReadonlySet<string> => {
+  const names = table.columns.map((column) => column.name);
+  const filled = new Set<string>();
+  const defaulted = (list: readonly SetClause[] | undefined) => {
+    for (const { column, value } of assignedColumns(list ?? [])) {
+      if (value._tag === "DefaultValue") {
+        filled.add(column);
+      }
+    }
+  };
+  const inserted = (item: {
+    readonly columns?: readonly { readonly column: string }[] | undefined;
+    readonly defaultValues?: true | undefined;
+    readonly values?: readonly (readonly Value[])[] | undefined;
+  }) => {
+    const given = item.columns?.map(({ column }) => column);
+    const width = item.values?.[0]?.length;
+    if (item.defaultValues === true || (given === undefined && width === undefined)) {
+      names.forEach((name) => filled.add(name));
+      return;
+    }
+    const listed = given ?? names.slice(0, width);
+    names.filter((name) => !listed.includes(name)).forEach((name) => filled.add(name));
+    for (const row of item.values ?? []) {
+      row.forEach((value, at) => {
+        if (value._tag === "DefaultValue" && listed[at] !== undefined) {
+          filled.add(listed[at]);
+        }
+      });
+    }
+  };
+  if (statement._tag === "Insert") {
+    inserted(statement);
+    defaulted(statement.onConflict?.update?.assignments);
+  } else if (statement._tag === "Update") {
+    defaulted(statement.assignments);
+  } else if (statement._tag === "Merge") {
+    for (const { action } of statement.whens) {
+      if (action._tag === "MergeInsert") {
+        inserted({ ...action, values: action.values && [action.values] });
+      } else if (action._tag === "MergeUpdate") {
+        defaulted(action.assignments);
+      }
+    }
+  }
+  return filled;
+};
+
+/**
+ * Every call a data statement runs, as nodes the volatile-call rule reads (ADR 0061 Decision 8.2):
+ * the statement as written, the queries of the plain views it reads or writes through, the
+ * defaults it fills (a view column's first), the generated columns and `CHECK` constraints it
+ * evaluates, and the domain `CHECK` constraints of the written columns' types. `REFRESH` runs the
+ * stored query of its view, unless `WITH NO DATA`. Reading a materialized view runs no query.
+ * PGO-09 (rule actions) and PGO-10 (policies) add their calls here.
+ */
+const runCalls = (
+  state: Structure,
+  statement: DataStatement,
+  /** What the resolution met: the view queries followed, the tables written and how to find them. */
+  met: {
+    readonly followed?: readonly unknown[];
+    /** The statement on the written table, for a write through a view. */
+    readonly onBase?: DataStatement;
+    readonly tableOf?: (identity: TableIdentity) => DatabaseTable | undefined;
+    readonly viewDefaults?: ReadonlyMap<string, Constraint>;
+    readonly written?: readonly TableIdentity[];
+  } = {},
+): readonly unknown[] => {
+  if (statement._tag === "RefreshMaterializedView") {
+    return statement.withData !== false
+      ? [state.views.get(tableKey(relationIdentity(statement.schema, statement.name)))?.query]
+      : [];
+  }
+  const run = met.onBase ?? statement;
+  const writing = run._tag === "Insert" || run._tag === "Merge" || run._tag === "Update";
+  const calls: unknown[] = [statement, ...(met.followed ?? [])];
+  for (const identity of writing ? (met.written ?? []) : []) {
+    const table = met.tableOf?.(identity);
+    if (table === undefined) {
+      continue;
+    }
+    const filled = filledColumns(run, table);
+    calls.push(
+      table.constraints.filter((item) => item.kind === "Check").map((item) => item.properties),
+    );
+    for (const column of table.columns) {
+      const view = met.viewDefaults?.get(column.name);
+      const filling = filled.has(column.name);
+      const own = column.constraints.find((item) => item.kind === "Default");
+      calls.push(
+        column.constraints
+          .filter(
+            (item) =>
+              item.kind === "Check" ||
+              item.kind === "Generated" ||
+              (item === own && filling && view === undefined),
+          )
+          .map((item) => item.properties),
+        filling ? view?.properties : undefined,
+      );
+      // The domains of the column's type: their checks, and their default when nothing else fills.
+      let type = column.dataType as unknown as DataType;
+      const seen = new Set<string>();
+      while (type.kind === "domain") {
+        const key = tableKey({ name: type.name, schema: type.schema });
+        const domain = state.domains?.get(key);
+        if (domain === undefined || seen.has(key)) {
+          break;
+        }
+        seen.add(key);
+        calls.push(domainChecks(domain).map((check) => check.expression));
+        if (filling && view === undefined && own === undefined) {
+          calls.push(domain.definition[defaultKey]);
+        }
+        type = baseOf(domain);
+      }
+    }
+  }
+  return calls;
+};
 
 /**
  * Every name of a data statement that does not resolve in the structure at the statement, and what
@@ -291,6 +444,8 @@ export const resolveDataStatement = (
   });
   const statementReads = collector();
   const { columns: readColumns, tables: readTables } = statementReads;
+  /** The queries of the plain views the statement reads, recursively. */
+  const followed: unknown[] = [];
   let opaque = false;
   let partReadsEvery = false;
   let scope: NodeScope = { entries: [] };
@@ -394,6 +549,10 @@ export const resolveDataStatement = (
           const view = state.views.get(tableKey(relation));
           if (view !== undefined && !into.views.has(tableKey(relation))) {
             into.views.add(tableKey(relation));
+            // Reading a materialized view runs no query.
+            if (into === statementReads && !isMaterialized(view)) {
+              followed.push(view.query);
+            }
             reads(view.query, { entries: [] }, false, into);
           }
         },
@@ -1378,19 +1537,25 @@ export const resolveDataStatement = (
     }
   }
   const unknown = refusals.length > 0 || partReadsEvery;
+  const calls = [
+    ...runCalls(state, statement, {
+      followed,
+      ...(viewWrite?._tag === "Table"
+        ? { onBase: viewWrite.statement, viewDefaults: viewWrite.defaults }
+        : {}),
+      tableOf: (identity) =>
+        identity.schema === temporarySchema
+          ? temporaries.get(identity.name)?.table
+          : state.relations.get(tableKey(identity)),
+      written: writes,
+    }),
+    viewWrite?._tag === "Table" ? viewWrite.levels : undefined,
+  ];
   // An `INSTEAD OF` trigger may write anything.
   const unbounded =
-    viewWrite?._tag === "Trigger" ||
-    partWrites.every ||
-    callsVolatileDeclared(
-      [
-        statement,
-        viewWrite?._tag === "Table" ? viewWrite.levels : undefined,
-        runCalls(state, statement),
-      ],
-      state,
-    );
+    viewWrite?._tag === "Trigger" || partWrites.every || callsVolatileDeclared(calls, state);
   return {
+    calls,
     facts: {
       kind,
       overwrites:

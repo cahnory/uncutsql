@@ -96,7 +96,6 @@ import {
   mergeAssignments,
   qualified,
   resolveDataStatement,
-  runCalls,
 } from "./data-resolution.ts";
 import type { DataStatement } from "./data-resolution.ts";
 import { dataTypeLabel } from "./data-type.ts";
@@ -1479,6 +1478,7 @@ const dataFlow = (
       ? resolved
       : {
           ...resolveDataStatement(state.structure, state.temporaries, inlined),
+          calls: resolved.calls,
           facts: resolved.facts,
           opaque: resolved.opaque,
           sourceReads: resolved.sourceReads,
@@ -1492,7 +1492,7 @@ const dataFlow = (
     resolution.opaque ||
     callsDeclared([authored, through?.levels], state.structure);
   // The body of a function that may write is not modeled: it may write any table.
-  const mayWrite = callsVolatileDeclared([authored, through?.levels], state.structure);
+  const mayWrite = callsVolatileDeclared(resolution.calls, state.structure);
   const every = facts.reads === "every table" ? [] : columnRefs(facts.reads.columns);
   const reads: Reads = (node) => columnRefs(resolution.readsOf(node));
   const base = {
@@ -2170,8 +2170,8 @@ const refreshFlows = (statement: RefreshMaterializedView, state: ReplayState): r
   const unresolved =
     facts.reads === "every table" ||
     resolution.opaque ||
-    callsDeclared(runCalls(state.structure, statement), state.structure);
-  const mayWrite = callsVolatileDeclared(runCalls(state.structure, statement), state.structure);
+    callsDeclared(resolution.calls, state.structure);
+  const mayWrite = callsVolatileDeclared(resolution.calls, state.structure);
   const lock = refreshLock(view, statement.concurrently === true);
   const base = {
     _tag: "DataFlow" as const,

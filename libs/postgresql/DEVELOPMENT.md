@@ -2453,6 +2453,20 @@ Costs (ADR 0049 Decision 7, `src/model/data-flow-costs.ts`). Temporary tables co
 - `TriggersFire`: the declared triggers behind `sideWrites`, also on tables reached through
   foreign-key actions; `TRUNCATE` fires only truncate triggers.
 
+### Calls a statement runs (ADR 0061 Decision 8.2, PGO-07-4)
+
+`runCalls` (`model/data-resolution.ts`) is the one helper that collects every call a data statement runs; `DataResolution.calls` carries them and `callsVolatileDeclared` reads them (`dataFlow` and `refreshFlows` in `model/data-flow.ts`). They are:
+
+- the statement as written, and the queries of the plain views it reads (recursively) or writes through; a materialized view's query is not run by a read;
+- the column defaults an `INSERT`, a `MERGE … INSERT`, `ON CONFLICT DO UPDATE` and `DEFAULT` in a `SET` fill: the columns the statement omits or sets to `DEFAULT` (without a column list, those past the first `VALUES` row, all of them for a query source). A view column default (Decision 4.3) replaces the table's; a domain default fills when the column has none;
+- for `INSERT`, `UPDATE` and `MERGE`, on each written table (descendants and the base table of a view included): table and column `CHECK` constraints, generated column expressions, and the `CHECK` constraints of the domains of the column types. PostgreSQL refuses a generated column that calls a non-`IMMUTABLE` function, so no test can show a volatile one;
+- for a call of a declared aggregate, its support functions (`SFUNC`, `FINALFUNC`, `COMBINEFUNC`, `SERIALFUNC`, `DESERIALFUNC`, `MSFUNC`, `MINVFUNC`, `MFINALFUNC`), not the aggregate's own volatility: a declared one by its volatility, a built-in one by the built-in catalog, one found in neither as volatile;
+- `REFRESH MATERIALIZED VIEW`: the stored query, unless `WITH NO DATA`.
+
+A volatile call among them gives `sideWrites`, the told `writes` and `overwrites` "every table". `callsDeclared`, which makes `reads` "every table", stays on the statement as written (and the views written through), so a `STABLE` or `IMMUTABLE` call reached another way keeps today's flows. PGO-09 (rule actions) and PGO-10 (policies) extend `runCalls`. Tests: `tests/data-flow.test.ts`.
+
+**Breaking changes.** More flows become "may write anything": a statement whose view, default, `CHECK`, domain `CHECK` or aggregate support function is volatile. A call of a declared aggregate no longer counts as volatile by itself: its support functions decide, so one with `STABLE` or built-in immutable supports now gives no side writes.
+
 ## Collations (ADR 0048 D5)
 
 `tests/native/collations.ts`, PostgreSQL 18.7.
