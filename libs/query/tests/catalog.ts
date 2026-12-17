@@ -150,7 +150,10 @@ export const catalogScenario = async (executor: GraphExecutor, schema: GraphSche
   assert.deepEqual(
     await write(counted, schema, {
       create: "events",
-      select: { label: { concat: ["name", { value: "!" }] }, twice: { mul: ["amount", 2] } },
+      select: {
+        label: { concat: ["name", { value: "!" }] },
+        twice: { mul: ["amount", 2] },
+      },
       values: [
         { amount: 1, name: { value: "a" } },
         { amount: 2, name: { value: "b" } },
@@ -216,7 +219,11 @@ export const catalogScenario = async (executor: GraphExecutor, schema: GraphSche
   );
   assert.deepEqual(
     await read(executor, schema, {
-      events: { from: "events", orderBy: [{ asc: "name" }], select: { amount: "amount" } },
+      events: {
+        from: "events",
+        orderBy: [{ asc: "name" }],
+        select: { amount: "amount" },
+      },
     }),
     { events: [{ amount: 11 }, { amount: 2 }] },
   );
@@ -360,7 +367,11 @@ export const catalogScenario = async (executor: GraphExecutor, schema: GraphSche
         select: {
           bio: "profiles/bio",
           name: "name",
-          titles: { from: "articles", orderBy: [{ asc: "id" }], select: { title: "title" } },
+          titles: {
+            from: "articles",
+            orderBy: [{ asc: "id" }],
+            select: { title: "title" },
+          },
         },
         set: {
           articles: {
@@ -388,7 +399,10 @@ export const catalogScenario = async (executor: GraphExecutor, schema: GraphSche
   );
   // connect of a 'one' relation whose foreign key the row holds: the row a key finds; onMissing
   // creates it when none matches, else the run fails.
-  const counts = { accounts: { count: "accounts" }, articles: { count: "articles" } };
+  const counts = {
+    accounts: { count: "accounts" },
+    articles: { count: "articles" },
+  };
   const before = (await read(executor, schema, counts)) as {
     readonly accounts: number;
     readonly articles: number;
@@ -399,7 +413,9 @@ export const catalogScenario = async (executor: GraphExecutor, schema: GraphSche
     values: {
       author: {
         connect: {
-          onMissing: { create: { email: { param: "email" }, name: { param: "name" } } },
+          onMissing: {
+            create: { email: { param: "email" }, name: { param: "name" } },
+          },
           where: { eq: ["email", { param: "email" }] },
         },
       },
@@ -407,17 +423,27 @@ export const catalogScenario = async (executor: GraphExecutor, schema: GraphSche
     },
   };
   assert.deepEqual(
-    await write(executor, schema, byEmail, { email: "ada@example.com", name: "x", title: "T" }),
+    await write(executor, schema, byEmail, {
+      email: "ada@example.com",
+      name: "x",
+      title: "T",
+    }),
     { author: "Ada" },
   );
   assert.deepEqual(
-    await write(executor, schema, byEmail, { email: "bob@example.com", name: "Bob", title: "U" }),
+    await write(executor, schema, byEmail, {
+      email: "bob@example.com",
+      name: "Bob",
+      title: "U",
+    }),
     { author: "Bob" },
   );
   const strict = checkMutation(schema, {
     create: "articles",
     values: {
-      author: { connect: { where: { eq: ["email", { value: "nobody@example.com" }] } } },
+      author: {
+        connect: { where: { eq: ["email", { value: "nobody@example.com" }] } },
+      },
       title: { value: "V" },
     },
   });
@@ -429,7 +455,9 @@ export const catalogScenario = async (executor: GraphExecutor, schema: GraphSche
     await write(executor, schema, {
       select: { author: "author/name", title: "title" },
       set: {
-        author: { connect: { where: { eq: ["email", { value: "bob@example.com" }] } } },
+        author: {
+          connect: { where: { eq: ["email", { value: "bob@example.com" }] } },
+        },
         title: { concat: ["author/name", { value: ": " }, "title"] },
       },
       update: "articles",
@@ -442,4 +470,389 @@ export const catalogScenario = async (executor: GraphExecutor, schema: GraphSche
     accounts: before.accounts + 1,
     articles: before.articles + 2,
   });
+
+  // A derived row over articles that copies `id` keeps the link table's relation: the tags are read
+  // through it, in the key order of each row.
+  await write(executor, schema, {
+    create: "tags",
+    values: [{ name: { value: "b" } }, { name: { value: "a" } }],
+  });
+  await write(executor, schema, {
+    create: "article_tags",
+    values: [
+      { article_id: 1, tag_id: 1 },
+      { article_id: 1, tag_id: 2 },
+      { article_id: 2, tag_id: 2 },
+    ],
+  });
+  assert.deepEqual(
+    await read(executor, schema, {
+      articles: {
+        from: { from: "articles", select: { key: "id", title: "title" } },
+        limit: 2,
+        orderBy: [{ asc: "key" }],
+        select: {
+          count: { count: "article_tags" },
+          key: "key",
+          tags: "article_tags/tag/name",
+        },
+      },
+    }),
+    {
+      articles: [
+        { count: 2, key: 1, tags: ["b", "a"] },
+        { count: 1, key: 2, tags: ["a"] },
+      ],
+    },
+  );
+
+  // A create with `from` writes one row for each row of its source, in one INSERT ... SELECT. The
+  // rows it returns come in no guaranteed order: they are compared sorted.
+  const sorted = (rows: unknown) =>
+    [...(rows as readonly object[])].sort((a, b) =>
+      JSON.stringify(a).localeCompare(JSON.stringify(b)),
+    );
+  const inserts = () => statements.filter((sql) => sql.startsWith("INSERT"));
+  // A copy: the articles of a category are put to read. Without select, the count; a select of the
+  // written table's own columns (no key needed) comes back with the write.
+  statements.length = 0;
+  const copy = {
+    create: "readings",
+    from: {
+      from: "articles",
+      where: { eq: ["category_id", { param: "category" }] },
+    },
+    values: { article_id: "id", note: { value: "to read" } },
+  };
+  assert.equal(await write(counted, schema, copy, { category: 1 }), 2);
+  assert.equal(inserts().length, 1, inserts().join("\n"));
+  assert.deepEqual(
+    sorted(
+      await write(
+        counted,
+        schema,
+        {
+          ...copy,
+          select: { id: "article_id", note: "note" },
+          values: { ...copy.values, note: { value: "again" } },
+        },
+        { category: 1 },
+      ),
+    ),
+    [
+      { id: 1, note: "again" },
+      { id: 2, note: "again" },
+    ],
+  );
+  assert.deepEqual(
+    await read(executor, schema, {
+      readings: { count: "readings" },
+    }),
+    { readings: 4 },
+  );
+  // A source with duplicates and an onConflict: the first row of each new key is written, the rows
+  // of a key that exists are kept. Ids 1 and 2 exist, id 0 is new for four articles.
+  const archive = {
+    create: "documents",
+    from: "/articles",
+    onConflict: { on: ["id"], set: "nothing" },
+    values: {
+      body: "title",
+      id: { coalesce: ["category_id", { value: 0 }] },
+      version: "id",
+    },
+  };
+  statements.length = 0;
+  assert.equal(await write(counted, schema, archive), 1);
+  assert.equal(inserts().length, 1, inserts().join("\n"));
+  assert.deepEqual(
+    await read(executor, schema, {
+      documents: {
+        from: "documents",
+        orderBy: [{ asc: "id" }],
+        select: { body: "body", id: "id" },
+      },
+    }),
+    {
+      documents: [
+        { body: "Notes", id: 0 },
+        { body: "a", id: 1 },
+        { body: "b", id: 2 },
+        { body: "c", id: 3 },
+      ],
+    },
+  );
+  await write(executor, schema, {
+    delete: "documents",
+    where: { eq: ["id", 0] },
+  });
+  assert.deepEqual(
+    await write(counted, schema, {
+      ...archive,
+      select: { body: "body", id: "id" },
+    }),
+    [{ body: "Notes", id: 0 }],
+  );
+  // A derived source that keeps `id` has a key: the rows whose id exists are kept, the others written.
+  const derived = {
+    create: "documents",
+    from: { from: "/articles", select: { id: "id", title: "title" } },
+    onConflict: { on: ["id"], set: "nothing" },
+    values: { body: "title", id: "id", version: { value: 1 } },
+  };
+  const documentsNow = async () =>
+    (
+      (await read(executor, schema, {
+        documents: {
+          from: "documents",
+          orderBy: [{ asc: "id" }],
+          select: { body: "body", id: "id" },
+        },
+      })) as { documents: readonly { body: string; id: number }[] }
+    ).documents;
+  const articleRows = (
+    (await read(executor, schema, {
+      articles: { from: "articles", select: { id: "id", title: "title" } },
+    })) as { articles: readonly { id: number; title: string }[] }
+  ).articles;
+  const existing = new Map((await documentsNow()).map((row) => [row.id, row.body]));
+  const fresh = articleRows.filter((row) => !existing.has(row.id));
+  assert.ok(fresh.length > 0 && fresh.length < articleRows.length, "some ids exist, some are new");
+  assert.equal(await write(executor, schema, derived), fresh.length);
+  const expected = new Map(existing);
+  for (const row of fresh) {
+    expected.set(row.id, row.title);
+  }
+  assert.deepEqual(
+    await documentsNow(),
+    [...expected].map(([id, body]) => ({ body, id })).sort((a, b) => a.id - b.id),
+  );
+  assert.equal(await write(executor, schema, derived), 0);
+  await write(executor, schema, {
+    delete: "documents",
+    where: { or: fresh.map((row) => ({ eq: ["id", row.id] })) },
+  });
+  // A keyed source with a select: its orderBy only decides which rows a limit keeps, so the row
+  // written for a new key is the source row with the lower id, on both databases. Key 9 is new.
+  const withoutCategory = (
+    (await read(executor, schema, {
+      articles: {
+        from: "articles",
+        orderBy: [{ asc: "id" }],
+        select: { category: "category_id", id: "id", title: "title" },
+      },
+    })) as { articles: readonly { category: number | null; id: number; title: string }[] }
+  ).articles.filter((row) => row.category === null);
+  assert.ok(withoutCategory.length >= 2, "two articles have no category");
+  const lower = withoutCategory.reduce((a, b) => (b.id < a.id ? b : a));
+  const keyBefore = (await documentsNow()).map((row) => row.id);
+  assert.ok(!keyBefore.includes(9), "key 9 is new");
+  const keyWritten = await write(executor, schema, {
+    create: "documents",
+    from: {
+      from: "/articles",
+      orderBy: [{ desc: "id" }],
+      select: { c: "category_id", id: "id", title: "title" },
+    },
+    onConflict: { on: ["id"], set: "nothing" },
+    values: { body: "title", id: { coalesce: ["c", { value: 9 }] }, version: "id" },
+  });
+  const keyAdded = (await documentsNow()).filter((row) => !keyBefore.includes(row.id));
+  assert.equal(keyWritten, keyAdded.length);
+  assert.ok(
+    keyAdded.some((row) => row.id === 9),
+    "key 9 is written",
+  );
+  assert.deepEqual(
+    await read(executor, schema, {
+      kept: {
+        from: "documents",
+        select: { body: "body", version: "version" },
+        where: { eq: ["id", 9] },
+      },
+    }),
+    { kept: { body: lower.title, version: lower.id } },
+  );
+  await write(executor, schema, {
+    delete: "documents",
+    where: { or: keyAdded.map((row) => ({ eq: ["id", row.id] })) },
+  });
+  // A table that reads itself reads its rows as they were before the statement.
+  const twice = (shift: number, select?: Record<string, string>) => ({
+    create: "documents",
+    from: "/documents",
+    values: { body: "body", id: { add: ["id", shift] }, version: "version" },
+    ...(select === undefined ? {} : { select }),
+  });
+  assert.equal(await write(counted, schema, twice(100)), 4);
+  assert.deepEqual(
+    sorted(await write(counted, schema, twice(1000, { id: "id" }))),
+    [0, 1, 2, 3, 100, 101, 102, 103].map((id) => ({ id: id + 1000 })),
+  );
+  // A select through relations reads the rows written back by their key; a derived source's fields
+  // are what the values read.
+  const articlesBefore = (await read(executor, schema, {
+    n: { count: "articles" },
+  })) as { n: number };
+  assert.deepEqual(
+    sorted(
+      await write(executor, schema, {
+        create: "articles",
+        from: { from: "accounts", select: { key: "id", label: "name" } },
+        select: { author: "author/name", title: "title" },
+        values: {
+          account_id: "key",
+          title: { concat: ["label", { value: "!" }] },
+        },
+      }),
+    ),
+    [
+      { author: "Ada", title: "Ada!" },
+      { author: "Bob", title: "Bob!" },
+    ],
+  );
+  assert.deepEqual(await read(executor, schema, { n: { count: "articles" } }), {
+    n: articlesBefore.n + 2,
+  });
+
+  // A create with `from` under the relation of one parent row (ADR 0063 Decision 4): the tags of
+  // an article, written in one INSERT ... SELECT with the article's id bound. The relation fills
+  // `article_id`, a conflict keeps the links that exist.
+  const tagIds = (
+    (await write(executor, schema, {
+      create: "tags",
+      select: { id: "id" },
+      values: [{ name: { value: "link-x" } }, { name: { value: "link-y" } }],
+    })) as readonly { id: number }[]
+  )
+    .map(({ id }) => id)
+    .sort((a, b) => a - b);
+  const link = {
+    article_tags: {
+      create: {
+        from: {
+          from: "/tags",
+          where: {
+            and: [{ in: ["id", { param: "tagIds" }] }, { gte: ["../id", 1] }],
+          },
+        },
+        values: { tag_id: "id" },
+      },
+      onConflict: { on: ["article_id", "tag_id"], set: "nothing" },
+    },
+  };
+  const linksOf = async (article: unknown) =>
+    (
+      (await read(executor, schema, {
+        links: {
+          from: "article_tags",
+          orderBy: [{ asc: "tag_id" }],
+          select: { tag: "tag_id" },
+          where: { eq: ["article_id", { value: article }] },
+        },
+      })) as { links: readonly { tag: number }[] }
+    ).links.map(({ tag }) => tag);
+  const [{ id: article }] = (await write(executor, schema, {
+    create: "articles",
+    select: { id: "id" },
+    values: [{ account_id: 1, title: { value: "linked" } }],
+  })) as readonly { id: number }[] as [{ id: number }];
+  const linkUpdate = {
+    set: link,
+    update: "articles",
+    where: { eq: ["id", { param: "article" }] },
+  };
+  statements.length = 0;
+  for (const run of [1, 2]) {
+    assert.deepEqual(await write(counted, schema, linkUpdate, { article, tagIds }), {
+      count: 1,
+      set: { article_tags: { create: run === 1 ? tagIds.length : 0 } },
+    });
+    assert.deepEqual(await linksOf(article), tagIds, `run ${run}`);
+  }
+  assert.equal(
+    statements.filter((sql) => sql.startsWith("INSERT INTO") && sql.includes("SELECT")).length,
+    2,
+  );
+  // Under a create of one article: each run writes its own article, with the tags given.
+  for (const run of [1, 2]) {
+    const created = (await write(
+      executor,
+      schema,
+      {
+        create: "articles",
+        select: { id: "id" },
+        values: { ...link, account_id: 1, title: { value: "created" } },
+      },
+      { tagIds: tagIds.slice(0, 1) },
+    )) as { id: number };
+    assert.deepEqual(await linksOf(created.id), tagIds.slice(0, 1), `create ${run}`);
+  }
+
+  // The writes.md sync mutation and the reads.md derived-row read, on rows (ADR 0063 Decision 4).
+  // The article gets a third tag, so the derived row's limit keeps the two highest tag_ids.
+  const [first, second] = tagIds as [number, number];
+  const [{ id: third }] = (await write(executor, schema, {
+    create: "tags",
+    select: { id: "id" },
+    values: [{ name: { value: "link-z" } }],
+  })) as readonly { id: number }[] as [{ id: number }];
+  const sync = {
+    set: {
+      article_tags: {
+        create: {
+          from: { from: "/tags", where: { in: ["id", { param: "tagIds" }] } },
+          values: { tag_id: "id" },
+        },
+        delete: { where: { not: [{ in: ["tag_id", { param: "tagIds" }] }] } },
+        onConflict: { on: ["article_id", "tag_id"], set: "nothing" },
+      },
+    },
+    update: "articles",
+    where: { eq: ["id", { param: "article" }] },
+  };
+  assert.deepEqual(await write(executor, schema, sync, { article, tagIds: [second, third] }), {
+    count: 1,
+    set: { article_tags: { create: 1, delete: 1 } },
+  });
+  assert.deepEqual(await linksOf(article), [second, third]);
+  assert.deepEqual(
+    await write(executor, schema, sync, {
+      article,
+      tagIds: [first, second, third],
+    }),
+    {
+      count: 1,
+      set: { article_tags: { create: 1, delete: 0 } },
+    },
+  );
+  assert.deepEqual(await linksOf(article), [first, second, third]);
+  const latest = (await read(executor, schema, {
+    articles: {
+      from: "articles",
+      select: {
+        latest: {
+          from: {
+            from: "article_tags",
+            limit: 2,
+            orderBy: [{ desc: "tag_id" }],
+            select: { t: "tag_id" },
+          },
+          select: { name: "tag/name" },
+        },
+        title: "title",
+      },
+      where: { eq: ["id", { value: article }] },
+    },
+  })) as {
+    articles: { latest: readonly { name: string }[]; title: string } | null;
+  };
+  // A `where` that fixes the key gives one row or null.
+  assert.equal(latest.articles?.title, "linked");
+  assert.deepEqual(latest.articles?.latest.map(({ name }) => name).sort(), ["link-y", "link-z"]);
+  assert.deepEqual(await write(executor, schema, sync, { article, tagIds: [] }), {
+    count: 1,
+    set: { article_tags: { create: 0, delete: 3 } },
+  });
+  assert.deepEqual(await linksOf(article), []);
 };

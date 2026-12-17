@@ -57,6 +57,61 @@ const definitions = {
     },
     select: { id: "id", slug: "slug" },
   });`,
+  // A create from the rows of a source, read back by their key.
+  createFrom: `db.mutation({
+    create: "posts",
+    from: {
+      from: "/comments",
+      select: { author: "user_id", text: "message" },
+      where: { gt: ["id", { param: "after" }] },
+    },
+    select: { author: "author/first_name", id: "id" },
+    values: { content: "text", user_id: "author" },
+  });`,
+  derived: `db.query({
+  byUser: {
+    from: {
+      from: "comments",
+      groupBy: ["user_id", "post_id"],
+      having: { gte: [{ count: "." }, { param: "minComments" }] },
+      select: { comments: { count: "." }, user: "user_id" },
+    },
+    groupBy: ["user"],
+    orderBy: [{ asc: "user" }],
+    select: { mean: { avg: "comments" }, user: "user" },
+  },
+  posts: {
+    from: "posts",
+    orderBy: [{ asc: "id" }],
+    select: {
+      latest: {
+        from: {
+          from: "/comments",
+          limit: { param: "take" },
+          orderBy: [{ desc: "id" }],
+          select: { author: "author/nickname", id: "id" },
+          where: { eq: ["post_id", "../id"] },
+        },
+        orderBy: [{ asc: "id" }],
+        select: { author: "author" },
+      },
+    },
+  },
+  });`,
+  // What derived rows keep: a relation read from one, a key lookup, a key paged under its new name.
+  derivedRelations: `db.query({
+  post: {
+    from: { from: "posts", select: { id: "id", likes: "likes", u: "user_id" } },
+    select: { likes: "likes", name: "author/first_name" },
+    where: { eq: ["id", { param: "id" }] },
+  },
+  posts: {
+    from: { from: { from: "posts", select: { postId: "id", u: "user_id" } }, select: { p: "postId", v: "u" } },
+    offset: { param: "skip" },
+    orderBy: [{ asc: "p" }],
+    select: { comments: { count: "comments" }, name: "author/first_name", p: "p" },
+  },
+  });`,
   // The README's first query: nodes, a relation, an alias, params, a root aggregate.
   feed: `db.query({
     postList: {
@@ -88,6 +143,18 @@ const definitions = {
   // loop that does not nest TypeScript's instantiations (nested, they failed as "excessively deep"
   // past fifteen nodes).
   nested: `db.query({ u: { from: "users", select: { p: ${chain(15)} } } });`,
+  nestedCreateFrom: `db.mutation({
+    set: {
+      comments: {
+        create: {
+          from: { from: "/users", where: { in: ["id", { param: "userIds" }] } },
+          values: { message: { param: "message" }, user_id: "id" },
+        },
+      },
+    },
+    update: "posts",
+    where: { eq: ["id", { param: "post" }] },
+  });`,
   // An update by key, with a select.
   update: `db.mutation({
     update: "posts",
@@ -98,12 +165,18 @@ const definitions = {
 } as const;
 
 const budgets: Readonly<Record<keyof typeof definitions | "library", number>> = {
-  aliases: 56_000,
+  aliases: 54_000,
   create: 4_800,
+  // 8,053 when added (QDS-04).
+  createFrom: 9_930,
+  // 22,233 since derived rows keep keys and relations (QDS-03; 15,550 before).
+  derived: 24_000,
+  derivedRelations: 22_500,
   feed: 14_000,
   grouped: 8_000,
   library: 150_000,
   nested: 57_000,
+  nestedCreateFrom: 10_200,
   update: 5_800,
 };
 

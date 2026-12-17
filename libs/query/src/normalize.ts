@@ -5,6 +5,7 @@ import type {
   AggregateFn,
   Bound,
   Conflict,
+  Create,
   CreateRow,
   Expr,
   GraphIssue,
@@ -186,8 +187,13 @@ class Normalizer {
         this.fail([...at, key], `a node holds ${nodeKeysText}, not '${key}'`);
       }
     }
-    const from = typeof value["from"] === "string" ? value["from"] : "";
-    if (typeof value["from"] !== "string") {
+    const writtenFrom = value["from"];
+    let from: NodeExpr["from"] = "";
+    if (typeof writtenFrom === "string") {
+      from = writtenFrom;
+    } else if (isRecord(writtenFrom) && "from" in writtenFrom) {
+      from = this.node(writtenFrom, [...at, "from"]);
+    } else {
       this.fail([...at, "from"], "from is a path");
     }
     const limit = this.bound(value["limit"], [...at, "limit"]);
@@ -393,7 +399,7 @@ class Normalizer {
         ? {}
         : {
             create: {
-              ...this.nested(value["create"], [...at, "create"], table),
+              ...this.nestedOrFrom(value["create"], [...at, "create"], table),
               ...this.onConflict(value["onConflict"], [...at, "onConflict"]),
             },
           }),
@@ -474,6 +480,35 @@ class Normalizer {
       : { where: this.expr(value["where"], [...at, "where"]) };
   }
 
+  /** The rows of a relation, or `{ from, values }`: the one row written for each row of a source. */
+  private nestedOrFrom(value: unknown, at: Location, table: string | undefined): NestedCreate {
+    if (!isRecord(value) || !("from" in value) || !("values" in value)) {
+      return this.nested(value, at, table);
+    }
+    this.allowed(value, ["create", "from", "values"], [], at);
+    const values = value["values"];
+    const from = this.source(value["from"], [...at, "from"]);
+    return {
+      ...(from === undefined ? {} : { from }),
+      rows: Array.isArray(values)
+        ? values.map((row: unknown, index) => this.row(row, [...at, "values", index], table))
+        : [this.row(values, [...at, "values"], table)],
+      single: !Array.isArray(values),
+    };
+  }
+
+  /** The `from` of a create: a path, or a node. */
+  private source(value: unknown, at: Location): Create["from"] {
+    if (typeof value === "string") {
+      return value;
+    }
+    if (isRecord(value) && "from" in value) {
+      return this.node(value, at);
+    }
+    this.fail(at, "from is a path or a node");
+    return undefined;
+  }
+
   /** The rows of a relation: a list, or one row. */
   private nested(value: unknown, at: Location, table: string | undefined): NestedCreate {
     return Array.isArray(value)
@@ -493,12 +528,18 @@ class Normalizer {
   }
 
   /** Refuses the keys of a mutation its verb does not take (`keys`, the verb's own first). */
-  allowed(value: Readonly<Record<string, unknown>>, keys: readonly string[]): void {
+  allowed(
+    value: Readonly<Record<string, unknown>>,
+    keys: readonly string[],
+    /** Keys taken too, left out of the message. */
+    also: readonly string[] = [],
+    at: Location = [],
+  ): void {
     const [verb, ...taken] = keys;
     const text = `${taken.slice(0, -1).join(", ")} and ${taken.at(-1)}`;
     for (const key of Object.keys(value)) {
-      if (!keys.includes(key)) {
-        this.fail([key], `${verb} takes ${text}, not '${key}'`);
+      if (!keys.includes(key) && !also.includes(key)) {
+        this.fail([...at, key], `${verb} takes ${text}, not '${key}'`);
       }
     }
   }
@@ -513,7 +554,8 @@ class Normalizer {
     const where =
       value["where"] === undefined ? {} : { where: this.expr(value["where"], ["where"]) };
     if ("create" in value) {
-      this.allowed(value, ["create", "values", "onConflict", "select"]);
+      this.allowed(value, ["create", "values", "onConflict", "select"], ["from"]);
+      const from = value["from"] === undefined ? undefined : this.source(value["from"], ["from"]);
       const values = value["values"];
       const rows = Array.isArray(values)
         ? values.map((row: unknown, index) =>
@@ -521,6 +563,7 @@ class Normalizer {
           )
         : this.row(values, ["values"], tableName(value["create"]));
       return {
+        ...(from === undefined ? {} : { from }),
         kind: "create",
         table: this.table(value["create"], ["create"]),
         values: rows,
