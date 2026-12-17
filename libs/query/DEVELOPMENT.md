@@ -393,7 +393,7 @@ A create with `from` compiles to one `INSERT INTO t (columns) SELECT values FROM
 the number of rows (a source's rows are those of its node, with its `where`, `orderBy`, `limit`).
 SQLite cannot parse `ON CONFLICT` right after a bare `FROM` (it reads `ON` as a join's), so a
 create with an `onConflict` always has a `WHERE` (the source's own, else `WHERE TRUE`) and an
-`ORDER BY` (the source's, then its key): the first row of a new key is the one written. Without
+`ORDER BY` (the source's, then its key): the first row of a new key is the one written; the checker and the types require the source to have a key, so that this order is total. Without
 `select` the statement returns the rows written, counted; a `select` of the written table's own
 columns is its `RETURNING`; any other `select` reads the rows back by their first key.
 Under a `many` relation of one parent row (`create: { from, values }`) the same statement runs in the

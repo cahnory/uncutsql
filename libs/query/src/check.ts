@@ -2059,6 +2059,9 @@ export class Checker {
       if (onConflict.set !== "nothing") {
         this.issue(["onConflict", "set"], CONFLICT_FROM);
       }
+      if (scope !== undefined && scope.keys.length === 0) {
+        this.issue(["onConflict", "on"], CONFLICT_KEYLESS);
+      }
       this.checkConflict(
         onConflict.set === "nothing" ? onConflict : { on: onConflict.on, set: "nothing" },
         mutation.table,
@@ -2357,6 +2360,9 @@ export class Checker {
       const conflictAt: Location = [...base.slice(0, -1), "onConflict"];
       if (onConflict.set !== "nothing") {
         this.issue([...conflictAt, "set"], CONFLICT_FROM);
+      }
+      if (rows !== undefined && rows.keys.length === 0) {
+        this.issue([...conflictAt, "on"], CONFLICT_KEYLESS);
       }
       this.checkConflict(
         onConflict.set === "nothing" ? onConflict : { on: onConflict.on, set: "nothing" },
@@ -2723,6 +2729,10 @@ const LIST_FROM = "a create with from writes one row per row of its source: valu
 /** A source with duplicates would make a `DO UPDATE` meet the same key twice. */
 const CONFLICT_FROM =
   'onConflict of a create with from is set: "nothing": a row of the source may meet the same key twice';
+
+/** Without a total order on the source, which duplicate row is written depends on the database. */
+const CONFLICT_KEYLESS =
+  "onConflict needs a source with a key: which of its duplicate rows is written would depend on the database";
 
 /** The rows created through the created rows' relations would need the key of each. */
 const NESTED_FROM =

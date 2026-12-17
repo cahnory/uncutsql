@@ -890,6 +890,14 @@ const archived = catalog.mutation({
 });
 assertType<Equal<ResultOf<typeof archived>, number>>();
 assertType<Equal<ParamsOf<typeof archived>, Record<never, never>>>();
+const archivedKeyed = catalog.mutation({
+  create: "documents",
+  from: { from: "articles", select: { id: "id", title: "title" } },
+  onConflict: { on: ["id"], set: "nothing" },
+  values: { body: "title", id: "id", version: { value: 1 } },
+});
+assertType<Equal<ResultOf<typeof archivedKeyed>, number>>();
+assertType<Equal<ParamsOf<typeof archivedKeyed>, Record<never, never>>>();
 const copiedBack = catalog.mutation({
   create: "articles",
   from: {

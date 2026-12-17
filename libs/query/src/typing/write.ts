@@ -16,6 +16,7 @@ import type {
   Join,
   KeysText,
   MutationRoot,
+  NoKey,
   NonEmptyIfFails,
   NoRow,
   Operator,
@@ -310,7 +311,7 @@ type ValidateRelationWrite<
         ? Row extends { from: unknown; values: unknown }
           ? R["cardinality"] extends "one"
             ? X[O]
-            : ValidateFromConflict<DB, X[O], R["table"]>
+            : ValidateFromConflict<DB, X[O], R["table"], Row["from"], FromParent<S>>
           : ValidateNestedConflict<DB, X[O], K, R, Row>
         : "✗ onConflict needs a create"
       : O extends "connect"
@@ -832,17 +833,34 @@ type ValidateNestedFrom<C, F, Target extends Scope, Parent extends Scope, Filled
         : `✗ create takes from and values, not '${K & string}'`;
 };
 
+type ConflictKeyless =
+  "✗ onConflict needs a source with a key: which of its duplicate rows is written would depend on the database";
+
 /** `onConflict` of a create with `from`: `set: "nothing"` only (the `where` is not read then). */
-type ValidateFromConflict<DB extends GraphSchema, C, TName extends string> = {
-  [K in keyof C]: K extends "set"
-    ? C[K] extends "nothing"
-      ? C[K]
-      : ConflictFrom
-    : K extends "where"
-      ? C extends { set: "nothing" }
-        ? '✗ onConflict.where decides whether the existing row is updated: it needs a set, not "nothing"'
-        : C[K]
-      : ValidateConflict<DB, C, TName>[K];
+type ValidateFromConflict<
+  DB extends GraphSchema,
+  C,
+  TName extends string,
+  F,
+  Parent extends ReadScope,
+> = {
+  [K in keyof C]: K extends "on"
+    ? FromScope<F, Parent> extends infer Source extends ReadScope
+      ? [Source] extends [never]
+        ? ValidateConflict<DB, C, TName>[K]
+        : NoKey<Source> extends true
+          ? ConflictKeyless
+          : ValidateConflict<DB, C, TName>[K]
+      : ValidateConflict<DB, C, TName>[K]
+    : K extends "set"
+      ? C[K] extends "nothing"
+        ? C[K]
+        : ConflictFrom
+      : K extends "where"
+        ? C extends { set: "nothing" }
+          ? '✗ onConflict.where decides whether the existing row is updated: it needs a set, not "nothing"'
+          : C[K]
+        : ValidateConflict<DB, C, TName>[K];
 };
 
 /** `from` of a create: a path or a node (see fromNode in check.ts). */
@@ -949,7 +967,7 @@ type VerbKey<
       : [Verb, K] extends ["create", "onConflict"]
         ? [F] extends [never]
           ? ValidateConflict<DB, V, TName>
-          : ValidateFromConflict<DB, V, TName>
+          : ValidateFromConflict<DB, V, TName, F, MutationRoot<DB>>
         : [Verb, K] extends ["update", "set"]
           ? WritesNothing<V> extends true
             ? "✗ an update writes at least one column or relation"

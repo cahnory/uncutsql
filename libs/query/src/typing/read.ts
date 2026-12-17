@@ -1401,8 +1401,9 @@ type IsDerived<S extends Scope> = [S["keys"]] extends [never]
     ? true
     : false;
 /** A source that keeps no key of its rows pages in no stable order. */
-type Keyless<S extends Scope> =
-  IsDerived<S> extends true ? (S["keys"] extends readonly [] ? true : false) : false;
+type Keyless<S extends Scope> = IsDerived<S> extends true ? NoKey<S> : false;
+/** A source whose rows have no key: a table without one, or a derived source that keeps none. */
+export type NoKey<S extends Scope> = S["keys"] extends readonly [] ? true : false;
 /** Who owns a key in a message: a table, or the source. */
 type KeyOwner<S extends Scope> = S["table"] extends string ? `'${S["table"]}'` : "the source";
 type SourcePage<K extends "after" | "offset"> =

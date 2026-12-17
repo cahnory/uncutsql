@@ -1604,6 +1604,8 @@ export const portableQueryCases: readonly (readonly [
   ],
 ];
 
+const CONFLICT_KEYLESS =
+  "✗ onConflict needs a source with a key: which of its duplicate rows is written would depend on the database";
 const tagsFrom = { from: "/tags", where: { in: ["id", { param: "tagIds" }] } };
 
 /** Cases on the catalog schema (catalog.ts), for what the first schema does not hold. */
@@ -1663,6 +1665,41 @@ export const catalogMutationCases: readonly (readonly [
         '✗ onConflict of a create with from is set: "nothing": a row of the source may meet the same key twice',
       ],
     ],
+  ],
+  // onConflict needs a source with a key: its rows have a total order, whatever the database.
+  [
+    {
+      create: "documents",
+      from: "/readings",
+      onConflict: { on: ["id"], set: "nothing" },
+      values: { body: "note", id: "article_id", version: { value: 1 } },
+    },
+    [["onConflict.on", CONFLICT_KEYLESS]],
+  ],
+  [
+    {
+      create: "documents",
+      from: {
+        from: "/articles",
+        select: { n: { coalesce: ["category_id", { value: 0 }] }, t: "title" },
+      },
+      onConflict: { on: ["id"], set: "nothing" },
+      values: { body: "t", id: "n", version: { value: 1 } },
+    },
+    [["onConflict.on", CONFLICT_KEYLESS]],
+  ],
+  [
+    {
+      set: {
+        article_tags: {
+          create: { from: "/readings", values: { tag_id: "article_id" } },
+          onConflict: { on: ["article_id", "tag_id"], set: "nothing" },
+        },
+      },
+      update: "articles",
+      where: { eq: ["id", 1] },
+    },
+    [["set.article_tags.onConflict.on", CONFLICT_KEYLESS]],
   ],
   [
     {

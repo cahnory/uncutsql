@@ -141,7 +141,7 @@ db.mutation({
 
 - **`onConflict`** takes `set: "nothing"` only. `set: { ... }` is refused: a source with duplicates
   makes PostgreSQL fail (`command cannot affect row a second time`) where SQLite keeps the last row
-  silently.
+  silently. It needs a source with a key (a table with one or a derived source that keeps one), otherwise which duplicate row is written would depend on the database; refused at the root and under a relation (operator decision 2026-12-17).
 - **Nested rows** through the created rows' relations are refused: each would need the key of each
   created row, and no dialect orders a multi-row `RETURNING`. A copy of a graph is several mutations
   in a transaction.
