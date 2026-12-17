@@ -94,16 +94,17 @@ Accepted on 2026-12-17 after the
       Measure the library and every type-cost case before and after this step alone, and record
       both in the pull request.
       The existing budgets hold. [Instantiations before and after the refactor](../../libs/query/DEVELOPMENT.md#types-and-checker-one-set-of-rules-two-places).
-- [ ] AST and normalisation: `from` is a path or a node, wherever `from` is accepted (root node,
+- [x] AST and normalisation: `from` is a path or a node, wherever `from` is accepted (root node,
       nested node, aggregate operand, source of a source).
-- [ ] Checker: a source's scope has the fields of its `select` as columns, with their scalars;
+- [x] Checker: a source's scope has the fields of its `select` as columns, with their scalars;
       `..` inside a source reads the row around the node; a field giving a set is refused
       ([Decision 2](../adr/0063-query-derived-sources.md#decision-2--a-sources-columns-are-values));
       a derived row has no relation and no key in this milestone (QDS-03 adds them); `offset` and
       `after` are refused on it with the existing "has no key" messages, worded for a source.
-- [ ] A grouped node over a source is accepted; remove it from "Left out of v1".
-- [ ] Compiler: a source is a derived table whose columns are its field aliases, with its own
+- [x] A grouped node over a source is accepted; remove it from "Left out of v1".
+- [x] Compiler: a source is a derived table whose columns are its field aliases, with its own
       `where`, grouping, `orderBy`, `limit` and `offset`; nested and correlated sources.
+      Runtime scenarios cover nested, correlated and grouped sources on both engines. [Compilation](../../libs/query/DEVELOPMENT.md#compilation).
 - [ ] Types: result types, validation and its messages, and params (the walk of
       `typing/params.ts` collects a source's params like a node's, without nesting per level).
 - [ ] Tests: parity cases for each refusal; result and param types in `types.check.ts` (the

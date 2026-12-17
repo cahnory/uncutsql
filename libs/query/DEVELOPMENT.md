@@ -24,6 +24,8 @@ SQLite and PostgreSQL.
   value given at run time is `{ param: "name" }`.
 - **An object holds one operator key**, except a node
   (`{ from, select, where, orderBy, after, limit, offset, lock, onLocked }`).
+- A node's `from` takes a path or an inline node. The source's `select` supplies its scalar
+  columns. Inside the source, `..` reads the row around the node that takes the source.
 - A query is an object of fields read from the root: nodes, or single values
   (`nbPosts: { count: "posts" }`).
 - A field may be a set of values: a path across a `many` relation (`"comments/id"`) is an array,
@@ -304,6 +306,9 @@ Decisions that keep the types fast and correct:
   A derived row will use its source in QDS-02. Type instantiations before → after were
   library 38,099 → 40,309, aliases 45,046 → 46,051, create 4,051 → 4,147, feed 11,329 → 11,951,
   grouped 6,458 → 6,851, nested 45,612 → 51,864 and update 5,409 → 5,426.
+- The runtime derived-source change raised library instantiations from 40,309 to 40,501.
+  Case costs stayed at aliases 46,051, create 4,147, feed 11,951, grouped 6,851, nested 51,864
+  and update 5,426.
 - **Resolution carries no alias trail.** TypeScript caches an instantiation by its arguments; a
   trail argument made every reference to an alias retype its whole definition (~1100
   instantiations per reference in the sketch, ~90 now). The trail lives in a syntactic cycle walk
@@ -324,6 +329,11 @@ Decisions that keep the types fast and correct:
   `KeyMatches`): a mapping over `keyof X["prop"]` is not homomorphic and maps `length` too.
 
 ## Compilation
+
+An inline source compiles to a derived table whose columns use the source's field aliases. Its
+filters, grouping, order and pagination apply before the reader sees its rows. The reader uses
+the source fields' scalar shapes to decode its result. Correlated sources are inside the reader's
+subquery and can refer to the enclosing row on both engines in the same statement.
 
 A query is compiled once per definition and dialect it runs on, the first time it does (a `WeakMap`
 on the checked definition, keyed by the executor's dialect; nothing is compiled ahead for the
@@ -562,8 +572,8 @@ for runs the same way.
   Compilation). Rows that give their key are not.
 - A node without `select` as a field.
 - `distinct` on its own: a `groupBy` without aggregates gives the distinct values.
-- A grouped node over a derived source (the rows of another node), aggregates of a `many` relation
-  per group, and a column of a group selected as the list of its values.
+- Aggregates of a `many` relation per group, and a column of a group selected as the list of its
+  values.
 - SQLite integer arithmetic beyond 2^63 (`add`, `sub`, `mul`) gives a REAL, silently. A read
   refuses it (a wide integer travels as text, and that text is no integer), `sum` fails with
   `integer overflow`, and a STRICT table refuses to store it; a non-STRICT table stores the rounded

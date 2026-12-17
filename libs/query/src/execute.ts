@@ -1096,9 +1096,24 @@ const missingOf = (checked: CheckedQuery, result: unknown): GraphMissingError | 
       continue;
     }
     const checker = new Checker(checked.schema);
-    const rows = checker.nodeScope(expr, checker.queryScope(checked.query), alias, []);
-    const table = (rows.kind === "rows" ? rows.scope.table : null) ?? expr.from;
-    return missingError(table, alias);
+    let scope = checker.queryScope(checked.query);
+    let from = expr.from;
+    for (;;) {
+      while (typeof from !== "string") {
+        from = from.from;
+      }
+      const { hops, result } = checker.resolve(from, scope, []);
+      if (result.kind === "rows" && result.scope.table !== null) {
+        return missingError(result.scope.table, alias);
+      }
+      // The path can start at a selected node that itself reads an inline source.
+      const last = hops.at(-1);
+      if (last?.kind !== "node") {
+        return missingError(from, alias);
+      }
+      scope = last.scope;
+      from = last.node.from;
+    }
   }
   return undefined;
 };
@@ -1456,14 +1471,14 @@ const newPlan = (checked: CheckedMutation, dialect: SqlDialect): MutationPlan =>
   const mutation = checked.mutation!;
   const checker = new Checker(checked.schema);
   const compiler = () => new Compiler(checker, dialect, checked.params, checked.targets);
+  const table = checked.schema.tables[mutation.table]!;
   const single =
     mutation.kind !== "create" &&
     mutation.where !== undefined &&
-    checker.fixesKey(mutation.where, mutation.table);
+    checker.fixesKey(mutation.where, table.keys);
   const keyed = keyedRows(checked, mutation);
   // The columns it writes in its own statement: those that read through relations beside writes
   // through relations are written last (see writeLast).
-  const table = checked.schema.tables[mutation.table]!;
   const through = mutation.kind === "update" ? throughOf(mutation.children, table) : {};
   const now =
     mutation.kind === "update"

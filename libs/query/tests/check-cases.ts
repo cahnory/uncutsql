@@ -571,6 +571,101 @@ export const queryCases: readonly (readonly [unknown, readonly (readonly [string
   ],
 ];
 
+export const pendingQueryCases: typeof queryCases = [
+  [
+    { r: { from: { from: "posts", select: { messages: "comments/message" } } } },
+    [
+      [
+        "r.from.select.messages",
+        "✗ 'comments/message' gives a set: a field of a source is a value (take the relation as the source)",
+      ],
+    ],
+  ],
+  [
+    { r: { from: { from: "posts", select: { comment: { from: "comments", limit: 1 } } } } },
+    [
+      [
+        "r.from.select.comment",
+        "✗ 'comment' gives a set: a field of a source is a value (take the relation as the source)",
+      ],
+    ],
+  ],
+  [
+    { r: { from: { from: "posts", groupBy: ["user_id"], select: { likes: "likes" } } } },
+    [
+      [
+        "r.from.select.likes",
+        "✗ 'likes' gives a set: a field of a source is a value (take the relation as the source)",
+      ],
+    ],
+  ],
+  [
+    { n: { count: { from: { from: "posts" } } } },
+    [["n.count.from", "✗ a source needs a select: its fields are the columns read from it"]],
+  ],
+  [
+    { r: { from: { from: "posts", select: { id: "id" } }, select: { author: "author/id" } } },
+    [
+      [
+        "r.select.author",
+        "✗ 'author/id': unknown segment 'author' (a string is a path; a string literal is written { value: \"...\" }) (valid: 'id')",
+      ],
+    ],
+  ],
+  [
+    { r: { from: { from: "posts", select: { id: "id" } }, offset: 1, orderBy: [{ asc: "id" }] } },
+    [["r.offset", "✗ the source has no key: offset needs one to page in a stable order"]],
+  ],
+  [
+    {
+      r: {
+        after: [1],
+        from: { from: "posts", select: { id: "id" } },
+        groupBy: ["id"],
+        orderBy: [{ asc: "id" }],
+      },
+    },
+    [["r.after", "✗ the source has no key: after needs one to page in a stable order"]],
+  ],
+  [
+    { r: { from: { from: "posts", lock: "update", select: { id: "id" } } } },
+    [["r.from.lock", "✗ lock takes the rows of a table, not of a source"]],
+  ],
+  [
+    { r: { from: { from: "posts", select: { id: "id" } }, groupBy: ["id"], lock: "update" } },
+    [["r.lock", "✗ lock takes the rows of a table, not of a source"]],
+  ],
+  [
+    {
+      locked: { from: "$r", lock: "update", select: { id: "id" } },
+      r: { from: { from: "posts", select: { id: "id" } }, select: { id: "id" } },
+    },
+    [["locked.lock", "✗ lock takes the rows of a table, not of a source"]],
+  ],
+  [
+    { r: { from: { from: "posts", onMissing: "fail", select: { id: "id" } } } },
+    [["r.from.onMissing", "✗ onMissing takes a node selected at the query's root, not a source"]],
+  ],
+  ...["comments", "/comments"].map(
+    (from) =>
+      [
+        {
+          posts: {
+            from: "posts",
+            select: { recent: { from: { from, select: { id: "id" } }, select: { id: "id" } } },
+          },
+          total: { count: "$posts/$recent" },
+        },
+        [
+          [
+            "total.count",
+            "✗ '$posts/$recent': '$recent' reads a source, it can only start a path in v1",
+          ],
+        ],
+      ] as const,
+  ),
+];
+
 export const mutationCases: readonly (readonly [
   unknown,
   readonly (readonly [string, string])[],

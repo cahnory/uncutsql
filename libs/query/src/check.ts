@@ -52,16 +52,20 @@ export interface ValueType {
  *   a table without a key, which cannot be read back (`written`).
  */
 export interface Scope {
+  readonly columns: Readonly<Record<string, GraphColumn | ValueType>>;
   readonly creating?: true;
+  readonly derived?: true;
   /**
    * A grouped node: its rows are groups. A path that a key names is that key's value, `.` is the
    * group's rows, any other path is the set of its rows' values (read in `rows`).
    */
   readonly group?: { readonly keys: readonly string[]; readonly rows: Scope };
   readonly id: string;
+  readonly keys: GraphTable["keys"];
   readonly parent: Scope | null;
   /** `~new` is the row proposed to an upsert (`EXCLUDED`). */
   readonly proposed?: Scope;
+  readonly relations: GraphTable["relations"];
   readonly root: Scope | null;
   readonly select: Readonly<Record<string, Expr>> | null;
   readonly table: string | null;
@@ -79,6 +83,7 @@ export type End =
   /** A key of a grouped node: the value it groups by. */
   | { readonly index: number; readonly kind: "key" }
   | { readonly expr: Expr; readonly kind: "field"; readonly scope: Scope }
+  | { readonly kind: "field"; readonly name: string }
   | { readonly kind: "rows" };
 
 export interface Value {
@@ -115,6 +120,11 @@ export interface Resolution {
   readonly hops: readonly Hop[];
   readonly result: Result;
 }
+
+const noRow = { columns: {}, keys: [], relations: {} } satisfies Pick<
+  Scope,
+  "columns" | "keys" | "relations"
+>;
 
 type Expectation =
   | "boolean"
@@ -299,6 +309,11 @@ export class Checker {
     return name === null ? undefined : this.schema.tables[name];
   }
 
+  private tableRow(name: string | null): Pick<Scope, "columns" | "keys" | "relations"> {
+    const { columns, keys, relations } = this.table(name) ?? noRow;
+    return { columns, keys, relations };
+  }
+
   private issue(location: Location, message: string) {
     this.issues.push({ location, message: message.startsWith("✗") ? message : `✗ ${message}` });
   }
@@ -398,6 +413,12 @@ export class Checker {
           });
         }
         if (field.kind === "node") {
+          if (typeof field.from !== "string" && hops.length > 0) {
+            return this.stop(
+              anchor,
+              `'${path}': '${head}' reads a source, it can only start a path in v1`,
+            );
+          }
           if (field.groupBy !== undefined) {
             return this.stop(anchor, `'${path}': '${head}' is a grouped node: ${GROUP_SELECTED}`);
           }
@@ -451,8 +472,7 @@ export class Checker {
           },
         };
       }
-      const table = this.table(current.table);
-      if (table === undefined) {
+      if (current.table === null && current.derived !== true) {
         // At the root: a table.
         const target = this.schema.tables[head];
         if (target === undefined || current.write !== "read") {
@@ -466,6 +486,7 @@ export class Checker {
         }
         hops.push({ kind: "table", table: head });
         current = {
+          ...this.tableRow(head),
           id: `/${head}`,
           parent: current,
           root: rootOf(current),
@@ -477,8 +498,8 @@ export class Checker {
         prefix += `${head}/`;
         continue;
       }
-      const column = table.columns[head];
-      if (column !== undefined && Object.hasOwn(table.columns, head)) {
+      const column = current.columns[head];
+      if (column !== undefined && Object.hasOwn(current.columns, head)) {
         if (!last) {
           return this.stop(anchor, `'${path}': '${head}' is a column, the path cannot go further`);
         }
@@ -492,6 +513,18 @@ export class Checker {
             anchor,
             `'${path}': the row being created cannot be read in its own values, use '..' for the parent row or a param`,
           );
+        }
+        if ("scalar" in column) {
+          return {
+            anchor,
+            end: { kind: "field", name: head },
+            hops,
+            result: {
+              kind: "value",
+              many,
+              type: { ...column, nullable: column.nullable || nullable },
+            },
+          };
         }
         return {
           anchor,
@@ -513,8 +546,8 @@ export class Checker {
           },
         };
       }
-      const relation = table.relations[head];
-      if (relation !== undefined && Object.hasOwn(table.relations, head)) {
+      const relation = current.relations[head];
+      if (relation !== undefined && Object.hasOwn(current.relations, head)) {
         const one = current.write === "values" || current.write === "conflict";
         if (one && relation.cardinality === "many") {
           return this.stop(anchor, `'${path}': ${this.noRead(current)}`);
@@ -524,6 +557,7 @@ export class Checker {
         }
         hops.push({ kind: "relation", relation, table: relation.table });
         current = {
+          ...this.tableRow(relation.table),
           id: `${current.id}/${head}`,
           parent: current,
           root: rootOf(current),
@@ -604,19 +638,18 @@ export class Checker {
   /** Valid next segments after `prefix`: schema names, and aliases that do not close a cycle. */
   suggestions(hint: NonNullable<Fail["hint"]>): string[] {
     const { prefix, scope, trail } = hint;
-    const table = this.table(scope.table);
     const names =
-      table === undefined
+      scope.table === null && scope.derived !== true
         ? scope.write === "read"
           ? Object.keys(this.schema.tables)
           : []
         : [
-            ...Object.keys(table.columns),
+            ...Object.keys(scope.columns),
             ...(scope.write === "read" || scope.write === "setRead"
-              ? Object.keys(table.relations)
+              ? Object.keys(scope.relations)
               : scope.write === "values" || scope.write === "conflict"
-                ? Object.keys(table.relations).filter(
-                    (name) => table.relations[name]!.cardinality === "one",
+                ? Object.keys(scope.relations).filter(
+                    (name) => scope.relations[name]!.cardinality === "one",
                   )
                 : []),
           ];
@@ -632,34 +665,47 @@ export class Checker {
   // A node's `from` is resolved in the scope around it. A filtered `one` node becomes nullable:
   // the `where` can reject the only row.
   nodeScope(node: NodeExpr, scope: Scope, id: string, trail: readonly string[]): Result {
-    const { result } = this.resolve(node.from, scope, trail);
-    if (result.kind === "fail") {
-      return result;
+    const eachId = node.groupBy === undefined ? id : `${id}/~rows`;
+    const resolved =
+      typeof node.from === "string"
+        ? this.resolve(node.from, scope, trail).result
+        : this.nodeScope(node.from, scope, `${eachId}/~source`, trail);
+    if (resolved.kind === "fail") {
+      return resolved;
     }
-    if (result.kind !== "rows") {
+    if (resolved.kind !== "rows") {
       return fail(`'${node.from}': 'from' must lead to rows, not to a value`);
     }
+    const result =
+      typeof node.from === "string" ? resolved : this.sourceScope(node.from, resolved, trail);
+    const { columns, derived, keys, relations, table } = result.scope;
+    const each: Scope = {
+      columns,
+      ...(derived === undefined ? {} : { derived }),
+      id: eachId,
+      keys,
+      parent: scope,
+      relations,
+      root: rootOf(scope),
+      select: node.groupBy === undefined ? node.select : null,
+      table,
+      write: "read",
+    };
     if (node.groupBy !== undefined) {
-      const { groupBy: _, having: __, ...plain } = node;
-      const rows = this.nodeScope({ ...plain, select: null }, scope, `${id}/~rows`, trail);
-      if (rows.kind !== "rows") {
-        return rows;
-      }
       return {
         kind: "rows",
         many: true,
         nullable: false,
         scope: {
-          ...rows.scope,
-          group: { keys: groupKeys(node), rows: rows.scope },
+          ...each,
+          group: { keys: groupKeys(node), rows: each },
           id,
           select: node.select,
         },
       };
     }
     // A where that fixes a whole key leaves at most one row: the node is a nullable `one`.
-    const many =
-      result.many && !(node.where !== undefined && this.fixesKey(node.where, result.scope.table));
+    const many = result.many && !(node.where !== undefined && this.fixesKey(node.where, keys));
     return {
       kind: "rows",
       many,
@@ -670,14 +716,22 @@ export class Checker {
           : node.where !== undefined
             ? true
             : result.nullable,
-      scope: {
-        id,
-        parent: scope,
-        root: rootOf(scope),
-        select: node.select,
-        table: result.scope.table,
-        write: "read",
-      },
+      scope: each,
+    };
+  }
+
+  private sourceScope(node: NodeExpr, rows: Rows, trail: readonly string[]): Rows {
+    const columns = Object.fromEntries(
+      Object.entries(node.select ?? {}).flatMap(([name, field]) => {
+        const result = this.typeOf(field, rows.scope, [...trail, aliasId(rows.scope, name)]);
+        return result.kind === "value" && !result.many ? [[name, result.type]] : [];
+      }),
+    );
+    return {
+      kind: "rows",
+      many: true,
+      nullable: false,
+      scope: { ...rows.scope, ...noRow, columns, derived: true, table: null },
     };
   }
 
@@ -686,8 +740,7 @@ export class Checker {
    * column of the row and a fixed value (a literal, a param, a `../` path). `isNotDistinct` does
    * not count: a unique key may hold several NULLs.
    */
-  fixesKey(where: Expr, table: string | null): boolean {
-    const keys = this.table(table)?.keys ?? [];
+  fixesKey(where: Expr, keys: Scope["keys"]): boolean {
     const pinned = new Set<string>();
     const fixed = (expr: Expr) =>
       expr.kind === "param" ||
@@ -1068,38 +1121,68 @@ export class Checker {
     trail: readonly string[],
     at: Location,
     id: string,
+    source = false,
   ): void {
     if (expectation !== "field" && expectation !== "rows" && expectation !== "set") {
       this.issue(at, `got a node, expected ${expected[expectation]}`);
       return;
     }
-    if (node.lock !== undefined && expectation !== "field") {
-      this.issue([...at, "lock"], NODE_LOCK);
-    }
-    if (
-      node.onMissing !== undefined &&
-      (expectation !== "field" || scope.table !== null || scope.parent !== null)
-    ) {
-      this.issue([...at, "onMissing"], NODE_ON_MISSING);
-    }
     const nodeTrail = trail.includes(id) ? trail : [...trail, id];
-    if (
-      scope.group !== undefined &&
-      node.from.split("/").every((part) => part === "." || part === "")
-    ) {
-      this.issue([...at, "from"], `'${node.from}': ${GROUP_ROWS}`);
-    }
     const rows = this.nodeScope(node, scope, id, nodeTrail);
+    const sourceLock =
+      source ||
+      typeof node.from !== "string" ||
+      (rows.kind === "rows" && rows.scope.derived === true);
+    if (node.lock !== undefined) {
+      if (sourceLock) {
+        this.issue([...at, "lock"], SOURCE_LOCK);
+      } else if (expectation !== "field") {
+        this.issue([...at, "lock"], NODE_LOCK);
+      }
+    }
+    if (node.onMissing !== undefined) {
+      if (source) {
+        this.issue(
+          [...at, "onMissing"],
+          "onMissing takes a node selected at the query's root, not a source",
+        );
+      } else if (expectation !== "field" || scope.table !== null || scope.parent !== null) {
+        this.issue([...at, "onMissing"], NODE_ON_MISSING);
+      }
+    }
+    if (source && node.select === null) {
+      this.issue(at, "a source needs a select: its fields are the columns read from it");
+    }
+    const from = node.from;
+    if (typeof from !== "string") {
+      const eachId = node.groupBy === undefined ? id : `${id}/~rows`;
+      this.validateNode(
+        from,
+        scope,
+        "field",
+        nodeTrail,
+        [...at, "from"],
+        `${eachId}/~source`,
+        true,
+      );
+    } else if (
+      scope.group !== undefined &&
+      from.split("/").every((part) => part === "." || part === "")
+    ) {
+      this.issue([...at, "from"], `'${from}': ${GROUP_ROWS}`);
+    }
     if (rows.kind !== "rows") {
-      this.validatePath(node.from, scope, "rows", nodeTrail, [...at, "from"]);
+      if (typeof from === "string") {
+        this.validatePath(from, scope, "rows", nodeTrail, [...at, "from"]);
+      }
       return;
     }
     if (expectation === "set" && !rows.many) {
       this.issue(at, mismatch(rows, expectation));
       return;
     }
-    this.checkGroup(node, rows.scope, expectation, nodeTrail, at);
-    this.validateFields(node.select, rows.scope, [...at, "select"]);
+    this.checkGroup(node, rows.scope, expectation, nodeTrail, at, sourceLock);
+    this.validateFields(node.select, rows.scope, [...at, "select"], source);
     if (node.where !== undefined) {
       // `where` keeps rows, before they are grouped.
       const each = rows.scope.group?.rows ?? rows.scope;
@@ -1139,24 +1222,27 @@ export class Checker {
     trail: readonly string[],
     at: Location,
   ) {
+    if (scope.derived === true) {
+      this.issue(at, "the source has no key: after needs one to page in a stable order");
+      return;
+    }
     if (node.offset !== undefined) {
       this.issue(at, AFTER_OFFSET);
       return;
     }
-    const table = this.table(scope.table);
-    if (node.groupBy !== undefined && table !== undefined && !this.coversKey(node, table)) {
+    if (node.groupBy !== undefined && scope.table !== null && !this.coversKey(node, scope.keys)) {
       this.issue(
         at,
         `after needs an orderBy that covers the groupBy (${groupKeysText(node)}): a group that ties with the cursor would be skipped or read twice`,
       );
       return;
     }
-    if (table !== undefined && !this.coversKey(node, table)) {
+    if (scope.table !== null && !this.coversKey(node, scope.keys)) {
       this.issue(
         at,
-        table.keys.length === 0
+        scope.keys.length === 0
           ? `'${scope.table}' has no key: after needs one to page in a stable order`
-          : `after needs an orderBy that covers a key of '${scope.table}' (${quoteKeys(table.keys)}): a row that ties with the cursor would be skipped or read twice`,
+          : `after needs an orderBy that covers a key of '${scope.table}' (${quoteKeys(scope.keys)}): a row that ties with the cursor would be skipped or read twice`,
       );
       return;
     }
@@ -1213,14 +1299,14 @@ export class Checker {
    * Whether the orderBy sorts on every column of a key, written as columns (`"id"`, `"./id"`); of
    * a grouped node, on every path of its groupBy.
    */
-  private coversKey(node: NodeExpr, table: GraphTable): boolean {
+  private coversKey(node: NodeExpr, keys: Scope["keys"]): boolean {
     const columns = new Set(
       (node.orderBy ?? []).flatMap(({ expr }) =>
         expr.kind === "ref" ? [expr.path.replace(/^\.\//, "")] : [],
       ),
     );
     return node.groupBy === undefined
-      ? table.keys.some((key) => key.every((name) => columns.has(name)))
+      ? keys.some((key) => key.every((name) => columns.has(name)))
       : groupKeys(node).every((name) => columns.has(name));
   }
 
@@ -1231,6 +1317,7 @@ export class Checker {
     expectation: Expectation,
     trail: readonly string[],
     at: Location,
+    sourceLock: boolean,
   ) {
     if (node.groupBy === undefined) {
       if (node.having !== undefined) {
@@ -1241,7 +1328,7 @@ export class Checker {
     if (expectation !== "field") {
       this.issue([...at, "groupBy"], `a grouped node is selected as a field: ${GROUP_SELECTED}`);
     }
-    if (node.lock !== undefined) {
+    if (node.lock !== undefined && !sourceLock) {
       this.issue([...at, "lock"], "a grouped node locks no row: its rows are groups");
     }
     const rows = scope.group?.rows ?? scope;
@@ -1259,12 +1346,15 @@ export class Checker {
 
   // Rows with equal sort keys have no order between them: a page boundary could split them anywhere.
   private checkOffset(node: NodeExpr, scope: Scope, at: Location) {
-    const table = this.table(scope.table);
-    if (table === undefined) {
+    if (scope.derived === true) {
+      this.issue(at, "the source has no key: offset needs one to page in a stable order");
+      return;
+    }
+    if (scope.table === null) {
       return;
     }
     if (node.groupBy !== undefined) {
-      if (!this.coversKey(node, table)) {
+      if (!this.coversKey(node, scope.keys)) {
         this.issue(
           at,
           `offset needs an orderBy that covers the groupBy (${groupKeysText(node)}): groups with equal sort keys would move between pages`,
@@ -1272,22 +1362,38 @@ export class Checker {
       }
       return;
     }
-    if (table.keys.length === 0) {
+    if (scope.keys.length === 0) {
       this.issue(at, `'${scope.table}' has no key: offset needs one to page in a stable order`);
       return;
     }
     // Only the columns sorted on directly count: `"id"` or `"./id"`, not an expression or an alias.
-    if (!this.coversKey(node, table)) {
+    if (!this.coversKey(node, scope.keys)) {
       this.issue(
         at,
-        `offset needs an orderBy that covers a key of '${scope.table}' (${quoteKeys(table.keys)}): rows with equal sort keys would move between pages`,
+        `offset needs an orderBy that covers a key of '${scope.table}' (${quoteKeys(scope.keys)}): rows with equal sort keys would move between pages`,
       );
     }
   }
 
-  validateFields(select: Readonly<Record<string, Expr>> | null, scope: Scope, at: Location): void {
+  validateFields(
+    select: Readonly<Record<string, Expr>> | null,
+    scope: Scope,
+    at: Location,
+    source = false,
+  ): void {
     for (const [alias, field] of Object.entries(select ?? {})) {
       const id = aliasId(scope, alias);
+      if (source) {
+        const type = this.typeOf(field, scope, [id]);
+        if (field.kind === "node" || type.kind === "rows" || (type.kind === "value" && type.many)) {
+          const label = field.kind === "ref" ? field.path : alias;
+          this.issue(
+            [...at, alias],
+            `'${label}' gives a set: a field of a source is a value (take the relation as the source)`,
+          );
+          continue;
+        }
+      }
       if (field.kind === "node") {
         this.validateNode(field, scope, "field", [id], [...at, alias], id);
       } else {
@@ -1602,7 +1708,15 @@ export class Checker {
 
   /** The root of a query: no row, its select holds the query's nodes, the tables hang from it. */
   queryScope(query: Query): Scope {
-    return { id: "", parent: null, root: null, select: query, table: null, write: "read" };
+    return {
+      ...noRow,
+      id: "",
+      parent: null,
+      root: null,
+      select: query,
+      table: null,
+      write: "read",
+    };
   }
 
   checkQuery(query: Query): void {
@@ -1611,7 +1725,7 @@ export class Checker {
 
   /** The root of a mutation: no row, the tables are reached with `/`. */
   private mutationRoot(): Scope {
-    return { id: "", parent: null, root: null, select: null, table: null, write: "read" };
+    return { ...noRow, id: "", parent: null, root: null, select: null, table: null, write: "read" };
   }
 
   /** The row a mutation writes, or reads after writing. */
@@ -1621,7 +1735,7 @@ export class Checker {
     write: Scope["write"],
   ): Scope {
     const root = this.mutationRoot();
-    return { id: "", parent: null, root, select, table, write };
+    return { ...this.tableRow(table), id: "", parent: null, root, select, table, write };
   }
 
   /**
@@ -1631,6 +1745,7 @@ export class Checker {
   relatedScope(parent: Scope, name: string, table: string, write: Scope["write"]): Scope {
     const { creating: _, ...rest } = parent;
     return {
+      ...this.tableRow(table),
       id: `${parent.id}/${name}`,
       parent: rest,
       root: parent.root ?? this.mutationRoot(),
@@ -1650,6 +1765,7 @@ export class Checker {
       return rest;
     };
     return {
+      ...this.tableRow(table),
       creating: true,
       id,
       parent: parent === null ? null : readable(parent),
@@ -1668,6 +1784,7 @@ export class Checker {
     const parent: Scope =
       relation.foreignKey === "local"
         ? {
+            ...noRow,
             id: `${scope.id}/${name}/..`,
             parent: null,
             root: scope.root,
@@ -2055,7 +2172,7 @@ export class Checker {
       scope,
       ["set"],
       this.rowScope(mutation.table, null, "set"),
-      mutation.where !== undefined && this.fixesKey(mutation.where, mutation.table),
+      mutation.where !== undefined && this.fixesKey(mutation.where, scope.keys),
       writesThrough(mutation.children, table),
       true,
     );
@@ -2215,7 +2332,7 @@ export class Checker {
         [],
         [...at, "where"],
       );
-      if (this.issues.length === before && !this.fixesKey(link.where, relation.table)) {
+      if (this.issues.length === before && !this.fixesKey(link.where, target.keys)) {
         this.issue([...at, "where"], oneConnect(relation.table, target.keys));
       }
     }
@@ -2342,6 +2459,7 @@ const groupKeysText = (node: NodeExpr) =>
     .join(", ");
 
 const GROUP_SELECTED = "its groups are selected, not counted, tested or walked through";
+const SOURCE_LOCK = "lock takes the rows of a table, not of a source";
 const GROUP_FIELD =
   "a group holds several values of it: aggregate it ({ max: ... }) or add it to the groupBy";
 const GROUP_ROWS =

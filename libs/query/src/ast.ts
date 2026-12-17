@@ -83,7 +83,7 @@ export interface NodeExpr {
    * in that order (keyset pagination).
    */
   readonly after?: readonly Expr[];
-  readonly from: string;
+  readonly from: string | NodeExpr;
   /**
    * The paths the rows are grouped by: the node's rows are then its groups, one per distinct value
    * of those paths. A column the groupBy does not list is a set of values, to aggregate.

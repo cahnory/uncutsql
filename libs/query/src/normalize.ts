@@ -186,8 +186,13 @@ class Normalizer {
         this.fail([...at, key], `a node holds ${nodeKeysText}, not '${key}'`);
       }
     }
-    const from = typeof value["from"] === "string" ? value["from"] : "";
-    if (typeof value["from"] !== "string") {
+    const writtenFrom = value["from"];
+    let from: NodeExpr["from"] = "";
+    if (typeof writtenFrom === "string") {
+      from = writtenFrom;
+    } else if (isRecord(writtenFrom) && "from" in writtenFrom) {
+      from = this.node(writtenFrom, [...at, "from"]);
+    } else {
       this.fail([...at, "from"], "from is a path");
     }
     const limit = this.bound(value["limit"], [...at, "limit"]);

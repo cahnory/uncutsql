@@ -5,6 +5,7 @@ import { Effect, Result } from "effect";
 
 import { checkMutation, checkQuery } from "../src/define.ts";
 import { runMutation, runQuery } from "../src/execute.ts";
+import { database, GraphMissingError, run } from "../src/index.ts";
 import type { GraphExecutor, GraphSchema } from "../src/index.ts";
 
 export const seedSql = `
@@ -63,8 +64,121 @@ const success = <A, E>(result: Result.Result<A, E>): A => {
   return result.success;
 };
 
+const derivedSources = async (executor: GraphExecutor, schema: GraphSchema): Promise<void> => {
+  const db = database(schema, { targets: ["sqlite", "postgresql"] });
+  const counts = db.dynamicQuery({
+    byUser: {
+      from: {
+        from: "comments",
+        groupBy: ["user_id", "post_id"],
+        having: { gte: [{ count: "." }, { param: "minComments" }] },
+        select: { comments: { count: "." }, user: "user_id" },
+      },
+      groupBy: ["user"],
+      orderBy: [{ asc: "user" }],
+      select: { mean: { avg: "comments" }, user: "user" },
+    },
+  });
+  assert.deepEqual(await Effect.runPromise(run(executor, counts, { minComments: 1 })), {
+    byUser: [
+      { mean: 1, user: 1 },
+      { mean: 1, user: 2 },
+    ],
+  });
+  assert.deepEqual(await Effect.runPromise(run(executor, counts, { minComments: 2 })), {
+    byUser: [],
+  });
+
+  const correlated = db.dynamicQuery({
+    posts: {
+      from: "posts",
+      select: {
+        id: "id",
+        latest: {
+          from: {
+            from: "/comments",
+            limit: 1,
+            orderBy: [{ desc: "id" }],
+            select: { author: "author/nickname", id: "id", message: "message" },
+            where: { eq: ["post_id", "../id"] },
+          },
+          orderBy: [{ asc: "id" }],
+          select: { author: "author", message: "message" },
+        },
+        shown: { count: "$latest/id" },
+        total: {
+          count: {
+            from: {
+              from: "/comments",
+              select: { id: "id" },
+              where: { eq: ["post_id", "../id"] },
+            },
+          },
+        },
+      },
+    },
+  });
+  assert.deepEqual(await Effect.runPromise(run(executor, correlated)), {
+    posts: [
+      { id: 1, latest: [{ author: "bob", message: "reply" }], shown: 1, total: 2 },
+      { id: 2, latest: [{ author: null, message: "nice" }], shown: 1, total: 1 },
+    ],
+  });
+
+  const twoSources = db.dynamicQuery({
+    comments: {
+      from: {
+        from: {
+          from: "comments",
+          limit: 2,
+          offset: 1,
+          orderBy: [{ desc: "id" }],
+          select: { id: "$original", message: "message", original: "id" },
+        },
+        select: { body: "message", id: "id" },
+      },
+      orderBy: [{ asc: "id" }],
+      select: { body: "body", id: "id" },
+    },
+  });
+  assert.deepEqual(await Effect.runPromise(run(executor, twoSources)), {
+    comments: [
+      { body: "first", id: 1 },
+      { body: "reply", id: 2 },
+    ],
+  });
+
+  const missing = db.dynamicQuery({
+    empty: {
+      from: {
+        from: {
+          from: "/comments",
+          select: { id: "id" },
+          where: { eq: ["id", 999] },
+        },
+        select: { id: "id" },
+      },
+      orderBy: [{ asc: "id" }],
+      select: { id: "id" },
+    },
+    latest: {
+      from: { from: "$empty", select: { id: "id" } },
+      onMissing: "fail",
+      orderBy: [{ asc: "id" }],
+      select: { id: "id" },
+    },
+  });
+  const result = await Effect.runPromise(Effect.result(run(executor, missing)));
+  assert.ok(Result.isFailure(result));
+  assert.ok(result.failure instanceof GraphMissingError);
+  assert.equal(result.failure.table, "comments");
+  assert.equal(result.failure.path, "latest");
+  assert.equal(result.failure.message, `no row of 'comments' for 'latest' (onMissing: "fail")`);
+};
+
 /** Runs every step on a database that holds the schema and the seed. */
 export const scenario = async (executor: GraphExecutor, schema: GraphSchema): Promise<void> => {
+  await derivedSources(executor, schema);
   assert.deepEqual(await read(executor, schema, feed, { minLikes: 10 }), {
     postList: [
       {
