@@ -968,6 +968,16 @@ const triggerDiagnostics = (trigger: DatabaseTrigger): readonly MigrationDiagnos
       ];
 };
 
+/** The key of the relation a constraint trigger names in `FROM`, as the model it is read from has it. */
+const constraintFrom = (trigger: DatabaseTrigger): string | undefined => {
+  const definition = isProperties(trigger.definition) ? trigger.definition : {};
+  const constraint = definition["constraint"];
+  const from = isProperties(constraint) ? constraint["from"] : undefined;
+  return isProperties(from)
+    ? resolvedTableKey({ name: from["name"] as string, schema: from["schema"] as string })
+    : undefined;
+};
+
 /** The `UPDATE OF` columns and the `OLD.` and `NEW.` columns of the condition of a trigger. */
 const triggerColumns = (trigger: DatabaseTrigger): readonly string[] => {
   const definition = isProperties(trigger.definition) ? trigger.definition : {};
@@ -4139,7 +4149,12 @@ export const lowerMigration = (
           triggerColumns(trigger).some((column) => removedColumns.get(target)?.has(column)) ||
           blocked.has(JSON.stringify([target, trigger.name])) ||
           droppedViews.has(target) ||
-          droppedKeys.has(target);
+          droppedKeys.has(target) ||
+          // A constraint trigger goes with the relation of its `FROM`.
+          [droppedViews, droppedKeys].some((gone) => {
+            const from = constraintFrom(trigger);
+            return from !== undefined && gone.has(from);
+          });
         if (!dropped) {
           continue;
         }
@@ -5070,20 +5085,25 @@ export const lowerMigration = (
     operations.push(...lateCreates);
     // Phase 12a: create triggers, once their relations, columns and functions are final. The
     // statements of `fromDatabaseSchema` are canonical and ordered by target, then name.
+    // A trigger's dependency on an extension is written after the trigger it names.
+    const createdTrigger = (statement: { name: string; schema?: string; table: string }) =>
+      triggerCreates.has(
+        triggerKey({
+          definition: null,
+          identity: { name: statement.name, schema: statement.schema! },
+          name: statement.name,
+          scope: "target",
+          target: { name: statement.table, schema: statement.schema! },
+        }),
+      );
     for (const statement of afterStatements) {
-      if (
-        statement._tag === "CreateTrigger" &&
-        triggerCreates.has(
-          triggerKey({
-            definition: null,
-            identity: { name: statement.name, schema: statement.schema! },
-            name: statement.name,
-            scope: "target",
-            target: { name: statement.table, schema: statement.schema! },
-          }),
-        )
-      ) {
+      if (statement._tag === "CreateTrigger" && createdTrigger(statement)) {
         operations.push({ _tag: "CreateTrigger", definition: statement });
+      }
+    }
+    for (const statement of afterStatements) {
+      if (statement._tag === "AlterTriggerDependsOn" && createdTrigger(statement)) {
+        operations.push({ _tag: "AlterTrigger", statement });
       }
     }
     // Phase 12b: drop extensions, once nothing the after model lacks can still use them.

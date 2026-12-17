@@ -11,6 +11,8 @@ import { alterSequenceRule } from "./codecs/alter-sequence.ts";
 import type { AlterSequence } from "./codecs/alter-sequence.ts";
 import { alterTableMoveAllRule, alterTableRule } from "./codecs/alter-table.ts";
 import type { AlterTable } from "./codecs/alter-table.ts";
+import { alterTriggerRule } from "./codecs/alter-trigger.ts";
+import type { AlterTrigger } from "./codecs/alter-trigger.ts";
 import { alterViewRule } from "./codecs/alter-view.ts";
 import type { AlterView } from "./codecs/alter-view.ts";
 import { commentOnRule } from "./codecs/comment.ts";
@@ -171,6 +173,8 @@ export interface PostgresqlGrammar {
   readonly alterSequence: Codec<AlterSequence>;
   /** `ALTER TABLE [ONLY] [schema.]name action`, with one action. */
   readonly alterTable: Codec<AlterTable>;
+  /** `ALTER TRIGGER name ON table` with `RENAME TO` or `[NO] DEPENDS ON EXTENSION`. */
+  readonly alterTrigger: Codec<AlterTrigger>;
   readonly alterType: Codec<AlterType>;
   /** `ALTER VIEW [IF EXISTS] [schema.]name action`, with one action. */
   readonly alterView: Codec<AlterView>;
@@ -536,6 +540,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const alterIndex = alterIndexRule(names);
   const alterMaterializedView = alterMaterializedViewRule(names);
   const alterSequence = alterSequenceRule(names, type);
+  const alterTrigger = alterTriggerRule(names);
   const createExtension = createExtensionRule(names);
   const declareExternalExtension = declareExternalExtensionRule(names);
   const declareExternalFunction = declareExternalFunctionRule({ names, typeName: type });
@@ -556,6 +561,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       alterSequence,
       alterTable,
       alterTableMoveAll,
+      alterTrigger,
       alterType,
       alterView,
       begin,
@@ -612,6 +618,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     alterSchema,
     alterSequence,
     alterTable,
+    alterTrigger,
     alterType,
     alterView,
     begin,

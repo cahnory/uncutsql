@@ -707,10 +707,12 @@ is named by its `pg_proc` namespace, whether or not that is managed.
 
 - Refused, each as `Unsupported live schema object …`: `disabled trigger s.t.x`,
   `replica trigger s.t.x`, `always-enabled trigger s.t.x` (`tgenabled` `D`, `R`, `A`),
-  `constraint trigger with FROM s.t.x` and
   `trigger s.t.x calls function s.f owned by extension e`. A clone on a partition (`tgparentid`
   set) is read with `inherited: true` and no longer refused (see "Partitions"); its state is
   refused like any other.
+- A constraint trigger's `FROM` table is read as `constraint.from` (`tgconstrrelid`), and the
+  extensions a trigger depends on (`pg_depend` type `x`) as `postgresql:dependsOn`. A migration may
+  contain `ALTER TRIGGER` (ADR 0061 Decision 10.1).
 - Constraint introspection skips the `pg_constraint` rows of type `t`; the `constraints`
   fingerprint entry lists them.
 - A `CHECK` or foreign key with `convalidated` or `conenforced` false is read as `notValid` and

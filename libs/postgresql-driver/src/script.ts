@@ -309,6 +309,8 @@ const allowed = (tokens: readonly Token[]): boolean => {
         second === "schema" ||
         // ADR 0056 Decision 2.4: changed index properties.
         second === "index" ||
+        // ADR 0061 Decision 10.1: `ALTER TRIGGER … RENAME TO` and `[NO] DEPENDS ON EXTENSION`.
+        second === "trigger" ||
         (second === "table" && !detachesConcurrently(tokens)) ||
         second === "sequence" ||
         second === "type" ||

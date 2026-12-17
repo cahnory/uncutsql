@@ -5,7 +5,7 @@ import { isRecord } from "@uncutsql/core/utils";
 
 import type { Expression } from "../codecs/expression/types.ts";
 import { dependentIndexes } from "./alter-index.ts";
-import { dropIndexes, dropViews, indexHolder } from "./alterations.ts";
+import { dropDependentTriggers, dropIndexes, dropViews, indexHolder } from "./alterations.ts";
 import type { Refusal } from "./alterations.ts";
 import type { DataType } from "./data-type.ts";
 import { isEnumDataType } from "./data-type.ts";
@@ -233,6 +233,8 @@ export const dropExtension = (state: ExtensionStructure, name: string): Refusal 
   if (dropping !== undefined) {
     return dropping;
   }
+  // The triggers that depend on the extension go with it (`DEPENDS ON EXTENSION`, checked natively).
+  dropDependentTriggers(state, name);
   // A materialized view that depends on the extension goes with it, if nothing reads the view.
   const dependent = [...state.views.values()].filter(
     (view) => isMaterialized(view) && viewExtensions(view).includes(name),

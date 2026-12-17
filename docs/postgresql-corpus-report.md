@@ -8,9 +8,9 @@ A schema is accepted unchanged when its whole document parses and models. The ex
 
 | Kind    | Schemas | Accepted unchanged | Share | Extract round-trips | Extract omissions |
 | ------- | ------- | ------------------ | ----- | ------------------- | ----------------- |
-| ddl     | 10      | 4                  | 40.0% | 6                   | 3                 |
+| ddl     | 10      | 5                  | 50.0% | 6                   | 3                 |
 | pg_dump | 5       | 0                  | 0.0%  | 0                   | 3                 |
-| overall | 15      | 4                  | 26.7% | 6                   | 6                 |
+| overall | 15      | 5                  | 33.3% | 6                   | 6                 |
 
 ## Blocking forms: DDL
 
@@ -20,14 +20,11 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | ---- | --------------------------------- | ------- | ----------- |
 | 1    | `DO`                              | 4       | 115         |
 | 2    | `model: UndeclaredType`           | 2       | 17          |
-| 3    | `DROP TRIGGER`                    | 2       | 3           |
-| 4    | `model: UndeclaredOperatorClass`  | 1       | 14          |
-| 5    | `model: UndeclaredIndex`          | 1       | 2           |
-| 6    | `model: DependentObject`          | 1       | 1           |
-| 7    | `model: DuplicateTrigger`         | 1       | 1           |
-| 8    | `model: NameTooLong`              | 1       | 1           |
-| 9    | `model: UnboundSequenceReference` | 1       | 1           |
-| 10   | `model: UndeclaredTable`          | 1       | 1           |
+| 3    | `model: UndeclaredOperatorClass`  | 1       | 14          |
+| 4    | `model: UndeclaredIndex`          | 1       | 2           |
+| 5    | `model: NameTooLong`              | 1       | 1           |
+| 6    | `model: UnboundSequenceReference` | 1       | 1           |
+| 7    | `model: UndeclaredTable`          | 1       | 1           |
 
 ## Blocking forms: pg_dump
 
@@ -54,21 +51,18 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | 1    | `model: NotModelledYet`           | 5       | 5           |
 | 2    | `DO`                              | 4       | 115         |
 | 3    | `model: UndeclaredType`           | 4       | 31          |
-| 4    | `DROP TRIGGER`                    | 2       | 3           |
-| 5    | `model: AlterTableTargetNotTable` | 1       | 21          |
-| 6    | `model: UndeclaredOperatorClass`  | 1       | 14          |
-| 7    | `CREATE POLICY`                   | 1       | 12          |
-| 8    | `CREATE EVENT TRIGGER`            | 1       | 6           |
-| 9    | `model: AmbiguousFunctionCall`    | 1       | 5           |
-| 10   | `model: UndeclaredIndex`          | 1       | 2           |
-| 11   | `CREATE OPERATOR`                 | 1       | 1           |
-| 12   | `CREATE PUBLICATION`              | 1       | 1           |
-| 13   | `model: DependentObject`          | 1       | 1           |
-| 14   | `model: DuplicateTrigger`         | 1       | 1           |
-| 15   | `model: NameTooLong`              | 1       | 1           |
-| 16   | `model: UnboundSequenceReference` | 1       | 1           |
-| 17   | `model: UndeclaredTable`          | 1       | 1           |
-| 18   | `model: UnknownExtension`         | 1       | 1           |
+| 4    | `model: AlterTableTargetNotTable` | 1       | 21          |
+| 5    | `model: UndeclaredOperatorClass`  | 1       | 14          |
+| 6    | `CREATE POLICY`                   | 1       | 12          |
+| 7    | `CREATE EVENT TRIGGER`            | 1       | 6           |
+| 8    | `model: AmbiguousFunctionCall`    | 1       | 5           |
+| 9    | `model: UndeclaredIndex`          | 1       | 2           |
+| 10   | `CREATE OPERATOR`                 | 1       | 1           |
+| 11   | `CREATE PUBLICATION`              | 1       | 1           |
+| 12   | `model: NameTooLong`              | 1       | 1           |
+| 13   | `model: UnboundSequenceReference` | 1       | 1           |
+| 14   | `model: UndeclaredTable`          | 1       | 1           |
+| 15   | `model: UnknownExtension`         | 1       | 1           |
 
 ## Environment forms
 
@@ -86,12 +80,12 @@ Session and ownership forms (`SET`, `set_config`, `OWNER TO`, `GRANT`, `REVOKE`,
 
 | Id                  | Kind    | Origin      | License      | PostgreSQL  | Statements | Rejected | Accepted | Native                                                                                             | Extract                                                       |
 | ------------------- | ------- | ----------- | ------------ | ----------- | ---------- | -------- | -------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
-| atuin-server        | ddl     | application | MIT          | 14          | 35         | 1        | no       | valid on 18.7                                                                                      | round-trips on 18.7                                           |
+| atuin-server        | ddl     | application | MIT          | 14          | 35         | 0        | yes      | valid on 18.7                                                                                      | round-trips on 18.7                                           |
 | danbooru            | pg_dump | rails       | BSD-2-Clause | unspecified | 844        | 13       | no       | valid on 18.7                                                                                      | omissions on 18.7: 36 unsupported, 363 dependent              |
 | dittofeed           | ddl     | drizzle     | MIT          | 15          | 193        | 80       | no       | valid on 18.7                                                                                      | round-trips on 18.7                                           |
 | feedbin             | pg_dump | rails       | MIT          | unspecified | 345        | 11       | no       | valid on 18.7                                                                                      | omissions on 18.7: 1 unsupported                              |
 | graphile-starter    | pg_dump | other       | MIT          | 13.4        | 289        | 125      | no       | valid on 18.7                                                                                      | omissions on 18.7: 15 unsupported, 23 unmanaged, 30 dependent |
-| harbor              | ddl     | application | Apache-2.0   | 15          | 420        | 30       | no       | invalid on 18.7: harbor/0030_2.0.0_schema.up.sql:22:1: relation "schema_migrations" does not exist | not checked                                                   |
+| harbor              | ddl     | application | Apache-2.0   | 15          | 420        | 28       | no       | invalid on 18.7: harbor/0030_2.0.0_schema.up.sql:22:1: relation "schema_migrations" does not exist | not checked                                                   |
 | hatchet             | ddl     | application | MIT          | 15          | 637        | 0        | no       | valid on 18.7                                                                                      | omissions on 18.7: 181 unsupported, 5 dependent               |
 | hoppscotch          | ddl     | prisma      | MIT          | 15          | 125        | 0        | yes      | valid on 18.7                                                                                      | round-trips on 18.7                                           |
 | nextjs-saas-starter | ddl     | drizzle     | MIT          | 16          | 11         | 6        | no       | valid on 18.7                                                                                      | round-trips on 18.7                                           |

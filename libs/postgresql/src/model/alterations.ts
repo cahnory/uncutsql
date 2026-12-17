@@ -17,7 +17,7 @@ import type {
   SchemaValue,
   TableIdentity,
 } from "@uncutsql/core";
-import { isRecord } from "@uncutsql/core/utils";
+import { compareCodePoints, isRecord } from "@uncutsql/core/utils";
 
 import type {
   AlterIdentityChange,
@@ -97,7 +97,7 @@ import {
   referenceTo,
   withAttachedTo,
 } from "./partition-indexes.ts";
-import { isTriggerClone } from "./partition-trigger-clones.ts";
+import { isTriggerClone, triggerClonesOf } from "./partition-trigger-clones.ts";
 import { descendantTargets } from "./partition-trigger-states.ts";
 import type { ForeignKeyRef } from "./partition-trigger-states.ts";
 import { isPartitioned } from "./partitioning.ts";
@@ -308,6 +308,54 @@ const constraintTrigger = (
     : undefined;
 };
 
+/** The relation a constraint trigger's `FROM` names, as a key. */
+const fromKey = (trigger: DatabaseTrigger): string | undefined => {
+  const constraint = triggerCondition(trigger).constraint;
+  const from = isRecord(constraint) ? constraint["from"] : undefined;
+  return isRecord(from)
+    ? tableKey({ name: from["name"] as string, schema: from["schema"] as string })
+    : undefined;
+};
+
+/**
+ * A constraint trigger depends on the relation of its `FROM`: dropping it drops the trigger and
+ * its comment, with or without `CASCADE` (PostgreSQL 18.7, checked natively).
+ */
+const removeFromTriggers = (state: Structure, gone: ReadonlySet<string>) => {
+  for (const [id, trigger] of state.triggers) {
+    const from = fromKey(trigger);
+    if (from !== undefined && gone.has(from)) {
+      state.triggers.delete(id);
+      moveComments(state, (kind, owner, name) =>
+        kind === "trigger" && owner === tableKey(trigger.target) && name === trigger.name
+          ? undefined
+          : slot(kind, owner, name),
+      );
+    }
+  }
+};
+
+/** The `FROM` of the constraint triggers that name `key` follows a rename or a move of it. */
+const retargetFrom = (state: Structure, key: string, to: TableIdentity) => {
+  for (const [id, trigger] of state.triggers) {
+    if (fromKey(trigger) === key) {
+      const { constraint, ...rest } = trigger.definition as {
+        readonly [name: string]: SchemaValue;
+      };
+      state.triggers.set(id, {
+        ...trigger,
+        definition: {
+          ...rest,
+          constraint: {
+            ...(constraint as { readonly [name: string]: SchemaValue }),
+            from: { name: to.name, schema: to.schema! },
+          },
+        },
+      });
+    }
+  }
+};
+
 /** Every foreign key of the managed tables that references `key`. */
 const referencing = (state: Structure, key: string) =>
   [...state.relations.values()].flatMap((table) =>
@@ -415,6 +463,7 @@ export const removeViews = (state: Structure, keys: readonly string[]) => {
       state.triggers.delete(id);
     }
   }
+  removeFromTriggers(state, gone);
   moveComments(state, (kind, owner, name) =>
     ((kind === "view" || kind === "viewColumn" || kind === "trigger") && gone.has(owner)) ||
     (kind === "index" && droppedIndexes.has(owner))
@@ -893,6 +942,7 @@ export const dropTables = (
       }
     }
   }
+  removeFromTriggers(state, dropped);
   for (const key of owned) {
     state.sequences.delete(key);
   }
@@ -1835,6 +1885,7 @@ const carryView = (state: Structure, key: string, change: ViewChange): Refusal |
   });
   state.triggers.clear();
   triggers.forEach(([id, trigger]) => state.triggers.set(id, trigger));
+  retargetFrom(state, key, identity);
   moveComments(state, (kind, owner, name) => {
     if (kind === "index" && movedIndexes.has(owner)) {
       return slot(kind, movedIndexes.get(owner)!, name);
@@ -1930,35 +1981,63 @@ export const renameViewColumn = (
   return carryView(state, key, { column: { from, to } });
 };
 
-/** `DROP TRIGGER name ON relation`. */
+/**
+ * The relation a trigger statement names, or why it is not one. With `ifExists`, a relation that
+ * is not declared is skipped, as `DROP TRIGGER IF EXISTS` skips it (PostgreSQL 18.7, checked
+ * natively).
+ */
+const triggerRelation = (state: Structure, target: TableIdentity): Refusal | undefined => {
+  const key = tableKey(target);
+  if (
+    state.relations.has(key) ||
+    state.views.has(key) ||
+    state.externalTables.some((table) => tableKey(table.identity) === key)
+  ) {
+    return undefined;
+  }
+  const holder = holderOfName(state, target);
+  return holder === undefined
+    ? refusal("UndeclaredTable", `table ${label(target)} is not declared by an earlier statement`, {
+        missing: key,
+      })
+    : refusal("WrongObjectKind", `${label(target)} is ${holder}, not a table or a view`);
+};
+
+/** The trigger `name` of `target`, or why there is none. */
+const findTrigger = (
+  state: Structure,
+  target: TableIdentity,
+  name: string,
+  message: string,
+): DatabaseTrigger | Refusal => {
+  const key = tableKey(target);
+  return (
+    state.triggers.get(JSON.stringify([key, name])) ??
+    refusal("UndeclaredTrigger", message, { missing: JSON.stringify(["trigger", key, name]) })
+  );
+};
+
+const isFound = (found: DatabaseTrigger | Refusal): found is DatabaseTrigger =>
+  "definition" in found;
+
+/**
+ * `DROP TRIGGER [IF EXISTS] name ON relation [CASCADE | RESTRICT]`: one trigger, and both
+ * behaviors are the same. `IF EXISTS` skips a missing trigger and a missing relation.
+ */
 export const dropTrigger = (
   state: Structure,
   target: TableIdentity,
   name: string,
+  ifExists = false,
 ): Refusal | undefined => {
   const key = tableKey(target);
-  if (
-    !state.relations.has(key) &&
-    !state.views.has(key) &&
-    !state.externalTables.some((table) => tableKey(table.identity) === key)
-  ) {
-    const holder = holderOfName(state, target);
-    return holder === undefined
-      ? refusal(
-          "UndeclaredTable",
-          `table ${label(target)} is not declared by an earlier statement`,
-          {
-            missing: key,
-          },
-        )
-      : refusal("WrongObjectKind", `${label(target)} is ${holder}, not a table or a view`);
+  const held = triggerRelation(state, target);
+  if (held !== undefined) {
+    return ifExists && held.code === "UndeclaredTable" ? undefined : held;
   }
-  const id = JSON.stringify([key, name]);
-  const dropped = state.triggers.get(id);
-  if (dropped === undefined) {
-    return refusal("UndeclaredTrigger", `${label(target)} has no trigger ${name}`, {
-      missing: JSON.stringify(["trigger", key, name]),
-    });
+  const dropped = findTrigger(state, target, name, `${label(target)} has no trigger ${name}`);
+  if (!isFound(dropped)) {
+    return ifExists ? undefined : dropped;
   }
   if (isTriggerClone(dropped)) {
     const parent = partitionLinkOf(state.relations.get(key))?.parent.name;
@@ -1967,11 +2046,139 @@ export const dropTrigger = (
       `cannot drop trigger ${name} on table ${target.name} because trigger ${name} on table ${parent ?? target.name} requires it`,
     );
   }
-  state.triggers.delete(id);
+  state.triggers.delete(JSON.stringify([key, name]));
   moveComments(state, (kind, owner, item) =>
     kind === "trigger" && owner === key && item === name ? undefined : slot(kind, owner, item),
   );
   return undefined;
+};
+
+/**
+ * `ALTER TRIGGER … RENAME TO`: the comment follows, and so do the clones on the partitions. A
+ * clone is renamed with its parent only (PostgreSQL 18.7, checked natively).
+ */
+export const renameTrigger = (
+  state: Structure,
+  target: TableIdentity,
+  name: string,
+  to: string,
+): Refusal | undefined => {
+  const held = triggerRelation(state, target);
+  if (held !== undefined) {
+    return held;
+  }
+  const key = tableKey(target);
+  const found = findTrigger(
+    state,
+    target,
+    name,
+    `trigger "${name}" for table "${target.name}" does not exist`,
+  );
+  if (!isFound(found)) {
+    return found;
+  }
+  if (isTriggerClone(found)) {
+    return refusal(
+      "IncompatibleChange",
+      `cannot rename trigger "${name}" on table "${target.name}"`,
+    );
+  }
+  // PostgreSQL 18.7 (checked natively): a rename to the trigger's own name changes nothing.
+  if (to === name) {
+    return undefined;
+  }
+  if (state.triggers.has(JSON.stringify([key, to]))) {
+    return refusal(
+      "DuplicateTrigger",
+      `trigger "${to}" for relation "${target.name}" already exists`,
+    );
+  }
+  if (nameTooLong(to)) {
+    return refusal(
+      "NameTooLong",
+      `name ${JSON.stringify(to)} is longer than ${maxNameBytes} bytes`,
+    );
+  }
+  const renamed = [found, ...triggerClonesOf(state, key, name)];
+  for (const trigger of renamed) {
+    const owner = tableKey(trigger.target);
+    state.triggers.delete(JSON.stringify([owner, name]));
+    state.triggers.set(JSON.stringify([owner, to]), {
+      ...trigger,
+      identity: { ...trigger.identity, name: to },
+      name: to,
+    });
+  }
+  const owners = new Set(renamed.map((trigger) => tableKey(trigger.target)));
+  moveComments(state, (kind, owner, item) =>
+    kind === "trigger" && owners.has(owner) && item === name
+      ? slot(kind, owner, to)
+      : slot(kind, owner, item),
+  );
+  return undefined;
+};
+
+/**
+ * `ALTER TRIGGER … [NO] DEPENDS ON EXTENSION`: the extension must be declared; `postgresql:dependsOn`
+ * holds the sorted names. One trigger, a clone included: PostgreSQL adds the dependency to that
+ * trigger only (checked natively).
+ */
+export const dependTrigger = (
+  state: Structure,
+  target: TableIdentity,
+  name: string,
+  extension: string,
+  depends: boolean,
+  declared: (name: string) => boolean,
+): Refusal | undefined => {
+  const held = triggerRelation(state, target);
+  if (held !== undefined) {
+    return held;
+  }
+  const found = findTrigger(
+    state,
+    target,
+    name,
+    `trigger "${name}" for table "${target.name}" does not exist`,
+  );
+  if (!isFound(found)) {
+    return found;
+  }
+  if (!declared(extension)) {
+    return refusal("UndeclaredExtension", `extension "${extension}" does not exist`, {
+      missing: JSON.stringify(["extension", extension]),
+    });
+  }
+  const { [dependsOnOption]: current, ...rest } = found.definition as {
+    readonly [name: string]: SchemaValue;
+  };
+  const others = (Array.isArray(current) ? (current as readonly string[]) : []).filter(
+    (item) => item !== extension,
+  );
+  const names = (depends ? [...others, extension] : others).toSorted(compareCodePoints);
+  state.triggers.set(JSON.stringify([tableKey(target), name]), {
+    ...found,
+    definition: names.length === 0 ? rest : { ...rest, [dependsOnOption]: names },
+  });
+  return undefined;
+};
+
+/** `DROP EXTENSION` drops the triggers that depend on it, with their clones and comments. */
+export const dropDependentTriggers = (state: Structure, extension: string) => {
+  const gone = [...state.triggers.values()].filter((trigger) => {
+    const names = (trigger.definition as { readonly [name: string]: SchemaValue })[dependsOnOption];
+    return !isTriggerClone(trigger) && Array.isArray(names) && names.includes(extension);
+  });
+  for (const trigger of gone) {
+    const key = tableKey(trigger.target);
+    for (const item of [trigger, ...triggerClonesOf(state, key, trigger.name)]) {
+      const owner = tableKey(item.target);
+      state.triggers.delete(JSON.stringify([owner, item.name]));
+      moveComments(state, (kind, at, name) =>
+        kind === "trigger" && at === owner && name === item.name ? undefined : slot(kind, at, name),
+      );
+    }
+  }
 };
 
 /**
@@ -2429,6 +2636,11 @@ const carry = (state: Structure, change: RelationChange): Refusal | undefined =>
   }
   state.triggers.clear();
   triggers.forEach(([identity, trigger]) => state.triggers.set(identity, trigger));
+  retargetFrom(state, key, {
+    ...table.identity,
+    ...(change.table === undefined ? {} : { name: change.table }),
+    ...(change.schema === undefined ? {} : { schema: change.schema }),
+  });
   const renamedColumn = (name: string) => (name === change.column?.from ? change.column.to : name);
   for (const [sequenceKey, sequence] of state.sequences) {
     if (sequence.owner !== undefined && tableKey(sequence.owner.table) === key) {

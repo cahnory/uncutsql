@@ -210,7 +210,7 @@ test("a subquery in WHEN is refused, and so is a parameter", () => {
   );
 });
 
-test("DuplicateTrigger accepts an identical OR REPLACE; two tables can share a name", () => {
+test("OR REPLACE replaces in every document; a plain duplicate is DuplicateTrigger", () => {
   const model = convert(`${table} CREATE TABLE u (a integer);
     CREATE TRIGGER x BEFORE INSERT OR DELETE ON t EXECUTE FUNCTION f();
     CREATE OR REPLACE TRIGGER x BEFORE DELETE OR INSERT ON public.t FOR STATEMENT
@@ -220,15 +220,50 @@ test("DuplicateTrigger accepts an identical OR REPLACE; two tables can share a n
     model.triggers!.map((item) => item.target.name),
     ["t", "u"],
   );
+  // A different definition replaces too, and the state goes back to `origin`.
+  const replaced = convert(`${table} CREATE TRIGGER x BEFORE INSERT ON t EXECUTE FUNCTION f();
+    ALTER TABLE t DISABLE TRIGGER x;
+    COMMENT ON TRIGGER x ON t IS 'kept';
+    CREATE OR REPLACE TRIGGER x AFTER UPDATE ON t EXECUTE FUNCTION f();`).triggers!;
+  assert.equal(replaced.length, 1);
+  assert.deepEqual(replaced[0]!.definition, {
+    events: ["update"],
+    function: { name: "f", schema: "public" },
+    timing: "after",
+  });
+  assert.equal(replaced[0]!.comment, "kept");
   assert.deepEqual(
     diagnostics(
       parse(`${table} CREATE TRIGGER x BEFORE INSERT ON t EXECUTE FUNCTION f();
+        CREATE TRIGGER x AFTER INSERT ON t EXECUTE FUNCTION f();`),
+    ).map((item) => [item.code, item.message]),
+    [["DuplicateTrigger", 'Trigger x on public.t: trigger "x" for relation "t" already exists']],
+  );
+  // A constraint trigger is not replaced, and cannot be created with OR REPLACE.
+  assert.deepEqual(
+    diagnostics(
+      parse(`${table} CREATE CONSTRAINT TRIGGER x AFTER INSERT ON t FOR EACH ROW EXECUTE FUNCTION f();
         CREATE OR REPLACE TRIGGER x AFTER INSERT ON t EXECUTE FUNCTION f();`),
     ).map((item) => [item.code, item.message]),
     [
       [
         "DuplicateTrigger",
-        "Trigger x on public.t is declared twice with different definitions; a schema file declares each trigger once",
+        'Trigger x on public.t: trigger "x" for relation "t" is a constraint trigger',
+      ],
+    ],
+  );
+  // A clone given by a partitioned parent is not replaced either.
+  assert.deepEqual(
+    diagnostics(
+      parse(`${f} CREATE TABLE p (a integer) PARTITION BY RANGE (a);
+        CREATE TABLE p1 PARTITION OF p FOR VALUES FROM (0) TO (10);
+        CREATE TRIGGER x AFTER INSERT ON p FOR EACH ROW EXECUTE FUNCTION f();
+        CREATE OR REPLACE TRIGGER x AFTER INSERT ON p1 FOR EACH ROW EXECUTE FUNCTION f();`),
+    ).map((item) => [item.code, item.message]),
+    [
+      [
+        "DuplicateTrigger",
+        'Trigger x on public.p1: trigger "x" for relation "p1" is an internal or a child trigger',
       ],
     ],
   );

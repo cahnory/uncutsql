@@ -140,6 +140,14 @@ To apply those migrations, also install
 - **Row-level security as table properties**: `ENABLE | DISABLE ROW LEVEL SECURITY` and
   `[NO] FORCE ROW LEVEL SECURITY`, written by `generate` like the other table properties.
   `ENABLE [REPLICA | ALWAYS] RULE` and `DISABLE RULE` parse and are refused as not supported yet.
+- **Triggers**: `CREATE CONSTRAINT TRIGGER … FROM table` (the trigger goes with that table when it
+  is dropped, as in PostgreSQL), every deferral spelling, `OLD`, `NEW`, `OLD.*` and `NEW.*` in
+  `WHEN`, `ALTER TRIGGER … RENAME TO`, `ALTER TRIGGER … [NO] DEPENDS ON EXTENSION` and
+  `DROP TRIGGER [IF EXISTS] … [CASCADE | RESTRICT]`. `CREATE OR REPLACE TRIGGER` replaces a
+  trigger in any file, as PostgreSQL does, and refuses a constraint trigger and a trigger a
+  partitioned table gave. `generate` writes the dependency on an extension after the trigger. The
+  constraint of a renamed constraint trigger keeps its old name in PostgreSQL; the model does not
+  track that name.
 - **Trigger states**: `ALTER TABLE … ENABLE | DISABLE [REPLICA | ALWAYS] TRIGGER name` and
   `ENABLE | DISABLE TRIGGER ALL | USER` (there is no `SYSTEM`). A foreign key keeps the state of
   its two internal triggers (on the referencing and on the referenced table) and a deferrable

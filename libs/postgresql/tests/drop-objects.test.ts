@@ -51,11 +51,7 @@ test("the DROP forms round-trip", () => {
 });
 
 test("forms that are not read end with 'is not supported yet'", () => {
-  for (const source of [
-    "DROP TRIGGER IF EXISTS x ON t",
-    "DROP TRIGGER x ON t CASCADE",
-    "DROP MATERIALIZED TABLE t",
-  ]) {
+  for (const source of ["DROP MATERIALIZED TABLE t"]) {
     const result = Effect.runSync(Effect.result(dialect.parse(source)));
     assert.ok(Result.isFailure(result), source);
     assert.match(String(result.failure), /is not supported yet/, source);

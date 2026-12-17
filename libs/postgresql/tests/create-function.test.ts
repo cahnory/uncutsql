@@ -294,7 +294,7 @@ test("excluded forms are rejected by name as not supported yet", () => {
     ],
     [
       "ALTER LANGUAGE l RENAME TO b",
-      /AGGREGATE, .*FUNCTION, INDEX, MATERIALIZED, PROCEDURE, ROUTINE, SCHEMA, SEQUENCE, TABLE, TYPE or VIEW/,
+      /AGGREGATE, .*FUNCTION, INDEX, MATERIALIZED, PROCEDURE, ROUTINE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW/,
     ],
   ];
   for (const [source, pattern] of cases) {

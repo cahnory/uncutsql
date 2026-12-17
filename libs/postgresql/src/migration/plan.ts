@@ -26,6 +26,7 @@ import type {
   AlterTableSetTriggerState,
   AlterTableValidateConstraint,
 } from "../codecs/alter-table.ts";
+import type { AlterTriggerDependsOn } from "../codecs/alter-trigger.ts";
 import type { AlterView } from "../codecs/alter-view.ts";
 import type { CommentTarget } from "../codecs/comment.ts";
 import type { AggregateSignature, CreateAggregate } from "../codecs/create-aggregate.ts";
@@ -181,6 +182,8 @@ export type MigrationOperation =
       readonly _tag: "AlterIndex";
       readonly statement: AlterIndex | AlterIndexAttach | AlterIndexDependsOn;
     }
+  /** `ALTER TRIGGER … DEPENDS ON EXTENSION`, after the `CREATE TRIGGER` it names. */
+  | { readonly _tag: "AlterTrigger"; readonly statement: AlterTriggerDependsOn }
   /** `CREATE [CONSTRAINT] TRIGGER`, never `OR REPLACE` (ADR 0027 Decision 4). */
   | { readonly _tag: "CreateTrigger"; readonly definition: CreateTrigger }
   /** Never `IF EXISTS` or `CASCADE`. */

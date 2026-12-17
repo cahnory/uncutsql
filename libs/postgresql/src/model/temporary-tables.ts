@@ -84,6 +84,9 @@ export const temporaryTarget = (
       return of("CREATE TRIGGER", statement.schema, statement.table);
     case "DropTrigger":
       return of("DROP TRIGGER", statement.schema, statement.table);
+    case "AlterTriggerDependsOn":
+    case "AlterTriggerRename":
+      return of("ALTER TRIGGER", statement.schema, statement.table);
     case "CommentOn": {
       const { target } = statement;
       return target.kind === "TABLE"

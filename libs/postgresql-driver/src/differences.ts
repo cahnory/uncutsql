@@ -155,7 +155,7 @@ const shapes: Readonly<Record<Entry, Shape>> = {
   },
   triggers: {
     ...columns("schema", "table", "name"),
-    attributes: sameNames("definition", "enabled"),
+    attributes: sameNames("definition", "enabled", "extensions"),
     kind: () => "trigger",
     parent: parentOf("table"),
   },

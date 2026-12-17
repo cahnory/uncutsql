@@ -483,10 +483,24 @@ const renameTrigger = (trigger: DatabaseTrigger, renames: Renames): DatabaseTrig
     return Object.fromEntries(Object.entries(record).map(([field, item]) => [field, visit(item)]));
   };
   const definition = trigger.definition as Properties;
+  // The relation of `FROM` follows the renames of its table.
+  const constraint = definition["constraint"];
+  const from = isRecord(constraint) ? constraint["from"] : undefined;
+  const fromMoved = isRecord(from)
+    ? renames.tables?.get(resolvedTableKey(from as unknown as TableIdentity))
+    : undefined;
   return {
     ...trigger,
     definition: {
       ...definition,
+      ...(fromMoved === undefined
+        ? {}
+        : {
+            constraint: {
+              ...(constraint as { readonly [key: string]: SchemaValue }),
+              from: retarget(from as unknown as TableIdentity, fromMoved) as unknown as SchemaValue,
+            },
+          }),
       ...(definition["columns"] === undefined
         ? {}
         : { columns: renameColumns(definition["columns"], columns) }),

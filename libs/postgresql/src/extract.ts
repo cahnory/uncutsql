@@ -1036,6 +1036,8 @@ const assignment = (
             .map((item) => indexes.get(key(item.name, item.schema)))
             .find((item) => item !== undefined) ?? category("0-schemas")
         );
+      case "AlterTriggerDependsOn":
+      case "AlterTriggerRename":
       case "CreateTrigger":
       case "DropTrigger":
         return relation(statement.table, statement.schema);

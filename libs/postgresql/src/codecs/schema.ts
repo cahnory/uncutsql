@@ -12,6 +12,7 @@ import type { AlterSchema } from "./alter-schema.ts";
 import type { AlterSequence } from "./alter-sequence.ts";
 import { startsMoveAll } from "./alter-table.ts";
 import type { AlterTable, AlterTableMoveAll } from "./alter-table.ts";
+import type { AlterTrigger } from "./alter-trigger.ts";
 import type { AlterView } from "./alter-view.ts";
 import type { CommentOn } from "./comment.ts";
 import type { CreateAggregate } from "./create-aggregate.ts";
@@ -28,7 +29,6 @@ import type { CreateIndex } from "./create-index.ts";
 import type { CreateSchema } from "./create-schema.ts";
 import type { CreateSequence } from "./create-sequence.ts";
 import type { CreateTable, CreateTableAs, CreateTemporaryTable } from "./create-table/types.ts";
-import { rejectAlterTrigger } from "./create-trigger.ts";
 import type { CreateTrigger } from "./create-trigger.ts";
 import type { AlterType, CreateType } from "./create-type.ts";
 import { createViewModifiers } from "./create-view.ts";
@@ -100,6 +100,7 @@ export type Statement =
   | AlterSequence
   | AlterTable
   | AlterTableMoveAll
+  | AlterTrigger
   | AlterType
   | AlterView
   | Begin
@@ -182,6 +183,8 @@ export interface PostgresqlStatementMembers {
   readonly ALTER_SEQUENCE: StatementMember<AlterSequence>;
   /** Under `ALTER_TABLE`, the key of the statements read after `ALTER TABLE`. */
   readonly ALTER_TABLE: StatementMember<AlterTable | AlterTableMoveAll>;
+  /** Under `ALTER_TRIGGER`, the key of the statements read after `ALTER TRIGGER`. */
+  readonly ALTER_TRIGGER: StatementMember<AlterTrigger>;
   /** Under `ALTER_TYPE`, the key of the statements read after `ALTER TYPE`. */
   readonly ALTER_TYPE: StatementMember<AlterType>;
   /** Under `ALTER_VIEW`, the key of the statements read after `ALTER VIEW`. */
@@ -407,6 +410,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly alterSequence: Codec<AlterSequence>;
   readonly alterTable: Codec<AlterTable>;
   readonly alterTableMoveAll: Codec<AlterTableMoveAll>;
+  readonly alterTrigger: Codec<AlterTrigger>;
   readonly alterType: Codec<AlterType>;
   readonly alterView: Codec<AlterView>;
   readonly begin: Codec<Begin>;
@@ -534,6 +538,11 @@ export const postgresqlStatementMembers = (codecs: {
     codec: anyAlterTableRule(codecs.alterTable, codecs.alterTableMoveAll),
     modifiers: [],
     tags: { AlterTable: true, AlterTableMoveAll: true },
+  },
+  ALTER_TRIGGER: {
+    codec: codecs.alterTrigger,
+    modifiers: [],
+    tags: { AlterTriggerDependsOn: true, AlterTriggerRename: true },
   },
   ALTER_TYPE: {
     codec: codecs.alterType,
@@ -775,9 +784,6 @@ export const statementRule = (members: PostgresqlStatementMembers): Codec<Statem
         if (create?.word === "alter" && alterKeys.length > 0) {
           const after = (yield* trivia.decode(create.next)).next;
           const found = word(after);
-          if (found?.word === "trigger") {
-            return yield* rejectAlterTrigger(after);
-          }
           const key = found?.word.toUpperCase();
           const member =
             key === undefined || !Object.hasOwn(record, `${alterPrefix}${key}`)

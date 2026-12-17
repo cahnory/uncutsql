@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **65.2%**. Of 1856 forms, 1207 are covered, 7 partial and 642 missing; 2425 of 3989 probes parse.
+Coverage: **65.4%**. Of 1856 forms, 1212 are covered, 5 partial and 639 missing; 2434 of 3989 probes parse.
 
-Modelled: **63.6%**. Of 3989 probes, 2352 are modelled, 0 refused by design, 3 not modelled yet, 70 blocked by setup and 0 defects; 1564 do not parse.
+Modelled: **63.8%**. Of 3989 probes, 2361 are modelled, 0 refused by design, 3 not modelled yet, 70 blocked by setup and 0 defects; 1555 do not parse.
 
 Rejection probes: the dialect refuses 284 of 284.
 
@@ -52,7 +52,7 @@ Model defects: none.
 | [TRANSFORM](#transform) | 0.0% | 3 | 0 | 0 | 3 | 0 / 7 | 0.0% | 0 / 7 | 0 | 0 | 0 | 0 |
 | [ACCESS METHOD](#access-method) | 0.0% | 3 | 0 | 0 | 3 | 0 / 6 | 0.0% | 0 / 6 | 0 | 0 | 0 | 0 |
 | [TEXT SEARCH](#text-search) | 0.0% | 24 | 0 | 0 | 24 | 0 / 51 | 0.0% | 0 / 51 | 0 | 0 | 0 | 0 |
-| [TRIGGER](#trigger) | 73.7% | 15 | 10 | 2 | 3 | 30 / 39 | 73.7% | 30 / 39 | 0 | 0 | 0 | 0 |
+| [TRIGGER](#trigger) | 100.0% | 15 | 15 | 0 | 0 | 39 / 39 | 100.0% | 39 / 39 | 0 | 0 | 0 | 0 |
 | [EVENT TRIGGER](#event-trigger) | 0.0% | 7 | 0 | 0 | 7 | 0 / 19 | 0.0% | 0 / 19 | 0 | 0 | 0 | 0 |
 | [RULE](#rule) | 0.0% | 10 | 0 | 0 | 10 | 0 / 24 | 0.0% | 0 / 24 | 0 | 0 | 0 | 0 |
 | [POLICY](#policy) | 0.0% | 9 | 0 | 0 | 9 | 0 / 28 | 0.0% | 0 / 28 | 0 | 0 | 0 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 100.0% | 19 | 19 | 0 | 0 | 42 / 42 | 100.0% | 42 / 42 | 0 | 0 | 0 | 0 |
 | [SQL/JSON](#sqljson) | 100.0% | 37 | 37 | 0 | 0 | 139 / 139 | 100.0% | 139 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 100.0% | 122 | 122 | 0 | 0 | 160 / 160 | 100.0% | 160 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 65.2% | 1856 | 1207 | 7 | 642 | 2425 / 3989 | 63.6% | 2352 / 3989 | 0 | 3 | 70 | 0 |
+| **All** | 65.4% | 1856 | 1212 | 5 | 639 | 2434 / 3989 | 63.8% | 2361 / 3989 | 0 | 3 | 70 | 0 |
 
 ## CREATE TABLE
 
@@ -1251,29 +1251,15 @@ Model defects: none.
 | [CREATE TRIGGER … event [ OR ... ]](https://www.postgresql.org/docs/18/sql-createtrigger.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [CREATE OR REPLACE TRIGGER](https://www.postgresql.org/docs/18/sql-createtrigger.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE CONSTRAINT TRIGGER](https://www.postgresql.org/docs/18/sql-createtrigger.html) | covered | 1 / 1 | modelled | 1 / 1 |
-| [CREATE CONSTRAINT TRIGGER … FROM referenced_table_name](https://www.postgresql.org/docs/18/sql-createtrigger.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE CONSTRAINT TRIGGER … [ NOT DEFERRABLE \| [ DEFERRABLE ] [ INITIALLY IMMEDIATE \| INITIALLY DEFERRED ] ]](https://www.postgresql.org/docs/18/sql-createtrigger.html) | partial | 4 / 5 | partial | 4 / 5 |
+| [CREATE CONSTRAINT TRIGGER … FROM referenced_table_name](https://www.postgresql.org/docs/18/sql-createtrigger.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE CONSTRAINT TRIGGER … [ NOT DEFERRABLE \| [ DEFERRABLE ] [ INITIALLY IMMEDIATE \| INITIALLY DEFERRED ] ]](https://www.postgresql.org/docs/18/sql-createtrigger.html) | covered | 5 / 5 | modelled | 5 / 5 |
 | [CREATE TRIGGER … REFERENCING { { OLD \| NEW } TABLE [ AS ] transition_relation_name } [ ... ]](https://www.postgresql.org/docs/18/sql-createtrigger.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [CREATE TRIGGER … FOR [ EACH ] { ROW \| STATEMENT }](https://www.postgresql.org/docs/18/sql-createtrigger.html) | covered | 3 / 3 | modelled | 3 / 3 |
 | [CREATE TRIGGER … WHEN ( condition )](https://www.postgresql.org/docs/18/sql-createtrigger.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [CREATE TRIGGER … EXECUTE { FUNCTION \| PROCEDURE } function_name ( arguments )](https://www.postgresql.org/docs/18/sql-createtrigger.html) | covered | 3 / 3 | modelled | 3 / 3 |
-| [ALTER TRIGGER … ON table_name RENAME TO](https://www.postgresql.org/docs/18/sql-altertrigger.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER TRIGGER … ON table_name [ NO ] DEPENDS ON EXTENSION](https://www.postgresql.org/docs/18/sql-altertrigger.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [DROP TRIGGER](https://www.postgresql.org/docs/18/sql-droptrigger.html) | partial | 1 / 4 | partial | 1 / 4 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- CREATE CONSTRAINT TRIGGER … FROM referenced_table_name: `CREATE CONSTRAINT TRIGGER obj_trig AFTER INSERT ON obj_tab FROM obj_ref FOR EACH ROW EXECUTE FUNCTION obj_trg()`
-- CREATE CONSTRAINT TRIGGER … [ NOT DEFERRABLE \| [ DEFERRABLE ] [ INITIALLY IMMEDIATE \| INITIALLY DEFERRED ] ]: `CREATE CONSTRAINT TRIGGER obj_trig AFTER INSERT ON obj_tab FROM obj_ref DEFERRABLE INITIALLY IMMEDIATE FOR EACH ROW EXECUTE FUNCTION obj_trg()`
-- ALTER TRIGGER … ON table_name RENAME TO: `ALTER TRIGGER obj_trig ON obj_tab RENAME TO obj_trig2`
-- ALTER TRIGGER … ON table_name RENAME TO: `ALTER TRIGGER obj_trig ON public.obj_tab RENAME TO obj_trig3`
-- ALTER TRIGGER … ON table_name [ NO ] DEPENDS ON EXTENSION: `ALTER TRIGGER obj_trig ON obj_tab DEPENDS ON EXTENSION fuzzystrmatch`
-- ALTER TRIGGER … ON table_name [ NO ] DEPENDS ON EXTENSION: `ALTER TRIGGER obj_trig ON obj_tab NO DEPENDS ON EXTENSION fuzzystrmatch`
-- DROP TRIGGER: `DROP TRIGGER IF EXISTS obj_trig ON obj_tab`
-- DROP TRIGGER: `DROP TRIGGER obj_trig ON public.obj_tab CASCADE`
-- DROP TRIGGER: `DROP TRIGGER obj_trig ON obj_tab RESTRICT`
-
-</details>
+| [ALTER TRIGGER … ON table_name RENAME TO](https://www.postgresql.org/docs/18/sql-altertrigger.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER TRIGGER … ON table_name [ NO ] DEPENDS ON EXTENSION](https://www.postgresql.org/docs/18/sql-altertrigger.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [DROP TRIGGER](https://www.postgresql.org/docs/18/sql-droptrigger.html) | covered | 4 / 4 | modelled | 4 / 4 |
 
 ## EVENT TRIGGER
 

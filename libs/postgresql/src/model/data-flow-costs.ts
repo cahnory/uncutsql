@@ -764,9 +764,12 @@ export const structureCosts = (
       ].map((table) => [table, "ACCESS EXCLUSIVE"] as const);
       return () => locks(wanted);
     }
+    case "AlterTriggerDependsOn":
+    case "AlterTriggerRename":
     case "CreateTrigger":
     case "DropTrigger": {
       const table = structure.relations.get(keyOf(statement.schema, statement.table))?.identity;
+      // ALTER TRIGGER takes the table's ACCESS EXCLUSIVE lock (renametrig, ExecAlterObjectDependsStmt).
       const mode = statement._tag === "CreateTrigger" ? "SHARE ROW EXCLUSIVE" : "ACCESS EXCLUSIVE";
       return () => (table ? locks([[table, mode]]) : []);
     }

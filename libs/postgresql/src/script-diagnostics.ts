@@ -157,6 +157,10 @@ export const declaredNames = (statements: readonly Statement[]) => {
         triggers.add(statement.name);
         break;
       }
+      case "AlterTriggerRename": {
+        triggers.add(statement.to);
+        break;
+      }
       default: {
         break;
       }
@@ -189,7 +193,9 @@ const external = (statements: readonly Statement[]) => {
     if (code === "UndeclaredTrigger") {
       // The trigger may be declared by another document.
       const named =
-        statement._tag === "DropTrigger"
+        statement._tag === "DropTrigger" ||
+        statement._tag === "AlterTriggerDependsOn" ||
+        statement._tag === "AlterTriggerRename"
           ? [statement.name]
           : statement._tag === "AlterTable"
             ? statement.actions.flatMap((action) =>

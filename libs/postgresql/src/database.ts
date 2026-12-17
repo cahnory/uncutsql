@@ -57,6 +57,7 @@ import type {
   AlterTablePropertyAction,
   AlterTableStatementAction,
 } from "./codecs/alter-table.ts";
+import type { AlterTrigger } from "./codecs/alter-trigger.ts";
 import type { AlterView } from "./codecs/alter-view.ts";
 import type { CommentOn } from "./codecs/comment.ts";
 import type { AggregateSignature, CreateAggregate } from "./codecs/create-aggregate.ts";
@@ -178,6 +179,7 @@ import {
   alterConstraint,
   columnsOf,
   createdNotNull,
+  dependTrigger,
   dropColumn,
   dropConstraint,
   dropFunctions,
@@ -202,6 +204,7 @@ import {
   renameIdentitySequence,
   renameSequence,
   renameTable,
+  renameTrigger,
   renameView,
   renameViewColumn,
   setConstraintInheritance,
@@ -425,6 +428,7 @@ import { indexWritings, writingKey } from "./model/partition-index-writing.ts";
 import { keyConstraintsOf } from "./model/partition-indexes.ts";
 import {
   addTriggerClones,
+  isTriggerClone,
   pruneTriggerClones,
   rowTriggersOf,
   triggerClonePlan,
@@ -516,8 +520,12 @@ import type {
   TemporaryTable,
 } from "./model/temporary-tables.ts";
 import { stateStatements } from "./model/trigger-state-statements.ts";
-import { withTriggerState } from "./model/trigger-states.ts";
-import { orderTriggers, triggerModel, triggerStatements } from "./model/triggers.ts";
+import {
+  orderTriggers,
+  triggerDependencies,
+  triggerModel,
+  triggerStatements,
+} from "./model/triggers.ts";
 import { dropTypes, relocateType, renameValue } from "./model/type-changes.ts";
 import type { TypeStructure } from "./model/type-changes.ts";
 import { lacksAssignment, typeLabel } from "./model/type-resolution.ts";
@@ -1664,6 +1672,8 @@ const statementIdentity = (statement: Statement): TableIdentity => {
     case "CommentOn":
       return commentIdentity(statement);
     case "AlterTable":
+    case "AlterTriggerDependsOn":
+    case "AlterTriggerRename":
     case "CreateTrigger":
     case "DropTrigger":
       return relationIdentity(statement.schema, statement.table);
@@ -5295,8 +5305,8 @@ const replayWalk = (
           break;
         }
         case "DropTrigger":
-          verb = `DROP TRIGGER ${statement.name} ON ${label}`;
-          refusal = dropTrigger(structure, identity, statement.name);
+          verb = `DROP TRIGGER ${statement.ifExists === true ? "IF EXISTS " : ""}${statement.name} ON ${label}`;
+          refusal = dropTrigger(structure, identity, statement.name, statement.ifExists === true);
           break;
         case "DropView": {
           const named = statement.views.map((item) => relationIdentity(item.schema, item.name));
@@ -5834,6 +5844,11 @@ const replayWalk = (
       }
     };
     /** `ALTER INDEX`: the properties of one index, or the name of one. */
+    /** `plpgsql` is installed with every database; the others are declared, managed or external. */
+    const isDeclaredExtension = (name: string) =>
+      name === "plpgsql" ||
+      extensions.some((item) => item.name === name) ||
+      externalExtensions.some((item) => item.name === name);
     const alterIndexStatement = (
       statement: Exclude<AlterIndexStatement, { readonly _tag: "AlterIndexMoveAll" }>,
     ) => {
@@ -5856,18 +5871,36 @@ const replayWalk = (
           break;
         case "AlterIndexDependsOn":
           verb = `${head} ${statement.depends ? "" : "NO "}DEPENDS ON EXTENSION ${statement.extension}`;
-          refusal = dependIndex(
-            structure,
-            statement,
-            (name) =>
-              name === "plpgsql" ||
-              extensions.some((item) => item.name === name) ||
-              externalExtensions.some((item) => item.name === name),
-          );
+          refusal = dependIndex(structure, statement, isDeclaredExtension);
           break;
       }
       if (refusal !== undefined) {
         refused(identity, verb, refusal);
+      }
+    };
+    /** `ALTER TRIGGER … RENAME TO` and `[NO] DEPENDS ON EXTENSION` (ADR 0061 Decision 10.1). */
+    const alterTrigger = (statement: AlterTrigger) => {
+      const target = relationIdentity(statement.schema, statement.table);
+      const head = `ALTER TRIGGER ${statement.name} ON ${target.schema}.${target.name}`;
+      const refusal =
+        statement._tag === "AlterTriggerRename"
+          ? renameTrigger(structure, target, statement.name, statement.to)
+          : dependTrigger(
+              structure,
+              target,
+              statement.name,
+              statement.extension,
+              statement.depends,
+              isDeclaredExtension,
+            );
+      if (refusal !== undefined) {
+        refused(
+          target,
+          statement._tag === "AlterTriggerRename"
+            ? `${head} RENAME TO ${statement.to}`
+            : `${head} ${statement.depends ? "" : "NO "}DEPENDS ON EXTENSION ${statement.extension}`,
+          refusal,
+        );
       }
     };
     /** `INHERIT parent` and `NO INHERIT parent` (ADR 0056 Decision 4.1). */
@@ -7087,6 +7120,23 @@ const replayWalk = (
         }
         return;
       }
+      if (statement.from !== undefined) {
+        const referenced = relationIdentity(statement.from.schema, statement.from.name);
+        const referencedKey = tableKey(referenced);
+        consult?.(`relation:${referencedKey}`);
+        if (
+          !relations.has(referencedKey) &&
+          !views.has(referencedKey) &&
+          !structure.externalTables.some((item) => tableKey(item.identity) === referencedKey)
+        ) {
+          report(
+            target,
+            "UndeclaredTable",
+            `${label}: no earlier CREATE TABLE or CREATE VIEW declares ${referenced.schema}.${referenced.name}, the FROM relation of the constraint trigger`,
+          );
+          return;
+        }
+      }
       scan(target, `the WHEN condition of ${label}`, statement.when);
       const { problems, trigger } = triggerModel(
         statement,
@@ -7117,41 +7167,43 @@ const replayWalk = (
       }
       const identity = JSON.stringify([key, statement.name]);
       const existing = triggers.get(identity);
-      const replaced =
-        existing !== undefined &&
-        statement.orReplace &&
-        sameDeclaration(withTriggerState(existing, undefined), trigger);
-      if (existing === undefined || replaced) {
-        // A row trigger of a partitioned table is cloned to its partitions, which refuse a trigger
-        // of the same name (ADR 0056 Decision 5.8); a replaced one gives new clones.
-        const plan = isPartitioned(table)
-          ? triggerClonePlan(structure, key, [trigger])
-          : { clones: [] };
-        if ("refusal" in plan && !replaced) {
-          report(target, plan.refusal.code, `${label}: ${plan.refusal.reason}`);
-          return;
-        }
-        if (replaced) {
-          for (const clone of triggerClonesOf(structure, key, statement.name)) {
-            triggers.delete(JSON.stringify([tableKey(clone.target), clone.name]));
-          }
-        }
-        // PostgreSQL replaces the row of the trigger, which is enabled in `origin` mode again.
-        triggers.set(identity, trigger);
-        const again = isPartitioned(table)
-          ? triggerClonePlan(structure, key, [trigger])
-          : { clones: [] };
-        if ("clones" in again) {
-          addTriggerClones(structure, again.clones);
-        }
-      } else {
-        // As for functions, only an identical OR REPLACE leaves the trigger unchanged.
-        report(
-          target,
-          "DuplicateTrigger",
-          `${label} is declared twice${statement.orReplace ? " with different definitions" : ""}; a schema file declares each trigger once`,
-        );
+      // PostgreSQL 18.7 (checked natively): OR REPLACE replaces a user trigger of any definition,
+      // and refuses a constraint trigger and the clone a partitioned parent gives.
+      const notReplaceable =
+        existing === undefined
+          ? undefined
+          : !statement.orReplace
+            ? `trigger "${statement.name}" for relation "${target.name}" already exists`
+            : isTriggerClone(existing)
+              ? `trigger "${statement.name}" for relation "${target.name}" is an internal or a child trigger`
+              : (existing.definition as { readonly constraint?: unknown }).constraint !== undefined
+                ? `trigger "${statement.name}" for relation "${target.name}" is a constraint trigger`
+                : undefined;
+      if (notReplaceable !== undefined) {
+        report(target, "DuplicateTrigger", `${label}: ${notReplaceable}`);
+        return;
       }
+      // A row trigger of a partitioned table is cloned to its partitions, which refuse a trigger
+      // of the same name (ADR 0056 Decision 5.8); a replaced one gives new clones.
+      const replacedClones =
+        existing === undefined ? [] : triggerClonesOf(structure, key, statement.name);
+      replacedClones.forEach((clone) =>
+        triggers.delete(JSON.stringify([tableKey(clone.target), clone.name])),
+      );
+      const plan = isPartitioned(table)
+        ? triggerClonePlan(structure, key, [trigger])
+        : { clones: [] };
+      if ("refusal" in plan) {
+        replacedClones.forEach((clone) =>
+          triggers.set(JSON.stringify([tableKey(clone.target), clone.name]), clone),
+        );
+        report(target, plan.refusal.code, `${label}: ${plan.refusal.reason}`);
+        return;
+      }
+      // PostgreSQL replaces the row of the trigger, which is enabled in `origin` mode again; the
+      // comment stays, and the dependency on an extension goes.
+      triggers.set(identity, trigger);
+      addTriggerClones(structure, plan.clones);
     };
     /** A constraint trigger also records a constraint of its name (ADR 0027 Decision 2, P6). */
     const checkConstraintTriggers = () => {
@@ -8973,6 +9025,10 @@ const replayWalk = (
         case "AlterIndexMoveAll":
           moveAllIndexes(structure, statement);
           break;
+        case "AlterTriggerDependsOn":
+        case "AlterTriggerRename":
+          alterTrigger(statement);
+          break;
         case "DropTable":
           dropAnyTable(statement);
           break;
@@ -9775,7 +9831,8 @@ export const fromDatabaseSchema = (
         ];
       }),
     );
-    const orderedTriggers = orderTriggers(model);
+    // The triggers `triggerStatements` writes: a clone on a partition is given by its parent.
+    const orderedTriggers = orderTriggers(model).filter((trigger) => !isTriggerClone(trigger));
     // The trigger states come last: they name the triggers and constraints written before.
     const triggerStates = yield* stateStatements(model);
     // ADR 0029 Decision 1, "Canonical output": each comment follows the declaration of its object.
@@ -9859,6 +9916,7 @@ export const fromDatabaseSchema = (
           })),
         ];
       }),
+      ...triggerDependencies(model),
       ...triggerStates,
     ];
     const diagnostics = validateDatabase(model, "after");

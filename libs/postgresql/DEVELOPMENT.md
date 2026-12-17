@@ -567,18 +567,33 @@ Other kinds (sequences, types, functions, schemas, extensions), targets in anoth
   - `columns`: the `UPDATE OF` columns, as written;
   - `level`: `row`; omitted for `statement`;
   - `when`: the expression, with `OLD.c` and `NEW.c` as column references qualified `old` or `new`
-    and calls qualified as everywhere;
+    and calls qualified as everywhere. `OLD.*` and `NEW.*` are `WholeRowReference` nodes (table
+    `old` or `new`; they parse as operands only there and in arguments), and a bare `OLD` or `NEW`
+    is a column reference without qualifier that the model reads as the whole row, as PostgreSQL
+    does; a whole-row reference follows the rules of column references (no `OLD` in an `INSERT`
+    trigger, no `NEW` in a `DELETE` one, none in a statement trigger, and no `NEW` in a `BEFORE`
+    trigger of a table with a generated column). Renames leave them as they are;
   - `oldTable`, `newTable`: the transition table names;
   - `function`: `{ schema, name }`; `pg_catalog` for a built-in;
   - `arguments`: the stored texts (an integer up to 2147483647 is reprinted, so `0042` is `'42'`);
-  - `constraint`: present for a constraint trigger, `{ deferrable?: true, initiallyDeferred?: true }`;
+  - `constraint`: present for a constraint trigger, `{ deferrable?: true, initiallyDeferred?: true,
+    from?: { schema, name } }`; `from` is the resolved `FROM referenced_table`. The trigger depends
+    on that relation: dropping it drops the trigger and its comment, with or without `CASCADE`
+    (PostgreSQL 18.7, checked natively, where the roadmap expected a `DependentObject` refusal), and
+    renames and moves of the table or view follow;
+  - `postgresql:dependsOn`: the sorted extension names of `ALTER TRIGGER … DEPENDS ON EXTENSION`
+    (the extension must be declared, `plpgsql` included; `NO DEPENDS` removes it). `DROP EXTENSION`
+    drops the trigger, `CREATE OR REPLACE` drops the dependency, and a partition clone does not
+    inherit it (each trigger has its own);
   - `enabled`: `disabled`, `replica` or `always`; omitted when enabled in `origin` mode. It is written by
     `ALTER TABLE … ENABLE | DISABLE TRIGGER` after the triggers, not by `CREATE TRIGGER` (see
     [Trigger states](#trigger-states-adr-0056-decision-84-pgt-04)).
 - Diagnostics are reported on the target (`column` for column problems): `UndeclaredTable`,
   `ExternalTriggerTarget`, `UndeclaredColumn`, `InvalidTrigger` (PostgreSQL's creation rules, also
   a `NEW` generated column in a `BEFORE` trigger's `WHEN`, and `WHEN` references other than
-  `OLD.c`/`NEW.c`), `DuplicateTrigger` (an identical `OR REPLACE` is accepted),
+  `OLD.c`/`NEW.c`/whole rows), `DuplicateTrigger` (42710, PostgreSQL's texts: a plain `CREATE` or a
+  rename over an existing name, `OR REPLACE` of a constraint trigger or of a partition clone),
+  `UndeclaredTrigger` (42704) and `IncompatibleChange` (0A000, the rename of a clone),
   `DuplicateConstraintName` (a constraint trigger named like a declared or derived constraint),
   `NameTooLong`, `UnsupportedSequenceFunction` and the function diagnostics below. `UPDATE OF`
   columns of a view are checked only when every output name is stated (a label, a column reference
@@ -593,23 +608,46 @@ Other kinds (sequences, types, functions, schemas, extensions), targets in anoth
   `SetReturningFunctionCall`, and `InvalidTrigger` for aggregates.
 - `functionDependents` adds `{ kind: "trigger", identity: target, trigger: name }` for the executed
   function and the `WHEN` calls.
+- `CREATE OR REPLACE TRIGGER` replaces in every document, a different definition included (the
+  schema-file `DuplicateTrigger` rule is gone): it resets the state to `origin`, keeps the comment,
+  drops the extension dependency and gives a partitioned parent new clones. `ALTER TRIGGER … RENAME
+  TO` re-keys the trigger, its clones and its comments; a rename to its own name changes nothing;
+  a missing trigger is refused before a collision. `DROP TRIGGER [IF EXISTS] … [CASCADE |
+  RESTRICT]` drops one trigger; `IF EXISTS` skips a missing trigger and a missing relation.
+  Replay of a constraint trigger keeps the constraint name slot as the trigger's name: PostgreSQL
+  leaves the `pg_constraint` row under the old name when the trigger is renamed, which the model does
+  not track (known limit; only a later constraint of that old name would differ).
 - `fromDatabaseSchema` writes triggers, then their states, last, ordered by target (tables, then views, in model order)
-  and name bytes, in `pg_get_triggerdef`'s shape. A built-in function is unqualified, or
+  and name bytes, in `pg_get_triggerdef`'s shape, with `FROM` and the deferral; the
+  `ALTER TRIGGER … DEPENDS ON EXTENSION` statements follow the triggers (clones included). A built-in function is unqualified, or
   `pg_catalog.f` when `public` declares or declares externally an `f`.
 - `applyRenames` renames targets, `UPDATE OF` columns and `OLD.`/`NEW.` columns.
-- `canonicalDatabaseSchema` keeps triggers, sorted by `triggerKey`, with `when` reduced to `true`.
+- `canonicalDatabaseSchema` keeps triggers, sorted by `triggerKey`, with `when` reduced to `true`
+  and the keys above (`constraint.from` follows table renames).
 - Migrations (ADR 0027 Decision 4). Phase 2c, after 2b and before 3, drops: removed triggers;
   changed ones unless equal modulo the table and column renames; kept ones that name in `UPDATE OF`
   or `WHEN` a column phase 9 retypes or phase 9 or 6a drops; kept ones whose executed or `WHEN`
   function phase 7c or 9b drops; kept ones on a view phase 3 drops; and those of tables phase 7
   drops. Phase 12a, after 12 and before 12b, creates the added and changed triggers and the dropped
   ones the after model keeps, by target in model order, then name. Down migrations use the same
-  rules on the reversed models. Functions replaced in place and table rewrites keep other triggers,
+  rules on the reversed models. A trigger is also dropped before the table or view of its `FROM`
+  is dropped. A renamed trigger is a drop and a create; `DEPENDS ON EXTENSION` is written after the
+  create (phase 12a). Functions replaced in place and table rewrites keep other triggers,
   and `FunctionDependentsRebuilt` never names a trigger.
 - Lowering gives `UnsupportedTrigger` only for a JSON-restored trigger with an unknown definition
   key, a wrongly shaped value or an identity without `scope: "target"`.
-- Tests: `tests/triggers.test.ts`, `tests/trigger-migrations.test.ts`,
-  `tests/fixtures/trigger-cases.ts` (also run natively), `tests/native.test.ts` and
+- Breaking changes (PGO-08-1): the schema-file `DuplicateTrigger` rule for `OR REPLACE` is gone and
+  its message is PostgreSQL's (`trigger "x" for relation "t" already exists`); `CreateTrigger`
+  gains `from`, `DropTrigger` gains `ifExists` and `cascade`, `Statement` gains `AlterTrigger`
+  (`AlterTriggerRename`, `AlterTriggerDependsOn`), and `WholeRowReference` is read as an operand
+  for `OLD.*` and `NEW.*`; the model gains `constraint.from` and `postgresql:dependsOn`; the
+  "not supported yet" messages for `FROM`, `INITIALLY` before `DEFERRABLE`, whole-row `OLD`/`NEW`,
+  `ALTER TRIGGER` and exponent arguments are gone; the same deferral clause twice is accepted, as
+  PostgreSQL accepts it, for constraints too. The driver does not read `tgconstrrelid` or the
+  extension dependency yet.
+- Tests: `tests/triggers.test.ts`, `tests/trigger-statements.test.ts`,
+  `tests/trigger-migrations.test.ts`, `tests/native/triggers.ts`, the `trigger-constraint-from` and
+  `trigger-depends-on-extension` migration fixtures, `tests/fixtures/trigger-cases.ts` (also run natively), `tests/native.test.ts` and
   `tests/fixtures/schema/valid-triggers/`, which the native migration corpus includes and the
   driver's native file applies and introspects.
 

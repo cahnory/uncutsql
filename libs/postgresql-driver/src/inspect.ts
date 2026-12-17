@@ -694,7 +694,11 @@ const queries = (scope: readonly string[]) => ({
       t.tgoldtable AS "oldTable", t.tgnewtable AS "newTable", t.tgqual IS NOT NULL AS "hasWhen",
       t.tgconstraint <> 0 AS "isConstraint", t.tgdeferrable AS deferrable,
       t.tginitdeferred AS deferred, t.tgenabled AS enabled, t.tgparentid <> 0 AS "onPartition",
-      t.tgconstrrelid <> 0 AS "hasFrom", fn.nspname AS "functionSchema",
+      fromns.nspname AS "fromSchema", fromrel.relname AS "fromTable",
+      ARRAY(SELECT e.extname::text FROM pg_depend dep
+        JOIN pg_extension e ON e.oid = dep.refobjid AND dep.refclassid = 'pg_extension'::regclass
+        WHERE dep.classid = 'pg_trigger'::regclass AND dep.objid = t.oid AND dep.deptype = 'x'
+        ORDER BY e.extname COLLATE "C") AS "dependsOn", fn.nspname AS "functionSchema",
       f.proname AS "functionName",
       ${owningExtension("pg_proc", "f.oid", "ex.extname")} AS "functionExtension",
       ${description("pg_trigger", "t.oid")} AS comment
@@ -703,6 +707,8 @@ const queries = (scope: readonly string[]) => ({
     JOIN pg_namespace n ON n.oid = c.relnamespace
     JOIN pg_proc f ON f.oid = t.tgfoid
     JOIN pg_namespace fn ON fn.oid = f.pronamespace
+    LEFT JOIN pg_class fromrel ON fromrel.oid = t.tgconstrrelid
+    LEFT JOIN pg_namespace fromns ON fromns.oid = fromrel.relnamespace
     WHERE NOT t.tgisinternal AND ${managedNamespace("n", scope)} AND ${notHistory("n", "c")}
       AND ${notExtensionRelation("c")}
     ORDER BY n.nspname, c.relname, t.tgname`,
@@ -2264,9 +2270,6 @@ const checkTrigger = (row: Row): Effect.Effect<void, RefusalError> => {
   if (state !== undefined) {
     return Effect.fail(unsupported(state, ...label));
   }
-  if (row["hasFrom"] === true) {
-    return Effect.fail(unsupported("constraint trigger with FROM", ...label));
-  }
   if (!["p", "r", "v"].includes(text(row["tableKind"]))) {
     return Effect.fail(
       unsupported(`trigger on relation of kind ${text(row["tableKind"])}`, ...label),
@@ -2327,8 +2330,14 @@ const triggerModel = (row: Row): DatabaseTrigger => {
             constraint: {
               ...(row["deferrable"] === true ? { deferrable: true } : {}),
               ...(row["deferred"] === true ? { initiallyDeferred: true } : {}),
+              ...(row["fromTable"] === null
+                ? {}
+                : { from: { name: text(row["fromTable"]), schema: text(row["fromSchema"]) } }),
             },
           }
+        : {}),
+      ...(strings(row["dependsOn"]).length
+        ? { "postgresql:dependsOn": strings(row["dependsOn"]) }
         : {}),
       // A clone from a partitioned table's trigger (ADR 0056 Decision 5.8).
       ...(row["onPartition"] === true ? { inherited: true } : {}),

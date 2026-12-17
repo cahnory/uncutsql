@@ -28,6 +28,7 @@ import type {
   AlterSequence,
   AlterTable,
   AlterTableMoveAll,
+  AlterTrigger,
   AlterTypeAddValue,
   AlterTypeAttributes,
   AlterTypeOwner,
@@ -152,6 +153,7 @@ assertType<
     | AlterView
     | AlterTable
     | AlterTableMoveAll
+    | AlterTrigger
     | AlterTypeAddValue
     | AlterTypeAttributes
     | AlterTypeOwner

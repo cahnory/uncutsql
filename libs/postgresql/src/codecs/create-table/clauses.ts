@@ -438,21 +438,22 @@ export const decodeAttributes = (
         }
       }
       if (found !== undefined) {
-        if (isDeferrable !== undefined) {
+        // PostgreSQL accepts the same clause twice and refuses two that conflict.
+        if (isDeferrable !== undefined && isDeferrable !== found) {
           return yield* rejectAt(start, "a single DEFERRABLE or NOT DEFERRABLE clause");
         }
         isDeferrable = found;
         continue;
       }
       if ((yield* take(state, initially)) !== undefined) {
-        if (mode !== undefined) {
+        const written =
+          (yield* take(state, deferred)) !== undefined
+            ? ("DEFERRED" as const)
+            : (yield* need(state, immediate), "IMMEDIATE" as const);
+        if (mode !== undefined && mode !== written) {
           return yield* rejectAt(start, "a single INITIALLY clause");
         }
-        mode = (yield* take(state, deferred)) !== undefined ? "DEFERRED" : undefined;
-        if (mode === undefined) {
-          yield* need(state, immediate);
-          mode = "IMMEDIATE";
-        }
+        mode = written;
         continue;
       }
       if (yield* word(notValidWords, "NOT VALID", allowed.notValid)) {

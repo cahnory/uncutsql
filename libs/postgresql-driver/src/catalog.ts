@@ -255,11 +255,15 @@ const queries = (scope: readonly string[]) => ({
     WHERE c.relkind = 'S' AND ${managedNamespace("n", scope)} AND NOT ${identityOwned("c")}
       AND ${notExtensionRelation("c")}
     ORDER BY 1, 2`,
-  // ADR 0027 Decision 5: no OIDs. The definition holds the `WHEN` text, the arguments and the
-  // deferral options.
+  // ADR 0027 Decision 5: no OIDs. The definition holds the `WHEN` text, the arguments, the `FROM`
+  // table and the deferral options; `extensions` are those the trigger depends on (type x).
   triggers: `
     SELECT n.nspname AS schema, c.relname AS "table", t.tgname AS name,
-      pg_get_triggerdef(t.oid) AS definition, t.tgenabled::text AS enabled
+      pg_get_triggerdef(t.oid) AS definition, t.tgenabled::text AS enabled,
+      (SELECT string_agg(e.extname, ', ' ORDER BY e.extname COLLATE "C")
+        FROM pg_depend d JOIN pg_extension e ON e.oid = d.refobjid
+        WHERE d.classid = 'pg_trigger'::regclass AND d.objid = t.oid
+          AND d.refclassid = 'pg_extension'::regclass AND d.deptype = 'x') AS extensions
     FROM pg_trigger t
     JOIN pg_class c ON c.oid = t.tgrelid
     JOIN pg_namespace n ON n.oid = c.relnamespace

@@ -396,8 +396,37 @@ const dropIndex = {
   rejected: ["DROP INDEX", "DROP INDEX i CASCADE RESTRICT", "DROP INDEX IF i", "DROP VIEW v"],
 };
 const dropTrigger = {
-  accepted: ["DROP TRIGGER x ON t", `drop trigger "X" on s.t`],
-  rejected: ["DROP TRIGGER x", "DROP TRIGGER IF EXISTS x ON t", "DROP TRIGGER x ON t CASCADE"],
+  accepted: [
+    "DROP TRIGGER x ON t",
+    `drop trigger "X" on s.t`,
+    "DROP TRIGGER IF EXISTS x ON t",
+    "DROP TRIGGER x ON t CASCADE",
+    "DROP TRIGGER IF EXISTS x ON s.t RESTRICT",
+  ],
+  rejected: [
+    "DROP TRIGGER x",
+    "DROP TRIGGER IF x ON t",
+    "DROP TRIGGER x ON t CASCADE RESTRICT",
+    "DROP TRIGGER x, y ON t",
+    "DROP TRIGGER ON t",
+  ],
+};
+const alterTrigger = {
+  accepted: [
+    "ALTER TRIGGER x ON t RENAME TO y",
+    `alter trigger "X" on s."T" rename to "Y"`,
+    "ALTER TRIGGER x ON s.t DEPENDS ON EXTENSION e",
+    "ALTER TRIGGER x ON t NO DEPENDS ON EXTENSION e",
+  ],
+  rejected: [
+    "ALTER TRIGGER x",
+    "ALTER TRIGGER x ON t",
+    "ALTER TRIGGER x ON t RENAME y",
+    "ALTER TRIGGER x ON t RENAME TO",
+    "ALTER TRIGGER x ON t DEPENDS ON EXTENSION",
+    "ALTER TRIGGER IF EXISTS x ON t RENAME TO y",
+    "ALTER TRIGGER x ON t OWNER TO u",
+  ],
 };
 const dropView = {
   accepted: [
@@ -752,6 +781,7 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE TABLE t ()",
     ],
   },
+  alterTrigger,
   alterType,
   alterView,
   begin,
@@ -1293,6 +1323,7 @@ const postgresqlCorpus: RuleCorpus = {
     ],
     rejected: ["CREATE TABLE t ()", "ALTER TABLE t SET SCHEMA u, OWNER TO v"],
   },
+  "statements.ALTER_TRIGGER.codec": alterTrigger,
   "statements.ALTER_TYPE.codec": alterType,
   "statements.ALTER_VIEW.codec": alterView,
   "statements.COLLATION.codec": createCollation,

@@ -372,6 +372,8 @@ const encodeOperation = (operation: MigrationOperation): Effect.Effect<string, E
         return yield* alterIndexCodec.encode(operation.statement);
       case "DropIndex":
         return `DROP INDEX ${operation.concurrently === true ? "CONCURRENTLY " : ""}${yield* qualified(operation.index)}`;
+      case "AlterTrigger":
+        return yield* grammar.alterTrigger.encode(operation.statement);
       case "CreateTrigger":
         return yield* grammar.createTrigger.encode(operation.definition);
       case "DropTrigger":

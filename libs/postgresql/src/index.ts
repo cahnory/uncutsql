@@ -313,6 +313,11 @@ export type {
 } from "./codecs/create-domain.ts";
 export type { AlterSchema, AlterSchemaOwner, AlterSchemaRename } from "./codecs/alter-schema.ts";
 export type {
+  AlterTrigger,
+  AlterTriggerDependsOn,
+  AlterTriggerRename,
+} from "./codecs/alter-trigger.ts";
+export type {
   AlterCollation,
   AlterCollationOwner,
   AlterCollationRefreshVersion,

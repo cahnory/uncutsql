@@ -374,10 +374,14 @@ const queries = {
     WHERE x.label IS NOT NULL AND ${userSchema("n.nspname")}
     GROUP BY 1, 2, 3
     ORDER BY 1, 2, 3`,
-  // Every trigger but those of constraints, as PostgreSQL deparses it, with its `tgenabled` state.
+  // Every trigger but those of constraints, as PostgreSQL deparses it (`FROM` and the deferral
+  // included), with its `tgenabled` state and the extensions it depends on (type x).
   triggers: `
     SELECT n.nspname AS schema, c.relname AS relation, t.tgname AS name, t.tgenabled AS enabled,
-      pg_get_triggerdef(t.oid) AS definition
+      pg_get_triggerdef(t.oid) AS definition,
+      (SELECT array_agg(e.extname::text ORDER BY e.extname) FROM pg_depend d
+        JOIN pg_extension e ON e.oid = d.refobjid AND d.refclassid = 'pg_extension'::regclass
+        WHERE d.classid = 'pg_trigger'::regclass AND d.objid = t.oid AND d.deptype = 'x') AS "dependsOn"
     FROM pg_trigger t
     JOIN pg_class c ON c.oid = t.tgrelid
     JOIN pg_namespace n ON n.oid = c.relnamespace

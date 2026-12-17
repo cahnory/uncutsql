@@ -66,9 +66,15 @@ export interface DropView {
   readonly views: readonly DroppedView[];
 }
 
-/** `DROP TRIGGER name ON [schema.]relation`. `schema` and `table` name the relation. */
+/**
+ * `DROP TRIGGER [IF EXISTS] name ON [schema.]relation [CASCADE | RESTRICT]`: one trigger.
+ * `schema` and `table` name the relation; `RESTRICT`, the default, is read and not kept.
+ */
 export interface DropTrigger {
   readonly _tag: "DropTrigger";
+  readonly cascade?: true;
+  /** `IF EXISTS`, written: a missing trigger, or a missing relation, is skipped. */
+  readonly ifExists?: true;
   readonly name: string;
   readonly schema?: string;
   readonly table: string;
@@ -348,13 +354,15 @@ export const dropTriggerRule = (names: PostgresNames): Codec<DropTrigger> =>
           ) {
             return yield* Effect.fail(parseError(cursor, "DROP TRIGGER"));
           }
-          yield* rejectIfExists(state, "DROP TRIGGER");
+          const ifExists = (yield* take(state, words.ifExists)) !== undefined;
           const name = yield* need(state, names.columnId);
           yield* need(state, words.on);
           const relation = yield* decodeQualifiedName(names, state);
-          yield* rejectTail(state, "DROP TRIGGER");
+          const behavior = yield* takeDropBehavior(state);
           return finish(state, {
             _tag: "DropTrigger" as const,
+            ...behavior,
+            ...(ifExists ? { ifExists: true as const } : {}),
             name,
             ...(relation.schema === undefined ? {} : { schema: relation.schema }),
             table: relation.name,
@@ -364,7 +372,13 @@ export const dropTriggerRule = (names: PostgresNames): Codec<DropTrigger> =>
         Effect.gen(function* () {
           const name = yield* names.columnId.encode(value.name);
           const relation = yield* encodeQualifiedName(names, target(value.table, value.schema));
-          return `DROP TRIGGER ${name} ON ${relation}`;
+          if (value.ifExists !== undefined && value.ifExists !== true) {
+            return yield* encodeError("A trigger drop's ifExists flag is true when present");
+          }
+          if (value.cascade !== undefined && value.cascade !== true) {
+            return yield* encodeError("A trigger drop's cascade flag is true when present");
+          }
+          return `DROP TRIGGER ${value.ifExists === true ? "IF EXISTS " : ""}${name} ON ${relation}${value.cascade === true ? " CASCADE" : ""}`;
         }),
     }),
   );

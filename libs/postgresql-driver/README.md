@@ -109,8 +109,9 @@ for a Unix socket, or libpq `options`. Error messages never show the password.
   `WHEN` conditions and arguments included. Their function may live in an unmanaged schema, which
   is not touched. A live database is refused, with the trigger named, when a trigger is disabled
   (`DISABLE TRIGGER`), set to `ENABLE REPLICA` or `ENABLE ALWAYS` (a clone on a partition
-  included), is a constraint trigger with `FROM`, or calls a function owned by an extension (such as
-  `moddatetime`).
+  included), or calls a function owned by an extension (such as `moddatetime`). The `FROM` table
+  of a constraint trigger and the extensions a trigger depends on (`ALTER TRIGGER … DEPENDS ON
+  EXTENSION`) are read and checked for drift.
 - **Partitions.** Partitioned tables, their partitions and partitioned indexes are migrated and
   checked for drift, with the keys, foreign keys and row triggers that partitions get from their
   parent. A migration with `ALTER TABLE … DETACH PARTITION … CONCURRENTLY` or `… FINALIZE` is

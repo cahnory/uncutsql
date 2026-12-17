@@ -240,11 +240,6 @@ const unsupportedCases: readonly (readonly [string, string])[] = [
   [`${triggered} ALTER TABLE t ENABLE REPLICA TRIGGER x`, "replica trigger public.t.x"],
   [`${triggered} ALTER TABLE t ENABLE ALWAYS TRIGGER x`, "always-enabled trigger public.t.x"],
   [
-    `${table} CREATE TABLE r (a integer); ${triggerFunction}
-      CREATE CONSTRAINT TRIGGER x AFTER INSERT ON t FROM r FOR EACH ROW EXECUTE FUNCTION f()`,
-    "constraint trigger with FROM public.t.x",
-  ],
-  [
     // A function of any extension; `plpgsql` is on every server.
     `${triggered} ALTER EXTENSION plpgsql ADD FUNCTION f()`,
     "trigger public.t.x calls function public.f owned by extension plpgsql",
