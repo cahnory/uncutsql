@@ -79,6 +79,7 @@ import {
 } from "./index-properties.ts";
 import { dependsOnOption, includeOption, nullsNotDistinctOption, termColumn } from "./indexes.ts";
 import { childKeys, descendantKeys, treeDescendantKeys, withRenamedParent } from "./inheritance.ts";
+import { settledView, viewAsTable, withRenamedColumnProperties } from "./materialized-views.ts";
 import { isDefaultOperatorClass } from "./operator-classes.ts";
 import {
   cloneFamily,
@@ -1605,6 +1606,10 @@ export const dropIndexes = (
     if (holder !== undefined) {
       state.relations.set(table, withSettledIndexProperties(state, holder));
     }
+    const view = state.views.get(table);
+    if (view !== undefined) {
+      state.views.set(table, settledView(state, view));
+    }
   }
   moveComments(state, (kind, owner, name) =>
     kind === "index" && found.has(owner) ? undefined : slot(kind, owner, name),
@@ -1712,7 +1717,7 @@ const carryView = (state: Structure, key: string, change: ViewChange): Refusal |
   const next = tableKey(identity);
   const renamed = (name: string) => (name === change.column?.from ? change.column.to : name);
   const defaults = isRecord(view.options) ? view.options[columnDefaultsKey] : undefined;
-  const options =
+  const defaulted =
     change.column === undefined || !isRecord(defaults)
       ? view.options
       : {
@@ -1721,6 +1726,32 @@ const carryView = (state: Structure, key: string, change: ViewChange): Refusal |
             Object.entries(defaults).map(([name, value]) => [renamed(name), value]),
           ),
         };
+  // The column properties of a materialized view are keyed by output column name too.
+  const options =
+    change.column === undefined || defaulted === undefined
+      ? defaulted
+      : withRenamedColumnProperties(
+          { ...view, options: defaulted },
+          change.column.from,
+          change.column.to,
+        ).options;
+  // The indexes of a materialized view follow it: their terms read the renamed column.
+  const holder = viewAsTable(view);
+  const indexes = (state.tableIndexes.get(key) ?? []).map(
+    (index) =>
+      rewriteIndex(
+        state,
+        {
+          ...holder,
+          columns: (output ?? []).map((name) => ({
+            key: name,
+            name,
+          })) as unknown as DatabaseTable["columns"],
+        },
+        index,
+        moved,
+      ).index,
+  );
   const carried: DatabaseView = {
     ...view,
     ...(change.column === undefined || output === undefined
@@ -1736,8 +1767,22 @@ const carryView = (state: Structure, key: string, change: ViewChange): Refusal |
       ? ([next, carried] as const)
       : ([viewKey, result.node === item.query ? item : { ...item, query: result.node }] as const);
   });
+  const movedIndexes = new Map<string, string>();
+  if (indexes.length > 0) {
+    setIndexes(state, key, []);
+  }
   state.views.clear();
   views.forEach(([viewKey, item]) => state.views.set(viewKey, item));
+  if (indexes.length > 0) {
+    // Their names are in the schema of the view: they move with it.
+    for (const index of indexes) {
+      movedIndexes.set(
+        tableKey(relationIdentity(view.identity.schema, index.name)),
+        tableKey(relationIdentity(identity.schema, index.name)),
+      );
+    }
+    setIndexes(state, next, indexes);
+  }
   for (const { fn, functionKey, result } of functions) {
     if (result.node !== sqlBody(fn)) {
       state.functions.set(functionKey, withSqlBody(fn, result.node));
@@ -1778,6 +1823,9 @@ const carryView = (state: Structure, key: string, change: ViewChange): Refusal |
   state.triggers.clear();
   triggers.forEach(([id, trigger]) => state.triggers.set(id, trigger));
   moveComments(state, (kind, owner, name) => {
+    if (kind === "index" && movedIndexes.has(owner)) {
+      return slot(kind, movedIndexes.get(owner)!, name);
+    }
     if (owner !== key) {
       return slot(kind, owner, name);
     }
@@ -1823,6 +1871,15 @@ export const moveView = (state: Structure, key: string, schema: string): Refusal
   }
   if (state.enums.has(tableKey(identity))) {
     return refusal("DuplicateType", `type "${view.name}" already exists in schema "${schema}"`);
+  }
+  const taken = (state.tableIndexes.get(key) ?? []).find(
+    (index) => holderOfName(state, relationIdentity(schema, index.name)) !== undefined,
+  );
+  if (taken !== undefined) {
+    return refusal(
+      "RelationNameCollision",
+      `relation "${taken.name}" already exists in schema "${schema}"`,
+    );
   }
   return carryView(state, key, { schema });
 };

@@ -31,7 +31,12 @@ import { extensionStatements, orderExtensions } from "../model/extensions/declar
 import { externalStatements } from "../model/externals.ts";
 import { functionSyntax } from "../model/functions.ts";
 import { defaultNamespace, ownerOption } from "../model/identity.ts";
-import { attachedToOption, concurrentlyOption, includeOption } from "../model/indexes.ts";
+import {
+  attachedToOption,
+  concurrentlyOption,
+  dependsOnOption,
+  includeOption,
+} from "../model/indexes.ts";
 import { namespaceStatement } from "../model/namespaces.ts";
 import {
   alterSequenceSyntax,
@@ -53,6 +58,7 @@ import { createTypeStatements, orderTypes } from "../model/types.ts";
 import { viewIndexes } from "../model/view-indexes.ts";
 import {
   columnDefaultsKey,
+  columnPropertiesOption,
   isMaterialized,
   materializedOption,
   viewIndexesOption,
@@ -879,6 +885,24 @@ const canonicalViewOptions = (view: DatabaseView): Pick<DatabaseView, "options">
   return Object.keys(kept).length ? { options: kept } : {};
 };
 
+/**
+ * The properties of a materialized view (Decision 5.1): the table properties and the column
+ * properties stay, the owner is left out as for the other kinds.
+ */
+const canonicalViewProperties = (view: DatabaseView): Readonly<Record<string, SchemaValue>> => {
+  const options = isRecord(view.options) ? view.options : {};
+  const { [ownerOption]: _owner, ...tableProperties } = canonicalTableOptions(options);
+  return {
+    ...tableProperties,
+    ...(options[columnPropertiesOption] === undefined
+      ? {}
+      : { [columnPropertiesOption]: options[columnPropertiesOption] }),
+    ...(options[dependsOnOption] === undefined
+      ? {}
+      : { [dependsOnOption]: options[dependsOnOption] }),
+  };
+};
+
 /** The indexes of a materialized view, as the indexes of a table are canonical (Decision 5.2). */
 const canonicalViewIndexes = (view: DatabaseView): Readonly<Record<string, SchemaValue>> => {
   const indexes = viewIndexes(view)
@@ -898,6 +922,7 @@ const canonicalView = (view: DatabaseView): DatabaseView => ({
     ? {
         options: {
           [materializedOption]: true,
+          ...canonicalViewProperties(view),
           ...canonicalViewIndexes(view),
         },
       }

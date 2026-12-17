@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **62.5%**. Of 1856 forms, 1157 are covered, 7 partial and 692 missing; 2328 of 3989 probes parse.
+Coverage: **63.7%**. Of 1856 forms, 1179 are covered, 7 partial and 670 missing; 2372 of 3989 probes parse.
 
-Modelled: **61.0%**. Of 3989 probes, 2263 are modelled, 0 refused by design, 3 not modelled yet, 62 blocked by setup and 0 defects; 1661 do not parse.
+Modelled: **62.1%**. Of 3989 probes, 2301 are modelled, 0 refused by design, 3 not modelled yet, 68 blocked by setup and 0 defects; 1617 do not parse.
 
 Rejection probes: the dialect refuses 284 of 284.
 
@@ -30,7 +30,7 @@ Model defects: none.
 | [CREATE INDEX](#create-index) | 100.0% | 18 | 18 | 0 | 0 | 41 / 41 | 100.0% | 41 / 41 | 0 | 0 | 0 | 0 |
 | [ALTER INDEX and DROP INDEX](#alter-index-and-drop-index) | 100.0% | 12 | 12 | 0 | 0 | 25 / 25 | 91.7% | 23 / 25 | 0 | 0 | 2 | 0 |
 | [Views](#views) | 100.0% | 18 | 18 | 0 | 0 | 47 / 47 | 94.4% | 43 / 47 | 0 | 0 | 4 | 0 |
-| [Materialized views](#materialized-views) | 18.5% | 27 | 5 | 0 | 22 | 13 / 57 | 18.5% | 13 / 57 | 0 | 0 | 0 | 0 |
+| [Materialized views](#materialized-views) | 100.0% | 27 | 27 | 0 | 0 | 57 / 57 | 92.6% | 51 / 57 | 0 | 0 | 6 | 0 |
 | [Sequences](#sequences) | 100.0% | 28 | 28 | 0 | 0 | 61 / 61 | 96.4% | 57 / 61 | 0 | 0 | 4 | 0 |
 | [Schemas](#schemas) | 100.0% | 14 | 14 | 0 | 0 | 30 / 30 | 57.1% | 13 / 30 | 0 | 1 | 16 | 0 |
 | [CREATE TYPE](#create-type) | 100.0% | 30 | 30 | 0 | 0 | 39 / 39 | 100.0% | 39 / 39 | 0 | 0 | 0 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 100.0% | 19 | 19 | 0 | 0 | 42 / 42 | 100.0% | 42 / 42 | 0 | 0 | 0 | 0 |
 | [SQL/JSON](#sqljson) | 100.0% | 37 | 37 | 0 | 0 | 139 / 139 | 100.0% | 139 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 100.0% | 122 | 122 | 0 | 0 | 160 / 160 | 100.0% | 160 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 62.5% | 1856 | 1157 | 7 | 692 | 2328 / 3989 | 61.0% | 2263 / 3989 | 0 | 3 | 62 | 0 |
+| **All** | 63.7% | 1856 | 1179 | 7 | 670 | 2372 / 3989 | 62.1% | 2301 / 3989 | 0 | 3 | 68 | 0 |
 
 ## CREATE TABLE
 
@@ -484,77 +484,39 @@ Model defects: none.
 | [CREATE MATERIALIZED VIEW](https://www.postgresql.org/docs/18/sql-creatematerializedview.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [CREATE MATERIALIZED VIEW IF NOT EXISTS](https://www.postgresql.org/docs/18/sql-creatematerializedview.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE MATERIALIZED VIEW … ( column_name [, ...] )](https://www.postgresql.org/docs/18/sql-creatematerializedview.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [CREATE MATERIALIZED VIEW … USING method](https://www.postgresql.org/docs/18/sql-creatematerializedview.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [CREATE MATERIALIZED VIEW … WITH ( storage_parameter )](https://www.postgresql.org/docs/18/sql-creatematerializedview.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [CREATE MATERIALIZED VIEW … TABLESPACE](https://www.postgresql.org/docs/18/sql-creatematerializedview.html) | missing | 0 / 1 | not modelled | 0 / 1 |
+| [CREATE MATERIALIZED VIEW … USING method](https://www.postgresql.org/docs/18/sql-creatematerializedview.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [CREATE MATERIALIZED VIEW … WITH ( storage_parameter )](https://www.postgresql.org/docs/18/sql-creatematerializedview.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [CREATE MATERIALIZED VIEW … TABLESPACE](https://www.postgresql.org/docs/18/sql-creatematerializedview.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [CREATE MATERIALIZED VIEW … WITH [ NO ] DATA](https://www.postgresql.org/docs/18/sql-creatematerializedview.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [CREATE MATERIALIZED VIEW with every option](https://www.postgresql.org/docs/18/sql-creatematerializedview.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER MATERIALIZED VIEW … action [, ...]](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [ALTER MATERIALIZED VIEW … ALTER [ COLUMN ] … SET STATISTICS](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER MATERIALIZED VIEW … ALTER [ COLUMN ] … SET ( attribute_option )](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER MATERIALIZED VIEW … ALTER [ COLUMN ] … RESET ( attribute_option )](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER MATERIALIZED VIEW … ALTER [ COLUMN ] … SET STORAGE](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | missing | 0 / 5 | not modelled | 0 / 5 |
-| [ALTER MATERIALIZED VIEW … ALTER [ COLUMN ] … SET COMPRESSION](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER MATERIALIZED VIEW … CLUSTER ON](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER MATERIALIZED VIEW … SET WITHOUT CLUSTER](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER MATERIALIZED VIEW … SET ACCESS METHOD](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER MATERIALIZED VIEW … SET TABLESPACE](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER MATERIALIZED VIEW … SET ( storage_parameter )](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER MATERIALIZED VIEW … RESET ( storage_parameter )](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER MATERIALIZED VIEW … OWNER TO](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [ALTER MATERIALIZED VIEW … [ NO ] DEPENDS ON EXTENSION](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER MATERIALIZED VIEW … RENAME [ COLUMN ]](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [ALTER MATERIALIZED VIEW … RENAME TO](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER MATERIALIZED VIEW … SET SCHEMA](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER MATERIALIZED VIEW ALL IN TABLESPACE … SET TABLESPACE](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [CREATE MATERIALIZED VIEW with every option](https://www.postgresql.org/docs/18/sql-creatematerializedview.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER MATERIALIZED VIEW … action [, ...]](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ALTER MATERIALIZED VIEW … ALTER [ COLUMN ] … SET STATISTICS](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER MATERIALIZED VIEW … ALTER [ COLUMN ] … SET ( attribute_option )](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER MATERIALIZED VIEW … ALTER [ COLUMN ] … RESET ( attribute_option )](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER MATERIALIZED VIEW … ALTER [ COLUMN ] … SET STORAGE](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | covered | 5 / 5 | modelled | 5 / 5 |
+| [ALTER MATERIALIZED VIEW … ALTER [ COLUMN ] … SET COMPRESSION](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER MATERIALIZED VIEW … CLUSTER ON](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER MATERIALIZED VIEW … SET WITHOUT CLUSTER](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER MATERIALIZED VIEW … SET ACCESS METHOD](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER MATERIALIZED VIEW … SET TABLESPACE](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER MATERIALIZED VIEW … SET ( storage_parameter )](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER MATERIALIZED VIEW … RESET ( storage_parameter )](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER MATERIALIZED VIEW … OWNER TO](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | covered | 4 / 4 | not modelled | 0 / 4 |
+| [ALTER MATERIALIZED VIEW … [ NO ] DEPENDS ON EXTENSION](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER MATERIALIZED VIEW … RENAME [ COLUMN ]](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ALTER MATERIALIZED VIEW … RENAME TO](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER MATERIALIZED VIEW … SET SCHEMA](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER MATERIALIZED VIEW ALL IN TABLESPACE … SET TABLESPACE](https://www.postgresql.org/docs/18/sql-altermaterializedview.html) | covered | 2 / 2 | not modelled | 0 / 2 |
 | [DROP MATERIALIZED VIEW](https://www.postgresql.org/docs/18/sql-dropmaterializedview.html) | covered | 6 / 6 | modelled | 6 / 6 |
 
-<details><summary>Probes not parsed yet</summary>
+<details><summary>Probes blocked by setup</summary>
 
-- CREATE MATERIALIZED VIEW … USING method: `CREATE MATERIALIZED VIEW rel_mv USING heap AS SELECT 1 AS a`
-- CREATE MATERIALIZED VIEW … WITH ( storage_parameter ): `CREATE MATERIALIZED VIEW rel_mv WITH (fillfactor = 70) AS SELECT 1 AS a`
-- CREATE MATERIALIZED VIEW … WITH ( storage_parameter ): `CREATE MATERIALIZED VIEW rel_mv WITH (fillfactor = 70, autovacuum_enabled) AS SELECT 1 AS a`
-- CREATE MATERIALIZED VIEW … TABLESPACE: `CREATE MATERIALIZED VIEW rel_mv TABLESPACE pg_default AS SELECT 1 AS a`
-- CREATE MATERIALIZED VIEW with every option: `CREATE MATERIALIZED VIEW IF NOT EXISTS rel_mv (x) USING heap WITH (fillfactor = 70) TABLESPACE pg_default AS SELECT 1 AS a WITH NO DATA`
-- ALTER MATERIALIZED VIEW … action [, ...]: `ALTER MATERIALIZED VIEW rel_mv SET (fillfactor = 70), CLUSTER ON rel_mv_i`
-- ALTER MATERIALIZED VIEW … action [, ...]: `ALTER MATERIALIZED VIEW IF EXISTS rel_mv SET WITHOUT CLUSTER`
-- ALTER MATERIALIZED VIEW … action [, ...]: `ALTER MATERIALIZED VIEW public.rel_mv SET WITHOUT CLUSTER`
-- ALTER MATERIALIZED VIEW … ALTER [ COLUMN ] … SET STATISTICS: `ALTER MATERIALIZED VIEW rel_mv ALTER COLUMN a SET STATISTICS 100`
-- ALTER MATERIALIZED VIEW … ALTER [ COLUMN ] … SET STATISTICS: `ALTER MATERIALIZED VIEW rel_mv ALTER a SET STATISTICS 50`
-- ALTER MATERIALIZED VIEW … ALTER [ COLUMN ] … SET ( attribute_option ): `ALTER MATERIALIZED VIEW rel_mv ALTER COLUMN a SET (n_distinct = 100)`
-- ALTER MATERIALIZED VIEW … ALTER [ COLUMN ] … SET ( attribute_option ): `ALTER MATERIALIZED VIEW rel_mv ALTER a SET (n_distinct = 10, n_distinct_inherited = 10)`
-- ALTER MATERIALIZED VIEW … ALTER [ COLUMN ] … RESET ( attribute_option ): `ALTER MATERIALIZED VIEW rel_mv ALTER COLUMN a RESET (n_distinct)`
-- ALTER MATERIALIZED VIEW … ALTER [ COLUMN ] … RESET ( attribute_option ): `ALTER MATERIALIZED VIEW rel_mv ALTER a RESET (n_distinct, n_distinct_inherited)`
-- ALTER MATERIALIZED VIEW … ALTER [ COLUMN ] … SET STORAGE: `ALTER MATERIALIZED VIEW rel_mv ALTER COLUMN b SET STORAGE PLAIN`
-- ALTER MATERIALIZED VIEW … ALTER [ COLUMN ] … SET STORAGE: `ALTER MATERIALIZED VIEW rel_mv ALTER COLUMN b SET STORAGE EXTERNAL`
-- ALTER MATERIALIZED VIEW … ALTER [ COLUMN ] … SET STORAGE: `ALTER MATERIALIZED VIEW rel_mv ALTER COLUMN b SET STORAGE EXTENDED`
-- ALTER MATERIALIZED VIEW … ALTER [ COLUMN ] … SET STORAGE: `ALTER MATERIALIZED VIEW rel_mv ALTER COLUMN b SET STORAGE MAIN`
-- ALTER MATERIALIZED VIEW … ALTER [ COLUMN ] … SET STORAGE: `ALTER MATERIALIZED VIEW rel_mv ALTER b SET STORAGE DEFAULT`
-- ALTER MATERIALIZED VIEW … ALTER [ COLUMN ] … SET COMPRESSION: `ALTER MATERIALIZED VIEW rel_mv ALTER COLUMN b SET COMPRESSION pglz`
-- ALTER MATERIALIZED VIEW … ALTER [ COLUMN ] … SET COMPRESSION: `ALTER MATERIALIZED VIEW rel_mv ALTER b SET COMPRESSION default`
-- ALTER MATERIALIZED VIEW … CLUSTER ON: `ALTER MATERIALIZED VIEW rel_mv CLUSTER ON rel_mv_i`
-- ALTER MATERIALIZED VIEW … SET WITHOUT CLUSTER: `ALTER MATERIALIZED VIEW rel_mv SET WITHOUT CLUSTER`
-- ALTER MATERIALIZED VIEW … SET ACCESS METHOD: `ALTER MATERIALIZED VIEW rel_mv SET ACCESS METHOD heap`
-- ALTER MATERIALIZED VIEW … SET TABLESPACE: `ALTER MATERIALIZED VIEW rel_mv SET TABLESPACE pg_default`
-- ALTER MATERIALIZED VIEW … SET ( storage_parameter ): `ALTER MATERIALIZED VIEW rel_mv SET (fillfactor = 70)`
-- ALTER MATERIALIZED VIEW … SET ( storage_parameter ): `ALTER MATERIALIZED VIEW rel_mv SET (fillfactor = 70, autovacuum_enabled = false)`
-- ALTER MATERIALIZED VIEW … RESET ( storage_parameter ): `ALTER MATERIALIZED VIEW rel_mv RESET (fillfactor)`
-- ALTER MATERIALIZED VIEW … RESET ( storage_parameter ): `ALTER MATERIALIZED VIEW rel_mv RESET (fillfactor, autovacuum_enabled)`
-- ALTER MATERIALIZED VIEW … OWNER TO: `ALTER MATERIALIZED VIEW rel_mv OWNER TO cov_rel_owner`
-- ALTER MATERIALIZED VIEW … OWNER TO: `ALTER MATERIALIZED VIEW rel_mv OWNER TO CURRENT_ROLE`
-- ALTER MATERIALIZED VIEW … OWNER TO: `ALTER MATERIALIZED VIEW rel_mv OWNER TO CURRENT_USER`
-- ALTER MATERIALIZED VIEW … OWNER TO: `ALTER MATERIALIZED VIEW rel_mv OWNER TO SESSION_USER`
-- ALTER MATERIALIZED VIEW … [ NO ] DEPENDS ON EXTENSION: `ALTER MATERIALIZED VIEW rel_mv DEPENDS ON EXTENSION plpgsql`
-- ALTER MATERIALIZED VIEW … [ NO ] DEPENDS ON EXTENSION: `ALTER MATERIALIZED VIEW rel_mv NO DEPENDS ON EXTENSION plpgsql`
-- ALTER MATERIALIZED VIEW … RENAME [ COLUMN ]: `ALTER MATERIALIZED VIEW rel_mv RENAME COLUMN a TO c`
-- ALTER MATERIALIZED VIEW … RENAME [ COLUMN ]: `ALTER MATERIALIZED VIEW rel_mv RENAME a TO c`
-- ALTER MATERIALIZED VIEW … RENAME [ COLUMN ]: `ALTER MATERIALIZED VIEW IF EXISTS rel_mv RENAME COLUMN b TO c`
-- ALTER MATERIALIZED VIEW … RENAME TO: `ALTER MATERIALIZED VIEW rel_mv RENAME TO rel_mv2`
-- ALTER MATERIALIZED VIEW … RENAME TO: `ALTER MATERIALIZED VIEW IF EXISTS rel_mv RENAME TO rel_mv3`
-- ALTER MATERIALIZED VIEW … SET SCHEMA: `ALTER MATERIALIZED VIEW rel_mv SET SCHEMA rel_s`
-- ALTER MATERIALIZED VIEW … SET SCHEMA: `ALTER MATERIALIZED VIEW IF EXISTS rel_mv SET SCHEMA rel_s`
-- ALTER MATERIALIZED VIEW ALL IN TABLESPACE … SET TABLESPACE: `ALTER MATERIALIZED VIEW ALL IN TABLESPACE pg_default SET TABLESPACE pg_default`
-- ALTER MATERIALIZED VIEW ALL IN TABLESPACE … SET TABLESPACE: `ALTER MATERIALIZED VIEW ALL IN TABLESPACE pg_default OWNED BY cov_rel_owner SET TABLESPACE pg_default NOWAIT`
+- ALTER MATERIALIZED VIEW … OWNER TO: `ALTER MATERIALIZED VIEW rel_mv OWNER TO cov_rel_owner` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER MATERIALIZED VIEW … OWNER TO: `ALTER MATERIALIZED VIEW rel_mv OWNER TO CURRENT_ROLE` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER MATERIALIZED VIEW … OWNER TO: `ALTER MATERIALIZED VIEW rel_mv OWNER TO CURRENT_USER` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER MATERIALIZED VIEW … OWNER TO: `ALTER MATERIALIZED VIEW rel_mv OWNER TO SESSION_USER` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER MATERIALIZED VIEW ALL IN TABLESPACE … SET TABLESPACE: `ALTER MATERIALIZED VIEW ALL IN TABLESPACE pg_default SET TABLESPACE pg_default` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
+- ALTER MATERIALIZED VIEW ALL IN TABLESPACE … SET TABLESPACE: `ALTER MATERIALIZED VIEW ALL IN TABLESPACE pg_default OWNED BY cov_rel_owner SET TABLESPACE pg_default NOWAIT` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 1:8, found "ROLE cov_rel_own"
 
 </details>
 

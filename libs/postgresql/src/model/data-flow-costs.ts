@@ -36,6 +36,7 @@ import { accessMethodOf, movedByAll, tablespaceOf, unloggedOption } from "./tabl
 import { temporaryOf } from "./temporary-tables.ts";
 import type { Temporaries } from "./temporary-tables.ts";
 import type { TypeStructure } from "./type-changes.ts";
+import { isMaterialized } from "./views.ts";
 
 type LockMode = "ACCESS EXCLUSIVE" | "SHARE" | "SHARE ROW EXCLUSIVE";
 
@@ -543,6 +544,69 @@ export const structureCosts = (
         .map((table) => table.identity);
       return () => [
         ...locks(moved.map((table) => [table, "ACCESS EXCLUSIVE"] as const)),
+        ...moved.map((table) => ({ _tag: "Rewrite", table }) as const),
+      ];
+    }
+    case "AlterMaterializedView": {
+      // The actions of a materialized view as `AlterTableGetLockLevel` and `ATRewriteTables` take
+      // them (PostgreSQL 18.7): a tablespace or access method change copies the view, a renamed or
+      // moved view, its owner and the storage and compression of a column take ACCESS EXCLUSIVE,
+      // and the statistics, attribute options and clustering take less than a cost reports.
+      const found = structure.views.get(keyOf(statement.schema, statement.name));
+      if (found === undefined) {
+        return () => [];
+      }
+      let method = accessMethodOf(found.options);
+      let space = tablespaceOf(found.options);
+      const items: CostItem[] = [];
+      for (const action of statement.actions) {
+        switch (action._tag) {
+          case "SetAccessMethod": {
+            const next = action.method ?? "heap";
+            items.push(...tableLock(found.identity));
+            if (next !== method) {
+              items.push({ _tag: "Rewrite", table: found.identity });
+            }
+            method = next;
+            break;
+          }
+          case "SetTablespace": {
+            items.push(...tableLock(found.identity));
+            if (action.tablespace !== space) {
+              items.push({ _tag: "Rewrite", table: found.identity });
+            }
+            space = action.tablespace;
+            break;
+          }
+          case "SetParameters":
+          case "ResetParameters":
+            items.push(
+              ...(parametersLockExclusively(action.parameters) ? tableLock(found.identity) : []),
+            );
+            break;
+          case "ClusterOn":
+          case "SetWithoutCluster":
+          case "SetStatistics":
+          case "SetColumnOptions":
+          case "ResetColumnOptions":
+            break;
+          default:
+            items.push(...tableLock(found.identity));
+        }
+      }
+      return () => unionCosts(items);
+    }
+    case "AlterMaterializedViewDependsOn": {
+      const found = structure.views.get(keyOf(statement.schema, statement.name));
+      return () => (found === undefined ? [] : tableLock(found.identity));
+    }
+    case "AlterMaterializedViewMoveAll": {
+      // Each materialized view of the tablespace is rewritten into the new one, under ACCESS EXCLUSIVE.
+      const moved = [...structure.views.values()]
+        .filter((view) => isMaterialized(view) && movedByAll(view.options, statement))
+        .map((view) => view.identity);
+      return () => [
+        ...locks(moved.map((view) => [view, "ACCESS EXCLUSIVE"] as const)),
         ...moved.map((table) => ({ _tag: "Rewrite", table }) as const),
       ];
     }

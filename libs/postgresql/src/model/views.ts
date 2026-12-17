@@ -14,6 +14,15 @@ import { defaultNamespace, ownerOption } from "./identity.ts";
 import { defaultSyntax } from "./sequences.ts";
 import { textParameters, viewParameters } from "./storage-parameters.ts";
 import type { ViewParameters } from "./storage-parameters.ts";
+import {
+  accessMethodOption,
+  clusterOnOption,
+  defaultTablespace,
+  parametersOption,
+  storageParameterOf,
+  tableClauses,
+  tablespaceOption,
+} from "./table-options.ts";
 
 /*
  * Views of ADR 0003 Decision 5. `query` is the semantic value of the query AST, which holds no
@@ -215,6 +224,67 @@ export const columnDefaultsKey = "postgresql:columnDefaults";
  */
 export const viewIndexesOption = "postgresql:indexes";
 
+/**
+ * The column properties of a materialized view (ADR 0061 Decision 5, Keys (b)): output column name
+ * to the property entries (`Storage`, `Compression`, `Statistics`, `Options`) of that column, in
+ * the order a table column keeps them; absent when no column has one.
+ */
+export const columnPropertiesOption = "postgresql:columnProperties";
+
+/** The extensions a view depends on (`indexes.ts` holds the same key for indexes and routines). */
+const viewDependsOnKey = "postgresql:dependsOn";
+
+/** The keys a materialized view has besides `postgresql:materialized` and `postgresql:indexes`. */
+export const materializedPropertyKeys: ReadonlySet<string> = new Set([
+  accessMethodOption,
+  clusterOnOption,
+  columnPropertiesOption,
+  viewDependsOnKey,
+  ownerOption,
+  parametersOption,
+  tablespaceOption,
+]);
+
+/** Whether `value` has the shape of the materialized view property `key`. */
+const isMaterializedProperty = (key: string, value: unknown): boolean => {
+  switch (key) {
+    case parametersOption:
+    case viewDependsOnKey:
+      return (
+        Array.isArray(value) &&
+        value.length > 0 &&
+        value.every(
+          (item) =>
+            typeof item === "string" &&
+            item !== "" &&
+            (key !== parametersOption || item.includes("=")),
+        )
+      );
+    case columnPropertiesOption:
+      return isRecord(value) && Object.keys(value).length > 0;
+    case tablespaceOption:
+      return typeof value === "string" && value !== "" && value !== defaultTablespace;
+    case accessMethodOption:
+      return typeof value === "string" && value !== "" && value !== "heap";
+    default:
+      return typeof value === "string" && value !== "";
+  }
+};
+
+/** The `USING`, `WITH (…)` and `TABLESPACE` of a materialized view's options, for its `CREATE`. */
+const materializedClauses = (
+  view: DatabaseView,
+): Pick<CreateView, "options" | "tablespace" | "using"> => {
+  const { parameters, tablespace, using } = tableClauses(
+    isRecord(view.options) ? view.options : {},
+  );
+  return {
+    ...(parameters === undefined ? {} : { options: parameters.map(storageParameterOf) }),
+    ...(tablespace === undefined ? {} : { tablespace }),
+    ...(using === undefined ? {} : { using }),
+  };
+};
+
 /** The options of a plain view that `parameters` give; a default is absent. */
 const parameterOptions = (parameters: ViewParameters) => ({
   ...(parameters.checkOption === undefined ? {} : { [checkOptionKey]: parameters.checkOption }),
@@ -389,7 +459,7 @@ export const viewSyntax = (
     }
     const label = `View ${identity.schema}.${view.name}`;
     const options: unknown = view.options;
-    let materialized = false;
+    let materialized = isRecord(options) && options[materializedOption] === true;
     const written: StorageParameter[] = [];
     let checkOption: "CASCADED" | "LOCAL" | undefined;
     if (options !== undefined) {
@@ -406,10 +476,17 @@ export const viewSyntax = (
           }
           checkOption = value === "local" ? "LOCAL" : "CASCADED";
         } else if (option === ownerOption) {
-          // Written by `ALTER VIEW … OWNER TO`, after the view (`viewDefaultStatements`).
-          if (typeof value !== "string" || materialized) {
+          // Written by `ALTER VIEW … OWNER TO` after a plain view (`viewDefaultStatements`), by
+          // `ALTER MATERIALIZED VIEW … OWNER TO` after a materialized one.
+          if (typeof value !== "string" || value === "") {
+            return yield* refuse(`${label} has option ${option} that is not a role`);
+          }
+        } else if (materializedPropertyKeys.has(option)) {
+          // Written by `CREATE MATERIALIZED VIEW` and `ALTER MATERIALIZED VIEW`, with the indexes
+          // before them; only a materialized view has them (ADR 0061 Decision 5.1).
+          if (!materialized || !isMaterializedProperty(option, value)) {
             return yield* refuse(
-              `${label} has option ${option} that is not a role of a plain view`,
+              `${label} has option ${option} that is not a property of a materialized view`,
             );
           }
         } else if (option === viewIndexesOption) {
@@ -490,7 +567,11 @@ export const viewSyntax = (
       ...(checkOption === undefined ? {} : { checkOption }),
       ...(materialized ? { materialized: true as const } : {}),
       name: view.name,
-      ...(written.length === 0 ? {} : { options: written }),
+      ...(materialized
+        ? materializedClauses(view)
+        : written.length === 0
+          ? {}
+          : { options: written }),
       query: view.query as unknown as Query,
       schema: identity.schema,
     };
@@ -542,7 +623,9 @@ export const viewOwner = (view: DatabaseView): string | undefined => {
 
 /** The statements that follow the `CREATE VIEW` of a view: its owner, then its column defaults. */
 export const viewDefaultStatements = (view: DatabaseView): readonly AlterView[] => [
-  ...(viewOwner(view) === undefined ? [] : [setViewOwner(view.identity, viewOwner(view)!)]),
+  ...(viewOwner(view) === undefined || isMaterialized(view)
+    ? []
+    : [setViewOwner(view.identity, viewOwner(view)!)]),
   ...viewColumnStatements(view),
 ];
 

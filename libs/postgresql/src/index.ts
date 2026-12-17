@@ -189,6 +189,15 @@ export type {
   AlterIndexStatement,
 } from "./codecs/alter-index.ts";
 export type {
+  AlterMaterializedView,
+  AlterMaterializedViewAction,
+  AlterMaterializedViewColumnAction,
+  AlterMaterializedViewDependsOn,
+  AlterMaterializedViewMoveAll,
+  AlterMaterializedViewProperty,
+  AlterMaterializedViewStatement,
+} from "./codecs/alter-materialized-view.ts";
+export type {
   AlterView,
   AlterViewAction,
   AlterViewDropDefault,

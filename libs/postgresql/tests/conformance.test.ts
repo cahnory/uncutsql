@@ -229,6 +229,31 @@ const alterView = {
     "ALTER TABLE v RENAME TO w",
   ],
 };
+const alterMaterializedView = {
+  accepted: [
+    "ALTER MATERIALIZED VIEW v SET (fillfactor = 70), CLUSTER ON i",
+    "alter materialized view if exists s.v set without cluster",
+    "ALTER MATERIALIZED VIEW v ALTER COLUMN a SET STATISTICS 100, ALTER b SET STORAGE EXTERNAL, ALTER b SET COMPRESSION pglz",
+    "ALTER MATERIALIZED VIEW v ALTER a SET (n_distinct = 10), ALTER a RESET (n_distinct)",
+    "ALTER MATERIALIZED VIEW v SET ACCESS METHOD DEFAULT, SET TABLESPACE t, RESET (fillfactor), OWNER TO CURRENT_USER",
+    "ALTER MATERIALIZED VIEW v RENAME a TO b",
+    "ALTER MATERIALIZED VIEW v RENAME TO w",
+    "ALTER MATERIALIZED VIEW v SET SCHEMA s",
+    "ALTER MATERIALIZED VIEW v DEPENDS ON EXTENSION e",
+    "ALTER MATERIALIZED VIEW s.v NO DEPENDS ON EXTENSION e",
+    "ALTER MATERIALIZED VIEW ALL IN TABLESPACE a OWNED BY u, CURRENT_USER SET TABLESPACE b NOWAIT",
+  ],
+  rejected: [
+    "ALTER MATERIALIZED VIEW v",
+    "ALTER MATERIALIZED VIEW v RENAME w",
+    "ALTER MATERIALIZED VIEW v RENAME TO w, SET SCHEMA s",
+    "ALTER MATERIALIZED VIEW v SET (fillfactor = 70), RENAME TO w",
+    "ALTER MATERIALIZED VIEW IF EXISTS v DEPENDS ON EXTENSION e",
+    "ALTER MATERIALIZED VIEW v DEPENDS ON EXTENSION e, CLUSTER ON i",
+    "ALTER MATERIALIZED VIEW v ADD COLUMN a integer",
+    "ALTER VIEW v RENAME TO w",
+  ],
+};
 const dropCollation = {
   accepted: [
     "DROP COLLATION c",
@@ -610,6 +635,7 @@ const postgresqlCorpus: RuleCorpus = {
   alterCollation,
   alterDomain,
   alterExtension,
+  alterMaterializedView,
   alterSchema,
   alterSequence: {
     accepted: [
@@ -1013,6 +1039,7 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE VIEW v (a) AS SELECT * FROM t UNION SELECT 1 EXCEPT ALL SELECT 2",
       "CREATE MATERIALIZED VIEW v AS SELECT 1",
       "create materialized view if not exists s.v (a) as select 1 with no data",
+      "CREATE MATERIALIZED VIEW v USING heap WITH (fillfactor = 70, autovacuum_enabled) TABLESPACE t AS SELECT 1 WITH NO DATA",
       "CREATE OR REPLACE TEMP RECURSIVE VIEW v (n) AS SELECT 1",
       "CREATE GLOBAL TEMPORARY VIEW v WITH (security_barrier, security_invoker = false) AS SELECT 1",
       "CREATE VIEW v AS SELECT a FROM t WITH LOCAL CHECK OPTION",
@@ -1023,7 +1050,10 @@ const postgresqlCorpus: RuleCorpus = {
       "CREATE VIEW v (a, b) AS SELECT 1",
       "CREATE RECURSIVE VIEW v AS SELECT 1",
       "CREATE OR REPLACE MATERIALIZED VIEW v AS SELECT 1",
-      "CREATE MATERIALIZED VIEW v USING heap AS SELECT 1",
+      "CREATE MATERIALIZED VIEW v WITH (a) USING heap AS SELECT 1",
+      "CREATE MATERIALIZED VIEW v TABLESPACE t WITH (a) AS SELECT 1",
+      "CREATE VIEW v USING heap AS SELECT 1",
+      "CREATE VIEW v TABLESPACE t AS SELECT 1",
       "CREATE VIEW v AS SELECT 1 WITH NO DATA",
       "CREATE LOCAL VIEW v AS SELECT 1",
       "CREATE MATERIALIZED VIEW v AS SELECT a FROM t WITH CHECK OPTION",
@@ -1166,7 +1196,7 @@ const postgresqlCorpus: RuleCorpus = {
       "DECLARE EXTERNAL FUNCTION s.f () RETURNS integer",
     ],
     rejected: [
-      "CREATE MATERIALIZED VIEW v TABLESPACE x AS SELECT 1",
+      "CREATE MATERIALIZED VIEW v TABLESPACE AS SELECT 1",
       "CREATE FUNCTION f () RETURNS integer LANGUAGE sql AS 'SELECT 1' BEGIN ATOMIC SELECT 1; END",
       "CREATE",
       "DROP ROLE s",
@@ -1191,6 +1221,7 @@ const postgresqlCorpus: RuleCorpus = {
       "ALTER INDEX i ATTACH PARTITION j, SET TABLESPACE t",
     ],
   },
+  "statements.ALTER_MATERIALIZED.codec": alterMaterializedView,
   "statements.ALTER_PROCEDURE.codec": alterRoutine("PROCEDURE"),
   "statements.ALTER_ROUTINE.codec": alterRoutine("ROUTINE"),
   "statements.ALTER_SCHEMA.codec": alterSchema,

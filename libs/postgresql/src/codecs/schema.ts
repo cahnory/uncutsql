@@ -7,6 +7,7 @@ import { word } from "../lexer/identifier.ts";
 import { trivia } from "../lexer/trivia.ts";
 import type { AlterFunctionStatement } from "./alter-function.ts";
 import type { AlterIndexStatement } from "./alter-index.ts";
+import type { AlterMaterializedViewStatement } from "./alter-materialized-view.ts";
 import type { AlterSchema } from "./alter-schema.ts";
 import type { AlterSequence } from "./alter-sequence.ts";
 import { startsMoveAll } from "./alter-table.ts";
@@ -92,6 +93,7 @@ export type Statement =
   | AlterExtensionUpdate
   | AlterFunctionStatement
   | AlterIndexStatement
+  | AlterMaterializedViewStatement
   | AlterSchema
   | AlterSequence
   | AlterTable
@@ -161,6 +163,8 @@ export interface PostgresqlStatementMembers {
   readonly ALTER_FUNCTION: StatementMember<AlterFunctionStatement>;
   /** Under `ALTER_INDEX`, the key of the statements read after `ALTER INDEX`. */
   readonly ALTER_INDEX: StatementMember<AlterIndexStatement>;
+  /** Under `ALTER_MATERIALIZED`, the key of the statements read after `ALTER MATERIALIZED VIEW`. */
+  readonly ALTER_MATERIALIZED: StatementMember<AlterMaterializedViewStatement>;
   /** Under `ALTER_PROCEDURE`, the key of the statements read after `ALTER PROCEDURE`. */
   readonly ALTER_PROCEDURE: StatementMember<AlterFunctionStatement>;
   /** Under `ALTER_ROUTINE`, the key of the statements read after `ALTER ROUTINE`. */
@@ -388,6 +392,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly alterExtension: Codec<AlterExtensionUpdate>;
   readonly alterFunction: Codec<AlterFunctionStatement>;
   readonly alterIndex: Codec<AlterIndexStatement>;
+  readonly alterMaterializedView: Codec<AlterMaterializedViewStatement>;
   readonly alterSchema: Codec<AlterSchema>;
   readonly alterSequence: Codec<AlterSequence>;
   readonly alterTable: Codec<AlterTable>;
@@ -478,6 +483,15 @@ export const postgresqlStatementMembers = (codecs: {
       AlterIndexDependsOn: true,
       AlterIndexMoveAll: true,
       AlterIndexRename: true,
+    },
+  },
+  ALTER_MATERIALIZED: {
+    codec: codecs.alterMaterializedView,
+    modifiers: [],
+    tags: {
+      AlterMaterializedView: true,
+      AlterMaterializedViewDependsOn: true,
+      AlterMaterializedViewMoveAll: true,
     },
   },
   ALTER_PROCEDURE: alterFunctionMember(codecs.alterFunction),

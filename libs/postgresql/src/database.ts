@@ -40,6 +40,12 @@ import { compareCodePoints, isRecord, taggedNodes } from "@uncutsql/core/utils";
 
 import type { AlterFunctionStatement } from "./codecs/alter-function.ts";
 import type { AlterIndexAction, AlterIndexStatement } from "./codecs/alter-index.ts";
+import type {
+  AlterMaterializedView,
+  AlterMaterializedViewAction,
+  AlterMaterializedViewDependsOn,
+  AlterMaterializedViewMoveAll,
+} from "./codecs/alter-materialized-view.ts";
 import type { AlterSchema } from "./codecs/alter-schema.ts";
 import type { AlterSequence } from "./codecs/alter-sequence.ts";
 import { isOwnerWord } from "./codecs/alter-table.ts";
@@ -384,6 +390,14 @@ import {
 import type { ParentName } from "./model/inheritance.ts";
 import { likeChecks, likeColumns, likeFlags, likeIndexes } from "./model/like.ts";
 import type { LikeCopy, LikeResult } from "./model/like.ts";
+import {
+  declarationOf,
+  materializedOptionsOf,
+  materializedPropertyStatements,
+  viewAsTable,
+  withColumnAction,
+  withViewDependency,
+} from "./model/materialized-views.ts";
 import {
   dropNamespaces,
   ownedNamespace,
@@ -1235,6 +1249,42 @@ const actionText = (action: AlterTableStatementAction): string => {
   }
 };
 
+/** An `ALTER MATERIALIZED VIEW` action as messages write it. */
+const materializedActionText = (action: AlterMaterializedViewAction): string => {
+  switch (action._tag) {
+    case "ClusterOn":
+      return `CLUSTER ON ${action.index}`;
+    case "OwnerTo":
+      return `OWNER TO ${action.role}`;
+    case "RenameColumn":
+      return `RENAME COLUMN ${action.column} TO ${action.target}`;
+    case "RenameTable":
+      return `RENAME TO ${action.target}`;
+    case "ResetColumnOptions":
+      return `ALTER COLUMN ${action.column} RESET (…)`;
+    case "ResetParameters":
+      return "RESET (…)";
+    case "SetAccessMethod":
+      return `SET ACCESS METHOD ${action.method ?? "DEFAULT"}`;
+    case "SetColumnOptions":
+      return `ALTER COLUMN ${action.column} SET (…)`;
+    case "SetCompression":
+      return `ALTER COLUMN ${action.column} SET COMPRESSION ${action.compression}`;
+    case "SetParameters":
+      return "SET (…)";
+    case "SetSchema":
+      return `SET SCHEMA ${action.schema}`;
+    case "SetStatistics":
+      return `ALTER COLUMN ${action.column} SET STATISTICS ${action.target ?? "DEFAULT"}`;
+    case "SetStorage":
+      return `ALTER COLUMN ${action.column} SET STORAGE ${action.storage}`;
+    case "SetTablespace":
+      return `SET TABLESPACE ${action.tablespace}`;
+    case "SetWithoutCluster":
+      return "SET WITHOUT CLUSTER";
+  }
+};
+
 /** An `ALTER INDEX` action as messages write it. */
 const indexActionText = (action: AlterIndexAction): string => {
   switch (action._tag) {
@@ -1624,11 +1674,14 @@ const statementIdentity = (statement: Statement): TableIdentity => {
     case "AlterIndexAttach":
     case "AlterIndexDependsOn":
     case "AlterIndexRename":
+    case "AlterMaterializedView":
+    case "AlterMaterializedViewDependsOn":
       return relationIdentity(statement.schema, statement.name);
     case "Begin":
     case "Commit":
     case "QueryStatement":
     case "AlterIndexMoveAll":
+    case "AlterMaterializedViewMoveAll":
     case "AlterTableMoveAll":
       // Names no object.
       return { name: "" };
@@ -4475,9 +4528,16 @@ const replayWalk = (
         );
         return;
       }
-      const parameters = viewOptionsOf(statement);
+      const parameters = statement.materialized === true ? {} : viewOptionsOf(statement);
       if ("refusal" in parameters) {
         report(plainIdentity, "IncompatibleChange", `${verb}: ${parameters.refusal}`);
+        return;
+      }
+      // A materialized view keeps the table properties of its `USING`, `WITH` and `TABLESPACE`.
+      const materializedProperties =
+        statement.materialized === true ? materializedOptionsOf(statement) : { options: {} };
+      if ("refusal" in materializedProperties) {
+        report(plainIdentity, "IncompatibleChange", `${verb}: ${materializedProperties.refusal}`);
         return;
       }
       if (parameters.checkOption !== undefined) {
@@ -4497,7 +4557,14 @@ const replayWalk = (
           return;
         }
       }
-      const view = viewModel({ ...statement, query }, identity, parameters);
+      const modelled = viewModel({ ...statement, query }, identity, parameters);
+      const view: DatabaseView =
+        Object.keys(materializedProperties.options).length === 0
+          ? modelled
+          : {
+              ...modelled,
+              options: { ...modelled.options, ...materializedProperties.options },
+            };
       const named: readonly ViewColumn[] | undefined = analysis.columns?.map((item, at) => ({
         name: listed[at] ?? item.name,
         type: item.type,
@@ -4567,7 +4634,7 @@ const replayWalk = (
         if (
           statement.ifNotExists !== true ||
           previousView === undefined ||
-          !sameDeclaration(previousView, view)
+          !sameDeclaration(declarationOf(previousView), view)
         ) {
           // IF NOT EXISTS has no model meaning: a different definition would be silently skipped.
           report(
@@ -4904,6 +4971,215 @@ const replayWalk = (
             Object.keys(defaults).length === 0 ? rest : { ...rest, [columnDefaultsKey]: defaults },
           );
           return;
+        }
+      }
+    };
+    /** `ALTER MATERIALIZED VIEW`, every action in written order (ADR 0061 Decision 5.1). */
+    const alterMaterializedView = (statement: AlterMaterializedView) => {
+      const identity = relationIdentity(statement.schema, statement.name);
+      const key = tableKey(identity);
+      const label = `${identity.schema}.${identity.name}`;
+      const verb = `ALTER MATERIALIZED VIEW ${label} ${statement.actions.map(materializedActionText).join(", ")}`;
+      tooLong(identity, `materialized view ${label}`, [
+        statement.schema,
+        statement.name,
+        ...statement.actions.flatMap((action) =>
+          action._tag === "RenameColumn" || action._tag === "RenameTable" ? [action.target] : [],
+        ),
+      ]);
+      const view = views.get(key);
+      if (view === undefined || !isMaterialized(view)) {
+        const holder = holderOfName(structure, identity);
+        const temporary = temporaryOf(temporaries, statement.schema, statement.name) !== undefined;
+        if (
+          view === undefined &&
+          holder === undefined &&
+          !temporary &&
+          statement.ifExists === true
+        ) {
+          return;
+        }
+        refused(
+          identity,
+          verb,
+          view === undefined && holder === undefined && !temporary
+            ? {
+                code: "UndeclaredView",
+                missing: key,
+                reason: `materialized view ${label} is not declared by an earlier statement`,
+              }
+            : { code: "WrongObjectKind", reason: `"${identity.name}" is not a materialized view` },
+        );
+        return;
+      }
+      let at = key;
+      for (const action of statement.actions) {
+        const current = views.get(at)!;
+        const currentIdentity = current.identity;
+        switch (action._tag) {
+          case "RenameColumn":
+          case "RenameTable":
+          case "SetSchema": {
+            const renamed = action._tag === "RenameTable";
+            if (action._tag === "SetSchema" && !namespaces.has(action.schema)) {
+              refused(identity, verb, {
+                code: "UndeclaredNamespace",
+                reason: `schema ${action.schema} is not declared by an earlier CREATE SCHEMA; ${externalHint}`,
+              });
+              return;
+            }
+            const refusal =
+              action._tag === "RenameColumn"
+                ? renameViewColumn(structure, at, action.column, action.target)
+                : renamed
+                  ? renameView(structure, at, action.target)
+                  : moveView(structure, at, action.schema);
+            if (refusal !== undefined) {
+              refused(identity, verb, refusal);
+              return;
+            }
+            if (action._tag !== "RenameColumn") {
+              const next = tableKey(
+                renamed
+                  ? { ...currentIdentity, name: action.target }
+                  : { ...currentIdentity, schema: action.schema },
+              );
+              const from = origin.get(at);
+              if (from !== undefined) {
+                origin.delete(at);
+                origin.set(next, from);
+              }
+              at = next;
+            }
+            break;
+          }
+          case "ClusterOn": {
+            const refusal = clusterOn(structure, viewAsTable(current), action.index);
+            if (refusal !== undefined) {
+              refused(identity, verb, refusal);
+              return;
+            }
+            views.set(at, {
+              ...current,
+              options: { ...current.options, [clusterOnOption]: action.index },
+            });
+            break;
+          }
+          case "OwnerTo":
+          case "SetWithoutCluster":
+          case "SetAccessMethod":
+          case "SetTablespace":
+          case "SetParameters":
+          case "ResetParameters": {
+            const altered = alteredTableOptions(current.options ?? {}, action);
+            if ("refusal" in altered) {
+              refused(identity, verb, { code: "IncompatibleChange", reason: altered.refusal });
+              return;
+            }
+            views.set(at, { ...current, options: altered.options });
+            break;
+          }
+          case "SetStatistics":
+          case "SetColumnOptions":
+          case "ResetColumnOptions":
+          case "SetStorage":
+          case "SetCompression": {
+            const output = viewOutput(current);
+            if (output === undefined) {
+              report(
+                identity,
+                NotModelledYet,
+                `${verb}: the columns of materialized view ${label} are not known yet; this is not supported yet`,
+                action.column,
+              );
+              return;
+            }
+            const column = output.find((item) => item.name === action.column);
+            if (column === undefined) {
+              refused(identity, verb, {
+                code: "UndeclaredColumn",
+                column: action.column,
+                missing: missingColumn(at, action.column),
+                reason: `column "${action.column}" of relation "${identity.name}" does not exist`,
+              });
+              return;
+            }
+            const typed = action._tag === "SetStorage" || action._tag === "SetCompression";
+            if (typed && column.type === "untyped") {
+              report(
+                identity,
+                NotModelledYet,
+                `${verb}: column ${column.name} has a type UncutSQL cannot infer (add a cast, such as ${column.name}::text); this is not supported yet`,
+                column.name,
+              );
+              return;
+            }
+            const next = withColumnAction(
+              current,
+              action,
+              column.type === "untyped" ? null : column.type,
+            );
+            if ("refusal" in next) {
+              refused(identity, verb, {
+                code: "IncompatibleChange",
+                column: action.column,
+                reason: next.refusal,
+              });
+              return;
+            }
+            views.set(at, next);
+            break;
+          }
+        }
+      }
+    };
+    /** `ALTER MATERIALIZED VIEW … [NO] DEPENDS ON EXTENSION`. */
+    const dependMaterializedView = (statement: AlterMaterializedViewDependsOn) => {
+      const identity = relationIdentity(statement.schema, statement.name);
+      const key = tableKey(identity);
+      const label = `${identity.schema}.${identity.name}`;
+      const verb = `ALTER MATERIALIZED VIEW ${label} ${statement.depends ? "" : "NO "}DEPENDS ON EXTENSION ${statement.extension}`;
+      const view = views.get(key);
+      if (view === undefined || !isMaterialized(view)) {
+        const holder = holderOfName(structure, identity);
+        refused(
+          identity,
+          verb,
+          view === undefined && holder === undefined
+            ? {
+                code: "UndeclaredView",
+                missing: key,
+                reason: `materialized view ${label} is not declared by an earlier statement`,
+              }
+            : { code: "WrongObjectKind", reason: `"${identity.name}" is not a materialized view` },
+        );
+        return;
+      }
+      if (
+        statement.extension !== "plpgsql" &&
+        !extensions.some((item) => item.name === statement.extension) &&
+        !externalExtensions.some((item) => item.name === statement.extension)
+      ) {
+        refused(identity, verb, {
+          code: "UndeclaredExtension",
+          missing: JSON.stringify(["extension", statement.extension]),
+          reason: `extension "${statement.extension}" does not exist`,
+        });
+        return;
+      }
+      views.set(key, withViewDependency(view, statement.extension, statement.depends));
+    };
+    /** `ALTER MATERIALIZED VIEW ALL IN TABLESPACE … SET TABLESPACE …`: the matching views move. */
+    const moveAllMaterializedViews = (statement: AlterMaterializedViewMoveAll) => {
+      for (const [key, view] of views) {
+        if (isMaterialized(view) && movedByAll(view.options, statement)) {
+          const moved = alteredTableOptions(view.options ?? {}, {
+            _tag: "SetTablespace",
+            tablespace: statement.target,
+          });
+          if ("options" in moved) {
+            views.set(key, { ...view, options: moved.options });
+          }
         }
       }
     };
@@ -8559,6 +8835,15 @@ const replayWalk = (
         case "AlterView":
           alterView(statement);
           break;
+        case "AlterMaterializedView":
+          alterMaterializedView(statement);
+          break;
+        case "AlterMaterializedViewDependsOn":
+          dependMaterializedView(statement);
+          break;
+        case "AlterMaterializedViewMoveAll":
+          moveAllMaterializedViews(statement);
+          break;
         case "CreateSchema":
           createSchema(statement);
           break;
@@ -9331,6 +9616,7 @@ export const fromDatabaseSchema = (
         return [
           created,
           ...(yield* viewIndexStatements(view)),
+          ...(yield* materializedPropertyStatements(view)),
           ...viewDefaultStatements(view),
           ...viewComments(view),
         ];

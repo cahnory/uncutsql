@@ -103,6 +103,7 @@ import { ofTypeOf } from "../model/typed-tables.ts";
 import { createTypeStatements, ownerOf } from "../model/types.ts";
 import {
   isMaterialized,
+  materializedPropertyKeys,
   rewriteReferences,
   viewDefaultStatements,
   viewIndexesOption,
@@ -338,9 +339,9 @@ const namedTable = (table: DatabaseTable): DatabaseTable => {
 };
 
 /**
- * A migration over a materialized view with indexes is refused until `diff` and `generate` write
- * them (ADR 0061 Decision 5.2, PGO-05-5): the plan would otherwise drop or recreate the view
- * without them.
+ * A migration over a materialized view with indexes or properties (ADR 0061 Decisions 5.1 and 5.2)
+ * is refused until `diff` and `generate` write them (PGO-05-5): the plan would otherwise drop or
+ * recreate the view without them.
  */
 const viewIndexDiagnostics = (
   ...models: readonly DatabaseSchema[]
@@ -349,12 +350,18 @@ const viewIndexDiagnostics = (
     ...new Map(
       models
         .flatMap((model) => model.views ?? [])
-        .filter((view) => isMaterialized(view) && view.options?.[viewIndexesOption] !== undefined)
+        .filter(
+          (view) =>
+            isMaterialized(view) &&
+            Object.keys(view.options ?? {}).some(
+              (key) => key === viewIndexesOption || materializedPropertyKeys.has(key),
+            ),
+        )
         .map((view) => [tableKey(view.identity), view]),
     ).values(),
   ].map((view) => ({
     code: "UnsupportedViewOption" as const,
-    message: `Materialized view ${label(view.identity)} has indexes, which migrations do not create or change yet (ADR 0061 Decision 5.2); this is not supported yet`,
+    message: `Materialized view ${label(view.identity)} has indexes or properties (USING, WITH, TABLESPACE, owner, clustering, extensions, column properties), which migrations do not create or change yet (ADR 0061 Decisions 5.1 and 5.2); this is not supported yet`,
     table: resolvedIdentity(view.identity),
   }));
 

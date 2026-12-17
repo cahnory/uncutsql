@@ -232,6 +232,10 @@ const changes = (statement: Statement) =>
   statement._tag.endsWith("Rename") ||
   (statement._tag === "AlterView" &&
     (statement.action._tag === "RenameTable" || statement.action._tag === "SetSchema")) ||
+  (statement._tag === "AlterMaterializedView" &&
+    statement.actions.some(
+      (action) => action._tag === "RenameTable" || action._tag === "SetSchema",
+    )) ||
   (statement._tag === "AlterTable" &&
     statement.actions.some((action) => /^(?:Drop|Rename)/.test(action._tag)));
 
@@ -270,6 +274,15 @@ const otherRelations = (statements: readonly Statement[]) =>
           statement.elements.flatMap((element) =>
             element._tag === "PrimaryKey" || element._tag === "Unique" ? [element.name] : [],
           ),
+        );
+      }
+      case "AlterMaterializedView": {
+        return statement.actions.flatMap((action) =>
+          action._tag === "RenameTable"
+            ? found(statement.schema, [action.target])
+            : action._tag === "SetSchema"
+              ? found(action.schema, [statement.name])
+              : [],
         );
       }
       case "AlterView": {

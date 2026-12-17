@@ -84,6 +84,16 @@ export const declaredNames = (statements: readonly Statement[]) => {
         }
         break;
       }
+      case "AlterMaterializedView": {
+        for (const action of statement.actions) {
+          if (action._tag === "RenameTable") {
+            relation(statement.schema, action.target);
+          } else if (action._tag === "SetSchema") {
+            relation(action.schema, statement.name);
+          }
+        }
+        break;
+      }
       case "AlterView": {
         if (statement.action._tag === "RenameTable") {
           relation(statement.schema, statement.action.target);

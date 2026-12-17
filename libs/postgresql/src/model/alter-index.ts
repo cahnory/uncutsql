@@ -39,6 +39,7 @@ import {
   termColumn,
   withoutAlterOptions,
 } from "./indexes.ts";
+import { withRenamedViewIndex } from "./materialized-views.ts";
 import { attachIndex } from "./partition-index-clones.ts";
 import {
   adoptedKey,
@@ -462,6 +463,10 @@ export const renameIndex = (state: Structure, statement: AlterIndexRename): Refu
   }
   if (owner !== undefined) {
     state.relations.set(found.table, withRenamedIndexProperties(owner, statement.name, to));
+  }
+  const view = state.views.get(found.table);
+  if (view !== undefined) {
+    state.views.set(found.table, withRenamedViewIndex(view, statement.name, to));
   }
   const from = tableKey(relationIdentity(schema, statement.name));
   const target = tableKey(relationIdentity(schema, to));

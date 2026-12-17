@@ -341,6 +341,8 @@ const retargetRelation = (statement: Statement, rename: Rename): Statement => {
           statement._tag === "DropTrigger" ? statement.table : statement.name,
         ),
       });
+    case "AlterMaterializedView":
+    case "AlterMaterializedViewDependsOn":
     case "AlterView":
       return result({ name: relationName(statement.schema, statement.name) });
     case "DropView":

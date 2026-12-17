@@ -885,6 +885,7 @@ const assignment = (
       // Never in an extracted schema.
       case "AlterTableMoveAll":
       case "AlterIndexMoveAll":
+      case "AlterMaterializedViewMoveAll":
       // Written by no model yet: `fromDatabaseSchema` states the end state (PGO-06-7 adds its own).
       case "AlterFunction":
       case "AlterFunctionDependsOn":
@@ -982,6 +983,8 @@ const assignment = (
         return category("4-sequences");
       case "DropFunction":
         return category("5-functions");
+      case "AlterMaterializedView":
+      case "AlterMaterializedViewDependsOn":
       case "AlterView":
       case "CreateView":
       case "DropView":

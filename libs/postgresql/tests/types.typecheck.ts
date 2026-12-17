@@ -23,6 +23,7 @@ import type {
   AlterExtensionUpdate,
   AlterFunctionStatement,
   AlterIndexStatement,
+  AlterMaterializedViewStatement,
   AlterSchema,
   AlterSequence,
   AlterTable,
@@ -143,6 +144,7 @@ assertType<
     Statement,
     | AlterFunctionStatement
     | AlterIndexStatement
+    | AlterMaterializedViewStatement
     | AlterSchema
     | AlterSequence
     | AlterView

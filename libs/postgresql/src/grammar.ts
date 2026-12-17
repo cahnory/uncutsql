@@ -3,6 +3,8 @@ import type { Codec } from "@uncutsql/codec";
 
 import { alterFunctionRule } from "./codecs/alter-function.ts";
 import { alterIndexRule } from "./codecs/alter-index.ts";
+import { alterMaterializedViewRule } from "./codecs/alter-materialized-view.ts";
+import type { AlterMaterializedViewStatement } from "./codecs/alter-materialized-view.ts";
 import { alterSchemaRule } from "./codecs/alter-schema.ts";
 import type { AlterSchema } from "./codecs/alter-schema.ts";
 import { alterSequenceRule } from "./codecs/alter-sequence.ts";
@@ -157,6 +159,8 @@ export interface PostgresqlGrammar {
   /** `ALTER DOMAIN [schema.]name` with one action. */
   readonly alterDomain: Codec<AlterDomain>;
   readonly alterExtension: Codec<AlterExtensionUpdate>;
+  /** `ALTER MATERIALIZED VIEW`: its actions, `DEPENDS ON EXTENSION` and `ALL IN TABLESPACE`. */
+  readonly alterMaterializedView: Codec<AlterMaterializedViewStatement>;
   /** `ALTER SCHEMA name` with `RENAME TO` or `OWNER TO`. */
   readonly alterSchema: Codec<AlterSchema>;
   /** `ALTER SEQUENCE [schema.]name` with `OWNED BY`, `RENAME TO` or options. */
@@ -521,6 +525,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const alterTableMoveAll = alterTableMoveAllRule(names);
   const alterFunction = alterFunctionRule({ names, typeName: type });
   const alterIndex = alterIndexRule(names);
+  const alterMaterializedView = alterMaterializedViewRule(names);
   const alterSequence = alterSequenceRule(names, type);
   const createExtension = createExtensionRule(names);
   const declareExternalExtension = declareExternalExtensionRule(names);
@@ -537,6 +542,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       alterExtension,
       alterFunction,
       alterIndex,
+      alterMaterializedView,
       alterSchema,
       alterSequence,
       alterTable,
@@ -591,6 +597,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     alterCollation,
     alterDomain,
     alterExtension,
+    alterMaterializedView,
     alterSchema,
     alterSequence,
     alterTable,

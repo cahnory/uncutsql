@@ -480,8 +480,12 @@ To apply those migrations, also install
   `pg_dump` writes `WITH NO DATA`, and whether the view is populated is data, not schema.
   Migrations create materialized views `WITH DATA`, so they can be read right after a migration,
   and drift checks compare them. `REFRESH MATERIALIZED VIEW` stays your job, and schema files
-  refuse it. `USING`, `WITH (…)` storage parameters, `TABLESPACE` and indexes on a materialized
-  view are not supported yet; a live database with such an index is refused by name.
+  refuse it. Schema files also take `USING`, `WITH (…)` storage parameters and `TABLESPACE`, and
+  `ALTER MATERIALIZED VIEW` (`SET (…)`, `CLUSTER ON`, `SET ACCESS METHOD`, `SET TABLESPACE`,
+  `OWNER TO`, `[NO] DEPENDS ON EXTENSION`, the column `SET STATISTICS | STORAGE | COMPRESSION | (…)`,
+  `RENAME`, `SET SCHEMA`, `ALL IN TABLESPACE`), checked as PostgreSQL checks them. Migrations do
+  not write these properties or indexes on a materialized view yet: one over a view that has them
+  is refused, and a live database with such an index is refused by name.
 
 **Functions.** `CREATE [OR REPLACE] FUNCTION` in `sql` and `plpgsql`, with `IN`, `OUT` and `INOUT`
 arguments and their defaults, `RETURNS` a type, `SETOF` or `TABLE (…)` (or the `OUT` arguments),

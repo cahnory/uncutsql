@@ -20,13 +20,13 @@ CREATE VIEW p AS SELECT a FROM t;
 CREATE MATERIALIZED VIEW v AS SELECT a, b, c FROM t;\n`;
 
 /** Statements one at a time: `CONCURRENTLY` cannot run in a multi-statement query. */
-const statementsOf = (sql: string): readonly string[] =>
+export const statementsOf = (sql: string): readonly string[] =>
   sql
     .split(/;\s*\n|;\s+(?=[A-Z])/)
     .map((item) => item.trim().replace(/;$/, ""))
     .filter((item) => item !== "");
 
-const run = async (client: Client, sql: string): Promise<void> => {
+export const run = async (client: Client, sql: string): Promise<void> => {
   for (const statement of statementsOf(sql)) {
     await client.query(statement);
   }
@@ -127,7 +127,7 @@ const refusals: readonly (readonly [sql: string, state: string, code: string])[]
 const sameMessage = /^(ALTER INDEX|CREATE INDEX i ON v \(a\); ALTER INDEX)/;
 
 /** Runs all but the last statement of `sql`, and returns the refusal of the last. */
-const refusedBy = async (client: Client, sql: string) => {
+export const refusedBy = async (client: Client, sql: string) => {
   const list = statementsOf(sql);
   await run(client, list.slice(0, -1).join(";\n"));
   return rejected(client, list.at(-1)!);

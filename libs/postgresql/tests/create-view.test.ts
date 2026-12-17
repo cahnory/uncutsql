@@ -32,14 +32,6 @@ const failure = (source: string, codec = views): string => {
   return String(result.failure);
 };
 
-/** `source` is rejected with a committed error naming `what` as not supported. */
-const unsupported = (source: string, what: string) => {
-  for (const codec of [views, schemaDocument] as const) {
-    const message = failure(source, codec as typeof views);
-    assert.ok(message.includes(`(${what} is not supported)`), `${source}: ${message}`);
-  }
-};
-
 const one = {
   _tag: "Query",
   body: {
@@ -323,7 +315,8 @@ test("a recursive view needs a column list, and the forms of a materialized view
   for (const value of [
     { _tag: "CreateView", name: "v", query: one, recursive: true },
     { _tag: "CreateView", materialized: true, name: "v", orReplace: true, query: one },
-    { _tag: "CreateView", materialized: true, name: "v", options: [{ name: "x" }], query: one },
+    { _tag: "CreateView", name: "v", query: one, tablespace: "t" },
+    { _tag: "CreateView", name: "v", query: one, using: "heap" },
     { _tag: "CreateView", checkOption: "NONE", name: "v", query: one },
     { _tag: "CreateView", name: "v", query: one, temporary: false },
   ]) {
@@ -331,16 +324,22 @@ test("a recursive view needs a column list, and the forms of a materialized view
   }
 });
 
-test("the forms of a materialized view that wait are committed errors naming them", () => {
-  unsupported(
+test("the USING, WITH and TABLESPACE of a materialized view are read in PostgreSQL's order", () => {
+  roundTrip(
     "CREATE MATERIALIZED VIEW v USING heap AS SELECT 1",
-    "USING access method of a materialized view",
+    "CREATE MATERIALIZED VIEW v USING heap AS SELECT 1",
   );
-  unsupported(
+  roundTrip(
     "CREATE MATERIALIZED VIEW v (a) WITH (fillfactor = 70) AS SELECT 1",
-    "WITH (…) storage parameters of a materialized view",
+    "CREATE MATERIALIZED VIEW v (a) WITH (fillfactor = 70) AS SELECT 1",
   );
-  unsupported("CREATE MATERIALIZED VIEW v TABLESPACE t AS SELECT 1", "TABLESPACE");
+  roundTrip(
+    "create materialized view if not exists v using heap with (fillfactor = 70) tablespace t as select 1 with no data",
+    "CREATE MATERIALIZED VIEW IF NOT EXISTS v USING heap WITH (fillfactor = 70) TABLESPACE t AS SELECT 1 WITH NO DATA",
+  );
+  failure("CREATE MATERIALIZED VIEW v TABLESPACE t USING heap AS SELECT 1");
+  failure("CREATE VIEW v USING heap AS SELECT 1");
+  failure("CREATE VIEW v TABLESPACE t AS SELECT 1");
   roundTrip(
     "CREATE VIEW v AS WITH x AS (SELECT 1 AS a) SELECT a FROM x",
     "CREATE VIEW v AS WITH x AS (SELECT 1 AS a) SELECT a FROM x",

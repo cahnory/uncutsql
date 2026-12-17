@@ -5,7 +5,7 @@ import { isRecord } from "@uncutsql/core/utils";
 
 import type { Expression } from "../codecs/expression/types.ts";
 import { dependentIndexes } from "./alter-index.ts";
-import { dropIndexes, indexHolder } from "./alterations.ts";
+import { dropIndexes, dropViews, indexHolder } from "./alterations.ts";
 import type { Refusal } from "./alterations.ts";
 import type { DataType } from "./data-type.ts";
 import { isEnumDataType } from "./data-type.ts";
@@ -17,9 +17,11 @@ import { writtenClassExtension } from "./extensions/indexes.ts";
 import { callableFunctions } from "./functions.ts";
 import { defaultNamespace } from "./identity.ts";
 import { methodOption, termColumn } from "./indexes.ts";
+import { viewExtensions } from "./materialized-views.ts";
 import { extensionColumnDefault } from "./operator-classes.ts";
 import { typeUsers } from "./type-changes.ts";
 import type { TypeStructure } from "./type-changes.ts";
+import { isMaterialized } from "./views.ts";
 
 /** `TypeStructure` with the extensions declared so far, which the changes edit in place. */
 export interface ExtensionStructure extends TypeStructure {
@@ -230,6 +232,22 @@ export const dropExtension = (state: ExtensionStructure, name: string): Refusal 
   const dropping = dropIndexes(state, plain, false);
   if (dropping !== undefined) {
     return dropping;
+  }
+  // A materialized view that depends on the extension goes with it, if nothing reads the view.
+  const dependent = [...state.views.values()].filter(
+    (view) => isMaterialized(view) && viewExtensions(view).includes(name),
+  );
+  if (dependent.length > 0) {
+    const viewDrop = dropViews(
+      state,
+      dependent.map((view) => view.identity),
+      true,
+      false,
+      false,
+    );
+    if (viewDrop !== undefined) {
+      return viewDrop;
+    }
   }
   for (let at = state.extensions.length - 1; at >= 0; at -= 1) {
     if (state.extensions[at]!.name === name) {
