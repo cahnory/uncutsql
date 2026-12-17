@@ -4891,16 +4891,39 @@ const replayWalk = (
         case "DropView": {
           const named = statement.views.map((item) => relationIdentity(item.schema, item.name));
           verb = `DROP ${statement.materialized === true ? "MATERIALIZED VIEW" : "VIEW"} ${named.map((item) => `${item.schema}.${item.name}`).join(", ")}`;
-          const before = [...views.keys()];
-          refusal = dropViews(
-            structure,
-            named,
-            statement.materialized === true,
-            statement.ifExists === true,
-            statement.cascade === true,
-          );
+          // The names read `pg_temp` first; a temporary view is dropped only by a plain DROP VIEW.
+          const temporaryNames: string[] = [];
+          const rest: TableIdentity[] = [];
+          statement.views.forEach((item, index) => {
+            const entry = temporaryOf(temporaries, item.schema, item.name);
+            if (entry === undefined) {
+              rest.push(named[index]!);
+            } else if (entry.view !== true) {
+              refusal ??= { code: "WrongObjectKind", reason: `"${item.name}" is not a view` };
+            } else if (statement.materialized === true) {
+              refusal ??= {
+                code: "WrongObjectKind",
+                reason: `"${item.name}" is not a materialized view`,
+              };
+            } else {
+              temporaryNames.push(entry.table.name);
+            }
+          });
+          if (refusal === undefined && rest.length > 0) {
+            const before = [...views.keys()];
+            refusal = dropViews(
+              structure,
+              rest,
+              statement.materialized === true,
+              statement.ifExists === true,
+              statement.cascade === true,
+            );
+            if (refusal === undefined) {
+              forgetViews(before);
+            }
+          }
           if (refusal === undefined) {
-            forgetViews(before);
+            temporaryNames.forEach((name) => temporaries.delete(name));
           }
           break;
         }
@@ -7762,6 +7785,18 @@ const replayWalk = (
         (item) => temporaryOf(temporaries, item.schema, item.name) !== undefined,
       );
       const rest = statement.tables.filter((item) => !temporary.includes(item));
+      const temporaryView = temporary.find(
+        (item) => temporaryOf(temporaries, item.schema, item.name)?.view === true,
+      );
+      if (temporaryView !== undefined) {
+        const target = relationIdentity(temporaryView.schema, temporaryView.name);
+        refused(
+          target,
+          `DROP TABLE ${statement.tables.map((item) => `${relationIdentity(item.schema, item.name).schema}.${item.name}`).join(", ")}`,
+          { code: "WrongObjectKind", reason: `"${temporaryView.name}" is not a table` },
+        );
+        return;
+      }
       const reported = diagnostics.length;
       if (rest.length) {
         dropTable({ ...statement, tables: rest });

@@ -186,6 +186,27 @@ const refusals: readonly (readonly [string, string, string, string, string])[] =
     "cannot create temporary relation in non-temporary schema",
   ],
   [
+    "CREATE TEMP VIEW tv AS SELECT 1 AS a;",
+    "DROP TABLE tv",
+    "42809",
+    "WrongObjectKind",
+    '"tv" is not a table',
+  ],
+  [
+    "CREATE TEMP TABLE tt (a integer);",
+    "DROP VIEW tt",
+    "42809",
+    "WrongObjectKind",
+    '"tt" is not a view',
+  ],
+  [
+    "CREATE TEMP VIEW tv AS SELECT 1 AS a;",
+    "DROP MATERIALIZED VIEW tv",
+    "42809",
+    "WrongObjectKind",
+    '"tv" is not a materialized view',
+  ],
+  [
     "",
     "CREATE RECURSIVE VIEW v (a, b) AS SELECT 1 AS x",
     "42P10",

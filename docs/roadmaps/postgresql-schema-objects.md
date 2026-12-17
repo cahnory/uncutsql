@@ -176,6 +176,8 @@ Decided 2026-12-16 (planner): owner words leave `postgresql:owner` absent (ADR 0
       Done (PGO-04-3): the checked `WHERE`s are recorded on the view-write resolution, and view defaults fill omitted columns. See [DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md#writes-through-views-adr-0054-decision-52-pgq-05-3-adr-0061-decision-4-pgo-04-3).
 - [x] `diff` and `generate`: view options, check options and column defaults written with `CREATE VIEW … WITH` and `ALTER VIEW`; a change PostgreSQL makes in place uses `CREATE OR REPLACE VIEW` or `ALTER VIEW`, any other a drop and create of the view and its dependents. Migration fixtures applied natively.
       Done (PGO-04-4): changes go in place by `ALTER VIEW` or `CREATE OR REPLACE VIEW`, otherwise the view and its dependents are dropped and created; `Views` is fully modelled except `OWNER TO`. See [DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md#diff-and-generate-for-views-pgo-04-4).
+- [x] Replay: `DROP VIEW` drops temporary views; `DROP TABLE` and `DROP MATERIALIZED VIEW` refuse them, `DROP VIEW` refuses a temporary table (42809).
+      Done (PGO-04-6): see [DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md#alter-view-and-drop-view-pgo-04-2).
 
 **Acceptance:** the coverage report shows `Views` covered, and modelled except `ALTER VIEW … OWNER TO` (roles). Data-flow tests: an `INSERT` through a `LOCAL` and a `CASCADED` check-option view, an `INSERT` taking a view column default; native tests compare the rows PostgreSQL stores.
 **Depends on:** PGO-01

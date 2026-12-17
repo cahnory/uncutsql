@@ -219,6 +219,26 @@ test("a temporary view stays outside the structure; a view of a temporary relati
   );
 });
 
+test("DROP VIEW drops a temporary view; other drops refuse the wrong kind (42809)", () => {
+  const tv = "CREATE TEMP VIEW tv AS SELECT 1 AS a;\n";
+  model(`${tv}DROP VIEW tv;\n${tv}`);
+  model(`${tv}DROP VIEW IF EXISTS tv;\n${tv}`);
+  const table = refused(`${tv}DROP TABLE tv;`)[0];
+  assert.equal(table?.code, "WrongObjectKind");
+  assert.ok(table?.message.includes('"tv" is not a table'));
+  // The refused DROP TABLE leaves the view: the DROP VIEW after it is accepted.
+  assert.equal(refused(`${tv}DROP TABLE tv;\nDROP VIEW tv;`).length, 1);
+  const onTable = refused("CREATE TEMP TABLE tt (a int);\nDROP VIEW tt;")[0];
+  assert.equal(onTable?.code, "WrongObjectKind");
+  assert.ok(onTable?.message.includes('"tt" is not a view'));
+  const materialized = refused(`${tv}DROP MATERIALIZED VIEW tv;`)[0];
+  assert.equal(materialized?.code, "WrongObjectKind");
+  assert.ok(materialized?.message.includes('"tv" is not a materialized view'));
+  assert.ok(refused(`${tv}DROP VIEW tv, missing_view;`).length > 0);
+  // The refused statement drops nothing: the view is still there to drop.
+  assert.equal(refused(`${tv}DROP VIEW tv, missing_view;\nDROP VIEW tv;`).length, 1);
+});
+
 test("a recursive view is stored as PostgreSQL stores it, one model for both spellings", () => {
   const recursive = model(
     "CREATE RECURSIVE VIEW v (n) AS SELECT 1 UNION ALL SELECT n + 1 FROM v WHERE n < 3;",
