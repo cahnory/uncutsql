@@ -565,8 +565,9 @@ export class Compiler {
   /**
    * `INSERT INTO t (columns) SELECT values FROM source` of a create with `from`: one statement for
    * all the rows. With a conflict, SQLite cannot parse `ON CONFLICT` after a bare `FROM` (it reads
-   * it as a join's `ON`): a `WHERE` or an `ORDER BY` comes first. The rows come in the source's
-   * order then, so that the first of the rows with a key is the one written.
+   * it as a join's `ON`): a `WHERE` or an `ORDER BY` comes first. The rows then come in a total
+   * order (a select-less node's `orderBy` then its key; a source with a `select`, the key it keeps),
+   * so that the first of the rows with a key is the one written.
    */
   insertSelect(
     table: string,

@@ -661,6 +661,8 @@ for runs the same way.
   several types, nested lists and structs) fall back to the JSON value, with a warning. A
   representation only follows a column read directly (a path, `min`, `max`, `required`):
   `coalesce` and arithmetic give the scalar's type.
+- A row created under a relation in a table whose columns include both `from` and `values`: an
+  object holding both is read as a create from rows (`from` + `values`), not as a row.
 - A node with a `limit` or an `offset`, or one whose `from` is a source, only starts a path: reached
   after another hop (`$a/$limited`, `$posts/$recent`), its rows would depend on the row before it,
   which needs `LATERAL` (a derived table that reads an earlier item of the same `FROM` chain; a
