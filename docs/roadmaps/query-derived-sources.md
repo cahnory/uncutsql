@@ -139,28 +139,19 @@ alone.
 ### QDS-04 — `INSERT ... SELECT` at the root
 
 - [x] AST, normalisation and checker: `create` with `from` (a path or a node) and `values` reading
-      the source's fields; values checked against their columns (nullability, integer, text);
-      `onConflict` with `set: "nothing"` only; nested rows refused; messages for each.
-      Done: refusals in `catalogMutationCases`; a node `from` without
-      `select` reads its own rows, one with `select` is a derived source.
+      the source's fields, checked against their columns; `onConflict` with `set: "nothing"` only;
+      nested rows refused (refusals in `catalogMutationCases`).
 - [x] Compiler and executor: one `INSERT ... SELECT`; without `select`, the count of rows written in
-      the mutation's counts; a `select` of the written table's own columns as `RETURNING`; a
-      `select` through relations read back by key, refused on a table without one.
+      the mutation's counts; with it, `RETURNING` or a read back by key (refused without one).
 - [x] Types: validation, result (a plain array) and params. Done: `ValidateRow` takes the source's row as a value scope (see DEVELOPMENT.md); parity cases are in `catalogMutationCases`. QDS-04-3 (review fixes): every nested value under `from` gives `NestedFrom` in both; a node `from` refuses `onMissing` and `lock` in both.
 - [x] Docs in `libs/query/docs/writes.md`: the order of returned rows is not guaranteed; a table
       that reads itself reads the rows as they were before the statement.
 - [x] Tests: parity cases; result and param types; on both databases, a copy, an archive with
       `onConflict` and duplicates in the source, a table that reads itself; a type-cost case.
 - [x] Operator decision (2026-12-17, QDS-04 review): a create with `from` and `onConflict` needs a
-      source with a key (a table with one, or a derived source that keeps one, so its rows have a
-      total order): which of a source's duplicate rows is written must not depend on the database
-      (ADR 0060 Decision 5). Refused otherwise, in the checker and the types, at the root and
-      under a relation, with a new message such as `onConflict needs a source with a key: which of
-      its duplicate rows is written would depend on the database`. Record the rule in one sentence
-      in ADR 0063 Decision 4, correct the duplicates sentence of `libs/query/docs/writes.md`, add
-      parity cases (`from: "/readings"` with `onConflict`) and keep the many-to-many case
-      (`from: "/tags"`) accepted.
-      Done: message `onConflict needs a source with a key: which of its duplicate rows is written would depend on the database`, at the root and under a relation.
+      source with a key, so the written duplicate does not depend on the database (ADR 0060
+      Decision 5). Done: refused in the checker and the types, at the root and under a relation;
+      rule in ADR 0063 Decision 4.
 
 **Acceptance:** `pnpm verify` passes; the same mutation writes the same rows on SQLite and
 PostgreSQL.
