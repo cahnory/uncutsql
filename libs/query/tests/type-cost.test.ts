@@ -143,6 +143,18 @@ const definitions = {
   // loop that does not nest TypeScript's instantiations (nested, they failed as "excessively deep"
   // past fifteen nodes).
   nested: `db.query({ u: { from: "users", select: { p: ${chain(15)} } } });`,
+  nestedCreateFrom: `db.mutation({
+    set: {
+      comments: {
+        create: {
+          from: { from: "/users", where: { in: ["id", { param: "userIds" }] } },
+          values: { message: { param: "message" }, user_id: "id" },
+        },
+      },
+    },
+    update: "posts",
+    where: { eq: ["id", { param: "post" }] },
+  });`,
   // An update by key, with a select.
   update: `db.mutation({
     update: "posts",
@@ -156,7 +168,7 @@ const budgets: Readonly<Record<keyof typeof definitions | "library", number>> = 
   aliases: 54_000,
   create: 4_800,
   // 8,053 when added (QDS-04).
-  createFrom: 10_000,
+  createFrom: 9_930,
   // 22,233 since derived rows keep keys and relations (QDS-03; 15,550 before).
   derived: 24_000,
   derivedRelations: 22_500,
@@ -164,6 +176,7 @@ const budgets: Readonly<Record<keyof typeof definitions | "library", number>> = 
   grouped: 8_000,
   library: 150_000,
   nested: 57_000,
+  nestedCreateFrom: 10_200,
   update: 5_800,
 };
 

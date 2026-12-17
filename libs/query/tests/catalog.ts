@@ -618,7 +618,10 @@ export const catalogScenario = async (executor: GraphExecutor, schema: GraphSche
   const link = {
     article_tags: {
       create: {
-        from: { from: "/tags", where: { in: ["id", { param: "tagIds" }] } },
+        from: {
+          from: "/tags",
+          where: { and: [{ in: ["id", { param: "tagIds" }] }, { gte: ["../id", 1] }] },
+        },
         values: { tag_id: "id" },
       },
       onConflict: { on: ["article_id", "tag_id"], set: "nothing" },
@@ -647,7 +650,10 @@ export const catalogScenario = async (executor: GraphExecutor, schema: GraphSche
   };
   statements.length = 0;
   for (const run of [1, 2]) {
-    await write(counted, schema, linkUpdate, { article, tagIds });
+    assert.deepEqual(await write(counted, schema, linkUpdate, { article, tagIds }), {
+      count: 1,
+      set: { article_tags: { create: run === 1 ? tagIds.length : 0 } },
+    });
     assert.deepEqual(await linksOf(article), tagIds, `run ${run}`);
   }
   assert.equal(

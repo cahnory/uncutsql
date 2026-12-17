@@ -485,7 +485,7 @@ class Normalizer {
     if (!isRecord(value) || !("from" in value) || !("values" in value)) {
       return this.nested(value, at, table);
     }
-    this.allowed(value, ["create", "from", "values"]);
+    this.allowed(value, ["create", "from", "values"], [], at);
     const values = value["values"];
     const from = this.source(value["from"], [...at, "from"]);
     return {
@@ -533,12 +533,13 @@ class Normalizer {
     keys: readonly string[],
     /** Keys taken too, left out of the message. */
     also: readonly string[] = [],
+    at: Location = [],
   ): void {
     const [verb, ...taken] = keys;
     const text = `${taken.slice(0, -1).join(", ")} and ${taken.at(-1)}`;
     for (const key of Object.keys(value)) {
       if (!keys.includes(key) && !also.includes(key)) {
-        this.fail([key], `${verb} takes ${text}, not '${key}'`);
+        this.fail([...at, key], `${verb} takes ${text}, not '${key}'`);
       }
     }
   }

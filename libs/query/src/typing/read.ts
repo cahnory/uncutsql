@@ -188,14 +188,15 @@ export type FromId = "/~from";
 /** The node a create with `from` reads: a path or a derived source is the `from` of a bare node. */
 export type FromNode<F> = F extends string | { select: unknown } ? { from: F } : F;
 
+/** A nested source reads the parent after its row is written (see fromParent). */
+export type FromParent<S extends Scope> = S extends Scope
+  ? { [K in keyof S]: K extends "creating" ? false : K extends "write" ? "read" : S[K] }
+  : never;
+
 /** The row of the source of a create with `from`, which its values read (see fromScope). */
-export type FromScope<DB extends GraphSchema, F> =
+export type FromScope<F, Parent extends Scope> =
   FromNode<F> extends infer N extends ReadNode
-    ? NodeScope<N, MutationRoot<DB>, FromId> extends Rows<
-        infer Inner extends Scope,
-        boolean,
-        boolean
-      >
+    ? NodeScope<N, Parent, FromId> extends Rows<infer Inner extends Scope, boolean, boolean>
       ? Omit<Inner, "write"> & { write: "values" }
       : never
     : never;

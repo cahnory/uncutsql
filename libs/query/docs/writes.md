@@ -308,6 +308,11 @@ written, **in no guaranteed order**; a `select` through relations reads the rows
 so the table needs one. A table that reads itself (`create: "documents", from: "/documents"`)
 reads the rows as they were before the statement, so the rows it writes are not read again.
 
+Under a `many` relation, put `{ from, values }` inside the relation's `create`. The parent must
+be a single-row create or an update whose `where` fixes a key. The relation fills its foreign-key
+columns, and the source can read the parent with `..`. Put `onConflict` beside the nested
+`create`. Without a parent `select`, the nested `create` count reports how many rows were inserted.
+
 ## Results and statements
 
 With a `select`, an update or a delete whose `where` fixes a key (`eq` on each of its columns) gives

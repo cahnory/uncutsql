@@ -10,6 +10,7 @@ import type {
   Defined,
   FromId,
   FromNode,
+  FromParent,
   FromScope,
   MutationRoot,
   NodeScope,
@@ -283,7 +284,9 @@ type CollectRowOf<Row, S extends Scope<GraphColumn>> = {
         ?
             | (Row[K] extends { create: infer Rows }
                 ?
-                    | CollectNested<Rows, CreatingScope<S["db"], Target, S, `${S["id"]}/${K}`>>
+                    | (Rows extends { from: infer F; values: infer V }
+                        ? CollectFrom<F, V, CreatingScope<S["db"], Target, null, "">, FromParent<S>>
+                        : CollectNested<Rows, CreatingScope<S["db"], Target, S, `${S["id"]}/${K}`>>)
                     | (Row[K] extends { onConflict: infer C }
                         ? CollectConflict<S["db"], C, Target>
                         : never)
@@ -329,34 +332,29 @@ type CollectSet<Set, S extends Scope<GraphColumn>> = {
   [K in keyof Set]: K extends StringKey<S["columns"]> ? CollectColumn<Set[K], S, K> : never;
 }[keyof Set];
 
-/** The params of the values of a create with `from`, read in the row of its source. */
-type CollectFrom<DB extends GraphSchema, T extends string, D, F> =
-  FromScope<DB, F> extends infer V extends Scope
-    ? D extends { values: infer Row }
+/** The params of a create with `from`: its source node and the values read in its rows. */
+type CollectFrom<F, Row, Target extends Scope<GraphColumn>, Parent extends Scope> =
+  | (FromNode<F> extends infer N extends ReadNode ? CollectNode<N, Parent, FromId> : never)
+  | (FromScope<F, Parent> extends infer V extends Scope
       ? {
-          [K in keyof Row]: K extends StringKey<CreatingScope<DB, T, null, "">["columns"]>
-            ? CollectColumn<Row[K], CreatingScope<DB, T, null, "">, K, V>
+          [K in keyof Row]: K extends StringKey<Target["columns"]>
+            ? CollectColumn<Row[K], Target, K, V>
             : never;
         }[keyof Row]
-      : never
-    : never;
+      : never);
 
 type CollectMutation<DB extends GraphSchema, M> =
   Defined<M> extends infer D
     ? D extends { create: infer T extends string }
       ?
-          | (D extends { from: infer F }
-              ?
-                  | (FromNode<F> extends infer N extends ReadNode
-                      ? CollectNode<N, MutationRoot<DB>, FromId>
-                      : never)
-                  | CollectFrom<DB, T, D, F>
-              : D extends { values: infer V }
-                ? CollectRow<
+          | (D extends { values: infer V }
+              ? D extends { from: infer F }
+                ? CollectFrom<F, V, CreatingScope<DB, T, null, "">, MutationRoot<DB>>
+                : CollectRow<
                     V extends readonly unknown[] ? V[number] : V,
                     CreatingScope<DB, T, null, "">
                   >
-                : never)
+              : never)
           | Optional<
               M,
               "onConflict",

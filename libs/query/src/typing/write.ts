@@ -10,6 +10,7 @@ import type {
   FixesKey,
   FromId,
   FromNode,
+  FromParent,
   FromScope,
   IsUnion,
   Join,
@@ -291,10 +292,26 @@ type ValidateRelationWrite<
   One extends boolean,
 > = {
   [O in keyof X]: O extends "create"
-    ? ValidateNestedRows<DB, X[O], K, R, S>
+    ? X[O] extends { from: infer F; values: unknown }
+      ? R["cardinality"] extends "one"
+        ? `✗ '${K}' is a 'one' relation: it takes one row, not a list`
+        : One extends true
+          ? ValidateNestedFrom<
+              X[O],
+              F,
+              CreatingScope<DB, R["table"], null, "">,
+              FromParent<S>,
+              FilledBy<R>
+            >
+          : "✗ a create with from takes one row to write under: an update whose where fixes a key, or a create of one row"
+      : ValidateNestedRows<DB, X[O], K, R, S>
     : O extends "onConflict"
-      ? X extends { create: unknown }
-        ? ValidateNestedConflict<DB, X[O], K, R, X extends { create: infer Row } ? Row : never>
+      ? X extends { create: infer Row }
+        ? Row extends { from: unknown; values: unknown }
+          ? R["cardinality"] extends "one"
+            ? X[O]
+            : ValidateFromConflict<DB, X[O], R["table"]>
+          : ValidateNestedConflict<DB, X[O], K, R, Row>
         : "✗ onConflict needs a create"
       : O extends "connect"
         ? R extends { cardinality: "one"; foreignKey: "local" }
@@ -784,17 +801,28 @@ type ConflictFrom =
 
 /** `values` of a create with `from`: one object, read in the row of its source. */
 type ValidateFromValues<
-  DB extends GraphSchema,
   V,
-  TName extends string,
   F,
+  Target extends Scope,
+  Parent extends ReadScope,
+  Filled extends string = never,
 > = V extends readonly unknown[]
   ? ListFrom
-  : FromScope<DB, F> extends infer Source extends ReadScope
+  : FromScope<F, Parent> extends infer Source extends ReadScope
     ? [Source] extends [never]
       ? V
-      : ValidateRow<V, CreatingScope<DB, TName, null, "">, never, true, Source>
+      : ValidateRow<V, Target, Filled, true, Source>
     : V;
+
+type ValidateNestedFrom<C, F, Target extends Scope, Parent extends Scope, Filled extends string> = {
+  [K in keyof C]: K extends "from"
+    ? ValidateFrom<F, Parent>
+    : K extends "values"
+      ? ValidateFromValues<C[K], F, Target, Parent, Filled>
+      : K extends "create"
+        ? C[K]
+        : `✗ create takes from and values, not '${K & string}'`;
+};
 
 /** `onConflict` of a create with `from`: `set: "nothing"` only (the `where` is not read then). */
 type ValidateFromConflict<DB extends GraphSchema, C, TName extends string> = {
@@ -809,10 +837,10 @@ type ValidateFromConflict<DB extends GraphSchema, C, TName extends string> = {
       : ValidateConflict<DB, C, TName>[K];
 };
 
-/** `from` of a create: a path or a node, read at the root (see fromNode in check.ts). */
-type ValidateFrom<DB extends GraphSchema, F> =
+/** `from` of a create: a path or a node (see fromNode in check.ts). */
+type ValidateFrom<F, Parent extends ReadScope> =
   FromNode<F> extends infer N extends ReadNode
-    ? ValidateNode<N, MutationRoot<DB>, "field", [], FromId> extends infer V
+    ? ValidateNode<N, Parent, "field", [], FromId> extends infer V
       ? F extends string | { select: unknown }
         ? V extends { from: infer W }
           ? W
@@ -899,11 +927,11 @@ type VerbKey<
 > = K extends "select"
   ? ValidateSelect<DB, V, TName, Verb extends "delete" ? "returning" : "read">
   : [Verb, K] extends ["create", "from"]
-    ? ValidateFrom<DB, V>
+    ? ValidateFrom<V, MutationRoot<DB>>
     : [Verb, K] extends ["create", "values"]
       ? [F] extends [never]
         ? ValidateValues<DB, V, TName>
-        : ValidateFromValues<DB, V, TName, F>
+        : ValidateFromValues<V, F, CreatingScope<DB, TName, null, "">, MutationRoot<DB>>
       : [Verb, K] extends ["create", "onConflict"]
         ? [F] extends [never]
           ? ValidateConflict<DB, V, TName>

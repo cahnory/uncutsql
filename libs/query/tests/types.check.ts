@@ -787,6 +787,49 @@ assertType<
   >
 >();
 assertType<Equal<ParamsOf<typeof tagged>, { article: number; tag: number }>>();
+
+const linkTags = catalog.mutation({
+  set: {
+    article_tags: {
+      create: {
+        from: {
+          from: "/tags",
+          where: { and: [{ in: ["id", { param: "tagIds" }] }, { gte: ["../id", 1] }] },
+        },
+        values: { tag_id: "id" },
+      },
+      onConflict: { on: ["article_id", "tag_id"], set: "nothing" },
+    },
+  },
+  update: "articles",
+  where: { eq: ["id", { param: "article" }] },
+});
+assertType<Equal<ParamsOf<typeof linkTags>, { article: number; tagIds: readonly number[] }>>();
+assertType<
+  Equal<ResultOf<typeof linkTags>, { count: number; set: { article_tags: { create: number } } }>
+>();
+
+const createWithTags = catalog.mutation({
+  create: "articles",
+  select: { id: "id" },
+  values: {
+    account_id: 1,
+    article_tags: {
+      create: {
+        from: {
+          from: "/tags",
+          where: { and: [{ in: ["id", { param: "tagIds" }] }, { gte: ["../id", 1] }] },
+        },
+        values: { tag_id: "id" },
+      },
+      onConflict: { on: ["article_id", "tag_id"], set: "nothing" },
+    },
+    title: { value: "created" },
+  },
+});
+assertType<Equal<ParamsOf<typeof createWithTags>, { tagIds: readonly number[] }>>();
+assertType<Equal<ResultOf<typeof createWithTags>, { id: number }>>();
+
 // connect of a 'one' relation whose foreign key the row holds: by a key, created when missing.
 const byEmail = catalog.mutation({
   create: "articles",

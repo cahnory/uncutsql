@@ -1590,6 +1590,8 @@ export const portableQueryCases: readonly (readonly [
   ],
 ];
 
+const tagsFrom = { from: "/tags", where: { in: ["id", { param: "tagIds" }] } };
+
 /** Cases on the catalog schema (catalog.ts), for what the first schema does not hold. */
 export const catalogMutationCases: readonly (readonly [
   unknown,
@@ -1744,51 +1746,6 @@ export const catalogMutationCases: readonly (readonly [
       ],
     ],
   ],
-];
-
-/** Queries on the catalog: a composite key (article_tags) kept or not by a source. */
-export const catalogQueryCases: readonly (readonly [
-  unknown,
-  readonly (readonly [string, string])[],
-])[] = [
-  [
-    derived(
-      { from: "article_tags", select: { a: "article_id", t: "tag_id" } },
-      { offset: 1, orderBy: [{ asc: "a" }, { asc: "t" }], select: { name: "tag/name" } },
-    ),
-    [],
-  ],
-  [
-    derived(
-      { from: "article_tags", select: { t: "tag_id" } },
-      { offset: 1, orderBy: [{ asc: "t" }], select: { name: "tag/name" } },
-    ),
-    [["r.offset", offsetNeedsKey]],
-  ],
-  [
-    derived(
-      { from: "article_tags", select: { t: "tag_id" } },
-      { select: { title: "article/title" } },
-    ),
-    [
-      [
-        "r.select.title",
-        "✗ 'article/title': unknown segment 'article': the source does not copy 'article_id' (valid: 't', 'tag')",
-      ],
-    ],
-  ],
-];
-
-const tagsFrom = { from: "/tags", where: { in: ["id", { param: "tagIds" }] } };
-
-/**
- * A create with from under a relation (ADR 0063 Decision 4), on the catalog schema. Pending: the
- * types do not refuse them yet, so only check.test.ts runs them.
- */
-export const pendingCatalogMutationCases: readonly (readonly [
-  unknown,
-  readonly (readonly [string, string])[],
-])[] = [
   // Several parent rows: the update's where fixes no key.
   [
     {
@@ -1882,5 +1839,59 @@ export const pendingCatalogMutationCases: readonly (readonly [
       where: { eq: ["id", 1] },
     },
     [["set.author.create", "✗ 'author' is a 'one' relation: it takes one row, not a list"]],
+  ],
+  [
+    {
+      set: { article_tags: { create: { from: tagsFrom, values: [{ tag_id: "id" }] } } },
+      update: "articles",
+      where: { eq: ["id", 1] },
+    },
+    [
+      [
+        "set.article_tags.create.values",
+        "✗ a create with from writes one row per row of its source: values is one object",
+      ],
+    ],
+  ],
+  [
+    {
+      set: { article_tags: { create: { from: tagsFrom, limit: 1, values: { tag_id: "id" } } } },
+      update: "articles",
+      where: { eq: ["id", 1] },
+    },
+    [["set.article_tags.create.limit", "✗ create takes from and values, not 'limit'"]],
+  ],
+];
+
+/** Queries on the catalog: a composite key (article_tags) kept or not by a source. */
+export const catalogQueryCases: readonly (readonly [
+  unknown,
+  readonly (readonly [string, string])[],
+])[] = [
+  [
+    derived(
+      { from: "article_tags", select: { a: "article_id", t: "tag_id" } },
+      { offset: 1, orderBy: [{ asc: "a" }, { asc: "t" }], select: { name: "tag/name" } },
+    ),
+    [],
+  ],
+  [
+    derived(
+      { from: "article_tags", select: { t: "tag_id" } },
+      { offset: 1, orderBy: [{ asc: "t" }], select: { name: "tag/name" } },
+    ),
+    [["r.offset", offsetNeedsKey]],
+  ],
+  [
+    derived(
+      { from: "article_tags", select: { t: "tag_id" } },
+      { select: { title: "article/title" } },
+    ),
+    [
+      [
+        "r.select.title",
+        "✗ 'article/title': unknown segment 'article': the source does not copy 'article_id' (valid: 't', 'tag')",
+      ],
+    ],
   ],
 ];

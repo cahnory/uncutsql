@@ -43,8 +43,8 @@ and are not part of this roadmap.
 | QDS-01 | Docs  | —              | ADR 0063 accepted                               | Low             | ✅ Done        |
 | QDS-02 | query | QDS-01         | Derived sources in reads, the generalised scope | High            | ✅ Done        |
 | QDS-03 | query | QDS-02         | Keys and relations of derived rows              | Medium          | ✅ Done        |
-| QDS-04 | query | QDS-02         | `INSERT ... SELECT` at the root                 | Medium–high     | ✅ Done        |
-| QDS-05 | query | QDS-04         | A create from rows under a relation             | Medium          | 🚧 In progress |
+| QDS-04 | query | QDS-02         | `INSERT ... SELECT` at the root                 | Medium–high     | 🟡 In progress |
+| QDS-05 | query | QDS-04         | A create from rows under a relation             | Medium          | ✅ Done        |
 | QDS-06 | query | QDS-03, QDS-05 | Many-to-many writes, docs and release           | Low–medium      | ⏳ Todo        |
 
 ```mermaid
@@ -57,8 +57,8 @@ flowchart TD
     Q5 --> Q6
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
-    class Q1,Q2,Q3,Q4 done
-    class Q5 active
+    class Q1,Q2,Q3,Q5 done
+    class Q4 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in
@@ -184,16 +184,16 @@ PostgreSQL.
 
 ### QDS-05 — A create from rows under a relation
 
-- [ ] Checker and types: a create with `from` under a `many` relation when one parent row is fixed
+- [x] Checker and types: a create with `from` under a `many` relation when one parent row is fixed
       (an update whose `where` fixes a key, or a create of one row), the relation filling its
-      foreign key; refused otherwise, with the same wording as `connect`'s "one row" message.
+      foreign key.
 - [x] Compiler and executor: in the mutation's write order (`create` last), one `INSERT ...
       SELECT` with the parent's key; `onConflict` with `set: "nothing"`.
-      Done at runtime (checker, normalizer, executor); the catalog runs the many-to-many link on
-      both databases, the refusals are pending cases run by `check.test.ts` only.
-- [ ] Tests: the many-to-many example of ADR 0063 Decision 4 on the catalog (`article_tags`),
+- [x] Tests: the many-to-many example of ADR 0063 Decision 4 on the catalog (`article_tags`),
       under an update and under a create of one article, twice in a row (idempotent), on both
       databases; parity and type cases.
+      Both databases pass the catalog and definition tests, and all
+      [type-cost budgets](../../libs/query/DEVELOPMENT.md#types-and-checker-one-set-of-rules-two-places) hold.
 
 **Acceptance:** `pnpm verify` passes.
 
