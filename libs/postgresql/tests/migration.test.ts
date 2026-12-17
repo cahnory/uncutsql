@@ -154,6 +154,7 @@ const diagnosticCodes: { readonly [Code in MigrationDiagnosticCode]: true } = {
   UnsupportedGeneratedChange: true,
   UnsupportedNamespace: true,
   UnsupportedNamespaceChange: true,
+  UnsupportedRule: true,
   UnsupportedTableOption: true,
   UnsupportedTrigger: true,
   UnsupportedTypeChange: true,
@@ -175,6 +176,8 @@ const directCodes: readonly MigrationDiagnosticCode[] = [
   "UnreproducibleTriggerState",
   "UnresolvedTypeChange",
   "UnsatisfiableOrder",
+  // Refused until PGO-09-6 lowers rules (`rules-refusal.test.ts`).
+  "UnsupportedRule",
 ];
 
 test("every diagnostic code of Decision 1 has an unsupported fixture", () => {

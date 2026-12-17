@@ -105,6 +105,7 @@ export type MigrationDiagnosticCode =
   | "UnsupportedComment"
   | "UnsupportedEnum"
   | "UnsupportedEventTrigger"
+  | "UnsupportedRule"
   | "UnsupportedExtension"
   | "UnsupportedExternal"
   | "UnsupportedFunction"

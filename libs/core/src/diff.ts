@@ -7,6 +7,7 @@ import {
   functionLabel,
   namespaceKey,
   namespaceOf,
+  ruleKey,
   schemaValueEqual,
   tableKey,
   triggerKey,
@@ -23,6 +24,7 @@ import type {
   DatabaseFunction,
   DatabaseIndex,
   DatabaseNamespace,
+  DatabaseRule,
   DatabaseSchema,
   DatabaseSequence,
   DatabaseTable,
@@ -173,6 +175,10 @@ export type TriggerChange =
       readonly after: DatabaseTrigger;
       readonly before: DatabaseTrigger;
     };
+
+export type RuleChange =
+  | { readonly _tag: "RuleAdded" | "RuleRemoved"; readonly rule: DatabaseRule }
+  | { readonly _tag: "RuleChanged"; readonly after: DatabaseRule; readonly before: DatabaseRule };
 
 export type SequenceChange =
   | { readonly _tag: "SequenceAdded" | "SequenceRemoved"; readonly sequence: DatabaseSequence }
@@ -472,6 +478,7 @@ export interface DatabaseDiff {
     | EventTriggerChange
     | TableChange
     | ViewChange
+    | RuleChange
     | TriggerChange
     | SequenceChange
     | FunctionChange
@@ -494,27 +501,29 @@ export const describeChange = (change: DatabaseDiff["changes"][number]): string 
           ? change.view.identity
           : "trigger" in change
             ? change.trigger.identity
-            : "namespace" in change
-              ? change.namespace.identity
-              : "sequence" in change
-                ? change.sequence.identity
-                : "function" in change
-                  ? change.function.identity
-                  : "enum" in change
-                    ? change.enum.identity
-                    : "type" in change
-                      ? change.type.identity
-                      : "domain" in change
-                        ? change.domain.identity
-                        : "collation" in change
-                          ? change.collation.identity
-                          : "extension" in change
-                            ? { name: change.extension.name }
-                            : "eventTrigger" in change
-                              ? { name: change.eventTrigger.name }
-                              : "identity" in change.after
-                                ? change.after.identity
-                                : { name: change.after.name };
+            : "rule" in change
+              ? change.rule.identity
+              : "namespace" in change
+                ? change.namespace.identity
+                : "sequence" in change
+                  ? change.sequence.identity
+                  : "function" in change
+                    ? change.function.identity
+                    : "enum" in change
+                      ? change.enum.identity
+                      : "type" in change
+                        ? change.type.identity
+                        : "domain" in change
+                          ? change.domain.identity
+                          : "collation" in change
+                            ? change.collation.identity
+                            : "extension" in change
+                              ? { name: change.extension.name }
+                              : "eventTrigger" in change
+                                ? { name: change.eventTrigger.name }
+                                : "identity" in change.after
+                                  ? change.after.identity
+                                  : { name: change.after.name };
   return `${change._tag} ${JSON.stringify(identity)}`;
 };
 
@@ -617,6 +626,21 @@ export const validateDatabase = (
         table: trigger.identity,
       });
     }
+  }
+  const rules = new Set<string>();
+  for (const rule of database.rules ?? []) {
+    const id = ruleKey(rule);
+    if (rules.has(id)) {
+      const { catalog, name, schema } = rule.target;
+      const label = [catalog, schema, name].filter((part) => part !== undefined).join(".");
+      diagnostics.push({
+        code: "DuplicateRule",
+        message: `rule "${rule.name}" for relation "${label}" already exists`,
+        side,
+        table: rule.identity,
+      });
+    }
+    rules.add(id);
   }
   const sequences = new Set<string>();
   for (const sequence of database.sequences ?? []) {
@@ -1206,6 +1230,48 @@ export const diffTriggers = (
   return changes;
 };
 
+/**
+ * Rule changes, paired by `ruleKey`. `renames` are the table and view renames the migration
+ * applies: a rule follows its renamed target. There are no rule renames.
+ */
+export const diffRules = (
+  before: DatabaseSchema,
+  after: DatabaseSchema,
+  renames: SequenceRenames = { columns: new Map(), tables: new Map() },
+): readonly RuleChange[] => {
+  const changes: RuleChange[] = [];
+  const moved = (rule: DatabaseRule) => renames.tables.has(tableKey(rule.target));
+  const old = new Map<string, DatabaseRule>();
+  // Rules that follow a renamed relation come last: they win a key over a rule of a dropped
+  // relation that had the new name.
+  for (const rule of [...(before.rules ?? [])].sort(
+    (a, b) => Number(moved(a)) - Number(moved(b)),
+  )) {
+    const target = renames.tables.get(tableKey(rule.target)) ?? rule.target;
+    const key = ruleKey({ name: rule.name, target });
+    const displaced = old.get(key);
+    if (displaced) {
+      changes.push({ _tag: "RuleRemoved", rule: displaced });
+    }
+    old.set(key, rule);
+  }
+  const next = new Map((after.rules ?? []).map((item) => [ruleKey(item), item]));
+  for (const [key, rule] of old) {
+    if (!next.has(key)) {
+      changes.push({ _tag: "RuleRemoved", rule });
+    }
+  }
+  for (const [key, rule] of next) {
+    const was = old.get(key);
+    if (!was) {
+      changes.push({ _tag: "RuleAdded", rule });
+    } else if (!schemaValueEqual(was.definition, rule.definition)) {
+      changes.push({ _tag: "RuleChanged", after: rule, before: was });
+    }
+  }
+  return changes;
+};
+
 /** The enum and value renames of a migration, keyed by the enum's key before the rename. */
 export interface EnumRenames {
   /** Per composite type (key before), each renamed attribute before and after. */
@@ -1602,6 +1668,7 @@ export const diffDatabases = (
         changes.push({ _tag: "ViewChanged", after: view, before: old });
       }
     }
+    changes.push(...diffRules(before, after));
     changes.push(...diffTriggers(before, after));
     changes.push(...diffSequences(before, after));
     changes.push(...diffFunctions(before, after));

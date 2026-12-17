@@ -8,6 +8,7 @@ import {
   extensionObjects,
   externalObjects,
   functionLabel,
+  ruleObjects,
   schemaValueEqual,
   tableKey,
 } from "@uncutsql/core";
@@ -554,6 +555,11 @@ export const lowerMigrationOf = (
         code: "UnsupportedEventTrigger",
         message: `Event trigger ${item.name} cannot be written: the ${rules.model.subsetName} subset has no event triggers yet; remove the event trigger`,
         table: { name: item.name },
+      })),
+      ...ruleObjects(before, after).map((item): MigrationDiagnostic => ({
+        code: "UnsupportedRule",
+        message: `Rule ${item.name} on ${item.target.name} cannot be written: the ${rules.model.subsetName} subset has no rules yet; remove the rule`,
+        table: item.identity,
       })),
       // ADR 0026: external extensions never produce procedures, so the models are checked.
       ...extensionObjects(before, after).map((item): MigrationDiagnostic => ({

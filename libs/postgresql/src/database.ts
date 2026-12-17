@@ -9670,6 +9670,17 @@ export const fromDatabaseSchema = (
     if (!Array.isArray(model.namespaces)) {
       return yield* refuse("A PostgreSQL database model declares its namespaces");
     }
+    // ADR 0061 Decision 11: rules are refused until PGO-09-2 writes them.
+    if (model.rules?.length) {
+      return yield* refuse(
+        model.rules
+          .map(
+            (item) =>
+              `Rule ${item.name} on ${item.target.name} cannot be written: the PostgreSQL dialect does not write rules yet`,
+          )
+          .join("; "),
+      );
+    }
     if (model.eventTriggers !== undefined && !Array.isArray(model.eventTriggers)) {
       return yield* refuse("Database model contains malformed event triggers");
     }

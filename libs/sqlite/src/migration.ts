@@ -10,6 +10,7 @@ import {
   externalObjects,
   functionLabel,
   pairedColumns,
+  ruleObjects,
 } from "@uncutsql/core";
 import type { DatabaseMigration, DatabaseSchema, SchemaDiffError } from "@uncutsql/core";
 
@@ -104,6 +105,7 @@ export interface MigrationDiagnostic {
     | "UnsupportedComment"
     | "UnsupportedEnum"
     | "UnsupportedEventTrigger"
+    | "UnsupportedRule"
     | "UnsupportedExtension"
     | "UnsupportedExternal"
     | "UnsupportedTypeChange"
@@ -523,6 +525,13 @@ const lowerMigrationOf = (
         code: "UnsupportedEventTrigger" as const,
         message: `Event trigger ${item.name} cannot be written: the SQLite subset has no event triggers yet; remove the event trigger`,
         table: { name: item.name, schema: "main" },
+      })),
+    );
+    sequenceDiagnostics.push(
+      ...ruleObjects(previous, next).map((item) => ({
+        code: "UnsupportedRule" as const,
+        message: `Rule ${item.name} on ${item.target.name} cannot be written: the SQLite subset has no rules yet; remove the rule`,
+        table: { name: item.name, schema: item.identity.schema ?? "main" },
       })),
     );
     // ADR 0026: external extensions never produce procedures, so the models are checked.
@@ -1013,6 +1022,8 @@ const lowerMigrationOf = (
         "extension" in procedure ||
         "eventTrigger" in procedure ||
         procedure._tag === "AlterEventTrigger" ||
+        "rule" in procedure ||
+        procedure._tag === "ReplaceRule" ||
         procedure._tag === "UpdateExtension" ||
         procedure._tag === "MoveExtension"
       ) {

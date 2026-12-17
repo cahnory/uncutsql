@@ -165,6 +165,20 @@ export interface DatabaseEventTrigger {
   readonly name: string;
 }
 
+/** A rule (PostgreSQL): a name per table or view. */
+export interface DatabaseRule {
+  /**
+   * Dialect-normalized event, condition, instead flag and actions. Core compares it with
+   * `schemaValueEqual` and never interprets its keys.
+   */
+  readonly definition: { readonly [key: string]: SchemaValue };
+  /** The schema of the target and the name of the rule. */
+  readonly identity: TableIdentity;
+  readonly name: string;
+  /** Normalized identity of the table or view that owns this rule. */
+  readonly target: TableIdentity;
+}
+
 /** A named type that holds one of an ordered list of labels. */
 export interface DatabaseEnum {
   /** Documentation text: non-empty, compared exactly. Absent: no comment. */
@@ -254,6 +268,8 @@ export interface DatabaseSchema {
   /** Absent means namespaces are not declared and no namespace check runs. */
   readonly namespaces?: readonly DatabaseNamespace[];
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
+  readonly rules?: readonly DatabaseRule[];
+  /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
   readonly sequences?: readonly DatabaseSequence[];
   readonly tables: readonly DatabaseTable[];
   readonly triggers?: readonly DatabaseTrigger[];
@@ -269,6 +285,9 @@ export const triggerKey = (trigger: DatabaseTrigger): string =>
   trigger.scope === "target"
     ? JSON.stringify([tableKey(trigger.target), trigger.identity.name])
     : tableKey(trigger.identity);
+
+export const ruleKey = (rule: Pick<DatabaseRule, "name" | "target">): string =>
+  JSON.stringify([tableKey(rule.target), rule.name]);
 
 export const functionKey = (fn: Pick<DatabaseFunction, "identity" | "signature">): string =>
   JSON.stringify([
@@ -348,6 +367,13 @@ export const eventTriggerObjects = (
 ): readonly DatabaseEventTrigger[] => [
   ...new Map(
     databases.flatMap((database) => database.eventTriggers ?? []).map((item) => [item.name, item]),
+  ).values(),
+];
+
+/** The rules of the models, each listed once by its key. */
+export const ruleObjects = (...databases: readonly DatabaseSchema[]): readonly DatabaseRule[] => [
+  ...new Map(
+    databases.flatMap((database) => database.rules ?? []).map((item) => [ruleKey(item), item]),
   ).values(),
 ];
 

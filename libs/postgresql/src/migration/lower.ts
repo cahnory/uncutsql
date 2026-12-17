@@ -1,7 +1,7 @@
 import { Effect, Result } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
-import { functionKey, schemaValueEqual, tableKey, triggerKey } from "@uncutsql/core";
+import { functionKey, ruleObjects, schemaValueEqual, tableKey, triggerKey } from "@uncutsql/core";
 import type {
   Constraint,
   DatabaseColumn,
@@ -1495,6 +1495,17 @@ export const lowerMigration = (
     const originalModel = renamedSchema?.before ?? declaredBefore;
     const fail = (diagnostics: readonly MigrationDiagnostic[]) =>
       Effect.fail(new MigrationPlanError({ diagnostics }));
+    // ADR 0061 Decision 11: rules are refused until PGO-09-6 lowers them.
+    const rules = ruleObjects(declaredBefore, afterModel);
+    if (rules.length) {
+      return yield* fail(
+        rules.map((item): MigrationDiagnostic => ({
+          code: "UnsupportedRule",
+          message: `Rule ${item.name} on ${item.target.name} cannot be written: the PostgreSQL dialect does not lower rules yet; remove the rule`,
+          table: item.identity,
+        })),
+      );
+    }
     // ADR 0056 Decision 6: a table is lowered by what it declares, without what its parents give.
     const inheritance = planInheritance(logical.procedures, originalModel, afterModel);
     // A typed table takes the attribute changes of its type, which `ALTER TYPE … CASCADE` carries.

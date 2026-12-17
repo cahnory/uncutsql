@@ -174,6 +174,26 @@ dialect-normalized. Absent and `[]` are the same value; names are unique per dat
 - Breaking: `DatabaseDiff["changes"]` and `MigrationProcedure` gain the variants above, and the
   decoder accepts the `eventTriggers` key. Breaking for exhaustive consumers.
 
+### Rules
+
+[ADR 0061](../../docs/adr/0061-postgresql-schema-objects.md) Decision 2.1.
+`DatabaseSchema.rules` holds `DatabaseRule { name, identity, target, definition }`: `target` is the
+table or view, `identity` the schema of the target and the name of the rule, `definition` dialect
+data that core never interprets. Absent and `[]` are the same value; `ruleKey` (target and name) is
+unique. There is no `comment` yet (PGO-12).
+
+- `validateDatabase`: `DuplicateRule` (a repeated `ruleKey`). `UndeclaredRule` is registered with
+  the ADR 0036 codes and reported by dialect replay.
+- `diffDatabases` pairs by `ruleKey`, following table and view renames the way triggers do
+  (`diffRules`), and compares definitions with `schemaValueEqual`: `RuleAdded`, `RuleRemoved` and
+  `RuleChanged`.
+- Procedures: `CreateRule`, `DropRule` and `ReplaceRule`; `planDownMigration` swaps them.
+  `ruleObjects(...models)` lists rules once by key.
+- SQLite, MySQL, MariaDB and DuckDB refuse the list in `fromDatabaseSchema` and in lowering
+  (`UnsupportedRule`). PostgreSQL refuses it in both until PGO-09-2 and PGO-09-6.
+- Breaking: `DatabaseDiff["changes"]` and `MigrationProcedure` gain the variants above, and the
+  decoder accepts the `rules` key. Breaking for exhaustive consumers.
+
 ### Types, domains and collations
 
 `DatabaseSchema.types`, `.domains` and `.collations`

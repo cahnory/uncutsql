@@ -19,6 +19,7 @@ import type {
   DatabaseExtension,
   DatabaseFunction,
   DatabaseNamespace,
+  DatabaseRule,
   DatabaseSchema,
   DatabaseSequence,
   DatabaseTable,
@@ -103,6 +104,8 @@ export type MigrationProcedure =
       readonly after: DatabaseSequence;
       readonly before: DatabaseSequence;
     }
+  | { readonly _tag: "CreateRule" | "DropRule"; readonly rule: DatabaseRule }
+  | { readonly _tag: "ReplaceRule"; readonly after: DatabaseRule; readonly before: DatabaseRule }
   | { readonly _tag: "CreateTrigger" | "DropTrigger"; readonly trigger: DatabaseTrigger }
   | {
       readonly _tag: "ReplaceTrigger";
@@ -230,6 +233,14 @@ export const planDatabaseMigration = (diff: DatabaseDiff): DatabaseMigration => 
         };
       case "FunctionChanged":
         return { _tag: "ReplaceFunction", after: change.after, before: change.before };
+      case "RuleAdded":
+      case "RuleRemoved":
+        return {
+          _tag: change._tag === "RuleAdded" ? "CreateRule" : "DropRule",
+          rule: change.rule,
+        };
+      case "RuleChanged":
+        return { _tag: "ReplaceRule", after: change.after, before: change.before };
       case "SequenceAdded":
       case "SequenceRemoved":
         return {
@@ -512,6 +523,13 @@ export const planDownMigration = (
       case "RenameSequence":
         procedures.push(swap(step));
         break;
+      case "CreateRule":
+      case "DropRule":
+        procedures.push({
+          ...step,
+          _tag: step._tag === "CreateRule" ? "DropRule" : "CreateRule",
+        });
+        break;
       case "CreateTrigger":
       case "DropTrigger":
         procedures.push({
@@ -533,6 +551,7 @@ export const planDownMigration = (
       case "AlterNamespace":
       case "ReplaceView":
       case "ReplaceTrigger":
+      case "ReplaceRule":
         procedures.push(swap(step));
         break;
       case "AlterTable":

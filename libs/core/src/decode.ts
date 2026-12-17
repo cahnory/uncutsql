@@ -267,6 +267,16 @@ const eventTrigger = (value: unknown, path: string): Check =>
     yield* semanticValue(item.definition, `${path}.definition`);
   });
 
+const rule = (value: unknown, path: string): Check =>
+  Result.gen(function* () {
+    const item = yield* record(value, path);
+    yield* fields(item, ["identity", "name", "target", "definition"], path);
+    yield* identity(item.identity, `${path}.identity`);
+    yield* text(item.name, `${path}.name`);
+    yield* identity(item.target, `${path}.target`);
+    yield* properties(item.definition, `${path}.definition`);
+  });
+
 const databaseEnum = (value: unknown, path: string): Check =>
   Result.gen(function* () {
     const item = yield* record(value, path);
@@ -322,6 +332,7 @@ const database = (value: unknown): Result.Result<DatabaseSchema, SchemaModelErro
         "externals",
         "extensions",
         "eventTriggers",
+        "rules",
         "enums",
         "types",
         "domains",
@@ -346,6 +357,9 @@ const database = (value: unknown): Result.Result<DatabaseSchema, SchemaModelErro
     }
     if (Object.hasOwn(database, "eventTriggers")) {
       yield* array(database.eventTriggers, "$database.eventTriggers", eventTrigger);
+    }
+    if (Object.hasOwn(database, "rules")) {
+      yield* array(database.rules, "$database.rules", rule);
     }
     if (Object.hasOwn(database, "externals")) {
       yield* externals(database.externals, "$database.externals");
