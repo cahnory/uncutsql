@@ -1,5 +1,15 @@
 # @uncutsql/query
 
+## 0.2.0
+
+### Minor Changes
+
+- 98c4690: A node's `from` takes a node: derived sources. An aggregate of aggregates, a correlated source (`..` reads the row around it) and a source of a source are read in one statement on SQLite and PostgreSQL. A derived row keeps the keys and relations of its table that it copies unchanged (a plain path to a column, renamed or not): a `where` that fixes a copied key gives one row or `null`, `offset` and `after` work, and the `one` and `many` relations stay reachable; any other is unknown on the row. A source's fields are values: a field that gives a set is refused, and so are `lock` and `onMissing` on a source.
+
+  A create takes `from`: one row for each row of a source, in one `INSERT ... SELECT`, at the root and under a `many` relation of one parent row (a link table from a list of tags). `onConflict` takes `set: "nothing"` and needs a source with a key, so the row written does not depend on the database. The params in the `orderBy` of a node are now part of `ParamsOf`.
+
+- 945f898: `SelectOf`, `WhereOf`, `ValuesOf` and `SetOf` type a fragment written apart from its definition (`const fields = { ... } as const satisfies SelectOf<typeof db, "users">`): columns, relations, paths, the kinds of operands, nodes and the columns a write takes are checked where the fragment is written, and the definition that uses it checks it again completely. `SourceValuesOf` types the `values` of a create with `from`. A source is checked against its table; the paths of the node that reads it are left to the definition. `TableName<typeof db>` gives the tables. See "Fragments" in the grammar.
+
 ## 0.1.2
 
 ### Patch Changes
