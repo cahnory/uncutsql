@@ -74,6 +74,7 @@ import { applicationOrder, reachedTables } from "./alter-order.ts";
 import { columnsHolding, typedTablesOf } from "./alter-types.ts";
 import { skippedAction } from "./alterations.ts";
 import { builtinAggregateNames } from "./builtin-functions.ts";
+import { mergeSides } from "./column-uses.ts";
 import { foreignKeyReferences } from "./constraints.ts";
 import { carriedWrite } from "./cte-sources.ts";
 import { structureCosts, tableLock } from "./data-flow-costs.ts";
@@ -92,7 +93,6 @@ import {
   callsDeclared,
   callsVolatileDeclared,
   mergeAssignments,
-  mergeSides,
   qualified,
   resolveDataStatement,
 } from "./data-resolution.ts";

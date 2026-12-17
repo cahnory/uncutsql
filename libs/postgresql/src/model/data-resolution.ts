@@ -23,7 +23,7 @@ import type {
 } from "../codecs/data-statements.ts";
 import type { Indirection } from "../codecs/data-statements.ts";
 import type { Expression } from "../codecs/expression/types.ts";
-import type { Merge, MergeAction, MergeWhen } from "../codecs/merge.ts";
+import type { Merge, MergeAction } from "../codecs/merge.ts";
 import { resultCount } from "../codecs/query/result-count.ts";
 import { isCteWrite } from "../codecs/query/types.ts";
 import type { WithClause } from "../codecs/query/types.ts";
@@ -37,8 +37,8 @@ import {
   truncatedTables,
 } from "./alterations.ts";
 import type { Refusal, Structure } from "./alterations.ts";
-import { queryColumns, unresolvedNames } from "./column-uses.ts";
-import type { MergeSides, ReturningReads } from "./column-uses.ts";
+import { mergeSides, queryColumns, unresolvedNames } from "./column-uses.ts";
+import type { MergeSides, NameReads, ReturningReads } from "./column-uses.ts";
 import { mapReferences } from "./derived-tables.ts";
 import { defaultNamespace, relationIdentity } from "./identity.ts";
 import { termColumn } from "./indexes.ts";
@@ -75,10 +75,6 @@ const mergeOperations: Partial<Record<MergeAction["_tag"], ViewOperation>> = {
   MergeInsert: "insert",
   MergeUpdate: "update",
 };
-
-/** Which side of a `MERGE` the condition and action of a `WHEN` clause see. */
-export const mergeSides = ({ kind }: MergeWhen): MergeSides =>
-  kind === "matched" ? "both" : kind === "notMatched" ? "source" : "target";
 
 /** The `SET` lists of the `UPDATE` actions of a `MERGE`, as one. */
 export const mergeAssignments = ({ whens }: Merge): readonly SetClause[] =>
@@ -258,13 +254,15 @@ export const callsVolatileDeclared = (node: unknown, structure: Structure): bool
  * Every name of a data statement that does not resolve in the structure at the statement, and what
  * the statement reads and writes: "every table" for both when a name does not resolve. Not
  * modeled: writes by triggers and by foreign-key actions, inheritance and partitions.
- * `onRead` is told each relation of a `FROM`, for the uses of externals.
+ * `onRead` is told each relation of a `FROM`, for the uses of externals. `routine` is the routine
+ * whose `BEGIN ATOMIC` body holds the statement: its arguments are the outermost scope level.
  */
 export const resolveDataStatement = (
   state: Structure,
   temporaries: Temporaries,
   statement: DataStatement,
   onRead?: (identity: TableIdentity) => void,
+  routine?: NameReads["arguments"],
 ): DataResolution => {
   const refusals: DataRefusal[] = [];
   // The partition trees of the structure and of the temporary tables (ADR 0056 Decision 5.10).
@@ -361,6 +359,8 @@ export const resolveDataStatement = (
       },
       columns,
       {
+        // The statement's own nodes see the arguments; a view it follows does not.
+        ...(outer && routine !== undefined ? { arguments: routine } : {}),
         entries,
         ...(from === undefined ? {} : { from }),
         ...(lazyFrom ? { lazyFrom: true as const } : {}),
@@ -877,6 +877,7 @@ export const resolveDataStatement = (
           : {}),
       },
       onRead,
+      routine,
     );
     refusals.push(...inner.refusals);
     opaque ||= inner.opaque;

@@ -2,7 +2,7 @@ import { Effect } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
 import type { Constraint, DatabaseView, SchemaValue, TableIdentity } from "@uncutsql/core";
-import { compareCodePoints, isRecord } from "@uncutsql/core/utils";
+import { compareCodePoints, isRecord, taggedNodes } from "@uncutsql/core/utils";
 
 import type { AlterView } from "../codecs/alter-view.ts";
 import type { StorageParameter } from "../codecs/create-table/types.ts";
@@ -93,9 +93,33 @@ export const resolveQuery = <Node>(query: Node, ctes?: ReadonlySet<string>): Nod
     ctes,
   ) as Node;
 
+/** The statements that write a relation, which a `BEGIN ATOMIC` body may hold. */
+export const writingTags = ["Delete", "Insert", "Merge", "Update"] as const;
+
 /**
- * The relations a resolved query reads in FROM, at any depth, each once in order of appearance.
- * CTE names are not relations.
+ * `node` with the target of every data statement in it qualified, at any depth: the statements of
+ * a `BEGIN ATOMIC` body and their data-modifying CTEs. The FROM items are {@link resolveQuery}'s.
+ */
+export const resolveWrites = <Node>(node: Node): Node => {
+  if (Array.isArray(node)) {
+    return node.map(resolveWrites) as Node;
+  }
+  if (!isRecord(node)) {
+    return node;
+  }
+  const written = (writingTags as readonly unknown[]).includes(node["_tag"]);
+  const children = Object.fromEntries(
+    Object.entries(node).map(([key, value]) => [key, resolveWrites(value)]),
+  );
+  return (
+    written && node["schema"] === undefined ? { ...children, schema: defaultNamespace } : children
+  ) as Node;
+};
+
+/**
+ * The relations a resolved query reads in FROM, at any depth, and those a data statement of a
+ * `BEGIN ATOMIC` body writes (the target is qualified), each once, the read ones in order of
+ * appearance. CTE names are not relations.
  */
 export const queryRelations = (
   query: unknown,
@@ -108,6 +132,12 @@ export const queryRelations = (
     }
     return reference;
   });
+  for (const tag of writingTags) {
+    for (const written of taggedNodes(query, tag)) {
+      const relation = { name: String(written["name"]), schema: String(written["schema"]) };
+      found.set(JSON.stringify(relation), relation);
+    }
+  }
   return [...found.values()];
 };
 

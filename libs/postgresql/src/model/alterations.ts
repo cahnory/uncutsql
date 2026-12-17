@@ -2463,6 +2463,20 @@ export const renameColumn = (
   return carry(state, { column: { from, to }, relation: key });
 };
 
+/**
+ * Why a change of a column is refused for the routines whose `MERGE` action writes it, a limit of
+ * the model and not a PostgreSQL refusal: PostgreSQL records no dependency there, so the routine
+ * would keep a body that writes a column that is gone or has another type.
+ */
+const mergeLimit = (name: string, routines: readonly string[], change: string) =>
+  routines.length === 0
+    ? undefined
+    : refusal(
+        "NotModelledYet",
+        `function ${routines[0]} writes column ${name} in a MERGE action of its BEGIN ATOMIC body, which PostgreSQL does not record as a dependency: ${change} would keep a body that writes ${change === "dropping it" ? "a dropped column" : "a column of another type"}`,
+        { column: name },
+      );
+
 /** What a change of the column `name` of `table` reaches: dependents `CASCADE` drops. */
 const columnDependents = (state: Structure, key: string, table: DatabaseTable, name: string) => {
   const change: RelationChange = { column: { from: name, to: name }, relation: key };
@@ -2484,6 +2498,11 @@ const columnDependents = (state: Structure, key: string, table: DatabaseTable, n
             constraint.kind === "Generated" && uses(properties(constraint)["expression"]),
         ),
     ),
+    /** The routines only a `MERGE` action of whose body writes the column: PostgreSQL has no dependency. */
+    merging: [...state.functions]
+      .map(([, fn]) => [fn, rewriteRelation(sqlBody(fn), change, read)] as const)
+      .filter(([, { mergeWritten, used }]) => mergeWritten && !used)
+      .map(([fn]) => label(fn.identity)),
     read,
     triggers: [...state.triggers].filter(([, item]) => {
       const definition = triggerCondition(item);
@@ -2605,6 +2624,10 @@ export const dropColumn = (
   const reading = [...found.functions.values()][0];
   if (reading !== undefined) {
     return depends(`function ${reading}`);
+  }
+  const merging = mergeLimit(name, found.merging, "dropping it");
+  if (merging !== undefined) {
+    return merging;
   }
   const owned: string[] = [];
   for (const [sequenceKey, sequence] of state.sequences) {
@@ -3087,6 +3110,14 @@ const alteredColumn = (
         return refusal("DependentObject", `${dependent} depends on column ${name}`, {
           column: name,
         });
+      }
+      const merging = mergeLimit(
+        name,
+        columnDependents(state, tableKey(table.identity), table, name).merging,
+        "changing its type",
+      );
+      if (merging !== undefined) {
+        return merging;
       }
       // Without COLLATE the column takes the collation of its new type, and PostgreSQL gives it the
       // storage and compression of its new type; the statistics target and the options stay.

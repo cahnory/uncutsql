@@ -4,6 +4,7 @@
 import { tableKey } from "@uncutsql/core";
 import { isRecord } from "@uncutsql/core/utils";
 
+import { resultCount } from "../codecs/query/result-count.ts";
 import { isCteWrite } from "../codecs/query/types.ts";
 import type { CommonTableExpression, LockingClause, WithClause } from "../codecs/query/types.ts";
 import {
@@ -47,6 +48,11 @@ export interface RelationChange {
 }
 
 export interface Rewritten<T> {
+  /**
+   * Whether a `MERGE` action of the node writes the changed column, which PostgreSQL does not
+   * record as a dependency: it is no `used`.
+   */
+  readonly mergeWritten: boolean;
   /** The node with the change applied, and the same object where nothing changes. */
   readonly node: T;
   /** Why the change cannot be written into the node. */
@@ -142,6 +148,12 @@ export const queryColumns = (
 /** What `unresolvedNames` also tells about the names it resolves. */
 export interface NameReads {
   /**
+   * The arguments of the routine whose body holds the node: an outermost scope level, after every
+   * relation of the node, so a column wins over an argument of the same name. A name reaches an
+   * argument bare or qualified by `name`, the routine's.
+   */
+  readonly arguments?: { readonly columns: readonly string[]; readonly name: string };
+  /**
    * The relations of the first scope level, for a node that is not a query (the parts of a data
    * statement): the written table, and `excluded` of an upsert.
    */
@@ -170,6 +182,38 @@ export interface NameReads {
   /** The `WITH` of a data statement, whose CTEs the node sees. It is not itself checked. */
   readonly with?: WithClause;
 }
+
+/** Which side of a `MERGE` the condition and action of a `WHEN` clause see. */
+export const mergeSides = ({ kind }: { readonly kind: string }): MergeSides =>
+  kind === "matched" ? "both" : kind === "notMatched" ? "source" : "target";
+
+/**
+ * `top`, the level of a `MERGE`, as one side of it sees it: the target (`leading`) or the source;
+ * the items of the other side are hidden, and `concealed` names them.
+ */
+const mergeLevel = (
+  top: Level,
+  leading: readonly Entry[],
+  sides: "source" | "target",
+): { readonly concealed: readonly Entry[]; readonly level: Level } => {
+  const sees = (entry: Entry) => leading.includes(entry) === (sides === "target");
+  const concealed = [...new Set([...top.items, ...top.named])].filter((entry) => !sees(entry));
+  return {
+    concealed,
+    level: {
+      ...top,
+      hidden: [...top.hidden, ...concealed],
+      items: top.items.filter(sees),
+      named: top.named.filter(sees),
+    },
+  };
+};
+
+/** The arguments of a routine as the columns of a relation that stands outside its statements. */
+const argumentEntry = ({ columns, name }: NonNullable<NameReads["arguments"]>): Entry => ({
+  columns,
+  name,
+});
 
 /** `ON`, `WHEN MATCHED` and `RETURNING` see both; each `NOT MATCHED` kind sees one side. */
 export type MergeSides = "both" | "source" | "target";
@@ -429,7 +473,9 @@ export const unresolvedNames = (
   };
 
   const leading = reads.entries ?? [];
-  const root = withCtes(reads.with ?? {}, emptyScope, columnsOf);
+  const outermost =
+    reads.arguments === undefined ? [] : [plainLevel([argumentEntry(reads.arguments)])];
+  const root = withCtes(reads.with ?? {}, { ...emptyScope, levels: outermost }, columnsOf);
   const names =
     reads.lazyFrom === true
       ? { columnsOf, ...(reads.isView === undefined ? {} : { isView: reads.isView }) }
@@ -455,20 +501,15 @@ export const unresolvedNames = (
       });
     }
     if (reads.merge !== "both") {
-      const sees = (entry: Entry) => leading.includes(entry) === (reads.merge === "target");
-      concealed = [...new Set([...top.items, ...top.named])].filter((entry) => !sees(entry));
-      visible = {
-        ...top,
-        hidden: [...top.hidden, ...concealed],
-        items: top.items.filter(sees),
-        named: top.named.filter(sees),
-      };
+      const sided = mergeLevel(top, leading, reads.merge);
+      concealed = sided.concealed;
+      visible = sided.level;
     }
   }
-  walk(query, { ctes: root.ctes, levels: [visible] });
+  walk(query, { ctes: root.ctes, levels: [visible, ...root.levels] });
   if (reads.returning !== undefined) {
     const level = withReturnedRows(top, reads.returning, add);
-    walk(reads.returning.outputs, { ctes: root.ctes, levels: [level] });
+    walk(reads.returning.outputs, { ctes: root.ctes, levels: [level, ...root.levels] });
   }
   return [...found.values()];
 };
@@ -499,6 +540,7 @@ export const rewriteRelation = <T>(
 ): Rewritten<T> => {
   const { column, relation, table } = change;
   let used = false;
+  let mergeWritten = false;
   let unsupported: string | undefined;
   const reaches = (origins: readonly Origin[]) =>
     origins.some((origin) => origin.entry.relation === relation);
@@ -584,6 +626,28 @@ export const rewriteRelation = <T>(
     );
   };
 
+  /**
+   * The result columns of a `SELECT` or of a `RETURNING`, rewritten: a `*` that reaches the column
+   * is written out, and a column that is renamed keeps its output name as a label.
+   */
+  const resultColumns = (columns: readonly Record_[], scope: Scope): readonly unknown[] => {
+    const next = columns.flatMap((entry): readonly unknown[] => {
+      if (entry["_tag"] === "AllColumns") {
+        return allColumns(entry, scope);
+      }
+      const written = walk(entry, scope) as Record_;
+      const before = namingColumn(entry["expression"]);
+      return entry["_tag"] === "ExpressionColumn" &&
+        entry["label"] === undefined &&
+        before !== namingColumn(written["expression"])
+        ? [{ ...written, label: before }]
+        : [written];
+    });
+    return next.length !== columns.length || next.some((entry, at) => entry !== columns[at])
+      ? next
+      : columns;
+  };
+
   /** A join that merges the column, or a NATURAL join over the table, cannot be rewritten. */
   const checkJoins = (level: Level) => {
     if (column === undefined) {
@@ -615,6 +679,11 @@ export const rewriteRelation = <T>(
     switch (value["_tag"]) {
       case "ColumnReference":
         return columnReference(value, scope);
+      case "Delete":
+      case "Insert":
+      case "Merge":
+      case "Update":
+        return writtenStatement(value, scope);
       case "WholeRowReference": {
         // A rename of the table changes the name; a column's change leaves the row reference as is.
         const hit = starItems(value, scope)
@@ -654,25 +723,9 @@ export const rewriteRelation = <T>(
               namesOutput(term as Record_, outputs) ? term : walk(term, inner),
             );
           }
-          if (key !== "columns") {
-            return walk(item, inner);
-          }
-          const columns = item as readonly Record_[];
-          const next = columns.flatMap((entry): readonly unknown[] => {
-            if (entry["_tag"] === "AllColumns") {
-              return allColumns(entry, inner);
-            }
-            const written = walk(entry, inner) as Record_;
-            const before = namingColumn(entry["expression"]);
-            return entry["_tag"] === "ExpressionColumn" &&
-              entry["label"] === undefined &&
-              before !== namingColumn(written["expression"])
-              ? [{ ...written, label: before }]
-              : [written];
-          });
-          return next.length !== columns.length || next.some((entry, at) => entry !== columns[at])
-            ? next
-            : columns;
+          return key === "columns"
+            ? resultColumns(item as readonly Record_[], inner)
+            : walk(item, inner);
         });
       }
       case "TableBody": {
@@ -722,9 +775,197 @@ export const rewriteRelation = <T>(
     return mapChildren(value, plain);
   };
 
+  /**
+   * An `INSERT`, `UPDATE`, `DELETE` or `MERGE` of a `BEGIN ATOMIC` body: its target, the columns it
+   * writes (insert list, `SET` targets, `ON CONFLICT` and `MERGE` actions) and its names follow the
+   * change as a query's do. The target is a relation of the first scope level, with `excluded` of an
+   * upsert; `RETURNING` also sees the old and new rows.
+   */
+  const writtenStatement = (statement: Record_, scope: Scope): unknown => {
+    const name = statement["name"] as string;
+    const schema = statement["schema"] as string | undefined;
+    const alias = statement["alias"] as string | undefined;
+    const key = schema === undefined ? undefined : tableKey({ name, schema });
+    const targeted = key !== undefined && key === relation;
+    const own: Entry = {
+      columns: schema === undefined ? undefined : columnsOf(schema, name),
+      name: alias ?? name,
+      ...(key === undefined ? {} : { relation: key }),
+      ...(alias === undefined && schema !== undefined ? { schema } : {}),
+    };
+    const excluded: Entry = {
+      columns: own.columns,
+      name: "excluded",
+      ...(key ? { relation: key } : {}),
+    };
+    const clause = statement as WithClause;
+    const outside = withCtes(clause, scope, columnsOf);
+    const seenBy = cteScopes(clause, scope, columnsOf);
+    const merging = statement["_tag"] === "Merge";
+    const resolver: Resolver = {
+      columnsOf,
+      ...(merging ? { separateNames: true as const } : {}),
+      visit,
+    };
+    const item = merging ? statement["source"] : (statement["from"] ?? statement["using"]);
+    const { level: top, node: from } = fromLevel(item, outside, resolver, [own]);
+    const within = (level: Level): Scope => ({
+      ctes: outside.ctes,
+      levels: [level, ...scope.levels],
+    });
+    const own_ = within(top);
+    /**
+     * A column the statement writes, renamed where it is the changed one, and a dependency of the
+     * body. PostgreSQL records the columns of an `INSERT` list and of a `SET` list, not those a
+     * `MERGE` action writes (`mergeWritten`): a dropped one stays in its stored body, which the
+     * model cannot hold, so the callers refuse that change.
+     */
+    const target = <A extends { readonly column: string }>(written: A): A => {
+      if (targeted && column !== undefined && written.column === column.from) {
+        if (merging) {
+          mergeWritten = true;
+        } else {
+          used = true;
+        }
+        return { ...written, column: column.to };
+      }
+      return written;
+    };
+    /** The written targets, with the subscripts and fields they hold. */
+    const targets = (list: readonly Record_[], at: Scope) =>
+      list.map((written) => {
+        const moved = target(written as { readonly column: string }) as Record_;
+        return written["path"] === undefined
+          ? moved
+          : { ...moved, path: walk(written["path"], at) };
+      });
+    const assignments = (list: readonly Record_[], at: Scope) =>
+      list.map((clause_) =>
+        Array.isArray(clause_["targets"])
+          ? {
+              ...clause_,
+              targets: targets(clause_["targets"] as Record_[], at),
+              ...(clause_["query"] === undefined ? {} : { query: walk(clause_["query"], at) }),
+              ...(clause_["values"] === undefined ? {} : { values: walk(clause_["values"], at) }),
+            }
+          : {
+              ...targets([clause_], at)[0],
+              value: walk(clause_["value"], at),
+            },
+      );
+    const whenOf = (when: Record_): Record_ => {
+      const sided = mergeSides(when as { kind: string });
+      const at = sided === "both" ? own_ : within(mergeLevel(top, [own], sided).level);
+      const action = when["action"] as Record_;
+      return {
+        ...when,
+        ...(when["condition"] === undefined ? {} : { condition: walk(when["condition"], at) }),
+        action:
+          action["_tag"] === "MergeUpdate"
+            ? { ...action, assignments: assignments(action["assignments"] as Record_[], at) }
+            : action["_tag"] === "MergeInsert"
+              ? {
+                  ...action,
+                  ...(action["columns"] === undefined
+                    ? {}
+                    : { columns: targets(action["columns"] as Record_[], at) }),
+                  ...(action["values"] === undefined ? {} : { values: walk(action["values"], at) }),
+                }
+              : action,
+      };
+    };
+    const conflict = (onConflict: Record_): Record_ => {
+      const update = onConflict["update"] as Record_ | undefined;
+      // `DO UPDATE` reads `excluded`, which PostgreSQL builds with every column of the table.
+      used ||= update !== undefined && targeted && column !== undefined;
+      const upsert = within(fromLevel(undefined, outside, resolver, [own, excluded]).level);
+      return {
+        ...onConflict,
+        ...(onConflict["target"] === undefined
+          ? {}
+          : { target: walk(onConflict["target"], within(plainLevel([own]))) }),
+        ...(update === undefined
+          ? {}
+          : {
+              update: {
+                ...update,
+                assignments: assignments(update["assignments"] as Record_[], upsert),
+                ...(update["where"] === undefined ? {} : { where: walk(update["where"], upsert) }),
+              },
+            }),
+      };
+    };
+    const returning = (written: Record_): Record_ => {
+      const level = withReturnedRows(
+        top,
+        {
+          ...(written["newAlias"] === undefined ? {} : { newAlias: written["newAlias"] as string }),
+          ...(written["oldAlias"] === undefined ? {} : { oldAlias: written["oldAlias"] as string }),
+          outputs: written["outputs"],
+          row: own,
+        },
+        () => undefined,
+      );
+      return {
+        ...written,
+        outputs: resultColumns(written["outputs"] as Record_[], within(level)),
+      };
+    };
+    // An `INSERT` without a column list writes the first columns, as many as it gives values.
+    if (
+      statement["_tag"] === "Insert" &&
+      statement["columns"] === undefined &&
+      statement["defaultValues"] !== true &&
+      targeted &&
+      column !== undefined
+    ) {
+      const values = statement["values"] as readonly (readonly unknown[])[] | undefined;
+      const count =
+        values?.[0]?.length ??
+        (statement["query"] ? resultCount(statement["query"] as never) : undefined);
+      used ||=
+        count === undefined ||
+        (own.columns?.slice(0, count) ?? [column.from]).includes(column.from);
+    }
+    return mapChildren(statement, (part, field) => {
+      switch (field) {
+        case "name":
+          return targeted && table !== undefined ? table : part;
+        case "schema":
+          return targeted && change.schema !== undefined ? change.schema : part;
+        case "with":
+          return mapChildren(part, (cte) => walk(cte, seenBy(cte as CommonTableExpression)));
+        case "from":
+        case "using":
+        case "source":
+          return from;
+        case "columns":
+          return targets(part as Record_[], outside);
+        case "assignments":
+          return assignments(part as Record_[], own_);
+        case "onConflict":
+          return conflict(part as Record_);
+        case "returning":
+          return returning(part as Record_);
+        case "whens":
+          return (part as Record_[]).map(whenOf);
+        case "query":
+        case "values":
+          return walk(part, outside);
+        default:
+          return walk(part, own_);
+      }
+    });
+  };
+
   const result = walk(node, {
     ctes: new Map(),
     levels: entries.length ? [plainLevel(entries)] : [],
   }) as T;
-  return { node: result, used, ...(unsupported === undefined ? {} : { unsupported }) };
+  return {
+    mergeWritten,
+    node: result,
+    used,
+    ...(unsupported === undefined ? {} : { unsupported }),
+  };
 };

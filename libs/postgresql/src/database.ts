@@ -428,7 +428,7 @@ import {
   withDetachedCheck,
 } from "./model/partitions.ts";
 import type { Sibling } from "./model/partitions.ts";
-import { cteQuery } from "./model/query-nodes.ts";
+import { cteQuery, writeOutputs } from "./model/query-nodes.ts";
 import { analyseQuery, createTableInsert, selectIntoTable } from "./model/query-result-types.ts";
 import {
   multirangeIdentity,
@@ -515,12 +515,14 @@ import {
   queryRelations,
   replaceViewRefusal,
   resolveQuery,
+  resolveWrites,
   storedView,
   viewDefaultStatements,
   viewModel,
   viewOptionKeys,
   viewOptionsOf,
   viewSyntax,
+  writingTags,
 } from "./model/views.ts";
 import type { ViewColumn } from "./model/views.ts";
 
@@ -1287,38 +1289,30 @@ const columnChangeTags: ReadonlySet<string> = new Set<ColumnChangeAction["_tag"]
 /** The table of parameters a `RETURN` body is typed against; no statement can name it. */
 const parametersIdentity: TableIdentity = { name: "parameters", schema: "pg_function_body" };
 
+/** A statement that writes a relation: the data statements of a `BEGIN ATOMIC` body. */
+const isWriting = (item: AtomicStatement): item is Delete | Insert | Merge | Update =>
+  (writingTags as readonly string[]).includes(item._tag);
+
 /**
  * Why a statement of a `BEGIN ATOMIC` body is refused where the function is created, or
  * `undefined` when it is modelled. PostgreSQL 18.7 refuses a statement that parse analysis turns
  * into a utility command with 0A000 `%s is not yet supported in unquoted SQL function body`, and
- * `SELECT … INTO` with 42601; the data statements are not modelled in a body yet.
+ * `SELECT … INTO` with 42601.
  */
 const atomicRefusal = (
   item: AtomicStatement,
 ): { readonly code: string; readonly message: string } | undefined => {
   switch (item._tag) {
     case "ReturnStatement":
-      return undefined;
-    case "QueryStatement":
-      if (selectIntoTable(item) !== undefined) {
-        return { code: "IncompatibleChange", message: "SELECT ... INTO is not allowed here" };
-      }
-      return (["Delete", "Insert", "Merge", "Update"] as const).some(
-        (tag) => taggedNodes(item, tag).length > 0,
-      )
-        ? {
-            code: NotModelledYet,
-            message: "a data-modifying WITH in a BEGIN ATOMIC body is not supported yet",
-          }
-        : undefined;
     case "Delete":
     case "Insert":
     case "Merge":
     case "Update":
-      return {
-        code: NotModelledYet,
-        message: `${commandTag(item)} in a BEGIN ATOMIC body is not supported yet`,
-      };
+      return undefined;
+    case "QueryStatement":
+      return selectIntoTable(item) === undefined
+        ? undefined
+        : { code: "IncompatibleChange", message: "SELECT ... INTO is not allowed here" };
     default:
       return {
         code: "IncompatibleChange",
@@ -2694,11 +2688,16 @@ const replayWalk = (
                   ),
                 };
               }
-              return item._tag === "QueryStatement"
-                ? {
-                    ...item,
-                    query: resolveQuery(calls(identity, "function body", bodyPlace, item.query)),
-                  }
+              if (item._tag === "QueryStatement") {
+                return {
+                  ...item,
+                  query: resolveWrites(
+                    resolveQuery(calls(identity, "function body", bodyPlace, item.query)),
+                  ),
+                };
+              }
+              return isWriting(item)
+                ? resolveWrites(resolveQuery(calls(identity, "function body", bodyPlace, item)))
                 : item;
             }),
           };
@@ -2783,8 +2782,23 @@ const replayWalk = (
             );
           }
         };
+        /** `$n` must name an input argument. */
+        const checkParameters = (node: unknown) => {
+          for (const index of new Set(
+            taggedNodes(node, "ParameterReference").map((item) => item["index"] as number),
+          )) {
+            if (index < 1 || index > positional.length) {
+              report(
+                identity,
+                "IncompatibleChange",
+                `${noun} ${label}: there is no parameter $${index}`,
+              );
+            }
+          }
+        };
         /** The relations and `$n` that a node of the body reads must exist. */
         const reads = (node: unknown) => {
+          checkParameters(node);
           for (const relation of queryRelations(node)) {
             uses.relation(relation);
             const key = tableKey(relation);
@@ -2797,17 +2811,6 @@ const replayWalk = (
                 identity,
                 "UndeclaredTable",
                 `${noun} ${label}: relation ${JSON.stringify(`${relation.schema}.${relation.name}`)} in ${bodyPlace} does not exist`,
-              );
-            }
-          }
-          for (const index of new Set(
-            taggedNodes(node, "ParameterReference").map((item) => item["index"] as number),
-          )) {
-            if (index < 1 || index > positional.length) {
-              report(
-                identity,
-                "IncompatibleChange",
-                `${noun} ${label}: there is no parameter $${index}`,
               );
             }
           }
@@ -2893,20 +2896,73 @@ const replayWalk = (
             name: statement.name,
           };
           let last: readonly { readonly type: unknown }[] | undefined;
+          // The names of a data statement resolve through the replay's own resolution, with the
+          // arguments as its outermost scope level.
+          const argumentScope = {
+            columns: inputs.map((argument) => argument["name"] as string),
+            name: statement.name,
+          };
+          const resolveWritten = (item: Delete | Insert | Merge | QueryStatement | Update) => {
+            checkParameters(item);
+            relate(item);
+            const { refusals } = resolveDataStatement(
+              structure,
+              temporaries,
+              item,
+              (relation) => uses.relation(relation),
+              argumentScope,
+            );
+            for (const { identity: at, refusal, verb } of refusals) {
+              report(
+                at,
+                refusal.code,
+                `${noun} ${label}: ${verb}: ${refusal.reason}`,
+                refusal.column,
+                refusal.object,
+              );
+            }
+          };
           for (const item of atomic.statements) {
             if (item._tag === "ReturnStatement") {
               const type = returnColumn(item.expression);
               last = type === undefined ? undefined : [{ type }];
+            } else if (isWriting(item)) {
+              resolveWritten(item);
+              // `RETURNING` is typed as the query that reads it: the write's output.
+              last =
+                item.returning === undefined
+                  ? undefined
+                  : typed(
+                      analysed(
+                        {
+                          ...writeOutputs(item),
+                          ...(item.with === undefined
+                            ? {}
+                            : {
+                                with: item.with,
+                                ...(item.recursive === true ? { recursive: true as const } : {}),
+                              }),
+                        },
+                        undefined,
+                        positional,
+                        outer,
+                      ),
+                    );
             } else if (item._tag === "QueryStatement") {
+              const writes = writingTags.some((tag) => taggedNodes(item, tag).length > 0);
               const core = isRecord(item.query.body) ? item.query.body : undefined;
-              if (core?.["_tag"] === "SelectCore" && core["from"] === undefined) {
-                undeclared(
-                  Object.entries(core)
-                    .filter(([key]) => key !== "_tag")
-                    .map(([, value]) => value),
-                );
+              if (writes) {
+                resolveWritten(item);
+              } else {
+                if (core?.["_tag"] === "SelectCore" && core["from"] === undefined) {
+                  undeclared(
+                    Object.entries(core)
+                      .filter(([key]) => key !== "_tag")
+                      .map(([, value]) => value),
+                  );
+                }
+                reads(item.query);
               }
-              reads(item.query);
               last = typed(analysed(item.query, undefined, positional, outer));
             }
           }
@@ -2923,7 +2979,10 @@ const replayWalk = (
             );
           if (!procedure && name !== "void") {
             const finalStatement = atomic.statements.at(-1);
-            if (finalStatement === undefined) {
+            if (
+              finalStatement === undefined ||
+              (isWriting(finalStatement) && finalStatement.returning === undefined)
+            ) {
               mismatch(
                 "Function's final statement must be SELECT or INSERT/UPDATE/DELETE/MERGE RETURNING.",
               );
