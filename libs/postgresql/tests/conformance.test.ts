@@ -585,6 +585,25 @@ const declareExternalType = {
   rejected: ["DECLARE EXTERNAL TYPE t AS ENUM ()", "CREATE TYPE s.t AS ENUM ()"],
 };
 
+/** The fixture of `ALTER FUNCTION`, `ALTER PROCEDURE` and `ALTER ROUTINE`, one codec under three words. */
+const alterRoutine = (word: string) => ({
+  accepted: [
+    `ALTER ${word} f(INTEGER) SECURITY DEFINER RESTRICT`,
+    `ALTER ${word} s.f(IN a TEXT, OUT b INTEGER) SET work_mem TO DEFAULT RESET ALL`,
+    `ALTER ${word} f RENAME TO g`,
+    `ALTER ${word} f(INTEGER) OWNER TO CURRENT_USER`,
+    `ALTER ${word} f() SET SCHEMA s`,
+    `ALTER ${word} f NO DEPENDS ON EXTENSION e`,
+  ],
+  rejected: [
+    "CREATE FUNCTION f()",
+    `ALTER ${word} f`,
+    `ALTER ${word} f SECURITY DEFINER EXTERNAL SECURITY INVOKER`,
+    `ALTER ${word} IF EXISTS f SECURITY DEFINER`,
+    `ALTER ${word} f RENAME TO g RESTRICT`,
+  ],
+});
+
 const postgresqlCorpus: RuleCorpus = {
   alterCollation,
   alterDomain,
@@ -1155,6 +1174,7 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.ALTER_COLLATION.codec": alterCollation,
   "statements.ALTER_DOMAIN.codec": alterDomain,
   "statements.ALTER_EXTENSION.codec": alterExtension,
+  "statements.ALTER_FUNCTION.codec": alterRoutine("FUNCTION"),
   "statements.ALTER_INDEX.codec": {
     accepted: [
       "ALTER INDEX i RENAME TO j",
@@ -1169,6 +1189,8 @@ const postgresqlCorpus: RuleCorpus = {
       "ALTER INDEX i ATTACH PARTITION j, SET TABLESPACE t",
     ],
   },
+  "statements.ALTER_PROCEDURE.codec": alterRoutine("PROCEDURE"),
+  "statements.ALTER_ROUTINE.codec": alterRoutine("ROUTINE"),
   "statements.ALTER_SCHEMA.codec": alterSchema,
   "statements.ALTER_SEQUENCE.codec": {
     accepted: ["ALTER SEQUENCE s OWNED BY t.c", "ALTER SEQUENCE a.s OWNED BY a.t.c"],

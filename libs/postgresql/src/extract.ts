@@ -810,6 +810,12 @@ const assignment = (
       // Never in an extracted schema.
       case "AlterTableMoveAll":
       case "AlterIndexMoveAll":
+      // Written by no model yet: `fromDatabaseSchema` states the end state (PGO-06-7 adds its own).
+      case "AlterFunction":
+      case "AlterFunctionDependsOn":
+      case "AlterFunctionOwner":
+      case "AlterFunctionRename":
+      case "AlterFunctionSetSchema":
       // Session statements and temporary tables are never in an extracted schema.
       case "Begin":
       case "Commit":

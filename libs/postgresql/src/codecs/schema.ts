@@ -5,6 +5,7 @@ import type { Codec, Cursor, Read, SourceNode } from "@uncutsql/codec";
 
 import { word } from "../lexer/identifier.ts";
 import { trivia } from "../lexer/trivia.ts";
+import type { AlterFunctionStatement } from "./alter-function.ts";
 import type { AlterIndexStatement } from "./alter-index.ts";
 import type { AlterSchema } from "./alter-schema.ts";
 import type { AlterSequence } from "./alter-sequence.ts";
@@ -89,6 +90,7 @@ export type Statement =
   | AlterCollation
   | AlterDomain
   | AlterExtensionUpdate
+  | AlterFunctionStatement
   | AlterIndexStatement
   | AlterSchema
   | AlterSequence
@@ -155,8 +157,14 @@ export interface PostgresqlStatementMembers {
   readonly ALTER_DOMAIN: StatementMember<AlterDomain>;
   /** Under `ALTER_EXTENSION`, the key of the statements read after `ALTER EXTENSION`. */
   readonly ALTER_EXTENSION: StatementMember<AlterExtensionUpdate>;
+  /** Under `ALTER_FUNCTION`, the key of the statements read after `ALTER FUNCTION`. */
+  readonly ALTER_FUNCTION: StatementMember<AlterFunctionStatement>;
   /** Under `ALTER_INDEX`, the key of the statements read after `ALTER INDEX`. */
   readonly ALTER_INDEX: StatementMember<AlterIndexStatement>;
+  /** Under `ALTER_PROCEDURE`, the key of the statements read after `ALTER PROCEDURE`. */
+  readonly ALTER_PROCEDURE: StatementMember<AlterFunctionStatement>;
+  /** Under `ALTER_ROUTINE`, the key of the statements read after `ALTER ROUTINE`. */
+  readonly ALTER_ROUTINE: StatementMember<AlterFunctionStatement>;
   /** Under `ALTER_SCHEMA`, the key of the statements read after `ALTER SCHEMA`. */
   readonly ALTER_SCHEMA: StatementMember<AlterSchema>;
   /** Under `ALTER_SEQUENCE`, the key of the statements read after `ALTER SEQUENCE`. */
@@ -354,11 +362,27 @@ export const preparableRule = (codecs: {
   });
 };
 
+/** `ALTER FUNCTION`, `ALTER PROCEDURE` and `ALTER ROUTINE` are one codec under three keys. */
+const alterFunctionMember = (
+  codec: Codec<AlterFunctionStatement>,
+): StatementMember<AlterFunctionStatement> => ({
+  codec,
+  modifiers: [],
+  tags: {
+    AlterFunction: true,
+    AlterFunctionDependsOn: true,
+    AlterFunctionOwner: true,
+    AlterFunctionRename: true,
+    AlterFunctionSetSchema: true,
+  },
+});
+
 /** Builds the statement kinds of the subset. Keys are tried in record order. */
 export const postgresqlStatementMembers = (codecs: {
   readonly alterCollation: Codec<AlterCollation>;
   readonly alterDomain: Codec<AlterDomain>;
   readonly alterExtension: Codec<AlterExtensionUpdate>;
+  readonly alterFunction: Codec<AlterFunctionStatement>;
   readonly alterIndex: Codec<AlterIndexStatement>;
   readonly alterSchema: Codec<AlterSchema>;
   readonly alterSequence: Codec<AlterSequence>;
@@ -440,6 +464,7 @@ export const postgresqlStatementMembers = (codecs: {
     modifiers: [],
     tags: { AlterExtensionUpdate: true },
   },
+  ALTER_FUNCTION: alterFunctionMember(codecs.alterFunction),
   ALTER_INDEX: {
     codec: codecs.alterIndex,
     modifiers: [],
@@ -451,6 +476,8 @@ export const postgresqlStatementMembers = (codecs: {
       AlterIndexRename: true,
     },
   },
+  ALTER_PROCEDURE: alterFunctionMember(codecs.alterFunction),
+  ALTER_ROUTINE: alterFunctionMember(codecs.alterFunction),
   ALTER_SCHEMA: {
     codec: codecs.alterSchema,
     modifiers: [],

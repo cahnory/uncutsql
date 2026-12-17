@@ -21,6 +21,7 @@ import type {
   AlterCollation,
   AlterDomain,
   AlterExtensionUpdate,
+  AlterFunctionStatement,
   AlterIndexStatement,
   AlterSchema,
   AlterSequence,
@@ -140,6 +141,7 @@ assertType<Equal<CreateView["query"], Query>>();
 assertType<
   Equal<
     Statement,
+    | AlterFunctionStatement
     | AlterIndexStatement
     | AlterSchema
     | AlterSequence

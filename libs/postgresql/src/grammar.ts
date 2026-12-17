@@ -1,6 +1,7 @@
 import { lazy, taggedUnion } from "@uncutsql/codec";
 import type { Codec } from "@uncutsql/codec";
 
+import { alterFunctionRule } from "./codecs/alter-function.ts";
 import { alterIndexRule } from "./codecs/alter-index.ts";
 import { alterSchemaRule } from "./codecs/alter-schema.ts";
 import type { AlterSchema } from "./codecs/alter-schema.ts";
@@ -518,6 +519,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     usingExpression: withoutSubqueries(expression, "USING expressions"),
   });
   const alterTableMoveAll = alterTableMoveAllRule(names);
+  const alterFunction = alterFunctionRule({ names, typeName: type });
   const alterIndex = alterIndexRule(names);
   const alterSequence = alterSequenceRule(names, type);
   const createExtension = createExtensionRule(names);
@@ -533,6 +535,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       alterCollation,
       alterDomain,
       alterExtension,
+      alterFunction,
       alterIndex,
       alterSchema,
       alterSequence,

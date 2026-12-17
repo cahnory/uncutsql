@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **60.6%**. Of 1856 forms, 1122 are covered, 8 partial and 726 missing; 2229 of 3989 probes parse.
+Coverage: **62.3%**. Of 1856 forms, 1154 are covered, 8 partial and 694 missing; 2310 of 3989 probes parse.
 
-Modelled: **59.3%**. Of 3989 probes, 2172 are modelled, 0 refused by design, 3 not modelled yet, 54 blocked by setup and 0 defects; 1760 do not parse.
+Modelled: **60.9%**. Of 3989 probes, 2245 are modelled, 0 refused by design, 3 not modelled yet, 62 blocked by setup and 0 defects; 1679 do not parse.
 
 Rejection probes: the dialect refuses 284 of 284.
 
@@ -38,9 +38,9 @@ Model defects: none.
 | [Domains](#domains) | 100.0% | 20 | 20 | 0 | 0 | 41 / 41 | 95.0% | 37 / 41 | 0 | 0 | 4 | 0 |
 | [CREATE FUNCTION](#create-function) | 100.0% | 27 | 27 | 0 | 0 | 53 / 53 | 96.3% | 51 / 53 | 0 | 0 | 2 | 0 |
 | [CREATE PROCEDURE](#create-procedure) | 100.0% | 10 | 10 | 0 | 0 | 24 / 24 | 90.0% | 23 / 24 | 0 | 0 | 1 | 0 |
-| [ALTER FUNCTION](#alter-function) | 0.8% | 18 | 0 | 1 | 17 | 1 / 47 | 0.8% | 1 / 47 | 0 | 0 | 0 | 0 |
-| [ALTER PROCEDURE](#alter-procedure) | 0.0% | 11 | 0 | 0 | 11 | 0 / 24 | 0.0% | 0 / 24 | 0 | 0 | 0 | 0 |
-| [ALTER ROUTINE](#alter-routine) | 0.0% | 6 | 0 | 0 | 6 | 0 / 29 | 0.0% | 0 / 29 | 0 | 0 | 0 | 0 |
+| [ALTER FUNCTION](#alter-function) | 95.2% | 18 | 17 | 1 | 0 | 41 / 47 | 89.7% | 37 / 47 | 0 | 0 | 4 | 0 |
+| [ALTER PROCEDURE](#alter-procedure) | 90.9% | 11 | 10 | 0 | 1 | 18 / 24 | 81.8% | 16 / 24 | 0 | 0 | 2 | 0 |
+| [ALTER ROUTINE](#alter-routine) | 83.3% | 6 | 5 | 0 | 1 | 23 / 29 | 66.7% | 21 / 29 | 0 | 0 | 2 | 0 |
 | [CREATE AGGREGATE](#create-aggregate) | 0.0% | 21 | 0 | 0 | 21 | 0 / 33 | 0.0% | 0 / 33 | 0 | 0 | 0 | 0 |
 | [ALTER AGGREGATE](#alter-aggregate) | 0.0% | 4 | 0 | 0 | 4 | 0 / 14 | 0.0% | 0 / 14 | 0 | 0 | 0 | 0 |
 | [OPERATOR](#operator) | 0.0% | 12 | 0 | 0 | 12 | 0 / 31 | 0.0% | 0 / 31 | 0 | 0 | 0 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 100.0% | 19 | 19 | 0 | 0 | 42 / 42 | 100.0% | 42 / 42 | 0 | 0 | 0 | 0 |
 | [SQL/JSON](#sqljson) | 100.0% | 37 | 37 | 0 | 0 | 139 / 139 | 100.0% | 139 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 100.0% | 122 | 122 | 0 | 0 | 160 / 160 | 100.0% | 160 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 60.6% | 1856 | 1122 | 8 | 726 | 2229 / 3989 | 59.3% | 2172 / 3989 | 0 | 3 | 54 | 0 |
+| **All** | 62.3% | 1856 | 1154 | 8 | 694 | 2310 / 3989 | 60.9% | 2245 / 3989 | 0 | 3 | 62 | 0 |
 
 ## CREATE TABLE
 
@@ -805,67 +805,27 @@ Model defects: none.
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [ALTER FUNCTION name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ]](https://www.postgresql.org/docs/18/sql-alterfunction.html) | missing | 0 / 6 | not modelled | 0 / 6 |
-| [ALTER FUNCTION … { CALLED ON NULL INPUT \| RETURNS NULL ON NULL INPUT \| STRICT }](https://www.postgresql.org/docs/18/sql-alterfunction.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [ALTER FUNCTION … { IMMUTABLE \| STABLE \| VOLATILE }](https://www.postgresql.org/docs/18/sql-alterfunction.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER FUNCTION … [ NOT ] LEAKPROOF](https://www.postgresql.org/docs/18/sql-alterfunction.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER FUNCTION … [ EXTERNAL ] SECURITY { INVOKER \| DEFINER }](https://www.postgresql.org/docs/18/sql-alterfunction.html) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [ALTER FUNCTION … PARALLEL { UNSAFE \| RESTRICTED \| SAFE }](https://www.postgresql.org/docs/18/sql-alterfunction.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [ALTER FUNCTION … COST execution_cost](https://www.postgresql.org/docs/18/sql-alterfunction.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER FUNCTION … ROWS result_rows](https://www.postgresql.org/docs/18/sql-alterfunction.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER FUNCTION … SUPPORT support_function](https://www.postgresql.org/docs/18/sql-alterfunction.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER FUNCTION … SET configuration_parameter { TO \| = } { value \| DEFAULT }](https://www.postgresql.org/docs/18/sql-alterfunction.html) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [ALTER FUNCTION … SET configuration_parameter FROM CURRENT](https://www.postgresql.org/docs/18/sql-alterfunction.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER FUNCTION … RESET { configuration_parameter \| ALL }](https://www.postgresql.org/docs/18/sql-alterfunction.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER FUNCTION … action [ ... ] [ RESTRICT ]](https://www.postgresql.org/docs/18/sql-alterfunction.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER FUNCTION … RENAME TO](https://www.postgresql.org/docs/18/sql-alterfunction.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER FUNCTION … OWNER TO { new_owner \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER }](https://www.postgresql.org/docs/18/sql-alterfunction.html) | missing | 0 / 4 | not modelled | 0 / 4 |
-| [ALTER FUNCTION … SET SCHEMA](https://www.postgresql.org/docs/18/sql-alterfunction.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER FUNCTION … [ NO ] DEPENDS ON EXTENSION](https://www.postgresql.org/docs/18/sql-alterfunction.html) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [ALTER FUNCTION name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ]](https://www.postgresql.org/docs/18/sql-alterfunction.html) | covered | 6 / 6 | modelled | 6 / 6 |
+| [ALTER FUNCTION … { CALLED ON NULL INPUT \| RETURNS NULL ON NULL INPUT \| STRICT }](https://www.postgresql.org/docs/18/sql-alterfunction.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ALTER FUNCTION … { IMMUTABLE \| STABLE \| VOLATILE }](https://www.postgresql.org/docs/18/sql-alterfunction.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER FUNCTION … [ NOT ] LEAKPROOF](https://www.postgresql.org/docs/18/sql-alterfunction.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER FUNCTION … [ EXTERNAL ] SECURITY { INVOKER \| DEFINER }](https://www.postgresql.org/docs/18/sql-alterfunction.html) | covered | 4 / 4 | modelled | 4 / 4 |
+| [ALTER FUNCTION … PARALLEL { UNSAFE \| RESTRICTED \| SAFE }](https://www.postgresql.org/docs/18/sql-alterfunction.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ALTER FUNCTION … COST execution_cost](https://www.postgresql.org/docs/18/sql-alterfunction.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER FUNCTION … ROWS result_rows](https://www.postgresql.org/docs/18/sql-alterfunction.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER FUNCTION … SUPPORT support_function](https://www.postgresql.org/docs/18/sql-alterfunction.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER FUNCTION … SET configuration_parameter { TO \| = } { value \| DEFAULT }](https://www.postgresql.org/docs/18/sql-alterfunction.html) | covered | 4 / 4 | modelled | 4 / 4 |
+| [ALTER FUNCTION … SET configuration_parameter FROM CURRENT](https://www.postgresql.org/docs/18/sql-alterfunction.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER FUNCTION … RESET { configuration_parameter \| ALL }](https://www.postgresql.org/docs/18/sql-alterfunction.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER FUNCTION … action [ ... ] [ RESTRICT ]](https://www.postgresql.org/docs/18/sql-alterfunction.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER FUNCTION … RENAME TO](https://www.postgresql.org/docs/18/sql-alterfunction.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER FUNCTION … OWNER TO { new_owner \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER }](https://www.postgresql.org/docs/18/sql-alterfunction.html) | covered | 4 / 4 | not modelled | 0 / 4 |
+| [ALTER FUNCTION … SET SCHEMA](https://www.postgresql.org/docs/18/sql-alterfunction.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER FUNCTION … [ NO ] DEPENDS ON EXTENSION](https://www.postgresql.org/docs/18/sql-alterfunction.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [DROP FUNCTION](https://www.postgresql.org/docs/18/sql-dropfunction.html) | partial | 1 / 7 | partial | 1 / 7 |
 
 <details><summary>Probes not parsed yet</summary>
 
-- ALTER FUNCTION name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ]: `ALTER FUNCTION obj_fn IMMUTABLE`
-- ALTER FUNCTION name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ]: `ALTER FUNCTION obj_fn(int) IMMUTABLE`
-- ALTER FUNCTION name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ]: `ALTER FUNCTION obj_fn(a int) IMMUTABLE`
-- ALTER FUNCTION name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ]: `ALTER FUNCTION obj_fn(IN a int) IMMUTABLE`
-- ALTER FUNCTION name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ]: `ALTER FUNCTION public.obj_fn(IN int) IMMUTABLE`
-- ALTER FUNCTION name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ]: `ALTER FUNCTION obj_f0() IMMUTABLE`
-- ALTER FUNCTION … { CALLED ON NULL INPUT \| RETURNS NULL ON NULL INPUT \| STRICT }: `ALTER FUNCTION obj_fn(int) CALLED ON NULL INPUT`
-- ALTER FUNCTION … { CALLED ON NULL INPUT \| RETURNS NULL ON NULL INPUT \| STRICT }: `ALTER FUNCTION obj_fn(int) RETURNS NULL ON NULL INPUT`
-- ALTER FUNCTION … { CALLED ON NULL INPUT \| RETURNS NULL ON NULL INPUT \| STRICT }: `ALTER FUNCTION obj_fn(int) STRICT`
-- ALTER FUNCTION … { IMMUTABLE \| STABLE \| VOLATILE }: `ALTER FUNCTION obj_fn(int) STABLE`
-- ALTER FUNCTION … { IMMUTABLE \| STABLE \| VOLATILE }: `ALTER FUNCTION obj_fn(int) VOLATILE`
-- ALTER FUNCTION … [ NOT ] LEAKPROOF: `ALTER FUNCTION obj_fn(int) LEAKPROOF`
-- ALTER FUNCTION … [ NOT ] LEAKPROOF: `ALTER FUNCTION obj_fn(int) NOT LEAKPROOF`
-- ALTER FUNCTION … [ EXTERNAL ] SECURITY { INVOKER \| DEFINER }: `ALTER FUNCTION obj_fn(int) SECURITY INVOKER`
-- ALTER FUNCTION … [ EXTERNAL ] SECURITY { INVOKER \| DEFINER }: `ALTER FUNCTION obj_fn(int) SECURITY DEFINER`
-- ALTER FUNCTION … [ EXTERNAL ] SECURITY { INVOKER \| DEFINER }: `ALTER FUNCTION obj_fn(int) EXTERNAL SECURITY INVOKER`
-- ALTER FUNCTION … [ EXTERNAL ] SECURITY { INVOKER \| DEFINER }: `ALTER FUNCTION obj_fn(int) EXTERNAL SECURITY DEFINER`
-- ALTER FUNCTION … PARALLEL { UNSAFE \| RESTRICTED \| SAFE }: `ALTER FUNCTION obj_fn(int) PARALLEL UNSAFE`
-- ALTER FUNCTION … PARALLEL { UNSAFE \| RESTRICTED \| SAFE }: `ALTER FUNCTION obj_fn(int) PARALLEL RESTRICTED`
-- ALTER FUNCTION … PARALLEL { UNSAFE \| RESTRICTED \| SAFE }: `ALTER FUNCTION obj_fn(int) PARALLEL SAFE`
-- ALTER FUNCTION … COST execution_cost: `ALTER FUNCTION obj_fn(int) COST 5`
-- ALTER FUNCTION … ROWS result_rows: `ALTER FUNCTION obj_srf() ROWS 5`
-- ALTER FUNCTION … SUPPORT support_function: `ALTER FUNCTION obj_like(text, text) SUPPORT textlike_support`
-- ALTER FUNCTION … SET configuration_parameter { TO \| = } { value \| DEFAULT }: `ALTER FUNCTION obj_fn(int) SET work_mem TO '4MB'`
-- ALTER FUNCTION … SET configuration_parameter { TO \| = } { value \| DEFAULT }: `ALTER FUNCTION obj_fn(int) SET work_mem = '4MB'`
-- ALTER FUNCTION … SET configuration_parameter { TO \| = } { value \| DEFAULT }: `ALTER FUNCTION obj_fn(int) SET work_mem TO DEFAULT`
-- ALTER FUNCTION … SET configuration_parameter { TO \| = } { value \| DEFAULT }: `ALTER FUNCTION obj_fn(int) SET work_mem = DEFAULT`
-- ALTER FUNCTION … SET configuration_parameter FROM CURRENT: `ALTER FUNCTION obj_fn(int) SET work_mem FROM CURRENT`
-- ALTER FUNCTION … RESET { configuration_parameter \| ALL }: `ALTER FUNCTION obj_fn(int) RESET work_mem`
-- ALTER FUNCTION … RESET { configuration_parameter \| ALL }: `ALTER FUNCTION obj_fn(int) RESET ALL`
-- ALTER FUNCTION … action [ ... ] [ RESTRICT ]: `ALTER FUNCTION obj_fn(int) IMMUTABLE STRICT COST 2`
-- ALTER FUNCTION … action [ ... ] [ RESTRICT ]: `ALTER FUNCTION obj_fn(int) IMMUTABLE RESTRICT`
-- ALTER FUNCTION … RENAME TO: `ALTER FUNCTION obj_fn(int) RENAME TO obj_fn2`
-- ALTER FUNCTION … OWNER TO { new_owner \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER }: `ALTER FUNCTION obj_fn(int) OWNER TO cov_obj_owner`
-- ALTER FUNCTION … OWNER TO { new_owner \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER }: `ALTER FUNCTION obj_fn(int) OWNER TO CURRENT_ROLE`
-- ALTER FUNCTION … OWNER TO { new_owner \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER }: `ALTER FUNCTION obj_fn(int) OWNER TO CURRENT_USER`
-- ALTER FUNCTION … OWNER TO { new_owner \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER }: `ALTER FUNCTION obj_fn(int) OWNER TO SESSION_USER`
-- ALTER FUNCTION … SET SCHEMA: `ALTER FUNCTION obj_fn(int) SET SCHEMA obj_s`
-- ALTER FUNCTION … [ NO ] DEPENDS ON EXTENSION: `ALTER FUNCTION obj_fn(int) DEPENDS ON EXTENSION fuzzystrmatch`
-- ALTER FUNCTION … [ NO ] DEPENDS ON EXTENSION: `ALTER FUNCTION obj_fn(int) NO DEPENDS ON EXTENSION fuzzystrmatch`
 - DROP FUNCTION: `DROP FUNCTION obj_fn`
 - DROP FUNCTION: `DROP FUNCTION obj_fn(int)`
 - DROP FUNCTION: `DROP FUNCTION obj_fn(IN a int)`
@@ -875,42 +835,33 @@ Model defects: none.
 
 </details>
 
+<details><summary>Probes blocked by setup</summary>
+
+- ALTER FUNCTION … OWNER TO { new_owner \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER }: `ALTER FUNCTION obj_fn(int) OWNER TO cov_obj_owner` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
+- ALTER FUNCTION … OWNER TO { new_owner \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER }: `ALTER FUNCTION obj_fn(int) OWNER TO CURRENT_ROLE` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
+- ALTER FUNCTION … OWNER TO { new_owner \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER }: `ALTER FUNCTION obj_fn(int) OWNER TO CURRENT_USER` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
+- ALTER FUNCTION … OWNER TO { new_owner \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER }: `ALTER FUNCTION obj_fn(int) OWNER TO SESSION_USER` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
+
+</details>
+
 ## ALTER PROCEDURE
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [ALTER PROCEDURE name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ]](https://www.postgresql.org/docs/18/sql-alterprocedure.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [ALTER PROCEDURE … [ EXTERNAL ] SECURITY { INVOKER \| DEFINER }](https://www.postgresql.org/docs/18/sql-alterprocedure.html) | missing | 0 / 3 | not modelled | 0 / 3 |
-| [ALTER PROCEDURE … SET configuration_parameter { TO \| = } { value \| DEFAULT }](https://www.postgresql.org/docs/18/sql-alterprocedure.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER PROCEDURE … SET configuration_parameter FROM CURRENT](https://www.postgresql.org/docs/18/sql-alterprocedure.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER PROCEDURE … RESET { configuration_parameter \| ALL }](https://www.postgresql.org/docs/18/sql-alterprocedure.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER PROCEDURE … action [ ... ] [ RESTRICT ]](https://www.postgresql.org/docs/18/sql-alterprocedure.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER PROCEDURE … RENAME TO](https://www.postgresql.org/docs/18/sql-alterprocedure.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER PROCEDURE … OWNER TO](https://www.postgresql.org/docs/18/sql-alterprocedure.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER PROCEDURE … SET SCHEMA](https://www.postgresql.org/docs/18/sql-alterprocedure.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER PROCEDURE … [ NO ] DEPENDS ON EXTENSION](https://www.postgresql.org/docs/18/sql-alterprocedure.html) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [ALTER PROCEDURE name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ]](https://www.postgresql.org/docs/18/sql-alterprocedure.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ALTER PROCEDURE … [ EXTERNAL ] SECURITY { INVOKER \| DEFINER }](https://www.postgresql.org/docs/18/sql-alterprocedure.html) | covered | 3 / 3 | modelled | 3 / 3 |
+| [ALTER PROCEDURE … SET configuration_parameter { TO \| = } { value \| DEFAULT }](https://www.postgresql.org/docs/18/sql-alterprocedure.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER PROCEDURE … SET configuration_parameter FROM CURRENT](https://www.postgresql.org/docs/18/sql-alterprocedure.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER PROCEDURE … RESET { configuration_parameter \| ALL }](https://www.postgresql.org/docs/18/sql-alterprocedure.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER PROCEDURE … action [ ... ] [ RESTRICT ]](https://www.postgresql.org/docs/18/sql-alterprocedure.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER PROCEDURE … RENAME TO](https://www.postgresql.org/docs/18/sql-alterprocedure.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER PROCEDURE … OWNER TO](https://www.postgresql.org/docs/18/sql-alterprocedure.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [ALTER PROCEDURE … SET SCHEMA](https://www.postgresql.org/docs/18/sql-alterprocedure.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER PROCEDURE … [ NO ] DEPENDS ON EXTENSION](https://www.postgresql.org/docs/18/sql-alterprocedure.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [DROP PROCEDURE](https://www.postgresql.org/docs/18/sql-dropprocedure.html) | missing | 0 / 6 | not modelled | 0 / 6 |
 
 <details><summary>Probes not parsed yet</summary>
 
-- ALTER PROCEDURE name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ]: `ALTER PROCEDURE obj_pr SECURITY DEFINER`
-- ALTER PROCEDURE name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ]: `ALTER PROCEDURE obj_pr(int) SECURITY DEFINER`
-- ALTER PROCEDURE name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ]: `ALTER PROCEDURE obj_pr(IN a int) SECURITY DEFINER`
-- ALTER PROCEDURE … [ EXTERNAL ] SECURITY { INVOKER \| DEFINER }: `ALTER PROCEDURE obj_pr(int) SECURITY INVOKER`
-- ALTER PROCEDURE … [ EXTERNAL ] SECURITY { INVOKER \| DEFINER }: `ALTER PROCEDURE obj_pr(int) EXTERNAL SECURITY INVOKER`
-- ALTER PROCEDURE … [ EXTERNAL ] SECURITY { INVOKER \| DEFINER }: `ALTER PROCEDURE obj_pr(int) EXTERNAL SECURITY DEFINER`
-- ALTER PROCEDURE … SET configuration_parameter { TO \| = } { value \| DEFAULT }: `ALTER PROCEDURE obj_pr(int) SET work_mem TO '4MB'`
-- ALTER PROCEDURE … SET configuration_parameter { TO \| = } { value \| DEFAULT }: `ALTER PROCEDURE obj_pr(int) SET work_mem = DEFAULT`
-- ALTER PROCEDURE … SET configuration_parameter FROM CURRENT: `ALTER PROCEDURE obj_pr(int) SET work_mem FROM CURRENT`
-- ALTER PROCEDURE … RESET { configuration_parameter \| ALL }: `ALTER PROCEDURE obj_pr(int) RESET work_mem`
-- ALTER PROCEDURE … RESET { configuration_parameter \| ALL }: `ALTER PROCEDURE obj_pr(int) RESET ALL`
-- ALTER PROCEDURE … action [ ... ] [ RESTRICT ]: `ALTER PROCEDURE obj_pr(int) SECURITY DEFINER RESET ALL RESTRICT`
-- ALTER PROCEDURE … RENAME TO: `ALTER PROCEDURE obj_pr(int) RENAME TO obj_pr2`
-- ALTER PROCEDURE … OWNER TO: `ALTER PROCEDURE obj_pr(int) OWNER TO cov_obj_owner`
-- ALTER PROCEDURE … OWNER TO: `ALTER PROCEDURE obj_pr(int) OWNER TO CURRENT_USER`
-- ALTER PROCEDURE … SET SCHEMA: `ALTER PROCEDURE obj_pr(int) SET SCHEMA obj_s`
-- ALTER PROCEDURE … [ NO ] DEPENDS ON EXTENSION: `ALTER PROCEDURE obj_pr(int) DEPENDS ON EXTENSION fuzzystrmatch`
-- ALTER PROCEDURE … [ NO ] DEPENDS ON EXTENSION: `ALTER PROCEDURE obj_pr(int) NO DEPENDS ON EXTENSION fuzzystrmatch`
 - DROP PROCEDURE: `DROP PROCEDURE obj_pr`
 - DROP PROCEDURE: `DROP PROCEDURE obj_pr(int)`
 - DROP PROCEDURE: `DROP PROCEDURE IF EXISTS obj_pr(IN a int)`
@@ -920,48 +871,39 @@ Model defects: none.
 
 </details>
 
+<details><summary>Probes blocked by setup</summary>
+
+- ALTER PROCEDURE … OWNER TO: `ALTER PROCEDURE obj_pr(int) OWNER TO cov_obj_owner` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
+- ALTER PROCEDURE … OWNER TO: `ALTER PROCEDURE obj_pr(int) OWNER TO CURRENT_USER` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
+
+</details>
+
 ## ALTER ROUTINE
 
 | Form | Status | Parsed | Model | Modelled |
 | ---- | ------ | ------ | ----- | -------- |
-| [ALTER ROUTINE name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ] action](https://www.postgresql.org/docs/18/sql-alterroutine.html) | missing | 0 / 16 | not modelled | 0 / 16 |
-| [ALTER ROUTINE … RENAME TO](https://www.postgresql.org/docs/18/sql-alterroutine.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER ROUTINE … OWNER TO](https://www.postgresql.org/docs/18/sql-alterroutine.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [ALTER ROUTINE … SET SCHEMA](https://www.postgresql.org/docs/18/sql-alterroutine.html) | missing | 0 / 1 | not modelled | 0 / 1 |
-| [ALTER ROUTINE … [ NO ] DEPENDS ON EXTENSION](https://www.postgresql.org/docs/18/sql-alterroutine.html) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [ALTER ROUTINE name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ] action](https://www.postgresql.org/docs/18/sql-alterroutine.html) | covered | 16 / 16 | modelled | 16 / 16 |
+| [ALTER ROUTINE … RENAME TO](https://www.postgresql.org/docs/18/sql-alterroutine.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [ALTER ROUTINE … OWNER TO](https://www.postgresql.org/docs/18/sql-alterroutine.html) | covered | 2 / 2 | not modelled | 0 / 2 |
+| [ALTER ROUTINE … SET SCHEMA](https://www.postgresql.org/docs/18/sql-alterroutine.html) | covered | 1 / 1 | modelled | 1 / 1 |
+| [ALTER ROUTINE … [ NO ] DEPENDS ON EXTENSION](https://www.postgresql.org/docs/18/sql-alterroutine.html) | covered | 2 / 2 | modelled | 2 / 2 |
 | [DROP ROUTINE](https://www.postgresql.org/docs/18/sql-droproutine.html) | missing | 0 / 6 | not modelled | 0 / 6 |
 
 <details><summary>Probes not parsed yet</summary>
 
-- ALTER ROUTINE name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ] action: `ALTER ROUTINE obj_fn IMMUTABLE`
-- ALTER ROUTINE name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ] action: `ALTER ROUTINE obj_fn(int) STABLE`
-- ALTER ROUTINE name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ] action: `ALTER ROUTINE obj_fn(IN a int) VOLATILE`
-- ALTER ROUTINE name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ] action: `ALTER ROUTINE obj_fn(int) LEAKPROOF`
-- ALTER ROUTINE name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ] action: `ALTER ROUTINE obj_fn(int) NOT LEAKPROOF`
-- ALTER ROUTINE name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ] action: `ALTER ROUTINE obj_fn(int) SECURITY DEFINER`
-- ALTER ROUTINE name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ] action: `ALTER ROUTINE obj_fn(int) EXTERNAL SECURITY INVOKER`
-- ALTER ROUTINE name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ] action: `ALTER ROUTINE obj_fn(int) PARALLEL SAFE`
-- ALTER ROUTINE name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ] action: `ALTER ROUTINE obj_fn(int) COST 3`
-- ALTER ROUTINE name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ] action: `ALTER ROUTINE obj_srf() ROWS 3`
-- ALTER ROUTINE name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ] action: `ALTER ROUTINE obj_fn(int) SET work_mem TO '4MB'`
-- ALTER ROUTINE name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ] action: `ALTER ROUTINE obj_fn(int) SET work_mem = DEFAULT`
-- ALTER ROUTINE name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ] action: `ALTER ROUTINE obj_fn(int) SET work_mem FROM CURRENT`
-- ALTER ROUTINE name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ] action: `ALTER ROUTINE obj_fn(int) RESET work_mem`
-- ALTER ROUTINE name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ] action: `ALTER ROUTINE obj_fn(int) RESET ALL`
-- ALTER ROUTINE name [ ( [ [ argmode ] [ argname ] argtype [, ...] ] ) ] action: `ALTER ROUTINE obj_fn(int) IMMUTABLE PARALLEL SAFE RESTRICT`
-- ALTER ROUTINE … RENAME TO: `ALTER ROUTINE obj_fn(int) RENAME TO obj_fn3`
-- ALTER ROUTINE … RENAME TO: `ALTER ROUTINE obj_pr(int) RENAME TO obj_pr3`
-- ALTER ROUTINE … OWNER TO: `ALTER ROUTINE obj_fn(int) OWNER TO cov_obj_owner`
-- ALTER ROUTINE … OWNER TO: `ALTER ROUTINE obj_fn(int) OWNER TO SESSION_USER`
-- ALTER ROUTINE … SET SCHEMA: `ALTER ROUTINE obj_fn(int) SET SCHEMA obj_s`
-- ALTER ROUTINE … [ NO ] DEPENDS ON EXTENSION: `ALTER ROUTINE obj_fn(int) DEPENDS ON EXTENSION fuzzystrmatch`
-- ALTER ROUTINE … [ NO ] DEPENDS ON EXTENSION: `ALTER ROUTINE obj_fn(int) NO DEPENDS ON EXTENSION fuzzystrmatch`
 - DROP ROUTINE: `DROP ROUTINE obj_fn`
 - DROP ROUTINE: `DROP ROUTINE obj_fn(int)`
 - DROP ROUTINE: `DROP ROUTINE IF EXISTS obj_fn(IN a int)`
 - DROP ROUTINE: `DROP ROUTINE obj_fn(int), obj_pr(int)`
 - DROP ROUTINE: `DROP ROUTINE obj_fn(int) CASCADE`
 - DROP ROUTINE: `DROP ROUTINE obj_fn(int) RESTRICT`
+
+</details>
+
+<details><summary>Probes blocked by setup</summary>
+
+- ALTER ROUTINE … OWNER TO: `ALTER ROUTINE obj_fn(int) OWNER TO cov_obj_owner` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
+- ALTER ROUTINE … OWNER TO: `ALTER ROUTINE obj_fn(int) OWNER TO SESSION_USER` — Expected COLLATION, DOMAIN, EXTENSION, FUNCTION, INDEX, PROCEDURE, SCHEMA, SEQUENCE, TABLE, TRIGGER, TYPE or VIEW (other statements are not supported) at 2:8, found "ROLE cov_obj_own"
 
 </details>
 

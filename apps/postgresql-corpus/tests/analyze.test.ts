@@ -40,15 +40,14 @@ test("records parse rejections with their form, category and location", () => {
   const analysis = analyzeEntry(dump!);
   assert.equal(analysis.accepted, false);
   assert.equal(analysis.statements, 10);
-  // The out-of-line `ALTER TABLE … ADD CONSTRAINT` of the fixture is accepted.
-  assert.equal(analysis.rejectedStatements, 5);
+  // The out-of-line `ALTER TABLE … ADD CONSTRAINT` and `ALTER FUNCTION … OWNER TO` of the fixture are accepted.
+  assert.equal(analysis.rejectedStatements, 4);
   assert.deepEqual(
     analysis.rejections.filter((item) => item.stage === "parse").map((item) => item.location),
     [
       "dump/01-header.sql:5:1",
       "dump/01-header.sql:7:1",
       "dump/01-header.sql:8:1",
-      "dump/02-objects.sql:10:1",
       "dump/02-objects.sql:24:1",
     ],
   );
@@ -59,7 +58,7 @@ test("records parse rejections with their form, category and location", () => {
   );
   assert.deepEqual(
     analysis.rejections.filter((item) => item.category === "environment").map((item) => item.form),
-    ["psql meta-command", "SET", "SET", "ALTER FUNCTION … OWNER TO", "psql meta-command"],
+    ["psql meta-command", "SET", "SET", "psql meta-command"],
   );
 });
 

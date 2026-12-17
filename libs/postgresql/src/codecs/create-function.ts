@@ -389,7 +389,7 @@ const functionOnlyOptions: ReadonlySet<string> = new Set([
 const optionGroup = (option: FunctionOption): string | undefined =>
   option._tag === "Set" || option._tag === "SetFromCurrent" ? undefined : option._tag;
 
-const groupLabel: Readonly<Record<string, string>> = {
+export const groupLabel: Readonly<Record<string, string>> = {
   As: "AS",
   AtomicBody: "BEGIN ATOMIC",
   Cost: "COST",
@@ -406,6 +406,45 @@ const groupLabel: Readonly<Record<string, string>> = {
   Window: "WINDOW",
 };
 
+/** The mode word of an argument, when one is written. */
+export const decodeArgumentMode = (
+  state: Reader,
+): Effect.Effect<FunctionArgumentMode | undefined, ParseError> =>
+  Effect.gen(function* () {
+    if ((yield* take(state, words.variadic)) !== undefined) {
+      return "VARIADIC" as const;
+    }
+    if ((yield* take(state, words.inOut)) !== undefined) {
+      return "IN OUT" as const;
+    }
+    if ((yield* take(state, words.inout)) !== undefined) {
+      return "INOUT" as const;
+    }
+    if ((yield* take(state, words.in)) !== undefined) {
+      return "IN" as const;
+    }
+    return (yield* take(state, words.out)) === undefined ? undefined : ("OUT" as const);
+  });
+
+/** The mode and the name of an argument as written, before its type. */
+export const encodeArgumentHead = (
+  names: PostgresNames,
+  value: { readonly mode?: FunctionArgumentMode; readonly name?: string },
+): Effect.Effect<string[], EncodeError> =>
+  Effect.gen(function* () {
+    const parts: string[] = [];
+    if (value.mode !== undefined) {
+      if (!["IN", "IN OUT", "INOUT", "OUT", "VARIADIC"].includes(value.mode)) {
+        return yield* encodeError(`Unknown argument mode ${String(value.mode)}`);
+      }
+      parts.push(value.mode);
+    }
+    if (value.name !== undefined) {
+      parts.push(yield* names.columnId.encode(value.name));
+    }
+    return parts;
+  });
+
 /** The words `true`, `false` and `on`, which PostgreSQL reads as values although they are reserved. */
 const valueWords = ["true", "false", "on"] as const;
 
@@ -421,88 +460,40 @@ export const isCanonicalSettingNumber = (text: string): boolean =>
   settingNumber("", text.replace(/^-/, "")) === text.replace(/^-/, "");
 
 /**
- * Builds `CREATE [OR REPLACE] FUNCTION` and `CREATE [OR REPLACE] PROCEDURE`, which share the
- * argument, option and body readers (ADR 0061 Decision 7.7); the forms outside ADR 0023 Decision 3 are rejected by name. */
-export const createFunctionRule = ({
-  bodyExpression,
-  bodyStatement,
-  defaultExpression,
-  names,
-  typeName,
-}: CreateFunctionRules): Codec<CreateFunction> => {
-  const argumentType = createFunctionType(typeName, names);
-  const resultType = createFunctionType(typeName, names);
-  const setofType = createFunctionType(typeName, names);
+ * `SET name {TO | =} DEFAULT`, read by `ALTER FUNCTION` only: it removes the setting. `CREATE`
+ * refuses it as not supported yet.
+ */
+export interface SetDefaultOption {
+  readonly _tag: "SetDefault";
+  readonly name: string;
+  readonly operator: "=" | "TO";
+}
 
-  /** `type` of a result or a column. */
-  const required = (
-    state: Reader,
-    codec: Codec<ColumnTypeReference | FunctionType>,
-  ): Effect.Effect<ColumnTypeReference | FunctionType, ParseError> =>
-    Effect.gen(function* () {
-      const found = yield* take(state, codec);
-      return found === undefined ? yield* missingType(state) : found.value;
-    });
+/** The options `CREATE` and `ALTER` of a routine read and write alike. */
+export type CommonFunctionOption = Extract<
+  FunctionOption,
+  {
+    readonly _tag:
+      | "Cost"
+      | "Leakproof"
+      | "Parallel"
+      | "Rows"
+      | "Security"
+      | "Set"
+      | "SetFromCurrent"
+      | "Strictness"
+      | "Support"
+      | "Volatility";
+  }
+>;
 
-  const decodeArgument = (state: Reader): Effect.Effect<FunctionArgument, ParseError> =>
-    Effect.gen(function* () {
-      let mode: FunctionArgumentMode | undefined;
-      if ((yield* take(state, words.variadic)) !== undefined) {
-        mode = "VARIADIC";
-      } else if ((yield* take(state, words.inOut)) !== undefined) {
-        mode = "IN OUT";
-      } else if ((yield* take(state, words.inout)) !== undefined) {
-        mode = "INOUT";
-      } else if ((yield* take(state, words.in)) !== undefined) {
-        mode = "IN";
-      } else if ((yield* take(state, words.out)) !== undefined) {
-        mode = "OUT";
-      }
-      const { name, type } = yield* readArgument(state, names, argumentType);
-      let defaultValue: FunctionArgument["default"];
-      const written =
-        (yield* take(state, words.default)) !== undefined
-          ? ("DEFAULT" as const)
-          : (yield* take(state, equals)) !== undefined
-            ? ("=" as const)
-            : undefined;
-      if (written !== undefined) {
-        defaultValue = { expression: yield* need(state, defaultExpression), operator: written };
-      }
-      return {
-        ...(defaultValue === undefined ? {} : { default: defaultValue }),
-        ...(mode === undefined ? {} : { mode }),
-        ...(name === undefined ? {} : { name }),
-        type,
-      };
-    });
-
-  const decodeResult = (state: Reader): Effect.Effect<FunctionResult | undefined, ParseError> =>
-    Effect.gen(function* () {
-      // `RETURNS NULL ON NULL INPUT` is an option, not a result.
-      if (
-        (yield* peek(state, words.returnsNull)) ||
-        (yield* take(state, words.returns)) === undefined
-      ) {
-        return undefined;
-      }
-      if ((yield* take(state, words.table)) !== undefined) {
-        yield* need(state, openParen);
-        const columns: { name: string; type: ParameterType }[] = [];
-        do {
-          const name = yield* need(state, names.columnId);
-          const type = yield* required(state, argumentType);
-          columns.push({ name, type: type as ParameterType });
-        } while ((yield* take(state, comma)) !== undefined);
-        yield* need(state, closeParen);
-        return { columns, kind: "table" as const };
-      }
-      if ((yield* take(state, words.setof)) !== undefined) {
-        return { kind: "setof" as const, type: yield* required(state, setofType) };
-      }
-      return { kind: "type" as const, type: yield* required(state, resultType) };
-    });
-
+/**
+ * The readers and writers of the options that `CREATE FUNCTION`, `CREATE PROCEDURE` and `ALTER
+ * FUNCTION | PROCEDURE | ROUTINE` share (PostgreSQL's `common_func_opt_item`): volatility,
+ * null-input, `[EXTERNAL] SECURITY`, `PARALLEL`, `COST`, `ROWS`, `[NOT] LEAKPROOF`, `SUPPORT` and
+ * `SET`.
+ */
+export const commonOptionCodecs = (names: PostgresNames) => {
   /** `name[.name]…` of a setting, folded unless quoted. */
   const decodeSettingName = (state: Reader): Effect.Effect<string, ParseError> =>
     Effect.gen(function* () {
@@ -550,7 +541,10 @@ export const createFunctionRule = ({
     });
 
   /** `SET name {TO | =} value [, …]` and `SET name FROM CURRENT`, after `SET`. */
-  const decodeSet = (state: Reader): Effect.Effect<FunctionOption, ParseError> =>
+  const decodeSet = (
+    state: Reader,
+    allowDefault: boolean,
+  ): Effect.Effect<FunctionOption | SetDefaultOption, ParseError> =>
     Effect.gen(function* () {
       const name = yield* decodeSettingName(state);
       if ((yield* take(state, words.fromCurrent)) !== undefined) {
@@ -566,6 +560,10 @@ export const createFunctionRule = ({
         return yield* rejectAt(state.cursor, "TO or =");
       }
       if (yield* peek(state, words.default)) {
+        if (allowDefault) {
+          yield* need(state, words.default);
+          return { _tag: "SetDefault" as const, name, operator: written };
+        }
         return yield* rejectAt(state.cursor, notYet(`SET ${name} = DEFAULT`));
       }
       const values: FunctionSettingValue[] = [];
@@ -575,38 +573,12 @@ export const createFunctionRule = ({
       return { _tag: "Set" as const, name, operator: written, values };
     });
 
-  /** `stmt; … END` after `BEGIN ATOMIC`: PostgreSQL's `routine_body_stmt_list`. */
-  const decodeAtomicBody = (state: Reader): Effect.Effect<FunctionOption, ParseError> =>
+  /** One common option, or `undefined` when the next word starts none. */
+  const decode = (
+    state: Reader,
+    allowDefault: boolean,
+  ): Effect.Effect<CommonFunctionOption | SetDefaultOption | undefined, ParseError> =>
     Effect.gen(function* () {
-      const statements: AtomicStatement[] = [];
-      while ((yield* take(state, words.end)) === undefined) {
-        // An empty statement is a bare `;`.
-        if ((yield* take(state, semicolon)) !== undefined) {
-          continue;
-        }
-        statements.push(
-          (yield* take(state, words.return)) === undefined
-            ? yield* need(state, bodyStatement)
-            : { _tag: "ReturnStatement" as const, expression: yield* need(state, bodyExpression) },
-        );
-        yield* need(state, semicolon);
-      }
-      return { _tag: "AtomicBody" as const, statements };
-    });
-
-  const decodeOption = (state: Reader): Effect.Effect<FunctionOption | undefined, ParseError> =>
-    Effect.gen(function* () {
-      if ((yield* take(state, words.atomic)) !== undefined) {
-        return yield* decodeAtomicBody(state);
-      }
-      if ((yield* take(state, words.return)) !== undefined) {
-        return { _tag: "Return" as const, expression: yield* need(state, bodyExpression) };
-      }
-      if ((yield* take(state, words.language)) !== undefined) {
-        const string = yield* take(state, stringValue);
-        const value = string === undefined ? yield* need(state, names.columnLabel) : string.value;
-        return { _tag: "Language" as const, name: value, quoted: string !== undefined };
-      }
       for (const value of ["IMMUTABLE", "STABLE", "VOLATILE"] as const) {
         if ((yield* take(state, words[value.toLowerCase() as "immutable"])) !== undefined) {
           return { _tag: "Volatility" as const, value };
@@ -651,10 +623,7 @@ export const createFunctionRule = ({
         return { _tag: "Rows" as const, value: yield* need(state, numberValue) };
       }
       if ((yield* take(state, words.set)) !== undefined) {
-        return yield* decodeSet(state);
-      }
-      if ((yield* take(state, words.window)) !== undefined) {
-        return { _tag: "Window" as const };
+        return (yield* decodeSet(state, allowDefault)) as CommonFunctionOption | SetDefaultOption;
       }
       if ((yield* take(state, words.leakproof)) !== undefined) {
         return { _tag: "Leakproof" as const, value: true };
@@ -666,6 +635,210 @@ export const createFunctionRule = ({
       if ((yield* take(state, words.support)) !== undefined) {
         const { name, schema } = yield* decodeQualifiedName(names, state);
         return { _tag: "Support" as const, name, ...(schema === undefined ? {} : { schema }) };
+      }
+      return undefined;
+    });
+
+  const encodeSettingName = (name: string): Effect.Effect<string, EncodeError> =>
+    Effect.gen(function* () {
+      const parts: string[] = [];
+      for (const part of name.split(".")) {
+        parts.push(yield* names.columnId.encode(part));
+      }
+      return parts.join(".");
+    });
+
+  /** The text of a common option, or `undefined` for another. */
+  const encode = (
+    option: FunctionOption | SetDefaultOption,
+  ): Effect.Effect<string | undefined, EncodeError> =>
+    Effect.gen(function* () {
+      switch (option._tag) {
+        case "Cost":
+        case "Rows":
+          return /^\d+(?:\.\d*)?$|^\.\d+$/.test(option.value)
+            ? `${option._tag.toUpperCase()} ${option.value}`
+            : yield* encodeError(`Invalid ${option._tag.toUpperCase()} value`);
+        case "Parallel":
+          return ["RESTRICTED", "SAFE", "UNSAFE"].includes(option.value)
+            ? `PARALLEL ${option.value}`
+            : yield* encodeError("Unknown PARALLEL value");
+        case "Security":
+          return ["DEFINER", "INVOKER"].includes(option.value)
+            ? `${option.external === true ? "EXTERNAL " : ""}SECURITY ${option.value}`
+            : yield* encodeError("Unknown SECURITY value");
+        case "Set": {
+          if (!Array.isArray(option.values) || option.values.length === 0) {
+            return yield* encodeError("SET needs at least one value");
+          }
+          if (option.operator !== "TO" && option.operator !== "=") {
+            return yield* encodeError("SET is written with TO or =");
+          }
+          const values: string[] = [];
+          for (const value of option.values) {
+            if (value.kind === "string") {
+              values.push(yield* stringValue.encode(value.value));
+            } else if (value.kind === "number") {
+              values.push(
+                settingNumberPattern.test(value.value)
+                  ? value.value
+                  : yield* encodeError(`Invalid SET value ${value.value}`),
+              );
+            } else {
+              values.push(
+                (valueWords as readonly string[]).includes(value.value)
+                  ? value.value
+                  : yield* names.columnId.encode(value.value),
+              );
+            }
+          }
+          return `SET ${yield* encodeSettingName(option.name)} ${option.operator} ${values.join(", ")}`;
+        }
+        case "SetDefault":
+          return option.operator === "TO" || option.operator === "="
+            ? `SET ${yield* encodeSettingName(option.name)} ${option.operator} DEFAULT`
+            : yield* encodeError("SET is written with TO or =");
+        case "SetFromCurrent":
+          return `SET ${yield* encodeSettingName(option.name)} FROM CURRENT`;
+        case "Leakproof":
+          return option.value === true ? "LEAKPROOF" : "NOT LEAKPROOF";
+        case "Support":
+          return `SUPPORT ${yield* encodeQualifiedName(
+            names,
+            option.schema === undefined
+              ? { name: option.name }
+              : { name: option.name, schema: option.schema },
+          )}`;
+        case "Strictness":
+          return ["CALLED ON NULL INPUT", "RETURNS NULL ON NULL INPUT", "STRICT"].includes(
+            option.value,
+          )
+            ? option.value
+            : yield* encodeError("Unknown null-input option");
+        case "Volatility":
+          return ["IMMUTABLE", "STABLE", "VOLATILE"].includes(option.value)
+            ? option.value
+            : yield* encodeError("Unknown volatility");
+        default:
+          return undefined;
+      }
+    });
+
+  return { decode, decodeSettingName, encode, encodeSettingName };
+};
+
+/**
+ * Builds `CREATE [OR REPLACE] FUNCTION` and `CREATE [OR REPLACE] PROCEDURE`, which share the
+ * argument, option and body readers (ADR 0061 Decision 7.7); the forms outside ADR 0023 Decision 3 are rejected by name. */
+export const createFunctionRule = ({
+  bodyExpression,
+  bodyStatement,
+  defaultExpression,
+  names,
+  typeName,
+}: CreateFunctionRules): Codec<CreateFunction> => {
+  const common = commonOptionCodecs(names);
+  const argumentType = createFunctionType(typeName, names);
+  const resultType = createFunctionType(typeName, names);
+  const setofType = createFunctionType(typeName, names);
+
+  /** `type` of a result or a column. */
+  const required = (
+    state: Reader,
+    codec: Codec<ColumnTypeReference | FunctionType>,
+  ): Effect.Effect<ColumnTypeReference | FunctionType, ParseError> =>
+    Effect.gen(function* () {
+      const found = yield* take(state, codec);
+      return found === undefined ? yield* missingType(state) : found.value;
+    });
+
+  const decodeArgument = (state: Reader): Effect.Effect<FunctionArgument, ParseError> =>
+    Effect.gen(function* () {
+      const mode = yield* decodeArgumentMode(state);
+      const { name, type } = yield* readArgument(state, names, argumentType);
+      let defaultValue: FunctionArgument["default"];
+      const written =
+        (yield* take(state, words.default)) !== undefined
+          ? ("DEFAULT" as const)
+          : (yield* take(state, equals)) !== undefined
+            ? ("=" as const)
+            : undefined;
+      if (written !== undefined) {
+        defaultValue = { expression: yield* need(state, defaultExpression), operator: written };
+      }
+      return {
+        ...(defaultValue === undefined ? {} : { default: defaultValue }),
+        ...(mode === undefined ? {} : { mode }),
+        ...(name === undefined ? {} : { name }),
+        type,
+      };
+    });
+
+  const decodeResult = (state: Reader): Effect.Effect<FunctionResult | undefined, ParseError> =>
+    Effect.gen(function* () {
+      // `RETURNS NULL ON NULL INPUT` is an option, not a result.
+      if (
+        (yield* peek(state, words.returnsNull)) ||
+        (yield* take(state, words.returns)) === undefined
+      ) {
+        return undefined;
+      }
+      if ((yield* take(state, words.table)) !== undefined) {
+        yield* need(state, openParen);
+        const columns: { name: string; type: ParameterType }[] = [];
+        do {
+          const name = yield* need(state, names.columnId);
+          const type = yield* required(state, argumentType);
+          columns.push({ name, type: type as ParameterType });
+        } while ((yield* take(state, comma)) !== undefined);
+        yield* need(state, closeParen);
+        return { columns, kind: "table" as const };
+      }
+      if ((yield* take(state, words.setof)) !== undefined) {
+        return { kind: "setof" as const, type: yield* required(state, setofType) };
+      }
+      return { kind: "type" as const, type: yield* required(state, resultType) };
+    });
+
+  /** `stmt; … END` after `BEGIN ATOMIC`: PostgreSQL's `routine_body_stmt_list`. */
+  const decodeAtomicBody = (state: Reader): Effect.Effect<FunctionOption, ParseError> =>
+    Effect.gen(function* () {
+      const statements: AtomicStatement[] = [];
+      while ((yield* take(state, words.end)) === undefined) {
+        // An empty statement is a bare `;`.
+        if ((yield* take(state, semicolon)) !== undefined) {
+          continue;
+        }
+        statements.push(
+          (yield* take(state, words.return)) === undefined
+            ? yield* need(state, bodyStatement)
+            : { _tag: "ReturnStatement" as const, expression: yield* need(state, bodyExpression) },
+        );
+        yield* need(state, semicolon);
+      }
+      return { _tag: "AtomicBody" as const, statements };
+    });
+
+  const decodeOption = (state: Reader): Effect.Effect<FunctionOption | undefined, ParseError> =>
+    Effect.gen(function* () {
+      if ((yield* take(state, words.atomic)) !== undefined) {
+        return yield* decodeAtomicBody(state);
+      }
+      if ((yield* take(state, words.return)) !== undefined) {
+        return { _tag: "Return" as const, expression: yield* need(state, bodyExpression) };
+      }
+      if ((yield* take(state, words.language)) !== undefined) {
+        const string = yield* take(state, stringValue);
+        const value = string === undefined ? yield* need(state, names.columnLabel) : string.value;
+        return { _tag: "Language" as const, name: value, quoted: string !== undefined };
+      }
+      const shared = yield* common.decode(state, false);
+      if (shared !== undefined) {
+        // `SET x TO DEFAULT` is refused by the reader, which was told not to allow it.
+        return shared as CommonFunctionOption;
+      }
+      if ((yield* take(state, words.window)) !== undefined) {
+        return { _tag: "Window" as const };
       }
       if ((yield* take(state, words.transform)) !== undefined) {
         const types: TypeName[] = [];
@@ -697,16 +870,7 @@ export const createFunctionRule = ({
 
   const encodeArgument = (value: FunctionArgument): Effect.Effect<string, EncodeError> =>
     Effect.gen(function* () {
-      const parts: string[] = [];
-      if (value.mode !== undefined) {
-        if (!["IN", "IN OUT", "INOUT", "OUT", "VARIADIC"].includes(value.mode)) {
-          return yield* encodeError(`Unknown argument mode ${String(value.mode)}`);
-        }
-        parts.push(value.mode);
-      }
-      if (value.name !== undefined) {
-        parts.push(yield* names.columnId.encode(value.name));
-      }
+      const parts = yield* encodeArgumentHead(names, value);
       parts.push(yield* encodeType(value.type, argumentType));
       if (value.default !== undefined) {
         if (value.default.operator !== "DEFAULT" && value.default.operator !== "=") {
@@ -744,15 +908,6 @@ export const createFunctionRule = ({
       }
     });
 
-  const encodeSettingName = (name: string): Effect.Effect<string, EncodeError> =>
-    Effect.gen(function* () {
-      const parts: string[] = [];
-      for (const part of name.split(".")) {
-        parts.push(yield* names.columnId.encode(part));
-      }
-      return parts.join(".");
-    });
-
   const encodeOption = (option: FunctionOption): Effect.Effect<string, EncodeError> =>
     Effect.gen(function* () {
       switch (option._tag) {
@@ -779,63 +934,12 @@ export const createFunctionRule = ({
           parts.push("END");
           return parts.join(" ");
         }
-        case "Cost":
-        case "Rows":
-          return /^\d+(?:\.\d*)?$|^\.\d+$/.test(option.value)
-            ? `${option._tag.toUpperCase()} ${option.value}`
-            : yield* encodeError(`Invalid ${option._tag.toUpperCase()} value`);
         case "Language":
           return `LANGUAGE ${
             option.quoted === true
               ? yield* stringValue.encode(option.name)
               : yield* names.columnLabel.encode(option.name)
           }`;
-        case "Parallel":
-          return ["RESTRICTED", "SAFE", "UNSAFE"].includes(option.value)
-            ? `PARALLEL ${option.value}`
-            : yield* encodeError("Unknown PARALLEL value");
-        case "Security":
-          return ["DEFINER", "INVOKER"].includes(option.value)
-            ? `${option.external === true ? "EXTERNAL " : ""}SECURITY ${option.value}`
-            : yield* encodeError("Unknown SECURITY value");
-        case "Set": {
-          if (!Array.isArray(option.values) || option.values.length === 0) {
-            return yield* encodeError("SET needs at least one value");
-          }
-          if (option.operator !== "TO" && option.operator !== "=") {
-            return yield* encodeError("SET is written with TO or =");
-          }
-          const values: string[] = [];
-          for (const value of option.values) {
-            if (value.kind === "string") {
-              values.push(yield* stringValue.encode(value.value));
-            } else if (value.kind === "number") {
-              values.push(
-                settingNumberPattern.test(value.value)
-                  ? value.value
-                  : yield* encodeError(`Invalid SET value ${value.value}`),
-              );
-            } else {
-              values.push(
-                (valueWords as readonly string[]).includes(value.value)
-                  ? value.value
-                  : yield* names.columnId.encode(value.value),
-              );
-            }
-          }
-          return `SET ${yield* encodeSettingName(option.name)} ${option.operator} ${values.join(", ")}`;
-        }
-        case "SetFromCurrent":
-          return `SET ${yield* encodeSettingName(option.name)} FROM CURRENT`;
-        case "Leakproof":
-          return option.value === true ? "LEAKPROOF" : "NOT LEAKPROOF";
-        case "Support":
-          return `SUPPORT ${yield* encodeQualifiedName(
-            names,
-            option.schema === undefined
-              ? { name: option.name }
-              : { name: option.name, schema: option.schema },
-          )}`;
         case "Transform": {
           if (!Array.isArray(option.types) || option.types.length === 0) {
             return yield* encodeError("TRANSFORM needs at least one type");
@@ -848,18 +952,10 @@ export const createFunctionRule = ({
         }
         case "Window":
           return "WINDOW";
-        case "Strictness":
-          return ["CALLED ON NULL INPUT", "RETURNS NULL ON NULL INPUT", "STRICT"].includes(
-            option.value,
-          )
-            ? option.value
-            : yield* encodeError("Unknown null-input option");
-        case "Volatility":
-          return ["IMMUTABLE", "STABLE", "VOLATILE"].includes(option.value)
-            ? option.value
-            : yield* encodeError("Unknown volatility");
-        default:
-          return yield* encodeError("Unknown function option");
+        default: {
+          const shared = yield* common.encode(option);
+          return shared ?? (yield* encodeError("Unknown function option"));
+        }
       }
     });
 

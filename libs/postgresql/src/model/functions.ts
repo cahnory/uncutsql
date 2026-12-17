@@ -1,7 +1,7 @@
 import { Effect, Result } from "effect";
 
 import { EncodeError } from "@uncutsql/codec";
-import { functionKey, schemaValueEqual } from "@uncutsql/core";
+import { functionKey, functionLabel, schemaValueEqual } from "@uncutsql/core";
 import type { DatabaseFunction, SchemaValue } from "@uncutsql/core";
 import { isRecord } from "@uncutsql/core/utils";
 
@@ -25,7 +25,13 @@ import type { FunctionBody } from "../lexer/strings.ts";
 import { builtinFunctions, builtinInternalNameSet } from "./builtin-catalog.ts";
 import type { ResultColumns } from "./builtin-functions.ts";
 import { fromDataType, isUserDataType, toDataType } from "./data-type.ts";
-import { listSettings, resolveSetting, settingElements, settingText } from "./function-settings.ts";
+import {
+  listSettings,
+  resolveSetting,
+  settingElements,
+  settingEntry,
+  settingText,
+} from "./function-settings.ts";
 import { relationIdentity } from "./identity.ts";
 import { queryRelations } from "./views.ts";
 
@@ -630,27 +636,16 @@ export const functionModel = (statement: CreateFunction, bodyType?: Properties):
       }
       case "Set":
       case "SetFromCurrent": {
-        const found = resolveSetting(option.name);
-        if ("message" in found) {
-          problems.push({ code: "IncompatibleChange", message: found.message });
+        const entry = settingEntry(option);
+        if ("message" in entry) {
+          problems.push({ code: entry.code, message: entry.message });
           break;
         }
-        let value: SchemaValue;
-        if (option._tag === "SetFromCurrent") {
-          // The session value is not known here: `proconfig` holds the value at creation.
-          value = { fromCurrent: true };
-        } else {
-          const text = settingText(found.name, option.values);
-          if ("message" in text) {
-            // 22023 `invalid_parameter_value`.
-            problems.push({ code: "InvalidFunctionOptions", message: text.message });
-            break;
-          }
-          value = text.text;
-        }
         // A later `SET` of the same name replaces the earlier one in place; names match any case.
-        const key = found.name.toLowerCase();
-        settings.set(key, { name: settings.get(key)?.name ?? found.name, value });
+        settings.set(entry.key, {
+          name: settings.get(entry.key)?.name ?? entry.name,
+          value: entry.value,
+        });
         break;
       }
       case "Window":
@@ -1254,4 +1249,117 @@ export const orderFunctions = (
   };
   functions.forEach(visit);
   return circular ? undefined : ordered;
+};
+
+// Naming a routine in `ALTER` and `DROP` (ADR 0061 Decision 7.1).
+
+/** The word of the statement: which kinds of routine it reaches. */
+export type RoutineWant = "FUNCTION" | "PROCEDURE" | "ROUTINE";
+
+/** `[schema.]name` with an optional argument list, as `ALTER` and `DROP` write a routine. */
+export interface RoutineName {
+  /** Absent when no list is written; present, possibly empty, when it is. */
+  readonly arguments?: readonly {
+    readonly mode?: FunctionArgument["mode"];
+    readonly type: FunctionType;
+  }[];
+  readonly name: string;
+  readonly schema?: string;
+}
+
+/** Why a name resolves to no routine: the diagnostic code and PostgreSQL's reason. */
+export interface RoutineProblem {
+  readonly code: string;
+  /** The key of the missing routine, when that is what is missing. */
+  readonly missing?: string;
+  readonly reason: string;
+}
+
+/** The routine a name resolves to, or why it does not. */
+export type RoutineLookup =
+  | { readonly found: DatabaseFunction; readonly key: string }
+  | { readonly problem: RoutineProblem };
+
+const nounOf = (want: RoutineWant): string => want.toLowerCase();
+
+/** What PostgreSQL calls a missing routine: a procedure, or a function for any other word. */
+const missingNounOf = (want: RoutineWant): string =>
+  want === "PROCEDURE" ? "procedure" : "function";
+
+/**
+ * The routine `name` denotes among `functions` (by key), as PostgreSQL's `LookupFuncWithArgs` does
+ * (checked on 18.7). With an argument list the input types decide: `OUT` arguments are left out,
+ * and argument names and the other modes are not read. A routine of another kind than `want` is
+ * `WrongObjectKind` (42809). Without a list only the routines of the wanted kind count, and the
+ * name must be unique among them: none is `UndeclaredFunction` (42883), several are
+ * `AmbiguousFunctionCall` (42725). A missing routine is `UndeclaredFunction`.
+ */
+export const resolveRoutine = (
+  functions: ReadonlyMap<string, DatabaseFunction>,
+  name: RoutineName,
+  want: RoutineWant,
+): RoutineLookup => {
+  const noun = nounOf(want);
+  const identity = relationIdentity(name.schema, name.name);
+  const written = `${identity.schema}.${identity.name}`;
+  if (name.arguments === undefined) {
+    const named = [...functions.entries()].filter(
+      ([, fn]) =>
+        fn.identity.schema === identity.schema &&
+        fn.name === identity.name &&
+        (want === "ROUTINE" || isProcedure(fn) === (want === "PROCEDURE")),
+    );
+    if (named.length === 0) {
+      return {
+        problem: {
+          code: "UndeclaredFunction",
+          reason: `could not find a ${missingNounOf(want)} named ${JSON.stringify(written)}, or no earlier statement declares it`,
+        },
+      };
+    }
+    if (named.length > 1) {
+      return {
+        problem: {
+          code: "AmbiguousFunctionCall",
+          reason: `${noun} name ${JSON.stringify(written)} is not unique; specify the argument list to select the ${noun} unambiguously`,
+        },
+      };
+    }
+    return { found: named[0]![1], key: named[0]![0] };
+  }
+  // The same model as a declaration, so that the signature is the one the entry has.
+  const { function: wanted, problems } = functionModel({
+    _tag: "CreateFunction",
+    arguments: name.arguments.map(({ mode, type }) => ({
+      type: type as TypeName,
+      ...(mode === "OUT" ? { mode } : {}),
+    })),
+    name: name.name,
+    options: [],
+    orReplace: false,
+    ...(name.schema === undefined ? {} : { schema: name.schema }),
+  });
+  if (problems.length > 0) {
+    return { problem: { code: problems[0]!.code, reason: problems[0]!.message } };
+  }
+  const key = functionKey(wanted);
+  const found = functions.get(key);
+  if (found === undefined) {
+    return {
+      problem: {
+        code: "UndeclaredFunction",
+        missing: JSON.stringify(["function", key]),
+        reason: `${missingNounOf(want)} ${functionLabel(wanted)} does not exist, or no earlier statement declares it`,
+      },
+    };
+  }
+  if (want !== "ROUTINE" && isProcedure(found) !== (want === "PROCEDURE")) {
+    return {
+      problem: {
+        code: "WrongObjectKind",
+        reason: `${functionLabel(found)} is not a ${noun}`,
+      },
+    };
+  }
+  return { found, key };
 };

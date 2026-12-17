@@ -38,6 +38,7 @@ import type {
 } from "@uncutsql/core";
 import { compareCodePoints, isRecord, taggedNodes } from "@uncutsql/core/utils";
 
+import type { AlterFunctionStatement } from "./codecs/alter-function.ts";
 import type { AlterIndexAction, AlterIndexStatement } from "./codecs/alter-index.ts";
 import type { AlterSchema } from "./codecs/alter-schema.ts";
 import type { AlterSequence } from "./codecs/alter-sequence.ts";
@@ -142,6 +143,7 @@ import {
   serialSequenceName,
   tableConstraintNames,
 } from "./migration/names.ts";
+import { alterRoutine, keptByReplace } from "./model/alter-function.ts";
 import {
   alterIndex,
   attachPartitionIndex,
@@ -1635,6 +1637,12 @@ const statementIdentity = (statement: Statement): TableIdentity => {
       return relationIdentity(statement.sequences[0]!.schema, statement.sequences[0]!.name);
     case "DropType":
       return relationIdentity(statement.types[0]!.schema, statement.types[0]!.name);
+    case "AlterFunction":
+    case "AlterFunctionDependsOn":
+    case "AlterFunctionOwner":
+    case "AlterFunctionRename":
+    case "AlterFunctionSetSchema":
+      return relationIdentity(statement.schema, statement.name);
     case "DropFunction":
       return relationIdentity(statement.functions[0]!.schema, statement.functions[0]!.name);
     case "DropCollation":
@@ -2562,6 +2570,28 @@ const replayWalk = (
         refused(identities[0]!, `DROP FUNCTION ${[...targets.values()].join(", ")}`, refusal);
       }
     };
+    /** `ALTER FUNCTION | PROCEDURE | ROUTINE` (ADR 0061 Decisions 7.1 and 7.3). */
+    const alterFunction = (statement: AlterFunctionStatement) => {
+      const identity = relationIdentity(statement.schema, statement.name);
+      const argumentList =
+        statement.arguments === undefined
+          ? ""
+          : `(${statement.arguments
+              .filter((argument) => argument.mode !== "OUT")
+              .map((argument) => typeLabel(argument.type as unknown as DataType))
+              .join(", ")})`;
+      const verb = `ALTER ${statement.routine} ${identity.schema}.${identity.name}${argumentList}`;
+      const refusal = alterRoutine(structure, statement, {
+        declaredExtension: (name) =>
+          name === "plpgsql" ||
+          extensions.some((item) => item.name === name) ||
+          externalExtensions.some((item) => item.name === name),
+        declaredSchema: (name) => namespaces.has(name),
+      });
+      if (refusal !== undefined) {
+        refused(identity, verb, refusal);
+      }
+    };
     // The BEGIN … COMMIT envelope of each document: the signal of a migration document.
     const envelopes = transactionEnvelopes(statements);
     const documentOf = (position: number) => statementLocation(statements, position).document ?? 0;
@@ -3037,7 +3067,8 @@ const replayWalk = (
         // it can change the function in place.
         const refusals = replacementRefusals(existing, fn);
         if (refusals.length === 0) {
-          functions.set(key, fn);
+          // The owner and the dependency on an extension stay, as PostgreSQL keeps them.
+          functions.set(key, keptByReplace(existing, fn));
         } else {
           report(
             identity,
@@ -8318,6 +8349,16 @@ const replayWalk = (
           // A signature type that does not resolve is reported above.
           if (!extended.problems.length && !problems.length) {
             commentOn(statement);
+          }
+          break;
+        case "AlterFunction":
+        case "AlterFunctionDependsOn":
+        case "AlterFunctionOwner":
+        case "AlterFunctionRename":
+        case "AlterFunctionSetSchema":
+          // A signature type that does not resolve is reported above.
+          if (!extended.problems.length && !problems.length) {
+            alterFunction(statement);
           }
           break;
         case "DropFunction":

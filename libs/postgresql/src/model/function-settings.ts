@@ -1,3 +1,5 @@
+import type { SchemaValue } from "@uncutsql/core";
+
 import type { FunctionSettingValue } from "../codecs/create-function.ts";
 import {
   columnNameKeywords,
@@ -102,6 +104,37 @@ export const settingText = (
       )
       .join(", "),
   };
+};
+
+/**
+ * What `SET name …`, `SET name FROM CURRENT` of a function stores: the entry of `proconfig` (`key` is
+ * the lower-case name that matching uses) or the refusal with its diagnostic code.
+ */
+export const settingEntry = (
+  option:
+    | {
+        readonly _tag: "Set";
+        readonly name: string;
+        readonly values: readonly FunctionSettingValue[];
+      }
+    | { readonly _tag: "SetFromCurrent"; readonly name: string },
+):
+  | { readonly key: string; readonly name: string; readonly value: SchemaValue }
+  | { readonly code: string; readonly message: string } => {
+  const found = resolveSetting(option.name);
+  if ("message" in found) {
+    return { code: "IncompatibleChange", message: found.message };
+  }
+  const key = found.name.toLowerCase();
+  if (option._tag === "SetFromCurrent") {
+    // The session value is not known here: `proconfig` holds the value when the statement runs.
+    return { key, name: found.name, value: { fromCurrent: true } };
+  }
+  const text = settingText(found.name, option.values);
+  // 22023 `invalid_parameter_value`.
+  return "message" in text
+    ? { code: "InvalidFunctionOptions", message: text.message }
+    : { key, name: found.name, value: text.text };
 };
 
 /** An element of a stored value: its text, and whether the text wrote it in double quotes. */

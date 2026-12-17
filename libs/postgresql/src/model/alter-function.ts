@@ -1,0 +1,389 @@
+// `ALTER FUNCTION | PROCEDURE | ROUTINE` in replay (ADR 0061 Decisions 7.1 and 7.3): the options of
+// the entry, `SET` and `RESET` as `proconfig` takes them, renames and moves with the callers that
+// follow, the owner, and the dependency on an extension. Checked natively on PostgreSQL 18.7
+// (`tests/native/alter-function.ts`).
+import { functionKey, functionLabel } from "@uncutsql/core";
+import type { DatabaseFunction, SchemaValue, TableIdentity } from "@uncutsql/core";
+import { compareCodePoints, isRecord } from "@uncutsql/core/utils";
+
+import { functionOnlyActions } from "../codecs/alter-function.ts";
+import type { AlterFunctionOption, AlterFunctionStatement } from "../codecs/alter-function.ts";
+import { isOwnerWord } from "../codecs/alter-table.ts";
+import { moveComments, setIndexes, slot } from "./alterations.ts";
+import type { Refusal } from "./alterations.ts";
+import { callReaches, returnsSet } from "./function-calls.ts";
+import { resolveSetting, settingEntry } from "./function-settings.ts";
+import { canonicalDecimal, isProcedure, resolveRoutine, supportFunction } from "./functions.ts";
+import type { Properties } from "./functions.ts";
+import { relationIdentity } from "./identity.ts";
+import { dependsOnOption } from "./indexes.ts";
+import { mapChildren } from "./query-nodes.ts";
+import type { TypeStructure } from "./type-changes.ts";
+import { ownerKey } from "./types.ts";
+
+/** What replay knows besides the structure. */
+export interface RoutineScope {
+  readonly declaredExtension: (name: string) => boolean;
+  readonly declaredSchema: (name: string) => boolean;
+}
+
+/** `procost` of a routine whose `COST` is not written: 1 for C and internal, else 100. */
+const defaultCost = (language: unknown): string =>
+  language === "c" || language === "internal" ? "1" : "100";
+const defaultRows = "1000";
+
+const refusal = (code: string, reason: string, more: Partial<Refusal> = {}): Refusal => ({
+  code,
+  reason,
+  ...more,
+});
+
+/**
+ * `definition` after `options`, applied as PostgreSQL's `AlterFunction` does: the options set their
+ * key and an option at its default removes it; `SET` and `RESET` edit the setting list left to
+ * right, as `update_proconfig_value` does.
+ */
+const alteredDefinition = (
+  fn: DatabaseFunction,
+  options: readonly AlterFunctionOption[],
+  functions: Iterable<DatabaseFunction>,
+): Properties | Refusal => {
+  const definition: Properties = { ...fn.definition };
+  if (isProcedure(fn) && options.some((option) => functionOnlyActions.has(option._tag))) {
+    return refusal("InvalidFunctionOptions", "invalid attribute in procedure definition");
+  }
+  const settings = new Map<string, { name: string; value: SchemaValue }>();
+  const stored = definition["set"];
+  if (isRecord(stored)) {
+    for (const [name, value] of Object.entries(stored)) {
+      settings.set(name.toLowerCase(), { name, value: value as SchemaValue });
+    }
+  }
+  const keyed = (key: string, value: SchemaValue | undefined) => {
+    if (value === undefined) {
+      delete definition[key];
+    } else {
+      definition[key] = value;
+    }
+  };
+  for (const option of options) {
+    switch (option._tag) {
+      case "Volatility":
+        keyed("volatility", option.value === "VOLATILE" ? undefined : option.value.toLowerCase());
+        break;
+      case "Strictness":
+        keyed("strict", option.value === "CALLED ON NULL INPUT" ? undefined : true);
+        break;
+      case "Security":
+        keyed("security", option.value === "DEFINER" ? "definer" : undefined);
+        break;
+      case "Parallel":
+        keyed("parallel", option.value === "UNSAFE" ? undefined : option.value.toLowerCase());
+        break;
+      case "Leakproof":
+        keyed("leakproof", option.value ? true : undefined);
+        break;
+      case "Cost": {
+        const value = canonicalDecimal(option.value);
+        if (value === undefined || value === "0") {
+          return refusal("InvalidFunctionOptions", "COST must be positive");
+        }
+        keyed("cost", value === defaultCost(definition["language"]) ? undefined : value);
+        break;
+      }
+      case "Rows": {
+        const value = canonicalDecimal(option.value);
+        if (value === undefined || value === "0") {
+          return refusal("InvalidFunctionOptions", "ROWS must be positive");
+        }
+        if (!returnsSet(fn)) {
+          return refusal(
+            "InvalidFunctionOptions",
+            "ROWS is not applicable when function does not return a set",
+          );
+        }
+        keyed("rows", value === defaultRows ? undefined : value);
+        break;
+      }
+      case "Support": {
+        const found = supportFunction(option, functions);
+        if ("message" in found) {
+          return refusal(found.code, found.message);
+        }
+        const { name, schema } = relationIdentity(found.schema, option.name);
+        keyed("support", { name, schema: schema! });
+        break;
+      }
+      case "Set":
+      case "SetFromCurrent": {
+        const entry = settingEntry(option);
+        if ("message" in entry) {
+          return refusal(entry.code, entry.message);
+        }
+        // A setting that is already there changes in place, as `proconfig` is edited.
+        settings.set(entry.key, {
+          name: settings.get(entry.key)?.name ?? entry.name,
+          value: entry.value,
+        });
+        break;
+      }
+      case "SetDefault":
+      case "Reset": {
+        const found = resolveSetting(option.name);
+        if ("message" in found) {
+          return refusal("IncompatibleChange", found.message);
+        }
+        settings.delete(found.name.toLowerCase());
+        break;
+      }
+      case "ResetAll":
+        settings.clear();
+        break;
+    }
+  }
+  keyed(
+    "set",
+    settings.size === 0
+      ? undefined
+      : Object.fromEntries([...settings.values()].map((item) => [item.name, item.value])),
+  );
+  return definition;
+};
+
+/** The callers a rename or a move rewrites: every store that holds a resolved call. */
+interface Callers {
+  readonly commit: () => void;
+  readonly conflicts: string[];
+}
+
+/**
+ * Rewrites the resolved calls to `from` in every object that holds one, so that they reach `to`:
+ * PostgreSQL holds them by OID. A call that reaches `from` among other overloads cannot be told
+ * from them, and its object is named in `conflicts` and nothing is rewritten. `commit` stores the
+ * rewritten objects.
+ */
+const followCallers = (
+  state: TypeStructure,
+  from: DatabaseFunction,
+  to: DatabaseFunction,
+): Callers => {
+  const callable = [...state.functions.values()].filter((item) => !isProcedure(item));
+  const conflicts: string[] = [];
+  let holder = "";
+  const call = (node: Properties): Properties => {
+    const reached = callReaches(node, callable);
+    if (!reached.includes(from)) {
+      return node;
+    }
+    if (reached.length > 1) {
+      conflicts.push(holder);
+      return node;
+    }
+    return { ...node, name: to.name, schema: to.identity.schema! };
+  };
+  const walk = (value: unknown): unknown => {
+    const inner = mapChildren(value, (item) => walk(item));
+    return isRecord(inner) && inner["_tag"] === "FunctionCall" && typeof inner["name"] === "string"
+      ? call(inner as Properties)
+      : inner;
+  };
+  const named = ({ name, schema }: TableIdentity) => `${schema}.${name}`;
+  const commits: (() => void)[] = [];
+  const store = <T>(
+    map: Map<string, T>,
+    describe: (item: T) => string,
+    rewrite: (item: T) => T = (item) => walk(item) as T,
+  ) => {
+    for (const [key, item] of map) {
+      holder = describe(item);
+      const next = rewrite(item);
+      if (next !== item) {
+        commits.push(() => map.set(key, next));
+      }
+    }
+  };
+  store(state.relations, (table) => `table ${named(table.identity)}`);
+  store(state.views, (view) => `view ${named(view.identity)}`);
+  store(state.domains, (domain) => `domain ${named(domain.identity)}`);
+  store(
+    state.triggers,
+    (trigger) => `trigger ${trigger.name} on ${named(trigger.target)}`,
+    (trigger) => {
+      const definition = walk(trigger.definition) as Properties;
+      const executed = definition["function"];
+      const runs =
+        isRecord(executed) &&
+        executed["name"] === from.name &&
+        executed["schema"] === from.identity.schema &&
+        from.signature.length === 0;
+      const next = runs
+        ? { ...definition, function: { name: to.name, schema: to.identity.schema! } }
+        : definition;
+      return next === trigger.definition ? trigger : { ...trigger, definition: next };
+    },
+  );
+  store(
+    state.functions,
+    (item) => `function ${named(item.identity)}`,
+    (item) => {
+      const definition = walk(item.definition) as typeof item.definition;
+      return definition === item.definition ? item : { ...item, definition };
+    },
+  );
+  for (const [table, list] of state.tableIndexes) {
+    holder = `an index of table ${table}`;
+    const next = walk(list) as typeof list;
+    if (next !== list) {
+      commits.push(() => setIndexes(state, table, next));
+    }
+  }
+  return { commit: () => commits.forEach((commit) => commit()), conflicts };
+};
+
+/**
+ * The function `found` under `to`: renamed or moved. A routine of that signature there is
+ * `DuplicateFunction` (42723); the entry keeps its place and its callers follow. Moving to where it
+ * already is changes nothing.
+ */
+const relocate = (
+  state: TypeStructure,
+  key: string,
+  found: DatabaseFunction,
+  to: TableIdentity,
+  renaming: boolean,
+): Refusal | undefined => {
+  const moved: DatabaseFunction = { ...found, identity: to, name: to.name };
+  const nextKey = functionKey(moved);
+  if (!renaming && nextKey === key) {
+    return undefined;
+  }
+  if (state.functions.has(nextKey)) {
+    return refusal(
+      "DuplicateFunction",
+      `function ${functionLabel(moved)} already exists in schema ${JSON.stringify(to.schema)}`,
+    );
+  }
+  const callers = followCallers(state, found, moved);
+  if (callers.conflicts.length > 0) {
+    return refusal(
+      "NotModelledYet",
+      `${functionLabel(found)} is called with other overloads of its name by ${[...new Set(callers.conflicts)].join(", ")}: the model does not tell which of them each call reaches, so the callers cannot follow ${renaming ? "the rename" : "the move"}`,
+    );
+  }
+  // The callers first, the routines among them; then the entry takes its new key in place.
+  callers.commit();
+  const entries = [...state.functions].map(([item, fn]) =>
+    item === key
+      ? ([nextKey, { ...fn, identity: to, name: to.name }] as const)
+      : ([item, fn] as const),
+  );
+  state.functions.clear();
+  entries.forEach(([item, fn]) => state.functions.set(item, fn));
+  moveComments(state, (kind, owner, name) =>
+    slot(kind, kind === "function" && owner === key ? nextKey : owner, name),
+  );
+  return undefined;
+};
+
+/** The entry with its owner set, or removed for a word that denotes the running role. */
+const owned = (fn: DatabaseFunction, role: string): DatabaseFunction => {
+  const { [ownerKey]: _owner, ...rest } = fn.definition;
+  return { ...fn, definition: isOwnerWord(role) ? rest : { ...rest, [ownerKey]: role } };
+};
+
+/** The extension names a routine depends on, sorted. */
+const dependsOf = (fn: DatabaseFunction): readonly string[] => {
+  const names = fn.definition[dependsOnOption];
+  return Array.isArray(names) ? names.filter((item) => typeof item === "string") : [];
+};
+
+/**
+ * The properties that `CREATE OR REPLACE` keeps, as PostgreSQL does: the owner and the dependency
+ * on an extension.
+ */
+export const keptByReplace = (existing: DatabaseFunction, replacing: DatabaseFunction) => {
+  const kept: Properties = {};
+  for (const key of [ownerKey, dependsOnOption]) {
+    const value = existing.definition[key];
+    if (value !== undefined) {
+      kept[key] = value;
+    }
+  }
+  return Object.keys(kept).length === 0
+    ? replacing
+    : { ...replacing, definition: { ...replacing.definition, ...kept } };
+};
+
+/**
+ * `ALTER FUNCTION | PROCEDURE | ROUTINE`: the refusal, with nothing changed, or `undefined` after
+ * the change. The schema is checked first, then the routine, as PostgreSQL's lookup does.
+ */
+export const alterRoutine = (
+  state: TypeStructure,
+  statement: AlterFunctionStatement,
+  scope: RoutineScope,
+): Refusal | undefined => {
+  if (statement.schema !== undefined && !scope.declaredSchema(statement.schema)) {
+    return refusal(
+      "UndeclaredNamespace",
+      `schema ${JSON.stringify(statement.schema)} does not exist, or no earlier statement declares it`,
+      { missing: JSON.stringify(["namespace", statement.schema]) },
+    );
+  }
+  const lookup = resolveRoutine(state.functions, statement, statement.routine);
+  if ("problem" in lookup) {
+    return refusal(
+      lookup.problem.code,
+      lookup.problem.reason,
+      lookup.problem.missing === undefined ? {} : { missing: lookup.problem.missing },
+    );
+  }
+  const { found, key } = lookup;
+  switch (statement._tag) {
+    case "AlterFunction": {
+      const definition = alteredDefinition(found, statement.options, state.functions.values());
+      if ("code" in definition && "reason" in definition) {
+        return definition as Refusal;
+      }
+      state.functions.set(key, { ...found, definition: definition as Properties });
+      return undefined;
+    }
+    case "AlterFunctionOwner":
+      state.functions.set(key, owned(found, statement.role));
+      return undefined;
+    case "AlterFunctionRename":
+      return relocate(
+        state,
+        key,
+        found,
+        relationIdentity(found.identity.schema, statement.target),
+        true,
+      );
+    case "AlterFunctionSetSchema":
+      if (!scope.declaredSchema(statement.target)) {
+        return refusal(
+          "UndeclaredNamespace",
+          `schema ${JSON.stringify(statement.target)} does not exist, or no earlier statement declares it`,
+          { missing: JSON.stringify(["namespace", statement.target]) },
+        );
+      }
+      return relocate(state, key, found, relationIdentity(statement.target, found.name), false);
+    case "AlterFunctionDependsOn": {
+      if (!scope.declaredExtension(statement.extension)) {
+        return refusal("UndeclaredExtension", `extension "${statement.extension}" does not exist`, {
+          missing: JSON.stringify(["extension", statement.extension]),
+        });
+      }
+      const others = dependsOf(found).filter((name) => name !== statement.extension);
+      const names = (statement.depends ? [...others, statement.extension] : others).toSorted(
+        compareCodePoints,
+      );
+      const { [dependsOnOption]: _depends, ...rest } = found.definition;
+      state.functions.set(key, {
+        ...found,
+        definition: names.length === 0 ? rest : { ...rest, [dependsOnOption]: names },
+      });
+      return undefined;
+    }
+  }
+};

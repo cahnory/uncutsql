@@ -792,3 +792,16 @@ export const functionDependents = (
   }
   return result;
 };
+
+/**
+ * The declared functions among `functions` that a resolved call reaches: the overloads of its
+ * schema and name whose arity accepts its arguments. A call that is not resolved (no schema) or
+ * names the catalog reaches none.
+ */
+export const callReaches = (
+  call: Record_,
+  functions: readonly DatabaseFunction[],
+): readonly DatabaseFunction[] =>
+  typeof call["schema"] !== "string" || call["schema"] === "pg_catalog"
+    ? []
+    : candidates(functions, call["schema"], call["name"] as string, argumentCount(call));

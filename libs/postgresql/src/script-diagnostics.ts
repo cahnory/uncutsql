@@ -115,11 +115,13 @@ export const declaredNames = (statements: readonly Statement[]) => {
         break;
       }
       case "AlterDomainRename":
+      case "AlterFunctionRename":
       case "AlterTypeRename": {
         add(statement.schema, statement.target);
         break;
       }
       case "AlterDomainSetSchema":
+      case "AlterFunctionSetSchema":
       case "AlterTypeSetSchema": {
         add(statement.target, statement.name);
         break;

@@ -294,7 +294,10 @@ test("excluded forms are rejected by name as not supported yet", () => {
       /CREATE EVENT TRIGGER is not supported yet/,
     ],
     ["DROP FUNCTION f()", /DROP FUNCTION without RESTRICT is not supported yet/],
-    ["ALTER FUNCTION f() OWNER TO me", /SEQUENCE, TABLE, TYPE or VIEW/],
+    [
+      "ALTER AGGREGATE a(int) RENAME TO b",
+      /FUNCTION, INDEX, PROCEDURE, ROUTINE, SCHEMA, SEQUENCE, TABLE, TYPE or VIEW/,
+    ],
   ];
   for (const [source, pattern] of cases) {
     assert.match(failure(source), pattern, source);

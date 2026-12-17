@@ -167,6 +167,19 @@ export type {
   ExtensionVolatility,
 } from "./model/extensions/entry.ts";
 export type {
+  AlterFunction,
+  AlterFunctionDependsOn,
+  AlterFunctionOption,
+  AlterFunctionOwner,
+  AlterFunctionRename,
+  AlterFunctionSetSchema,
+  AlterFunctionStatement,
+  ResetAllOption,
+  ResetOption,
+  RoutineArgument,
+  RoutineWord,
+} from "./codecs/alter-function.ts";
+export type {
   AlterIndex,
   AlterIndexAction,
   AlterIndexAttach,
