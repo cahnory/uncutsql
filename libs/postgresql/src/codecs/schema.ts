@@ -14,6 +14,7 @@ import { startsMoveAll } from "./alter-table.ts";
 import type { AlterTable, AlterTableMoveAll } from "./alter-table.ts";
 import type { AlterView } from "./alter-view.ts";
 import type { CommentOn } from "./comment.ts";
+import type { CreateAggregate } from "./create-aggregate.ts";
 import type {
   AlterCollation,
   CreateCollationStatement,
@@ -110,6 +111,7 @@ export type Statement =
   | DropCollation
   | DropDomain
   | CreateExtension
+  | CreateAggregate
   | CreateFunction
   | CreateIndex
   | CreateSchema
@@ -155,6 +157,7 @@ export interface StatementMember<A extends { readonly _tag: string }> {
 
 /** The PostgreSQL statement kinds, under the key word that follows `CREATE`. */
 export interface PostgresqlStatementMembers {
+  readonly AGGREGATE: StatementMember<CreateAggregate>;
   /** Under `ALTER_COLLATION`, the key of the statements read after `ALTER COLLATION`. */
   readonly ALTER_COLLATION: StatementMember<AlterCollation>;
   /** Under `ALTER_DOMAIN`, the key of the statements read after `ALTER DOMAIN`. */
@@ -405,6 +408,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly begin: Codec<Begin>;
   readonly commentOn: Codec<CommentOn>;
   readonly commit: Codec<Commit>;
+  readonly createAggregate: Codec<CreateAggregate>;
   readonly createCollation: Codec<CreateCollationStatement>;
   readonly createDomain: Codec<CreateDomain>;
   readonly createExtension: Codec<CreateExtension>;
@@ -445,6 +449,11 @@ export const postgresqlStatementMembers = (codecs: {
   readonly update: Codec<Update>;
   readonly withClause: Codec<WithClause>;
 }): PostgresqlStatementMembers => ({
+  AGGREGATE: {
+    codec: codecs.createAggregate,
+    modifiers: ["or", "replace"],
+    tags: { CreateAggregate: true },
+  },
   ALTER_COLLATION: {
     codec: codecs.alterCollation,
     modifiers: [],

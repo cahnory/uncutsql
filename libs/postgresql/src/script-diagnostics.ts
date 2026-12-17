@@ -118,6 +118,7 @@ export const declaredNames = (statements: readonly Statement[]) => {
       case "CreateEnumType":
       case "CreateRangeType":
       case "CreateShellType":
+      case "CreateAggregate":
       case "CreateFunction":
       case "DeclareExternalFunction":
       case "DeclareExternalType": {

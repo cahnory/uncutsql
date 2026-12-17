@@ -1,6 +1,6 @@
 import { Result } from "effect";
 
-import { functionKey } from "@uncutsql/core";
+import { functionKey, NotModelledYet } from "@uncutsql/core";
 import type {
   DatabaseFunction,
   DatabaseSchema,
@@ -10,6 +10,7 @@ import type {
 import { isRecord } from "@uncutsql/core/utils";
 
 import type { Expression, FunctionCall } from "../codecs/expression/types.ts";
+import { aggregateSupports } from "./aggregates.ts";
 import {
   builtinFunctionNames,
   builtinResultColumns,
@@ -27,7 +28,13 @@ import {
   useExtensions,
 } from "./extensions/functions.ts";
 import type { ExtensionScope } from "./extensions/types.ts";
-import { callableFunctions, declaredResultColumns, isProcedure, sqlBody } from "./functions.ts";
+import {
+  callableFunctions,
+  declaredResultColumns,
+  isAggregate,
+  isProcedure,
+  sqlBody,
+} from "./functions.ts";
 import { defaultNamespace } from "./identity.ts";
 import { isMaterialized } from "./views.ts";
 
@@ -196,6 +203,7 @@ const candidates = (
 ): readonly DatabaseFunction[] =>
   [...functions].filter(
     (fn) =>
+      !isAggregate(fn) &&
       isProcedure(fn) === procedures &&
       fn.identity.schema === schema &&
       fn.name === name &&
@@ -423,6 +431,17 @@ export const resolveCalls = <T>(
     useExtensions(schema, name, accepted, scope.extensions);
     const found = [...declared.map(declaredCandidate), ...accepted.map(extensionCandidate(schema))];
     if (found.length === 0) {
+      // Until PGO-07-2 types them, a call of a declared aggregate is not modelled.
+      const aggregate = routines.find(
+        (fn) => isAggregate(fn) && fn.identity.schema === schema && fn.name === name,
+      );
+      if (aggregate !== undefined) {
+        problems.push({
+          code: NotModelledYet,
+          message: `Call to ${text} in ${place}: calls of declared aggregates are not supported yet (${label(aggregate)})`,
+        });
+        return call;
+      }
       // PostgreSQL 18.7 finds the procedure and refuses it: 42809 `p(integer) is a procedure`.
       const procedure = candidates(routines, schema, name, count, true)[0];
       if (procedure !== undefined) {
@@ -612,6 +631,7 @@ export const qualifyBuiltinCalls = <T>(node: T, declaredInPublic: ReadonlySet<st
 
 /** What holds a reference to a function. */
 export type FunctionDependentKind =
+  | "aggregate support"
   | "check constraint"
   | "column default"
   | "domain constraint"
@@ -775,6 +795,24 @@ export const functionDependents = (
     );
   }
   for (const fn of functions) {
+    // An aggregate depends on its support functions, which it calls with its state type.
+    if (isAggregate(fn)) {
+      for (const support of aggregateSupports(fn)) {
+        addKeys(
+          functions
+            .filter(
+              (callee) =>
+                !isAggregate(callee) &&
+                !isProcedure(callee) &&
+                callee.name === support.name &&
+                callee.identity.schema === support.schema &&
+                callee.signature.length === support.arguments,
+            )
+            .map(functionKey),
+          { function: functionKey(fn), identity: fn.identity, kind: "aggregate support" },
+        );
+      }
+    }
     const args: unknown = fn.definition["arguments"];
     (Array.isArray(args) ? (args as unknown[]) : []).forEach((argument, at) => {
       if (isRecord(argument) && argument["default"] !== undefined) {

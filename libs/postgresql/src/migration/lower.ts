@@ -53,6 +53,7 @@ import { resolveSetting } from "../model/function-settings.ts";
 import {
   argumentsOf,
   functionSyntax,
+  isAggregate,
   isProcedure,
   isProperties,
   lateFunctionKeys,
@@ -553,6 +554,16 @@ const ownerKeyOf = (sequence: DatabaseSequence): string | undefined =>
  * another language, a type outside the subset, or a configuration parameter PostgreSQL refuses.
  */
 const functionDiagnostics = (fn: DatabaseFunction): readonly MigrationDiagnostic[] => {
+  if (isAggregate(fn)) {
+    // Until PGO-07-5 generates aggregates, as it was for procedures before PGO-06-7.
+    return [
+      {
+        code: "UnsupportedFunction" as const,
+        message: `Aggregate ${functionText(fn)} cannot be generated yet: migrations of aggregates are not supported`,
+        table: resolvedIdentity(fn.identity),
+      },
+    ];
+  }
   const problems: string[] = [];
   const language = fn.definition["language"];
   if (typeof language !== "string" || language === "") {
@@ -1756,7 +1767,8 @@ export const lowerMigration = (
       (dependents.get(key) ?? []).flatMap((dependent) =>
         (dependent.kind === "function argument default" ||
           dependent.kind === "function body" ||
-          dependent.kind === "function support") &&
+          dependent.kind === "function support" ||
+          dependent.kind === "aggregate support") &&
         dependent.function !== undefined
           ? [dependent.function]
           : [],

@@ -1013,3 +1013,32 @@ export const commonType = (inputs: readonly Typed[]): Typed => {
     inputs.every((other) => other !== literal && dataTypeLabel(other!) === dataTypeLabel(input));
   return exact ? input : dataTypeOf(chosen);
 };
+
+/** The resolution type of a model type: a `pg_type.typname` of the catalog, or a label for another. */
+export const resolutionType = (type: DataType): string => tyOf(type);
+
+/** The name `format_type` gives a resolution type. */
+export const resolutionLabel = (ty: string): string => showTy(ty);
+
+/** The element type of an array resolution type, or `undefined` for another type. */
+export const resolutionElement = (ty: string): string | undefined =>
+  isArray(ty) ? elementOf(ty) : undefined;
+
+/** The array type of a resolution type, or `undefined` where there is none. */
+export const resolutionArray = (ty: string): string | undefined => arrayTy(ty);
+
+/** Whether a resolution type is a polymorphic pseudo-type (or `any`). */
+export const isPolymorphicType = (ty: string): boolean => polymorphic.has(ty);
+
+/** Whether a value of resolution type `from` converts to `to` in an implicit context. */
+export const convertsImplicitly = (from: string, to: string): boolean => implicit(from, to);
+
+/** Whether the catalog holds a binary-coercible cast from `from` to `to`. */
+export const binaryCoercible = (from: string, to: string): boolean =>
+  from === to ||
+  builtinCasts().some(
+    (cast) => cast.source === from && cast.target === to && cast.method === "binary",
+  );
+
+/** The model type of a resolution type, or `undefined` where the model cannot write it. */
+export const resolutionDataType = (ty: string): Typed => dataTypeOf(ty);

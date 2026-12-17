@@ -44,6 +44,7 @@ import type {
   CommentOn,
   Commit,
   CompoundSelect,
+  CreateAggregate,
   CreateBaseType,
   CreateCollationStatement,
   CreateCompositeType,
@@ -174,6 +175,7 @@ assertType<
     | CreateRangeType
     | CreateShellType
     | CreateExtension
+    | CreateAggregate
     | CreateFunction
     | CreateIndex
     | CreateSchema

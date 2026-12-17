@@ -13,7 +13,14 @@ import { moveComments, setIndexes, slot } from "./alterations.ts";
 import type { Refusal } from "./alterations.ts";
 import { callReaches, returnsSet } from "./function-calls.ts";
 import { resolveSetting, settingEntry } from "./function-settings.ts";
-import { canonicalDecimal, isProcedure, resolveRoutine, supportFunction } from "./functions.ts";
+import {
+  callableFunctions,
+  canonicalDecimal,
+  isAggregate,
+  isProcedure,
+  resolveRoutine,
+  supportFunction,
+} from "./functions.ts";
 import type { Properties } from "./functions.ts";
 import { relationIdentity } from "./identity.ts";
 import { dependsOnOption } from "./indexes.ts";
@@ -167,7 +174,7 @@ const followCallers = (
   from: DatabaseFunction,
   to: DatabaseFunction,
 ): Callers => {
-  const callable = [...state.functions.values()].filter((item) => !isProcedure(item));
+  const callable = callableFunctions(state.functions.values());
   const conflicts: string[] = [];
   let holder = "";
   const call = (node: Properties): Properties => {
@@ -369,6 +376,9 @@ export const alterRoutine = (
   const { found, key } = lookup;
   switch (statement._tag) {
     case "AlterFunction": {
+      if (isAggregate(found)) {
+        return refusal("WrongObjectKind", `${functionLabel(found)} is an aggregate function`);
+      }
       const definition = alteredDefinition(found, statement.options, state.functions.values());
       if ("code" in definition && "reason" in definition) {
         return definition as Refusal;

@@ -884,6 +884,23 @@ const postgresqlCorpus: RuleCorpus = {
   },
   commentOn,
   commit,
+  createAggregate: {
+    accepted: [
+      "CREATE AGGREGATE a(int) (SFUNC = int4pl, STYPE = int)",
+      "create or replace aggregate s.a(x int, in y int) (stype = int, sfunc = s.f, initcond = '0', sortop = OPERATOR(pg_catalog.>), parallel = safe)",
+      "CREATE AGGREGATE a(*) (SFUNC = int8inc, STYPE = int8, FINALFUNC_EXTRA = false, SSPACE = -1)",
+      "CREATE AGGREGATE a(float8 ORDER BY anyelement) (SFUNC = f, STYPE = internal, FINALFUNC_MODIFY = SHAREABLE, HYPOTHETICAL)",
+      "CREATE AGGREGATE a (BASETYPE = ANY, SFUNC = f, STYPE = int, INITCOND = 5)",
+    ],
+    rejected: [
+      "CREATE AGGREGATE a(int)",
+      "CREATE AGGREGATE a(int) ()",
+      "CREATE AGGREGATE a(int DEFAULT 1) (SFUNC = f, STYPE = int)",
+      "CREATE AGGREGATE a(* ORDER BY int) (SFUNC = f, STYPE = int)",
+      "CREATE AGGREGATE a(int) (SFUNC = f, STYPE = int, BOGUS = 1)",
+      "CREATE AGGREGATE a (SFUNC = f, STYPE = int)",
+    ],
+  },
   createCollation,
   createDomain,
   createExtension: {
@@ -1217,6 +1234,13 @@ const postgresqlCorpus: RuleCorpus = {
       "DROP ROLE s",
       "CREATE UNIQUE TABLE t ()",
     ],
+  },
+  "statements.AGGREGATE.codec": {
+    accepted: [
+      "CREATE AGGREGATE a(int) (SFUNC = f, STYPE = int)",
+      "CREATE OR REPLACE AGGREGATE s.a(*) (SFUNC = f, STYPE = int)",
+    ],
+    rejected: ["CREATE TABLE t ()", "CREATE AGGREGATE a(int)"],
   },
   "statements.ALTER_COLLATION.codec": alterCollation,
   "statements.ALTER_DOMAIN.codec": alterDomain,

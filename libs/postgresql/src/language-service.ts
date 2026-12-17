@@ -65,6 +65,7 @@ const parsedOf = (source: string) => {
 const precedingOf = ({ documents }: SchemaContext) => followingScript(documents, parsedOf);
 
 const kinds: Readonly<Record<string, SchemaSymbolKind>> = {
+  CreateAggregate: "function",
   CreateBaseType: "type",
   CreateCollation: "type",
   CreateCollationFrom: "type",

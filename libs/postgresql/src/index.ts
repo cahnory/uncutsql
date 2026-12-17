@@ -352,6 +352,12 @@ export type {
   CreateType,
 } from "./codecs/create-type.ts";
 export type {
+  AggregateArgument,
+  AggregateOption,
+  AggregateSignature,
+  CreateAggregate,
+} from "./codecs/create-aggregate.ts";
+export type {
   CreateFunction,
   FunctionArgument,
   FunctionArgumentMode,

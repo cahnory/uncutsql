@@ -21,6 +21,7 @@ import type {
 } from "@uncutsql/core";
 import { compareCodePoints, isRecord, stringList } from "@uncutsql/core/utils";
 
+import { routineSyntax } from "../model/aggregates.ts";
 import { collationStatements, orderCollations } from "../model/collations.ts";
 import { collateKind, columnPropertyEntries } from "../model/constraints.ts";
 import { defaultKey, domainChecks, domainStatements, orderDomains } from "../model/domains.ts";
@@ -29,7 +30,6 @@ import type { EnumRenameMaps } from "../model/enum-renames.ts";
 import { createEnumStatements, orderEnums } from "../model/enums.ts";
 import { extensionStatements, orderExtensions } from "../model/extensions/declarations.ts";
 import { externalStatements } from "../model/externals.ts";
-import { functionSyntax } from "../model/functions.ts";
 import { defaultNamespace, ownerOption } from "../model/identity.ts";
 import {
   attachedToOption,
@@ -1159,7 +1159,7 @@ export const canonicalDatabaseSchema = (
     if (model.functions !== undefined && !Array.isArray(model.functions)) {
       return yield* refuse("Database model contains malformed functions");
     }
-    yield* Effect.forEach(model.functions ?? [], (fn) => functionSyntax(fn, declared));
+    yield* Effect.forEach(model.functions ?? [], (fn) => routineSyntax(fn, declared));
     const functions = (model.functions ?? [])
       .map(canonicalFunction)
       .toSorted((left, right) => compareCodePoints(functionKey(left), functionKey(right)));

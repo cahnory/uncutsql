@@ -49,16 +49,40 @@ export const isProperties = (value: unknown): value is Properties =>
 /** Whether a function entry is a procedure: its `definition.kind` is `"procedure"` (Decision 7.1). */
 export const isProcedure = (fn: DatabaseFunction): boolean => fn.definition["kind"] === "procedure";
 
-/** The entries that a call in an expression can reach: PostgreSQL resolves functions only there. */
+/** Whether a function entry is an aggregate: its `definition.kind` is `"aggregate"` (Decision 9.1). */
+export const isAggregate = (fn: DatabaseFunction): boolean => fn.definition["kind"] === "aggregate";
+
+/**
+ * The entries that a call in an expression can reach as a function: PostgreSQL resolves functions
+ * only there. Aggregates are left out until PGO-07-2 types their calls.
+ */
 export const callableFunctions = (functions: Iterable<DatabaseFunction>): DatabaseFunction[] =>
-  [...functions].filter((fn) => !isProcedure(fn));
+  [...functions].filter((fn) => !isProcedure(fn) && !isAggregate(fn));
 
 /**
  * The routine kind `CREATE OR REPLACE` cannot change (PostgreSQL `prokind`): a window function
  * stays one, and a plain function stays plain, and a procedure stays a procedure.
  */
-export const routineKind = (fn: DatabaseFunction): "function" | "procedure" | "window" =>
-  isProcedure(fn) ? "procedure" : fn.definition["window"] === true ? "window" : "function";
+export const routineKind = (
+  fn: DatabaseFunction,
+): "aggregate" | "function" | "procedure" | "window" =>
+  isProcedure(fn)
+    ? "procedure"
+    : isAggregate(fn)
+      ? "aggregate"
+      : fn.definition["window"] === true
+        ? "window"
+        : "function";
+
+/** A routine kind as a message says it. */
+export const routineKindText = (kind: ReturnType<typeof routineKind>): string =>
+  kind === "procedure"
+    ? "a procedure"
+    : kind === "window"
+      ? "a window function"
+      : kind === "aggregate"
+        ? "an aggregate"
+        : "a function";
 
 export const argumentsOf = (fn: DatabaseFunction): readonly Properties[] => {
   const args = fn.definition["arguments"];
@@ -218,7 +242,7 @@ export const supportFunction = (
 };
 
 /** A problem PostgreSQL reports at creation; `code` is the diagnostic code. */
-interface FunctionProblem {
+export interface FunctionProblem {
   readonly code: string;
   readonly message: string;
 }
@@ -299,7 +323,7 @@ export const dollarTagFor = (body: string): string => {
  * The type value of the model: the column `dataType` shape without modifiers. An extension type
  * keeps its schema (ADR 0026 Decision 3).
  */
-const typeValue = (
+export const typeValue = (
   type: ColumnTypeReference | FunctionType,
   problems: FunctionProblem[],
 ): Properties => {
@@ -372,7 +396,7 @@ const pseudoName = (type: unknown): string | undefined =>
 const isPolymorphic = (name: string): boolean => familyOne.has(name) || familyTwo.has(name);
 
 /** Why a result of type `result` cannot be deduced from `inputs` (`check_valid_polymorphic_signature`). */
-const polymorphicDetail = (result: string, inputs: readonly (string | undefined)[]) => {
+export const polymorphicDetail = (result: string, inputs: readonly (string | undefined)[]) => {
   const has = (...names: readonly string[]) => inputs.some((name) => names.includes(name!));
   if (result === "anyrange" || result === "anymultirange") {
     return has("anyrange", "anymultirange")
@@ -402,7 +426,7 @@ const polymorphicDetail = (result: string, inputs: readonly (string | undefined)
  * needs a polymorphic result to be deducible and an `internal` result to have an `internal`
  * input; the `sql` and `plpgsql` validators refuse the pseudo-types they cannot run.
  */
-const pseudoTypeProblems = (
+export const pseudoTypeProblems = (
   language: string,
   arguments_: readonly { readonly type: Properties }[],
   modes: readonly string[],
@@ -1333,7 +1357,7 @@ export const resolveRoutine = (
       ([, fn]) =>
         fn.identity.schema === identity.schema &&
         fn.name === identity.name &&
-        (want === "ROUTINE" || isProcedure(fn) === (want === "PROCEDURE")),
+        (want === "ROUTINE" || (!isAggregate(fn) && isProcedure(fn) === (want === "PROCEDURE"))),
     );
     if (named.length === 0) {
       return {
@@ -1379,7 +1403,7 @@ export const resolveRoutine = (
       },
     };
   }
-  if (want !== "ROUTINE" && isProcedure(found) !== (want === "PROCEDURE")) {
+  if (want !== "ROUTINE" && (isAggregate(found) || isProcedure(found) !== (want === "PROCEDURE"))) {
     return {
       problem: {
         code: "WrongObjectKind",

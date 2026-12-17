@@ -59,6 +59,7 @@ import type {
 } from "./codecs/alter-table.ts";
 import type { AlterView } from "./codecs/alter-view.ts";
 import type { CommentOn } from "./codecs/comment.ts";
+import type { CreateAggregate } from "./codecs/create-aggregate.ts";
 import type {
   AlterCollation,
   CreateCollation,
@@ -150,6 +151,7 @@ import {
   serialSequenceName,
   tableConstraintNames,
 } from "./migration/names.ts";
+import { aggregateModel, aggregateRefusals, routineSyntax } from "./model/aggregates.ts";
 import { alterRoutine, keptByReplace } from "./model/alter-function.ts";
 import {
   alterIndex,
@@ -331,13 +333,14 @@ import {
   callableFunctions,
   functionModel,
   functionOwner,
-  functionSyntax,
+  isAggregate,
   isProcedure,
   lateFunctionKeys,
   orderFunctions,
   replacementRefusals,
   resolveRoutine,
   routineKind,
+  routineKindText,
   supportFunction,
   undeclaredBodyColumns,
 } from "./model/functions.ts";
@@ -1918,6 +1921,7 @@ const scanEntries = (statements: readonly Statement[]): ReadonlySet<string> | un
           entries.add(`relation:${tableKey(relationIdentity(statement.schema, statement.name))}`);
         }
         break;
+      case "CreateAggregate":
       case "CreateFunction":
         entries.add(
           `function:${callName(relationIdentity(statement.schema, statement.name).schema!, statement.name)}`,
@@ -2677,6 +2681,82 @@ const replayWalk = (
     const envelopes = transactionEnvelopes(statements);
     const documentOf = (position: number) => statementLocation(statements, position).document ?? 0;
     const inMigration = (position: number) => envelopes.has(documentOf(position));
+    /** A routine of the one name space, created or replaced (ADR 0061 Decisions 2.4 and 7.1). */
+    const registerRoutine = (
+      fn: DatabaseFunction,
+      orReplace: boolean,
+      noun: string,
+      identity: TableIdentity,
+      position: number,
+    ) => {
+      const key = functionKey(fn);
+      const existing = functions.get(key);
+      if (existing === undefined) {
+        functions.set(key, fn);
+      } else if (orReplace && routineKind(existing) !== routineKind(fn)) {
+        // PostgreSQL ProcedureCreate: 42809, before the result is compared.
+        report(
+          identity,
+          "WrongObjectKind",
+          `${noun} ${functionLabel(fn)}: cannot change routine kind (${functionLabel(existing)} is ${routineKindText(routineKind(existing))})`,
+        );
+      } else if (orReplace) {
+        // ADR 0061 Decision 2.4: OR REPLACE replaces in every document, as PostgreSQL does, when
+        // it can change the function in place.
+        const refusals = [
+          ...replacementRefusals(existing, fn),
+          ...(isAggregate(existing) && isAggregate(fn) ? aggregateRefusals(existing, fn) : []),
+        ];
+        if (refusals.length === 0) {
+          // The owner and the dependency on an extension stay, as PostgreSQL keeps them.
+          functions.set(key, keptByReplace(existing, fn));
+        } else {
+          report(
+            identity,
+            "InvalidFunctionReplacement",
+            `${noun} ${functionLabel(fn)}: CREATE OR REPLACE ${refusals.join(" and ")}, which PostgreSQL refuses; DROP ${noun.toUpperCase()} it first`,
+          );
+        }
+      } else {
+        report(
+          identity,
+          "DuplicateFunction",
+          inMigration(position)
+            ? `${noun} ${functionLabel(fn)} already exists; use CREATE OR REPLACE ${noun.toUpperCase()} to change it`
+            : `${noun} ${functionLabel(fn)} is declared twice; a schema file declares each function once or uses CREATE OR REPLACE ${noun.toUpperCase()}`,
+        );
+      }
+    };
+    /** `CREATE [OR REPLACE] AGGREGATE` (ADR 0061 Decision 9.1). */
+    const createAggregate = (statement: CreateAggregate, position: number) => {
+      const identity = relationIdentity(statement.schema, statement.name);
+      const label = `${identity.schema}.${identity.name}`;
+      for (const name of [statement.schema, statement.name]) {
+        if (name !== undefined && nameTooLong(name)) {
+          report(
+            identity,
+            "NameTooLong",
+            `Name ${JSON.stringify(name)} in aggregate ${label} is longer than ${maxNameBytes} bytes; PostgreSQL would truncate it`,
+          );
+        }
+      }
+      if (!namespaces.has(identity.schema!)) {
+        report(
+          identity,
+          "UndeclaredNamespace",
+          missingSchema(statement.schema, identity.schema, `Aggregate ${label}`),
+        );
+      }
+      const { function: fn, problems } = aggregateModel(statement, {
+        declared: [...functions.values(), ...externalFunctions],
+        extensions: extensions.length > 0 || externalExtensions.length > 0,
+        hasNamespace: (name) => namespaces.has(name),
+      });
+      for (const problem of problems) {
+        report(identity, problem.code, `Aggregate ${label}: ${problem.message}`);
+      }
+      registerRoutine(fn, statement.orReplace, "Aggregate", identity, position);
+    };
     const createFunction = (original: CreateFunction, position: number) => {
       const identity = relationIdentity(original.schema, original.name);
       const label = `${identity.schema}.${identity.name}`;
@@ -3132,40 +3212,7 @@ const replayWalk = (
         );
         return;
       }
-      const key = functionKey(fn);
-      const existing = functions.get(key);
-      if (existing === undefined) {
-        functions.set(key, fn);
-      } else if (statement.orReplace && routineKind(existing) !== routineKind(fn)) {
-        // PostgreSQL ProcedureCreate: 42809, before the result is compared.
-        report(
-          identity,
-          "WrongObjectKind",
-          `${noun} ${functionLabel(fn)}: cannot change routine kind (${functionLabel(existing)} is ${routineKind(existing) === "procedure" ? "a procedure" : routineKind(existing) === "window" ? "a window function" : "a function"})`,
-        );
-      } else if (statement.orReplace) {
-        // ADR 0061 Decision 2.4: OR REPLACE replaces in every document, as PostgreSQL does, when
-        // it can change the function in place.
-        const refusals = replacementRefusals(existing, fn);
-        if (refusals.length === 0) {
-          // The owner and the dependency on an extension stay, as PostgreSQL keeps them.
-          functions.set(key, keptByReplace(existing, fn));
-        } else {
-          report(
-            identity,
-            "InvalidFunctionReplacement",
-            `${noun} ${functionLabel(fn)}: CREATE OR REPLACE ${refusals.join(" and ")}, which PostgreSQL refuses; DROP ${noun.toUpperCase()} it first`,
-          );
-        }
-      } else {
-        report(
-          identity,
-          "DuplicateFunction",
-          inMigration(position)
-            ? `${noun} ${functionLabel(fn)} already exists; use CREATE OR REPLACE ${noun.toUpperCase()} to change it`
-            : `${noun} ${functionLabel(fn)} is declared twice; a schema file declares each function once or uses CREATE OR REPLACE ${noun.toUpperCase()}`,
-        );
-      }
+      registerRoutine(fn, statement.orReplace, noun, identity, position);
     };
     /** `CREATE TEMPORARY SEQUENCE`: kept outside the structure, with the temporary tables. */
     const createTemporarySequence = (statement: CreateSequence) => {
@@ -8937,6 +8984,9 @@ const replayWalk = (
           externalExtensions.push(declaredExtension(statement));
           seed.shadowExtension(statement.name);
           break;
+        case "CreateAggregate":
+          createAggregate(statement, position);
+          break;
         case "CreateFunction":
           createFunction(statement, position);
           break;
@@ -9604,7 +9654,7 @@ export const fromDatabaseSchema = (
     const writtenFunctions = yield* Effect.forEach(
       publicNames.size ? qualifyBuiltinCalls(orderedFunctions, publicNames) : orderedFunctions,
       (item) =>
-        Effect.map(functionSyntax(item, declared), (created) => ({
+        Effect.map(routineSyntax(item, declared), (created) => ({
           late: lateKeys.has(functionKey(item)),
           statements: [created, ...functionOwner(item), ...functionComments(item)],
         })),

@@ -981,6 +981,7 @@ const assignment = (
         return category("3-externals");
       case "CreateSequence":
         return category("4-sequences");
+      case "CreateAggregate":
       case "CreateFunction":
         return functionCategory(statement.name, statement.schema);
       case "CreateTable":

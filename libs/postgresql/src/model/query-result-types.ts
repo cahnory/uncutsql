@@ -33,7 +33,7 @@ import { throughDomains } from "./domains.ts";
 import { columnType, modelRelation, outputColumns } from "./enum-literals.ts";
 import type { Columns, Environment, OutputRules, Record_ } from "./enum-literals.ts";
 import { extensionFunctions, extensionType } from "./extensions/catalog.ts";
-import { argumentsOf, isProperties } from "./functions.ts";
+import { argumentsOf, isAggregate, isProperties } from "./functions.ts";
 import { defaultNamespace, relationIdentity } from "./identity.ts";
 import { rangeConstructors } from "./range-types.ts";
 import { specialCall } from "./special-calls.ts";
@@ -367,7 +367,7 @@ const resultRules = (
   };
   const functions = [
     ...(structure.externals?.functions ?? []),
-    ...(structure.functions ?? []),
+    ...(structure.functions ?? []).filter((fn) => !isAggregate(fn)),
     ...rangeConstructors(structure.types ?? []),
   ];
   const declaredExtensions = new Map(

@@ -22,6 +22,8 @@ export const commandTag = (statement: Statement): string => {
       return "CREATE TYPE";
     case "CreateCollationFrom":
       return "CREATE COLLATION";
+    case "CreateAggregate":
+      return "CREATE AGGREGATE";
     case "CreateFunction":
       return statement.kind === "procedure" ? "CREATE PROCEDURE" : "CREATE FUNCTION";
     case "CreateTableAs":

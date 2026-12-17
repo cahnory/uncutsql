@@ -15,6 +15,8 @@ import { alterViewRule } from "./codecs/alter-view.ts";
 import type { AlterView } from "./codecs/alter-view.ts";
 import { commentOnRule } from "./codecs/comment.ts";
 import type { CommentOn } from "./codecs/comment.ts";
+import { createAggregateRule } from "./codecs/create-aggregate.ts";
+import type { CreateAggregate } from "./codecs/create-aggregate.ts";
 import {
   alterCollationRule,
   createCollationRule,
@@ -184,16 +186,17 @@ export interface PostgresqlGrammar {
   readonly commentOn: Codec<CommentOn>;
   /** `COMMIT`. */
   readonly commit: Codec<Commit>;
+  /**
+   * `CREATE [OR REPLACE] FUNCTION [schema.]name (arguments) [RETURNS …] option …`: the syntax
+   * of ADR 0023 Decision 3, with the body kept raw.
+   */
+  readonly createAggregate: Codec<CreateAggregate>;
   /** `CREATE COLLATION [IF NOT EXISTS] name (options)` or `FROM existing`. */
   readonly createCollation: Codec<CreateCollationStatement>;
   /** `CREATE DOMAIN [schema.]name [AS] type [COLLATE c] [DEFAULT e] [constraint …]`. */
   readonly createDomain: Codec<CreateDomain>;
   /** `CREATE EXTENSION [IF NOT EXISTS] name [WITH] [SCHEMA schema] [VERSION version]`. */
   readonly createExtension: Codec<CreateExtension>;
-  /**
-   * `CREATE [OR REPLACE] FUNCTION [schema.]name (arguments) [RETURNS …] option …`: the syntax
-   * of ADR 0023 Decision 3, with the body kept raw.
-   */
   readonly createFunction: Codec<CreateFunction>;
   /**
    * `CREATE [UNIQUE] INDEX [IF NOT EXISTS] name ON [schema.]table ( term [, …] )
@@ -471,6 +474,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   });
   // A `BEGIN ATOMIC` body reads the dialect's full statement rule, tied here once.
   const bodyStatement: Codec<Statement> = lazy(() => statement);
+  const createAggregate = createAggregateRule({ names, typeName: type });
   const createFunction = createFunctionRule({
     bodyExpression: expression,
     bodyStatement,
@@ -557,6 +561,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       begin,
       commentOn,
       commit,
+      createAggregate,
       createCollation,
       createDomain,
       createExtension,
@@ -615,6 +620,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     columnDefinition,
     commentOn,
     commit,
+    createAggregate,
     createCollation,
     createDomain,
     createExtension,

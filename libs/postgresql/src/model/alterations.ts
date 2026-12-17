@@ -1339,6 +1339,8 @@ const dependentLabel = (dependent: FunctionDependent): string => {
       return `the default of domain ${of}`;
     case "function argument default":
       return `an argument default of function ${of}`;
+    case "aggregate support":
+      return `aggregate ${of}`;
     case "function body":
     case "function support":
       return `function ${of}`;
