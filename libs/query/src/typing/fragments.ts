@@ -37,14 +37,19 @@ type KindOf<DB extends GraphSchema, T extends string, C extends string> = Scalar
   Columns<DB, T>[C]["type"]
 >;
 
-/** A row the paths start from: its table, the table of the row above it, whether it is grouped. */
-type Ctx = { db: GraphSchema; grouped: boolean; parent: string; table: string };
-type CtxOf<DB extends GraphSchema, T extends string, P extends string, G extends boolean> = {
-  db: DB;
-  grouped: G;
-  parent: P;
-  table: T;
-};
+/**
+ * A row the paths start from: its table, the table of the row above it, whether it is grouped, and
+ * whether it is open: a row read from a source, whose columns are the fields of the source's
+ * `select`. Those are not known here, so any path is accepted on it.
+ */
+type Ctx = { db: GraphSchema; grouped: boolean; open: boolean; parent: string; table: string };
+type CtxOf<
+  DB extends GraphSchema,
+  T extends string,
+  P extends string,
+  G extends boolean,
+  O extends boolean = false,
+> = { db: DB; grouped: G; open: O; parent: P; table: T };
 
 // ---------------------------------------------------------------------------
 // Paths
@@ -106,23 +111,27 @@ type Alias = `$${string}`;
 type Up<C extends Ctx, P> = [C["parent"]] extends [never] ? never : P;
 
 /** A single value of kind `K`, read by a path from the row or the row above it. */
-type ValuePath<C extends Ctx, K extends Kind> =
-  | Path<C["db"], C["table"], K, Depth, false, false>
-  | `./${Path<C["db"], C["table"], K, Depth, false, false>}`
-  | Up<C, `../${Path<C["db"], C["parent"], K, Depth, false, false>}`>
-  | Alias;
+type ValuePath<C extends Ctx, K extends Kind> = C["open"] extends true
+  ? string
+  :
+      | Path<C["db"], C["table"], K, Depth, false, false>
+      | `./${Path<C["db"], C["table"], K, Depth, false, false>}`
+      | Up<C, `../${Path<C["db"], C["parent"], K, Depth, false, false>}`>
+      | Alias;
 
 /** A set of values of kind `K`: in a grouped node, a column is the set of its group's values. */
-type SetPath<C extends Ctx, K extends Kind> =
-  | Path<C["db"], C["table"], K, Depth, false, true>
-  | Up<C, `../${Path<C["db"], C["parent"], K, Depth, false, true>}`>
-  | RootPath<C["db"], K>
-  | Alias
-  | (C["grouped"] extends true ? ValuePath<C, K> : never);
+type SetPath<C extends Ctx, K extends Kind> = C["open"] extends true
+  ? string
+  :
+      | Path<C["db"], C["table"], K, Depth, false, true>
+      | Up<C, `../${Path<C["db"], C["parent"], K, Depth, false, true>}`>
+      | RootPath<C["db"], K>
+      | Alias
+      | (C["grouped"] extends true ? ValuePath<C, K> : never);
 
 /** A set of rows. */
 type Rows<C extends Ctx> =
-  | RowsPath<C["db"], C["table"], Depth, false>
+  | (C["open"] extends true ? string : RowsPath<C["db"], C["table"], Depth, false>)
   | `/${Tables<C["db"]>}`
   | Alias
   | Node<C>
@@ -227,17 +236,32 @@ type NodeFrom<DB extends GraphSchema, T extends string, P extends string, From e
       readonly having?: Operand<CtxOf<DB, T, P, true>, "boolean">;
     } & NodeKeys<CtxOf<DB, T, P, true>>);
 
-/** The nodes a row reads: through its relations, or from a table. */
+/**
+ * The keys of a node reading open rows: from a source (a node in `from`), or through a relation of
+ * a row read from one, which keeps the relations of its table that it copies. `from` is written by
+ * each node type, in an object type: passed as an argument, `Node` would reference itself.
+ */
+type OpenNode<DB extends GraphSchema, P extends string> =
+  | ({ readonly groupBy?: undefined } & NodeKeys<CtxOf<DB, never, P, false, true>>)
+  | ({
+      readonly groupBy: readonly [string, ...string[]];
+      readonly having?: Operand<CtxOf<DB, never, P, true, true>, "boolean">;
+    } & NodeKeys<CtxOf<DB, never, P, true, true>>);
+
+/** The nodes a row reads: through its relations, from a table, or from a source. */
 type Node<C extends Ctx> =
-  | {
-      [R in RelationNames<C["db"], C["table"]>]: NodeFrom<
-        C["db"],
-        Target<C["db"], C["table"], R>,
-        C["table"],
-        R | `./${R}`
-      >;
-    }[RelationNames<C["db"], C["table"]>]
-  | { [T in Tables<C["db"]>]: NodeFrom<C["db"], T, C["table"], `/${T}`> }[Tables<C["db"]>];
+  | (C["open"] extends true
+      ? { readonly from: string } & OpenNode<C["db"], never>
+      : {
+          [R in RelationNames<C["db"], C["table"]>]: NodeFrom<
+            C["db"],
+            Target<C["db"], C["table"], R>,
+            C["table"],
+            R | `./${R}`
+          >;
+        }[RelationNames<C["db"], C["table"]>])
+  | { [T in Tables<C["db"]>]: NodeFrom<C["db"], T, C["table"], `/${T}`> }[Tables<C["db"]>]
+  | ({ readonly from: Node<C> } & OpenNode<C["db"], C["table"]>);
 
 type Fields<C extends Ctx> = {
   readonly [field: string]: AnyOperand<C> | Node<C> | SetPath<C, Kind>;
@@ -346,6 +370,24 @@ type Row<DB extends GraphSchema, T extends string, P extends string, Filled> = {
   ]?: ColumnWrite<DB, T, P, Col>;
 } & { readonly [R in RelationNames<DB, T>]?: CreateThrough<DB, T, R> };
 
+/**
+ * A row created in `T` for each row of a source (`create` with `from`): its values read the
+ * source's fields, and it has no nested rows.
+ */
+type SourceRow<DB extends GraphSchema, T extends string> = {
+  readonly [
+    Col in StringKey<Columns<DB, T>> as Insert<DB, T, Col> extends "required" ? Col : never
+  ]: SourceWrite<DB, T, Col>;
+} & {
+  readonly [
+    Col in StringKey<Columns<DB, T>> as Insert<DB, T, Col> extends "optional" ? Col : never
+  ]?: SourceWrite<DB, T, Col>;
+};
+
+type SourceWrite<DB extends GraphSchema, T extends string, Col extends string> =
+  | Operand<CtxOf<DB, never, never, false, true>, KindOf<DB, T, Col>>
+  | (Columns<DB, T>[Col]["nullable"] extends true ? null : never);
+
 /** The `set` of an update of `T` under a row of `P`. */
 type SetRow<DB extends GraphSchema, T extends string, P extends string> = {
   readonly [
@@ -375,6 +417,12 @@ export type WhereOf<
 
 /** A row of the `values` of a create of `T`: `ValuesOf<typeof db, "posts">`. */
 export type ValuesOf<D extends Schema, T extends TableName<D>> = Row<D["schema"], T, never, never>;
+
+/**
+ * The `values` of a create of `T` from a source (`create` and `from`): `SourceValuesOf<typeof db,
+ * "readings">`. The source's fields are not known here: any path is accepted.
+ */
+export type SourceValuesOf<D extends Schema, T extends TableName<D>> = SourceRow<D["schema"], T>;
 
 /** The `set` of an update of `T`: `SetOf<typeof db, "posts">`. */
 export type SetOf<D extends Schema, T extends TableName<D>> = SetRow<D["schema"], T, never>;

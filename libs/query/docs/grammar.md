@@ -257,6 +257,7 @@ db.query({ users: { from: "users", select: userFields } });
 | `SelectOf<D, T, Parent?>` | The `select` of a node on `T`. `Parent`: the table of the row above, for `..`. |
 | `WhereOf<D, T, Parent?>`  | A boolean value on the rows of `T`: a `where`, a `having`, an operand.         |
 | `ValuesOf<D, T>`          | One row of the `values` of a create of `T` (a list: `ValuesOf<D, T>[]`).       |
+| `SourceValuesOf<D, T>`    | The `values` of a create of `T` with `from`: they read the source's fields.    |
 | `SetOf<D, T>`             | The `set` of an update of `T`.                                                 |
 | `TableName<D>`            | The tables of the database.                                                    |
 
@@ -271,6 +272,9 @@ uses the fragment, which checks it again completely.
 | Nodes: their `from` and their keys                                          | Grouping: a field neither grouped by nor aggregated                        |
 | The columns a create must, may or cannot write, those an update can write   | Keys: `offset` and `after` without an `orderBy` that covers one            |
 | `null` into a NOT NULL column                                               | A param used with two types, a real into an integer column                 |
+| A [source](#sources), against its table                                     | The paths of the node that reads a source, against the source's fields     |
 
 A create that gives a foreign key through its relation (`author: { connect: ... }`) may leave that
-key out: the fragment does not know which of the two is written.
+key out: the fragment does not know which of the two is written. The fields of a source are those
+of its `select`, written in the fragment itself: a type fixed by the table cannot know them, so any
+path is accepted on a row read from a source, and in `SourceValuesOf`.

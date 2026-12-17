@@ -1,7 +1,15 @@
 // Compile-only: fragments written apart with `satisfies`, checked where they are written, then used
 // in definitions that check them again.
 import { database } from "../src/index.ts";
-import type { ResultOf, SelectOf, SetOf, TableName, ValuesOf, WhereOf } from "../src/index.ts";
+import type {
+  ResultOf,
+  SelectOf,
+  SetOf,
+  SourceValuesOf,
+  TableName,
+  ValuesOf,
+  WhereOf,
+} from "../src/index.ts";
 import { schema } from "./generated/schema.ts";
 
 type Equal<A, B> =
@@ -115,6 +123,58 @@ db.mutation({ create: "posts", values: newPost });
 // NULL into a NOT NULL column.
 // @ts-expect-error
 ({ content: null, user_id: 1 }) as const satisfies ValuesOf<typeof db, "posts">;
+
+// ---------------------------------------------------------------------------
+// sources
+
+// A source is checked against its table; the node reading it, against the source's fields, by the
+// definition alone.
+const latest = {
+  latest: {
+    from: {
+      from: "comments",
+      limit: 3,
+      orderBy: [{ desc: "id" }],
+      select: { author: "author/nickname", id: "id" },
+    },
+    orderBy: [{ asc: "id" }],
+    select: { author: "author" },
+  },
+  meanPerPost: {
+    from: { from: "posts", select: { n: { count: "comments" } } },
+    groupBy: ["n"],
+    select: { n: "n", posts: { count: "." } },
+  },
+} as const satisfies Select<"users">;
+const withLatest = db.query({ users: { from: "users", select: latest } });
+assertType<
+  Equal<ResultOf<typeof withLatest>["users"][number]["latest"], { author: string | null }[]>
+>();
+
+// A source with a column its table does not have.
+({
+  // @ts-expect-error
+  x: { from: { from: "comments", select: { e: "email" } }, select: { e: "e" } },
+}) as const satisfies Select<"users">;
+
+const copies = {
+  message: "content",
+  post_id: "id",
+  user_id: "user_id",
+} as const satisfies SourceValuesOf<typeof db, "comments">;
+db.mutation({ create: "comments", from: "/posts", values: copies });
+
+// A required column left out.
+// @ts-expect-error
+({ post_id: "id", user_id: "user_id" }) as const satisfies SourceValuesOf<typeof db, "comments">;
+// No nested rows.
+({
+  message: "content",
+  post_id: "id",
+  // @ts-expect-error
+  replies: { create: [] },
+  user_id: "user_id",
+}) as const satisfies SourceValuesOf<typeof db, "comments">;
 
 // ---------------------------------------------------------------------------
 // set
