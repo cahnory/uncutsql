@@ -184,6 +184,11 @@ export interface CreateRow {
 }
 
 export interface Create {
+  /**
+   * The rows to read, one row written for each (`INSERT ... SELECT`): a path, or a node. `values`
+   * is then one row whose expressions read the source row.
+   */
+  readonly from?: string | NodeExpr;
   readonly kind: "create";
   readonly onConflict?: Conflict;
   readonly select?: Readonly<Record<string, Expr>>;

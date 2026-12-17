@@ -292,6 +292,9 @@ export interface ParamType {
 /** The position of a `limit` or an `offset` param. */
 const countParam: ParamType = { column: "integer", count: true, nullable: false, scalar: "number" };
 
+/** The id of the source of a create with `from`. */
+export const FROM_ID = "/~from";
+
 /** A node whose rows are cut (`limit`, `offset`): its rows depend on its order. */
 export const isCut = (node: NodeExpr): boolean =>
   node.limit !== undefined || node.offset !== undefined;
@@ -1814,7 +1817,7 @@ export class Checker {
   }
 
   /** The root of a mutation: no row, the tables are reached with `/`. */
-  private mutationRoot(): Scope {
+  mutationRoot(): Scope {
     return { ...noRow, id: "", parent: null, root: null, select: null, table: null, write: "read" };
   }
 
@@ -1987,7 +1990,60 @@ export class Checker {
     }
   }
 
+  /**
+   * The node a create with `from` reads its rows from, and where it is written. A path, or a node
+   * with a `select` (a derived row: its fields are the columns), is the `from` of a node without
+   * rows of its own; a node without `select` is read as it is (its rows are those of its table).
+   */
+  fromNode(from: string | NodeExpr): {
+    readonly at: Location;
+    readonly node: NodeExpr;
+  } {
+    return typeof from === "string" || from.select !== null
+      ? { at: [], node: { from, kind: "node", select: null } }
+      : { at: ["from"], node: from };
+  }
+
+  /** The row of the source of a create with `from`, which its `values` read. */
+  fromScope(from: string | NodeExpr): Scope | undefined {
+    const rows = this.nodeScope(this.fromNode(from).node, this.mutationRoot(), FROM_ID, []);
+    return rows.kind === "rows" ? { ...rows.scope, write: "values" } : undefined;
+  }
+
+  /** A create with `from`: one row written for each row of the source (`INSERT ... SELECT`). */
+  private checkCreateFrom(mutation: Create, from: string | NodeExpr, table: GraphTable) {
+    const { at, node } = this.fromNode(from);
+    this.validateNode(node, this.mutationRoot(), "field", [], at, FROM_ID);
+    const scope = this.fromScope(from);
+    const row = mutation.values;
+    if (Array.isArray(row)) {
+      this.issue(["values"], LIST_FROM);
+    } else if (scope !== undefined) {
+      const written = row as CreateRow;
+      for (const name of Object.keys(written.children)) {
+        this.issue(["values", name], NESTED_FROM);
+      }
+      this.checkRow(written, mutation.table, table, scope, ["values"], new Set(), true, true);
+    }
+    if (mutation.onConflict !== undefined) {
+      const { onConflict } = mutation;
+      if (onConflict.set !== "nothing") {
+        this.issue(["onConflict", "set"], CONFLICT_FROM);
+      }
+      this.checkConflict(
+        onConflict.set === "nothing" ? onConflict : { on: onConflict.on, set: "nothing" },
+        mutation.table,
+        table,
+        ["onConflict"],
+      );
+    }
+    this.checkSelectAfterWrite(mutation);
+  }
+
   private checkCreate(mutation: Create, table: GraphTable) {
+    if (mutation.from !== undefined) {
+      return this.checkCreateFrom(mutation, mutation.from, table);
+    }
     const rows = Array.isArray(mutation.values) ? mutation.values : [mutation.values as CreateRow];
     const at: Location = ["values"];
     rows.forEach((row, index) => {
@@ -2042,6 +2098,8 @@ export class Checker {
     filled: ReadonlySet<string>,
     /** It is the only row written: `connect` has one row to give the key of. */
     single = false,
+    /** Its values read the rows of a source (a create with `from`), not the row written. */
+    sourced = false,
   ) {
     const fills = fillsOf(row, table);
     for (const [name, expr] of Object.entries(row.columns)) {
@@ -2069,11 +2127,13 @@ export class Checker {
         this.issue([...at, name], `'${name}' is generated, it cannot be written`);
         continue;
       }
-      const unreached = unreachedRelation(
-        expr,
-        table,
-        (local) => Object.hasOwn(row.columns, local) || filled.has(local) || fills.has(local),
-      );
+      const unreached = sourced
+        ? undefined
+        : unreachedRelation(
+            expr,
+            table,
+            (local) => Object.hasOwn(row.columns, local) || filled.has(local) || fills.has(local),
+          );
       if (unreached !== undefined) {
         this.issue([...at, name], unreached);
         continue;
@@ -2091,7 +2151,7 @@ export class Checker {
         this.issue([...at, name], `'${name}' is NOT NULL without default`);
       }
     }
-    for (const [name, nested] of Object.entries(row.children)) {
+    for (const [name, nested] of Object.entries(sourced ? {} : row.children)) {
       this.checkNested(name, nested, tableName, table, scope, at, single);
     }
   }
@@ -2561,6 +2621,17 @@ const GROUP_VALUES =
 /** `where` decides whether the existing row is updated: with `"nothing"`, it never is. */
 const WHERE_NOTHING =
   'onConflict.where decides whether the existing row is updated: it needs a set, not "nothing"';
+
+/** A create with `from` writes the rows of its source: `values` is the row written for each. */
+const LIST_FROM = "a create with from writes one row per row of its source: values is one object";
+
+/** A source with duplicates would make a `DO UPDATE` meet the same key twice. */
+const CONFLICT_FROM =
+  'onConflict of a create with from is set: "nothing": a row of the source may meet the same key twice';
+
+/** The rows created through the created rows' relations would need the key of each. */
+const NESTED_FROM =
+  "a create with from writes no nested rows: each would need the key of each created row (write them in another mutation)";
 
 /** A number that may not be whole (avg, a real or a decimal) written into an integer column. */
 const notWhole = (name: string) =>

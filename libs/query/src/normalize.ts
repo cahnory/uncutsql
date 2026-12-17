@@ -5,6 +5,7 @@ import type {
   AggregateFn,
   Bound,
   Conflict,
+  Create,
   CreateRow,
   Expr,
   GraphIssue,
@@ -498,11 +499,16 @@ class Normalizer {
   }
 
   /** Refuses the keys of a mutation its verb does not take (`keys`, the verb's own first). */
-  allowed(value: Readonly<Record<string, unknown>>, keys: readonly string[]): void {
+  allowed(
+    value: Readonly<Record<string, unknown>>,
+    keys: readonly string[],
+    /** Keys taken too, left out of the message. */
+    also: readonly string[] = [],
+  ): void {
     const [verb, ...taken] = keys;
     const text = `${taken.slice(0, -1).join(", ")} and ${taken.at(-1)}`;
     for (const key of Object.keys(value)) {
-      if (!keys.includes(key)) {
+      if (!keys.includes(key) && !also.includes(key)) {
         this.fail([key], `${verb} takes ${text}, not '${key}'`);
       }
     }
@@ -518,7 +524,16 @@ class Normalizer {
     const where =
       value["where"] === undefined ? {} : { where: this.expr(value["where"], ["where"]) };
     if ("create" in value) {
-      this.allowed(value, ["create", "values", "onConflict", "select"]);
+      this.allowed(value, ["create", "values", "onConflict", "select"], ["from"]);
+      const writtenFrom = value["from"];
+      let from: Create["from"];
+      if (typeof writtenFrom === "string") {
+        from = writtenFrom;
+      } else if (isRecord(writtenFrom) && "from" in writtenFrom) {
+        from = this.node(writtenFrom, ["from"]);
+      } else if (writtenFrom !== undefined) {
+        this.fail(["from"], "from is a path or a node");
+      }
       const values = value["values"];
       const rows = Array.isArray(values)
         ? values.map((row: unknown, index) =>
@@ -526,6 +541,7 @@ class Normalizer {
           )
         : this.row(values, ["values"], tableName(value["create"]));
       return {
+        ...(from === undefined ? {} : { from }),
         kind: "create",
         table: this.table(value["create"], ["create"]),
         values: rows,

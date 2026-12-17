@@ -1659,3 +1659,132 @@ export const catalogQueryCases: readonly (readonly [
     ],
   ],
 ];
+
+/**
+ * Refusals of the mutations being added (a create with `from`, ADR 0063 Decisions 4 and 5) on the
+ * catalog schema, whose types do not hold them yet: check.test.ts runs them, types.test.ts does not.
+ * They join `catalogMutationCases` once the types refuse the same.
+ */
+export const pendingCatalogMutationCases: readonly (readonly [
+  unknown,
+  readonly (readonly [string, string])[],
+])[] = [
+  [
+    {
+      create: "readings",
+      from: "/articles",
+      values: [{ article_id: "id", note: { value: "n" } }],
+    },
+    [["values", "✗ a create with from writes one row per row of its source: values is one object"]],
+  ],
+  [
+    {
+      create: "documents",
+      from: "/articles",
+      onConflict: { on: ["id"], set: { body: "~new/body" } },
+      values: { body: "title", id: "id", version: "id" },
+    },
+    [
+      [
+        "onConflict.set",
+        '✗ onConflict of a create with from is set: "nothing": a row of the source may meet the same key twice',
+      ],
+    ],
+  ],
+  [
+    {
+      create: "documents",
+      from: "/articles",
+      onConflict: { on: ["id"], set: "nothing", where: true },
+      values: { body: "title", id: "id", version: "id" },
+    },
+    [
+      [
+        "onConflict.where",
+        '✗ onConflict.where decides whether the existing row is updated: it needs a set, not "nothing"',
+      ],
+    ],
+  ],
+  [
+    {
+      create: "articles",
+      from: "/accounts",
+      values: {
+        account_id: "id",
+        article_tags: { create: { tag_id: 1 } },
+        title: "name",
+      },
+    },
+    [
+      [
+        "values.article_tags",
+        "✗ a create with from writes no nested rows: each would need the key of each created row (write them in another mutation)",
+      ],
+    ],
+  ],
+  [
+    {
+      create: "readings",
+      from: "/articles",
+      values: { article_id: "category_id", note: { value: "n" } },
+    },
+    [
+      [
+        "values.article_id",
+        "✗ 'category_id': got a single number | null, 'article_id' is NOT NULL: use { coalesce: [...] } or { required: [...] }",
+      ],
+    ],
+  ],
+  [
+    {
+      create: "readings",
+      from: "/articles",
+      values: { article_id: "title", note: "title" },
+    },
+    [["values.article_id", "✗ cannot write a string into 'article_id' (number)"]],
+  ],
+  [
+    { create: "readings", from: "/articles", values: { article_id: "id" } },
+    [["values.note", "✗ 'note' is NOT NULL without default"]],
+  ],
+  [
+    {
+      create: "readings",
+      from: "/articles",
+      select: { title: "article/title" },
+      values: { article_id: "id", note: { value: "n" } },
+    },
+    [
+      [
+        "select.title",
+        "✗ 'article/title': 'readings' has no key: the select of a create or an update reads the columns of the written row only",
+      ],
+    ],
+  ],
+  [
+    {
+      create: "readings",
+      from: { from: "/articles", select: { key: "id" } },
+      values: { article_id: "key", note: "title" },
+    },
+    [
+      [
+        "values.note",
+        "✗ 'title': unknown segment 'title' (a string is a path; a string literal is written { value: \"...\" }) (valid: 'key')",
+      ],
+    ],
+  ],
+  [
+    {
+      create: "readings",
+      from: "/articles",
+      values: { article_id: "id", note: { count: "article_tags" } },
+    },
+    [
+      [
+        "values.note.count",
+        "✗ 'article_tags': values reads other rows through the 'one' relations of the row only",
+      ],
+    ],
+  ],
+];

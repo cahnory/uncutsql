@@ -38,14 +38,14 @@ and are not part of this roadmap.
 
 ## Milestones
 
-| ID     | Owner | Depends on     | Deliverable                                     | Relative effort | Status  |
-| ------ | ----- | -------------- | ----------------------------------------------- | --------------- | ------- |
-| QDS-01 | Docs  | —              | ADR 0063 accepted                               | Low             | ✅ Done |
-| QDS-02 | query | QDS-01         | Derived sources in reads, the generalised scope | High            | ✅ Done |
-| QDS-03 | query | QDS-02         | Keys and relations of derived rows              | Medium          | ✅ Done |
-| QDS-04 | query | QDS-02         | `INSERT ... SELECT` at the root                 | Medium–high     | ⏳ Todo |
-| QDS-05 | query | QDS-04         | A create from rows under a relation             | Medium          | ⏳ Todo |
-| QDS-06 | query | QDS-03, QDS-05 | Many-to-many writes, docs and release           | Low–medium      | ⏳ Todo |
+| ID     | Owner | Depends on     | Deliverable                                     | Relative effort | Status         |
+| ------ | ----- | -------------- | ----------------------------------------------- | --------------- | -------------- |
+| QDS-01 | Docs  | —              | ADR 0063 accepted                               | Low             | ✅ Done        |
+| QDS-02 | query | QDS-01         | Derived sources in reads, the generalised scope | High            | ✅ Done        |
+| QDS-03 | query | QDS-02         | Keys and relations of derived rows              | Medium          | ✅ Done        |
+| QDS-04 | query | QDS-02         | `INSERT ... SELECT` at the root                 | Medium–high     | 🚧 In progress |
+| QDS-05 | query | QDS-04         | A create from rows under a relation             | Medium          | ⏳ Todo        |
+| QDS-06 | query | QDS-03, QDS-05 | Many-to-many writes, docs and release           | Low–medium      | ⏳ Todo        |
 
 ```mermaid
 flowchart TD
@@ -58,6 +58,7 @@ flowchart TD
     classDef done fill:#d3f9d8,stroke:#2b8a3e,color:#1b4332
     classDef active fill:#fff3bf,stroke:#e67700,color:#5c3c00
     class Q1,Q2,Q3 done
+    class Q4 active
 ```
 
 Green nodes are done, yellow nodes are in progress. The task that starts a milestone marks it in
@@ -151,10 +152,12 @@ alone.
 
 ### QDS-04 — `INSERT ... SELECT` at the root
 
-- [ ] AST, normalisation and checker: `create` with `from` (a path or a node) and `values` reading
+- [x] AST, normalisation and checker: `create` with `from` (a path or a node) and `values` reading
       the source's fields; values checked against their columns (nullability, integer, text);
       `onConflict` with `set: "nothing"` only; nested rows refused; messages for each.
-- [ ] Compiler and executor: one `INSERT ... SELECT`; without `select`, the count of rows written in
+      Done: refusals run by `check.test.ts` from `pendingCatalogMutationCases`; a node `from` without
+      `select` reads its own rows, one with `select` is a derived source.
+- [x] Compiler and executor: one `INSERT ... SELECT`; without `select`, the count of rows written in
       the mutation's counts; a `select` of the written table's own columns as `RETURNING`; a
       `select` through relations read back by key, refused on a table without one.
 - [ ] Types: validation, result (a plain array) and params.

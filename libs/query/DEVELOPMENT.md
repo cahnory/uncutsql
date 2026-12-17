@@ -374,6 +374,14 @@ filters, grouping, order and pagination apply before the reader sees its rows. T
 the source fields' scalar shapes to decode its result. Correlated sources are inside the reader's
 subquery and can refer to the enclosing row on both engines in the same statement.
 
+A create with `from` compiles to one `INSERT INTO t (columns) SELECT values FROM source`, whatever
+the number of rows (a source's rows are those of its node, with its `where`, `orderBy`, `limit`).
+SQLite cannot parse `ON CONFLICT` right after a bare `FROM` (it reads `ON` as a join's), so a
+create with an `onConflict` always has a `WHERE` (the source's own, else `WHERE TRUE`) and an
+`ORDER BY` (the source's, then its key): the first row of a new key is the one written. Without
+`select` the statement returns the rows written, counted; a `select` of the written table's own
+columns is its `RETURNING`; any other `select` reads the rows back by their first key.
+
 A query is compiled once per definition and dialect it runs on, the first time it does (a `WeakMap`
 on the checked definition, keyed by the executor's dialect; nothing is compiled ahead for the
 targets), with
@@ -588,7 +596,7 @@ for runs the same way.
 
 ## Left out of v1
 
-- Several steps in one mutation, a read that feeds a write (`INSERT ... SELECT`, `$step` targets).
+- Several steps in one mutation, a read that feeds a write (`$step` targets).
 - A `many` relation or an aggregate in `values` or an `onConflict` (scopes `values`, `conflict`:
   `one` relations only).
 - `..` in a column written last: its `UPDATE` by key joins no row above (writeRelated's

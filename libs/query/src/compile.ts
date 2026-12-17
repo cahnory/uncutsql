@@ -5,6 +5,7 @@ import { comparisons, isNonZero, textTests } from "./ast.ts";
 import type {
   arithmetics,
   Bound,
+  CreateRow,
   Expr,
   Lock,
   NodeExpr,
@@ -12,7 +13,7 @@ import type {
   Query,
   ScalarFn,
 } from "./ast.ts";
-import { isCut } from "./check.ts";
+import { FROM_ID, isCut } from "./check.ts";
 import type { Checker, Hop, ParamType, Resolution, Result, Scope, ValueType } from "./check.ts";
 import type { SqlDialect } from "./schema.ts";
 
@@ -559,6 +560,41 @@ export class Compiler {
     }
     const all = this.dialect === "sqlite" ? "-1" : "ALL";
     return ` LIMIT ${limit ?? all} OFFSET ${this.bound(node.offset)}`;
+  }
+
+  /**
+   * `INSERT INTO t (columns) SELECT values FROM source` of a create with `from`: one statement for
+   * all the rows. With a conflict, SQLite cannot parse `ON CONFLICT` after a bare `FROM` (it reads
+   * it as a join's `ON`): a `WHERE` or an `ORDER BY` comes first. The rows come in the source's
+   * order then, so that the first of the rows with a key is the one written.
+   */
+  insertSelect(
+    table: string,
+    source: string | NodeExpr,
+    row: CreateRow,
+    conflict: boolean,
+  ): string {
+    const { node } = this.checker.fromNode(source);
+    const root = this.checker.mutationRoot();
+    const names = Object.keys(row.columns);
+    const project = (inner: Scope, innerEnv: Env) =>
+      Object.values(row.columns)
+        .map((expr) => this.expr(expr, { ...inner, write: "values" }, innerEnv))
+        .join(", ");
+    const ordered = conflict || node.orderBy !== undefined || isCut(node);
+    let columns: string;
+    let clauses: string;
+    if (node.groupBy === undefined) {
+      const rows = this.nodeRows(node, root, FROM_ID, new Map());
+      const inner = this.checker.nodeScope(node, root, FROM_ID, []);
+      columns = inner.kind === "rows" ? project(inner.scope, rows.env) : "1";
+      clauses = `${from(rows.items)}${rows.conds.length === 0 && conflict ? " WHERE TRUE" : where(rows.conds)}${ordered ? orderBy(rows.order()) : ""}`;
+    } else {
+      const grouped = this.groupedRows(node, node.groupBy, root, FROM_ID, new Map(), project);
+      columns = grouped.columns;
+      clauses = `${grouped.clauses}${ordered ? orderBy(grouped.order) : ""}`;
+    }
+    return `INSERT INTO ${this.table(table)} (${names.map(quote).join(", ")}) SELECT ${columns}${clauses}${this.bounds(node)}`;
   }
 
   /** A path that gives one value. */

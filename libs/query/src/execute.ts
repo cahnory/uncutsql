@@ -1243,7 +1243,12 @@ export const runMutation = (
       if (!direct) {
         rows.push(...(yield* readBack(execution, selected!, mutation, key, written.returned)));
       }
-      if ((mutation.kind === "create" && !Array.isArray(mutation.values)) || single) {
+      if (
+        (mutation.kind === "create" &&
+          mutation.from === undefined &&
+          !Array.isArray(mutation.values)) ||
+        single
+      ) {
         return rows[0] ?? null;
       }
       return rows.filter((row) => row !== null);
@@ -1270,10 +1275,34 @@ const write = (
   mutation: Mutation,
 ): Effect.Effect<Written, GraphDecodeError | GraphExecutionError | GraphMissingError> =>
   Effect.gen(function* () {
-    const { checked } = execution;
+    const { checked, executor } = execution;
     const checker = new Checker(checked.schema);
     switch (mutation.kind) {
       case "create": {
+        if (mutation.from !== undefined) {
+          // One `INSERT ... SELECT` writes a row for each row of the source.
+          const c = new Compiler(checker, executor.dialect, checked.params, checked.targets);
+          const conflict = mutation.onConflict;
+          const insert = c.insertSelect(
+            mutation.table,
+            mutation.from,
+            mutation.values as CreateRow,
+            conflict !== undefined,
+          );
+          const onConflict =
+            conflict === undefined ? "" : conflictSql(c, checker, mutation.table, conflict);
+          const returning = returningOf(
+            checker,
+            mutation,
+            plan.direct,
+            targetOf(checked, mutation),
+          );
+          const returned = yield* runStatement(
+            execution,
+            c.finish(`${insert}${onConflict}${returning(c, false)}`),
+          );
+          return { count: returned.length, returned, rows: [] };
+        }
         const rows = Array.isArray(mutation.values)
           ? mutation.values
           : [mutation.values as CreateRow];
