@@ -240,6 +240,43 @@ const derivedKeys = async (executor: GraphExecutor, schema: GraphSchema): Promis
     offset: [{ id: 2 }],
     one: null,
   });
+  // A grouped node pages by its group keys even over a keyless source: `likes` is an expression,
+  // so the source copies no key column. A grouped source keyed by its copied group key pages too.
+  const grouped = db.dynamicQuery({
+    after: {
+      after: [{ param: "lastUser" }],
+      from: { from: "posts", select: { likes: { add: ["likes", 0] }, user: "user_id" } },
+      groupBy: ["user"],
+      orderBy: [{ asc: "user" }],
+      select: { likes: { sum: "likes" }, user: "user" },
+    },
+    groupedSource: {
+      from: { from: "posts", groupBy: ["user_id"], select: { n: { count: "." }, user: "user_id" } },
+      offset: 1,
+      orderBy: [{ asc: "user" }],
+      select: { n: "n", user: "user" },
+    },
+    offset: {
+      from: { from: "posts", select: { likes: { add: ["likes", 0] }, user: "user_id" } },
+      groupBy: ["user"],
+      offset: 1,
+      orderBy: [{ asc: "user" }],
+      select: { likes: { sum: "likes" }, user: "user" },
+    },
+  });
+  assert.deepEqual(await Effect.runPromise(run(executor, grouped, { lastUser: 1 })), {
+    after: [{ likes: 3, user: 2 }],
+    groupedSource: [{ n: 1, user: 2 }],
+    offset: [{ likes: 3, user: 2 }],
+  });
+  assert.deepEqual(await Effect.runPromise(run(executor, grouped, { lastUser: 0 })), {
+    after: [
+      { likes: 80, user: 1 },
+      { likes: 3, user: 2 },
+    ],
+    groupedSource: [{ n: 1, user: 2 }],
+    offset: [{ likes: 3, user: 2 }],
+  });
 };
 
 /** Runs every step on a database that holds the schema and the seed. */

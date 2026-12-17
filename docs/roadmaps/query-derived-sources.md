@@ -131,7 +131,8 @@ A separate milestone so that its type cost is measured on its own.
 - [x] Tests: the table of [ADR 0063 Decision 3](../adr/0063-query-derived-sources.md#decision-3--keys-and-relations-follow-the-columns-a-source-copies-unchanged)
       (copied, renamed, expression, path through a relation, part of a composite key) as parity
       and result-type cases; `author/name` and `article_tags/tag/name` from a derived row on both
-      databases; a type-cost case.
+      databases; a type-cost case. The runtime runs on both databases also cover a grouped node
+      over a keyless source paged with `after` and `offset`, and `offset` over a grouped source.
 
 Type cost of this milestone (instantiations): library 40,915 → 41,504, `derived` 15,550 → 22,507
 (budget 19,500 → 24,000), new `derivedRelations` 18,483; the other cases within 3.3%.
