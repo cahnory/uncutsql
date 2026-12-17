@@ -74,7 +74,7 @@ const cases: readonly (readonly [name: string, sql: string])[] = [
      CREATE FUNCTION gs(integer, integer) RETURNS SETOF integer LANGUAGE internal IMMUTABLE STRICT SUPPORT gs_support ROWS 1000 AS 'generate_series_int4'`,
   ],
   [
-    "SET of any parameter and FROM CURRENT",
+    "SET of any parameter",
     `CREATE FUNCTION f() RETURNS integer LANGUAGE sql SET search_path = public, pg_temp SET work_mem = '1MB' SET statement_timeout = 5 SET DateStyle = 'ISO, DMY' AS $$ SELECT 1 $$`,
   ],
   [
@@ -196,6 +196,26 @@ native("apply runs every routine form of PGO-06, with BEGIN ATOMIC bodies", () =
       { kind: "f", proname: "g" },
       { kind: "f", proname: "my_abs" },
       { kind: "w", proname: "w" },
+    ]);
+  }),
+);
+
+native("apply accepts SET FROM CURRENT as desired, on create and alter", () =>
+  server.withDatabase(async (client) => {
+    const url = (await server.cluster()).url(client.database!);
+    const statements = [
+      "CREATE FUNCTION f() RETURNS integer LANGUAGE sql SET work_mem FROM CURRENT AS $$ SELECT 1 $$",
+      "ALTER FUNCTION f() SET statement_timeout FROM CURRENT",
+    ];
+    const model = await replayedModel(statements.join(";\n"));
+    await Effect.runPromise(applyMigrations(url, [source(1, ...statements)], model, verify));
+    const { rows } = await client.query(
+      "SELECT proconfig FROM pg_proc WHERE proname = 'f' AND pronamespace = 'public'::regnamespace",
+    );
+    assert.equal(rows.length, 1);
+    assert.deepEqual([...rows[0].proconfig].map((entry: string) => entry.split("=")[0]).sort(), [
+      "statement_timeout",
+      "work_mem",
     ]);
   }),
 );

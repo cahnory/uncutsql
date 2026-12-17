@@ -672,6 +672,8 @@ ADR 0061 Decision 7, ADR 0046 Decision 2.1.
 
 **Fingerprint** (`catalog.ts`, `differences.ts`). The `functions` entry adds `objectFile` (`probin`), `sqlBody` (`pg_get_function_sqlbody`), `support` and `role` (the owner, absent for the running role), reported as `object file`, `SQL body`, `support` and `role`. Breaking change: history rows written before it differ on these keys only for routines that use them.
 
+**FROM CURRENT.** The live value of a `SET` that the desired model writes as `{ fromCurrent: true }` counts as `{ fromCurrent: true }`, in desired and adopt verification only (`withFromCurrentSettings` in `src/index.ts`). Snapshot and tip checks compare inspected models and keep the live string.
+
 **Extract.** `ExtractDefinitions.functionBodies` carries `pg_get_function_sqlbody` of each routine with a SQL-standard body; `restoreDefinitions` parses it as a `CREATE FUNCTION | PROCEDURE … <body>` statement and stores the `RETURN` expression or the statements. The round trip of `fromDatabaseSchema` does not compare `returnBodyType` when the model has none, since replay derives it.
 
 **Script** (`script.ts`). The allowlist accepts `CREATE [OR REPLACE] PROCEDURE`, `ALTER FUNCTION | PROCEDURE | ROUTINE` and `DROP PROCEDURE | ROUTINE`. The splitter keeps the semicolons of a `BEGIN ATOMIC … END` body of a `CREATE FUNCTION | PROCEDURE` in the statement (`CASE … END` nests), as `psql` does. `CALL`, `DO` and `EXECUTE` stay refused.
