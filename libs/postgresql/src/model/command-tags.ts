@@ -34,6 +34,8 @@ export const commandTag = (statement: Statement): string => {
       return statement.materialized === true ? "DROP MATERIALIZED VIEW" : "DROP VIEW";
     case "LockTable":
       return "LOCK TABLE";
+    case "RefreshMaterializedView":
+      return "REFRESH MATERIALIZED VIEW";
     case "Truncate":
       return "TRUNCATE TABLE";
     default:

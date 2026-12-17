@@ -56,6 +56,7 @@ import type {
   WithClause,
 } from "../codecs/query/types.ts";
 import { isCteWrite } from "../codecs/query/types.ts";
+import type { RefreshMaterializedView } from "../codecs/refresh-materialized-view.ts";
 import type { Statement } from "../codecs/schema.ts";
 import type { Insert } from "../codecs/session-data.ts";
 import { statementLocation } from "../documents.ts";
@@ -72,12 +73,12 @@ import {
 import { trivia } from "../tokens.ts";
 import { applicationOrder, reachedTables } from "./alter-order.ts";
 import { columnsHolding, typedTablesOf } from "./alter-types.ts";
-import { skippedAction } from "./alterations.ts";
+import { columnsOf, skippedAction } from "./alterations.ts";
 import { builtinAggregateNames } from "./builtin-functions.ts";
 import { mergeSides } from "./column-uses.ts";
 import { foreignKeyReferences } from "./constraints.ts";
 import { carriedWrite } from "./cte-sources.ts";
-import { structureCosts, tableLock } from "./data-flow-costs.ts";
+import { refreshLock, structureCosts, tableLock } from "./data-flow-costs.ts";
 import {
   assignedValue,
   constant,
@@ -95,6 +96,7 @@ import {
   mergeAssignments,
   qualified,
   resolveDataStatement,
+  runCalls,
 } from "./data-resolution.ts";
 import type { DataStatement } from "./data-resolution.ts";
 import { dataTypeLabel } from "./data-type.ts";
@@ -1461,7 +1463,7 @@ const valueDomains = (
 
 /** The flow of a data statement, guards apart; one per truncated table for a `TRUNCATE`. */
 const dataFlow = (
-  authored: DataStatement,
+  authored: Exclude<DataStatement, RefreshMaterializedView>,
   state: ReplayState,
   /** The group of the flows of a `MERGE`: one per `MERGE` of a statement. */
   disjointGroup = 0,
@@ -1484,7 +1486,7 @@ const dataFlow = (
   const { facts, view } = resolution;
   const through = view?._tag === "Table" ? view : undefined;
   // A write through a view is lowered as the write of its base table.
-  const statement: DataStatement = through?.statement ?? inlined;
+  const statement: Exclude<DataStatement, RefreshMaterializedView> = through?.statement ?? inlined;
   const unresolved =
     facts.reads === "every table" ||
     resolution.opaque ||
@@ -2154,10 +2156,66 @@ const dataFlow = (
 };
 
 /**
+ * The flows of `REFRESH MATERIALIZED VIEW` (ADR 0061 Decision 5.4): the view is truncated, then,
+ * unless `WITH NO DATA`, filled from its stored query. The rows and values are opaque over what
+ * the query reads: the view holds no authored data. The statement may abort, as a unique index of
+ * the view may refuse its rows. The calls of the query are the statement's (Decision 8.2).
+ */
+const refreshFlows = (statement: RefreshMaterializedView, state: ReplayState): readonly Flow[] => {
+  const resolution = resolveDataStatement(state.structure, state.temporaries, statement);
+  const { facts } = resolution;
+  const view = relationIdentity(statement.schema, statement.name);
+  // A refused statement names no set: the replay then fails and drops the flows.
+  const found = state.structure.views.get(tableKey(view));
+  const unresolved =
+    facts.reads === "every table" ||
+    resolution.opaque ||
+    callsDeclared(runCalls(state.structure, statement), state.structure);
+  const mayWrite = callsVolatileDeclared(runCalls(state.structure, statement), state.structure);
+  const lock = refreshLock(view, statement.concurrently === true);
+  const base = {
+    _tag: "DataFlow" as const,
+    assignments: [],
+    mayAbort: true,
+    sideWrites: mayWrite ? ("every table" as const) : [],
+    target: found?.identity ?? view,
+  };
+  const emptied: Flow = {
+    ...base,
+    costs: lock,
+    reads: [],
+    rows: { shape: { _tag: "Total" }, sources: [view] },
+    // The calls run with the query, after the view is emptied.
+    sideWrites: [],
+    write: "truncate",
+  };
+  if (statement.withData === false) {
+    return [emptied];
+  }
+  const reads = unresolved ? [] : columnRefs(resolution.sourceReads.columns);
+  const output = columnsOf(state.structure)(view.schema!, view.name) ?? [];
+  return [
+    emptied,
+    {
+      ...base,
+      assignments: output.map((column) => ({ column, value: opaque(reads) })),
+      reads: unresolved ? "every table" : reads,
+      // The query's tables are read, not copied: a materialized view holds no authored data, so no
+      // source is named and finalize asks nothing (core asks about the rows copied from a source).
+      rows: { shape: { _tag: "Opaque" }, sources: [] },
+      write: "insert",
+    },
+  ];
+};
+
+/**
  * The flows of a data statement: those of its data-modifying CTEs first, all on the statement's
  * snapshot, then its own.
  */
 const writeFlows = (statement: DataStatement, state: ReplayState): readonly Flow[] => {
+  if (statement._tag === "RefreshMaterializedView") {
+    return refreshFlows(statement, state);
+  }
   const holder: WithClause =
     statement._tag === "QueryStatement" ? statement.query : "with" in statement ? statement : {};
   const ctes = holder.with ?? [];
@@ -2340,6 +2398,7 @@ export const flowLowering = (statements: readonly Statement[]) => {
       case "LockTable":
       case "Merge":
       case "QueryStatement":
+      case "RefreshMaterializedView":
       case "Truncate":
       case "Update": {
         const guard = guardOf(statements[position]!, position, state);

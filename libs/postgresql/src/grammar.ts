@@ -122,6 +122,8 @@ import { bareLabelRule, resultColumnRule } from "./codecs/query/result-columns.t
 import type { CteWrite, Query, TableExpression } from "./codecs/query/types.ts";
 import { placed } from "./codecs/query/with-placement.ts";
 import { withRule } from "./codecs/query/with.ts";
+import { refreshMaterializedViewRule } from "./codecs/refresh-materialized-view.ts";
+import type { RefreshMaterializedView } from "./codecs/refresh-materialized-view.ts";
 import {
   postgresqlStatementMembers,
   preparableRule,
@@ -270,6 +272,8 @@ export interface PostgresqlGrammar {
    * `TABLE`, joins, set operators, then `ORDER BY`, `LIMIT` and `OFFSET`. It reads expressions, whose subqueries read it back.
    */
   readonly query: Codec<Query>;
+  /** `REFRESH MATERIALIZED VIEW [CONCURRENTLY] [schema.]name [WITH [NO] DATA]`. */
+  readonly refreshMaterializedView: Codec<RefreshMaterializedView>;
   /** A schema document: statements separated by `;`, with empty statements allowed. */
   readonly schema: Codec<readonly Statement[]>;
   /** The identity position copy, `SELECT setval(…) FROM sequence`. */
@@ -449,6 +453,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
   const updateStatement = placed(plainUpdate);
   const deleteStatement = placed(plainDelete);
   const truncate = truncateRule(names);
+  const refreshMaterializedView = refreshMaterializedViewRule(names);
   const lockTable = lockTableRule(names);
   const sequencePositionCopy = sequencePositionCopyRule({ expression, names });
   const queryStatement = placed(queryStatementRule(query));
@@ -586,6 +591,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
       merge,
       prepare,
       queryStatement,
+      refreshMaterializedView,
       sequencePositionCopy,
       truncate,
       update: updateStatement,
@@ -647,6 +653,7 @@ export const assemblePostgresqlGrammar = (rules: PostgresqlGrammarRules): Postgr
     names,
     prepare,
     query,
+    refreshMaterializedView,
     schema: schemaRule(statement),
     sequencePositionCopy,
     statement,

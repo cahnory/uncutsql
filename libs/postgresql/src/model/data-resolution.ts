@@ -27,11 +27,13 @@ import type { Merge, MergeAction } from "../codecs/merge.ts";
 import { resultCount } from "../codecs/query/result-count.ts";
 import { isCteWrite } from "../codecs/query/types.ts";
 import type { WithClause } from "../codecs/query/types.ts";
+import type { RefreshMaterializedView } from "../codecs/refresh-materialized-view.ts";
 import type { Insert, LockTable, QueryStatement } from "../codecs/session-data.ts";
 import { identitySequenceOf } from "../migration/names.ts";
 import {
   arbiterRefusal,
   columnsOf,
+  holderOfName,
   missingColumn,
   tableEntry,
   truncatedTables,
@@ -67,6 +69,7 @@ export type DataStatement =
   | LockTable
   | Merge
   | QueryStatement
+  | RefreshMaterializedView
   | Truncate
   | Update;
 
@@ -180,6 +183,9 @@ const kinds = {
   Insert: "insert",
   LockTable: "lock",
   QueryStatement: "query",
+  // The rows of a materialized view are no authored data: the statement is told as a query, which
+  // writes no table (ADR 0061 Decision 5.4).
+  RefreshMaterializedView: "query",
   Truncate: "truncate",
   Update: "update",
 } as const;
@@ -249,6 +255,16 @@ export const callsDeclared = (node: unknown, structure: Structure): boolean =>
  */
 export const callsVolatileDeclared = (node: unknown, structure: Structure): boolean =>
   declaredCalled(node, structure).some(({ definition }) => definition["volatility"] === undefined);
+
+/**
+ * The nodes whose calls a data statement runs without writing them (ADR 0061 Decision 8.2): the
+ * stored query that `REFRESH MATERIALIZED VIEW` runs, unless `WITH NO DATA`. The volatile-call rule
+ * reads them with the statement.
+ */
+export const runCalls = (state: Structure, statement: DataStatement): readonly unknown[] =>
+  statement._tag === "RefreshMaterializedView" && statement.withData !== false
+    ? [state.views.get(tableKey(relationIdentity(statement.schema, statement.name)))?.query]
+    : [];
 
 /**
  * Every name of a data statement that does not resolve in the structure at the statement, and what
@@ -1277,6 +1293,42 @@ export const resolveDataStatement = (
       }
       break;
     }
+    case "RefreshMaterializedView": {
+      const identity = relationIdentity(statement.schema, statement.name);
+      const key = tableKey(identity);
+      const view = state.views.get(key);
+      const verb = `REFRESH MATERIALIZED VIEW ${labelOf(identity)}`;
+      const temporary = temporaryOf(temporaries, statement.schema, statement.name);
+      if (view === undefined || !isMaterialized(view) || temporary !== undefined) {
+        refusals.push({
+          identity,
+          refusal:
+            view === undefined &&
+            holderOfName(state, identity) === undefined &&
+            temporary === undefined
+              ? {
+                  code: "UndeclaredView",
+                  missing: key,
+                  reason: `materialized view ${labelOf(identity)} is not declared by an earlier statement`,
+                }
+              : {
+                  code: "WrongObjectKind",
+                  // PostgreSQL: a table passes the maintenance check and is refused as not a
+                  // materialized view; any other relation is neither (`RangeVarCallbackMaintainsTable`).
+                  reason: `"${identity.name}" is not a ${
+                    state.relations.has(key) || (temporary !== undefined && temporary.view !== true)
+                      ? "materialized view"
+                      : "table or materialized view"
+                  }`,
+                },
+          verb,
+        });
+      } else if (statement.withData !== false) {
+        // The stored query runs; with `WITH NO DATA` nothing is read.
+        resolveNodes(undefined, verb, [view.query], { entries: [] });
+      }
+      break;
+    }
     case "LockTable": {
       const identity =
         temporaryOf(temporaries, statement.schema, statement.name) === undefined
@@ -1331,7 +1383,11 @@ export const resolveDataStatement = (
     viewWrite?._tag === "Trigger" ||
     partWrites.every ||
     callsVolatileDeclared(
-      [statement, viewWrite?._tag === "Table" ? viewWrite.levels : undefined],
+      [
+        statement,
+        viewWrite?._tag === "Table" ? viewWrite.levels : undefined,
+        runCalls(state, statement),
+      ],
       state,
     );
   return {

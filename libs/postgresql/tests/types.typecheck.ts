@@ -94,6 +94,7 @@ import type {
   Query,
   QueryBody,
   QueryStatement,
+  RefreshMaterializedView,
   ResultColumn,
   SelectCore,
   SequencePositionCopy,
@@ -203,6 +204,7 @@ assertType<
     | LockTable
     | Prepare
     | QueryStatement
+    | RefreshMaterializedView
     | Truncate
     | Update
   >

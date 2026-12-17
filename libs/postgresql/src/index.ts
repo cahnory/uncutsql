@@ -277,6 +277,7 @@ export type {
   Value,
 } from "./codecs/data-statements.ts";
 export type { Merge, MergeAction, MergeInsert, MergeWhen } from "./codecs/merge.ts";
+export type { RefreshMaterializedView } from "./codecs/refresh-materialized-view.ts";
 export type {
   Begin,
   Commit,

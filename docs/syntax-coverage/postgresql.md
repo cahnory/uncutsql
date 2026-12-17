@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **63.7%**. Of 1856 forms, 1179 are covered, 7 partial and 670 missing; 2372 of 3989 probes parse.
+Coverage: **63.8%**. Of 1856 forms, 1182 are covered, 7 partial and 667 missing; 2378 of 3989 probes parse.
 
-Modelled: **62.1%**. Of 3989 probes, 2301 are modelled, 0 refused by design, 3 not modelled yet, 68 blocked by setup and 0 defects; 1617 do not parse.
+Modelled: **62.3%**. Of 3989 probes, 2307 are modelled, 0 refused by design, 3 not modelled yet, 68 blocked by setup and 0 defects; 1611 do not parse.
 
 Rejection probes: the dialect refuses 284 of 284.
 
@@ -97,7 +97,7 @@ Model defects: none.
 | [Maintenance: VACUUM and ANALYZE](#maintenance-vacuum-and-analyze) | 0.0% | 26 | 0 | 0 | 26 | 0 / 74 | 0.0% | 0 / 74 | 0 | 0 | 0 | 0 |
 | [Maintenance: CLUSTER, REINDEX, CHECKPOINT](#maintenance-cluster-reindex-checkpoint) | 0.0% | 16 | 0 | 0 | 16 | 0 / 33 | 0.0% | 0 / 33 | 0 | 0 | 0 | 0 |
 | [EXPLAIN](#explain) | 0.0% | 16 | 0 | 0 | 16 | 0 / 49 | 0.0% | 0 / 49 | 0 | 0 | 0 | 0 |
-| [LOCK and REFRESH MATERIALIZED VIEW](#lock-and-refresh-materialized-view) | 1.6% | 8 | 0 | 1 | 7 | 1 / 24 | 1.6% | 1 / 24 | 0 | 0 | 0 | 0 |
+| [LOCK and REFRESH MATERIALIZED VIEW](#lock-and-refresh-materialized-view) | 39.1% | 8 | 3 | 1 | 4 | 7 / 24 | 39.1% | 7 / 24 | 0 | 0 | 0 | 0 |
 | [Lexical structure](#lexical-structure) | 100.0% | 46 | 46 | 0 | 0 | 131 / 131 | 100.0% | 131 / 131 | 0 | 0 | 0 | 0 |
 | [Value expressions](#value-expressions) | 100.0% | 64 | 64 | 0 | 0 | 128 / 128 | 100.0% | 128 / 128 | 0 | 0 | 0 | 0 |
 | [Logical and comparison operators](#logical-and-comparison-operators) | 100.0% | 27 | 27 | 0 | 0 | 28 / 28 | 100.0% | 28 / 28 | 0 | 0 | 0 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 100.0% | 19 | 19 | 0 | 0 | 42 / 42 | 100.0% | 42 / 42 | 0 | 0 | 0 | 0 |
 | [SQL/JSON](#sqljson) | 100.0% | 37 | 37 | 0 | 0 | 139 / 139 | 100.0% | 139 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 100.0% | 122 | 122 | 0 | 0 | 160 / 160 | 100.0% | 160 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 63.7% | 1856 | 1179 | 7 | 670 | 2372 / 3989 | 62.1% | 2301 / 3989 | 0 | 3 | 68 | 0 |
+| **All** | 63.8% | 1856 | 1182 | 7 | 667 | 2378 / 3989 | 62.3% | 2307 / 3989 | 0 | 3 | 68 | 0 |
 
 ## CREATE TABLE
 
@@ -3846,9 +3846,9 @@ Model defects: none.
 | [LOCK name [, ...]](https://www.postgresql.org/docs/18/sql-lock.html) | missing | 0 / 2 | not modelled | 0 / 2 |
 | [LOCK … IN lockmode MODE](https://www.postgresql.org/docs/18/sql-lock.html) | partial | 1 / 8 | partial | 1 / 8 |
 | [LOCK … NOWAIT](https://www.postgresql.org/docs/18/sql-lock.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [REFRESH MATERIALIZED VIEW name](https://www.postgresql.org/docs/18/sql-refreshmaterializedview.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [REFRESH MATERIALIZED VIEW CONCURRENTLY name](https://www.postgresql.org/docs/18/sql-refreshmaterializedview.html) | missing | 0 / 2 | not modelled | 0 / 2 |
-| [REFRESH MATERIALIZED VIEW … WITH [ NO ] DATA](https://www.postgresql.org/docs/18/sql-refreshmaterializedview.html) | missing | 0 / 2 | not modelled | 0 / 2 |
+| [REFRESH MATERIALIZED VIEW name](https://www.postgresql.org/docs/18/sql-refreshmaterializedview.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [REFRESH MATERIALIZED VIEW CONCURRENTLY name](https://www.postgresql.org/docs/18/sql-refreshmaterializedview.html) | covered | 2 / 2 | modelled | 2 / 2 |
+| [REFRESH MATERIALIZED VIEW … WITH [ NO ] DATA](https://www.postgresql.org/docs/18/sql-refreshmaterializedview.html) | covered | 2 / 2 | modelled | 2 / 2 |
 
 <details><summary>Probes not parsed yet</summary>
 
@@ -3869,12 +3869,6 @@ Model defects: none.
 - LOCK … IN lockmode MODE: `LOCK TABLE st_t IN EXCLUSIVE MODE;`
 - LOCK … NOWAIT: `LOCK TABLE st_t NOWAIT;`
 - LOCK … NOWAIT: `LOCK TABLE st_t IN SHARE MODE NOWAIT;`
-- REFRESH MATERIALIZED VIEW name: `REFRESH MATERIALIZED VIEW st_mv;`
-- REFRESH MATERIALIZED VIEW name: `REFRESH MATERIALIZED VIEW public.st_mv;`
-- REFRESH MATERIALIZED VIEW CONCURRENTLY name: `REFRESH MATERIALIZED VIEW CONCURRENTLY st_mv;`
-- REFRESH MATERIALIZED VIEW CONCURRENTLY name: `REFRESH MATERIALIZED VIEW CONCURRENTLY st_mv WITH DATA;`
-- REFRESH MATERIALIZED VIEW … WITH [ NO ] DATA: `REFRESH MATERIALIZED VIEW st_mv WITH DATA;`
-- REFRESH MATERIALIZED VIEW … WITH [ NO ] DATA: `REFRESH MATERIALIZED VIEW st_mv WITH NO DATA;`
 
 </details>
 

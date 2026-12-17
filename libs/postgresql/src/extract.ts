@@ -905,6 +905,7 @@ const assignment = (
       case "SequencePositionCopy":
       case "Update":
       case "Delete":
+      case "RefreshMaterializedView":
       case "Truncate":
         return category("0-schemas");
       case "CreateCollation":

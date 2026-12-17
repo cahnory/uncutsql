@@ -125,6 +125,7 @@ import type { Merge } from "./codecs/merge.ts";
 import { resultCount } from "./codecs/query/result-count.ts";
 import { isCteWrite } from "./codecs/query/types.ts";
 import type { Query, WithClause } from "./codecs/query/types.ts";
+import type { RefreshMaterializedView } from "./codecs/refresh-materialized-view.ts";
 import type { Statement } from "./codecs/schema.ts";
 import { positionCopyQuery } from "./codecs/session-data.ts";
 import type {
@@ -447,6 +448,7 @@ import {
   withDetachedCheck,
 } from "./model/partitions.ts";
 import type { Sibling } from "./model/partitions.ts";
+import { concurrentlyRefusal, notPopulated, unpopulatedRead } from "./model/population.ts";
 import { cteQuery, writeOutputs } from "./model/query-nodes.ts";
 import { analyseQuery, createTableInsert, selectIntoTable } from "./model/query-result-types.ts";
 import {
@@ -1423,6 +1425,7 @@ const dataVerbs = {
   Insert: "INSERT INTO",
   LockTable: "LOCK TABLE",
   Merge: "MERGE INTO",
+  RefreshMaterializedView: "REFRESH MATERIALIZED VIEW",
   SequencePositionCopy: "SELECT setval of",
   Truncate: "TRUNCATE",
   Update: "UPDATE",
@@ -2031,6 +2034,8 @@ interface ReplayCopy {
   readonly temporarySequences: ReadonlyMap<string, TemporarySequence>;
   readonly triggers: ReadonlyMap<string, DatabaseTrigger>;
   readonly types: ReadonlyMap<string, DatabaseType>;
+  /** The materialized views known unpopulated (ADR 0061 Decision 5.3). */
+  readonly unpopulated: ReadonlySet<string>;
   readonly unresolved: readonly { readonly at: number; readonly statement: CommentOn }[];
   readonly views: ReadonlyMap<string, DatabaseView>;
 }
@@ -2102,6 +2107,7 @@ const replayWalk = (
       [...(from?.tableIndexes ?? [])].map(([key, list]) => [key, [...list]]),
     );
     const views = new Map<string, DatabaseView>(from?.views);
+    const unpopulated = new Set<string>(from?.unpopulated);
     const sequences = new Map<string, DatabaseSequence>(from?.sequences);
     // Every relation the document declares, anywhere: a serial column's derived sequence name
     // must not equal one (ADR 0022 Decision 3). Indexes live in their table's schema.
@@ -4650,7 +4656,20 @@ const replayWalk = (
       if (temporary) {
         temporaries.set(identity.name, temporaryViewEntry(identity, named));
       } else {
+        // The query of a materialized view with data runs (ADR 0061 Decision 5.3).
+        if (
+          isMaterialized(view) &&
+          statement.withData !== false &&
+          readUnpopulated(view.query, plainIdentity, verb)
+        ) {
+          return;
+        }
         views.set(key, view);
+        if (isMaterialized(view) && statement.withData === false) {
+          unpopulated.add(key);
+        } else {
+          unpopulated.delete(key);
+        }
       }
     };
     /** A temporary view as the `pg_temp` name space holds it: its output columns, typed. */
@@ -8185,7 +8204,11 @@ const replayWalk = (
         }
       }
     };
-    const data = (statement: DataStatement, position: number) => {
+    /**
+     * A data statement. `runs` is false for one that does not run its query (`CREATE TABLE … AS …
+     * WITH NO DATA`), which PostgreSQL lets read a view without data.
+     */
+    const data = (statement: DataStatement, position: number, runs = true) => {
       relate(statement);
       const { facts, refusals } = resolveDataStatement(
         structure,
@@ -8197,6 +8220,57 @@ const replayWalk = (
         refused(identity, verb, refusal);
       }
       dataFacts.push({ facts, position, statement: statements[position]! });
+      if (refusals.length === 0 && runs) {
+        const identity = statementIdentity(statement);
+        readUnpopulated(
+          statement._tag === "RefreshMaterializedView"
+            ? statement.withData === false
+              ? undefined
+              : views.get(tableKey(identity))?.query
+            : qualified(statement, temporaries),
+          identity,
+          statement._tag === "QueryStatement"
+            ? queryVerb(statement)
+            : `${dataVerbs[statement._tag as keyof typeof dataVerbs]} ${identity.schema}.${identity.name}`,
+        );
+      }
+    };
+    /** Reports the read of a materialized view replay knows unpopulated (ADR 0061 Decision 5.3). */
+    const readUnpopulated = (node: unknown, identity: TableIdentity, verb: string): boolean => {
+      const read = unpopulatedRead(structure, node);
+      if (read !== undefined) {
+        report(identity, "IncompatibleChange", `${verb}: ${notPopulated(read.name)}`);
+      }
+      return read !== undefined;
+    };
+    /**
+     * `REFRESH MATERIALIZED VIEW` (ADR 0061 Decisions 5.3 to 5.5): the names and the reads of the
+     * stored query as for a data statement, the `CONCURRENTLY` preconditions, then the population.
+     */
+    const refresh = (statement: RefreshMaterializedView, position: number) => {
+      const reported = diagnostics.length;
+      data(statement, position);
+      if (diagnostics.length > reported) {
+        return;
+      }
+      const identity = relationIdentity(statement.schema, statement.name);
+      const key = tableKey(identity);
+      if (statement.concurrently === true) {
+        const refusal = concurrentlyRefusal(structure, key, identity);
+        if (refusal !== undefined) {
+          refused(
+            identity,
+            `REFRESH MATERIALIZED VIEW CONCURRENTLY ${identity.schema}.${identity.name}`,
+            refusal,
+          );
+          return;
+        }
+      }
+      if (statement.withData === false) {
+        unpopulated.add(key);
+      } else {
+        unpopulated.delete(key);
+      }
     };
     /**
      * `PREPARE` (ADR 0053 Decision 5): the names of the statement are checked as at its own run,
@@ -8355,7 +8429,7 @@ const replayWalk = (
       const reported = diagnostics.length;
       const reading: QueryStatement = { _tag: "QueryStatement", query };
       if (statement.noData === true) {
-        data(reading, position);
+        data(reading, position, false);
       } else {
         for (const { identity: at, refusal, verb } of resolveDataStatement(
           structure,
@@ -8370,6 +8444,9 @@ const replayWalk = (
       }
       // The query runs before the table exists: it is qualified before the table is registered.
       const source = qualified(query, temporaries);
+      if (statement.noData !== true && readUnpopulated(source, identity, label)) {
+        return;
+      }
       const analysis = analysed(source);
       for (const found of analysis.problems) {
         report(identity, found.code, `${label} ${found.message}`);
@@ -8521,6 +8598,7 @@ const replayWalk = (
       tableIndexes,
       triggers,
       types,
+      unpopulated,
       views,
     };
     const uses = externalUses(
@@ -8561,6 +8639,7 @@ const replayWalk = (
         statement._tag === "LockTable" ||
         statement._tag === "Merge" ||
         statement._tag === "QueryStatement" ||
+        statement._tag === "RefreshMaterializedView" ||
         statement._tag === "SequencePositionCopy"
       ) {
         const identity = statementIdentity(statement);
@@ -8582,6 +8661,7 @@ const replayWalk = (
           addedLabels.size > 0 &&
           statement._tag !== "Truncate" &&
           statement._tag !== "LockTable" &&
+          statement._tag !== "RefreshMaterializedView" &&
           statement._tag !== "SequencePositionCopy"
         ) {
           const used = new Set<string>();
@@ -8735,6 +8815,9 @@ const replayWalk = (
         case "Delete":
         case "Truncate":
           data(statement, position);
+          break;
+        case "RefreshMaterializedView":
+          refresh(statement, position);
           break;
         case "Prepare":
           prepared(statement);
@@ -8976,6 +9059,7 @@ const replayWalk = (
       temporarySequences,
       triggers,
       types,
+      unpopulated,
       unresolved,
       views,
     });

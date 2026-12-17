@@ -493,6 +493,20 @@ const deleteStatement = {
   ],
   rejected: ["DELETE t", "DELETE FROM t RETURNING", "DELETE FROM t USING a,", "DELETE FROM"],
 };
+const refreshMaterializedView = {
+  accepted: [
+    "REFRESH MATERIALIZED VIEW v",
+    "REFRESH MATERIALIZED VIEW s.v WITH NO DATA",
+    "REFRESH MATERIALIZED VIEW CONCURRENTLY v WITH DATA",
+  ],
+  rejected: [
+    "REFRESH MATERIALIZED VIEW",
+    "REFRESH MATERIALIZED VIEW CONCURRENTLY v WITH NO DATA",
+    "REFRESH VIEW v",
+    "REFRESH MATERIALIZED VIEW v WITH",
+    "REFRESH MATERIALIZED VIEW a, b",
+  ],
+};
 const truncate = {
   accepted: [
     "TRUNCATE a",
@@ -1161,6 +1175,7 @@ const postgresqlCorpus: RuleCorpus = {
       "SELECT * FROM LATERAL t",
     ],
   },
+  refreshMaterializedView,
   schema: {
     accepted: [
       "",
@@ -1312,6 +1327,7 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.STATEMENT_LOCK.codec": lockTable,
   "statements.STATEMENT_MERGE.codec": merge,
   "statements.STATEMENT_PREPARE.codec": prepare,
+  "statements.STATEMENT_REFRESH.codec": refreshMaterializedView,
   "statements.STATEMENT_SELECT.codec": {
     accepted: [
       ...sequencePositionCopy.accepted,

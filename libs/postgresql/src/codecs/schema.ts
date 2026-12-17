@@ -53,6 +53,7 @@ import type {
 import type { DropTable } from "./drop-table.ts";
 import type { Merge } from "./merge.ts";
 import type { WithClause } from "./query/types.ts";
+import type { RefreshMaterializedView } from "./refresh-materialized-view.ts";
 import type {
   Begin,
   Commit,
@@ -137,6 +138,7 @@ export type Statement =
   | Merge
   | Prepare
   | QueryStatement
+  | RefreshMaterializedView
   | SequencePositionCopy
   | Truncate
   | Update;
@@ -233,6 +235,7 @@ export interface PostgresqlStatementMembers {
   readonly STATEMENT_LOCK: StatementMember<LockTable>;
   readonly STATEMENT_MERGE: StatementMember<Merge>;
   readonly STATEMENT_PREPARE: StatementMember<Prepare>;
+  readonly STATEMENT_REFRESH: StatementMember<RefreshMaterializedView>;
   /**
    * Queries, also read under the leading words `VALUES`, `TABLE`, `WITH` and `(`, and the identity
    * position copy.
@@ -436,6 +439,7 @@ export const postgresqlStatementMembers = (codecs: {
   readonly merge: Codec<Merge>;
   readonly prepare: Codec<Prepare>;
   readonly queryStatement: Codec<QueryStatement>;
+  readonly refreshMaterializedView: Codec<RefreshMaterializedView>;
   readonly sequencePositionCopy: Codec<SequencePositionCopy>;
   readonly truncate: Codec<Truncate>;
   readonly update: Codec<Update>;
@@ -598,6 +602,11 @@ export const postgresqlStatementMembers = (codecs: {
   STATEMENT_LOCK: { codec: codecs.lockTable, modifiers: [], tags: { LockTable: true } },
   STATEMENT_MERGE: { codec: codecs.merge, modifiers: [], tags: { Merge: true } },
   STATEMENT_PREPARE: { codec: codecs.prepare, modifiers: [], tags: { Prepare: true } },
+  STATEMENT_REFRESH: {
+    codec: codecs.refreshMaterializedView,
+    modifiers: [],
+    tags: { RefreshMaterializedView: true },
+  },
   STATEMENT_SELECT: {
     codec: selectRule(codecs.sequencePositionCopy, codecs.queryStatement, codecs.withClause, {
       delete: codecs.deleteStatement,

@@ -151,6 +151,11 @@ export interface Structure {
   readonly triggers: Map<string, DatabaseTrigger>;
   /** The composite and shell types, where the statement reads them (`TypeStructure`). */
   readonly types?: ReadonlyMap<string, DatabaseType>;
+  /**
+   * The keys of the materialized views the replay knows unpopulated (ADR 0061 Decision 5.3). Not
+   * model: a view not in it counts as populated.
+   */
+  readonly unpopulated?: Set<string>;
   readonly views: Map<string, DatabaseView>;
 }
 
@@ -401,7 +406,10 @@ export const removeViews = (state: Structure, keys: readonly string[]) => {
     }
     setIndexes(state, key, []);
   }
-  gone.forEach((key) => state.views.delete(key));
+  gone.forEach((key) => {
+    state.views.delete(key);
+    state.unpopulated?.delete(key);
+  });
   for (const [id, trigger] of state.triggers) {
     if (gone.has(tableKey(trigger.target))) {
       state.triggers.delete(id);
@@ -1773,6 +1781,9 @@ const carryView = (state: Structure, key: string, change: ViewChange): Refusal |
   }
   state.views.clear();
   views.forEach(([viewKey, item]) => state.views.set(viewKey, item));
+  if (state.unpopulated?.delete(key)) {
+    state.unpopulated.add(next);
+  }
   if (indexes.length > 0) {
     // Their names are in the schema of the view: they move with it.
     for (const index of indexes) {

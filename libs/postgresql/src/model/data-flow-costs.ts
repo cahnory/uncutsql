@@ -38,10 +38,11 @@ import type { Temporaries } from "./temporary-tables.ts";
 import type { TypeStructure } from "./type-changes.ts";
 import { isMaterialized } from "./views.ts";
 
-type LockMode = "ACCESS EXCLUSIVE" | "SHARE" | "SHARE ROW EXCLUSIVE";
+type LockMode = "ACCESS EXCLUSIVE" | "EXCLUSIVE" | "SHARE" | "SHARE ROW EXCLUSIVE";
 
 const strength: Readonly<Record<LockMode, number>> = {
-  "ACCESS EXCLUSIVE": 2,
+  "ACCESS EXCLUSIVE": 3,
+  EXCLUSIVE: 2,
   SHARE: 0,
   "SHARE ROW EXCLUSIVE": 1,
 };
@@ -65,6 +66,13 @@ const locks = (wanted: readonly (readonly [TableIdentity, LockMode])[]): readonl
 
 export const tableLock = (table: TableIdentity): readonly CostItem[] =>
   locks([[table, "ACCESS EXCLUSIVE"]]);
+
+/**
+ * The lock of `REFRESH MATERIALIZED VIEW`: `EXCLUSIVE` with `CONCURRENTLY`, which lets reads
+ * through, `ACCESS EXCLUSIVE` without (ADR 0061 Decision 5.5).
+ */
+export const refreshLock = (view: TableIdentity, concurrently: boolean): readonly CostItem[] =>
+  locks([[view, concurrently ? "EXCLUSIVE" : "ACCESS EXCLUSIVE"]]);
 
 /** The tables that the foreign keys of `table` reference and those of `other` do not. */
 const referencedOnlyBy = (

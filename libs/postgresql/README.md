@@ -479,8 +479,9 @@ To apply those migrations, also install
   reads it as a view). `WITH [NO] DATA` is kept as written but means nothing to UncutSQL:
   `pg_dump` writes `WITH NO DATA`, and whether the view is populated is data, not schema.
   Migrations create materialized views `WITH DATA`, so they can be read right after a migration,
-  and drift checks compare them. `REFRESH MATERIALIZED VIEW` stays your job, and schema files
-  refuse it. Schema files also take `USING`, `WITH (…)` storage parameters and `TABLESPACE`, and
+  and drift checks compare them. `REFRESH MATERIALIZED VIEW [CONCURRENTLY] … [WITH [NO] DATA]` is read as a data
+  statement: its names are checked, a read of a view left `WITH NO DATA` is refused as PostgreSQL
+  refuses it (55000), and `CONCURRENTLY` needs data and a unique index. Schema files also take `USING`, `WITH (…)` storage parameters and `TABLESPACE`, and
   `ALTER MATERIALIZED VIEW` (`SET (…)`, `CLUSTER ON`, `SET ACCESS METHOD`, `SET TABLESPACE`,
   `OWNER TO`, `[NO] DEPENDS ON EXTENSION`, the column `SET STATISTICS | STORAGE | COMPRESSION | (…)`,
   `RENAME`, `SET SCHEMA`, `ALL IN TABLESPACE`), checked as PostgreSQL checks them. Migrations do
