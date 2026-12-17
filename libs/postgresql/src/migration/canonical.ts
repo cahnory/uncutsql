@@ -50,10 +50,12 @@ import {
 } from "../model/trigger-states.ts";
 import { triggerStatements } from "../model/triggers.ts";
 import { createTypeStatements, orderTypes } from "../model/types.ts";
+import { viewIndexes } from "../model/view-indexes.ts";
 import {
   columnDefaultsKey,
   isMaterialized,
   materializedOption,
+  viewIndexesOption,
   viewSyntax,
 } from "../model/views.ts";
 import {
@@ -877,6 +879,14 @@ const canonicalViewOptions = (view: DatabaseView): Pick<DatabaseView, "options">
   return Object.keys(kept).length ? { options: kept } : {};
 };
 
+/** The indexes of a materialized view, as the indexes of a table are canonical (Decision 5.2). */
+const canonicalViewIndexes = (view: DatabaseView): Readonly<Record<string, SchemaValue>> => {
+  const indexes = viewIndexes(view)
+    .map(canonicalIndex)
+    .toSorted((left, right) => compareCodePoints(left.name, right.name));
+  return indexes.length === 0 ? {} : { [viewIndexesOption]: indexes as unknown as SchemaValue };
+};
+
 const canonicalView = (view: DatabaseView): DatabaseView => ({
   ...commentOf(view),
   ...(view.columnComments === undefined || Object.keys(view.columnComments).length === 0
@@ -885,7 +895,12 @@ const canonicalView = (view: DatabaseView): DatabaseView => ({
   identity: { name: view.name, schema: view.identity.schema ?? defaultNamespace },
   name: view.name,
   ...(isMaterialized(view)
-    ? { options: { [materializedOption]: true } }
+    ? {
+        options: {
+          [materializedOption]: true,
+          ...canonicalViewIndexes(view),
+        },
+      }
     : canonicalViewOptions(view)),
   query: null,
 });

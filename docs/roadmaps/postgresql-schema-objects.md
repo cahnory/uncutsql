@@ -2,7 +2,7 @@
 
 ## Goal and scope
 
-After the [PostgreSQL tables roadmap](postgresql-tables.md) and the [PostgreSQL types and expressions roadmap](postgresql-types-expressions.md), the PostgreSQL dialect parses 57.7% of PostgreSQL 18's grammar and models 55.8% ([syntax coverage report](../syntax-coverage/postgresql.md)). Tables, types and expressions are then complete, but the objects around them are not: views take no options, materialized views no indexes, functions only `sql` and `plpgsql` without most options, and procedures, aggregates, rules, policies, event triggers and extended statistics do not parse. The [corpus report](../postgresql-corpus-report.md) shows them blocking real schemas: `CREATE FUNCTION`, `DROP TRIGGER`, `CREATE POLICY`, `CREATE EVENT TRIGGER`, `CREATE AGGREGATE`, `DuplicateFunction`, `UnknownExtension`, `UnsupportedMaterializedViewIndex`.
+After the [PostgreSQL tables roadmap](postgresql-tables.md) and the [PostgreSQL types and expressions roadmap](postgresql-types-expressions.md), the PostgreSQL dialect parses 57.7% of PostgreSQL 18's grammar and models 55.8% ([syntax coverage report](../syntax-coverage/postgresql.md)). Tables, types and expressions are then complete, but the objects around them are not: views take no options, materialized views no indexes, functions only `sql` and `plpgsql` without most options, and procedures, aggregates, rules, policies, event triggers and extended statistics do not parse. The [corpus report](../postgresql-corpus-report.md) shows them blocking real schemas: `CREATE FUNCTION`, `DROP TRIGGER`, `CREATE POLICY`, `CREATE EVENT TRIGGER`, `CREATE AGGREGATE`, `DuplicateFunction`, `UnknownExtension` and the refusal of an index on a materialized view.
 
 This roadmap brings these report sections to 100% parsed and 100% modelled, as [ADR 0061](../adr/0061-postgresql-schema-objects.md) decides and [ADR 0055 Decision 3.4](../adr/0055-model-coverage.md#decision-3--where-it-is-reported) measures (352 forms and 689 probes; 73 forms covered, 13 partial, 153 probes parsed and 152 modelled today):
 
@@ -190,7 +190,8 @@ Decided 2026-12-17 (planner): materialized view properties, column properties an
 
 - [ ] `CREATE MATERIALIZED VIEW … USING`, `WITH (…)`, `TABLESPACE`, every option together, with the keys and defaults of ADR 0056 Decision 2 (ADR 0061 Decision 5.1).
 - [ ] `ALTER MATERIALIZED VIEW [IF EXISTS]` every form, several actions in one statement, `ALL IN TABLESPACE`; `DROP MATERIALIZED VIEW` with lists, `IF EXISTS`, `CASCADE`, `RESTRICT`.
-- [ ] Indexes on materialized views; `UnsupportedMaterializedViewIndex` goes; the driver introspects them (Decision 5.2).
+- [ ] Indexes on materialized views; the refusal of an index on one goes; the driver introspects them (Decision 5.2).
+  - PGO-05-2 done: replay, `ALTER`/`DROP`/`COMMENT ON INDEX`, `DROP MATERIALIZED VIEW` and write-back handle `postgresql:indexes`; `generate` refuses a view with indexes until PGO-05-5; the driver introspects them at PGO-05-6. Record: [DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md).
 - [ ] Population in replay; a read of a view replay knows unpopulated is refused (Decision 5.3).
 - [ ] `REFRESH MATERIALIZED VIEW [CONCURRENTLY] … [WITH [NO] DATA]` as a data statement: names, flows (`truncate`, then `insert` from the query), no finalize question, `CONCURRENTLY` preconditions, cost preview locks (Decision 5.4, 5.5; ADR 0053 Decision 2 amended). The driver allowlist accepts it, `CONCURRENTLY` included, in the migration transaction (PostgreSQL 18.7 allows it; ADR 0061 Decision 5.5).
 - [ ] `diff` and `generate`: materialized view properties and indexes, written after the view and again after a recreate. Migration fixtures applied natively.
@@ -305,7 +306,7 @@ Decided 2026-12-17 (planner): materialized view properties, column properties an
 - [ ] `pnpm bench:dialects` is within the PGO-01 budget; `pnpm coverage:syntax` within its 4 s budget.
 - [ ] Migrations accept every form the dialect parses before `COMMIT`; the driver allowlist no longer refuses them (ADR 0046 Decision 2.1). `CALL`, `DO` and `EXECUTE` stay refused.
 - [ ] `libs/postgresql/README.md` covers views, materialized views, routines, aggregates, triggers, event triggers, rules, policies, extensions, comments and statistics, their effects on data statements and the known limits of ADR 0061 Decision 15; `libs/postgresql/DEVELOPMENT.md` and `libs/core/DEVELOPMENT.md` match; the root README is current.
-- [ ] Changesets for each changed package; `.changeset/postgresql-schema-objects-with-postgresql.md` is `major`, with a `Breaking:` line per concern (AST, core lists and `CommentTarget`, `DataFlow.step` if added, `REFRESH` class, `OR REPLACE` in schema files, `UnknownExtension` and `BuiltinExtension`, `UnsupportedMaterializedViewIndex`, row security and call outcomes).
+- [ ] Changesets for each changed package; `.changeset/postgresql-schema-objects-with-postgresql.md` is `major`, with a `Breaking:` line per concern (AST, core lists and `CommentTarget`, `DataFlow.step` if added, `REFRESH` class, `OR REPLACE` in schema files, `UnknownExtension` and `BuiltinExtension`, the removed refusal of an index on a materialized view, row security and call outcomes).
 
 **Acceptance:** `pnpm verify` passes; the sections of this roadmap read 100% parsed and 100% modelled in the PostgreSQL report, with the listed exceptions; the report reads about 72.5% parsed and 68.0% modelled.
 **Depends on:** PGO-02, PGO-03, PGO-04, PGO-05, PGO-06, PGO-07, PGO-08, PGO-09, PGO-10, PGO-11, PGO-12

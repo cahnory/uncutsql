@@ -148,6 +148,7 @@ import {
   alterIndex,
   attachPartitionIndex,
   dependIndex,
+  indexUsesColumn,
   moveAllIndexes,
   renameIndex,
   resetRebuiltIndexes,
@@ -511,6 +512,7 @@ import {
   typeCollisions,
 } from "./model/types.ts";
 import type { TypeAttribute } from "./model/types.ts";
+import { viewIndexStatements } from "./model/view-indexes.ts";
 import { checkOptionRefusal } from "./model/view-writes.ts";
 import {
   alteredViewOptions,
@@ -522,6 +524,7 @@ import {
   resolveWrites,
   storedView,
   viewDefaultStatements,
+  viewIndexesOption,
   viewModel,
   viewOptionKeys,
   viewOptionsOf,
@@ -3702,7 +3705,7 @@ const replayWalk = (
       }));
       return found(
         { columns, constraints: [], identity: source, name: source.name, options: {} },
-        [],
+        isMaterialized(view) ? (tableIndexes.get(key) ?? []) : [],
         true,
       );
     };
@@ -4154,6 +4157,12 @@ const replayWalk = (
         );
       }
     };
+    /** The typed output columns of a view, or `undefined` when its query is not understood. */
+    const viewOutput = (view: DatabaseView): readonly ViewColumn[] | undefined =>
+      analysed(view.query as unknown as Query).columns?.map((item, at) => ({
+        name: view.columns?.[at] ?? item.name,
+        type: item.type,
+      }));
     const createIndex = (written: CreateIndex) => {
       const target = relationIdentity(written.schema, written.table);
       // An unnamed index gets the name PostgreSQL derives from the relations that exist now
@@ -4178,16 +4187,37 @@ const replayWalk = (
       scan(identity, "an index", statement);
       const owner = tableKey(target);
       const ownerView = views.get(owner);
-      if (ownerView !== undefined && isMaterialized(ownerView)) {
-        // ADR 0020 Decision 6: a materialized view has no indexes in the model yet.
+      // The indexes of a materialized view are modelled as those of a table (ADR 0061 Decision
+      // 5.2); its terms resolve against its output columns, typed as `CREATE TABLE … AS` types them.
+      const viewOwner =
+        ownerView !== undefined && isMaterialized(ownerView)
+          ? { output: viewOutput(ownerView), view: ownerView }
+          : undefined;
+      if (viewOwner?.output === undefined && viewOwner !== undefined) {
         report(
           identity,
-          "UnsupportedMaterializedViewIndex",
-          `Index ${identity.schema}.${identity.name} is on materialized view ${target.schema}.${target.name}: indexes on materialized views are not supported yet`,
+          NotModelledYet,
+          `Index ${identity.schema}.${identity.name} is on materialized view ${target.schema}.${target.name}, whose columns are not known to UncutSQL; this is not supported yet`,
         );
         return;
       }
-      if (!relations.has(owner)) {
+      const viewTable: DatabaseTable | undefined =
+        viewOwner?.output === undefined
+          ? undefined
+          : {
+              columns: viewOwner.output.map(({ name, type }) => ({
+                constraints: [],
+                dataType: type as DataType,
+                key: name,
+                name,
+              })),
+              constraints: [],
+              identity: viewOwner.view.identity,
+              name: viewOwner.view.name,
+              options: {},
+            };
+      const ownerTable = () => relations.get(owner) ?? viewTable;
+      if (ownerTable() === undefined) {
         report(
           identity,
           "UndeclaredTable",
@@ -4209,7 +4239,7 @@ const replayWalk = (
       const undeclared = undeclaredIndexColumns(
         statement,
         target,
-        relations.get(owner)!.columns?.map((column) => column.name),
+        ownerTable()!.columns.map((column) => column.name),
       );
       for (const column of undeclared) {
         report(
@@ -4242,7 +4272,7 @@ const replayWalk = (
             `index ${identity.schema}.${identity.name}`,
             term.expression,
             undefined,
-            () => relations.get(owner),
+            ownerTable,
           ),
         })),
         ...(statement.where === undefined
@@ -4254,13 +4284,18 @@ const replayWalk = (
                 `the predicate of index ${identity.schema}.${identity.name}`,
                 statement.where,
                 undefined,
-                () => relations.get(owner),
+                ownerTable,
               ),
             }),
       };
-      const columns = relations.get(owner)!.columns ?? [];
-      const columnTypes = (name: string) =>
-        columns.find((column) => column.name === name)?.dataType as unknown as DataType | undefined;
+      const columns = ownerTable()!.columns;
+      const columnTypes = (name: string) => {
+        const type = columns.find((column) => column.name === name)?.dataType as unknown as
+          | DataType
+          | "untyped"
+          | undefined;
+        return type === "untyped" ? undefined : type;
+      };
       for (const term of statement.terms) {
         const column = termColumn(term.expression);
         const problem = collateProblem(
@@ -4287,6 +4322,19 @@ const replayWalk = (
         report(identity, problem.code, problem.message, problem.column);
       }
       const index = indexModel(resolved, columnTypes);
+      // A term on a column the typing helper leaves untyped cannot be checked (ADR 0061 Decision 3.6).
+      const untypedRead = viewOwner?.output?.find(
+        (column) => column.type === "untyped" && indexUsesColumn(index, column.name),
+      );
+      if (untypedRead !== undefined) {
+        report(
+          identity,
+          NotModelledYet,
+          `Index ${identity.schema}.${identity.name} reads column ${untypedRead.name} of materialized view ${target.schema}.${target.name}, which has a type UncutSQL cannot infer; this is not supported yet`,
+          untypedRead.name,
+        );
+        return;
+      }
       const key = tableKey(identity);
       const existing = indexes.get(key);
       if (!taken(key)) {
@@ -4294,6 +4342,10 @@ const replayWalk = (
           indexes.set(key, { index, table: owner });
           tableIndexes.set(owner, [...(tableIndexes.get(owner) ?? []), index]);
         };
+        if (viewTable !== undefined) {
+          place();
+          return;
+        }
         // On a partitioned table, every partition gets an index attached to this one, unless ONLY.
         const failure = cloneIndexToPartitions(
           structure,
@@ -7943,7 +7995,22 @@ const replayWalk = (
       ...(collations.size ? { collations: [...collations.values()] } : {}),
       ...(sequences.size ? { sequences: [...sequences.values()] } : {}),
       ...(functions.size ? { functions: [...functions.values()] } : {}),
-      ...(views.size ? { views: [...views.values()] } : {}),
+      ...(views.size
+        ? {
+            views: [...views].map(([key, view]) => {
+              const items = tableIndexes.get(key);
+              return items === undefined
+                ? view
+                : {
+                    ...view,
+                    options: {
+                      ...view.options,
+                      [viewIndexesOption]: items as unknown as SchemaValue,
+                    },
+                  };
+            }),
+          }
+        : {}),
       ...(triggers.size ? { triggers: [...triggers.values()] } : {}),
       ...(extensions.length ? { extensions } : {}),
       ...(externalEnums.length ||
@@ -9258,11 +9325,16 @@ export const fromDatabaseSchema = (
       .filter((item) => item !== undefined)
       .map(({ statement }) => statement);
     const viewGroups = yield* Effect.forEach(views, (view) =>
-      Effect.map(viewSyntax(view, declared), (created) => [
-        created,
-        ...viewDefaultStatements(view),
-        ...viewComments(view),
-      ]),
+      Effect.gen(function* () {
+        const created = yield* viewSyntax(view, declared);
+        // The indexes of a materialized view follow it (ADR 0061 Decision 5.2).
+        return [
+          created,
+          ...(yield* viewIndexStatements(view)),
+          ...viewDefaultStatements(view),
+          ...viewComments(view),
+        ];
+      }),
     );
     const orderedTriggers = orderTriggers(model);
     // The trigger states come last: they name the triggers and constraints written before.

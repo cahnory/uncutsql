@@ -388,6 +388,18 @@ export const removeViews = (state: Structure, keys: readonly string[]) => {
       queue.push(...readersOf(state, key).map((view) => tableKey(view.identity)));
     }
   }
+  // The indexes of a materialized view go with it, and their comments.
+  const droppedIndexes = new Set<string>();
+  for (const key of gone) {
+    const view = state.views.get(key);
+    if (view === undefined) {
+      continue;
+    }
+    for (const index of state.tableIndexes.get(key) ?? []) {
+      droppedIndexes.add(tableKey(relationIdentity(view.identity.schema, index.name)));
+    }
+    setIndexes(state, key, []);
+  }
   gone.forEach((key) => state.views.delete(key));
   for (const [id, trigger] of state.triggers) {
     if (gone.has(tableKey(trigger.target))) {
@@ -395,7 +407,8 @@ export const removeViews = (state: Structure, keys: readonly string[]) => {
     }
   }
   moveComments(state, (kind, owner, name) =>
-    (kind === "view" || kind === "viewColumn" || kind === "trigger") && gone.has(owner)
+    ((kind === "view" || kind === "viewColumn" || kind === "trigger") && gone.has(owner)) ||
+    (kind === "index" && droppedIndexes.has(owner))
       ? undefined
       : slot(kind, owner, name),
   );
@@ -481,8 +494,15 @@ export const moveComments = (
 export const slot = (kind: string, owner: string, name: string | undefined): readonly string[] =>
   name === undefined ? [kind, owner] : [kind, owner, name];
 
+/**
+ * What holds the indexes of `key`: a table, or a materialized view (ADR 0061 Decision 5.2), whose
+ * indexes live in the same maps and fold into its options when the schema is built.
+ */
+export const indexHolder = (state: Structure, key: string): { readonly identity: TableIdentity } =>
+  state.relations.get(key) ?? state.views.get(key)!;
+
 export const setIndexes = (state: Structure, table: string, next: readonly DatabaseIndex[]) => {
-  const schema = state.relations.get(table)!.identity.schema;
+  const schema = indexHolder(state, table).identity.schema;
   for (const index of state.tableIndexes.get(table) ?? []) {
     state.indexes.delete(tableKey(relationIdentity(schema, index.name)));
   }
@@ -1539,7 +1559,7 @@ export const dropIndexes = (
   const listed = [...found.values()];
   const closure = attachedClosure(
     state,
-    listed.map(({ index, table }) => referenceTo(state.relations.get(table)!, index)),
+    listed.map(({ index, table }) => referenceTo(indexHolder(state, table), index)),
   );
   for (const { identity, index } of listed) {
     const parent = attachedToOf(index);
@@ -1563,8 +1583,9 @@ export const dropIndexes = (
   const dropped = new Set([...found.values()].map((item) => item.index));
   const needing: ForeignKeyOf[] = [];
   for (const { identity, index, table } of found.values()) {
-    const owner = state.relations.get(table)!;
-    const foreign = foreignKeysNeeding(state, owner, index, dropped);
+    // The indexes of a materialized view need no foreign key.
+    const owner = state.relations.get(table);
+    const foreign = owner === undefined ? [] : foreignKeysNeeding(state, owner, index, dropped);
     if (foreign.length && !cascade) {
       return refusal(
         "DependentObject",
@@ -1580,7 +1601,10 @@ export const dropIndexes = (
       table,
       state.tableIndexes.get(table)!.filter((item) => !dropped.has(item)),
     );
-    state.relations.set(table, withSettledIndexProperties(state, state.relations.get(table)!));
+    const holder = state.relations.get(table);
+    if (holder !== undefined) {
+      state.relations.set(table, withSettledIndexProperties(state, holder));
+    }
   }
   moveComments(state, (kind, owner, name) =>
     kind === "index" && found.has(owner) ? undefined : slot(kind, owner, name),

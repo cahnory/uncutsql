@@ -220,7 +220,7 @@ test("ON ONLY is kept exactly when written", () => {
   );
 });
 
-test("REINDEX and materialized view indexes stay rejected by name", () => {
+test("REINDEX stays rejected by name; an index on a materialized view is modelled", () => {
   const statements = document(schema, trivia);
   for (const [source, name] of [["REINDEX INDEX CONCURRENTLY i", "REINDEX"]] as const) {
     const result = run(Effect.result(statements.decode(source)));
@@ -233,9 +233,13 @@ test("REINDEX and materialized view indexes stay rejected by name", () => {
         `CREATE MATERIALIZED VIEW v AS SELECT 1 AS a; CREATE INDEX ${concurrently}i ON v (a)`,
       ),
     );
-    const result = run(Effect.result(toDatabaseSchema(items)));
-    assert.ok(Result.isFailure(result));
-    assert.match(String(result.failure.message), /indexes on materialized views/);
+    const model = run(toDatabaseSchema(items));
+    assert.deepEqual(
+      (
+        (model.views![0]!.options?.["postgresql:indexes"] ?? []) as unknown as { name: string }[]
+      ).map((item) => item.name),
+      ["i"],
+    );
   }
 });
 

@@ -14,6 +14,7 @@ import type {
   DatabaseTrigger,
   DatabaseType,
   DatabaseView,
+  SchemaValue,
   TableIdentity,
 } from "@uncutsql/core";
 import { compareCodePoints } from "@uncutsql/core/utils";
@@ -29,7 +30,7 @@ import { extensionByName, extensionFunctions, extensionType } from "./extensions
 import { functionModel, typeSyntax } from "./functions.ts";
 import { defaultNamespace, relationIdentity } from "./identity.ts";
 import { viewColumns } from "./triggers.ts";
-import { isMaterialized } from "./views.ts";
+import { isMaterialized, viewIndexesOption } from "./views.ts";
 
 /** The objects of a schema document that a comment can name, as read so far. */
 export interface CommentState {
@@ -469,8 +470,23 @@ export const applyComments = (
       const [kind, owner, column] = JSON.parse(slot) as readonly string[];
       return kind === "viewColumn" && owner === key ? [[column!, text] as const] : [];
     });
+    const commented = columns.length
+      ? { ...item, columnComments: Object.fromEntries(columns) }
+      : item;
+    // The comments of the indexes of a materialized view are in its `postgresql:indexes` option.
+    const listed = item.options?.[viewIndexesOption];
     return set(
-      columns.length ? { ...item, columnComments: Object.fromEntries(columns) } : item,
+      Array.isArray(listed)
+        ? {
+            ...commented,
+            options: {
+              ...item.options,
+              [viewIndexesOption]: (listed as unknown as readonly DatabaseIndex[]).map((index) =>
+                set(index, "index", tableKey(relationIdentity(item.identity.schema, index.name))),
+              ) as unknown as SchemaValue,
+            },
+          }
+        : commented,
       "view",
       key,
     );

@@ -209,6 +209,12 @@ export const viewOptionsOf = (
 /** The option of the view column defaults (Decision 3.5): output column name to its default. */
 export const columnDefaultsKey = "postgresql:columnDefaults";
 
+/**
+ * The option of the indexes of a materialized view (ADR 0061 Decision 5.2): the view's indexes in
+ * the `DatabaseIndex` shape, in the order a table keeps its own; absent when there is none.
+ */
+export const viewIndexesOption = "postgresql:indexes";
+
 /** The options of a plain view that `parameters` give; a default is absent. */
 const parameterOptions = (parameters: ViewParameters) => ({
   ...(parameters.checkOption === undefined ? {} : { [checkOptionKey]: parameters.checkOption }),
@@ -406,6 +412,13 @@ export const viewSyntax = (
               `${label} has option ${option} that is not a role of a plain view`,
             );
           }
+        } else if (option === viewIndexesOption) {
+          // Written after the view by `viewIndexStatements`; only a materialized view has them.
+          if (!Array.isArray(value) || value.length === 0 || !value.every(isRecord)) {
+            return yield* refuse(
+              `${label} has option ${option} that is not a non-empty list of indexes`,
+            );
+          }
         } else if (option === columnDefaultsKey) {
           // Written by `ALTER VIEW … ALTER COLUMN … SET DEFAULT`, after the view (`viewDefaults`).
           if (!isRecord(value) || !Object.values(value).every(isDefault)) {
@@ -433,6 +446,11 @@ export const viewSyntax = (
         } else {
           materialized = true;
         }
+      }
+      if (!materialized && options[viewIndexesOption] !== undefined) {
+        return yield* refuse(
+          `${label} is a plain view and has option ${viewIndexesOption}; only a materialized view has indexes`,
+        );
       }
       if (
         materialized &&

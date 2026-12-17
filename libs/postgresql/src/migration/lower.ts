@@ -105,6 +105,7 @@ import {
   isMaterialized,
   rewriteReferences,
   viewDefaultStatements,
+  viewIndexesOption,
   viewSyntax,
 } from "../model/views.ts";
 import {
@@ -335,6 +336,27 @@ const namedTable = (table: DatabaseTable): DatabaseTable => {
       }),
   };
 };
+
+/**
+ * A migration over a materialized view with indexes is refused until `diff` and `generate` write
+ * them (ADR 0061 Decision 5.2, PGO-05-5): the plan would otherwise drop or recreate the view
+ * without them.
+ */
+const viewIndexDiagnostics = (
+  ...models: readonly DatabaseSchema[]
+): readonly MigrationDiagnostic[] =>
+  [
+    ...new Map(
+      models
+        .flatMap((model) => model.views ?? [])
+        .filter((view) => isMaterialized(view) && view.options?.[viewIndexesOption] !== undefined)
+        .map((view) => [tableKey(view.identity), view]),
+    ).values(),
+  ].map((view) => ({
+    code: "UnsupportedViewOption" as const,
+    message: `Materialized view ${label(view.identity)} has indexes, which migrations do not create or change yet (ADR 0061 Decision 5.2); this is not supported yet`,
+    table: resolvedIdentity(view.identity),
+  }));
 
 /** The reserved-name diagnostics of a model: relations, constraints and namespaces. */
 const reservedNames = (model: DatabaseSchema): readonly MigrationDiagnostic[] => {
@@ -1521,6 +1543,7 @@ export const lowerMigration = (
         procedureDiagnostics(procedure, migration.typeChanges ?? [], rebuilt, restoresOrder),
       ),
       ...reservedNames(after),
+      ...viewIndexDiagnostics(after, original),
       ...sequenceOwnerDiagnostics(after),
       ...sequenceOwnerDiagnostics(
         original,

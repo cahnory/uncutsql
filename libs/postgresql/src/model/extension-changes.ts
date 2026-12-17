@@ -5,7 +5,7 @@ import { isRecord } from "@uncutsql/core/utils";
 
 import type { Expression } from "../codecs/expression/types.ts";
 import { dependentIndexes } from "./alter-index.ts";
-import { dropIndexes } from "./alterations.ts";
+import { dropIndexes, indexHolder } from "./alterations.ts";
 import type { Refusal } from "./alterations.ts";
 import type { DataType } from "./data-type.ts";
 import { isEnumDataType } from "./data-type.ts";
@@ -116,7 +116,11 @@ const occurs = (state: ExtensionStructure, provision: Provision, value: unknown)
 };
 
 /** Whether the index relies on an access method or operator class of the extension. */
-const indexUses = ({ entry }: Provision, table: DatabaseTable, index: DatabaseIndex): boolean => {
+const indexUses = (
+  { entry }: Provision,
+  columns: DatabaseTable["columns"],
+  index: DatabaseIndex,
+): boolean => {
   const method = String(index.options?.[methodOption] ?? "btree");
   if (accessMethodExtension(method)?.name === entry.name) {
     return true;
@@ -134,7 +138,7 @@ const indexUses = ({ entry }: Provision, table: DatabaseTable, index: DatabaseIn
     }
     // A column term without a class may rely on the extension's default class for its type.
     const column = termColumn(term["expression"] as unknown as Expression);
-    const type = table.columns.find((item) => item.name === column)?.dataType as unknown as
+    const type = columns.find((item) => item.name === column)?.dataType as unknown as
       | DataType
       | undefined;
     return (
@@ -159,10 +163,13 @@ const userOf = (state: ExtensionStructure, extension: DatabaseExtension): string
   }
   const provision = { entry, schema: extension.schema ?? defaultNamespace };
   for (const [key, indexes] of state.tableIndexes) {
-    const table = state.relations.get(key)!;
-    const index = indexes.find((item) => indexUses(provision, table, item));
+    // The default class of a materialized view column follows its type, which the table that the
+    // view reads already holds (a view with such a column depends on that table's column).
+    const table = state.relations.get(key);
+    const holder = table ?? state.views.get(key)!;
+    const index = indexes.find((item) => indexUses(provision, table?.columns ?? [], item));
     if (index !== undefined) {
-      return `index ${table.identity.schema}.${index.name}`;
+      return `index ${holder.identity.schema}.${index.name}`;
     }
   }
   for (const [user, value] of typeUsers(state)) {
@@ -210,7 +217,7 @@ export const dropExtension = (state: ExtensionStructure, name: string): Refusal 
         [...state.tableIndexes].map(([table, indexes]) => [
           table,
           indexes.filter(
-            (index) => !dropped.has(`${state.relations.get(table)!.identity.schema}.${index.name}`),
+            (index) => !dropped.has(`${indexHolder(state, table).identity.schema}.${index.name}`),
           ),
         ]),
       ),

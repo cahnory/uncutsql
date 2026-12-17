@@ -157,6 +157,7 @@ const diagnosticCodes: { readonly [Code in MigrationDiagnosticCode]: true } = {
   UnsupportedTableOption: true,
   UnsupportedTrigger: true,
   UnsupportedTypeChange: true,
+  UnsupportedViewOption: true,
   ViewCycle: true,
   ViewReferencesMissingRelation: true,
 };

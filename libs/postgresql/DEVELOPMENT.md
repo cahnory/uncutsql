@@ -285,8 +285,8 @@ The checklist follows the DIA-04 slices of [ADR 0003, Decision 8](../../docs/adr
       `DatabaseIndex.options`, compared by `ViewChanged`); the model writes
       `options: { "postgresql:materialized": true }` and nothing for `IF NOT EXISTS` or the DATA
       clause, and `viewSyntax` refuses any other key or value. `IF NOT EXISTS` over a different
-      relation is `IgnoredIfNotExists`. `CREATE INDEX` on a materialized view is the
-      `UnsupportedMaterializedViewIndex` diagnostic, before `UndeclaredTable`. SQLite, MySQL,
+      relation is `IgnoredIfNotExists`. `CREATE INDEX` on a materialized view is modelled
+      as one on a table (PGO-05-2, below). SQLite, MySQL,
       MariaDB and DuckDB refuse any view option by name in `fromDatabaseSchema` and lowering.
       The Outline lists a materialized view as a view.
 - [x] 10e. Materialized views, migrations and drift (PGA-08-10, ADR 0020 Decision 6): the
@@ -4318,6 +4318,24 @@ Replay is `alterView` in `database.ts`; the changes are `renameView`, `moveView`
 - Tests: `alter-view.test.ts` (replay), `conformance.test.ts` (codec fixtures), `native/view-alter-forms.ts` (messages, SQLSTATEs, catalog after each form, `CASCADE`, all or none on PostgreSQL 18.7). The `ALTER VIEW … OWNER TO` probes of the coverage catalog stay unmodelled until the roles setup exists.
 
 **Breaking changes.** The `CREATE VIEW` modifier, `WITH (…)` and check-option rejections are gone, and the `rejected/out-of-scope/view-*` fixtures for them became `valid/view-forms.sql`; `viewModel` takes the options as a third argument and `viewSyntax` accepts the three option keys. `DropView` has `views` (a list), `ifExists` and `cascade` instead of `name` and `schema`; `ALTER VIEW` is parsed, where it was an unsupported statement.
+
+## Materialized views: indexes (ADR 0061 Decision 5.2, PGO-05-2)
+
+**Key.** The indexes of a materialized view are the list `options["postgresql:indexes"]` of the view (`viewIndexesOption`, `model/views.ts`), each in core's `DatabaseIndex` shape with the option keys of a table index, in creation order; absent when there is none. No change to `@uncutsql/core`. A plain view takes none: `viewSyntax` refuses the key on it, and on a value that is not a non-empty list of indexes.
+
+**Replay.** `createIndex` in `database.ts` takes a materialized view as the owner of an index as it takes a table, with the same forms, checks and messages. The terms resolve against the output columns of the view, typed as `CREATE TABLE … AS` types them (`viewOutput`); a view whose columns are not known, or an index that reads a column the helper leaves untyped, is `NotModelledYet`. PostgreSQL 18.7 refuses no form on a materialized view that it accepts on a table (checked natively, `WITH NO DATA` included).
+
+- The indexes live in the structure's `indexes` and `tableIndexes` maps under the view's key, as a table's do, and `declaredSchema` folds them into the view's options; `applyComments` puts the comment of `COMMENT ON INDEX` in the index. So the name space (`relationNameTaken`, `taken`), `ALTER INDEX` (`RENAME TO`, `SET TABLESPACE`, `SET (…)`, `RESET (…)`, `ALTER [COLUMN] n SET STATISTICS`, `[NO] DEPENDS ON EXTENSION`, `IF EXISTS`, `ALL IN TABLESPACE`), `DROP INDEX` and `DROP EXTENSION` reach them with no second path; `indexHolder` (`model/alterations.ts`) is the table or view that holds an index key. `ATTACH PARTITION` is `WrongObjectKind`, as for any non-partitioned index.
+- `removeViews` (`DROP MATERIALIZED VIEW`, and `CASCADE` from a table, a schema or a column) drops the indexes with their comments. `CREATE TABLE … LIKE view INCLUDING INDEXES` copies them.
+- An index name that is taken, in either direction, is `RelationNameCollision`; the message of the `CREATE` statements is replay's `Relation s.n is declared twice in its schema`, that of `ALTER INDEX … RENAME TO` is PostgreSQL's.
+- Costs are those of `CREATE INDEX` on a table (`SHARE` lock, no rewrite); there is no row flow.
+- The terms keep the shape the column-rename rewrite of a table index uses, for `ALTER MATERIALIZED VIEW … RENAME COLUMN` (PGO-05-3).
+
+**Write-back and migrations.** `fromDatabaseSchema` writes each index after its `CREATE MATERIALIZED VIEW` with `indexSyntax`, then its comment and its `ALTER INDEX` properties (`model/view-indexes.ts`). `canonicalDatabaseSchema` keeps the key, each index reduced as a table's is. Until PGO-05-5, a migration whose before or after model has a materialized view with indexes is refused with `UnsupportedViewOption` naming the view (`viewIndexDiagnostics`, `migration/lower.ts`), so `generate` never drops them silently; the driver does not introspect them before PGO-05-6.
+
+**Tests.** `tests/materialized-view-indexes.test.ts` (replay, write-back, the key, the migration refusal), the fixture `migrations/unsupported/unsupported-view-option`, and `tests/native/materialized-view-indexes.ts` (PostgreSQL 18.7: `pg_index`, `pg_class`, comments and the catalog written back for each form; SQLSTATEs and the `ALTER INDEX` messages of each refusal).
+
+**Breaking changes.** `UnsupportedMaterializedViewIndex` is removed and an index on a materialized view is no longer refused; the view option key `postgresql:indexes` is new, and `UnsupportedViewOption` is a new migration diagnostic code (temporary, until PGO-05-5).
 
 ## CREATE FUNCTION options (ADR 0061 Decision 7.3, PGO-06-1)
 

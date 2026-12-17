@@ -342,6 +342,7 @@ export type MigrationDiagnosticCode =
   | "UnsupportedTableOption"
   | "UnsupportedTrigger"
   | "UnsupportedTypeChange"
+  | "UnsupportedViewOption"
   | "ViewCycle"
   | "ViewReferencesMissingRelation";
 

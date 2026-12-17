@@ -19,7 +19,14 @@ import type {
 import type { Expression } from "../codecs/expression/types.ts";
 import { excludeColumns, namedConstraints } from "../migration/names.ts";
 import type { NamedConstraint } from "../migration/names.ts";
-import { holderOfName, moveComments, renameConstraint, setIndexes, slot } from "./alterations.ts";
+import {
+  holderOfName,
+  indexHolder,
+  moveComments,
+  renameConstraint,
+  setIndexes,
+  slot,
+} from "./alterations.ts";
 import type { Refusal, Structure } from "./alterations.ts";
 import { hasOwnIndex } from "./constraints.ts";
 import { maxNameBytes, nameTooLong, relationIdentity } from "./identity.ts";
@@ -54,6 +61,7 @@ import {
   tablespaceOption,
 } from "./table-options.ts";
 import { mapTableConstraints } from "./trigger-states.ts";
+import { isMaterialized } from "./views.ts";
 
 /*
  * `ALTER INDEX` (ADR 0056 Decisions 2, 3 and 3.4). A plain index holds its properties as
@@ -436,10 +444,12 @@ export const renameIndex = (state: Structure, statement: AlterIndexRename): Refu
   if (found.kind === "key") {
     return renameConstraint(state, tableKey(found.table.identity), statement.name, to);
   }
-  const owner = state.relations.get(found.table)!;
+  // The index of a materialized view has no table properties or attached indexes.
+  const owner = state.relations.get(found.table);
   const index: DatabaseIndex = { ...found.index, key: to, name: to };
   // The indexes attached to this one follow its name.
-  const attached = attachedChildren(state, referenceTo(owner, found.index));
+  const attached =
+    owner === undefined ? [] : attachedChildren(state, referenceTo(owner, found.index));
   setIndexes(
     state,
     found.table,
@@ -448,9 +458,11 @@ export const renameIndex = (state: Structure, statement: AlterIndexRename): Refu
     ),
   );
   for (const child of attached) {
-    attachIndex(state, child.table, child.index, referenceTo(owner, index));
+    attachIndex(state, child.table, child.index, referenceTo(owner!, index));
   }
-  state.relations.set(found.table, withRenamedIndexProperties(owner, statement.name, to));
+  if (owner !== undefined) {
+    state.relations.set(found.table, withRenamedIndexProperties(owner, statement.name, to));
+  }
   const from = tableKey(relationIdentity(schema, statement.name));
   const target = tableKey(relationIdentity(schema, to));
   moveComments(state, (kind, owned, item) =>
@@ -492,7 +504,7 @@ export const dependIndex = (
 const identityOf = (found: Found, state: Structure): TableIdentity =>
   relationIdentity(
     found.kind === "plain"
-      ? state.relations.get(found.table)!.identity.schema
+      ? indexHolder(state, found.table).identity.schema
       : found.table.identity.schema,
     found.kind === "plain" ? found.index.name : found.constraint.name,
   );
@@ -509,8 +521,14 @@ const movedBy = (
     return [];
   }
   const moved: { found: Found; properties: Properties }[] = [];
-  for (const [key, table] of state.relations) {
-    if (!ownedByAny(table.options, statement.owners)) {
+  const holders = [
+    ...[...state.relations].map(([key, table]) => ({ key, options: table.options, table })),
+    ...[...state.views]
+      .filter(([, view]) => isMaterialized(view))
+      .map(([key, view]) => ({ key, options: view.options ?? {}, table: undefined })),
+  ];
+  for (const { key, options, table } of holders) {
+    if (!ownedByAny(options, statement.owners)) {
       continue;
     }
     const founds: Found[] = [
@@ -519,11 +537,13 @@ const movedBy = (
         kind: "plain",
         table: key,
       })),
-      ...namedConstraints(table).flatMap((constraint): Found[] =>
-        constraint.constraint !== undefined && hasOwnIndex(constraint.kind)
-          ? [{ constraint, kind: "key", table }]
-          : [],
-      ),
+      ...(table === undefined
+        ? []
+        : namedConstraints(table).flatMap((constraint): Found[] =>
+            constraint.constraint !== undefined && hasOwnIndex(constraint.kind)
+              ? [{ constraint, kind: "key", table }]
+              : [],
+          )),
     ];
     for (const found of founds) {
       const properties = propertiesOf(found);
@@ -569,7 +589,7 @@ export const dependentIndexes = (state: Structure, extension: string) => {
   const plain = [...state.tableIndexes].flatMap(([key, indexes]) =>
     indexes
       .filter((index) => texts(index.options?.[dependsOnOption]).includes(extension))
-      .map((index) => relationIdentity(state.relations.get(key)!.identity.schema, index.name)),
+      .map((index) => relationIdentity(indexHolder(state, key).identity.schema, index.name)),
   );
   const keys = [...state.relations.values()].flatMap((table) =>
     namedConstraints(table).flatMap((item) =>
@@ -644,8 +664,8 @@ export const resetRebuiltIndexes = (state: Structure, key: string, column: strin
 };
 
 /** The table that holds the index `found`. */
-const tableOf = (state: Structure, found: Found): DatabaseTable =>
-  found.kind === "plain" ? state.relations.get(found.table)! : found.table;
+const tableOf = (state: Structure, found: Found): DatabaseTable | undefined =>
+  found.kind === "plain" ? state.relations.get(found.table) : found.table;
 
 /** The name of the index `found`. */
 const nameOf = (found: Found): string =>
@@ -671,7 +691,7 @@ export const attachPartitionIndex = (
     return parent;
   }
   const parentTable = tableOf(state, parent);
-  if (!isPartitioned(parentTable)) {
+  if (parentTable === undefined || !isPartitioned(parentTable)) {
     return refusal(
       "WrongObjectKind",
       `ALTER action ATTACH PARTITION cannot be performed on relation "${statement.name}"`,
@@ -689,6 +709,9 @@ export const attachPartitionIndex = (
       `cannot attach index "${nameOf(child)}" as a partition of index "${nameOf(parent)}"`,
     );
   const childTable = tableOf(state, child);
+  if (childTable === undefined) {
+    return refuse();
+  }
   const childKey = tableKey(childTable.identity);
   const link = partitionLinkOf(childTable);
   if (link === undefined || tableKey(link.parent) !== tableKey(parentTable.identity)) {

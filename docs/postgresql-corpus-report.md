@@ -33,48 +33,46 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 
 Ranked by schemas blocked, then occurrences, then name. Environment forms are listed separately.
 
-| Rank | Form                                      | Schemas | Occurrences |
-| ---- | ----------------------------------------- | ------- | ----------- |
-| 1    | `model: NotModelledYet`                   | 5       | 5           |
-| 2    | `model: UndeclaredType`                   | 2       | 14          |
-| 3    | `model: AlterTableTargetNotTable`         | 1       | 21          |
-| 4    | `CREATE POLICY`                           | 1       | 12          |
-| 5    | `CREATE EVENT TRIGGER`                    | 1       | 6           |
-| 6    | `model: AmbiguousFunctionCall`            | 1       | 5           |
-| 7    | `model: UndeclaredFunction`               | 1       | 2           |
-| 8    | `CREATE AGGREGATE`                        | 1       | 1           |
-| 9    | `CREATE OPERATOR`                         | 1       | 1           |
-| 10   | `CREATE PUBLICATION`                      | 1       | 1           |
-| 11   | `model: UnknownExtension`                 | 1       | 1           |
-| 12   | `model: UnsupportedMaterializedViewIndex` | 1       | 1           |
+| Rank | Form                              | Schemas | Occurrences |
+| ---- | --------------------------------- | ------- | ----------- |
+| 1    | `model: NotModelledYet`           | 5       | 5           |
+| 2    | `model: UndeclaredType`           | 2       | 14          |
+| 3    | `model: AlterTableTargetNotTable` | 1       | 21          |
+| 4    | `CREATE POLICY`                   | 1       | 12          |
+| 5    | `CREATE EVENT TRIGGER`            | 1       | 6           |
+| 6    | `model: AmbiguousFunctionCall`    | 1       | 5           |
+| 7    | `model: UndeclaredFunction`       | 1       | 2           |
+| 8    | `CREATE AGGREGATE`                | 1       | 1           |
+| 9    | `CREATE OPERATOR`                 | 1       | 1           |
+| 10   | `CREATE PUBLICATION`              | 1       | 1           |
+| 11   | `model: UnknownExtension`         | 1       | 1           |
 
 ## Blocking forms: Overall
 
 Ranked by schemas blocked, then occurrences, then name. Environment forms are listed separately.
 
-| Rank | Form                                      | Schemas | Occurrences |
-| ---- | ----------------------------------------- | ------- | ----------- |
-| 1    | `model: NotModelledYet`                   | 5       | 5           |
-| 2    | `DO`                                      | 4       | 115         |
-| 3    | `model: UndeclaredType`                   | 4       | 31          |
-| 4    | `DROP TRIGGER`                            | 2       | 3           |
-| 5    | `model: AlterTableTargetNotTable`         | 1       | 21          |
-| 6    | `model: UndeclaredOperatorClass`          | 1       | 14          |
-| 7    | `CREATE POLICY`                           | 1       | 12          |
-| 8    | `CREATE EVENT TRIGGER`                    | 1       | 6           |
-| 9    | `model: AmbiguousFunctionCall`            | 1       | 5           |
-| 10   | `model: UndeclaredFunction`               | 1       | 2           |
-| 11   | `model: UndeclaredIndex`                  | 1       | 2           |
-| 12   | `CREATE AGGREGATE`                        | 1       | 1           |
-| 13   | `CREATE OPERATOR`                         | 1       | 1           |
-| 14   | `CREATE PUBLICATION`                      | 1       | 1           |
-| 15   | `model: DependentObject`                  | 1       | 1           |
-| 16   | `model: DuplicateTrigger`                 | 1       | 1           |
-| 17   | `model: NameTooLong`                      | 1       | 1           |
-| 18   | `model: UnboundSequenceReference`         | 1       | 1           |
-| 19   | `model: UndeclaredTable`                  | 1       | 1           |
-| 20   | `model: UnknownExtension`                 | 1       | 1           |
-| 21   | `model: UnsupportedMaterializedViewIndex` | 1       | 1           |
+| Rank | Form                              | Schemas | Occurrences |
+| ---- | --------------------------------- | ------- | ----------- |
+| 1    | `model: NotModelledYet`           | 5       | 5           |
+| 2    | `DO`                              | 4       | 115         |
+| 3    | `model: UndeclaredType`           | 4       | 31          |
+| 4    | `DROP TRIGGER`                    | 2       | 3           |
+| 5    | `model: AlterTableTargetNotTable` | 1       | 21          |
+| 6    | `model: UndeclaredOperatorClass`  | 1       | 14          |
+| 7    | `CREATE POLICY`                   | 1       | 12          |
+| 8    | `CREATE EVENT TRIGGER`            | 1       | 6           |
+| 9    | `model: AmbiguousFunctionCall`    | 1       | 5           |
+| 10   | `model: UndeclaredFunction`       | 1       | 2           |
+| 11   | `model: UndeclaredIndex`          | 1       | 2           |
+| 12   | `CREATE AGGREGATE`                | 1       | 1           |
+| 13   | `CREATE OPERATOR`                 | 1       | 1           |
+| 14   | `CREATE PUBLICATION`              | 1       | 1           |
+| 15   | `model: DependentObject`          | 1       | 1           |
+| 16   | `model: DuplicateTrigger`         | 1       | 1           |
+| 17   | `model: NameTooLong`              | 1       | 1           |
+| 18   | `model: UnboundSequenceReference` | 1       | 1           |
+| 19   | `model: UndeclaredTable`          | 1       | 1           |
+| 20   | `model: UnknownExtension`         | 1       | 1           |
 
 ## Environment forms
 
