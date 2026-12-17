@@ -158,6 +158,13 @@ export interface DatabaseExtension {
   readonly version?: string;
 }
 
+/** An event trigger. Names are unique per database. */
+export interface DatabaseEventTrigger {
+  /** The dialect-normalized definition. */
+  readonly definition: SchemaValue;
+  readonly name: string;
+}
+
 /** A named type that holds one of an ordered list of labels. */
 export interface DatabaseEnum {
   /** Documentation text: non-empty, compared exactly. Absent: no comment. */
@@ -232,6 +239,9 @@ export interface DatabaseSchema {
   readonly domains?: readonly DatabaseDomain[];
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
   readonly enums?: readonly DatabaseEnum[];
+  /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
+  /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
+  readonly eventTriggers?: readonly DatabaseEventTrigger[];
   /** Absent and `[]` are the same value; writers omit the field when it would be empty. */
   readonly extensions?: readonly DatabaseExtension[];
   /**
@@ -331,6 +341,15 @@ export const enumObjects = (...databases: readonly DatabaseSchema[]): readonly E
   }
   return [...found.values()];
 };
+
+/** The event triggers of the models, each listed once by its name. */
+export const eventTriggerObjects = (
+  ...databases: readonly DatabaseSchema[]
+): readonly DatabaseEventTrigger[] => [
+  ...new Map(
+    databases.flatMap((database) => database.eventTriggers ?? []).map((item) => [item.name, item]),
+  ).values(),
+];
 
 /** The managed and external extensions of the models, each listed once by its name. */
 export const extensionObjects = (

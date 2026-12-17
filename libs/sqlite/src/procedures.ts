@@ -70,6 +70,8 @@ export const resolveProcedures = (
         "domain" in procedure ||
         "collation" in procedure ||
         "extension" in procedure ||
+        "eventTrigger" in procedure ||
+        procedure._tag === "AlterEventTrigger" ||
         ("after" in procedure && !("changes" in procedure))
       ) {
         continue;

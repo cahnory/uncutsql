@@ -349,6 +349,7 @@ export type MigrationDiagnosticCode =
   | "UnsupportedColumnPosition"
   | "UnsupportedEnumValueOrder"
   | "UnsupportedEnumValueRemoval"
+  | "UnsupportedEventTrigger"
   | "UnsupportedExtensionChange"
   | "UnsupportedFunction"
   | "UnsupportedGeneratedChange"

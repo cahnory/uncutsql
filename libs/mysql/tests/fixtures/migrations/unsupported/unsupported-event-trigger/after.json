@@ -1,0 +1,6 @@
+{
+  "sql": "CREATE TABLE t (a INT)",
+  "merge": {
+    "eventTriggers": [{ "definition": { "event": "ddl_command_end" }, "name": "audit" }]
+  }
+}

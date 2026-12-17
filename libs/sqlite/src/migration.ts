@@ -5,6 +5,7 @@ import {
   commentObjects,
   tableKey as databaseTableKey,
   enumObjects,
+  eventTriggerObjects,
   extensionObjects,
   externalObjects,
   functionLabel,
@@ -102,6 +103,7 @@ export interface MigrationDiagnostic {
     | "UnsupportedFunction"
     | "UnsupportedComment"
     | "UnsupportedEnum"
+    | "UnsupportedEventTrigger"
     | "UnsupportedExtension"
     | "UnsupportedExternal"
     | "UnsupportedTypeChange"
@@ -514,6 +516,13 @@ const lowerMigrationOf = (
         code: "UnsupportedComment" as const,
         message: `${item.label}: comments are not supported in SQLite yet; remove the comment`,
         table: { name: item.identity.name, schema: item.identity.schema ?? "main" },
+      })),
+    );
+    sequenceDiagnostics.push(
+      ...eventTriggerObjects(previous, next).map((item) => ({
+        code: "UnsupportedEventTrigger" as const,
+        message: `Event trigger ${item.name} cannot be written: the SQLite subset has no event triggers yet; remove the event trigger`,
+        table: { name: item.name, schema: "main" },
       })),
     );
     // ADR 0026: external extensions never produce procedures, so the models are checked.
@@ -1002,6 +1011,8 @@ const lowerMigrationOf = (
         "domain" in procedure ||
         "collation" in procedure ||
         "extension" in procedure ||
+        "eventTrigger" in procedure ||
+        procedure._tag === "AlterEventTrigger" ||
         procedure._tag === "UpdateExtension" ||
         procedure._tag === "MoveExtension"
       ) {

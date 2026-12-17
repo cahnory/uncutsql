@@ -70,6 +70,7 @@ export type MigrationDiagnosticCode =
   | "RetainedForeignKey"
   | "UnsupportedComment"
   | "UnsupportedEnum"
+  | "UnsupportedEventTrigger"
   | "UnsupportedExtension"
   | "UnsupportedExternal"
   | "UnsupportedFunction"

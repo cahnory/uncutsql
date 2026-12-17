@@ -78,6 +78,7 @@ const diagnosticCodes: { readonly [Code in MigrationDiagnosticCode]: true } = {
   RetainedForeignKey: true,
   UnsupportedComment: true,
   UnsupportedEnum: true,
+  UnsupportedEventTrigger: true,
   UnsupportedExtension: true,
   UnsupportedExternal: true,
   UnsupportedFunction: true,

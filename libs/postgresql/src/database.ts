@@ -9567,6 +9567,17 @@ export const fromDatabaseSchema = (
     if (!Array.isArray(model.namespaces)) {
       return yield* refuse("A PostgreSQL database model declares its namespaces");
     }
+    // Until PGO-08-3 and PGO-08-4 write them: never dropped silently.
+    if (model.eventTriggers?.length) {
+      return yield* refuse(
+        model.eventTriggers
+          .map(
+            (item) =>
+              `Event trigger ${item.name} cannot be written: PostgreSQL event triggers are not supported yet`,
+          )
+          .join("; "),
+      );
+    }
     if (model.sequences !== undefined && !Array.isArray(model.sequences)) {
       return yield* refuse("Database model contains malformed sequences");
     }

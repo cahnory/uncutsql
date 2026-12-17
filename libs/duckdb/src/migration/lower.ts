@@ -4,6 +4,7 @@ import type { EncodeError } from "@uncutsql/codec";
 import {
   commentObjects,
   enumObjects,
+  eventTriggerObjects,
   extensionObjects,
   externalObjects,
   functionLabel,
@@ -436,6 +437,11 @@ export const lowerMigration = (
         code: "UnsupportedComment",
         message: `${item.label}: comments are not supported in DuckDB yet; remove the comment`,
         table: identityOf(item.identity),
+      })),
+      ...eventTriggerObjects(before, after).map((item): MigrationDiagnostic => ({
+        code: "UnsupportedEventTrigger",
+        message: `Event trigger ${item.name} cannot be written: the DuckDB subset has no event triggers yet; remove the event trigger`,
+        table: { name: item.name },
       })),
       // ADR 0026: external extensions never produce procedures, so the models are checked.
       ...extensionObjects(before, after).map((item): MigrationDiagnostic => ({

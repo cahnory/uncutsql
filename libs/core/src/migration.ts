@@ -15,6 +15,7 @@ import type {
   DatabaseColumn,
   DatabaseDomain,
   DatabaseEnum,
+  DatabaseEventTrigger,
   DatabaseExtension,
   DatabaseFunction,
   DatabaseNamespace,
@@ -67,6 +68,15 @@ export type MigrationProcedure =
       readonly _tag: "AlterCollation" | "RenameCollation";
       readonly after: DatabaseCollation;
       readonly before: DatabaseCollation;
+    }
+  | {
+      readonly _tag: "CreateEventTrigger" | "DropEventTrigger";
+      readonly eventTrigger: DatabaseEventTrigger;
+    }
+  | {
+      readonly _tag: "AlterEventTrigger";
+      readonly after: DatabaseEventTrigger;
+      readonly before: DatabaseEventTrigger;
     }
   | { readonly _tag: "CreateExtension" | "DropExtension"; readonly extension: DatabaseExtension }
   | {
@@ -193,6 +203,14 @@ export const planDatabaseMigration = (diff: DatabaseDiff): DatabaseMigration => 
           after: change.after,
           before: change.before,
         };
+      case "EventTriggerAdded":
+      case "EventTriggerRemoved":
+        return {
+          _tag: change._tag === "EventTriggerAdded" ? "CreateEventTrigger" : "DropEventTrigger",
+          eventTrigger: change.eventTrigger,
+        };
+      case "EventTriggerChanged":
+        return { _tag: "AlterEventTrigger", after: change.after, before: change.before };
       case "ExtensionAdded":
       case "ExtensionRemoved":
         return {
@@ -450,6 +468,16 @@ export const planDownMigration = (
           ...step,
           _tag: step._tag === "CreateCollation" ? "DropCollation" : "CreateCollation",
         });
+        break;
+      case "CreateEventTrigger":
+      case "DropEventTrigger":
+        procedures.push({
+          ...step,
+          _tag: step._tag === "CreateEventTrigger" ? "DropEventTrigger" : "CreateEventTrigger",
+        });
+        break;
+      case "AlterEventTrigger":
+        procedures.push(swap(step));
         break;
       case "CreateExtension":
       case "DropExtension":

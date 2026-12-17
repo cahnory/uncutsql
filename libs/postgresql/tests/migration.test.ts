@@ -149,6 +149,7 @@ const diagnosticCodes: { readonly [Code in MigrationDiagnosticCode]: true } = {
   UnsupportedColumnPosition: true,
   UnsupportedEnumValueOrder: true,
   UnsupportedEnumValueRemoval: true,
+  UnsupportedEventTrigger: true,
   UnsupportedExtensionChange: true,
   UnsupportedFunction: true,
   UnsupportedGeneratedChange: true,
@@ -174,6 +175,8 @@ const directCodes: readonly MigrationDiagnosticCode[] = [
   // refuses them with its message (`trigger-state.test.ts`).
   "UnreproducibleTriggerState",
   "UnresolvedTypeChange",
+  // Until PGO-08-4 writes event triggers (`event-trigger-model.test.ts`).
+  "UnsupportedEventTrigger",
   "UnsatisfiableOrder",
 ];
 

@@ -253,7 +253,8 @@ Decided 2026-12-17 (planner): materialized view properties, column properties an
 
 - [x] Triggers: `CONSTRAINT TRIGGER … FROM`, every deferral spelling, whole-row `OLD` and `NEW` in `WHEN`, `ALTER TRIGGER … RENAME TO`, `[NO] DEPENDS ON EXTENSION`, `DROP TRIGGER [IF EXISTS] … [CASCADE | RESTRICT]`; `CREATE OR REPLACE TRIGGER` in every document (ADR 0061 Decisions 10.1, 2.4).
       Done: `TRIGGER` is 15/15 covered and modelled. Dropping the `FROM` table drops the trigger without `CASCADE` (checked natively); details in `libs/postgresql/DEVELOPMENT.md` "Triggers".
-- [ ] Core: the `eventTriggers` list; `diff` compares it.
+- [x] Core: the `eventTriggers` list; `diff` compares it.
+      Done: `DatabaseSchema.eventTriggers`, `EventTrigger*` changes and procedures, `DuplicateEventTrigger`; other dialects and, until PGO-08-3/08-4, PostgreSQL refuse them (`libs/core/DEVELOPMENT.md` "Event triggers").
 - [ ] `CREATE EVENT TRIGGER` with every event, `WHEN TAG IN (…)`, `EXECUTE FUNCTION | PROCEDURE`; `ALTER EVENT TRIGGER` (`ENABLE [REPLICA | ALWAYS]`, `DISABLE`, `OWNER TO`, `RENAME TO`); `DROP EVENT TRIGGER` with options (Decision 10.3). The `event_trigger` result is checked.
 - [ ] Data flow: event triggers fire nothing in replay, recorded in `libs/postgresql/DEVELOPMENT.md` as a known limit (Decision 10.4).
 - [ ] `diff` and `generate`: event triggers after their functions, state with `ALTER EVENT TRIGGER`. Migration fixtures applied natively.

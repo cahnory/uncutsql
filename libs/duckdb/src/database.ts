@@ -1091,6 +1091,17 @@ export const fromDatabaseSchema = (
           .join("; "),
       );
     }
+    // ADR 0061 Decision 2.1: event triggers are refused by name, never written without them.
+    if (model.eventTriggers?.length) {
+      return yield* refuse(
+        model.eventTriggers
+          .map(
+            (item) =>
+              `Event trigger ${item.name} cannot be written: the DuckDB subset has no event triggers`,
+          )
+          .join("; "),
+      );
+    }
     // ADR 0026: extensions are refused by name, never written without them.
     const extensions = extensionObjects(model);
     if (extensions.length) {

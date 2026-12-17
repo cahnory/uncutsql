@@ -18,6 +18,7 @@ import type {
   DatabaseColumn,
   DatabaseDomain,
   DatabaseEnum,
+  DatabaseEventTrigger,
   DatabaseExtension,
   DatabaseFunction,
   DatabaseIndex,
@@ -396,6 +397,17 @@ export type ExtensionChange =
       readonly before: DatabaseExtension;
     };
 
+export type EventTriggerChange =
+  | {
+      readonly _tag: "EventTriggerAdded" | "EventTriggerRemoved";
+      readonly eventTrigger: DatabaseEventTrigger;
+    }
+  | {
+      readonly _tag: "EventTriggerChanged";
+      readonly after: DatabaseEventTrigger;
+      readonly before: DatabaseEventTrigger;
+    };
+
 /** A namespace change lists the namespace only; objects inside it keep their own changes. */
 export type NamespaceChange =
   | { readonly _tag: "NamespaceAdded" | "NamespaceRemoved"; readonly namespace: DatabaseNamespace }
@@ -457,6 +469,7 @@ export interface DatabaseDiff {
     | DomainChange
     | CollationChange
     | ExtensionChange
+    | EventTriggerChange
     | TableChange
     | ViewChange
     | TriggerChange
@@ -497,9 +510,11 @@ export const describeChange = (change: DatabaseDiff["changes"][number]): string 
                           ? change.collation.identity
                           : "extension" in change
                             ? { name: change.extension.name }
-                            : "identity" in change.after
-                              ? change.after.identity
-                              : { name: change.after.name };
+                            : "eventTrigger" in change
+                              ? { name: change.eventTrigger.name }
+                              : "identity" in change.after
+                                ? change.after.identity
+                                : { name: change.after.name };
   return `${change._tag} ${JSON.stringify(identity)}`;
 };
 
@@ -742,6 +757,18 @@ export const validateDatabase = (
       "CREATE TYPE",
     );
     duplicateValues(item);
+  }
+  const eventTriggers = new Set<string>();
+  for (const { name } of database.eventTriggers ?? []) {
+    if (eventTriggers.has(name)) {
+      diagnostics.push({
+        code: "DuplicateEventTrigger",
+        message: `Duplicate event trigger ${name}`,
+        side,
+        table: { name },
+      });
+    }
+    eventTriggers.add(name);
   }
   const extensions = new Set<string>();
   const extensionIdentity = ({ name, schema }: DatabaseExtension): TableIdentity =>
@@ -1293,6 +1320,30 @@ const diffExtensions = (
   return changes;
 };
 
+/** Event triggers are compared by name, then by definition. */
+const diffEventTriggers = (
+  before: DatabaseSchema,
+  after: DatabaseSchema,
+): readonly EventTriggerChange[] => {
+  const changes: EventTriggerChange[] = [];
+  const old = new Map((before.eventTriggers ?? []).map((item) => [item.name, item]));
+  const next = new Map((after.eventTriggers ?? []).map((item) => [item.name, item]));
+  for (const [name, eventTrigger] of old) {
+    if (!next.has(name)) {
+      changes.push({ _tag: "EventTriggerRemoved", eventTrigger });
+    }
+  }
+  for (const [name, eventTrigger] of next) {
+    const was = old.get(name);
+    if (!was) {
+      changes.push({ _tag: "EventTriggerAdded", eventTrigger });
+    } else if (!schemaValueEqual(was.definition, eventTrigger.definition)) {
+      changes.push({ _tag: "EventTriggerChanged", after: eventTrigger, before: was });
+    }
+  }
+  return changes;
+};
+
 /**
  * The objects that both lists hold, as `[before, after]` in after order. `renamed` maps the key of a
  * renamed after object to its key before; the source of a rename pairs with nothing else.
@@ -1503,6 +1554,7 @@ export const diffDatabases = (
       }
     }
     changes.push(...diffExtensions(before, after));
+    changes.push(...diffEventTriggers(before, after));
     changes.push(...diffEnums(before, after));
     changes.push(...diffCollations(before, after));
     changes.push(...diffTypeObjects(before, after));

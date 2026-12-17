@@ -104,6 +104,7 @@ export type MigrationDiagnosticCode =
   | "UnresolvedCharset"
   | "UnsupportedComment"
   | "UnsupportedEnum"
+  | "UnsupportedEventTrigger"
   | "UnsupportedExtension"
   | "UnsupportedExternal"
   | "UnsupportedFunction"

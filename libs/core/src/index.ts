@@ -1,6 +1,7 @@
 export {
   commentObjects,
   enumObjects,
+  eventTriggerObjects,
   extensionObjects,
   externalObjects,
   functionKey,
@@ -21,6 +22,7 @@ export type {
   DatabaseColumn,
   DatabaseDomain,
   DatabaseEnum,
+  DatabaseEventTrigger,
   DatabaseExtension,
   DatabaseExternals,
   DatabaseFunction,
@@ -59,6 +61,7 @@ export type {
   EnumChange,
   EnumRenames,
   EnumValueRename,
+  EventTriggerChange,
   ExtensionChange,
   FunctionChange,
   MigratedEnumValueSubject,

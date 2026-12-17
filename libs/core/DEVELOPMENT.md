@@ -155,6 +155,24 @@ keeps `formatVersion: 2`.
 - Language service: `SchemaSymbolKind` has `extension` (ADR 0026 Decision 8), a language service
   contract change, not semantic contract data. Breaking for exhaustive consumers of the union.
 
+### Event triggers
+
+[ADR 0061](../../docs/adr/0061-postgresql-schema-objects.md) Decision 2.1.
+`DatabaseSchema.eventTriggers` holds `DatabaseEventTrigger { name, definition }`, the definition
+dialect-normalized. Absent and `[]` are the same value; names are unique per database. There is no
+`comment` yet (PGO-12).
+
+- `validateDatabase`: `DuplicateEventTrigger` (a repeated name). `UndeclaredEventTrigger` is
+  registered with the ADR 0036 codes and reported by dialect replay.
+- `diffDatabases` pairs by name and compares definitions with `schemaValueEqual`:
+  `EventTriggerAdded`, `EventTriggerRemoved` and `EventTriggerChanged`.
+- Procedures: `CreateEventTrigger`, `DropEventTrigger` and `AlterEventTrigger`; `planDownMigration`
+  swaps them. `eventTriggerObjects(...models)` lists event triggers once by name.
+- SQLite, MySQL, MariaDB and DuckDB refuse the list in `fromDatabaseSchema` and in lowering
+  (`UnsupportedEventTrigger`). PostgreSQL refuses it the same way until PGO-08-3 and PGO-08-4.
+- Breaking: `DatabaseDiff["changes"]` and `MigrationProcedure` gain the variants above, and the
+  decoder accepts the `eventTriggers` key. Breaking for exhaustive consumers.
+
 ### Types, domains and collations
 
 `DatabaseSchema.types`, `.domains` and `.collations`

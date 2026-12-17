@@ -2338,6 +2338,19 @@ const fromDatabaseSchemaOf = (
         }),
       );
     }
+    // ADR 0061 Decision 2.1: event triggers are refused by name, never written without them.
+    if (database.eventTriggers?.length) {
+      return yield* Effect.fail(
+        new EncodeError({
+          message: database.eventTriggers
+            .map(
+              (item) =>
+                `Event trigger ${item.name} cannot be written: the SQLite subset has no event triggers`,
+            )
+            .join("; "),
+        }),
+      );
+    }
     // ADR 0026: extensions are refused by name, never written without them.
     const extensions = extensionObjects(database);
     if (extensions.length) {

@@ -4,6 +4,7 @@ import type { EncodeError } from "@uncutsql/codec";
 import {
   commentObjects,
   enumObjects,
+  eventTriggerObjects,
   extensionObjects,
   externalObjects,
   functionLabel,
@@ -548,6 +549,11 @@ export const lowerMigrationOf = (
         code: "UnsupportedComment",
         message: `${item.label}: comments are not supported in ${rules.model.subsetName} yet; remove the comment`,
         table: item.identity,
+      })),
+      ...eventTriggerObjects(before, after).map((item): MigrationDiagnostic => ({
+        code: "UnsupportedEventTrigger",
+        message: `Event trigger ${item.name} cannot be written: the ${rules.model.subsetName} subset has no event triggers yet; remove the event trigger`,
+        table: { name: item.name },
       })),
       // ADR 0026: external extensions never produce procedures, so the models are checked.
       ...extensionObjects(before, after).map((item): MigrationDiagnostic => ({

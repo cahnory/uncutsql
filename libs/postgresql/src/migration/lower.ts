@@ -1172,6 +1172,20 @@ const procedureDiagnostics = (
             },
           ];
     }
+    case "CreateEventTrigger":
+    case "DropEventTrigger":
+    case "AlterEventTrigger": {
+      // Until PGO-08-4 writes them: never dropped silently.
+      const { name } =
+        procedure._tag === "AlterEventTrigger" ? procedure.after : procedure.eventTrigger;
+      return [
+        {
+          code: "UnsupportedEventTrigger",
+          message: `Event trigger ${name} cannot be written: PostgreSQL event triggers are not supported yet`,
+          table: { name },
+        },
+      ];
+    }
     case "MoveExtension": {
       const { name, schema = defaultNamespace } = procedure.before;
       return [
