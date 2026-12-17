@@ -196,3 +196,33 @@ test("orderSchemaDocuments moves the parent before its child", () => {
   assert.ok(Result.isSuccess(order));
   assert.deepEqual(order.success, [1, 0]);
 });
+
+test("CREATE SCHEMA declares its schema and the relations of its elements", () => {
+  assert.deepEqual(
+    declared("CREATE SCHEMA s CREATE TABLE t (a int) CREATE VIEW v AS SELECT a FROM t;"),
+    [schemaKey("s"), key("relation", "s", "t"), key("relation", "s", "v")],
+  );
+  assert.deepEqual(
+    needed("CREATE SCHEMA s CREATE TABLE t (a int) CREATE VIEW v AS SELECT a FROM t;"),
+    [],
+  );
+});
+
+test("CREATE SCHEMA elements need their inheritance parents", () => {
+  assert.deepEqual(needed("CREATE SCHEMA s CREATE TABLE c () INHERITS (public.p);"), [
+    [key("relation", "public", "p"), "table public.p"],
+  ]);
+});
+
+test("ALTER SCHEMA RENAME needs the old schema and declares the new one", () => {
+  assert.deepEqual(needed("ALTER SCHEMA a RENAME TO b;"), [[schemaKey("a"), "schema a"]]);
+  assert.deepEqual(declared("ALTER SCHEMA a RENAME TO b;"), [schemaKey("b")]);
+});
+
+test("a schema created with its element is ordered before a document altering the element", () => {
+  const altering = parse("ALTER TABLE s.t ADD COLUMN b int;");
+  const creating = parse("CREATE SCHEMA s CREATE TABLE t (a int);");
+  const order = orderSchemaDocuments(dialect, [altering, creating]);
+  assert.ok(Result.isSuccess(order));
+  assert.deepEqual(order.success, [1, 0]);
+});

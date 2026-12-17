@@ -840,6 +840,9 @@ statements, giving what the document declares and needs for `orderSchemaDocument
   names and are read from their fields.
 - A `CREATE TYPE … AS RANGE` also declares the `type` key of its multirange type, because replay
   finds a range by it (`rangeOfMultirange`); the name comes from `multirangeIdentity`.
+- A `CREATE SCHEMA` declares its schema and, through `schemaPlan`, the relations of its elements
+  and their needs (PGO-03-8), under the statement's index. `ALTER SCHEMA … RENAME TO` needs the
+  old schema and declares the new one.
 - A need on a key an earlier statement of the same document declares is left out.
 - Invariant 12 of the roadmap: a task that adds or changes a statement that declares or needs one
   of these key kinds updates `schemaDependencies` in the same task.
