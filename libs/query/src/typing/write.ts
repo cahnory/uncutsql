@@ -65,8 +65,8 @@ type ValidateWrite<X, S extends ReadScope, Name extends string, C extends Column
   ? C["nullable"] extends true
     ? X
     : `✗ '${Name}' is NOT NULL`
-  : Validate<X, S, "value", [], ColumnPosition<C>> extends infer Mirror
-    ? [X] extends [Mirror]
+  : Validate<X, S, "value", [], ColumnPosition<C>> extends infer Checked
+    ? [X] extends [Checked]
       ? TypeOf<X, S> extends Value<infer V, infer N, false, infer P, unknown, infer Real>
         ? [P] extends [never]
           ? V extends "null" | "unknown" | ScalarOfColumn<C["type"]>
@@ -78,7 +78,7 @@ type ValidateWrite<X, S extends ReadScope, Name extends string, C extends Column
             : `✗ cannot write a ${V} into '${Name}' (${ScalarOfColumn<C["type"]>})`
           : X
         : X
-      : Mirror
+      : Checked
     : never;
 
 type Required<T extends Table, Row, Filled extends string> = Exclude<
@@ -238,10 +238,10 @@ type ValidateNestedRows<
     : `✗ '${K}' is a 'many' relation: it takes a list of rows`;
 
 /** The columns of `On` a row does not give, quoted, in order. */
-type NotGiven<On, Given> = On extends readonly [infer Column extends string, ...infer Rest]
-  ? Column extends Given
+type NotGiven<On, Given> = On extends readonly [infer Col extends string, ...infer Rest]
+  ? Col extends Given
     ? NotGiven<Rest, Given>
-    : [`'${Column}'`, ...NotGiven<Rest, Given>]
+    : [`'${Col}'`, ...NotGiven<Rest, Given>]
   : [];
 
 /**
@@ -338,8 +338,8 @@ type ValidateRelationWrite<
               R,
               S,
               "disconnect",
-              NotNullForeignKey<DB, R> extends infer Column extends string
-                ? `✗ '${K}' cannot be disconnected: '${Column}' is NOT NULL, delete its rows instead`
+              NotNullForeignKey<DB, R> extends infer Col extends string
+                ? `✗ '${K}' cannot be disconnected: '${Col}' is NOT NULL, delete its rows instead`
                 : never
             >
           : [Ctx, O] extends ["update", "update"]
@@ -426,12 +426,12 @@ type ValidateConnectOne<
         : { where: `✗ connect needs a where: the row of '${R["table"]}' to connect, by a key` });
 
 type ValidateOneWhere<DB extends GraphSchema, W, T extends string> =
-  Validate<W, RowScope<DB, T, null, "read">, "boolean", []> extends infer Mirror
-    ? [W] extends [Mirror]
+  Validate<W, RowScope<DB, T, null, "read">, "boolean", []> extends infer Checked
+    ? [W] extends [Checked]
       ? FixesKey<DB["tables"][T]["keys"], W> extends true
         ? W
         : `✗ connect takes one row of '${T}': its where fixes a key (${KeysText<DB["tables"][T]["keys"]>})`
-      : Mirror
+      : Checked
     : never;
 
 type ValidateOneMissing<

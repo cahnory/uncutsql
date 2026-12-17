@@ -282,11 +282,14 @@ type CollectRowOf<Row, S extends Scope<GraphColumn>> = {
     : K extends StringKey<S["relations"]>
       ? S["relations"][K]["table"] extends infer Target extends string
         ?
-            | (Row[K] extends { create: infer Rows }
+            | (Row[K] extends { create: infer CreateRows }
                 ?
-                    | (Rows extends { from: infer F; values: infer V }
+                    | (CreateRows extends { from: infer F; values: infer V }
                         ? CollectFrom<F, V, CreatingScope<S["db"], Target, null, "">, FromParent<S>>
-                        : CollectNested<Rows, CreatingScope<S["db"], Target, S, `${S["id"]}/${K}`>>)
+                        : CollectNested<
+                            CreateRows,
+                            CreatingScope<S["db"], Target, S, `${S["id"]}/${K}`>
+                          >)
                     | (Row[K] extends { onConflict: infer C }
                         ? CollectConflict<S["db"], C, Target>
                         : never)
