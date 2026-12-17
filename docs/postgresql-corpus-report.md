@@ -23,7 +23,7 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | 3    | `DROP TRIGGER`                    | 2       | 3           |
 | 4    | `model: UndeclaredOperatorClass`  | 1       | 14          |
 | 5    | `model: UndeclaredIndex`          | 1       | 2           |
-| 6    | `DROP FUNCTION`                   | 1       | 1           |
+| 6    | `model: DependentObject`          | 1       | 1           |
 | 7    | `model: DuplicateTrigger`         | 1       | 1           |
 | 8    | `model: NameTooLong`              | 1       | 1           |
 | 9    | `model: UnboundSequenceReference` | 1       | 1           |
@@ -68,7 +68,7 @@ Ranked by schemas blocked, then occurrences, then name. Environment forms are li
 | 12   | `CREATE AGGREGATE`                        | 1       | 1           |
 | 13   | `CREATE OPERATOR`                         | 1       | 1           |
 | 14   | `CREATE PUBLICATION`                      | 1       | 1           |
-| 15   | `DROP FUNCTION`                           | 1       | 1           |
+| 15   | `model: DependentObject`                  | 1       | 1           |
 | 16   | `model: DuplicateTrigger`                 | 1       | 1           |
 | 17   | `model: NameTooLong`                      | 1       | 1           |
 | 18   | `model: UnboundSequenceReference`         | 1       | 1           |
@@ -93,7 +93,7 @@ Session and ownership forms (`SET`, `set_config`, `OWNER TO`, `GRANT`, `REVOKE`,
 
 | Id                  | Kind    | Origin      | License      | PostgreSQL  | Statements | Rejected | Accepted | Native                                                                                             | Extract                                                       |
 | ------------------- | ------- | ----------- | ------------ | ----------- | ---------- | -------- | -------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
-| atuin-server        | ddl     | application | MIT          | 14          | 35         | 2        | no       | valid on 18.7                                                                                      | round-trips on 18.7                                           |
+| atuin-server        | ddl     | application | MIT          | 14          | 35         | 1        | no       | valid on 18.7                                                                                      | round-trips on 18.7                                           |
 | danbooru            | pg_dump | rails       | BSD-2-Clause | unspecified | 844        | 13       | no       | valid on 18.7                                                                                      | omissions on 18.7: 36 unsupported, 363 dependent              |
 | dittofeed           | ddl     | drizzle     | MIT          | 15          | 193        | 80       | no       | valid on 18.7                                                                                      | round-trips on 18.7                                           |
 | feedbin             | pg_dump | rails       | MIT          | unspecified | 345        | 11       | no       | valid on 18.7                                                                                      | omissions on 18.7: 1 unsupported                              |

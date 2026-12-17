@@ -162,17 +162,16 @@ const routineWords: readonly (readonly [RoutineWord, Codec<void>])[] = [
   ["ROUTINE", words.routine],
 ];
 
-/** Builds `ALTER FUNCTION`, `ALTER PROCEDURE` and `ALTER ROUTINE`: each form to its own node. */
-export const alterFunctionRule = ({
-  names,
-  typeName,
-}: {
-  readonly names: PostgresNames;
-  readonly typeName: Codec<TypeName>;
-}): Codec<AlterFunctionStatement> => {
-  const common = commonOptionCodecs(names);
-  const argumentType = functionType(typeName);
+/** `[schema.]name [([argmode] [argname] argtype, …)]`: the routine that a statement names. */
+export interface RoutineReference {
+  readonly arguments?: readonly RoutineArgument[];
+  readonly name: string;
+  readonly schema?: string;
+}
 
+/** Reads and writes a routine name with its optional argument list (shared with `DROP`). */
+export const routineReferenceCodec = (names: PostgresNames, typeName: Codec<TypeName>) => {
+  const argumentType = functionType(typeName);
   const decodeArgument = (state: Reader): Effect.Effect<RoutineArgument, ParseError> =>
     Effect.gen(function* () {
       const mode = yield* decodeArgumentMode(state);
@@ -183,6 +182,65 @@ export const alterFunctionRule = ({
         type,
       };
     });
+  const encodeArgument = (value: RoutineArgument) =>
+    Effect.gen(function* () {
+      const parts = yield* encodeArgumentHead(names, value);
+      parts.push(yield* argumentType.encode(value.type));
+      return parts.join(" ");
+    });
+  return {
+    decode: (state: Reader): Effect.Effect<RoutineReference, ParseError> =>
+      Effect.gen(function* () {
+        const { name, schema } = yield* decodeQualifiedName(names, state);
+        let args: RoutineArgument[] | undefined;
+        if ((yield* take(state, openParen)) !== undefined) {
+          args = [];
+          if ((yield* take(state, closeParen)) === undefined) {
+            do {
+              args.push(yield* decodeArgument(state));
+            } while ((yield* take(state, comma)) !== undefined);
+            yield* need(state, closeParen);
+          }
+        }
+        return {
+          ...(args === undefined ? {} : { arguments: args }),
+          name,
+          ...(schema === undefined ? {} : { schema }),
+        };
+      }),
+    encode: (value: RoutineReference) =>
+      Effect.gen(function* () {
+        let list = "";
+        if (value.arguments !== undefined) {
+          const written: string[] = [];
+          if (!Array.isArray(value.arguments)) {
+            return yield* encodeError("A routine's arguments are a list");
+          }
+          for (const argument of value.arguments) {
+            written.push(yield* encodeArgument(argument));
+          }
+          list = `(${written.join(", ")})`;
+        }
+        return `${yield* encodeQualifiedName(
+          names,
+          value.schema === undefined
+            ? { name: value.name }
+            : { name: value.name, schema: value.schema },
+        )}${list}`;
+      }),
+  };
+};
+
+/** Builds `ALTER FUNCTION`, `ALTER PROCEDURE` and `ALTER ROUTINE`: each form to its own node. */
+export const alterFunctionRule = ({
+  names,
+  typeName,
+}: {
+  readonly names: PostgresNames;
+  readonly typeName: Codec<TypeName>;
+}): Codec<AlterFunctionStatement> => {
+  const common = commonOptionCodecs(names);
+  const reference = routineReferenceCodec(names, typeName);
 
   /** One action, or `undefined` when the next word starts none. */
   const decodeAction = (
@@ -196,13 +254,6 @@ export const alterFunctionRule = ({
         return { _tag: "Reset" as const, name: yield* common.decodeSettingName(state) };
       }
       return yield* common.decode(state, true);
-    });
-
-  const encodeArgument = (value: RoutineArgument) =>
-    Effect.gen(function* () {
-      const parts = yield* encodeArgumentHead(names, value);
-      parts.push(yield* argumentType.encode(value.type));
-      return parts.join(" ");
     });
 
   const encodeAction = (action: AlterFunctionOption) =>
@@ -240,23 +291,7 @@ export const alterFunctionRule = ({
           if (routine === undefined) {
             return yield* Effect.fail(parseError(cursor, "ALTER FUNCTION"));
           }
-          const { name, schema } = yield* decodeQualifiedName(names, state);
-          let args: RoutineArgument[] | undefined;
-          if ((yield* take(state, openParen)) !== undefined) {
-            args = [];
-            if ((yield* take(state, closeParen)) === undefined) {
-              do {
-                args.push(yield* decodeArgument(state));
-              } while ((yield* take(state, comma)) !== undefined);
-              yield* need(state, closeParen);
-            }
-          }
-          const target: RoutineTarget = {
-            ...(args === undefined ? {} : { arguments: args }),
-            name,
-            routine,
-            ...(schema === undefined ? {} : { schema }),
-          };
+          const target: RoutineTarget = { ...(yield* reference.decode(state)), routine };
           if ((yield* take(state, words.renameTo)) !== undefined) {
             return finish(state, {
               _tag: "AlterFunctionRename" as const,
@@ -326,23 +361,7 @@ export const alterFunctionRule = ({
           if (!routineWords.some(([word]) => word === value.routine)) {
             return yield* encodeError("Unknown routine word");
           }
-          let list = "";
-          if (value.arguments !== undefined) {
-            const written: string[] = [];
-            if (!Array.isArray(value.arguments)) {
-              return yield* encodeError("A routine's arguments are a list");
-            }
-            for (const argument of value.arguments) {
-              written.push(yield* encodeArgument(argument));
-            }
-            list = `(${written.join(", ")})`;
-          }
-          const head = `ALTER ${value.routine} ${yield* encodeQualifiedName(
-            names,
-            value.schema === undefined
-              ? { name: value.name }
-              : { name: value.name, schema: value.schema },
-          )}${list}`;
+          const head = `ALTER ${value.routine} ${yield* reference.encode(value)}`;
           switch (value._tag) {
             case "AlterFunctionRename":
               return `${head} RENAME TO ${yield* names.columnId.encode(value.target)}`;

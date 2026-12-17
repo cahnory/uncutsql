@@ -1,6 +1,5 @@
 // The `DROP` statements of every object but tables, as migrations write them (ADR 0036). Triggers
-// and extensions are dropped one at a time, without a drop behavior; functions in lists that end
-// with `RESTRICT`; views, indexes, sequences, schemas and types in lists, with `IF EXISTS` and an
+// and extensions are dropped one at a time, without a drop behavior; views, functions, procedures, routines, indexes, sequences, schemas and types in lists, with `IF EXISTS` and an
 // optional `CASCADE` or `RESTRICT` (ADR 0056 Decision 9, ADR 0057 Decision 5.9, ADR 0061 Decision
 // 3.5). Elsewhere `CASCADE` is a committed error.
 import { Effect } from "effect";
@@ -8,17 +7,15 @@ import { Effect } from "effect";
 import { encodeError, located, make, parseError } from "@uncutsql/codec";
 import type { Codec, ParseError } from "@uncutsql/codec";
 
+import { routineReferenceCodec } from "./alter-function.ts";
+import type { RoutineReference, RoutineWord } from "./alter-function.ts";
 import { encodeExtensionName, readExtensionName } from "./create-extension.ts";
-import { functionType } from "./create-function.ts";
-import type { FunctionType } from "./create-function.ts";
 import {
-  closeParen,
   comma,
   decodeQualifiedName,
   encodeQualifiedName,
   finish,
   need,
-  openParen,
   peek,
   phrase,
   reader,
@@ -105,18 +102,20 @@ export interface DropSequence {
   readonly sequences: readonly { readonly name: string; readonly schema?: string }[];
 }
 
-/** `[schema.]name(type, …)` of a dropped function: its input argument types. */
-export interface DroppedFunction {
-  readonly arguments: readonly { readonly type: FunctionType }[];
-  readonly name: string;
-  readonly schema?: string;
-}
+/** `[schema.]name [(args)]` of a dropped routine: no list is allowed when the name is unique. */
+export type DroppedFunction = RoutineReference;
 
-/** `DROP FUNCTION [schema.]name(types) [, …] RESTRICT`. */
+/** `DROP {FUNCTION | PROCEDURE | ROUTINE} [IF EXISTS] name [(args)] [, …] [CASCADE | RESTRICT]`. */
 export interface DropFunction {
   readonly _tag: "DropFunction";
-  /** At least one function, in written order. */
+  /** `CASCADE`, written. `RESTRICT` is the default, not kept. */
+  readonly cascade?: true;
+  /** At least one routine, in written order. */
   readonly functions: readonly DroppedFunction[];
+  /** `IF EXISTS`, written: a missing routine is skipped. */
+  readonly ifExists?: true;
+  /** The keyword after `DROP`. */
+  readonly kind: RoutineWord;
 }
 
 /** `DROP SCHEMA [IF EXISTS] name [, …] [CASCADE | RESTRICT]`. */
@@ -145,18 +144,16 @@ const words = {
   extension: keyword("EXTENSION"),
   function: keyword("FUNCTION"),
   ifExists: phrase("IF EXISTS"),
-  in: keyword("IN"),
   index: keyword("INDEX"),
-  inout: keyword("INOUT"),
   materialized: keyword("MATERIALIZED"),
   on: keyword("ON"),
-  out: keyword("OUT"),
+  procedure: keyword("PROCEDURE"),
   restrict: keyword("RESTRICT"),
+  routine: keyword("ROUTINE"),
   schema: keyword("SCHEMA"),
   sequence: keyword("SEQUENCE"),
   trigger: keyword("TRIGGER"),
   type: keyword("TYPE"),
-  variadic: keyword("VARIADIC"),
   view: keyword("VIEW"),
 };
 
@@ -372,17 +369,6 @@ export const dropTriggerRule = (names: PostgresNames): Codec<DropTrigger> =>
     }),
   );
 
-/** Reads the `RESTRICT` that ends a drop of a list. */
-const readRestrict = (state: Reader, statement: string): Effect.Effect<void, ParseError> =>
-  Effect.gen(function* () {
-    if (yield* peek(state, words.cascade)) {
-      return yield* rejectAt(state.cursor, notYet(`${statement} … CASCADE`));
-    }
-    if ((yield* take(state, words.restrict)) === undefined) {
-      return yield* rejectAt(state.cursor, notYet(`${statement} without RESTRICT`));
-    }
-  });
-
 /** Builds `DROP SEQUENCE`. */
 export const dropSequenceRule = (names: PostgresNames): Codec<DropSequence> =>
   located(
@@ -431,80 +417,71 @@ export const dropSequenceRule = (names: PostgresNames): Codec<DropSequence> =>
     }),
   );
 
-/** Builds `DROP FUNCTION`. Argument names and modes are committed errors. */
+/** The word after `DROP`: the keyword is kept as written. */
+const routineWords: readonly (readonly [RoutineWord, Codec<void>])[] = [
+  ["FUNCTION", words.function],
+  ["PROCEDURE", words.procedure],
+  ["ROUTINE", words.routine],
+];
+
+/** Builds `DROP FUNCTION`, `DROP PROCEDURE` and `DROP ROUTINE`. */
 export const dropFunctionRule = (
   names: PostgresNames,
   typeName: Codec<TypeName>,
 ): Codec<DropFunction> => {
-  const argumentType = functionType(typeName);
-  const unnamed = notYet("an argument name or mode in DROP FUNCTION");
-  const decodeArgument = (state: Reader) =>
-    Effect.gen(function* () {
-      for (const mode of [words.in, words.inout, words.out, words.variadic]) {
-        if (yield* peek(state, mode)) {
-          return yield* rejectAt(state.cursor, unnamed);
-        }
-      }
-      return { type: yield* need(state, argumentType) };
-    });
-  const decodeFunction = (state: Reader): Effect.Effect<DroppedFunction, ParseError> =>
-    Effect.gen(function* () {
-      const target = yield* decodeQualifiedName(names, state);
-      if ((yield* take(state, openParen)) === undefined) {
-        return yield* rejectAt(state.cursor, notYet("DROP FUNCTION without argument types"));
-      }
-      const types: { readonly type: FunctionType }[] = [];
-      if ((yield* take(state, closeParen)) === undefined) {
-        do {
-          types.push(yield* decodeArgument(state));
-        } while ((yield* take(state, comma)) !== undefined);
-        if ((yield* take(state, closeParen)) === undefined) {
-          return yield* rejectAt(state.cursor, unnamed);
-        }
-      }
-      return { arguments: types, ...target };
-    });
-  const encodeFunction = (value: DroppedFunction) =>
-    Effect.gen(function* () {
-      if (!Array.isArray(value.arguments)) {
-        return yield* encodeError("A dropped function needs an argument list");
-      }
-      const target_ = yield* encodeQualifiedName(names, target(value.name, value.schema));
-      const types = yield* Effect.forEach(value.arguments as DroppedFunction["arguments"], (item) =>
-        argumentType.encode(item.type),
-      );
-      return `${target_}(${types.join(", ")})`;
-    });
+  const reference = routineReferenceCodec(names, typeName);
   return located(
     "DropFunction",
     make<DropFunction>({
       decode: (cursor) =>
         Effect.gen(function* () {
           const state = reader(cursor);
-          if (
-            (yield* take(state, words.drop)) === undefined ||
-            (yield* take(state, words.function)) === undefined
-          ) {
+          if ((yield* take(state, words.drop)) === undefined) {
             return yield* Effect.fail(parseError(cursor, "DROP FUNCTION"));
           }
-          yield* rejectIfExists(state, "DROP FUNCTION");
-          const functions = [yield* decodeFunction(state)];
-          while ((yield* take(state, comma)) !== undefined) {
-            functions.push(yield* decodeFunction(state));
+          let kind: RoutineWord | undefined;
+          for (const [word, codec] of routineWords) {
+            if (kind === undefined && (yield* take(state, codec)) !== undefined) {
+              kind = word;
+            }
           }
-          yield* readRestrict(state, "DROP FUNCTION");
-          return finish(state, { _tag: "DropFunction" as const, functions });
+          if (kind === undefined) {
+            return yield* Effect.fail(parseError(cursor, "DROP FUNCTION"));
+          }
+          const ifExists = (yield* take(state, words.ifExists)) !== undefined;
+          const functions = [yield* reference.decode(state)];
+          while ((yield* take(state, comma)) !== undefined) {
+            functions.push(yield* reference.decode(state));
+          }
+          // RESTRICT is the default behavior: it is read and not kept.
+          const behavior = yield* takeDropBehavior(state);
+          return finish(state, {
+            _tag: "DropFunction" as const,
+            ...behavior,
+            ...(ifExists ? { ifExists: true as const } : {}),
+            functions,
+            kind,
+          });
         }),
       encode: (value) =>
         Effect.gen(function* () {
+          if (!routineWords.some(([word]) => word === value.kind)) {
+            return yield* encodeError("Unknown routine word");
+          }
+          if (value.ifExists !== undefined && value.ifExists !== true) {
+            return yield* encodeError("A routine drop's ifExists flag is true when present");
+          }
+          if (value.cascade !== undefined && value.cascade !== true) {
+            return yield* encodeError("A routine drop's cascade flag is true when present");
+          }
           if (!Array.isArray(value.functions) || value.functions.length === 0) {
-            return yield* encodeError("A DROP FUNCTION names at least one function");
+            return yield* encodeError("A DROP FUNCTION names at least one routine");
           }
           const written = yield* Effect.forEach(
             value.functions as readonly DroppedFunction[],
-            encodeFunction,
+            reference.encode,
           );
-          return `DROP FUNCTION ${written.join(", ")} RESTRICT`;
+          return `DROP ${value.kind} ${value.ifExists === true ? "IF EXISTS " : ""}${written.join(", ")}${value.cascade === true ? " CASCADE" : ""}`;
         }),
     }),
   );

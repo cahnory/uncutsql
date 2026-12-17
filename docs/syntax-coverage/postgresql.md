@@ -6,9 +6,9 @@ Each form of the PostgreSQL 18 grammar has example statements (probes) that the 
 
 ## Summary
 
-Coverage: **62.3%**. Of 1856 forms, 1154 are covered, 8 partial and 694 missing; 2310 of 3989 probes parse.
+Coverage: **62.5%**. Of 1856 forms, 1157 are covered, 7 partial and 692 missing; 2328 of 3989 probes parse.
 
-Modelled: **60.9%**. Of 3989 probes, 2245 are modelled, 0 refused by design, 3 not modelled yet, 62 blocked by setup and 0 defects; 1679 do not parse.
+Modelled: **61.0%**. Of 3989 probes, 2263 are modelled, 0 refused by design, 3 not modelled yet, 62 blocked by setup and 0 defects; 1661 do not parse.
 
 Rejection probes: the dialect refuses 284 of 284.
 
@@ -38,9 +38,9 @@ Model defects: none.
 | [Domains](#domains) | 100.0% | 20 | 20 | 0 | 0 | 41 / 41 | 95.0% | 37 / 41 | 0 | 0 | 4 | 0 |
 | [CREATE FUNCTION](#create-function) | 100.0% | 27 | 27 | 0 | 0 | 53 / 53 | 96.3% | 51 / 53 | 0 | 0 | 2 | 0 |
 | [CREATE PROCEDURE](#create-procedure) | 100.0% | 10 | 10 | 0 | 0 | 24 / 24 | 90.0% | 23 / 24 | 0 | 0 | 1 | 0 |
-| [ALTER FUNCTION](#alter-function) | 95.2% | 18 | 17 | 1 | 0 | 41 / 47 | 89.7% | 37 / 47 | 0 | 0 | 4 | 0 |
-| [ALTER PROCEDURE](#alter-procedure) | 90.9% | 11 | 10 | 0 | 1 | 18 / 24 | 81.8% | 16 / 24 | 0 | 0 | 2 | 0 |
-| [ALTER ROUTINE](#alter-routine) | 83.3% | 6 | 5 | 0 | 1 | 23 / 29 | 66.7% | 21 / 29 | 0 | 0 | 2 | 0 |
+| [ALTER FUNCTION](#alter-function) | 100.0% | 18 | 18 | 0 | 0 | 47 / 47 | 94.4% | 43 / 47 | 0 | 0 | 4 | 0 |
+| [ALTER PROCEDURE](#alter-procedure) | 100.0% | 11 | 11 | 0 | 0 | 24 / 24 | 90.9% | 22 / 24 | 0 | 0 | 2 | 0 |
+| [ALTER ROUTINE](#alter-routine) | 100.0% | 6 | 6 | 0 | 0 | 29 / 29 | 83.3% | 27 / 29 | 0 | 0 | 2 | 0 |
 | [CREATE AGGREGATE](#create-aggregate) | 0.0% | 21 | 0 | 0 | 21 | 0 / 33 | 0.0% | 0 / 33 | 0 | 0 | 0 | 0 |
 | [ALTER AGGREGATE](#alter-aggregate) | 0.0% | 4 | 0 | 0 | 4 | 0 / 14 | 0.0% | 0 / 14 | 0 | 0 | 0 | 0 |
 | [OPERATOR](#operator) | 0.0% | 12 | 0 | 0 | 12 | 0 / 31 | 0.0% | 0 / 31 | 0 | 0 | 0 | 0 |
@@ -114,7 +114,7 @@ Model defects: none.
 | [XML functions and predicates](#xml-functions-and-predicates) | 100.0% | 19 | 19 | 0 | 0 | 42 / 42 | 100.0% | 42 / 42 | 0 | 0 | 0 | 0 |
 | [SQL/JSON](#sqljson) | 100.0% | 37 | 37 | 0 | 0 | 139 / 139 | 100.0% | 139 / 139 | 0 | 0 | 0 | 0 |
 | [Data types](#data-types) | 100.0% | 122 | 122 | 0 | 0 | 160 / 160 | 100.0% | 160 / 160 | 0 | 0 | 0 | 0 |
-| **All** | 62.3% | 1856 | 1154 | 8 | 694 | 2310 / 3989 | 60.9% | 2245 / 3989 | 0 | 3 | 62 | 0 |
+| **All** | 62.5% | 1856 | 1157 | 7 | 692 | 2328 / 3989 | 61.0% | 2263 / 3989 | 0 | 3 | 62 | 0 |
 
 ## CREATE TABLE
 
@@ -822,18 +822,7 @@ Model defects: none.
 | [ALTER FUNCTION … OWNER TO { new_owner \| CURRENT_ROLE \| CURRENT_USER \| SESSION_USER }](https://www.postgresql.org/docs/18/sql-alterfunction.html) | covered | 4 / 4 | not modelled | 0 / 4 |
 | [ALTER FUNCTION … SET SCHEMA](https://www.postgresql.org/docs/18/sql-alterfunction.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER FUNCTION … [ NO ] DEPENDS ON EXTENSION](https://www.postgresql.org/docs/18/sql-alterfunction.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [DROP FUNCTION](https://www.postgresql.org/docs/18/sql-dropfunction.html) | partial | 1 / 7 | partial | 1 / 7 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- DROP FUNCTION: `DROP FUNCTION obj_fn`
-- DROP FUNCTION: `DROP FUNCTION obj_fn(int)`
-- DROP FUNCTION: `DROP FUNCTION obj_fn(IN a int)`
-- DROP FUNCTION: `DROP FUNCTION IF EXISTS obj_fn(int)`
-- DROP FUNCTION: `DROP FUNCTION obj_fn(int), obj_f0()`
-- DROP FUNCTION: `DROP FUNCTION obj_fn(int) CASCADE`
-
-</details>
+| [DROP FUNCTION](https://www.postgresql.org/docs/18/sql-dropfunction.html) | covered | 7 / 7 | modelled | 7 / 7 |
 
 <details><summary>Probes blocked by setup</summary>
 
@@ -858,18 +847,7 @@ Model defects: none.
 | [ALTER PROCEDURE … OWNER TO](https://www.postgresql.org/docs/18/sql-alterprocedure.html) | covered | 2 / 2 | not modelled | 0 / 2 |
 | [ALTER PROCEDURE … SET SCHEMA](https://www.postgresql.org/docs/18/sql-alterprocedure.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER PROCEDURE … [ NO ] DEPENDS ON EXTENSION](https://www.postgresql.org/docs/18/sql-alterprocedure.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [DROP PROCEDURE](https://www.postgresql.org/docs/18/sql-dropprocedure.html) | missing | 0 / 6 | not modelled | 0 / 6 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- DROP PROCEDURE: `DROP PROCEDURE obj_pr`
-- DROP PROCEDURE: `DROP PROCEDURE obj_pr(int)`
-- DROP PROCEDURE: `DROP PROCEDURE IF EXISTS obj_pr(IN a int)`
-- DROP PROCEDURE: `DROP PROCEDURE obj_pr(int), obj_pr0()`
-- DROP PROCEDURE: `DROP PROCEDURE obj_pr(int) CASCADE`
-- DROP PROCEDURE: `DROP PROCEDURE obj_pr(int) RESTRICT`
-
-</details>
+| [DROP PROCEDURE](https://www.postgresql.org/docs/18/sql-dropprocedure.html) | covered | 6 / 6 | modelled | 6 / 6 |
 
 <details><summary>Probes blocked by setup</summary>
 
@@ -887,18 +865,7 @@ Model defects: none.
 | [ALTER ROUTINE … OWNER TO](https://www.postgresql.org/docs/18/sql-alterroutine.html) | covered | 2 / 2 | not modelled | 0 / 2 |
 | [ALTER ROUTINE … SET SCHEMA](https://www.postgresql.org/docs/18/sql-alterroutine.html) | covered | 1 / 1 | modelled | 1 / 1 |
 | [ALTER ROUTINE … [ NO ] DEPENDS ON EXTENSION](https://www.postgresql.org/docs/18/sql-alterroutine.html) | covered | 2 / 2 | modelled | 2 / 2 |
-| [DROP ROUTINE](https://www.postgresql.org/docs/18/sql-droproutine.html) | missing | 0 / 6 | not modelled | 0 / 6 |
-
-<details><summary>Probes not parsed yet</summary>
-
-- DROP ROUTINE: `DROP ROUTINE obj_fn`
-- DROP ROUTINE: `DROP ROUTINE obj_fn(int)`
-- DROP ROUTINE: `DROP ROUTINE IF EXISTS obj_fn(IN a int)`
-- DROP ROUTINE: `DROP ROUTINE obj_fn(int), obj_pr(int)`
-- DROP ROUTINE: `DROP ROUTINE obj_fn(int) CASCADE`
-- DROP ROUTINE: `DROP ROUTINE obj_fn(int) RESTRICT`
-
-</details>
+| [DROP ROUTINE](https://www.postgresql.org/docs/18/sql-droproutine.html) | covered | 6 / 6 | modelled | 6 / 6 |
 
 <details><summary>Probes blocked by setup</summary>
 

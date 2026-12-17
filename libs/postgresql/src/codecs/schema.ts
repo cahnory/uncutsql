@@ -199,6 +199,10 @@ export interface PostgresqlStatementMembers {
   readonly DROP_FUNCTION: StatementMember<DropFunction>;
   /** Under `DROP_INDEX`, the key of the statements read after `DROP INDEX`. */
   readonly DROP_INDEX: StatementMember<DropIndex>;
+  /** Under `DROP_PROCEDURE`, the key of the statements read after `DROP PROCEDURE`. */
+  readonly DROP_PROCEDURE: StatementMember<DropFunction>;
+  /** Under `DROP_ROUTINE`, the key of the statements read after `DROP ROUTINE`. */
+  readonly DROP_ROUTINE: StatementMember<DropFunction>;
   /** Under `DROP_SCHEMA`, the key of the statements read after `DROP SCHEMA`. */
   readonly DROP_SCHEMA: StatementMember<DropSchema>;
   /** Under `DROP_SEQUENCE`, the key of the statements read after `DROP SEQUENCE`. */
@@ -546,6 +550,8 @@ export const postgresqlStatementMembers = (codecs: {
   DROP_EXTENSION: { codec: codecs.dropExtension, modifiers: [], tags: { DropExtension: true } },
   DROP_FUNCTION: { codec: codecs.dropFunction, modifiers: [], tags: { DropFunction: true } },
   DROP_INDEX: { codec: codecs.dropIndex, modifiers: [], tags: { DropIndex: true } },
+  DROP_PROCEDURE: { codec: codecs.dropFunction, modifiers: [], tags: { DropFunction: true } },
+  DROP_ROUTINE: { codec: codecs.dropFunction, modifiers: [], tags: { DropFunction: true } },
   DROP_SCHEMA: { codec: codecs.dropSchema, modifiers: [], tags: { DropSchema: true } },
   DROP_SEQUENCE: { codec: codecs.dropSequence, modifiers: [], tags: { DropSequence: true } },
   DROP_TABLE: { codec: codecs.dropTable, modifiers: [], tags: { DropTable: true } },

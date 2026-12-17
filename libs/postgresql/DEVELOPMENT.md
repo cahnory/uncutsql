@@ -1655,7 +1655,7 @@ point); `SET SCHEMA` is now only "not supported yet".
 ## Static replay: sequences and functions (ADR 0036, S5-4)
 
 `codecs/alter-sequence.ts` reads the three `ALTER SEQUENCE` shapes and `codecs/drop-objects.ts`
-`DROP SEQUENCE` and `DROP FUNCTION`; `model/alterations.ts` applies the drops and the rename.
+`DROP SEQUENCE` and `DROP FUNCTION | PROCEDURE | ROUTINE` (PGO-06-6, in the Drops section); `model/alterations.ts` applies the drops and the rename.
 
 - Options (`alteredSequenceModel`): the values the model omits are made explicit before the change,
   because PostgreSQL stores them. `AS` moves a bound equal to the old type's extreme.
@@ -1664,7 +1664,7 @@ point); `SET SCHEMA` is now only "not supported yet".
   `UndeclaredTable` and `UndeclaredColumn`. A second owner stays `DuplicateSequenceOwner`:
   generated scripts write `OWNED BY NONE` first.
 - `DROP FUNCTION` refuses every dependent of `functionDependents`, more than the trigger, default
-  and check that ADR 0036 names, as PostgreSQL does.
+  and check that ADR 0036 names, as PostgreSQL does. It is read in full since PGO-06-6 (below).
 
 **Breaking changes:** `AlterSequence` (the type of `alterSequence` and `grammar.alterSequence`) is a
 union of `AlterSequenceOwner` (tag `AlterSequence`, whose `owner` can be `"NONE"`),
@@ -2818,6 +2818,16 @@ applies (`columnForeignKeys`, `constraintForeignKeys`, `foreignKeysNeeding`). Di
 
 **Breaking changes:** `DropIndex.name`/`schema` are replaced by `indexes`; `DropIndex` and `DropTable` gain `ifExists`.
 `DropTable`, `DropIndex`, `DropColumn` and `DropConstraint` gain `cascade`.
+
+**`DROP FUNCTION | PROCEDURE | ROUTINE` (PGO-06-6, ADR 0061 Decisions 2.6, 7.1 and 7.7).** One codec (`dropFunctionRule`) under `DROP_FUNCTION`, `DROP_PROCEDURE` and `DROP_ROUTINE`; `DropFunction` is `{ kind, functions, ifExists?, cascade? }` with `kind` the written word (`FUNCTION`, `PROCEDURE`, `ROUTINE`) and each item `{ name, schema?, arguments? }` read by the reader of `ALTER FUNCTION` (`routineReferenceCodec`: modes, names and types; `arguments` absent without a list). `RESTRICT` is read and not kept; the encoder writes no `RESTRICT`. Replay resolves each item with `resolveRoutine` (kind checks, `OUT` left out, a name without a list must be unique: 42725), all or none; with `IF EXISTS` a name that finds no routine (or a missing schema or built-in type) is skipped, a routine of another kind or an ambiguous name still refuses. **Known limit:** `IF EXISTS` with an undeclared user type (enum, domain, composite) in the list is still `UndeclaredType`, where PostgreSQL skips it. `dropFunctions(state, targets, cascade)` applies the drop: without `CASCADE` the first dependent is `DependentObject`; with it the callers go (the row below).
+
+| Dropped           | Dependent                                                                                             | Goes with it                                                                                                       |
+| ----------------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| function, routine | view or materialized view, trigger, default (default only), check constraint, generated column, index | as `removeCaller` does for each; a function whose `BEGIN ATOMIC` or `RETURN` body calls it is dropped, recursively |
+
+A domain constraint or default that calls the function still refuses with `DependentObject`, also with `CASCADE`. Checked natively (`tests/native/drop-cascade.ts`: defaults, checks, generated columns, indexes, triggers, views and their readers, `BEGIN ATOMIC` bodies, a list with `IF EXISTS`, `DROP ROUTINE`; the `RETURN`-body and domain refusals were already native). Tests: `tests/sequence-function-changes.test.ts`, `tests/conformance.test.ts`. `generate` writes its own `DROP FUNCTION … RESTRICT` (`DropFunctions` operation), unchanged.
+
+**Breaking changes (PGO-06-6):** `DropFunction` gains `kind`, `ifExists` and `cascade`; its items are `RoutineReference` (`arguments` optional, with modes and names) instead of `{ arguments: { type }[] }`; the encoder no longer writes `RESTRICT`; `PostgresqlStatementMembers` gains `DROP_PROCEDURE` and `DROP_ROUTINE`; `DROP FUNCTION` without a list, with `IF EXISTS`, `CASCADE`, argument names or modes is accepted instead of refused with "is not supported yet"; its replay messages are those of `resolveRoutine` (`function f(integer) does not exist, or no earlier statement declares it`) instead of "is not declared by an earlier statement"; `routineReferenceCodec` is new.
 
 ## Table properties (ADR 0056 Decisions 2 and 3, PGT-03)
 

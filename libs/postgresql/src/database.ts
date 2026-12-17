@@ -327,6 +327,7 @@ import {
   lateFunctionKeys,
   orderFunctions,
   replacementRefusals,
+  resolveRoutine,
   routineKind,
   supportFunction,
   undeclaredBodyColumns,
@@ -2537,50 +2538,67 @@ const replayWalk = (
       }
       temporary.forEach((item) => temporarySequences.delete(item.name));
     };
+    /** A routine name as written, with its input argument types when a list is given. */
+    const writtenRoutine = (item: {
+      readonly arguments?: readonly { readonly mode?: string; readonly type: unknown }[];
+      readonly name: string;
+      readonly schema?: string;
+    }) => {
+      const identity = relationIdentity(item.schema, item.name);
+      return `${identity.schema}.${identity.name}${
+        item.arguments === undefined
+          ? ""
+          : `(${item.arguments
+              .filter((argument) => argument.mode !== "OUT")
+              .map((argument) => typeLabel(argument.type as DataType))
+              .join(", ")})`
+      }`;
+    };
+    /**
+     * `DROP FUNCTION | PROCEDURE | ROUTINE` (ADR 0061 Decisions 2.6 and 7.7): all or none. With
+     * `IF EXISTS`, a name that finds no routine is skipped, as in PostgreSQL; a routine of
+     * another kind or an ambiguous name still refuses.
+     */
     const dropFunction = (statement: DropFunction) => {
+      const verb = `DROP ${statement.kind} ${statement.functions.map(writtenRoutine).join(", ")}`;
+      const identity = relationIdentity(
+        statement.functions[0]!.schema,
+        statement.functions[0]!.name,
+      );
       const targets = new Map<string, string>();
-      const identities = statement.functions.map((item) => {
-        const { function: wanted, problems } = functionModel({
-          _tag: "CreateFunction",
-          arguments: item.arguments.map(({ type }) => ({ type: type as TypeName })),
-          name: item.name,
-          options: [],
-          orReplace: false,
-          ...(item.schema === undefined ? {} : { schema: item.schema }),
-        });
-        for (const problem of problems) {
-          report(wanted.identity, problem.code, `DROP FUNCTION: ${problem.message}`);
+      for (const item of statement.functions) {
+        const missingSchema = item.schema !== undefined && !namespaces.has(item.schema);
+        const lookup = missingSchema
+          ? {
+              problem: {
+                code: "UndeclaredNamespace",
+                missing: JSON.stringify(["namespace", item.schema]),
+                reason: `schema ${JSON.stringify(item.schema)} does not exist, or no earlier statement declares it`,
+              },
+            }
+          : resolveRoutine(structure.functions, item, statement.kind);
+        if ("problem" in lookup) {
+          const { code } = lookup.problem;
+          if (
+            statement.ifExists === true &&
+            (missingSchema || code === "UndeclaredFunction" || code === "UndeclaredType")
+          ) {
+            continue;
+          }
+          refused(identity, verb, lookup.problem);
+          return;
         }
-        targets.set(functionKey(wanted), functionLabel(wanted));
-        return wanted.identity;
-      });
-      const procedure = [...targets.keys()]
-        .map((key) => structure.functions.get(key))
-        .find((fn) => fn !== undefined && isProcedure(fn));
-      if (procedure !== undefined) {
-        // PostgreSQL 18.7: 42809 `p(integer) is not a function`.
-        refused(identities[0]!, `DROP FUNCTION ${[...targets.values()].join(", ")}`, {
-          code: "WrongObjectKind",
-          reason: `${functionLabel(procedure)} is not a function; use DROP PROCEDURE`,
-        });
-        return;
+        targets.set(lookup.key, functionLabel(lookup.found));
       }
-      const refusal = dropFunctions(structure, targets);
+      const refusal = dropFunctions(structure, targets, statement.cascade === true);
       if (refusal !== undefined) {
-        refused(identities[0]!, `DROP FUNCTION ${[...targets.values()].join(", ")}`, refusal);
+        refused(identity, verb, refusal);
       }
     };
     /** `ALTER FUNCTION | PROCEDURE | ROUTINE` (ADR 0061 Decisions 7.1 and 7.3). */
     const alterFunction = (statement: AlterFunctionStatement) => {
       const identity = relationIdentity(statement.schema, statement.name);
-      const argumentList =
-        statement.arguments === undefined
-          ? ""
-          : `(${statement.arguments
-              .filter((argument) => argument.mode !== "OUT")
-              .map((argument) => typeLabel(argument.type as unknown as DataType))
-              .join(", ")})`;
-      const verb = `ALTER ${statement.routine} ${identity.schema}.${identity.name}${argumentList}`;
+      const verb = `ALTER ${statement.routine} ${writtenRoutine(statement)}`;
       const refusal = alterRoutine(structure, statement, {
         declaredExtension: (name) =>
           name === "plpgsql" ||

@@ -180,6 +180,37 @@ const cases: readonly Case[] = [
       CREATE TABLE t (a integer, e s.e, d s.d, c s.c, f integer DEFAULT 1);`,
   },
   {
+    drop: "DROP FUNCTION f(integer) CASCADE",
+    name: "DROP FUNCTION drops the defaults, checks, generated columns and indexes that call it",
+    setup: `CREATE FUNCTION f(x integer) RETURNS integer IMMUTABLE LANGUAGE sql AS 'select x';
+      CREATE TABLE t (a integer, b integer DEFAULT f(1), CONSTRAINT ck CHECK (f(a) > 0),
+        g integer GENERATED ALWAYS AS (f(a)) STORED);
+      CREATE INDEX i ON t ((f(a))); CREATE INDEX j ON t (a);`,
+  },
+  {
+    drop: "DROP FUNCTION f CASCADE",
+    name: "DROP FUNCTION drops the triggers and the views that use it, and their readers",
+    setup: `CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END';
+      CREATE FUNCTION h() RETURNS integer LANGUAGE sql AS 'select 1';
+      CREATE TABLE t (a integer); CREATE TRIGGER x BEFORE UPDATE ON t FOR EACH ROW EXECUTE FUNCTION f();
+      CREATE VIEW v AS SELECT h() AS n; CREATE VIEW w AS SELECT n FROM v;`,
+  },
+  {
+    drop: "DROP FUNCTION IF EXISTS missing(), h(integer), k CASCADE",
+    name: "DROP FUNCTION drops a list and the routines whose BEGIN ATOMIC bodies call it",
+    setup: `CREATE FUNCTION h(x integer) RETURNS integer LANGUAGE sql AS 'select x';
+      CREATE FUNCTION k() RETURNS integer LANGUAGE sql AS 'select 1';
+      CREATE FUNCTION g() RETURNS integer LANGUAGE sql BEGIN ATOMIC SELECT h(1); END;
+      CREATE PROCEDURE p() LANGUAGE sql BEGIN ATOMIC SELECT k(); END;
+      CREATE FUNCTION keep() RETURNS integer LANGUAGE sql RETURN 1;`,
+  },
+  {
+    drop: "DROP ROUTINE f(integer) CASCADE",
+    name: "DROP ROUTINE drops the defaults of a function of any kind",
+    setup: `CREATE FUNCTION f(x integer) RETURNS integer IMMUTABLE LANGUAGE sql AS 'select x';
+      CREATE TABLE t (a integer DEFAULT f(1), b integer);`,
+  },
+  {
     drop: "DROP SCHEMA s CASCADE",
     name: "DROP SCHEMA drops the functions that use its types",
     setup: `CREATE SCHEMA s; CREATE TYPE s.e AS ENUM ('a');

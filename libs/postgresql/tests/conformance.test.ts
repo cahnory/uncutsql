@@ -341,21 +341,23 @@ const dropSequence = {
   ],
   rejected: ["DROP SEQUENCE", "DROP SEQUENCE s CASCADE RESTRICT", "DROP VIEW v"],
 };
-const dropFunction = {
+const dropRoutine = (word: string) => ({
   accepted: [
-    "DROP FUNCTION f() RESTRICT",
-    "drop function s.f(int, character varying), g(public.e[]) restrict",
+    `DROP ${word} f() RESTRICT`,
+    `drop ${word.toLowerCase()} s.f(int, character varying), g(public.e[]) restrict`,
+    `DROP ${word} f`,
+    `DROP ${word} f() CASCADE`,
+    `DROP ${word} IF EXISTS f(IN a int, OUT b text), g`,
   ],
   rejected: [
-    "DROP FUNCTION f()",
-    "DROP FUNCTION f RESTRICT",
-    "DROP FUNCTION f(a int) RESTRICT",
-    "DROP FUNCTION f(IN int) RESTRICT",
-    "DROP FUNCTION IF EXISTS f() RESTRICT",
-    "DROP FUNCTION f() CASCADE",
+    `DROP ${word}`,
+    `DROP ${word} f() CASCADE RESTRICT`,
+    `DROP ${word} IF f`,
+    `DROP ${word} f(`,
     "DROP VIEW v",
   ],
-};
+});
+const dropFunction = dropRoutine("FUNCTION");
 const dropIndex = {
   accepted: [
     "DROP INDEX i",
@@ -1229,6 +1231,8 @@ const postgresqlCorpus: RuleCorpus = {
   "statements.DROP_EXTENSION.codec": dropExtension,
   "statements.DROP_FUNCTION.codec": dropFunction,
   "statements.DROP_INDEX.codec": dropIndex,
+  "statements.DROP_PROCEDURE.codec": dropRoutine("PROCEDURE"),
+  "statements.DROP_ROUTINE.codec": dropRoutine("ROUTINE"),
   "statements.DROP_SCHEMA.codec": dropSchema,
   "statements.DROP_SEQUENCE.codec": dropSequence,
   "statements.DROP_TABLE.codec": dropTable,
