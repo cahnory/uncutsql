@@ -1311,6 +1311,7 @@ const dependentLabel = (dependent: FunctionDependent): string => {
     case "function argument default":
       return `an argument default of function ${of}`;
     case "function body":
+    case "function support":
       return `function ${of}`;
     default:
       return `${dependent.kind} ${of}`;

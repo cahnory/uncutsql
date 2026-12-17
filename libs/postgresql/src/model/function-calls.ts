@@ -618,6 +618,7 @@ export type FunctionDependentKind =
   | "domain default"
   | "function argument default"
   | "function body"
+  | "function support"
   | "generated column"
   | "index"
   | "materialized view"
@@ -689,7 +690,8 @@ export const calledFunctionKeys = (
  * The objects that call each declared function, by function key: views and materialized views,
  * indexes (expressions and predicates), CHECK constraints, column defaults, generated columns,
  * the argument defaults of functions, domain CHECK constraints and defaults, and triggers (the
- * executed function and the `WHEN` calls). A
+ * executed function and the `WHEN` calls) and the functions that name it as their `SUPPORT`
+ * function (`function support`). A
  * call with several candidates depends on all of them. Built-in calls and calls to functions the
  * model does not declare have no entry.
  */
@@ -789,6 +791,20 @@ export const functionDependents = (
       identity: fn.identity,
       kind: "function body",
     });
+    const support = fn.definition["support"];
+    if (isRecord(support)) {
+      addKeys(
+        functions
+          .filter(
+            (callee) =>
+              callee.name === support["name"] &&
+              callee.identity.schema === support["schema"] &&
+              callee.signature.length === 1,
+          )
+          .map(functionKey),
+        { function: functionKey(fn), identity: fn.identity, kind: "function support" },
+      );
+    }
   }
   return result;
 };

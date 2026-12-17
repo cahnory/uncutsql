@@ -226,7 +226,15 @@ const followCallers = (
     state.functions,
     (item) => `function ${named(item.identity)}`,
     (item) => {
-      const definition = walk(item.definition) as typeof item.definition;
+      const walked = walk(item.definition) as typeof item.definition;
+      const support = walked["support"];
+      const definition =
+        isRecord(support) &&
+        support["name"] === from.name &&
+        support["schema"] === from.identity.schema &&
+        from.signature.length === 1
+          ? { ...walked, support: { name: to.name, schema: to.identity.schema! } }
+          : walked;
       return definition === item.definition ? item : { ...item, definition };
     },
   );

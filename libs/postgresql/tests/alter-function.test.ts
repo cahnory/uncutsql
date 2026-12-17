@@ -614,3 +614,17 @@ test("RENAME leaves the link symbol of a C function alone", () => {
   assert.equal(dropped["linkSymbol"], undefined);
   assert.equal(one(`${linked}; ALTER FUNCTION f() RENAME TO h`, "h").definition["linkSymbol"], "g");
 });
+
+test("a rename or move of the SUPPORT function updates the routines that name it", () => {
+  const sql = `CREATE SCHEMA s;
+    CREATE FUNCTION gs_support(internal) RETURNS internal LANGUAGE internal AS 'generate_series_int4_support';
+    CREATE FUNCTION gs(integer, integer) RETURNS SETOF integer LANGUAGE internal IMMUTABLE STRICT SUPPORT gs_support AS 'generate_series_int4';`;
+  assert.deepEqual(
+    definitionOf(`${sql}ALTER FUNCTION gs_support(internal) RENAME TO x;`, "gs")["support"],
+    { name: "x", schema: "public" },
+  );
+  assert.deepEqual(
+    definitionOf(`${sql}ALTER FUNCTION gs_support(internal) SET SCHEMA s;`, "gs")["support"],
+    { name: "gs_support", schema: "s" },
+  );
+});

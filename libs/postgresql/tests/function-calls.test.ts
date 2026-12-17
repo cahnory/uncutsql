@@ -302,3 +302,14 @@ CREATE INDEX i ON t ((public.f(a)));`;
   assert.ok(!(analysis.unresolvedNames ?? []).some((item) => item.nameKey === "f"));
   assert.equal(analysis.references.length, 2);
 });
+
+test("functionDependents reports a function that names a SUPPORT function", () => {
+  const model = convert(`
+    CREATE FUNCTION gs_support(internal) RETURNS internal LANGUAGE internal AS 'generate_series_int4_support';
+    CREATE FUNCTION gs(integer, integer) RETURNS SETOF integer LANGUAGE internal IMMUTABLE STRICT SUPPORT gs_support AS 'generate_series_int4'`);
+  const support = model.functions!.find((item) => item.name === "gs_support")!;
+  const gs = model.functions!.find((item) => item.name === "gs")!;
+  assert.deepEqual(functionDependents(model).get(functionKey(support)), [
+    { function: functionKey(gs), identity: gs.identity, kind: "function support" },
+  ]);
+});

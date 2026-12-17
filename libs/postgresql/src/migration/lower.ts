@@ -1749,30 +1749,15 @@ export const lowerMigration = (
         .map(([key]) => key),
     );
     const dependents = functionDependents(before);
-    /** The keys of the functions that name `key` as their `SUPPORT` function. */
-    const supportCallers = (key: string): readonly string[] =>
-      beforeFunctions.flatMap((fn) => {
-        const support = fn.definition["support"];
-        return isProperties(support) &&
-          beforeFunctions.some(
-            (callee) =>
-              functionKey(callee) === key &&
-              callee.name === support["name"] &&
-              callee.identity.schema === support["schema"] &&
-              callee.signature.length === 1,
-          )
-          ? [functionKey(fn)]
-          : [];
-      });
-    const argumentDefaultCallers = (key: string): readonly string[] => [
-      ...(dependents.get(key) ?? []).flatMap((dependent) =>
-        (dependent.kind === "function argument default" || dependent.kind === "function body") &&
+    const argumentDefaultCallers = (key: string): readonly string[] =>
+      (dependents.get(key) ?? []).flatMap((dependent) =>
+        (dependent.kind === "function argument default" ||
+          dependent.kind === "function body" ||
+          dependent.kind === "function support") &&
         dependent.function !== undefined
           ? [dependent.function]
           : [],
-      ),
-      ...supportCallers(key),
-    ];
+      );
     // Phase 7c drops, with every function whose argument default calls one of them: a kept caller
     // is recreated too, and a removed caller is dropped with them.
     const earlyFunctionDrops = new Set(recreatedFunctions);

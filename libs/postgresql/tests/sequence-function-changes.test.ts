@@ -390,3 +390,11 @@ test("DROP ROUTINE ... CASCADE drops the dependents; without it they refuse", ()
     /view public\.v/,
   );
 });
+
+test("a SUPPORT function is a dependency: DROP refuses, CASCADE drops the routine", () => {
+  const support = `CREATE FUNCTION gs_support(internal) RETURNS internal LANGUAGE internal AS 'generate_series_int4_support';
+    CREATE FUNCTION gs(integer, integer) RETURNS SETOF integer LANGUAGE internal IMMUTABLE STRICT SUPPORT gs_support AS 'generate_series_int4';`;
+  fails(`${support} DROP FUNCTION gs_support(internal)`, "DependentObject", /function .*gs/);
+  fails(`${support} DROP FUNCTION gs_support(internal) RESTRICT`, "DependentObject", /depends on/);
+  equal(`${support} DROP FUNCTION gs_support(internal) CASCADE`, "");
+});

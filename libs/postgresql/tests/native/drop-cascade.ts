@@ -188,6 +188,12 @@ const cases: readonly Case[] = [
       CREATE INDEX i ON t ((f(a))); CREATE INDEX j ON t (a);`,
   },
   {
+    drop: "DROP FUNCTION gs_support(internal) CASCADE",
+    name: "DROP FUNCTION drops the routines that name it as their SUPPORT function",
+    setup: `CREATE FUNCTION gs_support(internal) RETURNS internal LANGUAGE internal AS 'generate_series_int4_support';
+      CREATE FUNCTION gs(integer, integer) RETURNS SETOF integer LANGUAGE internal IMMUTABLE STRICT SUPPORT gs_support AS 'generate_series_int4';`,
+  },
+  {
     drop: "DROP FUNCTION f CASCADE",
     name: "DROP FUNCTION drops the triggers and the views that use it, and their readers",
     setup: `CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END';
