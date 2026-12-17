@@ -5,20 +5,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { Effect, Result } from "effect";
+import { Effect } from "effect";
 
 import { document } from "@uncutsql/codec";
 import type { DatabaseSchema, DatabaseView, SchemaDiffError } from "@uncutsql/core";
 
-import {
-  dialect,
-  fromDatabaseSchema,
-  lowerMigration,
-  MigrationPlanError,
-  schema,
-} from "../src/index.ts";
+import { dialect, fromDatabaseSchema, schema } from "../src/index.ts";
 import { trivia } from "../src/tokens.ts";
-import { upMigration } from "./workflow.ts";
 
 const documentCodec = document(schema, trivia);
 
@@ -328,28 +321,6 @@ test("a malformed postgresql:indexes value is refused", () => {
       error.message,
       /has option postgresql:indexes that is not a non-empty list of indexes/,
     );
-  }
-});
-
-test("a migration over a materialized view with indexes is refused, naming the view", () => {
-  const without = model("");
-  const indexed = model("CREATE INDEX v_a ON v (a);");
-  // Until `generate` writes them (PGO-05-5), the indexes of either side are never dropped silently.
-  for (const [before, after] of [
-    [without, indexed],
-    [indexed, without],
-    // Another change of the schema is refused too: a recreated view would lose its indexes.
-    [indexed, model("CREATE INDEX v_a ON v (a); CREATE TABLE u (x integer);")],
-  ] as const) {
-    const result = Effect.runSync(
-      Effect.result(lowerMigration(upMigration(before, after), before, after)),
-    );
-    assert.ok(Result.isFailure(result) && result.failure instanceof MigrationPlanError);
-    assert.deepEqual(
-      result.failure.diagnostics.map((item) => [item.code, item.table.name]),
-      [["UnsupportedViewOption", "v"]],
-    );
-    assert.match(result.failure.diagnostics[0]!.message, /Materialized view public\.v has indexes/);
   }
 });
 

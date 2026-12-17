@@ -75,6 +75,7 @@ import {
 } from "../model/indexes.ts";
 import { parentsFirst } from "../model/inheritance.ts";
 import { functionText } from "../model/labels.ts";
+import { materializedPropertyStatements } from "../model/materialized-views.ts";
 import { hasDerivedName, indexWritings, writingKey } from "../model/partition-index-writing.ts";
 import type { IndexWriting } from "../model/partition-index-writing.ts";
 import { attachedToOf } from "../model/partition-indexes.ts";
@@ -101,12 +102,11 @@ import {
 } from "../model/triggers.ts";
 import { ofTypeOf } from "../model/typed-tables.ts";
 import { createTypeStatements, ownerOf } from "../model/types.ts";
+import { viewIndexes } from "../model/view-indexes.ts";
 import {
   isMaterialized,
-  materializedPropertyKeys,
   rewriteReferences,
   viewDefaultStatements,
-  viewIndexesOption,
   viewSyntax,
 } from "../model/views.ts";
 import {
@@ -202,7 +202,8 @@ import { columnNumberWarnings, copyColumn, tailNames } from "./tail.ts";
 import { triggerStateOperations } from "./trigger-states.ts";
 import { typeAlterations, withoutTypedColumns } from "./type-alterations.ts";
 import { generatedReaders, typeChangeAction, typeConversion } from "./type-change.ts";
-import { viewInPlace } from "./view-changes.ts";
+import { materializedChanges, viewInPlace } from "./view-changes.ts";
+import type { MaterializedStatement } from "./view-changes.ts";
 import type { ViewInPlace } from "./view-changes.ts";
 
 /*
@@ -337,33 +338,6 @@ const namedTable = (table: DatabaseTable): DatabaseTable => {
       }),
   };
 };
-
-/**
- * A migration over a materialized view with indexes or properties (ADR 0061 Decisions 5.1 and 5.2)
- * is refused until `diff` and `generate` write them (PGO-05-5): the plan would otherwise drop or
- * recreate the view without them.
- */
-const viewIndexDiagnostics = (
-  ...models: readonly DatabaseSchema[]
-): readonly MigrationDiagnostic[] =>
-  [
-    ...new Map(
-      models
-        .flatMap((model) => model.views ?? [])
-        .filter(
-          (view) =>
-            isMaterialized(view) &&
-            Object.keys(view.options ?? {}).some(
-              (key) => key === viewIndexesOption || materializedPropertyKeys.has(key),
-            ),
-        )
-        .map((view) => [tableKey(view.identity), view]),
-    ).values(),
-  ].map((view) => ({
-    code: "UnsupportedViewOption" as const,
-    message: `Materialized view ${label(view.identity)} has indexes or properties (USING, WITH, TABLESPACE, owner, clustering, extensions, column properties), which migrations do not create or change yet (ADR 0061 Decisions 5.1 and 5.2); this is not supported yet`,
-    table: resolvedIdentity(view.identity),
-  }));
 
 /** The reserved-name diagnostics of a model: relations, constraints and namespaces. */
 const reservedNames = (model: DatabaseSchema): readonly MigrationDiagnostic[] => {
@@ -1550,7 +1524,6 @@ export const lowerMigration = (
         procedureDiagnostics(procedure, migration.typeChanges ?? [], rebuilt, restoresOrder),
       ),
       ...reservedNames(after),
-      ...viewIndexDiagnostics(after, original),
       ...sequenceOwnerDiagnostics(after),
       ...sequenceOwnerDiagnostics(
         original,
@@ -3954,6 +3927,141 @@ export const lowerMigration = (
       }
     }
 
+    // Materialized views (ADR 0061 Decisions 5.1 and 5.2): the indexes and properties of a view that
+    // is created, recreated or changed in place. Their index drops and creations join those of the
+    // tables, so `indexSteps` places them; the rest follows the `CREATE` of the view.
+    const viewWork = new Map<
+      string,
+      {
+        readonly alters: MigrationOperation[];
+        readonly creates: MigrationOperation[];
+        readonly properties: MigrationOperation[];
+      }
+    >();
+    const viewIndexCreates = new Set<MigrationOperation>();
+    const viewIndexComments: MigrationOperation[] = [];
+    /** The indexes that a `CLUSTER ON` of a materialized view names. */
+    const viewClusters: { readonly index: string; readonly view: TableIdentity }[] = [];
+    const alterOf = (statement: MaterializedStatement): MigrationOperation => ({
+      _tag: "AlterMaterializedView",
+      statement,
+    });
+    for (const [key, view] of afterViews) {
+      const previous =
+        inPlaceViews.get(key)?.materialized === true ? beforeViews.get(key) : undefined;
+      if (!isMaterialized(view) || (previous === undefined && !viewCreates.has(key))) {
+        continue;
+      }
+      const identity = resolvedIdentity(view.identity);
+      const schema = identity.schema!;
+      const work = {
+        alters: [] as MigrationOperation[],
+        creates: [] as MigrationOperation[],
+        properties: [] as MigrationOperation[],
+      };
+      viewWork.set(key, work);
+      const dropped = new Set<string>();
+      const built = new Set<string>();
+      const commentOn = (index: DatabaseIndex) =>
+        viewIndexComments.push({
+          _tag: "CommentOn",
+          target: { kind: "INDEX", name: index.name, schema },
+          ...(index.comment === undefined ? {} : { text: index.comment }),
+        });
+      const alterIndex = (name: string, before: DatabaseIndex | undefined, after: DatabaseIndex) =>
+        work.alters.push(
+          ...indexAlterations(
+            schema,
+            name,
+            before === undefined ? undefined : plainIndexProperties(before),
+            plainIndexProperties(after),
+          ).map((statement): MigrationOperation => ({ _tag: "AlterIndex", statement })),
+        );
+      const dropOf = (index: DatabaseIndex) => {
+        dropped.add(index.name);
+        const operation = { _tag: "DropIndex" as const, index: { name: index.name, schema } };
+        indexDrops.push(operation);
+        droppedIndexInfo.set(operation, { index, operation, table: identity });
+      };
+      const createOf = (index: DatabaseIndex) =>
+        Effect.gen(function* () {
+          built.add(index.name);
+          const operation = {
+            _tag: "CreateIndex" as const,
+            definition: yield* indexSyntax(withoutAlterOptions(index), schema, view.name),
+          };
+          indexCreates.push(operation);
+          createdIndexInfo.set(operation, { index, operation, table: identity });
+          viewIndexCreates.add(operation);
+          work.creates.push(operation);
+          alterIndex(index.name, undefined, index);
+          if (index.comment !== undefined) {
+            commentOn(index);
+          }
+        });
+      const oldIndexes = previous === undefined ? [] : viewIndexes(previous);
+      const newIndexes = viewIndexes(view);
+      for (const index of oldIndexes) {
+        if (!newIndexes.some((item) => item.name === index.name)) {
+          dropOf(index);
+        }
+      }
+      for (const index of newIndexes) {
+        const old = oldIndexes.find((item) => item.name === index.name);
+        if (old === undefined) {
+          yield* createOf(index);
+        } else if (sameIndexDefinition(old, index)) {
+          if (old.comment !== index.comment) {
+            commentOn(index);
+          }
+        } else if (
+          sameIndexDefinition(withoutIndexProperties(old), withoutIndexProperties(index))
+        ) {
+          alterIndex(index.name, old, index);
+          if (old.comment !== index.comment) {
+            commentOn(index);
+          }
+        } else {
+          dropOf(old);
+          yield* createOf(index);
+        }
+      }
+      if (previous === undefined) {
+        for (const statement of yield* materializedPropertyStatements(view)) {
+          if (
+            statement._tag === "AlterMaterializedView" ||
+            statement._tag === "AlterMaterializedViewDependsOn"
+          ) {
+            work.properties.push(alterOf(statement));
+            for (const action of statement._tag === "AlterMaterializedView"
+              ? statement.actions
+              : []) {
+              if (action._tag === "ClusterOn") {
+                viewClusters.push({ index: action.index, view: identity });
+              }
+            }
+          }
+        }
+      } else {
+        const changes = materializedChanges(previous, view, {
+          gone: (name) => dropped.has(name),
+          recreated: (name) => built.has(name),
+        });
+        releasedProperties.push(...changes.released.map(alterOf));
+        storageProperties.push(...changes.storage.map(alterOf));
+        work.properties.push(...changes.indexed.map(alterOf));
+        for (const statement of changes.indexed) {
+          for (const action of statement._tag === "AlterMaterializedView"
+            ? statement.actions
+            : []) {
+            if (action._tag === "ClusterOn") {
+              viewClusters.push({ index: action.index, view: identity });
+            }
+          }
+        }
+      }
+    }
+
     // Triggers (ADR 0027 Decision 4): what phase 2c drops, in model order, and what phase 12a
     // creates. A kept trigger that something later in the plan blocks or would drop is in both.
     const triggerDrops: MigrationOperation[] = [];
@@ -4818,7 +4926,8 @@ export const lowerMigration = (
         );
       }
     }
-    operations.push(...steps.creates);
+    // The indexes of a materialized view follow its `CREATE`.
+    operations.push(...steps.creates.filter((operation) => !viewIndexCreates.has(operation)));
     // A property that names an index builds on it: one built after COMMIT does not exist yet.
     const afterCommit = new Set(
       steps.laterCreates.map(({ definition }) =>
@@ -4828,6 +4937,15 @@ export const lowerMigration = (
         ),
       ),
     );
+    for (const { index, view } of viewClusters) {
+      if (afterCommit.has(indexSlot(view, index))) {
+        diagnostics.push({
+          code: "UnsatisfiableOrder",
+          message: `A property of ${label(view)} names index ${index}, which is built after COMMIT with CONCURRENTLY; make the two changes in separate migrations`,
+          table: view,
+        });
+      }
+    }
     for (const operation of indexedProperties) {
       if (operation._tag !== "AlterTable") {
         continue;
@@ -4851,7 +4969,10 @@ export const lowerMigration = (
         ({ definition }) => `${definition.schema ?? defaultNamespace}.${definition.name}`,
       ),
     );
-    for (const operation of indexAlters) {
+    for (const operation of [
+      ...indexAlters,
+      ...[...viewWork.values()].flatMap((item) => item.alters),
+    ]) {
       if (operation._tag !== "AlterIndex") {
         continue;
       }
@@ -4877,6 +4998,15 @@ export const lowerMigration = (
         for (const statement of inPlace.alters) {
           operations.push({ _tag: "AlterView", statement });
         }
+        const work = viewWork.get(key);
+        if (work !== undefined) {
+          const built = new Set(work.creates);
+          operations.push(
+            ...steps.creates.filter((operation) => built.has(operation)),
+            ...work.alters,
+            ...work.properties,
+          );
+        }
       }
       if (viewCreates.has(key)) {
         const view = afterViews.get(key)!;
@@ -4888,6 +5018,16 @@ export const lowerMigration = (
         // Owner and column defaults follow the view (ADR 0061 Decision 3.5).
         for (const statement of viewDefaultStatements(view)) {
           target.push({ _tag: "AlterView", statement });
+        }
+        // Its indexes, then the properties that name them (ADR 0061 Decisions 5.1 and 5.2).
+        const work = viewWork.get(key);
+        if (work !== undefined) {
+          const built = new Set(work.creates);
+          target.push(
+            ...steps.creates.filter((operation) => built.has(operation)),
+            ...work.alters,
+            ...work.properties,
+          );
         }
         // ADR 0020 Decision 6: created WITH DATA, so the query runs inside the transaction.
         if (isMaterialized(view)) {
@@ -4928,18 +5068,21 @@ export const lowerMigration = (
     }
     // Phase 12c: comments, once every object is in its after state.
     const comments = splitIndexComments(
-      commentOperations({
-        after,
-        before,
-        changedConstraints,
-        createdColumns,
-        createdConstraints,
-        createdIndexes,
-        procedures,
-        recreatedFunctions,
-        writtenTriggers: triggerCreates,
-        writtenViews: viewCreates,
-      }),
+      [
+        ...commentOperations({
+          after,
+          before,
+          changedConstraints,
+          createdColumns,
+          createdConstraints,
+          createdIndexes,
+          procedures,
+          recreatedFunctions,
+          writtenTriggers: triggerCreates,
+          writtenViews: viewCreates,
+        }),
+        ...viewIndexComments,
+      ],
       steps.laterCreates,
     );
     operations.push(...comments.transaction);

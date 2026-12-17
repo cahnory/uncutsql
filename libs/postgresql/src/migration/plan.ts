@@ -6,6 +6,10 @@ import type { TableIdentity } from "@uncutsql/core";
 import type { AlterFunctionOption } from "../codecs/alter-function.ts";
 import type { AlterIndex, AlterIndexAttach, AlterIndexDependsOn } from "../codecs/alter-index.ts";
 import type {
+  AlterMaterializedView,
+  AlterMaterializedViewDependsOn,
+} from "../codecs/alter-materialized-view.ts";
+import type {
   AlterTableAlterConstraint,
   AlterTableAttachPartition,
   AlterTableColumnOptions,
@@ -184,6 +188,11 @@ export type MigrationOperation =
   | { readonly _tag: "CreateView"; readonly definition: CreateView }
   /** `ALTER VIEW` for what PostgreSQL changes in place: options, column defaults (Decision 3.5). */
   | { readonly _tag: "AlterView"; readonly statement: AlterView }
+  /** `ALTER MATERIALIZED VIEW`: properties, column properties and extension dependencies (Decision 5.1). */
+  | {
+      readonly _tag: "AlterMaterializedView";
+      readonly statement: AlterMaterializedView | AlterMaterializedViewDependsOn;
+    }
   | { readonly _tag: "DropView"; readonly materialized?: true; readonly view: TableIdentity }
   | { readonly _tag: "CreateSequence"; readonly definition: CreateSequence } // no OWNED BY
   | { readonly _tag: "DropSequences"; readonly sequences: readonly TableIdentity[] } // RESTRICT
@@ -342,7 +351,6 @@ export type MigrationDiagnosticCode =
   | "UnsupportedTableOption"
   | "UnsupportedTrigger"
   | "UnsupportedTypeChange"
-  | "UnsupportedViewOption"
   | "ViewCycle"
   | "ViewReferencesMissingRelation";
 

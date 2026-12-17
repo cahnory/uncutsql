@@ -157,7 +157,6 @@ const diagnosticCodes: { readonly [Code in MigrationDiagnosticCode]: true } = {
   UnsupportedTableOption: true,
   UnsupportedTrigger: true,
   UnsupportedTypeChange: true,
-  UnsupportedViewOption: true,
   ViewCycle: true,
   ViewReferencesMissingRelation: true,
 };
@@ -1885,6 +1884,80 @@ test("a changed materialized view query is a drop and a create, with its readers
   assert.match(sql, new RegExp(`^${recomputed("public.m")}$`, "m"));
   assert.match(sql, new RegExp(`^${recomputed("public.n")}$`, "m"));
   assert.doesNotMatch(sql, /CREATE OR REPLACE/);
+});
+
+const matview = (extra: string, query = "SELECT a, b FROM t") =>
+  `CREATE TABLE t (a integer, b text);
+   CREATE MATERIALIZED VIEW m ${extra.startsWith("WITH") ? `${extra} ` : ""}AS ${query};
+   ${extra.startsWith("WITH") ? "" : extra}`;
+
+test("the indexes and properties of a materialized view change in place (ADR 0061 Decision 5)", () => {
+  const plain = matview("");
+  const indexed = matview(
+    "CREATE INDEX m_a ON m (a); CREATE UNIQUE INDEX m_b ON m (b); COMMENT ON INDEX m_b IS 'one';",
+  );
+  assert.deepEqual(statements(sqlOf(plain, indexed)), [
+    "CREATE INDEX m_a ON public.m (a);",
+    "CREATE UNIQUE INDEX m_b ON public.m (b);",
+    "COMMENT ON INDEX public.m_b IS 'one';",
+  ]);
+  assert.deepEqual(statements(sqlOf(indexed, plain)), [
+    "DROP INDEX public.m_a;",
+    "DROP INDEX public.m_b;",
+  ]);
+  // A changed index is dropped and created, or altered when only its properties differ.
+  const changed = matview(
+    "CREATE UNIQUE INDEX m_a ON m (a); CREATE UNIQUE INDEX m_b ON m (b) WITH (fillfactor = 70);",
+  );
+  assert.deepEqual(statements(sqlOf(indexed, changed)), [
+    "DROP INDEX public.m_a;",
+    "CREATE UNIQUE INDEX m_a ON public.m (a);",
+    "ALTER INDEX public.m_b SET (fillfactor = 70);",
+    "COMMENT ON INDEX public.m_b IS NULL;",
+  ]);
+  // Properties, and the clustering that names an index of the same migration.
+  const withProperties = `${matview("WITH (fillfactor = 70)")}
+    CREATE INDEX m_a ON m (a);
+    ALTER MATERIALIZED VIEW m CLUSTER ON m_a;
+    ALTER MATERIALIZED VIEW m ALTER COLUMN b SET STATISTICS 200;`;
+  const sql = sqlOf(plain, withProperties);
+  assert.deepEqual(statements(sql), [
+    "ALTER MATERIALIZED VIEW public.m SET (fillfactor = 70);",
+    "ALTER MATERIALIZED VIEW public.m ALTER COLUMN b SET STATISTICS 200;",
+    "CREATE INDEX m_a ON public.m (a);",
+    "ALTER MATERIALIZED VIEW public.m CLUSTER ON m_a;",
+  ]);
+  assert.doesNotMatch(sql, /DROP|WARNING/);
+  // A removed property is written as its default, and a clustering index that goes is released first.
+  assert.deepEqual(statements(sqlOf(withProperties, plain)), [
+    "ALTER MATERIALIZED VIEW public.m SET WITHOUT CLUSTER;",
+    "DROP INDEX public.m_a;",
+    "ALTER MATERIALIZED VIEW public.m RESET (fillfactor);",
+    "ALTER MATERIALIZED VIEW public.m ALTER COLUMN b SET STATISTICS DEFAULT;",
+  ]);
+});
+
+test("a materialized view that is created again gets its indexes, properties and comments again", () => {
+  const properties = `WITH (fillfactor = 70)`;
+  const rest = `CREATE INDEX m_a ON m (a); COMMENT ON INDEX m_a IS 'by a';
+    ALTER MATERIALIZED VIEW m CLUSTER ON m_a;
+    ALTER MATERIALIZED VIEW m ALTER COLUMN a SET STATISTICS 100;
+    COMMENT ON MATERIALIZED VIEW m IS 'the view';`;
+  const reader = "CREATE MATERIALIZED VIEW n AS SELECT a FROM m; CREATE INDEX n_a ON n (a);";
+  const before = `${matview(properties).replace("AS SELECT a, b FROM t;", `AS SELECT a, b FROM t; ${rest} ${reader}`)}`;
+  const after = before.replace("SELECT a, b FROM t;", "SELECT a, b, a + 1 AS c FROM t;");
+  const sql = sqlOf(before, after);
+  assert.deepEqual(statements(sql), [
+    "DROP MATERIALIZED VIEW public.n;",
+    "DROP MATERIALIZED VIEW public.m;",
+    "CREATE MATERIALIZED VIEW public.m WITH (fillfactor = 70) AS SELECT a, b, a + 1 AS c FROM public.t;",
+    "CREATE INDEX m_a ON public.m (a);",
+    "ALTER MATERIALIZED VIEW public.m CLUSTER ON m_a, ALTER COLUMN a SET STATISTICS 100;",
+    "CREATE MATERIALIZED VIEW public.n AS SELECT a FROM public.m;",
+    "CREATE INDEX n_a ON public.n (a);",
+    "COMMENT ON MATERIALIZED VIEW public.m IS 'the view';",
+    "COMMENT ON INDEX public.m_a IS 'by a';",
+  ]);
 });
 
 test("a change between plain and materialized drops one kind and creates the other", () => {

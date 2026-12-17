@@ -93,7 +93,7 @@ export const declarationOf = (view: DatabaseView): DatabaseView => {
 };
 
 /** The column properties of a view, by output column name. */
-const viewColumnProperties = (
+export const viewColumnProperties = (
   view: DatabaseView,
 ): Readonly<Record<string, readonly Constraint[]>> => {
   const found = optionsOf(view)[columnPropertiesOption];

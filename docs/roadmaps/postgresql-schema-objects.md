@@ -189,16 +189,17 @@ Decided 2026-12-16 (planner): owner words leave `postgresql:owner` absent (ADR 0
 Decided 2026-12-17 (planner): materialized view properties, column properties and indexes are `postgresql:` keys of the view's `options` (no core change); population is replay state, not model (ADR 0061 Decision 5, Keys).
 
 - [x] `CREATE MATERIALIZED VIEW … USING`, `WITH (…)`, `TABLESPACE`, every option together, with the keys and defaults of ADR 0056 Decision 2 (ADR 0061 Decision 5.1).
-  - PGO-05-3 done: replay keeps the keys, `fromDatabaseSchema` writes the clauses, `generate` refuses a view with any of them until PGO-05-5. Record: [DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md).
+  - PGO-05-3 done: replay keeps the keys, `fromDatabaseSchema` writes the clauses, `generate` writes them (PGO-05-5). Record: [DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md).
 - [x] `ALTER MATERIALIZED VIEW [IF EXISTS]` every form, several actions in one statement, `ALL IN TABLESPACE`; `DROP MATERIALIZED VIEW` with lists, `IF EXISTS`, `CASCADE`, `RESTRICT`.
   - PGO-05-3 done: every probe parses and is modelled but the six `OWNER TO` and `ALL IN TABLESPACE` probes blocked by the roles setup; checked natively on PostgreSQL 18.7. Record: [DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md).
 - [ ] Indexes on materialized views; the refusal of an index on one goes; the driver introspects them (Decision 5.2).
-  - PGO-05-2 done: replay, `ALTER`/`DROP`/`COMMENT ON INDEX`, `DROP MATERIALIZED VIEW` and write-back handle `postgresql:indexes`; `generate` refuses a view with indexes until PGO-05-5; the driver introspects them at PGO-05-6. Record: [DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md).
+  - PGO-05-2 done: replay, `ALTER`/`DROP`/`COMMENT ON INDEX`, `DROP MATERIALIZED VIEW` and write-back handle `postgresql:indexes`; `generate` writes them (PGO-05-5); the driver introspects them at PGO-05-6. Record: [DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md).
 - [x] Population in replay; a read of a view replay knows unpopulated is refused (Decision 5.3).
   - PGO-05-4 done: `Structure.unpopulated` is replay state, copied by `replayAfter`; every query-running statement that reads an unpopulated view is `IncompatibleChange` 55000, checked natively. Record: [DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md).
 - [ ] `REFRESH MATERIALIZED VIEW [CONCURRENTLY] … [WITH [NO] DATA]` as a data statement: names, flows (`truncate`, then `insert` from the query), no finalize question, `CONCURRENTLY` preconditions, cost preview locks (Decision 5.4, 5.5; ADR 0053 Decision 2 amended). The driver allowlist accepts it, `CONCURRENTLY` included, in the migration transaction (PostgreSQL 18.7 allows it; ADR 0061 Decision 5.5).
   - PGO-05-4 done: codec, names, flows, `CONCURRENTLY` refusals, cost locks and ADR 0053 amendment; finalize asks nothing (no core change). The driver allowlist (PGO-05-6) is open, so the item stays unticked. Record: [DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md).
-- [ ] `diff` and `generate`: materialized view properties and indexes, written after the view and again after a recreate. Migration fixtures applied natively.
+- [x] `diff` and `generate`: materialized view properties and indexes, written after the view and again after a recreate. Migration fixtures applied natively.
+  - PGO-05-5 done: properties and indexes change in place (`ALTER MATERIALIZED VIEW`, `CREATE`/`DROP`/`ALTER INDEX`), a recreated view gets them again, the interim `UnsupportedViewOption` refusal is gone; seven fixtures run natively up and down. Record: [DEVELOPMENT.md](../../libs/postgresql/DEVELOPMENT.md).
 
 **Acceptance:** the coverage report shows `Materialized views` and the three `REFRESH` forms covered, and modelled except `OWNER TO` and `ALL IN TABLESPACE` (roles). A native test runs a migration that refreshes a view concurrently.
 **Depends on:** PGO-04

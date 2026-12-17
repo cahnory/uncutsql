@@ -10,16 +10,8 @@ import { Effect, Result } from "effect";
 import { document } from "@uncutsql/codec";
 import type { DatabaseSchema, DatabaseView, SchemaDiffError } from "@uncutsql/core";
 
-import {
-  canonicalDatabaseSchema,
-  dialect,
-  fromDatabaseSchema,
-  lowerMigration,
-  MigrationPlanError,
-  schema,
-} from "../src/index.ts";
+import { canonicalDatabaseSchema, dialect, fromDatabaseSchema, schema } from "../src/index.ts";
 import { trivia } from "../src/tokens.ts";
-import { upMigration } from "./workflow.ts";
 
 const documentCodec = document(schema, trivia);
 
@@ -444,28 +436,5 @@ test("canonicalDatabaseSchema keeps the properties and leaves the owner out", ()
     "postgresql:dependsOn",
   ]) {
     assert.notEqual(found[key], undefined, key);
-  }
-});
-
-test("generate refuses a materialized view with any of these keys until PGO-05-5", () => {
-  const empty = model("");
-  for (const sql of [
-    "ALTER MATERIALIZED VIEW v SET (fillfactor = 70);",
-    "ALTER MATERIALIZED VIEW v SET ACCESS METHOD heap2;",
-    "ALTER MATERIALIZED VIEW v SET TABLESPACE ts;",
-    "ALTER MATERIALIZED VIEW v CLUSTER ON vi;",
-    "ALTER MATERIALIZED VIEW v OWNER TO bob;",
-    "ALTER MATERIALIZED VIEW v ALTER y SET STATISTICS 5;",
-  ]) {
-    const after = model(sql);
-    for (const [before, next] of [
-      [empty, after],
-      [after, empty],
-    ] as const) {
-      const result = Effect.runSync(
-        Effect.result(lowerMigration(upMigration(before, next), before, next)),
-      );
-      assert.ok(Result.isFailure(result) && result.failure instanceof MigrationPlanError, sql);
-    }
   }
 });

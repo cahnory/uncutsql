@@ -213,6 +213,28 @@ const queries = {
     JOIN pg_namespace n ON n.oid = t.relnamespace
     WHERE con.contype IN ('p', 'u', 'x') AND ${userSchema("n.nspname")}
     ORDER BY 1, 2, 3`,
+  // The properties of a materialized view (ADR 0061 Decision 5.1): owner (null for the role that
+  // runs the statements), access method, storage parameters, tablespace and clustered index, as for
+  // a table. Its column properties are rows of `columns` and its indexes rows of `indexes`.
+  materializedViews: `
+    SELECT n.nspname AS schema, c.relname AS name,
+      CASE WHEN c.relowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
+        THEN NULL ELSE pg_get_userbyid(c.relowner) END AS owner,
+      (SELECT i.relname FROM pg_index x JOIN pg_class i ON i.oid = x.indexrelid
+        WHERE x.indrelid = c.oid AND x.indisclustered) AS "clusterOn",
+      am.amname AS "accessMethod",
+      ARRAY(SELECT o FROM unnest(coalesce(c.reloptions, '{}')) AS o ORDER BY o COLLATE "C")
+        AS parameters,
+      ts.spcname AS tablespace,
+      (SELECT array_agg(e.extname::text ORDER BY e.extname) FROM pg_depend d
+        JOIN pg_extension e ON e.oid = d.refobjid AND d.refclassid = 'pg_extension'::regclass
+        WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'x') AS "dependsOn"
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    LEFT JOIN pg_am am ON am.oid = c.relam
+    LEFT JOIN pg_tablespace ts ON ts.oid = c.reltablespace
+    WHERE c.relkind = 'm' AND ${userSchema("n.nspname")}
+    ORDER BY 1, 2`,
   // The partition key of each partitioned table (ADR 0056 Decision 5.7): strategy, the column of
   // each key element (null for an expression), the expressions as PostgreSQL deparses them, and the
   // collation and operator class of each element.
