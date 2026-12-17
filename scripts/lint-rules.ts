@@ -5,6 +5,9 @@
 //
 // Tests resolve the files they read from their own location, so scripts/test-impacted.ts can see
 // which tests a changed file concerns: a path relative to the working directory names no file.
+//
+// An `infer` binding never takes the name of a module-scope declaration or import: see
+// "infer-shadows-module" below.
 
 interface ExportSpecifier {
   exportKind: "type" | "value";
@@ -37,6 +40,17 @@ interface CallExpression extends Node {
 interface MemberExpression extends Node {
   object: Node & { name?: string };
   property: Node & { name?: string };
+}
+
+interface Declaration extends Node {
+  declaration?: Declaration | null;
+  declarations?: { id: Node & { name?: string } }[];
+  id?: (Node & { name?: string }) | null;
+  specifiers?: { local: { name: string } }[];
+}
+
+interface InferType extends Node {
+  typeParameter: { name: string | { name: string } };
 }
 
 interface RuleContext {
@@ -129,6 +143,20 @@ function hasCwd(node: CallExpression) {
   );
 }
 
+/** The names a module-scope statement declares or imports. */
+function declaredNames(statement: Declaration): string[] {
+  if (statement.type === "ImportDeclaration") {
+    return (statement.specifiers ?? []).map((specifier) => specifier.local.name);
+  }
+  if (statement.declaration) {
+    return declaredNames(statement.declaration);
+  }
+  if (statement.declarations) {
+    return statement.declarations.flatMap(({ id }) => (id.name ? [id.name] : []));
+  }
+  return statement.id?.name ? [statement.id.name] : [];
+}
+
 /** Effect members that turn a typed failure into a defect, i.e. a throw. */
 const defectMembers = new Set(["die", "dieMessage", "orDie", "orDieWith"]);
 
@@ -147,6 +175,36 @@ function effectMember(node: Node | undefined, names: Set<string>) {
 export default {
   meta: { name: "workspace" },
   rules: {
+    /**
+     * tsdown's declaration bundler renames a module-scope type whose name another file also
+     * declares (`Columns` -> `Columns$1`), and rewrites the references to an `infer Columns` of the
+     * same module along with it, but not the binding: the bundled type then reads the module-scope
+     * one, an error at best, a wrong type without a word at worst.
+     */
+    "infer-shadows-module": {
+      create(context: RuleContext) {
+        const names = new Set<string>();
+        return {
+          Program(node: Node & { body: Declaration[] }) {
+            for (const statement of node.body) {
+              for (const name of declaredNames(statement)) {
+                names.add(name);
+              }
+            }
+          },
+          TSInferType(node: InferType) {
+            const { name } = node.typeParameter;
+            const text = typeof name === "string" ? name : name.name;
+            if (names.has(text)) {
+              context.report({
+                message: `'infer ${text}' shares its name with a declaration or import of this module: the bundled .d.ts would read that one. Rename the binding.`,
+                node,
+              });
+            }
+          },
+        };
+      },
+    },
     /**
      * Failures travel in Effect's error channel as tagged errors. A justified exception (a third
      * party API that only understands throwing, an invariant on static arguments) disables this
