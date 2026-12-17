@@ -119,23 +119,16 @@ PostgreSQL. The budgets hold, or the pull request raises one with its measuremen
 A separate milestone so that its type cost is measured on its own.
 
 - [x] One function in the checker and one type decide whether a field copies a column (a plain path
-      to a column of the source's table, renamed or not). `Checker.copied` and `Copied`
-      (typing/read.ts); a key with a column copied by several fields is not kept.
+      to a column, renamed or not): `Checker.copied` and `Copied` (typing/read.ts).
 - [x] Keys: a non-grouped source keeps each key whose columns it copies; a grouped source's key is
-      the fields copying all its group keys. With a key: `Row | null` by key, the key's order by
-      default and as tie-breaker, `offset` and `after`.
+      the fields copying its group keys; a key gives `Row | null` by key, key order, `offset`, `after`.
 - [x] Relations: a `one` relation whose foreign key columns are copied, joined on the copying
-      fields; a `many` relation pointing at the table, when the key it references is kept. Other
-      relations give an unknown-relation message that names the missing column.
+      fields; a `many` relation when its referenced key is kept; others name the missing column.
 - [x] Compiler: joins and correlations on the copying fields' aliases. The checker and the types apply the same rule; [the copy rule](../../libs/query/DEVELOPMENT.md#types-and-checker-one-set-of-rules-two-places).
 - [x] Tests: the table of [ADR 0063 Decision 3](../adr/0063-query-derived-sources.md#decision-3--keys-and-relations-follow-the-columns-a-source-copies-unchanged)
-      (copied, renamed, expression, path through a relation, part of a composite key) as parity
-      and result-type cases; `author/name` and `article_tags/tag/name` from a derived row on both
-      databases; a type-cost case. The runtime runs on both databases also cover a grouped node
-      over a keyless source paged with `after` and `offset`, and `offset` over a grouped source.
+      as parity, result-type, runtime (both databases) and type-cost cases.
 
-Type cost of this milestone (instantiations): library 40,915 → 41,504, `derived` 15,550 → 22,507
-(budget 19,500 → 24,000), new `derivedRelations` 18,483; the other cases within 3.3%.
+Type cost (instantiations): library 40,915 → 41,504, `derived` 15,550 → 22,507, `derivedRelations` 18,483.
 
 **Acceptance:** `pnpm verify` passes; the pull request records the type cost of this milestone
 alone.
