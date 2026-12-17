@@ -63,3 +63,35 @@ Read a `ConstraintViolation` or a `Contention` from the error of a driver (`pg`,
 drivers that give the `SQLITE_*` code), or give `undefined`. The executors of the library fill
 `violation` and `contention` with them; an application that runs its own SQL beside can use them
 too.
+
+## Messages of derived sources and creates from rows
+
+A `GraphIssue`'s message for the sources of a node and for a create with `from`; the types show the
+same ones at the same locations. `<…>` stands for a name or a path of the definition.
+
+| Message                                                                                                                                | When                                                                                |
+| -------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `✗ a source needs a select: its fields are the columns read from it`                                                                   | A node used as a source has no `select`.                                            |
+| `✗ '<path>' gives a set: a field of a source is a value (take the relation as the source)`                                             | A field of a source is a path through a `many` relation, or a node.                 |
+| `✗ '<path>': '<head>' reads a source, it can only start a path in v1`                                                                  | A path goes through a source (`$posts/$recent`), or an alias that reaches one.      |
+| `✗ '<path>': unknown segment '<name>': the source does not copy '<a>' (valid: '<b>', ...)`                                             | A relation the source does not keep: it does not copy the columns it needs.         |
+| `✗ the source has no key: offset needs one to page in a stable order`                                                                  | `offset` over a source that keeps no key.                                           |
+| `✗ offset needs an orderBy that covers a key of the source ("<field>"): rows with equal sort keys would move between pages`            | `offset` over a keyed source, without an `orderBy` that covers its key.             |
+| `✗ after needs an orderBy that covers a key of the source ("<field>"): a row that ties with the cursor would be skipped or read twice` | `after` over a keyed source, without an `orderBy` that covers its key.              |
+| `✗ lock takes the rows of a table, not of a source`                                                                                    | `lock` on a node, or under one, whose rows are a source's.                          |
+| `✗ onMissing takes a node selected at the query's root, not a source`                                                                  | `onMissing` on a source.                                                            |
+| `✗ onMissing takes a node selected at the query's root, not the source of a create`                                                    | `onMissing` on the `from` of a create.                                              |
+| `✗ a create with from locks no row: lock the rows in a query first`                                                                    | `lock` on the `from` of a create.                                                   |
+| `✗ a create with from writes one row per row of its source: values is one object`                                                      | `values` of a create with `from` is a list.                                         |
+| `✗ a create with from writes no nested rows: each would need the key of each created row (write them in another mutation)`             | A value of a create with `from` is a row or a list: nested writes.                  |
+| `✗ a create with from takes one row to write under: an update whose where fixes a key, or a create of one row`                         | A create with `from` under a relation whose parent is not one row.                  |
+| `✗ '<column>' is filled from the parent row`                                                                                           | `values` of a create with `from` under a relation writes a foreign key it fills.    |
+| `✗ create takes from and values, not '<key>'`                                                                                          | A create with `from` has a key of its own, such as `limit`.                         |
+| `✗ '<column>' is NOT NULL without default`                                                                                             | `values` of a create with `from` leaves a `NOT NULL` column unwritten.              |
+| `✗ '<column>': got a single number \| null, '<column>' is NOT NULL: use { coalesce: [...] } or { required: [...] }`                    | A source field that may be NULL goes into a `NOT NULL` column.                      |
+| `✗ cannot write a string into '<column>' (number)`                                                                                     | A field of a source does not fit the written column's type.                         |
+| `✗ '<path>': '<table>' has no key: the select of a create or an update reads the columns of the written row only`                      | The `select` of a create from rows reads through a relation of a table with no key. |
+| `✗ '<path>': values reads other rows through the 'one' relations of the row only`                                                      | `values` under a create with `from` reads a relation that is not a `one` one.       |
+| `✗ onConflict of a create with from is set: "nothing": a row of the source may meet the same key twice`                                | `onConflict.set` of a create with `from` has columns.                               |
+| `✗ onConflict.where decides whether the existing row is updated: it needs a set, not "nothing"`                                        | `onConflict.where` beside `set: "nothing"`.                                         |
+| `✗ onConflict needs a source with a key: which of its duplicate rows is written would depend on the database`                          | `onConflict` of a create whose source keeps no key.                                 |

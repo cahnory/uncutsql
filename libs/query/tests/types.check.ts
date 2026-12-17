@@ -65,6 +65,145 @@ assertType<
 >();
 assertType<Equal<ParamsOf<typeof feed>, { minLikes: number }>>();
 
+const means = db.query({
+  byUser: {
+    from: {
+      from: "comments",
+      groupBy: ["user_id", "post_id"],
+      having: { gte: [{ count: "." }, { param: "minComments" }] },
+      select: { comments: { count: "." }, user: "user_id" },
+    },
+    groupBy: ["user"],
+    orderBy: [{ asc: "user" }],
+    select: { mean: { avg: "comments" }, user: "user" },
+  },
+});
+assertType<Equal<ResultOf<typeof means>, { byUser: { mean: number | null; user: number }[] }>>();
+assertType<Equal<ParamsOf<typeof means>, { minComments: number }>>();
+
+const correlated = db.query({
+  posts: {
+    from: "posts",
+    orderBy: [{ asc: "id" }],
+    select: {
+      latest: {
+        from: {
+          from: "/comments",
+          limit: { param: "take" },
+          orderBy: [{ desc: "id" }],
+          select: { author: "author/nickname", id: "id" },
+          where: { eq: ["post_id", "../id"] },
+        },
+        orderBy: [{ asc: "id" }],
+        select: { author: "author" },
+      },
+    },
+  },
+});
+assertType<
+  Equal<ResultOf<typeof correlated>, { posts: { latest: { author: string | null }[] }[] }>
+>();
+assertType<Equal<ParamsOf<typeof correlated>, { take: number }>>();
+
+const projected = db.query({
+  rows: {
+    from: {
+      from: {
+        after: [{ param: "cursor" }],
+        from: "comments",
+        orderBy: [{ asc: "id" }],
+        select: { id: "id", message: { concat: ["message", { param: "suffix" }] } },
+      },
+      orderBy: [{ asc: { add: ["id", { param: "shift" }] } }],
+      select: { body: "message", id: "id" },
+    },
+    orderBy: [{ asc: "id" }],
+    select: { body: "body" },
+  },
+});
+assertType<Equal<ResultOf<typeof projected>, { rows: { body: string }[] }>>();
+assertType<Equal<ParamsOf<typeof projected>, { cursor: number; shift: number; suffix: string }>>();
+
+const countSource = db.query({
+  n: {
+    count: {
+      from: {
+        from: "posts",
+        select: { id: "id" },
+        where: { gt: ["likes", { param: "minLikes" }] },
+      },
+    },
+  },
+});
+assertType<Equal<ResultOf<typeof countSource>, { n: number }>>();
+assertType<Equal<ParamsOf<typeof countSource>, { minLikes: number }>>();
+
+// What a derived row keeps (ADR 0063 Decision 3). A copied key: a where that fixes it reads one row.
+const copiedKey = db.query({
+  post: {
+    from: { from: "posts", select: { id: "id", likes: "likes", u: "user_id" } },
+    select: { likes: "likes", name: "author/first_name" },
+    where: { eq: ["id", { param: "id" }] },
+  },
+});
+assertType<Equal<ResultOf<typeof copiedKey>, { post: { likes: number; name: string } | null }>>();
+assertType<Equal<ParamsOf<typeof copiedKey>, { id: number }>>();
+// A renamed key pages, and keeps the 'many' relations that reference it.
+const renamedKey = db.query({
+  posts: {
+    from: { from: "posts", select: { postId: "id" } },
+    offset: { param: "skip" },
+    orderBy: [{ asc: "postId" }],
+    select: { comments: { count: "comments" }, postId: "postId" },
+  },
+});
+assertType<Equal<ResultOf<typeof renamedKey>, { posts: { comments: number; postId: number }[] }>>();
+assertType<Equal<ParamsOf<typeof renamedKey>, { skip: number }>>();
+// An expression or a path through a relation copies nothing: no key, so a where reads rows.
+const expressionKey = db.query({
+  posts: {
+    from: { from: "posts", select: { id: { add: ["id", 0] } } },
+    select: { id: "id" },
+    where: { eq: ["id", 1] },
+  },
+});
+assertType<Equal<ResultOf<typeof expressionKey>, { posts: { id: number }[] }>>();
+const throughRelation = db.query({
+  posts: {
+    from: { from: "posts", select: { id: "author/id" } },
+    select: { id: "id" },
+    where: { eq: ["id", 1] },
+  },
+});
+assertType<Equal<ResultOf<typeof throughRelation>, { posts: { id: number }[] }>>();
+// A column copied by several fields keeps no key (no row by key), but its 'one' relation stays.
+const copiedTwice = db.query({
+  posts: {
+    from: { from: "posts", select: { a: "user_id", b: "user_id", id: "id", n: "id" } },
+    select: { name: "author/first_name" },
+    where: { eq: ["id", 1] },
+  },
+});
+assertType<Equal<ResultOf<typeof copiedTwice>, { posts: { name: string }[] }>>();
+// A grouped node pages its groups by its groupBy, over a source without a key as over a table.
+const groupedSource = db.query({
+  byUser: {
+    after: [{ param: "lastUser" }],
+    from: { from: "posts", select: { likes: { add: ["likes", 0] }, user: "user_id" } },
+    groupBy: ["user"],
+    orderBy: [{ asc: "user" }],
+    select: { likes: { sum: "likes" }, user: "user" },
+  },
+});
+assertType<
+  Equal<ResultOf<typeof groupedSource>, { byUser: { likes: number | null; user: number }[] }>
+>();
+assertType<Equal<ParamsOf<typeof groupedSource>, { lastUser: number }>>();
+// @ts-expect-error a source without a key does not page
+db.query({ p: { from: { from: "posts", select: { id: { add: ["id", 0] } } }, offset: 1 } });
+// @ts-expect-error 'author' needs 'user_id', which the source does not copy
+db.query({ p: { from: { from: "posts", select: { id: "id" } }, select: { n: "author/id" } } });
+
 // Order, pages, and values read from the root.
 const page = db.query({
   hasPosts: { gt: [{ count: "posts" }, 0] },
@@ -92,6 +231,15 @@ assertType<
 assertType<Equal<ParamsOf<typeof page>, { pageSize: number; skip: number }>>();
 // @ts-expect-error an offset whose order does not cover a key
 db.query({ p: { from: "posts", offset: 1, orderBy: [{ desc: "likes" }], select: { id: "id" } } });
+// The params of an orderBy, on a node that reads a table.
+const shifted = db.query({
+  posts: {
+    from: "posts",
+    orderBy: [{ asc: { add: ["likes", { param: "shift" }] } }],
+    select: { id: "id" },
+  },
+});
+assertType<Equal<ParamsOf<typeof shifted>, { shift: number }>>();
 
 // A profile's representations: bigint integers, branded keys shared by their foreign keys.
 const profiled = database(bigintSchema);
@@ -125,6 +273,22 @@ assertType<
   >
 >();
 assertType<Equal<ParamsOf<typeof post>, { id: PostId }>>();
+const projectedPost = profiled.query({
+  posts: {
+    from: {
+      from: "posts",
+      offset: { param: "skip" },
+      orderBy: [{ asc: "id" }],
+      select: { author: "user_id", post: "id" },
+    },
+    select: { author: "author" },
+    where: { eq: ["post", { param: "post" }] },
+  },
+});
+// The source keeps the key of posts as `post`: a where that fixes it reads one row.
+assertType<Equal<ResultOf<typeof projectedPost>, { posts: { author: UserId } | null }>>();
+assertType<Equal<ParamsOf<typeof projectedPost>, { post: PostId; skip: number }>>();
+
 const bump = profiled.mutation({
   set: { likes: { param: "likes" } },
   update: "posts",
@@ -593,6 +757,79 @@ assertType<Equal<ResultOf<typeof usersOrFail>, { users: NonEmpty<{ id: number }>
 
 // A table without a key: the select reads the written row's columns, which RETURNING gives.
 const catalog = database(catalogSchema);
+// A derived row keeps a composite key only whole; its 'one' relations follow their own columns.
+const tagged = catalog.query({
+  link: {
+    from: { from: "article_tags", select: { a: "article_id", t: "tag_id" } },
+    select: { tag: "tag/name" },
+    where: { and: [{ eq: ["a", { param: "article" }] }, { eq: ["t", { param: "tag" }] }] },
+  },
+  links: {
+    from: { from: "article_tags", select: { t: "tag_id" } },
+    orderBy: [{ asc: "tag/name" }],
+    select: { tag: "tag/name" },
+    where: { eq: ["t", { param: "tag" }] },
+  },
+  titles: {
+    from: { from: "articles", select: { id: "id", title: "title" } },
+    orderBy: [{ asc: "id" }],
+    select: { firstTag: { min: "article_tags/tag/name" }, title: "title" },
+  },
+});
+assertType<
+  Equal<
+    ResultOf<typeof tagged>,
+    {
+      link: { tag: string } | null;
+      links: { tag: string }[];
+      titles: { firstTag: string | null; title: string }[];
+    }
+  >
+>();
+assertType<Equal<ParamsOf<typeof tagged>, { article: number; tag: number }>>();
+
+const linkTags = catalog.mutation({
+  set: {
+    article_tags: {
+      create: {
+        from: {
+          from: "/tags",
+          where: { and: [{ in: ["id", { param: "tagIds" }] }, { gte: ["../id", 1] }] },
+        },
+        values: { tag_id: "id" },
+      },
+      onConflict: { on: ["article_id", "tag_id"], set: "nothing" },
+    },
+  },
+  update: "articles",
+  where: { eq: ["id", { param: "article" }] },
+});
+assertType<Equal<ParamsOf<typeof linkTags>, { article: number; tagIds: readonly number[] }>>();
+assertType<
+  Equal<ResultOf<typeof linkTags>, { count: number; set: { article_tags: { create: number } } }>
+>();
+
+const createWithTags = catalog.mutation({
+  create: "articles",
+  select: { id: "id" },
+  values: {
+    account_id: 1,
+    article_tags: {
+      create: {
+        from: {
+          from: "/tags",
+          where: { and: [{ in: ["id", { param: "tagIds" }] }, { gte: ["../id", 1] }] },
+        },
+        values: { tag_id: "id" },
+      },
+      onConflict: { on: ["article_id", "tag_id"], set: "nothing" },
+    },
+    title: { value: "created" },
+  },
+});
+assertType<Equal<ParamsOf<typeof createWithTags>, { tagIds: readonly number[] }>>();
+assertType<Equal<ResultOf<typeof createWithTags>, { id: number }>>();
+
 // connect of a 'one' relation whose foreign key the row holds: by a key, created when missing.
 const byEmail = catalog.mutation({
   create: "articles",
@@ -635,6 +872,51 @@ catalog.mutation({
   },
   values: { amount: 1, name: { value: "a" } },
 });
+
+// A create with `from`: one row written for each row of the source. A count without select, a plain
+// array of the rows with one; the params of the source and of the values are typed by their column.
+const copied = catalog.mutation({
+  create: "readings",
+  from: { from: "articles", where: { eq: ["category_id", { param: "category" }] } },
+  values: { article_id: "id", note: { param: "note" } },
+});
+assertType<Equal<ResultOf<typeof copied>, number>>();
+assertType<Equal<ParamsOf<typeof copied>, { category: number; note: string }>>();
+const archived = catalog.mutation({
+  create: "documents",
+  from: "/articles",
+  onConflict: { on: ["id"], set: "nothing" },
+  values: { body: "title", id: { coalesce: ["category_id", { value: 0 }] }, version: "id" },
+});
+assertType<Equal<ResultOf<typeof archived>, number>>();
+assertType<Equal<ParamsOf<typeof archived>, Record<never, never>>>();
+const archivedKeyed = catalog.mutation({
+  create: "documents",
+  from: { from: "articles", select: { id: "id", title: "title" } },
+  onConflict: { on: ["id"], set: "nothing" },
+  values: { body: "title", id: "id", version: { value: 1 } },
+});
+assertType<Equal<ResultOf<typeof archivedKeyed>, number>>();
+assertType<Equal<ParamsOf<typeof archivedKeyed>, Record<never, never>>>();
+const copiedBack = catalog.mutation({
+  create: "articles",
+  from: {
+    from: "accounts",
+    select: { key: "id", label: "name" },
+    where: { in: ["id", { param: "ids" }] },
+  },
+  select: { author: "author/name", title: "title" },
+  values: { account_id: "key", title: { concat: ["label", { param: "suffix" }] } },
+});
+assertType<Equal<ResultOf<typeof copiedBack>, { author: string; title: string }[]>>();
+assertType<Equal<ParamsOf<typeof copiedBack>, { ids: readonly number[]; suffix: string }>>();
+const copiedOwn = catalog.mutation({
+  create: "readings",
+  from: "/articles",
+  select: { id: "article_id", note: "note" },
+  values: { article_id: "id", note: "title" },
+});
+assertType<Equal<ResultOf<typeof copiedOwn>, { id: number; note: string }[]>>();
 
 // Rows created through `one` relations: first the rows the row refers to, then those that refer to it.
 const publishArticle = catalog.mutation({

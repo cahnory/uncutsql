@@ -5,6 +5,7 @@ import { comparisons, isNonZero, textTests } from "./ast.ts";
 import type {
   arithmetics,
   Bound,
+  CreateRow,
   Expr,
   Lock,
   NodeExpr,
@@ -12,7 +13,7 @@ import type {
   Query,
   ScalarFn,
 } from "./ast.ts";
-import { isCut } from "./check.ts";
+import { FROM_ID, isCut } from "./check.ts";
 import type { Checker, Hop, ParamType, Resolution, Result, Scope, ValueType } from "./check.ts";
 import type { SqlDialect } from "./schema.ts";
 
@@ -122,7 +123,11 @@ interface Source {
   readonly env: Env;
   readonly items: readonly string[];
   /** The rows the walk went through, in order (a node's own rows have none). */
-  readonly rows?: readonly { readonly alias: string; readonly table: string | null }[];
+  readonly rows?: readonly {
+    readonly alias: string;
+    readonly columns: Scope["columns"];
+    readonly key: readonly string[] | undefined;
+  }[];
 }
 
 /** One compiled sort key. */
@@ -195,8 +200,23 @@ export class Compiler {
     return this.textOf(expr, scope) === "text";
   }
 
-  private isTextColumn(table: string | null, column: string): boolean {
-    return this.checker.schema.tables[table ?? ""]?.columns[column]?.type === "text";
+  /** The columns of a table, and its first key. */
+  private tableKey(name: string): {
+    columns: Scope["columns"];
+    key: readonly string[] | undefined;
+  } {
+    const table = this.checker.schema.tables[name];
+    return { columns: table?.columns ?? {}, key: table?.keys[0] };
+  }
+
+  /** A column of a table, or of a derived row, that holds text. */
+  private isTextColumn(columns: Scope["columns"], name: string): boolean {
+    const column = columns[name];
+    return column === undefined
+      ? false
+      : "scalar" in column
+        ? column.scalar === "string" && (column.column === undefined || column.column === "text")
+        : column.type === "text";
   }
 
   /** `sql`, compiled first in this compiler, as a fragment to start later statements with. */
@@ -303,7 +323,11 @@ export class Compiler {
     let scopeEnv = env;
     const items: string[] = [];
     const conds: string[] = [];
-    const rows: { readonly alias: string; readonly table: string | null }[] = [];
+    const rows: {
+      readonly alias: string;
+      readonly columns: Scope["columns"];
+      readonly key: readonly string[] | undefined;
+    }[] = [];
     for (const hop of resolution.hops) {
       const next = this.hop(hop, current, items, conds, scopeEnv);
       current = next.row;
@@ -311,7 +335,9 @@ export class Compiler {
       if ("alias" in next.row && hop.kind !== "new") {
         rows.push({
           alias: next.row.alias,
-          table: hop.kind === "node" ? hop.inner.table : hop.table,
+          ...(hop.kind === "node"
+            ? { columns: hop.inner.columns, key: hop.inner.keys[0] }
+            : this.tableKey(hop.table)),
         });
       }
     }
@@ -359,7 +385,11 @@ export class Compiler {
         // A limit or an offset applies to the node's own rows: they become a derived table.
         const alias = this.fresh();
         items.push(
-          `(SELECT ${rows.alias}.* FROM ${rows.items.join(", ")}${where(rows.conds)}${orderBy(rows.order())}${this.bounds(hop.node)}) AS ${alias}`,
+          derivedTable(
+            `${rows.alias}.*`,
+            `${from(rows.items)}${where(rows.conds)}${orderBy(rows.order())}${this.bounds(hop.node)}`,
+            alias,
+          ),
         );
         return { env: new Map(env).set(hop.inner.id, { alias }), row: { alias } };
       }
@@ -376,8 +406,10 @@ export class Compiler {
 
   /** The rows of a node: its `from` walked from the scope it is written in, and its `where`. */
   nodeRows(node: NodeExpr, scope: Scope, id: string, env: Env): NodeRows {
-    const resolution = this.checker.resolve(node.from, scope, []);
-    const source = this.walk(resolution, env);
+    const source =
+      typeof node.from === "string"
+        ? this.walk(this.checker.resolve(node.from, scope, []), env)
+        : this.derivedSource(node.from, scope, `${id}/~source`, env);
     const inner = this.checker.nodeScope(node, scope, id, []);
     const innerEnv =
       source.alias === undefined
@@ -401,8 +433,8 @@ export class Compiler {
       const sorted = new Set(
         written.flatMap((item) => (item.expr.kind === "ref" ? [item.expr.path] : [])),
       );
-      const table = inner.scope.table;
-      const key = this.checker.schema.tables[table ?? ""]?.keys[0] ?? [];
+      const { columns } = inner.scope;
+      const key = inner.scope.keys[0] ?? [];
       return [
         ...written.map((item): Key => ({
           direction: item.direction === "asc" ? "ASC" : "DESC",
@@ -417,11 +449,41 @@ export class Compiler {
               .filter((name) => !sorted.has(name))
               .map((name): Key => ({
                 direction: "ASC",
-                sql: this.ordered(`${source.alias}.${quote(name)}`, this.isTextColumn(table, name)),
+                sql: this.ordered(
+                  `${source.alias}.${quote(name)}`,
+                  this.isTextColumn(columns, name),
+                ),
               }))),
       ];
     };
     return { alias: source.alias, conds, env: innerEnv, items: source.items, order };
+  }
+
+  /** A source projects SQL values using its field aliases. The reader embeds them when decoded. */
+  private derivedSource(node: NodeExpr, scope: Scope, id: string, env: Env): Source {
+    const projection = (inner: Scope, innerEnv: Env) =>
+      Object.entries(node.select ?? {})
+        .map(([name, field]) => `${this.expr(field, inner, innerEnv)} AS ${quote(name)}`)
+        .join(", ") || "1";
+    let columns: string;
+    let clauses: string;
+    if (node.groupBy === undefined) {
+      const rows = this.nodeRows(node, scope, id, env);
+      const inner = this.checker.nodeScope(node, scope, id, []);
+      columns = inner.kind === "rows" ? projection(inner.scope, rows.env) : "1";
+      clauses = `${from(rows.items)}${where(rows.conds)}${orderBy(rows.order())}`;
+    } else {
+      const grouped = this.groupedRows(node, node.groupBy, scope, id, env, projection);
+      columns = grouped.columns;
+      clauses = `${grouped.clauses}${orderBy(grouped.order)}`;
+    }
+    const alias = this.fresh();
+    return {
+      alias,
+      conds: [],
+      env,
+      items: [derivedTable(columns, clauses + this.bounds(node), alias)],
+    };
   }
 
   /**
@@ -500,6 +562,53 @@ export class Compiler {
     return ` LIMIT ${limit ?? all} OFFSET ${this.bound(node.offset)}`;
   }
 
+  /**
+   * `INSERT INTO t (columns) SELECT values FROM source` of a create with `from`: one statement for
+   * all the rows. With a conflict, SQLite cannot parse `ON CONFLICT` after a bare `FROM` (it reads
+   * it as a join's `ON`): a `WHERE` or an `ORDER BY` comes first. The rows then come in a total
+   * order (a select-less node's `orderBy` then its key; a source with a `select`, the key it keeps),
+   * so that the first of the rows with a key is the one written.
+   */
+  insertSelect(
+    table: string,
+    source: string | NodeExpr,
+    row: CreateRow,
+    conflict: boolean,
+    /** Under the row of a relation: that row (`..`) and the values its relation fills. */
+    under?: {
+      readonly env: Env;
+      readonly filled: readonly (readonly [string, unknown])[];
+      readonly scope: Scope;
+    },
+  ): string {
+    const { node } = this.checker.fromNode(source);
+    const root = under?.scope ?? this.checker.mutationRoot();
+    const env: Env = under?.env ?? new Map();
+    const names = [...(under?.filled ?? []).map(([name]) => name), ...Object.keys(row.columns)];
+    const given = (under?.filled ?? []).map(([, value]) => this.slot({ kind: "value", value }));
+    const project = (inner: Scope, innerEnv: Env) =>
+      [
+        ...given,
+        ...Object.values(row.columns).map((expr) =>
+          this.expr(expr, { ...inner, write: "values" }, innerEnv),
+        ),
+      ].join(", ");
+    const ordered = conflict || node.orderBy !== undefined || isCut(node);
+    let columns: string;
+    let clauses: string;
+    if (node.groupBy === undefined) {
+      const rows = this.nodeRows(node, root, FROM_ID, env);
+      const inner = this.checker.nodeScope(node, root, FROM_ID, []);
+      columns = inner.kind === "rows" ? project(inner.scope, rows.env) : "1";
+      clauses = `${from(rows.items)}${rows.conds.length === 0 && conflict ? " WHERE TRUE" : where(rows.conds)}${ordered ? orderBy(rows.order()) : ""}`;
+    } else {
+      const grouped = this.groupedRows(node, node.groupBy, root, FROM_ID, env, project);
+      columns = grouped.columns;
+      clauses = `${grouped.clauses}${ordered ? orderBy(grouped.order) : ""}`;
+    }
+    return `INSERT INTO ${this.table(table)} (${names.map(quote).join(", ")}) SELECT ${columns}${clauses}${this.bounds(node)}`;
+  }
+
   /** A path that gives one value. */
   private path(path: string, scope: Scope, env: Env): string {
     const resolution = this.checker.resolve(path, scope, []);
@@ -513,7 +622,9 @@ export class Compiler {
         return this.column(env.get(resolution.anchor.id), end.name);
       }
       if (end.kind === "field") {
-        return this.expr(end.expr, end.scope, env);
+        return "name" in end
+          ? this.column(env.get(resolution.anchor.id), end.name)
+          : this.expr(end.expr, end.scope, env);
       }
       return "NULL";
     }
@@ -532,8 +643,11 @@ export class Compiler {
     const source = this.walk(resolution, env);
     const { end } = resolution;
     const value =
-      end.kind === "column"
-        ? `${source.alias}.${quote(end.name)}`
+      "name" in end
+        ? this.column(
+            source.alias === undefined ? env.get(resolution.anchor.id) : { alias: source.alias },
+            end.name,
+          )
         : end.kind === "field"
           ? this.expr(end.expr, end.scope, source.env)
           : undefined;
@@ -766,16 +880,12 @@ export class Compiler {
     const walked = this.walked(this.checker.resolve(path, scope, []), env);
     const { source } = walked;
     const value = walked.value ?? "NULL";
-    const keyed = (source.rows ?? []).map(({ alias, table }) => ({
-      alias,
-      key: this.checker.schema.tables[table ?? ""]?.keys[0],
-      table,
-    }));
+    const keyed = source.rows ?? [];
     const keys: readonly Key[] = [
-      ...keyed.flatMap(({ alias, key, table }) =>
+      ...keyed.flatMap(({ alias, columns, key }) =>
         (key ?? []).map((name): Key => ({
           direction: "ASC",
-          sql: this.ordered(`${alias}.${quote(name)}`, this.isTextColumn(table, name)),
+          sql: this.ordered(`${alias}.${quote(name)}`, this.isTextColumn(columns, name)),
         })),
       ),
       ...(keyed.every(({ key }) => key !== undefined) && keyed.length > 0
@@ -831,7 +941,11 @@ export class Compiler {
     const columns = keys.map((key, index) => `, ${key.sql} AS k${index + 1}`).join("");
     const cut = isCut(node) ? `${orderBy(named)}${this.bounds(node)}` : "";
     const lock = this.lock(node, rows.alias, inner.scope.table);
-    const rowsSql = `(SELECT ${object} AS o${columns}${from(rows.items)}${where(rows.conds)}${cut}${lock}) AS ${alias}`;
+    const rowsSql = derivedTable(
+      `${object} AS o${columns}`,
+      `${from(rows.items)}${where(rows.conds)}${cut}${lock}`,
+      alias,
+    );
     const aggregateOrder = orderBy(named.map((key) => ({ ...key, sql: `${alias}.${key.sql}` })));
     return this.dialect === "sqlite"
       ? `(SELECT json_group_array(json(${alias}.o)${aggregateOrder}) FROM ${rowsSql})`
@@ -850,9 +964,36 @@ export class Compiler {
     id: string,
     env: Env,
   ): string {
+    const { clauses, columns, order } = this.groupedRows(
+      node,
+      groupBy,
+      scope,
+      id,
+      env,
+      (inner, innerEnv) => this.object(node.select, inner, innerEnv),
+    );
+    const named = order.map((key, index) => ({ ...key, sql: `s${index + 1}` }));
+    const sorts = order.map((key, index) => `, ${key.sql} AS s${index + 1}`).join("");
+    const cut = isCut(node) ? `${orderBy(named)}${this.bounds(node)}` : "";
+    const outer = this.fresh();
+    const groupsSql = derivedTable(`${columns} AS o${sorts}`, clauses + cut, outer);
+    const aggregateOrder = orderBy(named.map((key) => ({ ...key, sql: `${outer}.${key.sql}` })));
+    return this.dialect === "sqlite"
+      ? `(SELECT json_group_array(json(${outer}.o)${aggregateOrder}) FROM ${groupsSql})`
+      : `(SELECT COALESCE(json_agg(${outer}.o${aggregateOrder}), '[]'::json) FROM ${groupsSql})`;
+  }
+
+  private groupedRows(
+    node: NodeExpr,
+    groupBy: readonly Expr[],
+    scope: Scope,
+    id: string,
+    env: Env,
+    project: (inner: Scope, innerEnv: Env) => string,
+  ): { readonly clauses: string; readonly columns: string; readonly order: readonly Key[] } {
     const inner = this.checker.nodeScope(node, scope, id, []);
     if (inner.kind !== "rows" || inner.scope.group === undefined) {
-      return "NULL";
+      return { clauses: "", columns: "NULL", order: [] };
     }
     const each = inner.scope.group.rows;
     const rows = this.nodeRows(
@@ -871,7 +1012,7 @@ export class Compiler {
     this.groups.set(id, group);
     const keys = groupBy.map((key) => this.expr(key, each, rows.env));
     const groupEnv = new Map(env).set(id, { alias });
-    const object = this.object(node.select, inner.scope, groupEnv);
+    const projection = project(inner.scope, groupEnv);
     const kept = [
       ...(node.having === undefined ? [] : [this.expr(node.having, inner.scope, groupEnv)]),
       ...(node.after === undefined ? [] : [this.after(node, node.after, inner.scope, groupEnv)]),
@@ -906,18 +1047,10 @@ export class Compiler {
       ...keys.map((sql, index) => `${sql} AS k${index + 1}`),
       ...group.args.map((sql, index) => `${sql} AS a${index + 1}`),
     ];
-    const derived = `(SELECT ${columns.join(", ")}${from(rows.items)}${where(rows.conds)}) AS ${alias}`;
+    const derived = derivedTable(columns.join(", "), from(rows.items) + where(rows.conds), alias);
     const grouping = ` GROUP BY ${keys.map((_, index) => `${alias}.k${index + 1}`).join(", ")}`;
     const having = kept.length === 0 ? "" : ` HAVING ${kept.join(" AND ")}`;
-    const named = order.map((key, index) => ({ ...key, sql: `s${index + 1}` }));
-    const sorts = order.map((key, index) => `, ${key.sql} AS s${index + 1}`).join("");
-    const cut = isCut(node) ? `${orderBy(named)}${this.bounds(node)}` : "";
-    const outer = this.fresh();
-    const groupsSql = `(SELECT ${object} AS o${sorts} FROM ${derived}${grouping}${having}${cut}) AS ${outer}`;
-    const aggregateOrder = orderBy(named.map((key) => ({ ...key, sql: `${outer}.${key.sql}` })));
-    return this.dialect === "sqlite"
-      ? `(SELECT json_group_array(json(${outer}.o)${aggregateOrder}) FROM ${groupsSql})`
-      : `(SELECT COALESCE(json_agg(${outer}.o${aggregateOrder}), '[]'::json) FROM ${groupsSql})`;
+    return { clauses: ` FROM ${derived}${grouping}${having}`, columns: projection, order };
   }
 
   /**
@@ -978,6 +1111,8 @@ const orderBy = (keys: readonly Key[]) =>
 const from = (items: readonly string[]) => (items.length === 0 ? "" : ` FROM ${items.join(", ")}`);
 const where = (conds: readonly string[]) =>
   conds.length === 0 ? "" : ` WHERE ${conds.join(" AND ")}`;
+const derivedTable = (columns: string, clauses: string, alias: string) =>
+  `(SELECT ${columns}${clauses}) AS ${alias}`;
 
 /** The decoding shape of a selection, from the checker's types. */
 export const shapeOf = (

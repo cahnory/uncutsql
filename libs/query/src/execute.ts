@@ -1096,9 +1096,24 @@ const missingOf = (checked: CheckedQuery, result: unknown): GraphMissingError | 
       continue;
     }
     const checker = new Checker(checked.schema);
-    const rows = checker.nodeScope(expr, checker.queryScope(checked.query), alias, []);
-    const table = (rows.kind === "rows" ? rows.scope.table : null) ?? expr.from;
-    return missingError(table, alias);
+    let scope = checker.queryScope(checked.query);
+    let from = expr.from;
+    for (;;) {
+      while (typeof from !== "string") {
+        from = from.from;
+      }
+      const { hops, result } = checker.resolve(from, scope, []);
+      if (result.kind === "rows" && result.scope.table !== null) {
+        return missingError(result.scope.table, alias);
+      }
+      // The path can start at a selected node that itself reads an inline source.
+      const last = hops.at(-1);
+      if (last?.kind !== "node") {
+        return missingError(from, alias);
+      }
+      scope = last.scope;
+      from = last.node.from;
+    }
   }
   return undefined;
 };
@@ -1228,7 +1243,12 @@ export const runMutation = (
       if (!direct) {
         rows.push(...(yield* readBack(execution, selected!, mutation, key, written.returned)));
       }
-      if ((mutation.kind === "create" && !Array.isArray(mutation.values)) || single) {
+      if (
+        (mutation.kind === "create" &&
+          mutation.from === undefined &&
+          !Array.isArray(mutation.values)) ||
+        single
+      ) {
         return rows[0] ?? null;
       }
       return rows.filter((row) => row !== null);
@@ -1255,10 +1275,34 @@ const write = (
   mutation: Mutation,
 ): Effect.Effect<Written, GraphDecodeError | GraphExecutionError | GraphMissingError> =>
   Effect.gen(function* () {
-    const { checked } = execution;
+    const { checked, executor } = execution;
     const checker = new Checker(checked.schema);
     switch (mutation.kind) {
       case "create": {
+        if (mutation.from !== undefined) {
+          // One `INSERT ... SELECT` writes a row for each row of the source.
+          const c = new Compiler(checker, executor.dialect, checked.params, checked.targets);
+          const conflict = mutation.onConflict;
+          const insert = c.insertSelect(
+            mutation.table,
+            mutation.from,
+            mutation.values as CreateRow,
+            conflict !== undefined,
+          );
+          const onConflict =
+            conflict === undefined ? "" : conflictSql(c, checker, mutation.table, conflict);
+          const returning = returningOf(
+            checker,
+            mutation,
+            plan.direct,
+            targetOf(checked, mutation),
+          );
+          const returned = yield* runStatement(
+            execution,
+            c.finish(`${insert}${onConflict}${returning(c, false)}`),
+          );
+          return { count: returned.length, returned, rows: [] };
+        }
         const rows = Array.isArray(mutation.values)
           ? mutation.values
           : [mutation.values as CreateRow];
@@ -1456,14 +1500,14 @@ const newPlan = (checked: CheckedMutation, dialect: SqlDialect): MutationPlan =>
   const mutation = checked.mutation!;
   const checker = new Checker(checked.schema);
   const compiler = () => new Compiler(checker, dialect, checked.params, checked.targets);
+  const table = checked.schema.tables[mutation.table]!;
   const single =
     mutation.kind !== "create" &&
     mutation.where !== undefined &&
-    checker.fixesKey(mutation.where, mutation.table);
+    checker.fixesKey(mutation.where, table.keys);
   const keyed = keyedRows(checked, mutation);
   // The columns it writes in its own statement: those that read through relations beside writes
   // through relations are written last (see writeLast).
-  const table = checked.schema.tables[mutation.table]!;
   const through = mutation.kind === "update" ? throughOf(mutation.children, table) : {};
   const now =
     mutation.kind === "update"
@@ -2358,6 +2402,28 @@ const writeRelations = (
           const childFilled = relation.on.map(
             ([local, remote]) => [remote, row[local] ?? null] as const,
           );
+          if (created.from !== undefined) {
+            // One `INSERT ... SELECT` for the rows of the source, under the key of this row.
+            const { checked, executor } = execution;
+            const c = new Compiler(checker, executor.dialect, checked.params, checked.targets);
+            const insert = c.insertSelect(
+              relation.table,
+              created.from,
+              created.rows[0]!,
+              created.onConflict !== undefined,
+              { env: childEnv, filled: childFilled, scope: checker.fromParent(scope) },
+            );
+            const onConflict =
+              created.onConflict === undefined
+                ? ""
+                : conflictSql(c, checker, relation.table, created.onConflict);
+            const written = yield* runStatement(
+              execution,
+              c.finish(`${insert}${onConflict} RETURNING 1 AS one`),
+            );
+            bump(operations, "create", written.length);
+            continue;
+          }
           for (const child of created.rows) {
             const inserted = yield* createRow(
               execution,

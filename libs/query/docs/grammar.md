@@ -55,23 +55,45 @@ Each field is a [node](#nodes), or a single value of the root (an aggregate of a
 
 A node reads rows: from a table at the root, through a relation inside a row.
 
-| Key         | Takes                                                | Meaning                                                                                                                                             |
-| ----------- | ---------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `from`      | a table at the root, a path to rows inside a row     | Where the rows come from: `"users"` at the root, `"posts"` or `"author"` under a row, `"/posts"` for a table under a row.                           |
-| `select`    | `{ [field]: value }`                                 | The fields of each row: paths, nodes, aggregates, expressions.                                                                                      |
-| `where`     | a boolean value                                      | The rows kept: only those it is `true` for. A `where` that fixes a key (`eq` on each of its columns) gives one row or `null`.                       |
-| `orderBy`   | `[{ asc: value } \| { desc: value }, ...]`           | The order of the rows: columns, `$alias`, expressions, never json. NULL sorts last. The key breaks ties; without `orderBy`, rows come in key order. |
-| `limit`     | a non-negative integer, or a param                   | At most this many rows.                                                                                                                             |
-| `offset`    | a non-negative integer, or a param                   | Skips this many rows. Needs an `orderBy` that covers a key.                                                                                         |
-| `after`     | `[value, ...]`, one per `orderBy` item               | The sort keys of the last row read: the rows after it (a page by cursor). Needs an `orderBy` that covers a key; replaces `offset`.                  |
-| `groupBy`   | `[path, ...]`, at least one                          | Groups the rows by these paths: the node's rows are its groups. See [groups](reads.md#groups).                                                      |
-| `having`    | a boolean value                                      | The groups kept, over the `groupBy`'s values and the group's aggregates.                                                                            |
-| `onMissing` | `"fail"`                                             | On a node of the query's root: no row fails the run (`GraphMissingError`), and the result is never `null` or empty.                                 |
-| `lock`      | `"update"`, `"noKeyUpdate"`, `"share"`, `"keyShare"` | Locks the node's rows until the transaction ends. Only on a node read as a field, in a transaction. See [locks](locks.md).                          |
-| `onLocked`  | `"wait"` (default), `"skip"`, `"fail"`               | What to do with a row another transaction has locked. Needs a `lock`.                                                                               |
+| Key         | Takes                                                       | Meaning                                                                                                                                             |
+| ----------- | ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `from`      | a table at the root, a path to rows inside a row, or a node | Where the rows come from: `"users"` at the root, `"posts"` or `"author"` under a row, `"/posts"` for a table under a row, a [source](#sources).     |
+| `select`    | `{ [field]: value }`                                        | The fields of each row: paths, nodes, aggregates, expressions.                                                                                      |
+| `where`     | a boolean value                                             | The rows kept: only those it is `true` for. A `where` that fixes a key (`eq` on each of its columns) gives one row or `null`.                       |
+| `orderBy`   | `[{ asc: value } \| { desc: value }, ...]`                  | The order of the rows: columns, `$alias`, expressions, never json. NULL sorts last. The key breaks ties; without `orderBy`, rows come in key order. |
+| `limit`     | a non-negative integer, or a param                          | At most this many rows.                                                                                                                             |
+| `offset`    | a non-negative integer, or a param                          | Skips this many rows. Needs an `orderBy` that covers a key.                                                                                         |
+| `after`     | `[value, ...]`, one per `orderBy` item                      | The sort keys of the last row read: the rows after it (a page by cursor). Needs an `orderBy` that covers a key; replaces `offset`.                  |
+| `groupBy`   | `[path, ...]`, at least one                                 | Groups the rows by these paths: the node's rows are its groups. See [groups](reads.md#groups).                                                      |
+| `having`    | a boolean value                                             | The groups kept, over the `groupBy`'s values and the group's aggregates.                                                                            |
+| `onMissing` | `"fail"`                                                    | On a node of the query's root: no row fails the run (`GraphMissingError`), and the result is never `null` or empty.                                 |
+| `lock`      | `"update"`, `"noKeyUpdate"`, `"share"`, `"keyShare"`        | Locks the node's rows until the transaction ends. Only on a node read as a field, in a transaction. See [locks](locks.md).                          |
+| `onLocked`  | `"wait"` (default), `"skip"`, `"fail"`                      | What to do with a row another transaction has locked. Needs a `lock`.                                                                               |
 
 A node through a `one` relation gives one row or `null`; through a `many` relation or from a
 table, a list.
+
+### Sources
+
+`from` takes a path or a node, a **source**: the node's rows are the source's rows, with its own
+`where`, `groupBy`, `orderBy` and `limit` applied first (see [derived sources](reads.md#derived-sources)).
+A source needs a `select`; its fields are the columns of the rows read from it, and they are
+values: a column, an expression, an aggregate, never a set (a path through a `many` relation, a
+node). Inside a source, `..` reads the row around the node that takes it.
+
+A derived row keeps the keys and relations of its table that it copies. A field **copies a column**
+when it is a plain path to a column of the source's table, renamed or not (`id: "id"`,
+`postId: "id"`); an expression, an aggregate or a path through a relation copies nothing.
+
+| Of the source     | Kept when                                                                                                       |
+| ----------------- | --------------------------------------------------------------------------------------------------------------- |
+| a key             | all its columns are copied, each by one field. A grouped source's key is the fields copying all its group keys. |
+| a `one` relation  | all its foreign-key columns are copied.                                                                         |
+| a `many` relation | it points at the table, and the key it references is kept.                                                      |
+
+Any other relation is unknown on a derived row. Without a key, a node reads like a table without
+one. A path may start at a source (`"$recent/id"`) but not go through one (`"$posts/$recent"`), and
+`lock` and `onMissing` do not apply to a source.
 
 ## Operators
 
@@ -117,12 +139,16 @@ db.mutation({
 });
 ```
 
-| Key          | Takes                       | Meaning                                                                                          |
-| ------------ | --------------------------- | ------------------------------------------------------------------------------------------------ |
-| `create`     | a table                     | The table the rows are created in.                                                               |
-| `values`     | a row, or a list of rows    | The row's columns and relations (see [Rows](#rows-values-and-set)). A list creates several rows. |
-| `onConflict` | [`onConflict`](#onconflict) | What to do with a row whose key is taken: an upsert.                                             |
-| `select`     | `{ [field]: value }`        | The fields read back from the rows written. Without it, the mutation gives counts.               |
+| Key          | Takes                       | Meaning                                                                                                                                                                       |
+| ------------ | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `create`     | a table                     | The table the rows are created in.                                                                                                                                            |
+| `from`       | a path or a node            | Create from rows: one row for each row of this [source](#sources) (`INSERT ... SELECT`).                                                                                      |
+| `values`     | a row, or a list of rows    | The row's columns and relations (see [Rows](#rows-values-and-set)). A list creates several rows. With `from`: one row, whose values read the source's fields, no nested rows. |
+| `onConflict` | [`onConflict`](#onconflict) | What to do with a row whose key is taken: an upsert. With `from`: `set: "nothing"` only, and a source with a key.                                                             |
+| `select`     | `{ [field]: value }`        | The fields read back from the rows written. Without it, the mutation gives counts.                                                                                            |
+
+A create with `from` takes no `onMissing` and no `lock`. It may also sit under a `many` relation
+of one parent row (`create: { from, values }`). See [writes](writes.md#create-from-rows).
 
 ### Update
 

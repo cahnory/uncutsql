@@ -24,6 +24,12 @@ SQLite and PostgreSQL.
   value given at run time is `{ param: "name" }`.
 - **An object holds one operator key**, except a node
   (`{ from, select, where, orderBy, after, limit, offset, lock, onLocked }`).
+- A node's `from` takes a path or an inline node (ADR 0063), at any depth: an aggregate of
+  aggregates, a correlated source, a source of a source, a create's `from`. The source's `select`
+  supplies its columns, which are values (a field that gives a set is refused). Inside the source,
+  `..` reads the row around the node that takes the source. A derived row keeps the keys and
+  relations its fields copy (see Types and checker: the copy rule); a source is never a
+  non-head segment of a path, and takes no `lock` or `onMissing`.
 - A query is an object of fields read from the root: nodes, or single values
   (`nbPosts: { count: "posts" }`).
 - A field may be a set of values: a path across a `many` relation (`"comments/id"`) is an array,
@@ -261,6 +267,7 @@ The name follows `onConflict` and `onLocked`: it says what happens when no row m
 needed. A value rather than a boolean: `connect` may take `{ create }` later (connectOrCreate).
 Refused on a nested node, where one missing row would fail every other row of the result. The
 error holds the table and the node's path, never the values searched for (they end up in logs).
+A root node whose `from` is a source (ADR 0063) takes `onMissing` like one that reads a table. Its `GraphMissingError` names in `table` the table its innermost source reads (through sources of sources, the one whose `from` is a path), by its name in the schema, and its message keeps the form `no row of '<table>' for '<path>' (onMissing: "fail")`. `table` stays the name of a schema table, so the error's public type does not change (an optional or nullable `table` would change the API of `@uncutsql/query`), and refusing `onMissing` there would refuse a root node that ADR 0063 Decision 1 accepts. `onMissing` written on the source itself stays refused (`onMissing takes a node selected at the query's root, not a source`).
 
 ## Profiles
 
@@ -299,6 +306,67 @@ same messages from the types (the checker also lists the valid next segments).
 
 Decisions that keep the types fast and correct:
 
+- **Scopes carry their own columns, keys and relations.** A table scope uses the schema.
+  A derived row uses its source (below). Type instantiations before → after were
+  library 38,099 → 40,309, aliases 45,046 → 46,051, create 4,051 → 4,147, feed 11,329 → 11,951,
+  grouped 6,458 → 6,851, nested 45,612 → 51,864 and update 5,409 → 5,426.
+- The runtime derived-source change raised library instantiations from 40,309 to 40,501.
+  Case costs stayed at aliases 46,051, create 4,147, feed 11,951, grouped 6,851, nested 51,864
+  and update 5,426.
+- **A derived row's scope comes from its source** (`DerivedRows`): its columns are the source's
+  select fields, typed in the source's own scope (`..` reads the row around the node) and kept
+  as `Value`s with their scalars and TypeScript types; its keys and relations are empty and its
+  table is `null`. A field that gives a set is not a `Value` column and is refused. The params
+  walk queues a source as one more node (`SourceWork`), so a source of a source adds a step,
+  not a nested instantiation. The `derived` case (Decision 1's aggregate of aggregates and a
+  correlated source) costs 15,550 instantiations. With derived sources typed: library 40,667,
+  aliases 43,196, create 4,166, feed 12,390, grouped 7,027, nested 52,568, update 5,470.
+- **A create with `from` in the types.** `ValidateRow` takes the source's row as a `Source` scope:
+  the values are checked against the written table's columns but read in that scope
+  (`FromScope`: the source node resolved at the root with `write: "values"`), its nested rows give
+  one message. `from` is checked by `ValidateNode` on the bare node the checker builds
+  (`FromNode`); the params walk queues it as a node, and the values are read in `FromScope`
+  (`CollectFrom`). No new walk. Instantiations before → after: library 41,513 → 41,922, create
+  4,166 → 4,195, update 5,470 → 5,483, the other cases unchanged (±1); `createFrom` costs 8,053.
+  Every nested value under `from` (a column given a list or a row, a relation given rows or a
+  write) gives the one `NestedFrom` message, as in the checker. `ValidateFrom` replaces the messages
+  of `onMissing` and `lock` on a node `from`, which the checker validates without those keys. `checkFromSource` (checker) does this split for the root and under a relation.
+- **A create with `from` under a relation.** The types reuse the one-row check for `connect` and
+  validate the values with the relation's foreign key filled. `FromParent` gives the source an
+  existing parent row, and `CollectFrom` uses the same node walk for root and relation creates.
+  Instantiations before → after: library 41,988 → 42,484, `create` 4,195 → 4,211, `createFrom`
+  8,053 → 7,998. The new `nestedCreateFrom` case costs 8,170. Other cases were unchanged.
+- **`ParamsOf` collects the params of every node's `orderBy`** (since QDS-02, f4267c75): before,
+  a param in a sort key (`{ asc: { add: ["likes", { param: "shift" }] } }`) was missing from the
+  published `ParamsOf`, though the run needs it. A fix users see: the QDS-06 changeset names it.
+- **What a derived row keeps (one function, `Checker.copied`, used by keys and relations).** A
+  field copies a column when it is a plain path (no `/`, no `..`, no `$alias`) naming a column of
+  the source's own scope: its table, or the derived row of the source it reads, so a source of a
+  source keeps what the inner row kept. An expression, an aggregate, a literal, a param or a path
+  through a relation copies nothing.
+  - Keys: a non-grouped source keeps each key of its scope whose columns it all copies, in its
+    field names (a `limit` does not remove it). A grouped source's key is the fields copying every
+    group key, when each is a plain column path; otherwise it has none. A key with a column copied
+    by several fields is not kept (it would have several names; the types cannot see which field
+    comes first): no `Row | null` by it, `offset` and `after` refused.
+  - Relations: a `one` relation is kept when the columns it holds are all copied, by any field
+    (`on` is rewritten to the first copying field); a `many` relation when those columns are a
+    key the source keeps, so a key copied twice loses it, with the plain unknown-segment message. Any
+    other relation is unknown, with `the source does not copy 'a', 'b'` (the missing columns of the
+    scope it was read from, kept through a source of a source); the usual literal hint is dropped
+    then. `Scope.lost` holds them.
+  - A keyed source gets what a keyed table gets: `Row | null` by key, its key as default order and
+    tie-breaker (the compiler reads it from the scope), `offset` and `after` (their messages name
+    "the source"). Only a source without a key keeps the "has no key" refusals; a grouped node over
+    it pages its groups by its `groupBy`, as over a table.
+  - Its twin in the types is `Copied` (typing/read.ts), used by `Kept` to fill the derived row's
+    `keys` (from the columns copied once, `Twice`), `relations` (`on` renamed: to every field
+    copying a column twice, which no read sees) and `lost` (the message's column list, as text).
+  - Cost (TypeScript 5.9): library 40,915 → 41,504 instantiations; `derived` 15,550 → 22,507
+    (the keys and relations need the source's scope, which only the columns read lazily before;
+    budget raised 19,500 → 24,000); new case `derivedRelations` 18,483; aliases 43,196 → 43,216,
+    feed 12,390 → 12,476, grouped 7,027 → 7,050, nested 52,568 → 54,302, create 4,166 and update
+    5,470 unchanged.
 - **Resolution carries no alias trail.** TypeScript caches an instantiation by its arguments; a
   trail argument made every reference to an alias retype its whole definition (~1100
   instantiations per reference in the sketch, ~90 now). The trail lives in a syntactic cycle walk
@@ -319,6 +387,22 @@ Decisions that keep the types fast and correct:
   `KeyMatches`): a mapping over `keyof X["prop"]` is not homomorphic and maps `length` too.
 
 ## Compilation
+
+An inline source compiles to a derived table whose columns use the source's field aliases. Its
+filters, grouping, order and pagination apply before the reader sees its rows. The reader uses
+the source fields' scalar shapes to decode its result. Correlated sources are inside the reader's
+subquery and can refer to the enclosing row on both engines in the same statement.
+
+A create with `from` compiles to one `INSERT INTO t (columns) SELECT values FROM source`, whatever
+the number of rows (a source's rows are those of its node, with its `where`, `orderBy`, `limit`).
+SQLite cannot parse `ON CONFLICT` right after a bare `FROM` (it reads `ON` as a join's), so a
+create with an `onConflict` always has a `WHERE` (the source's own, else `WHERE TRUE`) and an
+`ORDER BY` (a select-less node's orderBy then its key; for a source with a select, the key it keeps): the first row of a new key is the one written; the checker and the types require the source to have a key, so that this order is total. Without
+`select` the statement returns the rows written, counted; a `select` of the written table's own
+columns is its `RETURNING`; any other `select` reads the rows back by their first key.
+Under a `many` relation of one parent row (`create: { from, values }`) the same statement runs in the
+write order of the relation's other writes, `create` last, once per parent row, with its key bound as
+the foreign key columns; its count goes into the mutation's counts.
 
 A query is compiled once per definition and dialect it runs on, the first time it does (a `WeakMap`
 on the checked definition, keyed by the executor's dialect; nothing is compiled ahead for the
@@ -534,7 +618,15 @@ for runs the same way.
 
 ## Left out of v1
 
-- Several steps in one mutation, a read that feeds a write (`INSERT ... SELECT`, `$step` targets).
+- Later, recorded by ADR 0063 so that nothing accepted has to be undone (not planned): identical
+  uncorrelated sources written once in a `WITH`, after a measurement on both databases (a CTE
+  used twice is materialized, which loses each use's own filter), grouped sources first;
+  `db.with({ ... }).query(...)` for named sources, with recursive queries (`WITH RECURSIVE`); a
+  source column holding a list, readable only by `select`; a create with `from` under several
+  parent rows (parents × source); nested rows under a create with `from` on PostgreSQL alone, once
+  ADR 0060 Decision 5 refuses a construct only when one of the definition's targets cannot run
+  it; `union` and "first row per group".
+- Several steps in one mutation, a read that feeds a write (`$step` targets).
 - A `many` relation or an aggregate in `values` or an `onConflict` (scopes `values`, `conflict`:
   `one` relations only).
 - `..` in a column written last: its `UPDATE` by key joins no row above (writeRelated's
@@ -557,8 +649,8 @@ for runs the same way.
   Compilation). Rows that give their key are not.
 - A node without `select` as a field.
 - `distinct` on its own: a `groupBy` without aggregates gives the distinct values.
-- A grouped node over a derived source (the rows of another node), aggregates of a `many` relation
-  per group, and a column of a group selected as the list of its values.
+- Aggregates of a `many` relation per group, and a column of a group selected as the list of its
+  values.
 - SQLite integer arithmetic beyond 2^63 (`add`, `sub`, `mul`) gives a REAL, silently. A read
   refuses it (a wide integer travels as text, and that text is no integer), `sum` fails with
   `integer overflow`, and a STRICT table refuses to store it; a non-STRICT table stores the rounded
@@ -569,9 +661,19 @@ for runs the same way.
   several types, nested lists and structs) fall back to the JSON value, with a warning. A
   representation only follows a column read directly (a path, `min`, `max`, `required`):
   `coalesce` and arithmetic give the scalar's type.
-- A node with a `limit` or an `offset` only starts a path: reached after another hop
-  (`$a/$limited`), its rows would depend on the row before it, which needs `LATERAL`. It is
-  refused, and stays so until a case needs it: SQLite has no `LATERAL` (window functions would
-  stand in for it), and the usual need, the last N rows per parent, is a nested node, which works.
-  Its sort keys are part of its rows: a cycle through them is refused like one through a
-  `where`.
+- A row created under a relation in a table whose columns include both `from` and `values`: an
+  object holding both is read as a create from rows (`from` + `values`), not as a row.
+- A node with a `limit` or an `offset`, or one whose `from` is a source, only starts a path: reached
+  after another hop (`$a/$limited`, `$posts/$recent`), its rows would depend on the row before it,
+  which needs `LATERAL` (a derived table that reads an earlier item of the same `FROM` chain; a
+  SQLite probe of `count: "$posts/$recent"` with `recent` reading a source failed on 2026-12-17).
+  The rule also covers a node that reaches a source through an alias (`$posts/$wrap`, with `wrap`
+  reading `$recent`): the checker and the types test whether the reached rows are derived, not
+  only the `from` written on the node.
+  Both are refused, a source with `'<path>': '<head>' reads a source, it can only start a path in
+  v1`, and stay so until a case needs it: SQLite has no `LATERAL` (window functions would stand in
+  for it), and the usual need, the last N rows per parent, is a nested node, which works. The rule
+  holds for every source, correlated or not: a source in a selected node reads relative paths from
+  the row around it, so nearly every one is correlated, and telling them apart would be a second
+  syntactic rule for the checker and the types to keep in step. Its sort keys are part of its
+  rows: a cycle through them is refused like one through a `where`.

@@ -11,6 +11,7 @@ import ts from "typescript";
 
 import {
   catalogMutationCases,
+  catalogQueryCases,
   mutationCases,
   portableQueryCases,
   queryCases,
@@ -34,6 +35,9 @@ test("the types refuse what the checker refuses, with the same messages", () => 
       ),
       ...catalogMutationCases.map(
         ([definition, expected]) => ["catalog.mutation", definition, expected] as const,
+      ),
+      ...catalogQueryCases.map(
+        ([definition, expected]) => ["catalog.query", definition, expected] as const,
       ),
     ];
     const file = join(directory, "cases.ts");
@@ -72,6 +76,12 @@ test("the types refuse what the checker refuses, with the same messages", () => 
     cases.forEach(([, definition, expected], index) => {
       // TypeScript prints string literal types with their quotes escaped.
       const found = (byLine.get(index + 6) ?? []).join("\n").replaceAll('\\"', '"');
+      // A case the checker accepts, the types accept too.
+      if (expected.length === 0 && found !== "") {
+        failures.push(
+          `${JSON.stringify(definition)}\n  expected: no error\n  types said: ${found}`,
+        );
+      }
       for (const [, message] of expected) {
         const text = message.replace(/ \(valid: .*\)$/, "");
         if (!found.includes(text)) {
