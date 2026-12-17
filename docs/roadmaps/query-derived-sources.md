@@ -164,6 +164,9 @@ alone.
       `onConflict` (accepted by the checker).
       Done (QDS-04-5): one checker helper for the `from` and one for `onConflict`, shared by the root
       and the relation; parity cases and a derived-source `onConflict` run in `tests/catalog.ts`.
+- [x] Review fix (QDS-04-6, 2026-12-17): the row a source with a `select` writes under `onConflict`
+      follows the key it keeps, not its `orderBy`. Done: the docs were fixed and a run was added on
+      both databases (`tests/catalog.ts`); the compiled SQL is unchanged.
 
 **Acceptance:** `pnpm verify` passes; the same mutation writes the same rows on SQLite and
 PostgreSQL.

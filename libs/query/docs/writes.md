@@ -337,7 +337,7 @@ A value is checked against its column like any other: a field that may be NULL i
 column is refused, `coalesce` or `required` fix it. `values` is not a list, and writes no nested
 rows (create them in another mutation). `from` takes no `onMissing` (a source with no row writes
 none) and no `lock`. `onConflict` takes `set: "nothing"` only, and needs a source with a key (a
-table with one, or a source that keeps one). A source's rows are read in its `orderBy`, then in its key's order, so the first row of each key is the one written on every database. A source without a key is refused.
+table with one, or a source that keeps one). A source's rows are read in a total order, so the first row of each key is the one written on every database: a node without `select` in its `orderBy`, then its key's order; a source with a `select` in the order of the key it keeps (its `orderBy` only decides which rows a `limit` keeps). A source without a key is refused.
 
 ```ts
 db.mutation({

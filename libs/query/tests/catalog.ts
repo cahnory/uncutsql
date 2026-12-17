@@ -632,6 +632,51 @@ export const catalogScenario = async (executor: GraphExecutor, schema: GraphSche
     delete: "documents",
     where: { or: fresh.map((row) => ({ eq: ["id", row.id] })) },
   });
+  // A keyed source with a select: its orderBy only decides which rows a limit keeps, so the row
+  // written for a new key is the source row with the lower id, on both databases. Key 9 is new.
+  const withoutCategory = (
+    (await read(executor, schema, {
+      articles: {
+        from: "articles",
+        orderBy: [{ asc: "id" }],
+        select: { category: "category_id", id: "id", title: "title" },
+      },
+    })) as { articles: readonly { category: number | null; id: number; title: string }[] }
+  ).articles.filter((row) => row.category === null);
+  assert.ok(withoutCategory.length >= 2, "two articles have no category");
+  const lower = withoutCategory.reduce((a, b) => (b.id < a.id ? b : a));
+  const keyBefore = (await documentsNow()).map((row) => row.id);
+  assert.ok(!keyBefore.includes(9), "key 9 is new");
+  const keyWritten = await write(executor, schema, {
+    create: "documents",
+    from: {
+      from: "/articles",
+      orderBy: [{ desc: "id" }],
+      select: { c: "category_id", id: "id", title: "title" },
+    },
+    onConflict: { on: ["id"], set: "nothing" },
+    values: { body: "title", id: { coalesce: ["c", { value: 9 }] }, version: "id" },
+  });
+  const keyAdded = (await documentsNow()).filter((row) => !keyBefore.includes(row.id));
+  assert.equal(keyWritten, keyAdded.length);
+  assert.ok(
+    keyAdded.some((row) => row.id === 9),
+    "key 9 is written",
+  );
+  assert.deepEqual(
+    await read(executor, schema, {
+      kept: {
+        from: "documents",
+        select: { body: "body", version: "version" },
+        where: { eq: ["id", 9] },
+      },
+    }),
+    { kept: { body: lower.title, version: lower.id } },
+  );
+  await write(executor, schema, {
+    delete: "documents",
+    where: { or: keyAdded.map((row) => ({ eq: ["id", row.id] })) },
+  });
   // A table that reads itself reads its rows as they were before the statement.
   const twice = (shift: number, select?: Record<string, string>) => ({
     create: "documents",
