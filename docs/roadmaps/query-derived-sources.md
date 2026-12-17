@@ -152,6 +152,17 @@ alone.
       source with a key, so the written duplicate does not depend on the database (ADR 0060
       Decision 5). Done: refused in the checker and the types, at the root and under a relation;
       rule in ADR 0063 Decision 4.
+- [ ] Operator follow-up (2026-12-17, second QDS-04 review, its blocking finding left as a note):
+      under a relation, a node `from` with `lock` or `onMissing` breaks parity (the types refuse
+      both through the shared `ValidateFrom`; the checker accepts `lock` and drops it, and gives
+      another message for `onMissing`). Move the root's split in `checkCreateFrom` into one
+      checker helper used by `checkCreateFrom` and `checkNestedFrom`, with the root's two messages
+      at `set.<relation>.create.from.lock` / `.onMissing`, and two `catalogMutationCases`. In the
+      same task: give at most one issue at `onConflict.on` on both sides when a keyless source
+      also names a non-key `on` (parity case `from: "/readings"` with `on: ["body"]`); say in
+      `libs/query/docs/writes.md` that a source's rows are read in its `orderBy`, then its key's
+      order; and run, on both databases, a create from a derived source that keeps `id` with
+      `onConflict` (accepted by the checker).
 
 **Acceptance:** `pnpm verify` passes; the same mutation writes the same rows on SQLite and
 PostgreSQL.
